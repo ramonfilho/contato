@@ -96,7 +96,7 @@ def test_o_zip_da_tela_leva_a_tela_e_os_arquivos_estaticos_e_nenhum_toml(tmp_pat
 
 
 def test_o_zip_do_edital_leva_o_pdfium_o_cliente_do_portal_e_nenhum_toml(tmp_path):
-    pip, anotacoes = pip_falso(tmp_path, pacotes=("psycopg", "boto3", "pypdfium2"))
+    pip, anotacoes = pip_falso(tmp_path, pacotes=("psycopg", "boto3", "pypdfium2", "numpy", "snowballstemmer"))
     saida = tmp_path / "dist"
     r = montar(tmp_path, pip, "edital", str(saida))
     assert r.returncode == 0, r.stderr
@@ -109,7 +109,10 @@ def test_o_zip_do_edital_leva_o_pdfium_o_cliente_do_portal_e_nenhum_toml(tmp_pat
     assert instalar[instalar.index("-r") + 1] == str(RAIZ / "scripts" / "aws" / "requisitos_edital.txt")
     fixadas = {n: {x.split("==")[0]: x for x in (RAIZ / "scripts" / "aws" / f"requisitos_{n}.txt").read_text(encoding="utf-8").splitlines()
                    if "==" in x and not x.startswith("#")} for n in ("lambda", "edital")}
-    assert {k: v for k, v in fixadas["edital"].items() if k != "pypdfium2"}.items() <= fixadas["lambda"].items()
+    assert {k: v for k, v in fixadas["edital"].items() if k not in ("pypdfium2", "numpy", "snowballstemmer")}.items() <= fixadas["lambda"].items()
+    # o contêiner que monta o arquivo da busca e a função que o lê usam as mesmas versões
+    receita, do_mac = ((RAIZ / n).read_text(encoding="utf-8") for n in ("carga_mapa/Dockerfile", "requirements.txt"))
+    assert all(fixadas["edital"][p] in receita and fixadas["edital"][p] in do_mac for p in ("numpy", "snowballstemmer"))
 
 
 def test_o_pip_baixa_para_linux_arm64_e_python_3_13_so_em_roda(tmp_path):

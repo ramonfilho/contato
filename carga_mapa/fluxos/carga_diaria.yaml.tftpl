@@ -30,6 +30,11 @@
 # regiões (a mesma leitura saindo da Virgínia e de São Paulo). O job continua na imagem e roda à mão. Ele volta para
 # cá com --instancia venda --uf MG --max-orgaos 600 (100 prefeituras em 183 s na prova, então 600 levam perto de 18
 # minutos) depois que a prova disser de onde o pedido deve sair.
+# A tarefa indice_de_fora (23/12/2026) monta o arquivo da busca de compras de outros órgãos (contato/montagem_do_indice_de_fora.py). Ela lê a
+# tabela publicacao inteira a no máximo 5 MB por segundo, perto de 9 minutos, para não gastar o crédito de disco do banco de 1 GB, e não
+# espera outra tarefa. A memória é de 4 GB, porque a gravação usou 1,5 GB na medida de 23/12/2026. Outra tarefa que falhe não tira da busca o arquivo do dia.
+# O fluxo não espera o contêiner dela (wait_for_completion: false), para não pagar a espera ao serviço.
+# Se ela falhar, a busca segue com o do dia anterior, e o e-mail da regra tarefa_parou_com_erro avisa.
 carga_mapa_diaria:
   dag_id: carga_mapa_diaria
   schedule: cron(0 ${hora_utc} * * ? *)
@@ -194,3 +199,20 @@ carga_mapa_diaria:
           securityGroups: ["${grupo}"]
           assignPublicIp: ENABLED
       dependencies: [dom_amm]
+    indice_de_fora:
+      operator: airflow.providers.amazon.aws.operators.ecs.EcsRunTaskOperator
+      cluster: ${cluster}
+      task_definition: ${tarefa}
+      launch_type: FARGATE
+      retries: 1
+      wait_for_completion: false
+      overrides:
+        memory: "4096"
+        containerOverrides:
+          - name: fontes
+            command: ["python", "-m", "contato.montagem_do_indice_de_fora"]
+      network_configuration:
+        awsvpcConfiguration:
+          subnets: ${subredes_json}
+          securityGroups: ["${grupo}"]
+          assignPublicIp: ENABLED

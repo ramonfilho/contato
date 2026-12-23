@@ -5,21 +5,29 @@ por secretaria. O vetor, o juiz e a função dos outros órgãos são falsos: na
 from __future__ import annotations
 
 import html
+import http.client
+import json
 import re
+import socket
+import threading
 
 import pytest
 
 from contato import acesso_do_piloto as acesso
 from contato import compras_para_escolher as escolher
-from contato import db, formas_do_documento, nuvem
+from contato import db, formas_do_documento, nuvem, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_base_de_leitura import MUNICIPIO, _compra_com_partes, _parte, _texto
+from tests.test_documentos_da_compra import como_compras_app  # noqa: F401 - a fixture do papel restrito da nuvem
 from tests.test_tela_do_piloto import SEGREDO, consultar, entrar, tratar
+from tests.test_tela_velocidade import na_lambda  # noqa: F401 - a fixture do ambiente da Lambda
 
 CHAVE = "senha-de-teste-0001"
+JUIZ_DE_VERDADE = tela.julgar_candidatas
+VETOR_DE_VERDADE = tela.vetor_do_pedido      # a fixture site troca a função por uma falsa
 ETP, TR, EDITAL = "estudo_tecnico", "termo_de_referencia", "edital"
 DE_FORA = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [
     {"chave": f"20669834000100-1-00004{n}/2026", "objeto": f"Aquisição de café de fora {n}", "orgao": "MUNICIPIO DE ITUIUTABA", "municipio": "Ituiutaba",
@@ -104,8 +112,13 @@ def site(con, usuarios, monkeypatch):
             self.sessao = entrar(self.fonte, f"{quem}@teste.invalid", CHAVE)[1]
             return self
 
-        def abrir(self, consulta):
+        def so_abrir(self, consulta):
             return consultar(self.fonte, "/compras-parecidas", consulta, self.sessao)
+
+        def abrir(self, consulta):
+            """A página com a lista dentro: quem está sem JavaScript aperta o botão que a página de espera traz."""
+            r = self.so_abrir(consulta)
+            return self.enviar(r["body"], acao="buscar", qual=-1) if "data-lista" in r["body"] else r
 
         def enviar(self, corpo, **campos):
             """Reenvia o formulário da página com a acao pedida, com os campos escondidos que ela trouxe."""
@@ -156,10 +169,28 @@ def test_as_candidatas_trazem_o_cartao_a_secretaria_e_o_comeco_do_documento(con,
     por = {c["chave_compra"]: c for c in r["candidatas"]}
     cha, obra = por[compras["cha"]], por[compras["obra"]]
     assert cha["mesma_secretaria"] and not obra["mesma_secretaria"] and "Educação" in cha["secretaria"]
-    assert por[compras["cafe"]]["secretaria"] == "Unidade Única"      # nome que o cadastro não reconhece fica como o portal escreveu
+    assert por[compras["cafe"]]["secretaria"] == escolher.SECRETARIA_NAO_INFORMADA and por[compras["cafe"]]["unidade"] == "Unidade Única"
     assert cha["documentos"] == {TR: 2, EDITAL: 2} and cha["comeco"].startswith("COMEÇO termo_de_referencia 2")
     assert obra["documentos"] == {ETP: 2, EDITAL: 2} and obra["comeco"] is None
     assert len(cha["comeco"]) <= escolher.TAMANHO_DO_COMECO and cha["modalidade_nome"] == "Pregão - Eletrônico"
+
+
+@pytest.mark.parametrize("unidade, no_cartao", [
+    # os 8 nomes que o portal trouxe nos 96 cartões da prova de 23/12/2026: os dois primeiros (27 cartões) não dizem a secretaria
+    ("Unidade Única", None), ("Prefeitura Municipal de Contagem", None),
+    ("Secretaria Municipal de Saúde", "Secretaria Municipal de Saúde"), ("FUNDO MUNICIPAL DE SAúDE", "Secretaria Municipal de Saúde"),
+    ("SECRETARIA MUNICIPAL DE OBRAS E SERVIÇOS URBANOS", "Secretaria Municipal de Obras"),
+    ("SEC MUN DE OBRAS E SERVICOS URBANOS", "Secretaria Municipal de Obras"),
+    ("AUTARQUIA MUNICIPAL DE TRÂNSITO E TRANSPORTE DE CONTAGEM", "Transcon"),
+    ("AUTARQUIA MUNICIPAL DE PARQUES E PRAÇAS CONTAGEM - PARC", "Autarquia Municipal de Parques e Praças de Contagem"),
+    # outras grafias do mesmo vazio, e nomes que só começam parecido e dizem a unidade
+    (None, None), ("  ", None), ("UNIDADE UNICA", None), ("PREFEITURA MUNICIPAL DE CONTAGEM - MG", None), ("Município de Contagem", None),
+    ("Prefeitura Municipal de Contagem - Defesa Civil", "Prefeitura Municipal de Contagem - Defesa Civil"),
+    ("Unidade de Pronto Atendimento", "Unidade de Pronto Atendimento")])
+def test_o_cartao_diz_quando_o_portal_nao_informa_a_secretaria(con, usuarios, unidade, no_cartao):
+    _compra(con, 1, "Aquisição de café", unidade=unidade)
+    [c] = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café", secretaria="saude")["candidatas"]
+    assert c["secretaria"] == (no_cartao or "Secretaria não informada no portal")
 
 
 def test_a_republicacao_da_mesma_compra_soma_os_documentos_das_linhas(con, usuarios):
@@ -290,7 +321,7 @@ def test_a_pagina_mostra_as_3_com_a_do_modelo_selecionada_e_grava_a_escolha(con,
     corpo = r["body"]
     assert r["statusCode"] == 200 and len(_mostradas(corpo)) == 3 and _mostradas(corpo)[0] == compras["cafe"] and _marcada(corpo) == [compras["cafe"]]
     assert "[Portal" not in corpo and "Dispensa" in corpo and "Valor não informado" in corpo and "R$ 1.000,00 (estimado)" in corpo
-    assert "Unidade Única" in corpo and "Seguir sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
+    assert "Secretaria não informada no portal" in corpo and "Unidade Única" not in corpo and "Seguir sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
     assert "https://pncp.gov.br/app/editais/x" in corpo and "outros órgãos" not in corpo and "cp-forma" not in corpo
     r = site.enviar(corpo, acao="escolher", escolha=compras["cafe"], seguir_com=_mostradas(corpo)[1])   # o botão da compra aberta ganha da marcada
     assert r["statusCode"] == 303
@@ -308,10 +339,97 @@ def test_a_da_mesma_secretaria_vem_antes_entre_as_que_completam(con, site, proce
     assert _mostradas(site.abrir(f"processo={processo}&tipo={TR}")["body"]) == [mesma, outra]
 
 
+def test_com_o_papel_da_nuvem_a_da_mesma_secretaria_e_reconhecida_e_vem_antes(con, site, usuarios, processo, request):
+    """O dono das tabelas, que os outros testes usam, não passa pela regra de acesso por linha. O papel da nuvem passa."""
+    outra = _compra(con, 11, "Aquisição de café torrado", unidade="Secretaria Municipal de Educação")
+    mesma = _compra(con, 12, "Café em pó para a rede, com entrega", unidade="Secretaria Municipal de Saúde")
+    request.getfixturevalue("como_compras_app")
+    assert con.execute("SELECT count(*) AS n FROM secretaria").fetchone()["n"] == 0      # sem dizer quem lê, o cadastro vem vazio
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="aquisição de café", secretaria="saude")["candidatas"]
+    assert {c["chave_compra"]: c["mesma_secretaria"] for c in lista} == {outra: False, mesma: True}
+    # a de outra secretaria também sai com o nome do cadastro, que o servidor da saúde sozinho não enxerga
+    assert {c["chave_compra"]: c["secretaria"] for c in lista}[outra] == next(
+        s["nome"] for s in acesso.carregar_cadastro()["secretarias"] if s["slug"] == "educacao")
+    assert con.execute("SELECT count(*) AS n FROM secretaria").fetchone()["n"] == 0      # a licença de leitura acaba com a transação
+    assert _mostradas(site.abrir(f"processo={processo}&tipo={TR}")["body"]) == [mesma, outra]
+
+
+def test_o_texto_digitado_chega_ao_redator_e_volta_no_trocar(con, compras, site, usuarios, processo):
+    """O pedido novo é o texto que o servidor digitou, e não o título do processo."""
+    digitado = "reforma de praça"
+    corpo = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto=digitado)["body"]
+    achadas = _mostradas(corpo)
+    assert achadas[0] == compras["obra"] and site.enviar(corpo, acao="escolher", escolha=compras["obra"])["statusCode"] == 303
+    assert escolher.modelo(con, usuarios["saude"], processo, tipo=EDITAL)["escolha"]["texto_buscado"] == digitado
+    trocar = site.abrir(f"processo={processo}&tipo={EDITAL}&trocar=1")["body"]
+    assert f"{digitado}</textarea>" in trocar and _mostradas(trocar) == achadas
+
+
+def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, processo, na_lambda, monkeypatch, capsys):  # noqa: F811
+    """A função do vetor recebe o pedido e não responde. A página espera até 20 s ao todo (aqui, o vetor tem 0,3 s) e mostra as compras
+    da busca por palavras, sem aviso nenhum."""
+    site.juiz(compras["leite"])
+    assert vetor_de_sentido.ESPERA_S[vetor_de_sentido.TIPO_PEDIDO] == 17.5 and pagina.PRAZO_DA_BUSCA_S == 19.5
+    monkeypatch.setitem(vetor_de_sentido.ESPERA_S, vetor_de_sentido.TIPO_PEDIDO, 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as mudo:
+        def conexao(host):
+            con = http.client.HTTPConnection(*mudo.getsockname(), timeout=5)
+            con.connect()
+            nuvem._conexoes[host] = con
+            return con
+        monkeypatch.setattr(nuvem, "_conexoes", {})
+        monkeypatch.setattr(nuvem, "_conexao_viva", conexao)
+        monkeypatch.setattr(tela, "vetor_do_pedido", VETOR_DE_VERDADE)
+        r = site.abrir(f"processo={processo}&tipo={TR}")
+    medida = json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])
+    assert r["statusCode"] == 200 and len(_mostradas(r["body"])) == 3
+    lista = r["body"].split('<div id="lista">')[1]
+    assert "br-message" not in lista and _marcada(lista) == [compras["leite"]]
+    assert "TimeoutError" in medida["erro_do_vetor"] and 250 <= medida["ms_do_vetor"] < 1500
+
+
+def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site, processo, monkeypatch):
+    site.juiz(compras["leite"])
+    listar, chamadas = site.fonte.tres_compras, []
+    monkeypatch.setattr(site.fonte, "tres_compras", lambda *a: chamadas.append(a) or listar(*a))
+    r = site.so_abrir(f"processo={processo}&tipo={TR}")
+    assert r["statusCode"] == 200 and chamadas == [] and "data-lista" in r["body"] and _mostradas(r["body"]) == []
+    frases = json.loads(html.unescape(re.search(r'data-frases="([^"]*)"', r["body"])[1]))
+    assert frases == [list(f) for f in pagina.FRASES_DA_ESPERA] and [f[0] for f in frases] == [0, 5, 10, 15] and "cartoes-por-vir" in r["body"]
+    assert frases[0][1] == "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."
+    pedaco = site.enviar(r["body"], acao="buscar", qual=-1, pedaco="1")
+    assert pedaco["statusCode"] == 200 and pedaco["body"].startswith('<div id="lista">') and "<html" not in pedaco["body"] and len(chamadas) == 1
+    assert _marcada(pedaco["body"]) == [compras["leite"]] and len(_mostradas(pedaco["body"])) == 3
+    # "Procurar de novo" e "Trocar" passam pela mesma espera, e o texto que a busca não entende volta como aviso no lugar da lista
+    assert "cartoes-por-vir" in site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    recusa = site.enviar(r["body"], acao="buscar", pedaco="1", texto="123 456")
+    assert recusa["statusCode"] == 200 and "e não só com números" in recusa["body"] and recusa["body"].startswith('<div id="lista">')
+
+
+def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, processo, monkeypatch):
+    solta = threading.Event()
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})
+    monkeypatch.setattr(pagina, "PRAZO_DA_BUSCA_S", 0.0)
+    monkeypatch.setattr(pagina, "PRAZO_MINIMO_DO_MODELO_S", 0.2)
+    try:
+        corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+        assert not solta.is_set() and "Não conseguimos" not in corpo and len(_mostradas(corpo)) == 3
+    finally:
+        solta.set()
+
+
+def test_nada_na_pagina_pede_para_tentar_de_novo():
+    """Ramon, 23/12/2026: "Um aviso de tente novamente é inaceitável"."""
+    from pathlib import Path
+    script = (Path(tela.__file__).parent / "tela_estatica" / "tela.js").read_text(encoding="utf-8")
+    for texto in (script, Path(pagina.__file__).read_text(encoding="utf-8").split('"""', 2)[2]):
+        assert not re.search(r"não respondeu|tent(e|ar) de novo|saiu incompleta|não conseguimos", texto, re.I)
+
+
 def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, processo):
     site.juiz("falha")
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
-    assert len(_mostradas(corpo)) == 3 and _marcada(corpo) == [] and "Não conseguimos dizer qual é a mais parecida." in corpo
+    assert len(_mostradas(corpo)) == 3 and _marcada(corpo) == [] and "br-message" not in corpo
     assert "Não encontramos compras parecidas em Contagem" not in corpo
 
 
@@ -331,6 +449,18 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert site.enviar(pedaco, acao="escolher", escolha=_mostradas(pedaco)[1])["statusCode"] == 303
     linha = dict(con.execute("SELECT * FROM escolha_da_compra_parecida").fetchone())
     assert (linha["origem"], linha["vale_para"], linha["orgao"]) == ("outro_orgao", "compra", "MUNICIPIO DE ITUIUTABA")
+
+
+def test_o_aviso_das_mais_proximas_so_sai_com_compra_parecida(compras, site, processo, monkeypatch):
+    """Decisões 179 e 191: "parecida" traz o aviso que aponta para as de baixo, com ela na frente e nenhuma selecionada. "Nenhuma" não traz."""
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "parecida": compras["leite"], "custo_usd": 0.0002})
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    aviso = " ".join(re.sub(r"<[^>]+>", " ", corpo).split())
+    assert "Não encontramos uma compra igual em Contagem. As mais próximas estão abaixo." in aviso
+    assert _mostradas(corpo)[0] == compras["leite"] and _marcada(corpo) == [] and "Não encontramos compras parecidas em Contagem" not in corpo
+    site.juiz(None)
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    assert "Não encontramos compras parecidas em Contagem." in corpo and "uma compra igual" not in corpo and "estão abaixo" not in corpo
 
 
 def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):
@@ -365,11 +495,11 @@ def test_a_busca_de_fora_leva_a_forma_e_o_adiantamento_que_falha_nao_derruba_a_p
 
 @pytest.mark.parametrize("resposta", [nuvem.NuvemErro("tempo"), {"ok": False, "erro": "x"}, {"ok": True, "resultado": {"situacao": "busca_falhou", "compras": []}},
                                       {"ok": True, "resultado": {}}, {"ok": True, "resultado": {"situacao": "encontradas", "compras": [{}]}}])
-def test_a_busca_de_fora_que_falha_deixa_tentar_de_novo(compras, site, processo, resposta):
+def test_a_busca_de_fora_que_falha_volta_so_o_botao(compras, site, processo, resposta):
     site.ligar_a_busca_de_fora()
     site.resposta = resposta
     pedaco = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="de_fora", pedaco="1")["body"]
-    assert site.adiantados == [] and "não respondeu" in pedaco and 'id="de-fora"' in pedaco and 'data-de-fora="clique"' in pedaco
+    assert site.adiantados == [] and "br-message" not in pedaco and "de novo" not in pedaco and 'id="de-fora"' in pedaco and 'data-de-fora="clique"' in pedaco
 
 
 def test_nenhuma_das_3_com_o_documento_oferece_a_busca_de_fora_so_para_ele(con, compras, site, processo):
@@ -402,6 +532,36 @@ def test_no_edital_a_forma_informada_tira_as_que_nao_servem(compras, site, proce
     licitacao = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="licitacao")["body"])
     dispensa = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="dispensa")["body"])
     assert compras["cafe"] in todas and compras["cafe"] not in licitacao and len(licitacao) == 3 and dispensa == [compras["cafe"]]
+
+
+def test_o_modelo_le_20_e_a_forma_que_nao_serve_nao_ocupa_lugar(con, usuarios):
+    """O pedido 24 da prova de 23/12/2026: 5 das 10 vagas foram para compras de outra forma, e a certa ficou fora da lista do modelo."""
+    nomes = "abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem xuxu".split()
+    for n, nome in enumerate(nomes, 1):
+        _compra(con, n, f"Aquisição de café e {nome}", "Dispensa", tipos=(EDITAL,))
+    certa = _compra(con, 30, "Aquisição de café e zimbro", tipos=(EDITAL,))
+    def lista(**mais):
+        return [c["chave_compra"] for c in compras_banco.executar(con, "compras_para_escolher.candidatas", {
+            "usuario_id": usuarios["saude"], "tipo": EDITAL, "objeto": "café", **mais})["candidatas"]]
+    assert len(lista()) == 20 and certa not in lista()      # a 21ª pela ordem da chave
+    assert lista(forma="licitacao") == [certa] and len(lista(forma="dispensa")) == 20
+    with pytest.raises(EventoInvalido):
+        lista(forma="outra")
+
+
+def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, usuarios, site, monkeypatch):
+    monkeypatch.setattr(tela, "julgar_candidatas", JUIZ_DE_VERDADE)
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x/chave")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
+    respostas = [("nenhuma", None), ("igual", compras["leite"]), ("igual", compras["leite"])]
+
+    def julgar(*a, com_parecida):
+        qual, chave = respostas.pop(0)
+        return {"modelo": "m", "veredito": qual, "escolha": chave, "parecida": None, "custo_usd": 0.0002}
+    monkeypatch.setattr(juiz, "julgar", julgar)
+    r = site.fonte.tres_compras(usuarios["saude"], TR, "café")
+    assert r["modelo_disse"] == "escolheu" and r["compras"][0]["chave_compra"] == compras["leite"] and respostas == []
+    assert r["medida"]["custo_usd"] == 0.0006 and r["medida"]["votos"].count("igual " + compras["leite"]) == 2   # a que disse nenhuma pode chegar depois
 
 
 def test_a_lista_mexida_de_outra_sessao_ou_sem_token_nao_grava(con, compras, site, processo):

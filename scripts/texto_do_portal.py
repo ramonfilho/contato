@@ -40,6 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from contato.qualidade_do_texto import (  # noqa: F401
     ENCOLHIMENTO_ACEITO,
+    GANHO_MINIMO_DO_GIRO,
     GIROS,
     LEGIBILIDADE_MINIMA,
     LIXO_MAXIMO,
@@ -119,7 +120,9 @@ def paginas_do_pdf(pdf: Path, roda=_roda) -> int:
 
 
 def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda=_roda) -> str:
-    """OCR de uma página em 150 dpi. Se menos de 25% das palavras são comuns, tenta 180, 90 e 270 graus e fica com a melhor."""
+    """OCR de uma página em 150 dpi. Se menos de 25% das palavras são comuns, tenta 180, 90 e 270 graus.
+
+    A girada só troca a em pé com GANHO_MINIMO_DO_GIRO a mais de legibilidade, a mesma regra da leitura de imagem da nuvem."""
     base = str(Path(pasta) / f"p{p}")
     roda(["pdftoppm", "-r", "150", "-gray", "-f", str(p), "-l", str(p), "-png", "-singlefile", str(pdf), base])
 
@@ -127,12 +130,13 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda=_roda) -> str:
         return roda(["tesseract", img, "-", "-l", "por", "--psm", "3"]).stdout
 
     melhor = le(base + ".png")
+    piso_da_girada = legibilidade(melhor) + GANHO_MINIMO_DO_GIRO   # conta sempre a partir da leitura em pé
     for giro in GIROS:
         if legibilidade(melhor) >= 0.25:
             break
         roda(["sips", "-r", str(giro), base + ".png", "--out", f"{base}_{giro}.png"])
         girada = le(f"{base}_{giro}.png")
-        if legibilidade(girada) > legibilidade(melhor):
+        if legibilidade(girada) >= piso_da_girada and legibilidade(girada) > legibilidade(melhor):
             melhor = girada
     return melhor.strip()
 

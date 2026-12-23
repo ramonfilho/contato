@@ -287,7 +287,7 @@ def test_escaneado_formato_desconhecido_e_arquivo_quebrado(con, pedir, tmp_path,
     portal.corpo(1, 1, b"GIF89a-uma-imagem")
     portal.corpo(2, 1, b"%PDF-1.4 quebrado")
     portal.corpo(3, 1, edital(tmp_path, None))
-    monkeypatch.setattr(leitor.regra, "_e_escaneado", lambda texto: "aquisicao" in texto)   # o texto do PDF de teste passa por "imagem"
+    monkeypatch.setattr(leitor.regra, "pagina_tem_texto", lambda pagina: "aquisicao" not in pagina)   # o texto do PDF de teste passa por "imagem"
     rodar(pedir, portal)
     assert situacoes(con) == {chave(1): "nao_lido", chave(2): "nao_lido", chave(3): "escaneado"}
     motivos = {l["chave_compra"]: l["motivo"] for l in con.execute("SELECT chave_compra, motivo FROM documento_da_compra").fetchall()}
@@ -707,3 +707,44 @@ def test_lista_com_200_que_nao_e_json_continua_erro(con, pedir, tres_compras):
     r = rodar(pedir, tres_compras)
     assert r["listas_que_falharam"] == 1 and situacoes(con)[chave(1)] == "erro"
     assert lista_motivo(con, 1) == "a lista nao e um JSON"
+
+
+# ---------- a carga das compras de 2024 e 2025 (Decisões 134 e 167) ----------
+
+def test_a_carga_vem_depois_das_novas_e_a_revogada_anulada_ou_suspensa_de_antes_de_2026_fica_de_fora(con, pedir):
+    def poe(n, publicada, situacao="Divulgada no PNCP"):
+        compra(con, n)
+        with db.escrever(con):
+            con.execute("UPDATE compra_publicada_do_orgao SET publicada_em = %s, situacao = %s WHERE chave_origem = %s", (publicada, situacao, chave(n)))
+
+    def fila(**extra):
+        r = pedir("documentos_da_compra.pendentes", {"limite": 50, **extra})
+        return [int(c["chave_compra"].split("-")[2][:6]) for c in r["compras"]], r
+
+    poe(1, "2024-01-08T10:00:00")
+    poe(2, "2025-12-31T23:59:59")
+    for n, situacao in ((3, "Revogada"), (4, "Anulada"), (5, "Suspensa")):
+        poe(n, "2025-06-01T10:00:00", situacao)
+    poe(6, "2026-01-01T00:00:00")
+    poe(7, "2026-03-01T10:00:00", "Revogada")   # a de 2026 segue como era
+    poe(8, None)
+    ordem, r = fila()
+    assert ordem == [6, 7, 8, 1, 2] and r["total_pendentes"] == 5
+    assert (r["da_carga"], r["da_carga_fora_pela_situacao"]) == (2, 3)
+    ordem, r = fila(com_carga=False)
+    assert ordem == [6, 7, 8] and r["total_pendentes"] == 3 and r["da_carga"] == 2
+    poe(5, "2025-06-01T10:00:00")               # a suspensa que volta a valer entra sozinha
+    assert fila()[0] == [6, 7, 8, 1, 2, 5]
+
+    def grava(n, motivo=None):
+        pedir("documentos_da_compra.gravar", {"chave_compra": chave(n), "atualizada_no_portal_em": "2026-12-01T10:00:00", "arquivos_na_lista": 0,
+                                              "completa": True, "arquivos": [], **({"lista_falhou": motivo} if motivo else {})})
+
+    grava(1)
+    grava(2, "o pedido falhou (TimeoutError)")   # o portal não respondeu: ainda falta
+    assert fila()[1]["da_carga"] == 2
+    grava(2, "HTTP 404")
+    grava(5)
+    assert fila()[1]["da_carga"] == 0             # acabou: a rodada seguinte volta aos 45 minutos
+    with pytest.raises(compras_banco.EventoInvalido):
+        pedir("documentos_da_compra.pendentes", {"com_carga": "nao"})

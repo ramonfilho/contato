@@ -143,15 +143,18 @@ def edicoes_da_janela(cliente: doc.Cliente, inicio: str, fim: str) -> tuple[dict
     return achadas, contagem
 
 
-def texto_do_pdf(caminho: Path) -> str:
+def texto_do_pdf(caminho: Path, na_ordem_do_pdf: bool = False) -> str:
+    """O texto do PDF pelo pdftotext. Com na_ordem_do_pdf, a leitura -raw, que so serve para completar a ementa cortada na virada de coluna."""
     exe = shutil.which("pdftotext")
     if not exe:
         raise SemExtrator("o pdftotext não existe nesta máquina")
-    return subprocess.run([exe, str(caminho), "-"], capture_output=True, text=True, check=True).stdout
+    opcoes = ["-raw"] if na_ordem_do_pdf else []
+    return subprocess.run([exe, *opcoes, str(caminho), "-"], capture_output=True, text=True, check=True).stdout
 
 
 def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, limite_s: float = LIMITE_S) -> dict:
-    """Baixa o PDF de cada edição que falta (contato.decisoes_doc_tce_mg.baixa_edicoes) e grava o N.txt ao lado, pelo pdftotext."""
+    """Baixa o PDF de cada edição que falta (contato.decisoes_doc_tce_mg.baixa_edicoes) e grava o N.txt ao lado, pelo pdftotext, com o
+    N.raw (o mesmo PDF na ordem em que foi escrito, para contato.decisoes_tribunais.completa_ementas). O N.raw nasce antes do N.txt."""
     if not shutil.which("pdftotext"):
         raise SemExtrator("o pdftotext não existe nesta máquina")
     pdfs = pasta / "pdf"
@@ -162,6 +165,7 @@ def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, li
     for e in edicoes:
         pdf, txt = pdfs / f"{e}.pdf", txts / f"{e}.txt"
         if pdf.exists() and not txt.exists():
+            txt.with_suffix(".raw").write_text(texto_do_pdf(pdf, na_ordem_do_pdf=True), encoding="utf-8")
             parte = txt.with_name(txt.name + ".parte")
             parte.write_text(texto_do_pdf(pdf), encoding="utf-8")
             os.replace(parte, txt)
@@ -225,17 +229,22 @@ def linhas_da_pasta(pasta_txt: Path, datas: dict[int, str], leituras: list[dict]
 
 
 def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[dict], trabalho: str | Path, hoje: dt.date,
-                    folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S, so_novas: bool = False, lido_ate: str = "") -> dict:
+                    folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S, so_novas: bool = False, lido_ate: str = "",
+                    que_faltaram: dict[int, str] | None = None) -> dict:
     """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar. Com
-    so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado."""
+    so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado. que_faltaram
+    (edição -> data) são as edições que noites anteriores não conseguiram ler: elas são pedidas de novo mesmo fora da janela, e sem_leitura,
+    no relatório, traz as que continuam faltando."""
     trabalho = Path(trabalho)
     inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate)
     edicoes, busca = edicoes_da_janela(cliente, inicio, fim)
     rel: dict = {"janela": [inicio, fim], "busca": busca, "edicoes_achadas": len(edicoes), "bloqueio": busca["bloqueio"]}
     if busca["bloqueio"]:
         return {**rel, "a_gravar": []}
+    edicoes = {**(que_faltaram or {}), **edicoes}
     textos = textos_das_edicoes(cliente, list(edicoes), trabalho, limite_s)
     rel["textos"] = textos
+    rel["sem_leitura"] = {e: data for e, data in sorted(edicoes.items()) if not (trabalho / "txt" / f"{e}.txt").exists()}
     if textos.get("bloqueio"):
         rel["bloqueio"] = textos["bloqueio"]
     conhecidos = processos_conhecidos(guardadas, leituras, trabalho)

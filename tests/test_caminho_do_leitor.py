@@ -166,13 +166,52 @@ def test_modulo_que_nenhuma_funcao_carrega_nao_espera():
 
 @pytest.mark.parametrize("arquivo, motivo", [
     ("contato/dados/retrato_inicial_do_catalogo.json", "o nome dele está escrito no marca.py"),
-    ("contato/dados/outro.jsonl", "a pasta dados está escrita no marca.py"),
     ("contato/precos.json", "fica na pasta de um módulo carregado"),
     ("contato/lambdas/config.json", "fica na pasta de um módulo carregado"),
 ])
 def test_arquivo_de_dados_que_as_funcoes_podem_ler_espera(arquivo, motivo):
     espera, _ = decide(pr(arquivo))
     assert espera, motivo
+
+
+def test_arquivo_novo_de_dados_que_nenhum_modulo_nomeia_nao_espera():
+    """Os lotes 4 e 5 de 23/12/2026 esperaram o leitor só porque a palavra dados aparece no texto dos módulos."""
+    arvore = {**ARVORE, "contato/guarda.py": '"""Fala de contato/dados/ no texto solto."""\nfrom pathlib import Path\n'
+                                             'A = Path(__file__).parent / "dados" / "retrato_inicial_do_catalogo.json"\n'}
+    espera, _ = decide(pr("contato/dados/outro.jsonl"), Git(arvore))
+    assert not espera
+
+
+@pytest.mark.parametrize("codigo", [
+    "from pathlib import Path\nPASTA = Path(__file__).parent / 'dados'\n",
+    "import os\nPASTA = os.path.join('contato', 'dados')\n",
+    "def le(n):\n    return open(f'contato/dados/{n}.jsonl')\n",
+    "def le(p, n):\n    return (p / 'dados' / n).read_text()\n",
+    "def le(n):\n    return open('dados/{}.jsonl'.format(n))\n",
+    "def le(p):\n    return list((p / 'dados').glob('*.jsonl'))\n",
+])
+def test_modulo_que_abre_a_pasta_sem_dizer_o_arquivo_espera(codigo):
+    espera, _ = decide(pr("contato/dados/outro.jsonl"), Git({**ARVORE, "contato/guarda.py": codigo}))
+    assert espera
+
+
+def test_na_arvore_de_verdade_as_listas_novas_do_piloto_nao_esperam_e_as_migracoes_esperam():
+    existentes, le = arvore_de_verdade()
+    textos = caminho.modulos_carregados(existentes, le)
+    novos = ["contato/dados/exigencias_das_decisoes.jsonl", "contato/dados/decisoes_com_texto_completado.jsonl"]
+    assert caminho.usados_pelas_funcoes(novos, existentes, textos) == []
+    assert "migrations" in caminho.pastas_abertas(textos)
+
+
+def test_pr_que_muda_o_relogio_do_leitor():
+    for arquivo in caminho.ARQUIVOS_DO_RELOGIO:
+        assert (RAIZ / arquivo).is_file() and caminho.muda_o_relogio(pr("docs/x.md", arquivo))
+    assert not caminho.muda_o_relogio(pr("carga_mapa/terraform/compras_tela.tf", "infra/github/main.tf"))
+    assert caminho.muda_o_relogio(None) and caminho.muda_o_relogio([])
+    # O relógio e o papel dele moram num arquivo só. Quem mudar isso de lugar atualiza a lista.
+    donos = [p.name for p in (RAIZ / "carga_mapa" / "terraform").glob("*.tf")
+             if 'resource "aws_scheduler_schedule" "laco"' in p.read_text() or 'resource "aws_iam_role" "relogio"' in p.read_text()]
+    assert donos == ["laco.tf"]
 
 
 def test_modulo_que_lista_pasta_inteira_faz_todo_arquivo_esperar():

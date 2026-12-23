@@ -124,10 +124,13 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # sentido (Decisão 118) são 21. No mesmo dia (Decisão 122) entrou o da conexão recusada do banco do piloto, que lê o
     # registro da função: 22 alarmes, 12 acima da faixa gratuita, cerca de US$ 1,20 por mês, e a métrica dele é a única
     # métrica própria da conta (faixa gratuita de 10).
-    assert len(achados) == 13 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # Em 23/12/2026 entrou o da função das 3 compras de outros órgãos, que nasce com o toque dela. O toque foi ligado no mesmo dia (Decisão 164):
+    # 23 alarmes, 13 acima da faixa gratuita, cerca de US$ 1,30 por mês.
+    assert 'count               = var.toque_do_edital_de_fora_ligado ? 1 : 0' in achados["compras_edital_de_fora_com_erro"]
+    assert len(achados) == 14 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 22
+    assert len(achados) - 1 + funcoes.count("funcao = ") == 23
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():
@@ -253,3 +256,21 @@ def test_os_agentes_so_forcam_o_estado_dos_alarmes_do_projeto():
     assert 'policy_arn = aws_iam_policy.agentes_prova_de_alarme.arn' in tf
     codigo = "\n".join(l for l in tf.splitlines() if not l.lstrip().startswith("#"))
     assert codigo.count("SetAlarmState") == 1  # nenhuma outra política do usuário dá a ação
+
+
+def test_o_email_da_tarefa_que_parou_aponta_o_registro_de_cada_conteiner():
+    """23/12/2026: a regra vale para todo contêiner do cluster, e o texto mandava olhar só o registro da varredura. O aviso da leitura da
+    noite fica em outro grupo. Cada definição de tarefa tem de aparecer no texto com o contêiner, o grupo e o começo do fluxo dela."""
+    texto = (TERRAFORM / "alerta.tf").read_text(encoding="utf-8")
+    alvo = re.search(r'resource "aws_cloudwatch_event_target" "tarefa_parou_com_erro" \{(.+?)\n\}', texto, re.DOTALL).group(1)
+    assert 'conteiner = "$.detail.containers[0].name"' in alvo and "<conteiner>" in alvo
+    linhas = alvo.split("<<-EOT")[1].splitlines()
+    tarefas = 0
+    for arquivo in sorted(TERRAFORM.glob("*.tf")):
+        for corpo in re.findall(r'resource "aws_ecs_task_definition" "\w+" \{(.+?)\n\}', arquivo.read_text(encoding="utf-8"), re.DOTALL):
+            tarefas += 1
+            conteiner = re.search(r'container_definitions = jsonencode\(\[\{\s+name\s+= "([\w-]+)"', corpo).group(1)
+            grupo = re.search(r"awslogs-group\s+= (\S+)", corpo).group(1)
+            comeco = re.search(r'awslogs-stream-prefix = "([\w-]+)"', corpo).group(1)
+            assert any(f"contêiner {conteiner}:" in x and "${" + grupo + "}" in x and f"{comeco}/{conteiner}/" in x for x in linhas), conteiner
+    assert tarefas >= 2

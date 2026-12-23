@@ -1087,6 +1087,7 @@ Os dois prazos da visita atrasada foram decididos pelo Ramon em 17/12/2026 ("avi
 | O que aconteceu | Por onde chega | O que fazer |
 |---|---|---|
 | A visita parou no teste de robô ou na recusa do site | Até 3 linhas no chat do Escritório, em toda resposta, até resolver | O que a própria linha diz. No teste de robô, uma pessoa resolve o quadro na aba parada, e a tarefa continua no dia seguinte. |
+| A visita parou porque a caixa do teste abriu vazia (`caixa_do_teste_vazia`) | Duas linhas no chat do Escritório, até a visita voltar | Nada. A página do teste, que fica em outro servidor do Tribunal, não carregou. O Mac abre o portal de novo, uma vez, na primeira rodada do dia seguinte (Decisão 154, 23/12/2026). |
 | O arquivo ou a data da visita não subiu para a nuvem | Duas linhas no chat do Escritório, com o motivo | Nada, se for rede: a rodada seguinte tenta de novo. Quando o motivo se repete, rodar o envio à mão e ler o erro. |
 | A última visita completa ao site tem 2 dias ou mais | Linhas no chat do Escritório | Deixar o Mac ligado com o Safari aberto e conferir se a tarefa está carregada. |
 | A última visita que chegou à nuvem tem 3 dias ou mais | Um e-mail por fonte e por atraso, pela regra `arquivo_atrasado` | O mesmo do item acima. O e-mail traz o motivo, quando o Mac conseguiu contar. |

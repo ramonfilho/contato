@@ -11,6 +11,8 @@ import datetime
 import io
 import json
 import re
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -70,6 +72,7 @@ class Portal:
         self.ganchos, self.pac, self.full, self.ch = False, None, None, None
         self.pedidos, self.aberturas, self.leituras, self.baixados = [], 0, 0, []
         self.janela, self.ultimo_min = 77, "min=true"
+        self.vazia = False  # com o quadro na tela, True é a caixa em que a página do teste não carregou
 
     def gera(self, chave, corpo):
         self.arquivos[chave] = corpo
@@ -112,7 +115,7 @@ class Portal:
             q = self.quadro(self.leituras)
             return json.dumps({
                 "host": m.HOST, "hash": "#/public/jurisdicionado/download" if self.passo == "pacote" else "#/",
-                "carregando": False, "capt": 1 if q else 0, "aut": q, "rej": self.rejeitado,
+                "carregando": False, "capt": 1 if q else 0, "vazios": 1 if q and self.vazia else 0, "aut": q, "rej": self.rejeitado,
                 "cartao": self.passo == "entrada" and not q, "contratos": self.passo == "juris",
                 "municipio": self.passo == "form", "pacote": self.passo == "pacote",
                 "ano": self.ano if self.passo == "pacote" else None, "linhas": [], "ganchos": self.ganchos, "xhr": []})
@@ -267,6 +270,100 @@ def test_o_quadro_que_volta_no_meio_para_a_rodada_e_outro_dia_comeca_dali_sem_en
     assert aba.aberturas == 1 and casa.estado["ultima_visita"] == "2026-12-18"
     assert casa.fases()["2026 contrato"] == "mesmo"
     assert s3.mandados == [*enviado, *na_pasta("2026-12-18", *ANOS[1:]), VISITA]
+
+
+def parado_na_caixa_vazia(casa, **portal):
+    """O dia 23/12/2026: o portal abre, e a caixa fica vazia os 60 segundos."""
+    aba = Portal(quadro=lambda leitura: True, **portal)
+    aba.vazia = True
+    assert casa.roda(aba) == 1
+    assert casa.estado["situacao"] == "caixa_do_teste_vazia" and aba.aberturas == 1
+    return aba
+
+
+def test_a_caixa_vazia_nao_reabre_no_mesmo_dia_e_o_aviso_nao_pede_nada_ao_ramon(casa, s3):
+    aba = parado_na_caixa_vazia(casa)
+    texto = " ".join(casa.aviso["parada"]["linhas"])
+    assert "abriu vazia" in texto and "Não há teste para resolver" in texto and "resolver o quadro" not in texto
+    assert len(casa.aviso["parada"]["linhas"]) == 2, "a linha da carga que falhou, quando existe, ainda cabe ao lado"
+    assert "abriu vazia" in fonte_fechada.visita_no_s3(s3, BALDE, TCE)["motivo"], "o e-mail de atraso conta o motivo"
+    pedidos = len(aba.pedidos)
+    for _ in range(3):
+        assert casa.roda(aba) == 1
+    assert (aba.aberturas, len(aba.pedidos)) == (1, pedidos), "as outras rodadas do dia não tocam na aba"
+
+
+@pytest.mark.parametrize("situacao", ["caixa_do_teste_vazia", "parou_no_teste_de_robo"])
+def test_a_caixa_vazia_reabre_uma_vez_no_dia_seguinte_e_a_visita_segue(casa, situacao):
+    """O estado de 23/12/2026 foi gravado pelo programa antigo, com a situação do teste de robô, e também vale."""
+    aba = parado_na_caixa_vazia(casa, arquivos=cinco_anos())
+    m.grava_estado(m.pasta_base("venda"), {**casa.estado, "situacao": situacao})
+    aba.quadro = lambda leitura: aba.aberturas < 2  # o servidor do teste voltou, e a página nova passa sozinha
+    casa.passa()
+    assert casa.roda(aba) == 0
+    assert (aba.aberturas, casa.estado["situacao"], casa.estado["ultima_visita"]) == (2, "carga_boa", "2026-12-18")
+    assert casa.aviso["parada"] is None
+    assert casa.roda(aba) == 0 and aba.aberturas == 2
+
+
+def test_a_caixa_que_continua_vazia_abre_o_portal_uma_vez_por_dia_e_nunca_duas(casa):
+    aba = parado_na_caixa_vazia(casa)
+    for aberturas in (2, 3):
+        casa.passa()
+        for _ in range(4):  # as rodadas das 10:00, 13:00, 16:00 e 19:00
+            assert casa.roda(aba) == 1
+        assert aba.aberturas == aberturas
+    assert set(aba.pedidos) == {"TELA"}, "nada é clicado"
+
+
+def test_o_teste_que_aparece_na_caixa_e_de_uma_pessoa_e_a_rodada_nao_reabre(casa):
+    aba = parado_na_caixa_vazia(casa)
+    aba.vazia = False
+    casa.passa()
+    assert casa.roda(aba) == 1
+    assert (aba.aberturas, casa.estado["situacao"]) == (1, "parou_no_teste_de_robo")
+    assert "resolver o quadro" in " ".join(casa.aviso["parada"]["linhas"])
+    # Se a caixa esvazia depois da primeira rodada do dia, a abertura fica para a primeira do dia seguinte.
+    aba.vazia = True
+    assert casa.roda(aba) == 1
+    assert (aba.aberturas, casa.estado["situacao"]) == (1, "caixa_do_teste_vazia")
+    casa.passa()
+    assert casa.roda(aba) == 1 and aba.aberturas == 2
+
+
+def test_a_caixa_que_some_durante_a_espera_do_dia_seguinte_deixa_a_visita_comecar_dali(casa):
+    aba = parado_na_caixa_vazia(casa, arquivos=cinco_anos())
+    lidas = aba.leituras
+    aba.quadro = lambda leitura: leitura <= lidas + 1  # uma pessoa abriu a página pouco antes da rodada
+    casa.passa()
+    assert casa.roda(aba) == 0
+    assert aba.aberturas == 1 and casa.estado["ultima_visita"] == "2026-12-18"
+
+
+def test_a_janela_que_nasceu_na_rodada_ja_e_a_entrada_do_dia(casa, monkeypatch):
+    aba = parado_na_caixa_vazia(casa)
+    monkeypatch.setattr(m, "janela_de_trabalho", lambda: (78, True))
+    monkeypatch.setattr(m, "Aba", lambda janela: aba)
+    casa.passa()
+    assert casa.roda(None) == 1
+    assert aba.aberturas == 1 and casa.estado["rodada"]["entrada_dia"] == "2026-12-18"
+    assert casa.roda(None) == 1 and aba.aberturas == 1
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="sem node nesta máquina")
+@pytest.mark.parametrize("documento, vazia", [
+    ("{URL:'about:blank'}", True),   # a página do teste não carregou
+    ("null", False),                 # carregou, e o navegador não mostra a página de outro servidor
+    ("{URL:'https://x/erro'}", False)])
+def test_a_leitura_da_tela_separa_a_caixa_vazia_do_teste_carregado(documento, vazia):
+    pagina = ("var quadro={src:'https://arabiasaudita.tce.mg.gov.br:8443/TCEMG-proxy-web/login/captcha.jsf',"
+              f"contentDocument:{documento}}};var window={{}};var location={{host:'{m.HOST}',hash:'#/'}};"
+              "var document={title:'DADOS ABERTOS',body:{innerText:'AUTENTICANDO'},querySelector:function(){return null;},"
+              "querySelectorAll:function(s){return s==='iframe'?[quadro]:[];}};")
+    codigo = f"{pagina}console.log(eval({json.dumps(m.JS_TELA)}))"
+    saida = subprocess.run(["node", "-e", codigo], capture_output=True, text=True, timeout=30, check=True).stdout
+    tela = json.loads(saida)
+    assert tela["capt"] == 1 and m.quadro_na_tela(tela) and m.caixa_vazia(tela) is vazia
 
 
 def test_a_recusa_do_site_para_na_hora_e_trava_as_rodadas_ate_alguem_liberar(casa):
@@ -746,7 +843,8 @@ def test_o_conteudo_do_pacote_nao_depende_da_data_em_que_ele_foi_gerado(tmp_path
     assert outro[0] != velho[0]
 
 
-@pytest.mark.parametrize("situacao", ["parou_no_teste_de_robo", "recusa_do_site", "arquivo_cortado", "tela_mudada"])
+@pytest.mark.parametrize("situacao", ["parou_no_teste_de_robo", "caixa_do_teste_vazia", "recusa_do_site", "arquivo_cortado",
+                                      "tela_mudada"])
 def test_o_aviso_nunca_passa_de_3_linhas(situacao):
     assert 1 <= len(m.linhas_da_parada(situacao, "motivo", 77, "11/12/2026 21:00:00")) <= 3
     assert 1 <= len(m.linhas_do_atraso()) <= 3

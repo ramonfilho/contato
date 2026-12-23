@@ -11,7 +11,7 @@ Como se prova: tests/test_compras_para_escolher.py.
 São quatro operações da função do banco:
 1- pedido: o texto do pedido do processo (o que a secretaria escreveu em cada item, ou o título), o documento da vez, pela etapa, e o que já
    foi escolhido.
-2- candidatas: as 10 candidatas do juiz, com o que o cartão e a compra aberta mostram. Quem escolhe a primeira é o modelo barato, fora da
+2- candidatas: as 20 candidatas do juiz (Decisão 188), já sem as formas que não servem para a compra nova, com o que o cartão e a compra aberta mostram. Quem escolhe a primeira é o modelo barato, fora da
    rede privada, na tela.
 3- escolher: grava a escolha. Uma linha por escolha, sem apagar.
 4- modelo: a compra que o redator lê para um documento, ou o motivo de não haver.
@@ -40,7 +40,11 @@ PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
+CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
+SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
+# o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
+UNIDADE_SEM_SECRETARIA = re.compile(r"(unidade unica|(prefeitura( municipal)?|municipio)( de contagem)?( mg)?)?")
 
 
 class EntradaInvalida(ValueError):
@@ -83,7 +87,7 @@ def _documentos(con: db.Conexao, chaves: list[str]) -> dict[str, dict[str, int]]
 def _vigente(v: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | None:
     """A escolha que responde por este documento: a mais nova entre as da compra inteira e as que valem só para ele."""
     linha = v.execute(
-        "SELECT id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, objeto, orgao, escolhida_em FROM escolha_da_compra_parecida "
+        "SELECT id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, objeto, orgao, texto_buscado, escolhida_em FROM escolha_da_compra_parecida "
         "WHERE processo_id = %s AND (vale_para = 'compra' OR tipo = %s) ORDER BY id DESC LIMIT 1", (processo_id, tipo)).fetchone()
     return dict(linha) if linha else None
 
@@ -153,23 +157,46 @@ def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | No
             "texto": ("; ".join(itens) or p["titulo"])[:TAMANHO_DO_TEXTO[1]], "estado": _estado(con, vigente, da_vez, forma)}
 
 
+def _cadastro_de_secretarias(con: db.Conexao, prefeitura_id: int) -> list[dict[str, Any]]:
+    """Todas as secretarias da prefeitura. A regra de acesso por linha não devolve nenhuma sem dizer quem lê, e ao servidor de secretaria só
+    devolve a dele. Por isso a leitura se diz da carga (migração 0008), e só dentro desta transação, que não escreve."""
+    con.execute("BEGIN READ ONLY")
+    try:
+        con.execute("SELECT set_config('app.papel', 'carga', true)")
+        return [{"slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
+                for l in con.execute("SELECT slug, nome, apelidos FROM secretaria WHERE prefeitura_id = %s", (prefeitura_id,)).fetchall()]
+    finally:
+        con.execute("ROLLBACK")
+
+
+def _nome_da_secretaria(unidade: str | None, dona: dict[str, Any] | None) -> str:
+    """O nome do cadastro, a unidade como o portal a escreveu, ou o aviso de que o portal não diz a secretaria."""
+    if dona:
+        return dona["nome"]
+    return SECRETARIA_NAO_INFORMADA if UNIDADE_SEM_SECRETARIA.fullmatch(plano_pdf.normalizar(unidade)) else unidade
+
+
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
-               secretaria: str | None = None) -> dict[str, Any]:
-    """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `secretaria` é o slug de quem pede: cada compra
-    volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu) e se é a mesma (Decisão 145)."""
+               secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
+    """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
+    para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
+    volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
+    SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183)."""
     _tipo(tipo)
+    _forma(forma)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
-    if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if usuario is None:
         raise EntradaInvalida("usuario fora do cadastro")
-    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido)
+    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA,
+                                                   serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
     linhas = [k for c in lista for k in c["linhas_da_mesma_compra"]]
     ficha = {l["chave_origem"]: dict(l) for l in con.execute(
         "SELECT chave_origem, cnpj_orgao, objeto, orgao, unidade, numero_da_compra, ano_da_compra, processo, modalidade, modalidade_nome, registro_preco, "
         "amparo_legal, valor_estimado, valor_final, situacao, left(publicada_em, 10) AS publicada_em, link_do_portal "
         "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
     documentos = _documentos(con, linhas)
-    cadastro = [{"slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
-                for l in con.execute("SELECT slug, nome, apelidos FROM secretaria").fetchall()]
+    cadastro = _cadastro_de_secretarias(con, usuario.prefeitura_id)
     comeco = {l["chave_compra"]: l["comeco"] for l in con.execute(
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
@@ -196,7 +223,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         f.pop("chave_origem")
         f["publicacoes"] = len(c["linhas_da_mesma_compra"])
         dona = plano_pdf.no_cadastro(f["unidade"], cadastro)
-        f.update(secretaria=dona["nome"] if dona else f["unidade"], mesma_secretaria=bool(dona and dona["slug"] == secretaria))
+        f.update(secretaria=_nome_da_secretaria(f["unidade"], dona), mesma_secretaria=bool(dona and dona["slug"] == secretaria))
         saida.append({**c, "objeto_para_o_juiz": c["objeto"], **f, "documentos": juntos,
                       "comeco": comeco.get(c["chave_compra"])})
     return {"tipo": tipo, "objeto": objeto, "candidatas": saida}

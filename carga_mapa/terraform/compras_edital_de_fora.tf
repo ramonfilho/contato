@@ -1,11 +1,13 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
-# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de dois pedidos: edital_de_fora.sugerir (o objeto) e edital_de_fora.texto (a chave).
-# O que acontece: no primeiro, a função pergunta à contato-venda-banco as compras parecidas de outros órgãos, o Haiku escolhe uma das 10
+# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de três pedidos: edital_de_fora.sugerir (o objeto), edital_de_fora.adiantar (as 3 chaves) e
+# edital_de_fora.texto (a chave).
+# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 10
 # primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
-# o texto na mesma resposta (contato/entrega_do_edital_de_fora.py).
+# o texto na mesma resposta (contato/entrega_do_edital_de_fora.py). O adiantar baixa antes do clique e
+# guarda por 1 dia numa pasta do balde de dados.
 # Saída: a função carga-mapa-compras-edital-de-fora, o papel e o grupo de log. Ela fica FORA da rede privada, porque fala com o portal e com
-# a API da Anthropic. Não tem endereço público, relógio nem segredo próprio, e não grava em banco: só responde a quem a chama pela API da
-# Lambda com permissão do IAM. Parada, não custa nada.
+# a API da Anthropic. Não tem endereço público nem segredo próprio, um relógio a chama a cada 5 minutos só para ela ficar acordada, e não grava em banco (os textos ficam 1 dia numa pasta do balde de dados): só responde a quem a chama pela API da
+# Lambda com permissão do IAM. O toque custa cerca de US$ 0,01 por mês, e o alarme de erro US$ 0,10.
 
 locals {
   nome_compras_edital_de_fora = "${var.prefixo}-compras-edital-de-fora"
@@ -15,6 +17,18 @@ variable "pacote_edital_zip" {
   description = "O caminho do zip da entrega do edital de outro órgão (scripts/aws/montar_pacote_lambda.sh edital), visto da pasta em que o terraform roda. O zip precisa existir antes do plano."
   type        = string
   default     = "../../dist/contato_lambda_edital_arm64.zip"
+}
+
+variable "busca_de_fora_no_arquivo" {
+  description = "A busca de compras de outros órgãos lê o arquivo do dia (contato/indice_de_fora.py) em vez do banco da captação. Só liga depois de a tarefa indice_de_fora ter montado o primeiro arquivo: sem ele a função responde busca_falhou. Ligada pelas Decisões 155 e 164 (23/12/2026)."
+  type        = bool
+  default     = true
+}
+
+variable "toque_do_edital_de_fora_ligado" {
+  description = "Cria um relógio que chama a função a cada 5 minutos, para a primeira busca não esperar a partida fria. Desligado, o relógio não existe. Ligado pela Decisão 164 (23/12/2026)."
+  type        = bool
+  default     = true
 }
 
 data "aws_iam_policy_document" "compras_edital_de_fora" {
@@ -27,6 +41,34 @@ data "aws_iam_policy_document" "compras_edital_de_fora" {
     sid       = "ChamaABuscaNosOutrosOrgaos"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${var.funcao_banco}"]
+  }
+  # O arquivo da busca (contato/indice_de_fora.py), que a tarefa indice_de_fora do fluxo das 06:00 monta: só leitura.
+  statement {
+    sid       = "LeOArquivoDaBusca"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/indice_de_fora/*"]
+  }
+  # O depósito de 1 dia: só a pasta textos_de_fora/ do balde de dados. Apagar, só o arquivo da vez.
+  statement {
+    sid       = "TextosDeUmDia"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/textos_de_fora/*"]
+  }
+  statement {
+    sid       = "SoltaAVez"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/textos_de_fora/vez.json"]
+  }
+  # Sem poder listar, o S3 responde acesso negado, e não ausente, para o texto que ainda não foi baixado.
+  statement {
+    sid       = "SabeOQueFaltaNaPasta"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.dados.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["textos_de_fora/*"]
+    }
   }
   # O juiz é o mesmo da tela (contato/juiz_da_base_de_leitura.py), com o mesmo parâmetro cifrado. O Terraform só passa o nome.
   statement {
@@ -68,12 +110,22 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
   environment {
     variables = {
       CONTATO_ENTREGA_FUNCAO_DA_BUSCA = var.funcao_banco
+      CONTATO_ENTREGA_BALDE           = aws_s3_bucket.dados.bucket
+      # com o balde a busca lê o arquivo, e vazio ela volta a perguntar à função do banco
+      CONTATO_ENTREGA_BALDE_DO_INDICE = var.busca_de_fora_no_arquivo ? aws_s3_bucket.dados.bucket : ""
       # o nome do parâmetro da chave do juiz, nunca o valor
       CONTATO_ENTREGA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
     }
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_edital_de_fora, aws_iam_role_policy.compras_edital_de_fora]
+}
+
+# A preparação perde a validade em 60 s e nunca é repetida: com as 10 vagas da conta ocupadas ela desiste, e o clique baixa na hora.
+resource "aws_lambda_function_event_invoke_config" "compras_edital_de_fora" {
+  function_name                = aws_lambda_function.compras_edital_de_fora.function_name
+  maximum_event_age_in_seconds = 60
+  maximum_retry_attempts       = 0
 }
 
 # A tela (a página das 3 compras) chama as duas operações desta função, e só esta função.
@@ -89,4 +141,63 @@ resource "aws_iam_role_policy" "compras_tela_chama_o_edital_de_fora" {
       Resource = aws_lambda_function.compras_edital_de_fora.arn
     }]
   })
+}
+
+# O toque que mantém a função acordada, com o arquivo da busca já aberto. Ele segura um ambiente só: com a função ocupada
+# por outra chamada (o adiantar leva uns 22 s), a busca seguinte ainda pega a partida fria.
+resource "aws_iam_role_policy" "compras_relogio_toca_o_edital_de_fora" {
+  count = var.toque_do_edital_de_fora_ligado ? 1 : 0
+  name  = "toca-a-entrega-do-edital-de-fora"
+  role  = aws_iam_role.compras_relogio.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_function.compras_edital_de_fora.arn
+    }]
+  })
+}
+
+resource "aws_scheduler_schedule" "compras_toque_do_edital_de_fora" {
+  count               = var.toque_do_edital_de_fora_ligado ? 1 : 0
+  name                = "${var.prefixo}-compras-toque-edital-de-fora"
+  description         = "Toque a cada 5 minutos na função das 3 compras de outros órgãos: abre o arquivo da busca e responde, sem buscar"
+  schedule_expression = "rate(5 minutes)"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.compras_edital_de_fora.arn
+    role_arn = aws_iam_role.compras_relogio.arn
+    input    = jsonencode({ toque = "edital_de_fora" })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.compras_relogio_toca_o_edital_de_fora]
+}
+
+# Toda função que um relógio chama tem alarme de erro (Decisão 80, tests/test_alarmes.py). Este nasce junto com o toque, a US$ 0,10 por mês.
+resource "aws_cloudwatch_metric_alarm" "compras_edital_de_fora_com_erro" {
+  count               = var.toque_do_edital_de_fora_ligado ? 1 : 0
+  alarm_name          = "${local.nome_compras_edital_de_fora}-erro"
+  alarm_description   = "A função das 3 compras de outros órgãos terminou com erro. O motivo está no registro dela."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    FunctionName = aws_lambda_function.compras_edital_de_fora.function_name
+  }
 }
