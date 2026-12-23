@@ -601,10 +601,12 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
               for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]]
     de_fora = [f"{c['tipo']} {c['numero']}/{c['ano'] or '?'}" for c in rel["citadas_fora_da_base"] if not c["decreto_de_contagem"]]
     compras = [f"decreto {x['numero']}/{x['ano']} ({x['ementa'][:120]})" for x in rel["decretos_de_compras_novos"]]
+    da_camara = [e["motivo"] for e in excecoes if e["tipo"] in ("artigo_mudou_sem_nota_de_lei", "artigo_sumiu_da_camara")]
     rel["aviso"] = ([f"varredura dos decretos parou: {rel['bloqueio']}"] if rel["bloqueio"] else []) + (
         [f"releitura das normas federais parou: {rel['bloqueio_da_camara']}"] if rel["bloqueio_da_camara"] else []) + (
         ["a Câmara mudou os dados da norma sem publicar o texto atualizado, conferir: " + ", ".join(rel["dados_da_norma_mudaram"])]
         if rel["dados_da_norma_mudaram"] else []) + (
+        ["Lei 14.133 na Câmara, conferir: " + " | ".join(da_camara[:5])] if da_camara else []) + (
         [f"{len(compras)} decretos novos de compras entraram na base: " + " | ".join(compras[:5])] if compras else []) + (
         [f"{len(faltam)} decretos de Contagem citados e fora da base: " + " | ".join(faltam[:5])] if faltam else []) + (
         [f"{len(de_fora)} normas de fora citadas e fora da base: " + ", ".join(de_fora[:10])] if de_fora and aviso_de_norma_de_fora else [])

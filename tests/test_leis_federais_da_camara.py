@@ -5,6 +5,7 @@ varredura. Nenhum teste abre a internet nem a AWS."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections import Counter
 
@@ -22,6 +23,8 @@ FEDERAIS = {("lei", 8666, 1993): 128, ("lei", 10520, 2002): 13, ("lei", 12462, 2
 DEZ = ("lei", 10520, 2002)
 QUATORZE = ("lei", 14133, 2021)
 DECRETO = ("decreto", 10818, 2021)
+NOVA = "Art. 2º Dois, com redação nova. (Artigo com redação dada pela Lei nº 99.999, de 1/12/2026)"
+NOVO = "Art. 2º-A Novo. (Artigo acrescido pela Lei nº 99.999, de 1/12/2026)"
 
 
 def _registros() -> list[dict]:
@@ -124,20 +127,45 @@ def test_a_releitura_le_as_federais_e_sem_mudanca_nao_grava_nada(tmp_path):
 @pytest.mark.parametrize("gravar", [True, False])
 def test_artigo_da_14133_que_muda_na_camara_troca_o_texto_e_o_novo_entra(tmp_path, gravar):
     raiz = pasta_com_as_federais(tmp_path)
-    paginas = {**paginas_do_portal(), **paginas_da_camara("Art. 2º Dois, com redação nova.</p><p>Art. 2º-A Novo.")}
+    paginas = {**paginas_do_portal(), **paginas_da_camara(f"{NOVA}</p><p>{NOVO}")}
     rel = na.varrer(raiz, cliente(paginas), hoje="2026-12-23", gravar=gravar)
     assert [m["artigos_mudados"] for m in rel["mudados"] if m["arquivo"] == "lei_14133_2021.md"] == [["2", "2-A"]]
     assert "lei 14133/2021" in rel["registros"]["normas_tocadas"]
     lei = [(r["artigo"], r["texto"], r["arquivo_origem"]) for r in normas_corte.cortar_a_pasta(raiz)[0] if r["numero"] == 14133]
     if gravar:
         assert lei == [("1", "Art. 1 Lei um.", normas_corte.LEI["arquivo"]),
-                       ("2", "Art. 2º Dois, com redação nova.", normas_corte.LEI_NA_CAMARA),
-                       ("2-A", "Art. 2º-A Novo.", normas_corte.LEI_NA_CAMARA)]
+                       ("2", NOVA, normas_corte.LEI_NA_CAMARA),
+                       ("2-A", NOVO, normas_corte.LEI_NA_CAMARA)]
         assert (raiz / "leis_federais" / "anteriores" / "lei_14133_2021_ate_2026-12-23.md").exists()
         de_novo = na.varrer(raiz, cliente(paginas), hoje="2026-12-24")
         assert "lei 14133/2021" not in de_novo["registros"]["normas_tocadas"]
     else:
         assert [x[1] for x in lei] == ["Art. 1 Lei um.", "Art. 2 Lei dois."]
+
+
+@pytest.mark.parametrize(("texto", "avisa"), [("Art. 2º  dois ; (Vide Decreto nº 9, de 2026)", False), ("Art. 2º Três.", True)])
+def test_diferenca_de_forma_ou_sem_nota_de_lei_nao_troca_a_14133(tmp_path, texto, avisa):
+    raiz = pasta_com_as_federais(tmp_path)
+    rel = na.varrer(raiz, cliente({**paginas_do_portal(), **paginas_da_camara(texto)}), hoje="2026-12-23")
+    assert "lei 14133/2021" not in rel["registros"]["normas_tocadas"]
+    assert any("Lei 14.133 na Câmara, conferir: o art. 2 mudou" in a for a in rel["aviso"]) is avisa
+
+
+def test_o_conteudo_da_14133_na_camara_esta_todo_no_texto_guardado():
+    """Linha a linha, sem as notas. O Planalto escreve "Regulamento" e "Vigência" soltos no fim da linha, e a Câmara repete o "§ 4º" do
+    art. 121. Fora isso, tudo o que a Câmara dá como em vigor em 23/12/2026 está no texto guardado."""
+    def conteudo(linha: str) -> str:
+        linha = re.sub(r"(?:\s*\(?\b(?:Regulamento|Vigência)\b\)?)+$", "", re.sub(r"\(Vide [^()]*\)(?:\s*Vigência)?", "", linha).strip())
+        return normas_corte.conteudo_sem_forma(linha.replace("§ 4º § 4º", "§ 4º"))
+
+    guardado: dict[str, set[str]] = {}
+    for r in _registros():
+        if r["numero"] == 14133:
+            guardado.setdefault(r["artigo"], set()).update(conteudo(x) for x in r["texto"].split("\n"))
+    linhas, _ = normas_corte.linhas_do_md((SEMENTE / normas_corte.LEI_NA_CAMARA).read_text(encoding="utf-8"))
+    fora = [(r["artigo"], x[:40]) for r in normas_corte.cortar(linhas)[0] for x in r["linhas"]
+            if conteudo(x) not in guardado[r["artigo"]]]
+    assert fora == []
 
 
 def test_a_recusa_da_camara_avisa_e_nao_desfaz_a_varredura_de_contagem(tmp_path):

@@ -297,9 +297,24 @@ def arquivos_federais(raiz: str | Path) -> list[Path]:
     return arquivos_das_normas(Path(raiz) / PASTA_FEDERAL)
 
 
+# A nota de quem alterou o trecho, como a Câmara escreve: "(Parágrafo com redação dada pela Lei nº 14.770, de 22/12/2023)".
+_NOTA_DE_ALTERACAO = re.compile(r"\([^()]*\bpel[oa] (?:Lei|Medida Provisória|Emenda)\b[^()]*\)", re.I)
+# As outras notas da página, que não são texto da lei: "(Vide Decreto nº 12.807, de 29/12/2025)", "(Regulamento)", "(Vigência)", a do
+# parágrafo vetado e mantido pelo Congresso, e a do trecho vetado ("(VETADO na Lei nº 15.210...)" vale o mesmo que "(VETADO)").
+_OUTRA_NOTA = re.compile(r"\((?:Vide|Regulamento|Vigência|Promulgação|(?:Parágrafo|Inciso|Alínea|Artigo) vetad)[^()]*\)", re.I)
+_VETADO_NA_LEI = re.compile(r"\(VETADO\b[^()]*\)", re.I)
+
+
+def conteudo_sem_forma(texto: str) -> str:
+    """O texto sem as notas de alteração, a pontuação, os espaços e a caixa: o que sobra igual é diferença só de forma."""
+    sem_nota = _OUTRA_NOTA.sub(" ", _NOTA_DE_ALTERACAO.sub(" ", _VETADO_NA_LEI.sub(" vetado ", texto))).lower().replace("º", "").replace("°", "").replace("ª", "")
+    return re.sub(r"[\W_]+", "", sem_nota)
+
+
 def _pela_camara(raiz: Path, lei: dict, registros: list[dict]) -> tuple[list[dict], list[dict]]:
-    """Os registros da Lei 14.133 com a redação da Câmara nos artigos que mudaram depois da conferência de 23/12/2026. O artigo que mudou
-    troca o texto da última versão guardada, e a gravação no banco guarda o texto anterior com as datas. O artigo novo entra depois do que
+    """Os registros da Lei 14.133 com a redação da Câmara nos artigos que uma lei mudou depois da conferência de 23/12/2026. Diferença só
+    de forma (espaço, pontuação, caixa) não muda nada. Diferença de conteúdo sem nota nova de lei que alterou também não muda o texto
+    guardado e vira exceção, que a varredura leva ao aviso. O artigo que uma lei mudou troca o texto da última versão guardada, e a gravação no banco guarda o texto anterior com as datas. O artigo novo entra depois do que
     vem antes dele na página. O artigo que sumiu da página fica como está e vira exceção."""
     agora, referencia = raiz / LEI_NA_CAMARA, raiz / LEI_NA_CAMARA_REFERENCIA
     if not (agora.exists() and referencia.exists()):
@@ -312,7 +327,15 @@ def _pela_camara(raiz: Path, lei: dict, registros: list[dict]) -> tuple[list[dic
     novos, velhos = artigos(agora), artigos(referencia)
     saida, excecoes, anterior = list(registros), [], None
     for artigo, novo in novos.items():
-        if artigo not in velhos or _sem_espaco(novo["texto"]) != _sem_espaco(velhos[artigo]["texto"]):
+        velho = velhos[artigo]["texto"] if artigo in velhos else ""
+        if conteudo_sem_forma(novo["texto"]) != conteudo_sem_forma(velho):
+            if not {_sem_espaco(x) for x in _NOTA_DE_ALTERACAO.findall(novo["texto"])} - {
+                    _sem_espaco(x) for x in _NOTA_DE_ALTERACAO.findall(velho)}:
+                excecoes.append({"tipo": "artigo_mudou_sem_nota_de_lei", "linha": novo["texto"][:120], "anexada_ao_artigo": None,
+                                 "motivo": f"o art. {artigo} mudou na página da Câmara sem nota nova de lei que o alterou, e o texto "
+                                           "guardado ficou como estava"})
+                anterior = artigo
+                continue
             posicoes = [i for i, r in enumerate(saida) if r["artigo"] == artigo]
             if posicoes:
                 saida[posicoes[-1]] = novo

@@ -9,7 +9,8 @@
 - `contato/normas_corte.py`: os arquivos federais entram no corte por último, com esfera `federal`. A linha "Arts. 89 a 99. (Revogados
   pela Lei...)" vira um registro por artigo. O artigo que tem só o caput vetado deixa de contar como vetado.
 - A Lei 14.133 entra na releitura mensal pela página da Câmara. O texto guardado continua sendo o do Planalto, que traz as redações
-  antigas. O artigo que mudar na Câmara depois da conferência de 23/12/2026 troca o texto em vigor, e o anterior fica guardado com as datas.
+  antigas. Diferença só de forma ou de nota não muda nada. O artigo cujo conteúdo muda na Câmara com nota nova de lei que o alterou troca
+  o texto em vigor, e o anterior fica guardado com as datas. Conteúdo que muda sem essa nota vira aviso, e o texto guardado fica.
 - `contato/normas_atualizacao.py`: a varredura relê as 7 páginas federais depois das de Contagem. A recusa da Câmara vira aviso e não
   desfaz a parte de Contagem. `contato/atualizacao_da_noite.py` copia a pasta da semente para o estado que ainda não a tem.
 - `contato/normas_por_artigo.py`: a situação dos artigos federais sai do art. 193 da Lei 14.133 (as Leis 8.666 e 10.520, revogadas
