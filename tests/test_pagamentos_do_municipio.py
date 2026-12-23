@@ -32,8 +32,10 @@ def csv_do(texto: str, mes: str) -> str:
 class Livewire:
     """O portal de mentira: abre a página, aceita 'pesquisar' e entrega o CSV em 'exportarCsv'. Guarda o que recebeu."""
 
-    def __init__(self, csv_do_mes: str = CSV, recusa_na_pagina: int | None = None, desafio: bool = False) -> None:
+    def __init__(self, csv_do_mes: str = CSV, recusa_na_pagina: int | None = None, desafio: bool = False,
+                 total: int | str | None = None) -> None:
         self.csv, self.recusa, self.desafio = csv_do_mes, recusa_na_pagina, desafio
+        self.total = len(csv_do_mes.splitlines()) - 1 if total is None else total  # o que a tela da pesquisa diz que achou
         self.pedidos: list = []
         self.mes = "01/2025"
         self.snapshot = json.dumps({"data": {"anoPagementoDespesa": None}, "memo": {"name": "pagamentos"}})
@@ -55,7 +57,8 @@ class Livewire:
         if chamada == "pesquisar":
             ano, mes, _ = componente["updates"]["dataInicialPagementoDespesa"].split("-")
             self.mes = f"{mes}/{ano}"
-            return json.dumps({"components": [{"snapshot": '{"depois":"pesquisar"}', "effects": {"html": "ok"}}]}).encode()
+            return json.dumps({"components": [{"snapshot": '{"depois":"pesquisar"}', "effects": {"html": (
+                f"<p>Mostrando <span>1</span> até <span>10</span> de <span>{self.total}</span> resultados</p>")}}]}).encode()
         assert componente["snapshot"] == '{"depois":"pesquisar"}'
         return json.dumps({"components": [{"snapshot": "{}", "effects": {"download": {
             "content": base64.b64encode(csv_do(self.csv, self.mes).encode()).decode()}}}]}).encode()
@@ -367,14 +370,119 @@ def test_o_que_o_banco_guardou_por_mes_sai_em_paginas_so_de_leitura(pedir):
     assert [(l["mes"], l["pagamentos"], l["valor_centavos"]) for l in linhas if l["credor"] == "CAMARA MUNICIPAL DE CONTAGEM"] == [(11, 1, 753785013), (12, 1, 753785013)]
 
 
-def test_a_linha_que_o_portal_mistura_de_outro_mes_nao_entra_na_soma(pedir):
+CABECALHO = CSV.splitlines()[0]
+INSS, PREFEITURA = "INSS - INSTITUTO NACIONAL DO SEGURO SOCIAL", "PREFEITURA MUNICIPAL DE CONTAGEM"
+CONPREVI, MGS = "CONPREVI-FUNDO PREVIDENCIÁRIO SERVIDORES  MUNIC. CONTAGEM", "MGS MINAS GERAIS ADMINISTRAÇÃO E SERVIÇOS SA"
+
+
+def linha(credor, nap, data, valor, liberacao) -> str:
+    return f'"{credor}","{nap}","4","Despesa Extraorçamentária","{data}","01500000","{data}","R${valor}","R$0,00","{liberacao}"'
+
+
+def arquivo(*linhas) -> str:
+    return "\n".join([CABECALHO, *linhas]) + "\n"
+
+
+# Os dois casos de 23/12/2026, com as linhas como o portal publica. Outubro: os 5 pagamentos que entraram duas vezes (R$ 2.860.733,75).
+OUTUBRO = [linha(CONPREVI, "33138", "01/10/2026", "1.794.179,21", "05/10/2026"), linha(MGS, "33437", "05/10/2026", "538.629,34", "07/10/2026"),
+           linha(MGS, "33447", "05/10/2026", "400.679,00", "07/10/2026"), linha(INSS, "33440", "05/10/2026", "72.967,03", "19/10/2026"),
+           linha(INSS, "33448", "05/10/2026", "54.279,17", "19/10/2026")]
+# Abril: duas linhas certas do mês e as 5 de dezembro de 2025, sem data de liberação, que somaram R$ 15.385,14 a mais.
+ABRIL = [linha(PREFEITURA, "2177", "23/01/2026", "5.094,77", "10/04/2026"), linha(PREFEITURA, "2179", "23/01/2026", "1.222,74", "10/04/2026")]
+DE_DEZEMBRO = [linha(INSS, "44382", "11/12/2025", "9.533,66", ""), linha(PREFEITURA, "45312", "15/12/2025", "800,90", ""),
+               linha(PREFEITURA, "45314", "15/12/2025", "1.922,16", ""), linha(PREFEITURA, "45322", "15/12/2025", "1.319,21", ""),
+               linha(PREFEITURA, "45324", "15/12/2025", "1.809,21", "")]
+
+
+def ler(pedir, ano, mes, linhas, total=None):
+    p, servidor, pausas = portal(csv_do_mes=arquivo(*linhas), total=total)
+    return pm.ler_e_gravar(p, pedir, HOJE, meses=[(ano, mes)]), servidor, pausas
+
+
+def guardado(pedir) -> dict:
+    return {l["credor"]: (l["pagamentos"], l["valor_centavos"]) for l in pedir("leitura.pagina", {"conjunto": "pagamentos_a_credor"})["linhas"]}
+
+
+def test_o_mes_com_linha_de_outro_mes_e_pedido_de_novo_e_nao_e_gravado(pedir):
     """Em 18/12/2026 o arquivo de agosto de 2025 trouxe a parcela da Câmara de agosto de 2026 (NAP 27468), e o banco somou uma a mais."""
-    cabecalho = CSV.splitlines()[0]
-    linha = '"CAMARA MUNICIPAL DE CONTAGEM","{}","4","Despesa Extraorçamentária","{}","01500000","{}","R${}","R$0,00","{}"'
-    csv = "\n".join([cabecalho, linha.format("26079", "05/08/2025", "05/08/2025", "7.537.850,13", "05/08/2025"),
-                     linha.format("27468", "16/08/2026", "16/08/2026", "8.448.679,37", "19/08/2026"),
-                     linha.format("30001", "20/08/2025", "20/08/2025", "1,00", ""), linha.format("30002", "20/09/2025", "20/09/2025", "2,00", "")])
-    r = pm.ler_e_gravar(portal(csv_do_mes=csv)[0], pedir, HOJE, meses=[(2025, 8)])
-    assert r["meses"][0]["de_outro_mes"] == 2 and r["meses"][0]["linhas"] == 2
-    guardado = pedir("leitura.pagina", {"conjunto": "pagamentos_a_credor"})["linhas"]
-    assert [(l["credor"], l["pagamentos"], l["valor_centavos"], l["naps"]) for l in guardado] == [("CAMARA MUNICIPAL DE CONTAGEM", 2, 753785113, "26079,30001")]
+    camara = "CAMARA MUNICIPAL DE CONTAGEM"
+    certa = [linha(camara, "26079", "05/08/2025", "7.537.850,13", "05/08/2025"), linha(camara, "30001", "20/08/2025", "1,00", "")]
+    ler(pedir, 2025, 8, certa)
+    antes = guardado(pedir)
+    assert antes == {camara: (2, 753785113)}
+    for errada in (linha(camara, "27468", "16/08/2026", "8.448.679,37", "19/08/2026"), linha(camara, "30002", "20/09/2025", "2,00", "")):
+        r, servidor, pausas = ler(pedir, 2025, 8, [*certa, errada])
+        assert not r["completo"] and r["meses"] == [] and r["misturados"] == ["2025-08"] and guardado(pedir) == antes
+        assert "1 linha(s) que nao sao do mes, entre 3, em 3 tentativa(s), e o mes nao foi gravado" in r["pendentes"][0]
+        assert len(servidor.pedidos) == 9 and [x for x in pausas if x > 3] == list(pm.ESPERAS_S)
+
+
+def test_o_arquivo_que_vem_limpo_na_segunda_leitura_e_gravado_sem_alarme(pedir):
+    class Alterna(PortalQueCai):
+        def ler_mes(self, ano, mes):
+            self.pedidos.append((ano, mes))
+            return csv_do(CSV, "06/2026" if len(self.pedidos) == 1 else f"{mes:02d}/{ano}")
+    p = Alterna({})
+    r = _rodar(p, pedir)
+    assert r["completo"] and r["misturados"] == [] and len(r["meses"]) == 2 and p.pausas == [pm.ESPERAS_S[0]]
+
+
+@pytest.mark.parametrize("total", [5, 10])  # o total da tela sem as repetidas, ou com elas
+def test_outubro_de_2026_o_pagamento_repetido_conta_uma_vez_so(pedir, total):
+    ler(pedir, 2026, 10, OUTUBRO)
+    certo = guardado(pedir)
+    assert certo == {CONPREVI: (1, 179417921), MGS: (2, 93930834), INSS: (2, 12724620)}
+    r, _, _ = ler(pedir, 2026, 10, OUTUBRO + OUTUBRO, total=total)
+    assert r["completo"] and r["meses"][0]["repetidas"] == 5 and r["meses"][0]["linhas"] == 5 and guardado(pedir) == certo
+
+
+def test_o_mesmo_numero_em_outro_ano_ou_de_outro_credor_nao_e_repeticao_e_dois_valores_recusam_o_mes(pedir):
+    outras = [linha(INSS, "33440", "05/10/2025", "1,00", "19/10/2026"), linha(MGS, "33440", "05/10/2026", "2,00", "19/10/2026")]
+    r, _, _ = ler(pedir, 2026, 10, OUTUBRO + outras)
+    assert r["completo"] and r["meses"][0]["repetidas"] == 0 and guardado(pedir)[INSS] == (3, 12724720)
+    antes = guardado(pedir)
+    r, _, _ = ler(pedir, 2026, 10, [*OUTUBRO, linha(INSS, "33440", "05/10/2026", "9,99", "19/10/2026")])
+    assert r["misturados"] == ["2026-10"] and "valores diferentes" in r["pendentes"][0] and guardado(pedir) == antes
+
+
+def test_abril_de_2026_as_linhas_de_dezembro_nao_fecham_com_o_total_do_portal(pedir):
+    ler(pedir, 2026, 4, ABRIL)
+    certo = guardado(pedir)
+    assert certo == {PREFEITURA: (2, 631751)}
+    r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO, total=2)
+    assert r["misturados"] == ["2026-04"] and "mostra 2 resultados e o arquivo trouxe 7 linhas" in r["pendentes"][0] and guardado(pedir) == certo
+
+
+def test_a_regra_da_decisao_170_esta_desligada_e_ligada_recusa_as_linhas_de_abril(pedir, monkeypatch):
+    """Se o total da tela vier misturado também, só a regra que espera a Decisão 170 pega as 5 linhas."""
+    assert pm.RECUSAR_SEM_LIBERACAO_ANTIGA is False
+    r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO)
+    assert r["completo"] and r["meses"][0]["sem_liberacao_antigas"] == 5 and guardado(pedir) == {INSS: (1, 953366), PREFEITURA: (6, 1216899)}
+    ler(pedir, 2026, 4, ABRIL)
+    monkeypatch.setattr(pm, "RECUSAR_SEM_LIBERACAO_ANTIGA", True)
+    antes = guardado(pedir)
+    r, _, _ = ler(pedir, 2026, 4, ABRIL + DE_DEZEMBRO)
+    assert r["misturados"] == ["2026-04"] and "5 linha(s)" in r["pendentes"][0] and guardado(pedir) == antes
+    do_mes_anterior = linha(PREFEITURA, "9001", "31/03/2026", "1,00", "")
+    r, _, _ = ler(pedir, 2026, 4, [*ABRIL, do_mes_anterior])
+    assert r["completo"] and guardado(pedir)[PREFEITURA] == (3, 631851)  # um mês de atraso continua entrando
+
+
+def test_o_total_que_sumiu_da_tela_para_a_leitura_e_o_mes_de_uma_pagina_passa():
+    muitas = arquivo(*[linha(PREFEITURA, str(n), "10/04/2026", "1,00", "10/04/2026") for n in range(11)])
+    with pytest.raises(pm.PortalRecusou, match="sem o total"):
+        pm.conferir_total("<p>ok</p>", muitas)
+    pm.conferir_total("<p>ok</p>", arquivo(*ABRIL))
+    pm.conferir_total("Mostrando 1 até 10 de 11 resultados", muitas)
+    with pytest.raises(pm.MesMisturado, match="1200 resultados"):
+        pm.conferir_total("Mostrando 1 até 10 de 1.200 resultados", muitas)
+
+
+def test_o_mes_misturado_acende_o_alarme_tambem_na_leitura_do_passado(monkeypatch):
+    from contato.lambdas import compras_leitor as lambda_leitor
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: lambda op, argumentos: {"pegou": True, "dono": "x"})
+    monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente, pedir: cliente)
+    monkeypatch.setattr(compras_leitor, "rodar", lambda *a, **k: {"completo": False, "misturados": ["2026-04"], "pendentes": ["2026-04: misturado"]})
+    for evento in ({"op": "pagamentos.ler"}, {"op": "pagamentos.ler", "desde": "2025-01"}):
+        with pytest.raises(RuntimeError, match="pela metade.*2026-04"):
+            lambda_leitor.handler(evento)
