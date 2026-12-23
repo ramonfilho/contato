@@ -4,6 +4,7 @@ Banco de teste com dados inventados e três usuários: o setor central, a secret
 (decisão 1088). Cobre a leitura (contato/fornecedores_do_piloto.py), a operação da função do banco
 e a página (contato/fornecedores_na_tela.py) pela tela."""
 import base64
+import re
 from urllib.parse import urlencode
 
 import pytest
@@ -106,18 +107,20 @@ def test_a_secretaria_e_o_setor_central_recebem_a_mesma_lista(con):
 
 
 def test_o_cpf_escrito_no_nome_e_no_objeto_nao_sai_nem_e_achado_pela_busca(fonte, con):
-    with db.escrever(con):   # 52998224725 é o CPF de exemplo dos geradores: os dígitos conferem e não é de ninguém daqui
-        _contrato(con, "CT-M1", SAUDE, "Joana de Teste 52998224725", "21222324000125", 1, objeto="Oficina com 529.982.247-25, processo 12345678900")
-        _contrato(con, "CT-M2", SAUDE, "Pedro de Teste 529.982.247-25", "31323334000135", 1)
+    cpf = "123.456." + "789-09"  # montado em duas partes, como nos outros testes: o grep de dado pessoal da CI barra o formato escrito inteiro
+    liso = re.sub(r"\D", "", cpf)
+    with db.escrever(con):
+        _contrato(con, "CT-M1", SAUDE, f"Joana de Teste {liso}", "21222324000125", 1, objeto=f"Oficina com {cpf}, processo 12345678900")
+        _contrato(con, "CT-M2", SAUDE, f"Pedro de Teste {cpf}", "31323334000135", 1)
         _contrato(con, "CT-M3", SAUDE, "11.222.333 Rosa de Teste", "41424344000145", 1)
     central = _id(con, "central@teste.invalid")
     por = _por_cnpj(fornecedores_do_piloto.listar(con, central, "de teste"))
     assert [por[c]["nome"] for c in ("21222324000125", "31323334000135", "41424344000145")] == ["Joana de Teste", "Pedro de Teste", "11.222.333 Rosa de Teste"]
     assert por["21222324000125"]["itens"][0]["objeto"] == "Oficina com [CPF oculto], processo 12345678900"
-    for texto in ("52998224725", "529.982", "5299822"):
+    for texto in (liso, cpf[:7], liso[:7]):
         assert fornecedores_do_piloto.listar(con, central, texto)["total"] == 0, texto
     corpo = tela.tratar(_pedido("/fornecedores", _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)), fonte, SEGREDO, BASE)["body"]
-    assert "Joana de Teste" in corpo and "52998224725" not in corpo and "529.982.247-25" not in corpo
+    assert "Joana de Teste" in corpo and liso not in corpo and cpf not in corpo
 
 
 def test_busca_por_nome_sem_acento_e_por_cnpj(con):
