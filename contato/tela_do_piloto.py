@@ -837,12 +837,12 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
 
 
 def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
-    """O juiz da base de leitura com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar."""
+    """O juiz da página das 3 compras: 3 respostas ao mesmo tempo, e vale a maioria (Decisão 182), com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
-    return juiz.julgar(objeto, candidatas, juiz.chave_do_parametro(parametro))
+    return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
 def listar_tres(evento: dict, fonte: Fonte) -> dict:

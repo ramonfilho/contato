@@ -280,7 +280,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
     linhas = con.execute(
         "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.processo, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
-        "c.origem, c.municipio, c.uf, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
+        "c.origem, c.municipio, c.uf, c.modalidade_nome, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
         "coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
         "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
@@ -479,10 +479,12 @@ def _mesma_compra(compra: dict[str, Any]) -> tuple:
             _numero_sem_enfeite(compra.get("processo")), objeto)
 
 
-def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool) -> list[dict[str, Any]]:
-    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. As linhas da
+def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None) -> list[dict[str, Any]]:
+    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. São `quantas`,
+    ou CANDIDATAS_DO_JUIZ. As linhas da
     mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em `linhas_da_mesma_compra`. A nota de
     sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira."""
+    quantas = quantas or CANDIDATAS_DO_JUIZ
     pelas_palavras = sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"]))
     linhas: dict[tuple, list[str]] = {}
     primeira: dict[tuple, dict[str, Any]] = {}
@@ -496,13 +498,13 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool) -> l
     # cópias, para as linhas da busca não mudarem. O dict guarda a ordem de entrada, que é a das palavras.
     distintas = [{**compra, "sentido": melhor_sentido.get(identidade)} for identidade, compra in primeira.items()]
     if not com_vetor:
-        escolhidas = distintas[:CANDIDATAS_DO_JUIZ]
+        escolhidas = distintas[:quantas]
     else:
         pelo_sentido = sorted(distintas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
         escolhidas = distintas[:PELAS_PALAVRAS_DO_JUIZ]
         chaves = {c["chave_compra"] for c in escolhidas}
         for compra in pelo_sentido:
-            if len(escolhidas) >= CANDIDATAS_DO_JUIZ:
+            if len(escolhidas) >= quantas:
                 break
             if compra["chave_compra"] not in chaves:
                 escolhidas.append(compra)
@@ -522,9 +524,11 @@ def _dar_nota(compras: list[dict[str, Any]], pedido, formas_do_objeto, peso, vet
         compra["sentido"] = vetor_de_sentido.cosseno(vetor, guardado) if guardado is not None else None
 
 
-def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None) -> list[dict[str, Any]]:
+def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
+                           serve: Callable[[Any], bool] | None = None) -> list[dict[str, Any]]:
     """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
-    entre 3 compras (contato/compras_para_escolher.py)."""
+    entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
+    montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas."""
     vetor = None
     if vetor_do_pedido is not None:
         try:
@@ -538,7 +542,7 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
     peso, _ = peso_do_pedido(con, pedido, de_contagem)
     vetores = vetor_de_sentido.vetores_das_compras(con) if vetor is not None else {}
     _dar_nota(de_contagem, pedido, formas_do_pedido(con, objeto), peso, vetor, vetores)
-    return _candidatas_do_juiz(de_contagem, vetor is not None)
+    return _candidatas_do_juiz([c for c in de_contagem if serve is None or serve(c["modalidade_nome"])], vetor is not None, quantas)
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,

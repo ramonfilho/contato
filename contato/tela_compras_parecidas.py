@@ -11,8 +11,9 @@ Como se prova: tests/test_compras_para_escolher.py.
 
 Entrada: o processo, o documento da vez e o texto do pedido, que a pessoa pode trocar.
 O que acontece:
-1- O banco dá as 10 candidatas de Contagem, e o modelo barato escolhe uma ou diz "nenhuma". A escolhida vem primeiro e já selecionada, e as 2
-   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma" ou com o modelo fora do ar,
+1- O banco dá as 20 candidatas de Contagem, já sem as formas que não servem (Decisão 188). O modelo barato responde 3 vezes ao mesmo tempo
+   qual é a mesma compra, ou "nenhuma", e vale a maioria (Decisão 182). A escolhida vem primeiro e já selecionada, e as 2
+   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma", sem maioria ou com o modelo fora do ar,
    nenhuma vem selecionada.
 2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem, diz que está procurando em outros órgãos e faz
    essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
@@ -75,16 +76,15 @@ def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[
 def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]],
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, e `julgar` é o juiz da base de leitura.
-    Saída: {"compras", "sugerida", "modelo_disse": escolheu, nenhuma ou falhou, "tiradas_pela_forma", "medida"}."""
+    Saída: {"compras", "sugerida", "modelo_disse": escolheu, nenhuma ou falhou (fora do ar ou sem maioria), "medida"}."""
     from contato import juiz_da_base_de_leitura as juiz
     inicio = time.perf_counter()
     pronto, medida = vetor(objeto)
     t_vetor = time.perf_counter()
-    todas = chamar_banco("compras_para_escolher.candidatas", {
+    candidatas = chamar_banco("compras_para_escolher.candidatas", {
         "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}),
-        **({"secretaria": secretaria} if secretaria else {})})["candidatas"]
+        **({"secretaria": secretaria} if secretaria else {}), **({"forma": forma} if forma else {})})["candidatas"]
     t_banco = time.perf_counter()
-    candidatas = [c for c in todas if formas_do_documento.serve(tipo, forma, c["modalidade_nome"])]
     decisao: dict[str, Any] = {}
     disse = "nenhuma"
     if candidatas:
@@ -98,8 +98,8 @@ def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: 
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {"compras": as_tres(candidatas, decisao.get("escolha")), "sugerida": decisao.get("escolha"), "modelo_disse": disse,
-            "tiradas_pela_forma": len(todas) - len(candidatas),
-            "medida": {"ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim),
+            "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
+                       "ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
                        **({"erro_do_vetor": medida["erro"]} if "erro" in medida else {}),
                        **({"erro_do_modelo": decisao["erro"]} if "erro" in decisao else {})}}

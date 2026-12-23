@@ -10,6 +10,7 @@ falsas (pedido de algo que Contagem nunca comprou que sai com compra parecida) f
 O que consome: as candidatas que a função do banco devolve com candidatas_do_juiz (regra 10 de contato/base_de_leitura.py) e a chave
 da Anthropic, num parâmetro cifrado do SSM cujo nome vem do ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ). O Terraform só passa o nome.
 Quem usa: a tela do piloto, na operação direta base_de_leitura.buscar (contato/tela_do_piloto.py, buscar_com_sentido).
+A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria.
 Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sempre um falso), e a prova cega no ar, feita por um
 agente que não construiu a peça.
 
@@ -30,7 +31,9 @@ import re
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +43,7 @@ VERSAO_DA_API = "2023-06-01"
 VARIAVEL_DO_PARAMETRO = "CONTATO_TELA_PARAMETRO_DO_JUIZ"
 NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra parecida (o mesmo valor de contato/base_de_leitura.py)
 MAX_TOKENS = 300                # a resposta é uma frase e um número (na prova, uns 50 tokens)
+VOTOS = 3                       # Decisão 182 (Ramon, 23/12/2026: "Cento e oitenta e dois, pode ser."): 3 respostas, e vale a maioria
 TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 30 s para tudo
 SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "
            "uma frase curta com o motivo e, na última linha, só o número da candidata que compra a mesma coisa do pedido (o mesmo assunto, "
@@ -137,3 +141,36 @@ def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: C
             "numero": escolhida["numero"] if escolhida else None, "resposta": texto[:300],
             "tokens_de_entrada": uso.get("input_tokens", 0) + uso.get("cache_read_input_tokens", 0) + uso.get("cache_creation_input_tokens", 0),
             "tokens_de_saida": uso.get("output_tokens", 0), "custo_usd": round(custo_em_dolar(uso), 8), "ms": ms}
+
+
+def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str,
+                       chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
+    """A mesma pergunta VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma lista. Volta assim que mais da metade
+    concorda, sem esperar a que falta. A resposta que falha não vota: com uma só, vale ela. Respostas divididas sem maioria levantam
+    ErroDoJuiz, e a página mostra as da busca sem selecionar nenhuma. O custo soma as que chegaram e conta a que falta pela média delas,
+    porque ela também é cobrada. "votos" traz a escolha de cada uma que chegou."""
+    if not candidatas:
+        raise ErroDoJuiz("sem candidatas")
+    inicio = time.perf_counter()
+    votos: list[dict[str, Any]] = []
+    erro: ErroDoJuiz | None = None
+    fila = ThreadPoolExecutor(VOTOS)
+    try:
+        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada) for _ in range(VOTOS)]):
+            try:
+                votos.append(pronta.result())
+            except ErroDoJuiz as falha:
+                erro = falha
+                continue
+            if Counter(v["escolha"] for v in votos).most_common(1)[0][1] * 2 > VOTOS:
+                break
+    finally:
+        fila.shutdown(wait=False)
+    if not votos:
+        raise erro or ErroDoJuiz("nenhuma resposta")
+    escolha_, quantos = Counter(v["escolha"] for v in votos).most_common(1)[0]
+    if quantos * 2 <= len(votos):
+        raise ErroDoJuiz(f"sem maioria: {', '.join(v['escolha'] or NENHUMA for v in votos)}")
+    vencedora = next(v for v in votos if v["escolha"] == escolha_)
+    return {**vencedora, "votos": [v["escolha"] or NENHUMA for v in votos], "ms": round((time.perf_counter() - inicio) * 1000, 1),
+            "custo_usd": round(sum(v["custo_usd"] for v in votos) / len(votos) * VOTOS, 8)}

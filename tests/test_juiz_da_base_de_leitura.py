@@ -17,6 +17,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 import urllib.error
 from pathlib import Path
 
@@ -84,6 +85,51 @@ def test_resposta_cortada_recusada_ou_vazia_vira_erro(resposta):
         juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: resposta)
     with pytest.raises(juiz.ErroDoJuiz, match="sem candidatas"):
         juiz.julgar("café", [], CHAVE_FALSA, chamada=lambda c, b: pytest.fail("sem candidatas o modelo não é chamado"))
+
+
+def _vota(*textos):
+    """Uma chamada falsa: cada pedido leva a próxima resposta da lista, e uma exceção da lista é levantada."""
+    fila = list(textos)
+
+    def chamada(chave, corpo):
+        proxima = fila.pop(0)
+        if isinstance(proxima, Exception):
+            raise proxima
+        return _resposta_do_modelo(proxima)
+    return chamada
+
+
+@pytest.mark.parametrize("votos", [("É café.\n1", "Nada.\nnenhuma", "É café.\n1"), ("nenhuma", "1", "1"), ("1", juiz.ErroDoJuiz("fora"), "1"),
+                                   ("1", juiz.ErroDoJuiz("fora"), juiz.ErroDoJuiz("fora"))])
+def test_por_maioria_vale_a_resposta_que_mais_se_repete(votos):
+    """O pedido 25 da prova de 23/12/2026: com a mesma lista, o modelo disse "nenhuma" uma vez e escolheu a certa na outra."""
+    r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*votos))
+    assert r["escolha"] == "a" and set(r["votos"]) <= {"a", juiz.NENHUMA}
+    assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 3 são cobradas, mesmo a que não foi esperada
+
+
+def test_por_maioria_nenhuma_tambem_ganha_e_a_divisao_sem_maioria_vira_erro():
+    assert juiz.julgar_por_maioria("x", CANDIDATAS, CHAVE_FALSA, chamada=_vota("nenhuma", "2", "nenhuma"))["escolha"] is None
+    with pytest.raises(juiz.ErroDoJuiz, match="sem maioria"):
+        juiz.julgar_por_maioria("x", CANDIDATAS, CHAVE_FALSA, chamada=_vota("1", "2", "nenhuma"))
+    with pytest.raises(juiz.ErroDoJuiz, match="fora"):
+        juiz.julgar_por_maioria("x", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[juiz.ErroDoJuiz("fora")] * 3))
+
+
+def test_por_maioria_pergunta_ao_mesmo_tempo_e_nao_espera_a_que_falta():
+    juntas, solta, vez = threading.Barrier(3, timeout=5), threading.Event(), iter(range(3))
+
+    def chamada(chave, corpo):
+        n = next(vez)
+        juntas.wait()                       # só passa quando as 3 estão no ar ao mesmo tempo
+        if n == 2:
+            solta.wait(5)
+        return _resposta_do_modelo("1")
+    try:
+        assert juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada)["votos"] == ["a", "a"]
+        assert not solta.is_set()
+    finally:
+        solta.set()
 
 
 def test_a_chamada_manda_a_chave_no_cabecalho_e_nunca_no_erro():
