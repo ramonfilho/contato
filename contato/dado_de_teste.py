@@ -4,6 +4,8 @@ Entrada: a chave (tem de começar com TESTE-) e, se quiser, o objeto.
 Processamento: grava uma compra de teste em compra_publicada_do_orgao, de origem busca_fora (nunca entra na lista de Contagem),
 sem tocar o estado de leitura do portal nem a lista de órgãos. O documento e o texto dela saem pelas operações de sempre
 (documentos_da_compra.gravar e gravar_texto), que aceitam qualquer compra que exista.
+A chave TESTE-<cnpj>-1-<sequencial>-<ano> aponta uma compra real do portal: a leitura de imagem (contato/leitura_de_imagem.py) baixa de lá
+o arquivo que estiver na fila com essa chave (23/12/2026).
 Saída: a chave e se gravou. Quem apaga é apagar_dado_de_teste (migração 0037), pelo marcador TESTE- da chave."""
 from __future__ import annotations
 
