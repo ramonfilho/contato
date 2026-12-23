@@ -5,7 +5,7 @@ Entrada: um arquivo JSONL com um pedido por linha: {"id", "objeto"} e, se quiser
 O que acontece: cada pedido vai à função carga-mapa-compras-edital-de-fora no ar (edital_de_fora.sugerir, com "prova": true), e depois sai o
 texto do edital da primeira das 3 compras (edital_de_fora.texto), ou das --textos primeiras. Um pedido por vez e com pausa, porque cada
 texto faz dois pedidos ao portal nacional. Nada é julgado aqui. O portal que recusa para a rodada inteira.
-Saída: uma linha por pedido em --saida: {"id", "pedido", "forma", "resposta", "textos", "segundos_vistos_daqui"}. Em resposta.resultado vão
+Saída: uma linha por pedido em --saida: {"id", "pedido", "forma", "documento", "resposta", "textos", "segundos_vistos_daqui"}. Em resposta.resultado vão
 as 10 primeiras (prova.primeiras), as 3 na ordem, cada uma com a forma que o portal informa (compras), a frase do juiz, os tempos e o custo do modelo. Em textos, a resposta de cada
 texto pedido, com o documento e o texto devolvido. Rodar de novo
 continua de onde parou: o pedido que já tem resposta boa não é refeito.
@@ -66,12 +66,12 @@ def main(argv: list[str] | None = None, chamada=chamar, dormir=time.sleep) -> in
         primeiro = False
         t = time.monotonic()
         pedido = {"op": "edital_de_fora.sugerir", "objeto": p["objeto"], "prova": True, **{k: p[k] for k in ("forma", "documento") if p.get(k)}}
-        linha = {"id": p["id"], "pedido": p["objeto"], "forma": p.get("forma"), "resposta": chamada(pedido, a.perfil)}
+        linha = {"id": p["id"], "pedido": p["objeto"], "forma": p.get("forma"), "documento": p.get("documento", "edital"), "resposta": chamada(pedido, a.perfil)}
         linha["textos"] = []
         for c in ((linha["resposta"].get("resultado") or {}).get("compras") or [])[:a.textos]:
             if linha["textos"]:
                 dormir(a.pausa)
-            linha["textos"].append(chamada({"op": "edital_de_fora.texto", "chave_compra": c["chave_compra"],
+            linha["textos"].append(chamada({"op": "edital_de_fora.texto", "chave": c["chave"],
                                            **({"documento": p["documento"]} if p.get("documento") else {})}, a.perfil))
         linha["segundos_vistos_daqui"] = round(time.monotonic() - t, 2)
         with a.saida.open("a", encoding="utf-8") as f:

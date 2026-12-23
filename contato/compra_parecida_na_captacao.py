@@ -7,7 +7,8 @@ Critério do Ramon, 20/12/2026: "uma busca deve levar até 2 segundos. Preferenc
 Ficaram vários dias subindo coisas no banco de dados. Por que vamos precisar subir tudo novamente?"
 
 Entrada: o objeto do pedido (3 a 2.000 caracteres), o limite de compras por grupo (padrão 5, o teto de compras tentadas por etapa da busca de
-fora) e o primeiro ano (padrão 2024, o mesmo corte da busca de fora).
+fora), o primeiro ano (padrão 2024, o mesmo corte da busca de fora) e, se quiser, o registro ("compra" ou "contrato"), que deixa na
+resposta só esse tipo de registro do portal (23/12/2026: o pedido de edital quer a compra, e o de contrato quer o contrato).
 O que acontece, em quatro passos:
 1- As palavras do pedido saem pela mesma normalização da base de leitura (contato/base_de_leitura.py): sem endereço, sem acento, plural no
    singular, radical do dicionário português, sem palavra curta nem com algarismo.
@@ -28,7 +29,7 @@ Saída: as compras e os contratos parecidos em três grupos, nesta ordem: Minas 
 o resto do país (municípios) e os órgãos federais. Dentro do grupo, a nota maior vem primeiro e a data só desempata (Decisão 26). Os
 contratos da mesma compra viram uma linha só. Cada linha traz o objeto, o órgão, a cidade, o valor, a data, a nota e a chave para baixar os
 arquivos no portal na hora (`baixar`, no formato do endereço do portal: CNPJ do órgão, ano e sequencial da compra, e do contrato quando é
-contrato), e a modalidade e o registro de preços como o portal os escreveu (a linha do contrato os pega da compra dela, e ficam nulos quando a captação não guarda a compra). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
+contrato), e a modalidade e o registro de preços como o portal os escreveu (nulos na linha do contrato, que não os traz). Sem chave do portal (o contrato do Tribunal de Contas de Minas não tem arquivo no portal), `baixar` vem nulo. A resposta traz o
 tempo de cada etapa em milissegundos. Só lê. Nada aqui depende da modalidade da compra: o índice e a busca olham só o objeto.
 Como se prova: tests/test_compra_parecida_na_captacao.py e scripts/prova_da_busca_na_captacao.py.
 """
@@ -63,6 +64,7 @@ TEMPO_MAXIMO_DA_CONSULTA_MS = 8000
 MAXIMO_DE_CANDIDATAS = 6000
 TABELA_PEQUENA = 100_000                   # abaixo disto a contagem de linhas é exata, porque custa pouco
 GRUPOS = ("minas", "brasil", "federal")
+REGISTROS = ("compra", "contrato")
 PADRAO_DA_CHAVE = re.compile(r"^([0-9A-Z]{14})-([12])-(\d+)/(\d{4})$")
 EXPRESSAO = "to_tsvector('portuguese', normaliza_busca(objeto))"   # a mesma do índice idx_publicacao_palavras_do_objeto (migração 0028)
 # O comentário que a última declaração da migração 0029 grava na tabela palavras_da_publicacao, depois de conferir que ela cobre toda a
@@ -339,22 +341,16 @@ def _pedacos_da_consulta(conjuntos: list[list[str]] | None, decisivas: list[str]
     return pedacos
 
 
-def _forma_da_compra_dos_contratos(con: db.Conexao, compras: list[dict[str, Any]]) -> None:
-    """A linha do contrato não traz a modalidade nem o registro de preços: eles vêm da compra dela, quando a captação a guarda (23/12/2026)."""
-    faltam = {c["baixar"]["compra"]["chave"]: c for c in compras if c["modalidade"] is None and (c["baixar"] or {}).get("compra")}
-    if faltam:
-        for linha in con.execute("SELECT chave_origem, modalidade, registro_preco FROM publicacao WHERE fonte = 'pncp' AND chave_origem = ANY(%s)",
-                                 (list(faltam),)).fetchall():
-            faltam[linha["chave_origem"]].update(modalidade=linha["modalidade"], registro_preco=linha["registro_preco"])
-
-
-def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = PRIMEIRO_ANO) -> dict[str, Any]:
+def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = PRIMEIRO_ANO,
+           registro: Any = None) -> dict[str, Any]:
     if not isinstance(objeto, str) or not leitura.TAMANHO_MINIMO_DO_OBJETO <= len(objeto.strip()) <= leitura.TAMANHO_MAXIMO_DO_OBJETO:
         raise EntradaInvalida(f"objeto tem de ser um texto de {leitura.TAMANHO_MINIMO_DO_OBJETO} a {leitura.TAMANHO_MAXIMO_DO_OBJETO} caracteres")
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= LIMITE_MAXIMO_POR_GRUPO:
         raise EntradaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO_POR_GRUPO}")
     if isinstance(primeiro_ano, bool) or not isinstance(primeiro_ano, int) or not 2000 <= primeiro_ano <= 2100:
         raise EntradaInvalida("primeiro_ano tem de ser um ano de 2000 a 2100")
+    if registro not in (None, *REGISTROS):
+        raise EntradaInvalida(f"registro tem de ser um de {list(REGISTROS)}")
     inicio = time.perf_counter()
     prazo = time.monotonic() + TEMPO_MAXIMO_DA_CONSULTA_MS / 1000
     objeto = objeto.strip()
@@ -414,7 +410,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     t_radicais = time.perf_counter()
     for linha, formas in zip(lidas_agora, formas_de):
         grupo = _grupo(linha)
-        if grupo is None:
+        if grupo is None or registro not in (None, linha["etapa"]):
             continue
         palavras = frozenset(do_pedido[f] for f in formas & do_pedido.keys())
         nota = leitura.cobertura(pedido, palavras, lambda p: peso[p], formas_do_pedido=formas_do_pedido, formas_do_outro=formas)
@@ -444,7 +440,6 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
     compras: list[dict[str, Any]] = []
     for grupo in GRUPOS:
         compras += sorted((c for c in por_compra.values() if c["grupo"] == grupo), key=ordem)[:limite]
-    _forma_da_compra_dos_contratos(con, compras)
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
     return {
