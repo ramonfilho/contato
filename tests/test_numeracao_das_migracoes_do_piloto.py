@@ -7,10 +7,10 @@ from contato import db
 from contato.lambdas import compras_banco
 
 
-def test_a_sequencia_vai_de_1_a_42_sem_salto_nem_repeticao():
+def test_a_sequencia_vai_de_1_a_43_sem_salto_nem_repeticao():
     numeros = [int(arquivo.name[:4]) for arquivo in compras_banco.PASTA.glob("*.sql")]
-    assert sorted(numeros) == list(range(1, 43))
-    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 43))
+    assert sorted(numeros) == list(range(1, 44))
+    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 44))
 
 
 def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
@@ -21,7 +21,7 @@ def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
     assert nomes[34] == "0034_palavras_do_objeto_guardadas_na_compra.sql"
 
 
-def test_banco_na_versao_31_so_recebe_da_0032_a_0042(novo_banco_url, tmp_path):
+def test_banco_na_versao_31_so_recebe_da_0032_a_0043(novo_banco_url, tmp_path):
     """O banco do ar está na 31 (a do modelo). A pasta de 1 a 31 leva um banco novo até lá, e a pasta de 1 a 42 aplica só da 0032 à 0042."""
     ate_31 = tmp_path / "ate_31"
     ate_31.mkdir()
@@ -32,7 +32,7 @@ def test_banco_na_versao_31_so_recebe_da_0032_a_0042(novo_banco_url, tmp_path):
     try:
         assert db.versao_atual(con) == 31
         aplicadas = db.migrar(con, compras_banco.PASTA)
-        assert aplicadas == [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42] and db.versao_atual(con) == 42
+        assert aplicadas == [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43] and db.versao_atual(con) == 43
         assert db.migrar(con, compras_banco.PASTA) == []
     finally:
         con.close()
