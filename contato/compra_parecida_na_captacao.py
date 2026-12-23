@@ -341,8 +341,21 @@ def _pedacos_da_consulta(conjuntos: list[list[str]] | None, decisivas: list[str]
     return pedacos
 
 
-def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = PRIMEIRO_ANO,
-           registro: Any = None) -> dict[str, Any]:
+def linha_da_resposta(linha: dict[str, Any], grupo: str, nota: float, contratos: int) -> dict[str, Any]:
+    """Uma compra ou um contrato da resposta, a partir da linha da publicacao. A busca no arquivo (contato/indice_de_fora.py) usa a mesma."""
+    e_contrato = linha["etapa"] == "contrato"
+    chave_compra = linha["chave_compra"] if e_contrato else linha["chave_origem"]
+    data = linha["publicada_em"] or linha["assinada_em"]
+    return {
+        "grupo": grupo, "semelhanca": round(nota, leitura.CASAS), "fonte": linha["fonte"], "etapa": linha["etapa"],
+        "chave_origem": linha["chave_origem"], "objeto": linha["objeto"], "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
+        "municipio": linha["municipio"], "uf": linha["uf"], "esfera": linha["esfera"],
+        "valor": linha["valor_final"] if linha["valor_final"] is not None else linha["valor_estimado"], "data": data[:10] if data else None,
+        "situacao": linha["situacao"], "modalidade": linha["modalidade"], "registro_preco": linha["registro_preco"], "contratos_da_compra": contratos,
+        "baixar": _chave_para_baixar(chave_compra, linha["chave_origem"] if e_contrato else None) if linha["fonte"] == "pncp" else None}
+
+
+def confere_a_entrada(objeto: Any, limite: Any, primeiro_ano: Any, registro: Any) -> None:
     if not isinstance(objeto, str) or not leitura.TAMANHO_MINIMO_DO_OBJETO <= len(objeto.strip()) <= leitura.TAMANHO_MAXIMO_DO_OBJETO:
         raise EntradaInvalida(f"objeto tem de ser um texto de {leitura.TAMANHO_MINIMO_DO_OBJETO} a {leitura.TAMANHO_MAXIMO_DO_OBJETO} caracteres")
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= LIMITE_MAXIMO_POR_GRUPO:
@@ -351,6 +364,11 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         raise EntradaInvalida("primeiro_ano tem de ser um ano de 2000 a 2100")
     if registro not in (None, *REGISTROS):
         raise EntradaInvalida(f"registro tem de ser um de {list(REGISTROS)}")
+
+
+def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = PRIMEIRO_ANO,
+           registro: Any = None) -> dict[str, Any]:
+    confere_a_entrada(objeto, limite, primeiro_ano, registro)
     inicio = time.perf_counter()
     prazo = time.monotonic() + TEMPO_MAXIMO_DA_CONSULTA_MS / 1000
     objeto = objeto.strip()
@@ -420,7 +438,6 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         e_contrato = linha["etapa"] == "contrato"
         chave_compra = linha["chave_compra"] if e_contrato else linha["chave_origem"]
         identidade = (linha["fonte"], chave_compra or linha["chave_origem"])
-        data = linha["publicada_em"] or linha["assinada_em"]
         atual = por_compra.get(identidade)
         if atual is not None:
             atual["contratos_da_compra"] += 1 if e_contrato else 0
@@ -429,13 +446,7 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
             contratos = atual["contratos_da_compra"]
         else:
             contratos = 1 if e_contrato else 0
-        por_compra[identidade] = {
-            "grupo": grupo, "semelhanca": round(nota, leitura.CASAS), "fonte": linha["fonte"], "etapa": linha["etapa"],
-            "chave_origem": linha["chave_origem"], "objeto": linha["objeto"], "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
-            "municipio": linha["municipio"], "uf": linha["uf"], "esfera": linha["esfera"],
-            "valor": linha["valor_final"] if linha["valor_final"] is not None else linha["valor_estimado"], "data": data[:10] if data else None,
-            "situacao": linha["situacao"], "modalidade": linha["modalidade"], "registro_preco": linha["registro_preco"], "contratos_da_compra": contratos,
-            "baixar": _chave_para_baixar(chave_compra, linha["chave_origem"] if e_contrato else None) if linha["fonte"] == "pncp" else None}
+        por_compra[identidade] = linha_da_resposta(linha, grupo, nota, contratos)
     ordem = lambda c: (-c["semelhanca"], _de_cabeca_para_baixo(c["data"]), c["chave_origem"])  # noqa: E731
     compras: list[dict[str, Any]] = []
     for grupo in GRUPOS:

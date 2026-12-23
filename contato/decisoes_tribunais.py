@@ -22,11 +22,16 @@ ROTULOS = (
 )
 _ROTULO_RE = re.compile(r"^(" + "|".join(re.escape(r) for r in sorted(ROTULOS, key=len, reverse=True)) + r"):\s*(.*)$")
 _CABECALHO_DE_SECAO = re.compile(
-    r"^(Coordenadoria de |Presidência$|Diretoria|Secretaria d|Secretaria-Geral|Ministério Público junto|Corregedoria|"
+    r"^(Coordenadoria de |Presidência$|Diretoria|Secretaria d|Secretaria-Geral|Ministério Público junto ao Tribunal(?: de Contas)?$|Corregedoria|"
     r"Primeira Câmara$|Segunda Câmara$|Tribunal Pleno$|EDITAL DE (?:CONCURSO|LICITA|INTIMA|CITA|NOTIFICA)|Gabinete d|Assessoria|Escola de Contas)")
 _RODAPE = re.compile(
     r"^(Documento assinado por meio|Os normativos mencionados|Página \d+ de \d+|Diário Oficial de Contas /|doc\.tce\.mg\.gov\.br|"
-    r"Normativa n|www\.tce\.mg\.gov\.br|código verificador)", re.I)
+    r"Normativa n\.?\s?05/2013|www\.tce\.mg\.gov\.br|código verificador)", re.I)
+# O quadro da primeira pagina (sumario, conselheiros e rodape) que o extrator poe no meio da ementa que passa para a pagina 2.
+_INICIO_DO_QUADRO = re.compile(r"^(SUMÁRIO$|Conselheiros:\s)")
+_LINHAS_DO_QUADRO = 60
+# A ementa inteira acaba em pontuacao. Sem ela, o texto foi cortado.
+_FIM_DE_EMENTA = re.compile(r"[.!?;:)\]”\"]$")
 _PROCESSO = re.compile(r"^Processo n[ºo°.]*:?\s*([\d.]+)\s*$")
 # Linhas que abrem o item seguinte do diario. A ementa termina na primeira delas, mesmo quando o item seguinte
 # nao tem a linha simples "Processo n." (varios processos na mesma linha, item so de averbacao, errata, cabecalho solto).
@@ -75,9 +80,56 @@ def junta(linhas: list[str]) -> str:
     return re.sub(r"\s+", " ", " ".join(linhas)).strip()
 
 
+def _sem_o_quadro_da_primeira_pagina(linhas: list[str]) -> list[str]:
+    """Tira o quadro da primeira pagina, da linha SUMÁRIO ou Conselheiros ate a virada da pagina, para a ementa seguir na pagina 2. Quadro
+    com decisao dentro (Processo n. ou EMENTA) fica como esta, para nenhuma decisao se perder."""
+    virada = next((i for i, l in enumerate(linhas) if l.startswith("\f")), None)
+    if virada is None:
+        return linhas
+    for inicio in range(max(0, virada - _LINHAS_DO_QUADRO), virada):
+        if _INICIO_DO_QUADRO.match(linhas[inicio].strip()) and not any(
+                _PROCESSO.match(l.strip()) or l.strip().startswith("EMENTA") for l in linhas[inicio:virada]):
+            return linhas[:inicio] + linhas[virada + 1:]
+    return linhas
+
+
+def _resto_da_ementa(curta: str, longa: str) -> str:
+    """O pedaco de longa que vem depois de curta, quando longa comeca com ela. A comparacao so olha letras e numeros, porque as duas leituras
+    do PDF divergem em espaco e hifen ("auxílioalimentação" e "auxílio- alimentação"). Sem o mesmo comeco, vazio."""
+    letras = [c for c in curta if c.isalnum()]
+    sinais_do_fim = re.search(r"[^\w\s]*$", curta).group()      # a virgula ou o hifen em que curta acaba nao se repete no resto
+    vistas = 0
+    for i, c in enumerate(longa):
+        if vistas == len(letras):
+            return longa[i:].strip().removeprefix(sinais_do_fim).strip()
+        if c.isalnum():
+            if c != letras[vistas]:
+                return ""
+            vistas += 1
+    return ""
+
+
+def completa_ementas(blocos: list[dict], blocos_na_ordem_do_pdf: list[dict]) -> int:
+    """A ementa que muda de coluna ou de pagina pode sair cortada, porque o pdftotext poe o resto em outro lugar do texto. O mesmo PDF lido
+    com -raw (na ordem em que o texto foi escrito) traz a ementa seguida. So a ementa sem pontuacao no fim recebe o resto, tirado da do mesmo
+    processo que comeca igual. O que ja estava escrito nao muda. Muda os blocos no lugar e devolve quantas completou."""
+    completas = 0
+    for b in blocos:
+        curta = limpa_ementa(b["ementa"])
+        if not curta or _FIM_DE_EMENTA.search(curta):
+            continue
+        for outro in blocos_na_ordem_do_pdf:
+            resto = _resto_da_ementa(curta, limpa_ementa(outro["ementa"])) if outro["processo"] == b["processo"] else ""
+            if resto:
+                b["ementa"] = curta + ("" if resto[0] in ".,;:)" else " ") + resto
+                completas += 1
+                break
+    return completas
+
+
 def separa_blocos(texto: str) -> list[dict]:
     """Um bloco por 'Processo n.': campos, ementa e o texto cru do bloco."""
-    linhas = [l.rstrip() for l in texto.splitlines()]
+    linhas = _sem_o_quadro_da_primeira_pagina([l.rstrip(" \t\r\n") for l in texto.split("\n")])
     pontos = [i for i, l in enumerate(linhas) if _PROCESSO.match(l.strip())]
     saida = []
     for k, i in enumerate(pontos):
@@ -352,7 +404,7 @@ def resultado_e_causas(ementa: str) -> dict:
 
 
 _ARTIGO = re.compile(
-    r"(arts?\.?\s*\d+[\wº°ª\-]*(?:,?\s*(?:§\s*\d+[º°]?|inciso\s+[IVXLC]+|inc\.\s*[IVXLC]+|caput|[IVXLC]+|alínea\s+\w+))*"
+    r"((?:\b[Aa]rtigos?|arts?\.?)\s*\d+[\wº°ª\-]*(?:,?\s*(?:§\s*\d+[º°]?|inciso\s+[IVXLC]+|inc\.\s*[IVXLC]+|caput|[IVXLC]+|alínea\s+\w+))*"
     r"(?:\s*(?:e|a|,)\s*\d+[\wº°ª\-]*)*\s*(?:,\s*)?(?:da|do|de)\s+(?:Lei(?:\s+Complementar)?(?:\s+Federal|\s+Estadual)?\s+n[º°o.]*\s*[\d.]+(?:\s*/\s*\d{2,4}|,?\s*de\s*\d{4})?|"
     r"Decreto(?:\s+Federal|\s+Estadual)?\s+n[º°o.]*\s*[\d.]+(?:\s*/\s*\d{2,4}|,?\s*de\s*\d{4})?|Constituição(?:\s+da\s+República|\s+Federal)?|Instrução\s+Normativa[^,.;]{0,40}))")
 _ARTIGO_DE_RITO = re.compile(r"lei organica|regimento|c[oó]digo de processo|lei complementar\s+(estadual\s+)?n[º°o.]*\s*102|rit|resolu[cç][aã]o", re.I)
@@ -404,6 +456,21 @@ def e_de_contagem(campos: dict) -> bool:
     return re.search(r"\bContagem\b", texto) is not None
 
 
+# A multa que o tribunal aplicou. A ementa a escreve como frase propria nas palavras-chave ("MULTA.", "APLICACAO DE MULTA AOS RESPONSAVEIS.",
+# "MULTA POR DESCUMPRIMENTO"), ou diz na tese que ela se impoe pelo descumprimento. Toda outra mencao fica fora do resumo: a negada ou afastada,
+# a ameaca ("sob pena de multa", multa diaria fixada para garantir a decisao), a "passivel de multa", a que a morte ou a prescricao impediu e a
+# explicacao de quando a multa cabe.
+_MULTA_APLICADA = re.compile(
+    r"(?:^|\.\s*|\bprocedencia\s+)(?:aplicacao de |imposicao de )?multas?(?:[- ]coercao|[- ]coercitiva)?"
+    r"(?=\s*\.(?!\s*desnecessidade)|\s*$|\s+(?:aos?|as?|por|dano)\b)(?!(?!\s*dano)[^.]*\b(?:afastad|prescrit|inaplic|descab|indevid))|"
+    r"\bimpoe-se a aplicacao de multa coercitiva\b|\bpela aplicacao de multa\b|\bcom aplicacao de multa\b")
+
+
+def _tem_multa(k: str) -> bool:
+    """k e a ementa sem acento. So a multa aplicada entra no resumo da decisao."""
+    return re.search(r"\bmulta\b", k) is not None and _MULTA_APLICADA.search(k) is not None
+
+
 def _decisao_em_palavras(r: dict, ementa: str) -> str:
     k = chave(ementa[:1500])
     partes = [r["resultado"]]
@@ -411,7 +478,7 @@ def _decisao_em_palavras(r: dict, ementa: str) -> str:
                        ("determinação", r"determinac"), ("arquivamento", r"arquivamento"),
                        ("suspensão do certame", r"suspensao"), ("sem sanção por ausência de dolo ou erro grosseiro",
                                                                   r"ausencia de dolo ou erro grosseiro|nao aplicacao de (sancao|multa)")):
-        if re.search(rx, k):
+        if _tem_multa(k) if rotulo == "multa" else re.search(rx, k):
             partes.append(rotulo)
     return ", ".join(partes)
 
@@ -501,9 +568,13 @@ def grupo_da_decisao(d: dict) -> str:
     return "a_ler"
 
 
-def decisoes_da_edicao(texto: str, edicao: int, data_edicao: str) -> list[dict]:
+def decisoes_da_edicao(texto: str, edicao: int, data_edicao: str, texto_na_ordem_do_pdf: str = "") -> list[dict]:
+    """As decisoes de uma edicao. Com o segundo texto (pdftotext -raw), a ementa cortada na virada de coluna sai inteira."""
     saida = []
-    for b in separa_blocos(texto):
+    blocos = separa_blocos(texto)
+    if texto_na_ordem_do_pdf:
+        completa_ementas(blocos, separa_blocos(texto_na_ordem_do_pdf))
+    for b in blocos:
         d = monta_decisao(b, edicao, data_edicao)
         if d:
             d["grupo"] = grupo_da_decisao(d)
@@ -618,31 +689,40 @@ def _data_iso(dmy: str) -> str:
 
 
 _ARQUIVO_DE_CHAVES_FIXADAS = os.path.join(os.path.dirname(__file__), "dados", "chaves_fixadas_das_decisoes.jsonl")
-_CHAVES_FIXADAS: dict[tuple[str, str], list[tuple[str, str]]] | None = None
+_CHAVES_FIXADAS: dict[tuple[str, str], list[tuple[str, ...]]] | None = None
 
 
-def chaves_fixadas() -> dict[tuple[str, str], list[tuple[str, str]]]:
-    """(edição, processo) -> [(começo da ementa, chave)]. A chave é a identidade da decisão no banco, nas leituras e nas regras, e não muda
+def chaves_fixadas() -> dict[tuple[str, str], list[tuple[str, ...]]]:
+    """(edição, processo) -> [(começo da ementa, chave, numero guardado ou vazio)]. A chave é a identidade da decisão no banco, nas leituras e nas regras, e não muda
     quando a ementa é limpa. O hash só vale para a decisão que não está neste arquivo."""
     global _CHAVES_FIXADAS
     if _CHAVES_FIXADAS is None:
         import json
-        achadas: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        achadas: dict[tuple[str, str], list[tuple[str, ...]]] = {}
         if os.path.exists(_ARQUIVO_DE_CHAVES_FIXADAS):
             with open(_ARQUIVO_DE_CHAVES_FIXADAS, encoding="utf-8") as f:
                 for l in f:
                     if l.strip():
                         r = json.loads(l)
-                        achadas.setdefault((str(r["edicao"]), str(r["processo"])), []).append((r["comeca"], r["chave"]))
+                        achadas.setdefault((str(r["edicao"]), str(r["processo"])), []).append((r["comeca"], r["chave"], r.get("numero", "")))
         _CHAVES_FIXADAS = achadas
     return _CHAVES_FIXADAS
 
 
 def chave_da_decisao(d: dict) -> str:
-    for comeca, fixa in chaves_fixadas().get((str(d["edicao"]), str(d["processo"])), []):
+    for comeca, fixa, *_ in chaves_fixadas().get((str(d["edicao"]), str(d["processo"])), []):
         if d["ementa"].startswith(comeca):
             return fixa
     return _chave_da_publicacao(d["edicao"], d["ementa"])
+
+
+def numero_da_decisao(d: dict) -> str:
+    """O numero tambem e identidade no banco (tribunal, numero, chave). Tres decisoes foram guardadas com o quadro dos conselheiros dentro
+    dele, e a recarga usa o numero guardado, para nao gravar cada uma duas vezes."""
+    for comeca, _fixa, *numero in chaves_fixadas().get((str(d["edicao"]), str(d["processo"])), []):
+        if d["ementa"].startswith(comeca) and numero and numero[0]:
+            return numero[0]
+    return d["numero"]
 
 
 def _chave_da_publicacao(edicao: int | str, texto: str) -> str:
@@ -652,7 +732,7 @@ def _chave_da_publicacao(edicao: int | str, texto: str) -> str:
 
 def linha_da_decisao(d: dict) -> dict:
     """Uma decisao do diario (monta_decisao) no formato das linhas do arquivo e da tabela decisao_do_tribunal."""
-    return {"tribunal": "TCE-MG", "numero": d["numero"], "chave": chave_da_decisao(d), "data": d["data"],
+    return {"tribunal": "TCE-MG", "numero": numero_da_decisao(d), "chave": chave_da_decisao(d), "data": d["data"],
             "link": d["link"], "orgao": d["orgao"], "municipio": d["municipio"], "de_contagem": bool(d["contagem"]),
             "natureza": d["natureza"], "grupo": d["grupo"], "resultado": d["resultado"], "decisao": d["decisao"], "causa": d["causa"],
             "causa_id": d["causa_id"], "causas": list(d["causas"]), "documento": d["documento"], "artigo": d["artigo"],
@@ -716,6 +796,15 @@ def linha_da_noticia(m: dict, edicao: int | str, data: str) -> dict:
             "trecho": "", "como_causa": "", "tipo": "noticia_de_irregularidade", "ementa": ementa}
 
 
+def _texto_ao_lado(pasta_txt: str, edicao: int) -> str:
+    """O N.raw da edicao (pdftotext -raw), ou vazio quando a pasta nao tem: sem ele a corrida roda como antes."""
+    caminho = os.path.join(pasta_txt, f"{edicao}.raw")
+    if not os.path.exists(caminho):
+        return ""
+    with open(caminho, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
 def corrida(pasta_txt: str, datas: dict[int, str], leituras: list[dict] | None = None) -> dict:
     """Le todos os .txt da pasta (um por edicao do diario, nome N.txt) e devolve as linhas do arquivo e as contagens.
 
@@ -733,7 +822,7 @@ def corrida(pasta_txt: str, datas: dict[int, str], leituras: list[dict] | None =
             texto = f.read()
         data = _data_iso(datas.get(edicao, ""))
         lidas += 1
-        decisoes += decisoes_da_edicao(texto, edicao, data)
+        decisoes += decisoes_da_edicao(texto, edicao, data, _texto_ao_lado(pasta_txt, edicao))
         for a in separa_itens_de_ata(texto):
             atas.append(({**a, "edicao": edicao, "data": data}, data))
         for m in separa_noticias_mp(texto):

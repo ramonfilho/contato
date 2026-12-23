@@ -62,8 +62,8 @@
       ligarDeFora(novo);
     }).catch(function () {
       form.removeAttribute('aria-busy');
-      if (espera) espera.textContent = 'A busca em outros órgãos não respondeu.';
-      if (botao) { botao.hidden = false; botao.textContent = 'Tentar de novo'; }
+      if (espera) espera.hidden = true;
+      if (botao) botao.hidden = false;
     });
   }
   function ligarDeFora(form) {
@@ -72,6 +72,54 @@
     if (form.getAttribute('data-de-fora') === 'ja') procurarDeFora(form);
   }
   ligarDeFora($('#de-fora'));
+
+  // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
+  // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou: se o pedido cai, ele é feito outra vez sozinho
+  // dentro dos 20 s, e depois disso volta o botão que faz a busca.
+  var espera = $('#carregando'), relogios = [];
+  function esperando(sim) {
+    var lista = $('#lista'), frase = $('.espera span', espera);
+    relogios.forEach(clearTimeout);
+    relogios = [];
+    espera.hidden = !sim;
+    frase.textContent = '';
+    if (sim) JSON.parse($('[data-frases]', espera).getAttribute('data-frases')).forEach(function (f) {
+      if (f[0] === 0) frase.textContent = f[1];
+      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, f[0] * 1000));
+    });
+    if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
+  }
+  function procurarLista(form) {
+    var fim = Date.now() + 20000, dados = new URLSearchParams(new FormData(form));
+    dados.append('pedaco', '1');
+    esperando(true);
+    function pedir() {
+      fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok) throw new Error('resposta ' + r.status);
+        return r.text();
+      }).then(function (html) {
+        var nova = new DOMParser().parseFromString(html, 'text/html').getElementById('lista');
+        if (!nova || $('form[data-lista]', nova)) throw new Error('sem a lista');
+        $('#lista').replaceWith(nova);
+        esperando(false);
+        ligarDeFora($('#de-fora'));
+      }).catch(function () {
+        if (Date.now() + 2000 < fim) setTimeout(pedir, 2000);
+        else esperando(false);
+      });
+    }
+    pedir();
+  }
+  if (espera) {
+    var porVir = $('form[data-lista]'), outroTexto = $('form.procurar');
+    if (porVir) {
+      porVir.addEventListener('submit', function (e) { e.preventDefault(); procurarLista(porVir); });
+      procurarLista(porVir);
+    }
+    // Com outro texto a página é trocada: a espera fica na tela até a nova chegar.
+    if (outroTexto) outroTexto.addEventListener('submit', function () { esperando(true); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) esperando(false); });
+  }
 
   // Menu lateral como gaveta no celular.
   var botao = $('.menu-botao'), veu = $('.veu');

@@ -11,10 +11,12 @@ Como se prova: tests/test_compras_para_escolher.py.
 
 Entrada: o processo, o documento da vez e o texto do pedido, que a pessoa pode trocar.
 O que acontece:
-1- O banco dá as 10 candidatas de Contagem, e o modelo barato escolhe uma ou diz "nenhuma". A escolhida vem primeiro e já selecionada, e as 2
+1- O banco dá as 20 candidatas de Contagem, já sem as formas que não servem (Decisão 188). O modelo barato responde 3 vezes ao mesmo tempo
+   qual compra a mesma coisa, qual é só parecida, ou "nenhuma" (Decisão 191), e vale a maioria (Decisão 182). A só parecida vem primeiro, sem
+   vir selecionada, com o aviso de que não há uma igual e de que as mais próximas estão abaixo (Decisão 179). A escolhida vem primeiro e já selecionada, e as 2
    seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma" ou com o modelo fora do ar,
    nenhuma vem selecionada.
-2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem, diz que está procurando em outros órgãos e faz
+2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem. Com "nenhuma" ou só parecida, ela diz que está procurando em outros órgãos e faz
    essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
    também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Ao mostrar os cartões de fora, a página
    manda baixar o texto das 3, para o redator não esperar a escolha (Decisão 149, forma A).
@@ -23,7 +25,11 @@ O que acontece:
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
    contato/formas_do_documento.py) e o processo não guarda a forma. Sem resposta, nada sai, e o cartão mostra a forma de cada compra.
 5- A escolha vai ao banco assinada: a lista mostrada volta no formulário com uma assinatura, e chave fora dela é recusada.
-Saída: a página, ou o pedaço dela com as 3 de outros órgãos.
+6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Passando
+   disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página diz que a
+   busca falhou nem pede para tentar de novo ("Um aviso de tente novamente é inaceitável"). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
+   tela.js pede a lista e a põe no lugar. Sem JavaScript, a página abre com um botão que faz a mesma busca.
+Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
 """
 from __future__ import annotations
 
@@ -37,6 +43,7 @@ import sys
 import time
 import zlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from contato import formas_do_documento, nuvem
@@ -51,6 +58,15 @@ OP_ADIANTAR = "edital_de_fora.adiantar"
 FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dispensa", "credenciamento": "credenciamento"}
 TEMPO_DA_BUSCA_DE_FORA_S = 25.0          # a função da tela para aos 30 s
 QUANTAS = 3
+PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
+PRAZO_MINIMO_DO_MODELO_S = 1.0
+# As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.
+FRASES_DA_ESPERA = (
+    (0, "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."),
+    (5, "Esta busca está levando mais tempo que o normal. Continuamos procurando."),
+    (10, "Ainda procurando as compras mais parecidas com o seu pedido."),
+    (15, "Só mais alguns segundos."),
+)
 TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
 ETIQUETA_DO_PORTAL = re.compile(r"^\s*\[[^\]]*\]\s*-?\s*")
@@ -75,31 +91,38 @@ def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[
 def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]],
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, e `julgar` é o juiz da base de leitura.
-    Saída: {"compras", "sugerida", "modelo_disse": escolheu, nenhuma ou falhou, "tiradas_pela_forma", "medida"}."""
+    Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "medida"}. A parecida vem
+    primeiro nas "compras", e só a mesma coisa vem em "sugerida"."""
     from contato import juiz_da_base_de_leitura as juiz
     inicio = time.perf_counter()
     pronto, medida = vetor(objeto)
     t_vetor = time.perf_counter()
-    todas = chamar_banco("compras_para_escolher.candidatas", {
+    candidatas = chamar_banco("compras_para_escolher.candidatas", {
         "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}),
-        **({"secretaria": secretaria} if secretaria else {})})["candidatas"]
+        **({"secretaria": secretaria} if secretaria else {}), **({"forma": forma} if forma else {})})["candidatas"]
     t_banco = time.perf_counter()
-    candidatas = [c for c in todas if formas_do_documento.serve(tipo, forma, c["modalidade_nome"])]
     decisao: dict[str, Any] = {}
     disse = "nenhuma"
     if candidatas:
+        fila = ThreadPoolExecutor(1)      # o modelo que demora não segura a página além do prazo
         try:
-            decisao = julgar(objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto_para_o_juiz"]}
-                                      for n, c in enumerate(candidatas, 1)])
-            disse = "escolheu" if decisao["escolha"] else "nenhuma"
+            resposta = fila.submit(julgar, objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto_para_o_juiz"]}
+                                                    for n, c in enumerate(candidatas, 1)])
+            decisao = resposta.result(timeout=max(PRAZO_MINIMO_DO_MODELO_S, PRAZO_DA_BUSCA_S - (t_banco - inicio)))
+            disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
         except juiz.ErroDoJuiz as erro:
             disse = "falhou"
             decisao = {"erro": str(erro)[:200]}
+        except TimeoutError:
+            disse = "falhou"
+            decisao = {"erro": "o modelo passou do prazo da pagina"}
+        finally:
+            fila.shutdown(wait=False)
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
-    return {"compras": as_tres(candidatas, decisao.get("escolha")), "sugerida": decisao.get("escolha"), "modelo_disse": disse,
-            "tiradas_pela_forma": len(todas) - len(candidatas),
-            "medida": {"ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim),
+    return {"compras": as_tres(candidatas, decisao.get("escolha") or decisao.get("parecida")), "sugerida": decisao.get("escolha"), "modelo_disse": disse,
+            "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
+                       "ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
                        **({"erro_do_vetor": medida["erro"]} if "erro" in medida else {}),
                        **({"erro_do_modelo": decisao["erro"]} if "erro" in decisao else {})}}
@@ -205,11 +228,15 @@ class _Pagina:
                 f'<p class="espera" role="status" hidden>{icone("search")}<span>{_e(ESPERA_DE_FORA)}</span></p>'
                 '<button class="br-button secondary" type="submit">Procurar em outros órgãos</button></form>')
 
+    def lista_por_vir(self) -> str:
+        """O que fica no lugar da lista até ela chegar. O tela.js envia este formulário assim que a página abre."""
+        return (f'<form method="post" action="{_e(self.base)}{ROTA}" data-lista aria-label="Compras parecidas">'
+                f'{self.escondidos("buscar", texto=self.texto)}'
+                '<button class="br-button primary" type="submit">Procurar compras parecidas</button></form>')
+
     def pedaco_de_fora(self, motivo: str, achadas: dict[str, Any]) -> str:
         if achadas["situacao"] == "falhou":
-            de_novo = self.procura_de_fora(motivo, False)
-            aviso = _aviso("A busca em outros órgãos não respondeu.", "Tente de novo ou siga sem modelo.", "danger")
-            return de_novo.replace('<p class="espera"', aviso + '<p class="espera"', 1)
+            return self.procura_de_fora(motivo, False)      # volta o botão, sem aviso de erro
         if not achadas["compras"]:
             return f'<section id="de-fora" class="de-fora">{_aviso("Também não encontramos compras parecidas em outros órgãos.")}</section>'
         aviso, titulo = "", "Compras parecidas de outros órgãos"
@@ -224,12 +251,12 @@ class _Pagina:
         if self.falta_na_escolhida:
             topo = _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
                           f'Escolha outra só para esse documento. A escolhida continua valendo para os outros: {_objeto(self.p["estado"]["escolha"])[:160]}')
-        if lista["modelo_disse"] == "nenhuma":
+        if lista["modelo_disse"] in ("parecida", "nenhuma"):
             fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""
             perto = f'<section aria-labelledby="h-perto"><h2 id="h-perto" class="h-mini">As mais próximas em Contagem</h2>{cartoes}</section>' if cartoes else ""
-            return topo + _aviso("Não encontramos compras parecidas em Contagem.") + fora + perto
-        if lista["modelo_disse"] == "falhou":
-            topo += _aviso("Não conseguimos dizer qual é a mais parecida.", "Confira as compras abaixo antes de escolher.")
+            aviso = (_aviso("Não encontramos uma compra igual em Contagem.", "As mais próximas estão abaixo.") if lista["modelo_disse"] == "parecida"
+                     else _aviso("Não encontramos compras parecidas em Contagem."))
+            return topo + aviso + fora + perto
         fora = ""
         if not any(self.tipo in c["documentos"] for c in lista["compras"]):
             topo += _aviso(f"Nenhuma destas compras de Contagem tem {self.documento}.",
@@ -264,12 +291,14 @@ class _Pagina:
         return visual.pagina_com_casca(
             "Compras parecidas",
             f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
-            f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{corpo}\n'
+            f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n<div id="lista">{corpo}</div>\n'
             f'<div class="acoes rodape-da-escolha">{sem}<a class="br-button" href="{_e(self.base)}/processos">Voltar para os processos</a></div>',
             base=self.base, cascata=self.cascata, ativo="processos",
             migalhas=[(self.cascata["prefeitura"]["nome"], f"{self.base}/"), ("Processos de compra", f"{self.base}/processos"), ("Compras parecidas", None)])
 
 
+CARREGANDO = (f'<div id="carregando" class="carregando" hidden><p class="espera" role="status">{icone("search")}<span></span></p>'
+              f'<div class="cartoes-por-vir" aria-hidden="true" data-frases="{_e(json.dumps(FRASES_DA_ESPERA, ensure_ascii=False))}"><i></i><i></i><i></i></div></div>')
 ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
 
 
@@ -350,7 +379,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str) -> str:
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, segredo: str,
             base: str) -> dict:
-    """GET mostra a escolha feita ou as 3. POST: buscar (outro texto), de_fora (outros órgãos), escolher e sem_modelo. O token da sessão já foi
+    """GET mostra a escolha feita ou a mensagem de espera, sem buscar nada. POST: buscar (a lista, com o texto do pedido ou outro), de_fora (outros órgãos), escolher e sem_modelo. O token da sessão já foi
     conferido por quem chama. `tela` é o módulo contato.tela_do_piloto, que traz a resposta HTTP, o vetor e o juiz."""
     entrada = campos if metodo == "POST" else consulta
     numero, tipo, forma = entrada.get("processo", ""), entrada.get("tipo") or None, entrada.get("forma") or None
@@ -360,7 +389,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if p is None or not p["achou"]:
         return tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhum processo.", base, cascata))
     acao, funcao_de_fora, erro = campos.get("acao", ""), os.environ.get(VARIAVEL_FUNCAO_DE_FORA, ""), ""
-    pg = _Pagina(base, segredo, usuario_id, cascata, p, " ".join((campos.get("texto") or p["texto"]).split())[:TAMANHO_DO_TEXTO], forma)
+    # quem já escolheu volta ao texto que digitou, e não ao título do processo
+    pedido = campos.get("texto") or (p["estado"]["escolha"] or {}).get("texto_buscado") or p["texto"]
+    pg = _Pagina(base, segredo, usuario_id, cascata, p, " ".join(pedido.split())[:TAMANHO_DO_TEXTO], forma)
 
     if acao == "sem_modelo":
         fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
@@ -369,7 +400,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista["u"], lista["p"], lista["t"]) != (usuario_id, pg.processo, pg.tipo):
-            erro = "A lista desta página não vale mais. Confira as compras abaixo e escolha de novo."
+            erro = "A lista desta página não vale mais. Escolha uma das compras abaixo."
         else:
             compra = next((c for c in lista["c"] if c[0] == (campos.get("seguir_com") or campos.get("escolha"))), None)
             if compra is not None:
@@ -389,13 +420,24 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tela._resposta(200, pedaco if campos.get("pedaco") == "1" else pg.inteira(pedaco))
     if metodo == "GET" and p["estado"]["situacao"] != "perguntar" and consulta.get("trocar") != "1":
         return tela._resposta(200, pg.inteira(pg.escolha_feita(bool(funcao_de_fora)), com_sem_modelo=False))
+    if metodo == "GET" or erro:         # a página abre na hora, e o tela.js pede a lista
+        return tela._resposta(400 if erro else 200, pg.inteira(pg.lista_por_vir(), erro))
+    so_a_lista = campos.get("pedaco") == "1"
     if len(pg.texto) < 3:
-        return tela._resposta(400, pg.inteira("", "Escreva o que você quer comprar."))
+        return _recusa(tela, pg, so_a_lista, "Escreva o que você quer comprar.")
     try:
         lista = fonte.tres_compras(usuario_id, pg.tipo, pg.texto, p["processo"]["secretaria"], forma)
     except tela.FonteIndisponivel as falha:
         if "palavra que a busca entenda" not in str(falha):
             raise
-        return tela._resposta(400, pg.inteira("", "Escreva o que você quer comprar com palavras, e não só com números."))
+        return _recusa(tela, pg, so_a_lista, "Escreva o que você quer comprar com palavras, e não só com números.")
     print(f"[tela-do-piloto] compras parecidas: {json.dumps(lista['medida'])}", flush=True)
-    return tela._resposta(400 if erro else 200, pg.inteira(pg.corpo_da_lista(lista, bool(funcao_de_fora)), erro))
+    corpo = pg.corpo_da_lista(lista, bool(funcao_de_fora))
+    return tela._resposta(200, f'<div id="lista">{corpo}</div>' if so_a_lista else pg.inteira(corpo))
+
+
+def _recusa(tela: Any, pg: _Pagina, so_a_lista: bool, motivo: str) -> dict:
+    """O texto que a busca não entende. O pedaço volta com 200, para o aviso entrar no lugar da lista."""
+    if so_a_lista:
+        return tela._resposta(200, f'<div id="lista">{_aviso(motivo, "", "danger")}</div>')
+    return tela._resposta(400, pg.inteira("", motivo))

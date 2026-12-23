@@ -154,6 +154,26 @@ def test_ocr_tenta_90_e_270_quando_180_nao_resolve(tmp_path):
     assert [Path(i).name for i in imagens] == ["p1_180.png", "p1_90.png", "p1_270.png"] and tp.legibilidade(texto) > 0.25
 
 
+def _com_nota(centesimos, marca):
+    """95 palavras com a legibilidade pedida, em centésimos, e uma marca que diz qual leitura é."""
+    return " ".join(["de"] * centesimos + [marca] * (95 - centesimos))
+
+
+@pytest.mark.parametrize("notas, fica", [
+    ((23, 10, 26, 10), "empe"),        # ganho de 0,03: não troca
+    ((20, 23, 10, 23), "empe"),        # dois ganhos de 0,03 também não: a conta sai sempre da leitura em pé
+    ((10, 13, 15, 12), "noventa"),     # ganho de 0,05: troca
+    ((22, 24, 30, 10), "noventa"),     # a de 180 não alcança o ganho, a de 90 alcança
+])
+def test_a_leitura_girada_do_mac_so_troca_a_em_pe_com_ganho_de_4_centesimos(tmp_path, notas, fica):
+    leituras = iter([_com_nota(n, m) for n, m in zip(notas, ("empe", "oitenta", "noventa", "duzentos"))])
+
+    def roda(comando, **kw):
+        return subprocess.CompletedProcess(comando, 0, next(leituras) if comando[0] == "tesseract" else "", "")
+
+    assert fica in tp.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, roda).split()
+
+
 def test_pagina_de_lixo_do_pdftotext_vai_para_o_ocr_e_as_boas_ficam(tmp_path):
     ruim = "\x02\x11\x12\x13 6 789 401\x02 464 " * 15
 

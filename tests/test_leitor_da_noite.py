@@ -4,6 +4,7 @@ Quatro garantias: a leitura de texto vem antes da leitura de imagem, a falha num
 etapas e nenhuma compra é lida duas vezes na mesma noite. O banco, o portal e o OCR são de mentira, e nenhum teste abre a internet nem a AWS."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from pathlib import Path
@@ -33,6 +34,8 @@ class Mundo:
         self.agora = 0.0
         self.pedidos: list[str] = []
         self.trava_livre = True
+        self.da_carga = 0
+        self.argumentos: list[dict] = []
 
     def relogio(self) -> float:
         return self.agora
@@ -46,7 +49,8 @@ class Mundo:
             self.trava_livre = True
             return {}
         if op == leitor.OP_PENDENTES:
-            return {"total_pendentes": len(self.compras), "compras": [{"chave_compra": c, "arquivos_lidos": []} for c in self.compras]}
+            self.argumentos.append(argumentos)
+            return {"total_pendentes": len(self.compras), "da_carga": self.da_carga, "compras": [{"chave_compra": c, "arquivos_lidos": []} for c in self.compras]}
         if op == leitor.OP_MEDIR_TEXTOS:
             return {"medidos": 0, "ruins": 0, "faltam": 0}
         raise AssertionError(f"pedido inesperado: {op}")
@@ -125,7 +129,7 @@ def test_nenhuma_compra_e_lida_duas_vezes_na_mesma_noite(monkeypatch, mundo):
     r = roda(mundo)
     assert sorted(visto["lidas"]) == sorted(set(visto["lidas"])) == sorted(chaves(4))
     assert r["arquivos"]["parou_por"] == "fila_vazia" and r["compras_vistas"] == 4
-    assert mundo.pedidos.count(leitor.OP_PENDENTES) == 2   # o primeiro lote lê, o segundo só traz repetida
+    assert mundo.pedidos.count(leitor.OP_PENDENTES) == 3   # o primeiro conta a carga, o segundo lote lê, o terceiro só traz repetida
 
 
 def test_o_lote_pedido_cresce_com_as_compras_ja_vistas(monkeypatch, mundo):
@@ -134,7 +138,7 @@ def test_o_lote_pedido_cresce_com_as_compras_ja_vistas(monkeypatch, mundo):
     original = mundo.pedir
     mundo.pedir = lambda op, a: (pedidos.append(a["limite"]) if op == leitor.OP_PENDENTES else None, original(op, a))[1]
     roda(mundo)
-    assert pedidos == [noite.LOTE_DE_COMPRAS, noite.LOTE_DE_COMPRAS + 4]
+    assert pedidos == [1, noite.LOTE_DE_COMPRAS, noite.LOTE_DE_COMPRAS + 4]   # o 1 é a contagem da carga
 
 
 def test_a_etapa_da_fila_saiu_da_noite(monkeypatch, mundo):
@@ -247,7 +251,8 @@ def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_chama_o_banco_e_so_o
     assert noite.TEMPO_DOS_ARQUIVOS_S + li.TEMPO_MAXIMO_S + 300 == noite.TEMPO_TOTAL_S
     assert 'tostring(var.leitor_da_noite_tempo_s)' in LEITURA_TF and 'var.leitor_da_noite_ligado ? "1" : "0"' in LEITURA_TF
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    # o banco do piloto e, desde 23/12/2026, a função de São Paulo que repassa o pedido ao diário do TCE-MG (Decisão 174)
+    assert papel.count('"lambda:InvokeFunction"') == 2 and "local.nome_compras_banco" in papel and "[local.arn_diario_de_minas]" in papel
     # desde 22/12/2026 (a atualização das fontes): só o prefixo atualizacao_das_fontes/ do balde, e a chave do modelo só com ele ligado
     assert re.findall(r'"arn:aws:s3:::[^"]*"', papel) == ['"arn:aws:s3:::${local.balde}/atualizacao_das_fontes/*"', '"arn:aws:s3:::${local.balde}"']
     assert '"atualizacao_das_fontes/*"' in papel and "s3:DeleteObject" not in papel
@@ -313,7 +318,63 @@ def test_o_terraform_liga_a_atualizacao_das_fontes_com_a_classificacao_pela_regr
     for nome in ("ATUALIZACAO_DAS_FONTES_LIGADA", "ATUALIZACAO_BALDE", "CLASSIFICACAO_DAS_DECISOES", "AVISO_DE_NORMA_DE_FORA",
                  "DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME"):
         assert f'name = "{nome}"' in container
-    assert "default     = true" in LEITURA_TF.split('variable "diario_do_tce_mg_bloqueado_sem_alarme"')[1].split("\n}\n")[0]
+    assert "default     = false" in LEITURA_TF.split('variable "diario_do_tce_mg_bloqueado_sem_alarme"')[1].split("\n}\n")[0]
     assert 'default     = "regra_e_par"' in LEITURA_TF.split('variable "classificacao_das_decisoes"')[1].split("\n}\n")[0]
     assert "default     = false" in LEITURA_TF.split('variable "aviso_de_norma_de_fora"')[1].split("\n}\n")[0]
     assert "default     = true" in LEITURA_TF.split('variable "atualizacao_das_fontes_ligada"')[1].split("\n}\n")[0]
+
+
+# ---------- a carga das compras de 2024 e 2025 (Decisões 134 e 166) ----------
+
+def noite_de(ano: int, mes: int, dia: int, hora: int = 0) -> dt.datetime:
+    return dt.datetime(ano, mes, dia, hora, 31, tzinfo=noite.FUSO)
+
+
+@pytest.mark.parametrize("faltam, quando, teto", [
+    (458, noite_de(2026, 12, 28), 10800),        # a carga começou
+    (1, noite_de(2026, 12, 31), 10800),          # falta uma
+    (0, noite_de(2026, 12, 31), 2700),           # acabou: volta sozinho
+    (458, noite_de(2026, 12, 28, 14), 2700),     # a rodada à mão, de dia
+    (458, noite_de(2027, 1, 1), 2700),
+    (458, noite_de(2027, 1, 4), 2700),
+    (458, noite_de(2027, 1, 5), 10800),
+    (458, noite_de(2027, 1, 31), 10800),
+    (458, noite_de(2027, 2, 1), 2700),           # o fim de garantia
+])
+def test_o_teto_da_etapa_1_e_de_3_horas_so_durante_a_carga(monkeypatch, faltam, quando, teto):
+    mundo = Mundo(chaves(400))
+    mundo.da_carga = faltam
+    visto = liga(monkeypatch, mundo, segundos_por_compra=60.0)
+    r = roda(mundo, agora=quando)
+    assert r["carga"]["teto_dos_arquivos_s"] == teto and r["arquivos"]["parou_por"] == "tempo"
+    assert teto - 600 <= 60 * len(visto["lidas"]) <= teto
+    assert visto["imagem"][0]["tempo_s"] == li.TEMPO_MAXIMO_S     # a leitura de imagem não perde os 55 minutos
+
+
+def test_de_1_a_4_de_janeiro_a_carga_espera_e_a_compra_nova_e_lida(monkeypatch, mundo):
+    mundo.da_carga = 458
+    liga(monkeypatch, mundo)
+    r = roda(mundo, agora=noite_de(2027, 1, 2))
+    assert r["carga"]["pausada"] is True and r["arquivos"]["compras_lidas"] == 4
+    assert all(a["com_carga"] is False for a in mundo.argumentos[1:]) and "com_carga" not in mundo.argumentos[0]
+    mundo.argumentos.clear()
+    roda(mundo, agora=noite_de(2027, 1, 5))
+    assert all("com_carga" not in a for a in mundo.argumentos)
+
+
+def test_a_etapa_1_da_carga_acaba_antes_do_relogio_das_4_horas():
+    assert 30 * 60 + noite.TEMPO_DAS_FONTES_S + noite.TEMPO_DOS_ARQUIVOS_NA_CARGA_S <= 3 * 3600 + 45 * 60
+
+
+def test_o_banco_que_nao_conta_a_carga_deixa_o_teto_de_sempre(monkeypatch, mundo):
+    liga(monkeypatch, mundo)
+    primeira = iter([True])
+
+    def pedir(op, argumentos):
+        if op == leitor.OP_PENDENTES and next(primeira, False):
+            raise RuntimeError("fora do ar")
+        return mundo.pedir(op, argumentos)
+
+    r = noite.rodar(pedir, CLIENTE, relogio=mundo.relogio, dormir=lambda s: None, dono="teste", agora=noite_de(2026, 12, 28))
+    assert r["carga"]["teto_dos_arquivos_s"] == noite.TEMPO_DOS_ARQUIVOS_S and "fora do ar" in r["carga"]["erro"]
+    assert r["arquivos"]["compras_lidas"] == 4
