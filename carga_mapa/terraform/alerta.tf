@@ -137,26 +137,28 @@ resource "aws_cloudwatch_event_target" "tarefa_parou_com_erro" {
 
   input_transformer {
     input_paths = {
-      comando = "$.detail.overrides.containerOverrides[0].command"
-      codigo  = "$.detail.containers[0].exitCode"
-      motivo  = "$.detail.stoppedReason"
-      parada  = "$.detail.stopCode"
-      quem    = "$.detail.startedBy"
-      inicio  = "$.detail.startedAt"
-      fim     = "$.detail.stoppedAt"
-      tarefa  = "$.detail.taskArn"
-      versao  = "$.detail.taskDefinitionArn"
+      conteiner = "$.detail.containers[0].name"
+      comando   = "$.detail.overrides.containerOverrides[0].command"
+      codigo    = "$.detail.containers[0].exitCode"
+      motivo    = "$.detail.stoppedReason"
+      parada    = "$.detail.stopCode"
+      quem      = "$.detail.startedBy"
+      inicio    = "$.detail.startedAt"
+      fim       = "$.detail.stoppedAt"
+      tarefa    = "$.detail.taskArn"
+      versao    = "$.detail.taskDefinitionArn"
     }
     input_template = <<-EOT
-      "Carga do mapa: um contêiner da varredura parou com erro."
+      "Carga do mapa: o contêiner <conteiner> parou com erro."
       "Comando: <comando>"
-      "Código de saída: <codigo> (124 é o teto de tempo do fluxo mensal, e vazio é contêiner que não subiu)"
+      "Código de saída: <codigo> (124 é o teto de tempo do fluxo mensal, 3 no contêiner leitura-de-imagem é o aviso da atualização das fontes, e vazio é contêiner que não subiu)"
       "Motivo: <motivo> (<parada>)"
       "Início e fim (UTC): <inicio> a <fim>"
       "Quem subiu: <quem>"
       "Tarefa: <tarefa>"
       "Definição: <versao>"
-      "O log fica no grupo /ecs/${local.nome_fontes}, no fluxo fontes/fontes/ seguido do id que fecha o ARN da tarefa, e a linha de JSON varredura diz cada comando que falhou."
+      "Registro do contêiner fontes: grupo ${aws_cloudwatch_log_group.fontes.name}, no fluxo fontes/fontes/ seguido do id que fecha o ARN da tarefa. A linha de JSON varredura diz cada comando que falhou."
+      "Registro do contêiner leitura-de-imagem: grupo ${aws_cloudwatch_log_group.leitura_de_imagem.name}, no fluxo leitura/leitura-de-imagem/ seguido do mesmo id. A linha de JSON leitor_da_noite traz o motivo em fontes, no campo aviso."
     EOT
   }
 }
