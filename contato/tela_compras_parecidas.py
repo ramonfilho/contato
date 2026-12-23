@@ -23,7 +23,8 @@ O que acontece:
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
    contato/formas_do_documento.py) e o processo não guarda a forma. Sem resposta, nada sai, e o cartão mostra a forma de cada compra.
 5- A escolha vai ao banco assinada: a lista mostrada volta no formulário com uma assinatura, e chave fora dela é recusada.
-6- A busca pode levar até 10 segundos (Decisões 189 e 180, 23/12/2026). Passando disso, a lista sai só pelas palavras, com um aviso. Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
+6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Nada na página diz que a
+   busca falhou nem pede para tentar de novo ("Um aviso de tente novamente é inaceitável"). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
    tela.js pede a lista e a põe no lugar. Sem JavaScript, a página abre com um botão que faz a mesma busca.
 Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
 """
@@ -54,10 +55,18 @@ OP_ADIANTAR = "edital_de_fora.adiantar"
 FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dispensa", "credenciamento": "credenciamento"}
 TEMPO_DA_BUSCA_DE_FORA_S = 25.0          # a função da tela para aos 30 s
 QUANTAS = 3
-PRAZO_DA_BUSCA_S = 9.5                   # os 10 s de espera (Decisão 180) menos meio segundo do site e da rede. O vetor para aos 7,5 s
+PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
 PRAZO_MINIMO_DO_MODELO_S = 1.0
-# Ligado: a lista que saiu só pelas palavras leva o aviso de busca incompleta. False tira o aviso, e nada mais muda.
-AVISAR_BUSCA_INCOMPLETA = True
+# O que a página faz quando o prazo acaba sem a busca completa (Decisão 193, aberta). True mostra as 3 achadas só pelas palavras, sem aviso
+# nenhum. False não mostra compra de Contagem e deixa a busca em outros órgãos.
+MOSTRAR_SO_PELAS_PALAVRAS = True
+# As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.
+FRASES_DA_ESPERA = (
+    (0, "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."),
+    (5, "Esta busca está levando mais tempo que o normal. Continuamos procurando."),
+    (10, "Ainda procurando as compras mais parecidas com o seu pedido."),
+    (15, "Só mais alguns segundos."),
+)
 TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
 ETIQUETA_DO_PORTAL = re.compile(r"^\s*\[[^\]]*\]\s*-?\s*")
@@ -222,15 +231,12 @@ class _Pagina:
     def lista_por_vir(self) -> str:
         """O que fica no lugar da lista até ela chegar. O tela.js envia este formulário assim que a página abre."""
         return (f'<form method="post" action="{_e(self.base)}{ROTA}" data-lista aria-label="Compras parecidas">'
-                f'{self.escondidos("buscar", texto=self.texto)}<div class="falha" hidden>'
-                f'{_aviso("A busca não respondeu.", "Tente de novo ou siga sem modelo.", "danger")}</div>'
+                f'{self.escondidos("buscar", texto=self.texto)}'
                 '<button class="br-button primary" type="submit">Procurar compras parecidas</button></form>')
 
     def pedaco_de_fora(self, motivo: str, achadas: dict[str, Any]) -> str:
         if achadas["situacao"] == "falhou":
-            de_novo = self.procura_de_fora(motivo, False)
-            aviso = _aviso("A busca em outros órgãos não respondeu.", "Tente de novo ou siga sem modelo.", "danger")
-            return de_novo.replace('<p class="espera"', aviso + '<p class="espera"', 1)
+            return self.procura_de_fora(motivo, False)      # volta o botão, sem aviso de erro
         if not achadas["compras"]:
             return f'<section id="de-fora" class="de-fora">{_aviso("Também não encontramos compras parecidas em outros órgãos.")}</section>'
         aviso, titulo = "", "Compras parecidas de outros órgãos"
@@ -242,8 +248,8 @@ class _Pagina:
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         cartoes = self.formulario_da_lista(lista, "contagem", self.falta_na_escolhida) if lista["compras"] else ""
         topo = ""
-        if AVISAR_BUSCA_INCOMPLETA and "erro_do_vetor" in lista["medida"]:
-            topo = _aviso("A busca saiu incompleta.", "Clique em Procurar de novo.")
+        if not MOSTRAR_SO_PELAS_PALAVRAS and "erro_do_vetor" in lista["medida"]:
+            return self.procura_de_fora("sem_parecida", True) if tem_de_fora else ""
         if self.falta_na_escolhida:
             topo += _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
                           f'Escolha outra só para esse documento. A escolhida continua valendo para os outros: {_objeto(self.p["estado"]["escolha"])[:160]}')
@@ -251,8 +257,6 @@ class _Pagina:
             fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""
             perto = f'<section aria-labelledby="h-perto"><h2 id="h-perto" class="h-mini">As mais próximas em Contagem</h2>{cartoes}</section>' if cartoes else ""
             return topo + _aviso("Não encontramos compras parecidas em Contagem.") + fora + perto
-        if lista["modelo_disse"] == "falhou":
-            topo += _aviso("Não conseguimos dizer qual é a mais parecida.", "Confira as compras abaixo antes de escolher.")
         fora = ""
         if not any(self.tipo in c["documentos"] for c in lista["compras"]):
             topo += _aviso(f"Nenhuma destas compras de Contagem tem {self.documento}.",
@@ -293,9 +297,8 @@ class _Pagina:
             migalhas=[(self.cascata["prefeitura"]["nome"], f"{self.base}/"), ("Processos de compra", f"{self.base}/processos"), ("Compras parecidas", None)])
 
 
-ESPERA_DA_LISTA = "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."   # o texto da Decisão 189
 CARREGANDO = (f'<div id="carregando" class="carregando" hidden><p class="espera" role="status">{icone("search")}<span></span></p>'
-              f'<div class="cartoes-por-vir" aria-hidden="true" data-mensagem="{ESPERA_DA_LISTA}"><i></i><i></i><i></i></div></div>')
+              f'<div class="cartoes-por-vir" aria-hidden="true" data-frases="{_e(json.dumps(FRASES_DA_ESPERA, ensure_ascii=False))}"><i></i><i></i><i></i></div></div>')
 ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
 
 
@@ -397,7 +400,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista["u"], lista["p"], lista["t"]) != (usuario_id, pg.processo, pg.tipo):
-            erro = "A lista desta página não vale mais. Confira as compras abaixo e escolha de novo."
+            erro = "A lista desta página não vale mais. Escolha uma das compras abaixo."
         else:
             compra = next((c for c in lista["c"] if c[0] == (campos.get("seguir_com") or campos.get("escolha"))), None)
             if compra is not None:

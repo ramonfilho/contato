@@ -48,10 +48,10 @@ FUNCAO_DO_MODELO = "carga-mapa-compras-sentido"   # carga_mapa/terraform/compras
 VARIAVEL_DA_FUNCAO = "CONTATO_FUNCAO_DO_SENTIDO"  # o Terraform passa o nome à tela e à cópia
 TIPO_PEDIDO = "query"                             # o texto do servidor
 TIPO_COMPRA = "passage"                           # o objeto da compra antiga
-# Quanto cada chamada espera a função do modelo. O servidor espera a página por até 10 s, com a mensagem de carregamento na tela (Decisões
-# 189 e 180, 23/12/2026: "ate 10s espera. Acima, só as palavras"). O vetor fica com 7,5 s deles, porque o banco, o modelo que escolhe e a rede
+# Quanto cada chamada espera a função do modelo. O servidor espera a página por até 20 s, com as frases de espera na tela (Ramon,
+# 23/12/2026: "teto de 20 segundos com múltiplos avisos"). O vetor fica com 17,5 s deles, porque o banco, o modelo que escolhe e a rede
 # vêm depois, e sem ele a busca sai só pelas palavras. A cópia noturna e a prova à mão, que mandam pedidos em lote, não têm ninguém esperando.
-ESPERA_S = {TIPO_PEDIDO: 7.5, TIPO_COMPRA: 100}
+ESPERA_S = {TIPO_PEDIDO: 17.5, TIPO_COMPRA: 100}
 MEMORIA_DA_FUNCAO_GB = 2.0                        # compras_sentido.tf, memory_size = 2048
 PRECO_GB_SEGUNDO = 0.0000133334                   # US$, Lambda Arm em us-east-1, primeira faixa (página de preços da AWS Lambda)
 PRECO_POR_CHAMADA = 0.0000002                     # US$ 0,20 por milhão de pedidos
