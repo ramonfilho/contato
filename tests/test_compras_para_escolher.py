@@ -1,5 +1,5 @@
 """As 3 compras parecidas e a escolha do servidor (contato/compras_para_escolher.py, contato/tela_compras_parecidas.py, contato/formas_do_documento.py
-e a migração 0043), num esquema vazio do Postgres de teste: a lista do caminho C, as três regras da escolha (Decisão 141), a regra da forma só no
+e a migração 0044), num esquema vazio do Postgres de teste: a lista do caminho C, as três regras da escolha (Decisão 141), a regra da forma só no
 edital (Decisão 143), a secretaria no cartão e na ordem (Decisão 145), a busca de fora com os avisos (Decisões 142 e 16), a lista assinada e o acesso
 por secretaria. O vetor, o juiz e a função dos outros órgãos são falsos: nada aqui sai para a rede."""
 from __future__ import annotations
