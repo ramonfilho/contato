@@ -164,7 +164,7 @@ def test_relacoes_da_observacao_trazem_a_norma_e_o_id():
 
 
 def test_esta_na_base_so_para_decreto_de_contagem_e_lei_14133():
-    base = {("lei", 14133, 2021): "l", ("decreto", 10, 2026): "d"}
+    base = {("lei", 14133, 2021): "l", ("decreto", 10, 2026): "decretos_contagem/decreto_10_2026.md"}
     assert na.esta_na_base({"tipo": "decreto", "esfera": "", "numero": 10, "ano": 2026}, base)
     assert na.esta_na_base({"tipo": "decreto", "esfera": "", "numero": 10, "ano": None}, base)
     assert na.esta_na_base({"tipo": "lei", "esfera": "federal", "numero": 14133, "ano": 2021}, base)

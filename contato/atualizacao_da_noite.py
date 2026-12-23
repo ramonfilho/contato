@@ -115,6 +115,23 @@ def semeia(pasta: Path) -> None:
     shutil.copytree(SEMENTE_DAS_DECISOES, pasta / PASTA_DAS_DECISOES, dirs_exist_ok=True)
 
 
+def _semeia_as_federais(base: Path) -> list[str]:
+    """As normas federais (leis_federais/, Decisão 106, 23/12/2026) que a semente tem e o estado não, com a cópia de referência da Lei
+    14.133 na Câmara. A cópia de referência só vai junto com a página dela, porque o corte compara uma com a outra."""
+    copiados = []
+    for p in normas_corte.arquivos_federais(SEMENTE_DOS_DECRETOS):
+        destino = base / normas_corte.PASTA_FEDERAL / p.name
+        if destino.exists():
+            continue
+        destino.parent.mkdir(exist_ok=True)
+        shutil.copy2(p, destino)
+        copiados.append(p.name)
+        if p.name == Path(normas_corte.LEI_NA_CAMARA).name:
+            (base / normas_corte.LEI_NA_CAMARA_REFERENCIA).parent.mkdir(exist_ok=True)
+            shutil.copy2(SEMENTE_DOS_DECRETOS / normas_corte.LEI_NA_CAMARA_REFERENCIA, base / normas_corte.LEI_NA_CAMARA_REFERENCIA)
+    return copiados
+
+
 def semeia_o_que_falta(pasta: Path) -> list[str]:
     """As noites com estado no S3: a norma que entrou na semente depois da primeira noite (um arquivo decreto_*, lei_* ou
     lei_complementar_* da semente que o estado não tem) é copiada para o estado, e a varredura seguinte a corta e grava no banco como norma
@@ -126,8 +143,8 @@ def semeia_o_que_falta(pasta: Path) -> list[str]:
     destino = pasta / PASTA_DOS_DECRETOS / na.PASTA_DOS_DECRETOS
     if not origem.is_dir() or not destino.is_dir():
         return []
+    copiados = _semeia_as_federais(pasta / PASTA_DOS_DECRETOS)
     tem = {p.name for p in destino.iterdir()}
-    copiados = []
     for p in normas_corte.arquivos_das_normas(origem):
         if p.name not in tem:
             shutil.copy2(p, destino / p.name)
@@ -237,7 +254,7 @@ def atualiza_decretos(pedir: Pedir, raiz: Path, hoje: dt.date, *, botao: bool, c
              "mudados": [x["arquivo"] for x in rel["mudados"]], "baixados": rel["baixados"], "sem_link": rel["sem_link"],
              "decretos_de_compras_novos": [f"decreto {x['numero']}/{x['ano']}" for x in rel["decretos_de_compras_novos"]],
              "candidatas": len(rel["candidatas"]), "pedem_login": len(rel["pedem_login"]), "falhas": rel["falhas"][:5],
-             "bloqueio": rel["bloqueio"], "registros": rel["registros"],
+             "bloqueio": rel["bloqueio"], "bloqueio_da_camara": rel["bloqueio_da_camara"], "registros": rel["registros"],
              "citadas_fora_da_base": len(rel["citadas_fora_da_base"]),
              "decretos_de_contagem_fora_da_base": sum(1 for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]),
              "aviso": list(rel["aviso"]), "gravacao": None}
