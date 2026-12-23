@@ -48,9 +48,10 @@ FUNCAO_DO_MODELO = "carga-mapa-compras-sentido"   # carga_mapa/terraform/compras
 VARIAVEL_DA_FUNCAO = "CONTATO_FUNCAO_DO_SENTIDO"  # o Terraform passa o nome à tela e à cópia
 TIPO_PEDIDO = "query"                             # o texto do servidor
 TIPO_COMPRA = "passage"                           # o objeto da compra antiga
-# Quanto cada chamada espera a função do modelo. A tela morre aos 30 s, então o pedido espera pouco e, com a função fria, a busca sai só
-# pelas palavras. A cópia noturna não tem ninguém esperando.
-ESPERA_S = {TIPO_PEDIDO: 8, TIPO_COMPRA: 100}
+# Quanto cada chamada espera a função do modelo. O servidor não pode esperar mais de 3 s pela página, então o pedido espera 1 s (na prova no
+# ar de 23/12/2026 o vetor levou 181 ms na mediana e 768 ms no pior de 33) e, com a função fria, a busca sai só pelas palavras. A cópia
+# noturna e a prova à mão, que mandam pedidos em lote, não têm ninguém esperando.
+ESPERA_S = {TIPO_PEDIDO: 1, TIPO_COMPRA: 100}
 MEMORIA_DA_FUNCAO_GB = 2.0                        # compras_sentido.tf, memory_size = 2048
 PRECO_GB_SEGUNDO = 0.0000133334                   # US$, Lambda Arm em us-east-1, primeira faixa (página de preços da AWS Lambda)
 PRECO_POR_CHAMADA = 0.0000002                     # US$ 0,20 por milhão de pedidos
@@ -152,7 +153,7 @@ def vetores(textos: list[str], tipo: str = TIPO_PEDIDO, invocar: Invocar | None 
     if not isinstance(textos, list) or not 1 <= len(textos) <= TEXTOS_POR_CHAMADA or not all(
             isinstance(t, str) and texto_do_vetor(t) for t in textos):
         raise VetorInvalido(f"textos tem de ser uma lista de 1 a {TEXTOS_POR_CHAMADA} textos com alguma letra")
-    chamar = invocar or functools.partial(nuvem.invocar, leitura_s=ESPERA_S[tipo])
+    chamar = invocar or functools.partial(nuvem.invocar, leitura_s=ESPERA_S[tipo if len(textos) == 1 else TIPO_COMPRA])
     resposta = chamar(funcao_do_modelo(), {"op": "vetores", "tipo": tipo, "textos": [texto_do_vetor(t) for t in textos]})
     if not isinstance(resposta, dict) or resposta.get("ok") is not True:
         erro = resposta.get("erro") if isinstance(resposta, dict) else type(resposta).__name__

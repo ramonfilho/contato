@@ -360,7 +360,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if p is None or not p["achou"]:
         return tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhum processo.", base, cascata))
     acao, funcao_de_fora, erro = campos.get("acao", ""), os.environ.get(VARIAVEL_FUNCAO_DE_FORA, ""), ""
-    pg = _Pagina(base, segredo, usuario_id, cascata, p, " ".join((campos.get("texto") or p["texto"]).split())[:TAMANHO_DO_TEXTO], forma)
+    # quem já escolheu volta ao texto que digitou, e não ao título do processo
+    pedido = campos.get("texto") or (p["estado"]["escolha"] or {}).get("texto_buscado") or p["texto"]
+    pg = _Pagina(base, segredo, usuario_id, cascata, p, " ".join(pedido.split())[:TAMANHO_DO_TEXTO], forma)
 
     if acao == "sem_modelo":
         fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,

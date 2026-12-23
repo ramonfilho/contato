@@ -5,7 +5,10 @@ por secretaria. O vetor, o juiz e a função dos outros órgãos são falsos: na
 from __future__ import annotations
 
 import html
+import http.client
+import json
 import re
+import socket
 
 import pytest
 
@@ -17,9 +20,12 @@ from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_base_de_leitura import MUNICIPIO, _compra_com_partes, _parte, _texto
+from tests.test_documentos_da_compra import como_compras_app  # noqa: F401 - a fixture do papel restrito da nuvem
 from tests.test_tela_do_piloto import SEGREDO, consultar, entrar, tratar
+from tests.test_tela_velocidade import na_lambda  # noqa: F401 - a fixture do ambiente da Lambda
 
 CHAVE = "senha-de-teste-0001"
+VETOR_DE_VERDADE = tela.vetor_do_pedido      # a fixture site troca a função por uma falsa
 ETP, TR, EDITAL = "estudo_tecnico", "termo_de_referencia", "edital"
 DE_FORA = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [
     {"chave": f"20669834000100-1-00004{n}/2026", "objeto": f"Aquisição de café de fora {n}", "orgao": "MUNICIPIO DE ITUIUTABA", "municipio": "Ituiutaba",
@@ -306,6 +312,49 @@ def test_a_da_mesma_secretaria_vem_antes_entre_as_que_completam(con, site, proce
     outra = _compra(con, 11, "Aquisição de café torrado", unidade="Secretaria Municipal de Educação")
     mesma = _compra(con, 12, "Café em pó para a rede, com entrega", unidade="Secretaria Municipal de Saúde")
     assert _mostradas(site.abrir(f"processo={processo}&tipo={TR}")["body"]) == [mesma, outra]
+
+
+def test_com_o_papel_da_nuvem_a_da_mesma_secretaria_e_reconhecida_e_vem_antes(con, site, usuarios, processo, request):
+    """O dono das tabelas, que os outros testes usam, não passa pela regra de acesso por linha. O papel da nuvem passa."""
+    outra = _compra(con, 11, "Aquisição de café torrado", unidade="Secretaria Municipal de Educação")
+    mesma = _compra(con, 12, "Café em pó para a rede, com entrega", unidade="Secretaria Municipal de Saúde")
+    request.getfixturevalue("como_compras_app")
+    assert con.execute("SELECT count(*) AS n FROM secretaria").fetchone()["n"] == 0      # sem dizer quem lê, o cadastro vem vazio
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="aquisição de café", secretaria="saude")["candidatas"]
+    assert {c["chave_compra"]: c["mesma_secretaria"] for c in lista} == {outra: False, mesma: True}
+    # a de outra secretaria também sai com o nome do cadastro, que o servidor da saúde sozinho não enxerga
+    assert {c["chave_compra"]: c["secretaria"] for c in lista}[outra] == next(
+        s["nome"] for s in acesso.carregar_cadastro()["secretarias"] if s["slug"] == "educacao")
+    assert con.execute("SELECT count(*) AS n FROM secretaria").fetchone()["n"] == 0      # a licença de leitura acaba com a transação
+    assert _mostradas(site.abrir(f"processo={processo}&tipo={TR}")["body"]) == [mesma, outra]
+
+
+def test_o_texto_digitado_chega_ao_redator_e_volta_no_trocar(con, compras, site, usuarios, processo):
+    """O pedido novo é o texto que o servidor digitou, e não o título do processo."""
+    digitado = "reforma de praça"
+    corpo = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto=digitado)["body"]
+    achadas = _mostradas(corpo)
+    assert achadas[0] == compras["obra"] and site.enviar(corpo, acao="escolher", escolha=compras["obra"])["statusCode"] == 303
+    assert escolher.modelo(con, usuarios["saude"], processo, tipo=EDITAL)["escolha"]["texto_buscado"] == digitado
+    trocar = site.abrir(f"processo={processo}&tipo={EDITAL}&trocar=1")["body"]
+    assert f"{digitado}</textarea>" in trocar and _mostradas(trocar) == achadas
+
+
+def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, processo, na_lambda, monkeypatch, capsys):  # noqa: F811
+    """A função do vetor recebe o pedido e não responde. A página desiste em 1 segundo e mostra as compras da busca por palavras."""
+    with socket.create_server(("127.0.0.1", 0)) as mudo:
+        def conexao(host):
+            con = http.client.HTTPConnection(*mudo.getsockname(), timeout=5)
+            con.connect()
+            nuvem._conexoes[host] = con
+            return con
+        monkeypatch.setattr(nuvem, "_conexoes", {})
+        monkeypatch.setattr(nuvem, "_conexao_viva", conexao)
+        monkeypatch.setattr(tela, "vetor_do_pedido", VETOR_DE_VERDADE)
+        r = site.abrir(f"processo={processo}&tipo={TR}")
+    medida = json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])
+    assert r["statusCode"] == 200 and len(_mostradas(r["body"])) == 3
+    assert "TimeoutError" in medida["erro_do_vetor"] and 900 <= medida["ms_do_vetor"] < 2000
 
 
 def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, processo):
