@@ -143,15 +143,20 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
     """As até 3 compras de outros órgãos, de uma busca só. Interface: {"op": "edital_de_fora.sugerir", "objeto", "documento", "forma"} devolve
     {"ok", "resultado": {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras": [{chave, objeto, orgao, municipio, uf, forma,
     escolhida_pelo_juiz}, ...], "recusadas_pelo_juiz": [as 3 primeiras da busca, quando o modelo disse nenhuma]}}. As recusadas aparecem com o
-    aviso de que são só as mais próximas (Decisão 147: "147: SIM"), e nenhuma vem selecionada. Qualquer falha vira falhou."""
+    aviso de que são só as mais próximas (Decisão 147: "147: SIM"), e nenhuma vem selecionada. Quando só o modelo falha ("juiz_falhou"), as
+    3 de "primeiras_da_busca" aparecem sem aviso e sem seleção, como na Decisão 193. Qualquer outra falha vira falhou."""
     pedido = {"op": OP_DE_FORA, "objeto": objeto, "documento": tipo, **({"forma": FORMA_PARA_A_BUSCA_DE_FORA[forma]} if forma else {})}
     try:
         r = (invocar or nuvem.invocar)(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
         resultado = r["resultado"] if r["ok"] is True else {"situacao": "busca_falhou"}
-        if resultado["situacao"] not in ("encontradas", "nenhuma"):
+        sem_o_modelo = resultado["situacao"] == "juiz_falhou" and bool(resultado.get("primeiras_da_busca"))
+        if resultado["situacao"] not in ("encontradas", "nenhuma") and not sem_o_modelo:
             raise ValueError(f"situacao {resultado['situacao']}")
+        if sem_o_modelo:
+            print(f"[tela-do-piloto] outros orgaos sem o modelo: {str(resultado.get('motivo'))[:200]}", file=sys.stderr, flush=True)
         so_proximas = resultado["situacao"] == "nenhuma"
-        achadas = [c for c in (resultado.get("recusadas_pelo_juiz") or [] if so_proximas else resultado["compras"])[:QUANTAS]
+        achadas = [c for c in (resultado["primeiras_da_busca"] if sem_o_modelo else resultado.get("recusadas_pelo_juiz") or [] if so_proximas
+                               else resultado["compras"])[:QUANTAS]
                    if formas_do_documento.serve(tipo, forma, c.get("forma"))]
         return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
                 "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}

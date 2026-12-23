@@ -173,6 +173,30 @@ def test_o_que_uma_consulta_descobriu_vale_na_seguinte():
     assert [(numero_de(c), c.get("tem_o_documento")) for c in r["recusadas_pelo_juiz"]] == [(2, None), (1, False)]
 
 
+def test_o_modelo_que_falha_nao_esconde_as_3_da_busca():
+    def quebra(*_):
+        raise juiz.ErroDoJuiz("o modelo parou por 'max_tokens'")
+    r = pedir(julgar=quebra)
+    assert (r["situacao"], r["compras"]) == ("juiz_falhou", [])                       # quem quer só a escolhida pelo modelo continua sem nenhuma
+    assert [(numero_de(c), c["escolhida_pelo_juiz"]) for c in r["primeiras_da_busca"]] == [(1, False), (2, False), (3, False)]
+    assert "primeiras_da_busca" not in pedir()
+
+
+def test_o_modelo_le_10_e_so_com_a_chave_ligada_le_20(monkeypatch):
+    trinta = [compra(n) for n in range(1, 31)]
+    lidas = lambda: len(pedir(compras=trinta, prova=True)["prova"]["primeiras"])  # noqa: E731
+    assert lidas() == 10
+    for valor, quantas in (("", 10), ("0", 10), ("1", 20)):
+        monkeypatch.setenv(entrega.VARIAVEL_LE_20, valor)
+        assert lidas() == quantas
+    julgar = escolhe(20)
+    assert numero_de(pedir(compras=trinta, julgar=julgar)["compras"][0]) == 20 and len(julgar.viu) == 20
+    raiz = Path(entrega.__file__).resolve().parents[1]
+    tf = (raiz / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "busca_de_fora_le_20" \{[^}]*default\s*=\s*false', tf)
+    assert re.search(entrega.VARIAVEL_LE_20 + r'\s*=\s*var\.busca_de_fora_le_20 \? "1" : "0"', tf)
+
+
 def test_nome_errado_na_regra_para_na_leitura(tmp_path):
     ruim = tmp_path / "r.json"
     ruim.write_text(json.dumps({"documentos_em_que_a_forma_exclui": ["edital"], "grupos_que_nao_se_misturam": [["pregao", DISPENSA]]}))
