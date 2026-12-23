@@ -1,6 +1,5 @@
 -- Migração do banco do piloto de compras (23/12/2026): a compra parecida que o servidor escolheu para servir de modelo (itens 0.1.4 e 0.1.13).
--- AVISO DE NÚMERO: escrita como 0043, a seguinte à última da main (a 0042). Se outro pacote entrar antes, ela muda de número, e nada no
--- conteúdo depende dele.
+-- AVISO DE NÚMERO: é a 0044, porque a 0043 é a dos rótulos do modelo forte (pacote 301), que entra antes. Nada no conteúdo depende do número.
 -- Decisões do Ramon, 23/12/2026: 138 ("138 - Pode ser."), 140 ("sim, pode ser pelo caminho C, após a avaliação da similaridade entre
 -- diferentes tipos de documento.") e 141 ("141, sim."): a escolha vale para a compra inteira e o sistema só pergunta de novo quando falta o
 -- documento pedido, a compra sem o documento aparece com aviso, e o redator lê só a compra escolhida.

@@ -33,8 +33,10 @@ TRIBUNAIS = ("TCE-MG", "TCU")
 GRUPOS = ("com_causa", "sem_causa_escrita", "improcedente", "a_ler", "sanada_pela_administracao")
 # "modelo" (migração 0039, 22/12/2026): a causa em que os dois modelos do classificador das decisões novas concordaram
 # (contato/classificador_das_decisoes.py, Decisões 101 e 120). "leitura": a causa que o Sonnet 5.5 deu sozinho na carga do item 0.1.8
-# (19 e 20/12/2026). As outras origens são da regra escrita. Nenhuma causa foi dada por pessoa.
-COMO_CAUSA = ("", "regra", "regra (texto da tese)", "regra (frase confirmada sem classe)", "leitura", "modelo")
+# (19 e 20/12/2026). "modelo (Fable 5.2, ...)": o rótulo que o modelo forte deu às decisões que o Sonnet tinha rotulado (migração 0043,
+# contato/rotulos_das_decisoes.py), escrito em toda linha relida, com causa ou sem. As outras origens são da regra escrita. Nenhuma causa foi dada por pessoa.
+ORIGENS_DO_MODELO_FORTE = ("modelo (Fable 5.2, três leituras)", "modelo (Fable 5.2, quarta leitura)")
+COMO_CAUSA = ("", "regra", "regra (texto da tese)", "regra (frase confirmada sem classe)", "leitura", "modelo", *ORIGENS_DO_MODELO_FORTE)
 CAMPOS_DO_ARQUIVO = ("tribunal", "numero", "chave", "data", "link", "orgao", "municipio", "de_contagem", "natureza", "grupo", "resultado",
                      "decisao", "causa", "causa_id", "causas", "documento", "artigo", "trecho", "como_causa")
 _TEXTOS = ("orgao", "municipio", "natureza", "resultado", "causa", "causa_id", "documento", "artigo", "trecho")
@@ -42,7 +44,7 @@ ACENTOS = "áàâãäéèêëíìîïóòôõöúùûüçñ"
 SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
 LIMITE_PADRAO = 20
 LIMITE_MAXIMO = 100
-ORIGENS_DE_MODELO = ("leitura", "modelo")
+ORIGENS_DE_MODELO = ("leitura", "modelo", *ORIGENS_DO_MODELO_FORTE)
 _DATA = re.compile(r"^\d{4}(-\d{2}-\d{2})?$")
 
 
@@ -160,7 +162,7 @@ _COLUNAS = ("tribunal", "numero", "data", "link", "orgao", "municipio", "de_cont
 def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = None, municipio: str | None = None,
            documento: str | None = None, artigo: str | None = None, so_contagem: bool = False, palavras: str | None = None,
            so_rotuladas_por_modelo: bool = False, limite: int = LIMITE_PADRAO) -> list[dict]:
-    """As decisões que casam com todos os filtros dados (causa_id, tribunal, município, documento, artigo, só Contagem, palavras, só com a causa dada por modelo)."""
+    """As decisões que casam com todos os filtros dados (causa_id, tribunal, município, documento, artigo, só Contagem, palavras, só com o rótulo dado por modelo)."""
     if not (causa or tribunal or municipio or documento or artigo or so_contagem or palavras or so_rotuladas_por_modelo):
         raise BuscaInvalida("dê pelo menos um filtro: causa, tribunal, município, documento, artigo, contagem ou palavras")
     if not isinstance(limite, int) or isinstance(limite, bool) or not 1 <= limite <= LIMITE_MAXIMO:

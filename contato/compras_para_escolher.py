@@ -4,7 +4,7 @@ Para que serve: o servidor vê 3 compras parecidas com o pedido, abre cada uma e
 documento) lê só a compra escolhida. Decisões do Ramon de 23/12/2026: 138 ("138 - Pode ser."), 140 ("sim, pode ser pelo caminho C, após a
 avaliação da similaridade entre diferentes tipos de documento."), 141 ("141, sim.") e 143, 144 e 145 ("143, 144 e 145: sim").
 O que consome: a busca da base de leitura (contato/base_de_leitura.py), as compras e as partes dos documentos do banco do piloto, o processo
-da compra e a tabela escolha_da_compra_parecida (migração 0043).
+da compra e a tabela escolha_da_compra_parecida (migração 0044).
 Quem usa: a página das compras parecidas (contato/tela_compras_parecidas.py) e, no passo 3, o redator, por `modelo`.
 Como se prova: tests/test_compras_para_escolher.py.
 

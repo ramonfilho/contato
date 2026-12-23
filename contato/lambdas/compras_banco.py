@@ -76,7 +76,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
-   so_contagem, so_rotuladas_por_modelo (só as decisões cuja causa um modelo deu, como_causa = leitura ou modelo) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   so_contagem, so_rotuladas_por_modelo (só as decisões rotuladas por modelo, como_causa = leitura, modelo ou modelo (Fable 5.2, ...)) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
    decisoes.estado recebe só usuario_id (de quem existe no cadastro) e conta o que está gravado: por tribunal, o total, as linhas por grupo, as com causa
    com causa dada por modelo e por regra, as sem classe (os dois modelos discordaram), as que aguardam, as de Contagem e o dia da última carga que mudou linha. Só leitura.
    decisoes.chaves (não recebe campo, só leitura, 22/12/2026): a chave de cada decisão gravada (tribunal, numero, chave), com data, decisao

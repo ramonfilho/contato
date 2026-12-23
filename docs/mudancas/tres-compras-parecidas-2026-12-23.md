@@ -2,7 +2,7 @@
 
 - Página `/compras-parecidas?processo=<n>` na tela do piloto (Decisões 138, 140 e 141): 3 compras de Contagem, a que o modelo escolheu na
   frente e selecionada, e as 2 seguintes da busca, com as da mesma secretaria antes (Decisão 145). Cada uma abre na própria página.
-- Migração `0043_escolha_da_compra_parecida.sql`: a escolha do servidor, uma linha por escolha, com a regra de acesso do processo. A função
+- Migração `0044_escolha_da_compra_parecida.sql`: a escolha do servidor, uma linha por escolha, com a regra de acesso do processo. A função
   `apagar_dado_de_teste` passa a conhecer a tabela.
 - Operações novas da função do banco: `compras_para_escolher.pedido`, `.candidatas`, `.escolher` e `.modelo`. A última é a que o redator lê.
 - Operação direta da tela `compras_para_escolher.listar`, para a prova.

@@ -15,7 +15,10 @@ O que acontece, nesta ordem:
      nome, uma vez só. Item que não existe para e mostra os nomes parecidos do cartão, item já fechado segue com aviso,
      e a leitura do Trello que falha para com o motivo, sem endereço, key nem token. A linha "nenhum" não chama o Trello.
   1. Confere se o perfil da AWS responde e, respondendo, lê quantas linhas cada tabela tem antes (operação estado da
-     função da migração, que só lê). O perfil padrão é o agentes, o usuário agentes-captacao, que tem chave própria
+     função da migração, que só lê). Desde 23/12/2026 há uma contagem por vez: antes de chamar, o programa espera a
+     que já está rodando na função (START sem REPORT no registro dela) e a de outro publica.py deste Mac, chama uma
+     vez só e espera a resposta até o limite da função (900 s). Contagem que não termina para a publicação, sem
+     repetir. Antes o comando aws desistia em 60 s e chamava de novo, e as contagens se somaram no banco. O perfil padrão é o agentes, o usuário agentes-captacao, que tem chave própria
      no Keychain do Mac e não vence. Quando o perfil pedido em --perfil está com a sessão vencida, a conferência
      segue sozinha com o perfil agentes.
   2. Confere a CI da PR com o scripts/espera_ci.py e faz o squash merge, como o scripts/feature-finish.sh. A PR que já
@@ -65,9 +68,12 @@ Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil
       A descrição da PR precisa da linha "Item do checklist:" (passo 0).
 """
 import argparse
+import contextlib
 import difflib
+import fcntl
 import importlib.util
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -92,6 +98,17 @@ FUNCAO_LEITOR = "carga-mapa-laco-pncp"
 FUNCAO_MIGRACAO = "carga-mapa-migracao"
 GRUPO_DO_LEITOR = f"/aws/lambda/{FUNCAO_LEITOR}"
 LIMITE_DA_RODADA_MS = 600_000
+# A contagem das tabelas (operação estado). O limite é o timeout da função em carga_mapa/terraform/migracao.tf, e um
+# teste confere que os dois números são o mesmo.
+GRUPO_DA_MIGRACAO = f"/aws/lambda/{FUNCAO_MIGRACAO}"
+FILTRO_DA_CONTAGEM = '"RequestId"'
+LIMITE_DA_CONTAGEM_S = 900
+FOLGA_DA_CONTAGEM_S = 60          # a resposta que chega logo depois do limite, e o atraso do registro da nuvem
+TETO_DA_VEZ_S = 2 * (LIMITE_DA_CONTAGEM_S + FOLGA_DA_CONTAGEM_S)
+INTERVALO_DA_CONTAGEM_S = 15
+# O arquivo que dá a vez entre os publica.py deste Mac, de qualquer cópia do repositório. Ele guarda a hora da última
+# contagem chamada que ficou sem resposta.
+VEZ_DA_CONTAGEM = Path.home() / ".cache" / "contato" / "contagem_das_tabelas.vez"
 # A espera pela rodada de publicação consulta o gh de 5 em 5 s. Com os 20 s do --intervalo, o programa demorava até
 # 20 s para ver que a publicação tinha terminado. O --intervalo continua valendo para a espera da rodada do leitor.
 INTERVALO_DA_PUBLICACAO_S = 5
@@ -157,7 +174,11 @@ class Falha(RuntimeError):
 
 
 def roda_de_verdade(args):
-    return subprocess.run([str(a) for a in args], capture_output=True, text=True)
+    """Roda o comando. A chamada de uma função da nuvem sai uma vez só: por padrão o aws repete sozinho até 3 vezes quando
+    a resposta demora, e a execução anterior continua rodando na nuvem."""
+    argv = [str(a) for a in args]
+    uma_vez_so = {"env": {**os.environ, "AWS_MAX_ATTEMPTS": "1"}} if argv[:3] == ["aws", "lambda", "invoke"] else {}
+    return subprocess.run(argv, capture_output=True, text=True, **uma_vez_so)
 
 
 def sem_segredo(texto):
@@ -486,13 +507,103 @@ def perfil_que_responde(pedido, regiao, roda, escreve):
     return None
 
 
-def le_estado(perfil, regiao, roda):
-    """A versão do banco e as linhas das tabelas da base de contratos, pela operação estado, que só lê."""
-    r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
-              "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "60",
-              "--payload", json.dumps({"op": "estado"}), "/dev/stdout"])
+@contextlib.contextmanager
+def vez_da_contagem(dorme, relogio, escreve):
+    """Segura a vez da contagem entre os publica.py deste Mac. O sistema solta a vez quando o programa termina ou cai."""
+    VEZ_DA_CONTAGEM.parent.mkdir(parents=True, exist_ok=True)
+    with VEZ_DA_CONTAGEM.open("a+", encoding="utf-8") as arquivo:
+        comeco, avisou = relogio(), False
+        while True:
+            try:
+                fcntl.flock(arquivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if relogio() - comeco >= TETO_DA_VEZ_S:
+                    raise Falha(f"Outro publica.py deste Mac segura a contagem das tabelas há {TETO_DA_VEZ_S} s. Nenhuma "
+                                "contagem foi chamada.") from None
+                if not avisou:
+                    escreve("Outro publica.py deste Mac está contando as tabelas. O programa espera a vez.")
+                    avisou = True
+                dorme(INTERVALO_DA_CONTAGEM_S)
+        yield arquivo
+
+
+def _sem_resposta_desde(arquivo):
+    """A hora da última contagem chamada que ficou sem resposta (segundos desde 1970), ou 0."""
+    arquivo.seek(0)
+    try:
+        return float(arquivo.read().strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def _anota(arquivo, texto):
+    arquivo.seek(0)
+    arquivo.truncate()
+    arquivo.write(texto)
+    arquivo.flush()
+
+
+def funcao_ocupada(sem_resposta_desde, agora_s, perfil, regiao, roda):
+    """Verdadeiro quando a função da migração tem execução em curso: um START sem o REPORT dele nos últimos 900 s e pouco,
+    de qualquer publicação. A chamada sem resposta feita há menos de um minuto também conta enquanto o START dela não
+    aparece, porque o registro da nuvem atrasa alguns segundos."""
+    desde_ms = int((agora_s - LIMITE_DA_CONTAGEM_S - FOLGA_DA_CONTAGEM_S) * 1000)
+    r = roda(["aws", "logs", "filter-log-events", "--profile", perfil, "--region", regiao,
+              "--log-group-name", GRUPO_DA_MIGRACAO, "--start-time", str(desde_ms), "--filter-pattern", FILTRO_DA_CONTAGEM,
+              "--query", "events[].[timestamp,message]", "--output", "json"])
+    try:
+        linhas = json.loads(r.stdout or "[]") or [] if r.returncode == 0 else None
+    except json.JSONDecodeError:
+        linhas = None
+    if linhas is None:
+        raise Falha(f"O registro da função {FUNCAO_MIGRACAO} não pôde ser lido, e sem ele não dá para saber se já há uma "
+                    f"contagem em curso. Nenhuma contagem foi chamada. {sem_segredo(r.stderr)[:300]}")
+    inicios, terminadas = {}, set()
+    for ts, texto in linhas:
+        if m := _START.match(str(texto).strip()):
+            inicios[m.group(1)] = int(ts)
+        elif m := _REPORT.match(str(texto).strip()):
+            terminadas.add(m.group(1))
+    if set(inicios) - terminadas:
+        return True
+    recente = agora_s - sem_resposta_desde < FOLGA_DA_CONTAGEM_S
+    return recente and not any(ts >= (sem_resposta_desde - 5) * 1000 for ts in inicios.values())
+
+
+def espera_a_funcao(arquivo, perfil, regiao, roda, dorme, relogio, escreve):
+    """Espera a contagem que já está em curso terminar. Passado o teto, a publicação para sem chamar outra."""
+    comeco, avisou = relogio(), False
+    while funcao_ocupada(_sem_resposta_desde(arquivo), relogio(), perfil, regiao, roda):
+        if relogio() - comeco >= TETO_DA_VEZ_S:
+            raise Falha(f"A função {FUNCAO_MIGRACAO} está ocupada há {TETO_DA_VEZ_S} s. Nenhuma contagem foi chamada.")
+        if not avisou:
+            escreve(f"A função {FUNCAO_MIGRACAO} já está rodando para outra publicação. O programa espera ela terminar antes de "
+                    "contar as tabelas.")
+            avisou = True
+        dorme(INTERVALO_DA_CONTAGEM_S)
+
+
+def le_estado(perfil, regiao, roda, dorme=time.sleep, relogio=time.time, escreve=print):
+    """A versão do banco e as linhas das tabelas da base de contratos, pela operação estado, que só lê. Há uma contagem por
+    vez, chamada uma vez só, e o programa espera a resposta até o limite da função."""
+    with vez_da_contagem(dorme, relogio, escreve) as arquivo:
+        espera_a_funcao(arquivo, perfil, regiao, roda, dorme, relogio, escreve)
+        _anota(arquivo, str(relogio()))
+        r = roda(["aws", "lambda", "invoke", "--profile", perfil, "--region", regiao, "--function-name", FUNCAO_MIGRACAO,
+                  "--cli-binary-format", "raw-in-base64-out",
+                  "--cli-read-timeout", str(LIMITE_DA_CONTAGEM_S + FOLGA_DA_CONTAGEM_S),
+                  "--payload", json.dumps({"op": "estado"}), "/dev/stdout"])
+        if r.returncode == 0 or "TooManyRequestsException" in (r.stderr or ""):
+            _anota(arquivo, "")   # a função respondeu, ou recusou sem começar
+    erro_da_funcao = " ".join(str(d.get("errorMessage")) for d in documentos_json(r.stdout)
+                              if isinstance(d, dict) and d.get("errorMessage"))
+    if "timed out" in erro_da_funcao or "Read timeout" in (r.stderr or ""):
+        raise Falha(f"A contagem das tabelas não terminou no limite de {LIMITE_DA_CONTAGEM_S} s da função {FUNCAO_MIGRACAO}. O "
+                    "programa parou e não chamou outra. Confira se o banco está lento antes de rodar de novo.")
     if r.returncode != 0:
-        raise Falha(f"A função {FUNCAO_MIGRACAO} não respondeu à operação estado: {sem_segredo(r.stderr)[:300]}")
+        raise Falha(f"A função {FUNCAO_MIGRACAO} não respondeu à operação estado, e o programa não chamou de novo: "
+                    f"{sem_segredo(r.stderr)[:300]}")
     resposta = next((d for d in documentos_json(r.stdout) if isinstance(d, dict) and "ok" in d), None)
     if not (resposta and resposta.get("ok") is True):
         raise Falha(f"A operação estado da função {FUNCAO_MIGRACAO} voltou sem ok.")
@@ -672,7 +783,7 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
         nuvem = perfil is not None
         antes = None
         if nuvem:
-            antes = le_estado(perfil, a.regiao, roda)
+            antes = le_estado(perfil, a.regiao, roda, dorme, relogio, escreve)
         else:
             escreve(f"O perfil {a.perfil} da AWS não respondeu. O programa faz a parte do GitHub e para antes da "
                     "conferência na nuvem.")
@@ -768,7 +879,7 @@ def publica(argv=None, roda=roda_de_verdade, agora=time.monotonic, dorme=time.sl
             do_leitor = espera_rodada(ms_de(rodada["updatedAt"]), perfil, a.regiao, a.teto_rodada, a.intervalo,
                                       roda, agora, dorme, escreve)
             problemas = confere_rodada(do_leitor)
-        depois = le_estado(perfil, a.regiao, roda)
+        depois = le_estado(perfil, a.regiao, roda, dorme, relogio, escreve)
         frases, encolheram = compara_tabelas(antes, depois)
         for frase in frases:
             escreve(frase)

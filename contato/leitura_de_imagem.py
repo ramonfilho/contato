@@ -19,6 +19,9 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
    sem_leitor ou falhou), as páginas, as páginas que passaram pelo OCR e os segundos.
 Tetos, para o custo não fugir: a rodada para em TEMPO_MAXIMO_S (55 minutos) e em TETO_DE_PAGINAS_COM_OCR (1.500 páginas), e o
 arquivo de mais de MAXIMO_DE_PAGINAS_POR_ARQUIVO (600) fica sem leitor. Uma rodada por vez, pela trava "leitura_de_imagem" do banco.
+A compra de teste (23/12/2026): a chave TESTE-<cnpj>-1-<sequencial>-<ano> aponta a compra real <cnpj>-1-<sequencial>/<ano>, e o arquivo
+baixado é o dela, no mesmo endereço do portal. O texto fica na compra de teste, que a operação dado_de_teste.apagar leva inteira. É a
+prova no ar com um arquivo escaneado de verdade. A chave de compra real segue o caminho de sempre.
 A chave: sem LEITURA_DE_IMAGEM_LIGADA=1 no ambiente, o programa sai sem baixar nada e sem chamar o banco.
 Saída: um JSON no log com as contagens da rodada. O código de saída é 1 quando o portal recusou o robô.
 
@@ -55,6 +58,7 @@ CHAVE_LIGADA = "LEITURA_DE_IMAGEM_LIGADA"
 CHAVE_TEMPO = "LEITURA_DE_IMAGEM_TEMPO_S"
 CHAVE_TETO = "LEITURA_DE_IMAGEM_TETO_PAGINAS"
 NOME_DA_TRAVA = "leitura_de_imagem"
+CHAVE_DE_TESTE = re.compile(r"^TESTE-(\d{14})-1-(\d+)-(\d{4})$")   # a chave de dado_de_teste não aceita barra: o ano vem depois de hífen
 SEGUNDOS_DA_TRAVA = 1200          # o máximo que a trava do banco aceita
 RESERVA_DA_TRAVA_S = 240.0        # renova a trava quando sobra menos que isso
 TEMPO_MAXIMO_S = 3300.0           # 55 minutos por rodada
@@ -399,14 +403,20 @@ def _concluir(pedir: Pedir, doc: Mapping[str, Any], situacao: str, resultado: st
                         "resultado": resultado[:300], **{k: v for k, v in medidas.items() if v is not None}})
 
 
+def compra_no_portal(chave: str) -> tuple[str, int, int] | None:
+    """O CNPJ, o sequencial e o ano da compra no portal: a própria compra, ou a real que a compra de teste aponta. None fora dos dois."""
+    achou = leitor.CHAVE_DA_COMPRA.match(chave) or CHAVE_DE_TESTE.match(chave)
+    return (achou.group(1), int(achou.group(2)), int(achou.group(3))) if achou else None
+
+
 def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Roda, teto_de_paginas: int,
             vigia: Callable[[], None], relogio: Callable[[], float], r: dict) -> None:
-    achou = leitor.CHAVE_DA_COMPRA.match(doc["chave_compra"])
-    if not achou:
+    no_portal = compra_no_portal(doc["chave_compra"])
+    if no_portal is None:
         _concluir(pedir, doc, "sem_leitor", "a chave da compra esta fora do formato do portal")
         r["sem_leitor"] += 1
         return
-    cnpj, sequencial, ano = achou.group(1), int(achou.group(2)), int(achou.group(3))
+    cnpj, sequencial, ano = no_portal
     ritmo.esperar()
     r["pedidos"] += 1
     try:
