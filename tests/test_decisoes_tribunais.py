@@ -280,13 +280,19 @@ def test_decisao_com_chave_fixada_mantem_a_chave_de_antes(monkeypatch):
     assert _linha_de_teste("OUTRA EMENTA que nao comeca igual")["chave"] == dt._chave_da_publicacao(27846, "OUTRA EMENTA que nao comeca igual")
 
 
+def test_decisao_com_numero_fixado_mantem_o_numero_de_antes(monkeypatch):
+    monkeypatch.setattr(dt, "_CHAVES_FIXADAS", {("27846", "1110104"): [("DENÚNCIA. PREGÃO", "27846-0267ced6", "Denúncia Conselheiros: Fulano 1110104")]})
+    assert _linha_de_teste("DENÚNCIA. PREGÃO ELETRÔNICO.")["numero"] == "Denúncia Conselheiros: Fulano 1110104"
+    assert _linha_de_teste("DENÚNCIA. PREGÃO ELETRÔNICO.", processo="1110105")["numero"] == "Denúncia 1110105"
+
+
 def test_arquivo_de_chaves_fixadas_esta_inteiro_e_sem_repeticao():
     import json
     linhas = [json.loads(l) for l in (Path(dt.__file__).parent / "dados" / "chaves_fixadas_das_decisoes.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    assert len(linhas) == 19
-    assert len({(x["edicao"], x["processo"], x["comeca"]) for x in linhas}) == 19 and len({x["chave"] for x in linhas}) == 19
+    assert len(linhas) == 51
+    assert len({(x["edicao"], x["processo"], x["comeca"]) for x in linhas}) == 51 and len({x["chave"] for x in linhas}) == 51
     for x in linhas:
-        assert set(x) == {"edicao", "processo", "comeca", "chave", "motivo"}
+        assert set(x) - {"numero"} == {"edicao", "processo", "comeca", "chave", "motivo"}
         assert x["chave"].startswith(f"{x['edicao']}-") and len(x["chave"].split("-")[1]) == 8 and x["comeca"] and x["motivo"]
     # as decisões do PR das exigências que dependem de ementa limpa continuam com a chave de antes
     assert {x["chave"] for x in linhas} >= {"28211-18dcbdf3", "28467-1af4e3dc"}
@@ -313,3 +319,67 @@ def test_nome_de_responsavel_antes_de_procuradores_sai_da_ementa_e_paragrafo_leg
 ])
 def test_o_orgao_termina_antes_de_apensos_e_de_denunciados(campo, esperado, municipio):
     assert dt.orgao_e_municipio({"Denunciada": campo}) == (esperado, municipio)
+
+
+# ---------------------------------------------------------------------------
+# A ementa cortada na virada de coluna ou de página volta inteira (11 decisões de Minas estavam guardadas cortadas)
+# ---------------------------------------------------------------------------
+
+def _ementa(texto: str, processo: str = "1000010") -> str:
+    return dt.limpa_ementa([b for b in dt.separa_blocos(texto) if b["processo"] == processo][0]["ementa"])
+
+
+def test_frase_do_ministerio_publico_e_instrucao_normativa_ficam_na_ementa():
+    frase = ["DENÚNCIA. PROCEDÊNCIA. 1. A retificação pode ser pedida por parte ou procurador do", "Ministério Público junto ao Tribunal. 2. Aplica-se a Instrução",
+             "Normativa n. 10/2011."]
+    assert _ementa(_edicao(frase, [])).endswith("procurador do Ministério Público junto ao Tribunal. 2. Aplica-se a Instrução Normativa n. 10/2011.")
+    # o cabeçalho de seção e o rodapé continuam fora
+    assert _ementa(_edicao(EMENTA_LIMPA, ["Normativa n.05/2013. Os normativos podem ser verificados", "Ministério Público junto ao Tribunal de Contas", "texto da seção"])).endswith(FIM)
+
+
+QUADRO = ["SUMÁRIO", "Tribunal Pleno ........ 1", "Conselheiros: Fulano (Presidente), Beltrano", "n.05/2013. Os normativos mencionados"]
+
+
+def test_quadro_da_primeira_pagina_no_meio_da_ementa_sai():
+    texto = _edicao(["DENÚNCIA. REGISTRO DE PREÇOS PARA"], QUADRO + ["\fDiário Oficial de Contas / Tribunal de Contas do Estado de Minas Gerais", "FUTURA CONTRATAÇÃO. ANULAÇÃO."])
+    assert _ementa(texto) == "DENÚNCIA. REGISTRO DE PREÇOS PARA FUTURA CONTRATAÇÃO. ANULAÇÃO."
+
+
+def test_quadro_com_decisao_dentro_fica_e_nenhuma_decisao_se_perde():
+    linhas = ["DENÚNCIA. UMA."] + QUADRO + ["Processo nº: 1000011", "EMENTA:", "DENÚNCIA. OUTRA.", "\fDiário Oficial de Contas", "FIM"]
+    assert dt._sem_o_quadro_da_primeira_pagina(linhas) == linhas
+
+
+def _bloco(ementa: str, processo: str = "1") -> dict:
+    return {"processo": processo, "ementa": ementa}
+
+
+@pytest.mark.parametrize("curta, no_pdf, esperada", [
+    ("cabível recurso contra a inabilitação de", "cabível recurso contra a inabilitação de licitante.", "cabível recurso contra a inabilitação de licitante."),
+    # as duas leituras do PDF divergem no hífen, e o que já estava escrito não muda
+    ("do auxílioalimentação à contratada", "do auxílio- alimentação à contratada é do servidor.", "do auxílioalimentação à contratada é do servidor."),
+    # a vírgula do corte não se repete, e o ponto que faltava entra sem espaço
+    ("perda do objeto do processo,", "perda do objeto do processo, impondo a extinção.", "perda do objeto do processo, impondo a extinção."),
+    ("perda do objeto", "perda do objeto.", "perda do objeto."),
+    # a que acaba em pontuação e a que começa diferente ficam como estão
+    ("ementa inteira.", "ementa inteira. Texto de outro item.", "ementa inteira."),
+    ("inabilitação de", "habilitação de licitante.", "inabilitação de"),
+])
+def test_completa_so_a_ementa_sem_pontuacao_no_fim(curta, no_pdf, esperada):
+    blocos = [_bloco(curta)]
+    assert dt.completa_ementas(blocos, [_bloco(no_pdf)]) == int(curta != esperada)
+    assert blocos[0]["ementa"] == esperada
+
+
+def test_nao_completa_com_a_ementa_de_outro_processo():
+    blocos = [_bloco("inabilitação de")]
+    assert dt.completa_ementas(blocos, [_bloco("inabilitação de licitante.", "2")]) == 0 and blocos[0]["ementa"] == "inabilitação de"
+
+
+def test_corrida_usa_o_raw_ao_lado_e_sem_ele_roda_como_antes(tmp_path):
+    cortada = [EMENTA_LIMPA[0]]
+    (tmp_path / "28000.txt").write_text(_edicao(cortada, []), encoding="utf-8")
+    ementa = lambda: [l for l in dt.corrida(str(tmp_path), {28000: "01/12/2026"})["linhas"] if "1000010" in l["numero"]][0]["ementa"]  # noqa: E731
+    assert ementa().endswith("restringe a competitividade")
+    (tmp_path / "28000.raw").write_text(_edicao(EMENTA_LIMPA, []), encoding="utf-8")
+    assert ementa().endswith(FIM)
