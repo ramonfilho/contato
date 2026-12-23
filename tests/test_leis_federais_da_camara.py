@@ -4,6 +4,7 @@ Entrada: a semente de verdade (contato/dados/base_dos_decretos), páginas da Câ
 varredura. Nenhum teste abre a internet nem a AWS."""
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import shutil
@@ -15,7 +16,7 @@ from contato import atualizacao_da_noite as an
 from contato import normas_atualizacao as na
 from contato import normas_corte, normas_da_camara
 from contato import normas_por_artigo as npa
-from tests.test_normas_atualizacao import cliente, paginas_do_portal, portfolio
+from tests.test_normas_atualizacao import Aberto, cliente, paginas_do_portal, portfolio
 
 SEMENTE = an.SEMENTE_DOS_DECRETOS
 FEDERAIS = {("lei", 8666, 1993): 128, ("lei", 10520, 2002): 13, ("lei", 12462, 2011): 75, ("lei", 13303, 2016): 98,
@@ -207,3 +208,31 @@ def test_o_estado_que_ja_existe_recebe_as_federais_e_a_referencia_uma_vez_so(tmp
 def test_o_cliente_so_abre_a_legislacao_da_camara():
     with pytest.raises(ValueError):
         cliente({}).pagina_da_camara("https://exemplo.invalid/legin/fed/lei.html")
+
+
+class _Corta:
+    """O portal de mentira que corta a resposta de um endereço nas primeiras `vezes` leituras."""
+
+    def __init__(self, paginas: dict[str, str], endereco: str, vezes: int):
+        self.normal, self.endereco, self.vezes = Aberto(paginas), endereco, vezes
+
+    def __call__(self, req, timeout=0):
+        resposta = self.normal(req, timeout)
+        if req.full_url == self.endereco and self.vezes > 0:
+            self.vezes -= 1
+
+            def corta():
+                raise http.client.IncompleteRead(b"")
+            resposta.read = corta
+        return resposta
+
+
+@pytest.mark.parametrize(("vezes", "falhas"), [(1, []), (2, ["reler lei_14133_2021.md"])])
+@pytest.mark.parametrize("norma", [QUATORZE])
+def test_a_resposta_cortada_tenta_de_novo_e_nunca_derruba_a_varredura(tmp_path, norma, vezes, falhas):
+    raiz = pasta_com_as_federais(tmp_path)
+    abre = _Corta({**paginas_do_portal(), **paginas_da_camara()}, normas_da_camara.PAGINAS[norma][0], vezes)
+    rel = na.varrer(raiz, na.Cliente(pausa=0, abre=abre, dorme=lambda s: None), hoje="2026-12-23")
+    assert [f["motivo"] for f in rel["falhas"] if "reler" in f["motivo"]] == falhas
+    assert ("lei", 14133) in {(x["tipo"], x["numero"]) for x in rel["lidas_no_portal"]} or falhas
+    assert {(x["tipo"], x["numero"]) for x in rel["lidas_no_portal"]} >= {("decreto", 10), ("lei", 10520), ("decreto", 10818)}
