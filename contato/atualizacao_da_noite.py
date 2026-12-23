@@ -32,6 +32,8 @@ O que acontece, nesta ordem:
    em lotes de até 200 linhas que nunca partem um artigo (a gravação classifica as versões de um artigo dentro do lote). Depois, a
    operação normas.releitura recebe as normas que a varredura leu no portal (o dia vira conferida_em no catálogo, Decisão 105: "Cento e
    cinco, reler tudo.") e as normas citadas e fora da base com quem cita (Decisão 106), que ficam no banco como citadas e não guardadas.
+   De 29/12 a 31/01, uma vez por semana, lê também a página da Lei 14.133 na Câmara e avisa quando o decreto anual dos valores chega
+   (contato/valores_da_lei.py, Decisão 152). A leitura mora nesta etapa e não tem agendamento próprio.
 3- decisões: pede ao banco as chaves guardadas (decisoes.chaves) e roda o diário do TCE-MG (a janela vai da última decisão guardada, ou
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas.
@@ -57,7 +59,7 @@ from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
-from contato import normas_corte
+from contato import normas_corte, valores_da_lei
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -407,15 +409,23 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
         r["semente_nova"] = semeia_o_que_falta(pasta) if achou else []
         _guarda_copia(pasta / PASTA_DOS_DECRETOS, copias / PASTA_DOS_DECRETOS)
         _guarda_copia(pasta / PASTA_DAS_DECISOES, copias / PASTA_DAS_DECISOES)
+        cliente = cliente_dos_decretos or na.Cliente()
         try:
             r["decretos"] = atualiza_decretos(pedir, pasta / PASTA_DOS_DECRETOS, hoje, botao=ambiente.get(CHAVE_DECRETOS_AGORA) == "1",
-                                              cliente=cliente_dos_decretos or na.Cliente(),
+                                              cliente=cliente,
                                               aviso_de_norma_de_fora=ambiente.get(CHAVE_AVISO_DE_FORA) == "1")
             r["aviso"] += r["decretos"]["aviso"]
         except Exception as erro:  # noqa: BLE001 - a varredura ou a gravação caiu: a pasta volta ao que era, e a próxima noite tenta
             _volta_copia(copias / PASTA_DOS_DECRETOS, pasta / PASTA_DOS_DECRETOS)
             r["decretos"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
             r["aviso"].append(f"atualização dos decretos falhou: {r['decretos']['erro']}")
+        try:
+            r["valores_da_lei"] = valores_da_lei.confere(pasta / PASTA_DOS_DECRETOS, cliente, hoje)
+            r["aviso"] += r["valores_da_lei"].pop("aviso")
+            r["nota"] += r["valores_da_lei"].pop("nota")
+        except Exception as erro:  # noqa: BLE001 - o aviso dos valores nunca derruba a noite
+            r["valores_da_lei"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+            r["aviso"].append(f"a leitura dos valores da Lei 14.133 falhou: {r['valores_da_lei']['erro']}")
         sobra = tempo_s - (relogio() - inicio)
         if sobra < 60:
             r["decisoes"] = {"rodou": False, "motivo": "o tempo da etapa acabou nos decretos"}
