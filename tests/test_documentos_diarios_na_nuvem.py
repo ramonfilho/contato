@@ -687,6 +687,16 @@ def test_a_pagina_girada_e_lida_de_novo_ate_ficar_legivel(tmp_path, giro, giros_
     assert not list(tmp_path.glob("*.pgm"))   # as imagens não ficam no disco
 
 
+def test_a_pagina_e_desenhada_em_300_pontos_e_o_tesseract_recebe_a_resolucao(tmp_path):
+    # o PGM não guarda a resolução: sem o --dpi o tesseract adivinha, e a coluna de números da compra 107/2026 sumia. Vale nos giros também
+    programas = Programas([BOM], [90])
+    li.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, programas)
+    desenho = next(c for c in programas.comandos if c[0] == "pdftoppm")
+    leituras = [c for c in programas.comandos if c[0] == "tesseract"]
+    assert desenho[desenho.index("-r") + 1] == "300" and len(leituras) == 4
+    assert all("--dpi" in c and c[c.index("--dpi") + 1] == "300" for c in leituras)
+
+
 def test_a_pagina_que_nao_fica_legivel_em_giro_nenhum_fica_com_a_mais_legivel(tmp_path):
     programas = Programas([DE_PONTA_CABECA])
     texto, giros = li.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, programas)
@@ -1245,6 +1255,21 @@ def test_o_pdf_misto_de_verdade_recupera_as_paginas_escaneadas_na_mesma_noite(co
     linha = linha_do_texto(con, n)
     paginas = linha["texto"].split("\f")
     assert linha["metodo"] == li.METODO_MISTO and all(len(re.sub(r"\s", "", paginas[p - 1])) > 800 for p in faltavam)
+
+
+# Os números que a leitura em 150 pontos, sem informar a resolução, trocava ou perdia (medido em 23/12/2026 na imagem da nuvem, tesseract
+# 5.5.0, e no Mac). O dígito encosta na borda da célula. Cada linha: a compra, a página e os números que a página mostra, com quantas vezes.
+NUMEROS_REAIS = [(107, 2, {"44905207": 1, **{f"{n}/2026": 1 for n in range(132, 141)}}),   # o código e a coluna "N° Termo"
+                 (9, 2, {"33904099": 2}), (175, 2, {"33903900": 1, "44905200": 1}), (162, 1, {"846/2023": 1})]
+
+
+@pytest.mark.skipif(not (TEM_PROGRAMAS and all(_real(CNPJ, 2026, n, 1).exists() for n, _, _ in NUMEROS_REAIS)),
+                    reason="os PDFs com os números conferidos ou o tesseract não estão nesta máquina")
+@pytest.mark.parametrize("n, pagina, numeros", NUMEROS_REAIS)
+def test_a_pagina_escaneada_de_verdade_sai_com_os_codigos_e_a_coluna_certos(tmp_path, n, pagina, numeros):
+    texto, _ = li.ocr_da_pagina(_real(CNPJ, 2026, n, 1), pagina, tmp_path, li.roda_de_verdade)
+    achados = collections.Counter(re.findall(r"(?<![\d./])(?:\d{8}|\d{3}/\d{4})(?!\d)", texto))
+    assert {numero: achados[numero] for numero in numeros} == numeros
 
 
 # ---------------------------------------------------------------------------------------------------------

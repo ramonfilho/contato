@@ -7,10 +7,11 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
 1- Baixa o arquivo inteiro do portal federal (até 100 MiB), com o mesmo robô honesto da função dos leitores: User-Agent
    carga-mapa/1.0, 3 s entre pedidos e parada no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação.
 2- Tira o texto do PDF pelo mesmo caminho do Mac (scripts/texto_do_portal.py): o pdftotext, quando o arquivo tem texto de verdade,
-   com OCR só nas páginas ruins, e o OCR do arquivo inteiro quando não tem. O OCR é o tesseract com o idioma por, em 150 dpi e cinza,
-   uma página por vez. A página que sai com menos de 0,25 de legibilidade é lida de novo girada em 180, 90 e 270 graus, e fica a
-   versão mais legível (a página girada do documento 1 da compra 184/2026 saía ilegível sem isso). O giro é feito aqui, em Python,
-   na imagem PGM que o pdftoppm escreve. A página quase vazia de um PDF com texto também vai ao OCR (o anexo escaneado no fim de
+   com OCR só nas páginas ruins, e o OCR do arquivo inteiro quando não tem. O OCR é o tesseract com o idioma por, em cinza,
+   uma página por vez, desde 23/12/2026 em 300 dpi e com a resolução informada (era 150, sem informar: o dígito encostado na borda da
+   tabela saía trocado e a coluna de números sumia). A página que sai com menos de 0,25 de legibilidade é lida de novo girada em
+   180, 90 e 270 graus, e fica a versão mais legível (a página girada do documento 1 da compra 184/2026 saía ilegível sem isso).
+   O giro é feito aqui, em Python, na imagem PGM que o pdftoppm escreve. A página quase vazia de um PDF com texto também vai ao OCR (o anexo escaneado no fim de
    um edital digitado), o que o Mac não faz.
    O Word antigo (.doc de 97 a 2003) vai pelo catdoc, que dá o mesmo texto do textutil do Mac. O .rar é aberto pelo bsdtar, que o
    copia para um .tar, e os PDFs, DOCX e DOC de dentro são lidos como os do ZIP (19/12/2026).
@@ -75,7 +76,7 @@ OLE2 = b"\xd0\xcf\x11\xe0"              # o começo do Word antigo (.doc)
 LOTE = 20
 MARGEM_DO_ARQUIVO_S = 120.0       # baixar e começar a ler um arquivo
 SEGUNDOS_POR_COMANDO = 300
-RESOLUCAO = "150"
+RESOLUCAO = "300"                 # pontos por polegada do desenho da página. O PGM não a guarda, e o tesseract a recebe no --dpi
 PAGINA_QUASE_VAZIA = 40           # caracteres sem espaço: abaixo disso a página do PDF com texto vai ao OCR
 PROGRAMAS_DO_OCR = ("pdfinfo", "pdftotext", "pdftoppm", "tesseract")
 PROGRAMAS = (*PROGRAMAS_DO_OCR, "catdoc", "bsdtar")
@@ -168,13 +169,15 @@ def paginas_do_pdf(pdf: Path, roda: Roda) -> int:
 
 
 def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda) -> tuple[str, int]:
-    """OCR de uma página em 150 dpi. Com menos de 0,25 de legibilidade, tenta 180, 90 e 270 graus e fica com a mais legível."""
+    """OCR de uma página em RESOLUCAO, que o tesseract recebe no --dpi porque a imagem PGM não a guarda.
+
+    Com menos de 0,25 de legibilidade, tenta 180, 90 e 270 graus e fica com a mais legível."""
     base = pasta / f"p{p}"
     roda(["pdftoppm", "-r", RESOLUCAO, "-gray", "-f", str(p), "-l", str(p), "-singlefile", str(pdf), str(base)])
     imagem = pasta / f"p{p}.pgm"
 
     def le(caminho: Path) -> str:
-        return roda(["tesseract", str(caminho), "-", "-l", "por", "--psm", "3"]).stdout
+        return roda(["tesseract", str(caminho), "-", "-l", "por", "--psm", "3", "--dpi", RESOLUCAO]).stdout
 
     melhor, giros = le(imagem), 0
     if not imagem.exists():
