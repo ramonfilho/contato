@@ -5,7 +5,8 @@ vai na hora ao redator (o programa que escreve o documento) como modelo. Nada fi
 "desde que o texto seja imediatamente disponibilizado para o redator utilizar. Adicionar no banco de dados por adicionar não faz sentido."
 (22/12/2026, 16:07:01), "Se não é entregue documento lixo nada a ver e, consequentemente, o redator usa o lixo para redigir." (22/12/2026,
 16:11:17) e "Se as três compras de outros órgãos gastarem os mesmos oito segundos para vir, está tudo bem" (23/12/2026).
-O que consome: a busca de compras de outros órgãos (atrás de uma interface, ver Buscar), o juiz de contato/juiz_da_base_de_leitura.py
+O que consome: a busca de compras de outros órgãos (atrás de uma interface, ver Buscar: no banco da captação, ou no arquivo do dia
+quando CONTATO_ENTREGA_BALDE_DO_INDICE está preenchida), o juiz de contato/juiz_da_base_de_leitura.py
 (Haiku 5.5) e o portal nacional (a lista de arquivos da compra escolhida e o arquivo).
 Quem usa: a página das 3 compras, só quando Contagem não tem compra parecida, e o redator. As duas pela chamada direta da API da Lambda.
 Como se prova: tests/test_entrega_do_edital_de_fora.py (sem rede) e scripts/prova_da_entrega_do_edital_de_fora.py (no ar, com o modo de
@@ -63,8 +64,10 @@ OP_ADIANTAR = "edital_de_fora.adiantar"
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova"}, OP_TEXTO: {"chave", "documento"},
           OP_ADIANTAR: {"chaves", "documento"}}
 OP_DA_BUSCA = "compras_parecidas.buscar"
+TOQUE = {"toque": "edital_de_fora"}
 VARIAVEL_FUNCAO_DA_BUSCA = "CONTATO_ENTREGA_FUNCAO_DA_BUSCA"
 VARIAVEL_PARAMETRO_DO_JUIZ = "CONTATO_ENTREGA_PARAMETRO_DO_JUIZ"
+VARIAVEL_BALDE_DO_INDICE = "CONTATO_ENTREGA_BALDE_DO_INDICE"   # com ela a busca lê o arquivo, e sem ela pergunta ao banco da captação
 VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 30.0      # três editais de tamanho comum levam uns 22 s (conta sobre a medida de 23/12/2026)
 PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxima tentativa pode dar certo
@@ -153,8 +156,12 @@ def busca_na_captacao(objeto: str, registro: str = COMPRA, *, invocar: Callable[
         raise BuscaFalhou(str(erro)[:300]) from None
     if not (isinstance(r, dict) and r.get("ok") is True and isinstance(r.get("resultado"), dict)):
         raise BuscaFalhou(str(r.get("erro") if isinstance(r, dict) else type(r).__name__)[:300])
+    return _na_interface(r["resultado"]["compras"], registro)
+
+
+def _na_interface(compras: list[dict[str, Any]], registro: str) -> list[dict[str, Any]]:
     saida = []
-    for c in r["resultado"]["compras"]:
+    for c in compras:
         chave = (c.get("baixar") or {}).get(registro)
         if chave:   # sem a chave no portal não há arquivo para baixar
             saida.append({"chave": chave["chave"], "objeto": c["objeto"], "orgao": c.get("orgao"), "municipio": c.get("municipio"), "uf": c.get("uf"),
@@ -162,7 +169,31 @@ def busca_na_captacao(objeto: str, registro: str = COMPRA, *, invocar: Callable[
     return saida
 
 
-BUSCA_PADRAO: Buscar = busca_na_captacao
+_indice_aberto: Any = None        # o índice fica na memória entre os pedidos, enquanto a função estiver acordada
+
+
+def _indice_do_arquivo() -> Any:
+    from contato import indice_de_fora   # só aqui: com a busca no banco a função não paga a importação do numpy
+    global _indice_aberto
+    if _indice_aberto is None:
+        _indice_aberto = indice_de_fora.Aberto(indice_de_fora.FonteNoS3(os.environ.get(VARIAVEL_BALDE_DO_INDICE, ""), indice_de_fora.PASTA_NO_BALDE))
+    return _indice_aberto.indice()
+
+
+def busca_no_arquivo(objeto: str, registro: str = COMPRA, *, indice: Callable[[], Any] = _indice_do_arquivo) -> list[dict[str, Any]]:
+    """A mesma busca lida do arquivo que o programa das 06:00 monta (contato/indice_de_fora.py), dentro desta função e sem banco. Ela só vê o que
+    estava no banco da captação quando o arquivo foi montado."""
+    from contato import compra_parecida_na_captacao, indice_de_fora
+    try:
+        r = indice_de_fora.buscar(indice(), objeto=objeto, limite=LIMITE_POR_GRUPO, registro=registro)
+    except compra_parecida_na_captacao.EntradaInvalida as erro:
+        raise BuscaFalhou(str(erro)[:300]) from None
+    except indice_de_fora.IndiceAusente as erro:
+        raise BuscaFalhou(f"o indice nao foi lido: {erro}"[:300]) from None
+    return _na_interface(r["compras"], registro)
+
+
+BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDICE) else busca_na_captacao
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -401,6 +432,13 @@ def _deposito() -> Any:
 
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     """A chamada direta pela API da Lambda. A função não tem endereço público: quem chama precisa da permissão do IAM."""
+    if evento == TOQUE:   # o toque que mantém a função acordada: abre o índice e responde, sem buscar nem gravar
+        if BUSCA_PADRAO is busca_no_arquivo:
+            try:
+                _indice_do_arquivo()
+            except Exception as erro:  # noqa: BLE001 - o toque nunca vira erro da função: o pedido de verdade diz o motivo
+                return {"toque": "sem indice", "erro": type(erro).__name__}
+        return {"toque": "ok"}
     op = evento.get("op") if isinstance(evento, dict) else None
     if op not in CAMPOS or set(evento) - {"op"} - CAMPOS[op]:
         return {"ok": False, "op": op if isinstance(op, str) else None,

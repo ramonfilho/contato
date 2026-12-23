@@ -133,6 +133,12 @@ resource "aws_iam_role_policy" "fontes_tarefa" {
         Resource = "${aws_s3_bucket.dados.arn}/bruto/*"
       },
       {
+        # O arquivo da busca de compras de outros órgãos (contato/montagem_do_indice_de_fora.py), que apaga as versões velhas dele.
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = "${aws_s3_bucket.dados.arn}/indice_de_fora/*"
+      },
+      {
         Effect   = "Allow"
         Action   = "s3:ListBucket"
         Resource = aws_s3_bucket.dados.arn

@@ -19,6 +19,18 @@ variable "pacote_edital_zip" {
   default     = "../../dist/contato_lambda_edital_arm64.zip"
 }
 
+variable "busca_de_fora_no_arquivo" {
+  description = "A busca de compras de outros órgãos lê o arquivo do dia (contato/indice_de_fora.py) em vez do banco da captação. Só liga depois de a tarefa indice_de_fora ter montado o primeiro arquivo: sem ele a função responde busca_falhou."
+  type        = bool
+  default     = false
+}
+
+variable "toque_do_edital_de_fora_ligado" {
+  description = "Cria um relógio que chama a função a cada 5 minutos, para a primeira busca não esperar a partida fria. Desligado, o relógio não existe."
+  type        = bool
+  default     = false
+}
+
 data "aws_iam_policy_document" "compras_edital_de_fora" {
   statement {
     sid       = "Log"
@@ -29,6 +41,12 @@ data "aws_iam_policy_document" "compras_edital_de_fora" {
     sid       = "ChamaABuscaNosOutrosOrgaos"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${var.funcao_banco}"]
+  }
+  # O arquivo da busca (contato/indice_de_fora.py), que a tarefa indice_de_fora do fluxo das 06:00 monta: só leitura.
+  statement {
+    sid       = "LeOArquivoDaBusca"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/indice_de_fora/*"]
   }
   # O depósito de 1 dia: só a pasta textos_de_fora/ do balde de dados. Apagar, só o arquivo da vez.
   statement {
@@ -93,6 +111,8 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
     variables = {
       CONTATO_ENTREGA_FUNCAO_DA_BUSCA = var.funcao_banco
       CONTATO_ENTREGA_BALDE           = aws_s3_bucket.dados.bucket
+      # com o balde a busca lê o arquivo, e vazio ela volta a perguntar à função do banco
+      CONTATO_ENTREGA_BALDE_DO_INDICE = var.busca_de_fora_no_arquivo ? aws_s3_bucket.dados.bucket : ""
       # o nome do parâmetro da chave do juiz, nunca o valor
       CONTATO_ENTREGA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
     }
@@ -121,4 +141,42 @@ resource "aws_iam_role_policy" "compras_tela_chama_o_edital_de_fora" {
       Resource = aws_lambda_function.compras_edital_de_fora.arn
     }]
   })
+}
+
+# O toque que mantém a função acordada, com o arquivo da busca já aberto. Ele só nasce com a variável ligada (a escolha é do dono do sistema).
+resource "aws_iam_role_policy" "compras_relogio_toca_o_edital_de_fora" {
+  count = var.toque_do_edital_de_fora_ligado ? 1 : 0
+  name  = "toca-a-entrega-do-edital-de-fora"
+  role  = aws_iam_role.compras_relogio.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_function.compras_edital_de_fora.arn
+    }]
+  })
+}
+
+resource "aws_scheduler_schedule" "compras_toque_do_edital_de_fora" {
+  count               = var.toque_do_edital_de_fora_ligado ? 1 : 0
+  name                = "${var.prefixo}-compras-toque-edital-de-fora"
+  description         = "Toque a cada 5 minutos na função das 3 compras de outros órgãos: abre o arquivo da busca e responde, sem buscar"
+  schedule_expression = "rate(5 minutes)"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.compras_edital_de_fora.arn
+    role_arn = aws_iam_role.compras_relogio.arn
+    input    = jsonencode({ toque = "edital_de_fora" })
+
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.compras_relogio_toca_o_edital_de_fora]
 }
