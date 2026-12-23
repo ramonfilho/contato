@@ -14,6 +14,8 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
    um edital digitado), o que o Mac não faz.
    O Word antigo (.doc de 97 a 2003) vai pelo catdoc, que dá o mesmo texto do textutil do Mac. O .rar é aberto pelo bsdtar, que o
    copia para um .tar, e os PDFs, DOCX e DOC de dentro são lidos como os do ZIP (19/12/2026).
+   A leitura girada só troca a em pé quando a legibilidade sobe pelo menos 0,04 (GANHO_MINIMO_DO_GIRO, 23/12/2026). Antes qualquer
+   ganho trocava, e a página em pé de 3.796 caracteres saía com os 2.190 da leitura a 90 graus por 0,027 de ganho.
 2.1- O arquivo misto (23/12/2026, páginas de texto e páginas escaneadas, no PDF ou no ZIP) entra na fila como "escaneado", e aqui só as
    páginas sem texto vão ao OCR. O texto das outras é o da pdfminer, letra por letra, o mesmo que a função dos leitores já gravou.
 2.2- A segunda leitura só dos números (23/12/2026, Decisão 190): com o texto do arquivo pronto, cada página que passou pelo OCR é desenhada de
@@ -199,6 +201,7 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda, giro_do_texto: dic
     melhor, giros = le(imagem), 0
     if not imagem.exists():
         return melhor.strip(), 0
+    piso_da_girada = qualidade.legibilidade(melhor) + qualidade.GANHO_MINIMO_DO_GIRO   # conta sempre a partir da leitura em pé
     for giro in qualidade.GIROS:
         if qualidade.legibilidade(melhor) >= qualidade.LEGIBILIDADE_DO_GIRO:
             break
@@ -207,7 +210,7 @@ def ocr_da_pagina(pdf: Path, p: int, pasta: Path, roda: Roda, giro_do_texto: dic
         lida = le(girada)
         giros += 1
         girada.unlink(missing_ok=True)
-        if qualidade.legibilidade(lida) > qualidade.legibilidade(melhor):
+        if qualidade.legibilidade(lida) >= piso_da_girada and qualidade.legibilidade(lida) > qualidade.legibilidade(melhor):
             melhor = lida
     imagem.unlink(missing_ok=True)
     return melhor.strip(), giros

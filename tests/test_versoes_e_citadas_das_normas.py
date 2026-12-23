@@ -18,7 +18,7 @@ from tests.test_catalogo_das_normas import _base, _usuario
 from tests.test_normas_atualizacao import cliente, paginas_do_portal
 
 DIA_1, DIA_2 = dt.date(2026, 12, 22), dt.date(2027, 1, 21)
-LEI_8666 = {"esfera": "federal", "tipo": "lei", "numero": 8666, "ano": 1993, "citada_em": ["decreto 1838/2012", "decreto 200/2013"]}
+LEI_8987 = {"esfera": "federal", "tipo": "lei", "numero": 8987, "ano": 1995, "citada_em": ["decreto 1838/2012", "decreto 200/2013"]}
 LGPD = {"esfera": "federal", "tipo": "lei", "numero": 13709, "ano": 2018, "citada_em": ["decreto 846/2023"]}
 DECRETO_855 = {"esfera": "municipal", "tipo": "decreto", "numero": 855, "ano": 2023}
 
@@ -61,7 +61,7 @@ def test_a_base_inteira_repetida_nao_guarda_texto_anterior(con):
 def test_a_releitura_grava_o_dia_e_as_citadas_e_repetir_nao_muda(con):
     npa.gravar(con, _base(), hoje=DIA_1)
     fora = {"esfera": "municipal", "tipo": "decreto", "numero": 9999, "ano": 2024}
-    pedido = {"dia": "2026-12-22", "relidas": [DECRETO_855, fora], "citadas": [LEI_8666, LGPD]}
+    pedido = {"dia": "2026-12-22", "relidas": [DECRETO_855, fora], "citadas": [LEI_8987, LGPD]}
     r = compras_banco.executar(con, "normas.releitura", pedido)
     assert (r["conferidas"], r["fora_do_catalogo"], r["citadas_novas"]) == (1, ["Decreto 9.999/2024"], 2)
     r = compras_banco.executar(con, "normas.releitura", pedido)
@@ -69,28 +69,41 @@ def test_a_releitura_grava_o_dia_e_as_citadas_e_repetir_nao_muda(con):
     estado = npa.estado_do_catalogo(con)
     dias = {x["norma"]: x["conferida_em"] for x in estado["normas"]}
     assert dias["Decreto 855/2023"] == "2026-12-22" and dias["Lei 14.133/2021"] is None
-    assert [x["norma"] for x in estado["citadas_nao_guardadas"]] == ["Lei 8.666/1993", "Lei 13.709/2018"]
+    assert [x["norma"] for x in estado["citadas_nao_guardadas"]] == ["Lei 8.987/1995", "Lei 13.709/2018"]
+
+
+def test_a_citada_que_entrou_na_base_no_mesmo_dia_sai_da_lista(con):
+    # 23/12/2026: duas varreduras no mesmo dia, e os 4 decretos guardados entre elas continuavam na lista (45 em vez de 41)
+    chave = {"esfera": "municipal", "tipo": "decreto", "numero": 9001, "ano": 2025, "citada_em": ["decreto 846/2023"]}
+    citadas = [chave, {**chave, "ano": 0}, {**chave, "ano": 2024}, {**chave, "esfera": ""}, {**chave, "esfera": "federal"}, LGPD]
+    npa.gravar_releitura(con, "2026-12-22", [], citadas)
+    assert len(npa.citadas_nao_guardadas(con)) == 6
+    npa.gravar(con, [_linha("Art. 1º Texto.")], hoje=DIA_1)
+    npa.gravar_releitura(con, "2026-12-22", [], [LGPD])
+    # saem a citação exata, a sem ano e a sem esfera. Ficam a de outro ano, a federal de mesmo número e a que não está na base
+    assert {(x["esfera"], x["numero"], x["ano"]) for x in npa.citadas_nao_guardadas(con)} == {
+        ("municipal", 9001, 2024), ("federal", 9001, 2025), ("federal", 13709, 2018)}
 
 
 def test_a_citada_que_a_ultima_varredura_nao_achou_sai_da_lista(con):
-    npa.gravar_releitura(con, "2026-12-22", [], [LEI_8666, LGPD])
+    npa.gravar_releitura(con, "2026-12-22", [], [LEI_8987, LGPD])
     npa.gravar_releitura(con, "2027-01-21", [], [LGPD])
     assert [(x["norma"], x["vista_em"]) for x in npa.citadas_nao_guardadas(con)] == [("Lei 13.709/2018", "2027-01-21")]
 
 
 def test_a_busca_diz_que_a_norma_e_citada_e_nao_esta_guardada(con):
     npa.gravar(con, _base(), hoje=DIA_1)
-    npa.gravar_releitura(con, "2026-12-22", [], [LEI_8666, {"esfera": "", "tipo": "decreto_lei", "numero": 5452, "ano": None,
+    npa.gravar_releitura(con, "2026-12-22", [], [LEI_8987, {"esfera": "", "tipo": "decreto_lei", "numero": 5452, "ano": None,
                                                           "citada_em": ["decreto 1870/2012"]}])
     uid = _usuario(con)
 
     def busca(norma, **mais):
         return compras_banco.executar(con, "normas.buscar", {"usuario_id": uid, "norma": norma, **mais})
 
-    achado = busca("lei 8666/1993", artigo="1")
+    achado = busca("lei 8987/1995", artigo="1")
     assert achado["artigos"] == [] and achado["citada_nao_guardada"][0]["citada_em"] == ["decreto 1838/2012", "decreto 200/2013"]
     assert busca("decreto-lei federal 5452/1943")["citada_nao_guardada"][0]["norma"] == "Decreto-Lei 5.452"
-    assert busca("lei estadual 8666/1993") == {"artigos": []}
+    assert busca("lei estadual 8987/1995") == {"artigos": []}
     assert set(busca("decreto 855/2023", artigo="3")) == {"artigos"}
     assert busca("decreto 855/2023", artigo="3", incluir_antigas=True)["anteriores"] == []
 
@@ -128,5 +141,5 @@ def test_a_noite_manda_as_normas_lidas_e_as_citadas(semente):  # noqa: F811
 def test_lista_maior_que_o_limite_vai_em_mais_de_uma_chamada():
     banco = Banco()
     lidas = [{**DECRETO_855, "numero": n} for n in range(1, 6)]
-    soma = an.grava_releitura(banco, HOJE, {"lidas_no_portal": lidas + lidas[:1], "citadas_fora_da_base": [LEI_8666]}, tamanho=2)
+    soma = an.grava_releitura(banco, HOJE, {"lidas_no_portal": lidas + lidas[:1], "citadas_fora_da_base": [LEI_8987]}, tamanho=2)
     assert [len(x["relidas"]) for x in banco.releituras] == [2, 2, 1] and (soma["relidas"], soma["citadas"]) == (5, 1)

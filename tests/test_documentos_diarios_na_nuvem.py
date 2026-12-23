@@ -697,6 +697,30 @@ def test_a_pagina_que_nao_fica_legivel_em_giro_nenhum_fica_com_a_mais_legivel(tm
     assert giros == 3 and q.legibilidade(texto) < q.LEGIBILIDADE_DO_GIRO
 
 
+def _com_nota(centesimos: int, marca: str) -> str:
+    """Um texto de 95 palavras com a legibilidade pedida, em centésimos, e uma marca que diz qual leitura é."""
+    return " ".join(["de"] * centesimos + [marca] * (95 - centesimos))
+
+
+@pytest.mark.parametrize("notas, fica, giros_tentados", [
+    ((23, 10, 26, 10), "empe", 3),        # o caso das duas páginas reais: em pé 0,232, a 90 graus 0,259. O ganho de 0,03 não troca
+    ((20, 23, 10, 23), "empe", 3),        # dois ganhos de 0,03 também não: a conta sai sempre da leitura em pé
+    ((10, 13, 15, 12), "noventa", 3),     # ganho de 0,05, mesmo abaixo de 0,25: troca
+    ((10, 15, 16, 17), "duzentos", 3),    # entre as giradas que passam, fica a mais legível
+    ((22, 24, 30, 10), "noventa", 2),     # a de 180 não alcança o ganho, a de 90 alcança e encerra
+])
+def test_a_leitura_girada_so_troca_a_em_pe_com_ganho_de_4_centesimos(tmp_path, notas, fica, giros_tentados):
+    leituras = iter([_com_nota(n, m) for n, m in zip(notas, ("empe", "oitenta", "noventa", "duzentos"))])
+    programas = Programas([BOM])
+
+    def roda(comando):
+        saida = programas(comando)
+        return subprocess.CompletedProcess(comando, 0, next(leituras), "") if comando[0] == "tesseract" else saida
+
+    texto, giros = li.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, roda)
+    assert fica in texto.split() and giros == giros_tentados
+
+
 def test_o_pdf_com_texto_vai_pelo_pdftotext_e_so_a_pagina_ruim_vai_ao_ocr(tmp_path):
     pdf = tmp_path / "a.pdf"
     limpo = Programas([BOM, BOM, BOM], pdftotext=[BOM, BOM, BOM])

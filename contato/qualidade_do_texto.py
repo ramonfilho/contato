@@ -91,6 +91,7 @@ def deve_enviar(antigo: str | None, novo: str) -> tuple[bool, str]:
 LEGIBILIDADE_DO_PISO = 0.05      # o piso: abaixo disso, em texto de 150 caracteres ou mais, as palavras não são português
 TAMANHO_DO_PISO = 150            # o mesmo tamanho a partir do qual pagina_ruim olha a legibilidade
 LEGIBILIDADE_DO_GIRO = 0.25      # o 0,25 de ocr_da_pagina do script do Mac: abaixo disso a página do OCR é lida de novo girada
+GANHO_MINIMO_DO_GIRO = 0.04      # a leitura girada só troca a em pé quando a legibilidade sobe pelo menos isto (medido em 295 páginas em 23/12/2026)
 CID = re.compile(r"\(cid:\d+\)")
 CONTROLE = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\x7f\ufffd]")   # sem \t, \n, \f e \r, que todo texto tem
 PARTE_MAXIMA_DE_CID = 0.02       # "(cid:N)" sobre as palavras mais os "(cid:N)"
