@@ -41,6 +41,9 @@ TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento n
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
+SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
+# o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
+UNIDADE_SEM_SECRETARIA = re.compile(r"(unidade unica|(prefeitura( municipal)?|municipio)( de contagem)?( mg)?)?")
 
 
 class EntradaInvalida(ValueError):
@@ -165,10 +168,18 @@ def _cadastro_de_secretarias(con: db.Conexao, prefeitura_id: int) -> list[dict[s
         con.execute("ROLLBACK")
 
 
+def _nome_da_secretaria(unidade: str | None, dona: dict[str, Any] | None) -> str:
+    """O nome do cadastro, a unidade como o portal a escreveu, ou o aviso de que o portal não diz a secretaria."""
+    if dona:
+        return dona["nome"]
+    return SECRETARIA_NAO_INFORMADA if UNIDADE_SEM_SECRETARIA.fullmatch(plano_pdf.normalizar(unidade)) else unidade
+
+
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
                secretaria: str | None = None) -> dict[str, Any]:
     """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `secretaria` é o slug de quem pede: cada compra
-    volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu) e se é a mesma (Decisão 145)."""
+    volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
+    SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183)."""
     _tipo(tipo)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
@@ -208,7 +219,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         f.pop("chave_origem")
         f["publicacoes"] = len(c["linhas_da_mesma_compra"])
         dona = plano_pdf.no_cadastro(f["unidade"], cadastro)
-        f.update(secretaria=dona["nome"] if dona else f["unidade"], mesma_secretaria=bool(dona and dona["slug"] == secretaria))
+        f.update(secretaria=_nome_da_secretaria(f["unidade"], dona), mesma_secretaria=bool(dona and dona["slug"] == secretaria))
         saida.append({**c, "objeto_para_o_juiz": c["objeto"], **f, "documentos": juntos,
                       "comeco": comeco.get(c["chave_compra"])})
     return {"tipo": tipo, "objeto": objeto, "candidatas": saida}
