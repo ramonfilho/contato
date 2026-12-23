@@ -663,6 +663,17 @@ por ordem do Ramon (a chave `leitura_de_imagem_ligada` do Terraform vale true), 
 | A conferência sem o CloudWatch | Duas leituras que não escrevem nada, cada uma numa transação em que o banco recusa escrita. `documentos_da_compra.contar` devolve também os textos guardados e quantos ainda não têm medida (o mesmo número que `medir_textos` devolve em `faltam`). Desde 20/12/2026 a mesma contagem mostra se o passo depois do texto novo grava o md5: as partes vigentes e quantas estão sem `md5_do_texto`, os documentos com partes e quantos têm o md5 igual ao do texto gravado hoje, as linhas de `parte_do_documento_da_compra_substituida` e os textos sem nenhuma parte vigente (`textos_sem_partes`), mais os textos cortados no teto (`textos_truncados`). `leitura_de_imagem.saidas` lista cada arquivo que a leitura de imagem já tentou, com o motivo de entrada, a situação, o motivo da saída, as páginas lidas e as do OCR, e o md5, os caracteres e o método do texto que ficou no banco, com `desde` e `limite` opcionais. | `contato/fila_da_leitura_de_imagem.py`, `contato/documentos_da_compra.py`, `contato/lambdas/compras_banco.py` |
 | Os testes | A guarda, a fila, a migração aplicada sobre um banco com dados, a carga das medidas, o leitor, o contêiner com programas de mentira (giro, ZIP, .doc, .rar, recusa, tempo e chave desligada), o Terraform e a prova com o PDF escaneado de verdade da compra 69/2026, com a página de cabeça para baixo da compra 184/2026 e com os .doc e os .rar de verdade, comparados com o texto do Mac. | `tests/test_documentos_diarios_na_nuvem.py`, `tests/test_qualidade_do_texto.py` |
 
+### 1.15 A aba de fornecedores da tela do piloto de compras (20/12/2026)
+
+Item 4.3 do cartão Pesquisa de preços (desenho de 20/12/2026), pacote `fornecedores-de-contagem`. Escrito e testado no Mac, ainda não
+publicado. Sem migração: a aba só lê `contrato_do_cliente`, que já está no banco do piloto.
+
+| Peça | O que faz | Onde fica |
+|---|---|---|
+| A leitura | A operação `fornecedores.listar` da função do banco recebe o usuário, o texto da busca (nome ou CNPJ), a ordem (nome, valor ou contratos) e a página de 25 empresas. Agrupa por CNPJ de 14 dígitos (CPF nunca entra, e contrato absorvido como cópia de outro não conta), traz o nome mais usado, o número de contratos, a soma e o último dia, e os contratos das empresas da página com o link da fonte. Todo usuário logado recebe a mesma lista (decisão 1088). O resumo diz também quantos contratos ficaram fora por falta de CNPJ e quantos são cópia de outro. O CPF que vem no nome do microempreendedor sai do nome e da busca, e o CPF escrito no objeto sai como "[CPF oculto]". Se a cópia da noite falha, a aba responde com os contratos da última cópia boa. | `contato/fornecedores_do_piloto.py`, `contato/lambdas/compras_banco.py` |
+| A página | `/fornecedores` na tela, com os totais, quantos contratos ficaram fora por falta de CNPJ, a busca por GET, a lista de empresas e os contratos dentro de cada uma. Não importa o psycopg. POST na rota recebe 405, e o endereço mais longo recebe 404. O item de menu "Fornecedores" fica em `pagina_com_casca`. | `contato/fornecedores_na_tela.py`, `contato/tela_do_piloto.py`, `contato/tela_visual.py` |
+| Os testes | Banco de teste com três usuários (central, Saúde e Educação), a mesma lista para os três, contrato sem secretaria, nome de secretaria que o cadastro não reconhece, CPF no documento, no nome e no objeto, contrato absorvido, páginas, ordem, busca, texto com marcação e POST recusado. | `tests/test_fornecedores_do_piloto.py` |
+
 ## 2. O que ainda não existe
 
 1. **O contrato assinado na nuvem, e a ata no lugar único.** O leitor lê a lista de contratos do Portal Nacional e
@@ -911,6 +922,10 @@ por ordem do Ramon (a chave `leitura_de_imagem_ligada` do Terraform vale true), 
    partes: o passo entra em `contato/depois_do_texto_novo.py` depois do merge do PR 190. A citação do plano anual também não é
    procurada no texto que sai do OCR.
 36. **O texto inteiro do arquivo que passa de 1.500.000 caracteres.** Desde 20/12/2026 o corte fica registrado em `truncado` e o OCR para no teto, mas o resto do arquivo (o texto por arquivo de dentro do ZIP, ou em pedaços) fica para depois e pede migração. O caso de 20/12/2026 (o ZIP de 703 páginas, com as páginas 1 a 254 guardadas) é de um cadastro federal que sai da lista pela Decisão 29.
+
+37. **Os contratos da mesma empresa em outros órgãos, na aba de fornecedores.** A aba de `/fornecedores` mostra só os contratos de Contagem
+   (`contrato_do_cliente`). Os da mesma empresa em outros órgãos moram no banco da captação, e o caminho entre a tela e
+   esse banco espera decisão (parte 2 do item 4.3).
 
 ## 3. Como o teste segura este documento
 

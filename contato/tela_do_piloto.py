@@ -23,6 +23,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa no item do catálogo e mostra, e ela abre (POST, 303 para /processos?aberto=1)
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
+  GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
@@ -203,6 +204,10 @@ class Fonte:
     def custo(self, filtros: dict) -> dict:
         """O relatório de custo de IA (chamadas_de_ia.relatorio) com os filtros que têm valor."""
         return self._chamar("chamadas_de_ia.relatorio", {k: v for k, v in filtros.items() if v})
+
+    def fornecedores(self, usuario_id: int, p: dict) -> dict:
+        """As empresas que já venderam, com os contratos de cada uma, iguais para todo usuário logado (fornecedores.listar da função do banco)."""
+        return self._chamar("fornecedores.listar", {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]})
 
     def cotacoes_gravadas(self) -> list[dict]:
         return self._chamar("cotacao_dolar.ler", {})
@@ -536,6 +541,10 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         if len(q) < 2:
             return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=None, limite=LIMITE_DA_BUSCA, curto=bool(q)))
         return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=fonte.busca(usuario_id, q), limite=LIMITE_DA_BUSCA))
+    if rota == "/fornecedores":
+        from contato import fornecedores_na_tela  # só aqui: o resto da tela não paga a importação
+        p = fornecedores_na_tela.parametros(consulta)
+        return _resposta(200, fornecedores_na_tela.pagina(base=base, cascata=cascata, p=p, dados=fonte.fornecedores(usuario_id, p)))
     if partes[0] == visual.CUSTO_IA:
         if not (central and cascata["usuario"].get("ve_custo") is True) or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
             return nao_achou()  # quem não tem a permissão ve_custo (só a Bring Data) recebe o mesmo 404 de página que não existe
