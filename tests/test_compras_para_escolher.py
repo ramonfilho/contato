@@ -169,6 +169,43 @@ def test_a_republicacao_da_mesma_compra_soma_os_documentos_das_linhas(con, usuar
     assert c["linhas_da_mesma_compra"] == [a, b] and c["documentos"] == {EDITAL: 2, TR: 2} and c["comeco"].startswith("COMEÇO termo_de_referencia 2")
 
 
+def _republicada(con, chave, numero="59", processo="189", **mais):
+    campos = {"numero_da_compra": numero, "processo": processo, "registro_preco": 1, **mais}
+    con.execute(f"UPDATE compra_publicada_do_orgao SET {', '.join(k + ' = %s' for k in campos)} WHERE chave_origem = %s", (*campos.values(), chave))
+
+
+def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documento(con, site, usuarios, processo):
+    objeto = "Registro de preços para aquisição de café torrado e moído"
+    a, b = _compra(con, 1, objeto, tipos=(EDITAL,)), _compra(con, 2, objeto.replace("para aquisição", "paraaquisição") + ".", tipos=(ETP, TR), valor=2.0)
+    _republicada(con, a)
+    _republicada(con, b, processo="189/2025", ano_da_compra=2025)
+    outras = {_compra(con, n, f"Café para a escola número {n}") for n in (3, 4, 5)}
+    for tipo, aberta in ((EDITAL, a), (TR, b), (ETP, b)):
+        lista = escolher.candidatas(con, usuarios["saude"], tipo=tipo, objeto="café torrado")["candidatas"]
+        [c] = [c for c in lista if c["publicacoes"] > 1]
+        assert c["chave_compra"] == aberta and set(c["linhas_da_mesma_compra"]) == {a, b} and set(c["documentos"]) == {ETP, TR, EDITAL}
+        assert c["comeco"].startswith(f"COMEÇO {tipo}") and len(lista) == 4
+    site.juiz(b)
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert len(_mostradas(corpo)) == 3 and _marcada(corpo) == [b] and a not in _mostradas(corpo) and len(outras.intersection(_mostradas(corpo))) == 2
+    assert corpo.count("Esta compra tem 2 publicações no portal.") == 1 and "R$ 2,00 (estimado)" in corpo
+    assert site.enviar(corpo, acao="escolher", escolha=b)["statusCode"] == 303
+    for tipo, de_onde in ((TR, b), (EDITAL, a)):   # o redator acha cada documento na publicação que o tem
+        assert {p["chave_compra"] for p in escolher.modelo(con, usuarios["saude"], processo, tipo=tipo)["partes"]} == {de_onde}
+
+
+def test_a_compra_que_e_so_parecida_nao_conta_como_repetida():
+    base = {"cnpj_orgao": "1", "processo": "189", "numero_da_compra": "59", "modalidade_nome": "Pregão - Eletrônico", "registro_preco": 1,
+            "objeto": "[Portal de Compras Públicas] - Aquisição de seringa hipodérmica 1 ml para insulina, com agulha, para a rede do município, lote 1"}
+    igual = lambda **m: escolher.mesma_compra(base, {**base, **m})  # noqa: E731
+    assert igual(processo="0189/2025", numero_da_compra="059-Republicação") and igual(objeto=base["objeto"][31:].upper().replace("HIPODÉRMICA 1", "HIPODERMICA1"))
+    assert not escolher.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
+    for troca in ({"cnpj_orgao": "2"}, {"processo": "190"}, {"numero_da_compra": "60"}, {"modalidade_nome": "Dispensa"}, {"registro_preco": 0},
+                  {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": base["objeto"].replace("insulina", "vacinação")}, {"objeto": None}):
+        assert not igual(**troca), troca
+    assert not escolher.mesma_compra({**base, "processo": None}, {**base, "processo": None})
+
+
 # ---------- as três regras da escolha ----------
 
 def _gravar(con, usuario, processo, tipo, chave=None, **mais):

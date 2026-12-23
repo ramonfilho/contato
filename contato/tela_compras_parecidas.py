@@ -333,11 +333,12 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str) -> str:
         id_ = f"{grupo}-{n}"
         numero = f'{c["numero_da_compra"]}/{c["ano_da_compra"]}' if c.get("numero_da_compra") else str(c["ano_da_compra"])
         de_quem = " - ".join(x for x in (c.get("orgao"), c.get("onde")) if x) if c["documentos"] is None else c.get("secretaria") or ""
+        publicacoes = f'<span>Esta compra tem {c["publicacoes"]} publicações no portal.</span>' if c.get("publicacoes", 1) > 1 else ""
         saida += (
             f'<li class="compra"><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
             f'{" checked" if c["chave_compra"] == lista["sugerida"] else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
-            f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span></label>{_etiquetas(c, tipo)}'
+            f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
             f'<details name="{grupo}"><summary><span class="abre">Abrir esta compra</span><span class="fecha">Voltar para a lista</span></summary>'
             f'<div class="aberta">{_aberta(c, tipo)}'
             f'<button class="br-button primary small" type="submit" name="seguir_com" value="{_e(c["chave_compra"])}" formnovalidate>Continuar com esta</button>'

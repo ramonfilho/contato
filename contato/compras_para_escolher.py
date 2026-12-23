@@ -26,6 +26,9 @@ As três regras da Decisão 141, na conta de `_vigente`:
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
+from difflib import SequenceMatcher
 from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
@@ -37,6 +40,7 @@ PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
+OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 
 
 class EntradaInvalida(ValueError):
@@ -103,6 +107,35 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
     return {"situacao": "perguntar", "motivo": "falta_o_documento", "escolha": vigente, "tem_o_documento": False}
 
 
+def _objeto_corrido(texto: str | None) -> str:
+    """As letras e os algarismos do objeto, sem a etiqueta do portal, acento, caixa, espaço nem pontuação."""
+    limpo = base_de_leitura._ETIQUETA_DO_OBJETO.sub("", texto or "")
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", limpo) if not unicodedata.combining(c))
+    return "".join(re.findall(r"[a-z0-9]", sem_acento.lower()))
+
+
+def _ano_do_processo(processo: str | None) -> str | None:
+    achado = re.search(r"/\s*(\d{4})\s*$", processo or "")
+    return achado[1] if achado else None
+
+
+def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """A mesma compra publicada duas vezes no portal: mesmo órgão, mesmo número de processo e de compra (sem zero à esquerda nem sufixo), mesma
+    modalidade, mesmo registro de preços e mesmo objeto. O ano da compra não entra, porque a republicação de janeiro sai com o ano novo, e o
+    ano escrito no processo só separa quando os dois o trazem. O objeto é o mesmo com OBJETO_IGUAL das letras iguais e os mesmos algarismos, na mesma
+    ordem (o lote 1 e o lote 2 são compras diferentes). Sem processo ou sem número não se junta nada."""
+    numero = base_de_leitura._numero_sem_enfeite
+    for campo in ("processo", "numero_da_compra"):
+        if not numero(a[campo]) or numero(a[campo]) != numero(b[campo]):
+            return False
+    if any(a[k] != b[k] for k in ("cnpj_orgao", "modalidade_nome", "registro_preco")):
+        return False
+    anos = {_ano_do_processo(a["processo"]), _ano_do_processo(b["processo"])} - {None}
+    x, y = _objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"])
+    return (len(anos) < 2 and bool(x) and re.findall(r"\d", x) == re.findall(r"\d", y)
+            and (x == y or SequenceMatcher(None, x, y, autojunk=False).ratio() >= OBJETO_IGUAL))
+
+
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """O pedido do processo, com a regra de acesso por linha: o processo de outra secretaria responde como o que não existe."""
     if tipo is not None:
@@ -131,9 +164,9 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido)
     linhas = [k for c in lista for k in c["linhas_da_mesma_compra"]]
     ficha = {l["chave_origem"]: dict(l) for l in con.execute(
-        "SELECT chave_origem, objeto, orgao, unidade, numero_da_compra, ano_da_compra, processo, modalidade, modalidade_nome, registro_preco, "
+        "SELECT chave_origem, cnpj_orgao, objeto, orgao, unidade, numero_da_compra, ano_da_compra, processo, modalidade, modalidade_nome, registro_preco, "
         "amparo_legal, valor_estimado, valor_final, situacao, left(publicada_em, 10) AS publicada_em, link_do_portal "
-        "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", ([c["chave_compra"] for c in lista],)).fetchall()}
+        "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
     documentos = _documentos(con, linhas)
     cadastro = [{"slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
                 for l in con.execute("SELECT slug, nome, apelidos FROM secretaria").fetchall()]
@@ -141,18 +174,31 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
         (TAMANHO_DO_COMECO, linhas, SEGURA, tipo)).fetchall()}
-    saida = []
+    # a busca já juntou as linhas de mesmo ano e mesmo objeto. Aqui a republicação com outro ano ou com o objeto redigitado entra na primeira dela.
+    juntas: list[dict[str, Any]] = []
     for c in lista:
+        igual = next((j for j in juntas if mesma_compra(ficha[j["chave_compra"]], ficha[c["chave_compra"]])), None)
+        if igual is None:
+            juntas.append(dict(c))
+        else:
+            igual["linhas_da_mesma_compra"] = igual["linhas_da_mesma_compra"] + c["linhas_da_mesma_compra"]
+    saida = []
+    for c in juntas:
+        # o cartão é o da publicação que tem o documento da vez, e o da primeira na busca quando nenhuma tem
+        com_documento = [k for k in c["linhas_da_mesma_compra"] if tipo in documentos.get(k, {})]
+        if com_documento and c["chave_compra"] not in com_documento:
+            c["chave_compra"] = com_documento[0]
         juntos: dict[str, int] = {}
         for k in c["linhas_da_mesma_compra"]:
             for t, paginas in documentos.get(k, {}).items():
                 juntos[t] = max(paginas, juntos.get(t, 0))
-        f = ficha[c["chave_compra"]]
+        f = dict(ficha[c["chave_compra"]])
         f.pop("chave_origem")
+        f["publicacoes"] = len(c["linhas_da_mesma_compra"])
         dona = plano_pdf.no_cadastro(f["unidade"], cadastro)
         f.update(secretaria=dona["nome"] if dona else f["unidade"], mesma_secretaria=bool(dona and dona["slug"] == secretaria))
         saida.append({**c, "objeto_para_o_juiz": c["objeto"], **f, "documentos": juntos,
-                      "comeco": next((comeco[k] for k in c["linhas_da_mesma_compra"] if k in comeco), None)})
+                      "comeco": comeco.get(c["chave_compra"])})
     return {"tipo": tipo, "objeto": objeto, "candidatas": saida}
 
 
