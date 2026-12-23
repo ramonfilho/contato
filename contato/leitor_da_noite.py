@@ -13,6 +13,11 @@ O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 
    (erro do banco, resposta estranha do portal) é anotada e a fila segue na próxima. Só a recusa do portal (401, 403, 429, 451, 5xx ou
    página de verificação) para tudo, e nenhuma etapa seguinte baixa nada, porque o robô é honesto.
 2- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA).
+A carga das compras de 2024 e 2025 (Decisões 134 e 166, 23/12/2026): enquanto o banco diz que falta ler alguma compra de antes de 2026
+(`da_carga`), a rodada que começa à meia-noite dá 3 horas à etapa 1, e o total cresce o mesmo tanto. Quando a contagem chega a zero, a
+rodada seguinte volta sozinha aos 45 minutos, sem publicação e sem variável para desfazer. Passado CARGA_ATE os 45 minutos valem de
+qualquer jeito. A rodada à mão, de dia, fica nos 45 minutos. De 1 a 4 de janeiro a carga não anda, porque os relógios do plano anual (04:00 e
+04:30) usam a mesma trava: as compras dela ficam na fila e as novas são lidas.
 A etapa da fila dos pedidos sem nada parecido (item 0.1.13), que estava desligada, saiu em 22/12/2026, porque o Ramon recusou a
 arquitetura ("Fila de pedidos: eu nunca aceitei essa arquitetura.", 15:33:01): o servidor não espera a noite pela resposta do pedido.
 Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai para a lista `vistas`, e o banco pode devolvê-la de novo
@@ -27,6 +32,7 @@ Rodar à mão (no contêiner): python -m contato.leitor_da_noite, com LEITOR_DA_
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import shutil
@@ -34,6 +40,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem
@@ -44,6 +51,10 @@ CHAVE_TEMPO = "LEITOR_DA_NOITE_TEMPO_S"
 CHAVE_TEMPO_DOS_ARQUIVOS = "LEITOR_DA_NOITE_ARQUIVOS_S"
 TEMPO_TOTAL_S = 6300.0            # 105 minutos, o default do Terraform: 45 dos arquivos, 55 da leitura de imagem e 5 de folga (eram da fila)
 TEMPO_DOS_ARQUIVOS_S = 2700.0     # o teto da etapa 1
+TEMPO_DOS_ARQUIVOS_NA_CARGA_S = 10800.0   # 3 horas: com os 15 minutos da etapa 0 a etapa 1 acaba até 03:45, antes dos relógios das 04:00
+CARGA_ATE = dt.date(2027, 1, 31)  # o fim de garantia: uma compra que falha toda noite não segura o teto maior para sempre
+DIAS_SEM_CARGA = ((1, 1), (1, 2), (1, 3), (1, 4))   # (mês, dia)
+FUSO = ZoneInfo("America/Sao_Paulo")
 TEMPO_DAS_FONTES_S = 900.0        # o teto da etapa 0 (contato/atualizacao_da_noite.TEMPO_S)
 SAIDA_COM_AVISO = 3
 RESERVA_DA_IMAGEM_S = 600.0       # as etapas 0 e 1 nunca comem os últimos 10 minutos: a leitura de imagem sempre tem a vez dela
@@ -88,7 +99,7 @@ def _resultado_dos_arquivos() -> dict[str, Any]:
 
 def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas: set[str], *, buscar: leitor.Buscar | None = None,
                  dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
-                 trava: _Trava | None = None) -> dict:
+                 trava: _Trava | None = None, com_carga: bool = True) -> dict:
     """A etapa 1: lê as compras que o banco ainda não leu, uma a uma, até acabar a fila ou o prazo. `vistas` recebe cada compra tocada."""
     buscar = buscar or leitor.buscar_do_portal
     ritmo = leitor.Ritmo(dormir, relogio)
@@ -97,7 +108,8 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
     seguidas = 0
     while r["parou_por"] is None:
         # as compras já vistas na noite voltam do banco (falha sem resposta volta sem espera) e ocupam lugar no lote: o pedido cresce com elas
-        lote = pedir(leitor.OP_PENDENTES, {"limite": min(MAXIMO_DO_LOTE, LOTE_DE_COMPRAS + len(vistas)), "espera_dias": espera})
+        lote = pedir(leitor.OP_PENDENTES, {"limite": min(MAXIMO_DO_LOTE, LOTE_DE_COMPRAS + len(vistas)), "espera_dias": espera,
+                                           **({} if com_carga else {"com_carga": False})})
         if r["pendentes_no_inicio"] is None:
             r["pendentes_no_inicio"] = lote["total_pendentes"]
         novas = [c for c in lote["compras"] if c["chave_compra"] not in vistas]
@@ -138,19 +150,37 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
     return r
 
 
+def _carga(pedir: Pedir, cliente: Mapping[str, Any], agora: dt.datetime, tempo_dos_arquivos_s: float) -> dict[str, Any]:
+    """O que falta da carga e o teto da etapa 1 nesta rodada. O banco que não responde deixa o teto de sempre: a etapa 1 mostra o erro."""
+    local = agora.astimezone(FUSO)
+    r: dict[str, Any] = {"faltam": None, "pausada": (local.month, local.day) in DIAS_SEM_CARGA, "teto_dos_arquivos_s": tempo_dos_arquivos_s}
+    try:
+        r["faltam"] = int(pedir(leitor.OP_PENDENTES, {
+            "limite": 1, "espera_dias": cliente.get(leitor.CHAVE_DA_ESPERA, leitor.ESPERA_PADRAO_DA_LISTA_DIAS)}).get("da_carga") or 0)
+    except Exception as erro:  # noqa: BLE001 - a contagem é só para o teto
+        r["erro"] = f"{type(erro).__name__}: {str(erro)[:200]}"
+    if r["faltam"] and not r["pausada"] and local.hour == 0 and local.date() <= CARGA_ATE:
+        r["teto_dos_arquivos_s"] = max(tempo_dos_arquivos_s, TEMPO_DOS_ARQUIVOS_NA_CARGA_S)
+    return r
+
+
 def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | None = None, roda: leitura_de_imagem.Roda | None = None,
           dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
           tempo_s: float = TEMPO_TOTAL_S, tempo_dos_arquivos_s: float = TEMPO_DOS_ARQUIVOS_S,
           tempo_da_imagem_s: float = leitura_de_imagem.TEMPO_MAXIMO_S, teto_de_paginas: int = leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR,
           com_imagem: bool = True, dono: str | None = None,
-          atualizar_fontes: AtualizarFontes | None = None, tempo_das_fontes_s: float = TEMPO_DAS_FONTES_S) -> dict:
+          atualizar_fontes: AtualizarFontes | None = None, tempo_das_fontes_s: float = TEMPO_DAS_FONTES_S,
+          agora: dt.datetime | None = None) -> dict:
     """Uma noite: fontes, arquivos e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não
     apaga as outras. `atualizar_fontes` recebe os segundos que a etapa 0 pode usar."""
     inicio = relogio()
+    carga = _carga(pedir, cliente, agora or dt.datetime.now(FUSO), tempo_dos_arquivos_s)
+    tempo_s += carga["teto_dos_arquivos_s"] - tempo_dos_arquivos_s
+    tempo_dos_arquivos_s = carga["teto_dos_arquivos_s"]
     fim = inicio + tempo_s
     dono = dono or f"leitor-da-noite-{os.getpid()}-{time.time_ns()}"
     vistas: set[str] = set()
-    r: dict[str, Any] = {"fontes": None, "arquivos": None, "imagem": None, "recusa": False}
+    r: dict[str, Any] = {"carga": carga, "fontes": None, "arquivos": None, "imagem": None, "recusa": False}
 
     def sobra() -> float:
         return fim - relogio()
@@ -175,7 +205,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
         else:
             try:
                 r["arquivos"] = ler_arquivos(pedir, cliente, prazo_ate(tempo_dos_arquivos_s), vistas, buscar=buscar, dormir=dormir,
-                                             relogio=relogio, trava=trava)
+                                             relogio=relogio, trava=trava, com_carga=not carga["pausada"])
             except Exception as erro:  # noqa: BLE001 - a etapa caiu inteira (o banco não respondeu): as outras seguem
                 r["arquivos"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
             if (r["arquivos"] or {}).get("parou_por") == "recusa":

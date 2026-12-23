@@ -93,7 +93,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    Devolve as contagens e a lista de nomes que o cadastro não tem.
 11- as cinco do pacote 1 e 2 da ligação do plano (migração 0009). documentos_da_compra.pendentes recebe limite (1 a 500), cnpj
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou, fora a que nem respondeu, que volta sem espera) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
-   'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. documentos_da_compra.gravar
+   'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. Desde 23/12/2026
+   da_carga conta as compras de antes de 2026 que faltam ler, da_carga_fora_pela_situacao as revogadas, anuladas e suspensas delas, que não
+   são lidas, e com_carga falso (opcional) tira as da carga da lista. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
@@ -537,15 +539,18 @@ def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
 
 
 def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
-    if not set(argumentos) <= {"limite", "cnpj", "espera_dias"}:
-        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj e espera_dias")
+    if not set(argumentos) <= {"limite", "cnpj", "espera_dias", "com_carga"}:
+        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj, espera_dias e com_carga")
+    com_carga = argumentos.get("com_carga", True)
+    if not isinstance(com_carga, bool):
+        raise EventoInvalido("com_carga tem de ser verdadeiro ou falso")
     cnpj = argumentos.get("cnpj")
     if cnpj is not None:
         _texto(argumentos, "cnpj")
     espera = argumentos.get("espera_dias", documentos_da_compra.ESPERA_PADRAO_DA_LISTA_DIAS)
     if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
         raise EventoInvalido("espera_dias tem de ser um inteiro de 0 a 365")
-    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera)
+    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera, com_carga)
 
 
 def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:

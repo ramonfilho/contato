@@ -72,7 +72,7 @@ variable "diario_do_tce_mg_bloqueado_sem_alarme" {
 }
 
 variable "leitor_da_noite_tempo_s" {
-  description = "O tempo máximo da noite inteira (arquivos e leitura de imagem), em segundos: 45 minutos dos arquivos, 55 da leitura de imagem e 5 de folga. Duas horas de 1 vCPU e 2 GB custam uns 8 centavos de dólar."
+  description = "O tempo máximo da noite inteira (arquivos e leitura de imagem), em segundos: 45 minutos dos arquivos, 55 da leitura de imagem e 5 de folga. Durante a carga das compras de 2024 e 2025 o programa soma sozinho 2 h e 15 min e volta a este valor quando ela acaba (contato/leitor_da_noite.py). Duas horas de 1 vCPU e 2 GB custam uns 8 centavos de dólar."
   type        = number
   default     = 6300
 }
