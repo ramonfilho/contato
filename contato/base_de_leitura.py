@@ -513,6 +513,34 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool) -> l
              "linhas_da_mesma_compra": linhas[_mesma_compra(c)]} for i, c in enumerate(escolhidas, 1)]
 
 
+def _dar_nota(compras: list[dict[str, Any]], pedido, formas_do_objeto, peso, vetor, vetores: dict[str, Any]) -> None:
+    """Põe em cada compra a semelhança pelas palavras (regra 4) e a de sentido (regra 9), que fica None sem vetor."""
+    for compra in compras:
+        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
+                                         formas_do_outro=compra["formas"])
+        guardado = vetores.get(compra["chave_compra"])
+        compra["sentido"] = vetor_de_sentido.cosseno(vetor, guardado) if guardado is not None else None
+
+
+def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None) -> list[dict[str, Any]]:
+    """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
+    entre 3 compras (contato/compras_para_escolher.py)."""
+    vetor = None
+    if vetor_do_pedido is not None:
+        try:
+            vetor = vetor_de_sentido.de_base64(vetor_do_pedido)
+        except vetor_de_sentido.VetorInvalido as erro:
+            raise EntradaInvalida(f"vetor_do_pedido: {erro}") from None
+    pedido = palavras_do_pedido(con, objeto)
+    if not pedido:
+        raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
+    de_contagem = [c for c in compras_da_base(con) if c["de_contagem"]]
+    peso, _ = peso_do_pedido(con, pedido, de_contagem)
+    vetores = vetor_de_sentido.vetores_das_compras(con) if vetor is not None else {}
+    _dar_nota(de_contagem, pedido, formas_do_pedido(con, objeto), peso, vetor, vetores)
+    return _candidatas_do_juiz(de_contagem, vetor is not None)
+
+
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,
            vetor_do_pedido: str | None = None, candidatas_do_juiz: bool = False,
            escolha_do_juiz: str | None = None) -> dict[str, Any]:
@@ -556,11 +584,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     t_consulta = time.perf_counter()
     vetores = vetor_de_sentido.vetores_das_compras(con) if vetor is not None else {}
     t_vetores = time.perf_counter()
-    for compra in compras:
-        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
-                                         formas_do_outro=compra["formas"])
-        guardado = vetores.get(compra["chave_compra"])
-        compra["sentido"] = vetor_de_sentido.cosseno(vetor, guardado) if guardado is not None else None
+    _dar_nota(compras, pedido, formas_do_objeto, peso, vetor, vetores)
     usa_sentido = vetor is not None and LIMIAR_DE_SENTIDO is not None
     ordem = _ordem_das_compras(usa_sentido)
     de_contagem.sort(key=ordem)
