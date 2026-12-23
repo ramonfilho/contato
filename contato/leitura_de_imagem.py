@@ -14,6 +14,8 @@ O que acontece, um arquivo por vez, do mais antigo para o mais novo:
    um edital digitado), o que o Mac não faz.
    O Word antigo (.doc de 97 a 2003) vai pelo catdoc, que dá o mesmo texto do textutil do Mac. O .rar é aberto pelo bsdtar, que o
    copia para um .tar, e os PDFs, DOCX e DOC de dentro são lidos como os do ZIP (19/12/2026).
+2.1- O arquivo misto (23/12/2026, páginas de texto e páginas escaneadas, no PDF ou no ZIP) entra na fila como "escaneado", e aqui só as
+   páginas sem texto vão ao OCR. O texto das outras é o da pdfminer, letra por letra, o mesmo que a função dos leitores já gravou.
 3- Manda o texto ao banco (documentos_da_compra.gravar_texto, com o método), e o banco só guarda se o texto for bom e não for pior
    que o guardado. O texto guardado passa por contato/depois_do_texto_novo.py. A fila recebe o resultado (lido, ilegivel,
    sem_leitor ou falhou), as páginas, as páginas que passaram pelo OCR e os segundos.
@@ -80,6 +82,7 @@ PROGRAMAS = (*PROGRAMAS_DO_OCR, "catdoc", "bsdtar")
 # os nomes dos métodos são os do script do Mac (scripts/texto_do_portal.py), para a coluna metodo do banco ter um nome por caminho
 METODO_PDFTOTEXT_COM_OCR = "pdftotext+ocr_das_paginas_ilegiveis"
 METODO_OCR = "tesseract_por_0_90_180_270"
+METODO_MISTO = "pdfminer+ocr_das_paginas_sem_texto"
 METODO_ZIP = "arquivo_compactado"
 METODO_DOC = "catdoc_doc"   # o Mac lê o .doc pelo textutil ("textutil_doc"), que só existe no macOS
 OP_PENDENTES = "leitura_de_imagem.pendentes"
@@ -371,6 +374,43 @@ def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int
     raise SemLeitor("formato que a nuvem nao le")
 
 
+def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None]) -> Leitura | None:
+    """O texto do arquivo misto: o da pdfminer, com o OCR só nas páginas sem texto (contato/referencia_ao_plano.py diz quais). Devolve
+    None quando o arquivo não é misto, ou quando o texto das outras páginas não é bom (fonte quebrada), e aí vale o caminho de sempre."""
+    try:
+        lido = regra.texto_do_arquivo(corpo)
+    except regra.ArquivoIlegivel:
+        return None
+    if lido.situacao is not None or not lido.paginas_sem_texto or not qualidade.nota(lido.texto).bom:
+        return None
+    if len(lido.paginas_sem_texto) > teto_de_paginas:
+        raise TetoDePaginas(f"{len(lido.paginas_sem_texto)} paginas para o OCR")
+    paginas = lido.texto.split("\f")
+    pdf, aberto = pasta / "misto.pdf", None   # o nome de dentro do ZIP nunca vira caminho no disco
+    feitas, giros, cortado = 0, 0, False
+    try:
+        for p in lido.paginas_sem_texto:
+            if sum(len(x) + 1 for x in paginas[:p.pagina - 1]) >= MAXIMO_DO_TEXTO:
+                cortado = True
+                break
+            vigia()
+            if feitas == 0 or aberto != p.de_dentro:
+                if p.de_dentro is None:
+                    pdf.write_bytes(corpo)
+                else:
+                    with zipfile.ZipFile(io.BytesIO(corpo)) as arquivo:
+                        pdf.write_bytes(arquivo.read(p.de_dentro))
+                aberto = p.de_dentro
+            nova, g = ocr_da_pagina(pdf, p.pagina_de_dentro or p.pagina, pasta, roda)
+            giros += g
+            feitas += 1
+            if len(re.sub(r"\s", "", nova)) > len(re.sub(r"\s", "", paginas[p.pagina - 1])) and qualidade.lixo(nova) <= qualidade.LIXO_MAXIMO:
+                paginas[p.pagina - 1] = nova
+    finally:
+        pdf.unlink(missing_ok=True)
+    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado)
+
+
 # ---------- a rodada ----------
 
 class Trava:
@@ -440,7 +480,9 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
     inicio = relogio()
     with tempfile.TemporaryDirectory(prefix="leitura-de-imagem-") as tmp:
         try:
-            lida = texto_do_arquivo(corpo, Path(tmp), roda, teto_de_paginas, vigia)
+            lida = texto_do_misto(corpo, Path(tmp), roda, teto_de_paginas, vigia) if doc.get("motivo") == regra.ESCANEADO else None
+            if lida is None:
+                lida = texto_do_arquivo(corpo, Path(tmp), roda, teto_de_paginas, vigia)
         except SemLeitor as erro:
             _concluir(pedir, doc, "sem_leitor", str(erro))
             r["sem_leitor"] += 1

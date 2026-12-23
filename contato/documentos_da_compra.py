@@ -28,6 +28,9 @@ O que acontece:
    lido. A medida (método, legibilidade, lixo, páginas, páginas ruins, ilegível, fonte quebrada e data) fica na própria linha de
    texto_do_documento_da_compra. medir_textos mede os textos que ainda não têm medida, um lote por chamada, e gravar_medidas recebe
    a medida e o método dos textos que o Mac subiu (scripts/carga_das_medidas_do_texto.py), conferidos pelo md5 do texto.
+2.3- o arquivo misto (23/12/2026): gravar_texto aceita paginas_sem_texto, os números das páginas que o leitor viu escaneadas num arquivo
+   que tem texto nas outras. O texto entra pela guarda de sempre, e o arquivo entra na fila da leitura de imagem com o motivo
+   "escaneado" enquanto alguma dessas páginas estiver vazia no texto guardado. Ele reusa a fila que existe, sem coluna nem motivo novo.
 3- contar e citacoes: só leem. A contagem mostra as compras por situação e as citações, e a lista mostra as citações de um item
    ou de um plano, com o número e a modalidade da compra (a prova dos itens 208, 125 e 549 de Contagem).
 Saída: dicionários simples, que a função do banco devolve como JSON. Do edital ficam as citações e, desde a migração 0013, o texto
@@ -44,7 +47,7 @@ from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
-                                         SITUACOES_DO_ARQUIVO)
+                                         SITUACOES_DO_ARQUIVO, pagina_tem_texto)
 
 LIMITE_DE_PENDENTES = 500
 LIMITE_DAS_CITACOES = 100
@@ -264,8 +267,16 @@ def _gravar_medida(con: db.Conexao, chave_compra: str, sequencial_documento: int
         (metodo, *_valores_da_medida(n), db.agora_iso(), chave_compra, sequencial_documento))
 
 
+def _falta_ler(texto: str, paginas_sem_texto: list[int] | None) -> bool:
+    """Alguma das páginas escaneadas continua sem texto no texto guardado?"""
+    if not paginas_sem_texto:
+        return False
+    paginas = texto.split("\f")
+    return any(p > len(paginas) or not pagina_tem_texto(paginas[p - 1]) for p in paginas_sem_texto)
+
+
 def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, texto: str, metodo: str | None = None,
-                 cortado_na_leitura: bool = False) -> dict:
+                 cortado_na_leitura: bool = False, paginas_sem_texto: list[int] | None = None) -> dict:
     """Guarda o texto de um arquivo que o `gravar` já registrou, para a busca da tela, se ele passar pela guarda (qualidade_do_texto).
 
     O texto que não é bom não entra e põe o arquivo na fila da leitura de imagem, quando o banco ainda não tem texto bom dele. O texto
@@ -273,7 +284,10 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
 
     cortado_na_leitura (20/12/2026): quem leu já cortou o texto no teto, como a leitura de imagem faz para o pedido caber na função.
     O texto chega com o tamanho do teto e o corte daqui não o vê, então a linha grava truncado verdadeiro por este aviso. O mesmo
-    texto de novo com o aviso marca truncado na linha que já existe."""
+    texto de novo com o aviso marca truncado na linha que já existe.
+
+    paginas_sem_texto (23/12/2026): as páginas escaneadas do arquivo misto, a partir de 1. Com o texto bom guardado e alguma delas ainda
+    vazia nele, o arquivo entra na fila da leitura de imagem, e na_fila volta verdadeiro."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
     if isinstance(sequencial_documento, bool) or not isinstance(sequencial_documento, int):
@@ -284,6 +298,9 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
         raise EntradaInvalida("metodo tem de ser um nome curto em minusculas (pdfminer, pdftotext, tesseract_por)")
     if not isinstance(cortado_na_leitura, bool):
         raise EntradaInvalida("cortado_na_leitura tem de ser verdadeiro ou falso")
+    if paginas_sem_texto is not None and (not isinstance(paginas_sem_texto, list)
+                                          or not all(isinstance(p, int) and not isinstance(p, bool) and p >= 1 for p in paginas_sem_texto)):
+        raise EntradaInvalida("paginas_sem_texto tem de ser uma lista de inteiros a partir de 1")
     limpo = texto.replace("\x00", "")
     if not limpo.strip():
         raise EntradaInvalida("o arquivo nao tem texto para guardar")
@@ -311,6 +328,8 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
             if not n.bom and (antigo is None or antigo == guardado or not qualidade.nota(antigo).bom):
                 fila.enfileirar(con, chave_compra, sequencial_documento, n.motivo)
                 resposta["na_fila"] = True
+            elif antigo is not None and _falta_ler(antigo, paginas_sem_texto):
+                resposta["na_fila"] = fila.enfileirar(con, chave_compra, sequencial_documento, ESCANEADO)
             return resposta
         palavras = sorted(set(re.findall(r"[a-z]{4,40}", guardado.translate(_DOBRA))))[:MAXIMO_DE_PALAVRAS_NOVAS]
         agora = db.agora_iso()
@@ -333,6 +352,8 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
             "resultado = 'texto bom gravado' WHERE chave_compra = %s AND sequencial_documento = %s "
             "AND situacao IN ('esperando', 'falhou') AND (motivo = ANY(%s) OR %s::text IS DISTINCT FROM %s)",
             (metodo, n.legibilidade, chave_compra, sequencial_documento, list(MOTIVOS_DE_TEXTO), metodo, METODO_DO_LEITOR))
+        if _falta_ler(guardado, paginas_sem_texto):
+            resposta["na_fila"] = fila.enfileirar(con, chave_compra, sequencial_documento, ESCANEADO)
     resposta.update(gravado=True, palavras=len(palavras))
     return resposta
 

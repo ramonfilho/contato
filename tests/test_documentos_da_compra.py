@@ -287,7 +287,7 @@ def test_escaneado_formato_desconhecido_e_arquivo_quebrado(con, pedir, tmp_path,
     portal.corpo(1, 1, b"GIF89a-uma-imagem")
     portal.corpo(2, 1, b"%PDF-1.4 quebrado")
     portal.corpo(3, 1, edital(tmp_path, None))
-    monkeypatch.setattr(leitor.regra, "_e_escaneado", lambda texto: "aquisicao" in texto)   # o texto do PDF de teste passa por "imagem"
+    monkeypatch.setattr(leitor.regra, "pagina_tem_texto", lambda pagina: "aquisicao" not in pagina)   # o texto do PDF de teste passa por "imagem"
     rodar(pedir, portal)
     assert situacoes(con) == {chave(1): "nao_lido", chave(2): "nao_lido", chave(3): "escaneado"}
     motivos = {l["chave_compra"]: l["motivo"] for l in con.execute("SELECT chave_compra, motivo FROM documento_da_compra").fetchall()}
