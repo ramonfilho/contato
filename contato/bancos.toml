@@ -823,6 +823,16 @@ codigo = ["contato/processo_da_compra.py"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
+[[tabela]]
+banco = "compras-piloto"
+nome = "escolha_da_compra_parecida"
+para_que = "A compra parecida que o servidor escolheu como modelo para o processo, com as 3 que ele viu. O redator lê daqui qual compra seguir."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_para_escolher.py"]
+por_que_nova = "O pacote 295 não diz o motivo, e ele não foi levantado com o autor. Na conferência da junção do lote 3, compra_publicada_do_processo só aceita compra de Contagem já guardada, e movimento_do_processo só aceita avanço, devolução e assinatura."
+tabelas_conferidas = ["compras-piloto.compra_publicada_do_processo", "compras-piloto.movimento_do_processo"]
+
 # ---- crm, o banco do CRM (outro repositório, copiado à mão) ----
 
 [[tabela]]
