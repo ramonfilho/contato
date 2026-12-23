@@ -420,16 +420,17 @@ locals {
       },
       # A função que repassa o pedido ao diário do TCE-MG a partir de São Paulo (23/12/2026, Decisão 174,
       # carga_mapa/terraform/compras_diario_de_minas.tf): a publicação lê, cria e troca o código dela. Não chama e não apaga.
+      # Só esta função: o que o Terraform lê dela (GetFunction, GetFunctionCodeSigningConfig e ListVersionsByFunction) aceita o nome.
       {
         Sid      = "LeFuncaoEmSaoPaulo", Effect = "Allow", Action = ["lambda:Get*", "lambda:List*"],
-        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-*"
+        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-compras-diario-de-minas"
       },
       {
         Sid = "PublicaFuncaoEmSaoPaulo", Effect = "Allow",
         Action = [
           "lambda:CreateFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:TagResource",
         ],
-        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-*"
+        Resource = "arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-compras-diario-de-minas"
       },
     ]
 

@@ -11,6 +11,6 @@
 - A resposta acima de 4.600.000 bytes não cabe no limite de 6 MB da AWS. Ela não viaja, e nada dela é gravado.
 - A edição cujo PDF não veio (tamanho, rede ou tempo) passa a sair no aviso, e o dia lido não anda. Antes ela sumia sem aviso.
 - A chave `diario_do_tce_mg_bloqueado_sem_alarme` passa a nascer desligada: a recusa do diário volta ao aviso e ao e-mail.
-- O papel da publicação passa a ler, criar e trocar função `carga-mapa-*` em sa-east-1. O teto já aceitava.
+- O papel da publicação passa a ler, criar e trocar só esta função em sa-east-1. O teto já aceitava.
 - Para voltar ao pedido direto, uma PR põe `diario_do_tce_mg_por_sao_paulo` em `false`.
 - Testes: `tests/test_repasse_do_diario.py`, com um site de mentira na própria máquina. A função ainda não rodou em São Paulo.

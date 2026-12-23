@@ -312,4 +312,5 @@ def test_a_publicacao_le_e_cria_em_sao_paulo_sem_chamar_nem_apagar():
                                                     "lambda:UpdateFunctionConfiguration", "lambda:TagResource"})):
         regra = PAPEL_TF.split(f'"{sid}"')[1].split("\n      },")[0]
         assert set(re.findall(r'"(lambda:[\w*]+)"', regra)) == acoes
-        assert "sa-east-1:${local.conta}:function:${var.prefixo}-*" in regra
+        assert re.findall(r'"(arn:[^"]+)"', regra) == ["arn:aws:lambda:sa-east-1:${local.conta}:function:${var.prefixo}-compras-diario-de-minas"]
+    assert 'nome_diario_de_minas = "${var.prefixo}-compras-diario-de-minas"' in FUNCAO_TF      # o mesmo nome da função que nasce
