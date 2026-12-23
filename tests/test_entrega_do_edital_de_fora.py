@@ -139,19 +139,20 @@ def test_o_pedido_de_contrato_vai_ao_registro_do_contrato():
 def test_a_regra_da_forma_que_o_ramon_decidiu():
     # Decisões 143 e 144 (23/12/2026), com o arquivo que vai no pacote
     for licitacao in (PREGAO, PREGAO + "_registro_de_precos", "concorrencia_presencial"):
-        assert sequenciais(forma=licitacao) == [3, 5, 7]
-    assert sequenciais(forma=DISPENSA) == [1] and sequenciais(forma="credenciamento") == [4] and sequenciais(forma="inexigibilidade") == [6]
+        assert sequenciais(forma=licitacao) == [2, 3, 5, 6, 7]   # a 2 sem forma e a 6 inexigibilidade ficaram sem decidir
+    assert sequenciais(forma=DISPENSA) == [1, 2, 6] and sequenciais(forma="credenciamento") == [2, 4, 6]
+    assert sequenciais(forma="inexigibilidade") == sequenciais(forma="concurso") == list(range(1, 8))
     for documento in ("termo_de_referencia", "contrato", "estudo_tecnico"):   # neles a forma não exclui
         assert sequenciais(forma=PREGAO, documento=documento) == list(range(1, 8))
     assert sequenciais() == list(range(1, 8))   # sem a forma do pedido a regra não tem como valer, e a resposta diz
-    assert pedir()["regra_da_forma"] == {"a_forma_exclui": True, "aplicada": False, "tiradas": 0, "tiradas_sem_forma": 0}
-    assert pedir(compras=[compra(1, forma=None), compra(2)], forma=PREGAO)["regra_da_forma"] == {
-        "a_forma_exclui": True, "aplicada": True, "tiradas": 1, "tiradas_sem_forma": 1}
+    assert pedir()["regra_da_forma"] == {"a_forma_exclui": True, "aplicada": False, "tiradas": 0}
+    assert pedir(compras=[compra(1, forma=DISPENSA), compra(2)], forma=PREGAO)["regra_da_forma"] == {
+        "a_forma_exclui": True, "aplicada": True, "tiradas": 1}
 
 
 def test_nome_errado_na_regra_para_na_leitura(tmp_path):
     ruim = tmp_path / "r.json"
-    ruim.write_text(json.dumps({"documentos_em_que_a_forma_exclui": ["edital"], "servem_entre_si": [["pregao", DISPENSA]]}))
+    ruim.write_text(json.dumps({"documentos_em_que_a_forma_exclui": ["edital"], "grupos_que_nao_se_misturam": [["pregao", DISPENSA]]}))
     with pytest.raises(ValueError, match="pregao"):
         entrega.ler_regra(ruim)
     assert entrega.forma_da_compra(6, 1) == PREGAO + "_registro_de_precos" and entrega.forma_da_compra(8, 0) == DISPENSA

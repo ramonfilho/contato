@@ -33,8 +33,8 @@ edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu e "do
 Saída: {"situacao": uma de SITUACOES_DO_TEXTO, "chave", "documento", "texto", "tempos_ms"}. Só a "entregue" traz texto.
 Antes do portal ela olha o depósito de 1 dia (contato/deposito_de_um_dia.py), e "de_onde" diz se o texto veio do "deposito" ou do "portal".
 
-edital_de_fora.preparar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3) e "documento"}. Ninguém de fora precisa chamar: a sugerir a
-dispara sozinha, sem esperar a resposta, com as compras que a página vai mostrar (as 3, ou as recusadas_pelo_juiz, pela Decisão 147).
+edital_de_fora.adiantar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3, na ordem dos cartões) e "documento"}. A página das 3 compras a
+dispara ao mostrar os cartões, sem esperar a resposta (InvocationType Event).
 Ela baixa o texto de cada compra, na ordem dos cartões, e o deixa no depósito para o clique. Os 3 s entre pedidos valem para todos eles.
 A conta tem 10 vagas de execução, e por isso só uma preparação roda por vez: a que acha outra rodando sai na hora, e aquele servidor
 espera o download no clique, como antes. Ela não começa download novo depois de TEMPO_DA_PREPARACAO_S.
@@ -59,9 +59,9 @@ from contato import referencia_ao_plano as arquivos
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
-OP_PREPARAR = "edital_de_fora.preparar"
+OP_ADIANTAR = "edital_de_fora.adiantar"
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova"}, OP_TEXTO: {"chave", "documento"},
-          OP_PREPARAR: {"chaves", "documento"}}
+          OP_ADIANTAR: {"chaves", "documento"}}
 OP_DA_BUSCA = "compras_parecidas.buscar"
 VARIAVEL_FUNCAO_DA_BUSCA = "CONTATO_ENTREGA_FUNCAO_DA_BUSCA"
 VARIAVEL_PARAMETRO_DO_JUIZ = "CONTATO_ENTREGA_PARAMETRO_DO_JUIZ"
@@ -114,10 +114,10 @@ def _formas_validas() -> set[str]:
 
 
 def ler_regra(caminho: Path = ARQUIVO_DA_REGRA) -> dict[str, Any]:
-    """A regra da forma: em quais documentos a forma exclui, e os grupos de formas que servem entre si. A forma que não está em grupo só
-    serve para ela mesma, e o registro de preços não separa. Nome fora da lista para na leitura, para um erro de digitação não passar."""
+    """A regra da forma: em quais documentos a forma exclui, e os grupos de formas que não se misturam. A forma que não está em grupo
+    nenhum ficou sem decidir e nunca é excluída, e o registro de preços não separa. Nome fora da lista para na leitura, para um erro de digitação não passar."""
     lida = json.loads(caminho.read_text(encoding="utf-8"))
-    regra = {"documentos": lida["documentos_em_que_a_forma_exclui"], "grupos": lida["servem_entre_si"]}
+    regra = {"documentos": lida["documentos_em_que_a_forma_exclui"], "grupos": lida["grupos_que_nao_se_misturam"]}
     erradas = sorted({f for g in regra["grupos"] for f in g} - set(FORMAS.values()) | set(regra["documentos"]) - set(DOCUMENTOS))
     if erradas:
         raise ValueError(f"nomes fora da lista: {erradas}")
@@ -125,10 +125,11 @@ def ler_regra(caminho: Path = ARQUIVO_DA_REGRA) -> dict[str, Any]:
 
 
 def serve_a_forma(regra: dict[str, Any], do_pedido: str, da_compra: str | None) -> bool:
-    if da_compra is None:   # ninguém sabe a forma dela: fica de fora
-        return False
-    a, b = do_pedido.removesuffix(REGISTRO_DE_PRECOS), da_compra.removesuffix(REGISTRO_DE_PRECOS)
-    return a == b or any(a in g and b in g for g in regra["grupos"])
+    def grupo(forma: str | None) -> int | None:
+        return next((i for i, g in enumerate(regra["grupos"]) if (forma or "").removesuffix(REGISTRO_DE_PRECOS) in g), None)
+
+    a, b = grupo(do_pedido), grupo(da_compra)
+    return a is None or b is None or a == b
 
 
 def forma_da_compra(modalidade: Any, registro_de_precos: Any) -> str | None:
@@ -170,8 +171,7 @@ def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | Non
     exclui = documento in regra["documentos"]
     aplicada = exclui and forma is not None
     ficam = [c for c in de_fora if not aplicada or serve_a_forma(regra, forma, c.get("forma"))]
-    return ficam[:CANDIDATAS_DO_JUIZ], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam),
-                                        "tiradas_sem_forma": sum(c.get("forma") is None for c in de_fora) if aplicada else 0}
+    return ficam[:CANDIDATAS_DO_JUIZ], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
 
 
 # ---------- o portal e o texto ----------
@@ -366,7 +366,7 @@ def texto(chave: Any, documento: Any = EDITAL, *, deposito: Any = None, baixar: 
     return {**_baixa_e_guarda(chave, documento, deposito, baixar, Ritmo(dormir, relogio), relogio), "de_onde": "portal"}
 
 
-def preparar(chaves: Any, documento: Any = EDITAL, *, deposito: Any, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
+def adiantar(chaves: Any, documento: Any = EDITAL, *, deposito: Any, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
              relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
     """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos."""
     from contato.documentos_da_compra_leitor import Ritmo
@@ -399,20 +399,6 @@ def _deposito() -> Any:
     return deposito_de_um_dia.Deposito(balde, nuvem.cliente("s3")) if balde else None
 
 
-def _dispara_a_preparacao(chaves: list[str], documento: str, api: Any = None) -> str:
-    """Chama esta mesma função sem esperar a resposta. A falha não atrasa nem derruba as 3 compras: o clique baixa na hora."""
-    funcao = os.environ.get("AWS_LAMBDA_FUNCTION_NAME", "")
-    if not chaves or not funcao or not os.environ.get(VARIAVEL_BALDE):
-        return "nao_disparada"
-    try:
-        (api or nuvem.cliente("lambda")).invoke(FunctionName=funcao, InvocationType="Event",
-                                                Payload=json.dumps({"op": OP_PREPARAR, "chaves": chaves, "documento": documento}).encode())
-        return "disparada"
-    except Exception as erro:  # noqa: BLE001
-        print(f"[edital-de-fora] a preparacao nao saiu: {type(erro).__name__}", file=sys.stderr, flush=True)
-        return "falhou"
-
-
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     """A chamada direta pela API da Lambda. A função não tem endereço público: quem chama precisa da permissão do IAM."""
     op = evento.get("op") if isinstance(evento, dict) else None
@@ -423,18 +409,16 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:
             resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False))
-            chaves = [c["chave"] for c in resultado["compras"] or resultado.get("recusadas_pelo_juiz", [])]
-            if evento.get("prova") is not True:   # no modo de prova quem pede os textos é o programa da prova
-                resultado["preparacao"] = _dispara_a_preparacao(chaves, documento)
+            chaves = [c["chave"] for c in resultado["compras"]]
         elif op == OP_TEXTO:
             chaves = [evento.get("chave")]
             resultado = texto(chaves[0], documento, deposito=_deposito())
         else:
             chaves = evento.get("chaves")
-            resultado = preparar(chaves, documento, deposito=_deposito())
+            resultado = adiantar(chaves, documento, deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
-    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "preparacao", "de_onde", "feitas", "tempos_ms") if k in resultado}},
+    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado}},
                      ensure_ascii=False), file=sys.stderr, flush=True)
     return {"ok": True, "op": op, "resultado": resultado}
 
