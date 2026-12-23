@@ -456,21 +456,19 @@ def e_de_contagem(campos: dict) -> bool:
     return re.search(r"\bContagem\b", texto) is not None
 
 
-# A multa que a ementa diz que nao foi aplicada ("nao aplicacao de multa", "afastada a aplicacao de multa", "multa afastada").
-_MULTA_NEGADA = re.compile(
-    r"\bnao deve ser aplicada multa|\b(?:(?:nao|sem|deix[ao](?:-se)? de|dispensavel|incabivel|afastad[ao]|afasta-se|afastamento|exclusao)\s+(?:cabe\s+|cabera\s+|enseja\s+)?"
-    r"(?:(?:a|d[aeo])\s+)?(?:(?:aplicacao|imposicao|sancao|aplicar)\s+)?(?:(?:a|d[ae])\s+)?multa\b(?:\s+afastada)?|"
-    r"(?:aplicacao de\s+)?multa\s+(?:deve ser\s+)?afastada)")
-# A multa aplicada, que as palavras-chave da ementa escrevem como frase inteira.
-_MULTA_APLICADA = re.compile(r"(?:^|\.\s*)(?:aplicacao de )?multa\.")
+# A multa que o tribunal aplicou. A ementa a escreve como frase propria nas palavras-chave ("MULTA.", "APLICACAO DE MULTA AOS RESPONSAVEIS.",
+# "MULTA POR DESCUMPRIMENTO"), ou diz na tese que ela se impoe pelo descumprimento. Toda outra mencao fica fora do resumo: a negada ou afastada,
+# a ameaca ("sob pena de multa", multa diaria fixada para garantir a decisao), a "passivel de multa", a que a morte ou a prescricao impediu e a
+# explicacao de quando a multa cabe.
+_MULTA_APLICADA = re.compile(
+    r"(?:^|\.\s*|\bprocedencia\s+)(?:aplicacao de |imposicao de )?multas?(?:[- ]coercao|[- ]coercitiva)?"
+    r"(?=\s*\.(?!\s*desnecessidade)|\s*$|\s+(?:aos?|as?|por|dano)\b)(?!(?!\s*dano)[^.]*\b(?:afastad|prescrit|inaplic|descab|indevid))|"
+    r"\bimpoe-se a aplicacao de multa coercitiva\b|\bpela aplicacao de multa\b|\bcom aplicacao de multa\b")
 
 
 def _tem_multa(k: str) -> bool:
-    """k e a ementa sem acento. Quando a ementa nega uma multa, so conta a outra que ela escreve como frase ("aplicacao de multa."), porque
-    o resto costuma ser a explicacao de quando a multa cabe."""
-    if _MULTA_NEGADA.search(k):
-        return _MULTA_APLICADA.search(k) is not None
-    return re.search(r"\bmulta\b", k) is not None
+    """k e a ementa sem acento. So a multa aplicada entra no resumo da decisao."""
+    return re.search(r"\bmulta\b", k) is not None and _MULTA_APLICADA.search(k) is not None
 
 
 def _decisao_em_palavras(r: dict, ementa: str) -> str:

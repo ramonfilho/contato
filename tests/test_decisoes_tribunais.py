@@ -399,6 +399,11 @@ def _resumo(ementa: str) -> str:
     "EXCLUSÃO DA APLICAÇÃO DE MULTA.", "APLICAÇÃO DE MULTA AFASTADA.", "1. Deixo de aplicar multa aos responsáveis.",
     "1. Deixa-se de aplicar multa.", "1. É incabível a aplicação de multa.", "1. O vício não enseja a aplicação de multa.",
     "MULTA AFASTADA. 1. A aplicação de multa aos agentes somente se legitima diante de erro grosseiro.",
+    # a ameaça, a fixada como garantia, a prescrita, a do agente falecido e a explicação de quando ela cabe
+    "1. Envie o edital em 5 dias, sob pena de cominação de multa, em caso de descumprimento.", "FIXAÇÃO DE MULTA DIÁRIA PARA ASSEGURAR A DECISÃO.",
+    "1. Prescrição das irregularidades passíveis de multa.", "IRREGULARIDADE PASSÍVEL DE APLICAÇÃO DE MULTA. FALECIMENTO.",
+    "1. A quebra da ordem é passível de aplicação de multa ao gestor.", "INAPLICABILIDADE DE MULTA.", "DÉBITO E MULTA AFASTADOS.",
+    "MULTA. DESNECESSIDADE.", "1. O falecimento impõe a intransmissibilidade da multa aplicada por Tribunal de Contas.",
 ])
 def test_multa_que_a_ementa_nega_nao_entra_no_resumo(frase):
     assert _resumo(f"DENÚNCIA. PROCEDÊNCIA. {frase} ARQUIVAMENTO.").startswith("procedente, arquivamento")
@@ -406,7 +411,9 @@ def test_multa_que_a_ementa_nega_nao_entra_no_resumo(frase):
 
 @pytest.mark.parametrize("frase", [
     "MULTA.", "APLICAÇÃO DE MULTA.", "MULTA AFASTADA. SOBREPREÇO. PROCEDÊNCIA. APLICAÇÃO DE MULTA.", "PROCEDÊNCIA. MULTA. FRAUDE. MULTA AFASTADA.",
-    "SEM PREJUÍZO DA FIXAÇÃO DE NOVA MULTA.",
+    "APLICAÇÃO DE MULTA AO RESPONSÁVEL. RENOVAÇÃO DA DILIGÊNCIA SOB PENA DE APLICAÇÃO DE MULTA DIÁRIA.", "APLICAÇÃO DE MULTA-COERÇÃO.",
+    "MULTA DANO AO ERÁRIO AFASTADO.",
+    "MULTA POR DESCUMPRIMENTO DE ORDEM DO RELATOR.", "1. Impõe-se a aplicação de multa coercitiva a agentes públicos.",
 ])
 def test_multa_aplicada_continua_no_resumo(frase):
     assert _resumo(f"DENÚNCIA. {frase} ARQUIVAMENTO.") == "procedente, multa, arquivamento"
