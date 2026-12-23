@@ -10,6 +10,9 @@ no texto completo. A de defeito que a prefeitura corrigiu antes do julgamento fi
 a frase fala. Por isso causa_id da entrada continua a classe antiga e pode diferir da que
 contato/rotulos_das_decisoes.py grava no banco: aquela é a classe da decisão, e uma decisão trata de vários pontos. A classe da entrada só
 escolhe o documento, e não vai para a lista nem para o banco.
+Desde 23/12/2026 (Decisão 192 do Ramon) entram também 18 decisões com a frase conferida no texto completo. Na entrada, só elas têm dois campos a mais:
+trecho_do_texto_completo, a passagem que sustenta a frase, e detalhe, a observação (decisão provisória, recurso, lei antiga). Os dois ficam no
+arquivo de entrada e não vão para a lista nem para o banco. O trecho da lista continua sendo o da ementa ou do enunciado, que pode dizer menos que a frase.
 O que acontece: monta uma linha por decisão com o trecho literal da ementa ou do enunciado (até três passagens, separadas por "(...)", cada uma copiada da ementa), o link da decisão e o tribunal. O artigo só
 entra quando a decisão o cita, copiado como ela cita, e o que é da Lei 8.666/1993 sai marcado como lei antiga.
 Saída: contato/dados/exigencias_das_decisoes.jsonl, que o carregador (contato/exigencias_da_compra.py) grava no banco.
