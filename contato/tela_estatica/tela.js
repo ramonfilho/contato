@@ -74,8 +74,7 @@
   ligarDeFora($('#de-fora'));
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
-  // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou: se o pedido cai, ele é feito outra vez sozinho
-  // dentro dos 20 s, e depois disso volta o botão que faz a busca.
+  // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.
   var espera = $('#carregando'), relogios = [];
   function esperando(sim) {
     var lista = $('#lista'), frase = $('.espera span', espera);
@@ -89,36 +88,49 @@
     });
     if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
   }
-  function procurarLista(form) {
-    var fim = Date.now() + 20000, dados = new URLSearchParams(new FormData(form));
-    dados.append('pedaco', '1');
+  // Pede a busca por até 20 s. O pedido que cai é refeito a cada 2 s, e dos 12 s em diante sai só pelas palavras, que é mais rápido. `pronto` recebe
+  // a página que voltou. Se nada volta, a página fica como estava.
+  function pedirBusca(form, marca, pronto) {
+    var inicio = Date.now(), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
     esperando(true);
     function pedir() {
-      fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
-        if (!r.ok) throw new Error('resposta ' + r.status);
+      var dados = new URLSearchParams(new FormData(form));
+      dados.append(marca, '1');
+      if (Date.now() - inicio >= 12000) dados.append('so_palavras', '1');
+      fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+        if (!r.ok && r.status !== 400) throw new Error('resposta ' + r.status);
         return r.text();
       }).then(function (html) {
-        var nova = new DOMParser().parseFromString(html, 'text/html').getElementById('lista');
-        if (!nova || $('form[data-lista]', nova)) throw new Error('sem a lista');
-        $('#lista').replaceWith(nova);
+        var pagina = new DOMParser().parseFromString(html, 'text/html');
+        if (!pagina.getElementById('lista') || $('form[data-lista]', pagina)) throw new Error('sem a lista');
+        clearTimeout(corte);
+        pronto(pagina);
         esperando(false);
         ligarDeFora($('#de-fora'));
       }).catch(function () {
-        if (Date.now() + 2000 < fim) setTimeout(pedir, 2000);
-        else esperando(false);
+        if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
+        clearTimeout(corte);
+        esperando(false);
       });
     }
     pedir();
   }
   if (espera) {
     var porVir = $('form[data-lista]'), outroTexto = $('form.procurar');
+    var trocar = function (pagina, seletor) {
+      var novo = $(seletor, pagina), velho = $(seletor);
+      if (novo && velho) velho.replaceWith(novo);
+    };
     if (porVir) {
-      porVir.addEventListener('submit', function (e) { e.preventDefault(); procurarLista(porVir); });
-      procurarLista(porVir);
+      var primeira = function () { pedirBusca(porVir, 'pedaco', function (pagina) { trocar(pagina, '#lista'); }); };
+      porVir.addEventListener('submit', function (e) { e.preventDefault(); primeira(); });
+      primeira();
     }
-    // Com outro texto a página é trocada: a espera fica na tela até a nova chegar.
-    if (outroTexto) outroTexto.addEventListener('submit', function () { esperando(true); });
-    window.addEventListener('pageshow', function (e) { if (e.persisted) esperando(false); });
+    // Procurar de novo troca a lista e o rodapé, que leva o texto novo. Se a busca não volta, a lista que estava na tela continua nela.
+    if (outroTexto) outroTexto.addEventListener('submit', function (e) {
+      e.preventDefault();
+      pedirBusca(outroTexto, 'refaz', function (pagina) { trocar(pagina, '#lista'); trocar(pagina, '.rodape-da-escolha'); });
+    });
   }
 
   // Menu lateral como gaveta no celular.

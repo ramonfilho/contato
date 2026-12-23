@@ -180,10 +180,13 @@ class Fonte:
         return self._chamar("compras_para_escolher.pedido", {"usuario_id": usuario_id, "processo_id": processo_id,
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
-    def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None) -> dict:
-        """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py)."""
+    def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
+                     so_palavras: bool = False) -> dict:
+        """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
+        vetor de sentido: é o último pedido da página, quando os anteriores caíram."""
         from contato import tela_compras_parecidas
-        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, vetor=vetor_do_pedido, julgar=julgar_candidatas,
+        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas,
+                                             vetor=(lambda _: (None, {})) if so_palavras else vetor_do_pedido,
                                              secretaria=secretaria, forma=forma)
 
     def gravar_escolha(self, usuario_id: int, processo_id: int, dados: dict) -> dict:
@@ -966,7 +969,7 @@ def handler(evento: object, contexto: object = None) -> dict:
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")
     if len(segredo) < 32 or not funcao:
         print("[tela-do-piloto] configuracao incompleta", file=sys.stderr, flush=True)
-        return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Esta página não abriu agora.", base))
     # O endereço da função abre sem login da AWS. Quem não vem pelo site (sem o cabeçalho combinado) leva 403 antes de qualquer outra coisa.
     if not repasse_confere(evento if isinstance(evento, dict) else {}, os.environ.get(VARIAVEL_REPASSE, "")):
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
@@ -975,4 +978,4 @@ def handler(evento: object, contexto: object = None) -> dict:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
-        return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Esta página não abriu agora.", base))
