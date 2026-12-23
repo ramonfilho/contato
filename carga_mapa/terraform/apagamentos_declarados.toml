@@ -11,4 +11,5 @@
 apagamentos = [
   { endereco = "aws_scheduler_schedule.compras_leitor_compras", pr = 229, data = "2026-12-21", motivo = "O relógio das 22:30 do leitor próprio das compras de Contagem sai, porque a cópia noturna passa a trazer essas compras da lista da captação." },
   { endereco = "aws_scheduler_schedule.compras_leitor_compras_continuacao", pr = 229, data = "2026-12-21", motivo = "O relógio das 23:15, a segunda passada do mesmo leitor, sai pelo mesmo motivo, e a operação compras.ler fica só para disparo manual." },
+  { endereco = "aws_scheduler_schedule.historico", pr = 290, data = "2026-12-23", motivo = "O relógio do histórico dos contratos, parado desde 11/12/2026 porque a carga dos 12 meses terminou, sai, e a função dele fica." },
 ]
