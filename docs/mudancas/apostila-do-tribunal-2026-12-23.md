@@ -11,5 +11,5 @@
 - `termos_do_contrato.gravar` ganha a opção `so_o_que_mudou`, e a resposta ganha `apostilas` e `iguais`.
 - Comando novo `python -m contato.tce_mg apostilas`: grava as apostilas dos arquivos que já entraram, em lotes com pausa, com as cidades pedidas primeiro. A carga das 21:00 grava a apostila nova da pasta nova, e também a antiga que o comando não tiver gravado.
 - Provado no Mac com o arquivo real de 17/12/2026, num banco de teste: Contagem teve 1.367 gravadas na primeira rodada e 0 na segunda, com os 2.161 contratos e os 1.106 aditivos e rescisões idênticos antes e depois. São 199 contratos com reajuste, e 147 deles estão no arquivo de contratos. O estado inteiro tem 150.052, e o maior lote levou 0,21 s no Mac.
-- Fica para a publicação: publicar, rodar o comando e provar no ar. O mapa dos bancos (`contato/bancos.toml`) entra pelo lote 3, e a frase da tabela `termo_do_contrato` nele precisa citar a apostila.
+- Fica para a publicação: publicar, rodar o comando e provar no ar. Nenhum banco nem tabela nasce, e a frase da tabela `termo_do_contrato` no mapa dos bancos (`contato/bancos.toml`) passou a citar a apostila.
 - Arquivos: `contato/tce_mg.py`, `contato/termo_do_contrato.py`, `contato/lambdas/banco.py`, a migração 0033 com a volta, os testes, `docs/banco_de_dados.md`, `docs/runbook.md` e `O_QUE_EXISTE.md`.
