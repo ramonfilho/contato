@@ -1,0 +1,390 @@
+"""As 3 compras parecidas e a escolha do servidor (contato/compras_para_escolher.py, contato/tela_compras_parecidas.py, contato/formas_do_documento.py
+e a migração 0043), num esquema vazio do Postgres de teste: a lista do caminho C, as três regras da escolha (Decisão 141), a regra da forma só no
+edital (Decisão 143), a secretaria no cartão e na ordem (Decisão 145), a busca de fora com os avisos (Decisões 142 e 16), a lista assinada e o acesso
+por secretaria. O vetor, o juiz e a função dos outros órgãos são falsos: nada aqui sai para a rede."""
+from __future__ import annotations
+
+import html
+import re
+
+import pytest
+
+from contato import acesso_do_piloto as acesso
+from contato import compras_para_escolher as escolher
+from contato import db, formas_do_documento, nuvem
+from contato import juiz_da_base_de_leitura as juiz
+from contato import tela_compras_parecidas as pagina
+from contato import tela_do_piloto as tela
+from contato.lambdas import EventoInvalido, compras_banco
+from tests.test_base_de_leitura import MUNICIPIO, _compra_com_partes, _parte, _texto
+from tests.test_tela_do_piloto import SEGREDO, consultar, entrar, tratar
+
+CHAVE = "senha-de-teste-0001"
+ETP, TR, EDITAL = "estudo_tecnico", "termo_de_referencia", "edital"
+DE_FORA = {"ok": True, "resultado": {"situacao": "encontradas", "compras": [
+    {"chave_compra": f"20669834000100-1-00004{n}/2026", "objeto": f"Aquisição de café de fora {n}", "orgao": "MUNICIPIO DE ITUIUTABA", "municipio": "Ituiutaba",
+     "uf": "MG", "forma": "pregao_eletronico_registro_de_precos", "escolhida_pelo_juiz": n == 1} for n in (1, 2, 3)]}}
+
+
+def _compra(con, numero, objeto, modalidade="Pregão - Eletrônico", unidade="Secretaria Municipal de Saúde", valor=1000.0, tipos=(TR, EDITAL)):
+    chave = _compra_com_partes(con, MUNICIPIO, numero, objeto, *[
+        _parte(t, 1 + 2 * i, [f"COMEÇO {t} {numero} " + _texto(numero * 10 + i), "fim"]) for i, t in enumerate(tipos)])
+    con.execute("UPDATE compra_publicada_do_orgao SET modalidade_nome = %s, unidade = %s, valor_estimado = %s, "
+                "link_do_portal = 'https://pncp.gov.br/app/editais/x' WHERE chave_origem = %s", (modalidade, unidade, valor, chave))
+    return chave
+
+
+@pytest.fixture
+def con(novo_banco_url):
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
+    acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
+    for email, papel, secretaria in (("central@teste.invalid", "central", None), ("saude@teste.invalid", "secretaria", "saude"),
+                                     ("educacao@teste.invalid", "secretaria", "educacao")):
+        acesso.criar_usuario(conexao, prefeitura="contagem", email=email, nome=email, papel=papel, secretaria=secretaria, senha_clara=CHAVE)
+    yield conexao
+    conexao.close()
+
+
+@pytest.fixture
+def compras(con):
+    return {"cafe": _compra(con, 1, "[Portal de Compras Públicas] - Aquisição de café torrado e moído", "Dispensa", "Unidade Única", 0.0),
+            "cha": _compra(con, 2, "Aquisição de café solúvel e chá", unidade="Secretaria Municipal de Educação"),
+            "leite": _compra(con, 3, "Aquisição de café com leite em pó"),
+            "obra": _compra(con, 4, "Reforma de praça com quiosque de café", "Concorrência - Eletrônica", tipos=(ETP, EDITAL))}
+
+
+@pytest.fixture
+def usuarios(con):
+    return {l["email"].split("@")[0]: l["id"] for l in con.execute("SELECT id, email FROM usuario").fetchall()}
+
+
+@pytest.fixture
+def processo(con, usuarios):
+    from contato import processo_da_compra
+    return processo_da_compra.abrir(con, usuarios["saude"], sistema="edital-com-ia", secretaria="saude", referencia="2026/1",
+                                    titulo="aquisição de café")["id"]
+
+
+def _juiz(escolha):
+    def julgar(objeto, candidatas):
+        if escolha == "falha":
+            raise juiz.ErroDoJuiz("fora do ar")
+        assert escolha is None or escolha in {c["chave_compra"] for c in candidatas}
+        return {"escolha": escolha, "custo_usd": 0.0002}
+    return julgar
+
+
+@pytest.fixture
+def site(con, usuarios, monkeypatch):
+    """A tela sobre o banco de teste. `site.juiz` troca o que o modelo diz, e `site.pedidos` guarda o que foi à função dos outros órgãos."""
+    def chamar(op, argumentos):
+        try:
+            return compras_banco.executar(con, op, argumentos)
+        except EventoInvalido as erro:      # como a função do banco responde à tela na nuvem
+            raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
+
+    class Site:
+        fonte, pedidos, resposta = tela.Fonte(chamar), [], DE_FORA
+
+        def juiz(self, escolha):
+            monkeypatch.setattr(tela, "julgar_candidatas", _juiz(escolha))
+
+        def ligar_a_busca_de_fora(self):
+            monkeypatch.setenv(pagina.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
+
+            def invocar(funcao, evento, leitura_s):
+                self.pedidos.append((funcao, evento))
+                if isinstance(self.resposta, Exception):
+                    raise self.resposta
+                return self.resposta
+            monkeypatch.setattr(nuvem, "invocar", invocar)
+
+        def entrar(self, quem="saude"):
+            self.sessao = entrar(self.fonte, f"{quem}@teste.invalid", CHAVE)[1]
+            return self
+
+        def abrir(self, consulta):
+            return consultar(self.fonte, "/compras-parecidas", consulta, self.sessao)
+
+        def enviar(self, corpo, **campos):
+            """Reenvia o formulário da página com a acao pedida, com os campos escondidos que ela trouxe."""
+            forms = [f for f in re.findall(r"<form.*?</form>", corpo, re.S) if f'name="acao" value="{campos["acao"]}"' in f]
+            escondidos = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', forms[campos.pop("qual", 0)])}
+            return tratar(self.fonte, "/compras-parecidas", "POST", {**escondidos, **campos}, self.sessao)
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
+    monkeypatch.delenv(pagina.VARIAVEL_FUNCAO_DE_FORA, raising=False)
+    s = Site()
+    s.juiz(None)
+    return s.entrar()
+
+
+def _marcada(corpo):
+    return re.findall(r'name="escolha" value="([^"]+)" checked', corpo)
+
+
+def _mostradas(corpo):
+    return re.findall(r'name="escolha" value="([^"]+)"', corpo)
+
+
+# ---------- a lista do caminho C ----------
+
+def _candidata(chave, mesma=False, modalidade="Dispensa"):
+    return {"chave_compra": chave, "mesma_secretaria": mesma, "modalidade_nome": modalidade}
+
+
+def test_a_do_modelo_vem_primeiro_e_as_da_mesma_secretaria_vem_antes_entre_as_que_completam():
+    lista = [_candidata("a"), _candidata("b", True), _candidata("c"), _candidata("d", True)]
+    assert [c["chave_compra"] for c in pagina.as_tres(lista, "c")] == ["c", "b", "a"]
+    # a da mesma secretaria que está fora das 3 primeiras da busca não entra no lugar de uma mais parecida
+    assert [c["chave_compra"] for c in pagina.as_tres(lista, None)] == ["b", "a", "c"]
+    assert pagina.as_tres([], None) == []
+
+
+def test_a_regra_da_forma_vale_so_no_edital_e_a_forma_sem_decisao_nunca_sai():
+    serve = formas_do_documento.serve
+    assert not serve(EDITAL, "licitacao", "Dispensa") and not serve(EDITAL, "dispensa", "Pregão - Eletrônico")
+    assert not serve(EDITAL, "licitacao", "Credenciamento") and not serve(EDITAL, "credenciamento", "Dispensa")
+    assert serve(EDITAL, "licitacao", "Concorrência - Eletrônica") and serve(EDITAL, "licitacao", "pregao_presencial_registro_de_precos")
+    assert serve(EDITAL, "dispensa", "Inexigibilidade") and serve(EDITAL, None, "Dispensa") and serve(EDITAL, "dispensa", None)
+    assert all(serve(t, "licitacao", "Dispensa") for t in (ETP, TR, "minuta_de_contrato"))
+    assert set(formas_do_documento._regra()[EDITAL].values()) == set(formas_do_documento.GRUPOS)
+
+
+def test_as_candidatas_trazem_o_cartao_a_secretaria_e_o_comeco_do_documento(con, compras, usuarios):
+    r = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="aquisição de café", secretaria="educacao")
+    por = {c["chave_compra"]: c for c in r["candidatas"]}
+    cha, obra = por[compras["cha"]], por[compras["obra"]]
+    assert cha["mesma_secretaria"] and not obra["mesma_secretaria"] and "Educação" in cha["secretaria"]
+    assert por[compras["cafe"]]["secretaria"] == "Unidade Única"      # nome que o cadastro não reconhece fica como o portal escreveu
+    assert cha["documentos"] == {TR: 2, EDITAL: 2} and cha["comeco"].startswith("COMEÇO termo_de_referencia 2")
+    assert obra["documentos"] == {ETP: 2, EDITAL: 2} and obra["comeco"] is None
+    assert len(cha["comeco"]) <= escolher.TAMANHO_DO_COMECO and cha["modalidade_nome"] == "Pregão - Eletrônico"
+
+
+def test_a_republicacao_da_mesma_compra_soma_os_documentos_das_linhas(con, usuarios):
+    a, b = (_compra(con, n, "Aquisição de café", tipos=t) for n, t in ((1, (EDITAL,)), (2, (TR,))))
+    con.execute("UPDATE compra_publicada_do_orgao SET numero_da_compra = '7', processo = '9'")
+    [c] = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café")["candidatas"]
+    assert c["linhas_da_mesma_compra"] == [a, b] and c["documentos"] == {EDITAL: 2, TR: 2} and c["comeco"].startswith("COMEÇO termo_de_referencia 2")
+
+
+# ---------- as três regras da escolha ----------
+
+def _gravar(con, usuario, processo, tipo, chave=None, **mais):
+    return escolher.escolher(con, usuario, processo, tipo=tipo, origem="contagem" if chave else "sem_modelo", chave_compra=chave,
+                             mostradas=[chave] if chave else [], texto_buscado="café", **mais)
+
+
+def test_a_escolha_vale_para_a_compra_inteira_e_so_pergunta_quando_falta_o_documento(con, compras, usuarios, processo):
+    u = usuarios["saude"]
+    modelo = lambda tipo, **k: escolher.modelo(con, u, processo, tipo=tipo, **k)  # noqa: E731
+    assert (modelo(ETP)["situacao"], modelo(ETP)["motivo"]) == ("perguntar", "sem_escolha")
+    _gravar(con, u, processo, ETP, compras["leite"])                 # sem estudo técnico: ele viu o aviso e seguiu
+    r = modelo(ETP)
+    assert r["situacao"] == "escolhida" and not r["tem_o_documento"] and r["partes"] == []
+    r = modelo(TR)
+    assert r["situacao"] == "escolhida" and r["tem_o_documento"] and {p["chave_compra"] for p in r["partes"]} == {compras["leite"]}
+    assert r["partes"][0]["texto"].startswith("COMEÇO termo_de_referencia 3") and modelo(TR, com_texto=False)["partes"][0]["texto"] is None
+    _gravar(con, u, processo, ETP, compras["obra"])                  # trocou: vale a mais nova, que não tem termo de referência
+    assert (modelo(TR)["situacao"], modelo(TR)["motivo"]) == ("perguntar", "falta_o_documento")
+    _gravar(con, u, processo, TR, compras["cha"], so_o_documento=True)
+    assert modelo(TR)["escolha"]["chave_compra"] == compras["cha"]
+    assert modelo(EDITAL)["escolha"]["chave_compra"] == compras["obra"]  # a compra inteira continua a mesma
+    assert con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 3
+
+
+def test_sem_modelo_vale_para_todos_os_documentos(con, usuarios, processo):
+    _gravar(con, usuarios["saude"], processo, ETP)
+    assert {escolher.modelo(con, usuarios["saude"], processo, tipo=t)["situacao"] for t in escolher.TIPOS} == {"sem_modelo"}
+
+
+def test_no_edital_a_escolhida_de_outra_forma_conta_como_sem_o_documento(con, compras, usuarios, processo):
+    u = usuarios["saude"]
+    _gravar(con, u, processo, TR, compras["cafe"])                   # uma dispensa
+    assert escolher.modelo(con, u, processo, tipo=EDITAL)["situacao"] == "escolhida"
+    assert escolher.modelo(con, u, processo, tipo=EDITAL, forma="dispensa")["situacao"] == "escolhida"
+    assert escolher.modelo(con, u, processo, tipo=EDITAL, forma="licitacao")["motivo"] == "falta_o_documento"
+    assert escolher.modelo(con, u, processo, tipo=TR, forma="licitacao")["situacao"] == "escolhida"
+
+
+def test_a_de_outro_orgao_responde_so_pelo_edital(con, usuarios, processo):
+    u, chave = usuarios["saude"], "20669834000100-1-000045/2026"
+    escolher.escolher(con, u, processo, tipo=ETP, origem="outro_orgao", chave_compra=chave, mostradas=[chave], texto_buscado="café", objeto="x", orgao="y")
+    assert escolher.modelo(con, u, processo, tipo=EDITAL)["tem_o_documento"] is True
+    assert escolher.modelo(con, u, processo, tipo=TR)["motivo"] == "falta_o_documento"
+
+
+def test_entrada_errada_e_processo_de_outra_secretaria_sao_recusados(con, compras, usuarios, processo):
+    u, c = usuarios["saude"], compras["cha"]
+    for mais in ({"origem": "contagem", "chave_compra": c, "mostradas": []}, {"origem": "sem_modelo", "chave_compra": c, "mostradas": [c]},
+                 {"origem": "contagem", "chave_compra": "nao-existe", "mostradas": ["nao-existe"]}, {"origem": "x", "mostradas": []},
+                 {"origem": "contagem", "chave_compra": c, "mostradas": [c], "sugerida": "outra"},
+                 {"origem": "contagem", "chave_compra": c, "mostradas": [c], "linhas": ["outra"]}):
+        with pytest.raises(escolher.EntradaInvalida):
+            escolher.escolher(con, u, processo, tipo=TR, texto_buscado="café", **mais)
+    outra = usuarios["educacao"]
+    assert escolher.pedido(con, outra, processo) == {"achou": False}
+    with pytest.raises(escolher.EntradaInvalida):
+        _gravar(con, outra, processo, TR, c)
+    with pytest.raises(escolher.EntradaInvalida):
+        escolher.modelo(con, outra, processo, tipo=TR)
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, "compras_para_escolher.modelo", {"usuario_id": u, "processo_id": processo, "tipo": TR, "forma": "outra"})
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, "compras_para_escolher.candidatas", {"usuario_id": u, "tipo": TR, "objeto": "123 456"})
+    assert con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 0
+
+
+def test_o_dado_de_teste_leva_a_escolha_junto(con, compras, usuarios):
+    from contato import processo_da_compra
+    p = processo_da_compra.abrir(con, usuarios["saude"], sistema="edital-com-ia", secretaria="saude", referencia="TESTE-1", titulo="café")["id"]
+    _gravar(con, usuarios["saude"], p, TR, compras["cha"])
+    assert con.execute("SELECT apagar_dado_de_teste() AS a").fetchone()["a"]["escolha_da_compra_parecida"] == 1
+
+
+# ---------- a página ----------
+
+def test_a_pagina_mostra_as_3_com_a_do_modelo_selecionada_e_grava_a_escolha(con, compras, site, processo):
+    assert f"/compras-parecidas?processo={processo}" in consultar(site.fonte, "/processos", "", site.sessao)["body"]
+    site.juiz(compras["cafe"])
+    r = site.abrir(f"processo={processo}&tipo={TR}")
+    corpo = r["body"]
+    assert r["statusCode"] == 200 and len(_mostradas(corpo)) == 3 and _mostradas(corpo)[0] == compras["cafe"] and _marcada(corpo) == [compras["cafe"]]
+    assert "[Portal" not in corpo and "Dispensa" in corpo and "Valor não informado" in corpo and "R$ 1.000,00 (estimado)" in corpo
+    assert "Unidade Única" in corpo and "Seguir sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
+    assert "https://pncp.gov.br/app/editais/x" in corpo and "outros órgãos" not in corpo and "cp-forma" not in corpo
+    r = site.enviar(corpo, acao="escolher", escolha=compras["cafe"], seguir_com=_mostradas(corpo)[1])   # o botão da compra aberta ganha da marcada
+    assert r["statusCode"] == 303
+    linha = dict(con.execute("SELECT * FROM escolha_da_compra_parecida").fetchone())
+    assert linha["chave_compra"] == _mostradas(corpo)[1] and linha["sugerida"] == compras["cafe"] and linha["mostradas"] == _mostradas(corpo)
+    assert linha["vale_para"] == "compra" and linha["origem"] == "contagem" and linha["texto_buscado"] == "aquisição de café"
+    depois = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "Compra escolhida como modelo." in depois and _mostradas(depois) == [] and "Seguir sem modelo" not in depois
+    assert len(_mostradas(site.abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"])) == 3
+
+
+def test_a_da_mesma_secretaria_vem_antes_entre_as_que_completam(con, site, processo):
+    outra = _compra(con, 11, "Aquisição de café torrado", unidade="Secretaria Municipal de Educação")
+    mesma = _compra(con, 12, "Café em pó para a rede, com entrega", unidade="Secretaria Municipal de Saúde")
+    assert _mostradas(site.abrir(f"processo={processo}&tipo={TR}")["body"]) == [mesma, outra]
+
+
+def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, processo):
+    site.juiz("falha")
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert len(_mostradas(corpo)) == 3 and _marcada(corpo) == [] and "Não conseguimos dizer qual é a mais parecida." in corpo
+    assert "Não encontramos compras parecidas em Contagem" not in corpo
+
+
+def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con, compras, site, processo):
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    assert "Não encontramos compras parecidas em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
+    assert "As mais próximas em Contagem" in corpo and _marcada(corpo) == [] and site.pedidos == []   # a página não espera a busca de fora
+    r = site.enviar(corpo, acao="de_fora", pedaco="1")
+    assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café"})]
+    pedaco = r["body"]
+    assert pedaco.startswith('<section id="de-fora"') and len(_mostradas(pedaco)) == 3 and _marcada(pedaco) == [_mostradas(pedaco)[0]]
+    assert "MUNICIPIO DE ITUIUTABA - Ituiutaba - MG" in pedaco and "Pregão eletrônico, registro de preços" in pedaco
+    assert "https://pncp.gov.br/app/editais/20669834000100/2026/41" in pedaco
+    assert "<html" in site.enviar(corpo, acao="de_fora")["body"]                                      # sem JavaScript volta a página inteira
+    assert site.enviar(pedaco, acao="escolher", escolha=_mostradas(pedaco)[1])["statusCode"] == 303
+    linha = dict(con.execute("SELECT * FROM escolha_da_compra_parecida").fetchone())
+    assert (linha["origem"], linha["vale_para"], linha["orgao"]) == ("outro_orgao", "compra", "MUNICIPIO DE ITUIUTABA")
+
+
+@pytest.mark.parametrize("resposta", [nuvem.NuvemErro("tempo"), {"ok": False, "erro": "x"}, {"ok": True, "resultado": {"situacao": "busca_falhou", "compras": []}},
+                                      {"ok": True, "resultado": {}}, {"ok": True, "resultado": {"situacao": "encontradas", "compras": [{}]}}])
+def test_a_busca_de_fora_que_falha_deixa_tentar_de_novo(compras, site, processo, resposta):
+    site.ligar_a_busca_de_fora()
+    site.resposta = resposta
+    pedaco = site.enviar(site.abrir(f"processo={processo}&tipo={TR}")["body"], acao="de_fora", pedaco="1")["body"]
+    assert "não respondeu" in pedaco and 'id="de-fora"' in pedaco and 'data-de-fora="clique"' in pedaco
+
+
+def test_nenhuma_das_3_com_o_documento_oferece_a_busca_de_fora_so_para_ele(con, compras, site, processo):
+    """A Decisão 16: Contagem tem compra parecida, mas sem o documento pedido."""
+    site.ligar_a_busca_de_fora()
+    con.execute("UPDATE parte_do_documento_da_compra SET vigente = FALSE WHERE tipo = %s", (ETP,))
+    site.juiz(compras["cafe"])
+    corpo = site.abrir(f"processo={processo}")["body"]                                                # na etapa do pedido a vez é do estudo técnico
+    assert "Nenhuma destas compras de Contagem tem estudo técnico." in corpo and corpo.count("Sem estudo técnico") == 3
+    assert 'data-de-fora="clique"' in corpo and _marcada(corpo) == [compras["cafe"]]
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    site.enviar(pedaco, acao="escolher", escolha=_mostradas(pedaco)[0])
+    assert con.execute("SELECT vale_para FROM escolha_da_compra_parecida").fetchone()["vale_para"] == "documento"
+
+
+def test_a_escolhida_sem_o_documento_da_vez_faz_a_pagina_perguntar_so_por_ele(con, compras, site, usuarios, processo):
+    _gravar(con, usuarios["saude"], processo, ETP, compras["obra"])
+    site.juiz(compras["cha"])
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "A compra escolhida não tem termo de referência que sirva de modelo." in corpo and "Reforma de praça" in corpo
+    assert site.enviar(corpo, acao="escolher", escolha=compras["cha"])["statusCode"] == 303
+    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == ["compra", "documento"]
+
+
+def test_no_edital_a_forma_informada_tira_as_que_nao_servem(compras, site, processo):
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    assert "Como esta compra vai ser feita" in corpo
+    site.juiz(None)
+    todas = _mostradas(site.abrir(f"processo={processo}&tipo={EDITAL}")["body"])
+    licitacao = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="licitacao")["body"])
+    dispensa = _mostradas(site.enviar(corpo, acao="buscar", texto="café torrado", forma="dispensa")["body"])
+    assert compras["cafe"] in todas and compras["cafe"] not in licitacao and len(licitacao) == 3 and dispensa == [compras["cafe"]]
+
+
+def test_a_lista_mexida_de_outra_sessao_ou_sem_token_nao_grava(con, compras, site, processo):
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    r = site.enviar(corpo, acao="escolher", lista="abc.def", escolha=compras["cha"])
+    assert r["statusCode"] == 400 and "não vale mais" in r["body"]
+    r = site.enviar(corpo, acao="escolher", escolha="chave-inventada")
+    assert r["statusCode"] == 400 and "Escolha uma das compras da lista." in r["body"]
+    selo = pagina.selar("outro-segredo" * 4, {"u": 1})
+    assert pagina.abrir_selo(SEGREDO, selo) is None and pagina.abrir_selo(SEGREDO, "") is None
+    assert site.enviar(corpo, acao="escolher", token="x", escolha=compras["cha"])["statusCode"] == 403
+    assert con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 0
+
+
+def test_processo_de_outra_secretaria_endereco_errado_e_sem_login(compras, site, processo):
+    assert tratar(site.fonte, "/compras-parecidas")["statusCode"] == 303
+    for consulta in ("", "processo=abc", "processo=999", f"processo={processo}&tipo=contrato", f"processo={processo}&forma=x"):
+        assert site.abrir(consulta)["statusCode"] == 404, consulta
+    site.entrar("educacao")
+    assert site.abrir(f"processo={processo}")["statusCode"] == 404
+    site.entrar("central")
+    assert site.abrir(f"processo={processo}")["statusCode"] == 200
+
+
+def test_mudar_o_pedido_seguir_sem_modelo_e_texto_so_de_numeros(con, compras, site, processo):
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    novo = site.enviar(corpo, acao="buscar", texto="reforma <b>de praça</b>")["body"]
+    assert "reforma &lt;b&gt;de praça&lt;/b&gt;</textarea>" in novo and _mostradas(novo)[0] == compras["obra"]
+    r = site.enviar(corpo, acao="buscar", texto="123 456")
+    assert r["statusCode"] == 400 and "com palavras" in r["body"]
+    assert site.enviar(corpo, acao="buscar", texto="ç" * 2000)["statusCode"] in (200, 400, 403)
+    assert site.enviar(novo, acao="sem_modelo")["statusCode"] == 303
+    assert "segue sem compra de modelo" in site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+
+
+def test_o_formulario_da_lista_mais_comprida_cabe_no_limite_da_tela(site):
+    from urllib.parse import urlencode
+    import random
+    r = random.Random(7)
+    palavra = lambda: "".join(r.choice("abcdefghijçãéõ") for _ in range(8))  # noqa: E731
+    texto = lambda n: " ".join(palavra() for _ in range(n // 9))  # noqa: E731
+    selo = pagina.selar(SEGREDO, {"u": 1, "p": 1, "t": TR, "x": texto(500), "o": "outro_orgao", "s": "x" * 28, "d": False,
+                                  "c": [[f"20669834000100-1-00004{n}/2026", [f"20669834000100-1-00004{n}/2026"], texto(200), texto(80)] for n in range(3)]})
+    assert len(urlencode({"token": "x" * 64, "processo": "999999999", "tipo": TR, "acao": "escolher", "forma": "credenciamento", "lista": selo,
+                          "escolha": "x" * 28, "seguir_com": "x" * 28})) <= tela.TAMANHO_MAXIMO_DO_CORPO
+
+
+def test_a_operacao_direta_devolve_as_3_e_recusa_campo_estranho(con, compras, usuarios, site, monkeypatch):
+    monkeypatch.setenv(tela.VARIAVEL_FUNCAO, "banco")
+    monkeypatch.setattr(tela, "_fonte_do_container", lambda funcao: site.fonte)
+    site.juiz(compras["leite"])
+    evento = {"op": "compras_para_escolher.listar", "usuario_id": usuarios["saude"], "tipo": TR, "objeto": "café"}
+    r = tela.handler(evento)
+    assert r["ok"] and [c["chave_compra"] for c in r["resultado"]["compras"]][0] == compras["leite"] and r["resultado"]["medida"]["custo_usd"] == 0.0002
+    assert tela.handler({**evento, "x": 1})["ok"] is False
+    assert tela.handler({**evento, "rawPath": "/"}).get("statusCode") is not None      # pelo endereço público ela não existe
