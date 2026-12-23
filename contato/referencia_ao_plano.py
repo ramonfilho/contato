@@ -11,8 +11,12 @@ assinatura eletrônica que o PDF põe na margem ("Assinado por ...") e com no m�
 Saída: lista de Referencia. Sem citação, a lista vem vazia. Esta peça não conhece cidade, não abre rede e não chama modelo.
 
 O arquivo vira texto em Python puro: PDF pela pdfminer.six (a mesma biblioteca do leitor do plano, contato/plano_pdf.py), DOCX pelo XML
-do Word e ZIP pelos PDF e DOCX de dentro. PDF com menos de 50 caracteres por página é imagem escaneada: o texto não existe e a situação do
-arquivo é "escaneado" (OCR não entra, decisão 5 do desenho, que é do Ramon).
+do Word e ZIP pelos PDF e DOCX de dentro. O OCR não entra aqui (decisão 5 do desenho, que é do Ramon).
+A página escaneada (23/12/2026): a decisão é página a página, e não pela média do arquivo. Página com menos de 50 caracteres sem espaço é
+página sem texto. O PDF em que nenhuma página tem texto é "escaneado", como antes. No PDF misto (páginas de texto e páginas escaneadas) o
+texto das páginas que o têm vale, e as páginas sem texto que mostram conteúdo saem em TextoLido.paginas_sem_texto, para a leitura de
+imagem ler só elas. Mostra conteúdo a página com imagem em pelo menos 10% da área que não seja folha em branco escaneada, ou com letras
+desenhadas em curvas. No ZIP vale o mesmo: o PDF escaneado ao lado de um PDF de texto entra com as páginas vazias, no lugar delas.
 """
 from __future__ import annotations
 
@@ -35,7 +39,16 @@ SITUACOES_FINAIS = (CITOU, NAO_CITOU, ESCANEADO, FORMATO_NAO_LIDO, GRANDE_DEMAIS
 
 MAXIMO_DA_LINHA = 400
 MAXIMO_DA_FAIXA = 300  # "itens 1 a 5000" é erro de digitação, não citação
-CARACTERES_POR_PAGINA_DO_ESCANEADO = 50
+CARACTERES_DA_PAGINA_COM_TEXTO = 50   # sem espaço: abaixo disso a página é sem texto
+# O que separa a página escaneada da folha em branco, medido em 23/12/2026 nas 353 arquivos de Contagem guardadas no Mac. Área da imagem: o
+# brasão do timbre cobre 1% da página, e a menor imagem com tabela cobre 21%. Peso da imagem, em bytes do arquivo por ponto: as folhas em
+# branco escaneadas têm até 0,0011, e as páginas com texto têm 0,016 ou mais. O escâner que separa a página em fundo e máscara de letras
+# (o Mask do PDF) guarda o texto na máscara: até 0,00005 na folha em branco (com o fundo em até 0,0052) e 0,0005 ou mais com texto.
+AREA_MINIMA_DA_IMAGEM = 0.10
+BYTES_POR_PONTO_DA_IMAGEM = 0.0025
+BYTES_POR_PONTO_DO_FUNDO = 0.01
+BYTES_POR_PONTO_DA_MASCARA = 0.0001
+CURVAS_DE_LETRA = 100   # a página de texto convertido em curvas tem 1.474 e 2.447 curvas, e as outras páginas sem texto têm até 8
 MAXIMO_NO_ZIP = 20  # arquivos de dentro de um ZIP que a leitura abre
 MAXIMO_DENTRO_DO_ZIP_BYTES = 20 * 1024 * 1024
 MAXIMO_DO_ZIP_ABERTO_BYTES = 60 * 1024 * 1024
@@ -74,9 +87,17 @@ class ArquivoIlegivel(RuntimeError):
 
 
 @dataclass(frozen=True)
+class PaginaSemTexto:
+    pagina: int                  # a página no texto juntado, a partir de 1
+    de_dentro: str | None = None   # o nome do PDF de dentro do ZIP, ou None quando o arquivo é o próprio PDF
+    pagina_de_dentro: int = 0    # a página nesse PDF, a partir de 1 (0 quando o arquivo é o próprio PDF)
+
+
+@dataclass(frozen=True)
 class TextoLido:
     situacao: str | None   # ESCANEADO ou FORMATO_NAO_LIDO quando não há texto a procurar, senão None
     texto: str
+    paginas_sem_texto: tuple[PaginaSemTexto, ...] = ()   # as do arquivo misto, que a leitura de imagem precisa ler
 
 
 def _dobra(texto: str) -> str:
@@ -187,9 +208,60 @@ def texto_do_pdf(corpo: bytes) -> str:
         raise ArquivoIlegivel(f"a pdfminer recusou o PDF: {type(erro).__name__}") from None
 
 
-def _e_escaneado(texto: str) -> bool:
-    paginas = max(1, texto.count("\f"))
-    return len(re.sub(r"\s", "", texto)) / paginas < CARACTERES_POR_PAGINA_DO_ESCANEADO
+def paginas_do_texto(texto: str) -> list[str]:
+    """As páginas do texto da pdfminer, que termina cada uma com \\f."""
+    return (texto[:-1] if texto.endswith("\f") else texto).split("\f")
+
+
+def pagina_tem_texto(pagina: str) -> bool:
+    return len(re.sub(r"\s", "", pagina)) >= CARACTERES_DA_PAGINA_COM_TEXTO
+
+
+def _imagens_e_curvas(caixa, imagens: list) -> int:
+    """Junta em `imagens` as da página, inclusive as de dentro de figura, e conta as curvas (linha reta e retângulo não contam)."""
+    from pdfminer.layout import LTCurve, LTFigure, LTImage
+    curvas = 0
+    for x in caixa:
+        if isinstance(x, LTImage):
+            imagens.append(x)
+        elif isinstance(x, LTFigure):
+            curvas += _imagens_e_curvas(x, imagens)
+        elif type(x) is LTCurve:
+            curvas += 1
+    return curvas
+
+
+def _bytes_por_ponto(fluxo, largura: int, altura: int) -> float:
+    return len(fluxo.get_rawdata() or b"") / max(1, largura * altura)
+
+
+def _mostra_conteudo(pagina) -> bool:
+    """A página sem texto tem o que ler por imagem? Folha em branco escaneada e página só com o brasão não têm."""
+    from pdfminer.pdftypes import PDFStream, resolve1
+    imagens: list = []
+    if _imagens_e_curvas(pagina, imagens) >= CURVAS_DE_LETRA:
+        return True
+    area_da_pagina = max(1.0, pagina.width * pagina.height)
+    if sum(i.width * i.height for i in imagens) < AREA_MINIMA_DA_IMAGEM * area_da_pagina:
+        return False
+    mascaras = [m for i in imagens if isinstance(m := resolve1(i.stream.get("Mask")), PDFStream)]
+    for m in mascaras:
+        if _bytes_por_ponto(m, int(resolve1(m.get("Width")) or 0), int(resolve1(m.get("Height")) or 0)) >= BYTES_POR_PONTO_DA_MASCARA:
+            return True
+    corte = BYTES_POR_PONTO_DO_FUNDO if mascaras else BYTES_POR_PONTO_DA_IMAGEM
+    grandes = [i for i in imagens if i.width * i.height >= AREA_MINIMA_DA_IMAGEM * area_da_pagina] or imagens
+    return any(_bytes_por_ponto(i.stream, *(int(resolve1(n) or 0) for n in i.srcsize)) >= corte for i in grandes)
+
+
+def paginas_escaneadas(corpo: bytes, paginas: list[int]) -> list[int]:
+    """Das páginas sem texto de um PDF (números a partir de 1), as que mostram conteúdo. A que não dá para conferir conta como escaneada,
+    porque ler uma página à toa custa segundos, e deixar de ler perde o texto sem aviso."""
+    from pdfminer.high_level import extract_pages
+    try:
+        layout = extract_pages(io.BytesIO(corpo), page_numbers=[p - 1 for p in paginas], laparams=None)
+        return [p for p, pagina in zip(paginas, layout, strict=True) if _mostra_conteudo(pagina)]
+    except Exception:  # noqa: BLE001 - a pdfminer leu o texto e recusou a conferência da imagem
+        return list(paginas)
 
 
 def _texto_do_docx(corpo: bytes) -> str:
@@ -202,10 +274,15 @@ def _texto_do_docx(corpo: bytes) -> str:
 
 
 def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> TextoLido:
-    """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP. Imagem escaneada e formato desconhecido vêm sem texto."""
+    """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP. Imagem escaneada e formato desconhecido vêm sem texto. O
+    arquivo misto vem com o texto que tem e com a lista das páginas que a leitura de imagem precisa ler."""
     if corpo[:4] == b"%PDF":
         texto = pdf(corpo)
-        return TextoLido(ESCANEADO if _e_escaneado(texto) else None, texto)
+        paginas = paginas_do_texto(texto)
+        vazias = [n for n, p in enumerate(paginas, 1) if not pagina_tem_texto(p)]
+        if len(vazias) == len(paginas):
+            return TextoLido(ESCANEADO, texto)
+        return TextoLido(None, texto, tuple(PaginaSemTexto(n) for n in paginas_escaneadas(corpo, vazias)) if vazias else ())
     if corpo[:2] != b"PK":
         return TextoLido(FORMATO_NAO_LIDO, "")
     try:
@@ -219,20 +296,29 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
         infos = [i for i in arquivo.infolist() if i.filename.lower().endswith((".pdf", ".docx")) and not i.is_dir()]
         if not infos or sum(i.file_size for i in infos[:MAXIMO_NO_ZIP]) > MAXIMO_DO_ZIP_ABERTO_BYTES:
             return TextoLido(FORMATO_NAO_LIDO, "")
-        partes: list[TextoLido] = []
+        partes: list[tuple[str, TextoLido]] = []
         for info in sorted(infos, key=lambda i: i.filename)[:MAXIMO_NO_ZIP]:
             if info.file_size > MAXIMO_DENTRO_DO_ZIP_BYTES:
                 continue
-            partes.append(texto_do_arquivo(arquivo.read(info), pdf=pdf))
-    com_texto = [p.texto for p in partes if p.situacao is None and p.texto.strip()]
-    if com_texto:
+            partes.append((info.filename, texto_do_arquivo(arquivo.read(info), pdf=pdf)))
+    if any(p.situacao is None and p.texto.strip() for _, p in partes):
         # O pdfminer termina cada PDF com \f. Os textos entram crus e o \f de página só entra onde falta, para não nascer uma página
         # vazia entre dois PDFs (35 páginas em vez de 34, 20/12/2026) nem sumir a página vazia de verdade que um PDF tenha no fim.
+        # O PDF escaneado de dentro entra com as páginas vazias dele, para a leitura de imagem pôr o texto no lugar.
         junto = ""
-        for texto in com_texto:
-            junto += ("\f" if junto and not junto.endswith("\f") else "") + texto
-        return TextoLido(None, junto)
-    return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for p in partes) else FORMATO_NAO_LIDO, "")
+        sem_texto: list[PaginaSemTexto] = []
+        for nome, p in partes:
+            if p.situacao == ESCANEADO:
+                dele = range(1, len(paginas_do_texto(p.texto)) + 1) if p.texto else range(0)
+            elif p.situacao is None and p.texto.strip():
+                dele = [s.pagina for s in p.paginas_sem_texto if s.de_dentro is None]
+            else:
+                continue
+            junto += ("\f" if junto and not junto.endswith("\f") else "") + p.texto
+            antes = junto.count("\f") - p.texto.count("\f")
+            sem_texto.extend(PaginaSemTexto(antes + n, nome, n) for n in dele)
+        return TextoLido(None, junto, tuple(sem_texto))
+    return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for _, p in partes) else FORMATO_NAO_LIDO, "")
 
 
 def situacao_e_referencias(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> tuple[str, list[Referencia]]:
@@ -244,10 +330,11 @@ def situacao_e_referencias(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_
     return (CITOU if achadas else NAO_CITOU), achadas
 
 
-def situacao_referencias_e_texto(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> tuple[str, list[Referencia], str]:
-    """O mesmo de `situacao_e_referencias`, mais o texto do arquivo (vazio quando o arquivo não tem texto), para a busca da tela."""
+def situacao_referencias_e_texto(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> tuple[str, list[Referencia], TextoLido]:
+    """O mesmo de `situacao_e_referencias`, mais o texto do arquivo (vazio quando o arquivo não tem texto), para a busca da tela, com as
+    páginas que só a leitura de imagem lê."""
     lido = texto_do_arquivo(corpo, pdf=pdf)
     if lido.situacao is not None:
-        return lido.situacao, [], ""
+        return lido.situacao, [], TextoLido(lido.situacao, "")
     achadas = achar_referencias(lido.texto)
-    return (CITOU if achadas else NAO_CITOU), achadas, lido.texto
+    return (CITOU if achadas else NAO_CITOU), achadas, lido

@@ -161,3 +161,90 @@ def test_zip_guarda_a_pagina_vazia_de_verdade_de_um_pdf_no_meio_e_no_fim(tmp_pat
         assert len(partes.paginas_do_texto(texto)) == n_vazio + n_normal
         achadas = partes.separar_em_partes(texto)
         assert any("sem texto legível" in (x.motivo or "") for x in achadas)
+
+
+# ---------- o arquivo misto: páginas de texto e páginas escaneadas no mesmo arquivo (23/12/2026) ----------
+
+FRASES = " ".join(f"palavra{n} do edital de exemplo com texto suficiente" for n in range(8))
+
+
+def pdf_de_paginas(*paginas: str) -> bytes:
+    """Um PDF com uma página por item: "texto", "vazia", "imagem" (escaneada, com conteúdo), "branca" (folha em branco escaneada),
+    "mascara" e "mascara_branca" (o escâner que guarda as letras no Mask), "brasao" (imagem em 1% da página) e "curvas"."""
+    objetos: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+
+    def novo(corpo: bytes) -> int:
+        objetos.append(corpo)
+        return len(objetos)
+
+    def fluxo(campos: str, dados: bytes) -> int:
+        return novo(f"<< {campos} /Length {len(dados)} >>\nstream\n".encode() + dados + b"\nendstream")
+
+    def imagem(peso: int, resto: str = "") -> int:   # 1000 x 1400 pontos, com `peso` bytes no arquivo
+        return fluxo(f"/Type /XObject /Subtype /Image /Width 1000 /Height 1400 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode {resto}", b"x" * peso)
+
+    filhos = []
+    for tipo in paginas:
+        xobjeto, desenho = "", b""
+        if tipo == "texto":
+            linhas = [FRASES[i:i + 80] for i in range(0, len(FRASES), 80)]
+            desenho = b"BT /F1 10 Tf 40 800 Td 14 TL " + b" ".join(f"({l}) Tj T*".encode() for l in linhas) + b" ET"
+        elif tipo == "curvas":
+            desenho = b" ".join(b"%d 100 m %d 110 %d 120 %d 100 c S" % (x, x, x + 3, x + 5) for x in range(10, 210))
+        elif tipo != "vazia":
+            mascara = {"mascara": 5000, "mascara_branca": 90}.get(tipo)
+            resto = "" if mascara is None else "/Mask %d 0 R" % fluxo(
+                "/Type /XObject /Subtype /Image /Width 1600 /Height 2300 /ImageMask true /BitsPerComponent 1 /Filter /JBIG2Decode", b"m" * mascara)
+            numero = imagem({"branca": 2000, "mascara": 2000, "mascara_branca": 7000}.get(tipo, 100_000), resto)
+            xobjeto = f"/XObject << /Im1 {numero} 0 R >>"
+            desenho = b"q 60 0 0 80 0 0 cm /Im1 Do Q" if tipo == "brasao" else b"q 595 0 0 842 0 0 cm /Im1 Do Q"
+        conteudo = fluxo("", desenho)
+        filhos.append(novo(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> {xobjeto} >> "
+                           f"/Contents {conteudo} 0 R >>".encode()))
+    objetos[1] = f"<< /Type /Pages /Kids [{' '.join(f'{n} 0 R' for n in filhos)}] /Count {len(filhos)} >>".encode()
+    saida, posicoes = b"%PDF-1.4\n", []
+    for n, corpo in enumerate(objetos, 1):
+        posicoes.append(len(saida))
+        saida += b"%d 0 obj\n" % n + corpo + b"\nendobj\n"
+    xref = len(saida)
+    saida += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objetos) + 1) + b"".join(b"%010d 00000 n \n" % p for p in posicoes)
+    return saida + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objetos) + 1, xref)
+
+
+def paginas_a_ler(corpo: bytes) -> list[tuple]:
+    return [(p.pagina, p.de_dentro, p.pagina_de_dentro) for p in regra.texto_do_arquivo(corpo).paginas_sem_texto]
+
+
+def test_o_pdf_misto_guarda_o_texto_e_diz_quais_paginas_faltam_ler():
+    corpo = pdf_de_paginas("texto", "imagem", "texto", "curvas", "mascara")
+    lido = regra.texto_do_arquivo(corpo)
+    assert lido.situacao is None and lido.texto == regra.texto_do_pdf(corpo) and "palavra7" in lido.texto
+    assert paginas_a_ler(corpo) == [(2, None, 0), (4, None, 0), (5, None, 0)]
+    assert regra.situacao_e_referencias(corpo) == (regra.NAO_CITOU, [])
+
+
+def test_a_pagina_vazia_a_folha_em_branco_escaneada_e_o_brasao_nao_vao_para_a_leitura_de_imagem():
+    assert paginas_a_ler(pdf_de_paginas("texto", "vazia", "branca", "mascara_branca", "brasao")) == []
+
+
+def test_uma_pagina_de_texto_no_meio_de_muitas_escaneadas_nao_se_perde_na_media():
+    # pela média do arquivo (menos de 50 caracteres por página) este PDF era "escaneado", e o texto da primeira página saía fora
+    corpo = pdf_de_paginas("texto", *["imagem"] * 11)
+    lido = regra.texto_do_arquivo(corpo)
+    assert lido.situacao is None and "palavra7" in lido.texto and len(lido.paginas_sem_texto) == 11
+    inteiro = regra.texto_do_arquivo(pdf_de_paginas("imagem", "imagem", "vazia"))
+    assert inteiro.situacao == regra.ESCANEADO and inteiro.paginas_sem_texto == ()
+
+
+def test_o_zip_segue_a_mesma_regra_e_aponta_a_pagina_do_pdf_de_dentro():
+    corpo = _zip(**{"a.pdf": pdf_de_paginas("imagem", "imagem"), "b.pdf": pdf_de_paginas("texto", "imagem"), "c.pdf": pdf_de_paginas("texto")})
+    lido = regra.texto_do_arquivo(corpo)
+    assert lido.situacao is None and len(regra.paginas_do_texto(lido.texto)) == 5
+    assert paginas_a_ler(corpo) == [(1, "a.pdf", 1), (2, "a.pdf", 2), (4, "b.pdf", 2)]
+    assert [regra.pagina_tem_texto(p) for p in regra.paginas_do_texto(lido.texto)] == [False, False, True, False, True]
+    assert regra.texto_do_arquivo(_zip(**{"a.pdf": pdf_de_paginas("imagem")})).situacao == regra.ESCANEADO
+
+
+def test_a_pagina_que_nao_da_para_conferir_conta_como_escaneada():
+    lido = regra.texto_do_arquivo(b"%PDF-1.4 quebrado", pdf=lambda _: FRASES + "\f\f")
+    assert [p.pagina for p in lido.paginas_sem_texto] == [2]

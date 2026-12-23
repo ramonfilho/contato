@@ -5,6 +5,7 @@ resultado da leitura de imagem (contato/leitura_de_imagem.py, que roda no Fargat
 O que acontece:
 1- enfileirar: o arquivo que a função dos leitores não lê entra na fila com o motivo (escaneado, grande_demais, formato_nao_lido,
    fonte_quebrada, ilegivel ou vazio). Quem chama é o próprio banco (documentos_da_compra.gravar e gravar_texto), nunca o leitor.
+   O arquivo misto (páginas de texto e páginas escaneadas) entra como escaneado, e o texto dele já está guardado (23/12/2026).
    Repetir não duplica: o arquivo que já tem linha fica como está.
 2- pendentes: o que a leitura de imagem tem a fazer, do mais antigo para o mais novo. Entra o que está esperando e o que falhou há
    mais de um dia, até a terceira tentativa. Junto vai o tipo, o título e o tamanho que o leitor anotou.
