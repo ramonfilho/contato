@@ -341,7 +341,7 @@ def test_o_texto_digitado_chega_ao_redator_e_volta_no_trocar(con, compras, site,
 
 
 def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, processo, na_lambda, monkeypatch, capsys):  # noqa: F811
-    """A função do vetor recebe o pedido e não responde. A página desiste em 1 segundo e mostra as compras da busca por palavras."""
+    """A função do vetor recebe o pedido e não responde. A página desiste em 2 segundos e mostra as compras da busca por palavras."""
     with socket.create_server(("127.0.0.1", 0)) as mudo:
         def conexao(host):
             con = http.client.HTTPConnection(*mudo.getsockname(), timeout=5)
@@ -354,7 +354,7 @@ def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, p
         r = site.abrir(f"processo={processo}&tipo={TR}")
     medida = json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])
     assert r["statusCode"] == 200 and len(_mostradas(r["body"])) == 3
-    assert "TimeoutError" in medida["erro_do_vetor"] and 900 <= medida["ms_do_vetor"] < 2000
+    assert "TimeoutError" in medida["erro_do_vetor"] and 1900 <= medida["ms_do_vetor"] < 3000
 
 
 def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, processo):
