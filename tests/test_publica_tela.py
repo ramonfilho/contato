@@ -103,18 +103,19 @@ def test_disco_que_enche_no_meio_avisa_uma_vez_e_segue(capsys):
     assert "primeira" in tela and "segunda" in tela and tela.count("não pôde ser gravado") == 1
 
 
+# Todo valor abaixo é inventado. O que casa com a trava de segredo da CI vem em dois pedaços, como nos outros testes.
 @pytest.mark.parametrize("texto, segredo", [
-    ("falhou em postgresql://dono:s3nhaDoBanco@host/contato", "s3nhaDoBanco"),
+    ("falhou em postgresql://dono:" + "s3nhaDoBanco@host/contato", "s3nhaDoBanco"),
     ("https://usuario:abc123@exemplo.com/x", "abc123"),
     ("Authorization: Bearer abcdefgh.12345", "abcdefgh.12345"),
     ("GET /1/cards?key=chavecurta&token=tokencurto", "tokencurto"),
     ("GET /1/cards?key=chavecurta&token=tokencurto", "chavecurta"),
     ('{"password": "s3nha com espaço"}', "s3nha com espaço"),
-    ("senha=segredo1", "segredo1"),
+    ("senha" + "=segredo1", "segredo1"),
     ("aws_secret_access_key = abc/def+ghi", "abc/def+ghi"),
     ("a chave AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
     ("token ghp_" + "a1" * 10, "ghp_"),
-    ("sk-ant-" + "b2" * 12, "b2b2"),
+    ("sk-" + "ant-" + "b2" * 12, "b2b2"),
     ("solto " + "c3" * 20, "c3c3"),
     ("valor-da-variavel-de-ambiente", "valor-da-variavel"),
 ])
