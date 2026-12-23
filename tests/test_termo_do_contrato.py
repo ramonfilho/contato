@@ -11,7 +11,7 @@ import inspect
 import pytest
 
 from contato import contagem_em_fatias, db, termo_do_contrato
-from contato.lambdas import banco
+from contato.lambdas import EventoInvalido, banco
 
 HORA = "2026-12-15T10:00:00-03:00"
 
@@ -60,7 +60,7 @@ def test_grava_o_termo_de_qualquer_fonte_e_liga_ao_contrato_com_a_maior_data_e_a
             _termo("fonte_a", "rescisao", "R2", "C2", rescindido_em="2026-09-20"),
         ]
         resultado = banco.executar(con, "termos_do_contrato.gravar", {"termos": termos})
-        assert resultado == {"gravados": 7, "aditivos": 5, "rescisoes": 2, "com_data": 6, "sem_contrato_na_hora": 3,
+        assert resultado == {"gravados": 7, "iguais": 0, "aditivos": 5, "rescisoes": 2, "apostilas": 0, "com_data": 6, "sem_contrato_na_hora": 3,
                              "contratos_ligados": 2, "linhas_de_aditivo_encerradas": 0}
         assert _dos_termos(con, "fonte_a", "C1") == ("2028-01-31", 3, 0, None)
         assert _dos_termos(con, "fonte_b", "C1") == ("2202-11-22", 1, 0, None)
@@ -134,6 +134,63 @@ def test_diz_quais_termos_sao_novos_ou_diferentes_sem_gravar_nada(banco_url):
         con.close()
 
 
+def test_a_apostila_fica_guardada_e_nunca_muda_o_contrato_nem_o_que_so_tem_apostila(banco_url):
+    """A apostila é o terceiro tipo de termo (migração 0033): o fim, a contagem de aditivos e a rescisão do contrato são
+    os mesmos antes e depois dela, também no contrato conferido por outro caminho e no que só tem apostila."""
+    con = db.conectar("venda", banco_url)
+    try:
+        with db.escrever(con):
+            _contrato(con, "fonte_a", "C1", vigencia_fim="2026-12-31")
+            _contrato(con, "fonte_a", "C2", fim_da_vigencia_nos_aditivos="2027-12-31", aditivos=4, rescindido=0)
+            _contrato(con, "fonte_a", "C3")
+            _contrato(con, "fonte_a", "C4", tipo=termo_do_contrato.SEM_O_ORIGINAL)
+        termo_do_contrato.gravar(con, [
+            _termo("fonte_a", "aditivo", "A1", "C1", novo_fim_da_vigencia="2028-01-31"),
+            _termo("fonte_a", "rescisao", "R1", "C1", rescindido_em="2026-10-05"),
+            _termo("fonte_a", "aditivo", "A4", "C4", novo_fim_da_vigencia="2028-01-31")])
+        antes = [tuple(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")]
+        assert [_dos_termos(con, "fonte_a", chave) for chave in ("C1", "C2", "C3")] == [
+            ("2028-01-31", 1, 1, "2026-10-05"), ("2027-12-31", 4, 0, None), (None, None, None, None)]
+        reajuste = {"tipo_na_fonte": "REAJUSTE", "descricao": "REAJUSTE PELO IPCA", "valor": 10.5}
+        apostilas = [
+            # a mesma chave do aditivo é outro termo, porque o tipo entra na chave
+            _termo("fonte_a", "apostila", "A1", "C1", assinado_em="2026-03-01", **reajuste),
+            _termo("fonte_a", "apostila", "P2", "C2", assinado_em="2026-04-01", **reajuste),
+            _termo("fonte_a", "apostila", "P3", "C3", assinado_em="2026-05-01", **reajuste),
+            _termo("fonte_a", "apostila", "P4", "C4"),
+            _termo("fonte_a", "apostila", "P5", "C5", assinado_em="2026-05-01")]  # o contrato não está na base
+        pedido = {"termos": apostilas, "so_o_que_mudou": True}
+        assert banco.executar(con, "termos_do_contrato.gravar", pedido) == {
+            "gravados": 5, "iguais": 0, "aditivos": 0, "rescisoes": 0, "apostilas": 5, "com_data": 4,
+            "sem_contrato_na_hora": 2, "contratos_ligados": 0, "linhas_de_aditivo_encerradas": 0}  # o C4 e o C5
+        # Quem grava o contrato chama ligar, e o contrato que só tem apostila continua como estava.
+        with db.escrever(con), con.cursor() as cursor:
+            assert termo_do_contrato.ligar(cursor, "fonte_a", ["C1", "C2", "C3", "C4"], HORA) == 0
+        assert [tuple(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY chave_origem")] == antes
+        # A segunda rodada grava 0, e a que mudou entra sozinha.
+        de_novo = banco.executar(con, "termos_do_contrato.gravar", pedido)
+        assert (de_novo["gravados"], de_novo["iguais"]) == (0, 5)
+        apostilas[1]["descricao"] = "REAJUSTE PELO INPC"
+        mudou = banco.executar(con, "termos_do_contrato.gravar", pedido)
+        assert (mudou["gravados"], mudou["iguais"], mudou["apostilas"]) == (1, 4, 1)
+        assert con.execute("SELECT descricao FROM termo_do_contrato WHERE chave_origem = 'P2'").fetchone()[0].endswith("INPC")
+        contagem = termo_do_contrato.contar(con, "fonte_a")["termos_por_fonte_e_tipo"]
+        assert [(c["tipo"], c["termos"], c["com_contrato"], c["com_data"]) for c in contagem] == [
+            ("aditivo", 2, 1, 2), ("apostila", 5, 3, 4), ("rescisao", 1, 1, 1)]
+        # O contrato que só tem apostila não tem termo que diga se ele conta como ativo.
+        sem_original = termo_do_contrato.gravar_contratos_sem_o_original(con, [{"fonte": "fonte_a", "chave_origem": "C5"}])
+        assert (sem_original["gravados"], sem_original["sem_termo"]) == (0, 1)
+        # O aditivo que passa para outro contrato encerra a linha que só existia por ele, mesmo com a apostila ali.
+        trocado = termo_do_contrato.gravar(con, [
+            _termo("fonte_a", "aditivo", "A4", "C3", novo_fim_da_vigencia="2028-01-31")])
+        assert trocado["linhas_de_aditivo_encerradas"] == 1
+        for errado in ({"so_o_que_mudou": True}, {"termos": [], "so_o_que_mudou": "sim"}):
+            with pytest.raises(EventoInvalido):
+                banco.executar(con, "termos_do_contrato.gravar", errado)
+    finally:
+        con.close()
+
+
 def test_recusa_o_termo_fora_da_regra_sem_gravar_nada(banco_url):
     con = db.conectar("venda", banco_url)
     try:
@@ -141,10 +198,12 @@ def test_recusa_o_termo_fora_da_regra_sem_gravar_nada(banco_url):
         errados = (
             "nao e lista", [bom] * (termo_do_contrato.MAXIMO_POR_PEDIDO + 1), ["nao e objeto"],
             [{**bom, "campo_a_mais": 1}], [{**bom, "fonte": ""}], [{**bom, "chave_origem_do_contrato": None}],
-            [{**bom, "tipo": "apostila"}], [{**bom, "numero": 1}], [{**bom, "valor": -1}], [{**bom, "valor": True}],
+            [{**bom, "tipo": "outro"}], [{**bom, "numero": 1}], [{**bom, "descricao": 7}], [{**bom, "valor": -1}], [{**bom, "valor": True}],
             [{**bom, "novo_fim_da_vigencia": "31/01/2027"}], [{**bom, "ano_do_arquivo": 1999}],
             [{**bom, "rescindido_em": "2026-09-15"}],
             [_termo("fonte_a", "rescisao", "R1", "C1", novo_fim_da_vigencia="2027-01-31")],
+            [_termo("fonte_a", "apostila", "P1", "C1", novo_fim_da_vigencia="2027-01-31")],
+            [_termo("fonte_a", "apostila", "P1", "C1", rescindido_em="2027-01-31")],
         )
         for termos in errados:
             with pytest.raises(termo_do_contrato.PedidoInvalido):
