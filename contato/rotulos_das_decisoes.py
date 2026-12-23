@@ -5,10 +5,12 @@ Por que existe: o Sonnet 5.5 tinha rotulado 367 decisões na carga, em boa parte
 Três leituras independentes do texto inteiro deram o rótulo, e uma quarta decidiu as que divergiram. Nenhuma pessoa leu as decisões.
 Quem usa: a função da migração do banco do piloto (contato/lambdas/compras_migracao.py), a cada publicação.
 
-Entrada: contato/dados/rotulos_das_decisoes_do_modelo_forte.jsonl, 365 linhas com a chave da decisão, o grupo, a causa, o trecho que a
+Entrada: contato/dados/rotulos_das_decisoes_do_modelo_forte.jsonl, 367 linhas com a chave da decisão, o grupo, a causa, o trecho que a
 prova e a origem do rótulo. Ficam de fora as Representações 1153865 e 1179334, que têm a mesma ementa e receberam classes diferentes.
-Onze das 365 foram relidas depois com o texto inteiro, porque a ementa guardada estava cortada, e a migração 0045 corrige as que já estavam no
+Onze foram relidas depois com o texto inteiro, porque a ementa guardada estava cortada, e a migração 0045 corrige as que já estavam no
 banco com o rótulo do texto cortado.
+Duas (Denúncias 1160157 e 1164069) a regra escrita tinha deixado aguardando classificação (contato/regra_no_texto_completado.py). Nelas as três
+leituras foram feitas em sequência por um agente só do Fable 5.2, e não por três agentes separados, com a mesma origem escrita na linha.
 Dezenove linhas têm um defeito confirmado que nenhuma das 21 classes descreve: elas usam o id que o código já tinha para esse caso,
 outra_causa_na_ementa (contato/decisoes_tribunais.py, causa_da_decisao), com o trecho no lugar da frase da classe.
 O que acontece: troca os campos do rótulo da linha que ainda tem a origem antiga (ORIGENS_TROCADAS). A linha que já tem o rótulo novo, ou
