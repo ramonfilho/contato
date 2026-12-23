@@ -13,7 +13,9 @@ TENTATIVAS vezes, com ESPERAS_S de pausa, e o mês que não veio não impede a l
 cada rodada parou no primeiro mês que falhou, sem dizer o motivo). O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
 Entrada: o mês (ano e mês), o grupo de unidade gestora (GRUPO_UG, o do Poder Executivo mais a Câmara: 1, "MUNICIPIO") e, na ligação, o banco do piloto.
 O que acontece:
-1- ler_mes baixa o CSV do mês e devolve uma linha por pagamento (credor, número da NAP, tipo, data, valor líquido).
+1- ler_mes baixa o CSV do mês e devolve uma linha por pagamento (credor, número da NAP, tipo, data, valor líquido, liberação). O portal às
+   vezes mistura no arquivo linhas de outro mês (em 18/12/2026 o de agosto de 2025 trouxe um pagamento de agosto de 2026), e
+   so_do_mes tira essas linhas pela data da liberação antes da soma.
 2- agregar soma por credor (pagamentos, valor em centavos, até 3 números de NAP) e guarda só o credor com cara de órgão público
    (e_orgao_publico). Empresa privada e pessoa física ficam fora, como o critério pede.
 3- gravar escreve uma linha por (ano, mês, credor) em pagamento_a_credor. Repetir o mês não duplica.
@@ -53,7 +55,7 @@ TEMPO_DO_PEDIDO_S = 90
 MAXIMO_DE_NAPS = 3
 RELATORIO = "/relatorio/pagamentosDespesas"
 MARCA_DO_COMPONENTE = "anoPagementoDespesa"  # o nome que o portal deu à propriedade (com o erro de grafia dele)
-COLUNAS = ("Nome do credor", "Número da NAP / Liquidação", "Tipo de NAP", "Data da NAP / Liquidação", "Valor líquido")
+COLUNAS = ("Nome do credor", "Número da NAP / Liquidação", "Tipo de NAP", "Data da NAP / Liquidação", "Valor líquido", "Data da liberação")
 LIMITE_DE_CREDORES_SEM_CNPJ = 200
 
 # O que faz um credor parecer órgão público. A lista é deliberadamente larga, porque o critério é "sem falta", e quem sobra sem CNPJ
@@ -138,7 +140,23 @@ def ler_csv(texto: str) -> list[dict]:
         raise PagamentosInvalidos(f"o CSV do portal mudou, faltam as colunas {faltam}")
     return [{"credor": (r["Nome do credor"] or "").strip(), "nap": (r["Número da NAP / Liquidação"] or "").strip(),
              "tipo": (r["Tipo de NAP"] or "").strip(), "data": (r["Data da NAP / Liquidação"] or "").strip(),
-             "centavos": _centavos(r["Valor líquido"] or "0")} for r in leitor if (r["Nome do credor"] or "").strip()]
+             "liberacao": (r["Data da liberação"] or "").strip(), "centavos": _centavos(r["Valor líquido"] or "0")} for r in leitor if (r["Nome do credor"] or "").strip()]
+
+
+def _mes_da_data(data: str) -> tuple[int, int] | None:
+    achou = re.fullmatch(r"\d{2}/(\d{2})/(\d{4})", data)
+    return (int(achou.group(2)), int(achou.group(1))) if achou else None
+
+
+def so_do_mes(linhas: Sequence[Mapping[str, Any]], ano: int, mes: int) -> list[Mapping[str, Any]]:
+    """As linhas do mês pedido. O portal escolhe pelo dia da liberação, então a linha liberada em outro mês é mistura dele e sai. A
+    linha ainda sem liberação fica, a não ser que a NAP seja de um mês depois do pedido."""
+    ficam = []
+    for l in linhas:
+        liberada, da_nap = _mes_da_data(l["liberacao"]), _mes_da_data(l["data"])
+        if liberada == (ano, mes) or (liberada is None and (da_nap is None or da_nap <= (ano, mes))):
+            ficam.append(l)
+    return ficam
 
 
 def agregar(linhas: Sequence[Mapping[str, Any]], ano: int, mes: int) -> list[dict]:
@@ -269,11 +287,13 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
         except PortalRecusou as erro:
             pendentes.append(f"{ano}-{mes:02d}: {erro}, e os meses seguintes nao foram pedidos")
             break
-        linhas = ler_csv(texto) if texto else []
+        lidas = ler_csv(texto) if texto else []
+        linhas = so_do_mes(lidas, ano, mes)
         agregados = agregar(linhas, ano, mes)
         gravado = pedir("pagamentos_do_municipio.gravar", {"ano": ano, "mes": mes, "hoje": hoje.isoformat(), "credores": agregados,
                                                           "linhas_lidas": len(linhas)})
-        r["meses"].append({"mes": f"{ano}-{mes:02d}", "linhas": len(linhas), "credores_publicos": len(agregados), **gravado})
+        r["meses"].append({"mes": f"{ano}-{mes:02d}", "linhas": len(linhas), "de_outro_mes": len(lidas) - len(linhas),
+                           "credores_publicos": len(agregados), **gravado})
         r["linhas_lidas"] += len(linhas)
         r["credores_publicos"] += len(agregados)
     r["ligacao"] = pedir("pagamentos_do_municipio.ligar", {"dia": hoje.isoformat()})
