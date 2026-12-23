@@ -1,10 +1,12 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
-# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de dois pedidos: edital_de_fora.sugerir (o objeto) e edital_de_fora.texto (a chave).
+# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de três pedidos: edital_de_fora.sugerir (o objeto), edital_de_fora.adiantar (as 3 chaves) e
+# edital_de_fora.texto (a chave).
 # O que acontece: no primeiro, a função pergunta à contato-venda-banco as compras parecidas de outros órgãos, o Haiku escolhe uma das 10
 # primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
-# o texto na mesma resposta (contato/entrega_do_edital_de_fora.py).
+# o texto na mesma resposta (contato/entrega_do_edital_de_fora.py). O adiantar baixa antes do clique e
+# guarda por 1 dia numa pasta do balde de dados.
 # Saída: a função carga-mapa-compras-edital-de-fora, o papel e o grupo de log. Ela fica FORA da rede privada, porque fala com o portal e com
-# a API da Anthropic. Não tem endereço público, relógio nem segredo próprio, e não grava em banco: só responde a quem a chama pela API da
+# a API da Anthropic. Não tem endereço público, relógio nem segredo próprio, e não grava em banco (os textos ficam 1 dia numa pasta do balde de dados): só responde a quem a chama pela API da
 # Lambda com permissão do IAM. Parada, não custa nada.
 
 locals {
@@ -27,6 +29,28 @@ data "aws_iam_policy_document" "compras_edital_de_fora" {
     sid       = "ChamaABuscaNosOutrosOrgaos"
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${var.funcao_banco}"]
+  }
+  # O depósito de 1 dia: só a pasta textos_de_fora/ do balde de dados. Apagar, só o arquivo da vez.
+  statement {
+    sid       = "TextosDeUmDia"
+    actions   = ["s3:GetObject", "s3:PutObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/textos_de_fora/*"]
+  }
+  statement {
+    sid       = "SoltaAVez"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.dados.arn}/textos_de_fora/vez.json"]
+  }
+  # Sem poder listar, o S3 responde acesso negado, e não ausente, para o texto que ainda não foi baixado.
+  statement {
+    sid       = "SabeOQueFaltaNaPasta"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.dados.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["textos_de_fora/*"]
+    }
   }
   # O juiz é o mesmo da tela (contato/juiz_da_base_de_leitura.py), com o mesmo parâmetro cifrado. O Terraform só passa o nome.
   statement {
@@ -68,12 +92,20 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
   environment {
     variables = {
       CONTATO_ENTREGA_FUNCAO_DA_BUSCA = var.funcao_banco
+      CONTATO_ENTREGA_BALDE           = aws_s3_bucket.dados.bucket
       # o nome do parâmetro da chave do juiz, nunca o valor
       CONTATO_ENTREGA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
     }
   }
 
   depends_on = [aws_cloudwatch_log_group.compras_edital_de_fora, aws_iam_role_policy.compras_edital_de_fora]
+}
+
+# A preparação perde a validade em 60 s e nunca é repetida: com as 10 vagas da conta ocupadas ela desiste, e o clique baixa na hora.
+resource "aws_lambda_function_event_invoke_config" "compras_edital_de_fora" {
+  function_name                = aws_lambda_function.compras_edital_de_fora.function_name
+  maximum_event_age_in_seconds = 60
+  maximum_retry_attempts       = 0
 }
 
 # A tela (a página das 3 compras) chama as duas operações desta função, e só esta função.
