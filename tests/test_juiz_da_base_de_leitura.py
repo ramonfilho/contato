@@ -87,6 +87,14 @@ def test_resposta_cortada_recusada_ou_vazia_vira_erro(resposta):
         juiz.julgar("café", [], CHAVE_FALSA, chamada=lambda c, b: pytest.fail("sem candidatas o modelo não é chamado"))
 
 
+def test_o_limite_da_resposta_cabe_a_mais_longa_medida_com_folga():
+    """Em 23/12/2026 o limite era de 300 tokens, e em 164 respostas a mais longa teve 407: o modelo nem sempre fica numa frase curta. A resposta
+    cortada virava falha. Com o dobro da maior ela cabe, e a chamada ainda acaba dentro do tempo (407 tokens levaram 2,1 s, e o tempo é de 8 s)."""
+    assert 2 * 407 <= juiz.MAX_TOKENS <= 1200
+    longa = _resposta_do_modelo("Parágrafo longo. " * 60 + "\n\n2", saida=407)
+    assert juiz.julgar("remoção de pacientes", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: longa)["numero"] == 2
+
+
 def _vota(*textos):
     """Uma chamada falsa: cada pedido leva a próxima resposta da lista, e uma exceção da lista é levantada."""
     fila = list(textos)

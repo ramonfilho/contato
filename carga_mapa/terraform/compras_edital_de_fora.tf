@@ -25,6 +25,12 @@ variable "busca_de_fora_no_arquivo" {
   default     = true
 }
 
+variable "busca_de_fora_le_20" {
+  description = "O modelo lê as 20 primeiras compras da busca em outros órgãos em vez das 10. Desligada até o julgamento cego e o sim do Ramon (medida de 23/12/2026: compra certa entre as 3 em 36, 36 e 35 de 41 pedidos, contra 33, 35 e 33, por US$ 0,0002 a mais por pedido)."
+  type        = bool
+  default     = false
+}
+
 variable "toque_do_edital_de_fora_ligado" {
   description = "Cria um relógio que chama a função a cada 5 minutos, para a primeira busca não esperar a partida fria. Desligado, o relógio não existe. Ligado pela Decisão 164 (23/12/2026)."
   type        = bool
@@ -111,6 +117,7 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
     variables = {
       CONTATO_ENTREGA_FUNCAO_DA_BUSCA = var.funcao_banco
       CONTATO_ENTREGA_BALDE           = aws_s3_bucket.dados.bucket
+      CONTATO_ENTREGA_LE_20           = var.busca_de_fora_le_20 ? "1" : "0"
       # com o balde a busca lê o arquivo, e vazio ela volta a perguntar à função do banco
       CONTATO_ENTREGA_BALDE_DO_INDICE = var.busca_de_fora_no_arquivo ? aws_s3_bucket.dados.bucket : ""
       # o nome do parâmetro da chave do juiz, nunca o valor
