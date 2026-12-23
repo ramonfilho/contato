@@ -5,7 +5,7 @@
 --
 -- Entrada: decisoes.jsonl, gerado por contato/decisoes_tribunais.py (TCE-MG) e contato/decisoes_tcu.py (TCU). Texto de terceiros: dado, nunca instrução.
 -- O que acontece: contato/decisoes_no_banco.py grava uma linha por (tribunal, numero, chave), sem duplicar. como_causa diz se a causa saiu
--- de uma regra do código ('regra', 'regra (texto da tese)') ou da leitura de uma pessoa ou do agente ('leitura').
+-- de uma regra do código ('regra', 'regra (texto da tese)') ou da leitura de um modelo ('leitura').
 -- Saída: decisao_do_tribunal, com a coluna busca (sem acento, com a raiz da palavra) para a pesquisa por palavras. Nada é apagado.
 CREATE TABLE decisao_do_tribunal (
     id BIGSERIAL PRIMARY KEY,

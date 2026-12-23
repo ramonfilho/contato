@@ -20,3 +20,12 @@
   `0039_decisao_classificada_pelo_modelo.sql` aceita a causa vinda do modelo. O papel da tarefa ganha leitura e escrita
   só no prefixo `atualizacao_das_fontes/` do balde, e a saída 3 do leitor (aviso) conta como disparo bom. Testes em
   `tests/test_atualizacao_da_noite.py`, `tests/test_classificador_das_decisoes.py` e nos testes do leitor e do disparo.
+
+- Em 23/12/2026, no ramo par-de-modelos-decisoes-2026-12-23: item 0.1.11, Decisão 120 (Ramon, 23/12/2026: "decisão 120. Entra o par."). A decisão nova de tribunal
+  que a regra escrita não rotula é lida inteira pelo Haiku 5.5 e pelo Sonnet 5.5, e o rótulo só vale quando os dois dão o mesmo
+  grupo e a mesma causa (`contato/classificador_das_decisoes.py`, modo `regra_e_par`, ligado no Terraform). A que os dois
+  rotulam diferente entra como "sem classe: os dois modelos discordam", com a causa em branco, e fica fora do ranking das causas
+  e da lista de exigências. O custo medido em 367 decisões foi de US$ 0,0022 por decisão.
+- A frase que dizia que decisões tinham sido lidas por gente saiu do código, dos testes, das notas e dos documentos: o rótulo
+  guardado veio de regra escrita ou de modelo (Sonnet 5.5). O filtro de `decisoes.buscar` passa a se chamar
+  `so_rotuladas_por_modelo`, e `decisoes.estado` conta também as sem classe e as que aguardam. Nenhum rótulo guardado mudou.

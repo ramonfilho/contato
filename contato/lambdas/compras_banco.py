@@ -76,9 +76,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    municipio, de_contagem, natureza, grupo, resultado, decisao, causa, causa_id, causas, documento, artigo, trecho, como_causa) e grava
    uma linha por (tribunal, numero, chave). Chamar de novo com as mesmas linhas não duplica nada. Devolve linhas, novas, mudadas, iguais e por_grupo.
    decisoes.buscar recebe usuario_id (de quem existe no cadastro) e pelo menos um entre causa, tribunal, municipio, documento, artigo,
-   so_contagem, so_lidas_por_pessoa (só as decisões cuja causa uma pessoa leu, como_causa = leitura) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
+   so_contagem, so_rotuladas_por_modelo (só as decisões cuja causa um modelo deu, como_causa = leitura ou modelo) e palavras, mais limite (1 a 100, padrão 20). Devolve {"decisoes": [...]}, cada uma com a causa, o trecho que a prova e o link. Só leitura.
    decisoes.estado recebe só usuario_id (de quem existe no cadastro) e conta o que está gravado: por tribunal, o total, as linhas por grupo, as com causa
-   lidas por pessoa e por regra, as de Contagem e o dia da última carga que mudou linha. Só leitura.
+   com causa dada por modelo e por regra, as sem classe (os dois modelos discordaram), as que aguardam, as de Contagem e o dia da última carga que mudou linha. Só leitura.
    decisoes.chaves (não recebe campo, só leitura, 22/12/2026): a chave de cada decisão gravada (tribunal, numero, chave), com data, decisao
    e resultado, para a atualização das decisões no leitor da noite (contato/atualizacao_da_noite.py) saber o que já está guardado.
 9.4- exigencias.contar (item 0.1.5, só leitura, não recebe campo): conta as exigências em vigor da tabela exigencia_do_documento_da_compra, numa
@@ -103,7 +103,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    hoje, as linhas das substituídas, os textos sem parte vigente (textos_sem_partes) e os textos cortados no teto (textos_truncados). documentos_da_compra.citacoes recebe item, id_pca e limite (até 100) e mostra as citações da linha do plano.
    plano_anual.contar não recebe campo e conta as linhas do plano com e sem o código do grupo. Só pendentes e gravar são do leitor.
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
-   guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes e contratos. Roda numa transação SET TRANSACTION READ ONLY, com
+   guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes, contratos e pagamentos_a_credor (23/12/2026). Roda numa transação SET TRANSACTION READ ONLY, com
    colunas escritas à mão e sem tabela de usuário, senha ou sessão. Serve para o Mac medir a ligação do plano sem ler o portal nem abrir o banco.
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
@@ -412,22 +412,22 @@ def decisoes_gravar(con: db.Conexao, argumentos: dict) -> dict:
 
 
 def decisoes_buscar(con: db.Conexao, argumentos: dict) -> dict:
-    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "so_lidas_por_pessoa", "palavras", "limite"}
+    extras = set(argumentos) - {"usuario_id", "causa", "tribunal", "municipio", "documento", "artigo", "so_contagem", "so_rotuladas_por_modelo", "palavras", "limite"}
     if extras or "usuario_id" not in argumentos:
-        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, so_lidas_por_pessoa, palavras e limite")
+        raise EventoInvalido("decisoes.buscar recebe usuario_id e, opcionais, causa, tribunal, municipio, documento, artigo, so_contagem, so_rotuladas_por_modelo, palavras e limite")
     if acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1)) is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
     for campo in ("causa", "tribunal", "municipio", "documento", "artigo", "palavras"):
         if campo in argumentos and not isinstance(argumentos[campo], str):
             raise EventoInvalido(f"{campo} tem de ser um texto")
     so_contagem = argumentos.get("so_contagem", False)
-    so_lidas = argumentos.get("so_lidas_por_pessoa", False)
+    so_lidas = argumentos.get("so_rotuladas_por_modelo", False)
     if not isinstance(so_contagem, bool) or not isinstance(so_lidas, bool):
-        raise EventoInvalido("so_contagem e so_lidas_por_pessoa têm de ser verdadeiro ou falso")
+        raise EventoInvalido("so_contagem e so_rotuladas_por_modelo têm de ser verdadeiro ou falso")
     try:
         achadas = decisoes_no_banco.buscar(
             con, causa=argumentos.get("causa"), tribunal=argumentos.get("tribunal"), municipio=argumentos.get("municipio"),
-            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem, so_lidas_por_pessoa=so_lidas,
+            documento=argumentos.get("documento"), artigo=argumentos.get("artigo"), so_contagem=so_contagem, so_rotuladas_por_modelo=so_lidas,
             palavras=argumentos.get("palavras"), limite=argumentos.get("limite", decisoes_no_banco.LIMITE_PADRAO))
     except decisoes_no_banco.BuscaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
