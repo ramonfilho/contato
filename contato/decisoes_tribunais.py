@@ -404,7 +404,7 @@ def resultado_e_causas(ementa: str) -> dict:
 
 
 _ARTIGO = re.compile(
-    r"(arts?\.?\s*\d+[\wº°ª\-]*(?:,?\s*(?:§\s*\d+[º°]?|inciso\s+[IVXLC]+|inc\.\s*[IVXLC]+|caput|[IVXLC]+|alínea\s+\w+))*"
+    r"((?:\b[Aa]rtigos?|arts?\.?)\s*\d+[\wº°ª\-]*(?:,?\s*(?:§\s*\d+[º°]?|inciso\s+[IVXLC]+|inc\.\s*[IVXLC]+|caput|[IVXLC]+|alínea\s+\w+))*"
     r"(?:\s*(?:e|a|,)\s*\d+[\wº°ª\-]*)*\s*(?:,\s*)?(?:da|do|de)\s+(?:Lei(?:\s+Complementar)?(?:\s+Federal|\s+Estadual)?\s+n[º°o.]*\s*[\d.]+(?:\s*/\s*\d{2,4}|,?\s*de\s*\d{4})?|"
     r"Decreto(?:\s+Federal|\s+Estadual)?\s+n[º°o.]*\s*[\d.]+(?:\s*/\s*\d{2,4}|,?\s*de\s*\d{4})?|Constituição(?:\s+da\s+República|\s+Federal)?|Instrução\s+Normativa[^,.;]{0,40}))")
 _ARTIGO_DE_RITO = re.compile(r"lei organica|regimento|c[oó]digo de processo|lei complementar\s+(estadual\s+)?n[º°o.]*\s*102|rit|resolu[cç][aã]o", re.I)
@@ -456,6 +456,23 @@ def e_de_contagem(campos: dict) -> bool:
     return re.search(r"\bContagem\b", texto) is not None
 
 
+# A multa que a ementa diz que nao foi aplicada ("nao aplicacao de multa", "afastada a aplicacao de multa", "multa afastada").
+_MULTA_NEGADA = re.compile(
+    r"\bnao deve ser aplicada multa|\b(?:(?:nao|sem|deix[ao](?:-se)? de|dispensavel|incabivel|afastad[ao]|afasta-se|afastamento|exclusao)\s+(?:cabe\s+|cabera\s+|enseja\s+)?"
+    r"(?:(?:a|d[aeo])\s+)?(?:(?:aplicacao|imposicao|sancao|aplicar)\s+)?(?:(?:a|d[ae])\s+)?multa\b(?:\s+afastada)?|"
+    r"(?:aplicacao de\s+)?multa\s+(?:deve ser\s+)?afastada)")
+# A multa aplicada, que as palavras-chave da ementa escrevem como frase inteira.
+_MULTA_APLICADA = re.compile(r"(?:^|\.\s*)(?:aplicacao de )?multa\.")
+
+
+def _tem_multa(k: str) -> bool:
+    """k e a ementa sem acento. Quando a ementa nega uma multa, so conta a outra que ela escreve como frase ("aplicacao de multa."), porque
+    o resto costuma ser a explicacao de quando a multa cabe."""
+    if _MULTA_NEGADA.search(k):
+        return _MULTA_APLICADA.search(k) is not None
+    return re.search(r"\bmulta\b", k) is not None
+
+
 def _decisao_em_palavras(r: dict, ementa: str) -> str:
     k = chave(ementa[:1500])
     partes = [r["resultado"]]
@@ -463,7 +480,7 @@ def _decisao_em_palavras(r: dict, ementa: str) -> str:
                        ("determinação", r"determinac"), ("arquivamento", r"arquivamento"),
                        ("suspensão do certame", r"suspensao"), ("sem sanção por ausência de dolo ou erro grosseiro",
                                                                   r"ausencia de dolo ou erro grosseiro|nao aplicacao de (sancao|multa)")):
-        if re.search(rx, k):
+        if _tem_multa(k) if rotulo == "multa" else re.search(rx, k):
             partes.append(rotulo)
     return ", ".join(partes)
 

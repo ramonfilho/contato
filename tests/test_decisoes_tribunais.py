@@ -383,3 +383,40 @@ def test_corrida_usa_o_raw_ao_lado_e_sem_ele_roda_como_antes(tmp_path):
     assert ementa().endswith("restringe a competitividade")
     (tmp_path / "28000.raw").write_text(_edicao(EMENTA_LIMPA, []), encoding="utf-8")
     assert ementa().endswith(FIM)
+
+
+# ---------------------------------------------------------------------------
+# O resumo não diz "multa" quando a ementa a nega, e o artigo por extenso é reconhecido (23/12/2026)
+# ---------------------------------------------------------------------------
+
+def _resumo(ementa: str) -> str:
+    return dt._decisao_em_palavras({"resultado": "procedente"}, ementa)
+
+
+@pytest.mark.parametrize("frase", [
+    "NÃO APLICAÇÃO DE MULTA.", "SEM APLICAÇÃO DE MULTA.", "MULTA AFASTADA.", "AFASTADA A APLICAÇÃO DE MULTA.", "AFASTADA A MULTA.",
+    "AFASTAMENTO DA MULTA.", "AFASTAMENTO DA SANÇÃO DE MULTA.", "DISPENSÁVEL A APLICAÇÃO DE MULTA.", "SEM MULTA.", "SEM IMPOSIÇÃO DE MULTA.",
+    "EXCLUSÃO DA APLICAÇÃO DE MULTA.", "APLICAÇÃO DE MULTA AFASTADA.", "1. Deixo de aplicar multa aos responsáveis.",
+    "1. Deixa-se de aplicar multa.", "1. É incabível a aplicação de multa.", "1. O vício não enseja a aplicação de multa.",
+    "MULTA AFASTADA. 1. A aplicação de multa aos agentes somente se legitima diante de erro grosseiro.",
+])
+def test_multa_que_a_ementa_nega_nao_entra_no_resumo(frase):
+    assert _resumo(f"DENÚNCIA. PROCEDÊNCIA. {frase} ARQUIVAMENTO.").startswith("procedente, arquivamento")
+
+
+@pytest.mark.parametrize("frase", [
+    "MULTA.", "APLICAÇÃO DE MULTA.", "MULTA AFASTADA. SOBREPREÇO. PROCEDÊNCIA. APLICAÇÃO DE MULTA.", "PROCEDÊNCIA. MULTA. FRAUDE. MULTA AFASTADA.",
+    "SEM PREJUÍZO DA FIXAÇÃO DE NOVA MULTA.",
+])
+def test_multa_aplicada_continua_no_resumo(frase):
+    assert _resumo(f"DENÚNCIA. {frase} ARQUIVAMENTO.") == "procedente, multa, arquivamento"
+
+
+@pytest.mark.parametrize("texto, artigo", [
+    ("exigências não previstas no artigo 67 da Lei n. 14.133/2021 na fase", "artigo 67 da Lei n. 14.133/2021"),
+    ("Nos termos do artigo 48, inciso I, da Lei Complementar n. 123/2006 o ente", "artigo 48, inciso I, da Lei Complementar n. 123/2006"),
+    ("previstos nos artigos 47 e 48 da Lei Complementar n. 123/2006.", "artigos 47 e 48 da Lei Complementar n. 123/2006"),
+    ("nos termos do art. 7º da Lei n. 8.666/1993.", "art. 7º da Lei n. 8.666/1993"),
+])
+def test_acha_o_artigo_abreviado_e_por_extenso(texto, artigo):
+    assert dt.acha_artigo(texto) == artigo
