@@ -290,7 +290,7 @@ def test_o_corte_dentro_do_cpf_nao_deixa_pedaco(onde):
 def test_o_pedido_comprido_vai_sem_pedaco_de_cpf_ao_modelo_e_a_pagina():
     n = pagina.TAMANHO_DO_TEXTO
     for texto in _cortados(n):
-        p = {"tipo": TR, "processo": {"id": 1}, "estado": {"motivo": None, "escolha": None}}
+        p = {"tipo": TR, "processo": {"id": 1}, "estado": {"motivo": None, "situacao": "perguntar", "escolha": None}}
         for digitado in (texto[:n], " ".join(texto[:n].split())):      # o formulário tira o espaço que sobrou no fim
             pg = pagina._Pagina("", "s", 1, {"token": "t"}, p, digitado, None)
             _sem_pedaco(pg.texto_para_fora)
