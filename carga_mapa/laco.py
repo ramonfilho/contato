@@ -41,11 +41,10 @@ O que acontece:
    bruto e a tabela publicacao, com a etapa contrato. A leitura de contratos só pede página com mais de 150 s de
    tempo na função, porque um pedido dessa lista leva até 119 s no pior caso.
 9- desde 09/12/2026 a lista de contratos tem um robô só dela (handler_historico, a função
-   carga-mapa-historico-contratos, de 15 em 15 minutos, com 900 s). Ele roda só o item 8, com o mesmo arquivo de estado,
-   e enquanto o relógio dele está ligado o Terraform desliga a CARGA_GRAVA_CONTRATOS deste laço, para os dois nunca
-   lerem a mesma página nem gravarem o mesmo cursor. O dia de contratos que fecha continua entrando pelo robô, que lê
-   do dia fechado mais novo para o mais velho. Desde 11/12/2026 o relógio do robô está desligado, porque a carga dos
-   12 meses fechou em 10/12/2026, e o item 8 voltou a valer neste laço.
+   carga-mapa-historico-contratos, de 15 em 15 minutos até 11/12/2026, com 900 s). Ele roda só o item 8, com o mesmo arquivo de estado,
+   e lê do dia fechado mais novo para o mais velho. O relógio do robô parou em 11/12/2026, porque a carga dos 12 meses
+   fechou em 10/12/2026, e saiu do Terraform em 23/12/2026. O item 8 vale neste laço, e o robô só roda por chamada à
+   mão, com o laço parado, para os dois não lerem a mesma página nem gravarem o mesmo cursor.
 10- desde 09/12/2026 as outras modalidades têm um leitor só delas (handler_outras_modalidades, a função
    carga-mapa-leitor-pregao-concorrencia-inexigibilidade, uma rodada por hora, com 900 s). Ele lê pregão eletrônico
    (6), pregão presencial (7), concorrência eletrônica (4), concorrência presencial (5) e inexigibilidade (9) pelos

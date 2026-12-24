@@ -1,19 +1,17 @@
-# O robô de histórico dos contratos (09/12/2026). Entrada: o relógio próprio, de 15 em 15 minutos. O que acontece: a
-# mesma imagem do laço, pela entrada handler_historico, lê só a lista de contratos do PNCP, do dia fechado mais novo
-# para o mais velho, na janela de 365 dias, e continua do cursor que a rodada anterior guardou no S3
-# (estado/pncp_releitura_contratos_0.json, o mesmo arquivo que o laço gravava). Saída: os contratos na tabela
-# publicacao, pela Lambda banco, o arquivo bruto e uma linha de log por rodada, com as páginas lidas, os contratos
-# gravados e quantos dias faltam. Enquanto este robô está ligado, o laço de 15 minutos fica só com as compras (o
-# laco.tf desliga a CARGA_GRAVA_CONTRATOS dele), então os dois nunca leem a mesma página nem gravam o mesmo cursor. A
-# função tem 900 s e para de pedir página 90 s antes do fim. Sem histórico a ler, a rodada sai em segundos.
+# O robô de histórico dos contratos (09/12/2026), sem relógio desde 23/12/2026. Entrada: uma chamada à mão. O que
+# acontece: a mesma imagem do laço, pela entrada handler_historico, lê só a lista de contratos do PNCP, do dia fechado
+# mais novo para o mais velho, na janela de 365 dias, e continua do cursor que a rodada anterior guardou no S3
+# (estado/pncp_releitura_contratos_0.json, o mesmo arquivo que o laço grava). Saída: os contratos na tabela publicacao,
+# pela Lambda banco, o arquivo bruto e uma linha de log por rodada, com as páginas lidas, os contratos gravados e
+# quantos dias faltam. A função tem 900 s e para de pedir página 90 s antes do fim.
+#
+# A carga dos 12 meses fechou em 10/12/2026 às 20:49:40, e o relógio de 15 em 15 minutos ficou parado de 11/12 até sair
+# do Terraform em 23/12/2026 (apagamentos_declarados.toml). A variável que o ligava saiu junto: ela também tirava a
+# leitura de contratos do laço, e ligada sem o relógio deixaria os contratos sem leitor nenhum. A função, o log, o
+# alarme e o cursor no S3 continuam existindo. O laço usa o mesmo cursor, então a chamada à mão espera o laço parar.
 
 locals {
   nome_historico = "${var.prefixo}-historico-contratos"
-  # O robô só anda com a leitura de contratos e a tabela publicacao ligadas. Para desligar, uma PR põe false em
-  # var.historico_contratos_ligado: o relógio para, e o laço volta a ler os contratos de cada dia que fecha. Desde
-  # 11/12/2026 a variável está em false, porque a carga dos 12 meses fechou em 10/12/2026 às 20:49:40 e o robô rodava
-  # vazio de 15 em 15 minutos. A função, o log, o alarme e o cursor no S3 continuam existindo.
-  historico_ligado = var.historico_contratos_ligado && var.grava_contratos && var.grava_publicacao
 }
 
 resource "aws_cloudwatch_log_group" "historico" {
@@ -50,31 +48,8 @@ resource "aws_lambda_function" "historico" {
   depends_on = [aws_cloudwatch_log_group.historico, aws_iam_role_policy.laco]
 }
 
-resource "aws_scheduler_schedule" "historico" {
-  count               = local.com_laco ? 1 : 0
-  name                = local.nome_historico
-  description         = "Chama o robo de historico dos contratos de 15 em 15 minutos"
-  schedule_expression = "rate(15 minutes)"
-  state               = local.historico_ligado ? "ENABLED" : "DISABLED"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = aws_lambda_function.historico[0].arn
-    role_arn = aws_iam_role.relogio[0].arn
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.relogio]
-}
-
 # ---------- o alarme: 2 horas seguidas com 3 rodadas com erro ou mais ----------
-# O robô roda de 15 em 15 minutos, 4 vezes por hora. A queda isolada do Portal não liga o alarme: em 10/12/2026 o
+# A régua é da época do relógio, quando o robô rodava 4 vezes por hora. A queda isolada do Portal não liga o alarme: em 10/12/2026 o
 # Portal deu timeout e 503 das 04:08 às 04:49, o que derruba no máximo 3 rodadas, todas na mesma hora ou divididas
 # entre duas horas, e a rodada seguinte continua do cursor. O alarme liga quando duas horas seguidas tiveram, cada
 # uma, 3 rodadas com erro ou mais, que é perto de 1 hora e meia de falha. Ligado, manda e-mail pelo tópico do alerta.

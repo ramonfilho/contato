@@ -78,8 +78,8 @@ def carregar(caminho: Path = ARQUIVO) -> list[dict[str, Any]]:
     return linhas
 
 
-def rotulo_da_regra(x: dict[str, Any]) -> dict[str, Any]:
-    """O rótulo que a regra da carga dá à ementa inteira, só com os campos do rótulo."""
+def decisao_pela_regra(x: dict[str, Any]) -> dict[str, Any]:
+    """A decisão que a regra da carga monta com a ementa inteira, com o grupo a_ler quando a regra não a rotula."""
     bloco = {"processo": x["numero"].split()[-1], "campos": {"Natureza": x["natureza"]}, "ementa": x["ementa"]}
     d = dtr.monta_decisao(bloco, int(x["chave"].split("-")[0]), "")
     if d is None or d["ementa"] != x["ementa"]:
@@ -87,6 +87,12 @@ def rotulo_da_regra(x: dict[str, Any]) -> dict[str, Any]:
     d["grupo"] = dtr.grupo_da_decisao(d)
     if d["grupo"] not in GRUPOS:
         raise ForaDaLista(f"{x['numero']}: a regra deu o grupo '{d['grupo']}', que o banco não guarda")
+    return d
+
+
+def rotulo_da_regra(x: dict[str, Any]) -> dict[str, Any]:
+    """O rótulo que a regra da carga dá à ementa inteira, só com os campos do rótulo."""
+    d = decisao_pela_regra(x)
     if classificador.precisa_do_modelo(d):
         d = classificador.aguardando(d)
     return {c: d[c] for c in ROTULO}
