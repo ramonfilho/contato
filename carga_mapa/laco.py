@@ -1249,7 +1249,14 @@ def _linhas_da_reserva(resultado: dict) -> tuple[int, int]:
             sum(rodada.soma(m, "publicacoes") for m in resultado["modalidades"]))
 
 
-@rodada.registrada("carga-mapa-reserva-pncp", _linhas_da_reserva)
+def _programa_da_reserva(evento_aws: object) -> str:
+    """A chamada que lê o dia de hoje (as 4 da tarde e da noite) grava a rodada com nome próprio. Com um nome só, a chamada da manhã que
+    começava atrasada contava como se fosse da noite, e a conferência dos programas agendados não via a noite que falhou (24/12/2026)."""
+    hoje = isinstance(evento_aws, dict) and bool(evento_aws.get("hoje"))
+    return "carga-mapa-reserva-pncp hoje" if hoje else "carga-mapa-reserva-pncp"
+
+
+@rodada.registrada(_programa_da_reserva, _linhas_da_reserva)
 def handler_reconciliacao(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda da reserva diária, chamada pela varredura diária das 06:00 e pelo relógio da reserva.
 

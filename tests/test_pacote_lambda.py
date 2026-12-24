@@ -181,6 +181,8 @@ def test_o_zip_do_piloto_de_compras_leva_so_o_toml_dele_e_as_duas_funcoes_dele(t
     assert resumo["handlers"] == ["contato.lambdas.compras_banco.handler", "contato.lambdas.compras_migracao.handler"]
     with zipfile.ZipFile(saida / "contato_lambda_compras_arm64.zip") as z:
         nomes = set(z.namelist())
+        agendados = json.loads(z.read("contato/agendados.json"))   # a lista da conferência diária, tirada da declaração da nuvem na montagem
+    assert {"carga-mapa-laco-pncp", "carga-mapa-diario", "contato-venda-batimento"} <= {a["nome"] for a in agendados}
     for nome in ("contato/lambdas/compras_banco.py", "contato/lambdas/compras_migracao.py", "instancias/compras.toml",
                  "contato/migracoes_compras/0001_identidade_do_banco_e_prova_de_ligacao.sql"):
         assert nome in nomes

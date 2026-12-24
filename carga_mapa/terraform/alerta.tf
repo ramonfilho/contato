@@ -60,7 +60,8 @@ resource "aws_sns_topic_subscription" "alerta_email" {
   endpoint  = var.email_alerta
 }
 
-# Só as cinco regras deste arquivo e os alarmes dos leitores publicam no tópico.
+# Só as cinco regras deste arquivo e os alarmes publicam no tópico por aqui. A conferência diária dos programas agendados publica pela
+# permissão do papel dela (confere_agendados.tf).
 data "aws_iam_policy_document" "alerta" {
   # Os cinco alarmes dos programas agendados de leitura (10/12/2026): o laço de 15 minutos e a reserva (laco.tf), o
   # leitor de pregão, concorrência e inexigibilidade (outras_modalidades.tf), a conferência de prorrogação

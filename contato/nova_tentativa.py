@@ -37,6 +37,26 @@ def registro_na_captacao(instancia: str = "compras") -> Callable[[dict], Any] | 
     return pedir
 
 
+def registro_pela_conexao(instancia: str = "venda") -> Callable[[dict], Any] | None:
+    """O mesmo caminho para o contêiner das fontes, que entra no banco da captação pela URL dele e não pode chamar a função. Cada gravação abre e
+    fecha a conexão dela, porque a varredura da Receita dura horas. No Mac não há registro, como no caminho de cima."""
+    if not os.environ.get(VARIAVEL_DO_CONTEINER):
+        return None
+    from contato import registro
+    from contato.jobs import base
+
+    cfg = config.carregar(instancia)
+
+    def pedir(pedido: dict) -> Any:
+        gravar = registro.abrir_rodada if pedido["op"] == rodada.OP_ABRIR else registro.fechar_rodada
+        con = base.abrir_banco(cfg, None)
+        try:
+            return gravar(con, **{campo: valor for campo, valor in pedido.items() if campo != "op"})
+        finally:
+            con.close()
+    return pedir
+
+
 def com_nova_tentativa(uma_vez: Pedir) -> Pedir:
     def pedir(op: str, argumentos: dict) -> Any:
         return rodada.tentar(lambda: uma_vez(op, argumentos), op,
