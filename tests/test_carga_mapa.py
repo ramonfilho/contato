@@ -9,7 +9,7 @@ import random
 import re
 import sys
 import urllib.parse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1105,6 +1105,18 @@ def test_o_dia_espera_aberto_e_sem_erro_ate_o_portal_mostrar_compra_de_hoje(tmp_
     antes = len(fonte.urls)
     _, depois = _manha_com_portal_atrasado(fonte, armazem, "2026-11-14T07:40:00")
     assert depois["nada_a_fazer"] is True and len(fonte.urls) == antes  # sem dia aberto, nem esse pedido sai
+
+
+@pytest.mark.parametrize("hoje, cobra", [("2026-12-25", False), ("2026-12-27", False), ("2026-12-28", True)])  # Natal, domingo e segunda
+def test_sem_compra_de_hoje_ate_as_10h_o_dia_util_vira_erro_e_o_feriado_e_o_fim_de_semana_nao(tmp_path, hoje, cobra):
+    ontem = (date.fromisoformat(hoje) - timedelta(days=1)).isoformat()
+    fonte, armazem = FonteFalsa(compras_do_dia(ontem, 120)), arm.ArmazemPasta(tmp_path)
+    resultado, manha = _manha_com_portal_atrasado(fonte, armazem, f"{hoje}T10:20:00")
+    assert (manha["fim"], manha["itens"], manha["faltam"][0]["motivo"]) == (False, 120, "o Portal ainda nao mostrou compra atualizada hoje")
+    assert bool(laco.falha_da_reserva(resultado)) is cobra
+    fonte.itens += compras_do_dia(hoje, 1)
+    resultado, manha = _manha_com_portal_atrasado(fonte, armazem, f"{hoje}T10:40:00")
+    assert manha["fim"] is True and laco.falha_da_reserva(resultado) is None
 
 
 def test_a_queda_do_portal_na_pergunta_do_dia_deixa_o_dia_aberto_e_a_entrada_da_nuvem_faz_a_pergunta(tmp_path):

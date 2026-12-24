@@ -1105,6 +1105,13 @@ def _ocupada(guardado: dict, agora: datetime) -> bool:
 PASSADAS_ATE_CONFIRMAR = 2  # a partir desta passada completa, a que não traz compra nova pode fechar o dia sem a conta exata
 VOLTAS_POR_PASSADA = 20  # quantas vezes a passada volta para cima quando o total cresce, antes de deixar a conta decidir
 HORA_DA_COBRANCA = 10  # a partir desta hora o dia aberto é erro da chamada, e a conferência dos agendados das 12:10 o mostra
+# No fim de semana e no feriado de data fixa a manhã pode passar sem compra nova nenhuma (no domingo 20/12/2026 a primeira dispensa
+# é das 09:40), e a falta dela não diz que o Portal está atrasado. O dia de ontem espera aberto, sem virar erro.
+FERIADOS = frozenset({"01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"})
+
+
+def dia_parado(data: date) -> bool:
+    return data.weekday() >= 5 or f"{data:%m-%d}" in FERIADOS
 
 
 def ler_passada(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, passada: dict | None, *, hoje: date,
@@ -1444,9 +1451,11 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
                 resumo["faltam"].append({"dia": r["dia"], "pagina": r["pagina"], "total_paginas": r["total_paginas"],
                                          "faltam": r.get("faltam"), "motivo": r["erro"] or r["motivo"] or "a leitura parou pelo tempo"})
                 conta = estado["contas"].get(data.isoformat()) or {}
-                # Dois dias abertos podem esperar sem virar erro: o que veio vazio e aguarda a segunda olhada, porque nele nada se
-                # sabe que falte, e o antigo, fechado sem conta, que ainda está na primeira passada.
-                if not r["erro"] and (conta.get("vazia_em") or conta.get("fechou_sem_conta") and not conta["passadas"]):
+                # Três dias abertos podem esperar sem virar erro: o que veio vazio e aguarda a segunda olhada, porque nele nada se
+                # sabe que falte, o antigo, fechado sem conta, que ainda está na primeira passada, e o que aguarda a primeira
+                # compra de hoje num fim de semana ou feriado.
+                if not r["erro"] and (conta.get("vazia_em") or conta.get("fechou_sem_conta") and not conta["passadas"]
+                                      or le is _adiantar_dia and dia_parado(agora.date())):
                     resumo["faltam"][-1]["espera"] = True
     finally:
         estado.pop("ocupada_ate", None)
