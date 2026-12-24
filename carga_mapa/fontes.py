@@ -16,7 +16,8 @@ O que acontece:
    carga da Receita que o põe lá.
 4- a opção dbt não baixa nada: ela abre a URL do banco em variáveis e chama o `dbt build` das tabelas derivadas.
 Saída: uma linha de JSON com os comandos que rodaram, os que falharam e os arquivos enviados, e código 1 quando algo
-falhou.
+falhou. A varredura inteira da Receita e a do TSE, sem --ufs e sem --mes, deixam também uma linha cada uma no registro de
+rodada (NO_REGISTRO), certa só quando nenhum comando falhou.
 
 O DOM da AMM é o diário dos municípios de Minas, então essa fonte só roda com MG. A Receita é filtrada no Glue, numa
 passada só para as 27 UFs: o `carga_mapa.receita_nuvem` extrai os zips para o S3, roda o job do Spark e baixa o filtrado
@@ -42,10 +43,11 @@ import sys
 from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from carga_mapa import armazem as arm
-from carga_mapa import evento
+from carga_mapa import evento, rodada
 
 UFS = ("AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR",
        "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO")
@@ -54,8 +56,16 @@ UFS = ("AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "
 UE_NACIONAL = "BR"
 UFS_TSE = UFS + (UE_NACIONAL,)
 FONTES = ("sapl", "dom_amm", "tse", "receita")
+# O nome no registro de rodada da varredura que o fluxo mensal sobe sem esperar o fim. A AWS não diz se ela acabou bem, e cada comando dela só
+# conta da parte dele: em 24/12/2026 a conferência dos programas agendados dava a carga como certa com 29 dos 30 comandos da Receita em falha,
+# porque o último, o das cidades dos consórcios, só lê o banco. As outras fontes rodam no fluxo diário, que espera cada tarefa.
+NO_REGISTRO = {"receita": "varredura_receita", "tse": "varredura_tse"}
 TETO_ENVIO_BYTES = 200 * 1024 * 1024
 PY = "python"
+
+
+class VarreduraFalhou(RuntimeError):
+    """Algum comando da varredura terminou com erro. A mensagem diz quais."""
 
 
 def ufs_padrao(fonte: str) -> tuple[str, ...]:
@@ -152,6 +162,12 @@ def rodar(fonte: str, pasta: str, armazem, hoje: date, ufs: tuple[str, ...] | No
             "enviados": len(envio["enviados"]), "acima_do_teto": envio["acima_do_teto"]}
 
 
+def _registro_de_rodada() -> Callable[[dict], Any] | None:
+    from contato import nova_tentativa  # só na imagem das fontes: a do laço leva este arquivo sem o pacote contato
+
+    return nova_tentativa.registro_pela_conexao()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="varredura de uma fonte do mapa publico, Brasil inteiro")
     parser.add_argument("fonte", choices=FONTES + ("dbt",))
@@ -170,9 +186,23 @@ def main(argv: list[str] | None = None) -> int:
         ufs = ufs_padrao(args.fonte)
     else:
         ufs = tuple(uf.strip().upper() for uf in args.ufs.split(",") if uf.strip())
-    resumo = rodar(args.fonte, args.pasta, armazem, evento.agora_brasilia().date(), ufs, args.mes)
-    print(json.dumps({"varredura": resumo}, ensure_ascii=False), flush=True)
-    return 1 if resumo["falhas"] else 0
+
+    def varrer() -> dict:
+        resumo = rodar(args.fonte, args.pasta, armazem, evento.agora_brasilia().date(), ufs, args.mes)
+        print(json.dumps({"varredura": resumo}, ensure_ascii=False), flush=True)
+        if resumo["falhas"]:
+            raise VarreduraFalhou(". ".join(resumo["falhas"]))
+        return resumo
+
+    inteira = args.ufs is None and args.mes is None   # a de algumas UFs ou de outro mês não prova a carga do mês, e não deixa linha
+    try:
+        if inteira and args.fonte in NO_REGISTRO:
+            rodada.rodar(NO_REGISTRO[args.fonte], varrer, lambda resumo: (None, None), _registro_de_rodada)
+        else:
+            varrer()
+    except VarreduraFalhou:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
