@@ -14,3 +14,4 @@
 - Nos 33 pedidos de 23/12/2026, fora do ar, o texto que o modelo lê cresce 2% (de 5.470 para 5.584 caracteres), e o tempo da conta não muda (2 ms).
 - Nenhum banco, tabela, migração ou recurso novo na nuvem.
 - Testes: `tests/test_compras_para_escolher.py` e `tests/test_juiz_da_base_de_leitura.py`.
+- Teste: `tests/test_entrega_do_edital_de_fora.py` espera a terceira pergunta ao modelo, que às vezes caía na conta do teste seguinte (2 falhas em 25 na linha principal).
