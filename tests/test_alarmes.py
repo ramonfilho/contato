@@ -190,9 +190,10 @@ def test_todo_alarme_que_liga_com_um_erro_so_olha_janelas_de_5_minutos():
     sozinho às 16:11, e nesse tempo uma falha nova não mandava e-mail. Os alarmes que pedem 2 pontos (laço, reserva,
     histórico, leitor lento e outras modalidades) continuam com 1 hora."""
     achados = alarmes()
+    # funcao_com_erro cobre várias funções: o número de janelas sai do mapa janelas_do_alarme_de_erro, e é 1 para quem não está nele
     de_um_erro = {nome: corpo for nome, corpo in achados.items()
                   if 'metric_name         = "Errors"' in corpo and numero(corpo, "threshold") == 1
-                  and numero(corpo, "evaluation_periods") == 1}
+                  and (nome == "funcao_com_erro" or numero(corpo, "evaluation_periods") == 1)}
     assert {"funcao_com_erro", "prorrogacao_com_erro", "leitura_do_modelo_com_erro"} <= set(de_um_erro)
     for nome, corpo in de_um_erro.items():
         assert numero(corpo, "period") == 300, f"o alarme {nome} prende o disparo por horas depois de um erro só"
@@ -200,6 +201,20 @@ def test_todo_alarme_que_liga_com_um_erro_so_olha_janelas_de_5_minutos():
     for nome in ("laco_com_erro", "reserva_com_erro", "historico_com_erro", "leitor_lento_com_erro",
                  "outras_modalidades_com_erro"):
         assert numero(achados[nome], "period") == 3600 and numero(achados[nome], "datapoints_to_alarm") == 2
+
+
+def test_o_alarme_de_erro_do_leitor_enxerga_a_falha_da_rodada_que_usou_o_tempo_todo():
+    """24/12/2026: a métrica Errors leva a hora do começo da chamada. A leitura dos pagamentos começou às 05:00:49 e falhou às 05:15:06, e o
+    alarme de 1 janela, que às 05:16 já olhava das 05:01 em diante, não avisou. A janela tem de passar do tempo máximo da função, com 2
+    minutos para a métrica chegar, e um erro só tem de bastar."""
+    alerta = (TERRAFORM / "alerta.tf").read_text(encoding="utf-8")
+    corpo = alarmes()["funcao_com_erro"]
+    assert "evaluation_periods  = lookup(local.janelas_do_alarme_de_erro, each.key, 1)" in corpo
+    assert "datapoints_to_alarm = contains(keys(local.janelas_do_alarme_de_erro), each.key) ? 1 : null" in corpo
+    mapa = re.search(r"janelas_do_alarme_de_erro = \{(.+?)\n  \}", alerta, re.DOTALL).group(1)
+    janelas = {nome: int(n) for nome, n in re.findall(r"^\s+(\w+)\s*=\s*(\d+)", mapa, re.MULTILINE)}
+    leitor = (TERRAFORM / "compras_leitor.tf").read_text(encoding="utf-8")
+    assert janelas["compras_leitor"] * numero(corpo, "period") >= numero(leitor, "timeout") + 120
 
 
 def test_a_conexao_recusada_do_banco_do_piloto_acende_o_alarme_pelo_registro_da_funcao():

@@ -18,6 +18,8 @@
 # Na publicação os três do filtro ligam uma vez, porque a métrica deles nasce vazia, e voltam ao normal depois da primeira rodada. Os três
 # e-mails dessa noite são esperados. Tratar a hora sem dado como normal calaria o alarme também quando o programa não roda, e semear a
 # métrica antes pediria ao papel da publicação uma permissão nova (cloudwatch:PutMetricData), só para essa noite.
+# O alarme que olha mais de 24 horas é avaliado pela AWS uma vez por hora, só com os dados até a hora cheia. Por isso ele volta ao normal até
+# 2 horas depois da rodada: a dos pagamentos de 24/12/2026 começou às 05:00, e o alarme dela voltou às 06:45.
 # Custo: 10 alarmes acima da faixa gratuita, a US$ 0,10 por mês cada, US$ 1,00 por mês. As 3 métricas próprias cabem na faixa gratuita
 # de 10 (com a da conexão recusada são 4).
 
