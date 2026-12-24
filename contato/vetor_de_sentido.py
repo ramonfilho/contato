@@ -5,7 +5,7 @@ quando o servidor escreve com as palavras dele ("geladeira pequena" para frigoba
 Este módulo dá a cada compra e a cada pedido um vetor de sentido (uma lista de 768 números em que textos de mesmo sentido ficam perto), e a
 base de leitura compara os dois para trazer 7 das 10 candidatas que o juiz (contato/juiz_da_base_de_leitura.py) lê.
 O que consome: desde a Decisão 118 (Ramon, 22/12/2026, às 17:37:57: "118: sim."), o modelo aberto intfloat/multilingual-e5-base, que roda
-na função própria carga-mapa-compras-sentido (carga_mapa/sentido/, imagem de container, 2 GB, arm64), acordada a cada 5 minutos pelo
+na função própria carga-mapa-compras-sentido (carga_mapa/sentido/, imagem de container, 2,5 GB, arm64), acordada a cada 5 minutos pelo
 agendador. Antes era o Titan V2 do Bedrock, que nunca respondeu: a cota da conta em us-east-1 é 0. Na medida de 22/12/2026 no Mac
 (dados/busca_por_sentido_destravar_2026-12-22.txt, parte B), o e5-base com o juiz achou 20 de 20 no texto do portal, 19 de 20 em
 paráfrase e deu 2 falsas em 40 pedidos nunca comprados. A tabela é a vetor_de_sentido_da_compra (migração 0038), que guarda o modelo e o
@@ -61,7 +61,7 @@ TIPO_COMPRA = "passage"                           # o objeto da compra antiga
 # 23/12/2026: "teto de 20 segundos com múltiplos avisos"). O vetor fica com 17,5 s deles, porque o banco, o modelo que escolhe e a rede
 # vêm depois, e sem ele a busca sai só pelas palavras. A cópia noturna e a prova à mão, que mandam pedidos em lote, não têm ninguém esperando.
 ESPERA_S = {TIPO_PEDIDO: 17.5, TIPO_COMPRA: 100}
-MEMORIA_DA_FUNCAO_GB = 2.0                        # compras_sentido.tf, memory_size = 2048
+MEMORIA_DA_FUNCAO_GB = 2.5                        # compras_sentido.tf, memory_size = 2560 (Decisão 241, 24/12/2026)
 PRECO_GB_SEGUNDO = 0.0000133334                   # US$, Lambda Arm em us-east-1, primeira faixa (página de preços da AWS Lambda)
 PRECO_POR_CHAMADA = 0.0000002                     # US$ 0,20 por milhão de pedidos
 TAMANHO_MAXIMO_DO_TEXTO = 8000         # caracteres; o modelo corta em 512 tokens, e o maior objeto local tem 2.314 caracteres

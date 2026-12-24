@@ -40,7 +40,7 @@ DIMENSOES = 768
 PASTA_DO_MODELO = os.environ.get("CONTATO_PASTA_DO_MODELO", "/opt/modelo")
 PREFIXOS = {"query": "query: ", "passage": "passage: "}
 TEXTOS_POR_CHAMADA = 64
-TEXTOS_POR_PASSADA = 8           # quantos textos o modelo lê de uma vez: com 512 tokens cada, cabe folgado nos 2 GB da função
+TEXTOS_POR_PASSADA = 8           # quantos textos o modelo lê de uma vez: com 512 tokens cada, cabe folgado nos 2,5 GB da função
 TAMANHO_MAXIMO_DO_TEXTO = 8000   # caracteres, o mesmo corte de contato/vetor_de_sentido.py
 TOKENS_MAXIMOS = 512
 SEGURA_NO_MAXIMO_MS = 2000       # quanto um toque pode segurar a cópia
@@ -70,7 +70,7 @@ def carregar() -> None:
 
 def ler_os_pesos() -> None:
     """Traz o arquivo dos pesos do disco da imagem para a memória de arquivos do sistema, a mesma que o modelo mapeou, e joga fora o que leu. Não copia os
-    pesos: a cópia ocuparia memória que o sistema não pode soltar, e a função tem 2 GB. Se falhar, o pedido lê o pedaço dele na hora, como antes."""
+    pesos: a cópia ocuparia memória que o sistema não pode soltar, e a função tem 2,5 GB. Se falhar, o pedido lê o pedaço dele na hora, como antes."""
     inicio = time.perf_counter()
     try:
         with open(os.path.join(PASTA_DO_MODELO, ARQUIVO_DOS_PESOS), "rb", buffering=0) as arquivo, ThreadPoolExecutor(LEITURAS_JUNTAS) as leitores:
