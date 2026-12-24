@@ -227,7 +227,7 @@ As operações (a 56 é a mais nova):
    [...], "proxima": ...}.
 54- contratos.da_empresa_em_outros_orgaos: {"cnpj": ..., "orgaos": [CNPJs], "ibge": "..."}, os três obrigatórios. Só lê
    (contato/contratos_da_empresa.py, item 4.3, 23/12/2026): os 100 contratos mais novos da empresa, de qualquer fonte, fora os dos órgãos
-   da lista, pelo índice da migração 0034. Sem o índice ela recusa. O resultado é {"contratos": [...], "ha_mais": bool,
+   da lista, pelo índice da migração 0035. Sem o índice ela recusa. O resultado é {"contratos": [...], "ha_mais": bool,
    "guardados": {"desde", "faltam_de", "faltam_ate"}}.
 55- runs.abrir: {"programa": ..., "run_id": ...}. Grava a linha "rodando" da rodada de um programa agendado (item 0.1.18, 23/12/2026,
    contato/registro.py) e, antes, fecha como falha a linha presa em rodando por mais do dobro do tempo máximo do programa dela.

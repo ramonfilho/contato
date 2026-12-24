@@ -1,4 +1,4 @@
--- O caminho de volta da migração 0034 (23/12/2026): sai o índice dos contratos por fornecedor e assinatura.
+-- O caminho de volta da migração 0035 (23/12/2026): sai o índice dos contratos por fornecedor e assinatura.
 --
 -- Este arquivo não é uma migração e o db.py não o aplica (ele fica numa pasta abaixo de contato/migrations). Para voltar atrás na nuvem, o
 -- texto daqui entra como a migração seguinte. Sem o índice, a operação contratos.da_empresa_em_outros_orgaos recusa o pedido, e a aba de

@@ -1,14 +1,14 @@
 """Os contratos de uma empresa em outros órgãos, lidos na hora do banco da captação (item 4.3, parte 2, Decisão 205, 23/12/2026).
 
 Para que serve: ao abrir uma empresa na aba de fornecedores, o servidor vê para quem mais ela já vendeu.
-O que consome: a tabela publicacao (etapa contrato, qualquer fonte) pelo índice da migração 0034, comparacao_do_contrato_com_outra_fonte
+O que consome: a tabela publicacao (etapa contrato, qualquer fonte) pelo índice da migração 0035, comparacao_do_contrato_com_outra_fonte
 (o mesmo contrato em duas fontes) e progresso_da_leitura_por_data_e_fonte (os dias do portal que já foram copiados).
 Quem usa: a operação contratos.da_empresa_em_outros_orgaos da função do banco da captação, chamada por contato/entrega_do_edital_de_fora.py.
 Como se prova: tests/test_contratos_da_empresa.py, e no ar as 20 empresas medidas em 23/12/2026.
 
 Entrada: o CNPJ da empresa, os CNPJs dos órgãos que a aba já mostra (até 200) e o código IBGE da cidade, para o contrato sem CNPJ de órgão.
 O que acontece:
-1- Confere se o índice da 0034 existe e está inteiro. Sem ele a leitura varreria a tabela (2,6 GB em 23/12/2026), e por isso a operação para.
+1- Confere se o índice da 0035 existe e está inteiro. Sem ele a leitura varreria a tabela (2,6 GB em 23/12/2026), e por isso a operação para.
 2- Lê os contratos da empresa do mais novo para o mais velho, pula os dos órgãos da lista e para em LIDOS. Assim a empresa com dezenas de
    milhares de contratos custa o mesmo que a de cem.
 3- O contrato que está nas duas fontes aparece uma vez, com a linha do portal. Ele só sai quando a outra cópia também foi lida.
@@ -33,7 +33,7 @@ CAMPOS = ("fonte", "chave_origem", "orgao", "municipio", "uf", "objeto", "valor_
 
 _INDICE_PRONTO = ("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
                   "WHERE c.relname = %s AND c.relnamespace = current_schema()::regnamespace AND i.indisvalid")
-# A expressão (fornecedor_cnpj || '') é a do índice da 0034, e só com ela o banco o usa (o motivo está na migração).
+# A expressão (fornecedor_cnpj || '') é a do índice da 0035, e só com ela o banco o usa (o motivo está na migração).
 # A comparação só é procurada para as linhas que o LIMIT deixou.
 _CONTRATOS = f"""SELECT a.*, v.outra_fonte, v.chave_origem_na_outra_fonte AS outra_chave FROM (
   SELECT p.fonte, p.chave_origem, p.orgao, p.municipio, p.uf, p.objeto, p.valor_final, p.assinada_em, p.situacao, p.cancelada, p.rescindido,
@@ -60,7 +60,7 @@ class PedidoInvalido(ValueError):
 
 
 class IndiceAusente(RuntimeError):
-    """A migração 0034 ainda não terminou neste banco."""
+    """A migração 0035 ainda não terminou neste banco."""
 
 
 def _digitos(valor: Any, tamanho: int) -> bool:
@@ -100,7 +100,7 @@ def em_outros_orgaos(con: db.Conexao, cnpj: Any, orgaos: Any, ibge: Any) -> dict
         con.execute("SET TRANSACTION READ ONLY")
         con.execute(f"SET LOCAL statement_timeout = {TEMPO_MAXIMO_MS}")
         if con.execute(_INDICE_PRONTO, (INDICE,)).fetchone() is None:
-            raise IndiceAusente(f"o indice {INDICE} (migracao 0034) ainda nao esta pronto")
+            raise IndiceAusente(f"o indice {INDICE} (migracao 0035) ainda nao esta pronto")
         linhas = con.execute(_CONTRATOS, {"cnpj": cnpj, "orgaos": orgaos, "ibge": ibge}).fetchall()
         guardados = con.execute(_GUARDADOS, (FONTE_DO_PORTAL, LISTA_DO_PORTAL)).fetchone()
     ficam = _sem_a_segunda_copia(linhas)

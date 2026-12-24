@@ -885,7 +885,7 @@ def _indices_da_publicacao(con) -> dict[str, str]:
     return {linha[0]: linha[1] for linha in con.execute(
         "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'publicacao' "
         "AND indexname NOT IN ('idx_publicacao_palavras_do_objeto', 'idx_publicacao_contrato_por_fornecedor_e_assinatura')"
-        )}  # o índice da 0028 e o da 0034 têm o teste deles
+        )}  # o índice da 0028 e o da 0035 têm o teste deles
 
 
 def test_migracao_0020_vai_e_volta_e_so_cria_o_indice_que_a_comparacao_do_tribunal_usa(banco_url, tmp_path):

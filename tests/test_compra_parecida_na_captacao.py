@@ -36,10 +36,10 @@ def _desfaz_as_versoes_29_a_31(con):
     tira as duas colunas), e as três versões do registro. Desde 22/12/2026 sai também o registro da 0032, sem a volta dela: a 0032 só
     grava no banco o registro das consultas lentas, o migrar a aplica de novo com os mesmos valores, e a volta mexeria no banco
     contato_teste inteiro, que os outros trabalhadores do pytest leem ao mesmo tempo. Desde
-    23/12/2026 saem também a 0035, a das três colunas da rodada de cada programa, a 0034, a do índice por fornecedor, e a 0033, a da apostila, pelas
+    23/12/2026 saem também a 0035, a do índice por fornecedor, a 0034, a das três colunas da rodada de cada programa, e a 0033, a da apostila, pelas
     voltas delas."""
-    con.execute((db.PASTA_MIGRACOES / "volta" / "0035_linhas_e_tentativas_de_cada_rodada.sql").read_text())
-    con.execute((db.PASTA_MIGRACOES / "volta" / "0034_indice_dos_contratos_por_fornecedor.sql").read_text())
+    con.execute((db.PASTA_MIGRACOES / "volta" / "0035_indice_dos_contratos_por_fornecedor.sql").read_text())
+    con.execute((db.PASTA_MIGRACOES / "volta" / "0034_linhas_e_tentativas_de_cada_rodada.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0033_apostila_como_terceiro_tipo_de_termo.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0031_frequencias_das_palavras_para_o_usuario_restrito.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0030_numero_e_atualizacao_da_compra_na_publicacao.sql").read_text())

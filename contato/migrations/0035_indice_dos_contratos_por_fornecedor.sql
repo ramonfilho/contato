@@ -1,5 +1,5 @@
 -- sem_transacao
--- Migração 0034 (23/12/2026): o índice que acha os contratos de uma empresa em qualquer órgão (item 4.3, parte 2, Decisão 205).
+-- Migração 0035 (23/12/2026): o índice que acha os contratos de uma empresa em qualquer órgão (item 4.3, parte 2, Decisão 205).
 --
 -- A aba de fornecedores da tela de compras mostra para quem mais a empresa já vendeu (contato/contratos_da_empresa.py). O índice que já
 -- tem o fornecedor, o da 0026, começa pela fonte e pela cidade, e a busca passava por ele uma vez por cidade do país: em 23/12/2026

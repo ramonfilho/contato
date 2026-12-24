@@ -1,4 +1,4 @@
-"""Os contratos de uma empresa em outros órgãos (item 4.3, parte 2, Decisão 205): o índice da migração 0034, a leitura no banco da captação
+"""Os contratos de uma empresa em outros órgãos (item 4.3, parte 2, Decisão 205): o índice da migração 0035, a leitura no banco da captação
 (contato/contratos_da_empresa.py) e a passagem pela função do edital de fora. Dados inventados."""
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ def test_diz_desde_que_dia_os_contratos_estao_guardados_e_o_periodo_que_falta(co
     assert _pede(con)["guardados"] == {"desde": "2022-01-01", "faltam_de": None, "faltam_ate": None}
 
 
-def test_a_leitura_usa_o_indice_da_0034_e_sem_ele_recusa(con):
+def test_a_leitura_usa_o_indice_da_0035_e_sem_ele_recusa(con):
     with db.escrever(con):
         for n in range(600):
             _contrato(con, f"x{n}", cnpj=f"{n:014d}")
@@ -105,14 +105,12 @@ def test_a_leitura_usa_o_indice_da_0034_e_sem_ele_recusa(con):
     plano = "\n".join(str(x[0]) for x in con.execute("EXPLAIN " + peca._CONTRATOS, {"cnpj": EMPRESA, "orgaos": [DA_CASA], "ibge": IBGE}).fetchall())
     assert peca.INDICE in plano and "Seq Scan on publicacao" not in plano
     # a volta tira o índice, a operação para antes de ler a tabela, e a ida de novo o refaz
-    ida = db.PASTA_MIGRACOES / "0034_indice_dos_contratos_por_fornecedor.sql"
+    ida = db.PASTA_MIGRACOES / "0035_indice_dos_contratos_por_fornecedor.sql"
     con.execute((ida.parent / "volta" / ida.name).read_text(encoding="utf-8"))
     with pytest.raises(peca.IndiceAusente):
         _pede(con)
-    # o migrar só aplica o que passa da versão atual, e a 0035 vem depois desta: ela sai também, pela volta dela
-    con.execute((ida.parent / "volta" / "0035_linhas_e_tentativas_de_cada_rodada.sql").read_text(encoding="utf-8"))
-    con.execute("DELETE FROM schema_version WHERE versao >= 34")
-    assert db.migrar(con) == [34, 35]
+    con.execute("DELETE FROM schema_version WHERE versao = 35")
+    assert db.migrar(con) == [35]
     assert _pede(con)["contratos"] == []
 
 
