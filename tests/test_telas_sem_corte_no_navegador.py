@@ -161,3 +161,26 @@ def test_as_outras_telas_do_ar_nao_escondem_nada(navegador, con, largura, monkey
         # o cartão da compra corta o objeto em 2 linhas de propósito, e o texto inteiro está em Abrir esta compra
         achados[rota] = [c for c in t.cortes() if c]
     assert "\n".join(f"{r} {c}" for r, cs in achados.items() for c in cs) == ""
+
+
+# a janela de 1366 com zoom de 125% tem 1093 pontos de largura, e a barra de rolagem do Windows toma 17
+@pytest.mark.parametrize("pontos", [1024, 1093, 1076, 1366])
+def test_o_botao_sair_cabe_na_janela_com_a_secretaria_de_nome_mais_comprido(navegador, con, pontos):  # noqa: F811
+    comprida = max(acesso.carregar_cadastro()["secretarias"], key=lambda s: len(s["nome"]))
+    acesso.criar_usuario(con, prefeitura="contagem", email="comprida@teste.invalid", nome=PESSOA, papel="secretaria", secretaria=comprida["slug"], senha_clara=CHAVE)
+    t = Telas(navegador, con, "comprida", (pontos, 614))
+    t.abrir("/pedido")
+    sair = t.pg.locator(".sair").bounding_box()
+    assert sair["x"] + sair["width"] <= pontos and t.cortes() == []
+
+
+@pytest.mark.parametrize("perfil", ["central", "saude"])
+@pytest.mark.parametrize("pontos", [1024, 1093])
+def test_o_link_das_compras_parecidas_aparece_com_palavra_comprida_no_titulo(navegador, con, perfil, pontos):  # noqa: F811
+    central = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
+    processo_da_compra.abrir(con, central, sistema="edital-com-ia", secretaria="saude", referencia="2026/1", titulo="FILTRO " + "X" * 57)
+    t = Telas(navegador, con, perfil, (pontos, 614))
+    t.abrir("/processos")
+    assert t.cortes() == []
+    link, caixa = t.pg.locator("td a", has_text="Compras parecidas").bounding_box(), t.pg.locator(".responsive").bounding_box()
+    assert link["x"] + link["width"] <= caixa["x"] + caixa["width"]

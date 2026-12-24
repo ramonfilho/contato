@@ -38,6 +38,7 @@ a.br-button{text-decoration:none}
 .topo .usuario{display:flex;align-items:center;gap:12px;font-size:14px}
 .topo .usuario form{margin:0}
 .topo .usuario .nome{line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.topo .usuario{min-width:0}.topo .etiqueta-perfil{min-width:0;overflow:hidden;text-overflow:ellipsis}.topo .usuario .nome,.topo .sair,.topo .logo{flex-shrink:0}.topo .usuario .nome{max-width:200px}
 .etiqueta-perfil{background:var(--bring-soft);color:var(--bring-ink);border-radius:99px;padding:2px 12px;font-size:12px;font-weight:600;white-space:nowrap}
 .topo .sair{border-color:#fff;background:transparent;color:#fff;height:36px}
 .topo .sair:hover{background:rgba(255,255,255,.14)}
@@ -112,6 +113,7 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 .tabela-plano th[aria-sort=descending] .seta{transform:rotate(180deg)}
 .tabela-plano td{padding:12px;border-top:1px solid var(--bring-soft);vertical-align:middle}
 .tabela-plano td.objeto{min-width:260px;font-weight:600}
+.tabela-plano :is([aria-label="Processos de compra"],[aria-label="Usuários da prefeitura"]) td:nth-child(2){overflow-wrap:anywhere;min-width:180px}
 .tabela-plano td.num,.tabela-plano th.num{text-align:right}
 .tabela-plano th.num a{flex-direction:row-reverse}
 .tabela-plano tbody tr{transition:background .15s}
