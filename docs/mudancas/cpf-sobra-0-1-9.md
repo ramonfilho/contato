@@ -21,3 +21,7 @@
 - A regra lê o texto inteiro antes de qualquer corte: o pedido de 500 letras, o objeto do juiz e o da escolha, a citação, a pista do órgão, o motivo
   da parte e todo erro. O CPF que começava antes do corte deixava até 10 algarismos. O texto que o banco já guardou cortado perde, ao sair, o
   começo de CPF que ficou no fim. A caixa do pedido continua com o que o servidor digitou.
+- Some também o CPF certo com quebra de linha e recuo no meio, escrito um algarismo por vez, ou com sinal de menos, hífen invisível, espaço de
+  largura zero, ponto do meio ou traço baixo no lugar do traço. Na segunda leitura, o número sozinho na forma 999.999.999 conta como CPF.
+- A descrição do catálogo federal fica fora da regra, e as palavras referência, fabril e fabricante não contam como nome de quem assina.
+- O começo de CPF no fim do texto só some no campo que o banco corta, e no tamanho daquele campo. O título do processo fica de fora.

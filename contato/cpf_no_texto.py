@@ -24,8 +24,12 @@ import json
 import re
 from typing import Any
 
-_ENTRE = r"[\s./\-\u2010-\u2015]{0,3}"
-_CPF = rf"(?<!\d)\d{{3}}{_ENTRE}\d{{3}}{_ENTRE}\d{{3}}{_ENTRE}\d{{2}}(?!\d)"
+# até 3 separadores entre os grupos. A quebra de linha com o recuo da linha seguinte conta como um só. Valem também o sinal de menos, o hífen
+# invisível, o espaço de largura zero, o ponto do meio e o traço baixo
+ENTRE = r"(?:[^\S\n]*+\n\s*+|[\s./\-_\u00ad\u00b7\u200b\u2010-\u2015\u2212]){0,3}"
+_CPF = rf"(?<!\d)\d{{3}}{ENTRE}\d{{3}}{ENTRE}\d{{3}}{ENTRE}\d{{2}}(?!\d)"
+# os 11 algarismos escritos um a um, com espaço entre todos. Só somem quando os verificadores conferem
+_UM_A_UM = re.compile(r"(?<!\d)(?<!\d[ .])\d(?:\s{1,60}(?:[.\-/\u2010-\u2015\u2212]\s{0,60})?\d){10}(?!\s?\d)")
 _NO_OBJETO = re.compile(_CPF)
 _NO_NOME = re.compile(rf"(?:\bCPF\b[\s:.\-]*(?:N[ºo°.]*)?[\s:.\-]*)?{_CPF}", re.IGNORECASE)
 _FORMA_DE_CPF = re.compile(r"\d{3}\.\d{3}\.\d{3}\D+\d{2}")
@@ -41,6 +45,11 @@ def _digitos_conferem(digitos: str) -> bool:
         if resto != int(digitos[n]):
             return False
     return True
+
+
+def _verificadores_conferem(achado: str) -> bool:
+    digitos = re.sub(r"\D", "", achado)
+    return len(set(digitos)) > 1 and _digitos_conferem(digitos)
 
 
 def _e_cpf(achado: str) -> bool:
@@ -71,7 +80,9 @@ _NAO_E_CPF = re.compile(r"\d{2}\.?\d{3}\.?\d{3}\s?/|\d{14}|\d{2}/\d{2}/\d{2}|\d{
 _SEPARADOR_MAL_LIDO = re.compile(r"[\W_]{0,4}(?:[^\W\d_](?![^\W\d_]))?[\W_]{0,3}(?=\d)")
 _ASSINATURA = re.compile(r"([^\W\d_]{1,40}):([^\S\n]{0,3})(\d{10,12})(?!\d)")   # o certificado digital escreve sem espaço depois dos dois-pontos
 _NAO_E_NOME = frozenset("tel telefone telefones fone fax cel celular whatsapp zap contato processo protocolo sei contrato edital nota empenho pedido "
-                        "codigo código numero número conta agencia agência matricula matrícula id nire cep cnpj inscricao inscrição".split())
+                        "codigo código numero número conta agencia agência matricula matrícula id nire cep cnpj inscricao inscrição "
+                        "referencia referência fabril fabricante".split())
+_NUNCA_E_CPF = frozenset("nire referencia referência fabril fabricante".split())   # o NIRE tem 11 algarismos, e a referência do fabricante pode ter
 _DE_TELEFONE = frozenset("tel telefone telefones fone fax cel celular whatsapp zap contato".split())
 _TELEFONE = re.compile(r"[1-9][1-9]9\d{8}")   # o celular com DDD: o único telefone de 11 algarismos
 _PROCESSO = re.compile(r"(?:199\d|20[0-3]\d)\d{7}|\d{7}(?:199\d|20[0-3]\d)|000\d{8}")   # com o ano no começo ou no fim, ou com zeros à esquerda
@@ -150,7 +161,7 @@ def _da_assinatura(m: re.Match) -> bool:
         return not da_lista and palavra.isupper() and len(numero) == 11
     if not da_lista:
         return True
-    if len(numero) != 11 or palavra.lower() == "nire":   # o NIRE tem 11 algarismos
+    if len(numero) != 11 or palavra.lower() in _NUNCA_E_CPF:
         return False
     return not (_TELEFONE if palavra.lower() in _DE_TELEFONE else _PROCESSO).fullmatch(numero)
 
@@ -160,6 +171,7 @@ def cpf_mal_lido_com_bolinhas(texto: str, *, sem_rotulo: bool = False) -> str:
     por quem chama e não está na página: o que vem depois de letras só some quando ela é seguida de dois-pontos."""
     # os CPFs certos são achados no texto original: a regra do mal lido, ao esconder um pedaço deles, deixaria o resto à vista
     lugares = [m.span() for m in _NO_OBJETO.finditer(texto) if _e_cpf(m.group())]
+    lugares += [m.span() for m in _UM_A_UM.finditer(texto) if _verificadores_conferem(m.group())]
     lugares += [m.span() for m in _FORMA_MAL_LIDA.finditer(texto)]
     lugares += [m.span(3) for m in _ASSINATURA.finditer(texto) if _da_assinatura(m)]
     for rotulo in _ROTULO.finditer(texto):

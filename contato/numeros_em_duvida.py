@@ -93,11 +93,17 @@ def numeros_em_duvida(con: db.Conexao, documentos: list[tuple[str, int]]) -> dic
 _PEDACO_DE_CPF = r"[\d\s.,:;/'’%*\-\u2010-\u2015]*"   # algarismos e os separadores que a leitura de imagem põe entre eles
 _RESTO_DE_PALAVRA = re.compile(r"[^\W\d_]{0,2}(?![^\W\d_])")   # o que o corte deixou de uma palavra: "o nº 123" ou "º 123"
 _ONZE = re.compile(r"(?<!\d)\d{11}(?!\d)")   # sozinho num sinal, o número de 11 algarismos é CPF mal lido até prova em contrário
+_NOVE = re.compile(r"\d{3}\.\d{3}\.\d{3}")
 VOLTA = 45   # caracteres de cada lado do número onde se procura a palavra CPF e o resto do número
 
 
 def _e_cpf(numero: str | None) -> bool:
     return numero is not None and (sem_cpf(numero) != numero or cpf_mal_lido_com_bolinhas(numero) != numero or bool(_ONZE.fullmatch(numero)))
+
+
+def _segunda_e_cpf(numero: str | None) -> bool:
+    """A segunda leitura parte em dois o CPF com espaço ou travessão antes dos 2 finais, e eles se calculam a partir dos 9 primeiros."""
+    return _e_cpf(numero) or numero is not None and bool(_NOVE.fullmatch(numero))
 
 
 def _bolinhas(texto: str) -> str:
@@ -111,7 +117,7 @@ def _trecho_guardado_sem_cpf(trecho: str, numero: str, pagina_com_cpf: bool = Fa
     o_numero = re.compile(rf"(?<!\d){re.escape(numero)}(?!\d)")
     falta = {"P": "C", "F": "CP"}.get(trecho[:1].upper(), "") if re.match(r"P?F\b", trecho, re.IGNORECASE) else ""   # a palavra CPF cortada
     limpo = _ONZE.sub("•" * 11, cpf_mal_lido_com_bolinhas(falta + trecho)[len(falta):])
-    if _e_cpf(numero) or len(o_numero.findall(limpo)) != len(o_numero.findall(trecho)):
+    if _segunda_e_cpf(numero) or len(o_numero.findall(limpo)) != len(o_numero.findall(trecho)):
         return _bolinhas(limpo), True
     comeco, fim = re.match(_PEDACO_DE_CPF, limpo).end(), re.search(_PEDACO_DE_CPF + "$", limpo).start()
     a, b = min((m.span() for m in o_numero.finditer(limpo)), key=lambda l: abs(l[0] + l[1] - len(limpo)), default=(0, 0))
@@ -148,7 +154,7 @@ def com_trecho(conferencia: dict, texto: str) -> list[dict]:
     lugares = []
     for n in conferencia["numeros"]:
         if n["inicio"] is not None:
-            if _e_cpf(n["primeira"]) or _e_cpf(n["segunda"]):
+            if _e_cpf(n["primeira"]) or _segunda_e_cpf(n["segunda"]):
                 lugares.append((n["inicio"], n["fim"]))
             if n["segunda"] is not None:
                 lugares += _cpf_com_a_segunda(texto, n)
@@ -171,7 +177,7 @@ def com_trecho(conferencia: dict, texto: str) -> list[dict]:
         elif trecho is not None:
             trecho, esconde = _trecho_guardado_sem_cpf(trecho, n["segunda"], n["pagina"] in com_cpf)
         else:
-            esconde = _e_cpf(n["segunda"])
+            esconde = _segunda_e_cpf(n["segunda"])
         saida.append({**n, **({c: n[c] and OCULTO for c in ("primeira", "segunda")} if esconde else {}), "trecho": trecho})
     return saida
 

@@ -15,18 +15,19 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas
+from contato.cpf_no_texto import ENTRE, cpf_mal_lido_com_bolinhas
 
 # operação da função do banco que devolve o texto como ele é, e por quê
 FORA = {
     "leitura_de_imagem.paginas_pendentes": "a segunda leitura compara o texto cru com a imagem, pela posição de cada algarismo. Só o programa da leitura a chama",
     "exigencias.textos": "são as exigências que a equipe escreveu, sem dado de pessoa, e o programa que as confere compara letra por letra",
 }
-# campo do primeiro nível, ou de dentro de um campo do primeiro nível, com o texto que a própria pessoa digitou e relê na tela
+# campo do primeiro nível, ou de dentro de um campo do primeiro nível, com o texto que a própria pessoa digitou e relê na tela, ou o do catálogo federal
 CAMPOS_FORA = {
     "compras_para_escolher.pedido": {"texto": "o pedido que o servidor digitou, na caixa em que ele o edita",
                                      "texto_buscado": "o mesmo pedido, como ele o deixou na escolha anterior"},
-    "pedido.encaixar": {"texto": "a linha do pedido que ele acabou de digitar"},
+    "pedido.encaixar": {"texto": "a linha do pedido que ele acabou de digitar", "descricao": "o catálogo federal, sem dado de pessoa"},
+    "catalogo.buscar": {"descricao": "o catálogo federal, sem dado de pessoa"},
     "busca.buscar": {"termo": "o que ele digitou na busca"},
 }
 CODIGOS = frozenset(
@@ -36,20 +37,23 @@ CODIGOS = frozenset(
 # os números em dúvida já saem limpos de com_trecho (contato/numeros_em_duvida.py), que lê a página inteira em volta de cada um
 _JA_LIMPOS = frozenset(("numeros_em_duvida", "numeros_em_duvida_fora_do_trecho", "numeros_em_duvida_fora_dos_trechos"))
 _E_CODIGO = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|https?://\S+|[A-Za-z0-9+/=_\-]{200,}")
-# os tamanhos em que o texto é cortado antes de ir ao banco (título, motivo, linha citada, objeto, pedido e documento). O texto que sai com um deles
-# pode ter perdido o fim de um CPF, e o banco não guarda o resto
-CORTES_GUARDADOS = frozenset((80, 120, 160, 200, 300, 400, 500, 600, 2000, 1_500_000))
-_E = r"[\s./\-\u2010-\u2015]{0,3}"
-_COMECO_DE_CPF = re.compile(rf"(?<!\d)(?:\d{{3}}{_E}(?:\d{{3}}{_E}(?:\d{{3}}{_E}\d?|\d{{0,2}})|\d{{0,2}})|\d{{1,2}}\s?)\Z")
+# operação: {campo: os tamanhos em que esse campo é cortado antes de ir ao banco}. O campo que sai com um deles pode ter perdido o fim de um CPF, e o
+# banco não guarda o resto. O título do processo e a descrição do catálogo ficam de fora: o fim deles é a medida ou o código do produto
+_PARTE = {"titulo": (160, 300), "motivo": (300,), "texto": (1_500_000,)}
+_DOCUMENTO = {"titulo": (120,), "motivo": (300,)}
+CORTES_GUARDADOS: dict[str, dict[str, tuple[int, ...]]] = {
+    "base_de_leitura.buscar": {"titulo_do_documento": (120,), "titulo_da_parte": (160, 300), "objeto": (2000,)},
+    "compras_para_escolher.modelo": _PARTE, "partes_do_documento_da_compra.buscar": _PARTE,
+    "documentos_da_compra.citacoes": {"linha": (400,)}, "leitura.pagina": {**_DOCUMENTO, "linha": (400,), "objeto": (2000,)},
+    "leitura_de_imagem.pendentes": _DOCUMENTO, "leitura_de_imagem.saidas": {**_DOCUMENTO, "motivo_da_saida": (300,)},
+}
+_COMECO_DE_CPF = re.compile(rf"(?<!\d)(?:\d{{3}}{ENTRE}(?:\d{{3}}{ENTRE}(?:\d{{3}}{ENTRE}\d?|\d{{0,2}})|\d{{0,2}})|\d{{1,2}}\s?)\Z")
 _ALGARISMO = re.compile(r"\d")
 _DOCUMENTO_DE_PESSOA = re.compile(r"\d{11}")
 
 
 def texto_sem_cpf(texto: str) -> str:
-    if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto):
-        return texto
-    limpo = cpf_mal_lido_com_bolinhas(texto)
-    return ponta_do_corte(limpo) if len(texto) in CORTES_GUARDADOS else limpo
+    return texto if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto) else cpf_mal_lido_com_bolinhas(texto)
 
 
 def ponta_do_corte(texto: str) -> str:
@@ -68,16 +72,18 @@ def _e_campo_de_codigo(campo: Any, valor: Any) -> bool:
     return isinstance(valor, str) or isinstance(valor, (list, tuple)) and not any(isinstance(v, Mapping) for v in valor)
 
 
-def _limpa(valor: Any, livres: Mapping[str, str], nivel: int) -> Any:
+def _limpa(valor: Any, livres: Mapping[str, str], cortes: Mapping[str, tuple[int, ...]], nivel: int) -> Any:
     if isinstance(valor, str):
         return texto_sem_cpf(valor)
     if isinstance(valor, Mapping):
         return {c: v if c in _JA_LIMPOS or _e_campo_de_codigo(c, v) or (nivel < 3 and c in livres and isinstance(v, str))
-                else _do_fornecedor(v) if c == "fornecedor_cnpj" else _limpa(v, livres, nivel + 1) for c, v in valor.items()}
+                else _do_fornecedor(v) if c == "fornecedor_cnpj"
+                else ponta_do_corte(texto_sem_cpf(v)) if isinstance(v, str) and len(v) in cortes.get(c, ())
+                else _limpa(v, livres, cortes, nivel + 1) for c, v in valor.items()}
     if hasattr(valor, "keys"):      # a linha do banco (contato/db.py, Linha)
-        return {c: _limpa({c: valor[c]}, livres, nivel)[c] for c in valor.keys()}
+        return {c: _limpa({c: valor[c]}, livres, cortes, nivel)[c] for c in valor.keys()}
     if isinstance(valor, (list, tuple)):
-        return type(valor)(_limpa(v, livres, nivel) for v in valor)
+        return type(valor)(_limpa(v, livres, cortes, nivel) for v in valor)
     return valor
 
 
@@ -90,7 +96,7 @@ def _do_fornecedor(documento: Any) -> Any:
 
 def resposta_sem_cpf(resposta: Any, op: str = "") -> Any:
     """A resposta de uma operação sem CPF em nenhum texto. A operação que está em FORA volta como veio."""
-    return resposta if op in FORA else _limpa(resposta, CAMPOS_FORA.get(op, {}), 0)
+    return resposta if op in FORA else _limpa(resposta, CAMPOS_FORA.get(op, {}), CORTES_GUARDADOS.get(op, {}), 0)
 
 
 def para_o_log(aviso: Any) -> str:

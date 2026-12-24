@@ -41,6 +41,7 @@ from typing import Any
 from contato import acesso_do_piloto, db, plano_pdf
 from contato.cpf_no_texto import NOME_LIMPO, cpf_mal_lido_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
 from contato.numeros_em_duvida import com_trecho
+from contato.porta_do_cpf import ponta_do_corte
 
 LIMITE_POR_GRUPO = 25
 TAMANHO_MINIMO = 2
@@ -54,6 +55,7 @@ TAMANHO_MINIMO_DO_ERRO = 5      # palavra com menos letras que isto não ganha t
 VIZINHAS_POR_PALAVRA = 5        # quantas palavras parecidas, no máximo, entram na busca de cada palavra digitada
 TRECHO_ANTES = 110
 TRECHO_TOTAL = 280
+TAMANHO_DO_TITULO_GUARDADO = 120   # MAXIMO_DO_TITULO de contato/documentos_da_compra.py
 FOLGA_DO_CPF = 120   # caracteres lidos a mais de cada lado do trecho: a palavra CPF e o começo do número podem ter ficado antes do corte
 PG_TRGM = "public"                # o esquema onde a migração 0013 instala a extensão pg_trgm
 _COM_ACENTO = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç"
@@ -357,7 +359,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                        "fornecedor_cnpj": l["fornecedor_cnpj"], "situacao": l["situacao"], "data": l["assinada_em"],
                        "vigencia_fim": l["vigencia_fim"], "acerto": _acerto(l, numero), "campo": _campo(l, numero),
                        "link": _primeiro_link(l["links"])} for l in contratos]
-    itens_documento = [{"tipo": "documento", "titulo": cpf_mal_lido_com_bolinhas(l["titulo"] or l["tipo_nome"] or "(documento sem nome)"),
+    itens_documento = [{"tipo": "documento", "titulo": _titulo_do_documento(l["titulo"]) or l["tipo_nome"] or "(documento sem nome)",
                         "tipo_do_documento": l["tipo_nome"], "compra": sem_cpf(l["objeto"]) or "(sem objeto)",
                         "secretaria": _nome_no_cadastro(l["unidade"], secretarias),
                         "valor": l["valor_final"] if l["valor_final"] is not None else l["valor_estimado"],
@@ -371,6 +373,12 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     return {"termo": termo, "central": central,
             "grupos": [_grupo("plano", plano, itens_plano), _grupo("compra", compras, itens_compra),
                        _grupo("contrato", contratos, itens_contrato), _grupo("documento", documentos, itens_documento)]}
+
+
+def _titulo_do_documento(titulo: str | None) -> str | None:
+    """O título sem CPF, nem o começo de um no fim do título que o banco guardou cortado em 120 letras."""
+    limpo = cpf_mal_lido_com_bolinhas(titulo or "")
+    return ponta_do_corte(limpo) if len(limpo) == TAMANHO_DO_TITULO_GUARDADO else limpo
 
 
 def _acerto(linha: dict, numero: tuple[int, int | None] | None) -> str:

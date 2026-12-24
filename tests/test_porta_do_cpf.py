@@ -7,11 +7,12 @@ from __future__ import annotations
 import ast
 import json
 import re
+import time
 from pathlib import Path
 
 import pytest
 
-from contato import classificador_das_decisoes, db, entrega_do_edital_de_fora, nuvem, porta_do_cpf, processo_da_compra, vetor_de_sentido
+from contato import busca_do_piloto, classificador_das_decisoes, conferencia_dos_numeros, db, entrega_do_edital_de_fora, nuvem, numeros_em_duvida, porta_do_cpf, processo_da_compra, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -40,9 +41,10 @@ def _limpo(saida) -> None:
 def test_as_excecoes_sao_so_as_combinadas():
     assert set(FORA) == {"leitura_de_imagem.paginas_pendentes", "exigencias.textos"} and all(FORA.values())
     assert {op: set(c) for op, c in CAMPOS_FORA.items()} == {
-        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto"}, "busca.buscar": {"termo"}}
+        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto", "descricao"}, "catalogo.buscar": {"descricao"},
+        "busca.buscar": {"termo"}}
     assert set(FORA).union(CAMPOS_FORA) <= set(compras_banco.OPERACOES)
-    assert CODIGOS.isdisjoint({"texto", "titulo", "objeto", "trecho", "descricao", "nome", "motivo", "orgao", "fornecedor", "credor", "linha", "comeco", "erro"})
+    assert CODIGOS.isdisjoint({"texto", "titulo", "objeto", "trecho", "nome", "motivo", "orgao", "fornecedor", "credor", "linha", "comeco", "erro"})
 
 
 # ---------- toda operação da função do banco
@@ -253,8 +255,10 @@ def _estoura(texto):
 
 CORTES = {
     "a porta": (300, lambda t: porta_do_cpf.corta_sem_cpf(t, 300)),
-    "o texto que o banco guardou cortado": (400, lambda t: resposta_sem_cpf({"linha": t[:400]})["linha"]),
-    "o titulo que o banco guardou cortado": (120, lambda t: resposta_sem_cpf([{"titulo": t[:120]}])[0]["titulo"]),
+    "o texto que o banco guardou cortado": (400, lambda t: resposta_sem_cpf({"linha": t[:400]}, "documentos_da_compra.citacoes")["linha"]),
+    "o titulo que o banco guardou cortado": (120, lambda t: resposta_sem_cpf([{"titulo": t[:120]}], "leitura_de_imagem.saidas")[0]["titulo"]),
+    "o titulo da parte": (160, lambda t: resposta_sem_cpf({"titulo_da_parte": t[:160]}, "base_de_leitura.buscar")["titulo_da_parte"]),
+    "o titulo do documento na busca geral": (120, lambda t: busca_do_piloto._titulo_do_documento(t[:120])),
     "o motivo da parte": (60, lambda t: porta_do_cpf.corta_sem_cpf(t, 60)),
     "o vetor": (vetor_de_sentido.TAMANHO_MAXIMO_DO_TEXTO, vetor_de_sentido.texto_do_vetor),
     "o erro devolvido": (480, lambda t: falha("x", ValueError(t))["erro"]),
@@ -333,3 +337,81 @@ def test_nenhum_erro_e_cortado_antes_da_regra():
     antes = re.compile(r"\bstr\((?:erro|falha|motivo|mensagem|e)\)\[:|\bleft\((?:\w\.)?(?:objeto|titulo|texto|linha|descricao), \d")
     for nome in (*COM_LOG, "nuvem", "chamadas_de_ia", "compras_contratos", "orgaos_do_cliente", "classificador_das_decisoes"):
         assert not antes.search((RAIZ / f"contato/{nome}.py").read_text(encoding="utf-8")), nome
+
+
+# ---------- os achados da conferência de 24/12/2026
+
+A, B, C, D = "123", "456", "789", "09"
+UM_A_UM = " ".join(f"{A}.{B}.{C}-" + D)
+COMECOS = ["CPF nº", "CPF sob o nº.", "CPF:", "CPF/MF sob o nº", "CPF do responsável legal:", "Joana de Teste,", "inscrito no CPF sob o\nnº",
+           "portadora do documento", "representante legal, CPF n.º", "CPF", "Joana de Teste -"]
+
+
+def _quebras():
+    """As 781 combinações do conferente: 11 começos, a linha seguinte com 10 recuos e 7 lugares da quebra, e o um a um sem quebra."""
+    for comeco in COMECOS:
+        yield f"{comeco} {UM_A_UM}"
+        for recuo in (0, 1, 2, 3, 4, 6, 8, 10, 16, 24):
+            q = "\n" + " " * recuo
+            for numero in (f"{q}{A}.{B}.{C}-" + D, q + A + B + C + D, q + UM_A_UM, f" {A}.{q}{B}.{C}-" + D, f" {A}.{B}.{q}{C}-" + D, f" {A}.{B}.{C}-{q}" + D,
+                           f"{q}{A}.{B}.{C}-{q}" + D):
+                yield comeco + numero
+
+
+def test_o_cpf_certo_some_com_a_quebra_de_linha_e_escrito_um_a_um():
+    casos = list(_quebras())
+    a_vista = [c for c in casos if re.search(r"\d", porta_do_cpf.texto_sem_cpf(f"Joana, inscrita no {c}, residente em Contagem"))]
+    assert len(casos) == 781 and a_vista == []
+
+
+@pytest.mark.parametrize("sinal", ["\u2212", "\u00ad", "\u200b", "\u00b7", "_", "-", "\u2013"])
+def test_o_cpf_certo_some_com_outro_sinal_no_lugar_do_traco(sinal):
+    for antes in ("CPF ", "CPF: ", "portador do documento ", "Joana de Teste, "):
+        for numero in (f"{A}.{B}.{C}{sinal}{D}", sinal.join((A, B, C, D))):
+            assert not re.search(r"\d", porta_do_cpf.texto_sem_cpf(f"Contratada: {antes}{numero}, residente")), (antes, numero)
+
+
+def test_a_quebra_e_o_um_a_um_nao_apagam_outros_numeros_nem_travam():
+    for texto in ("itens 1 2 3 4 5 6 7 8 9 1 0", "123\n   456\n   789\n   01", "lote 1 2 3 4 5 6 7 8 9 0 9 7", "1.\n2.\n3.\n4."):
+        assert porta_do_cpf.texto_sem_cpf(texto) == texto
+    inicio = time.process_time()
+    for texto in ("123" + "\n" * 50_000, ("123" + " " * 50 + "\n") * 2_000, "1 " * 50_000, "123.456.789" + " " * 50_000):
+        porta_do_cpf.texto_sem_cpf(texto)
+        porta_do_cpf.ponta_do_corte(texto)
+    assert time.process_time() - inicio < 20
+
+
+@pytest.mark.parametrize("fim", [" ", "\u2013", " - ", "-\n"])
+@pytest.mark.parametrize("primeira", ["Contratada: Joana de Teste, 12/05/2026, residente em Contagem", "Contratada: Joana de Teste, residente em Contagem",
+                                      f"Contratada: Joana de Teste, CPF {A}.{B}.{C[:2]} - {D}, residente em Contagem"])
+def test_a_segunda_leitura_nao_mostra_os_nove_primeiros_do_cpf(primeira, fim):
+    segunda = f"Contratada: Joana de Teste, CPF {A}.{B}.{C}{fim}{D}, residente em Contagem"
+    conferencia = {"arquivo_sha256": "0" * 64, "paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": len(primeira)}], "paginas_pendentes": [],
+                   "paginas_sem_conferencia": [], "numeros": [{"pagina": 1, **n} for n in conferencia_dos_numeros.divergencias(primeira, segunda)]}
+    numeros_em_duvida.conferir_o_formato(conferencia, primeira)
+    lidos = numeros_em_duvida.com_trecho(conferencia, primeira)
+    assert lidos and not re.search(r"\d{3}", " ".join(str(n[c] or "") for n in lidos for c in ("primeira", "segunda", "trecho")).replace("2026", ""))
+
+
+# descrições do catálogo federal na forma das que perdiam a referência do fabricante, e uma de cada tamanho que a regra apagava
+DO_CATALOGO = ["ARRUELA LISA, REFERÊNCIA: 12345678911", "CORRENTE MOTOSSERRA, REFERÊNCIA FABRIL: 36890000098", "PEÇA, FABRICANTE: 12345678911",
+               "PEÇA, CÓDIGO REFERÊNCIA:12345678909", *(("PAPEL SULFITE " * 200)[:n - 11] + " FORMATO: A4"[-11:] for n in (80, 120, 160, 200, 300, 400, 500, 600, 2000))]
+
+
+@pytest.mark.parametrize("descricao", DO_CATALOGO)
+def test_a_descricao_do_catalogo_e_a_referencia_do_fabricante_ficam(descricao):
+    item = {"tipo": "material", "codigo": 1, "descricao": descricao}
+    r = {"encaixes": [{"texto": "t", "item": item, "alternativas": [item]}]}
+    assert resposta_sem_cpf(r, "pedido.encaixar") == r and resposta_sem_cpf({"itens": [item]}, "catalogo.buscar") == {"itens": [item]}
+    if "12345678909" not in descricao:      # no título do processo o CPF certo some, e a referência que não é um fica
+        assert resposta_sem_cpf({"processos": [{"titulo": descricao}]}, "processo.listar") == {"processos": [{"titulo": descricao}]}
+
+
+def test_o_fim_do_texto_so_some_no_campo_que_o_banco_corta():
+    for n in (80, 120, 160, 200, 300, 400, 500, 600, 2000):
+        texto = ("palavra " * 300)[:n - 3] + " 44"
+        for op in compras_banco.OPERACOES:
+            cortes = porta_do_cpf.CORTES_GUARDADOS.get(op, {})
+            r = resposta_sem_cpf({c: texto for c in ("titulo", "nome", "descricao", "objeto", "linha", "orgao", "trecho")}, op)
+            assert {c for c, v in r.items() if v != texto} == {c for c in r if n in cortes.get(c, ())}, (op, n)
+    assert not any(op.startswith(("processo.", "acesso.", "pedido.", "catalogo.")) for op in porta_do_cpf.CORTES_GUARDADOS)
