@@ -39,6 +39,7 @@ from typing import Any
 
 from contato import acesso_do_piloto, db, plano_pdf
 from contato.cpf_no_texto import FOLGA, NOME_LIMPO, cpf_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
+from contato.numeros_em_duvida import com_trecho
 
 LIMITE_POR_GRUPO = 25
 TAMANHO_MINIMO = 2
@@ -184,7 +185,8 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
     brutos = con.execute(
         "SELECT x.chave, x.seq, GREATEST(p.pos - %(antes)s, 1) AS inicio, substr(t.texto, GREATEST(p.pos - %(antes)s, 1), %(total)s) AS janela, "
         "substr(t.texto, GREATEST(p.pos - %(antes)s - %(folga)s, 1), %(total)s + 2 * %(folga)s) AS com_folga, "
-        "length(t.texto) AS tamanho, t.conferencia_dos_numeros AS conferencia FROM unnest(%(chaves)s::text[], %(seqs)s::int[], %(regras)s::text[]) AS x(chave, seq, regra) "
+        "length(t.texto) AS tamanho, t.conferencia_dos_numeros AS conferencia, "
+        "CASE WHEN t.conferencia_dos_numeros IS NOT NULL THEN t.texto END AS texto_conferido FROM unnest(%(chaves)s::text[], %(seqs)s::int[], %(regras)s::text[]) AS x(chave, seq, regra) "
         "JOIN texto_do_documento_da_compra t ON t.chave_compra = x.chave AND t.sequencial_documento = x.seq "
         "CROSS JOIN LATERAL (SELECT regexp_instr(t.texto, x.regra, 1, 1, 0, 'i') AS pos) p",
         {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "folga": FOLGA, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
@@ -199,19 +201,28 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
         saida[(b["chave"], int(b["seq"]))] = {
             "trecho": antes + limpo + depois,
             "destaque": [achou.start() + len(antes), achou.end() + len(antes)] if achou else None,
-            "numeros_em_duvida": _numeros_em_duvida(b["conferencia"], int(b["inicio"]) - 1, int(b["inicio"]) - 1 + len(b["janela"]))}
+            **_numeros_em_duvida(b["conferencia"], b["texto_conferido"], int(b["inicio"]) - 1, int(b["inicio"]) - 1 + len(b["janela"]))}
     return saida
 
 
-def _numeros_em_duvida(conferencia: dict | None, inicio: int, fim: int) -> list[dict] | None:
-    """Os números das páginas que o trecho toca em que as duas leituras discordam (23/12/2026, Decisão 190). no_trecho diz se o número
-    aparece no próprio trecho. None quando nenhuma dessas páginas foi conferida."""
-    paginas = {p["pagina"] for p in (conferencia or {}).get("paginas_conferidas", []) if p["inicio"] < fim and p["fim"] > inicio}
-    if not paginas:
-        return None
-    return [{"pagina": n["pagina"], "primeira": sem_cpf(n["primeira"]), "segunda": sem_cpf(n["segunda"]),
-             "no_trecho": n["inicio"] is not None and n["inicio"] < fim and n["fim"] > inicio}
-            for n in conferencia["numeros"] if n["pagina"] in paginas]
+def _numeros_em_duvida(conferencia: dict | None, texto: str | None, inicio: int, fim: int) -> dict[str, list[dict] | None]:
+    """Os números do documento em que as duas leituras discordam (23/12/2026, Decisão 190), cada um com a página, as duas leituras e o pedaço
+    de texto em volta dele. Em numeros_em_duvida vão os das páginas que o trecho achado toca, e no_trecho diz se o número aparece nele. None
+    quando nenhuma dessas páginas foi conferida. Em numeros_em_duvida_fora_do_trecho vão os das outras páginas do documento, e None quando o
+    documento nunca foi conferido. O CPF não sai: ele some das duas leituras e vira bolinhas no trecho, antes do corte (cpf_no_texto).
+    """
+    if conferencia is None or texto is None:
+        return {"numeros_em_duvida": None, "numeros_em_duvida_fora_do_trecho": None}
+    paginas = {p["pagina"] for p in conferencia["paginas_conferidas"] if p["inicio"] < fim and p["fim"] > inicio}
+    perto, longe = [], []
+    for n in com_trecho(conferencia, cpf_com_bolinhas(texto)):   # as bolinhas guardam o tamanho do texto, e as posições continuam valendo
+        numero = {"pagina": n["pagina"], "primeira": sem_cpf(n["primeira"]), "segunda": sem_cpf(n["segunda"]),
+                  "trecho": n["trecho"] and cpf_com_bolinhas(n["trecho"])}   # o que só a segunda leitura achou traz o trecho dela, do banco
+        if n["pagina"] in paginas:
+            perto.append({**numero, "no_trecho": n["inicio"] is not None and n["inicio"] < fim and n["fim"] > inicio})
+        else:
+            longe.append(numero)
+    return {"numeros_em_duvida": perto if paginas else None, "numeros_em_duvida_fora_do_trecho": longe}
 
 
 def _grupo(tipo: str, linhas: list[dict], itens: list[dict]) -> dict:
@@ -352,6 +363,8 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                         "trecho": trechos.get((l["chave_compra"], int(l["sequencial_documento"])), {}).get("trecho"),
                         "destaque": trechos.get((l["chave_compra"], int(l["sequencial_documento"])), {}).get("destaque"),
                         "numeros_em_duvida": trechos.get((l["chave_compra"], int(l["sequencial_documento"])), {}).get("numeros_em_duvida"),
+                        "numeros_em_duvida_fora_do_trecho":
+                            trechos.get((l["chave_compra"], int(l["sequencial_documento"])), {}).get("numeros_em_duvida_fora_do_trecho"),
                         "acerto": ACERTOS[l["nivel"]], "link": _so_http(l["link_do_portal"])} for l in documentos]
     return {"termo": termo, "central": central,
             "grupos": [_grupo("plano", plano, itens_plano), _grupo("compra", compras, itens_compra),
