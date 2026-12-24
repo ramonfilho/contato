@@ -304,7 +304,7 @@ def test_com_vetor_as_candidatas_vem_tambem_pelo_sentido(con, usuario, base, mon
 
 
 def _linha(chave, semelhanca, numero, processo, objeto, sentido=None, cnpj="18715508000131"):
-    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
+    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "nota": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
             "numero_da_compra": numero, "processo": processo, "objeto": objeto}
 
 
@@ -351,7 +351,7 @@ def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):
 def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
-    linhas = [dict(x, sentido=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
+    linhas = [dict(x, sentido=s, nota=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
     c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
     # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
     # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)

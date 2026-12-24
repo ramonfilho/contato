@@ -16,8 +16,8 @@ Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sem
 agente que não construiu a peça.
 
 Entrada: o objeto do pedido e a lista de candidatas ({"numero", "chave_compra", "objeto"}, numeradas de 1 em diante).
-Processamento: Claude Haiku 5.5 pela Messages API, por urllib e sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
-carga_mapa/rota_do_modelo.py). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
+Processamento: Claude Haiku 5.5 pela Messages API, sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
+carga_mapa/rota_do_modelo.py), pelas conexões que contato/nuvem.py mantém abertas (_abrir). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
 número da candidata ou só "nenhuma"), que acertou 58 das 64 formas da calibração (a versão que pedia só o número acertou 54). O
 pensamento fica desligado (thinking disabled, que o Haiku 5.5 aceita no esforço padrão, medium), porque a resposta é uma frase e o
 tempo conta. A escolha sai da última linha que tem texto: um número de 1 ao total de candidatas, e a palavra "nenhuma" ausente. Linha
@@ -27,8 +27,10 @@ Saída: {"modelo", "escolha" (a chave ou None), "numero" (ou None), "resposta" (
 """
 from __future__ import annotations
 
+import io
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -39,7 +41,8 @@ from pathlib import Path
 from typing import Any
 
 MODELO = "claude-haiku-5-5"
-URL = "https://api.anthropic.com/v1/messages"
+HOST = "api.anthropic.com"
+URL = f"https://{HOST}/v1/messages"
 VERSAO_DA_API = "2023-06-01"
 VARIAVEL_DO_PARAMETRO = "CONTATO_TELA_PARAMETRO_DO_JUIZ"
 NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra parecida (o mesmo valor de contato/base_de_leitura.py)
@@ -126,7 +129,33 @@ def custo_em_dolar(uso: dict[str, Any]) -> float:
     return soma / 1e6
 
 
-def chamar(chave: str, pedido: dict[str, Any], abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
+def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
+    """O POST por uma conexão da reserva (contato/nuvem.py), que a tela abre enquanto a busca corre, em vez de um aperto de mão novo por pergunta. A
+    conexão guardada pode ter caído do outro lado: aí a pergunta vai de novo, uma vez, numa nova. A resposta de erro sai como no urllib."""
+    from contato import nuvem  # só aqui: o teste passa um `abre` falso
+    for tentativa in (1, 2):
+        try:
+            with nuvem.conexao(requisicao.host) as con:
+                con.sock.settimeout(timeout)
+                con.request("POST", requisicao.selector, body=requisicao.data, headers=dict(requisicao.header_items()))
+                resposta, dados = nuvem.resposta_inteira(con)
+            break
+        except (ConnectionError, ssl.SSLError):
+            if tentativa == 2:
+                raise
+    if resposta.status >= 400:
+        raise urllib.error.HTTPError(requisicao.full_url, resposta.status, resposta.reason, resposta.headers, io.BytesIO(dados))
+    return io.BytesIO(dados)
+
+
+def aquecer(parametro: str) -> None:
+    """Lê a chave e abre as conexões das VOTOS perguntas antes de elas saírem."""
+    from contato import nuvem
+    chave_do_parametro(parametro)
+    nuvem.abrir_antes(HOST, VOTOS)
+
+
+def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
     """Uma chamada à Messages API. O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")
