@@ -117,7 +117,7 @@ def _trecho_guardado_sem_cpf(trecho: str, numero: str) -> tuple[str, bool]:
     # o corte pode ter levado a palavra CPF: o começo do trecho é lido como se ela viesse logo antes
     resto = _RESTO_DE_PALAVRA.match(trecho)
     pulo = resto.end() if resto else len(trecho)
-    como_cpf = trecho[:pulo] + cpf_mal_lido_com_bolinhas("CPF " + trecho[pulo:])[4:]
+    como_cpf = trecho[:pulo] + cpf_mal_lido_com_bolinhas("CPF " + trecho[pulo:], sem_rotulo=True)[4:]
     # a faixa da ponta some inteira, menos o número: na borda da página, o igual a ele que está no meio pode ser um pedaço do CPF
     return "".join("•" if ch.isdigit() and (k < comeco or k >= fim or como_cpf[k] == "•") and not a <= k < b else ch
                    for k, ch in enumerate(limpo)), False

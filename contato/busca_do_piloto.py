@@ -39,7 +39,7 @@ from collections.abc import Callable
 from typing import Any
 
 from contato import acesso_do_piloto, db, plano_pdf
-from contato.cpf_no_texto import FOLGA, NOME_LIMPO, cpf_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
+from contato.cpf_no_texto import NOME_LIMPO, cpf_mal_lido_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
 from contato.numeros_em_duvida import com_trecho
 
 LIMITE_POR_GRUPO = 25
@@ -54,6 +54,7 @@ TAMANHO_MINIMO_DO_ERRO = 5      # palavra com menos letras que isto não ganha t
 VIZINHAS_POR_PALAVRA = 5        # quantas palavras parecidas, no máximo, entram na busca de cada palavra digitada
 TRECHO_ANTES = 110
 TRECHO_TOTAL = 280
+FOLGA_DO_CPF = 120   # caracteres lidos a mais de cada lado do trecho: a palavra CPF e o começo do número podem ter ficado antes do corte
 PG_TRGM = "public"                # o esquema onde a migração 0013 instala a extensão pg_trgm
 _COM_ACENTO = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç"
 _SEM_ACENTO = "aaaaaeeeeiiiiooooouuuuc" * 2
@@ -190,12 +191,12 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
         "CASE WHEN t.conferencia_dos_numeros IS NOT NULL THEN t.texto END AS texto_conferido FROM unnest(%(chaves)s::text[], %(seqs)s::int[], %(regras)s::text[]) AS x(chave, seq, regra) "
         "JOIN texto_do_documento_da_compra t ON t.chave_compra = x.chave AND t.sequencial_documento = x.seq "
         "CROSS JOIN LATERAL (SELECT regexp_instr(t.texto, x.regra, 1, 1, 0, 'i') AS pos) p",
-        {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "folga": FOLGA, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
+        {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "folga": FOLGA_DO_CPF, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
     saida: dict[tuple[str, int], dict] = {}
     for b in brutos:
         padrao = por_chave[(b["chave"], int(b["seq"]))]
-        pula = int(b["inicio"]) - max(int(b["inicio"]) - FOLGA, 1)   # quantos caracteres da folga vieram antes da janela
-        limpo = " ".join(cpf_com_bolinhas(b["com_folga"])[pula:pula + len(b["janela"])].split())
+        pula = int(b["inicio"]) - max(int(b["inicio"]) - FOLGA_DO_CPF, 1)   # quantos caracteres da folga vieram antes da janela
+        limpo = " ".join(cpf_mal_lido_com_bolinhas(b["com_folga"])[pula:pula + len(b["janela"])].split())
         achou = re.search(r"\b" + padrao + "[a-z0-9]*", _dobrar(limpo)) if padrao else None
         antes = "… " if int(b["inicio"]) > 1 else ""
         depois = " …" if int(b["inicio"]) - 1 + len(b["janela"]) < int(b["tamanho"]) else ""
@@ -356,7 +357,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                        "fornecedor_cnpj": l["fornecedor_cnpj"], "situacao": l["situacao"], "data": l["assinada_em"],
                        "vigencia_fim": l["vigencia_fim"], "acerto": _acerto(l, numero), "campo": _campo(l, numero),
                        "link": _primeiro_link(l["links"])} for l in contratos]
-    itens_documento = [{"tipo": "documento", "titulo": l["titulo"] or l["tipo_nome"] or "(documento sem nome)",
+    itens_documento = [{"tipo": "documento", "titulo": cpf_mal_lido_com_bolinhas(l["titulo"] or l["tipo_nome"] or "(documento sem nome)"),
                         "tipo_do_documento": l["tipo_nome"], "compra": sem_cpf(l["objeto"]) or "(sem objeto)",
                         "secretaria": _nome_no_cadastro(l["unidade"], secretarias),
                         "valor": l["valor_final"] if l["valor_final"] is not None else l["valor_estimado"],
