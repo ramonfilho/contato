@@ -52,11 +52,13 @@ import sys
 import time
 import urllib.error
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from contato import deposito_de_um_dia, nuvem
 from contato import juiz_da_base_de_leitura as juiz
+from contato import outros_nomes
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
 
@@ -80,6 +82,9 @@ VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
 # ligada no Terraform, e a reserva não (Decisão 219, depois do julgamento cego). Minas continua na frente da lista nas duas (Decisão 17).
 VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
 VARIAVEL_RESERVA, LUGARES_DA_NOTA = "CONTATO_ENTREGA_RESERVA_8", 8
+# A busca também com 3 a 5 outros nomes do pedido, escritos pelo modelo (contato/outros_nomes.py, Decisão 219). Desligada até o julgamento cego.
+VARIAVEL_OUTROS_NOMES = "CONTATO_ENTREGA_OUTROS_NOMES"
+TEMPO_DOS_NOMES_S = 2.5           # contado do começo do pedido: passou disso, a busca segue só com o pedido original
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
@@ -209,14 +214,17 @@ BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDI
 
 def as_que_o_modelo_le(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30. Com VARIAVEL_RESERVA, 8
-    desses lugares são das de maior nota de qualquer estado, e os outros são das primeiras da busca que sobraram."""
+    desses lugares são das de maior nota de qualquer estado, e os outros são das primeiras da busca que sobraram (com as duas, 22 mais 8).
+    Com outros nomes a lista já vem com `nota`, e Minas passa para a frente depois da escolha, para não tirar o lugar da busca do pedido."""
     ligada = lambda nome: os.environ.get(nome) == "1"  # noqa: E731
     quantas = CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ
+    com_nomes = any("nota" in c for c in compras)
+    minas_na_frente = lambda lidas: sorted(lidas, key=lambda c: c.get("uf") != "MG") if com_nomes else lidas  # noqa: E731
     if not ligada(VARIAVEL_RESERVA):
-        return compras[:quantas]
-    da_nota = sorted(range(len(compras)), key=lambda i: -(compras[i].get("semelhanca") or 0.0))[:LUGARES_DA_NOTA]   # no empate, a ordem da busca
+        return minas_na_frente(compras[:quantas])
+    da_nota = sorted(range(len(compras)), key=lambda i: -(compras[i].get("nota", compras[i].get("semelhanca")) or 0.0))[:LUGARES_DA_NOTA]   # no empate, a ordem da busca
     da_busca = [i for i in range(len(compras)) if i not in da_nota][:quantas - LUGARES_DA_NOTA]
-    return [compras[i] for i in sorted(da_nota + da_busca)]
+    return minas_na_frente([compras[i] for i in sorted(da_nota + da_busca)])
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -352,6 +360,28 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any,
 
 # ---------- as duas operações ----------
 
+def _nomes_no_ar(objeto: str) -> dict[str, Any]:
+    return outros_nomes.pedir(objeto, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")), TEMPO_DOS_NOMES_S)
+
+
+def _com_os_outros_nomes(achadas: list[dict[str, Any]], pedido_dos_nomes: Future, espera_s: float, buscar: Buscar, registro: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """A lista com o que os outros nomes acharam, e o que aconteceu. Nada aqui derruba a busca do pedido: o nome que falha fica de fora."""
+    try:
+        r = pedido_dos_nomes.result(timeout=max(0.0, espera_s))
+    except (juiz.ErroDoJuiz, TimeoutError) as erro:
+        return achadas, {"nomes": [], "custo_usd": 0.0, "motivo": (str(erro) or "passou do tempo")[:200]}
+
+    def busca_do_nome(nome: str) -> list[dict[str, Any]]:
+        try:
+            return buscar(nome, registro)
+        except BuscaFalhou:
+            return []
+    if not r["nomes"]:
+        return achadas, r
+    with ThreadPoolExecutor(len(r["nomes"])) as fila:
+        return outros_nomes.juntar(achadas, list(fila.map(busca_do_nome, r["nomes"]))), r
+
+
 def _confere_o_documento(documento: Any) -> None:
     if not isinstance(documento, str) or documento not in DOCUMENTOS:
         raise EntradaInvalida(f"documento tem de ser um de {sorted(DOCUMENTOS)}")
@@ -360,7 +390,8 @@ def _confere_o_documento(documento: Any) -> None:
 def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any = False, *, buscar: Buscar | None = None,
             julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None,
             regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter,
-            ja_vistos: Callable[[list[str], str], dict[str, bool]] | None = None) -> dict[str, Any]:
+            ja_vistos: Callable[[list[str], str], dict[str, bool]] | None = None,
+            nomear: Callable[[str], dict[str, Any]] | None = None) -> dict[str, Any]:
     """Até 3 compras de outros órgãos, de uma busca só: a que o juiz escolheu e as 2 seguintes da busca."""
     if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
         raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
@@ -379,12 +410,23 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         r.update({"situacao": situacao, **mais, "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}})
         return r
 
+    fila = ThreadPoolExecutor(1) if os.environ.get(VARIAVEL_OUTROS_NOMES) == "1" else None
     try:
-        achadas = (buscar or BUSCA_PADRAO)(objeto, registro_do(documento))
-    except BuscaFalhou as erro:
+        nomes = fila.submit(nomear or _nomes_no_ar, objeto) if fila else None   # sai junto com a busca do pedido
+        try:
+            achadas = (buscar or BUSCA_PADRAO)(objeto, registro_do(documento))
+        except BuscaFalhou as erro:
+            tempos["busca"] = (relogio() - inicio) * 1000
+            return fecha("busca_falhou", motivo=str(erro))
         tempos["busca"] = (relogio() - inicio) * 1000
-        return fecha("busca_falhou", motivo=str(erro))
-    tempos["busca"] = (relogio() - inicio) * 1000
+        if nomes:
+            t = relogio()
+            achadas, r["outros_nomes"] = _com_os_outros_nomes(achadas, nomes, TEMPO_DOS_NOMES_S - (t - inicio), buscar or BUSCA_PADRAO, registro_do(documento))
+            tempos["outros_nomes"] = (relogio() - t) * 1000
+            r["custo_do_modelo_usd"] = r["outros_nomes"]["custo_usd"]
+    finally:
+        if fila:
+            fila.shutdown(wait=False)
     primeiras, r["regra_da_forma"] = as_primeiras(achadas, documento, forma, regra())
     vistos: dict[str, bool] = {}
     if ja_vistos and primeiras:
@@ -407,7 +449,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         return fecha("juiz_falhou", motivo=str(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
     tempos["juiz"] = (relogio() - t) * 1000
     r["juiz"] = decisao
-    r["custo_do_modelo_usd"] = decisao.get("custo_usd", 0.0)
+    r["custo_do_modelo_usd"] = round(r["custo_do_modelo_usd"] + decisao.get("custo_usd", 0.0), 8)
     if decisao["escolha"] is None:
         return fecha("nenhuma", motivo="o juiz nao achou, nas primeiras, compra da mesma coisa",
                      recusadas_pelo_juiz=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
