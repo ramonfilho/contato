@@ -341,21 +341,6 @@ bash /Users/ramonmoreira/Desktop/empregabilidade/estrategia/escritorio_2026-10/d
 Desde 24/12/2026 o `scripts/publica.py` chamado direto não publica e diz isso. A exceção é a conferência de uma PR que já entrou, que
 não faz merge: `python3 scripts/publica.py <número da PR> --sem-merge`. É com ela que se retoma a publicação interrompida depois do merge.
 
-### Emergência: voltar atrás sem o roteiro
-
-Este caminho existe para quando o que está no ar quebrou e não dá para esperar a conferência de um lote. Ele publica sem o roteiro, então
-serve para voltar atrás, e não para subir pacote novo.
-
-1. Abra a PR que desfaz a última publicação: `git revert <commit na main>` numa sala nova, com a linha `Item do checklist: nenhum` na descrição.
-   Se der tempo, espere a CI ficar verde.
-2. Faça o merge pelo GitHub, no botão ou com `gh pr merge <número da PR> --squash`. O `publica.yml` publica sozinho todo commit que entra na `main`,
-   em 6 a 9 minutos.
-3. Confira com `python3 scripts/publica.py <número da PR> --sem-merge`.
-4. Escreva no registro das publicações que o roteiro foi pulado, e por quê. O próximo lote pede o registro do lote anterior com `saida 0`, então ele
-   recebe o número do último lote que deu certo.
-
-A volta atrás não desfaz mudança de banco. Quando a publicação que quebrou trouxe migração, leia antes a migração de volta dela.
-
 A descrição da PR precisa da linha `Item do checklist: <link do cartão> | <nome exato do item>`, ou `Item do checklist: nenhum`. Sem ela o comando não começa e diz o que falta. Antes da AWS e do merge ele também lê o cartão no quadro (só leitura) e para quando o item não existe com esse nome, mostrando os nomes parecidos do cartão.
 
 Nenhum passo desse comando pede login. O perfil padrão é o `agentes` (o usuário `agentes-captacao`), que lê a chave
@@ -397,6 +382,27 @@ métricas do CloudWatch. O teste de 11/12/2026 leu, às 18:39, a definição de 
 do repositório, a inscrição do tópico e as regras de evento, e, às 19:27, o job do Glue, os fluxos do Airflow e as
 métricas. O que ele continua sem ler é a lista das políticas do próprio usuário no IAM (`iam:ListUserPolicies`),
 que a política antiga dele nega. A conferência da publicação não usa nenhuma dessas leituras.
+
+### Emergência: voltar atrás sem o roteiro
+
+Este caminho existe para quando o que está no ar quebrou e não dá para esperar a conferência de um lote. Ele publica sem o roteiro, então
+serve para voltar atrás, e não para subir pacote novo.
+
+1. Abra a PR que desfaz a última publicação: `git revert <commit na main>` numa sala nova, com a linha `Item do checklist: nenhum` na descrição.
+   Se der tempo, espere a CI ficar verde.
+2. Faça o merge pelo GitHub, no botão ou com `gh pr merge <número da PR> --squash`. O `publica.yml` publica sozinho todo commit que entra na `main`,
+   em 6 a 9 minutos. A `main` exige os testes verdes, que levam uns 11 minutos, e recusa o merge antes disso. Para juntar sem esperar, o
+   administrador do repositório acrescenta `--admin`: `gh pr merge <número da PR> --squash --admin`.
+3. Confira com `python3 scripts/publica.py <número da PR> --sem-merge`.
+4. Escreva no registro das publicações que o roteiro foi pulado, e por quê. O próximo lote pede o registro do lote anterior com `saida 0`, então ele
+   recebe o número do último lote que deu certo.
+
+A volta atrás não desfaz mudança de banco. Quando a publicação que quebrou trouxe migração, leia antes a migração de volta dela.
+
+A volta atrás também não apaga recurso da nuvem. Quando a publicação que quebrou criou recurso (função, papel, alarme, relógio ou limite de
+repetição), o `git revert` inteiro pede para apagá-lo. A parada que impede apagar recurso (`scripts/aws/trava_destruicao.py`) reprova o plano
+antes do apply, e nada vai ao ar. Nesse caso desfaça só o código, e deixe os blocos `.tf` como estão. O recurso parado se retira depois, num
+pacote próprio.
 
 ## Fazer uma consulta de leitura na base
 
