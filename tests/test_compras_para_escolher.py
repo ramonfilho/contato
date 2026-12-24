@@ -155,6 +155,22 @@ def test_a_do_modelo_vem_primeiro_e_as_da_mesma_secretaria_vem_antes_entre_as_qu
     assert pagina.as_tres([], None) == []
 
 
+def test_entre_compras_iguais_a_que_tem_o_documento_da_vez_passa_na_frente(con, compras, usuarios, site, monkeypatch):
+    """A praça é a única sem termo de referência, e o café é a única das outras que o modelo também disse ser a mesma coisa."""
+    praca, cafe = compras["obra"], compras["cafe"]
+
+    def lista(tipo, iguais):
+        monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": praca, "iguais": iguais, "custo_usd": 0.0})
+        r = site.fonte.tres_compras(usuarios["saude"], tipo, "reforma de praça com café")
+        assert len(r["compras"]) == 3
+        return r["sugerida"], [c["chave_compra"] for c in r["compras"]][:2], r["medida"].get("passou_na_frente_pelo_documento")
+    assert lista(TR, [praca, cafe]) == (cafe, [cafe, praca], True)            # a escolhida pelo modelo fica em segundo, e não sai da tela
+    assert lista(ETP, [praca, cafe])[::2] == (praca, None)                     # a escolhida tem o estudo: nada muda
+    assert lista(TR, [praca])[::2] == (praca, None)                            # sem outra igual, vale a escolhida, com o aviso da página
+    assert pagina.com_o_documento([{"chave_compra": k, "documentos": {}} for k in "ab"], TR, "a", ["a", "b"]) == "a"       # nenhuma tem
+    assert pagina.com_o_documento([], TR, None, []) is None
+
+
 def test_a_regra_da_forma_vale_so_no_edital_e_a_forma_sem_decisao_nunca_sai():
     serve = formas_do_documento.serve
     assert not serve(EDITAL, "licitacao", "Dispensa") and not serve(EDITAL, "dispensa", "Pregão - Eletrônico")
@@ -775,7 +791,7 @@ def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, 
 
     def julgar(*a, com_parecida):
         qual, chave = respostas.pop(0)
-        return {"modelo": "m", "veredito": qual, "escolha": chave, "parecida": None, "custo_usd": 0.0002}
+        return {"modelo": "m", "veredito": qual, "escolha": chave, "iguais": [], "parecida": None, "custo_usd": 0.0002}
     monkeypatch.setattr(juiz, "julgar", julgar)
     r = site.fonte.tres_compras(usuarios["saude"], TR, "café")
     assert r["modelo_disse"] == "escolheu" and r["compras"][0]["chave_compra"] == compras["leite"] and respostas == []

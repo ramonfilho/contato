@@ -7,6 +7,9 @@
   empurrou a certa para baixo, e em 2 pedidos conhecidos a certa saiu da lista.
 - O cosseno cru continua saindo no campo `sentido`, e o limiar da busca do redator continua sobre ele. A `nota` sai ao lado.
 - A nota usa os vetores que já estão guardados. Não há migração nem preenchimento.
+- Quando mais de uma compra é a mesma coisa do pedido e a escolhida pelo modelo não tem o documento da vez, passa na frente, já selecionada, a que tem
+  (`com_o_documento`, em `contato/tela_compras_parecidas.py`). A escolhida fica em segundo. Quem diz quais são a mesma coisa é o modelo, numa sexta linha
+  da resposta (`OUTRAS IGUAIS`), e só vale a que mais da metade das 3 respostas citou. O apoio é a Decisão 133.
 - A espera cai sem mudar a lista. O vetor do pedido sai antes de a página ler o processo, e o banco prepara a busca enquanto ele é calculado
   (`compras_para_escolher.preparar`). Os cartões saem enquanto o modelo escolhe (`compras_para_escolher.cartoes`). As chamadas ao banco vão uma por vez.
 - A função do banco guarda as compras e os vetores na memória da cópia dela (`contato/compras_na_memoria.py`), e a cada pedido lê do banco só a linha que

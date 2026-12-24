@@ -14,7 +14,9 @@ O que acontece:
 1- O banco dá as 20 candidatas de Contagem, já sem as formas que não servem (Decisão 188). O modelo barato responde 3 vezes ao mesmo tempo
    qual compra a mesma coisa, qual é só parecida, ou "nenhuma" (Decisão 191), e vale a maioria (Decisão 182). A só parecida vem primeiro, sem
    vir selecionada, com o aviso de que não há uma igual e de que as mais próximas estão abaixo (Decisão 179). A escolhida vem primeiro e já selecionada, e as 2
-   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Com "nenhuma" ou com o modelo fora do ar,
+   seguintes são as primeiras da busca, com as da mesma secretaria na frente (Decisão 145). Quando o modelo diz que mais de uma compra a mesma coisa e a
+   escolhida não tem o documento da vez, passa na frente a que tem, e a escolhida fica em segundo (24/12/2026, sobre a Decisão 133: "Se o mesmo objeto
+   implicar em um documento que seja realmente parecido, sim."). Com "nenhuma" ou com o modelo fora do ar,
    nenhuma vem selecionada.
 2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem. Com "nenhuma" ou só parecida, ela diz que está procurando em outros órgãos e faz
    essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
@@ -93,11 +95,17 @@ NOME_DA_FORMA = {"leilao_eletronico": "Leilão eletrônico", "dialogo_competitiv
 
 # ---------- a lista das 3 ----------
 
-def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[str, Any]]:
-    """A escolhida pelo modelo primeiro. As que completam são as primeiras da busca, e entre elas as da mesma secretaria vão na frente."""
-    primeira = [c for c in candidatas if escolha is not None and c["chave_compra"] == escolha]
-    outras = [c for c in candidatas if c not in primeira][:QUANTAS - len(primeira)]
-    return primeira + sorted(outras, key=lambda c: not c["mesma_secretaria"])
+def as_tres(candidatas: list[dict[str, Any]], *na_frente: str | None) -> list[dict[str, Any]]:
+    """As de `na_frente` primeiro, nessa ordem. As que completam são as primeiras da busca, e entre elas as da mesma secretaria vão na frente."""
+    primeiras = [c for chave in dict.fromkeys(na_frente) for c in candidatas if c["chave_compra"] == chave]
+    outras = [c for c in candidatas if c not in primeiras][:QUANTAS - len(primeiras)]
+    return primeiras + sorted(outras, key=lambda c: not c["mesma_secretaria"])
+
+
+def com_o_documento(candidatas: list[dict[str, Any]], tipo: str, escolha: str | None, iguais: list[str]) -> str | None:
+    """Entre as compras da mesma coisa, a que tem o documento da vez. Quando a escolhida já tem, ou nenhuma tem, vale a escolhida."""
+    tem = {c["chave_compra"] for c in candidatas if tipo in c["documentos"]}
+    return escolha if escolha is None or escolha in tem else next((chave for chave in iguais if chave in tem), escolha)
 
 
 def _preparar(chamar_banco: Callable[..., dict], usuario_id: int, objeto: str) -> dict[str, Any] | None:
@@ -155,8 +163,10 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     # o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
     do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
     escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
-    return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
+    sugerida = com_o_documento(candidatas, tipo, escolha, [do_cartao[chave] for chave in decisao.get("iguais", ())])
+    return {"compras": as_tres(candidatas, sugerida, escolha, parecida), "sugerida": sugerida, "modelo_disse": disse,
             "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
+                       **({"passou_na_frente_pelo_documento": True} if sugerida != escolha else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
