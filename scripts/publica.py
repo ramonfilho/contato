@@ -6,6 +6,7 @@ sempre os mesmos, então viraram este programa.
 
 Quem pode chamar (24/12/2026): só o roteiro da fila (roda_lote_fila.sh), que confere antes a conferência e a medida de cada pacote do lote. Chamado
 direto, o programa não publica e diz isso (recusa_fora_da_fila). O --sem-merge continua direto, porque ele só confere a PR que já entrou.
+Na emergência, a volta atrás não depende do roteiro: o merge pelo GitHub publica sozinho (docs/runbook.md, "Publicar e conferir a publicação").
 
 Entrada: o número da PR.
 
@@ -368,7 +369,8 @@ def pela_fila(roda=None, processo=None):
     de ambiente, que ficaria valendo no terminal depois de escrita uma vez. O ps que não responde conta como fora da fila."""
     processo = os.getppid() if processo is None else processo
     for _ in range(ACIMA_NO_MAXIMO):
-        r = (roda or roda_de_verdade)(["ps", "-o", "ppid=,command=", "-p", processo])
+        # um -o para cada coluna: no Linux, tudo o que vem depois do primeiro "=" vira cabeçalho, e "ppid=,command=" traz só o ppid
+        r = (roda or roda_de_verdade)(["ps", "-ww", "-o", "ppid=", "-o", "command=", "-p", processo])
         achou = re.match(r"\s*(\d+)\s+(.*)", r.stdout or "") if r.returncode == 0 else None
         if not achou:
             return False
@@ -385,7 +387,9 @@ def recusa_fora_da_fila(argv, roda=None, escreve=print):
     if le_opcoes(argv).sem_merge or pela_fila(roda):
         return None
     escreve(f"A publicação não começou. Este programa só publica quando o roteiro da fila ({ROTEIRO_DA_FILA}) o chama, porque é o roteiro que confere o "
-            "veredito e a medida de cada pacote do lote. Para só conferir uma PR que já entrou, use --sem-merge.")
+            f"veredito e a medida de cada pacote do lote. O comando é: bash {PASTA_DAS_RODADAS.parent / ROTEIRO_DA_FILA} <lote anterior> <este lote> <número da "
+            "PR> <pasta da sala>. Para só conferir uma PR que já entrou, use --sem-merge. O caminho de emergência está no docs/runbook.md, na seção "
+            "\"Publicar e conferir a publicação\".")
     return FALHOU
 
 
