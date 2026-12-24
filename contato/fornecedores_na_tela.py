@@ -128,7 +128,7 @@ def outros_orgaos(emp: dict, dados: dict) -> str:
                  '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" '
                  f'aria-label="Contratos de {e(emp["nome"])} em outros órgãos"><table><thead><tr>{cabeca}</tr></thead><tbody>'
                  + "".join(_contrato_de_fora(c) for c in contratos) + "</tbody></table></div></div>")
-    return f'<div class="outros-orgaos"><h3 class="h-mini">Em outros órgãos</h3>{corpo}{_guardados(dados["guardados"])}</div>'
+    return f'<div class="outros-orgaos"><h3 class="h-mini">Em outros órgãos</h3>{visual.com_rotulos(corpo)}{_guardados(dados["guardados"])}</div>'
 
 
 def _lugar_dos_outros(emp: dict, base: str) -> str:
