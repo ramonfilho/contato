@@ -38,6 +38,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import compras_do_orgao, db
+from contato.corte_na_gravacao import corta_para_gravar
 from contato.porta_do_cpf import corta_sem_cpf
 
 SITUACOES = ("incluido", "excecao", "duvida")
@@ -87,7 +88,7 @@ def compra_de_fora(item: Mapping[str, Any]) -> dict | None:
     objeto = _texto(item.get("objetoCompra"))
     return {"chave_origem": chave, "cnpj_orgao": cnpj, "orgao": _texto(orgao.get("razaoSocial")), "esfera": _texto(orgao.get("esferaId")),
             "poder": _texto(orgao.get("poderId")), "unidade": _texto(unidade.get("nomeUnidade")),
-            "objeto": objeto[:TAMANHO_DO_TEXTO] if objeto else None, "modalidade_nome": _texto(item.get("modalidadeNome")),
+            "objeto": corta_para_gravar(objeto, TAMANHO_DO_TEXTO) if objeto else None, "modalidade_nome": _texto(item.get("modalidadeNome")),
             "publicada_em": _texto(item.get("dataPublicacaoPncp")), "link_do_portal": compras_do_orgao.link_da_compra(chave)}
 
 

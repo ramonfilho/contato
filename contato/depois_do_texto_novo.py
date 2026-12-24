@@ -25,6 +25,7 @@ from collections.abc import Callable
 from typing import Any
 
 from contato import partes_do_documento_da_compra as partes
+from contato.corte_na_gravacao import corta_para_gravar
 
 Pedir = Callable[[str, dict], Any]
 Passo = Callable[[Pedir, str, int, str], Any]
@@ -36,7 +37,7 @@ MAXIMO_DO_TEXTO = 1_500_000   # o mesmo de documentos_da_compra.MAXIMO_DO_TEXTO:
 def separar_em_partes(pedir: Pedir, chave_compra: str, sequencial_documento: int, texto: str) -> dict:
     """Separa o texto que o banco acabou de guardar e manda as partes com o md5 desse texto. O banco grava, refaz ou deixa intacto.
     O texto em branco não tem parte e vai com a lista vazia: se o documento tinha partes de outro texto, elas deixam de valer."""
-    guardado = texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
+    guardado = corta_para_gravar(texto.replace("\x00", ""), MAXIMO_DO_TEXTO)
     achadas = partes.separar_em_partes(guardado)
     return pedir(OP_GRAVAR_PARTES, {"chave_compra": chave_compra, "documentos": [{
         "sequencial_documento": sequencial_documento, "versao_da_regra": partes.VERSAO_DA_REGRA,

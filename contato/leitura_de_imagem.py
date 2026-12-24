@@ -64,6 +64,7 @@ from contato import depois_do_texto_novo
 from contato import documentos_da_compra_leitor as leitor
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as regra
+from contato.corte_na_gravacao import corta_para_gravar
 from contato.fontes.pncp_assinatura import url_arquivo
 from contato.porta_do_cpf import para_o_log
 
@@ -642,7 +643,7 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
             return
         # 20/12/2026: o corte daqui (ou a leitura que parou no teto) vai ao banco, que grava truncado, em vez de sumir
         limpo = lida.texto.replace("\x00", "")
-        texto = limpo[:MAXIMO_DO_TEXTO]
+        texto = corta_para_gravar(limpo, MAXIMO_DO_TEXTO)
         cortado = lida.cortado or len(limpo) > len(texto)
         if lida.de_imagem and qualidade.nota(texto).bom:   # o texto ruim não entra no banco, e a segunda leitura dele seria tempo à toa
             numeros = conferir_numeros(texto, lida.de_imagem, Path(tmp), roda, vigia, cortado, hashlib.sha256(corpo).hexdigest())

@@ -29,6 +29,8 @@ from dataclasses import asdict, dataclass
 
 from contato.porta_do_cpf import corta_sem_cpf
 
+from contato.corte_na_gravacao import corta_para_gravar
+
 EDITAL = "edital"
 TERMO_DE_REFERENCIA = "termo_de_referencia"
 ESTUDO_TECNICO = "estudo_tecnico"
@@ -182,7 +184,7 @@ def _titulo_da_linha(linhas: list[str], posicao: int) -> _Titulo | None:
             if len(resto.split()) <= 2 and posicao + 2 < len(linhas) and len(linhas[posicao + 2]) <= 100:   # "ANEXO VIII" / "MINUTA" / "ATA DE REGISTRO DE PREÇO"
                 resto = dobra(f"{linhas[posicao + 1]} {linhas[posicao + 2]}").strip()
                 titulo = f"{titulo} {linhas[posicao + 2]}"
-        return _Titulo(_tipo_do_titulo_do_anexo(resto), titulo[:MAXIMO_DO_TITULO], casou["num"], posicao + 1)
+        return _Titulo(_tipo_do_titulo_do_anexo(resto), corta_para_gravar(titulo, MAXIMO_DO_TITULO), casou["num"], posicao + 1)
     if len(original) <= 100 and _e_titulo_de_tipo(linha):
         if _TERMO.match(linha):
             return _Titulo(TERMO_DE_REFERENCIA, original, None, posicao + 1)
@@ -231,7 +233,7 @@ def _titulo_no_meio_da_linha(linhas: list[str]) -> _Titulo | None:
         achou = _ANEXO_NO_MEIO.search(original)
         if achou and not _ANEXO.match(dobra(original)) and re.search(r"[A-Za-z]", achou["antes"]):   # "15.1 ANEXO I.I" é seção, não ruído
             resto = dobra(achou["resto"]).strip()
-            return _Titulo(_tipo_do_titulo_do_anexo(resto), original[achou.end("antes"):][:MAXIMO_DO_TITULO], achou["num"].lower(),
+            return _Titulo(_tipo_do_titulo_do_anexo(resto), corta_para_gravar(original[achou.end("antes"):], MAXIMO_DO_TITULO), achou["num"].lower(),
                            LINHAS_QUE_VALEM_SEGURO + 1)
     return None
 
@@ -304,7 +306,7 @@ def _titulo_da_pagina(linhas: list[str], primeira_pagina: bool) -> _Titulo | Non
             frase = _FRASE_DE_ABERTURA.match(dobra(linha))
             if frase:
                 tipo = ESTUDO_TECNICO if frase["quem"].startswith("estudo") else TERMO_DE_REFERENCIA
-                return _Titulo(tipo, linha[:MAXIMO_DO_TITULO], None, posicao + 1, de_frase=True)
+                return _Titulo(tipo, corta_para_gravar(linha, MAXIMO_DO_TITULO), None, posicao + 1, de_frase=True)
     return next((t for t in (_titulo_no_corpo(linhas, i) for i in range(len(linhas))) if t), None)
 
 

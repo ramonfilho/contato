@@ -48,6 +48,7 @@ from psycopg.types.json import Jsonb
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
+from contato.corte_na_gravacao import corta_para_gravar
 from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
@@ -169,7 +170,7 @@ def _texto(valor: Any, maximo: int) -> str | None:
         return None
     if not isinstance(valor, str):
         raise EntradaInvalida("campo de texto com outro tipo")
-    return valor[:maximo]
+    return corta_para_gravar(valor, maximo)
 
 
 def _inteiro_ou_nulo(valor: Any) -> int | None:
@@ -266,7 +267,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
                     "ano_do_plano = EXCLUDED.ano_do_plano, itens = EXCLUDED.itens, grupo_codigo = EXCLUDED.grupo_codigo, "
                     "classe_codigo = EXCLUDED.classe_codigo, linha = EXCLUDED.linha, lida_em = EXCLUDED.lida_em, vigente = TRUE",
                     (chave_compra, a["sequencial_documento"], ordem, _texto(r.get("id_pca"), 60), _inteiro_ou_nulo(r.get("ano_do_plano")),
-                     list(r.get("itens", [])), _texto(r.get("grupo_codigo"), 40), _texto(r.get("classe_codigo"), 40), r["linha"][:400], agora))
+                     list(r.get("itens", [])), _texto(r.get("grupo_codigo"), 40), _texto(r.get("classe_codigo"), 40), corta_para_gravar(r["linha"], 400), agora))
         situacoes = [l["situacao"] for l in con.execute(
             "SELECT situacao FROM documento_da_compra WHERE chave_compra = %s", (chave_compra,)).fetchall()]
         situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa, lista_falhou is not None)
@@ -280,7 +281,7 @@ COLUNAS_DA_MEDIDA = ("legibilidade", "lixo", "paginas", "paginas_ruins", "ilegiv
 def texto_guardado(texto: str) -> str:
     """O texto como o banco o guarda: sem o caractere nulo (o Postgres não aceita) e cortado em MAXIMO_DO_TEXTO. A carga das medidas
     do Mac usa esta mesma função para calcular o md5 que confere se o texto do arquivo é o que está no banco."""
-    return texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
+    return corta_para_gravar(texto.replace("\x00", ""), MAXIMO_DO_TEXTO)
 
 
 def _valores_da_medida(n: qualidade.Nota) -> tuple:

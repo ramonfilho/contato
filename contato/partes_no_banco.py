@@ -23,6 +23,7 @@ import re
 from typing import Any
 
 from contato import acesso_do_piloto, db
+from contato.corte_na_gravacao import corta_para_gravar
 from contato.partes_do_documento_da_compra import DUVIDOSA, SEGURA, TIPOS
 
 MAXIMO_DE_DOCUMENTOS_POR_LOTE = 50
@@ -52,7 +53,7 @@ def _texto_ou_nulo(valor: Any, nome: str, maximo: int) -> str | None:
     if not isinstance(valor, str):
         raise EntradaInvalida(f"{nome} tem de ser um texto")
     limpo = valor.replace("\x00", "").strip()
-    return limpo[:maximo] or None
+    return corta_para_gravar(limpo, maximo) or None
 
 
 def _parte(p: Any) -> dict[str, Any]:
@@ -69,7 +70,7 @@ def _parte(p: Any) -> dict[str, Any]:
         raise EntradaInvalida("parte duvidosa tem de dizer o motivo da duvida")
     if not isinstance(p["texto"], str):
         raise EntradaInvalida("texto tem de ser um texto")
-    texto = p["texto"].replace("\x00", "")[:MAXIMO_DO_TEXTO_DA_PARTE]
+    texto = corta_para_gravar(p["texto"].replace("\x00", ""), MAXIMO_DO_TEXTO_DA_PARTE)
     return {"tipo": p["tipo"], "pagina_inicial": inicial, "pagina_final": final, "titulo": _texto_ou_nulo(p.get("titulo"), "titulo", MAXIMO_DO_TITULO),
             "separacao": p["separacao"], "motivo": motivo if p["separacao"] == DUVIDOSA else None, "texto": texto}
 

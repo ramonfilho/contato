@@ -38,7 +38,7 @@ CODIGOS = frozenset(
 _JA_LIMPOS = frozenset(("numeros_em_duvida", "numeros_em_duvida_fora_do_trecho", "numeros_em_duvida_fora_dos_trechos"))
 _E_CODIGO = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|https?://\S+|[A-Za-z0-9+/=_\-]{200,}")
 # operação: {campo: os tamanhos em que esse campo é cortado antes de ir ao banco}. O campo que sai com um deles pode ter perdido o fim de um CPF, e o
-# banco não guarda o resto. O título do processo e a descrição do catálogo ficam de fora: o fim deles é a medida ou o código do produto
+# banco não guarda o resto. Desde contato/corte_na_gravacao.py o corte novo já não deixa isso, e a lista vale para o que foi gravado antes. O título do processo e a descrição do catálogo ficam de fora: o fim deles é a medida ou o código do produto
 _PARTE = {"titulo": (160, 300), "motivo": (300,), "texto": (1_500_000,)}
 _DOCUMENTO = {"titulo": (120,), "motivo": (300,)}
 CORTES_GUARDADOS: dict[str, dict[str, tuple[int, ...]]] = {
@@ -46,6 +46,7 @@ CORTES_GUARDADOS: dict[str, dict[str, tuple[int, ...]]] = {
     # o pedido guardado perde o espaço do fim na gravação: o corte que cai num espaço deixa 499
     "compras_para_escolher.modelo": {**_PARTE, "texto_buscado": (499, 500)}, "partes_do_documento_da_compra.buscar": _PARTE,
     "documentos_da_compra.citacoes": {"linha": (400,)}, "leitura.pagina": {**_DOCUMENTO, "lista_motivo": (300,), "linha": (400,), "objeto": (2000,), "orgao": (200,), "unidade": (200,)},
+    "orgaos_do_cliente.duvidas": {"objeto": (600,)},
     "leitura_de_imagem.pendentes": _DOCUMENTO, "leitura_de_imagem.saidas": {**_DOCUMENTO, "motivo_da_saida": (300,)},
 }
 _COMECO_DE_CPF = re.compile(rf"(?<!\d)(?:\d{{3}}{ENTRE}(?:\d{{3}}{ENTRE}(?:\d{{3}}{ENTRE}\d?|\d{{0,2}})|\d{{0,2}})|\d{{1,2}}\s?)\Z")
