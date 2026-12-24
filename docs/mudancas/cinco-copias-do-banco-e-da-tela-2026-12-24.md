@@ -17,7 +17,7 @@
   8. **O caminho até a AWS:** ele fecha depois de uns 25 segundos sem pedido, e abrir de novo custa 0,37 s ao clique. O tela.js o abre com um pedido leve
      quando a pessoa volta a mexer o mouse ou o teclado, sem mexer no site.
   9. **Processador:** a função do banco passa de 1.024 para 1.769 MB, um processador inteiro. Na imagem da Lambda, no Mac, isso não mudou o tempo de uma busca na
-     cópia acordada, e a cópia que nasce ficou pronta em 22 ms em vez de 60.
+     cópia acordada. Na cópia que nasce, abrir a conexão e ler as compras caiu de 60 para 22 ms.
   10. **Aviso:** nenhum agendamento novo. O relógio do toque já está na conferência das 12:10, e os 5 toques recusados pela AWS terminam em erro e acendem o
      alarme que a função já tem.
 - Custo a mais: US$ 0,58 por mês pelas cópias e uns US$ 0,17 pela memória maior no uso de rotina, menos US$ 0,29 porque o toque do vetor segura a metade do
