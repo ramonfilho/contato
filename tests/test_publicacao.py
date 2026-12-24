@@ -218,8 +218,8 @@ def test_rodar_com_a_chave_confere_os_dias_fechados_depois_dos_dias_abertos(tmp_
                            banco=memoria)
     assert resultado["erros"] == []
     releitura = resultado["modalidades"][0]["releitura"]
-    # os 27 dias fechados sem compra custam 1 página cada, e o dia 03/12 custa 2
-    assert releitura["paginas"] == 29 and releitura["abaixo"] == [] and releitura["erro"] is None
+    # os 27 dias fechados sem compra custam 1 página cada, e o dia 03/12 custa 3 (a 1, a 2 e a 1 de novo)
+    assert releitura["paginas"] == 30 and releitura["abaixo"] == [] and releitura["erro"] is None
     assert memoria.leituras[("pncp", "compra/8", "2026-12-03")]["total_gravado"] == 60
     assert len(memoria.publicacoes) == 63
     assert len(memoria.leituras) == 31  # os 3 dias abertos e os 28 fechados
@@ -241,14 +241,14 @@ def test_releitura_anda_em_lotes_e_a_rodada_seguinte_continua_do_cursor(tmp_path
         return laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, publicador, agora, lambda: True, memoria)
 
     primeira = rodada(AGORA)
-    assert (primeira["dias"], primeira["paginas"], primeira["novos"]) == ([dia], 2, 100)
+    assert (primeira["dias"], primeira["paginas"], primeira["novos"]) == ([dia], 3, 100)
     assert primeira["abaixo"] == [dia] and primeira["alertas"] == []
     assert memoria.leituras[chave]["total_gravado"] == 100
     estado = arm.ler_json(armazem, arm.chave_releitura("publicacao", 8))
     assert estado["cursores"][dia]["pagina"] == 2 and dia not in estado["relidos"]
 
     segunda = rodada(AGORA + timedelta(minutes=15))
-    assert (segunda["paginas"], segunda["novos"], segunda["abaixo"]) == (2, 20, [])
+    assert (segunda["paginas"], segunda["novos"], segunda["abaixo"]) == (3, 20, [])
     assert memoria.leituras[chave]["total_gravado"] == 120
     estado = arm.ler_json(armazem, arm.chave_releitura("publicacao", 8))
     assert estado["cursores"] == {} and dia in estado["relidos"]
@@ -286,7 +286,7 @@ def test_dia_que_continua_abaixo_dois_dias_depois_vira_um_alerta_por_dia(tmp_pat
     assert (segunda["paginas"], segunda["alertas"]) == (0, []) and len(publicador.entradas) == 1
 
     terceira = rodada(AGORA + timedelta(hours=25))  # um dia depois o laço relê e avisa de novo
-    assert (terceira["paginas"], terceira["alertas"]) == (2, [dia]) and len(publicador.entradas) == 2
+    assert (terceira["paginas"], terceira["alertas"]) == (3, [dia]) and len(publicador.entradas) == 2
 
 
 def test_pncp_fora_no_meio_da_releitura_para_a_releitura_e_a_rodada_termina_sem_erro(tmp_path):
