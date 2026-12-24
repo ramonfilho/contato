@@ -23,8 +23,8 @@ Saída: {"atualizado_em" (a hora da última cópia boa dos contratos, ou nulo), 
 Quando a cópia da noite falha, a tabela fica como estava, porque a cópia grava tudo ou nada: a aba responde com os contratos da última
 cópia boa, com a data dela na página, e o contrato novo aparece na próxima que terminar.
 
-Fora desta peça (parte 2 do item 4.3, que espera decisão): os contratos da mesma empresa em outros órgãos, que moram no banco
-da captação.
+A parte 2 do item (Decisão 205, 23/12/2026): empresa() devolve o nome da empresa e os órgãos que a lista daqui já mostra, para a tela pedir
+os contratos dela em outros órgãos, que moram no banco da captação (contato/contratos_da_empresa.py).
 """
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ import re
 from typing import Any
 
 from contato import acesso_do_piloto, busca_do_piloto, compras_contratos, db
+from contato.cpf_no_texto import NOME_LIMPO, nomes_limpos, sem_cpf
 
 POR_PAGINA = 25
 ORDENS = ("nome", "valor", "contratos")
@@ -40,13 +41,12 @@ TAMANHO_MAXIMO_DA_BUSCA = 80
 CNPJ_DE_EMPRESA = "^[0-9]{14}$"
 
 _BASE = "k.absorvido_por_fonte IS NULL AND k.fornecedor_cnpj ~ '" + CNPJ_DE_EMPRESA + "'"
-# O nome da empresa sem o CPF: a razão social do microempreendedor costuma terminar com o CPF do dono (14 contratos na cópia de 18/12/2026).
-_NOME = r"regexp_replace(k.fornecedor, '(^|[^0-9])[0-9]{3}[.]?[0-9]{3}[.]?[0-9]{3}-?[0-9]{2}($|[^0-9])', '\1\2', 'g')"
+# O nome da empresa sem o CPF do dono (contato/cpf_no_texto.py).
+_NOME = NOME_LIMPO
 _NOME_MAIS_USADO = f"mode() WITHIN GROUP (ORDER BY {_NOME})"
 _ORDEM = {"nome": f"lower({_NOME_MAIS_USADO}), k.fornecedor_cnpj",
           "valor": f"COALESCE(sum(k.valor), 0) DESC, lower({_NOME_MAIS_USADO}), k.fornecedor_cnpj",
           "contratos": f"count(*) DESC, lower({_NOME_MAIS_USADO}), k.fornecedor_cnpj"}
-_CPF_NO_TEXTO = re.compile(r"(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)")
 
 
 class PedidoInvalido(ValueError):
@@ -70,19 +70,6 @@ def conferir(q: Any, ordem: Any, pagina: Any) -> tuple[str, str, int]:
     return texto, ordem, pagina
 
 
-def _e_cpf(digitos: str) -> bool:
-    """Os dois últimos dígitos conferem com os nove primeiros (telefone e número de processo de 11 dígitos quase nunca conferem)."""
-    for n in (9, 10):
-        resto = sum(int(d) * peso for d, peso in zip(digitos[:n], range(n + 1, 1, -1), strict=True)) * 10 % 11 % 10
-        if resto != int(digitos[n]):
-            return False
-    return True
-
-
-def _sem_cpf(texto: str) -> str:
-    return _CPF_NO_TEXTO.sub(lambda m: "[CPF oculto]" if _e_cpf(re.sub(r"\D", "", m.group())) else m.group(), texto)
-
-
 def _so_http(url: Any) -> str | None:
     return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
 
@@ -102,7 +89,7 @@ def listar(con: db.Conexao, usuario_id: int, q: Any = None, ordem: Any = None, p
     # o cadastro inteiro, para o nome da secretaria sair igual para todo usuário
     secretarias = [{"nome": s["nome"], "apelidos": json.loads(s["apelidos"] or "[]")}
                    for s in con.execute("SELECT nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
-    parametros: dict[str, Any] = {}
+    parametros: dict[str, Any] = {"nomes_limpos": nomes_limpos(con)}
     r = con.execute(
         f"SELECT count(DISTINCT k.fornecedor_cnpj) FILTER (WHERE {_BASE}) AS empresas, count(*) FILTER (WHERE {_BASE}) AS contratos, "
         f"COALESCE(sum(k.valor) FILTER (WHERE {_BASE}), 0) AS valor, count(*) FILTER (WHERE k.absorvido_por_fonte IS NOT NULL) AS copias, "
@@ -146,10 +133,27 @@ def listar(con: db.Conexao, usuario_id: int, q: Any = None, ordem: Any = None, p
             {"cnpjs": list(por_cnpj)}).fetchall()
         for c in contratos:
             por_cnpj[c["fornecedor_cnpj"]]["itens"].append({
-                "numero": c["chave_origem"], "fonte": c["fonte"], "objeto": _sem_cpf(c["objeto"] or "(sem objeto)"),
+                "numero": c["chave_origem"], "fonte": c["fonte"], "objeto": sem_cpf(c["objeto"] or "(sem objeto)"),
                 "secretaria": busca_do_piloto._nome_no_cadastro(" ".join((c["secretaria"] or "").split()) or None, secretarias),
                 "valor": c["valor"], "assinado_em": c["assinada_em"],
                 "vigencia_fim": c["fim_da_vigencia_corrigido"] or c["vigencia_fim"], "situacao": c["situacao"],
                 "cancelada": bool(c["cancelada"]), "rescindido": bool(c["rescindido"]), "aditivos": c["aditivos"],
                 "link": _primeiro_link(c["links"])})
     return {"atualizado_em": compras_contratos.ultima_copia(con), "resumo": resumo, "total": total, "pagina": pagina, "paginas": paginas, "empresas": empresas}
+
+
+def empresa(con: db.Conexao, usuario_id: int, cnpj: Any, ibge: str) -> dict:
+    """O que a tela precisa para pedir os contratos da empresa em outros órgãos: o nome e os órgãos que ficam fora do pedido, porque os
+    contratos deles já estão na lista daqui. Só responde por empresa que está na aba. Só lê."""
+    if not isinstance(cnpj, str) or not re.fullmatch(CNPJ_DE_EMPRESA, cnpj):
+        raise PedidoInvalido("cnpj tem de ser um texto de 14 dígitos")
+    if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    linha = con.execute(f"SELECT {_NOME_MAIS_USADO} AS nome, count(*) AS contratos FROM contrato_do_cliente k "
+                        f"WHERE {_BASE} AND k.fornecedor_cnpj = %(cnpj)s", {"cnpj": cnpj, "nomes_limpos": nomes_limpos(con)}).fetchone()
+    if not linha["contratos"]:
+        return {"achou": False}
+    orgaos = [o["cnpj"] for o in con.execute(
+        "SELECT DISTINCT cnpj_orgao AS cnpj FROM contrato_do_cliente WHERE cnpj_orgao ~ '^[0-9]{14}$' "
+        "UNION SELECT cnpj FROM orgao_do_cliente WHERE situacao = 'incluido' ORDER BY 1").fetchall()]
+    return {"achou": True, "cnpj": cnpj, "nome": " ".join((linha["nome"] or "").split()) or "(sem nome)", "orgaos": orgaos, "ibge": ibge}
