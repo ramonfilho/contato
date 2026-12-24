@@ -83,7 +83,9 @@ VARIAVEL_RESERVA, LUGARES_DA_NOTA = "CONTATO_ENTREGA_RESERVA_8", 8
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
-TEMPO_DO_MODELO_S = 15.0          # com 30 compras a resposta mais longa de 1.107 levou uns 8,4 s, e o limite geral é 8. A página espera 25 s
+TEMPO_DO_MODELO_S = 15.0          # com 30 compras a resposta mais longa de 1.107 levou uns 8,4 s, e o limite geral é 8
+PRAZO_DO_PEDIDO_S = 18.0          # do começo do pedido ao fim do modelo. A página para aos 19,5 s, e no estouro ela ainda recebe as 3 da busca
+MAX_TOKENS_DE_FORA = 3000         # a resposta mais longa de 1.107, com 20 e 30 compras, teve 2.080 tokens. O limite geral é 1.000
 TAMANHO_DO_OBJETO = (3, 2000)
 CIDADE_DO_CLIENTE = ("contagem", "MG")
 EDITAL = "edital"
@@ -357,6 +359,16 @@ def _confere_o_documento(documento: Any) -> None:
         raise EntradaInvalida(f"documento tem de ser um de {sorted(DOCUMENTOS)}")
 
 
+def _voto_no_prazo(objeto: str, numeradas: list[dict[str, Any]], sobra: Callable[[], float]) -> dict[str, Any]:
+    """As 3 respostas do modelo, no menor tempo entre TEMPO_DO_MODELO_S e o que sobra do pedido depois da busca e da leitura da chave."""
+    chave = juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, ""))
+    prazo = min(TEMPO_DO_MODELO_S, sobra())
+    if prazo <= 0:
+        raise juiz.ErroDoJuiz("a busca gastou o prazo do pedido")
+    return juiz.julgar_por_maioria(objeto, numeradas, chave, com_parecida=False, prazo_s=prazo,
+                                   chamada=lambda chave, corpo: juiz.chamar(chave, {**corpo, "max_tokens": MAX_TOKENS_DE_FORA}, tempo=prazo))
+
+
 def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any = False, *, buscar: Buscar | None = None,
             julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None,
             regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter,
@@ -399,9 +411,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     numeradas = [{"numero": i, "chave_compra": c["chave"], "objeto": c["objeto"]} for i, c in enumerate(primeiras, 1)]
     t = relogio()
     try:
-        decisao = julgar(objeto, numeradas) if julgar else juiz.julgar_por_maioria(
-            objeto, numeradas, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")), com_parecida=False,
-            chamada=lambda chave, corpo: juiz.chamar(chave, corpo, tempo=TEMPO_DO_MODELO_S))
+        decisao = julgar(objeto, numeradas) if julgar else _voto_no_prazo(objeto, numeradas, lambda: PRAZO_DO_PEDIDO_S - (relogio() - inicio))
     except juiz.ErroDoJuiz as erro:
         tempos["juiz"] = (relogio() - t) * 1000
         return fecha("juiz_falhou", motivo=str(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])

@@ -56,7 +56,7 @@ OP_DE_FORA = "edital_de_fora.sugerir"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 # a função dos outros órgãos recebe uma modalidade: qualquer uma das licitações dá no mesmo, porque elas servem entre si (Decisão 143)
 FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dispensa", "credenciamento": "credenciamento"}
-TEMPO_DA_BUSCA_DE_FORA_S = 25.0          # a função da tela para aos 30 s
+TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
 QUANTAS = 3
 PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
 PRAZO_MINIMO_DO_MODELO_S = 1.0

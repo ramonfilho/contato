@@ -46,9 +46,7 @@ NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra pa
 # O pedido é uma frase curta e o número, mas o modelo às vezes escreve parágrafos: em 164 respostas de 23/12/2026 a mediana foi de 103 tokens com
 # SISTEMA e 144 com SISTEMA_COM_PARECIDA, e a maior teve 407. Com o limite de 300 essas vinham cortadas, sem a última linha, e viravam falha. A
 # pergunta fica como foi calibrada, porque trocar a frase muda as escolhas. Só se paga o que o modelo escreve, e não o limite.
-# Com 20 e 30 compras, em 1.107 respostas de 23/12/2026, a mais longa teve 2.080 tokens e 2 passaram de 1.000. No ar, 1 em 123 foi cortada em 1.000.
-# Daí o limite de 3.000. A resposta que passa de TEMPO_DA_CHAMADA_S ainda se perde, e aí valem as outras duas de julgar_por_maioria.
-MAX_TOKENS = 3000
+MAX_TOKENS = 1000
 VOTOS = 3                       # Decisão 182 (Ramon, 23/12/2026: "Cento e oitenta e dois, pode ser."): 3 respostas, e vale a maioria
 TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 30 s para tudo
 SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "
@@ -211,11 +209,12 @@ def _maioria_de_duas(votos: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str,
-                       chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True) -> dict[str, Any]:
+                       chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None) -> dict[str, Any]:
     """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
     lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
     que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
-    Sem `com_parecida` a pergunta é a de duas respostas (busca em outros órgãos), e saem "escolha", "numero", "resposta" e "votos"."""
+    Sem `com_parecida` a pergunta é a de duas respostas (busca em outros órgãos), e saem "escolha", "numero", "resposta" e "votos".
+    Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
     if not candidatas:
         raise ErroDoJuiz("sem candidatas")
     inicio = time.perf_counter()
@@ -223,7 +222,7 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
     erro: ErroDoJuiz | None = None
     fila = ThreadPoolExecutor(VOTOS)
     try:
-        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=com_parecida) for _ in range(VOTOS)]):
+        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=com_parecida) for _ in range(VOTOS)], timeout=prazo_s):
             try:
                 votos.append(pronta.result())
             except ErroDoJuiz as falha:
@@ -231,6 +230,8 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
                 continue
             if Counter((v.get("veredito"), v["escolha"] or v.get("parecida")) for v in votos).most_common(1)[0][1] * 2 > VOTOS:
                 break
+    except TimeoutError:
+        erro = ErroDoJuiz("o modelo passou do prazo")
     finally:
         fila.shutdown(wait=False)
     if not votos:
