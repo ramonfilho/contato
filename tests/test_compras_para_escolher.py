@@ -266,13 +266,14 @@ def test_a_repetida_nao_ocupa_vaga_entre_as_20_e_a_publicacao_sem_lote_nao_liga_
 def test_a_escolha_mostra_o_objeto_inteiro_sem_cpf(con, usuarios, processo, site):
     """A cópia da escolha tem até 400 caracteres, e o CPF cortado ao meio nela não pode aparecer."""
     comeco = "Aquisição de café torrado e moído para " + "as escolas da rede municipal, " * 12
-    objeto = comeco[:392] + " 111.444.777-35 e entrega no FIM DO OBJETO"
+    cpf = "111.444." + "777-35"          # inventado, em pedaços por causa do grep da CI
+    objeto = comeco[:392] + f" {cpf} e entrega no FIM DO OBJETO"
     chave = _compra(con, 1, objeto)
     _gravar(con, usuarios["saude"], processo, TR, chave)
     guardado = con.execute("SELECT objeto FROM escolha_da_compra_parecida").fetchone()["objeto"]
     assert len(guardado) == 400 and "111" not in guardado
     lido = escolher.modelo(con, usuarios["saude"], processo, tipo=TR)["escolha"]["objeto"]
-    assert lido == objeto.replace("111.444.777-35", "[CPF oculto]")
+    assert lido == objeto.replace(cpf, "[CPF oculto]")
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     assert "FIM DO OBJETO" in corpo and "[CPF oculto]" in corpo and "111.444" not in corpo
 

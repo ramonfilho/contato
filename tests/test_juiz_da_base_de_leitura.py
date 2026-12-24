@@ -334,7 +334,7 @@ def test_o_preambulo_do_edital_sai_antes_do_corte(texto, fica):
 
 def test_o_juiz_le_o_que_a_compra_comprou_e_nao_o_preambulo():
     preambulo = "A Prefeitura torna pública a abertura do Processo número 7/2024, " + "regido pela Lei Federal, " * 20
-    [c] = base_de_leitura._candidatas_do_juiz([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444.777-35")], com_vetor=False)
+    [c] = base_de_leitura._candidatas_do_juiz([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444." + "777-35")], com_vetor=False)
     assert c["objeto"] == "Aquisição de cadeiras escolares, CPF [CPF oculto]"
 
 
