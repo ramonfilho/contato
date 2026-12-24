@@ -961,6 +961,18 @@ def test_a_passada_em_que_o_total_subiu_nao_fecha_o_dia_sozinha(tmp_path):
         assert _faltam(fonte, _do_bruto(tmp_path / str(caso)), "dataAtualizacaoGlobal") == [], f"caso {caso}"
 
 
+def test_sem_tempo_para_a_segunda_pergunta_a_leitura_nao_fecha_nem_pula_nada():
+    # A página de contratos leva até 119 s, e o pedido a mais (a prova da lista vazia, a página anterior relida) só sai com tempo.
+    hoje = date(2026, 11, 20)
+    vazia = laco.ler_novos(cliente_de(FonteFalsa([])), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True, fecha=hoje, tem_tempo=lambda: False)
+    assert (vazia["fim"], vazia["novos"], vazia["paginas"]) == (False, [], 1)
+    fonte = FonteQueAnda([compra(n) for n in range(2100)], lambda f: f.itens.pop(3) if len(f.urls) == 2 else None)
+    lido = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True, fecha=hoje, tem_tempo=lambda: len(fonte.urls) < 3)
+    assert (lido["cursor"]["pagina"], len(lido["novos"]), lido["fim"]) == (2, 1000, False)
+    resto = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, lido["cursor"], parcial=True, fecha=hoje)
+    assert resto["fim"] and resto["faltam"] == 0 and _faltam(fonte, lido["novos"] + resto["novos"], "dataPublicacaoPncp") == []
+
+
 def test_das_10h_em_diante_o_dia_aberto_e_erro_com_a_falta_e_o_motivo_e_o_que_sai_da_janela_tambem(tmp_path):
     fonte, armazem = FonteQueRepete([compra(n) for n in range(230)], pagina=3, vezes=99), arm.ArmazemPasta(tmp_path)
 

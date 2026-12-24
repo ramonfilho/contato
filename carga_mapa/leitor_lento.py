@@ -274,6 +274,9 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
         if lido["total"] is None:
             resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()}, que já tinha contrato lido"
             break
+        if not lido["fim"] and not lido["novos"] and not lido["cursor"].get("vistos"):
+            resumo["parou_por"] = "o tempo da rodada"  # acabou antes da prova da lista vazia
+            break
         if lido["vazia"] == "sem prova":  # nem o mês seguinte trouxe contrato: é o Portal que falhou, e a rodada seguinte pergunta de novo
             resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()} e nos 30 dias seguintes"
             break

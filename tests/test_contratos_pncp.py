@@ -283,6 +283,7 @@ def test_achado_a5_a_lista_de_contratos_que_vem_vazia_ate_no_mes_nunca_da_o_dia_
     fonte = FonteFalsa([])
     memoria, rodadas = _le_ate_completar(fonte, tmp_path)
     assert len(rodadas) == 3 and ("pncp", "contrato", DIA) not in memoria.leituras
+    assert [rodada["abaixo"] for rodada in rodadas] == [[DIA]] * 3  # e ele aparece na lista do que falta
 
 
 @pytest.mark.parametrize("sai", [3, 900])  # um contrato já lido e um que ainda não foi lido

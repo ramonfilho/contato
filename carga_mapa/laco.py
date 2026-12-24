@@ -282,6 +282,8 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
             pagina = pede(numero)
     if not pagina.itens:
         if fecha:
+            if not tem_tempo():
+                return lido  # sem tempo para a outra pergunta, o dia fica como estava
             lido["paginas"] += 1
             mostra = _mostra_o_dia(cliente, rota, dia, modalidade, uf, fecha)
             if mostra:
@@ -315,8 +317,8 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
         try:
             if so_sobe:
                 antes, achadas = registros, {topo: pede(topo)}
-                if registros < antes:
-                    achadas[topo - 1] = pede(topo - 1)
+                if registros < antes:  # sem tempo para a anterior, esta não vale, e a leitura seguinte recomeça da anterior
+                    achadas = {**achadas, topo - 1: pede(topo - 1)} if tem_tempo() else None
             else:
                 achadas = desce(topo, base)
         except pncp.FonteFora as fora:
@@ -626,9 +628,12 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 resumo["paginas"] += lido["paginas"]
                 if lido["total"] is None:
                     break  # o PNCP devolveu página vazia para um dia que tinha itens: a rodada seguinte tenta de novo
-                if lido["vazia"] == "sem prova" and (lista.contratos or not _vazia_ha_horas(
-                        estado["vazios"].setdefault(iso, agora.isoformat(timespec="seconds")), agora)):
-                    break  # outra rodada pergunta de novo, e o dia fica sem linha no registro até lá
+                if not lido["fim"] and not lido["novos"] and not lido["cursor"].get("vistos"):
+                    break  # o tempo acabou antes da prova da lista vazia
+                if lido["vazia"] == "sem prova":
+                    desde = estado["vazios"].setdefault(iso, agora.isoformat(timespec="seconds"))
+                    if lista.contratos or not _vazia_ha_horas(desde, agora):
+                        break  # outra rodada pergunta de novo, e o dia fica sem linha no registro até lá
                 estado["vazios"].pop(iso, None)
                 resumo["novos"] += len(lido["novos"])
                 if iso not in resumo["dias"]:
@@ -667,6 +672,8 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     for data, iso in zip(fechados, isos):
         linha = registro.get(iso)
         if linha is None:
+            if iso in estado["vazios"]:
+                resumo["abaixo"].append(iso)  # veio vazio sem prova, e fica na lista do que falta
             continue  # o dia ainda não foi conferido
         if completo(linha) and iso not in estado["faltam"]:
             estado["alertados"].pop(iso, None)
