@@ -5,6 +5,7 @@ nova que nascer sem a regra reprova aqui, e a exceção nova só passa quando en
 from __future__ import annotations
 
 import ast
+import importlib
 import json
 import re
 import time
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from contato import busca_do_piloto, classificador_das_decisoes, conferencia_dos_numeros, db, entrega_do_edital_de_fora, nuvem, numeros_em_duvida, porta_do_cpf, processo_da_compra, vetor_de_sentido
+from contato import busca_do_piloto, classificador_das_decisoes, conferencia_dos_numeros, db, documentos_da_compra, entrega_do_edital_de_fora, nuvem, numeros_em_duvida, porta_do_cpf, processo_da_compra, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -415,3 +416,74 @@ def test_o_fim_do_texto_so_some_no_campo_que_o_banco_corta():
             r = resposta_sem_cpf({c: texto for c in ("titulo", "nome", "descricao", "objeto", "linha", "orgao", "trecho")}, op)
             assert {c for c, v in r.items() if v != texto} == {c for c in r if n in cortes.get(c, ())}, (op, n)
     assert not any(op.startswith(("processo.", "acesso.", "pedido.", "catalogo.")) for op in porta_do_cpf.CORTES_GUARDADOS)
+
+
+@pytest.mark.parametrize("tamanho", [499, 500])
+def test_o_pedido_guardado_cortado_nao_mostra_o_comeco_do_cpf_ao_redator(tamanho):
+    """O corte em 500 que cai num espaço deixa 499, porque a gravação tira o espaço do fim."""
+    for texto in _cortados(tamanho):
+        escolha = {"texto_buscado": texto[:tamanho]}
+        r = resposta_sem_cpf({"tipo": TR, "situacao": "escolhida", "escolha": escolha, "partes": []}, "compras_para_escolher.modelo")
+        _sem_pedaco(r["escolha"]["texto_buscado"])
+        assert resposta_sem_cpf({"estado": {"escolha": escolha}}, "compras_para_escolher.pedido")["estado"]["escolha"] == escolha      # a caixa dele
+
+
+# ---------- todo corte de texto que vai ao banco, e por onde o campo sai
+
+LIMPO = "a regra passa antes do corte"
+NADA = "não é texto de documento nem de pessoa"
+BASE, MODELO, PARTES, PAGINA = "base_de_leitura.buscar", "compras_para_escolher.modelo", "partes_do_documento_da_compra.buscar", "leitura.pagina"
+IMAGEM = ("leitura_de_imagem.pendentes", "leitura_de_imagem.saidas")
+TITULO_DA_PARTE = [(BASE, "titulo_da_parte"), (MODELO, "titulo"), (PARTES, "titulo")]
+# (arquivo, corte): as saídas que devolvem o campo cortado, ou por que ele não precisa delas
+GRAVAM_CORTADO = {
+    ("documentos_da_compra", "MAXIMO_DO_TITULO"): [(BASE, "titulo_do_documento"), (PAGINA, "titulo"), *((op, "titulo") for op in IMAGEM)],
+    ("documentos_da_compra", "MAXIMO_DO_MOTIVO"): [(PAGINA, "motivo"), (PAGINA, "lista_motivo")],
+    ("documentos_da_compra", "400"): [("documentos_da_compra.citacoes", "linha"), (PAGINA, "linha")],
+    ("referencia_ao_plano", "MAXIMO_DA_LINHA"): [("documentos_da_compra.citacoes", "linha"), (PAGINA, "linha")],
+    ("documentos_da_compra", "MAXIMO_DO_TEXTO"): "o texto inteiro só sai na segunda leitura da imagem, que está em FORA. A busca mostra um pedaço dele",
+    ("leitura_de_imagem", "MAXIMO_DO_TEXTO"): "é o mesmo texto de documentos_da_compra",
+    ("partes_no_banco", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE, ("partes_do_documento_da_compra", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE,
+    ("partes_no_banco", "MAXIMO_DO_MOTIVO"): [(PARTES, "motivo")], ("partes_no_banco", "MAXIMO_DO_TEXTO_DA_PARTE"): [(MODELO, "texto"), (PARTES, "texto")],
+    ("compra_de_fora", "MAXIMO_DO_OBJETO"): [(BASE, "objeto"), (PAGINA, "objeto")],
+    ("compra_de_fora", "200"): [(op, campo) for op in (BASE, PAGINA) for campo in ("orgao", "unidade")],
+    ("tela_compras_parecidas", "TAMANHO_DO_TEXTO"): [(MODELO, "texto_buscado")],
+    ("documentos_da_compra", "120"): LIMPO, ("compras_para_escolher", "400"): LIMPO, ("compras_para_escolher", "200"): LIMPO,
+    ("compras_para_escolher", "TAMANHO_DO_COMECO"): LIMPO, ("orgaos_do_cliente", "160"): LIMPO, ("fila_da_leitura_de_imagem", "MAXIMO_DO_RESULTADO"): LIMPO,
+    ("tela_compras_parecidas", "200"): LIMPO, ("tela_compras_parecidas", "80"): LIMPO, ("tela_compras_parecidas", "160"): LIMPO,
+    ("orgaos_do_cliente", "TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
+    ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",
+    ("processo_da_compra", "TAMANHO_DO_TITULO"): "o fim do título é a medida ou o código do produto do catálogo",
+    ("processo_da_compra", "TAMANHO_DO_TITULO - 20"): "o mesmo título",
+    ("documentos_da_compra", "80"): NADA, ("documentos_da_compra", "64"): NADA, ("documentos_da_compra", "60"): NADA, ("partes_no_banco", "MAXIMO_DA_VERSAO"): NADA,
+    ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): NADA, ("compra_de_fora", "80"): NADA, ("compra_de_fora", "120"): NADA, ("compra_de_fora", "300"): NADA,
+    ("fila_da_leitura_de_imagem", "60"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA,
+    ("partes_do_documento_da_compra", "60"): LIMPO, ("leitura_de_imagem", "300"): LIMPO, ("leitura_de_imagem", "120"): LIMPO,
+}
+
+
+def _cortes_do_codigo() -> set[tuple[str, str]]:
+    """Cada [:N] e cada _texto(..., N) dos arquivos que gravam texto, com N de 60 para cima ou uma constante de tamanho."""
+    achados = set()
+    for nome in {arquivo for arquivo, _ in GRAVAM_CORTADO}:
+        for n in ast.walk(ast.parse((RAIZ / f"contato/{nome}.py").read_text(encoding="utf-8"))):
+            corte = None
+            if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Slice) and n.slice.lower is None:
+                corte = n.slice.upper
+            elif isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("_texto", "_texto_ou_nulo", "corta_sem_cpf") and len(n.args) > 1:
+                corte = n.args[-1]
+            if isinstance(corte, ast.Constant) and isinstance(corte.value, int) and corte.value >= 60 or corte is not None and re.match("MAXIMO|TAMANHO|CORTE", ast.unparse(corte)):
+                achados.add((nome, ast.unparse(corte)))
+    return achados
+
+
+def test_todo_corte_que_vai_ao_banco_esta_na_porta():
+    """O corte novo reprova até entrar na lista, e a lista exige a operação, o campo e o tamanho em CORTES_GUARDADOS."""
+    assert _cortes_do_codigo() == set(GRAVAM_CORTADO)
+    for (arquivo, corte), saidas in GRAVAM_CORTADO.items():
+        if isinstance(saidas, str):
+            continue
+        tamanho = int(corte) if corte.isdigit() else getattr(importlib.import_module(f"contato.{arquivo}"), corte)
+        for op, campo in saidas:
+            assert op in compras_banco.OPERACOES and tamanho in porta_do_cpf.CORTES_GUARDADOS[op].get(campo, ()), (arquivo, corte, op, campo)
+    assert busca_do_piloto.TAMANHO_DO_TITULO_GUARDADO == documentos_da_compra.MAXIMO_DO_TITULO

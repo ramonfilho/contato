@@ -42,9 +42,10 @@ _E_CODIGO = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3
 _PARTE = {"titulo": (160, 300), "motivo": (300,), "texto": (1_500_000,)}
 _DOCUMENTO = {"titulo": (120,), "motivo": (300,)}
 CORTES_GUARDADOS: dict[str, dict[str, tuple[int, ...]]] = {
-    "base_de_leitura.buscar": {"titulo_do_documento": (120,), "titulo_da_parte": (160, 300), "objeto": (2000,)},
-    "compras_para_escolher.modelo": _PARTE, "partes_do_documento_da_compra.buscar": _PARTE,
-    "documentos_da_compra.citacoes": {"linha": (400,)}, "leitura.pagina": {**_DOCUMENTO, "linha": (400,), "objeto": (2000,)},
+    "base_de_leitura.buscar": {"titulo_do_documento": (120,), "titulo_da_parte": (160, 300), "objeto": (2000,), "orgao": (200,), "unidade": (200,)},
+    # o pedido guardado perde o espaço do fim na gravação: o corte que cai num espaço deixa 499
+    "compras_para_escolher.modelo": {**_PARTE, "texto_buscado": (499, 500)}, "partes_do_documento_da_compra.buscar": _PARTE,
+    "documentos_da_compra.citacoes": {"linha": (400,)}, "leitura.pagina": {**_DOCUMENTO, "lista_motivo": (300,), "linha": (400,), "objeto": (2000,), "orgao": (200,), "unidade": (200,)},
     "leitura_de_imagem.pendentes": _DOCUMENTO, "leitura_de_imagem.saidas": {**_DOCUMENTO, "motivo_da_saida": (300,)},
 }
 _COMECO_DE_CPF = re.compile(rf"(?<!\d)(?:\d{{3}}{ENTRE}(?:\d{{3}}{ENTRE}(?:\d{{3}}{ENTRE}\d?|\d{{0,2}})|\d{{0,2}})|\d{{1,2}}\s?)\Z")
