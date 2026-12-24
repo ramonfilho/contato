@@ -5,6 +5,7 @@ par entra pela lista PARES, que cada teste troca. O contrato suspeito de produto
 """
 from __future__ import annotations
 
+import datetime as dt
 import inspect
 
 import pytest
@@ -571,6 +572,30 @@ def test_o_relogio_procura_de_novo_a_copia_que_chega_a_outra_fonte_dias_depois(c
                                "c1-sem-copia": ("fonte_c", B, "nao_tem", None, None),
                                "c2-novo": ("fonte_c", B, "nao_tem", None, None)}
     assert banco.executar(con, OP, {})["comparadas"] == 0  # a hora nova tira o contrato da fila por mais um dia
+
+
+def test_a_procura_de_novo_comeca_pelo_resultado_mais_antigo_e_a_fila_inteira_passa(con):
+    """Uma chamada por noite com a fila maior que a fatia: na ordem da chave, os últimos contratos nunca voltariam."""
+    tabela = contrato_entre_fontes.TABELA
+    for n in range(1, 6):
+        contrato(con, A, f"a{n}", valor=1000.0 * n, suspeito=True)
+    contrato(con, A, "a0-resto", valor=9.0)  # sem produto nosso: nunca entra
+    assert banco.executar(con, OP, {})["nao_tem"] == 5
+
+    def horas() -> dict:
+        return {linha["chave_origem"]: linha["comparado_em"]
+                for linha in con.execute(f"SELECT chave_origem, comparado_em FROM {tabela}").fetchall()}
+
+    noites = []
+    for _ in range(3):
+        for chave, hora in horas().items():  # passam dois dias
+            antiga = (dt.datetime.fromisoformat(hora) - dt.timedelta(days=2)).isoformat(timespec="seconds")
+            with db.escrever(con):
+                con.execute(f"UPDATE {tabela} SET comparado_em = %s WHERE chave_origem = %s", (antiga, chave))
+        antes = horas()
+        assert banco.executar(con, OP, {"limite": 2})["comparadas"] == 2
+        noites.append(sorted(chave for chave, hora in horas().items() if hora != antes[chave]))
+    assert noites == [["a1", "a2"], ["a3", "a4"], ["a1", "a5"]]
 
 
 def test_a_gravacao_da_carga_nao_troca_o_resultado_novo_pelo_antigo_da_tabela_do_arquivo(banco_url):

@@ -10,8 +10,8 @@
 # mais o comparador que morava no leitor do Tribunal. O recurso e as variáveis guardam o nome antigo, para o relógio
 # que já existe na nuvem não ser apagado e criado de novo.
 #
-# Entrada: o relógio, no ritmo var.ritmo_comparacao_tce_mg (aos 14, 29, 44 e 59 minutos de cada hora, menos na hora das
-# 06:00). O que acontece: o EventBridge Scheduler
+# Entrada: o relógio, no ritmo var.ritmo_comparacao_tce_mg (uma vez por noite, às 23:44, antes da
+# cópia noturna do piloto de compras das 23:50, desde 23/12/2026). O que acontece: o EventBridge Scheduler
 # chama a Lambda banco (var.funcao_banco) pelo papel do relógio (laco.tf, que ganha a permissão de chamar essa função),
 # com a operação contratos.comparar_entre_fontes, o limite var.limite_comparacao_tce_mg e mais nada. Sem par e sem
 # posição, a operação passa por todos os pares da lista de pares e pega só os contratos suspeitos de produto nosso (os

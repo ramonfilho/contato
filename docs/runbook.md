@@ -816,13 +816,14 @@ O contrato que perde a ligação volta para a fila da leitura pelo modelo, porqu
 
 ### Conferir que o relógio da comparação disparou sozinho
 
-1. A regra é a `carga-mapa-comparacao-tce-mg`, no EventBridge Scheduler (grupo `default`), aos 14, 29, 44 e 59 minutos de
-   cada hora na hora de Brasília, menos na hora das 06:00.
+1. A regra é a `carga-mapa-comparacao-tce-mg`, no EventBridge Scheduler (grupo `default`), uma vez por noite, às 23:44
+   na hora de Brasília, desde 23/12/2026. A cópia noturna do piloto roda às 23:50 e copia as ligações que ela gravou.
 2. O log é o grupo `/aws/lambda/contato-venda-banco`. Cada chamada escreve uma linha que começa com
    `[contato-banco] contratos.comparar_entre_fontes: {"comparadas":`. Com erro, depois do nome da operação vem o texto do
    erro no lugar das contagens.
 3. Os campos a olhar são `comparadas` e `suspeitos_por_comparar`. Com a fila em dia o segundo vem em 0, e quando ele não
-   desce de uma chamada para a outra a fila está parada. O `comparadas` conta também os suspeitos procurados de novo,
+   desce de uma noite para a outra a fila está parada. Carga grande de uma fonte pode passar dos 500 por noite, e a
+   comparação à mão, na seção acima, esvazia a fila no mesmo dia. O `comparadas` conta também os suspeitos procurados de novo,
    que são os que saíram como `nao_tem` há mais de um dia (`DIAS_ATE_PROCURAR_DE_NOVO`, em
    `contato/comparacao_entre_fontes.py`), e por isso ele passa de 0 com a fila em dia.
 
@@ -895,6 +896,23 @@ python -m contato.tce_mg termos --perfil agentes --data-nova-depois-de 2036-12-3
    de 31/12/2036), que ficam como vieram.
 5. Trocar a regra da data que vale entre vários aditivos é trocar a constante `DATA_QUE_VALE_ENTRE_OS_ADITIVOS` e rodar
    o passo 3 de novo, que refaz a coluna de cada contrato.
+
+## Gravar as apostilas do tribunal
+
+Desde a migração 0033 (23/12/2026) a apostila é o terceiro tipo de termo da tabela `termo_do_contrato`. A carga de pasta
+nova já a manda com os outros termos. As apostilas dos arquivos que já entraram vão por este comando, depois da publicação
+e antes da carga das 21:00, com Contagem primeiro. O que ele não gravar, a primeira pasta nova grava:
+
+```bash
+~/.venvs/contato/bin/python -m contato.tce_mg apostilas ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD> --cidades 3118601 --perfil agentes
+~/.venvs/contato/bin/python -m contato.tce_mg termos --perfil agentes
+~/.venvs/contato/bin/python -m contato.tce_mg apostilas ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD> --perfil agentes
+```
+
+Com o arquivo de 17/12/2026, o primeiro comando envia e grava 1.367, e o segundo mostra 1.367 na linha do tipo `apostila`.
+Rodar o primeiro de novo grava 0. O terceiro é o estado inteiro: 150.052 apostilas em 301 lotes de 500, com 2 s entre
+eles. Ele para no lote que leva mais de 8 s ou que falha, e rodar de novo grava só o que falta. O comando não escreve em
+contrato nenhum. A consulta da data do último reajuste está em `docs/banco_de_dados.md`, na tabela `termo_do_contrato`.
 
 ## O contrato que só veio em aditivo
 

@@ -32,6 +32,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
+from contato.cpf_no_texto import FOLGA, cpf_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
@@ -89,7 +90,7 @@ def _vigente(v: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | Non
     linha = v.execute(
         "SELECT id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, objeto, orgao, texto_buscado, escolhida_em FROM escolha_da_compra_parecida "
         "WHERE processo_id = %s AND (vale_para = 'compra' OR tipo = %s) ORDER BY id DESC LIMIT 1", (processo_id, tipo)).fetchone()
-    return dict(linha) if linha else None
+    return {**linha, "objeto": sem_cpf(linha["objeto"])} if linha else None
 
 
 def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: str | None = None) -> dict[str, Any]:
@@ -197,10 +198,10 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
     documentos = _documentos(con, linhas)
     cadastro = _cadastro_de_secretarias(con, usuario.prefeitura_id)
-    comeco = {l["chave_compra"]: l["comeco"] for l in con.execute(
+    comeco = {l["chave_compra"]: cpf_com_bolinhas(l["comeco"])[:TAMANHO_DO_COMECO] for l in con.execute(
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
-        (TAMANHO_DO_COMECO, linhas, SEGURA, tipo)).fetchall()}
+        (TAMANHO_DO_COMECO + FOLGA, linhas, SEGURA, tipo)).fetchall()}
     # a busca já juntou as linhas de mesmo ano e mesmo objeto. Aqui a republicação com outro ano ou com o objeto redigitado entra na primeira dela.
     juntas: list[dict[str, Any]] = []
     for c in lista:
@@ -224,7 +225,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         f["publicacoes"] = len(c["linhas_da_mesma_compra"])
         dona = plano_pdf.no_cadastro(f["unidade"], cadastro)
         f.update(secretaria=_nome_da_secretaria(f["unidade"], dona), mesma_secretaria=bool(dona and dona["slug"] == secretaria))
-        saida.append({**c, "objeto_para_o_juiz": c["objeto"], **f, "documentos": juntos,
+        saida.append({**c, "objeto_para_o_juiz": c["objeto"], **f, "objeto": sem_cpf(f["objeto"]), "documentos": juntos,
                       "comeco": comeco.get(c["chave_compra"])})
     return {"tipo": tipo, "objeto": objeto, "candidatas": saida}
 

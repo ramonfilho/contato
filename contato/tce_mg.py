@@ -63,6 +63,10 @@ O que acontece:
    parou no meio continua de onde parou e a pasta antiga nunca troca o dado novo. O contrato que some do arquivo fica no
    banco, porque nenhuma carga apaga linha. O item 7 roda também nesse modo, com os termos dos contratos de outra
    chave comparados como os outros.
+9- a apostila (apostContrato.csv, 23/12/2026) é o terceiro tipo de termo do item 6, com a data, o tipo, o valor e a
+   descrição, e nunca muda o contrato. A carga a manda com os outros termos da cidade, e com so_o_que_mudou vai só a
+   nova e a diferente. As apostilas dos arquivos que já entraram vão pelo comando apostilas (carregar_apostilas), em
+   lotes com pausa, com as cidades pedidas primeiro.
 Saída: quantas linhas foram gravadas por lote e por cidade, e o resultado da comparação por contrato.
 
 Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função):
@@ -80,6 +84,9 @@ Linha de comando (no Mac, com o perfil agentes da AWS, que só chama a função)
     python -m contato.tce_mg carregar <origem> --so-termos [--anos 2022 ...] [--perfil agentes]
     python -m contato.tce_mg aditivos-sem-contrato <origem> [--cidades 3144409 ...] [--perfil agentes]
         Só o item 7, para a base em que os contratos e os termos do mesmo arquivo já entraram. A carga já o faz.
+    python -m contato.tce_mg apostilas <pasta ou s3://...> [--cidades 3118601] [--lote 500] [--pausa 2]
+        Grava as apostilas dos arquivos que ja entraram, de todos os anos, sem regravar contrato, aditivo nem rescisao.
+        Para no lote lento (mais de 8 s) ou na falha. Rodar de novo recomeca sem perder nada, e grava 0 no fim.
     python -m contato.tce_mg termos [--data-nova-depois-de 2036-12-31] [--perfil agentes]
     Todas aceitam --banco <url> para gravar direto num banco de teste, pelo mesmo código da Lambda (sem a nuvem).
 """
@@ -156,10 +163,11 @@ TIPOS_DO_ORGAO = ("prefeitura", "camara", "outro")
 # Os CSVs do zip de uma cidade que cada leitura abre, pelo nome curto. O orgaoResp, que traz pessoas, nunca entra. Os
 # itens do contrato (itemContrato, o maior arquivo) ficam fora, e os itens do aditivo só são lidos para o contrato que
 # não está no arquivo, porque ali eles são o único texto que diz o que foi contratado.
-CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", "contContrato", "orgao")
+APOSTILAS = "apostContrato"
+CSVS_DA_CARGA = ("contratos", "termoContrato", "resContrato", APOSTILAS, "contContrato", "orgao")
 CSVS_DOS_ORGAOS = ("orgao", "orgaoUnidade")  # o nome do órgão e o cadastro das unidades dele (as secretarias)
 CODIGO_DA_UNIDADE = 5  # o cadastro escreve cod_unidade com 5 dígitos, e o contrato com 4 ou 5 (1131 e 01131)
-CSVS_DOS_TERMOS = ("contratos", "termoContrato", "resContrato")
+CSVS_DOS_TERMOS = ("contratos", "termoContrato", "resContrato", APOSTILAS)
 ITENS_DO_ADITIVO = "itemTrmContrato"
 
 CAMPOS_TEXTO = ("codigo_do_orgao_na_cidade", "nome_do_orgao", "tipo_do_orgao_no_tribunal", "numero_do_contrato",
@@ -444,7 +452,7 @@ def montar_contratos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int, 
 def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int,
                   outra_chave: Mapping[str, str] | None = None) -> list[dict]:
     """Os termos de uma cidade, com os campos de termo_do_contrato.CAMPOS e a fonte deste leitor: um aditivo por linha
-    do termoContrato.csv e uma rescisão por linha do resContrato.csv. Todo termo entra, com ou sem o contrato dele no
+    do termoContrato.csv, uma rescisão por linha do resContrato.csv e uma apostila por linha do apostContrato.csv. Todo termo entra, com ou sem o contrato dele no
     mesmo zip, e com ou sem data. A data vai como veio, sem teto. O termo repetido fica com a última ocorrência, e a
     linha sem a chave do contrato (ou, no aditivo, sem a chave do aditivo) fica de fora. O texto livre do aditivo
     (dsc_alteracao) não vai no termo: quem lê é ler_aditivos_sem_contrato. A chave da rescisão junta o contrato, o
@@ -484,6 +492,21 @@ def montar_termos(csvs: Mapping[str, Sequence[Mapping[str, str]]], ano: int,
             "rescindido_em": dia,
             "ano_do_arquivo": ano,
         }
+    for apostila in csvs.get(APOSTILAS, []):
+        chave, contrato = apostila.get("seq_apostilamento", ""), apostila.get("seq_contrato", "")
+        if not _NUMERO.match(chave) or not _NUMERO.match(contrato):
+            continue
+        linhas[(termo_do_contrato.APOSTILA, chave)] = {
+            **vazio, "fonte": FONTE, "tipo": termo_do_contrato.APOSTILA, "chave_origem": chave,
+            "chave_origem_do_contrato": outra_chave.get(contrato, contrato),
+            "numero": _texto(apostila.get("num_apostilamento")),
+            "tipo_na_fonte": _texto(apostila.get("dsc_tipo_apost")),
+            "alteracao_de_valor": _texto(apostila.get("dsc_tipo_alteracao")),
+            "descricao": _texto(apostila.get("dsc_alteracao")),
+            "valor": _valor(apostila.get("vlr_apostilamento")),
+            "assinado_em": _data(apostila.get("dat_apostilamento")),
+            "ano_do_arquivo": ano,
+        }
     return list(linhas.values())
 
 
@@ -514,7 +537,7 @@ class AditivosSemContrato(NamedTuple):
     """O que ler_aditivos_sem_contrato achou."""
 
     outra_chave: dict[str, str]  # a chave que o aditivo cita, e a chave que o arquivo dá ao mesmo contrato
-    termos: list[dict]           # os aditivos e as rescisões desses contratos, já com a chave do arquivo
+    termos: list[dict]           # os aditivos, as rescisões e as apostilas desses contratos, já com a chave do arquivo
     contratos: list[dict]        # os contratos que não estão no arquivo, com data nova de hoje em diante
 
 
@@ -598,7 +621,7 @@ def ler_aditivos_sem_contrato(pacotes: Sequence[tuple[int, Path]],
                 for ano, csvs in lidos:
                     so_deles = {nome: [linha for linha in csvs.get(nome, [])
                                        if linha.get("seq_contrato") in outra_chave]
-                                for nome in ("termoContrato", "resContrato")}
+                                for nome in ("termoContrato", "resContrato", APOSTILAS)}
                     achados.termos.extend(montar_termos(so_deles, ano, outra_chave))
             if a_entregar:
                 itens: dict[str, list[str]] = {}
@@ -1094,6 +1117,55 @@ def preencher_unidades(origem: str, destino, cidades: Sequence[str], perfil: str
     return total
 
 
+def carregar_apostilas(origem: str, destino, cidades: Sequence[str] | None = None, perfil: str = PERFIL,
+                       regiao: str = REGIAO, lote: int = MAXIMO_POR_PEDIDO, pausa: float = PAUSA_ENTRE_FATIAS_S,
+                       teto_do_lote: float = TETO_DA_FATIA_S, diz=print, cliente_s3: Any = None,
+                       dorme=time.sleep, relogio=time.monotonic) -> dict:
+    """Só as apostilas (item 9 do cabeçalho), para a base em que os contratos do mesmo arquivo já entraram.
+
+    Entrada: a pasta do download, com os pacotes de todos os anos (como no carregar), e as cidades, ou todas. O que
+    acontece: cada lote vai à operação termos_do_contrato.gravar com so_o_que_mudou, um de cada vez, com a chave que o
+    arquivo dá ao contrato, a mesma da carga. O lote que leva mais que teto_do_lote segundos ou que falha para o comando,
+    sem nova tentativa, e rodar de novo é seguro, porque a apostila igual à da tabela não é gravada. Saída: {"lotes",
+    "enviadas", "gravadas", "iguais", "sem_contrato_na_hora", "parou_por"}, com parou_por nulo quando acabou."""
+    if not _inteiro(lote) or not 1 <= lote <= MAXIMO_POR_PEDIDO:
+        raise PedidoInvalido(f"lote tem de ser inteiro entre 1 e {MAXIMO_POR_PEDIDO}")
+    if cidades is not None and (isinstance(cidades, str) or not cidades or not all(
+            isinstance(c, str) and _IBGE.match(c) for c in cidades)):
+        raise PedidoInvalido("cidades tem de ser uma lista de IBGE de 7 digitos, ou nulo para todas")
+    total: dict = {"lotes": 0, "enviadas": 0, "gravadas": 0, "iguais": 0, "sem_contrato_na_hora": 0, "parou_por": None}
+    apostilas: list[dict] = []
+    with tempfile.TemporaryDirectory(prefix="tce_mg_") as pasta:
+        pacotes = _copiar_os_pacotes(origem, Path(pasta), perfil, regiao, cliente_s3)
+        outra_chave = ler_aditivos_sem_contrato(pacotes.de_todos_os_anos, pacotes.orgaos_por_ano, cidades).outra_chave
+        for ano, caminho in sorted(pacotes.de_todos_os_anos, key=lambda item: -item[0]):
+            with zipfile.ZipFile(caminho) as z:
+                for _, ibge, nome in membros(caminho):
+                    if cidades is None or ibge in cidades:
+                        apostilas += montar_termos(_csvs_da_cidade(z.read(nome), (APOSTILAS,)), ano, outra_chave)
+    for inicio_do_lote in range(0, len(apostilas), lote):
+        fatia = apostilas[inicio_do_lote:inicio_do_lote + lote]
+        inicio = relogio()
+        try:
+            resultado = destino.pedir("termos_do_contrato.gravar", {"termos": fatia, "so_o_que_mudou": True})
+        except Exception as erro:  # noqa: BLE001 - toda falha encerra o comando, sem nova tentativa
+            total["parou_por"] = f"o lote {total['lotes'] + 1} falhou: {type(erro).__name__}: {str(erro)[:300]}"
+            break
+        gasto = relogio() - inicio
+        total["lotes"] += 1
+        total["enviadas"] += len(fatia)
+        for campo, no_banco in (("gravadas", "gravados"), ("iguais", "iguais"),
+                                ("sem_contrato_na_hora", "sem_contrato_na_hora")):
+            total[campo] += int(resultado.get(no_banco, 0))
+        diz(f"[tce_mg] apostilas: {json.dumps(total, ensure_ascii=False)}")
+        if gasto > teto_do_lote:
+            total["parou_por"] = f"o lote {total['lotes']} levou {gasto:.1f} s, acima do teto de {teto_do_lote:.0f} s"
+            break
+        if pausa and inicio_do_lote + lote < len(apostilas):
+            dorme(pausa)
+    return total
+
+
 # ---------------------------------------------------------------------------------------------------------
 # A carga pelo Mac: cada lote vira uma chamada da Lambda banco (ou uma gravação direta, com --banco).
 
@@ -1532,7 +1604,7 @@ def main(argv: list[str] | None = None) -> int:
     p1.add_argument("--anos", type=int, nargs="*", default=None)
     p1.add_argument("--cidades", nargs="*", default=None, help="so estes IBGE de 7 digitos")
     p1.add_argument("--so-termos", action="store_true",
-                    help="grava so os aditivos e as rescisoes, sem regravar contrato e sem fechar cidade no progresso")
+                    help="grava so os aditivos, as rescisoes e as apostilas, sem regravar contrato e sem fechar cidade no progresso")
     p2 = sub.add_parser("comparar", help="compara com o Portal os contratos suspeitos de produto nosso sem resultado")
     qual = p2.add_mutually_exclusive_group()
     qual.add_argument("--com-o-resto", action="store_true",
@@ -1560,7 +1632,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="segundos da primeira espera depois de fatia lenta ou falha por tempo (dobra ate 300)")
     p4 = sub.add_parser("contar", help="conta as linhas da tabela comum por fonte, e as comparacoes entre fontes")
     p4.add_argument("--fonte", default=None, help="conta so as linhas desta fonte")
-    p5 = sub.add_parser("termos", help="conta os aditivos e as rescisoes gravados: com contrato, sem contrato e com data")
+    p5 = sub.add_parser("termos", help="conta os aditivos, as rescisoes e as apostilas gravados: com contrato, sem contrato e com data")
     p5.add_argument("--data-nova-depois-de", default=None,
                     help="conta tambem os aditivos com data nova depois desta data (AAAA-MM-DD)")
     p6 = sub.add_parser("aditivos-sem-contrato",
@@ -1573,9 +1645,14 @@ def main(argv: list[str] | None = None) -> int:
     p7.add_argument("--cidades", nargs="+", required=True, help="so estes IBGE de 7 digitos (Contagem: 3118601)")
     p7.add_argument("--lote", type=int, default=LOTE_DA_UNIDADE, dest="lote_da_unidade", help="contratos por lote, de 1 a 500")
     p7.add_argument("--pausa", type=float, default=PAUSA_DA_UNIDADE_S, help="segundos entre um lote e o seguinte")
+    p8 = sub.add_parser("apostilas", help="grava as apostilas dos arquivos que ja entraram, em lotes")
+    p8.add_argument("origem", help="a pasta dt=AAAA-MM-DD no Mac, ou s3://balde/bruto/tce_mg/dt=AAAA-MM-DD")
+    p8.add_argument("--cidades", nargs="+", default=None, help="so estes IBGE de 7 digitos (Contagem: 3118601)")
+    p8.add_argument("--lote", type=int, default=MAXIMO_POR_PEDIDO, dest="lote_das_apostilas", help="apostilas por lote, de 1 a 500")
+    p8.add_argument("--pausa", type=float, default=PAUSA_ENTRE_FATIAS_S, help="segundos entre um lote e o seguinte")
     for p in (p4, p5):
         p.add_argument("--lote", type=int, default=None, help="linhas por leitura em cada fatia da contagem")
-    for p in (p1, p2, p3, p4, p5, p6, p7):
+    for p in (p1, p2, p3, p4, p5, p6, p7, p8):
         p.add_argument("--perfil", default=PERFIL)
         p.add_argument("--regiao", default=REGIAO)
         p.add_argument("--funcao", default=FUNCAO)
@@ -1594,6 +1671,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.comando == "preencher-unidade":
             total = preencher_unidades(args.origem, destino, args.cidades, args.perfil, args.regiao,
                                        lote=args.lote_da_unidade, pausa=args.pausa)
+        elif args.comando == "apostilas":
+            total = carregar_apostilas(args.origem, destino, args.cidades, args.perfil, args.regiao,
+                                       lote=args.lote_das_apostilas, pausa=args.pausa)
         elif args.comando == "aditivos-sem-contrato":
             total = gravar_aditivos_sem_contrato(args.origem, destino, args.cidades, args.perfil, args.regiao)
         elif args.comando == "termos":

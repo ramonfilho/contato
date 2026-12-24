@@ -20,7 +20,8 @@ O que acontece, em comparar:
    depois de os suspeitos acabarem, a fatia é completada com o resto dos contratos da fonte, lidos na ordem da chave
    a partir de depois_de (uma janela de tamanho fixo, que pula o contrato já comparado). A chamada do relógio, depois
    dos suspeitos novos de todos os pares, procura de novo os que saíram como nao_tem há mais de
-   DIAS_ATE_PROCURAR_DE_NOVO dias, porque a cópia pode chegar à outra fonte depois da comparação.
+   DIAS_ATE_PROCURAR_DE_NOVO dias, do resultado mais antigo para o mais novo, porque a cópia pode chegar à outra
+   fonte depois da comparação.
 2- A busca dos candidatos. O contrato é procurado só no CNPJ do órgão dele e na janela de DIAS_DE_TOLERANCIA dias da
    assinatura dele. A busca anda em blocos de CONTRATOS_POR_BUSCA contratos, um comando por bloco, e as janelas do
    mesmo órgão que se encostam viram uma só. Assim uma fatia com suspeitos de anos diferentes não lê os anos do meio.
@@ -287,10 +288,18 @@ def _sem_resultado(linha: str) -> str:
             "AND v.outra_fonte = %(outra_fonte)s::text)")
 
 
-# O contrato da linha `m` saiu como nao_tem para o par antes da hora antes_de (a hora gravada tem formato e fuso fixos).
-_NAO_TEM_DE_ANTES = (f"EXISTS (SELECT 1 FROM {_T} v WHERE v.fonte = m.fonte AND v.chave_origem = m.chave_origem "
-                     f"AND v.outra_fonte = %(outra_fonte)s::text AND v.resultado = '{contrato_entre_fontes.NAO_TEM}' "
-                     "AND v.comparado_em < %(antes_de)s::text)")
+# Os suspeitos que saíram como nao_tem para o par antes da hora antes_de (a hora gravada tem formato e fuso fixos), do
+# resultado mais antigo para o mais novo. Com uma chamada por noite (23/12/2026) a fila é maior que a fatia, e na ordem
+# da chave a fatia pegaria sempre os mesmos contratos. O limite fica dentro da lista das chaves, como em _COM_O_RESULTADO.
+_NAO_TEM_DE_ANTES = (
+    f"SELECT {_CAMPOS_DO_CONTRATO} FROM (SELECT v.chave_origem, v.comparado_em FROM (SELECT DISTINCT m.chave_origem "
+    f"FROM contrato_potencial m WHERE m.fonte = %(fonte)s::text) m JOIN {_T} v ON v.fonte = %(fonte)s::text "
+    "AND v.chave_origem = m.chave_origem AND v.outra_fonte = %(outra_fonte)s::text "
+    f"WHERE v.resultado = '{contrato_entre_fontes.NAO_TEM}' AND v.comparado_em < %(antes_de)s::text "
+    "ORDER BY v.comparado_em, v.chave_origem LIMIT %(limite)s::integer) s "
+    "JOIN publicacao p ON p.fonte = %(fonte)s::text AND p.chave_origem = s.chave_origem "
+    "WHERE p.etapa = 'contrato' ORDER BY s.comparado_em, p.chave_origem"
+)
 # Os suspeitos da fonte, na ordem da chave. A leitura parte de contrato_potencial pela chave primária dela (fonte,
 # chave_origem, produto), e o contrato com dois produtos sai uma vez só. {filtro} deixa só os que estão sem resultado.
 _SUSPEITOS = (
@@ -453,8 +462,8 @@ def _comparar_o_par(con: db.Conexao, tempo: _Tempo, fonte: str, outra_fonte: str
         fila = [(contrato, True, False) for contrato in lidos]
         cheia = len(lidos) == limite
     elif limite > 0:
-        filtro = "AND " + (_NAO_TEM_DE_ANTES if de_novo else _sem_resultado("m"))
-        pendentes = tempo.ler(_SUSPEITOS.format(filtro=filtro), {**valores, "depois_de": ""})
+        consulta = _NAO_TEM_DE_ANTES if de_novo else _SUSPEITOS.format(filtro="AND " + _sem_resultado("m"))
+        pendentes = tempo.ler(consulta, {**valores, "depois_de": ""})
         fila = [(contrato, False, False) for contrato in pendentes]
         vagas = limite - len(pendentes)
         if not so_suspeitos and vagas > 0:  # o resto da fonte só entra quando os suspeitos não enchem a fatia
