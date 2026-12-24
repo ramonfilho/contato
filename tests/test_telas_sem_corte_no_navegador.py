@@ -8,7 +8,7 @@ Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pul
 from __future__ import annotations
 
 import base64
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import pytest
 
@@ -79,7 +79,7 @@ class Telas:
 
     def __init__(self, navegador, con, perfil, largura):  # noqa: F811
         self.fonte, self.email = tela.fonte_direta(con), f"{perfil}@teste.invalid"
-        r = tela.tratar({"rawPath": f"{BASE}/entrar", "body": f"email={perfil}%40teste.invalid&senha={CHAVE}", "requestContext": {"http": {"method": "POST"}}},
+        r = tela.tratar({"rawPath": f"{BASE}/entrar", "body": urlencode({"email": self.email, "senha": CHAVE}), "requestContext": {"http": {"method": "POST"}}},
                         self.fonte, SEGREDO, BASE)
         self.cookie = next(c for c in r["cookies"] if c.startswith(tela.COOKIE + "=")).split(";")[0]
         self.pg = navegador.new_context(locale="pt-BR", viewport=dict(zip(("width", "height"), largura)), reduced_motion="reduce").new_page()
