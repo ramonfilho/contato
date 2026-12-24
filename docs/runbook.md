@@ -332,11 +332,29 @@ com o `deploy.sh`. Nenhum número de teto muda sem ordem dele.
 
 A publicação sai sozinha pelo GitHub a cada commit que entra na `main` (`.github/workflows/publica.yml`). O workflow
 assume o papel `github-publica-captacao` pelo vínculo de confiança com a AWS, sem senha nem chave guardada. No Mac
-roda só a conferência, num comando, de dentro da pasta do repositório:
+quem publica é o roteiro da fila, que confere o veredito e a medida de cada pacote do lote e chama o `scripts/publica.py`:
 
 ```bash
-python3 scripts/publica.py <número da PR>
+bash /Users/ramonmoreira/Desktop/empregabilidade/estrategia/escritorio_2026-10/dados/roda_lote_fila.sh <lote anterior> <este lote> <número da PR> <pasta da sala>
 ```
+
+Desde 24/12/2026 o `scripts/publica.py` chamado direto não publica e diz isso. A exceção é a conferência de uma PR que já entrou, que
+não faz merge: `python3 scripts/publica.py <número da PR> --sem-merge`. É com ela que se retoma a publicação interrompida depois do merge.
+
+### Emergência: voltar atrás sem o roteiro
+
+Este caminho existe para quando o que está no ar quebrou e não dá para esperar a conferência de um lote. Ele publica sem o roteiro, então
+serve para voltar atrás, e não para subir pacote novo.
+
+1. Abra a PR que desfaz a última publicação: `git revert <commit na main>` numa sala nova, com a linha `Item do checklist: nenhum` na descrição.
+   Se der tempo, espere a CI ficar verde.
+2. Faça o merge pelo GitHub, no botão ou com `gh pr merge <número da PR> --squash`. O `publica.yml` publica sozinho todo commit que entra na `main`,
+   em 6 a 9 minutos.
+3. Confira com `python3 scripts/publica.py <número da PR> --sem-merge`.
+4. Escreva no registro das publicações que o roteiro foi pulado, e por quê. O próximo lote pede o registro do lote anterior com `saida 0`, então ele
+   recebe o número do último lote que deu certo.
+
+A volta atrás não desfaz mudança de banco. Quando a publicação que quebrou trouxe migração, leia antes a migração de volta dela.
 
 A descrição da PR precisa da linha `Item do checklist: <link do cartão> | <nome exato do item>`, ou `Item do checklist: nenhum`. Sem ela o comando não começa e diz o que falta. Antes da AWS e do merge ele também lê o cartão no quadro (só leitura) e para quando o item não existe com esse nome, mostrando os nomes parecidos do cartão.
 
