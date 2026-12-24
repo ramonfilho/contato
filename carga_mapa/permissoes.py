@@ -41,7 +41,7 @@ from contato.consulta_livre import PAPEL_CONSULTA, RELACOES_BLOQUEADAS
 # operação contratos_do_tribunal.gravar da Lambda banco grava e a comparação com o Portal atualiza.
 # comparacao_do_contrato_com_outra_fonte: o resultado de comparar o contrato de uma fonte com os de outra (migração
 # 0023, 15/12/2026), que a gravação e a comparação do leitor de tribunal escrevem pela Lambda banco.
-# termo_do_contrato: o aditivo e a rescisão de contrato de qualquer fonte (migração 0024, 15/12/2026), que o leitor
+# termo_do_contrato: o aditivo, a rescisão e a apostila de contrato de qualquer fonte (migração 0024, 15/12/2026), que o leitor
 # de cada fonte grava pela Lambda banco.
 # classificacao_do_contrato_potencial: o que a leitura do objeto achou em cada contrato potencial (migração 0021,
 # 12/12/2026), que a operação classificacoes.gravar da Lambda banco grava e regrava, sem apagar linha.

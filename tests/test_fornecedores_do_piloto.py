@@ -227,6 +227,16 @@ def test_a_tela_busca_por_get_e_nao_tem_formulario_que_grave(fonte, con):
     assert tela.tratar(_pedido("/fornecedores/" + ALFA, central), fonte, SEGREDO, BASE)["statusCode"] == 404
 
 
+def test_a_aba_mostra_a_data_da_ultima_copia_boa_e_nada_sem_ela(fonte, con, monkeypatch):
+    saude = _sessao(fonte, "saude@teste.invalid", CHAVE_SAUDE)
+    assert "Última atualização dos contratos" not in tela.tratar(_pedido("/fornecedores", saude), fonte, SEGREDO, BASE)["body"]
+    monkeypatch.setattr(db, "agora_iso", lambda *a, **k: "2026-12-22T23:52:10-03:00")
+    compras_banco.executar(con, "contratos_do_cliente.marcar_copia", {})
+    assert "Última atualização dos contratos: 22/12/2026, às 23:52." in tela.tratar(_pedido("/fornecedores", saude), fonte, SEGREDO, BASE)["body"]
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "contratos_do_cliente.marcar_copia", {"x": 1})
+
+
 def test_texto_com_marcacao_e_link_que_nao_e_http_nao_viram_codigo(fonte, con):
     with db.escrever(con):
         _contrato(con, "CT-X1", SAUDE, "<script>alert(1)</script> Ltda", "13141516000117", 1, objeto="<img src=x onerror=alert(2)>", link=False)

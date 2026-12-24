@@ -22,8 +22,9 @@ também as 10 primeiras)}.
    resposta diz isso em regra_da_forma. Ficam as 10 primeiras, com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
    uma consulta anterior já olhou leva tem_o_documento, verdadeiro ou falso, e a página avisa no cartão quando é falso.
 2- O juiz escolhe a primeira das 3 entre as 10, ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
-   para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026 o juiz recusou uma lista cuja primeira servia. Se o juiz falha também não sai, porque a primeira
-   da busca erra 5 em cada 16 (22/12/2026).
+   para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026 o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também
+   vem vazia, porque a primeira da busca erra 5 em cada 16 (22/12/2026), e as 3 primeiras vão em primeiras_da_busca. A página as mostra sem
+   nenhuma selecionada, em vez de uma tela vazia, como na Decisão 193 (23/12/2026, "193 Sim.").
 3- A busca completa com as 2 seguintes, na ordem dela. O juiz não conferiu essas 2, e escolhida_pelo_juiz diz qual é qual.
 Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", "compras" (de 0 a 3), "juiz", "custo_do_modelo_usd",
 "tempos_ms", "regra_da_forma"}. Não vai ao portal.
@@ -73,6 +74,8 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 30.0      # três editais de tamanho comum levam uns 22 s (conta sobre a medida de 23/12/2026)
 PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxima tentativa pode dar certo
 CANDIDATAS_DO_JUIZ = 10
+CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1". Nasce desligada: espera o julgamento cego e o sim do Ramon
+VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
@@ -200,12 +203,12 @@ BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDI
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """As 10 primeiras que podem servir de modelo, e o que a regra da forma fez."""
+    """As 10 primeiras que podem servir de modelo (20 com a chave VARIAVEL_LE_20), e o que a regra da forma fez."""
     de_fora = [c for c in compras if ((c.get("municipio") or "").strip().lower(), c.get("uf")) != CIDADE_DO_CLIENTE]
     exclui = documento in regra["documentos"]
     aplicada = exclui and forma is not None
     ficam = [c for c in de_fora if not aplicada or serve_a_forma(regra, forma, c.get("forma"))]
-    return ficam[:CANDIDATAS_DO_JUIZ], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
+    return ficam[:CANDIDATAS_COM_A_CHAVE if os.environ.get(VARIAVEL_LE_20) == "1" else CANDIDATAS_DO_JUIZ], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
 
 
 def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: dict[str, bool]) -> int:
@@ -383,7 +386,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
             objeto, numeradas, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")))
     except juiz.ErroDoJuiz as erro:
         tempos["juiz"] = (relogio() - t) * 1000
-        return fecha("juiz_falhou", motivo=str(erro)[:200])
+        return fecha("juiz_falhou", motivo=str(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
     tempos["juiz"] = (relogio() - t) * 1000
     r["juiz"] = decisao
     r["custo_do_modelo_usd"] = decisao.get("custo_usd", 0.0)
