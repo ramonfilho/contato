@@ -119,8 +119,7 @@ def test_o_vetor_vai_e_volta_em_base64_com_norma_1():
     volta = vs.de_base64(vs.para_base64(cru))
     assert len(volta) == vs.DIMENSOES and volta[0] == pytest.approx(0.6) and volta[1] == pytest.approx(0.8)
     assert len(base64.b64decode(vs.para_base64(cru))) == 3072
-    assert vs.cosseno(volta, volta) == pytest.approx(1.0, abs=1e-6)
-    assert vs.cosseno(vs.de_base64(vs.para_base64(_unitario((0, 1.0)))), vs.de_base64(vs.para_base64(_unitario((1, 1.0))))) == 0
+    assert sum(x * x for x in volta) == pytest.approx(1.0, abs=1e-6)
 
 
 @pytest.mark.parametrize("ruim", [None, 3, "nao e base64!", base64.b64encode(b"\0" * 400).decode(),
@@ -172,14 +171,10 @@ def test_a_resposta_fora_do_contrato_da_funcao_do_modelo_e_recusada(resposta):
         vs.calcular_um("cafe", invocar=lambda funcao, evento: resposta)
 
 
-def _pendente(i, so_o_segundo=False):
-    return {"chave_compra": f"c{i}", "texto": f"objeto {i}", "texto_sem_padrao": f"limpo {i}", "hash_do_texto": f"h{i}", "so_o_segundo": so_o_segundo}
-
-
 def test_preencher_vai_de_pagina_em_pagina_em_lotes_pula_a_compra_que_falha_e_para_no_tempo(monkeypatch):
     monkeypatch.setattr(vs, "COMPRAS_POR_PAGINA", 2)
-    monkeypatch.setattr(vs, "COMPRAS_POR_LOTE_DO_PREENCHIMENTO", 2)
-    compras = [_pendente(i) for i in range(5)]
+    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 2)
+    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(5)]
     gravados, paginas = [], []
 
     def pedir(op, argumentos):
@@ -197,9 +192,9 @@ def test_preencher_vai_de_pagina_em_pagina_em_lotes_pula_a_compra_que_falha_e_pa
     assert gravados == ["c0", "c1", "c3", "c4"] and r["gravados"] == 4 and r["falhas"] == 1 and "c2" in r["falhas_exemplos"][0]
     assert r["faltavam"] == 5 and r["faltam"] == 1 and r["parou_pelo_tempo"] is False and r["modelo"] == vs.MODELO
     assert all(e["tipo"] == "passage" for _, e in modelo.pedidos)  # o objeto da compra vai sempre como passage
-    # cada compra leva os dois textos; o lote c0 e c1 numa chamada; o c2 e c3 falha junto e cada um vai sozinho; o c4 numa chamada
-    dois = lambda *n: [t for i in n for t in (f"objeto {i}", f"limpo {i}")]  # noqa: E731
-    assert [e["textos"] for _, e in modelo.pedidos] == [dois(0, 1), dois(2, 3), dois(2), dois(3), dois(4)]
+    # o lote c0 e c1 numa chamada; o c2 e c3 falha junto e cada um vai sozinho; o c4 numa chamada
+    assert [e["textos"] for _, e in modelo.pedidos] == [["objeto 0", "objeto 1"], ["objeto 2", "objeto 3"], ["objeto 2"], ["objeto 3"],
+                                                       ["objeto 4"]]
     assert r["custo_usd"] == pytest.approx(3 * vs.custo_em_dolar(50), abs=1e-9)
     assert [p.get("depois_de") for p in paginas] == [None, "c1", "c3"]  # a página seguinte começa depois da última lida, mesmo a que falhou
     relogio = iter([0.0, 0.0, 999.0, 999.0, 999.0, 999.0])  # início, o primeiro lote dentro do tempo, o segundo já fora
@@ -209,8 +204,8 @@ def test_preencher_vai_de_pagina_em_pagina_em_lotes_pula_a_compra_que_falha_e_pa
 
 
 def test_preencher_para_no_primeiro_limite_e_grava_o_que_ja_calculou(monkeypatch):
-    monkeypatch.setattr(vs, "COMPRAS_POR_LOTE_DO_PREENCHIMENTO", 2)
-    compras = [_pendente(i) for i in range(5)]
+    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 2)
+    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(5)]
     gravados = []
 
     def pedir(op, argumentos):
@@ -239,25 +234,15 @@ def test_a_funcao_do_banco_lista_o_que_falta_grava_e_esquece_o_vetor_de_objeto_q
         {"chave_compra": base["cafe"], "hash_do_texto": cafe["hash_do_texto"], "vetor": _vetor_b64((0, 1.0))},
         {"chave_compra": "nao-existe", "hash_do_texto": "x", "vetor": _vetor_b64((0, 1.0))}]})
     assert g == {"gravados": 1, "sem_compra": 1}
-    # falta ainda o segundo vetor do café, e só ele
-    pendentes = {c["chave_compra"]: c["so_o_segundo"] for c in compras_banco.executar(con, "vetor_de_sentido.pendentes", {})["compras"]}
-    assert pendentes == {base["cafe"]: True, base["acucar"]: False, base["ambulancia"]: False}
-    segundo = {"chave_compra": base["cafe"], "hash_do_texto": cafe["hash_do_texto"], "vetor_sem_padrao": _vetor_b64((1, 1.0)), "regra_sem_padrao": vs.REGRA_SEM_PADRAO}
-    grava = lambda item: compras_banco.executar(con, "vetor_de_sentido.gravar", {"modelo": vs.MODELO, "dimensoes": vs.DIMENSOES, "vetores": [item]})  # noqa: E731
-    assert grava({**segundo, "hash_do_texto": "do objeto antigo"})["gravados"] == 0 and grava(segundo)["gravados"] == 1
     r = compras_banco.executar(con, "vetor_de_sentido.pendentes", {"limite": 1})
     assert len(r["compras"]) == 1 and r["faltam"] == 2 and r["compras"][0]["chave_compra"] != base["cafe"]
     todas = list(base.values())
     guardado = vs.ler_vetores(con, todas)
-    assert set(guardado) == {base["cafe"]} and guardado[base["cafe"]].primeiro.numeros[0] == 1.0 and guardado[base["cafe"]].segundo.numeros[1] == 1.0
-    con.execute("UPDATE vetor_de_sentido_da_compra SET regra_sem_padrao = 'antiga'")
-    assert vs.ler_vetores(con, todas)[base["cafe"]].segundo is None                                       # a regra mudou: só o primeiro vale
-    assert compras_banco.executar(con, "vetor_de_sentido.pendentes", {})["faltam"] == 3
+    assert set(guardado) == {base["cafe"]} and guardado[base["cafe"]].numeros[0] == 1.0
     with db.escrever(con):
         con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Aquisição de café em grão' WHERE chave_origem = %s", (base["cafe"],))
     assert vs.ler_vetores(con, todas) == {}  # o vetor guardado é do objeto antigo
-    r = compras_banco.executar(con, "vetor_de_sentido.pendentes", {})
-    assert r["faltam"] == 3 and not any(c["so_o_segundo"] for c in r["compras"])
+    assert compras_banco.executar(con, "vetor_de_sentido.pendentes", {})["faltam"] == 3
 
 
 @pytest.mark.parametrize("argumentos", [
@@ -266,10 +251,6 @@ def test_a_funcao_do_banco_lista_o_que_falta_grava_e_esquece_o_vetor_de_objeto_q
     {"modelo": vs.MODELO, "dimensoes": 1024, "vetores": [{"chave_compra": "a", "hash_do_texto": "h", "vetor": "x"}]},
     {"modelo": vs.MODELO, "dimensoes": 1024, "vetores": [{"chave_compra": "a", "vetor": "x"}]},
     {"modelo": vs.MODELO, "vetores": []},
-    {"modelo": vs.MODELO, "dimensoes": 768, "vetores": [{"chave_compra": "a", "hash_do_texto": "h"}]},
-    {"modelo": vs.MODELO, "dimensoes": 768, "vetores": [{"chave_compra": "a", "hash_do_texto": "h", "vetor_sem_padrao": vs.para_base64([1.0] * 768)}]},
-    {"modelo": vs.MODELO, "dimensoes": 768, "vetores": [{"chave_compra": "a", "hash_do_texto": "h", "vetor_sem_padrao": vs.para_base64([1.0] * 768),
-                                                         "regra_sem_padrao": "outra"}]},
 ])
 def test_a_gravacao_fora_do_formato_e_recusada(con, argumentos):
     with pytest.raises(EventoInvalido):

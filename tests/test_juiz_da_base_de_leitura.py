@@ -547,7 +547,7 @@ def test_o_429_da_chamada_leve_e_do_boto3_vira_limite_do_modelo(na_lambda, monke
 
 def test_a_copia_noturna_para_no_primeiro_429_e_grava_o_que_ja_calculou(monkeypatch):
     monkeypatch.setattr(vs, "COMPRAS_POR_PAGINA", 3)
-    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "texto_sem_padrao": f"so o objeto {i}", "hash_do_texto": f"h{i}", "so_o_segundo": False} for i in range(6)]
+    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(6)]
     gravados, paginas = [], []
 
     def pedir(op, argumentos):
@@ -558,7 +558,7 @@ def test_a_copia_noturna_para_no_primeiro_429_e_grava_o_que_ja_calculou(monkeypa
         gravados.extend(v["chave_compra"] for v in argumentos["vetores"])
         return {"gravados": len(argumentos["vetores"])}
 
-    monkeypatch.setattr(vs, "COMPRAS_POR_LOTE_DO_PREENCHIMENTO", 1)
+    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 1)
     modelo = _Modelo({}, limite_na=3)
     r = vs.preencher(pedir, invocar=modelo)
     assert len(modelo.pedidos) == 3 and gravados == ["c0", "c1"] and len(paginas) == 1  # nenhuma chamada depois da recusa

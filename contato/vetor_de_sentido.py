@@ -15,7 +15,7 @@ Quem usa:
   (preencher) e manda à função do banco gravar. A mesma função calcula vetores à mão (calcular), para a prova no Mac;
 - a tela (contato/tela_do_piloto.py), também fora da rede privada, calcula o vetor do pedido e chama base_de_leitura.buscar com ele;
 - a função do banco do piloto (contato/lambdas/compras_banco.py), na rede privada e sem internet, só lê e grava os vetores, pelas
-  operações vetor_de_sentido.pendentes e vetor_de_sentido.gravar, e compara na busca (vetores_das_compras e cosseno).
+  operações vetor_de_sentido.pendentes e vetor_de_sentido.gravar, e compara na busca (ler_vetores e Comparador).
 Como se prova: tests/test_vetor_de_sentido.py, e a prova com os pedidos reais em scripts/prova_da_busca_por_sentido.py.
 
 Entrada: textos (o objeto de cada compra, ou o objeto do pedido novo).
@@ -27,14 +27,12 @@ banco, numa coluna bytea.
 Saída: o vetor, o tempo que a função do modelo mediu e o custo em dólar, estimado pelo preço da Lambda Arm (não há cobrança por chamada).
 Nada aqui abre o banco sozinho: as funções que leem ou gravam recebem a conexão de quem chama.
 
-Os dois vetores de cada compra e a nota que ordena a busca (24/12/2026): entre 18:00 e 20:00 de 23/12/2026 entraram 447 compras antigas na base, e em
-dois pedidos conhecidos a compra certa saiu das 20 que o modelo lê. O cosseno cru não separa bem: ele fica entre 0,75 e 0,90 para qualquer par de
-textos, e a compra de texto genérico fica alta para todo pedido, então cada compra que entra empurra a certa para baixo. São dois consertos:
-1- O segundo vetor (coluna vetor_sem_padrao, migração 0048) sai do objeto sem o texto que quase toda compra repete (contato/objeto_da_compra.py).
-2- A nota desconta o que é igual em todo texto: do pedido sai a média dos pedidos, da compra sai a média das compras (contato/centros_do_sentido.json,
-   feito por scripts/centros_do_sentido.py), e o cosseno é entre o que sobra. Ela vai de -1 a 1, e perto de 0 quer dizer nada a ver.
-A nota da compra é a melhor das duas (Comparador). O cosseno cru do primeiro vetor continua saindo como `sentido`, porque o limiar da busca do redator é
-sobre ele. Compra sem o segundo vetor vale pelo primeiro.
+A nota que ordena a busca (24/12/2026): entre 18:00 e 20:00 de 23/12/2026 entraram 447 compras antigas na base, e em dois pedidos conhecidos a compra
+certa saiu das 20 que o modelo lê. O cosseno cru não separa bem: ele fica entre 0,75 e 0,90 para qualquer par de textos, e a compra de texto genérico
+fica alta para todo pedido, então cada compra que entra empurra a certa para baixo. A nota desconta o que é igual em todo texto: do pedido sai a média
+dos pedidos, da compra sai a média das compras (contato/centros_do_sentido.json, feito por scripts/centros_do_sentido.py), e o cosseno é entre o que
+sobra. Ela vai de -1 a 1, e perto de 0 quer dizer nada a ver. Usa os vetores que já estão guardados. O cosseno cru continua saindo como `sentido`, porque
+o limiar da busca do redator é sobre ele.
 """
 from __future__ import annotations
 
@@ -52,7 +50,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from contato import nuvem
-from contato.objeto_da_compra import sem_texto_padrao
 
 MODELO = "intfloat/multilingual-e5-base"
 DIMENSOES = 768
@@ -69,11 +66,10 @@ PRECO_GB_SEGUNDO = 0.0000133334                   # US$, Lambda Arm em us-east-1
 PRECO_POR_CHAMADA = 0.0000002                     # US$ 0,20 por milhão de pedidos
 TAMANHO_MAXIMO_DO_TEXTO = 8000         # caracteres; o modelo corta em 512 tokens, e o maior objeto local tem 2.314 caracteres
 TEXTOS_POR_CHAMADA = 64                # o máximo de textos numa chamada à função do modelo (carga_mapa/sentido/sentido.py)
-COMPRAS_POR_LOTE_DO_PREENCHIMENTO = 8  # quantas compras vão juntas numa chamada da cópia noturna, com até 2 textos cada uma
+TEXTOS_POR_LOTE_DO_PREENCHIMENTO = 16  # quantos objetos de compra vão juntos numa chamada da cópia noturna
 COMPRAS_POR_PAGINA = 100               # quantas compras sem vetor a função do banco devolve por vez
 TEMPO_MAXIMO_DO_PREENCHIMENTO_S = 240  # a cópia noturna tem 600 s, e as outras partes dela levam até 390 s no pior caso
 BYTES_POR_NUMERO = 4
-REGRA_SEM_PADRAO = "1"                 # a versão de sem_texto_padrao: quando a regra muda, muda aqui, e a cópia noturna refaz os segundos vetores
 CENTROS = Path(__file__).resolve().parent / "centros_do_sentido.json"
 OP_PENDENTES = "vetor_de_sentido.pendentes"
 OP_GRAVAR = "vetor_de_sentido.gravar"
@@ -147,38 +143,27 @@ def de_base64(texto: object) -> array:
     return _normalizado(desempacotar(dados))
 
 
-def cosseno(a: array, b: array) -> float:
-    """A semelhança de sentido de dois vetores de norma 1: a soma dos produtos, de -1 a 1 (1 é o mesmo sentido)."""
-    return sum(map(mul, a, b))
-
-
 # math.sumprod entrou no Python 3.12 (a função na nuvem roda no 3.13) e faz a conta em C, sobre listas, umas 5 vezes mais rápido
 _produto: Callable[[list[float], list[float]], float] = getattr(math, "sumprod", None) or (lambda a, b: sum(map(mul, a, b)))
 
 
 class Pronto(NamedTuple):
-    """Um vetor de compra pronto para a comparação: o que não depende do pedido já vem calculado."""
+    """O vetor de uma compra pronto para a comparação: o que não depende do pedido já vem calculado."""
     numeros: list[float]
     no_centro_do_pedido: float        # o produto com a média dos pedidos, para devolver o cosseno cru
     distancia: float                  # o tamanho do que sobra do vetor sem a média das compras
 
 
-class VetoresDaCompra(NamedTuple):
-    primeiro: Pronto
-    segundo: Pronto | None = None     # o do objeto sem o texto padrão, ou None quando a cópia noturna ainda não o calculou
-
-
 @functools.cache
 def _centros() -> dict[str, list[float]]:
     dados = json.loads(CENTROS.read_text(encoding="utf-8"))
-    if (dados["modelo"], dados["dimensoes"], dados["regra_sem_padrao"]) != (MODELO, DIMENSOES, REGRA_SEM_PADRAO):
-        raise VetorInvalido(f"{CENTROS.name} e de outro modelo ou de outra regra: rode scripts/centros_do_sentido.py")
-    return {nome: desempacotar(base64.b64decode(dados[nome])).tolist() for nome in ("pedido", "compra", "compra_sem_padrao")}
+    if (dados["modelo"], dados["dimensoes"]) != (MODELO, DIMENSOES):
+        raise VetorInvalido(f"{CENTROS.name} e de outro modelo: rode scripts/centros_do_sentido.py")
+    return {nome: desempacotar(base64.b64decode(dados[nome])).tolist() for nome in ("pedido", "compra")}
 
 
-def aprontar(vetor: array, centro: str = "compra") -> Pronto:
-    """`centro` é a média do mesmo tipo de vetor: compra (o do objeto inteiro) ou compra_sem_padrao."""
-    numeros, media = vetor.tolist(), _centros()[centro]
+def aprontar(vetor: array) -> Pronto:
+    numeros, media = vetor.tolist(), _centros()["compra"]
     ao_quadrado = _produto(numeros, numeros) - 2 * _produto(numeros, media) + _produto(media, media)
     return Pronto(numeros, _produto(numeros, _centros()["pedido"]), math.sqrt(max(ao_quadrado, 1e-12)))
 
@@ -187,19 +172,15 @@ class Comparador:
     """O pedido sem a média dos pedidos, pronto para dar a nota de cada compra."""
 
     def __init__(self, vetor_do_pedido: array):
-        media = _centros()["pedido"]
-        sobra = [x - m for x, m in zip(vetor_do_pedido, media, strict=True)]
+        sobra = [x - m for x, m in zip(vetor_do_pedido, _centros()["pedido"], strict=True)]
         self._tamanho = math.sqrt(max(_produto(sobra, sobra), 1e-12))
         self._pedido = [x / self._tamanho for x in sobra]
-        self._no_centro = {nome: _produto(self._pedido, _centros()[nome]) for nome in ("compra", "compra_sem_padrao")}
+        self._no_centro = _produto(self._pedido, _centros()["compra"])
 
-    def notas(self, compra: VetoresDaCompra) -> tuple[float, float]:
-        """(o cosseno cru do primeiro vetor, a nota que ordena a busca). As duas comparações saem na mesma passada."""
-        produto = _produto(self._pedido, compra.primeiro.numeros)
-        nota = (produto - self._no_centro["compra"]) / compra.primeiro.distancia
-        if compra.segundo is not None:
-            nota = max(nota, (_produto(self._pedido, compra.segundo.numeros) - self._no_centro["compra_sem_padrao"]) / compra.segundo.distancia)
-        return produto * self._tamanho + compra.primeiro.no_centro_do_pedido, nota
+    def notas(self, compra: Pronto) -> tuple[float, float]:
+        """(o cosseno cru, a nota que ordena a busca). As duas saem da mesma passada."""
+        produto = _produto(self._pedido, compra.numeros)
+        return produto * self._tamanho + compra.no_centro_do_pedido, (produto - self._no_centro) / compra.distancia
 
 
 # ------------------------------------------------------------------------------------------- a chamada à função do modelo
@@ -248,43 +229,34 @@ def calcular(textos: list[str], invocar: Invocar | None = None, tipo: str = TIPO
             "ms": round((time.perf_counter() - inicio) * 1000, 1)}
 
 
-def _de_um_lote(lote: list[dict], invocar: Invocar | None) -> tuple[list[dict], float]:
-    """Uma chamada só com os textos do lote: de cada compra, o objeto inteiro e o objeto sem o texto padrão, ou só o segundo quando o primeiro vetor
-    guardado ainda vale. Devolve os itens para gravar e o custo."""
-    textos = [(c, campo) for c in lote for campo in (("vetor_sem_padrao",) if c["so_o_segundo"] else ("vetor", "vetor_sem_padrao"))]
-    lista, gasto = vetores([c["texto" if campo == "vetor" else "texto_sem_padrao"] for c, campo in textos], TIPO_COMPRA, invocar)
-    itens = {c["chave_compra"]: {"chave_compra": c["chave_compra"], "hash_do_texto": c["hash_do_texto"], "regra_sem_padrao": REGRA_SEM_PADRAO} for c in lote}
-    for (c, campo), vetor in zip(textos, lista, strict=True):
-        itens[c["chave_compra"]][campo] = para_base64(vetor)
-    return list(itens.values()), gasto["custo_usd"]
-
-
 def _do_lote(lote: list[dict], invocar: Invocar | None, falhas: list[str]) -> tuple[list[dict], float]:
     """Os vetores de um lote de compras numa chamada só. Se a chamada falha por outro motivo que não o limite, cada compra vai sozinha,
     para a que tem o problema não levar as outras junto. Devolve os itens para gravar e o custo."""
     try:
-        return _de_um_lote(lote, invocar)
+        lista, gasto = vetores([c["texto"] for c in lote], TIPO_COMPRA, invocar)
+        pares = list(zip(lote, lista, strict=True))
+        custo = gasto["custo_usd"]
     except nuvem.LimiteDoModelo:
         raise
     except (VetorInvalido, nuvem.NuvemErro):
-        itens, custo = [], 0.0
+        pares, custo = [], 0.0
         for compra in lote:
             try:
-                da_compra, gasto = _de_um_lote([compra], invocar)
+                vetor, gasto = calcular_um(compra["texto"], invocar, TIPO_COMPRA)
             except nuvem.LimiteDoModelo:
                 raise
             except (VetorInvalido, nuvem.NuvemErro) as erro:
                 falhas.append(f"{compra['chave_compra']}: {str(erro)[:120]}")
                 continue
-            itens += da_compra
-            custo += gasto
-        return itens, custo
+            pares.append((compra, vetor))
+            custo += gasto["custo_usd"]
+    return [{"chave_compra": c["chave_compra"], "hash_do_texto": c["hash_do_texto"], "vetor": para_base64(v)} for c, v in pares], custo
 
 
 def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[], float] = time.monotonic,
               tempo_maximo_s: float = TEMPO_MAXIMO_DO_PREENCHIMENTO_S) -> dict:
-    """Calcula os dois vetores das compras que ainda não têm (ou cujo objeto mudou, ou que têm o vetor de outro modelo ou de outra regra) e manda gravar,
-    página por página, em lotes de COMPRAS_POR_LOTE_DO_PREENCHIMENTO compras por chamada, até acabar ou até o tempo máximo. A compra cujo vetor falha
+    """Calcula o vetor das compras que ainda não têm (ou cujo objeto mudou, ou que têm o vetor de outro modelo) e manda gravar, página por
+    página, em lotes de TEXTOS_POR_LOTE_DO_PREENCHIMENTO objetos por chamada, até acabar ou até o tempo máximo. A compra cujo vetor falha
     fica para a noite seguinte, e a página seguinte começa depois dela, para nada repetir sem fim. O limite de chamadas (HTTP 429,
     nuvem.LimiteDoModelo) para tudo na primeira recusa (22/12/2026, Decisão 110). O que já foi calculado na página é gravado antes de parar.
     Devolve quantas foram gravadas, quantas falharam, quantas faltam, se parou pelo tempo ou pelo limite, e o custo."""
@@ -302,11 +274,11 @@ def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[]
         if not compras:
             break
         para_gravar = []
-        for i in range(0, len(compras), COMPRAS_POR_LOTE_DO_PREENCHIMENTO):
+        for i in range(0, len(compras), TEXTOS_POR_LOTE_DO_PREENCHIMENTO):
             if relogio() - inicio > tempo_maximo_s:
                 parou_pelo_tempo = True
                 break
-            lote = compras[i:i + COMPRAS_POR_LOTE_DO_PREENCHIMENTO]
+            lote = compras[i:i + TEXTOS_POR_LOTE_DO_PREENCHIMENTO]
             try:
                 itens, gasto = _do_lote(lote, invocar, falhas)
             except nuvem.LimiteDoModelo as erro:
@@ -329,80 +301,58 @@ def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[]
 # ----------------------------------------------------------------------------------------- leitura e gravação (função do banco)
 
 # A compra que entra é a mesma da base de leitura (compras_da_base): a que tem ao menos uma parte vigente. O resumo do objeto (md5) diz
-# se o vetor guardado ainda é do objeto de hoje, e a regra diz se o segundo ainda é o da limpeza de hoje.
-_PRIMEIRO_VALE = "v.modelo = %(modelo)s AND v.dimensoes = %(dimensoes)s AND v.hash_do_texto = md5(c.objeto)"
+# se o vetor guardado ainda é do objeto de hoje.
 _PENDENTES = (
     "FROM compra_publicada_do_orgao c LEFT JOIN vetor_de_sentido_da_compra v ON v.chave_compra = c.chave_origem "
     "WHERE btrim(coalesce(c.objeto, '')) <> '' "
     "AND EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = c.chave_origem AND p.vigente) "
-    f"AND (v.chave_compra IS NULL OR NOT ({_PRIMEIRO_VALE}) OR v.regra_sem_padrao IS DISTINCT FROM %(regra)s)")
+    "AND (v.chave_compra IS NULL OR v.modelo <> %(modelo)s OR v.dimensoes <> %(dimensoes)s OR v.hash_do_texto <> md5(c.objeto))")
 
 
 def pendentes(con: Any, limite: int = COMPRAS_POR_PAGINA, depois_de: str | None = None) -> dict:
-    """As compras a que falta algum dos dois vetores (do modelo e da regra de hoje, do objeto de hoje), em ordem de chave, a partir de `depois_de`, com
-    os dois textos, e quantas faltam. `so_o_segundo` diz que o primeiro vetor guardado ainda vale."""
+    """As compras sem vetor do modelo de hoje, ou com o objeto mudado, em ordem de chave, a partir de `depois_de`, e quantas faltam."""
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= COMPRAS_POR_PAGINA:
         raise VetorInvalido(f"limite tem de ser um inteiro de 1 a {COMPRAS_POR_PAGINA}")
     if depois_de is not None and (not isinstance(depois_de, str) or not 1 <= len(depois_de) <= 200):
         raise VetorInvalido("depois_de tem de ser a chave de uma compra")
-    parametros = {"modelo": MODELO, "dimensoes": DIMENSOES, "regra": REGRA_SEM_PADRAO, "depois_de": depois_de or "", "limite": limite}
-    linhas = con.execute(f"SELECT c.chave_origem AS chave_compra, c.objeto AS texto, md5(c.objeto) AS hash_do_texto, "
-                         f"coalesce({_PRIMEIRO_VALE}, FALSE) AS so_o_segundo {_PENDENTES} "
+    parametros = {"modelo": MODELO, "dimensoes": DIMENSOES, "depois_de": depois_de or "", "limite": limite}
+    linhas = con.execute(f"SELECT c.chave_origem AS chave_compra, c.objeto AS texto, md5(c.objeto) AS hash_do_texto {_PENDENTES} "
                          "AND c.chave_origem > %(depois_de)s ORDER BY c.chave_origem LIMIT %(limite)s", parametros).fetchall()
     faltam = con.execute(f"SELECT count(*) AS n {_PENDENTES}", parametros).fetchone()["n"]
-    return {"compras": [{**dict(linha), "texto_sem_padrao": sem_texto_padrao(linha["texto"])} for linha in linhas], "faltam": int(faltam)}
-
-
-def _conferido(item: Any) -> tuple[str, str, bytes | None, bytes | None]:
-    """O item da gravação: a chave, o resumo do objeto, e o primeiro vetor, o segundo ou os dois. O segundo só entra com a regra de hoje."""
-    sempre, os_dois = {"chave_compra", "hash_do_texto"}, {"vetor", "vetor_sem_padrao"}
-    if (not isinstance(item, dict) or not sempre <= set(item) <= sempre | os_dois | {"regra_sem_padrao"} or os_dois.isdisjoint(item)
-            or not all(isinstance(item[k], str) and item[k] for k in sempre)):
-        raise VetorInvalido("cada item tem chave_compra, hash_do_texto e vetor, vetor_sem_padrao ou os dois (base64)")
-    if "vetor_sem_padrao" in item and item.get("regra_sem_padrao") != REGRA_SEM_PADRAO:
-        raise VetorInvalido(f"o vetor_sem_padrao tem de vir com a regra_sem_padrao {REGRA_SEM_PADRAO!r}")
-    primeiro, segundo = (empacotar(de_base64(item[k])) if k in item else None for k in ("vetor", "vetor_sem_padrao"))
-    return item["chave_compra"], item["hash_do_texto"], primeiro, segundo
+    return {"compras": [dict(linha) for linha in linhas], "faltam": int(faltam)}
 
 
 def gravar(con: Any, modelo: object, dimensoes: object, vetores: object) -> dict:
-    """Grava (ou troca) os vetores de cada compra. Só aceita o modelo, o tamanho e a regra de hoje, e só grava compra que existe. O primeiro vetor
-    sozinho esvazia o segundo, que era do objeto antigo. O segundo sozinho só entra na linha cujo primeiro é do mesmo objeto. Nada é apagado."""
+    """Grava (ou troca) o vetor de cada compra. Só aceita o modelo e o tamanho de hoje, e só grava compra que existe. Nada é apagado."""
     if modelo != MODELO or dimensoes != DIMENSOES:
         raise VetorInvalido(f"so o modelo {MODELO} com {DIMENSOES} numeros e aceito")
     if not isinstance(vetores, list) or not 1 <= len(vetores) <= COMPRAS_POR_PAGINA:
         raise VetorInvalido(f"vetores tem de ser uma lista de 1 a {COMPRAS_POR_PAGINA} itens")
-    linhas = [_conferido(item) for item in vetores]
+    linhas = []
+    for item in vetores:
+        if not isinstance(item, dict) or set(item) != {"chave_compra", "hash_do_texto", "vetor"} or not all(
+                isinstance(item[k], str) and item[k] for k in ("chave_compra", "hash_do_texto")):
+            raise VetorInvalido("cada vetor tem chave_compra, hash_do_texto e vetor (base64)")
+        linhas.append((item["chave_compra"], item["hash_do_texto"], empacotar(de_base64(item["vetor"]))))
     existem = {linha["chave_origem"] for linha in con.execute(
-        "SELECT chave_origem FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", ([c for c, *_ in linhas],)).fetchall()}
+        "SELECT chave_origem FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", ([c for c, _, _ in linhas],)).fetchall()}
     gravados = 0
-    for chave, resumo, primeiro, segundo in linhas:
+    for chave, resumo, dados in linhas:
         if chave not in existem:
             continue
-        regra = None if segundo is None else REGRA_SEM_PADRAO
-        if primeiro is None:
-            gravados += con.execute(
-                "UPDATE vetor_de_sentido_da_compra SET vetor_sem_padrao = %s, regra_sem_padrao = %s, gravado_em = now() "
-                "WHERE chave_compra = %s AND modelo = %s AND dimensoes = %s AND hash_do_texto = %s",
-                (segundo, regra, chave, MODELO, DIMENSOES, resumo)).rowcount
-            continue
-        con.execute("INSERT INTO vetor_de_sentido_da_compra (chave_compra, modelo, dimensoes, vetor, hash_do_texto, vetor_sem_padrao, regra_sem_padrao) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (chave_compra) DO UPDATE SET modelo = EXCLUDED.modelo, "
-                    "dimensoes = EXCLUDED.dimensoes, vetor = EXCLUDED.vetor, hash_do_texto = EXCLUDED.hash_do_texto, "
-                    "vetor_sem_padrao = EXCLUDED.vetor_sem_padrao, regra_sem_padrao = EXCLUDED.regra_sem_padrao, gravado_em = now()",
-                    (chave, MODELO, DIMENSOES, primeiro, resumo, segundo, regra))
+        con.execute("INSERT INTO vetor_de_sentido_da_compra (chave_compra, modelo, dimensoes, vetor, hash_do_texto) "
+                    "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (chave_compra) DO UPDATE SET modelo = EXCLUDED.modelo, "
+                    "dimensoes = EXCLUDED.dimensoes, vetor = EXCLUDED.vetor, hash_do_texto = EXCLUDED.hash_do_texto, gravado_em = now()",
+                    (chave, MODELO, DIMENSOES, dados, resumo))
         gravados += 1
     return {"gravados": gravados, "sem_compra": len(linhas) - gravados}
 
 
-def ler_vetores(con: Any, chaves: list[str]) -> dict[str, VetoresDaCompra]:
+def ler_vetores(con: Any, chaves: list[str]) -> dict[str, Pronto]:
     """Os vetores prontos das compras pedidas, só os do modelo de hoje e do objeto de hoje (o do objeto que mudou fica de fora até a cópia noturna
-    refazer). O segundo só vem quando é da regra de hoje. Os números viajam em binário: em texto, cada byte ocupa dois caracteres."""
+    refazer). Os números viajam em binário: em texto, cada byte ocupa dois caracteres."""
     linhas = con.execute(
-        "SELECT v.chave_compra, v.vetor, CASE WHEN v.regra_sem_padrao = %s THEN v.vetor_sem_padrao END AS segundo FROM vetor_de_sentido_da_compra v "
-        "JOIN compra_publicada_do_orgao c ON c.chave_origem = v.chave_compra "
+        "SELECT v.chave_compra, v.vetor FROM vetor_de_sentido_da_compra v JOIN compra_publicada_do_orgao c ON c.chave_origem = v.chave_compra "
         "WHERE v.chave_compra = ANY(%s) AND v.modelo = %s AND v.dimensoes = %s AND v.hash_do_texto = md5(c.objeto)",
-        (REGRA_SEM_PADRAO, chaves, MODELO, DIMENSOES), binary=True).fetchall()
-    return {linha["chave_compra"]: VetoresDaCompra(aprontar(desempacotar(linha["vetor"])),
-                                                   aprontar(desempacotar(linha["segundo"]), "compra_sem_padrao") if linha["segundo"] is not None else None)
-            for linha in linhas}
+        (chaves, MODELO, DIMENSOES), binary=True).fetchall()
+    return {linha["chave_compra"]: aprontar(desempacotar(linha["vetor"])) for linha in linhas}

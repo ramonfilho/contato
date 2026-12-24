@@ -56,9 +56,9 @@ Processamento:
 10- O segundo passo, o juiz (22/12/2026, Decisão 110): quem chama pode pedir as candidatas do juiz (candidatas_do_juiz) e depois mandar
    a escolha dele (escolha_do_juiz). As candidatas são as CANDIDATAS_DO_JUIZ (10) compras de Contagem mais perto do pedido: sem vetor,
    as 10 primeiras pelas palavras. Com vetor, as PELAS_PALAVRAS_DO_JUIZ (3) primeiras pelas palavras e o resto pela nota de sentido (a
-   compra sem vetor vem depois das que têm, pelas palavras), listadas por essa nota. Desde 24/12/2026 a nota é a melhor dos dois vetores da
-   compra, sem a parte que é igual em todo texto (contato/vetor_de_sentido.py, Comparador). O cosseno cru, que ordenava antes, continua na
-   resposta como `sentido`. O objeto de cada uma vai cortado em CORTE_DO_OBJETO_DO_JUIZ (400) caracteres. Quem lê as candidatas e escolhe é o modelo barato, fora da rede privada (contato/juiz_da_base_de_leitura.py, pela
+   compra sem vetor vem depois das que têm, pelas palavras), listadas por essa nota. Desde 24/12/2026 a nota desconta a
+   parte que é igual em todo texto (contato/vetor_de_sentido.py, Comparador). O cosseno cru, que ordenava antes, continua na resposta como
+   `sentido`. O objeto de cada uma vai cortado em CORTE_DO_OBJETO_DO_JUIZ (400) caracteres. Quem lê as candidatas e escolhe é o modelo barato, fora da rede privada (contato/juiz_da_base_de_leitura.py, pela
    tela). A escolha manda no sinal: "nenhuma" deixa Contagem sem compra parecida, e a chave de uma candidata põe essa compra como a mais
    parecida e a primeira da leitura, seguida das outras que passaram do limiar das palavras.
    As 10 candidatas são compras distintas (conserto de 22/12/2026, depois da prova cega no ar): a republicação no portal entra como
@@ -93,7 +93,6 @@ from contato import acesso_do_piloto, db, vetor_de_sentido
 from contato.compras_na_memoria import ESFERA_DE_CONTAGEM as ESFERA_DE_CONTAGEM, ComprasNaMemoria, palavra_que_conta as _palavra_que_conta
 from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
-from contato.objeto_da_compra import ETIQUETA_DO_OBJETO as _ETIQUETA_DO_OBJETO, sem_preambulo
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
 TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
@@ -463,6 +462,9 @@ def _fora_dos_trechos(con: db.Conexao, conferidos: dict[tuple[str, int], dict], 
 
 # -------------------------------------------------------------------------------------------------------------------- busca
 
+_ETIQUETA_DO_OBJETO = re.compile(r"^\[[^\]]*\]\s*-\s*")  # "[Portal de Compras Públicas] - ", que a republicação às vezes perde
+
+
 @functools.lru_cache(maxsize=16384)
 def _numero_sem_enfeite(valor: Any) -> str:
     """O número da compra ou do processo sem zero à esquerda nem sufixo: "008-Republicação", "8" e "0008" dão "8", "063/2026" dá "63".
@@ -470,6 +472,28 @@ def _numero_sem_enfeite(valor: Any) -> str:
     texto = " ".join(str(valor or "").split()).casefold()
     achado = re.match(r"0*(\d+)", texto)
     return achado.group(1) if achado else texto
+
+
+# O preâmbulo do edital que o órgão publica no lugar do objeto: "A Prefeitura torna pública a abertura do Processo número 061/2024 [...]. O objeto da
+# presente licitação é: Contratação de [...]", ou "CONCORRÊNCIA ELETRÔNICA N. 008/2026 PROCESSO N. 054/2026 OBJETO IMPLANTAÇÃO DA PISTA [...]".
+_SINAL_DE_PREAMBULO = re.compile(r"\btorna(?:-se)? p[úu]blic|\bpre[âa]mbulo\b|\b(?:processo|edital|preg[ãa]o|concorr[êe]ncia|dispensa|chamada p[úu]blica)\b[^.;:]{0,40}?"
+                                 r"\bn(?:[º°.o]|[úu]mero)", re.IGNORECASE)
+_MARCADOR_DO_OBJETO = re.compile(
+    r"\bobjeto\s*:\s*"
+    r"|(?<!cujo )(?<!cujo o )(?-i:\bOBJETO\s+(?=[A-ZÀ-Ú]{4}))"
+    r"|\bobjeto\s+d[aoe]\w*\s+[^.;:]{0,60}?\b(?:é|s[ãa]o)\b\s*:?\s*"
+    r"|\b(?:constitui|tem|tendo)\s+(?:por\s+|como\s+)?objeto\s+(?:d[aoe]\w*\s+(?:presente\s+)?\w+\s+)?", re.IGNORECASE)
+MINIMO_DEPOIS_DO_PREAMBULO = 20          # com menos caracteres que isso depois do marcador, o texto fica inteiro
+
+
+def sem_preambulo(texto: str) -> str:
+    """O texto a partir do que a compra comprou. Só corta quando há marcador do objeto e o que vem antes dele é nada, a etiqueta do portal ou um
+    preâmbulo (torna público, número do processo ou do edital). O texto que fala em objeto no meio da descrição fica inteiro."""
+    achado = _MARCADOR_DO_OBJETO.search(texto)
+    if achado is None or len(texto) - achado.end() < MINIMO_DEPOIS_DO_PREAMBULO:
+        return texto
+    antes = _ETIQUETA_DO_OBJETO.sub("", texto[:achado.start()]).strip()
+    return texto[achado.end():] if not antes or _SINAL_DE_PREAMBULO.search(antes) else texto
 
 
 @functools.lru_cache(maxsize=16384)
@@ -554,7 +578,7 @@ def _dar_sentido(compras: list[dict[str, Any]], vetor: Any) -> None:
     """Põe em cada compra o cosseno cru (`sentido`, regra 9) e a nota que ordena a lista do juiz (`nota`, regra 10). Sem vetor, os dois ficam None."""
     comparador = vetor_de_sentido.Comparador(vetor) if vetor is not None else None
     for compra in compras:
-        compra["sentido"], compra["nota"] = comparador.notas(compra["vetores"]) if comparador and compra["vetores"] else (None, None)
+        compra["sentido"], compra["nota"] = comparador.notas(compra["vetor"]) if comparador and compra["vetor"] else (None, None)
 
 
 def _pedido_em_palavras(con: db.Conexao, objeto: str) -> tuple[frozenset[str], dict[str, frozenset[str]]]:

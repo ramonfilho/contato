@@ -50,7 +50,7 @@ class ComprasNaMemoria:
         self.versao: str | None = None
         self.ms_dos_vetores = 0.0                # quanto a última atualização gastou lendo vetores
         self._linhas: dict[str, tuple[str, dict[str, Any]]] = {}                                    # chave: (versão da compra, a linha)
-        self._vetores: dict[str, tuple[tuple[str, str], vetor_de_sentido.VetoresDaCompra | None]] = {}   # chave: (versão da compra e do vetor, os vetores)
+        self._vetores: dict[str, tuple[tuple[str, str], vetor_de_sentido.Pronto | None]] = {}   # chave: (versão da compra e do vetor, o vetor)
         self._compras: list[dict[str, Any]] = []
 
     def _guardar(self, linhas: list[Any]) -> None:
@@ -87,7 +87,7 @@ class ComprasNaMemoria:
         self._vetores = {chave: v for chave, v in self._vetores.items() if do_vetor.get(chave) == v[0]}
         self._compras = [{"chave_compra": s["chave_compra"], **self._linhas[s["chave_compra"]][1], "esfera": s["esfera"],
                           "de_contagem": s["na_lista"] and s["esfera"] == ESFERA_DE_CONTAGEM,
-                          "vetores": self._vetores.get(s["chave_compra"], (None, None))[1]} for s in situacao]
+                          "vetor": self._vetores.get(s["chave_compra"], (None, None))[1]} for s in situacao]
         resumo = hashlib.md5(usedforsecurity=False)
         for s in situacao:
             resumo.update("|".join(map(str, s[:5])).encode())

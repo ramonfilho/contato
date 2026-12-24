@@ -37,7 +37,7 @@ PREPARAR, CANDIDATAS, CARTOES = (f"compras_para_escolher.{op}" for op in ("prepa
 def _centros_no_eixo_0(monkeypatch):
     """O que é igual em todo texto fica no eixo 0, e o assunto de cada texto fica nos outros."""
     media = [0.9] + [0.0] * (vs.DIMENSOES - 1)
-    monkeypatch.setattr(vs, "_centros", lambda: dict.fromkeys(("pedido", "compra", "compra_sem_padrao"), media))
+    monkeypatch.setattr(vs, "_centros", lambda: dict.fromkeys(("pedido", "compra"), media))
 
 
 GENERICA, DO_ASSUNTO, PEDIDO = _unitario((0, 1.0)), _unitario((0, 0.8), (1, 0.36), (2, 0.48)), _unitario((0, 0.9), (1, 0.436))
@@ -46,7 +46,7 @@ GENERICA, DO_ASSUNTO, PEDIDO = _unitario((0, 1.0)), _unitario((0, 0.8), (1, 0.36
 def test_a_nota_poe_a_compra_do_assunto_na_frente_da_generica_e_o_cosseno_cru_continua_saindo(monkeypatch):
     _centros_no_eixo_0(monkeypatch)
     comparador = vs.Comparador(vs.de_base64(vs.para_base64(PEDIDO)))
-    generica, do_assunto = (vs.VetoresDaCompra(vs.aprontar(vs.de_base64(vs.para_base64(v)))) for v in (GENERICA, DO_ASSUNTO))
+    generica, do_assunto = (vs.aprontar(vs.de_base64(vs.para_base64(v))) for v in (GENERICA, DO_ASSUNTO))
     (cru_g, nota_g), (cru_a, nota_a) = comparador.notas(generica), comparador.notas(do_assunto)
     assert cru_g > cru_a and nota_a > 0.5 and nota_g == pytest.approx(0, abs=1e-2)
     for cru, vetor in ((cru_g, GENERICA), (cru_a, DO_ASSUNTO)):

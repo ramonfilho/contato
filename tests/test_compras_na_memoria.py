@@ -28,15 +28,15 @@ def test_so_a_compra_que_mudou_e_lida_de_novo(con, base):  # noqa: F811
     anota, memoria = _Anota(con), ComprasNaMemoria()
     memoria.atualizar(anota, com_vetores=True)
     antes, versao = _por_chave(memoria), memoria.versao
-    assert anota.lidas == [sorted([base["cafe"], base["acucar"]])]            # a cópia nova lê a base inteira, e os dois vetores que existem
-    assert set(antes) == set(base.values()) and antes[base["ambulancia"]]["vetores"] is None and antes[base["cafe"]]["vetores"] is not None
+    assert anota.lidas == [sorted([base["cafe"], base["acucar"]])]            # a cópia nova lê a base inteira, e os 2 vetores que existem
+    assert set(antes) == set(base.values()) and antes[base["ambulancia"]]["vetor"] is None and antes[base["cafe"]]["vetor"] is not None
     assert memoria.atualizar(anota, com_vetores=True).versao == versao and len(anota.lidas) == 1       # nada mudou, e nada é lido
     with db.escrever(con):
         con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Aquisição de chá mate' WHERE chave_origem = %s", (base["cafe"],))
     depois = _por_chave(memoria.atualizar(anota, com_vetores=True))
     assert anota.lidas[1:] == [[base["cafe"]], [base["cafe"]]] and memoria.versao != versao           # só a linha dela, e o vetor
     assert depois[base["cafe"]]["objeto"] == "Aquisição de chá mate" and depois[base["cafe"]]["palavras"] != antes[base["cafe"]]["palavras"]
-    assert depois[base["cafe"]]["vetores"] is None and depois[base["acucar"]] == antes[base["acucar"]]    # o vetor guardado era do objeto antigo
+    assert depois[base["cafe"]]["vetor"] is None and depois[base["acucar"]] == antes[base["acucar"]]    # o vetor guardado era do objeto antigo
     memoria.atualizar(anota, com_vetores=True)
     assert len(anota.lidas) == 3                                              # a compra sem vetor que valha não é lida a cada pedido
 
