@@ -9,7 +9,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As operações (a 52 é a mais nova):
+As operações (a 54 é a mais nova):
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -225,6 +225,10 @@ As operações (a 52 é a mais nova):
    órgãos da lista de CNPJs (parte compras) ou as da cidade do ibge que são de órgão fora dela (parte de_fora, para a rotina da
    noite achar o órgão que faltava). É o que a cópia noturna do piloto de compras chama. O resultado é {"parte": ..., "compras":
    [...], "proxima": ...}.
+54- contratos.da_empresa_em_outros_orgaos: {"cnpj": ..., "orgaos": [CNPJs], "ibge": "..."}, os três obrigatórios. Só lê
+   (contato/contratos_da_empresa.py, item 4.3, 23/12/2026): os 100 contratos mais novos da empresa, de qualquer fonte, fora os dos órgãos
+   da lista, pelo índice da migração 0034. Sem o índice ela recusa. O resultado é {"contratos": [...], "ha_mais": bool,
+   "guardados": {"desde", "faltam_de", "faltam_ate"}}.
 """
 from __future__ import annotations
 
@@ -239,6 +243,7 @@ from contato import (
     comparacao_entre_fontes,
     compras_do_cliente,
     contrato_entre_fontes,
+    contratos_da_empresa,
     contratos_do_cliente,
     termo_do_contrato,
     classificacao_do_contrato,
@@ -277,7 +282,8 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "contratos.contar_por_fonte", "termos_do_contrato.gravar", "termos_do_contrato.contar",
              "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
-             "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar", "compras.ler_do_cliente")
+             "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar", "compras.ler_do_cliente",
+             "contratos.da_empresa_em_outros_orgaos")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -562,6 +568,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("contratos.ler_do_cliente recebe cnpjs e, opcionais, ibge, depois_de e limite")
         return contratos_do_cliente.ler(con, argumentos["cnpjs"], argumentos.get("ibge"), argumentos.get("depois_de"),
                                         argumentos.get("limite"))
+    if op == "contratos.da_empresa_em_outros_orgaos":
+        if set(argumentos) != {"cnpj", "orgaos", "ibge"}:
+            raise EventoInvalido("contratos.da_empresa_em_outros_orgaos recebe so cnpj, orgaos e ibge")
+        return contratos_da_empresa.em_outros_orgaos(con, argumentos["cnpj"], argumentos["orgaos"], argumentos["ibge"])
     if op == "compras.ler_do_cliente":
         # Só lê, uma página por pedido: quem pede repete com depois_de igual à proxima, até ela voltar nula.
         if not {"parte", "cnpjs"} <= set(argumentos) or not set(argumentos) <= {"parte", "cnpjs", "ibge", "depois_de", "limite"}:

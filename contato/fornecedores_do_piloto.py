@@ -23,8 +23,8 @@ Saída: {"atualizado_em" (a hora da última cópia boa dos contratos, ou nulo), 
 Quando a cópia da noite falha, a tabela fica como estava, porque a cópia grava tudo ou nada: a aba responde com os contratos da última
 cópia boa, com a data dela na página, e o contrato novo aparece na próxima que terminar.
 
-Fora desta peça (parte 2 do item 4.3, que espera decisão): os contratos da mesma empresa em outros órgãos, que moram no banco
-da captação.
+A parte 2 do item (Decisão 205, 23/12/2026): empresa() devolve o nome da empresa e os órgãos que a lista daqui já mostra, para a tela pedir
+os contratos dela em outros órgãos, que moram no banco da captação (contato/contratos_da_empresa.py).
 """
 from __future__ import annotations
 
@@ -140,3 +140,20 @@ def listar(con: db.Conexao, usuario_id: int, q: Any = None, ordem: Any = None, p
                 "cancelada": bool(c["cancelada"]), "rescindido": bool(c["rescindido"]), "aditivos": c["aditivos"],
                 "link": _primeiro_link(c["links"])})
     return {"atualizado_em": compras_contratos.ultima_copia(con), "resumo": resumo, "total": total, "pagina": pagina, "paginas": paginas, "empresas": empresas}
+
+
+def empresa(con: db.Conexao, usuario_id: int, cnpj: Any, ibge: str) -> dict:
+    """O que a tela precisa para pedir os contratos da empresa em outros órgãos: o nome e os órgãos que ficam fora do pedido, porque os
+    contratos deles já estão na lista daqui. Só responde por empresa que está na aba. Só lê."""
+    if not isinstance(cnpj, str) or not re.fullmatch(CNPJ_DE_EMPRESA, cnpj):
+        raise PedidoInvalido("cnpj tem de ser um texto de 14 dígitos")
+    if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    linha = con.execute(f"SELECT {_NOME_MAIS_USADO} AS nome, count(*) AS contratos FROM contrato_do_cliente k "
+                        f"WHERE {_BASE} AND k.fornecedor_cnpj = %(cnpj)s", {"cnpj": cnpj, "nomes_limpos": nomes_limpos(con)}).fetchone()
+    if not linha["contratos"]:
+        return {"achou": False}
+    orgaos = [o["cnpj"] for o in con.execute(
+        "SELECT DISTINCT cnpj_orgao AS cnpj FROM contrato_do_cliente WHERE cnpj_orgao ~ '^[0-9]{14}$' "
+        "UNION SELECT cnpj FROM orgao_do_cliente WHERE situacao = 'incluido' ORDER BY 1").fetchall()]
+    return {"achou": True, "cnpj": cnpj, "nome": " ".join((linha["nome"] or "").split()) or "(sem nome)", "orgaos": orgaos, "ibge": ibge}

@@ -668,12 +668,13 @@ por ordem do Ramon (a chave `leitura_de_imagem_ligada` do Terraform vale true), 
 ### 1.15 A aba de fornecedores da tela do piloto de compras (20/12/2026)
 
 Item 4.3 do cartão Pesquisa de preços (desenho de 20/12/2026), pacote `fornecedores-de-contagem`. Escrito e testado no Mac, ainda não
-publicado. Sem migração: a aba só lê `contrato_do_cliente`, que já está no banco do piloto.
+publicado. A lista lê `contrato_do_cliente`, que já está no banco do piloto, e os contratos em outros órgãos vêm do banco da captação.
 
 | Peça | O que faz | Onde fica |
 |---|---|---|
 | A leitura | A operação `fornecedores.listar` da função do banco recebe o usuário, o texto da busca (nome ou CNPJ), a ordem (nome, valor ou contratos) e a página de 25 empresas. Agrupa por CNPJ de 14 dígitos (CPF nunca entra, e contrato absorvido como cópia de outro não conta), traz o nome mais usado, o número de contratos, a soma e o último dia, e os contratos das empresas da página com o link da fonte. Todo usuário logado recebe a mesma lista (decisão 1088). O resumo diz também quantos contratos ficaram fora por falta de CNPJ e quantos são cópia de outro. O CPF que vem no nome do microempreendedor sai do nome e da busca, e o CPF escrito no objeto sai como "[CPF oculto]". Se a cópia da noite falha, a aba responde com os contratos da última cópia boa. A página mostra o dia e a hora dessa cópia, que a rotina das 23:50 grava depois de conferir os contratos (`contratos_do_cliente.marcar_copia`). | `contato/fornecedores_do_piloto.py`, `contato/lambdas/compras_banco.py` |
 | A página | `/fornecedores` na tela, com os totais, quantos contratos ficaram fora por falta de CNPJ, a busca por GET, a lista de empresas e os contratos dentro de cada uma. Não importa o psycopg. POST na rota recebe 405, e o endereço mais longo recebe 404. O item de menu "Fornecedores" fica em `pagina_com_casca`. | `contato/fornecedores_na_tela.py`, `contato/tela_do_piloto.py`, `contato/tela_visual.py` |
+| Os contratos da empresa em outros órgãos (parte 2, Decisão 205, 23/12/2026) | Ao abrir uma empresa, a tela pede `contratos_de_fora.da_empresa` à função `carga-mapa-compras-edital-de-fora`, que repassa à operação `contratos.da_empresa_em_outros_orgaos` da função do banco da captação. Voltam os 100 contratos mais recentes fora dos órgãos que a aba já mostra, cada contrato uma vez, o dia desde o qual há contratos guardados e o período que falta copiar. Usa o índice da migração 0034, e sem ele recusa. Escrito e testado no Mac, ainda não publicado. | `contato/contratos_da_empresa.py`, `contato/entrega_do_edital_de_fora.py`, `contato/fornecedores_na_tela.py`, `tests/test_contratos_da_empresa.py` |
 | O CPF fora das telas | Desde 23/12/2026 uma função só tira o CPF do nome da empresa e do objeto, com qualquer separador. Usam a função a aba de fornecedores, a busca geral, as compras parecidas, a base de leitura, o processo, as citações do plano e a leitura por página. No trecho do edital da busca geral e no começo do documento da compra aberta, cada algarismo do CPF vira uma bolinha, e o texto guardado e o que o redator recebe não mudam. | `contato/cpf_no_texto.py`, `tests/test_cpf_no_texto.py` |
 | Os testes | Banco de teste com três usuários (central, Saúde e Educação), a mesma lista para os três, contrato sem secretaria, nome de secretaria que o cadastro não reconhece, CPF no documento, no nome e no objeto, contrato absorvido, páginas, ordem, busca, texto com marcação e POST recusado. | `tests/test_fornecedores_do_piloto.py` |
 
@@ -925,10 +926,6 @@ publicado. Sem migração: a aba só lê `contrato_do_cliente`, que já está no
    partes: o passo entra em `contato/depois_do_texto_novo.py` depois do merge do PR 190. A citação do plano anual também não é
    procurada no texto que sai do OCR.
 36. **O texto inteiro do arquivo que passa de 1.500.000 caracteres.** Desde 20/12/2026 o corte fica registrado em `truncado` e o OCR para no teto, mas o resto do arquivo (o texto por arquivo de dentro do ZIP, ou em pedaços) fica para depois e pede migração. O caso de 20/12/2026 (o ZIP de 703 páginas, com as páginas 1 a 254 guardadas) é de um cadastro federal que sai da lista pela Decisão 29.
-
-37. **Os contratos da mesma empresa em outros órgãos, na aba de fornecedores.** A aba de `/fornecedores` mostra só os contratos de Contagem
-   (`contrato_do_cliente`). Os da mesma empresa em outros órgãos moram no banco da captação, e o caminho entre a tela e
-   esse banco espera decisão (parte 2 do item 4.3).
 
 ## 3. Como o teste segura este documento
 
