@@ -35,11 +35,12 @@ def navegador():
 
 class Pagina:
     """A página aberta. `regra(campos)` diz o que fazer com cada busca: "responde", "segura" (nunca volta) ou "cai" (502). `regra_de_fora` diz o mesmo
-    da busca em outros órgãos."""
+    da busca em outros órgãos. `no_clique` diz se a página pedida já com a lista "responde" ou "nao_vem" (204: o navegador fica onde estava, com a
+    espera na tela). `enderecos` guarda as páginas pedidas."""
 
     def __init__(self, navegador, site, monkeypatch):  # noqa: F811
         self.site, self.buscas, self.regra, self.presas, self.erros = site, [], lambda campos: "responde", [], []
-        self.regra_de_fora = lambda campos: "responde"
+        self.regra_de_fora, self.no_clique, self.enderecos = lambda campos: "responde", "responde", []
         self.pg = navegador.new_context(locale="pt-BR").new_page()
         self.pg.clock.install()
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
@@ -49,6 +50,11 @@ class Pagina:
         pedido, partes = rota.request, urlsplit(rota.request.url)
         corpo = pedido.post_data or ""
         campos = {k: v[0] for k, v in parse_qs(corpo).items()}
+        if pedido.method == "GET" and pedido.is_navigation_request():
+            self.enderecos.append(partes.path.removeprefix(BASE) + (f"?{partes.query}" if partes.query else ""))
+            if "lista=1" in partes.query and self.no_clique == "nao_vem":
+                rota.fulfill(status=204)
+                return
         if campos.get("acao") in ("buscar", "de_fora"):
             if campos["acao"] == "buscar":
                 self.buscas.append(campos)
@@ -318,3 +324,96 @@ def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, p
     pagina.procurar("merenda")
     pagina.passar(21)
     assert pagina.pg.locator(".lista-antiga").is_visible() and not aviso.is_visible()
+
+
+# ---------- o clique em Compras parecidas, na página dos processos: a busca começa nele, num pedido só (24/12/2026)
+
+@pytest.fixture
+def nos_processos(pagina, processo):  # noqa: F811
+    pagina.pg.goto(f"{RAIZ}{BASE}/processos")
+    pagina.link, pagina.endereco = pagina.pg.get_by_role("link", name="Compras parecidas"), f"/compras-parecidas?processo={processo}"
+    return pagina
+
+
+def test_o_clique_mostra_a_espera_na_hora_e_a_frase_muda_com_o_tempo(nos_processos):
+    nos_processos.no_clique = "nao_vem"
+    nos_processos.link.click()
+    pg, frase = nos_processos.pg, nos_processos.pg.locator("#conteudo .espera")
+    assert pg.inner_text("#conteudo h1") == "Compras parecidas" and frase.inner_text() == parecidas.FRASES_DA_ESPERA[0][1]
+    assert pg.locator("table").count() == 0 and pg.evaluate("document.activeElement.id") == "conteudo"      # o leitor de tela segue para a espera
+    vistas = [frase.inner_text()]
+    for segundos in (5.5, 5, 5):
+        nos_processos.passar(segundos)
+        vistas.append(frase.inner_text())
+    assert vistas == [f for _, f in parecidas.FRASES_DA_ESPERA] and nos_processos.enderecos == ["/processos", nos_processos.endereco + "&lista=1"]
+
+
+def test_a_pagina_do_clique_chega_com_a_lista_num_pedido_so(nos_processos, compras):  # noqa: F811
+    nos_processos.link.click()
+    pg = nos_processos.pg
+    playwright.expect(pg.locator("#lista li.compra")).to_have_count(3)
+    nos_processos.passar(21)
+    assert nos_processos.buscas == [] and not nos_processos.esperando and pg.locator("#lista input:checked").get_attribute("value") == compras["leite"]
+    assert nos_processos.enderecos == ["/processos", nos_processos.endereco + "&lista=1"]
+    assert pg.url == f"{RAIZ}{BASE}{nos_processos.endereco}"                 # o endereço fica limpo, e recarregar abre a página na hora, com a espera
+    pg.reload()
+    playwright.expect(pg.locator("#lista li.compra")).to_have_count(3)
+    assert nos_processos.enderecos[2:] == [nos_processos.endereco] and len(nos_processos.buscas) == 1
+
+
+def test_a_busca_do_clique_que_nao_acabou_segue_na_pagina_descontando_o_que_ja_esperou(nos_processos, monkeypatch):
+    """O servidor desiste aos 5 s e devolve a página com a espera. A frase é a dos 5 s, o pedido só pelas palavras sai aos 12 s do clique, e a lista dele
+    entra aos 20."""
+    por_vir = parecidas._Pagina.lista_por_vir
+    monkeypatch.setattr(parecidas._Pagina, "lista_por_vir", lambda pg, ja=0.0: por_vir(pg, 5.0 if ja else 0.0))
+    listar = nos_processos.site.fonte.tres_compras
+
+    def busca(*a, **k):
+        if "adiantada" in k and not nos_processos.buscas:      # a do clique
+            raise TimeoutError
+        return listar(*a, **k)
+    monkeypatch.setattr(nos_processos.site.fonte, "tres_compras", busca)
+    nos_processos.regra = lambda campos: "responde" if _so_palavras(campos) else "segura"
+    nos_processos.link.click()
+    frase = nos_processos.pg.locator("#carregando .espera")
+    playwright.expect(frase).to_have_text(parecidas.FRASES_DA_ESPERA[1][1])
+    nos_processos.passar(5.5)
+    assert [_so_palavras(b) for b in nos_processos.buscas] == [False] and frase.inner_text() == parecidas.FRASES_DA_ESPERA[2][1]
+    nos_processos.passar(2)
+    assert [_so_palavras(b) for b in nos_processos.buscas] == [False, True] and nos_processos.esperando
+    nos_processos.passar(8)
+    assert not nos_processos.esperando and nos_processos.cartoes == 3
+
+
+@pytest.mark.parametrize("tecla", ["ControlOrMeta", "Shift"])
+def test_abrir_em_outra_aba_ou_janela_segue_pelo_endereco_comum(nos_processos, tecla):
+    nos_processos.pg.evaluate("window.addEventListener('click', function (e) { window.travou = e.defaultPrevented; e.preventDefault(); })")
+    nos_processos.link.click(modifiers=[tecla])
+    assert nos_processos.pg.evaluate("window.travou") is False and nos_processos.pg.locator("table").count() == 1
+    assert nos_processos.link.get_attribute("href").endswith(nos_processos.endereco)
+
+
+@pytest.mark.parametrize("como", ["voltou_para_ca", "a_pagina_nao_veio"])
+def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_processos, como):
+    nos_processos.no_clique = "nao_vem"
+    nos_processos.link.click()
+    nos_processos.passar(1)
+    assert nos_processos.pg.locator("table").count() == 0
+    if como == "voltou_para_ca":                 # o Voltar do navegador traz a página como ela estava, guardada na memória
+        nos_processos.pg.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+    else:
+        nos_processos.passar(30)
+    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#conteudo h1") == "Processos de compra"
+    nos_processos.no_clique = "responde"
+    nos_processos.link.click()                   # e o clique seguinte funciona como o primeiro
+    playwright.expect(nos_processos.pg.locator("#lista li.compra")).to_have_count(3)
+
+
+def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
+    nos_processos.link.click()
+    nos_processos.pg.click("text=Seguir sem modelo")
+    playwright.expect(nos_processos.pg.locator("text=vai para")).to_be_visible()
+    nos_processos.pg.goto(f"{RAIZ}{BASE}/processos")
+    nos_processos.link.click()
+    playwright.expect(nos_processos.pg.get_by_role("link", name="Trocar")).to_be_visible()
+    assert nos_processos.buscas == [] and nos_processos.cartoes == 0 and "lista=1" not in nos_processos.pg.url

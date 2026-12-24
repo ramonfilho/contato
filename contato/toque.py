@@ -7,7 +7,8 @@ Quem usa: contato/lambdas/compras_banco.py, contato/tela_do_piloto.py e contato/
 toques é contato/copias_do_sentido.py.
 Como se prova: tests/test_tela_toque.py.
 
-Entrada: o evento do toque, com `segura_ms`, e `aprontar`, que faz agora o que a primeira pessoa pagaria nesta cópia.
+Entrada: o evento do toque, com `segura_ms`, e `aprontar`, que faz agora o que a primeira pessoa pagaria nesta cópia. O da função do banco pode trazer
+`abre`, a licença para abrir uma conexão.
 O que acontece: a cópia se apronta e fica ocupada até completar `segura_ms`. A cópia ocupada não recebe outro toque, e a AWS manda o seguinte a outra.
 Saída: {"toque": "ok", "copia": o nome desta cópia, "ms_para_aprontar", e o que `aprontar` devolveu}. O tempo diz se a cópia já estava pronta.
 """
@@ -22,8 +23,8 @@ SEGURA_NO_MAXIMO_MS = 2000
 
 
 def e_toque(evento: object, base: dict[str, str]) -> bool:
-    """O evento é `base` e mais nada, salvo por quanto tempo o toque segura a cópia."""
-    return isinstance(evento, dict) and {chave: valor for chave, valor in evento.items() if chave != "segura_ms"} == base
+    """O evento é `base` e mais nada, salvo o que quem toca diz sobre o próprio toque."""
+    return isinstance(evento, dict) and {chave: valor for chave, valor in evento.items() if chave not in ("segura_ms", "abre")} == base
 
 
 def segurar(evento: dict, aprontar: Callable[[], dict]) -> dict:

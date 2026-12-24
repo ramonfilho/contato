@@ -280,25 +280,25 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
     return dados
 
 
-def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = TEMPO_LEITURA_S) -> list[Any]:
-    """A mesma chamada `quantas` vezes ao mesmo tempo, cada uma na própria conexão. As conexões abrem antes, os pedidos saem um atrás do outro sem
+def invocar_juntas(funcao: str, eventos: list[dict], leitura_s: float = TEMPO_LEITURA_S) -> list[Any]:
+    """Uma chamada por evento, todas ao mesmo tempo, cada uma na própria conexão. As conexões abrem antes, os pedidos saem um atrás do outro sem
     esperar resposta, e só depois as respostas são lidas. Só dentro de uma Lambda. Cada item é a resposta, ou o NuvemErro daquela chamada."""
     env = os.environ
     regiao = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
     if not na_lambda() or not regiao or not all(env.get(v) for v in VARIAVEIS_DA_CHAVE) or not PADRAO_FUNCAO.match(funcao):
         raise NuvemErro("as chamadas juntas so saem de dentro de uma Lambda")
-    corpo, host = json.dumps(evento).encode("utf-8"), f"lambda.{regiao}.amazonaws.com"
-    caminho = f"/2015-03-31/functions/{funcao}/invocations"
+    host, caminho = f"lambda.{regiao}.amazonaws.com", f"/2015-03-31/functions/{funcao}/invocations"
     conexoes: list[http.client.HTTPSConnection] = []
     respostas: list[Any] = []
     try:
-        for _ in range(quantas):
+        for _ in eventos:
             con = http.client.HTTPSConnection(host, timeout=TEMPO_CONEXAO_S, context=_contexto_tls())
             conexoes.append(con)
             con.connect()
-        cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
-                       dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"})
-        for con in conexoes:
+        pedidos = [(corpo, _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
+                                    dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"}))
+                   for corpo in (json.dumps(evento).encode("utf-8") for evento in eventos)]
+        for con, (corpo, cab) in zip(conexoes, pedidos, strict=True):
             con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
         fim = time.monotonic() + leitura_s          # o prazo é um só para todas
         for con in conexoes:

@@ -229,7 +229,7 @@ from contato import (
     vetor_de_sentido,
 )
 from contato.compras_na_memoria import ComprasNaMemoria
-from contato.conexao_da_funcao import ConexaoDaFuncao
+from contato.conexao_da_funcao import ConexaoDaFuncao, teto_cheio
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
@@ -1208,11 +1208,11 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     raise EventoInvalido(f"operacao sem executor: {op}")
 
 
-def _abrir(instancia: str) -> db.Conexao:
+def _abrir(instancia: str, espera_s: float | None = None) -> db.Conexao:
     global _guardada
     if _guardada is None:
         _guardada = ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia))))
-    return _guardada.abrir()
+    return _guardada.abrir(espera_s)
 
 
 def _soltar() -> None:
@@ -1221,16 +1221,21 @@ def _soltar() -> None:
         _guardada.soltar()
 
 
-def _aprontar_a_copia() -> dict:
-    """O que a primeira busca pagaria nesta cópia: a conexão aberta e as compras na memória. O toque nunca derruba a função: a falha fica no registro, na
-    mesma linha das outras, que o alarme da conexão recusada conta (alerta.tf)."""
+def _aprontar_a_copia(pode_abrir: bool) -> dict:
+    """O que a primeira busca pagaria nesta cópia: a conexão e as compras na memória. Sem licença de quem toca, a cópia que não tem conexão viva não abre uma,
+    e com o teto cheio ela desiste na hora: a vaga é das pessoas. O toque nunca derruba a função, e o banco fora do ar deixa no registro a mesma linha das
+    outras falhas, que o alarme da conexão recusada conta (alerta.tf)."""
+    if not pode_abrir and (_guardada is None or not _guardada.viva()):
+        return {"conexao": False}
     try:
-        _compras.atualizar(_abrir(INSTANCIA), com_vetores=True)
-        return {"compras": len(_compras.compras())}
+        _compras.atualizar(_abrir(INSTANCIA, espera_s=0.0), com_vetores=True)
+        return {"conexao": True, "compras": len(_compras.compras())}
     except Exception as erro:  # noqa: BLE001 - toda falha vira a linha do registro e a resposta, sem senha
+        if teto_cheio(erro):
+            return {"conexao": False}
         motivo = falha("toque", erro)["erro"]
         print(para_o_log(f"[compras-banco] toque: {motivo}"), file=sys.stderr, flush=True)
-        return {"sem_banco": motivo}
+        return {"conexao": False, "sem_banco": motivo}
 
 
 def _toque(evento: dict) -> dict:
@@ -1238,8 +1243,13 @@ def _toque(evento: dict) -> dict:
     aberta para a primeira pessoa: quem fecha a sua, quando passam de PODEM_FICAR, é a cópia que atendeu uma pessoa."""
     if "segura_ms" not in evento:
         return ok("toque", None)
-    pronta = toque.segurar(evento, _aprontar_a_copia)
-    return ok("toque", {**pronta, "orfas": 0 if "sem_banco" in pronta else _guardada.recolher()})
+    pronta = toque.segurar(evento, lambda: _aprontar_a_copia(evento.get("abre") is True))
+    if pronta["conexao"]:
+        try:
+            pronta.update(_guardada.recolher())
+        except db.Error:                 # a conexão caiu enquanto a cópia ficava ocupada
+            pronta["conexao"] = False
+    return ok("toque", pronta)
 
 
 def handler(evento: object, contexto: object = None) -> dict:

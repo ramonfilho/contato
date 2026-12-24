@@ -61,12 +61,13 @@
   }
   todos('[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
 
-  // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases. Devolve a função que para a troca.
-  function contarFrases(frase, dono) {
+  // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases, e `ja` são os segundos que a pessoa já esperou.
+  // Devolve a função que para a troca.
+  function contarFrases(frase, dono, ja) {
     var relogios = [];
     JSON.parse(dono.getAttribute('data-frases') || '[]').forEach(function (f) {
-      if (f[0] === 0) frase.textContent = f[1];
-      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, f[0] * 1000));
+      if (f[0] <= (ja || 0)) frase.textContent = f[1];
+      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, (f[0] - (ja || 0)) * 1000));
     });
     return function () { relogios.forEach(clearTimeout); };
   }
@@ -107,21 +108,24 @@
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.
   var espera = $('#carregando'), pararFrases = null;
-  function esperando(sim) {
+  function esperando(sim, ja) {
     var lista = $('#lista'), frase = $('.espera span', espera);
     if (pararFrases) pararFrases();
     pararFrases = null;
     espera.hidden = !sim;
     frase.textContent = '';
-    if (sim) pararFrases = contarFrases(frase, $('[data-frases]', espera));
+    if (sim) pararFrases = contarFrases(frase, $('[data-frases]', espera), ja);
     if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
   }
   // Pede a busca por até 20 s. Aos 12 s sai um segundo pedido, só pelas palavras, sem largar o completo: a resposta dele fica guardada e entra aos
   // 20 s se a completa não vier. O pedido que cai é refeito a cada 2 s, e a cada meio segundo depois dos 17 s, até os 20 s. `pronto` recebe a
-  // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima.
+  // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima. A busca que
+  // começou no clique e não acabou conta o tempo desde o clique (data-ja-esperou).
   var encerrarBusca = null;
   function pedirBusca(form, marca, pronto, nada) {
-    var inicio = Date.now(), controle = new AbortController(), guardada = null, acabou = false;
+    var ja = Number(form.getAttribute('data-ja-esperou')) || 0;
+    var inicio = Date.now() - ja * 1000, controle = new AbortController(), guardada = null, acabou = false;
+    form.removeAttribute('data-ja-esperou');
     if (encerrarBusca) encerrarBusca();
     function encerrar() {
       acabou = true;
@@ -151,9 +155,9 @@
         if (soPalavras) guardada = pagina; else mostrar(pagina);
       }).catch(function () { if (!acabou) setTimeout(function () { pedir(soPalavras); }, Date.now() - inicio < 17000 ? 2000 : 500); });
     }
-    var segundo = setTimeout(function () { pedir(true); }, 12000), corte = setTimeout(function () { mostrar(guardada); }, 20000);
+    var segundo = setTimeout(function () { pedir(true); }, 12000 - ja * 1000), corte = setTimeout(function () { mostrar(guardada); }, 20000 - ja * 1000);
     encerrarBusca = encerrar;
-    esperando(true);
+    esperando(true, ja);
     pedir(false);
   }
   // O aviso de que a selecionada não tem o documento só vale enquanto ela é a marcada.
@@ -186,6 +190,36 @@
       });
     });
   }
+
+  // O clique em Compras parecidas, na página dos processos: a frase da espera entra no lugar da tabela na mesma hora, e o endereço pedido já traz a
+  // lista (lista=1), num pedido só. Abrir em outra aba segue pelo endereço comum. A tabela volta quando a pessoa volta para cá, ou se a página não vier.
+  var molde = $('#molde-compras-parecidas'), principal = $('#conteudo');
+  if (molde && principal) document.addEventListener('click', function (e) {
+    var link = e.target.closest('a[href*="/compras-parecidas?"]');
+    if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    var guardado = document.createDocumentFragment(), rolagem = window.scrollY;
+    while (principal.firstChild) guardado.appendChild(principal.firstChild);
+    principal.appendChild(molde.content.cloneNode(true));
+    var bloco = $('.carregando', principal), parar = contarFrases($('.espera span', bloco), $('[data-frases]', bloco));
+    bloco.hidden = false;
+    window.scrollTo(0, 0);
+    principal.focus({ preventScroll: true });
+    function voltar() {
+      parar();
+      clearTimeout(desiste);
+      window.removeEventListener('pageshow', voltar);
+      principal.textContent = '';
+      principal.appendChild(guardado);
+      window.scrollTo(0, rolagem);
+    }
+    var desiste = setTimeout(voltar, 30000);
+    window.addEventListener('pageshow', voltar);
+    // o navegador desenha a espera antes de o pedido sair
+    requestAnimationFrame(function () { setTimeout(function () { location.assign(link.href + '&lista=1'); }, 0); });
+  });
+  // O endereço da página fica sem o lista=1: recarregar, guardar ou mandar o endereço abre a página na hora, com a espera.
+  if (location.search.indexOf('&lista=1') > 0) history.replaceState(null, '', location.href.replace('&lista=1', ''));
 
   // Fornecedores: ao abrir uma empresa, os contratos dela em outros órgãos são buscados uma vez e entram abaixo dos da prefeitura. O pedido que
   // cai é refeito a cada 2 s, por até 20 s. Se nada volta, fica o botão, que leva à página da empresa.

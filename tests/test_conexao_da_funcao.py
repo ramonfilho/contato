@@ -142,6 +142,12 @@ def _abertas(url):
         return con.execute("SELECT count(*) FROM pg_stat_activity WHERE usename = session_user AND pid <> pg_backend_pid()").fetchone()[0]
 
 
+def _toque(**mais):
+    r = compras_banco.handler({"op": "toque", "segura_ms": 1, **mais})
+    assert r["ok"] is True and r["resultado"]["copia"] == toque.COPIA
+    return r["resultado"]
+
+
 def test_o_toque_deixa_a_conexao_aberta_e_as_compras_na_memoria(url, piloto, monkeypatch):  # noqa: F811
     """A primeira busca de uma pessoa nesta cópia não abre conexão e não lê as compras de novo."""
     dono, papel = piloto
@@ -149,25 +155,40 @@ def test_o_toque_deixa_a_conexao_aberta_e_as_compras_na_memoria(url, piloto, mon
         _compra_com_partes(con, MUNICIPIO, 10, "Aquisição de café torrado e moído", _parte(TR, 1, [_texto(1)]))
     _ao_app(monkeypatch, dono, papel)
     monkeypatch.setattr(compras_banco, "_compras", ComprasNaMemoria())
-    r = compras_banco.handler({"op": "toque", "segura_ms": 1})
-    assert r["ok"] is True and r["resultado"]["compras"] == 1 and r["resultado"]["copia"] == toque.COPIA and r["resultado"]["orfas"] == 0
+    r = _toque(abre=True)
+    assert (r["conexao"], r["compras"], r["abertas"], r["orfas"]) == (True, 1, 1, 0)
     aberta, versao = compras_banco._guardada._con, compras_banco._compras.versao
     lidas = []
     monkeypatch.setattr(ComprasNaMemoria, "_guardar", lambda self, linhas: lidas.append(linhas))
     assert compras_banco.handler({"op": "ping"})["ok"] is True and compras_banco._guardada._con is aberta and not aberta.closed
     assert compras_banco._compras.atualizar(aberta, com_vetores=True).versao == versao and lidas == []
+    assert _toque()["conexao"] is True and compras_banco._guardada._con is aberta            # o toque seguinte usa a mesma, sem precisar de licença
+
+
+def test_sem_licenca_a_copia_sem_conexao_nao_abre_uma(url, piloto, monkeypatch):  # noqa: F811
+    _ao_app(monkeypatch, *piloto)
+    assert _toque() == {"toque": "ok", "copia": toque.COPIA, "conexao": False, "ms_para_aprontar": pytest.approx(0, abs=50)} and _abertas(url) == 0
+
+
+def test_com_o_teto_cheio_o_toque_desiste_na_hora_e_nao_acende_o_alarme(url, piloto, monkeypatch, capsys):  # noqa: F811
+    """A vaga é das pessoas, e ninguém espera pelo toque."""
+    _ao_app(monkeypatch, *piloto)
+    presas, inicio = _encher(url), time.monotonic()
+    try:
+        r = _toque(abre=True)
+    finally:
+        for c in presas:
+            c.close()
+    assert r["conexao"] is False and "sem_banco" not in r and time.monotonic() - inicio < 1 and capsys.readouterr().err == ""
 
 
 def test_o_toque_com_o_banco_fora_escreve_a_linha_do_alarme_e_a_funcao_continua(url, piloto, monkeypatch, capsys):  # noqa: F811
     _ao_app(monkeypatch, *piloto)
-    monkeypatch.setattr(cf, "ESPERA_S", 0.2)
-    presas = _encher(url)
-    try:
-        r = compras_banco.handler({"op": "toque", "segura_ms": 1})
-    finally:
-        for c in presas:
-            c.close()
-    assert r["ok"] is True and r["resultado"]["copia"] == toque.COPIA and "too many connections" in r["resultado"]["sem_banco"]
+
+    def cai():
+        raise db.OperationalError("nao deu para abrir o banco: connection refused")
+    monkeypatch.setattr(compras_banco, "_guardada", cf.ConexaoDaFuncao(cai))
+    assert "connection refused" in _toque(abre=True)["sem_banco"]
     erro = capsys.readouterr().err
     assert all(pedaco in erro for pedaco in ("[compras-banco]", "OperationalError", "nao deu para abrir"))        # o padrão do filtro (alerta.tf)
 
@@ -182,8 +203,8 @@ def test_o_toque_fecha_as_conexoes_das_copias_que_a_aws_descartou(url, piloto, m
     time.sleep(0.5)
     em_uso = copias()
     em_uso.abrir().execute("SELECT 1")
-    r = compras_banco.handler({"op": "toque", "segura_ms": 1})
-    assert r["resultado"]["orfas"] == cf.PODEM_FICAR
+    r = _toque(abre=True)
+    assert (r["orfas"], r["abertas"]) == (cf.PODEM_FICAR, 2)
     for _ in range(50):                                   # o banco leva alguns milésimos para encerrar cada uma
         if _abertas(url) == 2:
             break
@@ -197,7 +218,7 @@ def test_cinco_copias_tocadas_juntas_ficam_com_cinco_conexoes(url, copias):
     cinco = [copias() for _ in range(copias_do_sentido.COPIAS)]
     primeiras = [c.abrir() for c in cinco]
     for _ in range(2):
-        assert [c.abrir() for c in cinco] == primeiras and [c.recolher() for c in cinco] == [0] * 5
+        assert [c.abrir() for c in cinco] == primeiras and [c.recolher() for c in cinco] == [{"abertas": 5, "orfas": 0}] * 5
     assert _abertas(url) == 5
     for c in cinco:                                       # e o pedido de uma pessoa, que conta as abertas, não fecha nenhuma
         c.soltar()

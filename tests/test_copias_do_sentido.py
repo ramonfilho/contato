@@ -19,16 +19,18 @@ from tests.test_tela_velocidade import na_lambda  # noqa: F401 - a fixture do am
 
 RAIZ = Path(__file__).resolve().parent.parent
 TF = RAIZ / "carga_mapa" / "terraform"
-CINCO = {"acordadas": 5, "subindo": 0, "rodadas": 1}
+CINCO = {"acordadas": 5, "subindo": 0, "levas": 1}
+BANCO = {**CINCO, "conexoes": 5}
 
 
 @pytest.fixture
 def lambda_local(na_lambda, monkeypatch):  # noqa: F811
-    """`copias` guarda, por função, se cada cópia está ocupada. `demora` diz quanto a cópia nova leva para subir, e `recusa`, as funções que a AWS nega."""
+    """`copias` guarda, por função, se cada cópia está ocupada. `demora` diz quanto a cópia nova leva para subir, e `recusa`, as funções que a AWS nega.
+    `conexoes` são as cópias da função do banco com conexão aberta, e `de_pessoas`, as conexões de quem está usando o sistema."""
     class Nuvem:
-        demora, trava = 0.0, threading.Lock()
+        demora, trava, de_pessoas, mais_abertas = 0.0, threading.Lock(), 0, 0
     estado = Nuvem()
-    estado.copias, estado.eventos, estado.recusa = {}, [], {}
+    estado.copias, estado.eventos, estado.recusa, estado.conexoes = {}, [], {}, set()
 
     class Porta(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802 - o nome é do http.server
@@ -41,10 +43,16 @@ def lambda_local(na_lambda, monkeypatch):  # noqa: F811
                 nova = nome is None
                 nome = nome or f"copia-{len(dela) + 1}"
                 dela[nome] = True
+                if evento.get("abre"):
+                    estado.conexoes.add(nome)
+                    estado.mais_abertas = max(estado.mais_abertas, len(estado.conexoes) + estado.de_pessoas)
             time.sleep((estado.demora if nova else 0) + evento["segura_ms"] / 1000)
+            toque_dela = {"toque": "ok", "copia": nome}
             with estado.trava:
                 dela[nome] = False
-            toque_dela = {"toque": "ok", "copia": nome}
+                if "op" in evento:
+                    tem = nome in estado.conexoes
+                    toque_dela.update({"conexao": tem, **({"abertas": len(estado.conexoes) + estado.de_pessoas} if tem else {})})
             corpo = json.dumps({"ok": True, "op": "toque", "resultado": toque_dela} if "op" in evento else toque_dela).encode()
             try:
                 self.send_response(codigo)
@@ -71,12 +79,14 @@ def _so(monkeypatch, *nomes):
 
 
 def test_cada_funcao_fica_com_cinco_copias_diferentes(lambda_local, capsys):
-    assert copias.acordar() == {"banco": CINCO, "tela": CINCO, "outros_orgaos": CINCO, "sentido": CINCO}
+    """A primeira vez, como depois de uma publicação: na do banco, uma cópia abre a conexão e conta, e as outras 4 abrem na leva seguinte."""
+    assert copias.acordar() == {"banco": {**BANCO, "levas": 3}, "tela": CINCO, "outros_orgaos": CINCO, "sentido": CINCO}
     assert {funcao: len(dela) for funcao, dela in lambda_local.copias.items()} == {
         "carga-mapa-compras-banco": 5, "carga-mapa-compras-tela": 5, "carga-mapa-compras-edital-de-fora": 5, "carga-mapa-compras-sentido": 5}
     assert '[copias-acordadas] {"banco": {"acordadas": 5' in capsys.readouterr().out
-    copias.acordar()
-    assert all(len(dela) == 5 for dela in lambda_local.copias.values())      # as mesmas 5, sem subir outra
+    lambda_local.eventos.clear()
+    assert copias.acordar() == {"banco": BANCO, "tela": CINCO, "outros_orgaos": CINCO, "sentido": CINCO}      # o toque de 5 em 5 minutos: uma leva só
+    assert all(len(dela) == 5 for dela in lambda_local.copias.values()) and lambda_local.mais_abertas == 5      # as mesmas 5, sem subir outra
     por_funcao = {funcao: evento for funcao, evento, _ in lambda_local.eventos}
     assert por_funcao == {"carga-mapa-compras-banco": {"op": "toque", "segura_ms": 150}, "carga-mapa-compras-tela": {"toque": "compras", "segura_ms": 150},
                           "carga-mapa-compras-edital-de-fora": {"toque": "edital_de_fora", "segura_ms": 150},
@@ -86,7 +96,7 @@ def test_cada_funcao_fica_com_cinco_copias_diferentes(lambda_local, capsys):
 
 def test_um_toque_atras_do_outro_acordaria_uma_copia_so(lambda_local):
     """O que cinco relógios soltos fariam: cada toque acha a mesma cópia livre."""
-    nomes = {nuvem.invocar_juntas("carga-mapa-compras-sentido", {"toque": "sentido", "segura_ms": 1}, 1)[0]["copia"] for _ in range(5)}
+    nomes = {nuvem.invocar_juntas("carga-mapa-compras-sentido", [{"toque": "sentido", "segura_ms": 1}])[0]["copia"] for _ in range(5)}
     assert nomes == {"copia-1"}
 
 
@@ -96,18 +106,45 @@ def test_a_copia_que_sobe_nao_prende_quem_toca(lambda_local, monkeypatch):
     lambda_local.demora = 3.0
     monkeypatch.setattr(copias, "ESPERA_S", 0.8)
     inicio = time.monotonic()
-    assert copias.acordar() == {"sentido": {"acordadas": 1, "subindo": 4, "rodadas": 1}}
+    assert copias.acordar() == {"sentido": {"acordadas": 1, "subindo": 4, "levas": 1}}
     assert time.monotonic() - inicio < 2.0
 
 
 def test_toques_na_mesma_copia_saem_outra_vez_segurando_mais(monkeypatch):
-    _so(monkeypatch, "banco")
+    _so(monkeypatch, "tela")
     pedidos = []
 
-    def chamar(funcao, evento, quantas, leitura_s):
-        pedidos.append(evento["segura_ms"])
-        return [{"ok": True, "op": "toque", "resultado": {"copia": "a" if len(pedidos) == 1 else str(n)}} for n in range(quantas)]
-    assert copias.acordar(chamar) == {"banco": {**CINCO, "rodadas": 2}} and pedidos == [150, 300]
+    def chamar(funcao, eventos, leitura_s):
+        pedidos.append({e["segura_ms"] for e in eventos})
+        return [{"toque": "ok", "copia": "a" if len(pedidos) == 1 else str(n)} for n in range(len(eventos))]
+    assert copias.acordar(chamar) == {"tela": {**CINCO, "levas": 2}} and pedidos == [{150}, {300}]
+
+
+@pytest.mark.parametrize("de_pessoas, com_conexao, abertas_no_pior", [
+    (6, 0, 7),       # 3 pessoas no Novo pedido, 2 consultas cada, em cópias que o toque não alcança: uma abre, conta 7, e o toque para aí
+    (5, 0, 6),
+    (2, 3, 5),       # duas das 5 cópias acordadas estão ocupadas com pessoas: as que ficaram no lugar delas não abrem conexão
+    (1, 2, 3),       # com gente usando, a cópia sem conexão espera: a consulta da pessoa abre a dela, ou o toque seguinte abre
+    (0, 3, 5)])      # duas cópias perderam a conexão, e ninguém está usando: as duas abrem
+def test_o_toque_nao_soma_conexao_as_de_quem_esta_usando(lambda_local, monkeypatch, de_pessoas, com_conexao, abertas_no_pior):
+    """O teto do usuário do banco é 10. Com 6 consultas de pessoas, 5 conexões do toque a mais fariam alguém esperar vaga."""
+    _so(monkeypatch, "banco")
+    lambda_local.copias["carga-mapa-compras-banco"] = {f"copia-{n}": False for n in range(1, 6)}
+    lambda_local.conexoes.update(f"copia-{n}" for n in range(1, com_conexao + 1))
+    lambda_local.de_pessoas, lambda_local.mais_abertas = de_pessoas, de_pessoas + com_conexao
+    r = copias.acordar()["banco"]
+    assert r["acordadas"] == 5 and lambda_local.mais_abertas == r["conexoes"] == abertas_no_pior and r["levas"] < copias.LEVAS
+
+
+def test_com_o_banco_fora_o_toque_nao_insiste(monkeypatch):
+    _so(monkeypatch, "banco")
+    levas = []
+
+    def chamar(funcao, eventos, leitura_s):
+        levas.append(sum(e.get("abre", False) for e in eventos))
+        return [{"ok": True, "op": "toque", "resultado": {"copia": str(n), "conexao": False, **({"sem_banco": "fora"} if e.get("abre") else {})}}
+                for n, e in enumerate(eventos)]
+    assert copias.acordar(chamar)["banco"]["acordadas"] == 5 and levas == [0, 1, 1, 1]
 
 
 @pytest.mark.parametrize("recusa", [(403, None), (404, None), (200, "Unhandled")])
@@ -134,20 +171,21 @@ def test_a_falha_que_passa_sozinha_nao_acende_o_alarme(lambda_local, monkeypatch
 
 def test_o_toque_nao_copia_nada(monkeypatch):
     monkeypatch.setattr(compras_copia.compras_contratos, "rotina", lambda *a: pytest.fail("o toque não copia nada"))
-    monkeypatch.setattr(copias, "acordar", lambda: {"banco": CINCO})
-    assert compras_copia.handler({"op": "copias_do_sentido.acordar"}) == {"ok": True, "op": "copias_do_sentido.acordar", "resultado": {"banco": CINCO}}
+    monkeypatch.setattr(copias, "acordar", lambda: {"banco": BANCO})
+    assert compras_copia.handler({"op": "copias_do_sentido.acordar"}) == {"ok": True, "op": "copias_do_sentido.acordar", "resultado": {"banco": BANCO}}
 
 
 def test_cada_funcao_entende_o_toque_que_recebe_e_diz_o_nome_da_copia(monkeypatch):
     """O contrato entre quem toca e as três funções deste pacote. O da função do modelo está em tests/test_sentido_da_imagem.py."""
-    monkeypatch.setattr(compras_banco, "_aprontar_a_copia", lambda: {"sem_banco": "teste"})
+    monkeypatch.setattr(compras_banco, "_guardada", None)
     monkeypatch.setattr(tela_do_piloto, "_aprontar_a_copia", dict)
     monkeypatch.setattr(entrega_do_edital_de_fora, "_aprontar_a_copia", dict)
     atende = {"banco": compras_banco.handler, "tela": tela_do_piloto.handler, "outros_orgaos": entrega_do_edital_de_fora.handler}
     assert set(atende) | {"sentido"} == set(copias.FUNCOES)
     for nome, handler in atende.items():
         funcao, inicio = copias.FUNCOES[nome], time.monotonic()
-        assert copias._copia(handler({**funcao.evento, "segura_ms": 60})) == toque.COPIA, nome
+        dito = copias._dito(handler({**funcao.evento, "segura_ms": 60}))
+        assert dito["copia"] == toque.COPIA and dito.get("conexao") is (False if nome == "banco" else None), nome
         assert time.monotonic() - inicio >= 0.06, nome
 
 

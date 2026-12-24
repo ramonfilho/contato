@@ -352,8 +352,9 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
 
 
 def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict | None = None, erro: str = "", aberto: bool = False,
-                     token: str = "") -> str:
-    """Os processos que o usuário vê e o formulário Abrir processo. A secretaria só abre na dela (campo travado), o central escolhe."""
+                     token: str = "", molde: str = "") -> str:
+    """Os processos que o usuário vê e o formulário Abrir processo. A secretaria só abre na dela (campo travado), o central escolhe. `molde` é o
+    <template> da espera, que o tela.js mostra no clique em Compras parecidas (contato/tela_compras_parecidas.py, MOLDE_DA_ESPERA)."""
     central = cascata["usuario"]["papel"] == "central"
     v = valores or {}
     aviso = ""
@@ -383,7 +384,7 @@ def pagina_processos(*, base: str, cascata: dict, processos: list, valores: dict
     corpo = (f'<div class="titulo-pagina"><h1>Processos de compra</h1></div>\n'
              f'<p class="sub">{"Todos os processos da prefeitura." if central else "Os processos da sua secretaria."}</p>\n{aviso}\n'
              f'<section aria-labelledby="h-abrir"><h2 id="h-abrir" class="h-mini">Abrir processo</h2>{form}</section>\n'
-             f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Abertos ({numero_br(len(processos))})</h2></div>{area}</section>')
+             f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Abertos ({numero_br(len(processos))})</h2></div>{area}</section>{molde if processos else ""}')
     return pagina_com_casca("Processos de compra", corpo, base=base, cascata=cascata, ativo="processos",
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Processos de compra", None)])
 

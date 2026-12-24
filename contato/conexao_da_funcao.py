@@ -13,7 +13,8 @@ O que acontece:
    responder por ela. O banco derruba a que passa de OCIOSA_NO_BANCO_S, que o papel traz (contato/lambdas/compras_migracao.py): a cópia congelada pela
    AWS não consegue fechar a dela sozinha. Os dois tempos passam dos 5 minutos entre um toque e outro, para a conexão atravessar o intervalo aberta.
 4- O toque usa as 5 conexões ao mesmo tempo. Logo depois dele, a que está parada há mais de ORFA_DEPOIS_DE_S é de uma cópia que a AWS já descartou, ou que
-   sobrou de um pico, e `recolher` a fecha no banco. Sem isso, as 5 das cópias que a publicação trocou seguravam metade do teto por mais uns 7 minutos.
+   sobrou de um pico, e `recolher` a fecha no banco e conta as que ficaram. Sem isso, as 5 das cópias que a publicação trocou seguravam metade do teto por
+   mais uns 7 minutos. Pela conta, quem toca só manda abrir o que falta para 5, e a conexão do toque nunca disputa vaga com a de uma pessoa.
 """
 from __future__ import annotations
 
@@ -45,20 +46,26 @@ class ConexaoDaFuncao:
         self._con: Any = None
         self._usada_em = 0.0
 
-    def abrir(self) -> db.Conexao:
-        """A conexão guardada, ou uma nova. Com o teto cheio, tenta de novo por até ESPERA_S, com pausas que crescem e não batem juntas."""
+    def viva(self) -> bool:
+        """A conexão guardada ainda serve. A que caiu ou ficou parada demais sai daqui."""
         parada = self._agora() - self._usada_em
         if self._con is not None and (self._con.closed or self._con.broken or parada > PARADA_NO_MAXIMO_S
                                       or parada > CONFERE_DEPOIS_DE_S and not self._responde()):
             self.fechar()
-        if self._con is None:
+        return self._con is not None
+
+    def abrir(self, espera_s: float | None = None) -> db.Conexao:
+        """A conexão guardada, ou uma nova. Com o teto cheio, tenta de novo por até ESPERA_S, com pausas que crescem e não batem juntas. O toque passa
+        zero em `espera_s`: ele não tem ninguém esperando, e desiste na primeira recusa."""
+        if not self.viva():
+            espera_s = ESPERA_S if espera_s is None else espera_s
             inicio, pausa, esperas = self._agora(), PAUSA_INICIAL_S, 0
             while True:
                 try:
                     self._con = self._conectar()
                     break
                 except db.OperationalError as erro:
-                    if not teto_cheio(erro) or self._agora() - inicio + pausa > ESPERA_S:
+                    if not teto_cheio(erro) or self._agora() - inicio + pausa > espera_s:
                         raise
                 self._dormir(pausa * random.uniform(0.5, 1.0))
                 pausa, esperas = min(PAUSA_MAXIMA_S, pausa * 2), esperas + 1
@@ -74,13 +81,13 @@ class ConexaoDaFuncao:
         except db.Error:
             return False
 
-    def recolher(self) -> int:
-        """Fecha no banco as conexões órfãs do mesmo usuário e diz quantas eram. A cópia que ainda vive confere a dela antes de usar."""
-        try:
-            return self._con.execute("SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity WHERE usename = session_user AND state = 'idle' "
-                                     "AND state_change < clock_timestamp() - make_interval(secs => %s)", (ORFA_DEPOIS_DE_S,)).fetchone()["n"]
-        except db.Error:            # elas caem sozinhas em OCIOSA_NO_BANCO_S
-            return 0
+    def recolher(self) -> dict[str, int]:
+        """Fecha no banco as conexões órfãs do mesmo usuário. Diz quantas eram e quantas ficaram abertas, com esta. A cópia que ainda vive confere a dela
+        antes de usar."""
+        return dict(self._con.execute(
+            "SELECT count(*) FILTER (WHERE NOT orfa) AS abertas, count(CASE WHEN orfa THEN pg_terminate_backend(pid) END) AS orfas "
+            "FROM (SELECT pid, coalesce(state = 'idle' AND state_change < clock_timestamp() - make_interval(secs => %s), FALSE) AS orfa "
+            "      FROM pg_stat_activity WHERE usename = session_user) dele", (ORFA_DEPOIS_DE_S,)).fetchone())
 
     def soltar(self) -> None:
         """Depois da operação: fecha a conexão quebrada, e também a boa quando há mais de PODEM_FICAR do mesmo usuário abertas."""
