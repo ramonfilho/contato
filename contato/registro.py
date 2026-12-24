@@ -26,6 +26,7 @@ from typing import Any, Protocol
 
 from contato import __version__, db, nuvem
 from contato.guarda import sem_senha
+from contato.porta_do_cpf import para_o_log
 
 PADRAO_RUN_ID = re.compile(r"^[0-9a-f]{32}$")
 PADRAO_TAREFA = re.compile(r"^[a-z][a-z_]{1,39}$")
@@ -134,7 +135,7 @@ def validar_gravacao(campos: Mapping[str, Any]) -> dict[str, Any]:
         "run_id": run_id,
         "novo_run_id": novo,
         "estado": estado,
-        "erro": None if erro is None else erro[:TAMANHO_MAXIMO_ERRO],
+        "erro": None if erro is None else para_o_log(erro)[:TAMANHO_MAXIMO_ERRO],
     }
 
 

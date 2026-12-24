@@ -39,7 +39,7 @@ from typing import Any
 
 from contato import compras_do_orgao, db
 from contato.corte_na_gravacao import corta_para_gravar
-from contato.porta_do_cpf import corta_sem_cpf
+from contato.porta_do_cpf import corta_sem_cpf, ponta_do_corte, texto_sem_cpf
 
 SITUACOES = ("incluido", "excecao", "duvida")
 TAMANHO_DO_TEXTO = 600
@@ -218,6 +218,14 @@ def classificar(con: db.Conexao, ciclo: str, agora: str | None = None, cidade: s
     return r
 
 
+def _prova_sem_ponta(prova: str | None) -> str | None:
+    """A prova gravada até 24/12/2026 traz o objeto cortado em 160 letras antes da regra do CPF, no fim da frase ou logo antes do endereço."""
+    if prova is None:
+        return None
+    frase, endereco = re.fullmatch(r"(.*?)( \((?:https?://\S+|sem link)\))?", prova, re.DOTALL).groups()
+    return ponta_do_corte(texto_sem_cpf(frase)) + (endereco or "")
+
+
 def duvidas(con: db.Conexao, limite: int = LIMITE_DA_LISTA_DE_DUVIDAS) -> dict:
     """Só lê. A lista que a Bring Data lê: cada órgão em dúvida com nome, esfera, poder, quantidade de compras e o texto de até
     três compras (as mais recentes), com o endereço da compra no portal."""
@@ -230,7 +238,7 @@ def duvidas(con: db.Conexao, limite: int = LIMITE_DA_LISTA_DE_DUVIDAS) -> dict:
             "SELECT chave_origem, unidade, objeto, modalidade_nome, publicada_em, link_do_portal FROM compra_de_orgao_fora_da_lista "
             "WHERE cnpj_orgao = %s ORDER BY publicada_em DESC NULLS LAST, chave_origem LIMIT %s",
             (o["cnpj"], LIMITE_DE_TEXTOS_POR_ORGAO)).fetchall()
-        saida.append({**{c: o[c] for c in ("cnpj", "nome", "esfera", "poder", "motivo", "prova", "decidido_em")},
+        saida.append({**{c: o[c] for c in ("cnpj", "nome", "esfera", "poder", "motivo", "decidido_em")}, "prova": _prova_sem_ponta(o["prova"]),
                       "compras": int(o["compras_no_municipio"]), "textos": [dict(t) for t in textos]})
     return {"duvidas": saida}
 
@@ -275,7 +283,7 @@ def pendentes_de_confirmacao(con: db.Conexao) -> dict:
         " UNION SELECT f.chave_origem FROM compra_de_orgao_fora_da_lista f WHERE f.cnpj_orgao = o.cnpj) u) AS compras "
         "FROM orgao_do_cliente o WHERE o.confirmacao_pendente IS NOT NULL ORDER BY o.situacao, o.nome NULLS LAST, o.cnpj").fetchall()
     orgaos = [{**{c: l[c] for c in ("cnpj", "nome", "situacao", "esfera", "poder", "motivo", "prova", "confirmacao_pendente", "decidido_em")},
-               **{c: int(l[c]) for c in ("compras", "compras_da_lista", "compras_de_fora")}} for l in linhas]
+               "prova": _prova_sem_ponta(l["prova"]), **{c: int(l[c]) for c in ("compras", "compras_da_lista", "compras_de_fora")}} for l in linhas]
     por_situacao: dict[str, int] = {}
     for o in orgaos:
         por_situacao[o["situacao"]] = por_situacao.get(o["situacao"], 0) + 1

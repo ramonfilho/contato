@@ -445,7 +445,7 @@ GRAVAM_CORTADO = {
     ("leitura_de_imagem", "MAXIMO_DO_TEXTO"): "é o mesmo texto de documentos_da_compra",
     ("partes_no_banco", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE, ("partes_do_documento_da_compra", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE,
     ("partes_no_banco", "MAXIMO_DO_MOTIVO"): [(PARTES, "motivo")], ("partes_no_banco", "MAXIMO_DO_TEXTO_DA_PARTE"): [(MODELO, "texto"), (PARTES, "texto")],
-    ("compra_de_fora", "MAXIMO_DO_OBJETO"): [(BASE, "objeto"), (PAGINA, "objeto")],
+    ("compra_de_fora", "MAXIMO_DO_OBJETO"): [(BASE, "objeto"), (PAGINA, "objeto"), ("vetor_de_sentido.pendentes", "texto")],
     ("compra_de_fora", "200"): [(op, campo) for op in (BASE, PAGINA) for campo in ("orgao", "unidade")],
     ("tela_compras_parecidas", "TAMANHO_DO_TEXTO"): [(MODELO, "texto_buscado")],
     ("documentos_da_compra", "120"): LIMPO, ("compras_para_escolher", "400"): LIMPO, ("compras_para_escolher", "200"): LIMPO,

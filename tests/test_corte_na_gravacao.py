@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import re
 import time
 from pathlib import Path
 
 import pytest
 
-from contato import compra_de_fora, depois_do_texto_novo, documentos_da_compra, orgaos_do_cliente, partes_no_banco
+from contato import compra_de_fora, depois_do_texto_novo, documentos_da_compra, orgaos_do_cliente, partes_no_banco, porta_do_cpf, processo_da_compra
 from contato.corte_na_gravacao import corta_para_gravar
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -48,6 +49,32 @@ def test_o_objeto_do_orgao_de_fora_da_lista():
         assert not re.search(r"\d", objeto) or any(numero in objeto for numero in inteiros), objeto[-60:]
 
 
+def test_o_que_foi_gravado_antes_do_conserto_sai_sem_o_comeco_do_cpf():
+    """A prova do órgão, com 160 letras do objeto, e o motivo da parte, com 60 do título: a frase não tem tamanho fixo."""
+    for texto in _cortados(160):
+        for prova in (f"3 contrato(s) do cliente têm este órgão como fornecedor, por exemplo tce:1/2026 (Casa): {texto[:160]}",
+                      f"a compra 1/2026 do órgão cita a prefeitura: {texto[:160]} (https://pncp.gov.br/app/editais/1)"):
+            limpa = orgaos_do_cliente._prova_sem_ponta(prova)
+            assert len(limpa) == len(prova) and not re.search(r"\d", limpa.split("palavra", 1)[1].split(" (http")[0]), limpa[-80:]
+    for texto in _cortados(60):
+        limpo = partes_no_banco._motivo_sem_ponta(f"há linha com cara de título dentro da parte, na página 12: {texto[:60]}")
+        assert "página 12: " in limpo and not re.search(r"\d", porta_do_cpf.texto_sem_cpf(limpo.split("12: ")[1])), limpo
+    for motivo in ("a parte acaba na página 12", None, "há linha com cara de título dentro da parte, na página 3: ANEXO 4"):
+        assert partes_no_banco._motivo_sem_ponta(motivo) == motivo
+
+
+def test_o_titulo_digitado_que_o_navegador_cortou(monkeypatch):
+    gravados = []
+    monkeypatch.setattr(processo_da_compra.acesso_do_piloto, "acao_do_usuario", lambda *_: contextlib.nullcontext())
+    monkeypatch.setattr(processo_da_compra, "_abrir_em", lambda a, **k: gravados.append(k["titulo"]) or 1)
+    abrir = lambda titulo: processo_da_compra.abrir(None, 1, sistema="s", secretaria="s", referencia="r", titulo=titulo)  # noqa: E731
+    for texto in _cortados(300):
+        abrir(texto[:300])
+        assert len(texto[:300].strip()) < 300 or not re.search(r"\d", gravados[-1]), gravados[-1][-40:]
+    abrir("Papel com 44 folhas de tamanho A4")
+    assert gravados[-1] == "Papel com 44 folhas de tamanho A4"
+
+
 def test_o_corte_fora_de_cpf_e_o_mesmo_de_antes():
     fins = ("R$ 1.234.567,89 no total", "processo 0001234-56.2023 da casa", "24/12/2026 às 10 horas", "CNPJ 12.345.678/0001-95 da firma", "FORMATO: A4 com 500 folhas",
             f"CPF {NUMEROS[0]} e depois 150 unidades de caderno")
@@ -72,7 +99,8 @@ def test_as_duas_contas_do_texto_guardado_dao_o_mesmo():
 
 GRAVAM = ("documentos_da_compra", "partes_no_banco", "partes_do_documento_da_compra", "referencia_ao_plano", "compra_de_fora", "orgaos_do_cliente",
           "leitura_de_imagem", "depois_do_texto_novo", "banco_do_piloto", "compras_contratos", "processo_da_compra", "compras_para_escolher",
-          "fila_da_leitura_de_imagem", "pagamentos_do_municipio", "secretaria_do_plano", "decisoes_no_banco", "normas_por_artigo")
+          "fila_da_leitura_de_imagem", "pagamentos_do_municipio", "secretaria_do_plano", "decisoes_no_banco", "normas_por_artigo", "compras_da_copia", "vetor_de_sentido",
+          "registro", "atualizacao_da_noite", "partes_no_banco")
 # o corte que não passa pela função, e por quê
 POR_FORA = {
     ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): "lista de palavras", ("referencia_ao_plano", "MAXIMO_NO_ZIP"): "lista de arquivos",
@@ -81,7 +109,12 @@ POR_FORA = {
     ("fila_da_leitura_de_imagem", "60"): "nome do método",
     ("pagamentos_do_municipio", "MAXIMO_DE_RECUSADAS_NO_ALARME"): "lista de linhas", ("pagamentos_do_municipio", "MAXIMO_DE_NAPS"): "lista de números",
 }
+# o erro da venda e o da rodada, que passam por sem_senha
+POR_FORA |= {("registro", "TAMANHO_MAXIMO_ERRO_DA_RODADA"): "erro da rodada, que nenhuma operação do sistema de compras devolve"}
 JA_LIMPAM = {"para_o_log", "corta_sem_cpf", "texto_sem_cpf", "cpf_mal_lido_com_bolinhas"}
+
+
+SO_ERRO = {("registro", "80"), ("registro", "300")}      # mensagem que diz o nome do programa ou a recusa da função
 
 
 def _comeca_limpo(no: ast.AST) -> bool:
@@ -95,6 +128,6 @@ def test_quem_grava_so_corta_pela_funcao():
             if not isinstance(n, ast.Subscript) or not isinstance(n.slice, ast.Slice) or n.slice.lower is not None or n.slice.upper is None or _comeca_limpo(n.value):
                 continue
             corte = ast.unparse(n.slice.upper)
-            if corte.isdigit() and int(corte) >= 60 or re.match("maximo|tamanho|corte", corte, re.IGNORECASE):
+            if corte.isdigit() and int(corte) >= 60 and (nome, corte) not in SO_ERRO or re.match("maximo|tamanho|corte", corte, re.IGNORECASE):
                 achados.add((nome, corte))
     assert achados == set(POR_FORA), "corte novo: use corta_para_gravar, ou diga em POR_FORA por que não é texto que se grava"
