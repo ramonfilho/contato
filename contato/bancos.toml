@@ -97,7 +97,7 @@ grava = ["testes"]
 le = ["testes"]
 compartilhado = false
 criado_por = "scripts/bancada_da_busca/copia.py"
-observacao = "É cópia, só com leitura no ar. A fonte é o compras-piloto. A versão com migração nova roda num clone, com o começo do commit no nome, que é apagado no fim."
+observacao = "É cópia, só com leitura no ar. A fonte é o compras-piloto. Quatro tabelas são só dela, com o nome começado em bancada_: a ficha, as compras lidas, o resumo das partes e a junção das publicações da mesma compra. A versão com migração nova roda num clone, com o começo do commit no nome, que é apagado no fim."
 por_que_novo = "A medida lê a base inteira do dia e não pode rodar no banco do ar. O contato_teste apaga o esquema de cada teste no fim, e a cópia precisa durar o dia."
 bancos_conferidos = ["compras-piloto", "contato_teste"]
 

@@ -2,7 +2,8 @@
 
 copiar      copia a base do dia para o Postgres do Mac e a confere. Só lê a base do ar.
 guardar     guarda um conjunto de pedidos com gabarito na pasta fechada.
-usadas      soma compras à lista das que já entraram em algum conjunto.
+usadas      soma compras à lista das que já foram a resposta certa de algum pedido.
+ineditas    conta as compras que ainda servem para um conjunto inédito e, com --gravar, põe a lista delas na pasta fechada, para quem escreve o conjunto.
 conjuntos   mostra os conjuntos guardados, só com contagens.
 medir       mede um commit ao lado do que está no ar e escreve o arquivo da medida.
 provar      mede um commit que o ar já respondeu, compara os dois e calibra a estimativa do tempo.
@@ -11,6 +12,7 @@ Saída: 0 pronto, 3 parou (o motivo está na frase), 4 faltou tempo nesta chamad
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import re
@@ -21,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.bancada_da_busca import conjuntos, conta, medida, relatorio, roda, versoes  # noqa: E402
+from scripts.bancada_da_busca import conjuntos, conta, copia, medida, relatorio, roda, versoes  # noqa: E402
 
 MEDIDAS = conjuntos.PASTA / "medidas"
 CALIBRACAO = conjuntos.PASTA / "calibracao.json"
@@ -57,8 +59,9 @@ def copiar(a: argparse.Namespace) -> int:
         versoes.apagar(nome)
     ficha = ficha_da_copia(nome)
     if ficha and "conferida" in ficha:
-        print(f"A cópia {nome} já existe e foi conferida em {ficha['conferida']['quando']}. Para refazer: --refazer")
-        return 0
+        antiga = ficha["conferida"].get("formato") != copia.FORMATO
+        print(f"A cópia {nome} {'foi feita por uma bancada mais antiga, e esta não mede nela' if antiga else 'já existe e foi conferida em ' + ficha['conferida']['quando']}. Para refazer: --refazer")
+        return PARADO if antiga else 0
     commit = versoes.no_ar()
     if ficha is None:
         with versoes.administrador() as con:
@@ -81,8 +84,40 @@ def copiar(a: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------------------------------- os conjuntos
 
+def _base_do_dia(dia: str | None) -> tuple[dict[str, str], set[str]]:
+    """(a junção das publicações, as publicações com documento lido) da cópia conferida."""
+    import psycopg
+    nome = nome_da_copia(dia)
+    if ((ficha_da_copia(nome) or {}).get("conferida") or {}).get("formato") != copia.FORMATO:
+        raise versoes.Parou(f"não há cópia conferida da base com o nome {nome}. Rode antes: python3 scripts/bancada_da_busca copiar")
+    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
+        return copia.juncao(con), copia.com_documento(con)
+
+
 def guardar(a: argparse.Namespace) -> int:
-    print(json.dumps(conjuntos.guardar(a.nome, a.tipo, a.pedidos, a.gabarito, a.secretaria), ensure_ascii=False, indent=1))
+    inedito = a.tipo == conjuntos.INEDITO
+    print(json.dumps(conjuntos.guardar(a.nome, a.tipo, a.pedidos, a.gabarito, a.secretaria, _base_do_dia(a.base)[0] if inedito else None, a.aviso), ensure_ascii=False, indent=1))
+    if inedito:
+        print(f"ATENÇÃO: o pedido e o gabarito continuam em texto aberto, e uma procura de texto os mostra a quem constrói. Apague {a.pedidos.resolve()} e {a.gabarito.resolve()}, "
+              "e o que mais houver na pasta deles sobre este conjunto.")
+    return 0
+
+
+def ineditas(a: argparse.Namespace) -> int:
+    """Quantas compras com documento lido nunca foram a resposta certa de um pedido. Só mostra contagens, e a lista vai para a pasta fechada."""
+    compra_de, com_documento = _base_do_dia(a.base)
+    vistas = conjuntos.vistas(compra_de)
+    livres: dict[str, list[str]] = {}
+    for chave in sorted(com_documento):
+        if compra_de[chave] not in vistas:
+            livres.setdefault(compra_de[chave], []).append(chave)
+    print(f"Na cópia {nome_da_copia(a.base)}, das {len({compra_de[k] for k in com_documento})} compras com documento lido, {len(livres)} nunca foram a resposta certa de um pedido "
+          f"({sum(map(len, livres.values()))} publicações).")
+    print(f"Elas dão {len(livres) // a.tamanho} conjuntos inéditos de {a.tamanho} pedidos de compra real, e cada conjunto decide uma versão só.")
+    if a.gravar:
+        arquivo = conjuntos.FECHADA / "para_quem_escreve" / f"ineditas_{nome_da_copia(a.base).removeprefix('bancada_')}.json.gz"
+        conjuntos.gravar_de_uma_vez(arquivo, gzip.compress(json.dumps(list(livres.values())).encode(), mtime=0))
+        print(f"A lista está em {arquivo}. Ela é de quem escreve o conjunto, e quem constrói a busca não abre.")
     return 0
 
 
@@ -111,20 +146,30 @@ def calibracao_guardada() -> dict[str, Any] | None:
     return json.loads(CALIBRACAO.read_text(encoding="utf-8")) if CALIBRACAO.exists() else None
 
 
+def _avisos(m: medida.Medida, nova: str, do_ar: str) -> list[str]:
+    """O que quem lê o resultado precisa saber antes de decidir por ele."""
+    faltam, hoje = versoes.faltam_nele(nova, do_ar), nome_da_copia(None)
+    return [*([f"a base é a da cópia {m.copia}, e não a de hoje."] if m.copia != hoje else []),
+            *([f"o commit medido não tem {faltam} commit{'s' if faltam != 1 else ''} da versão com que é comparado. O que sobe é o pacote junto com eles, e a diferença medida aqui pode não ser do "
+               "pacote. Junte a linha principal ao ramo e meça de novo."] if faltam else []),
+            *([m.conjunto["aviso"]] if m.conjunto.get("aviso") else [])]
+
+
 def medir(a: argparse.Namespace) -> int:
     nova, do_ar, calibracao = versoes.resolver(a.commit), versoes.resolver(a.ar) if a.ar else versoes.no_ar(), calibracao_guardada()
     with tempfile.TemporaryDirectory(prefix="bancada_") as pasta:
         m = _comecar(a, pasta, [do_ar, nova, calibracao and calibracao["quando"]])
         try:
-            feitas = [m.versao("versão do ar", do_ar, calibracao)] if nova != do_ar else []
-            feitas.append(m.versao("versão medida", nova, calibracao, feitas[0]["tempo"]["banco_do_mac"] if feitas and calibracao and calibracao["commit"] == do_ar else None))
+            feitas = [m.versao("versão comparada" if a.ar else "versão do ar", do_ar, calibracao)] if nova != do_ar else []
+            feitas.append(m.versao("versão medida", nova, calibracao))
         except medida.FaltouTempo as passo:
             m.pausar()
             print(DE_NOVO.format(onde=f"no passo {passo}"))
             return FALTOU_TEMPO
     quando, gasto = time.strftime("%d/%m/%Y %H:%M:%S"), m.gasto()
-    feita = {"feita_em": quando, "conjunto": conjuntos.resumo(m.conjunto), "decide": conjuntos.decide(m.conjunto, nova), "base": {"banco": m.copia, **{
-        k: m.base[k] for k in ("quando", "commit_do_ar", "compras_da_prefeitura")}}, "e_o_do_ar": nova == do_ar, "conhecidos": len(m.conhecidos), "calibracao": calibracao,
+    feita = {"feita_em": quando, "bancada": versoes.da_bancada(), "conjunto": conjuntos.resumo(m.conjunto), "decide": conjuntos.decide(m.conjunto, nova), "base": {"banco": m.copia, **{
+        k: m.base[k] for k in ("quando", "commit_do_ar", "compras_da_prefeitura")}}, "e_o_do_ar": nova == do_ar and not a.ar, "escolhido_a_mao": bool(a.ar), "avisos": _avisos(m, nova, do_ar),
+        "conhecidos": len(m.conhecidos), "calibracao": calibracao,
         "comparacao": conta.compara(feitas[0]["linhas"], feitas[-1]["linhas"]) if len(feitas) > 1 else None, "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"],
         "carga_do_mac": round(os.getloadavg()[0], 1), "versoes": [{k: v for k, v in f.items() if k != "respostas"} for f in feitas]}
     escrito = relatorio.texto(feita)
@@ -140,6 +185,16 @@ def medir(a: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------------------------------------ a prova
 
+def espera_da_pessoa(pagina: dict[str, Any], n: Any) -> float:
+    """Os segundos do pedido até a lista, somando a tentativa que falhou antes. Cada rodada de 24/12/2026 deu um nome ao campo, e "segundos" é só a última tentativa."""
+    for campo in ("segundos_somados_ate_a_resposta", "segundos_somados_ate_responder"):
+        if isinstance(pagina.get(campo), (int, float)):
+            return pagina[campo]
+    if len(pagina.get("tentativas") or [1]) > 1:
+        raise versoes.Parou(f"o pedido {n} da rodada do ar teve mais de uma tentativa, e a rodada não diz quanto a pessoa esperou no total")
+    return pagina["segundos"]
+
+
 def respostas_do_ar(arquivo: Path) -> dict[str, dict[str, Any]]:
     """O que o ar respondeu a cada pedido de uma rodada, pela página e pela chamada direta, com a medida que a função escreveu no registro."""
     saida = {}
@@ -150,25 +205,33 @@ def respostas_do_ar(arquivo: Path) -> dict[str, dict[str, Any]]:
         pagina, direta, registro = d["pagina"], d["direta"]["resultado"], d["registro"]
         registro = registro[-1]["medida"] if isinstance(registro, list) else registro       # as rodadas de 24/12/2026 escreveram dos dois jeitos
         saida[str(d["n"])] = {
-            "pedido": d["pedido"], "segundos": pagina["segundos"], "total_ms": registro["ms_total"], "etapas": roda.etapas_da_medida(registro), "banco": roda.chamadas_da_medida(registro),
+            "pedido": d["pedido"], "segundos": espera_da_pessoa(pagina, d["n"]), "total_ms": registro["ms_total"], "etapas": roda.etapas_da_medida(registro), "banco": roda.chamadas_da_medida(registro),
             "pagina": {"cartoes": [[k] for k in pagina["chaves"]], "selecionada": [pagina["selecionada"]] if pagina["selecionada"] else None, "disse": pagina["veredito"]},
             "direta": roda.em_cartoes(direta, [])}
     return saida
 
 
-def concordam(a: dict[str, dict[str, Any]], b: dict[str, dict[str, Any]]) -> dict[str, int]:
-    """Em quantos pedidos as duas rodadas deram o mesmo primeiro cartão, as mesmas 3 compras e a mesma resposta do modelo."""
-    def mesma(x: list[str], y: list[str]) -> bool:
-        return not set(x).isdisjoint(y)
+def hora_da_rodada(arquivo: Path) -> str:
+    """Quando o ar respondeu ao último pedido: "2026-12-24 16:38:24". Vazia quando a rodada não anotou a hora."""
+    return max(str(json.loads(linha).get("hora") or "")[:19].replace("T", " ") for linha in arquivo.read_text(encoding="utf-8").splitlines() if linha.strip())
+
+
+def mais_nova_que_a_guardada(guardada: dict[str, Any] | None, rodada_em: str) -> bool:
+    """Se a rodada pode trocar a calibração. Refazer a prova de um lote antigo não pode trocar os tempos do ar de hoje pelos dele."""
+    return guardada is None or rodada_em >= guardada.get("rodada_em", "")
+
+
+def concordam(a: dict[str, dict[str, Any]], b: dict[str, dict[str, Any]], compra_de: dict[str, str]) -> dict[str, int]:
+    """Em quantos pedidos as duas rodadas mostraram a mesma primeira compra e as mesmas 3, pela junção da base do dia, e deram a mesma resposta do modelo."""
+    mesma = lambda x, y: conta.mesma(x, y, compra_de)
     return {"primeiro_cartao": sum(mesma(a[n]["cartoes"][0], b[n]["cartoes"][0]) for n in a),
             "as_3_compras": sum(all(any(mesma(x, y) for y in b[n]["cartoes"]) for x in a[n]["cartoes"]) for n in a),
             "resposta_do_modelo": sum(a[n]["disse"] == b[n]["disse"] for n in a)}
 
 
 def provar(a: argparse.Namespace) -> int:
-    commit, ar, anterior = versoes.resolver(a.commit), respostas_do_ar(a.saidas), calibracao_guardada()
-    if anterior and anterior["commit"] == commit:
-        anterior = None
+    commit, ar, guardada, rodada_em = versoes.resolver(a.commit), respostas_do_ar(a.saidas), calibracao_guardada(), hora_da_rodada(a.saidas)
+    anterior = None if guardada and guardada["commit"] == commit else guardada
     with tempfile.TemporaryDirectory(prefix="bancada_") as pasta:
         m = _comecar(a, pasta, [commit, roda.resumo_de(ar), anterior and anterior["quando"]])
         casos = m.conjunto["casos"]
@@ -184,16 +247,16 @@ def provar(a: argparse.Namespace) -> int:
             return FALTOU_TEMPO
     quando, gasto = time.strftime("%d/%m/%Y %H:%M:%S"), m.gasto()
     lados = {"bancada": feita["respostas"], "página no ar": {n: r["pagina"] for n, r in ar.items()}, "chamada direta no ar": {n: r["direta"] for n, r in ar.items()}}
-    prova = {"feita_em": quando, "commit": commit, "assunto": feita["assunto"], "conjunto": conjuntos.resumo(m.conjunto), "saidas": str(a.saidas), "base": {"banco": m.copia, "quando": m.base["quando"]},
-             "somas": {nome: conta.soma([conta.julga(c, r[c["n"]], m.na_base) for c in casos]) for nome, r in lados.items()},
-             "concordam": {f"{x} e {y}": concordam(lados[x], lados[y]) for x, y in (("bancada", "página no ar"), ("bancada", "chamada direta no ar"), ("página no ar", "chamada direta no ar"))},
-             "tempo": {**feita["tempo"], "medidos_no_ar": [ar[c["n"]]["segundos"] for c in casos]}, "anterior": anterior and {
-                 "commit": anterior["commit"], "quando": anterior["quando"], "vetor_mudou": not versoes.mesma_funcao_do_vetor(commit, anterior["commit"])},
+    prova = {"feita_em": quando, "bancada": versoes.da_bancada(), "commit": commit, "assunto": feita["assunto"], "conjunto": conjuntos.resumo(m.conjunto), "saidas": str(a.saidas), "base": {"banco": m.copia, "quando": m.base["quando"]},
+             "somas": {nome: conta.soma([conta.julga(c, r[c["n"]], m.na_base, m.compra_de) for c in casos]) for nome, r in lados.items()},
+             "concordam": {f"{x} e {y}": concordam(lados[x], lados[y], m.compra_de) for x, y in (("bancada", "página no ar"), ("bancada", "chamada direta no ar"), ("página no ar", "chamada direta no ar"))},
+             "tempo": {**feita["tempo"], "medidos_no_ar": [ar[c["n"]]["segundos"] for c in casos]}, "anterior": anterior and {k: anterior[k] for k in ("commit", "quando")},
              "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"], "custo_por_pedido": feita["custo_por_pedido"]}
     passou = prova["concordam"]["bancada e página no ar"]["primeiro_cartao"] >= CONCORDANCIA_MINIMA * len(casos)
-    if passou:
-        conjuntos.gravar_de_uma_vez(CALIBRACAO, json.dumps({**provisoria, "quando": quando, "pedidos": len(casos), "conjunto": m.conjunto["nome"], **{
-            k: feita["tempo"][k] for k in ("banco_do_mac", "pergunta", "saida")}}, indent=1).encode())
+    prova["calibrou"] = passou and mais_nova_que_a_guardada(guardada, rodada_em)
+    if prova["calibrou"]:
+        conjuntos.gravar_de_uma_vez(CALIBRACAO, json.dumps({**provisoria, "quando": quando, "rodada_em": rodada_em, "pedidos": len(casos), "conjunto": m.conjunto["nome"], **{
+            k: feita["tempo"][k] for k in ("pergunta", "saida")}}, indent=1).encode())
     escrito = relatorio.texto_da_prova(prova, passou)
     arquivo = relatorio.gravar(prova, MEDIDAS, relatorio.nome_do_arquivo("prova", quando, commit, m.conjunto["nome"]), escrito)
     m.terminar()
@@ -214,6 +277,7 @@ def _argumentos() -> argparse.Namespace:
         if com_medida:
             c.add_argument("--commit", required=True, help="o commit a medir")
             c.add_argument("--conjunto", required=True, help="o nome de um conjunto guardado")
+        if com_medida or nome in ("guardar", "ineditas"):
             c.add_argument("--base", help="o dia da cópia (AAAA-MM-DD). O padrão é a de hoje")
         if com_medida or nome == "copiar":
             c.add_argument("--segundos", type=float, default=150.0, help="quanto esta chamada pode durar. O Claude Code passa para segundo plano o comando que chega a 180 s")
@@ -225,9 +289,13 @@ def _argumentos() -> argparse.Namespace:
     g.add_argument("--pedidos", type=Path, required=True)
     g.add_argument("--gabarito", type=Path, required=True)
     g.add_argument("--secretaria", help="a secretaria de quem pede, quando o pedido não diz (ela muda a ordem dos cartões)")
+    g.add_argument("--aviso", help="uma frase que sai em toda medida feita com o conjunto")
     u = comando("usadas", usadas)
     u.add_argument("--somar", type=Path, nargs="+", default=[])
     u.add_argument("--fonte")
+    i = comando("ineditas", ineditas)
+    i.add_argument("--gravar", action="store_true", help="põe a lista das compras na pasta fechada, para quem escreve o conjunto")
+    i.add_argument("--tamanho", type=int, default=30, help="quantos pedidos de compra real tem um conjunto. As provas de dezembro de 2026 tinham 30")
     comando("conjuntos", listar)
     m = comando("medir", medir, True)
     m.add_argument("--ar", help="o commit do ar. O padrão é o da última publicação verde")

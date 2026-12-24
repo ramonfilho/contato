@@ -8,11 +8,13 @@ import gzip
 import json
 import random
 import re
+import shutil
 import stat
 import struct
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -68,11 +70,28 @@ def test_a_compra_fora_da_copia_sai_da_conta():
     caso = {"n": "1", "certas": [K(1)], "aceitas": [], "a_parte": [], "parecidas": []}
     resposta = {"cartoes": [[K(5)]], "lista": [[K(5)]], "selecionada": None, "disse": "nenhuma"}
     assert conta.julga(caso, resposta, {K(5)})["tipo"] == "fora_da_base" and conta.julga(caso, resposta, {K(1)})["certa_nas_3"] is None
+    # a que deu origem saiu da base, mas outra que vale está nela, ou outra publicação da mesma compra: o pedido continua
+    assert conta.julga({**caso, "aceitas": [K(5)]}, resposta, {K(5)})["aceita_nas_3"] == 1
+    assert conta.julga(caso, resposta, {K(5)}, {K(5): K(1), K(1): K(1)})["certa_nas_3"] == 1
+
+
+def test_o_cartao_vale_pela_compra_que_ele_mostra():
+    """Uma versão que juntasse compras diferentes num cartão acertaria mais só por juntar. Quem diz o que é a mesma compra é a base do dia."""
+    caso = {"n": "1", "certas": [K(1)], "aceitas": [K(3)], "a_parte": [K(2)], "parecidas": []}
+    julga = lambda *cartoes, compra_de=None: conta.julga(caso, {"cartoes": list(cartoes), "lista": list(cartoes), "selecionada": cartoes[0], "disse": "escolheu"}, compra_de=compra_de)
+    junta = julga([K(2), K(1)], [K(8), K(1)], [K(9)])
+    assert (junta["certa_nas_3"], junta["aceita_nas_3"], junta["certa_na_lista"], junta["aceita_selecionada"], junta["a_parte_em_primeiro"]) == (None, None, None, False, True)
+    assert junta["cartoes_que_juntam_outra"] == 2
+    # a republicação que a base do dia junta vale, mesmo quando a versão não a juntou, e o que o gabarito escreveu da própria publicação vem antes
+    base = {K(1): K(1), K(11): K(1), K(2): K(1), K(31): K(3), K(3): K(3)}
+    assert julga([K(11)], [K(8)], [K(9)], compra_de=base)["certa_nas_3"] == 1 and julga([K(8)], [K(31)], [K(9)], compra_de=base)["aceita_nas_3"] == 2
+    republicada = julga([K(1), K(11)], [K(8)], [K(9)], compra_de=base)
+    assert republicada["cartoes_que_juntam_outra"] == 0 and republicada["aceita_selecionada"] and julga([K(2)], [K(8)], [K(9)], compra_de=base)["certa_nas_3"] is None
 
 
 def _linhas(*lugares):
     """Um pedido de compra real por lugar em que a certa saiu (None fora das 3), selecionada quando está em primeiro."""
-    return [{"n": str(i), "tipo": "certa", "disse": "escolheu", "leu": 20, "a_parte_em_primeiro": False, "certa_na_lista": 1, "aceita_na_lista": 1, "certa_nas_3": x, "aceita_nas_3": x,
+    return [{"n": str(i), "tipo": "certa", "disse": "escolheu", "leu": 20, "a_parte_em_primeiro": False, "cartoes_que_juntam_outra": 0, "certa_na_lista": 1, "aceita_na_lista": 1, "certa_nas_3": x, "aceita_nas_3": x,
              "certa_selecionada": x == 1, "aceita_selecionada": x == 1} for i, x in enumerate(lugares, 1)]
 
 
@@ -84,10 +103,36 @@ def test_a_regua_do_ramon():
     assert resultado(*[1] * 8, 2, 3) == conta.NAO_PASSA
     so_em_primeiro = _linhas(*[1] * 10)
     for linha in so_em_primeiro[:2]:
-        linha["certa_selecionada"] = False
+        linha["aceita_selecionada"] = False
     assert conta.contra_a_regua(conta.soma(so_em_primeiro))["resultado"] == conta.DEPENDE
-    assert conta.contra_o_limite_do_tempo([2.0, 3.0])["resultado"] == conta.PASSA and conta.contra_o_limite_do_tempo([2.0, 3.01]) == {
-        "pedidos": 2, "acima_de_3_s": 1, "resultado": conta.NAO_PASSA}
+
+
+def test_outra_compra_do_mesmo_objeto_tambem_e_certa():
+    """Decisão 133. Em 24/12/2026 o arquivo dizia NÃO PASSA para uma versão com 8 certas pela compra de origem e 2 por outra que vale, em 10."""
+    linhas = []
+    for i in range(1, 11):
+        caso = {"n": str(i), **conta.separa({"conjunto": "compra_real", "chave_da_compra": K(i), "outras_do_mesmo_objeto": [{"chave_da_compra": K(100 + i), "situacao": "vale"}]})}
+        primeira = K(100 + i) if i > 8 else K(i)
+        linhas.append(conta.julga(caso, {"cartoes": [[primeira], [K(500 + i)], [K(600 + i)]], "lista": [], "selecionada": [primeira], "disse": conta.IGUAL}))
+    soma = conta.soma(linhas)
+    assert conta.contra_a_regua(soma)["resultado"] == conta.PASSA and conta.contra_a_regua(soma, "certa")["resultado"] == conta.NAO_PASSA
+    texto = relatorio.texto(_uma_medida(versoes=[_versao("versão medida", "b", linhas, [2.0])], comparacao=None, e_o_do_ar=True))
+    # os dois números, a frase do Ramon, e o veredito pela que vale
+    assert "- Acerto: PASSA. A certa saiu entre as 3 opções em 10 de 10, no primeiro cartão em 10 e já selecionada em 10. Só com a compra que deu origem ao pedido seriam 8, 8 e 8." in texto
+    assert "Se o mesmo objeto implicar em um documento que seja realmente parecido, sim." in texto and "23/12/2026 às 07:45:55, Decisão 133" in texto
+    assert re.search(r"certa no primeiro cartão +10 +8 +9 de 10", texto) and re.search(r"resultado +PASSA +não decide", texto)
+
+
+def test_o_tempo_acima_de_3_segundos_e_a_decisao_238():
+    limite = conta.contra_o_limite_do_tempo
+    assert limite([2.0, 3.0])["resultado"] == conta.PASSA and limite([2.0, 3.0])["pode_subir"] is True
+    um = limite([2.0, 3.01])
+    assert (um["resultado"], um["acima_de_3_s"], um["pode_subir"]) == (conta.NAO_PASSA, 1, None)        # sem outra versão, só o número a anotar
+    assert limite([2.0, 3.01], [2.0, 3.5])["pode_subir"] is True and limite([3.2, 3.01], [2.0, 3.5])["pode_subir"] is False
+    assert limite([2.0, 20.1], [3.5, 3.5])["pode_subir"] is False                                       # acima de 20 s não sobe, nem com menos pedidos lentos
+    assert "pode subir com o número anotado, 1 de 2 entre 3 e 20 segundos, contra 1 na versão do ar" in relatorio.texto(_medida_com_tempo([2.0, 3.5], [2.0, 3.1]))
+    assert "fica barrada, porque são 2 de 2 entre 3 e 20 segundos, contra 1 na versão do ar" in relatorio.texto(_medida_com_tempo([2.0, 3.5], [3.2, 3.1]))
+    assert "fica barrada, com 1 pedido acima de 20 segundos" in relatorio.texto(_medida_com_tempo([2.0, 3.5], [2.0, 21.0]))
 
 
 def test_ganhou_e_perdeu_contra_o_ar():
@@ -123,17 +168,55 @@ def test_o_conjunto_guardado_nao_mostra_pedido_nem_compra(pasta):
 
 
 def test_o_inedito_recusa_compra_usada_e_decide_uma_versao_so(pasta):
+    base = {K(n): K(n) for n in range(1, 8)}
     with pytest.raises(conjuntos.ConjuntoRecusado, match="lista das compras usadas"):
-        conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5))
+        conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5), compra_de=base)
     conjuntos.guardar("prova-a", "fixo", *_conjunto(pasta, 1, 2))
-    with pytest.raises(conjuntos.ConjuntoRecusado, match="1 pedidos já foi usada") as erro:
-        conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5, 2))
-    assert K(2) not in str(erro.value)
-    conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5, 6))
+    with pytest.raises(conjuntos.ConjuntoRecusado, match="rode antes o comando copiar"):
+        conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5, texto="outro pedido"))
+    with pytest.raises(conjuntos.ConjuntoRecusado, match=r"a compra certa já foi usada \(a lista das usadas\): 1 pedidos \(2\)") as erro:
+        conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5, 2, texto="outro pedido"), compra_de=base)
+    assert K(2) not in str(erro.value) and "outro pedido" not in str(erro.value)
+    conjuntos.guardar("novo", "inedito", *_conjunto(pasta, 5, 6, texto="outro pedido"), compra_de=base)
     assert conjuntos.usadas()[K(6)] == "conjunto novo" and conjuntos.decide(conjuntos.abrir("novo"), "abc")
     conjuntos.anotar_medida("novo", "abc", Path("medida.txt"))
     assert conjuntos.decide(conjuntos.abrir("novo"), "abc") and not conjuntos.decide(conjuntos.abrir("novo"), "def")
     assert not conjuntos.decide(conjuntos.abrir("prova-a"), "abc")
+
+
+def test_o_inedito_recusa_o_que_quem_constroi_ja_viu(pasta):
+    """Em 24/12/2026 os quatro passavam por inéditos: a outra publicação de uma usada, a que vale já usada, o texto repetido e a compra que ajustou a nota da busca."""
+    conjuntos.guardar("visto", "fixo", *_conjunto(pasta, 1, texto="Pedido inventado, com acento:"))
+    base = {**{K(n): K(n) for n in range(1, 12)}, K(4): K(1)}               # a 4 é outra publicação da 1
+    trabalho = pasta / "quem_escreve"
+    trabalho.mkdir()
+
+    def guardar(nome, texto, **gabarito):
+        (trabalho / "p.json").write_text(json.dumps([{"n": 1, "pedido": texto}]))
+        (trabalho / "g.json").write_text(json.dumps([{"n": 1, **gabarito}]))
+        return conjuntos.guardar(nome, "inedito", trabalho / "p.json", trabalho / "g.json", compra_de=base)
+    for motivo, texto, gabarito in (("a compra certa já foi usada", "outro texto", {"certas": [K(4)]}),
+                                    ("outra compra que vale já foi usada", "outro texto", {"certas": [K(3)], "outras_do_mesmo_objeto": [{"chave": K(4), "situacao": "vale"}]}),
+                                    ("o texto é o de um pedido do conjunto visto", "PEDIDO  inventado com acento 1", {"conjunto": "nunca_comprada", "chave_da_compra": "nenhuma"})):
+        with pytest.raises(conjuntos.ConjuntoRecusado, match=motivo):
+            guardar("novo", texto, **gabarito)
+    # os pedidos com que alguém ajustou a busca, num arquivo que ninguém somou à lista das usadas
+    ajuste = pasta / "ajuste_da_nota"
+    ajuste.mkdir()
+    (ajuste / "sorteadas.json").write_text(json.dumps([{"n": "s1", "certas": [K(5)]}, {"n": "s2", "chave_da_compra": K(6), "outras_do_mesmo_objeto": [{"chave": K(7), "situacao": "vale"}, {"chave": K(8), "situacao": "não vale"}]}]))
+    (ajuste / "linhas.jsonl").write_text(json.dumps({"n": 1, "certa": K(9)}) + "\nisto não é JSON\n")
+    (ajuste / "lista_de_contratos.json").write_text(json.dumps([{"chave_da_compra": K(10), "objeto": "uma lista de compras, sem pedido nenhum"}]))
+    for certa, onde in ((5, "sorteadas.json"), (6, "sorteadas.json"), (7, "sorteadas.json"), (9, "linhas.jsonl")):
+        with pytest.raises(conjuntos.ConjuntoRecusado, match=rf"a compra certa já foi usada \(ajuste_da_nota/{onde}\)"):
+            guardar("novo", "outro texto", certas=[K(certa)])
+    # o material de ajuste na mesma pasta de quem escreve o conjunto também é achado, e o rascunho do mesmo pedido não atrapalha
+    (trabalho / "ajuste.json").write_text(json.dumps([{"n": "s9", "certas": [K(11)]}]))
+    with pytest.raises(conjuntos.ConjuntoRecusado, match="quem_escreve/ajuste.json"):
+        guardar("novo", "outro texto", certas=[K(11)])
+    (trabalho / "rascunho.json").write_text(json.dumps([{"n": 1, "certas": [K(8)]}]))
+    # a que não vale e a da lista de contratos continuam livres
+    assert guardar("novo", "outro texto", certas=[K(8)], aceitas=[K(10)])["pedidos"] == 1
+    assert {K(8), K(10)} <= set(conjuntos.usadas())
 
 
 def test_pedido_sem_gabarito_e_recusado(pasta):
@@ -220,9 +303,12 @@ def copiada(no_ar, novo_banco_url):
         if ate is not None:
             assert copia.montar(con, ar, outra, ate) is False
         assert copia.montar(con, ar, outra, time.time() + 60) is True
+        assert copia.juntar_publicacoes(con) == con.execute("SELECT count(*) FROM compra_publicada_do_orgao").fetchone()[0]      # na base inventada cada compra saiu uma vez
         _preencher(con)
         pendentes = copia.pendentes_no_ar(ar)
         con.execute("DELETE FROM vetor_de_sentido_da_compra WHERE chave_compra = ANY(%s)", (pendentes,))
+        assert "tabelas limpas depois da carga, como as do ar" in _nao_batem(copia.conferir(con, ar, pendentes))      # a cópia recém-carregada é mais lenta, e não passa
+        copia.arrumar(con)
         return con, pendentes
     yield montar
     for con in abertas:
@@ -279,6 +365,34 @@ def test_a_base_que_mudou_durante_a_copia_nao_passa(no_ar, copiada):
     assert "a base do ar não mudou durante a cópia" in _nao_batem(copia.conferir(con, ar, pendentes))
 
 
+def test_o_objeto_que_mudou_no_meio_da_copia_nao_passa(no_ar, copiada):
+    """A troca do objeto não muda contagem nenhuma, e só aparece quando as linhas são lidas de novo no fim."""
+    ar = _ar(no_ar)
+    con, pendentes = copiada(ar)
+    no_ar.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Aquisição de drones' WHERE chave_origem = %s", (f"{MUNICIPIO}-1-000003/2026",))
+    assert _nao_batem(copia.conferir(con, ar, pendentes)) == ["tabelas lidas de novo no fim, com as mesmas linhas da chegada"]
+
+
+def test_a_juncao_da_base_segue_a_regra_da_pagina(no_ar):
+    """A republicação com o ano novo e o objeto redigitado é a mesma compra. O outro lote, a de outro ano com outra modalidade e a de outro órgão não são."""
+    no_ar.execute(copia._TABELAS_DA_BANCADA)
+    novas = [(201, MUNICIPIO, 2026, "15", "081/2026", "Pregão - Eletrônico", "[Portal] - Aquisição de cadeiras escolares para o lote 1"),
+             (202, MUNICIPIO, 2027, "0015", "81/2026", "Pregão - Eletrônico", "Aquisição de cadeiras  escolares para o lote 1."),
+             (203, MUNICIPIO, 2026, "15", "081/2026", "Pregão - Eletrônico", "Aquisição de cadeiras escolares para o lote 2"),
+             (204, MUNICIPIO, 2025, "15", "081/2026", "Dispensa", "Aquisição de cadeiras escolares para o lote 1"),
+             (205, FORA, 2026, "15", "081/2026", "Pregão - Eletrônico", "Aquisição de cadeiras escolares para o lote 1")]
+    modelo = dict(no_ar.execute("SELECT * FROM compra_publicada_do_orgao ORDER BY chave_origem LIMIT 1").fetchone())
+    geradas = {l[0] for l in no_ar.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'compra_publicada_do_orgao' AND is_generated = 'ALWAYS'").fetchall()}
+    for n, cnpj, ano, numero, processo, modalidade, objeto in novas:
+        linha = {**{k: v for k, v in modelo.items() if k not in geradas}, "chave_origem": f"{cnpj}-1-{n:06d}/{ano}", "cnpj_orgao": cnpj, "ano_da_compra": ano, "numero_da_compra": numero,
+                 "processo": processo, "modalidade_nome": modalidade, "objeto": objeto}
+        copia._inserir(no_ar, "compra_publicada_do_orgao", [linha])
+    assert copia.juntar_publicacoes(no_ar) == no_ar.execute("SELECT count(*) FROM compra_publicada_do_orgao").fetchone()[0] - 1
+    base = copia.juncao(no_ar)
+    chave = lambda n, ano=2026, cnpj=MUNICIPIO: f"{cnpj}-1-{n:06d}/{ano}"
+    assert base[chave(202, 2027)] == base[chave(201)] == chave(201) and len({base[chave(201)], base[chave(203)], base[chave(204, 2025)], base[chave(205, cnpj=FORA)]}) == 4
+
+
 def test_o_ar_so_recebe_operacao_que_le(no_ar):
     ar = _ar(no_ar)
     with pytest.raises(copia.CopiaErrada, match="só leem"):
@@ -304,7 +418,9 @@ a = sys.argv
 assert os.environ["CLAUDE_CODE_DISABLE_THINKING"] == "1" and os.environ["CLAUDE_CODE_MAX_RETRIES"] == "0" and not any(k.startswith(("ANTHROPIC", "AWS")) for k in os.environ)
 extra = json.loads(os.environ["CLAUDE_CODE_EXTRA_BODY"])
 assert extra["thinking"] == {{"type": "disabled"}} and extra["max_tokens"] > 0
-pedido, _, resto = a[a.index("-p") + 1].removeprefix("Pedido: ").partition("\\n\\nCandidatas:\\n")
+pergunta = sys.stdin.read()
+assert pergunta.startswith("Pedido: ") and not any("Pedido: " in x for x in a), "o pedido apareceu na linha de comando"
+pedido, _, resto = pergunta.removeprefix("Pedido: ").partition("\\n\\nCandidatas:\\n")
 candidatas = [linha.split(". ", 1) for linha in resto.splitlines() if ". " in linha]
 comum = lambda t: len({{p for p in t.lower().split() if len(p) > 3}} & set(pedido.lower().split()) - {{"para"}})
 numero, objeto = max(candidatas, key=lambda c: comum(c[1]))
@@ -348,33 +464,40 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
     assert feitas == 9 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
 
 
-def test_o_tempo_sai_do_codigo_da_versao(tarefa):
-    pronta, eventos = _com_vetores(tarefa)
+def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
+    pronta, _ = _com_vetores(tarefa)
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
     primeira, *medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})
     assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes"]
     chamadas = lambda *ms: {m["n"]: [[op, x] for (op, _), x in zip(m["chamadas"], ms)] for m in medidas}
-    vetor = lambda ms: {e["resumo"]: ms for e in eventos.values()}
+    espera = lambda vetor, modelo: {n: {"vetor": vetor, "modelo": modelo} for n in "123"}
     # o preparo corre junto com o vetor, e os cartões junto com o modelo, que responde em 400 ms
-    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(40.0, 20.0, 30.0), "espera": {"vetor": vetor(20.0)}}, 3):
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(40.0, 20.0, 30.0), "espera": espera(20.0, None)}, 3):
         assert 455 <= linha["total"] < 1500 and linha["banco"] >= 85 and linha["modelo"] >= 395
-    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(200.0, 100.0, 150.0), "espera": {"vetor": vetor(500.0), "modelo_ms": {n: 1200.0 for n in "123"}}}, 3):
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(200.0, 100.0, 150.0), "espera": espera(500.0, 1200.0)}, 3):
         assert linha["total"] >= 1795 and linha["total"] < linha["vetor"] + linha["banco"] + linha["modelo"]
+    # o commit da calibração só tem o banco medido, com as mesmas chamadas e sem pergunta nenhuma ao modelo
+    feitas = len(list((tmp_path / "chamadas").iterdir()))
+    _, *de_referencia = versoes.rodar(RAIZ, {**pronta, "respostas": str(tmp_path / "vazia"), "modo": "banco", "sem_modelo": True})
+    assert [[op for op, _ in m["chamadas"]] for m in de_referencia] == [[op for op, _ in m["chamadas"]] for m in medidas] and len(list((tmp_path / "chamadas").iterdir())) == feitas
 
 
 def test_cada_chamada_ao_banco_leva_o_tempo_dela_no_ar():
     """No ar de 24/12/2026 o preparo levou 19 vezes o tempo do Mac, e os cartões 6. Um fator só para o banco inteiro erraria os dois."""
     no_ar, calibracao = {"preparar": 380.0, "candidatas": 60.0, "cartoes": 98.0}, {"preparar": 20.0, "candidatas": 6.0, "cartoes": 17.0}
     tipico = {"preparar": 380.0, "candidatas": 60.0, "cartoes": 90.0}
-    iguais = medida.estima_chamadas([["preparar", 23.0], ["candidatas", 5.0], ["cartoes", 30.0]], no_ar, tipico, calibracao, calibracao)
+    estima = lambda no_mac, mediana: medida.estima_chamadas(no_mac, no_ar, tipico, medida.quanto_mudou(mediana, calibracao), calibracao)
+    iguais = estima([["preparar", 23.0], ["candidatas", 5.0], ["cartoes", 30.0]], calibracao)
     assert iguais == [["preparar", 380.0], ["candidatas", 60.0], ["cartoes", 98.0]]                     # a versão que não muda o banco leva o tempo que o ar já teve
-    mudou = medida.estima_chamadas([["preparar", 44.0], ["nova", 10.0]], no_ar, tipico, {"preparar": 40.0, "nova": 10.0}, calibracao)
+    # a variação do próprio Mac, de até 15% para cima ou para baixo, não vira mudança da versão
+    assert estima([["preparar", 23.0]], {"preparar": 22.9}) == estima([["preparar", 23.0]], {"preparar": 17.5}) == [["preparar", 380.0]] != estima([["preparar", 23.0]], {"preparar": 23.2})
+    mudou = estima([["preparar", 44.0], ["nova", 10.0]], {"preparar": 40.0, "nova": 10.0})
     assert mudou[0] == ["preparar", 760.0] and mudou[1][1] == pytest.approx(10 * 530 / 43)              # o dobro no Mac é o dobro no ar, e a chamada nova vai pelo banco inteiro
 
 
 def test_o_atraso_de_uma_busca_no_ar_nao_cresce_com_o_trabalho_da_chamada():
     """O lote 15 faz numa chamada só o que o 17 faz em três. Multiplicar por 14 uma chamada que já tinha atrasado no ar inventava uma busca de 6,6 s."""
-    estima = lambda busca, mac, antes: medida.estima_chamadas([["candidatas", 1.0]], {"candidatas": busca}, {"candidatas": 60.0}, {"candidatas": mac}, {"candidatas": antes})[0][1]
+    estima = lambda busca, mac, antes: medida.estima_chamadas([["candidatas", 1.0]], {"candidatas": busca}, {"candidatas": 60.0}, {"candidatas": mac / antes}, {"candidatas": antes})[0][1]
     assert estima(60.0, 84.0, 6.0) == 840.0 and estima(310.0, 84.0, 6.0) == 1090.0                     # os 250 ms de atraso continuam 250
     assert estima(60.0, 3.0, 6.0) == 30.0 and estima(310.0, 3.0, 6.0) == 280.0 and estima(20.0, 3.0, 6.0) == 10.0      # e o tempo nunca fica negativo
 
@@ -403,12 +526,12 @@ def test_a_assinatura_presa_nao_vira_tempo_nem_erro_da_versao(tarefa, tmp_path, 
     assert roda.perguntar_ao_claude(str(programa), pedido)["ms"] == 30000 and (tmp_path / "ja").exists()
     with pytest.raises(roda.SemTempo):
         roda.perguntar_ao_claude(str(programa), pedido, time.time() - 1)
-    pronta, eventos = _com_vetores(tarefa)
+    pronta, _ = _com_vetores(tarefa)
     r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})}
     assert r["1"]["disse"] == "escolheu"                     # 30 s de API não derrubam o acerto
     medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})[1:]
     (linha,) = versoes.rodar(RAIZ, {**pronta, "pedidos": pronta["pedidos"][:1], "modo": "espera", "chamadas": {m["n"]: m["chamadas"] for m in medidas},
-                                    "espera": {"vetor": {e["resumo"]: 1.0 for e in eventos.values()}}})
+                                    "espera": {"1": {"vetor": 1.0, "modelo": None}}})
     assert 7900 < linha["modelo"] < 9500                     # e na conta do tempo a chamada para no limite de 8 s da versão
 
 
@@ -420,7 +543,68 @@ def test_a_versao_sem_o_nome_combinado_para(monkeypatch, tmp_path):
 
 def test_a_ficha_da_versao_diz_se_ela_precisa_de_um_clone(tarefa):
     (ficha,) = versoes.processo(sys.executable, "roda.py", {**tarefa, "claude_que_pensa": None, "codigo": str(RAIZ), "pedidos": [], "modo": "ficha"}, RAIZ)
-    assert ficha["migracoes_do_codigo"] == ficha["migracoes_do_banco"] > 40 and ficha["modelo_do_codigo"] == ficha["modelo_do_banco"]
+    assert ficha["migracoes_do_codigo"] == ficha["migracoes_do_banco"] and len(ficha["migracoes_do_codigo"]) > 40 and not versoes.precisa_de_clone(ficha)
+    ultima = ficha["migracoes_do_codigo"][-1][0]
+    com = lambda *novas: {**ficha, "migracoes_do_codigo": [*ficha["migracoes_do_codigo"], *novas]}
+    assert versoes.precisa_de_clone(com([ultima + 1, "coluna_nova"])) and versoes.precisa_de_clone({**ficha, "modelo_do_codigo": "outro 1024"})
+    assert not versoes.precisa_de_clone({**ficha, "migracoes_do_codigo": ficha["migracoes_do_codigo"][:-3]})      # o commit antigo roda na base mais nova
+    # a migração com o número de outra que já está no banco não rodaria na publicação, e o programa antigo media a versão sem ela
+    with pytest.raises(versoes.Parou, match="renumere"):
+        versoes.precisa_de_clone({**ficha, "migracoes_do_codigo": [*ficha["migracoes_do_codigo"][:-1], [ultima, "coluna_nova"]]})
+
+
+def _codigo_mudado(tmp_path, nome, **trocas):
+    """O código deste commit numa pasta solta, com as trocas {módulo de contato: [(de, para)]}."""
+    destino = tmp_path / nome
+    shutil.copytree(RAIZ / "contato", destino / "contato", ignore=shutil.ignore_patterns("__pycache__"))
+    for outra in ("carga_mapa", "instancias"):
+        (destino / outra).symlink_to(RAIZ / outra)
+    for modulo, pares in trocas.items():
+        arquivo = destino / "contato" / f"{modulo}.py"
+        texto = arquivo.read_text()
+        for de, para in pares:
+            assert de in texto, (modulo, de[:60])
+            texto = texto.replace(de, para, 1)
+        arquivo.write_text(texto)
+    return destino
+
+
+def test_a_versao_que_junta_compras_diferentes_nao_ganha_acerto(tarefa, tmp_path):
+    """A conta de 24/12/2026 aceitava as publicações que a própria versão medida dizia que são da mesma compra. Uma versão que junta tudo do mesmo órgão num
+    cartão só acertava também a ambulância e o telhado no pedido de café."""
+    pronta, _ = _com_vetores(tarefa)
+    junta_tudo = _codigo_mudado(tmp_path, "junta", base_de_leitura=[
+        ("igual = next((j for j in irmas if mesma_compra(j, compra)), None)", "igual = next(iter(irmas), None)"),
+        ("""irmas = por_numero.setdefault((compra.get("cnpj_orgao"), _numero_sem_enfeite(compra.get("numero_da_compra")),
+                                       _numero_sem_enfeite(compra.get("processo"))), [])""", """irmas = por_numero.setdefault(compra.get("cnpj_orgao"), [])""")])
+    primeiro = {nome: next(x for x in versoes.rodar(codigo, {**pronta, "modo": "acerto"}) if x["n"] == "1") for nome, codigo in (("hoje", RAIZ), ("junta", junta_tudo))}
+    chave = lambda n: f"{MUNICIPIO}-1-{n:06d}/2026"
+    assert len(primeiro["junta"]["cartoes"][0]) == 5 and primeiro["junta"]["cartoes"][0][0] == chave(1)
+    acertou = lambda nome, certa: conta.julga({"n": "1", "certas": [chave(certa)], "aceitas": [], "a_parte": [], "parecidas": []}, primeiro[nome])
+    assert [acertou(nome, 1)["certa_nas_3"] for nome in primeiro] == [1, 1]
+    assert [acertou("junta", certa)["certa_nas_3"] for certa in (2, 3, 4)] == [None, None, None] and acertou("junta", 2)["cartoes_que_juntam_outra"] == 1
+
+
+def test_o_erro_do_banco_nao_mostra_o_pedido(tarefa, tmp_path):
+    """O Postgres cita o que recebeu, e a mensagem dele trazia o pedido inteiro para o terminal."""
+    pronta, _ = _com_vetores(tarefa)
+    ruim = _codigo_mudado(tmp_path, "ruim", compras_para_escolher=[("    usuario = _quem_pede(con, usuario_id)\n    lista = base_de_leitura",
+                                                                    "    con.execute('SELECT %s::tsquery', ('(' + objeto,))\n    usuario = _quem_pede(con, usuario_id)\n    lista = base_de_leitura")])
+    with pytest.raises(versoes.Parou) as erro:
+        versoes.rodar(ruim, {**pronta, "modo": "acerto"})
+    assert "compras_para_escolher.candidatas recusado: SyntaxError" in str(erro.value) and "café" not in str(erro.value) and "copa" not in str(erro.value)
+    assert roda.motivo_sem_o_pedido("EventoInvalido: recebe café") == "EventoInvalido" and "café" not in roda.motivo_sem_o_pedido("comprar café torrado")
+    with pytest.raises(versoes.Parou) as erro:
+        versoes.processo(sys.executable, "vetores.py", {"codigo": str(tmp_path), "eventos": {"r": {"textos": ["comprar café"]}}})
+    assert "café" not in str(erro.value)
+
+
+def test_o_clone_nao_ganha_o_vetor_que_o_ar_nao_tem(no_ar, ar_url, capsys):
+    from scripts.bancada_da_busca import vetores
+    sem = f"{MUNICIPIO}-1-000005/2026"
+    vetores.das_compras(SimpleNamespace(handler=lambda evento: _funcao_do_vetor("", evento)), ar_url, 60.0, [sem])
+    assert json.loads(capsys.readouterr().out) == {"falhas": 0, "faltam": 0, "gravados": 0}
+    assert no_ar.execute("SELECT count(*) FROM vetor_de_sentido_da_compra WHERE chave_compra = %s", (sem,)).fetchone()[0] == 0
 
 
 def test_o_commit_do_ar_e_o_da_ultima_publicacao_verde(monkeypatch):
@@ -454,44 +638,63 @@ def test_os_pedidos_de_resposta_sabida():
     assert len({p["chave"] for p in conhecidos if p["chave"]}) == 5 and [p["chave"] for p in conhecidos[5:]] == [None, None] and all(len(p["pedido"]) > 20 for p in conhecidos)
     respostas = {p["n"]: {"disse": "escolheu", "cartoes": [[p["chave"]]], "selecionada": [p["chave"]]} if p["chave"] else {"disse": "parecida", "cartoes": [[K(9)]], "selecionada": None}
                  for p in conhecidos}
-    assert medida.erros_nos_conhecidos(conhecidos, respostas) == []
+    assert medida.erros_nos_conhecidos(conhecidos, respostas, {}) == []
     respostas["conhecido 2"]["cartoes"], respostas["nunca 1"]["disse"] = [[K(9)], [conhecidos[1]["chave"]]], "escolheu"
-    assert medida.erros_nos_conhecidos(conhecidos, respostas) == ["conhecido 2", "nunca 1"]
+    # a certa juntada no cartão de outra compra também é erro
+    respostas["conhecido 3"] = {"disse": "escolheu", "cartoes": [[K(9), conhecidos[2]["chave"]]], "selecionada": [K(9), conhecidos[2]["chave"]]}
+    assert medida.erros_nos_conhecidos(conhecidos, respostas, {}) == ["conhecido 2", "conhecido 3", "nunca 1"]
 
 
 # ------------------------------------------------------------------------------------------------------------------ o arquivo da medida
 
 def _versao(nome, commit, linhas, segundos):
     return {"nome": nome, "commit": commit * 40, "assunto": "um assunto", "banco": "a cópia, sem mudança", "linhas": linhas, "soma": conta.soma(linhas), "custo_por_pedido": 0.0016,
-            "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "modelo": 1300.0, "total": 1400.0}, "segundos_no_ar": segundos, "primeira_busca_ms": 900.0,
-                      "vetor_mudou": False, "pergunta_mudou": False, "chamadas_novas": 0, "por_pedido": []}}
+            "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "modelo": 1300.0, "total": 1400.0}, "primeira_busca_ms": 900.0, "por_pedido": [],
+                      "ar": {"segundos": segundos, "vetor_mudou": False, "pergunta_mudou": False, "palpites": 0}}}
 
 
 def _uma_medida(**troca):
     ar, nova = _linhas(*[1] * 7, 2, 3, None), _linhas(*[1] * 9, 2)
-    return {"feita_em": "24/12/2026 17:45:10", "conjunto": {"nome": "prova-a", "pedidos": 10}, "decide": True, "e_o_do_ar": False, "conhecidos": 7,
+    return {"feita_em": "24/12/2026 17:45:10", "bancada": "commit abc1234", "conjunto": {"nome": "prova-a", "pedidos": 10}, "decide": True, "e_o_do_ar": False, "conhecidos": 7,
             "base": {"banco": "bancada_2026_12_24", "quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 682},
             "calibracao": {"commit": "c" * 40, "quando": "24/12/2026 17:30:00", "pedidos": 40}, "comparacao": conta.compara(ar, nova), "duracao_s": 300, "perguntas": 240, "carga_do_mac": 4.0,
             "versoes": [_versao("versão do ar", "a", ar, [2.8, 3.2]), _versao("versão medida", "b", nova, [2.0, 2.2])], **troca}
 
 
+def _medida_com_tempo(do_ar, da_nova):
+    m = _uma_medida()
+    m["versoes"][0]["tempo"]["ar"]["segundos"], m["versoes"][1]["tempo"]["ar"]["segundos"] = do_ar, da_nova
+    return m
+
+
 def test_o_arquivo_traz_o_commit_a_base_e_o_resultado_contra_as_reguas():
     texto = relatorio.texto(_uma_medida())
     for frase in ("b" * 40, "a" * 40, "bancada_2026_12_24", "conferida em 24/12/2026 17:20:00", "A régua é 9 de 10 certo e 10 de 10 entre as opções.", "21/12/2026 às 18:28:01",
-                  "22/12/2026 às 15:33:01", "decide se a versão sobe", "MEDIDO NO MAC", "ESTIMADO PARA O AR. Não é medida", "acima de 3 s: 1 de 2. NÃO PASSA", "acima de 3 s: 0 de 2. PASSA"):
+                  "22/12/2026 às 15:33:01", "238: SIM", "24/12/2026 às 15:55:57", "scripts/bancada_da_busca, commit abc1234", "decide se a versão sobe", "MEDIDO NO MAC", "ESTIMADO PARA O AR. Não é medida", "acima de 3 s: 1 de 2. NÃO PASSA", "acima de 3 s: 0 de 2. PASSA"):
         assert frase in texto, frase
-    assert re.search(r"certa entre as 3 opções +9 +9 +10 +10 +10 de 10", texto) and re.search(r"resultado +NÃO PASSA +NÃO PASSA +PASSA +PASSA", texto)
+    assert re.search(r"certa entre as 3 opções +9 +9 +10 +10 +10 de 10", texto) and re.search(r"resultado +NÃO PASSA +não decide +PASSA +não decide", texto)
     assert "ganhou 2 (8, 9) e perdeu 0. Chance do acaso: 50,0%." in texto
     # a conclusão vem antes dos números
     assert texto.index("RESULTADO\n- Acerto: PASSA. A certa saiu entre as 3 opções em 10 de 10, no primeiro cartão em 9 e já selecionada em 9.") < texto.index("1. CONTRA A RÉGUA")
-    assert "- Contra o ar, no primeiro cartão: ganhou 2 e perdeu 0. A diferença não passa do que o acaso daria." in texto
+    assert "- Contra a versão do ar, no primeiro cartão: ganhou 2 e perdeu 0. A diferença não passa do que o acaso daria." in texto
     assert "\u2014" not in texto and ";" not in texto and not conta.CHAVE.search(texto)
     sem = relatorio.texto(_uma_medida(calibracao=None, decide=False))
     assert "ainda não foi calibrada" in sem and "não decide sozinho" in sem
     com_palpite = _uma_medida()
-    com_palpite["versoes"][1]["tempo"]["chamadas_novas"] = 2
-    assert "palpite" not in texto and "A versão medida faz 2 chamadas ao banco que a rodada da calibração não tinha, e o tempo delas no ar é um palpite." in relatorio.texto(com_palpite)
+    com_palpite["versoes"][1]["tempo"]["ar"]["palpites"] = 2
+    assert "palpite" not in texto and relatorio.texto(com_palpite).count(
+        "A versão medida tem 2 chamadas ao banco novas ou que mudaram mais de 2 vezes desde a calibração, e o tempo delas no ar é um palpite.") == 2      # no resultado e no tempo
     assert [relatorio._minutos(s) for s in (20, 61, 540)] == ["menos de 1 minuto", "1 minuto", "9 minutos"]
+    # a versão escolhida à mão não é chamada de versão do ar, e os avisos ficam junto do resultado
+    a_mao = relatorio.texto(_uma_medida(escolhido_a_mao=True, avisos=["a base é a de outro dia."]))
+    assert "Commit do ar:" not in a_mao and f"Comparado com: {'a' * 40}" in a_mao and a_mao.index("- AVISO: a base é a de outro dia.") < a_mao.index("1. CONTRA A RÉGUA")
+
+
+def test_uma_medida_nao_grava_por_cima_de_outra(tmp_path):
+    nome = relatorio.nome_do_arquivo("medida", "24/12/2026 17:48:28", "a" * 40, "prova-a")
+    assert nome == "medida_2026-12-24_174828_aaaaaaa_prova-a"
+    primeira, segunda = (relatorio.gravar({"x": n}, tmp_path, nome, f"medida {n}") for n in (1, 2))
+    assert (primeira.read_text(), segunda.read_text(), segunda.name) == ("medida 1", "medida 2", f"{nome}_2.txt") and json.loads(segunda.with_suffix(".json").read_text()) == {"x": 2}
 
 
 def test_a_linha_do_pacote_no_arquivo_que_a_publicacao_le(tmp_path):
@@ -518,9 +721,27 @@ def test_a_prova_le_a_rodada_do_ar_e_compara(tmp_path):
     (tmp_path / "outra.jsonl").write_text(json.dumps({**linha, "registro": registro}))
     assert comando.respostas_do_ar(tmp_path / "outra.jsonl") == ar
     pagina, direta = {"1": ar["1"]["pagina"]}, {"1": ar["1"]["direta"]}
-    assert comando.concordam(pagina, direta) == {"primeiro_cartao": 1, "as_3_compras": 1, "resposta_do_modelo": 1}
+    assert comando.concordam(pagina, direta, {}) == {"primeiro_cartao": 1, "as_3_compras": 1, "resposta_do_modelo": 1}
     outra = {"1": {"cartoes": [[K(2)], [K(1)], [K(9)]], "disse": "parecida"}}
-    assert comando.concordam(pagina, outra) == {"primeiro_cartao": 0, "as_3_compras": 0, "resposta_do_modelo": 0}
+    assert comando.concordam(pagina, outra, {}) == {"primeiro_cartao": 0, "as_3_compras": 0, "resposta_do_modelo": 0}
+    assert comando.concordam(pagina, outra, {K(9): K(3)})["as_3_compras"] == 1               # a 9 é outra publicação da 3
+
+
+def test_a_prova_de_um_lote_antigo_nao_troca_a_calibracao(tmp_path):
+    rodada = tmp_path / "saidas.jsonl"
+    rodada.write_text("\n".join(json.dumps({"n": n, "hora": hora}) for n, hora in ((1, "2026-12-24T12:36:19-03:00"), (2, "2026-12-24T12:44:13-03:00"))))
+    assert comando.hora_da_rodada(rodada) == "2026-12-24 12:44:13"
+    troca = comando.mais_nova_que_a_guardada
+    assert troca(None, "") and troca({"rodada_em": "2026-12-24 12:44:13"}, "2026-12-24 16:38:24") and not troca({"rodada_em": "2026-12-24 16:38:24"}, "2026-12-24 12:44:13")
+
+
+def test_a_pessoa_espera_tambem_a_tentativa_que_falhou():
+    """A página caiu aos 21,3 s e respondeu na segunda vez em 2,1 s. A pessoa esperou 23,4 s."""
+    for campo in ("segundos_somados_ate_a_resposta", "segundos_somados_ate_responder"):
+        assert comando.espera_da_pessoa({"segundos": 2.1, campo: 23.4, "tentativas": [{}, {}]}, 1) == 23.4
+    assert comando.espera_da_pessoa({"segundos": 2.1, "tentativas": [{}]}, 1) == 2.1
+    with pytest.raises(versoes.Parou, match="mais de uma tentativa"):
+        comando.espera_da_pessoa({"segundos": 2.1, "tentativas": [{}, {}]}, 1)
 
 
 def test_as_respostas_do_modelo_ficam_comprimidas(tarefa, tmp_path):
@@ -561,12 +782,148 @@ def bancada_montada(no_ar, pasta, tarefa, monkeypatch):
         con = db.conectar("compras", versoes.url_de(nome), pasta_migracoes=compras_banco.PASTA)
         ar = _ar(no_ar)
         assert copia.montar(con, ar, lambda: db.conectar("compras", versoes.url_de(nome), migrar_ao_abrir=False), time.time() + 60)
+        copia.juntar_publicacoes(con)
         _preencher(con)
+        copia.arrumar(con)
         assert _nao_batem(copia.conferir(con, ar, [])) == []
         con.close()
         yield dia, nome
     finally:
         versoes.apagar(nome)
+
+
+def _conferida(nome):
+    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
+        copia.anotar(con, "conferida", {"formato": copia.FORMATO, "quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 7, "sem_vetor_no_ar": [], "usuario_id": con.execute(
+            "SELECT id FROM usuario WHERE email = %s", (copia.USUARIO_DA_COPIA,)).fetchone()[0], "impressao": copia.impressao(con)})
+
+
+PREPARO, LISTA, CARTOES = (f"compras_para_escolher.{x}" for x in ("preparar", "candidatas", "cartoes"))
+
+
+@pytest.fixture
+def de_papel(bancada_montada, pasta, monkeypatch, capsys):
+    """O comando inteiro na cópia de verdade, com versões de papel: as compras de cada pedido são dadas, e o tempo sai de uma conta, sem relógio. Devolve
+    (medir, papel), e em `papel` o teste diz os cartões, os ms de cada chamada ao banco por commit e a carga do Mac."""
+    dia, nome = bancada_montada
+    _conferida(nome)
+    chave = lambda n: f"{MUNICIPIO}-1-{n:06d}/2026"
+    papel = SimpleNamespace(cartoes=lambda commit, n: [[chave(1)], [chave(2)], [chave(3)]], mac={}, padrao=(17.0, 7.0, 18.0), carga=1.0)
+
+    def rodar(codigo, tarefa, juntos=1):
+        do_mac = dict(zip((PREPARO, LISTA, CARTOES), papel.mac.get(codigo.name, papel.padrao)))
+        if tarefa["modo"] == "banco":
+            return [{"primeira_busca_ms": 900.0}, *({"n": p["n"], "chamadas": [[op, ms * papel.carga] for op, ms in do_mac.items()]} for p in tarefa["pedidos"])]
+        saida = []
+        for p in tarefa["pedidos"]:
+            if tarefa["modo"] == "acerto":
+                sabida = str(p["n"]).startswith("conhecido") and [[chave(int(p["n"].split()[1]))], [chave(1)], [chave(2)]]
+                cartoes = sabida or papel.cartoes(codigo.name, p["n"])
+                disse = "nenhuma" if str(p["n"]).startswith("nunca") else "escolheu"
+                saida.append({"n": p["n"], "cartoes": cartoes, "lista": cartoes, "selecionada": cartoes[0] if disse == "escolheu" else None, "disse": disse, "custo_usd": 0.0016,
+                              "votos": [{"pergunta": "a", "saida": 180}]})
+            else:                                            # o preparo junto com o vetor, a lista, e os cartões junto com o modelo, como a página faz
+                ms, espera = dict(tarefa["chamadas"][p["n"]]), tarefa["espera"][p["n"]]
+                modelo = 1300.0 if espera["modelo"] is None else espera["modelo"]
+                saida.append({"n": p["n"], "vetor": espera["vetor"], "banco": sum(ms.values()), "modelo": modelo, "total": max(espera["vetor"], ms[PREPARO]) + ms[LISTA] + max(modelo, ms[CARTOES])})
+        return saida
+    monkeypatch.setattr(versoes, "rodar", rodar)
+    monkeypatch.setattr(versoes, "extrair", lambda commit, destino: destino / commit[:12])
+    monkeypatch.setattr(versoes, "ficha_da_versao", lambda *_: {"migracoes_do_codigo": [[1, "a"]], "migracoes_do_banco": [[1, "a"]], "modelo_do_codigo": "m", "modelo_do_banco": "m"})
+    monkeypatch.setattr(versoes.Vetores, "dos_pedidos", lambda _, codigo, tarefa: ({f"r{p['n']}": {"ms": 20.0} for p in tarefa["pedidos"]}, {p["n"]: f"r{p['n']}" for p in tarefa["pedidos"]}))
+    monkeypatch.setattr(versoes, "mesma_funcao_do_vetor", lambda a, b: True)
+    monkeypatch.setattr(versoes, "no_python_da_nuvem", lambda: None)
+
+    def medir(conjunto, commit="HEAD", ar="HEAD"):
+        capsys.readouterr()
+        monkeypatch.setattr(sys, "argv", ["bancada", "medir", "--conjunto", conjunto, "--base", dia, "--commit", commit, "--ar", ar])
+        assert comando.main() == 0
+        return capsys.readouterr().out
+    return medir, papel
+
+
+def _calibracao(commit, demorada=11):
+    """40 buscas do ar, todas de 1,9 s, menos uma de 3,3 s. Em 24/12/2026 a demorada era a décima primeira."""
+    normal = {"vetor": 250.0, "modelo": 1200.0, "banco": {PREPARO: 380.0, LISTA: 60.0, CARTOES: 98.0}, "fora": 280.0}
+    lenta = {**normal, "banco": {PREPARO: 1016.0, LISTA: 311.0, CARTOES: 150.0}, "fora": 780.0}
+    conjuntos.gravar_de_uma_vez(comando.CALIBRACAO, json.dumps({"commit": commit, "quando": "24/12/2026 17:52:58", "pedidos": 40, "conjunto": "x", "pergunta": None, "saida": 180,
+                                                                "banco_do_mac": {PREPARO: 17.0, LISTA: 7.0, CARTOES: 18.0}, "buscas": [lenta if i == demorada else normal for i in range(40)]}).encode())
+
+
+def test_o_resultado_do_tempo_nao_muda_com_o_tamanho_do_conjunto(de_papel, pasta):
+    """O mesmo commit dava NÃO PASSA com 40 pedidos e PASSA com 61 e com 122, porque o conjunto maior pulava as buscas do ar, e a mais lenta ficava de fora."""
+    medir, papel = de_papel
+    do_tempo = lambda texto: next(linha for linha in texto.splitlines() if linha.startswith("- Tempo, estimado para o ar:"))
+    tamanhos = (18, 33, 40, 61, 122)
+    for quantos in tamanhos:
+        conjuntos.guardar(f"com-{quantos}", "fixo", *_conjunto(pasta, *range(1, quantos + 1)))
+    _calibracao(versoes.resolver("HEAD"))
+    assert {"acima de 3 s: 1 de 40" in do_tempo(medir(f"com-{q}")) for q in tamanhos} == {True} and len({do_tempo(medir(f"com-{q}")) for q in tamanhos}) == 1
+    # e a versão mais lenta em toda busca também não ganha nada com um conjunto maior
+    papel.mac[versoes.resolver("HEAD")[:12]] = (17.0, 137.0, 18.0)
+    _calibracao(versoes.resolver("HEAD~1"))
+    textos = [medir(f"com-{q}", ar="HEAD~1") for q in tamanhos]
+    lentas = {do_tempo(texto) for texto in textos}
+    assert all("- AVISO: A versão medida tem 1 chamada ao banco nova ou que mudou mais de 2 vezes desde a calibração" in texto for texto in textos)
+    assert len(lentas) == 1 and "fica barrada, porque são 40 de 40 entre 3 e 20 segundos, contra 1 na versão comparada" in lentas.pop()
+
+
+def test_a_carga_do_mac_nao_entra_na_estimativa(de_papel, pasta):
+    """A versão que não mudou nada passava de 1 para 2 pedidos acima de 3 s quando o Mac estava mais lento do que na hora da calibração."""
+    medir, papel = de_papel
+    conjuntos.guardar("com-40", "fixo", *_conjunto(pasta, *range(1, 41)))
+    _calibracao("c" * 40)                                    # o commit da calibração não é nenhum dos dois que a medida compara
+    com_carga = []
+    for papel.carga in (1.0, 2.5):
+        com_carga.append([linha for linha in medir("com-40", ar="HEAD~1").splitlines() if "acima de 3 s" in linha])
+    assert com_carga[0] == com_carga[1] and all("acima de 3 s: 1 de 40" in linha for linha in com_carga[0])
+
+
+def test_a_certa_juntada_no_cartao_de_outra_nao_conta_nem_pelo_comando(de_papel, pasta):
+    medir, papel = de_papel
+    chave = lambda n: f"{MUNICIPIO}-1-{n:06d}/2026"
+    (pasta / "p.json").write_text(json.dumps([{"n": 1, "pedido": "café torrado"}, {"n": 2, "pedido": "ambulância com motorista"}]))
+    (pasta / "g.json").write_text(json.dumps([{"n": 1, "certas": [chave(1)], "a_parte": [chave(2)]}, {"n": 2, "chave_da_compra": chave(2), "quase_iguais": [{"chave": chave(3), "situacao": "vale"}]}]))
+    conjuntos.guardar("dois", "fixo", pasta / "p.json", pasta / "g.json")
+    da_nova = {"1": [[chave(2), chave(1)], [chave(3)], [chave(4)]], "2": [[chave(3)], [chave(1)], [chave(4)]]}
+    papel.cartoes = lambda commit, n: da_nova[n] if commit == versoes.resolver("HEAD")[:12] and n in da_nova else [[chave(1)], [chave(2)], [chave(3)]]
+    texto = medir("dois", ar="HEAD~1")
+    # o pedido 1 mostra a à parte com a certa juntada nela, e não acerta. O 2 mostra outra compra do mesmo objeto, que vale
+    assert re.search(r"certa no primeiro cartão +1 +1 +1 +0 +2 de 2", texto) and "à parte no primeiro cartão: 0 pedidos na versão comparada, 1 pedido na versão medida." in texto
+    assert "juntam publicações que a base do dia separa: 0 na versão comparada, 1 na versão medida." in texto
+
+
+def test_os_avisos_de_quem_vai_decidir(de_papel, pasta):
+    medir, _ = de_papel
+    conjuntos.guardar("com-aviso", "fixo", *_conjunto(pasta, 1), aviso="o gabarito deste conjunto é de antes da Decisão 133.")
+    texto = medir("com-aviso", commit="HEAD~1", ar="HEAD")
+    assert "- AVISO: a base é a da cópia bancada_1" in texto and "- AVISO: o gabarito deste conjunto é de antes da Decisão 133." in texto and "- AVISO: o commit medido não tem " in texto
+    assert "o commit medido não tem" not in medir("com-aviso", commit="HEAD", ar="HEAD~1")
+
+
+def test_as_compras_que_ainda_servem_para_um_conjunto_inedito(bancada_montada, pasta, monkeypatch, capsys):
+    dia, nome = bancada_montada
+    executar = lambda *a: (monkeypatch.setattr(sys, "argv", ["bancada", *a]), monkeypatch.setattr(versoes, "no_python_da_nuvem", lambda: None), comando.main())[-1]
+    assert executar("ineditas", "--base", dia) == 3 and "não há cópia conferida" in capsys.readouterr().err
+    chave = lambda n: f"{MUNICIPIO}-1-{n:06d}/2026"
+    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
+        con.execute("UPDATE bancada_mesma_compra SET compra = %s WHERE chave_compra = %s", (chave(1), chave(2)))      # a 2 é outra publicação da 1
+    _conferida(nome)
+    (pasta / "p.json").write_text(json.dumps([{"n": 1, "pedido": "café"}]))
+    (pasta / "g.json").write_text(json.dumps([{"n": 1, "certas": [chave(1)]}]))
+    conjuntos.guardar("visto", "fixo", pasta / "p.json", pasta / "g.json")
+    # das compras com documento lido, a 1 e a 2 são uma só e já foi usada
+    assert executar("ineditas", "--base", dia, "--tamanho", "2", "--gravar") == 0
+    saida = capsys.readouterr().out
+    lista = json.loads(gzip.decompress(next(conjuntos.FECHADA.rglob("ineditas_*")).read_bytes()))
+    assert chave(1) not in saida and [chave(3)] in lista and not {chave(1), chave(2)}.intersection(k for compra in lista for k in compra)
+    assert f"{len(lista)} nunca foram a resposta certa de um pedido" in saida and f"Elas dão {len(lista) // 2} conjuntos inéditos de 2 pedidos" in saida
+    # e o comando recusa pelo mesmo caminho a outra publicação da usada, e avisa dos arquivos que ficaram em texto aberto
+    (pasta / "p.json").write_text(json.dumps([{"n": 1, "pedido": "ambulância"}]))
+    for certa, codigo in ((2, 3), (3, 0)):
+        (pasta / "g.json").write_text(json.dumps([{"n": 1, "certas": [chave(certa)]}]))
+        assert executar("guardar", "--nome", "novo", "--tipo", "inedito", "--pedidos", str(pasta / "p.json"), "--gabarito", str(pasta / "g.json"), "--base", dia) == codigo
+    assert f"Apague {(pasta / 'p.json').resolve()}" in capsys.readouterr().out and conjuntos.nomes() == ["novo", "visto"]
 
 
 def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, capsys):
@@ -584,9 +941,10 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     # sem cópia conferida, nada é medido
     comum = ("--conjunto", "ponta", "--base", dia, "--commit", "HEAD")
     assert executar("medir", *comum, "--ar", "HEAD") == 3 and "não há cópia conferida" in capsys.readouterr().err
-    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
-        copia.anotar(con, "conferida", {"quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 7, "usuario_id": con.execute(
-            "SELECT id FROM usuario WHERE email = %s", (copia.USUARIO_DA_COPIA,)).fetchone()[0], "impressao": copia.impressao(con)})
+    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:          # a cópia da bancada antiga, sem a junção das publicações, também não serve
+        copia.anotar(con, "conferida", {"quando": "24/12/2026 17:20:00", "impressao": copia.impressao(con)})
+    assert executar("medir", *comum, "--ar", "HEAD") == 3
+    _conferida(nome)
     # a chamada que não tem tempo para tudo guarda o que fez, e a seguinte continua
     monkeypatch.setattr(medida, "PRIMEIRO_PASSO_S", 0)
     pedido = ("medir", *comum, "--ar", "HEAD~1", "--lote", "18", "--pacote", "394")
@@ -596,7 +954,7 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     assert executar(*pedido) == 0 and list(medida.EM_ANDAMENTO.iterdir()) == []
     saida = capsys.readouterr().out
     # a do pedido 1 em primeiro, a do 2 fora do primeiro lugar, porque o modelo aponta a que o gabarito deixa à parte
-    assert re.search(r"certa no primeiro cartão +1 +1 +1 +1 +2 de 2", saida) and "à parte no primeiro cartão: 1 pedido na versão do ar, 1 pedido na versão medida." in saida and "É igual." in saida and "ainda não foi calibrada" in saida
+    assert re.search(r"certa no primeiro cartão +1 +1 +1 +1 +2 de 2", saida) and "à parte no primeiro cartão: 1 pedido na versão comparada, 1 pedido na versão medida." in saida and "É igual." in saida and "ainda não foi calibrada" in saida
     (arquivo,) = comando.MEDIDAS.glob("medida_*.json")
     dados = json.loads(arquivo.read_text())
     assert [x["certa_nas_3"] == 1 for x in dados["versoes"][1]["linhas"] if x["tipo"] == "certa"] == [True, False] and dados["conhecidos"] == 4
@@ -630,8 +988,8 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     if codigo == 0:                                          # o primeiro cartão do pedido sem parecida depende do vetor inventado
         assert executar("medir", *comum, "--ar", "HEAD") == 0
         saida = capsys.readouterr().out
-        assert "É o commit que está no ar." in saida and "ESTIMADO PARA O AR. Não é medida" in saida
-        tempo = json.loads(sorted(comando.MEDIDAS.glob("medida_*.json"))[-1].read_text())["versoes"][0]["tempo"]
+        assert "ESTIMADO PARA O AR. Não é medida" in saida and "A conta repete as 3 buscas que o ar fez" in saida
+        tempo = json.loads(max(comando.MEDIDAS.glob("medida_*.json"), key=lambda a: a.stat().st_mtime).read_text())["versoes"][0]["tempo"]["ar"]
         # 500 do vetor, a lista, 1.200 do modelo e 400 fora da busca
-        assert all(2.15 < s < 3.0 for s in tempo["segundos_no_ar"]) and not tempo["pergunta_mudou"]
+        assert len(tempo["segundos"]) == 3 and all(2.15 < s < 3.0 for s in tempo["segundos"]) and not tempo["pergunta_mudou"]
     assert "\u2014" not in prova and not conta.CHAVE.search(prova)

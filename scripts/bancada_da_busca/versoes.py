@@ -99,6 +99,17 @@ def assunto(commit: str) -> str:
     return _git("log", "-1", "--format=%s", commit)
 
 
+def faltam_nele(commit: str, do_ar: str) -> int:
+    """Quantos commits que já estão no ar o commit medido não tem. O que sobe é o pacote junto com eles, e sem eles a diferença medida pode não ser do pacote."""
+    return int(_git("rev-list", "--count", f"{commit}..{do_ar}"))
+
+
+def da_bancada() -> str:
+    """A versão da própria bancada, para o arquivo da medida dizer quem mediu."""
+    commit = _git("log", "-1", "--format=%h", "--", "scripts/bancada_da_busca")
+    return f"commit {commit}" + (", com mudança ainda não gravada" if _git("status", "--porcelain", "--", "scripts/bancada_da_busca") else "")
+
+
 def mesma_funcao_do_vetor(a: str, b: str) -> bool:
     return a == b or not _git("diff", "--name-only", a, b, "--", "carga_mapa/sentido", "carga_mapa/terraform/compras_sentido.tf")
 
@@ -146,7 +157,8 @@ def processo(python: str, programa: str, tarefa: dict[str, Any], codigo: Path | 
     ouvinte.join(5)
     if codigo_de_saida:
         motivo = next((e.strip() for e in reversed(erros) if e.startswith("PAREI:")), "")
-        raise Parou(motivo.removeprefix("PAREI: ") or f"{programa} terminou com o código {codigo_de_saida}: {''.join(erros[-1:]).strip()[:200]}")
+        # a última linha de um erro qualquer pode trazer o pedido. Só o nome do erro sai
+        raise Parou(motivo.removeprefix("PAREI: ") or f"{programa} terminou com o código {codigo_de_saida} ({''.join(erros[-1:]).split(':')[0].strip()[:60] or 'sem mensagem'})")
     return linhas
 
 
@@ -211,15 +223,30 @@ def ficha_da_versao(copia: str, codigo: Path) -> dict[str, Any]:
     return processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "ficha", "banco": url_de(copia), "pedidos": [], "respostas": "", "claude": ""}, codigo)[0]
 
 
+def migracoes_novas(ficha: dict[str, Any]) -> int:
+    """Quantas migrações a versão traz que a cópia não tem. A que repete o número de outra que já está no banco não roda, nem aqui nem na publicação."""
+    do_banco = dict(ficha["migracoes_do_banco"])
+    repetidas = [numero for numero, nome in ficha["migracoes_do_codigo"] if do_banco.get(numero, nome) != nome]
+    if repetidas:
+        raise Parou(f"a versão traz a migração {repetidas[0]:04d} com um nome, e a base já tem outra com esse número. Ela não rodaria na publicação: renumere antes de medir")
+    return sum(numero not in do_banco for numero, _ in ficha["migracoes_do_codigo"])
+
+
 def precisa_de_clone(ficha: dict[str, Any]) -> bool:
-    return ficha["migracoes_do_codigo"] > ficha["migracoes_do_banco"] or ficha["modelo_do_codigo"] != ficha["modelo_do_banco"]
+    return migracoes_novas(ficha) > 0 or ficha["modelo_do_codigo"] != ficha["modelo_do_banco"]
 
 
-def montar_clone(copia: str, codigo: Path, commit: str) -> dict[str, Any]:
-    """Um clone da cópia só para a versão, migrado e com os vetores que ela pede. Quem mede apaga no fim."""
+def montar_clone(copia: str, codigo: Path, commit: str, sem_vetor_no_ar: list[str]) -> dict[str, Any]:
+    """Um clone da cópia só para a versão, migrado e com os vetores que ela pede, menos os das compras que no ar ainda não têm. Quem mede apaga no fim."""
+    import psycopg
+
+    from scripts.bancada_da_busca import copia as copia_da_base
     clone = f"{copia}_{commit[:7]}"
     apagar(clone)
     with administrador() as con:
         con.execute(f'CREATE DATABASE "{clone}" TEMPLATE "{copia}"')
     processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "migrar", "banco": url_de(clone), "pedidos": [], "respostas": "", "claude": ""}, codigo)
-    return {"banco": clone, "vetores_refeitos": vetores_de(codigo, {"compras": url_de(clone), "segundos": 3600})[0]["gravados"]}
+    feitos = vetores_de(codigo, {"compras": url_de(clone), "segundos": 3600, "menos": sem_vetor_no_ar})[0]["gravados"]
+    with psycopg.connect(url_de(clone), autocommit=True) as con:
+        copia_da_base.arrumar(con)
+    return {"banco": clone, "vetores_refeitos": feitos}

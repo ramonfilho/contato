@@ -2,8 +2,9 @@
 
 Entrada: o que __main__.py juntou da medida.
 O que acontece: texto() escreve as réguas do Ramon com as palavras dele, o resultado contra cada uma, a comparação com a versão do ar e o tempo, com o que foi
-medido no Mac separado do que é estimado para o ar. gravar() guarda o texto e, com o mesmo nome, o JSON com os números por pedido. apontar() põe o caminho na
-linha do pacote em vereditos_do_lote_<N>.txt, no formato da trava: número | commit | conferência | medida.
+medido no Mac separado do que é estimado para o ar. Todo critério que decide sai com a frase dele, a data e a hora ao lado. gravar() guarda o texto e, com o
+mesmo nome, o JSON com os números por pedido, e não grava por cima de outra medida. apontar() põe o caminho na linha do pacote em vereditos_do_lote_<N>.txt,
+no formato da trava: número | commit | conferência | medida.
 Saída: os arquivos. Nenhum tem texto de pedido nem chave de compra, só o número do pedido.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from scripts.bancada_da_busca import conta
 
 SEM_CONFERENCIA = "falta a conferência"
 _NOMES = {"entre_as_3": "certa entre as 3 opções", "em_primeiro": "certa no primeiro cartão", "ja_selecionada": "certa no primeiro cartão, já selecionada"}
-_CONTAS = {"certa": "só a compra do gabarito", "aceita": "com as que o gabarito aceita"}
+_CONTAS = {"aceita": "com as que valem", "certa": "só a que deu origem"}         # a primeira é a que decide, pela Decisão 133
 
 
 def decimal(numero: float, casas: int = 2) -> str:
@@ -46,28 +47,45 @@ def _minutos(segundos: float) -> str:
     return "menos de 1 minuto" if n < 1 else f"{n} minuto{'s' if n != 1 else ''}"
 
 
-def _palpite(quem: str, novas: int) -> str:
-    return f"{quem} faz {novas} {'chamadas' if novas != 1 else 'chamada'} ao banco que a rodada da calibração não tinha, e o tempo {'delas' if novas != 1 else 'dela'} no ar é um palpite."
+def _palpite(quem: str, n: int) -> str:
+    return (f"{quem} tem {n} chamadas ao banco novas ou que mudaram mais de 2 vezes desde a calibração, e o tempo delas no ar é um palpite." if n != 1
+            else f"{quem} tem 1 chamada ao banco nova ou que mudou mais de 2 vezes desde a calibração, e o tempo dela no ar é um palpite.")
 
 
-def _resultado(versoes: list[dict[str, Any]], comparacao: dict[str, dict[str, Any]] | None) -> list[str]:
-    """A conclusão, em três frases, antes dos números."""
-    medida, saida = versoes[-1], []
+def _do_limite(v: dict[str, Any], outra: dict[str, Any] | None) -> str:
+    """O tempo estimado contra a régua dos 3 segundos e, quando ela não passa, contra a Decisão 238."""
+    c = conta.contra_o_limite_do_tempo(v["tempo"]["ar"]["segundos"], outra and outra["tempo"]["ar"]["segundos"])
+    if c["resultado"] == conta.PASSA:
+        return "PASSA"
+    if c["acima_de_20_s"]:
+        return f"NÃO PASSA, e fica barrada, com {_pedidos(c['acima_de_20_s'])} acima de 20 segundos"
+    anotado = f"{c['acima_de_3_s']} de {c['pedidos']} entre 3 e 20 segundos"
+    if c["pode_subir"] is None:
+        return f"NÃO PASSA na régua dos 3 segundos. O número a anotar, pela Decisão 238, é {anotado}"
+    return (f"NÃO PASSA na régua dos 3 segundos. Pela Decisão 238 pode subir com o número anotado, {anotado}, contra {c['entre_3_e_20_na_outra']} na {outra['nome']}" if c["pode_subir"]
+            else f"NÃO PASSA, e pela Decisão 238 fica barrada, porque são {anotado}, contra {c['entre_3_e_20_na_outra']} na {outra['nome']}")
+
+
+def _resultado(versoes: list[dict[str, Any]], comparacao: dict[str, dict[str, Any]] | None, avisos: list[str]) -> list[str]:
+    """A conclusão, em poucas frases, antes dos números."""
+    medida, outra, saida = versoes[-1], versoes[0] if len(versoes) > 1 else None, []
     s = medida["soma"]["compra_real"]
     if s["pedidos"]:
-        saida.append(f"- Acerto: {conta.contra_a_regua(medida['soma'])['resultado']}. A certa saiu entre as 3 opções em {s['certa']['entre_as_3']} de {s['pedidos']}, no primeiro cartão em "
-                     f"{s['certa']['em_primeiro']} e já selecionada em {s['certa']['ja_selecionada']}.")
-    segundos = medida["tempo"]["segundos_no_ar"]
-    saida.append(f"- Tempo, estimado para o ar: {conta.contra_o_limite_do_tempo(segundos)['resultado']}, com {distribuicao(segundos)}." if segundos
+        so_a_origem = " e ".join(", ".join(str(s["certa"][leitura]) for leitura in _NOMES).rsplit(", ", 1))
+        saida.append(f"- Acerto: {conta.contra_a_regua(medida['soma'])['resultado']}. A certa saiu entre as 3 opções em {s['aceita']['entre_as_3']} de {s['pedidos']}, no primeiro cartão em "
+                     f"{s['aceita']['em_primeiro']} e já selecionada em {s['aceita']['ja_selecionada']}. Só com a compra que deu origem ao pedido seriam {so_a_origem}.")
+    if medida["tempo"].get("ar"):
+        avisos = [*(f"{frase} O tempo acima vale menos por isso." for v in versoes for frase in _ressalvas(v)), *avisos]
+    saida.append(f"- Tempo, estimado para o ar: {_do_limite(medida, outra)}. São {distribuicao(medida['tempo']['ar']['segundos'])}." if medida["tempo"].get("ar")
                  else "- Tempo: sem estimativa para o ar, porque a bancada ainda não foi calibrada.")
     if comparacao is not None and s["pedidos"]:
-        c = comparacao["certa_em_primeiro"]
+        c = comparacao["aceita_em_primeiro"]
         passa_do_acaso = c["chance_do_acaso"] < 0.05
         saldo = len(c["ganhou"]) - len(c["perdeu"])
-        saida.append(f"- Contra o ar, no primeiro cartão: ganhou {len(c['ganhou'])} e perdeu {len(c['perdeu'])}. "
+        saida.append(f"- Contra a {outra['nome']}, no primeiro cartão: ganhou {len(c['ganhou'])} e perdeu {len(c['perdeu'])}. "
                      + ("É igual." if not c["ganhou"] and not c["perdeu"] else f"A diferença {'passa' if passa_do_acaso else 'não passa'} do que o acaso daria"
                         + (f", e a versão medida é {'melhor' if saldo > 0 else 'pior'}." if passa_do_acaso else ".")))
-    return saida
+    return saida + [f"- AVISO: {aviso}" for aviso in avisos]
 
 
 def _da_regua(versoes: list[dict[str, Any]]) -> list[str]:
@@ -75,14 +93,17 @@ def _da_regua(versoes: list[dict[str, Any]]) -> list[str]:
     if not pedidos:
         return ["Nenhum pedido deste conjunto é de compra real, e por isso a régua do acerto não se aplica a ele."]
     nove = -(-9 * pedidos // 10)
-    linhas = [["", *(f"{v['nome']}, {texto}" for v in versoes for texto in ("gabarito", "aceitas")), "a régua pede"]]
+    linhas = [["", *(f"{v['nome']}, {texto}" for v in versoes for texto in _CONTAS.values()), "a régua pede"]]
     for leitura, nome in _NOMES.items():
         linhas.append([nome, *(str(v["soma"]["compra_real"][quem][leitura]) for v in versoes for quem in _CONTAS), f"{pedidos if leitura == 'entre_as_3' else nove} de {pedidos}"])
-    linhas.append(["resultado", *(conta.contra_a_regua(v["soma"], quem)["resultado"] for v in versoes for quem in _CONTAS), ""])
-    return [f"São {pedidos} pedidos de compra real. A coluna gabarito conta só a compra que deu origem ao pedido. A coluna aceitas conta também as outras que o "
-            "gabarito diz que valem. As que ele deixa à parte não contam em nenhuma.", *_tabela(linhas),
-            f'O resultado que vale é o da coluna gabarito. "Certo" está nas duas leituras usadas nas provas, e {conta.DEPENDE} quer dizer que uma passa e a outra não.',
-            "Compra que o gabarito deixa à parte no primeiro cartão: " + ", ".join(f"{_pedidos(v['soma']['compra_real']['a_parte_em_primeiro'])} na {v['nome']}" for v in versoes) + "."]
+    linhas.append(["resultado", *(conta.contra_a_regua(v["soma"])["resultado"] if quem == "aceita" else "não decide" for v in versoes for quem in _CONTAS), ""])
+    return [f"O que conta como certo: {conta.O_QUE_E_CERTO}",
+            f"São {pedidos} pedidos de compra real. A coluna que decide conta a compra que deu origem ao pedido e as outras do mesmo objeto que o gabarito diz que valem. A outra coluna "
+            "conta só a compra que deu origem ao pedido. As que o gabarito deixa à parte não contam em nenhuma.", *_tabela(linhas),
+            f'Falta o Ramon dizer se "certo", nos 9 de 10, é estar no primeiro cartão ou vir já selecionada. As duas leituras estão na tabela, e {conta.DEPENDE} quer dizer que uma passa e a outra não.',
+            "Compra que o gabarito deixa à parte no primeiro cartão: " + ", ".join(f"{_pedidos(v['soma']['compra_real']['a_parte_em_primeiro'])} na {v['nome']}" for v in versoes) + ".",
+            "Cartões que juntam publicações que a base do dia separa: " + ", ".join(f"{v['soma']['cartoes_que_juntam_outra']} na {v['nome']}" for v in versoes) + ". Cada cartão vale pela compra "
+            "que ele mostra, e quem diz que duas publicações são a mesma compra é a base do dia, igual para todas as versões."]
 
 
 def _da_comparacao(comparacao: dict[str, dict[str, Any]]) -> list[str]:
@@ -108,21 +129,31 @@ def _das_nunca_compradas(versoes: list[dict[str, Any]]) -> list[str]:
     return saida or ["O conjunto não tem pedido de coisa nunca comprada."]
 
 
+def _ressalvas(v: dict[str, Any]) -> list[str]:
+    """Onde a estimativa vale menos: o que mudou desde a calibração e o Mac não vê."""
+    ar, quem = v["tempo"]["ar"], f"A {v['nome']}"
+    return [*([f"{quem} calcula o vetor do pedido com outra função, e a estimativa não vê essa mudança."] if ar["vetor_mudou"] else []),
+            *([_palpite(quem, ar["palpites"])] if ar["palpites"] else []),
+            *([f"{quem} faz outra pergunta ao modelo, e a estimativa soma ou tira 4,1 ms por pedaço de resposta de diferença."] if ar["pergunta_mudou"] else [])]
+
+
 def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) -> list[str]:
     etapas = (("vetor do pedido", "vetor"), ("banco, somando as chamadas", "banco"), ("modelo, até duas respostas iguais", "modelo"), ("a busca inteira", "total"))
     linhas = [["mediana, em ms", *(v["nome"] for v in versoes)]] + [[nome, *(f"{v['tempo']['mac'][campo]:.0f}" for v in versoes)] for nome, campo in etapas]
     saida = ["MEDIDO NO MAC, com a cópia da base. A busca inteira sai do código de cada versão, com o que ele faz em paralelo, e o modelo entra com o tempo da API.",
              *_tabela(linhas),
+             "As linhas do modelo e da busca inteira usam o tempo que cada resposta levou na hora em que foi pedida, às vezes em outro dia. Elas não comparam as versões.",
              *(f"Na {v['nome']}, a primeira busca, com a memória da função vazia, levou {v['tempo']['primeira_busca_ms']:.0f} ms só no banco do Mac." for v in versoes), ""]
-    if calibracao is None:
+    if calibracao is None or not versoes[0]["tempo"].get("ar"):
         return [*saida, "ESTIMADO PARA O AR: não há estimativa, porque a bancada ainda não foi calibrada. O comando provar calibra com uma rodada que o ar já respondeu."]
-    saida.append(f"ESTIMADO PARA O AR. Não é medida. A conta repete {calibracao['pedidos']} buscas que o ar fez com o commit {calibracao['commit'][:7]}, da prova de {calibracao['quando']}, com o tempo "
-                 "que cada etapa teve lá, e o código da versão diz o que corre junto. O Mac entra só com o quanto cada chamada ao banco mudou de uma versão para a outra. Vale para uma pessoa por vez.")
-    saida += [f"- {v['nome']}: {distribuicao(v['tempo']['segundos_no_ar'])}. {conta.contra_o_limite_do_tempo(v['tempo']['segundos_no_ar'])['resultado']}." for v in versoes]
-    saida += [f"A função que calcula o vetor mudou na {v['nome']} desde a calibração, e a estimativa não vê essa mudança." for v in versoes if v["tempo"]["vetor_mudou"]]
-    saida += [_palpite(f"A {v['nome']}", v["tempo"]["chamadas_novas"]) for v in versoes if v["tempo"]["chamadas_novas"]]
-    saida += [f"A pergunta ao modelo mudou na {v['nome']}, e a estimativa soma ou tira 4,1 ms por pedaço de resposta de diferença." for v in versoes if v["tempo"]["pergunta_mudou"]]
-    return saida
+    buscas = len(versoes[0]["tempo"]["ar"]["segundos"])
+    saida.append(f"ESTIMADO PARA O AR. Não é medida. A conta repete as {buscas} buscas que o ar fez com o commit {calibracao['commit'][:7]}, da prova de {calibracao['quando']}, cada uma uma vez só, com o "
+                 "tempo que cada etapa teve lá, e o código da versão diz o que corre junto. Por isso o resultado não muda com o tamanho do conjunto. O Mac entra só com o quanto cada chamada ao "
+                 "banco mudou de uma versão para a outra, medido na mesma hora, e mudança de até 15% é ruído dele e não conta. Vale para uma pessoa por vez.")
+    for v in versoes:
+        outra = versoes[0] if v is not versoes[0] else None
+        saida += [f"- {v['nome']}: {distribuicao(v['tempo']['ar']['segundos'])}. {_do_limite(v, outra)}.", *(f"  {frase}" for frase in _ressalvas(v))]
+    return [*saida, f"O que vale para o pacote que não passa nos 3 segundos: {conta.ENTRE_3_E_20}"]
 
 
 def texto(m: dict[str, Any]) -> str:
@@ -130,28 +161,29 @@ def texto(m: dict[str, Any]) -> str:
     medida = versoes[-1]
     decide = ("É inédito, feito de compras nunca usadas, e esta é a rodada que decide se a versão sobe." if m["decide"]
               else "É fixo: compara versões, e não decide sozinho se uma sobe.")
+    comparado = "Commit do ar:  {} ({})" if not m.get("escolhido_a_mao") else "Comparado com: {} ({}). Foi escolhido à mão, e pode não ser o que está no ar."
     partes = [
         "MEDIDA DA BUSCA DAS COMPRAS PARECIDAS, FEITA NO MAC, ANTES DE PUBLICAR",
-        f"Feita em {m['feita_em']} pela bancada do repositório contato (scripts/bancada_da_busca). A base do ar só foi lida.",
+        f"Feita em {m['feita_em']} pela bancada do repositório contato (scripts/bancada_da_busca, {m.get('bancada', 'versão não anotada')}). A base do ar só foi lida.",
         "A página Compras parecidas mostra ao servidor 3 compras que Contagem já fez, e ele escolhe a que serve de modelo para o documento novo.",
         "", f"Commit medido: {medida['commit']} ({medida['assunto']})",
-        *([f"Commit do ar:  {versoes[0]['commit']} ({versoes[0]['assunto']})"] if len(versoes) > 1 else ["É o commit que está no ar."] if m["e_o_do_ar"] else []),
+        *([comparado.format(versoes[0]["commit"], versoes[0]["assunto"])] if len(versoes) > 1 else ["É o commit que está no ar."] if m["e_o_do_ar"] else []),
         f"Base: cópia {base['banco']}, da base do ar, conferida em {base['quando']}, com {base['compras_da_prefeitura']} compras da prefeitura com documento lido.",
         f"Conjunto: {c['nome']}, com {c['pedidos']} pedidos. {decide}",
-        "", "RESULTADO", *_resultado(versoes, m["comparacao"]),
+        "", "RESULTADO", *_resultado(versoes, m["comparacao"], m.get("avisos") or []),
         "", "1. CONTRA A RÉGUA DO ACERTO", conta.REGUA_DO_ACERTO, *_da_regua(versoes),
         "", "2. CONTRA A RÉGUA DO TEMPO", conta.REGUA_DO_TEMPO, *_do_tempo(versoes, m["calibracao"])]
     if len(versoes) > 1:
-        partes += ["", "3. CONTRA A VERSÃO DO AR", "Os números entre parênteses são os dos pedidos. Abaixo de 5% a diferença passa do que o acaso daria.", *_da_comparacao(m["comparacao"])]
+        partes += ["", f"3. CONTRA A {versoes[0]['nome'].upper()}", "Os números entre parênteses são os dos pedidos. Abaixo de 5% a diferença passa do que o acaso daria.", *_da_comparacao(m["comparacao"])]
     partes += ["", "4. COISA QUE CONTAGEM NUNCA COMPROU", *_das_nunca_compradas(versoes),
                "", "5. COMO FOI MEDIDO",
                f"- Antes de medir, a conta acertou o conjunto inventado de resposta conhecida, e cada versão acertou {m['conhecidos']} pedidos de resposta certa sabida.",
                *(f"- {v['nome'].capitalize()}: banco usado: {v['banco']}. Custo estimado do modelo e do vetor no ar: US$ {decimal(v['custo_por_pedido'], 5)} por pedido." for v in versoes),
                "- As duas versões recebem as mesmas respostas do modelo quando fazem a mesma pergunta, e por isso só a mudança da lista ou da pergunta as separa.",
-               *([f"- {versoes[0]['soma']['fora_da_base']} pedidos saíram da conta, porque a compra certa não está na cópia."] if versoes[0]["soma"]["fora_da_base"] else []),
+               *([f"- {versoes[0]['soma']['fora_da_base']} pedidos saíram da conta, porque nenhuma das compras certas está na cópia."] if versoes[0]["soma"]["fora_da_base"] else []),
                *(f"- O modelo falhou em {v['soma']['modelo_falhou']} pedidos na {v['nome']}." for v in versoes if v["soma"]["modelo_falhou"]),
                f"- A medida levou {_minutos(m['duracao_s'])} e fez {m['perguntas']} perguntas novas ao modelo pela assinatura do Claude, sem gasto na conta da API.",
-               f"- A carga do Mac no fim da medida era {decimal(m['carga_do_mac'], 1)}. Quando ela sobe, os tempos do Mac sobem nas duas versões.",
+               f"- A carga do Mac no fim da medida era {decimal(m['carga_do_mac'], 1)}. A estimativa para o ar desconta a carga, porque o commit da calibração é medido junto.",
                "- Os números por pedido estão no arquivo de mesmo nome com final .json."]
     return "\n".join(partes) + "\n"
 
@@ -179,25 +211,28 @@ def texto_da_prova(p: dict[str, Any], passou: bool) -> str:
         "A última linha é o ar contra ele mesmo, porque o modelo varia de uma vez para a outra. A bancada repete o ar quando as duas primeiras ficam perto dela.",
         "", "3. O TEMPO, EM SEGUNDOS, COMO A PESSOA ESPERA NA PÁGINA",
         f"- Medido no ar: {distribuicao(t['medidos_no_ar'])}.",
-        f"- Estimado pela bancada, já calibrada com esta rodada: {distribuicao(t['segundos_no_ar'])}.",
-        *([f"- Previsto antes, só com a calibração do commit {p['anterior']['commit'][:7]}, de {p['anterior']['quando']}: {distribuicao(t['segundos_previstos'])}."
-           + (" A função que calcula o vetor mudou entre os dois commits, e o Mac não vê essa mudança." if p["anterior"]["vetor_mudou"] else "")
-           + (" " + _palpite("A versão da prova", t["chamadas_novas_na_previsao"]) if t["chamadas_novas_na_previsao"] else "")] if t["segundos_previstos"] else []),
+        f"- Estimado pela bancada, já calibrada com esta rodada: {distribuicao(t['ar']['segundos'])}.",
+        *([f"- Previsto antes, só com a calibração do commit {p['anterior']['commit'][:7]}, de {p['anterior']['quando']}: {distribuicao(t['previsto']['segundos'])}."
+           + (" A função que calcula o vetor mudou entre os dois commits, e o Mac não vê essa mudança." if t["previsto"]["vetor_mudou"] else "")
+           + (" " + _palpite("A versão da prova", t["previsto"]["palpites"]) if t["previsto"]["palpites"] else "")] if t["previsto"] else []),
         f"- No Mac, sem levar ao ar, a busca inteira teve mediana de {t['mac']['total']:.0f} ms: vetor {t['mac']['vetor']:.0f}, banco {t['mac']['banco']:.0f} e modelo {t['mac']['modelo']:.0f}.",
         "- A estimativa calibrada com a própria rodada repete as buscas dela, e por isso só mostra que a conta fecha. A prova do tempo é a previsão, feita sem ver a rodada.",
         "", "4. A CONCLUSÃO",
-        (f"O primeiro cartão bateu com o da página no ar em {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}, e a calibração do tempo foi guardada." if passou
+        (f"O primeiro cartão bateu com o da página no ar em {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}, e "
+         + ("a calibração do tempo foi guardada." if p["calibrou"] else "a calibração do tempo ficou como estava, porque a guardada é de uma rodada mais nova do ar.") if passou
          else f"O primeiro cartão bateu com o do ar em só {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}. A bancada não repete o ar, e nada foi calibrado."),
         f"A prova levou {_minutos(p['duracao_s'])} e fez {p['perguntas']} perguntas novas ao modelo, pela assinatura do Claude."]
     return "\n".join(partes) + "\n"
 
 
 def gravar(m: dict[str, Any], pasta: Path, nome: str, escrito: str) -> Path:
+    """Os dois arquivos, sempre novos. O nome tem o segundo, e se mesmo assim já existir outro igual este ganha um número no fim."""
     pasta.mkdir(parents=True, exist_ok=True)
-    (pasta / f"{nome}.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
-    arquivo = pasta / f"{nome}.txt"
-    arquivo.write_text(escrito, encoding="utf-8")
-    return arquivo
+    livre = next(n for n in (nome, *(f"{nome}_{i}" for i in range(2, 100))) if not (pasta / f"{n}.txt").exists() and not (pasta / f"{n}.json").exists())
+    for final, conteudo in ((".json", json.dumps(m, ensure_ascii=False, indent=1)), (".txt", escrito)):
+        with (pasta / f"{livre}{final}").open("x", encoding="utf-8") as arquivo:
+            arquivo.write(conteudo)
+    return pasta / f"{livre}.txt"
 
 
 def apontar(vereditos: Path, pacote: str, commit: str, medida: Path) -> str:
@@ -218,4 +253,4 @@ def apontar(vereditos: Path, pacote: str, commit: str, medida: Path) -> str:
 
 def nome_do_arquivo(prefixo: str, quando: str, commit: str, conjunto: str) -> str:
     dia, hora = quando.split(" ")
-    return f"{prefixo}_{'-'.join(reversed(dia.split('/')))}_{re.sub(':', '', hora)[:4]}_{commit[:7]}_{conjunto}"
+    return f"{prefixo}_{'-'.join(reversed(dia.split('/')))}_{re.sub(':', '', hora)}_{commit[:7]}_{conjunto}"

@@ -10,7 +10,8 @@ O que acontece, por modo:
 - eventos: anota o que a versão pede à função do vetor, para vetores.py calcular antes.
 - acerto: responde cada pedido e devolve as compras dos 3 cartões, a selecionada, o que o modelo disse e a lista que ele leu. A resposta do modelo fica
   guardada pelo resumo da pergunta, e por isso duas versões que fazem a mesma pergunta recebem as mesmas respostas.
-- banco: passa os pedidos 3 vezes, um de cada vez e sem espera nenhuma, e mede cada chamada ao banco.
+- banco: passa os pedidos 3 vezes, um de cada vez e sem espera nenhuma, e mede cada chamada ao banco. Com "sem_modelo", nenhuma pergunta é feita, e serve
+  para medir o banco do commit da calibração sem gastar perguntas.
 - espera: repete cada pedido com a resposta que o banco e o modelo já deram e a espera que cada etapa tem, a do Mac ou a estimada para o ar. O tempo do
   pedido sai do próprio código da versão, com o que ele faz em paralelo.
 Saída: uma linha de JSON por pedido. O erro diz o arquivo e a linha, sem o texto do pedido.
@@ -23,6 +24,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -36,7 +38,7 @@ from types import SimpleNamespace
 from typing import Any
 
 PORTAS = {
-    "db": ("contato.db", ("conectar", "conectar_leitura", "listar_migracoes", "versao_atual")),
+    "db": ("contato.db", ("conectar", "conectar_leitura", "listar_migracoes")),
     "nuvem": ("contato.nuvem", ("invocar", "ler_parametro", "cliente", "NuvemErro")),
     "juiz": ("contato.juiz_da_base_de_leitura", ("chamar", "VARIAVEL_DO_PARAMETRO", "TEMPO_DA_CHAMADA_S", "VOTOS", "ErroDoJuiz")),
     "tela": ("contato.tela_do_piloto", ("listar_tres", "Fonte", "vetor_do_pedido", "FonteIndisponivel")),
@@ -73,8 +75,9 @@ def _texto_de(conteudo: Any) -> str:
 
 def perguntar_ao_claude(claude: str, pedido: dict[str, Any], ate: float = float("inf")) -> dict[str, Any]:
     """A pergunta que a versão mandaria à API, pelo programa do Claude: {"corpo": a resposta no formato da API, "ms": o tempo da API}. O programa põe uns
-    500 pedaços de palavra a mais em cada pergunta. A repetição automática dele fica desligada, porque em 24/12/2026 ela segurou nove perguntas por 50 segundos
-    e o tempo da espera saiu como se fosse o da API. Quem repete é este laço, e só a tentativa que deu certo conta tempo."""
+    500 pedaços de palavra a mais em cada pergunta. Ela vai pela entrada padrão, porque a linha de comando aparece para quem lista os programas do Mac. A
+    repetição automática dele fica desligada, porque em 24/12/2026 ela segurou nove perguntas por 50 segundos e o tempo da espera saiu como se fosse o da API.
+    Quem repete é este laço, e só a tentativa que deu certo conta tempo."""
     mensagens = pedido.get("messages") or []
     if len(mensagens) != 1 or mensagens[0].get("role") != "user":
         raise ForaDaBancada("a pergunta ao modelo tem mais de uma mensagem")
@@ -83,7 +86,7 @@ def perguntar_ao_claude(claude: str, pedido: dict[str, Any], ate: float = float(
     ambiente = {**limpo, **{f"CLAUDE_CODE_DISABLE_{nome}": "1" for nome in ("AUTO_MEMORY", "CLAUDE_MDS", "ATTACHMENTS", "GIT_INSTRUCTIONS", "THINKING")},
                 "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": str(1000 * TENTATIVA_S),
                 "CLAUDE_CODE_EXTRA_BODY": json.dumps({k: v for k, v in pedido.items() if k not in ("model", "system", "messages")})}
-    comando = [claude, "-p", _texto_de(mensagens[0]["content"]), "--model", pedido["model"], "--output-format", "stream-json", "--verbose",
+    comando = [claude, "-p", "--model", pedido["model"], "--output-format", "stream-json", "--verbose",
                "--setting-sources", "project", "--system-prompt", _texto_de(pedido.get("system") or ""), "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--disable-slash-commands"]
     for tentativa in range(1, TENTATIVAS_DO_MODELO + 1):
@@ -92,7 +95,7 @@ def perguntar_ao_claude(claude: str, pedido: dict[str, Any], ate: float = float(
         fim = None
         with tempfile.TemporaryDirectory() as vazia:
             try:
-                p = subprocess.run(comando, capture_output=True, text=True, timeout=TENTATIVA_S + 10, cwd=vazia, env=ambiente, stdin=subprocess.DEVNULL)
+                p = subprocess.run(comando, input=_texto_de(mensagens[0]["content"]), capture_output=True, text=True, timeout=TENTATIVA_S + 10, cwd=vazia, env=ambiente)
             except (OSError, subprocess.TimeoutExpired):
                 p = None
         for linha in p.stdout.splitlines() if p else []:
@@ -170,8 +173,7 @@ class Versao:
         self.vez: dict[str, int] = defaultdict(int)
         self.eventos: dict[str, dict[str, Any]] = {}
         self.votos: list[dict[str, Any]] = []
-        self.espera: dict[str, Any] | None = None            # no modo espera: quanto cada etapa demora
-        self.modelo_ms: float | None = None                  # e quanto o modelo leva neste pedido, quando o tempo dele vem do ar
+        self.espera: dict[str, Any] | None = None            # no modo espera, do pedido da vez: {"vetor": ms, "modelo": ms, ou None para o tempo que ele teve no Mac}
         nuvem, juiz = self.v.nuvem, self.v.juiz
         nuvem.invocar, nuvem.cliente, nuvem.ler_parametro = self._funcao_do_vetor, self._sem_nuvem, lambda nome, **_: "a bancada nao tem chave"
         juiz.chamar = self._modelo
@@ -197,10 +199,12 @@ class Versao:
         if resumo not in self.vetores:
             raise ForaDaBancada("a versão pediu um vetor que não foi calculado antes")
         if self.espera is not None:
-            time.sleep(self.espera["vetor"][resumo] / 1000)
+            time.sleep(self.espera["vetor"] / 1000)
         return copy.deepcopy(self.vetores[resumo]["resposta"])
 
     def _modelo(self, chave: str, pedido: dict[str, Any], abre: Any = None, tempo: float | None = None) -> dict[str, Any]:
+        if self.tarefa.get("sem_modelo"):
+            raise self.v.juiz.ErroDoJuiz("a bancada so mede o banco")
         resumo = resumo_de(pedido)
         with self.trava:
             # as respostas da mesma pergunta se repetem em rodízio. A terceira pode começar com o pedido seguinte já rodando, e a lista é a do pedido dela
@@ -211,7 +215,7 @@ class Versao:
             votos.append({"ms": resposta["ms"], "entrada": uso["input_tokens"], "saida": uso["output_tokens"], "nova": nova,
                           "pergunta": resumo_de({k: v for k, v in pedido.items() if k != "messages"})})
         if self.espera is not None:
-            ms, limite = resposta["ms"] if self.modelo_ms is None else self.modelo_ms, 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
+            ms, limite = resposta["ms"] if self.espera["modelo"] is None else self.espera["modelo"], 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
             time.sleep(min(ms, limite) / 1000)
             if ms > limite:                                   # no ar a chamada teria parado no limite da versão
                 raise self.v.juiz.ErroDoJuiz("TimeoutError")
@@ -253,7 +257,7 @@ class Versao:
                   "objeto": " ".join(pedido["pedido"].split())[:self.v.pagina.TAMANHO_DO_TEXTO], **{k: pedido[k] for k in ("forma", "secretaria") if pedido.get(k)}}
         resposta = self.v.tela.listar_tres(evento, self.v.tela.Fonte(chamar))
         if resposta.get("ok") is not True:
-            raise ForaDaBancada(f"a busca recusou o pedido {pedido['n']}: {str(resposta.get('erro'))[:160]}")
+            raise ForaDaBancada(f"a busca recusou o pedido {pedido['n']} ({motivo_sem_o_pedido(resposta.get('erro'))})")
         medida = resposta["resultado"]["medida"]
         if "erro_do_vetor" in medida:
             raise ForaDaBancada("a busca saiu sem o vetor do pedido")
@@ -271,7 +275,8 @@ class Versao:
 
     def ficha(self) -> None:
         guardado = self.con.execute("SELECT DISTINCT modelo, dimensoes FROM vetor_de_sentido_da_compra ORDER BY 1, 2").fetchall()
-        _escreve({"migracoes_do_codigo": max(numero for numero, *_ in self.v.db.listar_migracoes(self.v.banco.PASTA)), "migracoes_do_banco": self.v.db.versao_atual(self.con),
+        _escreve({"migracoes_do_codigo": [[numero, nome] for numero, nome, _ in self.v.db.listar_migracoes(self.v.banco.PASTA)],
+                  "migracoes_do_banco": [list(linha) for linha in self.con.execute("SELECT versao, nome FROM schema_version ORDER BY versao").fetchall()],
                   "modelo_do_codigo": f"{self.v.vetor.MODELO} {self.v.vetor.DIMENSOES}", "modelo_do_banco": ", ".join(f"{m} {d}" for m, d in guardado) or None})
 
     def migrar(self) -> None:
@@ -314,7 +319,7 @@ class Versao:
             gravadas, medidas = self._pedido(p)["chamadas"], self.tarefa["chamadas"][p["n"]]
             if [c["op"] for c in gravadas] != [op for op, _ in medidas]:
                 raise ForaDaBancada("a mesma busca chamou o banco de jeitos diferentes")
-            self.espera, self.modelo_ms = self.tarefa["espera"], (self.tarefa["espera"].get("modelo_ms") or {}).get(p["n"])
+            self.espera = self.tarefa["espera"][p["n"]]
             inicio = time.perf_counter()
             medida = self._listar(p, self._das_gravadas([{**c, "ms": ms} for c, (_, ms) in zip(gravadas, medidas, strict=True)]))["medida"]
             _escreve({"n": p["n"], "total": round((time.perf_counter() - inicio) * 1000, 1), **etapas_da_medida(medida)})
@@ -337,9 +342,16 @@ def etapas_da_medida(medida: dict[str, Any]) -> dict[str, float]:
     return {"vetor": medida["ms_do_vetor"], "banco": round(sum(chamadas_da_medida(medida).values()), 1), "modelo": medida["ms_do_modelo"]}
 
 
+def motivo_sem_o_pedido(erro: Any) -> str:
+    """A operação e o nome do erro. O resto da mensagem fica de fora, porque o banco costuma citar o que recebeu, e aí vem o pedido inteiro."""
+    achado = re.search(r"[\w.]+ recusado: \w+|^\w+(?=:)", str(erro or ""))
+    return achado[0] if achado else "sem o motivo, que pode trazer o pedido"
+
+
 def em_cartoes(resultado: dict[str, Any], chamadas: list[dict[str, Any]]) -> dict[str, Any]:
-    """O que a conta precisa: as chaves de todas as publicações de cada compra mostrada, da selecionada e da lista que o modelo leu."""
-    linhas = lambda c: c.get("linhas_da_mesma_compra") or [c["chave_compra"]]
+    """O que a conta precisa de cada compra mostrada, da selecionada e da lista que o modelo leu: a chave que aparece na tela e, depois dela, as que a versão
+    juntou no mesmo cartão. A conta só usa a primeira, e as outras servem para dizer quando a versão junta compras diferentes."""
+    linhas = lambda c: [c["chave_compra"], *(k for k in c.get("linhas_da_mesma_compra") or [] if k != c["chave_compra"])]
     compras, sugerida = resultado["compras"][:3], resultado["sugerida"]
     listas = [c["resposta"]["candidatas"] for c in chamadas if isinstance(c["resposta"], dict) and isinstance(c["resposta"].get("candidatas"), list)]
     return {"cartoes": [linhas(c) for c in compras], "selecionada": next((linhas(c) for c in compras if c["chave_compra"] == sugerida), [sugerida]) if sugerida else None,

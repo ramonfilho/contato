@@ -5,7 +5,9 @@ O que acontece: guardar() lê os dois, separa as compras de cada gabarito (conta
 pasta de dados não mostrar pedido nem resposta. Há dois tipos:
 - fixo: serve para comparar versões quantas vezes for preciso.
 - inedito: feito só de compras nunca usadas. Ele decide se uma versão sobe, e uma vez só: depois que mede um commit, vale como fixo para os outros.
-As compras de todo conjunto guardado entram em compras_usadas.txt, e o conjunto inédito com uma compra certa dessa lista é recusado.
+Uma compra foi usada quando ela, ou outra publicação dela, já foi a resposta certa de um pedido (vistas). O programa olha três lugares: compras_usadas.txt, que
+recebe as compras de todo conjunto guardado, os próprios conjuntos, pelo texto do pedido, e todo gabarito solto na pasta de dados. O terceiro existe porque a
+lista é feita à mão: em 24/12/2026 ela não tinha os 330 pedidos que ajustaram a nota da busca, e 136 compras deles passavam por nunca usadas.
 Saída: o conjunto aberto na memória. O programa só mostra contagens, e nunca o texto do pedido nem a chave de uma compra.
 """
 from __future__ import annotations
@@ -16,7 +18,9 @@ import json
 import os
 import re
 import time
-from collections import Counter
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -29,12 +33,18 @@ USADAS = PASTA / "compras_usadas.txt"
 FIXO, INEDITO = "fixo", "inedito"
 NOME = re.compile(r"[a-z0-9][a-z0-9_\-]{2,60}")
 TIPOS_DE_DOCUMENTO = ("estudo_tecnico", "termo_de_referencia", "edital")
+MARCAS_DE_PEDIDO = {"n", "pedido"}      # o registro com um destes campos e uma compra certa é o gabarito de um pedido, e não uma lista de compras
+MAIOR_GABARITO = 15_000_000             # bytes
 LEIA_ANTES = """A BANCADA DA BUSCA DAS COMPRAS PARECIDAS (scripts/bancada_da_busca, no repositório contato)
 
 Quem constrói ou conserta a busca não abre a pasta nao_abrir. Ela tem os pedidos, os gabaritos e as respostas do modelo, que repetem o pedido. Quem lê esses
 arquivos passa a ajustar a busca para eles, e a medida deixa de valer.
 O programa abre os conjuntos sozinho e só mostra números. As medidas prontas ficam em medidas, sem texto de pedido e sem chave de compra.
-compras_usadas.txt tem as compras que já entraram em algum conjunto. O conjunto inédito não pode ter nenhuma delas como certa.
+compras_usadas.txt tem as compras que já foram a resposta certa de algum pedido. O conjunto inédito não pode ter nenhuma delas, nem outra publicação delas.
+Quem ajusta a busca com pedidos próprios soma as compras deles à lista: python3 scripts/bancada_da_busca usadas --somar <gabarito>. O programa também procura
+sozinho os gabaritos que ficam na pasta de dados.
+Quem escreve um conjunto inédito não é quem constrói. Ele parte da lista que o comando ineditas grava aqui dentro e, depois de guardar o conjunto, apaga os
+arquivos de origem, que ficam em texto aberto.
 """
 
 
@@ -93,6 +103,88 @@ def somar_usadas(chaves: set[str], fonte: str) -> int:
     return len(novas)
 
 
+def _corrido(texto: str) -> str:
+    """As letras e os algarismos do pedido, sem acento, caixa, espaço nem pontuação."""
+    return "".join(c for c in unicodedata.normalize("NFKD", texto).casefold() if c.isalnum())
+
+
+def _pedidos_com_gabarito(valor: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(valor, dict):
+        if MARCAS_DE_PEDIDO & valor.keys():
+            yield valor
+        else:
+            for v in valor.values():
+                yield from _pedidos_com_gabarito(v)
+    elif isinstance(valor, list):
+        for v in valor:
+            yield from _pedidos_com_gabarito(v)
+
+
+def gabaritos_soltos(interessam: set[str], fora: tuple[Path, ...] = (), proprios: frozenset[tuple[str, str]] = frozenset()) -> dict[str, set[str]]:
+    """{arquivo: as compras de `interessam` que ele dá como certas para algum pedido}, de todo JSON da pasta de dados que não é da bancada. `fora` são os
+    arquivos de origem do conjunto que está sendo guardado. Na pasta deles fica o rascunho de quem o escreveu, e o registro com o mesmo número de pedido e a
+    mesma compra (`proprios`) é esse rascunho, e não uma prova antiga."""
+    fora = tuple(a.resolve() for a in fora)
+    pastas_de_origem = {a.parent for a in fora}
+    achados: dict[str, set[str]] = {}
+    for arquivo in sorted(DADOS.resolve().rglob("*.json*")):
+        if arquivo.suffix not in (".json", ".jsonl") or arquivo in fora or PASTA.resolve() in arquivo.parents:
+            continue
+        try:
+            texto = arquivo.read_bytes() if arquivo.stat().st_size <= MAIOR_GABARITO else b""
+        except OSError:                                      # outro programa apagou o arquivo no meio da procura
+            continue
+        if interessam.isdisjoint(k.decode() for k in _CHAVE_EM_BYTES.findall(texto)):
+            continue
+        certas: set[str] = set()
+        for pedaco in _json_de(texto.decode("utf-8", "ignore")):
+            for registro in _pedidos_com_gabarito(pedaco):
+                do_registro = conta.alvos(registro) & interessam
+                certas |= {k for k in do_registro if (str(registro.get("n")), k) not in proprios} if arquivo.parent in pastas_de_origem else do_registro
+        if certas:
+            achados[str(arquivo.relative_to(DADOS.resolve()))] = certas
+    return achados
+
+
+_CHAVE_EM_BYTES = re.compile(conta.CHAVE.pattern.encode())
+
+
+def _json_de(texto: str) -> list[Any]:
+    """O JSON do arquivo, ou o de cada linha dele. O que não é JSON não entra."""
+    try:
+        return [json.loads(texto)]
+    except ValueError:
+        saida = []
+        for linha in texto.splitlines():
+            try:
+                saida.append(json.loads(linha))
+            except ValueError:
+                continue
+        return saida
+
+
+def vistas(compra_de: dict[str, str], fora: tuple[Path, ...] = (), proprios: frozenset[tuple[str, str]] = frozenset()) -> dict[str, str]:
+    """{compra: onde ela já foi a resposta certa de um pedido}. A outra publicação de uma usada é a mesma compra, pela junção da base do dia (`compra_de`)."""
+    saida = {}
+    for arquivo, chaves in gabaritos_soltos(set(compra_de), fora, proprios).items():
+        saida |= {compra_de[k]: arquivo for k in chaves}
+    return saida | {compra_de.get(k, k): "a lista das usadas" for k in usadas()}
+
+
+def _ja_vistos(lista: list[dict[str, Any]], compra_de: dict[str, str], fora: tuple[Path, ...]) -> dict[str, list[str]]:
+    """{motivo: os números dos pedidos}. Vazio quando o conjunto é mesmo inédito."""
+    vista, motivos = vistas(compra_de, fora, frozenset((c["n"], k) for c in lista for lugar in ("certas", "aceitas") for k in c[lugar])), defaultdict(list)
+    guardados = {_corrido(c["pedido"]): nome for nome in nomes() for c in abrir(nome)["casos"]}
+    for c in lista:
+        onde = {quem: {vista[compra_de.get(k, k)] for k in c[lugar] if compra_de.get(k, k) in vista} for quem, lugar in (("a compra certa", "certas"), ("outra compra que vale", "aceitas"))}
+        for quem, fontes in onde.items():
+            if fontes:
+                motivos[f"{quem} já foi usada ({', '.join(sorted(fontes))})"].append(c["n"])
+        if _corrido(c["pedido"]) in guardados:
+            motivos[f"o texto é o de um pedido do conjunto {guardados[_corrido(c['pedido'])]}"].append(c["n"])
+    return dict(motivos)
+
+
 def gravar_de_uma_vez(arquivo: Path, dados: bytes) -> None:
     """De uma vez: quem lê nunca pega o arquivo pela metade."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
@@ -109,25 +201,26 @@ def _arquivo(nome: str) -> Path:
 
 def _guardar_aberto(conjunto: dict[str, Any]) -> None:
     gravar_de_uma_vez(_arquivo(conjunto["nome"]), gzip.compress(json.dumps(conjunto, ensure_ascii=False).encode(), mtime=0))
-    if not (PASTA / "LEIA_ANTES.txt").exists():
-        gravar_de_uma_vez(PASTA / "LEIA_ANTES.txt", LEIA_ANTES.encode())
+    gravar_de_uma_vez(PASTA / "LEIA_ANTES.txt", LEIA_ANTES.encode())
 
 
-def guardar(nome: str, tipo: str, pedidos: Path, gabarito: Path, secretaria: str | None = None) -> dict[str, Any]:
-    """Guarda um conjunto novo e devolve o resumo dele. O conjunto que já existe não é trocado."""
+def guardar(nome: str, tipo: str, pedidos: Path, gabarito: Path, secretaria: str | None = None, compra_de: dict[str, str] | None = None, aviso: str | None = None) -> dict[str, Any]:
+    """Guarda um conjunto novo e devolve o resumo dele. O conjunto que já existe não é trocado. O inédito precisa da junção da base do dia (`compra_de`), para
+    saber que publicações são a mesma compra. `aviso` é uma frase que sai em toda medida feita com o conjunto."""
     if tipo not in (FIXO, INEDITO):
         raise ConjuntoRecusado(f"tipo tem de ser {FIXO} ou {INEDITO}")
     if _arquivo(nome).exists():
         raise ConjuntoRecusado(f"já existe um conjunto com o nome {nome}, e ele não se troca: guarde com outro nome")
     lista = casos(pedidos, gabarito, secretaria)
     if tipo == INEDITO:
-        ja = usadas()
-        if not ja:
+        if not usadas():
             raise ConjuntoRecusado("a lista das compras usadas está vazia, e sem ela não há como saber se as compras são inéditas: rode antes o comando usadas")
-        repetidos = [c["n"] for c in lista if set(c["certas"]) & set(ja)]
-        if repetidos:
-            raise ConjuntoRecusado(f"não é inédito: a compra certa de {len(repetidos)} pedidos já foi usada ({', '.join(repetidos)})")
-    conjunto = {"nome": nome, "tipo": tipo, "guardado_em": time.strftime("%d/%m/%Y %H:%M:%S"), "medidas": [], "casos": lista,
+        if not compra_de:
+            raise ConjuntoRecusado("sem a cópia da base do dia não há como saber que publicações são a mesma compra: rode antes o comando copiar")
+        motivos = _ja_vistos(lista, compra_de, (pedidos, gabarito))
+        if motivos:
+            raise ConjuntoRecusado("não é inédito: " + ". ".join(f"{motivo}: {len(n)} pedidos ({', '.join(n)})" for motivo, n in motivos.items()))
+    conjunto = {"nome": nome, "tipo": tipo, "guardado_em": time.strftime("%d/%m/%Y %H:%M:%S"), "aviso": aviso, "medidas": [], "casos": lista,
                 "origem": {parte: {"arquivo": str(arquivo), "sha256": hashlib.sha256(arquivo.read_bytes()).hexdigest()} for parte, arquivo in (("pedidos", pedidos), ("gabarito", gabarito))}}
     _guardar_aberto(conjunto)
     somar_usadas({chave for c in lista for lugar in ("certas", "aceitas", "parecidas") for chave in c[lugar]}, f"conjunto {nome}")

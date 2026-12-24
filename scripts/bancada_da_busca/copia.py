@@ -13,8 +13,12 @@ O que acontece:
    chegada. O texto inteiro do documento não sai do ar por nenhuma operação: ele é refeito das páginas das partes, que cobrem o documento todo. O texto que o ar
    guarda sem partes entra vazio, para a contagem de documentos, que decide o peso das palavras, ser a mesma. O CPF já vem coberto.
 3- Calcula os vetores das compras com o modelo da nuvem (vetores.py), e tira os das compras que no ar ainda não têm vetor.
-4- Confere (conferir): a contagem de cada tabela contra o ar, o resumo de todas as partes contra o anotado na chegada, uma amostra lida de novo do ar, se o
-   documento cita o número da própria compra, e se a lista de compras parecidas sai igual à da função do ar.
+4- Limpa as tabelas, como o Postgres do ar já fez com as dele (arrumar), para o tempo não depender de há quanto tempo a cópia foi feita.
+5- Junta as publicações que são a mesma compra (juntar_publicacoes), pela regra da página do commit que está no ar, e guarda a junção na cópia. Ela é a base de
+   toda conta de acerto feita aqui, para nenhuma versão medida dizer ela mesma o que é a mesma compra.
+6- Confere (conferir): a contagem de cada tabela contra o ar, as linhas das compras lidas de novo no fim, o resumo de todas as partes contra o anotado na
+   chegada, uma amostra dos textos lida de novo do ar, se o documento cita o número da própria compra, e se a lista de compras parecidas sai igual à da função
+   do ar.
 O que já foi copiado fica, e chamar de novo continua de onde parou.
 Saída: uma linha de JSON com cada conferência. Só com todas certas a ficha da cópia ganha "conferida".
 """
@@ -38,6 +42,7 @@ SO_LEITURA = frozenset((
     "leitura.pagina", "orgaos_do_cliente.listar", "partes_do_documento_da_compra.buscar", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes",
     "vetor_de_sentido.pendentes", "compras_para_escolher.candidatas"))
 TABELAS = {"compras": "compra_publicada_do_orgao", "leituras_de_documentos": "leitura_de_documentos_da_compra", "documentos": "documento_da_compra"}
+FORMATO = 2                             # a cópia de formato antigo não serve: o 1, de 24/12/2026 às 17:10, não tinha a junção das publicações
 USUARIO_DO_AR = 1                       # o usuário central do cadastro. As operações que o pedem só conferem que ele existe
 USUARIO_DA_COPIA = "central@bancada.invalid"
 GRAVADORES = 3
@@ -49,6 +54,7 @@ CITA_O_PROPRIO = 0.70                   # em 19/12/2026, 86% das compras tinham 
 _TABELAS_DA_BANCADA = """
 CREATE TABLE IF NOT EXISTS bancada_ficha (chave TEXT PRIMARY KEY, valor JSONB NOT NULL);
 CREATE TABLE IF NOT EXISTS bancada_compra_lida (chave_compra TEXT PRIMARY KEY, partes INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bancada_mesma_compra (chave_compra TEXT PRIMARY KEY, compra TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bancada_parte_recebida (chave_compra TEXT NOT NULL, sequencial_documento INTEGER NOT NULL, ordem INTEGER NOT NULL, md5 TEXT NOT NULL,
   PRIMARY KEY (chave_compra, sequencial_documento, ordem));
 """
@@ -151,7 +157,63 @@ def impressao(con: Any) -> str:
         "UNION ALL SELECT 'p' || chave_compra || ':' || sequencial_documento || ':' || ordem || tipo || separacao || vigente || md5(texto) FROM parte_do_documento_da_compra "
         "UNION ALL SELECT 't' || chave_compra || ':' || sequencial_documento || md5(texto) FROM texto_do_documento_da_compra "
         "UNION ALL SELECT 'v' || chave_compra || modelo || dimensoes || hash_do_texto || md5(vetor) FROM vetor_de_sentido_da_compra "
+        "UNION ALL SELECT 'm' || chave_compra || compra FROM bancada_mesma_compra "
         "UNION ALL SELECT 'o' || cnpj || situacao || coalesce(esfera, '') FROM orgao_do_cliente) y").fetchone()[0]
+
+
+def resumo_das_linhas(linhas: list[dict[str, Any]]) -> str:
+    return hashlib.md5("\n".join(sorted(json.dumps(linha, sort_keys=True, ensure_ascii=False) for linha in linhas)).encode(), usedforsecurity=False).hexdigest()
+
+
+def juntar_publicacoes(con: Any) -> int:
+    """Grava, para cada publicação, a compra dela, pela regra que a página do ar usa para juntar a republicação. Devolve quantas compras são. A regra compara as
+    publicações duas a duas, e quem se liga a uma terceira é da mesma compra também."""
+    from contato import base_de_leitura, compras_para_escolher
+    try:
+        identidade, mesma_compra = base_de_leitura._mesma_compra, compras_para_escolher.mesma_compra
+    except AttributeError as erro:
+        raise CopiaErrada(f"a página do ar não tem mais a regra que junta as publicações ({erro.name}): ajuste juntar_publicacoes") from None
+    por_orgao: dict[str, list[dict[str, Any]]] = {}
+    for linha in con.execute("SELECT * FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall():
+        por_orgao.setdefault(linha["cnpj_orgao"], []).append(dict(linha))
+    compra_de: dict[str, str] = {}
+
+    def primeira(chave: str) -> str:
+        while compra_de[chave] != chave:
+            chave = compra_de[chave]
+        return chave
+    for compras in por_orgao.values():
+        for i, compra in enumerate(compras):
+            compra_de[compra["chave_origem"]] = compra["chave_origem"]
+            for outra in compras[:i]:
+                if identidade(compra) == identidade(outra) or mesma_compra(compra, outra):
+                    a, b = sorted((primeira(compra["chave_origem"]), primeira(outra["chave_origem"])))
+                    compra_de[b] = a
+    con.execute("DELETE FROM bancada_mesma_compra")
+    _inserir(con, "bancada_mesma_compra", [{"chave_compra": chave, "compra": primeira(chave)} for chave in sorted(compra_de)])
+    return len({primeira(chave) for chave in compra_de})
+
+
+_TABELAS_DA_COPIA = "FROM pg_class c JOIN pg_stat_user_tables s ON s.relid = c.oid WHERE c.relkind = 'r' AND s.schemaname = current_schema()"
+
+
+def arrumar(con: Any) -> None:
+    """Limpa as tabelas e refaz as estatísticas. Depois de uma carga grande, o índice das palavras fica com as linhas novas numa fila, e toda busca percorre a
+    fila. Em 24/12/2026 o preparo do lote 17 levou 60 ms na cópia recém-feita e 15 ms na mesma cópia depois da limpeza."""
+    tabelas = con.execute(f"SELECT quote_ident(c.relname) {_TABELAS_DA_COPIA} ORDER BY 1").fetchall()
+    con.execute(f"VACUUM (ANALYZE) {', '.join(linha[0] for linha in tabelas)}")
+
+
+def juncao(con: Any) -> dict[str, str]:
+    """{publicação: a compra dela}, da base do dia."""
+    return {linha[0]: linha[1] for linha in con.execute("SELECT chave_compra, compra FROM bancada_mesma_compra").fetchall()}
+
+
+def com_documento(con: Any) -> set[str]:
+    """As publicações da prefeitura com documento lido. São as que a busca pode mostrar."""
+    return {linha[0] for linha in con.execute(
+        "SELECT c.chave_origem FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao AND o.situacao = 'incluido' "
+        "JOIN bancada_compra_lida l ON l.chave_compra = c.chave_origem AND l.partes > 0").fetchall()}
 
 
 def _orgaos_do_ar(con: Any, do_ar: set[str], dia: str) -> None:
@@ -188,14 +250,15 @@ def montar(con: Any, ar: Ar, abrir_outra: Callable[[], Any], ate: float, diz: Ca
         acesso_do_piloto.semear_cadastro(con, acesso_do_piloto.carregar_cadastro())
         acesso_do_piloto.criar_usuario(con, prefeitura="contagem", email=USUARIO_DA_COPIA, nome="Bancada", papel="central", senha_clara=hashlib.sha256(agora.encode()).hexdigest())
         _orgaos_do_ar(con, set(ar("orgaos_do_cliente.listar")["cnpjs"]), agora[:10])
-        lidas = {}
+        lidas, resumos = {}, {}
         for conjunto, tabela in TABELAS.items():
-            lidas[conjunto] = 0
-            for linhas in ar.paginas(conjunto):
-                _inserir(con, tabela, linhas)
-                lidas[conjunto] += len(linhas)
+            chegaram = [linha for linhas in ar.paginas(conjunto) for linha in linhas]
+            for i in range(0, len(chegaram), 500):
+                _inserir(con, tabela, chegaram[i:i + 500])
+            lidas[conjunto], resumos[conjunto] = len(chegaram), resumo_das_linhas(chegaram)
         con.execute("UPDATE documento_da_compra d SET esfera = esfera_por_extenso(o.esfera) FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
                     "WHERE c.chave_origem = d.chave_compra")
+        anotar(con, "resumos", resumos)
         anotar(con, "tabelas", lidas)
         diz(f"compras, leituras e documentos: {lidas}")
     faltam = [linha[0] for linha in con.execute(
@@ -272,6 +335,11 @@ def conferir(con: Any, ar: Ar, pendentes: list[str], listas: list[tuple[list, li
          agora == feito["contagem_antes"])
     for conjunto, tabela in TABELAS.items():
         item(f"linhas de {tabela}", feito["tabelas"][conjunto], um(f"SELECT count(*) FROM {tabela}"))
+    # o objeto que muda no ar durante a cópia não muda contagem nenhuma
+    iguais = [resumo_das_linhas([linha for linhas in ar.paginas(conjunto) for linha in linhas]) == feito["resumos"][conjunto] for conjunto in TABELAS]
+    item("tabelas lidas de novo no fim, com as mesmas linhas da chegada", len(TABELAS), sum(iguais))
+    item("publicações com a compra delas na junção", um("SELECT count(*) FROM compra_publicada_do_orgao"), um("SELECT count(*) FROM bancada_mesma_compra"))
+    item("tabelas limpas depois da carga, como as do ar", um(f"SELECT count(*) {_TABELAS_DA_COPIA}"), um(f"SELECT count(*) {_TABELAS_DA_COPIA} AND s.last_vacuum IS NOT NULL"))
     item("linhas de parte_do_documento_da_compra", agora["partes_vigentes"], um("SELECT count(*) FROM parte_do_documento_da_compra WHERE vigente"))
     item("documentos com partes", agora["documentos_com_partes"], um("SELECT count(*) FROM (SELECT DISTINCT chave_compra, sequencial_documento FROM parte_do_documento_da_compra WHERE vigente) x"))
     item("linhas de texto_do_documento_da_compra", agora["textos"], um("SELECT count(*) FROM texto_do_documento_da_compra"))
@@ -370,9 +438,10 @@ def main() -> int:
             diz("vetores das compras calculados. Agora a conferência")
         if ate - time.time() < CONFERENCIA_S and time.time() - inicio > 20:
             return _nao_acabou(con)
+        diz(f"{juntar_publicacoes(con)} compras, com as publicações repetidas juntas pela regra do ar")
         pendentes = pendentes_no_ar(ar)
         con.execute("DELETE FROM vetor_de_sentido_da_compra WHERE chave_compra = ANY(%s)", (pendentes,))
-        con.execute("ANALYZE")
+        arrumar(con)
         central = con.execute("SELECT id FROM usuario WHERE email = %s", (USUARIO_DA_COPIA,)).fetchone()[0]
 
         pedidos = _pedidos_contra_o_ar(con)
@@ -387,10 +456,9 @@ def main() -> int:
         print(f"PAREI: {erro}", file=sys.stderr)
         return 3
     if all(i["bate"] for i in itens):
-        anotar(con, "conferida", {"quando": time.strftime("%d/%m/%Y %H:%M:%S"), "impressao": impressao(con), "commit_do_ar": tarefa["commit"], "itens": itens, "usuario_id": central, "sem_vetor_no_ar": len(pendentes),
-                                  "compras_da_prefeitura": con.execute("SELECT count(*) FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
-                                                                       "AND o.situacao = 'incluido' WHERE EXISTS (SELECT 1 FROM bancada_compra_lida l WHERE l.chave_compra = c.chave_origem "
-                                                                       "AND l.partes > 0)").fetchone()[0]})
+        anotar(con, "conferida", {"formato": FORMATO, "quando": time.strftime("%d/%m/%Y %H:%M:%S"), "impressao": impressao(con), "commit_do_ar": tarefa["commit"], "itens": itens, "usuario_id": central,
+                                  "sem_vetor_no_ar": pendentes,
+                                  "compras_da_prefeitura": len(com_documento(con))})
     print(json.dumps({"acabou": True, "itens": itens, "chamadas": ar.chamadas, "segundos": round(time.time() - inicio)}, ensure_ascii=False))
     return 0
 
