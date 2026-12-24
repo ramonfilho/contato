@@ -20,7 +20,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
-  GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa no item do catálogo e mostra, e ela abre (POST, 303 para /processos?aberto=1)
+  GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1)
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
   GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)
@@ -86,6 +86,9 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
+# três textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
+TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
+TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
     "content-type": "text/html; charset=utf-8",
@@ -101,7 +104,6 @@ ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css
              "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
 LIMITE_DA_BUSCA = 25
-LINHAS_DO_PEDIDO = visual.LINHAS_DO_PEDIDO
 CASCATA_SEGUNDOS = 60  # quanto a cascata de um usuário fica em memória (a lista de secretarias não muda no meio de uma visita)
 FUSO_DO_BRASIL = timezone(timedelta(hours=-3))
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
@@ -322,11 +324,11 @@ def _cookie_do_pedido(evento: dict) -> str | None:
     return None
 
 
-def _formulario(evento: dict) -> dict[str, str]:
+def _formulario(evento: dict, maximo: int = TAMANHO_MAXIMO_DO_CORPO) -> dict[str, str]:
     corpo = evento.get("body") or ""
     if evento.get("isBase64Encoded"):
         corpo = base64.b64decode(corpo).decode("utf-8", errors="replace")
-    if len(corpo) > TAMANHO_MAXIMO_DO_CORPO:
+    if len(corpo) > maximo:
         return {}
     return {k: v[0] for k, v in parse_qs(corpo, keep_blank_values=True).items() if v}
 
@@ -694,12 +696,13 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
 
 
 def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
-    """O pedido em texto livre (item 2.1, Ramon, 20/12/2026: "é escrever texto livre e encaixe em item no Catálogo Federal"). Em dois passos:
-    a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada texto num item do catálogo e MOSTRA o item (código e descrição),
-    e só então ela abre o pedido, que vira processo na etapa do pedido. A secretaria abre só na dela (vem do acesso, nunca do formulário),
-    e o setor central abre em nome da secretaria que escolher. A troca do item é pela lista de alternativas ou pelo campo "Trocar por outro
-    item", e a busca escrita nesse campo nunca é perdida: quem clica em Abrir pedido sem Atualizar itens volta à página com o item da busca,
-    sem gravar nada. Quem vê o quê é o banco (regra de acesso por linha)."""
+    """O pedido em texto livre (item 2.1, Ramon, 20/12/2026: "é escrever texto livre e encaixe em item no Catálogo Federal"). A secretaria escreve o
+    que precisa e a quantidade, o sistema encaixa cada texto num item do catálogo e MOSTRA o item (código e descrição), e só então ela abre o
+    pedido, que vira processo na etapa do pedido. A secretaria abre só na dela (vem do acesso, nunca do formulário), e o setor central abre em
+    nome da secretaria que escolher. Quem vê o quê é o banco (regra de acesso por linha).
+    acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item.
+    acao=encaixar: os itens de todas as linhas, para quem está sem JavaScript.
+    acao=abrir: grava. Se alguma linha chega sem item, ou com o item de um texto que já mudou, nada é gravado: a página volta com o item dela."""
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
@@ -707,13 +710,21 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     token = cascata["token"]
     if metodo == "GET":
         return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=[], valores={}))
-    campos = _formulario(evento)
+    campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
+    limpo = lambda nome: " ".join(campos.get(nome, "").split())[:500]  # noqa: E731
+    if campos.get("acao") == "linha":
+        n, texto = campos.get("n", ""), limpo("q")
+        if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
+            return _resposta(400, "")
+        linha = {"texto": texto, "busca": "", "item": campos.get("item", ""), "aplicada": texto}
+        _encaixar(fonte, [linha])
+        return _resposta(200, visual.item_da_linha(int(n), linha))
     valores = {"secretaria": campos.get("secretaria", "").strip() if central else ""}
     linhas, erro = [], ""
-    for n in range(1, LINHAS_DO_PEDIDO + 1):
-        texto = " ".join(campos.get(f"t_{n}", "").split())[:500]
+    for n in range(1, visual.LINHAS_DO_PEDIDO + 1):
+        texto = limpo(f"t_{n}")
         quantidade_digitada = campos.get(f"n_{n}", "").strip()
         if not texto and not quantidade_digitada:
             continue
@@ -721,55 +732,53 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         if not texto or quantidade is None or quantidade <= 0:
             erro = erro or "Cada linha precisa do texto do que você quer e de uma quantidade maior que zero."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade,
-                       "item": campos.get(f"i_{n}", ""), "busca": " ".join(campos.get(f"b_{n}", "").split())[:500],
-                       "aplicada": " ".join(campos.get(f"a_{n}", "").split())[:500]})
+                       "item": campos.get(f"i_{n}", ""), "busca": limpo(f"b_{n}"), "aplicada": limpo(f"a_{n}")})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
     elif not erro and (not secretaria or secretaria not in {s["slug"] for s in cascata["secretarias"]}):
         erro = "Escolha a secretaria do pedido."
+
+    def pagina(codigo: int, erro: str = "", aviso: str = "") -> dict:
+        return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso))
+
     if erro:
-        return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro))
-    guardados: dict[str, dict] = {}
-
-    def encaixes(textos: list[str]) -> list[dict]:
-        faltam = [t for t in dict.fromkeys(textos) if t not in guardados]
-        if faltam:
-            guardados.update(zip(faltam, fonte.encaixar(faltam), strict=True))
-        return [guardados[t] for t in textos]
-
-    # A busca escrita em "Trocar por outro item" e não aplicada (ela clicou em Abrir pedido sem Atualizar itens) nunca some em silêncio. A
-    # página guarda em a_n a busca que gerou a lista da linha, e quando a busca do campo é outra, a página volta com o item dessa busca e nada é
-    # gravado, mesmo que o item escolhido também apareça entre os resultados dela.
-    pendente = ""
-    if campos.get("acao") == "abrir":
-        if any(l["busca"] and l["busca"] != l["aplicada"] for l in linhas):
-            pendente = ("A busca escrita em Trocar por outro item ainda não tinha sido aplicada. A linha agora mostra o item dessa busca: "
-                        "confira e clique em Abrir pedido de novo.")
-    if campos.get("acao") != "abrir" or pendente:
-        # passo 1 (e "Corrigir" do passo 2): encaixa cada texto e mostra o item. "editar" volta ao formulário sem encaixar.
-        if campos.get("acao") == "editar":
-            return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores))
-        # O encaixe parte do texto da secretaria, ou do que ela digitou em "outro item" (a troca). O texto dela fica guardado do mesmo jeito.
-        for l, e in zip(linhas, encaixes([l["busca"] or l["texto"] for l in linhas]), strict=True):
-            opcoes, chaves = _opcoes(e)
-            escolhido = l["item"] if l["item"] in chaves and l["busca"] == l["aplicada"] else (chaves[0] if chaves else "")
-            l["encaixe"] = {**e, "opcoes": opcoes, "escolhido": escolhido}
-            l["aplicada"] = l["busca"]
-        return _resposta(200, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, encaixado=True,
-                                                   erro=pendente))
+        return pagina(400, erro)
+    if campos.get("acao") != "abrir":
+        _encaixar(fonte, linhas)
+        return pagina(200)
+    # a_n é o texto que gerou a lista da linha. Página aberta antes de 24/12/2026 só o preenche quando há busca em Trocar por outro item
+    trocadas = [l for l in linhas if (l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"]]
+    sem_item = [l for l in linhas if not re.fullmatch(r"(material|servico):\d{1,10}", l["item"])]
+    if trocadas or sem_item:
+        _encaixar(fonte, linhas)
+        if any(not l["encaixe"]["opcoes"] for l in linhas):
+            return pagina(400, "Falta o item do catálogo em uma das linhas. Escreva outras palavras em Trocar por outro item.")
+        return pagina(200, aviso="Uma das linhas mudou de item, e nada foi gravado ainda. Confira os itens e clique em Abrir pedido.")
     itens = []
     for l in linhas:
-        casou = re.fullmatch(r"(material|servico):(\d{1,10})", l["item"])
-        if not casou:
-            return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores,
-                                                       erro="Falta o item do catálogo em uma das linhas. Encaixe o pedido de novo."))
-        itens.append({"tipo": casou.group(1), "codigo": int(casou.group(2)), "quantidade": str(l["quantidade"]), "texto": l["texto"]})
+        tipo, codigo = l["item"].split(":")
+        itens.append({"tipo": tipo, "codigo": int(codigo), "quantidade": str(l["quantidade"]), "texto": l["texto"]})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens)
     if retorno.get("aberto") is True:
         return _redireciona(base, "/processos?aberto=1")
-    return _resposta(400, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores,
-                                               erro="Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + "."))
+    return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
+
+
+def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
+    """Põe em cada linha o item em que o texto dela se encaixa, ou o que ela digitou em Trocar por outro item, com as alternativas. O item que ela já tinha
+    escolhido continua, se está na lista e a lista saiu do mesmo texto."""
+    textos = list(dict.fromkeys(l["busca"] or l["texto"] for l in linhas))
+    achados: dict[str, dict] = {}
+    for i in range(0, len(textos), TEXTOS_POR_CONSULTA):
+        parte = textos[i:i + TEXTOS_POR_CONSULTA]
+        achados.update(zip(parte, fonte.encaixar(parte), strict=True))
+    for l in linhas:
+        texto = l["busca"] or l["texto"]
+        opcoes, chaves = _opcoes(achados[texto])
+        fica = l["item"] in chaves and l["aplicada"] in ("", texto)
+        l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else "")}
+        l["aplicada"] = texto
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:

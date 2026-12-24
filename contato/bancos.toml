@@ -668,6 +668,26 @@ antes_do_mapa = true
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "nome_do_item_no_catalogo"
+para_que = "Cada nome de item do Catálogo Federal uma vez, com as palavras dele, para a busca do Novo pedido."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/encaixe_no_catalogo.py"]
+por_que_nova = "Com o nome repetido em cada item, o resumo do catálogo ficava 5 vezes maior e a busca voltava a depender do disco."
+tabelas_conferidas = ["compras-piloto.item_do_catalogo_federal"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "item_ativo_do_catalogo"
+para_que = "O resumo do Catálogo Federal: código, nome e tamanho dos itens ativos, com o índice das palavras. Um gatilho o mantém."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/encaixe_no_catalogo.py"]
+por_que_nova = "A tabela do catálogo tem 224 MB, e uma linha do pedido lia até 13 mil blocos dela. No ar isso levou até 6,5 segundos."
+tabelas_conferidas = ["compras-piloto.item_do_catalogo_federal"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "item_do_catalogo_federal"
 para_que = "Os itens do Catálogo Federal, um código por material ou serviço."
 grava = ["sisc"]
