@@ -34,7 +34,7 @@ PYTHON_DA_NUVEM = "python3.13"                                       # o da fun�
 PACOTES = ("psycopg", "psycopg-binary", "boto3", "botocore")         # nas versões de scripts/aws/requisitos_lambda.txt
 PYTHON_DO_MODELO = os.environ.get("CONTATO_BANCADA_PYTHON_DO_MODELO") or str(Path.home() / ".pyenv" / "shims" / "python3")
 PASTAS_DA_VERSAO = ("contato", "carga_mapa", "instancias")
-PROCESSOS = 3                                                        # cada um faz 3 perguntas ao modelo ao mesmo tempo
+PROCESSOS = 2                                                        # cada um faz 3 perguntas ao modelo ao mesmo tempo
 ESPERAS_JUNTAS = 8                                                   # na repetição com espera quase tudo é sono, e cada processo faz um pedido de cada vez
 NOME_DA_COPIA = re.compile(r"bancada_\d{4}_\d{2}_\d{2}(_[0-9a-f]{7})?")
 

@@ -45,7 +45,8 @@ PORTAS = {
     "vetor": ("contato.vetor_de_sentido", ("MODELO", "DIMENSOES")),
 }
 VOLTAS_DO_BANCO = 3
-TENTATIVAS_DO_MODELO = 3
+TENTATIVAS_DO_MODELO = 6
+TENTATIVA_S = 15                  # a resposta boa chega em 1 a 3 s. A que passa disso está presa na assinatura, e perguntar de novo é mais curto
 
 
 class ForaDaBancada(Exception):
@@ -54,6 +55,10 @@ class ForaDaBancada(Exception):
 
 class SemResposta(Exception):
     """O programa do Claude não respondeu. Não é resposta da versão: o pedido fica para a próxima rodada do mesmo comando."""
+
+
+class SemTempo(Exception):
+    """A hora de parar chegou no meio de uma pergunta. O pedido fica para a próxima chamada."""
 
 
 # ------------------------------------------------------------------------------------------------------------- o modelo pelo Claude do Mac
@@ -66,24 +71,28 @@ def _texto_de(conteudo: Any) -> str:
     raise ForaDaBancada("a pergunta ao modelo não é só texto")
 
 
-def perguntar_ao_claude(claude: str, pedido: dict[str, Any]) -> dict[str, Any]:
+def perguntar_ao_claude(claude: str, pedido: dict[str, Any], ate: float = float("inf")) -> dict[str, Any]:
     """A pergunta que a versão mandaria à API, pelo programa do Claude: {"corpo": a resposta no formato da API, "ms": o tempo da API}. O programa põe uns
-    500 pedaços de palavra a mais em cada pergunta."""
+    500 pedaços de palavra a mais em cada pergunta. A repetição automática dele fica desligada, porque em 24/12/2026 ela segurou nove perguntas por 50 segundos
+    e o tempo da espera saiu como se fosse o da API. Quem repete é este laço, e só a tentativa que deu certo conta tempo."""
     mensagens = pedido.get("messages") or []
     if len(mensagens) != 1 or mensagens[0].get("role") != "user":
         raise ForaDaBancada("a pergunta ao modelo tem mais de uma mensagem")
     # sem a chave da API no ambiente, o programa só pode usar a assinatura
     limpo = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "AWS")) and "THINK" not in k and "EFFORT" not in k}
     ambiente = {**limpo, **{f"CLAUDE_CODE_DISABLE_{nome}": "1" for nome in ("AUTO_MEMORY", "CLAUDE_MDS", "ATTACHMENTS", "GIT_INSTRUCTIONS", "THINKING")},
+                "CLAUDE_CODE_MAX_RETRIES": "0", "API_TIMEOUT_MS": str(1000 * TENTATIVA_S),
                 "CLAUDE_CODE_EXTRA_BODY": json.dumps({k: v for k, v in pedido.items() if k not in ("model", "system", "messages")})}
     comando = [claude, "-p", _texto_de(mensagens[0]["content"]), "--model", pedido["model"], "--output-format", "stream-json", "--verbose",
                "--setting-sources", "project", "--system-prompt", _texto_de(pedido.get("system") or ""), "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--disable-slash-commands"]
     for tentativa in range(1, TENTATIVAS_DO_MODELO + 1):
+        if time.time() > ate:
+            raise SemTempo("a hora de parar chegou")
         fim = None
         with tempfile.TemporaryDirectory() as vazia:
             try:
-                p = subprocess.run(comando, capture_output=True, text=True, timeout=90, cwd=vazia, env=ambiente, stdin=subprocess.DEVNULL)
+                p = subprocess.run(comando, capture_output=True, text=True, timeout=TENTATIVA_S + 10, cwd=vazia, env=ambiente, stdin=subprocess.DEVNULL)
             except (OSError, subprocess.TimeoutExpired):
                 p = None
         for linha in p.stdout.splitlines() if p else []:
@@ -96,7 +105,7 @@ def perguntar_ao_claude(claude: str, pedido: dict[str, Any]) -> dict[str, Any]:
             break
         if tentativa == TENTATIVAS_DO_MODELO:
             raise SemResposta("o programa do Claude não respondeu")
-        time.sleep(2 * tentativa)
+        time.sleep(min(2 * tentativa, max(0.0, ate - time.time())))
     if set(fim.get("modelUsage") or {pedido["model"]: 0}) != {pedido["model"]}:
         raise ForaDaBancada(f"o programa do Claude respondeu com outro modelo, e a versão pede {pedido['model']}")
     uso = fim["usage"]
@@ -112,8 +121,8 @@ def perguntar_ao_claude(claude: str, pedido: dict[str, Any]) -> dict[str, Any]:
 class Respostas:
     """As respostas do modelo, uma por arquivo: o resumo da pergunta inteira e a vez em que ela foi feita."""
 
-    def __init__(self, pasta: str, claude: str):
-        self.pasta, self.claude = Path(pasta), claude
+    def __init__(self, pasta: str, claude: str, ate: float):
+        self.pasta, self.claude, self.ate = Path(pasta), claude, ate
 
     def pegar(self, pedido: dict[str, Any], vez: int) -> tuple[str, dict[str, Any], bool]:
         """(o resumo da pergunta, a resposta, se ela foi feita agora)."""
@@ -121,7 +130,7 @@ class Respostas:
         arquivo = self.pasta / resumo[:2] / f"{resumo}_{vez}.json.gz"
         if arquivo.exists():
             return resumo, json.loads(gzip.decompress(arquivo.read_bytes())), False
-        resposta = perguntar_ao_claude(self.claude, pedido)
+        resposta = perguntar_ao_claude(self.claude, pedido, self.ate)
         arquivo.parent.mkdir(parents=True, exist_ok=True)
         provisorio = arquivo.with_name(f".{arquivo.name}.{os.getpid()}.{threading.get_ident()}")
         provisorio.write_bytes(gzip.compress(json.dumps(resposta, ensure_ascii=False).encode()))
@@ -155,19 +164,21 @@ def abrir_as_portas(codigo: str) -> SimpleNamespace:
 class Versao:
     def __init__(self, tarefa: dict[str, Any]):
         self.tarefa, self.v = tarefa, abrir_as_portas(tarefa["codigo"])
-        self.respostas = Respostas(tarefa["respostas"], tarefa["claude"])
+        self.respostas = Respostas(tarefa["respostas"], tarefa["claude"], tarefa.get("ate", float("inf")) if tarefa["modo"] == "acerto" else float("inf"))
         self.vetores: dict[str, dict[str, Any]] = tarefa.get("vetores") or {}
         self.trava = threading.Lock()
         self.vez: dict[str, int] = defaultdict(int)
         self.eventos: dict[str, dict[str, Any]] = {}
         self.votos: list[dict[str, Any]] = []
         self.espera: dict[str, Any] | None = None            # no modo espera: quanto cada etapa demora
+        self.modelo_ms: float | None = None                  # e quanto o modelo leva neste pedido, quando o tempo dele vem do ar
         nuvem, juiz = self.v.nuvem, self.v.juiz
         nuvem.invocar, nuvem.cliente, nuvem.ler_parametro = self._funcao_do_vetor, self._sem_nuvem, lambda nome, **_: "a bancada nao tem chave"
         juiz.chamar = self._modelo
         os.environ[juiz.VARIAVEL_DO_PARAMETRO] = "bancada"
         if tarefa["modo"] == "acerto":
-            # o programa do Claude leva de 2 a 4 s para começar, o que não existe no ar. O limite de cada resposta continua valendo, pelo tempo da API
+            # o programa do Claude leva de 2 a 4 s para começar, e a assinatura às vezes espera. Nada disso existe no ar, e por isso o acerto não tem prazo: os
+            # limites da versão valem na conta do tempo
             self.v.pagina.PRAZO_DA_BUSCA_S = 3600.0
         self.con = None if tarefa["modo"] in ("eventos", "migrar") else self.v.db.conectar_leitura("compras", tarefa["banco"])
 
@@ -195,14 +206,15 @@ class Versao:
             # as respostas da mesma pergunta se repetem em rodízio. A terceira pode começar com o pedido seguinte já rodando, e a lista é a do pedido dela
             vez, self.vez[resumo], votos = self.vez[resumo] % self.v.juiz.VOTOS, self.vez[resumo] + 1, self.votos
         _, resposta, nova = self.respostas.pegar(pedido, vez)
-        ms, limite = resposta["ms"] * (self.espera["modelo"] if self.espera is not None else 1.0), 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
         uso = resposta["corpo"]["usage"]
         with self.trava:
-            votos.append({"ms": resposta["ms"], "entrada": uso["input_tokens"], "saida": uso["output_tokens"], "nova": nova})
+            votos.append({"ms": resposta["ms"], "entrada": uso["input_tokens"], "saida": uso["output_tokens"], "nova": nova,
+                          "pergunta": resumo_de({k: v for k, v in pedido.items() if k != "messages"})})
         if self.espera is not None:
+            ms, limite = resposta["ms"] if self.modelo_ms is None else self.modelo_ms, 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
             time.sleep(min(ms, limite) / 1000)
-        if ms > limite:                                       # no ar a chamada teria parado no limite da versão
-            raise self.v.juiz.ErroDoJuiz("TimeoutError")
+            if ms > limite:                                   # no ar a chamada teria parado no limite da versão
+                raise self.v.juiz.ErroDoJuiz("TimeoutError")
         return copy.deepcopy(resposta["corpo"])
 
     def _na_copia(self, anotadas: list[dict[str, Any]]) -> Any:
@@ -226,7 +238,7 @@ class Versao:
             gravada = next(fila, None)
             if gravada is None or gravada["op"] != op:
                 raise ForaDaBancada("na repetição, a versão chamou o banco em outra ordem")
-            s = gravada["ms"] * self.espera["banco"] / 1000
+            s = gravada["ms"] / 1000
             time.sleep(min(s, leitura_s) if leitura_s else s)
             if leitura_s and s > leitura_s:
                 raise self.v.tela.FonteIndisponivel(f"{op}: tempo esgotado")
@@ -283,6 +295,8 @@ class Versao:
             except SemResposta:                               # a assinatura chegou ao limite, ou a rede caiu: insistir nos outros só gasta tempo
                 _escreve({"n": pedido["n"], "sem_modelo": True})
                 break
+            except SemTempo:
+                break
             _escreve({"n": pedido["n"], **em_cartoes(feito["resultado"], feito["chamadas"]), "votos": feito["votos"], "custo_usd": feito["resultado"]["medida"].get("custo_usd", 0.0)})
 
     def banco(self) -> None:
@@ -300,18 +314,27 @@ class Versao:
             gravadas, medidas = self._pedido(p)["chamadas"], self.tarefa["chamadas"][p["n"]]
             if [c["op"] for c in gravadas] != [op for op, _ in medidas]:
                 raise ForaDaBancada("a mesma busca chamou o banco de jeitos diferentes")
-            self.espera = self.tarefa["espera"]
+            self.espera, self.modelo_ms = self.tarefa["espera"], (self.tarefa["espera"].get("modelo_ms") or {}).get(p["n"])
             inicio = time.perf_counter()
             medida = self._listar(p, self._das_gravadas([{**c, "ms": ms} for c, (_, ms) in zip(gravadas, medidas, strict=True)]))["medida"]
             _escreve({"n": p["n"], "total": round((time.perf_counter() - inicio) * 1000, 1), **etapas_da_medida(medida)})
             self.espera = None
 
 
+# a operação da função do banco e o campo da medida da página que tem o tempo dela
+CHAMADAS_NA_MEDIDA = {"compras_para_escolher.preparar": "ms_do_preparo", "compras_para_escolher.candidatas": "ms_do_banco", "compras_para_escolher.cartoes": "ms_dos_cartoes"}
+
+
+def chamadas_da_medida(medida: dict[str, Any]) -> dict[str, float]:
+    """{operação: ms}, das chamadas ao banco que a busca fez."""
+    return {op: medida[campo] for op, campo in CHAMADAS_NA_MEDIDA.items() if medida.get(campo)}
+
+
 def etapas_da_medida(medida: dict[str, Any]) -> dict[str, float]:
     """O vetor, o banco (a soma das chamadas a ele) e o modelo, da medida que a página escreve em cada busca. Serve à medida do Mac e à do registro do ar."""
     if not {"ms_do_vetor", "ms_do_banco", "ms_do_modelo"} <= set(medida):
         raise ForaDaBancada("a medida da busca não tem mais o tempo do vetor, do banco e do modelo")
-    return {"vetor": medida["ms_do_vetor"], "banco": round(sum(medida.get(k, 0.0) for k in ("ms_do_preparo", "ms_do_banco", "ms_dos_cartoes")), 1), "modelo": medida["ms_do_modelo"]}
+    return {"vetor": medida["ms_do_vetor"], "banco": round(sum(chamadas_da_medida(medida).values()), 1), "modelo": medida["ms_do_modelo"]}
 
 
 def em_cartoes(resultado: dict[str, Any], chamadas: list[dict[str, Any]]) -> dict[str, Any]:

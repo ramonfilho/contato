@@ -14,7 +14,6 @@ import argparse
 import json
 import os
 import re
-import statistics
 import sys
 import tempfile
 import time
@@ -118,7 +117,7 @@ def medir(a: argparse.Namespace) -> int:
         m = _comecar(a, pasta, [do_ar, nova, calibracao and calibracao["quando"]])
         try:
             feitas = [m.versao("versão do ar", do_ar, calibracao)] if nova != do_ar else []
-            feitas.append(m.versao("versão medida", nova, calibracao, feitas[0]["tempo"]["fatores"] if feitas else None))
+            feitas.append(m.versao("versão medida", nova, calibracao, feitas[0]["tempo"]["banco_do_mac"] if feitas and calibracao and calibracao["commit"] == do_ar else None))
         except medida.FaltouTempo as passo:
             m.pausar()
             print(DE_NOVO.format(onde=f"no passo {passo}"))
@@ -148,9 +147,10 @@ def respostas_do_ar(arquivo: Path) -> dict[str, dict[str, Any]]:
         if not linha.strip():
             continue
         d = json.loads(linha)
-        pagina, direta, registro = d["pagina"], d["direta"]["resultado"], d["registro"][-1]["medida"]
+        pagina, direta, registro = d["pagina"], d["direta"]["resultado"], d["registro"]
+        registro = registro[-1]["medida"] if isinstance(registro, list) else registro       # as rodadas de 24/12/2026 escreveram dos dois jeitos
         saida[str(d["n"])] = {
-            "pedido": d["pedido"], "segundos": pagina["segundos"], "total_ms": registro["ms_total"], "etapas": roda.etapas_da_medida(registro),
+            "pedido": d["pedido"], "segundos": pagina["segundos"], "total_ms": registro["ms_total"], "etapas": roda.etapas_da_medida(registro), "banco": roda.chamadas_da_medida(registro),
             "pagina": {"cartoes": [[k] for k in pagina["chaves"]], "selecionada": [pagina["selecionada"]] if pagina["selecionada"] else None, "disse": pagina["veredito"]},
             "direta": roda.em_cartoes(direta, [])}
     return saida
@@ -174,8 +174,8 @@ def provar(a: argparse.Namespace) -> int:
         casos = m.conjunto["casos"]
         if {c["n"]: c["pedido"] for c in casos} != {n: r["pedido"] for n, r in ar.items()}:
             raise versoes.Parou("os pedidos do conjunto não são os da rodada no ar")
-        provisoria = {"commit": commit, "vetor_ms": [ar[c["n"]]["etapas"]["vetor"] for c in casos], "fora_ms": statistics.median(1000 * r["segundos"] - r["total_ms"] for r in ar.values()),
-                      "alvo": {etapa: statistics.median(r["etapas"][etapa] for r in ar.values()) for etapa in ("banco", "modelo")}}
+        provisoria = {"commit": commit, "buscas": [{"vetor": r["etapas"]["vetor"], "modelo": r["etapas"]["modelo"], "banco": r["banco"], "fora": round(1000 * r["segundos"] - r["total_ms"], 1)}
+                                                   for r in (ar[c["n"]] for c in casos)]}
         try:
             feita = m.versao("bancada", commit, provisoria, anterior=anterior)
         except medida.FaltouTempo as passo:
@@ -187,11 +187,13 @@ def provar(a: argparse.Namespace) -> int:
     prova = {"feita_em": quando, "commit": commit, "assunto": feita["assunto"], "conjunto": conjuntos.resumo(m.conjunto), "saidas": str(a.saidas), "base": {"banco": m.copia, "quando": m.base["quando"]},
              "somas": {nome: conta.soma([conta.julga(c, r[c["n"]], m.na_base) for c in casos]) for nome, r in lados.items()},
              "concordam": {f"{x} e {y}": concordam(lados[x], lados[y]) for x, y in (("bancada", "página no ar"), ("bancada", "chamada direta no ar"), ("página no ar", "chamada direta no ar"))},
-             "tempo": {**feita["tempo"], "medidos_no_ar": [ar[c["n"]]["segundos"] for c in casos]}, "anterior": anterior and {k: anterior[k] for k in ("commit", "quando")},
+             "tempo": {**feita["tempo"], "medidos_no_ar": [ar[c["n"]]["segundos"] for c in casos]}, "anterior": anterior and {
+                 "commit": anterior["commit"], "quando": anterior["quando"], "vetor_mudou": not versoes.mesma_funcao_do_vetor(commit, anterior["commit"])},
              "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"], "custo_por_pedido": feita["custo_por_pedido"]}
     passou = prova["concordam"]["bancada e página no ar"]["primeiro_cartao"] >= CONCORDANCIA_MINIMA * len(casos)
     if passou:
-        conjuntos.gravar_de_uma_vez(CALIBRACAO, json.dumps({**provisoria, "quando": quando, "pedidos": len(casos), "conjunto": m.conjunto["nome"], "fatores": feita["tempo"]["fatores"]}, indent=1).encode())
+        conjuntos.gravar_de_uma_vez(CALIBRACAO, json.dumps({**provisoria, "quando": quando, "pedidos": len(casos), "conjunto": m.conjunto["nome"], **{
+            k: feita["tempo"][k] for k in ("banco_do_mac", "pergunta", "saida")}}, indent=1).encode())
     escrito = relatorio.texto_da_prova(prova, passou)
     arquivo = relatorio.gravar(prova, MEDIDAS, relatorio.nome_do_arquivo("prova", quando, commit, m.conjunto["nome"]), escrito)
     m.terminar()

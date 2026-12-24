@@ -301,7 +301,7 @@ CLAUDE_FALSO = '''#!{python}
 """Escolhe a candidata com mais palavras do pedido, no formato que a página pede, e conta quantas vezes foi chamado."""
 import json, os, sys, uuid
 a = sys.argv
-assert os.environ["CLAUDE_CODE_DISABLE_THINKING"] == "1" and not any(k.startswith(("ANTHROPIC", "AWS")) for k in os.environ)
+assert os.environ["CLAUDE_CODE_DISABLE_THINKING"] == "1" and os.environ["CLAUDE_CODE_MAX_RETRIES"] == "0" and not any(k.startswith(("ANTHROPIC", "AWS")) for k in os.environ)
 extra = json.loads(os.environ["CLAUDE_CODE_EXTRA_BODY"])
 assert extra["thinking"] == {{"type": "disabled"}} and extra["max_tokens"] > 0
 pedido, _, resto = a[a.index("-p") + 1].removeprefix("Pedido: ").partition("\\n\\nCandidatas:\\n")
@@ -353,13 +353,22 @@ def test_o_tempo_sai_do_codigo_da_versao(tarefa):
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
     primeira, *medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})
     assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes"]
-    esperas = {**pronta, "modo": "espera", "chamadas": {m["n"]: [[op, ms] for (op, _), ms in zip(m["chamadas"], (40.0, 20.0, 30.0))] for m in medidas}}
+    chamadas = lambda *ms: {m["n"]: [[op, x] for (op, _), x in zip(m["chamadas"], ms)] for m in medidas}
     vetor = lambda ms: {e["resumo"]: ms for e in eventos.values()}
     # o preparo corre junto com o vetor, e os cartões junto com o modelo, que responde em 400 ms
-    for linha in versoes.rodar(RAIZ, {**esperas, "espera": {"vetor": vetor(20.0), "banco": 1.0, "modelo": 1.0}}, 3):
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(40.0, 20.0, 30.0), "espera": {"vetor": vetor(20.0)}}, 3):
         assert 455 <= linha["total"] < 1500 and linha["banco"] >= 85 and linha["modelo"] >= 395
-    for linha in versoes.rodar(RAIZ, {**esperas, "espera": {"vetor": vetor(500.0), "banco": 5.0, "modelo": 3.0}}, 3):
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(200.0, 100.0, 150.0), "espera": {"vetor": vetor(500.0), "modelo_ms": {n: 1200.0 for n in "123"}}}, 3):
         assert linha["total"] >= 1795 and linha["total"] < linha["vetor"] + linha["banco"] + linha["modelo"]
+
+
+def test_cada_chamada_ao_banco_leva_o_tempo_dela_no_ar():
+    """No ar de 24/12/2026 o preparo levou 19 vezes o tempo do Mac, e os cartões 6. Um fator só para o banco inteiro erraria os dois."""
+    no_ar, calibracao = {"preparar": 380.0, "candidatas": 60.0, "cartoes": 98.0}, {"preparar": 20.0, "candidatas": 6.0, "cartoes": 17.0}
+    iguais = medida.estima_chamadas([["preparar", 23.0], ["candidatas", 5.0], ["cartoes", 30.0]], no_ar, calibracao, calibracao)
+    assert iguais == [["preparar", 380.0], ["candidatas", 60.0], ["cartoes", 98.0]]                     # a versão que não muda o banco leva o tempo que o ar já teve
+    mudou = medida.estima_chamadas([["preparar", 44.0], ["nova", 10.0]], no_ar, {"preparar": 40.0, "nova": 10.0}, calibracao)
+    assert mudou[0] == ["preparar", 760.0] and mudou[1][1] == pytest.approx(10 * 538 / 43)              # o dobro no Mac é o dobro no ar, e a chamada nova vai pelo banco inteiro
 
 
 def test_o_que_a_bancada_nao_imita_para_a_medida(tarefa, tmp_path):
@@ -373,6 +382,26 @@ def test_o_que_a_bancada_nao_imita_para_a_medida(tarefa, tmp_path):
     (vazia / "contato" / "__init__.py").write_text("")
     with pytest.raises(versoes.Parou, match="não consegui abrir contato.db"):
         versoes.rodar(vazia, {**pronta, "modo": "acerto"})
+
+
+def test_a_assinatura_presa_nao_vira_tempo_nem_erro_da_versao(tarefa, tmp_path, monkeypatch):
+    """Em 24/12/2026 a assinatura segurou nove perguntas por 50 segundos. A tentativa que falha não conta, e a resposta lenta não muda o acerto."""
+    programa = Path(tarefa["claude"])
+    de_verdade = programa.read_text()
+    programa.write_text(de_verdade.replace("a = sys.argv\n", f"a = sys.argv\nif not os.path.exists({str(tmp_path / 'ja')!r}): open({str(tmp_path / 'ja')!r}, 'w').close(); sys.exit(1)\n", 1)
+                        .replace('"duration_api_ms": 400', '"duration_api_ms": 30000'))
+    monkeypatch.setattr(roda.time, "sleep", lambda _: None)
+    pedido = {"model": "claude-haiku-5-5", "max_tokens": 600, "system": "s", "thinking": {"type": "disabled"}, "messages": [{"role": "user", "content": "Pedido: café torrado\n\nCandidatas:\n1. Aquisição de café torrado\n"}]}
+    assert roda.perguntar_ao_claude(str(programa), pedido)["ms"] == 30000 and (tmp_path / "ja").exists()
+    with pytest.raises(roda.SemTempo):
+        roda.perguntar_ao_claude(str(programa), pedido, time.time() - 1)
+    pronta, eventos = _com_vetores(tarefa)
+    r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})}
+    assert r["1"]["disse"] == "escolheu"                     # 30 s de API não derrubam o acerto
+    medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})[1:]
+    (linha,) = versoes.rodar(RAIZ, {**pronta, "pedidos": pronta["pedidos"][:1], "modo": "espera", "chamadas": {m["n"]: m["chamadas"] for m in medidas},
+                                    "espera": {"vetor": {e["resumo"]: 1.0 for e in eventos.values()}}})
+    assert 7900 < linha["modelo"] < 9500                     # e na conta do tempo a chamada para no limite de 8 s da versão
 
 
 def test_a_versao_sem_o_nome_combinado_para(monkeypatch, tmp_path):
@@ -413,16 +442,12 @@ def test_a_bancada_so_apaga_banco_dela():
 # ------------------------------------------------------------------------------------------------------------------ os pedidos conhecidos
 
 def test_os_pedidos_de_resposta_sabida():
-    palavras = lambda t: t.lower().split()
-    objetos = [f"{x} " * 3 + f"objeto comprido da compra {x} com palavras que nenhuma outra repete {x}{x} {x}{x}{x}" for x in "abcdefg"]
-    objetos[1] = objetos[0] + " republicada"                 # as duas primeiras são quase iguais, e nenhuma serve
-    compras = [(K(i), o, [p for p in palavras(o) if p[0] * len(p) == p] + [f"so{i // 2 if i < 2 else i}"]) for i, o in enumerate(objetos)]
-    conhecidos = medida.escolhe_conhecidos(compras)
-    assert [p["chave"] for p in conhecidos] == [K(2), K(3), K(4), K(5), K(6), None, None]
+    conhecidos = medida.pedidos_conhecidos()
+    assert len({p["chave"] for p in conhecidos if p["chave"]}) == 5 and [p["chave"] for p in conhecidos[5:]] == [None, None] and all(len(p["pedido"]) > 20 for p in conhecidos)
     respostas = {p["n"]: {"disse": "escolheu", "cartoes": [[p["chave"]]], "selecionada": [p["chave"]]} if p["chave"] else {"disse": "parecida", "cartoes": [[K(9)]], "selecionada": None}
                  for p in conhecidos}
     assert medida.erros_nos_conhecidos(conhecidos, respostas) == []
-    respostas["conhecido 2"]["cartoes"], respostas["nunca 1"]["disse"] = [[K(9)], [K(3)]], "escolheu"
+    respostas["conhecido 2"]["cartoes"], respostas["nunca 1"]["disse"] = [[K(9)], [conhecidos[1]["chave"]]], "escolheu"
     assert medida.erros_nos_conhecidos(conhecidos, respostas) == ["conhecido 2", "nunca 1"]
 
 
@@ -430,15 +455,15 @@ def test_os_pedidos_de_resposta_sabida():
 
 def _versao(nome, commit, linhas, segundos):
     return {"nome": nome, "commit": commit * 40, "assunto": "um assunto", "banco": "a cópia, sem mudança", "linhas": linhas, "soma": conta.soma(linhas), "custo_por_pedido": 0.0016,
-            "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "modelo": 1300.0, "total": 1400.0}, "segundos_no_ar": segundos, "fatores": {"banco": 4.5, "modelo": 1.02}, "primeira_busca_ms": 900.0,
-                      "vetor_mudou": False, "por_pedido": []}}
+            "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "modelo": 1300.0, "total": 1400.0}, "segundos_no_ar": segundos, "primeira_busca_ms": 900.0,
+                      "vetor_mudou": False, "pergunta_mudou": False, "por_pedido": []}}
 
 
 def _uma_medida(**troca):
     ar, nova = _linhas(*[1] * 7, 2, 3, None), _linhas(*[1] * 9, 2)
     return {"feita_em": "24/12/2026 17:45:10", "conjunto": {"nome": "prova-a", "pedidos": 10}, "decide": True, "e_o_do_ar": False, "conhecidos": 7,
             "base": {"banco": "bancada_2026_12_24", "quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 682},
-            "calibracao": {"commit": "c" * 40, "quando": "24/12/2026 17:30:00", "pedidos": 40, "fora_ms": 420.0}, "comparacao": conta.compara(ar, nova), "duracao_s": 300, "perguntas": 240, "carga_do_mac": 4.0,
+            "calibracao": {"commit": "c" * 40, "quando": "24/12/2026 17:30:00", "pedidos": 40}, "comparacao": conta.compara(ar, nova), "duracao_s": 300, "perguntas": 240, "carga_do_mac": 4.0,
             "versoes": [_versao("versão do ar", "a", ar, [2.8, 3.2]), _versao("versão medida", "b", nova, [2.0, 2.2])], **troca}
 
 
@@ -478,6 +503,8 @@ def test_a_prova_le_a_rodada_do_ar_e_compara(tmp_path):
     (tmp_path / "saidas.jsonl").write_text(json.dumps(linha) + "\n")
     ar = comando.respostas_do_ar(tmp_path / "saidas.jsonl")
     assert ar["1"]["etapas"] == {"vetor": 500.0, "banco": 650.0, "modelo": 1200.0} and ar["1"]["direta"]["selecionada"] == [K(1), K(101)]
+    (tmp_path / "outra.jsonl").write_text(json.dumps({**linha, "registro": registro}))
+    assert comando.respostas_do_ar(tmp_path / "outra.jsonl") == ar
     pagina, direta = {"1": ar["1"]["pagina"]}, {"1": ar["1"]["direta"]}
     assert comando.concordam(pagina, direta) == {"primeiro_cartao": 1, "as_3_compras": 1, "resposta_do_modelo": 1}
     outra = {"1": {"cartoes": [[K(2)], [K(1)], [K(9)]], "disse": "parecida"}}
@@ -494,14 +521,14 @@ def test_as_respostas_do_modelo_ficam_comprimidas(tarefa, tmp_path):
 
 # ------------------------------------------------------------------------------------------------------------ de ponta a ponta, sem nuvem
 
-COMPRIDOS = ("Manutenção preventiva e corretiva dos elevadores do prédio administrativo, com troca de peças e atendimento em dia útil",
-             "Fornecimento de mudas de árvores nativas, adubo e estacas de madeira, destinadas ao plantio nos parques")
+SABIDAS = {21: ("Manutenção preventiva e corretiva dos elevadores do prédio administrativo", "consertar os elevadores do prédio administrativo"),
+           22: ("Fornecimento de mudas de árvores nativas, adubo e estacas de madeira", "mudas de árvores nativas para os parques")}
 
 
 @pytest.fixture
 def bancada_montada(no_ar, pasta, tarefa, monkeypatch):
     """Uma cópia de verdade, num banco com data sorteada, da base inventada. O vetor e o Claude são falsos."""
-    for n, objeto in enumerate(COMPRIDOS, 21):
+    for n, (objeto, _) in SABIDAS.items():
         _compra_com_partes(no_ar, MUNICIPIO, n, objeto, _parte(TR, 1, [f"Processo {n}/2026 " + _texto(n, 60)]))
     _preencher(no_ar)
     monkeypatch.setattr(versoes, "SERVIDOR", re.sub(r"/[^/]+$", "", url_admin_teste().split("?")[0]))
@@ -512,6 +539,8 @@ def bancada_montada(no_ar, pasta, tarefa, monkeypatch):
                                 (comando, "MEDIDAS", conjuntos.PASTA / "medidas"), (comando, "CALIBRACAO", conjuntos.PASTA / "calibracao.json")):
         monkeypatch.setattr(modulo, nome, valor)
     monkeypatch.setattr(medida.shutil, "which", lambda _: tarefa["claude"])
+    sabidos = [{"n": f"conhecido {n}", "pedido": pedido, "tipo": TR, "chave": f"{MUNICIPIO}-1-{n:06d}/2026"} for n, (_, pedido) in SABIDAS.items()]
+    monkeypatch.setattr(medida, "pedidos_conhecidos", lambda de_verdade=medida.pedidos_conhecidos: sabidos + de_verdade()[5:])
     dia = f"{random.randint(1000, 1999)}-01-01"
     nome = comando.nome_da_copia(dia)
     with versoes.administrador() as admin:
@@ -591,5 +620,6 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
         saida = capsys.readouterr().out
         assert "É o commit que está no ar." in saida and "ESTIMADO PARA O AR. Não é medida" in saida
         tempo = json.loads(sorted(comando.MEDIDAS.glob("medida_*.json"))[-1].read_text())["versoes"][0]["tempo"]
-        assert all(1.8 < s < 3.0 for s in tempo["segundos_no_ar"]) and tempo["fatores"]["modelo"] > 2
+        # 500 do vetor, a lista, 1.200 do modelo e 400 fora da busca
+        assert all(2.15 < s < 3.0 for s in tempo["segundos_no_ar"]) and not tempo["pergunta_mudou"]
     assert "\u2014" not in prova and not conta.CHAVE.search(prova)

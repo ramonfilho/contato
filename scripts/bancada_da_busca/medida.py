@@ -16,16 +16,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from scripts import gabarito_do_sinal_da_base_de_leitura as gabarito_publico
 from scripts.bancada_da_busca import conjuntos, conta, copia, roda, versoes
 
 RESPOSTAS = conjuntos.FECHADA / "respostas_do_modelo"
 EM_ANDAMENTO = conjuntos.FECHADA / "em_andamento"
-CONHECIDOS = 5
-PARECIDO_DEMAIS = 0.35            # a compra com outra de objeto parecido não serve de resposta conhecida: o modelo poderia apontar a outra
+# Paráfrases públicas, do gabarito do repositório, sem outra compra que também sirva. Em 24/12/2026 os lotes 15 e 17 acertaram as cinco nas três respostas do
+# modelo. O objeto da compra copiado letra por letra não serve: o modelo o toma por repetição do pedido e aponta outra, só parecida.
+CONHECIDAS = ("000069/2024", "000149/2024", "000130/2024", "000081/2025", "000111/2024")
 # Coisas que prefeitura nenhuma compra. O modelo não pode dizer que Contagem já comprou.
 NUNCA_COMPRADAS = ("Contratação de voo tripulado à Lua para doze passageiros, com treinamento em gravidade zero",
                    "Aquisição de submarino nuclear de patrulha oceânica, com torpedos e tripulação")
 PEDIDOS_DO_TEMPO = 40
+MS_POR_PEDACO = 4.1               # cada pedaço de palavra a mais na resposta do modelo, medido em 219 respostas de 24/12/2026 (a outra medida do dia deu 4,06)
 PRIMEIRO_PASSO_S = 20             # no começo de uma chamada o passo comprido entra mesmo sem caber, senão ele nunca seria feito
 
 
@@ -33,16 +36,11 @@ class FaltouTempo(Exception):
     """O passo não cabe no tempo desta chamada. O que já foi feito está guardado."""
 
 
-def escolhe_conhecidos(compras: list[tuple[str, str, list[str]]]) -> list[dict[str, Any]]:
-    """Pedidos de resposta sabida: o próprio objeto de compras que não têm outra parecida na base, e coisas que ninguém compra. `compras` é (chave, objeto,
-    palavras do objeto), numa ordem que não depende de quem mede."""
-    palavras, saida = [frozenset(p) for _, _, p in compras], []
-    for i, (chave, objeto, _) in enumerate(compras):
-        if len(saida) == CONHECIDOS:
-            break
-        if 60 <= len(objeto) <= 400 and all(len(palavras[i] & o) <= PARECIDO_DEMAIS * len(palavras[i] | o) for j, o in enumerate(palavras) if j != i):
-            saida.append({"n": f"conhecido {len(saida) + 1}", "pedido": objeto, "tipo": "termo_de_referencia", "chave": chave})
-    return saida + [{"n": f"nunca {i}", "pedido": texto, "tipo": "termo_de_referencia", "chave": None} for i, texto in enumerate(NUNCA_COMPRADAS, 1)]
+def pedidos_conhecidos() -> list[dict[str, Any]]:
+    """Pedidos de resposta sabida: os de compras que toda versão boa acha, e os de coisa que ninguém compra."""
+    chaves = [f"{gabarito_publico.CNPJ_MUNICIPIO}-1-{numero}" for numero in CONHECIDAS]
+    comprados = [{"n": f"conhecido {i}", "pedido": gabarito_publico.PARAFRASES_DA_CALIBRACAO[chave], "tipo": "termo_de_referencia", "chave": chave} for i, chave in enumerate(chaves, 1)]
+    return comprados + [{"n": f"nunca {i}", "pedido": texto, "tipo": "termo_de_referencia", "chave": None} for i, texto in enumerate(NUNCA_COMPRADAS, 1)]
 
 
 def erros_nos_conhecidos(conhecidos: list[dict[str, Any]], respostas: dict[str, dict[str, Any]]) -> list[str]:
@@ -68,12 +66,17 @@ class Medida:
         with psycopg.connect(versoes.url_de(banco), autocommit=True) as con:
             if copia.impressao(con) != self.base["impressao"]:
                 raise versoes.Parou(f"a cópia {banco} mudou depois de conferida. Rode de novo: python3 scripts/bancada_da_busca copiar --refazer")
-            compras = con.execute(
-                "SELECT c.chave_origem, c.objeto, c.palavras_do_objeto FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao AND o.situacao = 'incluido' "
-                "JOIN bancada_compra_lida l ON l.chave_compra = c.chave_origem AND l.partes > 0 WHERE c.objeto IS NOT NULL ORDER BY md5(c.chave_origem)").fetchall()
-        self.na_base, self.conhecidos = {chave for chave, _, _ in compras}, escolhe_conhecidos(compras)
+            self.na_base = {linha[0] for linha in con.execute(
+                "SELECT c.chave_origem FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao AND o.situacao = 'incluido' "
+                "JOIN bancada_compra_lida l ON l.chave_compra = c.chave_origem AND l.partes > 0").fetchall()}
+        self.conhecidos = pedidos_conhecidos()
+        fora = [p["n"] for p in self.conhecidos if p["chave"] and p["chave"] not in self.na_base]
+        if fora:
+            raise versoes.Parou(f"a compra dos pedidos de resposta sabida não está na cópia ({', '.join(fora)}): troque em scripts/bancada_da_busca/medida.py")
         self.vetores, self.clones = versoes.Vetores(), []
-        self.passos = EM_ANDAMENTO / roda.resumo_de([*identidade, self.base["impressao"], self.conjunto["nome"], self.conjunto["guardado_em"]])[:16]
+        # a bancada que mudou não aproveita passo feito pela de antes
+        da_bancada = [a.read_text(encoding="utf-8") for a in sorted(Path(__file__).parent.glob("*.py"))]
+        self.passos = EM_ANDAMENTO / roda.resumo_de([*identidade, self.base["impressao"], self.conjunto["nome"], self.conjunto["guardado_em"], da_bancada])[:16]
         self.ja, self.antes = self._ler("conta") or {"segundos": 0.0, "perguntas": 0}, _respostas_guardadas()
 
     # ---- os passos
@@ -110,8 +113,8 @@ class Medida:
 
     # ---- uma versão
 
-    def versao(self, nome: str, commit: str, calibracao: dict[str, Any] | None, fatores: dict[str, float] | None = None, anterior: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Os pedidos conhecidos, os do conjunto e o tempo. `fatores` são os da versão do ar, medidos nesta mesma medida."""
+    def versao(self, nome: str, commit: str, calibracao: dict[str, Any] | None, banco_do_ar: dict[str, float] | None = None, anterior: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Os pedidos conhecidos, os do conjunto e o tempo. `banco_do_ar` é quanto cada chamada ao banco levou no Mac no commit da calibração, nesta mesma medida."""
         print(f"{time.strftime('%H:%M:%S')} {nome}: {commit[:7]} {versoes.assunto(commit)[:90]}", flush=True)
         codigo = versoes.extrair(commit, self.pasta)
 
@@ -134,7 +137,7 @@ class Medida:
             raise versoes.Parou(f"a {nome} ({commit[:7]}) errou pedidos de resposta sabida ({', '.join(errados)}). Nenhum número foi escrito")
         respostas = passo("acerto", lambda: self._respostas(codigo, tarefa, pedidos, nome), 15)
         print(f"{time.strftime('%H:%M:%S')} {nome}: {len(pedidos)} pedidos respondidos. Agora o tempo", flush=True)
-        tempo = self._tempo(passo, codigo, tarefa, pedidos, resumos, commit, calibracao, fatores, anterior)
+        tempo = self._tempo(passo, codigo, tarefa, pedidos, resumos, commit, respostas, calibracao, banco_do_ar, anterior)
         linhas = [conta.julga(caso, respostas[caso["n"]], self.na_base) for caso in self.conjunto["casos"]]
         return {"nome": nome, "commit": commit, "assunto": versoes.assunto(commit), "banco": feito, "linhas": linhas, "soma": conta.soma(linhas), "respostas": respostas,
                 "custo_por_pedido": statistics.mean(r["custo_usd"] for r in respostas.values()), "tempo": tempo}
@@ -149,28 +152,48 @@ class Medida:
         return prontas
 
     def _tempo(self, passo: Callable[[str, Callable[[], Any], float], Any], codigo: Path, tarefa: dict[str, Any], todos: list[dict[str, Any]], resumos: dict[str, str], commit: str,
-               calibracao: dict[str, Any] | None, fatores: dict[str, float] | None, anterior: dict[str, Any] | None) -> dict[str, Any]:
-        """O tempo de até PEDIDOS_DO_TEMPO pedidos, espalhados pelo conjunto: no Mac e, com uma calibração, estimado para o ar."""
+               respostas: dict[str, dict[str, Any]], calibracao: dict[str, Any] | None, banco_do_ar: dict[str, float] | None, anterior: dict[str, Any] | None) -> dict[str, Any]:
+        """O tempo de até PEDIDOS_DO_TEMPO pedidos, espalhados pelo conjunto: no Mac e, com uma calibração, estimado para o ar.
+        A estimativa repete buscas que o ar já fez, com o vetor, cada chamada ao banco, o modelo e o que fica fora da busca juntos como aconteceram, e o código da
+        versão diz o que corre junto. O Mac só diz quanto cada chamada ao banco mudou de uma versão para a outra. O tempo do modelo no Mac não serve, porque pela
+        assinatura ele tem uma cauda que o ar não tem: em 24/12/2026, 9 de cada 10 buscas até 2,9 s no Mac e até 1,4 s no ar."""
         pedidos = todos[::-(-len(todos) // PEDIDOS_DO_TEMPO)]
         primeira, *medidas = passo("tempo_banco", lambda: versoes.rodar(codigo, {**tarefa, "modo": "banco", "pedidos": pedidos}), 35)
-        tarefa = {**tarefa, "modo": "espera", "pedidos": pedidos, "chamadas": {m["n"]: m["chamadas"] for m in medidas}}
+        no_mac = {m["n"]: m["chamadas"] for m in medidas}
+        por_chamada: dict[str, list[float]] = {}
+        for op, ms in (x for chamadas in no_mac.values() for x in chamadas):
+            por_chamada.setdefault(op, []).append(ms)
+        banco_do_mac = {op: statistics.median(v) for op, v in por_chamada.items()}
 
-        def com_espera(qual: str, espera: dict[str, Any]) -> dict[str, dict[str, float]]:
-            return passo(f"tempo_{qual}", lambda: {t["n"]: t for t in versoes.rodar(codigo, {**tarefa, "espera": espera}, versoes.ESPERAS_JUNTAS)}, 30)
-        mac = com_espera("mac", {"vetor": {r: v["ms"] for r, v in tarefa["vetores"].items()}, "banco": 1.0, "modelo": 1.0})
-        medianas = {etapa: statistics.median(t[etapa] for t in mac.values()) for etapa in ("vetor", "banco", "modelo", "total")}
-        usados, no_ar = {}, {}
+        def com_espera(qual: str, chamadas: dict[str, list], espera: dict[str, Any]) -> dict[str, dict[str, float]]:
+            return passo(f"tempo_{qual}", lambda: {t["n"]: t for t in versoes.rodar(
+                codigo, {**tarefa, "modo": "espera", "pedidos": pedidos, "chamadas": chamadas, "espera": espera}, versoes.ESPERAS_JUNTAS)}, 30)
+        mac = com_espera("mac", no_mac, {"vetor": {r: v["ms"] for r, v in tarefa["vetores"].items()}})
+        votos = [voto for r in respostas.values() for voto in r["votos"]]
+        pergunta, saida = roda.resumo_de(sorted({voto["pergunta"] for voto in votos})), statistics.median(voto["saida"] for voto in votos)
+        no_ar, segundos = {}, {}
         for qual, c in (("ar", calibracao), ("previsto", anterior)):
             if c is None:
                 continue
-            # quantas vezes o ar demora mais que o Mac. No commit da calibração a conta usa o Mac de agora, para a carga dele não entrar na estimativa
-            usados[qual] = ({etapa: c["alvo"][etapa] / medianas[etapa] for etapa in ("banco", "modelo")} if c["commit"] == commit else fatores if qual == "ar" and fatores else c["fatores"])
-            vistos = {resumos[p["n"]]: c["vetor_ms"][i % len(c["vetor_ms"])] for i, p in enumerate(todos)}
-            no_ar[qual] = com_espera(qual, {"vetor": vistos, **usados[qual]})
-        segundos = {qual: [round((no_ar[qual][p["n"]]["total"] + c["fora_ms"]) / 1000, 3) for p in pedidos] for qual, c in (("ar", calibracao), ("previsto", anterior)) if c is not None}
-        return {"mac": medianas, "segundos_no_ar": segundos.get("ar", []), "segundos_previstos": segundos.get("previsto", []), "fatores": usados.get("ar"),
-                "primeira_busca_ms": primeira["primeira_busca_ms"], "vetor_mudou": calibracao is not None and not versoes.mesma_funcao_do_vetor(commit, calibracao["commit"]),
-                "por_pedido": [{"n": m["n"], "chamadas_ao_banco": m["chamadas"], "mac_ms": mac[m["n"]], "ar_ms": no_ar.get("ar", {}).get(m["n"])} for m in medidas]}
+            # no commit da calibração a conta usa o Mac de agora, para a carga dele não entrar na estimativa
+            da_calibracao = banco_do_mac if c["commit"] == commit else banco_do_ar if qual == "ar" and banco_do_ar else c["banco_do_mac"]
+            a_mais = MS_POR_PEDACO * (saida - c["saida"]) if c.get("pergunta") not in (None, pergunta) else 0.0      # a versão que muda a pergunta muda o tamanho da resposta
+            buscas = {p["n"]: c["buscas"][i % len(c["buscas"])] for i, p in enumerate(todos)}
+            no_ar[qual] = com_espera(qual, {n: estima_chamadas(chamadas, buscas[n]["banco"], banco_do_mac, da_calibracao) for n, chamadas in no_mac.items()}, {
+                "vetor": {resumos[n]: b["vetor"] for n, b in buscas.items()}, "modelo_ms": {n: b["modelo"] + a_mais for n, b in buscas.items()}})
+            segundos[qual] = [round((no_ar[qual][p["n"]]["total"] + buscas[p["n"]]["fora"]) / 1000, 3) for p in pedidos]
+        return {"mac": {etapa: statistics.median(t[etapa] for t in mac.values()) for etapa in ("vetor", "banco", "modelo", "total")}, "banco_do_mac": banco_do_mac,
+                "segundos_no_ar": segundos.get("ar", []), "segundos_previstos": segundos.get("previsto", []), "pergunta": pergunta, "saida": saida,
+                "pergunta_mudou": calibracao is not None and calibracao.get("pergunta") not in (None, pergunta), "primeira_busca_ms": primeira["primeira_busca_ms"],
+                "vetor_mudou": calibracao is not None and not versoes.mesma_funcao_do_vetor(commit, calibracao["commit"]),
+                "por_pedido": [{"n": n, "chamadas_ao_banco": chamadas, "mac_ms": mac[n], "ar_ms": no_ar.get("ar", {}).get(n)} for n, chamadas in no_mac.items()]}
+
+
+def estima_chamadas(no_mac: list[list[Any]], da_busca_no_ar: dict[str, float], mediana: dict[str, float], da_calibracao: dict[str, float]) -> list[list[Any]]:
+    """Cada chamada ao banco com o tempo que ela levaria no ar. A que o ar já fez leva o tempo daquela busca, vezes o quanto ela mudou no Mac. A que o ar nunca
+    fez leva o tempo do Mac vezes o quanto o banco inteiro demora a mais no ar."""
+    vezes = sum(da_busca_no_ar.values()) / sum(da_calibracao[op] for op in da_busca_no_ar)
+    return [[op, da_busca_no_ar[op] * mediana[op] / da_calibracao[op] if op in da_busca_no_ar else ms * vezes] for op, ms in no_mac]
 
 
 def _respostas_guardadas() -> int:

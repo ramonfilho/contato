@@ -107,11 +107,11 @@ def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) 
              *(f"Na {v['nome']}, a primeira busca, com a memória da função vazia, levou {v['tempo']['primeira_busca_ms']:.0f} ms só no banco do Mac." for v in versoes), ""]
     if calibracao is None:
         return [*saida, "ESTIMADO PARA O AR: não há estimativa, porque a bancada ainda não foi calibrada. O comando provar calibra com uma rodada que o ar já respondeu."]
-    saida.append(f"ESTIMADO PARA O AR. Não é medida. Cada etapa do Mac foi levada ao tempo do ar pela rodada do commit {calibracao['commit'][:7]}, de {calibracao['quando']}, com "
-                 f"{calibracao['pedidos']} pedidos: o banco vezes {decimal(versoes[-1]['tempo']['fatores']['banco'], 1)}, o modelo vezes {decimal(versoes[-1]['tempo']['fatores']['modelo'])}, o vetor com os tempos "
-                 f"vistos no ar e mais {decimal(calibracao['fora_ms'] / 1000)} s do que fica fora da busca (o site, a rede e a leitura do processo). Vale para uma pessoa por vez.")
+    saida.append(f"ESTIMADO PARA O AR. Não é medida. A conta repete {calibracao['pedidos']} buscas que o ar fez com o commit {calibracao['commit'][:7]}, da prova de {calibracao['quando']}, com o tempo "
+                 "que cada etapa teve lá, e o código da versão diz o que corre junto. O Mac entra só com o quanto cada chamada ao banco mudou de uma versão para a outra. Vale para uma pessoa por vez.")
     saida += [f"- {v['nome']}: {distribuicao(v['tempo']['segundos_no_ar'])}. {conta.contra_o_limite_do_tempo(v['tempo']['segundos_no_ar'])['resultado']}." for v in versoes]
     saida += [f"A função que calcula o vetor mudou na {v['nome']} desde a calibração, e a estimativa não vê essa mudança." for v in versoes if v["tempo"]["vetor_mudou"]]
+    saida += [f"A pergunta ao modelo mudou na {v['nome']}, e a estimativa soma ou tira 4,1 ms por pedaço de resposta de diferença." for v in versoes if v["tempo"]["pergunta_mudou"]]
     return saida
 
 
@@ -170,9 +170,10 @@ def texto_da_prova(p: dict[str, Any], passou: bool) -> str:
         "", "3. O TEMPO, EM SEGUNDOS, COMO A PESSOA ESPERA NA PÁGINA",
         f"- Medido no ar: {distribuicao(t['medidos_no_ar'])}.",
         f"- Estimado pela bancada, já calibrada com esta rodada: {distribuicao(t['segundos_no_ar'])}.",
-        *([f"- Previsto antes, só com a calibração do commit {p['anterior']['commit'][:7]}, de {p['anterior']['quando']}: {distribuicao(t['segundos_previstos'])}."] if t["segundos_previstos"] else []),
+        *([f"- Previsto antes, só com a calibração do commit {p['anterior']['commit'][:7]}, de {p['anterior']['quando']}: {distribuicao(t['segundos_previstos'])}."
+           + (" A função que calcula o vetor mudou entre os dois commits, e o Mac não vê essa mudança." if p["anterior"]["vetor_mudou"] else "")] if t["segundos_previstos"] else []),
         f"- No Mac, sem levar ao ar, a busca inteira teve mediana de {t['mac']['total']:.0f} ms: vetor {t['mac']['vetor']:.0f}, banco {t['mac']['banco']:.0f} e modelo {t['mac']['modelo']:.0f}.",
-        f"- O banco no ar levou {decimal(t['fatores']['banco'], 1)} vezes o tempo do Mac, e o modelo, {decimal(t['fatores']['modelo'])} vezes.",
+        "- A estimativa calibrada com a própria rodada repete as buscas dela, e por isso só mostra que a conta fecha. A prova do tempo é a previsão, feita sem ver a rodada.",
         "", "4. A CONCLUSÃO",
         (f"O primeiro cartão bateu com o da página no ar em {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}, e a calibração do tempo foi guardada." if passou
          else f"O primeiro cartão bateu com o do ar em só {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}. A bancada não repete o ar, e nada foi calibrado."),
