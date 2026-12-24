@@ -252,7 +252,8 @@ def test_o_tempo_total_do_terraform_e_o_do_codigo_e_o_papel_chama_o_banco_e_so_o
     assert 'tostring(var.leitor_da_noite_tempo_s)' in LEITURA_TF and 'var.leitor_da_noite_ligado ? "1" : "0"' in LEITURA_TF
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
     # o banco do piloto e, desde 23/12/2026, a função de São Paulo que repassa o pedido ao diário do TCE-MG (Decisão 174)
-    assert papel.count('"lambda:InvokeFunction"') == 2 and "local.nome_compras_banco" in papel and "[local.arn_diario_de_minas]" in papel
+    # a terceira é a função do banco da captação, que guarda a linha de cada rodada (item 0.1.18)
+    assert papel.count('"lambda:InvokeFunction"') == 3 and "RegistraARodadaNaCaptacao" in papel and "local.nome_compras_banco" in papel and "[local.arn_diario_de_minas]" in papel
     # desde 22/12/2026 (a atualização das fontes): só o prefixo atualizacao_das_fontes/ do balde, e a chave do modelo só com ele ligado
     assert re.findall(r'"arn:aws:s3:::[^"]*"', papel) == ['"arn:aws:s3:::${local.balde}/atualizacao_das_fontes/*"', '"arn:aws:s3:::${local.balde}"']
     assert '"atualizacao_das_fontes/*"' in papel and "s3:DeleteObject" not in papel

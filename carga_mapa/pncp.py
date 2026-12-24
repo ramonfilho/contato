@@ -21,6 +21,8 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from carga_mapa import rodada
+
 BASE = "https://www.pncp.gov.br/api/consulta/v1/contratacoes/"
 # A lista de contratos por data de publicação (medida em 08/12/2026). Ela não separa por modalidade nem por UF, aceita
 # até 500 itens por página (501 devolve HTTP 400) e vem em ordem crescente de dataPublicacaoPncp, como a de compras.
@@ -32,7 +34,12 @@ CAMPO_HORA = {"publicacao": "dataPublicacaoPncp", "atualizacao": "dataAtualizaca
 TAMANHO_PAGINA = 50
 TAMANHO_PAGINA_CONTRATOS = 500
 LIMITE_CONTRATOS_S = 55.0
-TENTATIVAS_CONTRATOS = 2  # duas tentativas de 55 s, a espera de 6 s e o intervalo de 3 s somam 119 s no pior caso
+# O tempo de uma página, com as repetições dentro (23/12/2026, item 0.1.18). O erro rápido (429, 503, conexão recusada) é repetido até 3 vezes,
+# com pausa de 2, 4 e 8 s (carga_mapa/rodada.py). A repetição que passaria deste teto não começa, porque as margens das
+# funções foram feitas para ele: três pedidos de 30 s que esgotam o tempo, ou dois de 55 s na lista de contratos.
+LIMITE_S = 30.0
+TETO_DA_PAGINA_S = 108.0
+TETO_DA_PAGINA_CONTRATOS_S = 119.0
 ESPERA_ENTRE_PEDIDOS_S = 3.0
 USER_AGENT = "carga-mapa/1.0"
 
@@ -104,7 +111,7 @@ def montar_url_compras_do_municipio(ibge: str, inicio: str, fim: str, modalidade
          "pagina": pagina, "tamanhoPagina": tamanho})
 
 
-def buscar_http(url: str, limite_s: float = 30.0) -> tuple[int, bytes]:
+def buscar_http(url: str, limite_s: float = LIMITE_S) -> tuple[int, bytes]:
     """Um GET. Devolve o código HTTP e o corpo, e o erro HTTP vira código em vez de exceção."""
     pedido = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
     try:
@@ -120,8 +127,8 @@ def buscar_contratos(url: str) -> tuple[int, bytes]:
 
 
 def cliente_contratos() -> Cliente:
-    """O cliente da lista de contratos: o mesmo intervalo entre pedidos, a espera maior e duas tentativas."""
-    return Cliente(buscar=buscar_contratos, tentativas=TENTATIVAS_CONTRATOS)
+    """O cliente da lista de contratos: o mesmo intervalo entre pedidos e a espera maior por resposta."""
+    return Cliente(buscar=buscar_contratos, limite_s=LIMITE_CONTRATOS_S, teto_da_pagina_s=TETO_DA_PAGINA_CONTRATOS_S)
 
 
 class Cliente:
@@ -129,12 +136,15 @@ class Cliente:
 
     def __init__(self, buscar: Callable[[str], tuple[int, bytes]] = buscar_http,
                  dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
-                 espera_s: float = ESPERA_ENTRE_PEDIDOS_S, tentativas: int = 3) -> None:
+                 espera_s: float = ESPERA_ENTRE_PEDIDOS_S, tentativas: int = 1 + len(rodada.PAUSAS_S),
+                 limite_s: float = LIMITE_S, teto_da_pagina_s: float = TETO_DA_PAGINA_S) -> None:
         self._buscar = buscar
         self._dormir = dormir
         self._relogio = relogio
         self._espera_s = espera_s
         self._tentativas = tentativas
+        self._limite_s = limite_s
+        self._teto_da_pagina_s = teto_da_pagina_s
         self._ultimo: float | None = None
         self.pedidos = 0
 
@@ -158,9 +168,14 @@ class Cliente:
 
         O rotulo diz o que se lia e entra na mensagem do FonteFora, sem a URL."""
         motivo = "sem tentativa"
+        comeco = self._relogio()
         for tentativa in range(self._tentativas):
             if tentativa:
-                self._dormir(self._espera_s * (2 ** tentativa))
+                pausa = rodada.PAUSAS_S[tentativa - 1]
+                if self._relogio() - comeco + pausa + self._limite_s > self._teto_da_pagina_s:
+                    break
+                self._dormir(pausa)
+                rodada.anotar(tentativa + 1)
             self._respeitar_intervalo()
             self.pedidos += 1
             try:

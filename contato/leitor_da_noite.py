@@ -42,9 +42,11 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from carga_mapa import rodada
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem
 from contato.compras_leitor import Prazo
+from contato.nova_tentativa import registro_na_captacao
 
 CHAVE_LIGADO = "LEITOR_DA_NOITE_LIGADO"
 CHAVE_TEMPO = "LEITOR_DA_NOITE_TEMPO_S"
@@ -240,6 +242,29 @@ def ligado(ambiente: Mapping[str, str] | None = None) -> bool:
     return (os.environ if ambiente is None else ambiente).get(CHAVE_LIGADO) == "1"
 
 
+PROGRAMA = "carga-mapa-compras-leitura-imagem"   # o nome da tarefa do contêiner, na linha da rodada
+
+
+def _linhas(r: Mapping[str, Any]) -> tuple[int, int]:
+    """Lidos são os arquivos baixados e os documentos que passaram pela leitura de imagem, e gravados os textos das duas etapas."""
+    arquivos, imagem = r.get("arquivos") or {}, r.get("imagem") or {}
+    return (rodada.soma(arquivos, "arquivos_baixados") + rodada.soma(imagem, "documentos"),
+            rodada.soma(arquivos, "textos_gravados") + rodada.soma(imagem, "lidos"))
+
+
+class _NoiteComErro(RuntimeError):
+    """A noite terminou com erro numa etapa ou com recusa. Só marca a linha da rodada como falha: o código de saída não muda."""
+
+
+def _erros_da_noite(r: Mapping[str, Any], faltam: list[str]) -> str | None:
+    partes = [f"{etapa}: {(r.get(etapa) or {}).get('erro')}" for etapa in ("fontes", "arquivos", "imagem") if (r.get(etapa) or {}).get("erro")]
+    if r["recusa"]:
+        partes.append("o portal recusou o pedido")
+    if faltam:
+        partes.append(f"faltam programas da leitura de imagem: {', '.join(faltam)}")
+    return " | ".join(partes) or None
+
+
 def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = None) -> int:
     ambiente = os.environ if ambiente is None else ambiente
     if not ligado(ambiente):
@@ -255,11 +280,23 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
     if atualizacao_da_noite.ligada(ambiente):
         def atualizar_fontes(segundos: float) -> dict:
             return atualizacao_da_noite.rodar_na_nuvem(pedir, ambiente, tempo_s=segundos)
-    r = rodar(pedir, cliente, com_imagem=com_imagem and not faltam, atualizar_fontes=atualizar_fontes,
-              tempo_s=float(ambiente.get(CHAVE_TEMPO) or TEMPO_TOTAL_S),
-              tempo_dos_arquivos_s=float(ambiente.get(CHAVE_TEMPO_DOS_ARQUIVOS) or TEMPO_DOS_ARQUIVOS_S),
-              tempo_da_imagem_s=float(ambiente.get(leitura_de_imagem.CHAVE_TEMPO) or leitura_de_imagem.TEMPO_MAXIMO_S),
-              teto_de_paginas=int(ambiente.get(leitura_de_imagem.CHAVE_TETO) or leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR))
+    r: dict[str, Any] = {}
+
+    def noite() -> dict[str, Any]:
+        r.update(rodar(pedir, cliente, com_imagem=com_imagem and not faltam, atualizar_fontes=atualizar_fontes,
+                       tempo_s=float(ambiente.get(CHAVE_TEMPO) or TEMPO_TOTAL_S),
+                       tempo_dos_arquivos_s=float(ambiente.get(CHAVE_TEMPO_DOS_ARQUIVOS) or TEMPO_DOS_ARQUIVOS_S),
+                       tempo_da_imagem_s=float(ambiente.get(leitura_de_imagem.CHAVE_TEMPO) or leitura_de_imagem.TEMPO_MAXIMO_S),
+                       teto_de_paginas=int(ambiente.get(leitura_de_imagem.CHAVE_TETO) or leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR)))
+        erros = _erros_da_noite(r, faltam)
+        if erros:
+            raise rodada.com_contagens(_NoiteComErro(erros), r)
+        return r
+
+    try:
+        rodada.rodar(PROGRAMA, noite, _linhas, registro_na_captacao)
+    except _NoiteComErro:
+        pass  # a linha da rodada já saiu como falha, e o código de saída abaixo continua dizendo o que avisar
     if faltam:
         r["imagem"] = {"parou_por": "sem_programa", "faltam": faltam}
     print(json.dumps({"leitor_da_noite": r}, ensure_ascii=False), flush=True)

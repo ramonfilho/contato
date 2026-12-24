@@ -300,6 +300,7 @@ VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:0
 - **O batimento sai daqui:** a visão `heartbeat` calcula a última rodada boa, a última falha e as falhas seguidas destas linhas. Não existe tabela de batimento separada.
 - **A instância não se repete aqui:** ela mora uma vez em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`.
 - **Escreve:** `contato/jobs/base.py`, em toda rodada (hoje: grava `rodando` antes do corpo e `ok` ou `falhou` depois). O gateway de modelo (4.6) grava tokens e custo.
+- **As funções da nuvem:** desde 23/12/2026 as operações `runs.abrir` e `runs.fechar` da função do banco gravam a rodada de cada função agendada (`carga_mapa/rodada.py`). A linha `rodando` há mais do dobro do tempo máximo do programa vira `falhou` na abertura seguinte de qualquer rodada.
 - **Lê:** a visão `heartbeat` e a cobrança mensal por cliente (F.4).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -320,6 +321,9 @@ VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:0
 | `lote` | INTEGER | 1 quando a chamada foi pelo lote (Batch API) | `0` | `0` ou `1` |
 | `custo_usd` | REAL | O custo da rodada em dólares | `0.004` | 0 ou mais |
 | `erro` | TEXT | O traceback inteiro quando falhou | `Traceback (most recent call last): ...` | texto ou nulo |
+| `lidas` | INTEGER | Quantas linhas a rodada leu da fonte dela | `2437` | 0 ou mais, nulo quando o programa não conta |
+| `gravadas` | INTEGER | Quantas linhas a rodada gravou ou mudou | `12` | 0 ou mais, nulo quando o programa não conta |
+| `tentativas` | INTEGER | O maior número de vezes que uma chamada da rodada foi feita | `2` | 1 (nada foi repetido) a 4, nulo nas linhas de antes de 23/12/2026 |
 
 ```sql
 INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (id, job, run_id, versao, inicio, fim, estado, itens, modelo, tokens_entrada, tokens_saida,
@@ -460,6 +464,8 @@ VALUES ('pncp', '11111111000111-1-000123/2026', 'compra', '11111111000111', 'MUN
 **Os termos de qualquer fonte desde a migração 0024 (15/12/2026).** O aditivo e a rescisão que o leitor de uma fonte entrega ficam na tabela `termo_do_contrato`, com a fonte na linha. A cada gravação de termo ou de contrato, a ligação (`contato/termo_do_contrato.py`, `ligar`) refaz quatro colunas daqui com os termos de todos os anos: `fim_da_vigencia_nos_aditivos` (a maior data nova de fim, sem teto), `aditivos` (quantos aditivos), `rescindido` e `rescindido_em` (a primeira data de rescisão). O contrato que nenhum termo cita fica como está, e por isso a conferência de prorrogação do Portal, que escreve as mesmas colunas pela releitura, continua valendo para a fonte dela.
 
 **O contrato que só veio em aditivo desde 16/12/2026.** Palavras do Ramon, 16/12/2026: "Então precisa contar. Precisamos ter aditivos contando como contratos ativos." A operação `termos_do_contrato.gravar_contratos_sem_o_original` da Lambda banco (`contato/termo_do_contrato.py`, a operação 48) grava uma linha aqui para cada contrato que a fonte só cita nos termos, com a mesma chave que o original teria e `aditivo sem o contrato original` na coluna `tipo`. Ela só grava quando a maior data nova de fim dos aditivos já gravados em `termo_do_contrato` é de hoje em diante e nenhuma rescisão encerrou o contrato, e nunca toca no contrato que já tem o original. Quando o original chega depois com a mesma chave, a linha passa a ser a dele. Quando ele chega com outra chave, a linha do aditivo fica com `cancelada` igual a 1, sem ser apagada, e a consulta da situação (`contato/situacao.py`) deixa essa linha fora da conta. Nenhuma migração nova foi precisa.
+
+**Os contratos de uma empresa em qualquer órgão, desde a migração 0035 (23/12/2026).** O índice `idx_publicacao_contrato_por_fornecedor_e_assinatura` guarda só os contratos, pelo CNPJ do fornecedor, escrito como a expressão `fornecedor_cnpj || ''` para nenhuma outra consulta trocar de índice, e pela assinatura, da mais nova para a mais velha. Quem usa é `contato/contratos_da_empresa.py`, que lê no máximo 151 linhas por empresa.
 
 **A conferência de prorrogação mora aqui desde a migração 0013 (11/12/2026).** Cinco colunas da tabela guardam o que a releitura de um contrato na fonte achou: `conferida_em`, `fim_da_vigencia_no_contrato`, `fim_da_vigencia_nos_aditivos`, `aditivos` e `rescindido`. Antes elas ficavam numa tabela separada, com a mesma chave, apagada pela mesma migração. Quem grava é a operação `prorrogacoes.gravar` da Lambda banco (`contato/prorrogacao.py`), chamada uma vez por dia por `carga_mapa/prorrogacao.py`, e a segunda conferência do mesmo contrato troca a primeira. O leitor da lista (`publicacoes.gravar`) atualiza só as colunas dele e não toca nestas 5. Quem lê são a fila do que reler (`prorrogacoes.a_conferir`) e a consulta da situação (`contato/situacao.py`), que usa a data mais distante entre `vigencia_fim` e as duas datas da conferência.
 

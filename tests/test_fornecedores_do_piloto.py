@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, fornecedores_do_piloto
+from contato import db, fornecedores_do_piloto, fornecedores_na_tela, nuvem
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 
@@ -247,3 +247,68 @@ def test_texto_com_marcacao_e_link_que_nao_e_http_nao_viram_codigo(fonte, con):
     assert "<script>alert" not in corpo and "<img src=x" not in corpo and "javascript:" not in corpo and "&lt;script&gt;" in corpo
     consulta = tela.tratar(_pedido("/fornecedores", central, urlencode({"q": "<script>", "ordem": "';drop", "pagina": "abc"})), fonte, SEGREDO, BASE)
     assert consulta["statusCode"] == 200 and "<script>alert" not in consulta["body"]
+
+
+# --- os contratos da empresa em outros órgãos (parte 2, Decisão 205)
+
+def _de_fora(n=1, **mais):
+    contrato = {"fonte": "pncp", "chave_origem": "1", "orgao": "Prefeitura de Betim", "municipio": "Betim", "uf": "MG", "objeto": "<b>Café</b>",
+                "valor_final": 1500.0, "assinada_em": "2026-05-01", "fim": "2027-05-01", "situacao": None, "cancelada": 0, "rescindido": None,
+                "aditivos": None, "link": "https://portal.invalid/1"}
+    return {"contratos": [contrato] * n, "ha_mais": False, "guardados": {"desde": "2022-01-01", "faltam_de": "2024-09-11", "faltam_ate": "2025-12-09"}, **mais}
+
+
+@pytest.fixture
+def captacao(monkeypatch):
+    """A função dos outros órgãos, de mentira: anota os pedidos e devolve `resposta`."""
+    class Falsa:
+        pedidos: list = []
+        resposta: dict = {"ok": True, "resultado": _de_fora()}
+    falsa = Falsa()
+    falsa.pedidos = []
+    monkeypatch.setenv(fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
+    monkeypatch.setattr(nuvem, "invocar", lambda funcao, pedido, **k: falsa.pedidos.append((funcao, pedido)) or falsa.resposta)
+    return falsa
+
+
+def test_ao_abrir_a_empresa_a_tela_busca_os_contratos_dela_em_outros_orgaos(fonte, captacao):
+    saude = _sessao(fonte, "saude@teste.invalid", CHAVE_SAUDE)
+    aba = tela.tratar(_pedido("/fornecedores", saude), fonte, SEGREDO, BASE)["body"]
+    assert aba.count("data-outros=") == 4 and f'data-outros="{BASE}/fornecedores?empresa={ALFA}"' in aba and captacao.pedidos == []
+    r = tela.tratar(_pedido("/fornecedores", saude, f"empresa={ALFA}&pedaco=1"), fonte, SEGREDO, BASE)
+    assert r["statusCode"] == 200 and r["body"].startswith('<div class="outros-orgaos">') and "<html" not in r["body"]
+    for texto in ("1 contrato, em 1 órgão.", "Prefeitura de Betim", "Betim - MG", "&lt;b&gt;Café", "R$ 1.500,00", "01/05/2026", "01/05/2027",
+                  "Guardamos os contratos publicados no portal nacional desde 01/01/2022.",
+                  "Os publicados de 11/09/2024 a 09/12/2025 ainda estão sendo copiados e podem faltar aqui."):
+        assert texto in r["body"], texto
+    [(funcao, pedido)] = captacao.pedidos
+    assert funcao == "funcao-de-fora" and pedido["op"] == "contratos_de_fora.da_empresa" and pedido["cnpj"] == ALFA and pedido["ibge"] == "3118601"
+    assert ORGAO in pedido["orgaos"] and len(pedido["orgaos"]) <= 200   # os órgãos que a aba já mostra ficam fora do pedido
+    inteira = tela.tratar(_pedido("/fornecedores", saude, f"empresa={ALFA}"), fonte, SEGREDO, BASE)["body"]   # o caminho sem JavaScript
+    assert "<h1>Farmácia Alfa Ltda</h1>" in inteira and r["body"] in inteira
+
+
+def test_o_pedaco_diz_quando_ha_mais_quando_nao_ha_nenhum_e_quando_a_copia_acabou(fonte, captacao):
+    central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+
+    def pede(**mais):
+        captacao.resposta = {"ok": True, "resultado": _de_fora(**mais)}
+        return tela.tratar(_pedido("/fornecedores", central, f"empresa={ALFA}&pedaco=1"), fonte, SEGREDO, BASE)["body"]
+    assert "Os 100 contratos mais recentes, em 1 órgão." in pede(n=100, ha_mais=True)
+    vazio = pede(n=0, guardados={"desde": "2022-01-01", "faltam_de": None, "faltam_ate": None})
+    assert "Não há contrato desta empresa com outro órgão entre os que temos guardados." in vazio and "ainda estão sendo copiados" not in vazio
+
+
+def test_empresa_fora_da_aba_falha_da_captacao_e_quem_nao_entrou(fonte, con, captacao, monkeypatch):
+    central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    for cnpj in ("99888777000166", "123", "12345678901", "55666777000108"):
+        assert tela.tratar(_pedido("/fornecedores", central, f"empresa={cnpj}&pedaco=1"), fonte, SEGREDO, BASE)["statusCode"] == 404, cnpj
+    assert tela.tratar(_pedido("/fornecedores", None, f"empresa={ALFA}&pedaco=1"), fonte, SEGREDO, BASE)["statusCode"] == 303
+    assert captacao.pedidos == []   # nenhum desses chegou à captação
+    captacao.resposta = {"ok": False, "erro": "IndiceAusente"}
+    with pytest.raises(tela.FonteIndisponivel):   # a tela responde 502, e o tela.js pede de novo
+        tela.tratar(_pedido("/fornecedores", central, f"empresa={ALFA}&pedaco=1"), fonte, SEGREDO, BASE)
+    monkeypatch.delenv(fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA)
+    assert "data-outros=" not in tela.tratar(_pedido("/fornecedores", central), fonte, SEGREDO, BASE)["body"]
+    with pytest.raises(compras_banco.EventoInvalido):
+        compras_banco.executar(con, "fornecedores.empresa", {"usuario_id": 1})

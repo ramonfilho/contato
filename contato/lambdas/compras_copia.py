@@ -25,8 +25,11 @@ from __future__ import annotations
 import os
 import sys
 
+from carga_mapa import rodada
 from contato import compras_contratos, config, copias_do_sentido, nuvem, vetor_de_sentido
+from contato.guarda import sem_senha
 from contato.lambdas import falha, ok
+from contato.nova_tentativa import registro_na_captacao
 
 INSTANCIA = "compras"
 OP_PREENCHER = "vetor_de_sentido.preencher"
@@ -41,6 +44,21 @@ def _ao_piloto() -> compras_contratos.Pedir:
     return compras_contratos._pedir_a(funcao)
 
 
+def _programa(evento: object) -> str | None:
+    """Só a cópia deixa a linha da rodada. O toque de 5 em 5 minutos e as duas operações dos vetores não são rodada de programa agendado."""
+    op = evento.get("op") if isinstance(evento, dict) else None
+    return None if op in (OP_ACORDAR, OP_CALCULAR, OP_PREENCHER) else "carga-mapa-compras-copia"
+
+
+def _linhas(resposta: dict) -> tuple[int, int]:
+    """Lidas são os contratos e as compras que a captação devolveu, e gravadas o que entrou ou mudou no piloto."""
+    r = resposta.get("resultado", resposta)
+    compras = r.get("compras") or {}
+    return (rodada.soma(r, "contratos_lidos") + rodada.soma(compras, "compras_lidas", "de_orgao_fora_da_lista_lidas"),
+            rodada.soma(r, "contratos_novos", "contratos_mudados") + rodada.soma(compras, "novas", "mudadas", "de_fora_mudadas"))
+
+
+@rodada.registrada(_programa, _linhas, registro_na_captacao)
 def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     op = evento.get("op") if isinstance(evento, dict) else None
@@ -67,7 +85,9 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     try:
         resultado = compras_contratos.rotina(INSTANCIA)
     except Exception as erro:  # noqa: BLE001 - os vetores ainda rodam, e o erro sobe no fim
-        erros.append(falha("copiar", erro)["erro"])
+        # O texto inteiro, sem o corte de 500 da resposta: as até 50 chaves que faltaram vão na linha da rodada (itens 0.1.18 e 0.1.19).
+        erros.append(sem_senha(f"{type(erro).__name__}: {erro}"))
+        resultado = dict(getattr(erro, "resultado_da_rodada", None) or {})
     try:
         resultado["vetores"] = vetor_de_sentido.preencher(_ao_piloto())
     except Exception as erro:  # noqa: BLE001 - o erro sobe no fim, junto com o da cópia
@@ -75,5 +95,5 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     if erros:
         motivo = " | ".join(erros)
         print(f"[compras-copia] {motivo}", file=sys.stderr, flush=True)
-        raise RuntimeError(motivo)
+        raise rodada.com_contagens(RuntimeError(motivo), resultado)
     return ok("copiar", resultado)

@@ -235,6 +235,17 @@ def test_o_job_carrega_o_que_o_mac_enviou_e_na_segunda_rodada_nao_grava_nada(ban
     assert _consulta(banco_com_mapa, "SELECT fonte, COUNT(*) FROM publicacao GROUP BY fonte") == [("tce_mg", 5)]
     assert _consulta(banco_com_mapa, "SELECT estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro "
                                      "WHERE job = %s ORDER BY inicio", job.NOME) == [("ok", 5), ("ok", 0), ("ok", 5)]
+    # As contagens da rodada (item 0.1.18): os 5 contratos e os termos deles, e nada na noite sem arquivo novo.
+    linhas = _consulta(banco_com_mapa, "SELECT lidas, gravadas FROM historico_de_execucao_dos_programas_com_custo_e_erro "
+                                       "WHERE job = %s ORDER BY inicio", job.NOME)
+    assert linhas[1] == (0, 0) and linhas[0] == linhas[2] == (5 + primeira["termos"],) * 2
+
+
+def test_as_linhas_da_rodada_somam_contratos_termos_e_o_passo_dos_aditivos():
+    com_arquivo = {"contratos": 2, "contratos_iguais": 7, "termos": 1, "termos_iguais": 3, "termos_com_outra_chave": 1, "contratos_sem_o_original": 4}
+    assert job._linhas(com_arquivo) == (18, 8)
+    assert job._linhas({"carga": "nada_novo", "aditivos_sem_contrato": {"termos_com_outra_chave": 0, "contratos_sem_o_original": 4}}) == (4, 4)
+    assert job._linhas({"carga": "outra_rodada"}) == (0, 0)
 
 
 def test_ja_carregado_confere_cada_ano_pela_data_do_progresso(banco_com_mapa, nuvem):

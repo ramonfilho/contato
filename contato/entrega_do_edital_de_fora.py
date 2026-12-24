@@ -63,8 +63,11 @@ from contato import referencia_ao_plano as arquivos
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
+OP_CONTRATOS = "contratos_de_fora.da_empresa"
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova"}, OP_TEXTO: {"chave", "documento"},
-          OP_ADIANTAR: {"chaves", "documento"}}
+          OP_ADIANTAR: {"chaves", "documento"}, OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
+OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
+TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
 OP_DA_BUSCA = "compras_parecidas.buscar"
 TOQUE = {"toque": "edital_de_fora"}
 VARIAVEL_FUNCAO_DA_BUSCA = "CONTATO_ENTREGA_FUNCAO_DA_BUSCA"
@@ -484,6 +487,17 @@ def adiantar(chaves: Any, documento: Any = EDITAL, *, deposito: Any, baixar: Bai
         deposito.soltar_a_vez()
 
 
+def contratos_da_empresa(pedido: dict[str, Any], *, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Repassa à função do banco da captação o pedido dos contratos da empresa em outros órgãos (item 4.3, Decisão 205) e devolve a resposta
+    dela. A tela não tem permissão de chamar aquela função, que também grava, e por aqui ela só alcança esta leitura."""
+    resposta = (invocar or nuvem.invocar)(os.environ.get(VARIAVEL_FUNCAO_DA_BUSCA, ""),
+                                          {"op": OP_NA_CAPTACAO, **{c: pedido.get(c) for c in sorted(CAMPOS[OP_CONTRATOS])}},
+                                          leitura_s=TEMPO_DOS_CONTRATOS_S)
+    if not isinstance(resposta, dict) or resposta.get("ok") is not True:
+        raise nuvem.NuvemErro(str(resposta.get("erro") if isinstance(resposta, dict) else type(resposta).__name__)[:300])
+    return resposta["resultado"]
+
+
 @functools.cache
 def _deposito() -> Any:
     balde = os.environ.get(VARIAVEL_BALDE, "")
@@ -503,6 +517,16 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     if op not in CAMPOS or set(evento) - {"op"} - CAMPOS[op]:
         return {"ok": False, "op": op if isinstance(op, str) else None,
                 "erro": f"EntradaInvalida: o pedido e {OP_SUGERIR} (objeto, forma, documento, prova) ou {OP_TEXTO} (chave, documento)"}
+    if op == OP_CONTRATOS:
+        inicio = time.perf_counter()
+        try:
+            resultado = contratos_da_empresa(evento)
+        except nuvem.NuvemErro as erro:
+            print(json.dumps({"op": op, "erro": str(erro)[:300]}, ensure_ascii=False), file=sys.stderr, flush=True)
+            return {"ok": False, "op": op, "erro": f"NuvemErro: {str(erro)[:300]}"}
+        print(json.dumps({"op": op, "contratos": len(resultado["contratos"]), "ha_mais": resultado["ha_mais"],
+                          "ms": round((time.perf_counter() - inicio) * 1000, 1)}), file=sys.stderr, flush=True)
+        return {"ok": True, "op": op, "resultado": resultado}
     try:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:

@@ -100,7 +100,8 @@ def main(argv: list[str] | None = None, *, rede: pncp_assinatura.Rede | None = N
         janelas = int(resultado.get("janelas_para_a_proxima") or 0)
         if resultado.get("portal_recusou") or janelas > 0:
             sobra.update(instancia=cfg.instancia, janelas=janelas, recusou=bool(resultado.get("portal_recusou")))
-        return int(resultado["pessoas"]) + int(resultado["portas_email"])
+        gravadas = int(resultado["pessoas"]) + int(resultado["portas_email"])
+        return base.Itens(gravadas, lidas=int(resultado.get("compras_lidas") or 0), gravadas=gravadas)
 
     codigo = base.executar(
         NOME, corpo, resto,

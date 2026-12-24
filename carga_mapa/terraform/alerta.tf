@@ -326,7 +326,7 @@ locals {
     migracao    = { funcao = local.nome_migracao, alarme = "${local.nome_migracao}-com-erro" }
     banco       = { funcao = var.funcao_banco, alarme = "${var.prefixo}-${var.funcao_banco}-com-erro" }
     porta       = { funcao = var.funcao_porta, alarme = "${var.prefixo}-${var.funcao_porta}-com-erro" }
-    # a cópia noturna das compras (21/12/2026): repete uma vez, e a primeira falha já avisa por e-mail
+    # a cópia noturna das compras (21/12/2026): a AWS não a repete desde 23/12/2026, e a primeira falha da rodada avisa por e-mail
     compras_copia = { funcao = local.nome_compras_copia, alarme = "${local.nome_compras_copia}-com-erro" }
     # as funções do piloto de compras que um relógio chama (22/12/2026, item 7 do cabeçalho): o catálogo federal
     # (sábado e domingo), o leitor de pagamentos e dos planos mensal e anual, e a tela e o banco do piloto, que o

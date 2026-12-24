@@ -127,10 +127,13 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # Em 23/12/2026 entrou o da função das 3 compras de outros órgãos, que nasce com o toque dela. O toque foi ligado no mesmo dia (Decisão 164):
     # 23 alarmes, 13 acima da faixa gratuita, cerca de US$ 1,30 por mês.
     assert 'count               = var.toque_do_edital_de_fora_ligado ? 1 : 0' in achados["compras_edital_de_fora_com_erro"]
-    assert len(achados) == 14 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # No mesmo dia (item 0.1.18, Decisão 212) entraram os 10 do programa que não rodou, em dois blocos (programa_que_nao_rodou.tf): 33
+    # alarmes, 23 acima da faixa gratuita, cerca de US$ 2,30 por mês, e 4 métricas próprias.
+    assert len(achados) == 16 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
-    assert len(achados) - 1 + funcoes.count("funcao = ") == 23
+    nao_rodou = (TERRAFORM / "programa_que_nao_rodou.tf").read_text(encoding="utf-8")
+    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 33
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():

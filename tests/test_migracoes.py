@@ -436,6 +436,7 @@ TABELA_DA_0024 = "termo_do_contrato"  # a 0024 (15/12/2026) vem junto em todo mi
 VOLTA_DA_0025 = db.PASTA_MIGRACOES / "volta" / "0025_colunas_que_so_uma_fonte_publica.sql"
 VOLTA_DA_0026 = db.PASTA_MIGRACOES / "volta" / "0026_indice_dos_contratos_por_cidade_e_fornecedor.sql"
 VOLTA_DA_0027 = db.PASTA_MIGRACOES / "volta" / "0027_unidade_do_contrato_do_tribunal.sql"
+VOLTA_DAS_LINHAS_DA_RODADA = next((db.PASTA_MIGRACOES / "volta").glob("*_linhas_e_tentativas_de_cada_rodada.sql"))
 VOLTA_DA_0030 = db.PASTA_MIGRACOES / "volta" / "0030_numero_e_atualizacao_da_compra_na_publicacao.sql"
 COLUNAS_DA_0030 = ["numero_da_compra", "atualizada_no_portal_em"]  # a 0030 (20/12/2026) vem junto em todo migrar
 COLUNAS_DA_0025 = ["ano_do_exercicio", "chave_do_orgao_na_fonte", "natureza_do_objeto", "veiculo_de_publicacao",
@@ -507,6 +508,7 @@ def test_migracao_0014_vai_e_volta_sem_tocar_em_nenhuma_linha_e_o_nome_antigo_co
 
     # A ida.
     assert _ate_a_27(db.migrar(con)) == [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]  # da 0015 à 0019 vêm junto: migrar aplica todas as pendentes
+    _roda_o_arquivo(con, VOLTA_DAS_LINHAS_DA_RODADA)  # as três colunas da rodada (23/12/2026) vieram junto e voltam primeiro
     assert set(novas) <= set(_tabelas(con)) and set(antigas).isdisjoint(_tabelas(con))
     assert set(antigas) <= set(db.visoes(con))
     depois = _retrato(con, novas, papel)
@@ -882,7 +884,8 @@ INDICE_DA_0020 = "idx_publicacao_contrato_do_portal_por_orgao_e_assinatura"
 def _indices_da_publicacao(con) -> dict[str, str]:
     return {linha[0]: linha[1] for linha in con.execute(
         "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'publicacao' "
-        "AND indexname <> 'idx_publicacao_palavras_do_objeto'")}  # o índice da 0028 tem o teste dele
+        "AND indexname NOT IN ('idx_publicacao_palavras_do_objeto', 'idx_publicacao_contrato_por_fornecedor_e_assinatura')"
+        )}  # o índice da 0028 e o da 0035 têm o teste deles
 
 
 def test_migracao_0020_vai_e_volta_e_so_cria_o_indice_que_a_comparacao_do_tribunal_usa(banco_url, tmp_path):

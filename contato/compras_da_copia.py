@@ -35,6 +35,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from carga_mapa import rodada
 from contato import compras_do_cliente, compras_do_orgao, conferencia_da_copia, orgaos_do_cliente
 
 OP_DE_LEITURA = "compras.ler_do_cliente"
@@ -143,5 +144,5 @@ def copiar(pedir: Pedir, ao_piloto: Pedir, cnpjs: Sequence[str], ibge: str, *, d
         soma["conferencia"] = conferencia
         falta = conferencia_da_copia.faltas(conferencia)
         if falta:
-            raise CopiaDeComprasFalhou(falta)
+            raise rodada.com_contagens(CopiaDeComprasFalhou(falta), soma)
     return soma

@@ -121,7 +121,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from carga_mapa import compra, lote_modelo, rota_do_modelo
+from carga_mapa import compra, lote_modelo, rodada, rota_do_modelo
 
 CONTRATOS_DO_TESTE = 100
 MAX_TOKENS = 120  # o mesmo teto de resposta da medição de 12/12/2026: a resposta é um JSON de uma linha
@@ -965,6 +965,13 @@ def _chama(clientes: Callable[[str], object], cfg: Config) -> Callable[[rota_do_
     return chamar
 
 
+def _linhas(resposta: dict) -> tuple[int, int]:
+    """Lidos são os pares que o modelo respondeu nas duas leituras da rodada, e gravadas as respostas que o banco confirmou."""
+    partes = [resposta, resposta.get("recolhida") or {}, resposta.get("segunda_leitura") or {}]
+    return sum(rodada.soma(p, "pares_lidos") for p in partes), sum(rodada.soma(p, "gravadas") for p in partes)
+
+
+@rodada.registrada("carga-mapa-leitura-do-modelo", _linhas)
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da função. O erro sobe depois da linha de log, para contar no alarme da função."""
     import boto3  # só existe na nuvem e na imagem

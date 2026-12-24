@@ -241,7 +241,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.candidatas", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
-OPERACOES += ("fornecedores.listar",)  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
+OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -1158,6 +1158,16 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         try:
             return fornecedores_do_piloto.listar(con, _inteiro(argumentos, "usuario_id", 1), argumentos.get("q"), argumentos.get("ordem"),
                                                  argumentos.get("pagina"))
+        except fornecedores_do_piloto.PedidoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "fornecedores.empresa":
+        from contato import fornecedores_do_piloto
+
+        if set(argumentos) != {"usuario_id", "cnpj"}:
+            raise EventoInvalido("fornecedores.empresa recebe so usuario_id e cnpj")
+        try:
+            return fornecedores_do_piloto.empresa(con, _inteiro(argumentos, "usuario_id", 1), argumentos["cnpj"],
+                                                  config.carregar(INSTANCIA).dados["cliente"]["ibge"])
         except fornecedores_do_piloto.PedidoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
     if op == "rotinas":
