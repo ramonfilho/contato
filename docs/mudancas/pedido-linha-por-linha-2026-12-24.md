@@ -12,3 +12,4 @@
 - (d) A prova fecha com 3 pessoas preenchendo 16 linhas ao mesmo tempo no ar, e nenhuma linha acima de 3 segundos, contados de sair do campo até o item aparecer.
 - O teto de linhas é um número só, LINHAS_DO_PEDIDO em contato/tela_visual.py. Ele continua 5, e o tamanho do envio sai dele. Os testes rodam com 16 e com 50.
 - Banco: migrações 0048 (código repetido) e 0049 (resumo do catálogo). Nenhum recurso novo na nuvem.
+- Testes: `tests/test_pedido_pelo_catalogo.py`, `tests/test_resumo_do_catalogo.py`, `tests/test_encaixe_gabarito.py` e, no Chromium sem janela, `tests/test_pedido_no_navegador.py` e `tests/test_telas_sem_corte_no_navegador.py`.

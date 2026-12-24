@@ -43,7 +43,7 @@ CORTES = """() => {
   document.querySelectorAll('table').forEach(e => { if (e.closest('details:not([open])') || visivel(e)) return;
     const cartoes = e.closest('.br-table').nextElementSibling;
     if (!(cartoes && cartoes.matches('.cartoes-celular') && visivel(cartoes))) achados.push('tabela some: ' + e.closest('.responsive').getAttribute('aria-label')); });
-  document.querySelectorAll('form .responsive, .topo .nome').forEach(e => { if (visivel(e) && (e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().top < 0))
+  document.querySelectorAll('form .responsive, .topo .nome').forEach(e => { if (visivel(e) && (e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().top + scrollY < 0))
     achados.push('corta embaixo: ' + nome(e)); });
   if (document.documentElement.scrollWidth > innerWidth + 1) achados.push('a página rola para o lado: ' + document.documentElement.scrollWidth);
   document.querySelectorAll('main *').forEach(e => { if (e.closest('.sr-only, svg, .responsive') || !visivel(e)) return;
@@ -89,6 +89,9 @@ class Telas:
         pedido, partes = rota.request, urlsplit(rota.request.url)
         r = tela.tratar({"rawPath": partes.path, "rawQueryString": partes.query, "body": pedido.post_data or "",
                          "requestContext": {"http": {"method": pedido.method}}, "cookies": [self.cookie]}, self.fonte, SEGREDO, BASE)
+        if r["statusCode"] == 303:      # o navegador seguiria o endereço pela rede, fora do teste
+            rota.fulfill(status=200, content_type="text/html", body=f"<p>vai para {r['headers']['location']}</p>")
+            return
         dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
         rota.fulfill(status=r["statusCode"], headers=r["headers"], body=dados)
 
@@ -117,10 +120,9 @@ def test_no_pedido_o_item_do_catalogo_e_a_troca_aparecem_inteiros(navegador, con
         t.pg.fill(f"#t_{n}", texto)
         t.pg.fill(f"#n_{n}", "16")
     playwright.expect(t.pg.get_by_text("Escreva o que você precisa e a quantidade.")).to_be_visible()
-    t.pg.click("text=Encontrar no catálogo")
-    playwright.expect(t.pg.locator(f"#i_{linhas}")).to_be_visible()
+    for n in range(1, linhas + 1):      # o item aparece na linha sem clique
+        playwright.expect(t.pg.locator(f"select#i_{n}")).to_be_visible()
     assert t.cortes() == []
-    playwright.expect(t.pg.get_by_text("Confira o item de cada linha.")).to_be_visible()
     for n in range(1, linhas + 1):
         item, troca = t.pg.locator(f"#i_{n}"), t.pg.locator(f"#b_{n}")
         inteiro = " ".join(item.locator("option:checked").inner_text().split())

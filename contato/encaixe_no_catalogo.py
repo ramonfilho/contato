@@ -17,9 +17,10 @@ Processamento:
 Saída: o item encaixado (código, tipo, descrição), até quatro alternativas e as palavras usadas. Com confiança alta, as alternativas são
 duas variações do mesmo item (outra cor, outro tamanho) e dois itens de nome diferente. Com confiança baixa, são quatro itens de nomes
 diferentes. Texto só de dígitos é o código do item. Texto sem item possível devolve item vazio. Item inativo nunca é encaixado.
-Tempo: uma consulta para as raízes das palavras e de uma a três buscas no índice do catálogo por texto (medido na PR com os 350.539 itens:
-mediana entre 8 e 14 ms por texto conforme a carga da máquina, máximo de 64 ms, e a página do pedido com cinco linhas em uns
-90 ms). O gabarito de 57 textos está em tests/encaixe_gabarito_apoio.py, e analises/gabarito_do_encaixe_no_catalogo.py mede o
+Tempo: uma consulta para as raízes das palavras e de uma a três buscas por texto, no resumo do catálogo (migração 0049): 27 MB no lugar dos
+262 MB da tabela e do índice dela, porque no ar o tempo é o do disco. O nome do item é o PDM do material (ou o texto antes da primeira
+vírgula, quando não há PDM) e, no serviço, as duas primeiras partes da descrição ("AR CONDICIONADO - MANUTENCAO DE SISTEMAS / LIMPEZA"),
+porque o serviço não tem PDM e a classe dele é larga demais. Quem o monta é a migração. A tela pede uma linha por vez (contato/tela_do_piloto.py). O gabarito de 57 textos está em tests/encaixe_gabarito_apoio.py, e analises/gabarito_do_encaixe_no_catalogo.py mede o
 encaixe nele com o catálogo inteiro e regrava o recorte que tests/test_encaixe_gabarito.py usa.
 """
 from __future__ import annotations
@@ -54,10 +55,6 @@ UNIDADES = frozenset("litro litros metro metros quilo quilos grama gramas milili
 _PALAVRA = re.compile(r"[a-z0-9]+")
 _NUMERO_E_UNIDADE = re.compile(r"(\d+)([a-z]+)")
 _SEM_ACENTO_SQL = f"'{catalogo_federal.ACENTOS}', '{catalogo_federal.SEM_ACENTOS}'"
-# O nome do item: o PDM do material (ou o texto antes da primeira vírgula, quando não há PDM) e, no serviço, as duas primeiras partes da
-# descrição ("AR CONDICIONADO - MANUTENCAO DE SISTEMAS / LIMPEZA"), porque o serviço não tem PDM e a classe dele é larga demais.
-_NOME = ("CASE WHEN tipo = 'material' THEN coalesce(pdm_nome, split_part(descricao, ',', 1)) "
-         "ELSE split_part(descricao, ' - ', 1) || ' - ' || split_part(descricao, ' - ', 2) END")
 
 
 def _palavras_com_peso(texto: str) -> tuple[list[tuple[str, float]], bool]:
@@ -106,21 +103,24 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
     Os pontos de cada item dependem só do próprio item, e por isso a ordem não muda com o resto do catálogo (o recorte do teste do gabarito
     depende disso)."""
     palavra, raiz, _ = termos[principal]
-    cobertas = " + ".join(f"{1 << i} * (busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
-    no_nome = " + ".join(f"{1 << i} * (busca_do_nome @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
+    # cada palavra pergunta ao índice quais itens do filtro a têm: a linha da tabela não guarda as palavras, só o código, o nome e o tamanho
+    tem = " UNION ALL ".join(f"SELECT servico, codigo, nome, tamanho, {1 << i} FROM item_ativo_do_catalogo "
+                             f"WHERE palavras_do_item_do_catalogo(servico, codigo) @@ (%(filtro)s::tsquery && %(r{i})s::tsquery)" for i in range(len(termos)))
+    no_nome = " + ".join(f"{1 << i} * (n.busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
     cobertura = " + ".join(f"{peso} * ((cobertas >> {i}) %% 2)" for i, (_, _, peso) in enumerate(termos))
     nomes_cobertos = " + ".join(f"((no_nome >> {i}) %% 2)" for i in range(len(termos)))
     sql = f"""
-        WITH achados AS (
-            SELECT tipo, codigo, {_NOME} AS nome, {cobertas} AS cobertas, {no_nome} AS no_nome, length(busca_do_nome) AS palavras_do_nome,
-                   CASE WHEN tipo = 'servico' THEN translate(lower(descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+        WITH tem (servico, codigo, nome, tamanho, palavra) AS ({tem}), itens AS (
+            SELECT servico, codigo, nome, tamanho, sum(palavra)::int AS cobertas FROM tem GROUP BY servico, codigo, nome, tamanho
+        ), achados AS MATERIALIZED (
+            SELECT CASE WHEN servico THEN 'servico' ELSE 'material' END AS tipo, codigo, n.nome, cobertas, {no_nome} AS no_nome,
+                   length(n.busca) AS palavras_do_nome, tamanho,
+                   CASE WHEN servico THEN (SELECT translate(lower(d.descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+                                           FROM item_do_catalogo_federal d WHERE d.tipo = 'servico' AND d.codigo = itens.codigo)
                         ELSE p.primeira IN (%(palavra)s, %(raiz)s) OR (p.primeira LIKE %(prefixo)s AND length(p.primeira) <= {len(palavra) + 2})
-                   END AS no_comeco,
-                   length(descricao) AS tamanho
-            FROM item_do_catalogo_federal
-            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(coalesce(pdm_nome, split_part(descricao, ',', 1))), '" '), ' ', 1),
-                                                 {_SEM_ACENTO_SQL}) AS primeira) AS p
-            WHERE busca @@ CAST(%(filtro)s AS tsquery) AND situacao = 'ativo' AND fora_do_arquivo_em IS NULL
+                   END AS no_comeco
+            FROM itens JOIN nome_do_item_no_catalogo n ON n.id = itens.nome
+            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(n.nome), '" '), ' ', 1), {_SEM_ACENTO_SQL}) AS primeira) AS p
         ), pontuados AS (
             SELECT tipo, codigo, nome, cobertas, no_comeco, tamanho,
                    {cobertura} + {PESO_NO_NOME} * (tipo = 'servico' OR (no_nome >> {principal}) %% 2 = 1)::int

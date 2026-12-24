@@ -177,7 +177,7 @@ TAMANHO_DO_TEXTO_DO_PEDIDO = 500
 
 def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
     """Os itens do pedido já conferidos no formato: de 1 a 50, cada um com tipo, código, quantidade maior que zero e o texto livre que a
-    secretaria escreveu, sem repetir item. O tipo e o código são os do item em que o texto foi encaixado (ou que a pessoa trocou depois)."""
+    secretaria escreveu. O mesmo item pode vir em mais de uma linha (migração 0048). O tipo e o código são os do item em que o texto foi encaixado (ou que a pessoa trocou depois)."""
     if not isinstance(itens, list) or not 1 <= len(itens) <= MAXIMO_DE_ITENS_DO_PEDIDO:
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
     saida: list[tuple[str, int, Decimal, str]] = []
@@ -196,8 +196,6 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
             raise ProcessoInvalido("a quantidade tem de ser um numero") from None
         if not quantidade.is_finite() or not 0 < quantidade < QUANTIDADE_MAXIMA or quantidade != quantidade.quantize(Decimal("0.001")):
             raise ProcessoInvalido("a quantidade tem de ser maior que zero, com no maximo 3 casas decimais")
-        if any(t == tipo and c == codigo for t, c, _, _ in saida):
-            raise ProcessoInvalido("o mesmo item aparece duas vezes no pedido")
         saida.append((tipo, codigo, quantidade, texto.strip()))
     return saida
 
