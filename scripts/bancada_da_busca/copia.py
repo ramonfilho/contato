@@ -364,7 +364,7 @@ def main() -> int:
             if ate - time.time() < 20:
                 return _nao_acabou(con)
             feitos = versoes.vetores_de(codigo, {"compras": tarefa["banco"], "segundos": ate - time.time() - 10})[0]
-            if feitos["faltam"]:
+            if feitos["faltam"] > feitos["falhas"]:           # a compra cujo vetor falhou não segura a cópia: a contagem da conferência é que a acusa
                 return _nao_acabou(con)
             anotar(con, "vetores", feitos["gravados"])
             diz("vetores das compras calculados. Agora a conferência")

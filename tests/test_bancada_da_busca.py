@@ -386,6 +386,23 @@ def test_a_ficha_da_versao_diz_se_ela_precisa_de_um_clone(tarefa):
     assert ficha["migracoes_do_codigo"] == ficha["migracoes_do_banco"] > 40 and ficha["modelo_do_codigo"] == ficha["modelo_do_banco"]
 
 
+def test_o_commit_do_ar_e_o_da_ultima_publicacao_verde(monkeypatch):
+    pedidos, resposta = [], [json.dumps([{"headSha": "HEAD"}])]
+    de_verdade = versoes.subprocess.run
+
+    def run(comando, **opcoes):
+        if comando[0] != "gh":
+            return de_verdade(comando, **opcoes)
+        pedidos.append(comando)
+        return versoes.subprocess.CompletedProcess(comando, 0, resposta[0], "")
+    monkeypatch.setattr(versoes.subprocess, "run", run)
+    assert versoes.no_ar() == versoes.resolver("HEAD") and re.fullmatch(r"[0-9a-f]{40}", versoes.no_ar())
+    assert pedidos[0][pedidos[0].index("--workflow") + 1] == "publica.yml" and {"success", "main"} <= set(pedidos[0])
+    resposta[0] = "[]"
+    with pytest.raises(versoes.Parou, match="--ar"):
+        versoes.no_ar()
+
+
 def test_a_bancada_so_apaga_banco_dela():
     for nome in ("contato_teste", "bancada", "bancada_2026_12_24; DROP", "segunda_busca_2026_12_24"):
         with pytest.raises(versoes.Parou, match="não é um banco da bancada"):
@@ -490,6 +507,7 @@ def bancada_montada(no_ar, pasta, tarefa, monkeypatch):
     monkeypatch.setattr(versoes, "SERVIDOR", re.sub(r"/[^/]+$", "", url_admin_teste().split("?")[0]))
     monkeypatch.setattr(versoes, "vetores_de", lambda codigo, t: [{"resumo": r, "resposta": _funcao_do_vetor("", e), "ms": 20.0} for r, e in t["eventos"].items()])
     monkeypatch.setattr(versoes, "PROCESSOS", 2)
+    monkeypatch.setattr(versoes, "no_ar", lambda: pytest.fail("o teste foi ao GitHub"))
     for modulo, nome, valor in ((medida, "RESPOSTAS", conjuntos.FECHADA / "respostas"), (medida, "EM_ANDAMENTO", conjuntos.FECHADA / "em_andamento"),
                                 (comando, "MEDIDAS", conjuntos.PASTA / "medidas"), (comando, "CALIBRACAO", conjuntos.PASTA / "calibracao.json")):
         monkeypatch.setattr(modulo, nome, valor)
@@ -524,7 +542,7 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
 
     # sem cópia conferida, nada é medido
     comum = ("--conjunto", "ponta", "--base", dia, "--commit", "HEAD")
-    assert executar("medir", *comum) == 3 and "não há cópia conferida" in capsys.readouterr().err
+    assert executar("medir", *comum, "--ar", "HEAD") == 3 and "não há cópia conferida" in capsys.readouterr().err
     with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
         copia.anotar(con, "conferida", {"quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 7, "usuario_id": con.execute(
             "SELECT id FROM usuario WHERE email = %s", (copia.USUARIO_DA_COPIA,)).fetchone()[0], "impressao": copia.impressao(con)})
