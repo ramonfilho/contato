@@ -64,7 +64,11 @@ Processamento:
    outra linha, com o mesmo órgão, ano, número, processo e objeto (a compra 8 da Saúde, processo 40, está em 000037, 000105 "008-
    Republicação" e 000159, que só perde a etiqueta "[Portal de Compras Públicas] -" do objeto). Essas linhas viram uma candidata só, a
    primeira delas na ordem da busca, e a candidata leva em `linhas_da_mesma_compra` as chaves de todas, para a resposta apontar a compra.
-Saída: {"tipo", "objeto", "sinal", "compras_parecidas", "trechos", "outra_esfera": {"aviso", "compras_parecidas", "trechos"}, "repetidos"}.
+11- Os números em dúvida (23/12/2026, Decisão 190): cada trecho de página escaneada leva os da página dele. Os das outras páginas das
+   mesmas compras (parte duvidosa, de outro tipo, repetida ou além do limite) saem em `numeros_em_duvida_fora_dos_trechos`, por página, com
+   o tipo e a separação da parte e o pedaço de texto em volta do número. O texto dessas partes continua fora da base (regra 7).
+Saída: {"tipo", "objeto", "sinal", "compras_parecidas", "trechos", "numeros_em_duvida_fora_dos_trechos": {"total", "paginas"}, "outra_esfera":
+{"aviso", "compras_parecidas", "trechos", "numeros_em_duvida_fora_dos_trechos"}, "repetidos"}.
 Cada trecho traz o número da compra, o órgão e a esfera, o documento (sequencial, título e tipo no portal), a parte (ordem, tipo, título e
 páginas), a página, as duas semelhanças e o texto da página. A parte inteira sai pela operação partes_do_documento_da_compra.buscar, com
 a chave da compra, o sequencial do documento e o tipo. Nada aqui chama modelo de IA nem serviço pago (o vetor do pedido chega pronto, e o
@@ -82,7 +86,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db, vetor_de_sentido
-from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
+from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
 TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
@@ -435,12 +439,11 @@ def _paginas_que_podem_sair(paginas: list[tuple[dict[str, Any], int, str]], limi
 
 
 def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozenset[str], peso: Callable[[str], float],
-             limite: int) -> list[dict[str, Any]]:
+             limite: int, conferidos: dict[tuple[str, int], dict]) -> list[dict[str, Any]]:
     """Cada página das partes escolhidas vira um trecho, com a origem de cada repetição. Roda depois das duas escolhas, para a parte de
     Contagem já ter as repetições achadas no material de outra esfera."""
     paginas = [(parte, indice, texto) for parte in novas_partes for indice, texto in enumerate(paginas_do_texto(parte["texto"])) if texto.strip()]
     paginas = _paginas_que_podem_sair(paginas, limite)
-    conferidos = numeros_em_duvida(con, sorted({(p["compra"]["chave_compra"], int(p["sequencial_documento"])) for p, _, _ in paginas}))
     trechos = []
     for (parte, indice, texto), conjunto in zip(paginas, palavras(con, [t for _, _, t in paginas]), strict=True):
         compra = parte["compra"]
@@ -461,6 +464,15 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
     # a posição da compra é a ordem da busca (palavras, ou sentido quando ele vale), e dentro da compra a página mais parecida vem antes
     trechos.sort(key=lambda pt: (pt[0], -pt[1]["semelhanca_da_pagina"], pt[1]["sequencial_documento"], pt[1]["ordem_da_parte"], pt[1]["pagina"]))
     return [t for _, t in trechos[:limite]]
+
+
+def _conferidos(con: db.Conexao, compras: list[dict[str, Any]]) -> dict[tuple[str, int], dict]:
+    """A conferência dos números de todos os documentos das compras da resposta e das que repetem o texto delas."""
+    return conferencias_com_trecho(con, sorted({c["chave_compra"] for compra in compras for c in (compra, *compra["mesmo_texto_em"])}))
+
+
+def _fora_dos_trechos(con: db.Conexao, conferidos: dict[tuple[str, int], dict], trechos: list[dict[str, Any]]) -> dict[str, Any]:
+    return fora_dos_trechos(con, conferidos, {(t["chave_compra"], int(t["sequencial_documento"]), t["pagina"]) for t in trechos})
 
 
 # -------------------------------------------------------------------------------------------------------------------- busca
@@ -619,8 +631,11 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     outras_parecidas = _com_parte_segura_do_tipo(con, [c for c in de_outra if _e_parecida(c, usa_sentido)], tipo)
     compras_da_resposta, partes, repetidas, vistas = _escolher(con, parecidas, tipo, [])
     outras_da_resposta, partes_de_outra, repetidas_de_outra, _ = _escolher(con, outras_parecidas, tipo, vistas)
-    trechos = _trechos(con, partes, pedido, peso, limite)
-    trechos_de_outra = _trechos(con, partes_de_outra, pedido, peso, limite)
+    conferidos, conferidos_de_outra = _conferidos(con, compras_da_resposta), _conferidos(con, outras_da_resposta)
+    trechos = _trechos(con, partes, pedido, peso, limite, conferidos)
+    trechos_de_outra = _trechos(con, partes_de_outra, pedido, peso, limite, conferidos_de_outra)
+    fora = _fora_dos_trechos(con, conferidos, trechos)
+    fora_de_outra = _fora_dos_trechos(con, conferidos_de_outra, trechos_de_outra)
     sentidos = [c["sentido"] for c in de_contagem if c["sentido"] is not None]
     fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
@@ -645,7 +660,9 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
         "compras_parecidas": compras_da_resposta,
         **({"juiz": {"candidatas": candidatas, "primeira_parecida_sem_juiz": primeira_sem_juiz}} if candidatas is not None else {}),
         "trechos": trechos,
-        "outra_esfera": {"aviso": AVISO_DE_OUTRA_ESFERA, "compras_parecidas": outras_da_resposta, "trechos": trechos_de_outra},
+        "numeros_em_duvida_fora_dos_trechos": fora,
+        "outra_esfera": {"aviso": AVISO_DE_OUTRA_ESFERA, "compras_parecidas": outras_da_resposta, "trechos": trechos_de_outra,
+                         "numeros_em_duvida_fora_dos_trechos": fora_de_outra},
         "repetidos": {"partes_juntadas": repetidas + repetidas_de_outra,
                       "compras_juntadas": sum(len(c["mesmo_texto_em"]) for c in compras_da_resposta + outras_da_resposta)},
         # o tempo de cada etapa dentro da função, em milissegundos, para a medida no ar não depender do relógio de quem chama
