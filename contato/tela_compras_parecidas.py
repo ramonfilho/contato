@@ -285,8 +285,10 @@ class _Pagina:
                            "Você pode seguir com uma delas ou procurar em outros órgãos." if tem_de_fora else "")
             fora = self.procura_de_fora("falta_o_documento", False) if tem_de_fora else ""
         elif selecionada is not None and self.tipo not in selecionada["documentos"]:
-            topo += _aviso(f"A compra selecionada não tem {self.documento}.",
+            # o tela.js esconde este aviso quando a pessoa marca outra compra, e a oferta fica
+            aviso = _aviso(f"A compra selecionada não tem {self.documento}.",
                            "Você pode escolher outra da lista" + (" ou procurar em outros órgãos." if tem_de_fora else "."))
+            topo += f'<div data-da-selecionada="{_e(selecionada["chave_compra"])}">{aviso}</div>'
             fora = self.procura_de_fora("falta_o_documento", False) if tem_de_fora else ""
         return f'{topo}{fora}<section aria-labelledby="h-contagem"><h2 id="h-contagem" class="h-mini">As mais parecidas em Contagem</h2>{cartoes}</section>'
 

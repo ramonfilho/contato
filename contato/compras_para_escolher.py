@@ -261,9 +261,9 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
     igual = lambda a, b: base_de_leitura._mesma_compra(a) == base_de_leitura._mesma_compra(b) or mesma_compra(a, b)  # noqa: E731
     lista = [{"chave_compra": k, "objeto": sem_cpf(base[k]["objeto"] or ""),
               "linhas_da_mesma_compra": [k, *(o for o, linha in base.items() if o != k and igual(base[k], linha))]} for k in vista["mostradas"]]
-    compras = _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria)
-    if len(compras) != len(lista):
+    if any(not set(vista["mostradas"]).isdisjoint(c["linhas_da_mesma_compra"][1:]) for c in lista):
         return vazia
+    compras = _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria)
     # o cartão pode ser o de outra publicação da mesma compra, quando o documento da vez mudou
     sugerida = next((c["chave_compra"] for c in compras if vista["sugerida"] in c["linhas_da_mesma_compra"]), None)
     return {"tipo": tipo, "compras": compras, "sugerida": sugerida}

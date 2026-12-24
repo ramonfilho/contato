@@ -651,6 +651,13 @@ def test_trocar_busca_quando_nao_da_para_repetir_a_lista(con, compras, site, usu
     assert len(rele(EDITAL)) == 2 and rele(EDITAL, forma="licitacao") == []          # a dispensa não serve de modelo para a licitação
     with pytest.raises(EventoInvalido):
         rele(forma="outra")
+    antes = con.execute("SELECT chave_origem, objeto, modalidade_nome, numero_da_compra, processo, registro_preco FROM compra_publicada_do_orgao").fetchall()
+    con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Café', modalidade_nome = 'Dispensa', numero_da_compra = '7', processo = '9', registro_preco = 0")
+    assert rele() == []                                                              # duas viraram a mesma compra
+    for l in antes:
+        con.execute("UPDATE compra_publicada_do_orgao SET objeto = %s, modalidade_nome = %s, numero_da_compra = %s, processo = %s, registro_preco = %s "
+                    "WHERE chave_origem = %s", (l["objeto"], l["modalidade_nome"], l["numero_da_compra"], l["processo"], l["registro_preco"], l["chave_origem"]))
+    assert len(rele()) == 2
     con.execute("UPDATE parte_do_documento_da_compra SET vigente = FALSE WHERE chave_compra = %s", (compras["cha"],))
     assert rele() == []                                                              # uma saiu da base
 

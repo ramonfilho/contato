@@ -180,3 +180,18 @@ def test_trocar_mostra_as_mesmas_compras_sem_pedir_busca(pagina, processo):  # n
     playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
     pagina.abrir(processo, "&trocar=1")
     assert _mostradas(pagina.pg.content()) == antes and pagina.cartoes == 3 and not pagina.esperando and len(pagina.buscas) == 1
+
+
+def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, processo, compras):  # noqa: F811
+    pagina.site.juiz(compras["obra"])                                       # a única sem termo de referência
+    pagina.abrir(processo)
+    aviso, cartao = pagina.pg.get_by_text("A compra selecionada não tem termo de referência."), "#lista input[value='{}']"
+    playwright.expect(aviso).to_be_visible()
+    pagina.pg.check(cartao.format(_mostradas(pagina.pg.content())[1]))
+    assert not aviso.is_visible()
+    pagina.pg.check(cartao.format(compras["obra"]))
+    assert aviso.is_visible()
+    pagina.regra = lambda campos: "segura"
+    pagina.procurar("merenda")
+    pagina.passar(21)
+    assert pagina.pg.locator(".lista-antiga").is_visible() and not aviso.is_visible()

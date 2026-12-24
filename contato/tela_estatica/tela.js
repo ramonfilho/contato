@@ -128,7 +128,13 @@
     esperando(true);
     pedir(false);
   }
+  // O aviso de que a selecionada não tem o documento só vale enquanto ela é a marcada.
+  function avisoDaSelecionada() {
+    var aviso = $('#lista [data-da-selecionada]'), marcada = $('#lista input[name="escolha"]:checked');
+    if (aviso) aviso.hidden = !marcada || marcada.value !== aviso.getAttribute('data-da-selecionada');
+  }
   if (espera) {
+    document.addEventListener('change', function (e) { if (e.target.name === 'escolha') avisoDaSelecionada(); });
     var porVir = $('form[data-lista]'), outroTexto = $('form.procurar');
     var trocar = function (pagina, seletor) {
       var novo = $(seletor, pagina), velho = $(seletor);
@@ -148,6 +154,7 @@
         if (!frase) return;
         frase.hidden = false;
         todos('#lista input[name="escolha"]').forEach(function (i) { i.checked = false; });
+        avisoDaSelecionada();
       });
     });
   }
