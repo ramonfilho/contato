@@ -1,7 +1,7 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
 # Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de três pedidos: edital_de_fora.sugerir (o objeto), edital_de_fora.adiantar (as 3 chaves) e
 # edital_de_fora.texto (a chave).
-# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 10
+# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 20
 # primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
 # o texto na mesma resposta (contato/entrega_do_edital_de_fora.py). O adiantar baixa antes do clique e
 # guarda por 1 dia numa pasta do balde de dados.
@@ -26,9 +26,9 @@ variable "busca_de_fora_no_arquivo" {
 }
 
 variable "busca_de_fora_le_20" {
-  description = "O modelo lê as 20 primeiras compras da busca em outros órgãos em vez das 10. Desligada até o julgamento cego e o sim do Ramon (medida de 23/12/2026: compra certa entre as 3 em 36, 36 e 35 de 41 pedidos, contra 33, 35 e 33, por US$ 0,0002 a mais por pedido)."
+  description = "O modelo lê as 20 primeiras compras da busca em outros órgãos em vez das 10. Ligada pela Decisão 206 (23/12/2026), depois do julgamento cego: compra certa entre as 3 em 37, 36 e 36 de 41 pedidos, contra 33, 35 e 33, por US$ 0,0002 a mais por pedido. Em false, volta às 10."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "toque_do_edital_de_fora_ligado" {
