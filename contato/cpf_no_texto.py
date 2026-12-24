@@ -8,6 +8,7 @@ O que acontece:
   sai quando os dígitos verificadores conferem, porque o objeto traz número de elevador, de processo e de emenda com 11 algarismos.
 - nome_sem_cpf, para o nome: o número sai, com a palavra CPF que vier antes. Aqui os dígitos verificadores não contam: na amostra de
   23/12/2026 (1% dos contratos do país), todo número de 11 algarismos em nome vinha logo depois do nome de uma pessoa, até os digitados errado.
+- cpf_com_bolinhas, para o trecho do edital na tela: a regra do objeto, sem mudar o tamanho do texto. O texto guardado não muda.
 - nomes_limpos, para as consultas: os nomes da tabela que mudam, para a busca e a ordem usarem o nome já limpo.
 Saída: o texto sem o CPF. O CNPJ e o começo de CNPJ que abre o nome do microempreendedor ficam.
 Quem usa: a aba de fornecedores, a busca geral, as compras parecidas, a base de leitura, o processo e as leituras por página.
@@ -26,6 +27,7 @@ _FORMA_DE_CPF = re.compile(r"\d{3}\.\d{3}\.\d{3}\D+\d{2}")
 # o filtro do banco, mais largo que a regra: quem decide é nome_sem_cpf
 _TALVEZ = "([0-9][^0-9]{0,3}){10}[0-9]"
 OCULTO = "[CPF oculto]"
+FOLGA = 24   # quem corta um trecho lê estes caracteres a mais de cada lado: o CPF partido pelo corte também é visto inteiro
 
 
 def _digitos_conferem(digitos: str) -> bool:
@@ -36,11 +38,23 @@ def _digitos_conferem(digitos: str) -> bool:
     return True
 
 
+def _e_cpf(achado: str) -> bool:
+    digitos = re.sub(r"\D", "", achado)
+    # todos os algarismos iguais é o espaço em branco do modelo de edital (o CNPJ de zeros), e os verificadores dele conferem
+    return len(set(digitos)) > 1 and (bool(_FORMA_DE_CPF.fullmatch(achado)) or _digitos_conferem(digitos))
+
+
 def sem_cpf(texto: Any) -> Any:
     """O objeto sem CPF. O que não é texto (o objeto nulo) volta como veio."""
     if not isinstance(texto, str):
         return texto
-    return _NO_OBJETO.sub(lambda m: OCULTO if _FORMA_DE_CPF.fullmatch(m.group()) or _digitos_conferem(re.sub(r"\D", "", m.group())) else m.group(), texto)
+    return _NO_OBJETO.sub(lambda m: OCULTO if _e_cpf(m.group()) else m.group(), texto)
+
+
+def cpf_com_bolinhas(texto: str) -> str:
+    """A mesma regra do objeto, com cada algarismo do CPF trocado por uma bolinha. O tamanho do texto não muda, e por isso o lugar da palavra em
+    destaque e o corte do trecho continuam valendo."""
+    return _NO_OBJETO.sub(lambda m: re.sub(r"\d", "•", m.group()) if _e_cpf(m.group()) else m.group(), texto)
 
 
 def nome_sem_cpf(nome: Any) -> Any:

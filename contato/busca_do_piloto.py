@@ -38,7 +38,7 @@ import string
 from typing import Any
 
 from contato import acesso_do_piloto, db, plano_pdf
-from contato.cpf_no_texto import NOME_LIMPO, nome_sem_cpf, nomes_limpos, sem_cpf
+from contato.cpf_no_texto import FOLGA, NOME_LIMPO, cpf_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
 
 LIMITE_POR_GRUPO = 25
 TAMANHO_MINIMO = 2
@@ -183,14 +183,16 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
         regras.append(("\\m" + _com_acentos(padrao) + "[[:alnum:]]*") if padrao else "^")
     brutos = con.execute(
         "SELECT x.chave, x.seq, GREATEST(p.pos - %(antes)s, 1) AS inicio, substr(t.texto, GREATEST(p.pos - %(antes)s, 1), %(total)s) AS janela, "
+        "substr(t.texto, GREATEST(p.pos - %(antes)s - %(folga)s, 1), %(total)s + 2 * %(folga)s) AS com_folga, "
         "length(t.texto) AS tamanho, t.conferencia_dos_numeros AS conferencia FROM unnest(%(chaves)s::text[], %(seqs)s::int[], %(regras)s::text[]) AS x(chave, seq, regra) "
         "JOIN texto_do_documento_da_compra t ON t.chave_compra = x.chave AND t.sequencial_documento = x.seq "
         "CROSS JOIN LATERAL (SELECT regexp_instr(t.texto, x.regra, 1, 1, 0, 'i') AS pos) p",
-        {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
+        {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "folga": FOLGA, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
     saida: dict[tuple[str, int], dict] = {}
     for b in brutos:
         padrao = por_chave[(b["chave"], int(b["seq"]))]
-        limpo = " ".join(b["janela"].split())
+        pula = int(b["inicio"]) - max(int(b["inicio"]) - FOLGA, 1)   # quantos caracteres da folga vieram antes da janela
+        limpo = " ".join(cpf_com_bolinhas(b["com_folga"])[pula:pula + len(b["janela"])].split())
         achou = re.search(r"\b" + padrao + "[a-z0-9]*", _dobrar(limpo)) if padrao else None
         antes = "… " if int(b["inicio"]) > 1 else ""
         depois = " …" if int(b["inicio"]) - 1 + len(b["janela"]) < int(b["tamanho"]) else ""
@@ -207,7 +209,7 @@ def _numeros_em_duvida(conferencia: dict | None, inicio: int, fim: int) -> list[
     paginas = {p["pagina"] for p in (conferencia or {}).get("paginas_conferidas", []) if p["inicio"] < fim and p["fim"] > inicio}
     if not paginas:
         return None
-    return [{"pagina": n["pagina"], "primeira": n["primeira"], "segunda": n["segunda"],
+    return [{"pagina": n["pagina"], "primeira": sem_cpf(n["primeira"]), "segunda": sem_cpf(n["segunda"]),
              "no_trecho": n["inicio"] is not None and n["inicio"] < fim and n["fim"] > inicio}
             for n in conferencia["numeros"] if n["pagina"] in paginas]
 

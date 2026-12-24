@@ -14,6 +14,7 @@ guarda o texto dos editais: só a citação da linha do plano (até 400 caracter
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 from typing import Any
 
@@ -107,6 +108,25 @@ def _cnpj(cnpj: Any) -> str | None:
     return cnpj
 
 
+CREDORES = "pagamentos_a_credor"
+_MARCA_DO_CREDOR = "md5:"
+
+
+def _marca_do_credor(credor: str) -> str:
+    """O nome com CPF não sai nem no cursor: no lugar dele vai a impressão digital do nome como o portal o escreveu."""
+    return _MARCA_DO_CREDOR + hashlib.md5(credor.encode(), usedforsecurity=False).hexdigest()
+
+
+def _credor_do_cursor(con: db.Conexao, marca: list[Any]) -> list[Any]:
+    if not marca[2].startswith(_MARCA_DO_CREDOR):
+        return marca
+    linha = con.execute("SELECT credor FROM pagamento_a_credor WHERE ano = %s AND mes = %s AND md5(credor) = %s",
+                        (marca[0], marca[1], marca[2].removeprefix(_MARCA_DO_CREDOR))).fetchone()
+    if linha is None:
+        raise PedidoInvalido("depois_de aponta um credor que nao esta nesse mes")
+    return [marca[0], marca[1], linha["credor"]]
+
+
 def pagina(con: db.Conexao, conjunto: str, depois_de: Any = None, limite: Any = LIMITE_PADRAO, cnpj: Any = None) -> dict:
     """Uma página do conjunto, em ordem de chave. `cnpj` filtra pelo órgão nos conjuntos que têm essa coluna."""
     if conjunto not in CONJUNTOS:
@@ -114,6 +134,8 @@ def pagina(con: db.Conexao, conjunto: str, depois_de: Any = None, limite: Any = 
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= LIMITE_MAXIMO:
         raise PedidoInvalido(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO}")
     marca, orgao = _cursor(conjunto, depois_de), _cnpj(cnpj)
+    if conjunto == CREDORES and marca is not None:
+        marca = _credor_do_cursor(con, marca)
     definicao = CONJUNTOS[conjunto]
     chave = definicao["chave"]
     prefixo = "i." if conjunto == "itens_do_plano" else ""
@@ -136,10 +158,13 @@ def pagina(con: db.Conexao, conjunto: str, depois_de: Any = None, limite: Any = 
         for campo, limpa in (("objeto", sem_cpf), ("fornecedor", nome_sem_cpf)):
             if campo in registro:
                 registro[campo] = limpa(registro[campo])
+        if conjunto == CREDORES and sem_cpf(registro["credor"]) != registro["credor"]:
+            registro["chave_do_credor"] = _marca_do_credor(registro["credor"])   # dois nomes diferentes nunca viram uma linha só na conta
+            registro["credor"] = sem_cpf(registro["credor"])
         tamanho += len(json.dumps(registro, default=str))
         if saida and tamanho > BYTES_MAXIMOS_DA_RESPOSTA:
             break
         saida.append(registro)
     acabou = len(saida) == len(linhas)
     nomes = [c.split(".")[-1] for c, _ in chave]
-    return {"conjunto": conjunto, "linhas": saida, "proxima": None if acabou else [saida[-1][n] for n in nomes]}
+    return {"conjunto": conjunto, "linhas": saida, "proxima": None if acabou else [saida[-1].get("chave_do_credor", saida[-1][n]) if n == "credor" else saida[-1][n] for n in nomes]}
