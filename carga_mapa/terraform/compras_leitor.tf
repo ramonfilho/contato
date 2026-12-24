@@ -107,6 +107,20 @@ resource "aws_lambda_function" "compras_leitor" {
   depends_on = [aws_cloudwatch_log_group.compras_leitor, aws_iam_role_policy.compras_leitor]
 }
 
+# A AWS não repete a função do leitor (24/12/2026, itens 0.1.14 e 0.1.18). Na rodada das 05:00 de 24/12/2026 o portal dos pagamentos respondeu
+# 500 nos dois meses, e a AWS rodou a mesma leitura mais duas vezes, até as 05:46. O limite vale para a função inteira, e nenhuma rotina dela
+# depende da repetição da AWS:
+# 1- pagamentos.ler tenta cada mês até 3 vezes (contato/pagamentos_do_municipio.py), e a rodada do dia seguinte lê de novo o mês corrente
+#    e o anterior.
+# 2- plano.rotina repete o pedido ao portal federal que falhou por erro passageiro (carga_mapa/rodada.py), e os relógios dela rodam em 3
+#    dias seguidos. O dia seguinte lê o órgão que ficou sem plano conferido no mês, e o PDF das secretarias é lido nos 3 dias.
+# 3- compras.ler, plano.ler e plano.secretarias não têm relógio. Quem chama à mão recebe o erro e chama de novo.
+# O alarme de erro (alerta.tf) avisa na primeira falha.
+resource "aws_lambda_function_event_invoke_config" "compras_leitor_repeticao" {
+  function_name          = aws_lambda_function.compras_leitor.function_name
+  maximum_retry_attempts = 0
+}
+
 # ---------- os relógios (as compras do órgão não têm mais relógio aqui: item 0.1.14, a cópia das 23:50 traz as compras da lista da captação) ----------
 
 resource "aws_scheduler_schedule" "compras_leitor_pagamentos" {

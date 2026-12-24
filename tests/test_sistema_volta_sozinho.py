@@ -33,7 +33,7 @@ def _bloco(corpo):
 def test_a_leitura_que_cai_volta_sozinha_para_o_mesmo_endereco(fora):
     r = tela.handler({**pedido("/busca", sessao=fora), "rawQueryString": "q=caf%C3%A9&x=1"})
     b = _bloco(r["body"])
-    assert r["statusCode"] == 502 and b["volta"] == b["verifica"] == f"{BASE}/busca?q=caf%C3%A9&amp;x=1" and b["fora"] == visual.FORA_DO_AR
+    assert r["statusCode"] == 503 and b["volta"] == b["verifica"] == f"{BASE}/busca?q=caf%C3%A9&amp;x=1" and b["fora"] == visual.FORA_DO_AR
     assert visual.ABRINDO in r["body"] and visual.ENVIO_SEM_CONFIRMACAO not in r["body"] and not PEDE.search(r["body"])
     assert '<noscript><meta http-equiv="refresh"' in r["body"]
 
@@ -47,16 +47,23 @@ def test_o_envio_que_cai_nao_e_refeito_e_leva_ao_que_ficou_gravado(fora, monkeyp
     monkeypatch.setattr(tela, "_envio_do_proprio_site", lambda evento: True)
     r = tela.handler(pedido(rota, "POST", campos, fora))
     b = _bloco(r["body"])
-    assert r["statusCode"] == 502 and (b["volta"], b["verifica"]) == (BASE + volta, BASE + verifica)
+    assert r["statusCode"] == 503 and (b["volta"], b["verifica"]) == (BASE + volta, BASE + verifica)
     assert (visual.ENVIO_SEM_CONFIRMACAO in r["body"]) is envio and not PEDE.search(r["body"])
 
 
 def test_no_ar_responde_so_quando_o_banco_responde(fora, monkeypatch):
-    assert tela.handler(pedido("/no-ar"))["statusCode"] == 502
+    assert tela.handler(pedido("/no-ar"))["statusCode"] == 503
     pedidos = []
     monkeypatch.setattr(tela, "_fonte_do_container", lambda funcao: tela.Fonte(lambda op, a: pedidos.append((op, a)) or {"ping": 1}))
     r = tela.handler(pedido("/no-ar"))
     assert r["statusCode"] == 200 and r["body"] == "ok" and pedidos == [("ping", {})] and r["headers"]["cache-control"] == "no-store"
+
+
+def test_nenhuma_resposta_da_tela_sai_com_502_nem_504():
+    """A Cloudflare pode trocar a resposta 502 ou 504 pela página de erro dela, em inglês. O 503 passa como a tela o escreveu."""
+    fontes = {a.name: re.sub(r"#.*", "", a.read_text(encoding="utf-8")) for a in Path(tela.__file__).parent.glob("*tela*.py")}
+    assert "tela_do_piloto.py" in fontes and "tela_compras_parecidas.py" in fontes
+    assert [nome for nome, texto in fontes.items() if re.search(r"\b50[24]\b", texto)] == []
 
 
 def test_sem_configuracao_o_proprio_navegador_recarrega(monkeypatch):
