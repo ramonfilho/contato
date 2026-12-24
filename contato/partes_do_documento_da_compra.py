@@ -15,17 +15,31 @@ O que acontece:
    minuta de contrato traz dentro dela), a entrada da lista de anexos que o edital traz no fim ("26. ANEXOS" e as linhas abaixo).
    Versão 3: a minuta de contrato abre parte mesmo com numeral de anexo já usado, e o anexo "DO TERMO DE REFERÊNCIA" abre dentro do termo.
 Saída: lista de Parte (tipo, pagina_inicial, pagina_final contadas de 1, título como está no documento, separacao "segura" ou
-"duvidosa" e o motivo da dúvida). É "segura" só quando o título aparece entre as 3 primeiras linhas da página e nada no trecho é
+"duvidosa" e o motivo da dúvida). É "segura" quando o título aparece entre as 3 primeiras linhas da página e nada no trecho é
 estranho. É "duvidosa" quando a parte é não identificada, quando o título está mais abaixo na página, quando o tipo veio de uma frase
 ("O presente Estudo Técnico Preliminar...") e não de um título, quando a parte tem página sem texto (escaneada sem leitura) e quando o
 texto veio sem separação de páginas. Nada aqui chama rede, banco ou modelo: é texto entrando e lista saindo.
+
+Versão 4 (24/12/2026, medida em 871 documentos da base): só a parte segura chega ao redator, e ela errava nos dois sentidos.
+a) A folha de rosto do anexo (o título e até LETRAS_DA_FOLHA_DE_ROSTO letras) saía como termo seguro em 48 compras. Agora é duvidosa.
+b) O fim de uma frase abria parte ("... conforme especificado no item 4 do" e, na página seguinte, "Estudo Técnico Preliminar."), e a
+   citação de um anexo também ("Anexo X deste Edital."). Nenhuma das duas abre mais.
+c) O termo de verdade ficava duvidoso em 146 compras: o timbre empurrava o título para a quarta linha, o termo começava no meio da página
+   depois do fim do edital, ou o anexo do próprio termo vinha logo depois. A dúvida agora cai quando o TEXTO da parte prova o que o título
+   diz: ele trata dos assuntos de um termo (ASSUNTOS, contados de MINIMO_DE_ASSUNTOS em diante) e a numeração começa do 1. No termo e no
+   estudo essa prova só aceita o duvidoso, porque há termo curto que não trata de tudo. No edital ela também recusa, porque a errata e o
+   termo de ratificação trazem o mesmo título dele, que é o número da compra.
+d) A parte que começa no meio da página traz só o texto dela, a partir do título, e o que vem antes fica com a parte anterior. As duas
+   partes têm então a mesma página, uma até o título e a outra a partir dele.
+e) No texto cortado no teto do banco, a última parte é duvidosa, porque o fim dela ficou de fora.
 """
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from contato.porta_do_cpf import corta_sem_cpf
 
@@ -39,7 +53,7 @@ ANEXO = "anexo"
 NAO_IDENTIFICADA = "nao_identificada"
 TIPOS = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ATA_DE_REGISTRO_DE_PRECOS, CONTRATO, ANEXO, NAO_IDENTIFICADA)
 
-VERSAO_DA_REGRA = "3"            # sobe quando uma regra de separação muda: o banco guarda a versão que separou cada documento
+VERSAO_DA_REGRA = "4"            # sobe quando uma regra de separação muda: o banco guarda a versão que separou cada documento
 
 SEGURA = "segura"
 DUVIDOSA = "duvidosa"
@@ -52,6 +66,10 @@ FRACAO_DO_CABECALHO = 0.30       # a linha em 30% ou mais das páginas é cabeç
 MINIMO_DE_PAGINAS_PARA_CABECALHO = 4
 CARACTERES_DE_PAGINA_SEM_TEXTO = 40
 CARACTERES_DE_TEXTO_SEM_PAGINAS = 6000   # texto longo e sem \f: a separação por página não é possível
+# Medido em 24/12/2026 na base inteira: além do cabeçalho, do rodapé e do título, as folhas de rosto têm de 0 a 151 letras, e a menor parte de
+# verdade desses tipos tem 728. O anexo fica de fora, porque existe declaração de três linhas.
+LETRAS_DA_FOLHA_DE_ROSTO = 300
+LETRAS_DO_TIMBRE = 120           # o que pode haver acima do título sem ser texto da parte anterior: o nome do órgão, da secretaria e o endereço
 
 _NUMERAL = r"(?:[ivxlc|]+|\d+|unico)(?:-[a-z])?(?:\.[ivxlc\d]+)*"
 _NUMERAL_MAIUSCULO = r"(?:[IVXLC|]+|\d+|UNICO)(?:-[A-Z])?(?:\.[IVXLC\d]+)*"
@@ -61,6 +79,7 @@ _TERMO = re.compile(r"^(?:termo de referencia|projeto basico)\b")
 _ESTUDO = re.compile(r"^estudo tecnico preliminar\b")
 _MINUTA = re.compile(r"^(?:minuta\s+(?:d[eoa]s?\s+)?(?:termo\s+de\s+)?(?:contrat|credenciament)\w*|minuta\s+contrato|contrato administrativo\s*n)")
 _ATA = re.compile(r"^(?:minuta (?:d[ea]s? )?)?ata de registro de precos?\b")
+_APENSO = re.compile(r"^apenso\s+(?:(?:d[oa]|ao?)\s+)?(?:termo de referencia|projeto basico)\s*[-–—]\s*(?P<resto>estudo tecnico preliminar\b.*)$")
 _FRASE_DE_ABERTURA = re.compile(r"^(?:o )?presente (?P<quem>estudo tecnico preliminar|termo de referencia|projeto basico)\b")
 _EDITAL = re.compile(r"^(?:edital\b|minuta do edital\b|aviso (?:de )?(?:dispensa|contratacao direta|licitacao|edital)\b|processo licitatorio\b|processo de dispensa\b|"
                      r"(?:pregao|concorrencia|dispensa|inexigibilidade|credenciamento|leilao)\b.*\b(?:n[uo]mero|n[o°º.]|\d))")
@@ -75,9 +94,13 @@ class Parte:
     titulo: str | None
     separacao: str   # SEGURA ou DUVIDOSA
     motivo: str | None   # por que a separação é duvidosa (None quando é segura)
+    # A página dividida com a parte vizinha: onde o texto desta começa na primeira página e onde ele acaba na última. None é a página inteira.
+    comeca_em: int | None = None
+    acaba_em: int | None = None
 
     def como_dicionario(self) -> dict:
-        return asdict(self)
+        """Os seis campos que o banco guarda. O corte da página não vai: ele já está no texto que texto_da_parte devolve."""
+        return {c: v for c, v in asdict(self).items() if c not in ("comeca_em", "acaba_em")}
 
 
 @dataclass(frozen=True)
@@ -87,12 +110,27 @@ class _Titulo:
     numeral: str | None
     linha: int           # a posição da linha entre as do topo da página, de 1
     de_frase: bool = False   # o tipo veio de uma frase ("O presente ..."), não de um título
+    dentro_da_linha: int | None = None   # o título está no meio da linha de número este (de 0), depois do logotipo ou do timbre
+
+    @property
+    def lugar(self) -> int:
+        """O índice, a partir de 0, da linha da página em que o título está."""
+        return self.linha - 1 if self.dentro_da_linha is None else self.dentro_da_linha
 
 
+_ACENTOS = re.compile("[\u0300-\u036f]+")          # os acentos do português, depois de separados da letra
+_DEPOIS_DOS_ACENTOS = re.compile("[\u0370-\U0010ffff]")
+
+
+@functools.lru_cache(maxsize=32768)
 def dobra(texto: str) -> str:
-    """Minúscula e sem acento, para casar título com ou sem acento (o OCR perde muito acento)."""
-    sem_acento = unicodedata.normalize("NFD", texto)
-    return "".join(c for c in sem_acento if unicodedata.category(c) != "Mn").lower()
+    """Minúscula e sem acento, para casar título com ou sem acento (o OCR perde muito acento). A mesma linha passa aqui várias vezes."""
+    if texto.isascii():
+        return texto.lower()
+    limpo = _ACENTOS.sub("", unicodedata.normalize("NFD", texto))
+    if _DEPOIS_DOS_ACENTOS.search(limpo):   # sinal de outro alfabeto ou travessão: confere letra por letra
+        limpo = "".join(c for c in limpo if c < "\u0370" or unicodedata.category(c) != "Mn")
+    return limpo.lower()
 
 
 def paginas_do_texto(texto: str) -> list[str]:
@@ -103,13 +141,20 @@ def paginas_do_texto(texto: str) -> list[str]:
     return paginas
 
 
-def _linhas(pagina: str) -> list[str]:
-    linhas = []
+def _linhas_e_lugares(pagina: str) -> tuple[list[str], list[int]]:
+    """As linhas da página, limpas, e a posição de cada uma no texto da página, para cortar a página no título."""
+    linhas, lugares, lugar = [], [], 0
     for bruta in pagina.split("\n"):
-        linha = _PREFIXO_DE_PAGINA.sub("", re.sub(r"\s+", " ", bruta).strip())
+        linha = _PREFIXO_DE_PAGINA.sub("", " ".join(bruta.split()))
         if len(linha) >= 3:
             linhas.append(linha)
-    return linhas
+            lugares.append(lugar)
+        lugar += len(bruta) + 1
+    return linhas, lugares
+
+
+def _linhas(pagina: str) -> list[str]:
+    return _linhas_e_lugares(pagina)[0]
 
 
 def _chave_de_cabecalho(linha: str) -> str:
@@ -146,7 +191,9 @@ def _tipo_do_titulo_do_anexo(resto: str) -> str:
     return ANEXO
 
 
-_ANEXO_NO_MEIO = re.compile(rf"(?P<antes>^.*?)\bANEXO\s*(?P<num>{_NUMERAL_MAIUSCULO})(?![A-Z\d])\s*[-–—:]\s*(?P<resto>\S.*)$")
+_ANEXO_NO_MEIO = re.compile(rf"\bANEXO\s*(?P<num>{_NUMERAL_MAIUSCULO})(?![A-Z\d])\s*[-–—:]\s*(?=\S)")
+_COMECO_DA_PRIMEIRA_SECAO = re.compile(r"\s+1\s*(?:[.)–—-]|\.\s*1\b)\s*.*$")
+VIZINHANCA_DA_LISTA = 120        # letras depois de "ANEXO I - TÍTULO" em que outro anexo citado diz que é lista
 MAXIMO_DE_PALAVRAS_DO_TITULO = 12
 MAXIMO_DE_PALAVRAS_COM_PONTO_FINAL = 5
 TERMINAIS_DE_ITEM_DE_LISTA = (";", ",")
@@ -154,6 +201,51 @@ TERMINAIS_DE_ITEM_DE_LISTA = (";", ",")
 
 _CABECALHO_DE_LISTA_DE_ANEXOS = re.compile(r"^(?:\d+(?:\.\d+)*[.)]?\s*)?(?:(?:d[oa]s?|lista de|relacao de)\s+)?anexos\s*:?$")
 MINIMO_DE_PALAVRAS_DA_FRASE_QUE_ANUNCIA_LISTA = 4
+
+
+_LIGACOES = frozenset(["de", "do", "da", "dos", "das", "o", "a", "os", "as", "com", "ao", "aos", "no", "na", "nos", "nas", "pelo", "pela", "conforme", "segundo", "neste", "nesse", "deste", "desse", "este", "esse", "e", "ou", "em", "por", "para", "seu", "sua", "um", "uma", "que", "se"])
+_DEIXAM_A_FRASE_ABERTA = _LIGACOES | {"nesta", "nessa", "desta", "dessa", "esta", "essa", "constante", "constantes", "presente", "referido", "respectivo", "item", "itens"}
+FRACAO_DE_MAIUSCULAS_DO_TITULO = 0.8
+PALAVRAS_DE_UMA_FRASE = 5
+# O que o topo da página traz antes do título: o órgão, a secretaria, o endereço e as marcas do formulário. Não conta como linha acima do título.
+_TIMBRE = re.compile(r"^\W*(?:(?:prefeitura|municipio|camara|governo|estado|secretaria|subsecretaria|superintendencia|diretoria|departamento|coordenadoria|coordenacao|gerencia|"
+                     r"gabinete|fundo|fundacao|autarquia|ministerio|universidade|instituto|unidade|folha|pagina|completo|simplificado|www|https?|rua|avenida|praca|fone|telefone|tel|cep|e-?mail)\b|av\.)")
+# A citação de um anexo dentro de uma frase: "Anexo X deste Edital", "Anexo XXVI da Portaria de Consolidação nº 2"
+_CITACAO_DE_ANEXO = re.compile(r"^(?:\(|(?:n|d)?est[ea]s?\b|(?:n|d)?ess[ea]s?\b|[nd][oa] presente\b)")
+_ANEXO_DE_NORMA = re.compile(r"^d[oa]s?\s+(?:portaria|instrucao normativa|in\b|lei\b|decreto|resolucao|norma\b)")
+
+
+def _fracao_de_maiusculas(texto: str) -> float:
+    letras = [c for c in texto if c.isalpha()]
+    return sum(c.isupper() for c in letras) / len(letras) if letras else 0.0
+
+
+def _ultima_fora_do_timbre(linhas: list[str]) -> str | None:
+    return next((linha for linha in reversed(linhas) if not _TIMBRE.match(dobra(linha))), None)
+
+
+def _deixa_a_frase_aberta(linha: str | None) -> bool:
+    """A linha acaba em palavra de ligação ("conforme exigido neste", "conforme,"): a frase continua na linha de baixo ou na página seguinte."""
+    palavras = dobra(linha or "").rstrip(" ,").split()
+    return bool(palavras) and palavras[-1] in _DEIXAM_A_FRASE_ABERTA
+
+
+def _e_fim_de_frase(original: str, na_mesma_pagina: str | None, na_pagina_anterior: str | None) -> bool:
+    """O título de tipo que é só o fim de uma frase: "... conforme especificado no item 4 do" e, na linha de baixo ou no topo da página seguinte,
+    "Estudo Técnico Preliminar." O título todo em maiúsculas só perde para uma frase da mesma página: no topo ele é o cabeçalho do formulário, que
+    corta a frase da página anterior no meio, e a leitura por imagem deixa restos do logotipo acima dele."""
+    if _fracao_de_maiusculas(original) < FRACAO_DE_MAIUSCULAS_DO_TITULO:
+        return original.endswith(".") or _deixa_a_frase_aberta(na_mesma_pagina or na_pagina_anterior)
+    return _deixa_a_frase_aberta(na_mesma_pagina) and len(na_mesma_pagina.split()) >= PALAVRAS_DE_UMA_FRASE
+
+
+def _e_citacao_de_anexo(original: str, resto: str, anterior: str | None) -> bool:
+    """O anexo citado no meio de uma frase, que não abre parte: o que é "deste Edital", o que é de uma norma e, depois de uma linha que deixou a
+    frase aberta, o que não tem título próprio em maiúsculas ("... pelo mesmo Responsável Técnico, conforme," e "ANEXO VI.")."""
+    em_maiusculas = _fracao_de_maiusculas(original) >= FRACAO_DE_MAIUSCULAS_DO_TITULO
+    if _ANEXO_DE_NORMA.match(resto) or (_CITACAO_DE_ANEXO.match(resto) and not em_maiusculas):
+        return True
+    return _deixa_a_frase_aberta(anterior) and not (em_maiusculas and re.search(r"[a-z]{3}", resto))
 
 
 def _e_titulo_de_tipo(linha_dobrada: str) -> bool:
@@ -164,13 +256,16 @@ def _e_titulo_de_tipo(linha_dobrada: str) -> bool:
     return "," not in linha_dobrada and not linha_dobrada.endswith(";") and palavras <= MAXIMO_DE_PALAVRAS_DO_TITULO
 
 
-def _titulo_da_linha(linhas: list[str], posicao: int) -> _Titulo | None:
+def _titulo_da_linha(linhas: list[str], posicao: int, fim_da_pagina_anterior: str | None = None) -> _Titulo | None:
     """O título que a linha `posicao` abre, ou None. Linha longa não é título (é frase do corpo do texto)."""
     original = linhas[posicao]
     if len(original) > MAXIMO_DO_TITULO:
         return None
+    acima = _ultima_fora_do_timbre(linhas[:posicao])   # entre a frase e o título pode estar só o timbre da página
     linha = dobra(original)
     casou = _ANEXO.match(linha)
+    if casou and _e_citacao_de_anexo(original, casou["resto"].strip(), acima or fim_da_pagina_anterior):
+        return None
     if casou and posicao > 0 and _CABECALHO_DE_LISTA_DE_ANEXOS.match(dobra(linhas[posicao - 1])):
         return None   # entrada da lista de anexos que o edital traz no fim ("26. ANEXOS" e as linhas abaixo): cita o anexo, não abre parte
     if casou and not casou["resto"].startswith(",") and not original.endswith(TERMINAIS_DE_ITEM_DE_LISTA):   # "ANEXO III, integrante deste Edital," e o item de lista "ANEXO II - X;" são frase
@@ -183,7 +278,10 @@ def _titulo_da_linha(linhas: list[str], posicao: int) -> _Titulo | None:
                 resto = dobra(f"{linhas[posicao + 1]} {linhas[posicao + 2]}").strip()
                 titulo = f"{titulo} {linhas[posicao + 2]}"
         return _Titulo(_tipo_do_titulo_do_anexo(resto), titulo[:MAXIMO_DO_TITULO], casou["num"], posicao + 1)
-    if len(original) <= 100 and _e_titulo_de_tipo(linha):
+    if len(original) <= 100 and _e_titulo_de_tipo(linha) and not _e_fim_de_frase(original, acima, fim_da_pagina_anterior):
+        apenso = _APENSO.match(linha)
+        if apenso:
+            return _Titulo(_tipo_do_titulo_do_anexo(apenso["resto"]), original, None, posicao + 1)
         if _TERMO.match(linha):
             return _Titulo(TERMO_DE_REFERENCIA, original, None, posicao + 1)
         if _ESTUDO.match(linha):
@@ -201,7 +299,7 @@ MAXIMO_DE_PALAVRAS_DO_TITULO_NO_CORPO = 16
 FRACAO_DE_MAIUSCULAS_DO_TITULO_NO_CORPO = 0.9
 
 
-def _titulo_no_corpo(linhas: list[str], posicao: int) -> _Titulo | None:
+def _titulo_no_corpo(linhas: list[str], posicao: int, fim_da_pagina_anterior: str | None = None) -> _Titulo | None:
     """O título que fica no meio ou no pé da página, depois de texto da parte anterior. As regras são mais duras que as do topo, porque
     ali a linha também pode ser frase do corpo: o anexo precisa de separador (ANEXO IV - TÍTULO) e não pode acabar em ponto, vírgula ou
     ponto e vírgula, e o título de TR, estudo, minuta ou ata precisa estar sozinho na linha e todo em maiúsculas."""
@@ -214,10 +312,10 @@ def _titulo_no_corpo(linhas: list[str], posicao: int) -> _Titulo | None:
     if "," in linha or len(linha.split()) > MAXIMO_DE_PALAVRAS_DO_TITULO_NO_CORPO:
         return None
     if _SEPARADOR_DE_ANEXO.match(linha):
-        achado = _titulo_da_linha(linhas, posicao)
+        achado = _titulo_da_linha(linhas, posicao, fim_da_pagina_anterior)
         return achado if achado and achado.numeral is not None else None
-    letras = [c for c in original if c.isalpha()]
-    if letras and len(linha.split()) <= 8 and sum(c.isupper() for c in letras) / len(letras) >= FRACAO_DE_MAIUSCULAS_DO_TITULO_NO_CORPO:
+    if (len(linha.split()) <= 8 and _fracao_de_maiusculas(original) >= FRACAO_DE_MAIUSCULAS_DO_TITULO_NO_CORPO
+            and not _e_fim_de_frase(original, _ultima_fora_do_timbre(linhas[:posicao]), fim_da_pagina_anterior)):
         for modelo, tipo in _TIPOS_DE_TITULO_SOLTO:
             if modelo.match(linha):
                 return _Titulo(tipo, original, None, posicao + 1)
@@ -225,27 +323,31 @@ def _titulo_no_corpo(linhas: list[str], posicao: int) -> _Titulo | None:
 
 
 def _titulo_no_meio_da_linha(linhas: list[str]) -> _Titulo | None:
-    """Leitura por imagem cola o logotipo ao título ("REFEITURA DE (()Transcon CONTAGEM ANEXO I - QUALIFICAÇÃO"). Só vale "ANEXO" em
-    maiúsculas, com numeral e título, nas duas primeiras linhas. O título sai com o tipo certo, e a separação sai duvidosa."""
+    """Leitura por imagem cola o logotipo ao título ("REFEITURA DE (()Transcon CONTAGEM ANEXO I - QUALIFICAÇÃO"), e há PDF que devolve a página
+    inteira numa linha só, com o timbre antes do título. Só vale "ANEXO" em maiúsculas, com numeral e título, nas duas primeiras linhas, e a
+    lista de anexos no fim do edital ("ANEXO I – TERMO DE REFERÊNCIA; 19.2. ANEXO II – MINUTA") não abre. A separação sai duvidosa."""
     for posicao, original in enumerate(linhas[:2]):
-        achou = _ANEXO_NO_MEIO.search(original)
-        if achou and not _ANEXO.match(dobra(original)) and re.search(r"[A-Za-z]", achou["antes"]):   # "15.1 ANEXO I.I" é seção, não ruído
-            resto = dobra(achou["resto"]).strip()
-            return _Titulo(_tipo_do_titulo_do_anexo(resto), original[achou.end("antes"):][:MAXIMO_DO_TITULO], achou["num"].lower(),
-                           LINHAS_QUE_VALEM_SEGURO + 1)
+        if _ANEXO.match(dobra(original)):
+            continue
+        for achou in _ANEXO_NO_MEIO.finditer(original):
+            resto = dobra(original[achou.end():]).strip()
+            if not re.search(r"[A-Za-z]", original[:achou.start()]) or re.search(r"\banexos?\b", resto[:VIZINHANCA_DA_LISTA]):
+                break   # "15.1 ANEXO I.I" é seção, não ruído, e o anexo citado ao lado de outro é a lista do fim do edital
+            titulo = _COMECO_DA_PRIMEIRA_SECAO.sub("", original[achou.start():]) or original[achou.start():]
+            return _Titulo(_tipo_do_titulo_do_anexo(resto), titulo[:MAXIMO_DO_TITULO], achou["num"].lower(), LINHAS_QUE_VALEM_SEGURO + 1, dentro_da_linha=posicao)
     return None
 
 
-_TITULO_SOLTO_NO_MEIO = re.compile(r"\b(?P<titulo>(?:TERMO DE REFER[EÊ]NCIA|PROJETO B[AÁ]SICO|ESTUDO T[EÉ]CNICO PRELIMINAR|MINUTA D[EOA] CONTRATO|"
-                                   r"ATA DE REGISTRO DE PRE[CÇ]OS?)(?: [A-ZÀ-Ý/]+){0,3})\s*$")
-_LIGACOES = frozenset(["de", "do", "da", "dos", "das", "o", "a", "os", "as", "com", "ao", "aos", "no", "na", "nos", "nas", "pelo", "pela", "conforme", "segundo", "neste", "nesse", "deste", "desse", "este", "esse", "e", "ou", "em", "por", "para", "seu", "sua", "um", "uma", "que", "se"])
+_TITULO_SOLTO_NO_MEIO = re.compile(r"\b(?P<titulo>(?:TERMO DE REFER[EÊ]NCIA|PROJETO B[AÁ]SICO|ESTUDO T[EÉ]CNICO PRELIMINAR|MINUTA D[EOA] CONTRATO|ATA DE REGISTRO DE PRE[CÇ]OS?)"
+                                   r"(?:(?: |/)[A-ZÀ-Ý/]+){0,3})(?:\s*\([A-Z?]{2,3}\)?)?(?P<sobra>(?:\s+\S{1,3}){0,4})\s*$")
 MAXIMO_DE_CARACTERES_DO_RUIDO = 40
 
 
 def _titulo_solto_no_meio_da_linha(linhas: list[str]) -> _Titulo | None:
     """Leitura por imagem cola o logotipo ao título ("és CONTAGEM Sus TERMO DE REFERÊNCIA / PROJETO BÁSICO"). Vale o título de tipo, todo em
     maiúsculas, que fecha a linha depois de um ruído curto das três primeiras linhas, quando o ruído não termina em palavra de ligação
-    ("DE ACORDO COM O TERMO DE REFERÊNCIA" é frase). A separação sai duvidosa, porque o título não está no começo da linha."""
+    ("DE ACORDO COM O TERMO DE REFERÊNCIA" é frase). Depois dele podem vir até quatro restos do logotipo, de até duas letras cada um
+    ("PROJETO BÁSICO (a"). A separação sai duvidosa, porque o título não está no começo da linha."""
     for posicao, original in enumerate(linhas[:LINHAS_QUE_VALEM_SEGURO]):
         achou = _TITULO_SOLTO_NO_MEIO.search(original)
         if not achou or achou.start() == 0:
@@ -253,10 +355,12 @@ def _titulo_solto_no_meio_da_linha(linhas: list[str]) -> _Titulo | None:
         antes = original[:achou.start()].strip()
         if not antes or len(antes) > MAXIMO_DE_CARACTERES_DO_RUIDO or dobra(antes.split()[-1]) in _LIGACOES:
             continue
+        if any(sobra in _LIGACOES or sum(c.isalpha() for c in sobra) > 2 for sobra in achou["sobra"].split()):
+            continue   # "TERMO DE REFERÊNCIA e no" é o meio de uma frase
         titulo = achou["titulo"]
         tipo = _titulo_da_linha([titulo], 0)
         if tipo:
-            return _Titulo(tipo.tipo, titulo, None, LINHAS_QUE_VALEM_SEGURO + 1)
+            return _Titulo(tipo.tipo, titulo, None, LINHAS_QUE_VALEM_SEGURO + 1, dentro_da_linha=posicao)
     return None
 
 
@@ -266,31 +370,83 @@ def _e_pagina_de_indice(linhas: list[str]) -> bool:
             or any(_INDICE.match(dobra(l)) for l in topo[:3]))
 
 
+# A abertura de um termo, de um estudo ou de um edital: a seção 1 ou, sem número, a palavra que a nomeia.
+_SECAO_NUMERADA = re.compile(r"^(?:(?P<numero>\d{1,2}(?!\.\d{3})(?:(?:\s*\.\s*\d{1,2})+\b|(?=\s*[.)–—-])))|(?P<solto>\d{1,2})\s+[A-ZÀ-Ý]{4,}|(?P<romano>[IVX]{1,4})\s*[.)–—-]\s)")
+_A_PRIMEIRA = re.compile(r"0?1(?:\s*\.\s*0?[01])*")   # 1, 1.1, 1.1.1: o 1.4.5 já é o meio da seção 1
+_PALAVRA_DE_ABERTURA = re.compile(r"(?:objeto|introducao|informacoes (?:basicas|gerais)|condicoes gerais da contratacao)\b")
+LETRAS_DE_UM_SUBTITULO = 60
+LETRAS_DO_COMECO_DA_LINHA_UNICA = 600
+
+
+def _abre_na_secao_1(linhas: list[str]) -> bool | None:
+    """As linhas trazem o começo do documento? Vale a primeira seção numerada, que tem de ser a 1, ou a palavra que nomeia a abertura. None: nada
+    ali diz. Na página que o PDF devolveu numa linha só, a palavra é procurada no começo dela."""
+    for linha in linhas:
+        casou = _SECAO_NUMERADA.match(linha)
+        if casou:
+            return casou["romano"] == "I" or bool(_A_PRIMEIRA.fullmatch(casou["numero"] or casou["solto"] or ""))
+        dobrada = dobra(linha[:LETRAS_DO_COMECO_DA_LINHA_UNICA])
+        if len(linha) > LETRAS_DO_COMECO_DA_LINHA_UNICA:
+            if re.search(rf"\b{_PALAVRA_DE_ABERTURA.pattern}", dobrada):
+                return True
+        elif re.match(rf"(?:d?[oa]s? )?{_PALAVRA_DE_ABERTURA.pattern}", dobrada) and linha[0].isupper() and (len(linha) <= LETRAS_DE_UM_SUBTITULO or ":" in linha[:LETRAS_DE_UM_SUBTITULO]):
+            return True
+    return None
+
+
+_ABERTURA_DE_DOCUMENTO = re.compile(r"\b1\s*[.)–—-]?\s*(?:d[aeo]s? |identificacao |definicao |descricao )*(?:objeto|condicoes gerais|introducao|identificacao|informacoes)\b")
+
+
+def _abre_como_documento(linhas: list[str]) -> bool:
+    """A seção 1 fala do objeto ou das condições gerais, como no termo e no estudo. A planilha, o requerimento e a lista de especificações que vêm em
+    anexo ao termo também começam do 1, mas não por aí."""
+    return bool(_ABERTURA_DE_DOCUMENTO.search(dobra(" ".join(linhas))[:LETRAS_DO_COMECO_DA_LINHA_UNICA]))
+
+
+def _titulo_depois_da_lista(linhas: list[str]) -> _Titulo | None:
+    """A página que acaba a lista de anexos do edital e, depois das assinaturas, abre o termo ou o estudo. O título é o último anexo da página, está
+    longe da lista e tem a seção 1 ao lado."""
+    anexos = [i for i, l in enumerate(linhas) if _ANEXO.match(dobra(l))]
+    if len(anexos) < 2 or anexos[-1] - anexos[-2] <= LINHAS_DO_TOPO:
+        return None
+    achado = _titulo_no_corpo(linhas, anexos[-1])
+    vizinhas = linhas[anexos[-1] - 1:anexos[-1]] + linhas[anexos[-1] + 1:anexos[-1] + 4]
+    return achado if achado and achado.tipo in (TERMO_DE_REFERENCIA, ESTUDO_TECNICO) and _abre_na_secao_1(vizinhas) else None
+
+
 _ANEXO_DA_PARTE = {TERMO_DE_REFERENCIA: r"(?:termo de referencia|projeto basico)", MINUTA_DE_CONTRATO: r"(?:contrato|termo de credenciamento)",
                    ESTUDO_TECNICO: r"estudo tecnico", ATA_DE_REGISTRO_DE_PRECOS: r"ata\b"}
 
 
+def _dono_do_anexo(titulo: _Titulo | None) -> str | None:
+    """De que parte o anexo é, quando o título diz ("ANEXO I DO TERMO DE REFERÊNCIA - ESPECIFICAÇÃO", "Anexo I do Estudo Técnico Preliminar")."""
+    casou = _ANEXO.match(dobra(titulo.texto)) if titulo and titulo.numeral is not None else None
+    if not casou:
+        return None
+    return next((tipo for tipo, modelo in _ANEXO_DA_PARTE.items() if re.match(rf"^d[oa]s? {modelo}", casou["resto"].strip())), None)
+
+
 def _chave_do_anexo(titulo: _Titulo, aberta: str | None = None) -> str | None:
     """A identidade do anexo, para o numeral que se repete. Em geral é só o numeral: o "ANEXO I" solto que a minuta ou o termo trazem dentro de
-    si é o mesmo "ANEXO I" que já abriu parte. Quando o título diz que o anexo é DA parte aberta ("ANEXO I DO TERMO DE REFERÊNCIA - ESPECIFICAÇÃO"
-    dentro do termo, "ANEXO I DO CONTRATO ADMINISTRATIVO" dentro da minuta), o numeral mais as três primeiras palavras do título o identificam."""
+    si é o mesmo "ANEXO I" que já abriu parte. Quando o título diz de que parte o anexo é ("ANEXO I DO TERMO DE REFERÊNCIA - ESPECIFICAÇÃO"),
+    o numeral mais as três primeiras palavras do título o identificam, e o "ANEXO I" do edital continua livre. Dentro da minuta só vale o
+    anexo dela, porque ali o anexo do termo é citação."""
     if titulo.numeral is None:
         return None
-    casou = _ANEXO.match(dobra(titulo.texto))
-    modelo = _ANEXO_DA_PARTE.get(aberta or "")
-    if casou and modelo and re.match(rf"^d[oa]s? {modelo}", casou["resto"].strip()):
-        return f"{titulo.numeral}|{' '.join(casou['resto'].split()[:3])}"
-    return titulo.numeral
+    dono = _dono_do_anexo(titulo)
+    if dono is None or (aberta == MINUTA_DE_CONTRATO and dono != MINUTA_DE_CONTRATO):
+        return titulo.numeral
+    return f"{titulo.numeral}|{' '.join(_ANEXO.match(dobra(titulo.texto))['resto'].split()[:3])}"
 
 
-def _titulo_da_pagina(linhas: list[str], primeira_pagina: bool) -> _Titulo | None:
+def _titulo_da_pagina(linhas: list[str], primeira_pagina: bool, fim_da_pagina_anterior: str | None = None) -> _Titulo | None:
     """O título que abre uma parte nesta página. Primeiro o das linhas do topo (na primeira página, título explícito de tipo vale mais que
     o de edital), depois o que fica no meio ou no pé da página (a parte começa na página dele, e a separação sai duvidosa)."""
     if _e_pagina_de_indice(linhas):
-        return None   # índice, sumário ou lista de anexos: cita os títulos, não começa nenhum
+        return _titulo_depois_da_lista(linhas)   # índice, sumário ou lista de anexos: cita os títulos, não começa nenhum
     topo = linhas[:LINHAS_DO_TOPO_PAGINA_1 if primeira_pagina else LINHAS_DO_TOPO]
     for posicao in range(len(topo)):
-        achado = _titulo_da_linha(topo, posicao)
+        achado = _titulo_da_linha(topo, posicao, fim_da_pagina_anterior)
         if achado:
             return achado
     achado = _titulo_no_meio_da_linha(topo) or _titulo_solto_no_meio_da_linha(topo)
@@ -305,14 +461,14 @@ def _titulo_da_pagina(linhas: list[str], primeira_pagina: bool) -> _Titulo | Non
             if frase:
                 tipo = ESTUDO_TECNICO if frase["quem"].startswith("estudo") else TERMO_DE_REFERENCIA
                 return _Titulo(tipo, linha[:MAXIMO_DO_TITULO], None, posicao + 1, de_frase=True)
-    return next((t for t in (_titulo_no_corpo(linhas, i) for i in range(len(linhas))) if t), None)
+    return next((t for t in (_titulo_no_corpo(linhas, i, fim_da_pagina_anterior) for i in range(len(linhas))) if t), None)
 
 
-def _titulos_no_corpo(linhas: list[str]) -> list[_Titulo]:
+def _titulos_no_corpo(linhas: list[str], fim_da_pagina_anterior: str | None = None) -> list[_Titulo]:
     """Todas as linhas da página com cara de título (as regras do corpo da página), para conferir o que ficou dentro de uma parte."""
     if _e_pagina_de_indice(linhas):
         return []
-    return [t for t in (_titulo_no_corpo(linhas, i) for i in range(len(linhas))) if t]
+    return [t for t in (_titulo_no_corpo(linhas, i, fim_da_pagina_anterior) for i in range(len(linhas))) if t]
 
 
 _LIXO_DE_FONTE = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\ufffd]|\(cid:\d+\)")
@@ -340,111 +496,277 @@ def _no_pe_da_pagina(linhas: list[str], titulo: _Titulo) -> bool:
     return titulo.linha > LINHAS_QUE_VALEM_SEGURO and titulo.linha > len(linhas) - LINHAS_DO_PE_DA_PAGINA - 1
 
 
-def separar_em_partes(texto: str) -> list[Parte]:
-    """As partes do texto de um arquivo da compra. Texto vazio devolve lista vazia."""
-    paginas = paginas_do_texto(texto)
-    if not texto.strip() or not paginas:
-        return []
-    todas = [_linhas(p) for p in paginas]
-    cabecalhos = _cabecalhos(todas)
-    sem_cabecalho = [[l for l in linhas if _chave_de_cabecalho(l) not in cabecalhos] for linhas in todas]
+# ---------- a prova do texto: o que faz a parte duvidosa valer (versão 4)
 
-    no_corpo = [_titulos_no_corpo(linhas) for linhas in sem_cabecalho]
-    inicios: list[tuple[int, _Titulo | None]] = []   # (índice da página, título) de cada parte
+# Os assuntos de que cada documento trata, um padrão por assunto. Na base de 24/12/2026 o termo duvidoso que é termo trata de 7 a 12 destes 12, o estudo
+# de 11 a 13 destes 13 e o edital de 8 a 12 destes 12. A folha de rosto trata de 0 ou 1, o termo de ratificação que cita o número da compra, de 2 ou 3, e a
+# errata do edital, de 0 a 6. Há 5 termos e estudos curtos de verdade com 0 a 4, e por isso esta prova só recusa edital.
+ASSUNTOS: dict[str, tuple[re.Pattern[str], ...]] = {tipo: tuple(re.compile(rf"\b(?:{a})") for a in assuntos) for tipo, assuntos in {
+    TERMO_DE_REFERENCIA: (
+        r"objeto\b", r"justificativa|fundamentacao|necessidade da contratacao", r"requisitos|especificac", r"(?:obrigac\w+|deveres|responsabilidades) d[aoe]s?\b",
+        r"fiscalizac|gestao do contrato|fiscal do contrato|gestor do contrato", r"pagamento", r"sanc(?:ao|oes)|penalidade|infrac(?:ao|oes) administrativa",
+        r"dotac(?:ao|oes) orcamentaria|adequacao orcamentaria|recursos orcamentarios", r"vigencia|prazo de (?:entrega|execucao)",
+        r"estimativa d[oe] (?:valor|preco)|valor (?:total )?estimado|preco estimado|valor da contratacao|valor global",
+        r"criterios? de (?:selecao|julgamento)|forma de selecao|habilitacao|qualificacao tecnica",
+        r"recebimento (?:provisorio|definitivo|do objeto|dos)|medicao|criterios de aceitacao"),
+    ESTUDO_TECNICO: (
+        r"descricao da necessidade|necessidade da contratacao|problema a ser resolvido", r"requisitos d[ae]",
+        r"levantamento de mercado|alternativas (?:possiveis|de mercado|disponiveis)|solucoes (?:de mercado|existentes)",
+        r"descricao da solucao|solucao como um todo|solucao escolhida", r"estimativas? d[ae]s? quantidades?|quantitativo", r"estimativa d[oe] (?:valor|preco)|valor estimado",
+        r"parcelamento", r"contratac\w+ (?:correlat|interdependente)", r"plano (?:anual )?de contratac|plano anual|pca\b|planejamento (?:da administracao|estrategico)",
+        r"resultados (?:pretendidos|esperados)|beneficios", r"providencias", r"impactos? ambienta|sustentabilidade", r"viabilidade|posicionamento conclusivo"),
+    EDITAL: (
+        r"preambulo|torna publico", r"objeto\b", r"condicoes (?:de|para) participacao|participacao n|poderao participar|impedidos de participar|nao poderao",
+        r"propostas?\b", r"lances?\b|sessao publica", r"habilitacao",
+        r"recursos? administrativ|dos recursos|razoes d[eo] recurso|interpor recurso|intencao de recorrer", r"sanc(?:ao|oes)|penalidade", r"impugna", r"esclarecimentos",
+        r"assinatura do contrato|assinar o contrato|ata de registro|termo de contrato|adjudicac|homologac", r"anexo")}.items()}
+MINIMO_DE_ASSUNTOS = 7
+# As marcas do formulário do termo e do estudo, que às vezes a leitura põe acima do título: são da própria parte.
+_MARCA_DO_FORMULARIO = re.compile(r"\bunidade (?:solicitante|requisitante)\b|\bidentificacao d[oa] (?:termo|estudo|area)\b|^(?:tr|etp|dfd) n")
+TIPOS_COM_CORPO = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ATA_DE_REGISTRO_DE_PRECOS)   # o anexo pode ter três linhas
+_PRIMEIRO_NUMERAL = ("i", "l", "|", "1", "unico")   # o "ANEXO I" dentro do termo, do estudo ou da minuta é o anexo dela mesma ("l" e "|" são o I da leitura por imagem)
+_ESTUDO_ANEXO_AO_TERMO = re.compile(r"termo de referencia\s*[-–—]\s*estudo tecnico preliminar")
+
+
+@dataclass(frozen=True)
+class _Inicio:
+    pagina: int              # o índice da página, de 0
+    titulo: _Titulo | None
+    numeral_repetido: bool = False   # o numeral do anexo já tinha aberto outra parte
+
+
+@dataclass(frozen=True)
+class _Duvida:
+    motivo: str
+    o_texto_resolve: bool = False    # some quando o texto da parte prova o que o título diz
+
+
+def _trata_dos_assuntos(tipo: str, linhas: list[str]) -> bool:
+    texto = dobra(" ".join(linhas))
+    return sum(1 for assunto in ASSUNTOS[tipo] if assunto.search(texto)) >= MINIMO_DE_ASSUNTOS
+
+
+class _Paginas:
+    """As páginas de um documento, com o que a separação lê delas mais de uma vez."""
+
+    def __init__(self, paginas: list[str]) -> None:
+        self.cruas = paginas
+        juntas = [_linhas_e_lugares(p) for p in paginas]
+        self.todas = [linhas for linhas, _ in juntas]
+        self.cabecalhos = _cabecalhos(self.todas)
+        ficam = [[i for i, l in enumerate(linhas) if _chave_de_cabecalho(l) not in self.cabecalhos] for linhas in self.todas]
+        self.linhas = [[linhas[i] for i in quais] for linhas, quais in zip(self.todas, ficam, strict=True)]
+        self.lugares = [[lugares[i] for i in quais] for (_, lugares), quais in zip(juntas, ficam, strict=True)]
+        self.no_corpo = [_titulos_no_corpo(linhas, self.fim_da_anterior(i)) for i, linhas in enumerate(self.linhas)]
+
+    def fim_da_anterior(self, pagina: int) -> str | None:
+        """A última linha da página anterior fora do rodapé, que pode ter deixado uma frase aberta."""
+        return _ultima_fora_do_timbre(self.linhas[pagina - 1]) if pagina > 0 else None
+
+    def no_titulo(self, inicio: _Inicio) -> tuple[list[str], list[str]]:
+        """As linhas da página acima do título e as de baixo, sem as linhas do próprio título."""
+        linhas, titulo = self.linhas[inicio.pagina], inicio.titulo
+        if titulo is None or titulo.lugar >= len(linhas):
+            return [], linhas
+        a_do_titulo = linhas[titulo.lugar]
+        if titulo.dentro_da_linha is not None:
+            return linhas[:titulo.lugar], [r for r in [a_do_titulo.partition(titulo.texto)[2].strip()] if r] + linhas[titulo.lugar + 1:]
+        if not titulo.texto.startswith(a_do_titulo[:MAXIMO_DO_TITULO]):
+            return [], linhas   # o título do documento era o cabeçalho que se repete, e já saiu das linhas
+        abaixo, inteiro = linhas[titulo.lugar + 1:], dobra(titulo.texto)
+        while abaixo and dobra(abaixo[0]) in inteiro:
+            abaixo = abaixo[1:]
+        return linhas[:titulo.lugar], abaixo
+
+    def da_primeira(self, inicio: _Inicio) -> list[str]:
+        """As linhas da primeira página da parte, sem o título: as do corte em diante quando ela é cortada, e todas quando ela é inteira da parte."""
+        acima, abaixo = self.no_titulo(inicio)
+        return acima[_linha_do_corte(self, inicio) or 0:] + abaixo
+
+    def corpo(self, inicio: _Inicio, fim: int, ate: int | None = None) -> list[str]:
+        """As linhas da parte sem cabeçalho, rodapé e título. `ate` é a linha da última página em que começa a parte seguinte."""
+        corpo = self.da_primeira(inicio)
+        for pagina in range(inicio.pagina + 1, fim + 1):
+            corpo = corpo + (self.linhas[pagina] if pagina < fim or ate is None else self.linhas[pagina][:ate])
+        return corpo
+
+    def no_topo(self, inicio: _Inicio) -> bool:
+        """O título está entre as primeiras linhas da página, ou só tem o timbre acima dele."""
+        titulo = inicio.titulo
+        return titulo is not None and titulo.dentro_da_linha is None and (
+            titulo.linha <= LINHAS_QUE_VALEM_SEGURO or _letras(self.no_titulo(inicio)[0]) <= LETRAS_DO_TIMBRE // 2)
+
+    def abre_na_secao_1(self, inicio: _Inicio) -> bool | None:
+        """A parte começa do começo dela? Quando a página do título não diz, vale a seguinte (o título pode estar no pé da página)."""
+        diz = _abre_na_secao_1(self.da_primeira(inicio))
+        if diz is None and inicio.pagina + 1 < len(self.linhas):
+            diz = _abre_na_secao_1(self.linhas[inicio.pagina + 1])
+        return diz
+
+
+def _letras(linhas: list[str]) -> int:
+    """As letras de um trecho, sem as linhas do timbre."""
+    return sum(len(linha) for linha in linhas if not _TIMBRE.match(dobra(linha)))
+
+
+def _linha_do_corte(p: _Paginas, inicio: _Inicio) -> int | None:
+    """A linha do título, quando acima dele há texto da parte anterior: a página é cortada ali. None quando a página é inteira da parte. O subtítulo
+    da seção 1 que a leitura pôs logo acima do título fica com ele. Na folha de rosto o que está acima do "ANEXO I" é o nome do próprio anexo."""
+    if inicio.pagina == 0 or inicio.titulo is None or inicio.titulo.dentro_da_linha is not None:
+        return None
+    acima, abaixo = p.no_titulo(inicio)
+    if any(_MARCA_DO_FORMULARIO.search(dobra(l)) for l in acima) or _letras(acima) <= LETRAS_DO_TIMBRE:
+        return None
+    if not abaixo and _letras(acima) <= LETRAS_DA_FOLHA_DE_ROSTO and all(_fracao_de_maiusculas(l) >= FRACAO_DE_MAIUSCULAS_DO_TITULO for l in acima if not _TIMBRE.match(dobra(l))):
+        return None
+    return inicio.titulo.lugar - (len(acima[-1]) <= LETRAS_DE_UM_SUBTITULO and _abre_na_secao_1(acima[-1:]) is True)
+
+
+def _inicios(p: _Paginas) -> tuple[list[_Inicio], set[tuple[int, str]]]:
+    """Onde cada parte começa, e os títulos já conhecidos de cada página, que não são estranhos dentro de outra parte."""
+    inicios: list[_Inicio] = []
+    cedidos: set[tuple[int, str]] = set()
     aberta: str | None = None
     numerais: dict[str, str] = {}   # chave do anexo -> tipo que ela abriu
     ultimo_tipo_de_parte_principal: str | None = None
-    repetidos: set[int] = set()     # posições de `inicios` cujo numeral de anexo já tinha aberto outra parte
-    for indice, linhas in enumerate(sem_cabecalho):
-        titulo = _titulo_da_pagina(linhas, indice == 0)
-        if indice == 0 and titulo is None and cabecalhos:
-            titulo = _titulo_da_pagina(todas[0], True)   # o título do documento pode ser o próprio cabeçalho que se repete
+    for indice, linhas in enumerate(p.linhas):
+        titulo = _titulo_da_pagina(linhas, indice == 0, p.fim_da_anterior(indice))
+        if indice == 0 and titulo is None and p.cabecalhos:
+            titulo = _titulo_da_pagina(p.todas[0], True)   # o título do documento pode ser o próprio cabeçalho que se repete
         if titulo is None:
             if indice == 0:
-                inicios.append((0, None))
+                inicios.append(_Inicio(0, None))
                 aberta = NAO_IDENTIFICADA
             continue
+        if titulo.tipo == TERMO_DE_REFERENCIA == aberta and _ESTUDO_ANEXO_AO_TERMO.search(dobra(titulo.texto)):
+            titulo = replace(titulo, tipo=ESTUDO_TECNICO)   # "ANEXO ÚNICO TERMO DE REFERÊNCIA - ESTUDO TÉCNICO PRELIMINAR" depois do termo é o estudo
         chave = _chave_do_anexo(titulo, aberta)
-        numeral_repetido = chave is not None and any(k.split("|")[0] == titulo.numeral for k in numerais)
-        if indice > 0 and chave is not None and titulo.tipo != MINUTA_DE_CONTRATO and (
-                chave in numerais or ('|' not in chave and numeral_repetido)):
-            continue   # o mesmo anexo, com o mesmo título, que já abriu parte: é a citação dele dentro da parte aberta (a minuta traz um)
+        repetido = chave is not None and chave in numerais
+        if indice > 0 and repetido and titulo.tipo != MINUTA_DE_CONTRATO and not (
+                aberta == ESTUDO_TECNICO and _SEPARADOR_DE_ANEXO.match(dobra(titulo.texto))):
+            continue   # o mesmo anexo, que já abriu parte: é a citação dele dentro da parte aberta (a minuta traz um). Depois do estudo é anexo novo
+        if (indice > 0 and titulo.numeral is not None and titulo.tipo == aberta and aberta in (TERMO_DE_REFERENCIA, ESTUDO_TECNICO)
+                and not _abre_como_documento(p.no_titulo(_Inicio(indice, titulo))[1])
+                and _letras(p.corpo(inicios[-1], indice - 1)) > LETRAS_DA_FOLHA_DE_ROSTO):
+            continue   # "ANEXO ÚNICO – TERMO DE REFERÊNCIA" depois do termo é o anexo dele (a planilha, o requerimento, a designação de fiscais): fica dentro dele
         if chave is not None:
             numerais[chave] = titulo.tipo
         if indice > 0 and titulo.tipo == aberta and titulo.tipo != ANEXO and titulo.numeral is None:
-            if inicios[-1][0] == indice - 1 and inicios[-1][1] is not None and _no_pe_da_pagina(sem_cabecalho[indice - 1], inicios[-1][1]):
-                inicios[-1] = (indice, titulo)   # o título ficou sozinho no pé da página anterior e a capa do mesmo tipo está nesta: a parte começa aqui
+            ultimo = inicios[-1]
+            if ultimo.pagina == indice - 1 and ultimo.titulo is not None and _no_pe_da_pagina(p.linhas[indice - 1], ultimo.titulo):
+                cedidos.add((ultimo.pagina, ultimo.titulo.texto))
+                inicios[-1] = _Inicio(indice, titulo)   # o título ficou sozinho no pé da página anterior e a capa do mesmo tipo está nesta: a parte começa aqui
             continue   # o mesmo tipo da parte aberta: cabeçalho repetido, não parte nova
         if titulo.tipo != ANEXO:
             if titulo.tipo == ultimo_tipo_de_parte_principal:
                 for velha in [k for k, tipo in numerais.items() if tipo == ANEXO]:
                     del numerais[velha]   # a segunda minuta do arquivo traz de novo os anexos dela, com os mesmos numerais da primeira
             ultimo_tipo_de_parte_principal = titulo.tipo
-        if numeral_repetido:
-            repetidos.add(len(inicios))
-        inicios.append((indice, titulo))
+        inicios.append(_Inicio(indice, titulo, repetido))
         aberta = titulo.tipo
-        for outro in no_corpo[indice]:   # anexo novo na mesma página (o ANEXO VII abre a página e o VIII fecha): outra parte, que divide a página
+        for outro in p.no_corpo[indice]:   # anexo novo na mesma página (o ANEXO VII abre a página e o VIII fecha): outra parte, que divide a página
             if outro.tipo == ANEXO and outro.numeral is not None and _chave_do_anexo(outro, aberta) not in numerais:
                 numerais[_chave_do_anexo(outro, aberta)] = ANEXO
-                inicios.append((indice, outro))
+                inicios.append(_Inicio(indice, outro))
                 aberta = ANEXO
-    if not inicios or inicios[0][0] != 0:
-        inicios.insert(0, (0, None))
+    if not inicios or inicios[0].pagina != 0:
+        inicios.insert(0, _Inicio(0, None))
+    conhecidos = cedidos | {(i.pagina, i.titulo.texto) for i in inicios if i.titulo}
+    return inicios, conhecidos
 
-    abridores = {(indice, titulo.texto) for indice, titulo in inicios if titulo}
+
+def separar_em_partes(texto: str, *, cortado: bool = False) -> list[Parte]:
+    """As partes do texto de um arquivo da compra. Texto vazio devolve lista vazia. `cortado` diz que o texto parou no teto do banco: a última
+    parte fica duvidosa, porque o fim dela não está aqui."""
+    paginas = paginas_do_texto(texto)
+    if not texto.strip() or not paginas:
+        return []
+    p = _Paginas(paginas)
+    inicios, conhecidos = _inicios(p)
+    por_pagina = Counter(i.pagina for i in inicios)
+    cortes = [_linha_do_corte(p, i) if por_pagina[i.pagina] == 1 else None for i in inicios]
     partes = []
-    for ordem, (inicio, titulo) in enumerate(inicios):
-        proximo = inicios[ordem + 1][0] if ordem + 1 < len(inicios) else len(paginas)
-        fim = max(inicio, proximo - 1)
-        divide = proximo == inicio or (ordem > 0 and inicios[ordem - 1][0] == inicio)
-        partes.append(_montar(paginas, inicio, fim, titulo, _titulo_estranho_dentro(no_corpo, inicio, fim, titulo, abridores), divide, ordem in repetidos, ordem + 1 in repetidos))
+    for ordem, inicio in enumerate(inicios):
+        seguinte = inicios[ordem + 1] if ordem + 1 < len(inicios) else None
+        corte, corte_do_fim = cortes[ordem], cortes[ordem + 1] if seguinte else None
+        fim = len(paginas) - 1 if seguinte is None else seguinte.pagina if corte_do_fim is not None else max(inicio.pagina, seguinte.pagina - 1)
+        partes.append(_montar(p, inicio, fim, seguinte, corte_do_fim, conhecidos, divide_pagina=por_pagina[inicio.pagina] > 1,
+                              cortado=cortado and seguinte is None,
+                              comeca_em=None if corte is None else p.lugares[inicio.pagina][corte],
+                              acaba_em=None if corte_do_fim is None else p.lugares[fim][corte_do_fim]))
     return partes
 
 
-def _titulo_estranho_dentro(no_corpo: list[list[_Titulo]], inicio: int, fim: int, titulo: _Titulo | None, abridores: set | None = None) -> str | None:
+def _titulo_estranho_dentro(p: _Paginas, inicio: _Inicio, fim: int, ate: int | None, conhecidos: set[tuple[int, str]]) -> str | None:
     """Uma linha com cara de título dentro da parte (um segundo título na página que a abriu, ou um anexo que não abriu parte porque o numeral
-    se repete) tira a separação de segura. O mesmo tipo que a parte já tem (o cabeçalho "TERMO DE REFERÊNCIA" que se repete) não conta."""
-    tipo = titulo.tipo if titulo else None
-    for indice in range(inicio, fim + 1):
-        for achado in no_corpo[indice]:
-            if titulo and indice == inicio and (titulo.texto.startswith(achado.texto) or achado.texto.startswith(titulo.texto)):
+    se repete) tira a separação de segura. Não conta o mesmo tipo que a parte já tem (o cabeçalho "TERMO DE REFERÊNCIA" que se repete, o título
+    "ANEXO I – TERMO DE REFERÊNCIA" ao lado do título do formulário) nem o primeiro anexo do próprio termo, do próprio estudo ou da própria minuta."""
+    titulo, tipo = inicio.titulo, inicio.titulo.tipo if inicio.titulo else None
+    for indice in range(inicio.pagina, fim + 1):
+        for achado in p.no_corpo[indice]:
+            if titulo and indice == inicio.pagina and (titulo.texto.startswith(achado.texto) or achado.texto.startswith(titulo.texto)):
                 continue   # é o próprio título que abriu a parte
-            if achado.numeral is None and achado.tipo == tipo:
+            if achado.tipo == tipo and tipo != ANEXO or (indice, achado.texto) in conhecidos:
                 continue
-            if abridores and (indice, achado.texto) in abridores:
-                continue   # é o título de outra parte, que abriu na mesma página
+            if tipo in (TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO) and achado.tipo == ANEXO and (
+                    achado.numeral in (*_PRIMEIRO_NUMERAL, titulo.numeral) or _dono_do_anexo(achado) == tipo):
+                continue   # o "ANEXO II" dentro do termo que é o ANEXO II do edital também é dele: o edital não tem dois com o mesmo numeral
+            if ate is not None and indice == fim and achado.lugar >= ate:
+                continue   # já é da parte seguinte, que começa no meio desta página
             return f"há linha com cara de título dentro da parte, na página {indice + 1}: {corta_sem_cpf(achado.texto, 60)}"
     return None
 
 
-def _montar(paginas: list[str], inicio: int, fim: int, titulo: _Titulo | None, titulo_dentro: str | None = None, divide_pagina: bool = False, numeral_repetido: bool = False, fim_incerto: bool = False) -> Parte:
-    motivos = []
-    if fim_incerto:
-        motivos.append("a parte seguinte abriu com um numeral de anexo que já tinha aberto outra parte, então o fim desta é incerto")
-    if numeral_repetido:
-        motivos.append("o numeral do anexo já tinha aberto outra parte")
+def _montar(p: _Paginas, inicio: _Inicio, fim: int, seguinte: _Inicio | None, ate: int | None, conhecidos: set[tuple[int, str]], *, divide_pagina: bool,
+            cortado: bool, comeca_em: int | None, acaba_em: int | None) -> Parte:
+    titulo = inicio.titulo
+    tipo, texto_do_titulo = (titulo.tipo, titulo.texto) if titulo else (NAO_IDENTIFICADA, None)
+    corpo = p.corpo(inicio, fim, ate)
+    # o termo ou o estudo seguinte que abre no meio dele: a primeira página dele não foi reconhecida e está no fim desta parte
+    seguinte_no_meio = bool(seguinte and seguinte.titulo.tipo in (TERMO_DE_REFERENCIA, ESTUDO_TECNICO) and p.abre_na_secao_1(seguinte) is False)
+    duvidas = []
+    if seguinte and seguinte.numeral_repetido and not p.no_topo(seguinte):
+        duvidas.append(_Duvida("a parte seguinte abriu com um numeral de anexo que já tinha aberto outra parte, então o fim desta é incerto", True))
+    if inicio.numeral_repetido:
+        duvidas.append(_Duvida("o numeral do anexo já tinha aberto outra parte", True))
     if divide_pagina:
-        motivos.append("a página de abertura é dividida com outra parte (dois títulos na mesma página)")
-    if titulo_dentro:
-        motivos.append(titulo_dentro)
+        duvidas.append(_Duvida("a página de abertura é dividida com outra parte (dois títulos na mesma página)"))
+    estranho = _titulo_estranho_dentro(p, inicio, fim, ate, conhecidos)
+    if estranho:
+        duvidas.append(_Duvida(estranho))
     if titulo is None:
-        motivos.append("a primeira página não tem título de parte")
-        tipo, texto_do_titulo = NAO_IDENTIFICADA, None
-    else:
-        tipo, texto_do_titulo = titulo.tipo, titulo.texto
-        if titulo.de_frase:
-            motivos.append("o tipo veio de uma frase do texto, não de um título")
-        elif titulo.linha > LINHAS_QUE_VALEM_SEGURO:
-            motivos.append(f"o título está na linha {titulo.linha} da página")
-    sem_texto = [i + 1 for i in range(inicio, fim + 1) if _pagina_sem_texto(paginas[i])]
-    if sem_texto:
-        motivos.append(f"{len(sem_texto)} página(s) sem texto legível (escaneada sem leitura ou fonte sem mapa de caracteres), a primeira é a {sem_texto[0]}")
-    if len(paginas) == 1 and len(paginas[0]) > CARACTERES_DE_TEXTO_SEM_PAGINAS:
-        motivos.append("o texto veio sem separação de páginas")
-    return Parte(tipo, inicio + 1, fim + 1, texto_do_titulo, DUVIDOSA if motivos else SEGURA, "; ".join(motivos) or None)
+        duvidas.append(_Duvida("a primeira página não tem título de parte"))
+    elif titulo.de_frase:
+        duvidas.append(_Duvida("o tipo veio de uma frase do texto, não de um título", True))
+    elif titulo.linha > LINHAS_QUE_VALEM_SEGURO and not (
+            # com só o timbre acima dele, o título está no topo. No edital não basta, porque o termo de ratificação também cita o número da compra ali, e no
+            # formulário escaneado o título se repete em toda página: sem o numeral do anexo, a página tem de trazer a seção 1
+            tipo != EDITAL and p.no_topo(inicio) and not seguinte_no_meio
+            and (titulo.numeral is not None or tipo not in ASSUNTOS or p.abre_na_secao_1(inicio))):
+        duvidas.append(_Duvida(f"o título está na linha {titulo.linha} da página", True))
+    sem_texto = [i + 1 for i in range(inicio.pagina, fim + 1) if _pagina_sem_texto(p.cruas[i])]
+    if sem_texto and not (sem_texto == [fim + 1] and fim > inicio.pagina and tipo in ASSUNTOS):   # a folha em branco do fim não tira texto da parte
+        duvidas.append(_Duvida(f"{len(sem_texto)} página(s) sem texto legível (escaneada sem leitura ou fonte sem mapa de caracteres), a primeira é a {sem_texto[0]}"))
+    elif tipo in TIPOS_COM_CORPO and _letras(corpo) <= LETRAS_DA_FOLHA_DE_ROSTO:
+        duvidas.append(_Duvida(f"a parte é só a folha de rosto: além do título ela tem {_letras(corpo)} letras de texto"))
+    elif tipo == EDITAL and not _trata_dos_assuntos(EDITAL, corpo):   # todo documento da compra cita o número dela, que é o que dá o título de edital
+        duvidas.append(_Duvida("o texto não trata dos assuntos de um edital: pode ser errata, ratificação ou outro documento que cita o número da compra"))
+    if len(p.cruas) == 1 and len(p.cruas[0]) > CARACTERES_DE_TEXTO_SEM_PAGINAS:
+        duvidas.append(_Duvida("o texto veio sem separação de páginas", True))
+    if cortado:
+        duvidas.append(_Duvida("o texto do arquivo foi cortado no teto do banco, e o fim desta parte ficou de fora"))
+    if (duvidas and tipo in ASSUNTOS and all(d.o_texto_resolve for d in duvidas) and not seguinte_no_meio
+            and (tipo == EDITAL or p.abre_na_secao_1(inicio)) and _trata_dos_assuntos(tipo, corpo)):
+        duvidas = []
+    return Parte(tipo, inicio.pagina + 1, fim + 1, texto_do_titulo, DUVIDOSA if duvidas else SEGURA, "; ".join(d.motivo for d in duvidas) or None, comeca_em, acaba_em)
 
 
 def texto_da_parte(texto: str, parte: Parte) -> str:
-    """O texto das páginas da parte (para a IA ler só ela). As páginas voltam separadas por \\f, como entraram."""
-    return "\f".join(paginas_do_texto(texto)[parte.pagina_inicial - 1:parte.pagina_final])
+    """O texto das páginas da parte (para a IA ler só ela). As páginas voltam separadas por \\f, como entraram, e a página dividida com a parte
+    vizinha volta só com o pedaço desta."""
+    paginas = paginas_do_texto(texto)[parte.pagina_inicial - 1:parte.pagina_final]
+    if parte.acaba_em is not None:   # antes do corte do começo: numa parte de uma página só, os dois lugares contam da mesma página inteira
+        paginas[-1] = paginas[-1][:parte.acaba_em]
+    if parte.comeca_em is not None:
+        paginas[0] = paginas[0][parte.comeca_em:]
+    return "\f".join(paginas)
