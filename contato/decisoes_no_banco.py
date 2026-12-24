@@ -45,6 +45,8 @@ SEM_ACENTOS = "aaaaaeeeeiiiiooooouuuucn"
 LIMITE_PADRAO = 20
 LIMITE_MAXIMO = 100
 ORIGENS_DE_MODELO = ("leitura", "modelo", *ORIGENS_DO_MODELO_FORTE)
+PREFIXO_DE_TESTE = "TESTE-"        # a chave da decisão que a prova do par grava e apaga (contato/prova_do_par.py, migração 0047)
+_SEM_TESTE = "left(chave, 6) <> 'TESTE-'"   # toda leitura das decisões tira as de teste
 _DATA = re.compile(r"^\d{4}(-\d{2}-\d{2})?$")
 
 
@@ -169,7 +171,7 @@ def buscar(con: db.Conexao, *, causa: str | None = None, tribunal: str | None = 
         raise BuscaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO}")
     if tribunal and tribunal not in TRIBUNAIS:
         raise BuscaInvalida(f"tribunal tem de ser um destes: {', '.join(TRIBUNAIS)}")
-    onde: list[str] = []
+    onde: list[str] = [_SEM_TESTE]
     valores: list[Any] = []
     if causa:
         onde.append("(causa_id = %s OR %s = ANY(causas))")
@@ -211,8 +213,20 @@ _COLUNAS_DAS_CHAVES = ("tribunal", "numero", "chave", "data", "decisao", "result
 def chaves(con: db.Conexao) -> list[dict]:
     """Só leitura: a chave de cada decisão gravada (tribunal, numero, chave), com a data, a decisão e o resultado. É o que a atualização
     das decisões no leitor da noite (contato/atualizacao_da_noite.py) precisa para saber o que já está guardado, sem o texto inteiro."""
-    linhas = con.execute(f"SELECT {', '.join(_COLUNAS_DAS_CHAVES)} FROM decisao_do_tribunal ORDER BY tribunal, numero, chave").fetchall()
+    linhas = con.execute(f"SELECT {', '.join(_COLUNAS_DAS_CHAVES)} FROM decisao_do_tribunal WHERE {_SEM_TESTE} "
+                         "ORDER BY tribunal, numero, chave").fetchall()
     return [{c: x[c] for c in _COLUNAS_DAS_CHAVES} for x in linhas]
+
+
+def ler_de_teste(con: db.Conexao) -> list[dict]:
+    """Só leitura: as decisões gravadas pela prova do par (chave TESTE-), com todos os campos. Nenhuma outra leitura as devolve."""
+    linhas = con.execute(f"SELECT {', '.join(CAMPOS_DO_ARQUIVO)} FROM decisao_do_tribunal WHERE left(chave, 6) = 'TESTE-' ORDER BY chave").fetchall()
+    return [{c: x[c] for c in CAMPOS_DO_ARQUIVO} for x in linhas]
+
+
+def apagar_de_teste(con: db.Conexao) -> list[str]:
+    """Apaga só as decisões com chave TESTE-, pela função apagar_decisao_de_teste (migração 0047), e devolve as chaves apagadas."""
+    return con.execute("SELECT apagar_decisao_de_teste() AS apagadas").fetchone()["apagadas"]
 
 
 def estado(con: db.Conexao) -> dict:
@@ -221,7 +235,7 @@ def estado(con: db.Conexao) -> dict:
     linhas = con.execute(
         "SELECT tribunal, grupo, (como_causa = ANY(%s)) AS por_modelo, (grupo = 'a_ler' AND resultado LIKE 'sem classe:%%') AS sem_classe, "
         "de_contagem, count(*) AS n, max(carregado_em) AS ultima "
-        "FROM decisao_do_tribunal GROUP BY tribunal, grupo, por_modelo, sem_classe, de_contagem", (list(ORIGENS_DE_MODELO),)).fetchall()
+        f"FROM decisao_do_tribunal WHERE {_SEM_TESTE} GROUP BY tribunal, grupo, por_modelo, sem_classe, de_contagem", (list(ORIGENS_DE_MODELO),)).fetchall()
     por_tribunal: dict[str, dict] = {}
     for x in linhas:
         t = por_tribunal.setdefault(x["tribunal"], {"total": 0, "por_grupo": {}, "com_causa_por_modelo": 0, "com_causa_por_regra": 0,

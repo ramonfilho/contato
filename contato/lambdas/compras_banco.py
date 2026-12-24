@@ -83,6 +83,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    com causa dada por modelo e por regra, as sem classe (os dois modelos discordaram), as que aguardam, as de Contagem e o dia da última carga que mudou linha. Só leitura.
    decisoes.chaves (não recebe campo, só leitura, 22/12/2026): a chave de cada decisão gravada (tribunal, numero, chave), com data, decisao
    e resultado, para a atualização das decisões no leitor da noite (contato/atualizacao_da_noite.py) saber o que já está guardado.
+   decisoes_de_teste.ler e decisoes_de_teste.apagar (23/12/2026, migração 0047, nenhuma recebe campo): leem e apagam só as decisões com chave
+   TESTE-, que a prova do par (contato/prova_do_par.py --grava) grava pela decisoes.gravar. Buscar, estado e chaves nunca devolvem essas linhas.
 9.4- exigencias.contar (item 0.1.5, só leitura, não recebe campo): conta as exigências em vigor da tabela exigencia_do_documento_da_compra, numa
    transação só de leitura, sem devolver texto de exigência. Devolve {"total", "retiradas", "por_tribunal" (TCE-MG, TCU e sem_tribunal, que é a lei
    e os decretos), "por_documento", "por_norma" (lei, decreto, decisao_tce_mg, decisao_tcu)}. A soma de por_tribunal fecha com o total.
@@ -224,7 +226,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "decisoes_de_teste.ler", "decisoes_de_teste.apagar", "exigencias.contar", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -982,6 +984,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "decisoes.chaves":
         _sem_argumentos(op, argumentos)
         return {"decisoes": decisoes_no_banco.chaves(con)}
+    if op == "decisoes_de_teste.ler":
+        _sem_argumentos(op, argumentos)
+        return {"decisoes": decisoes_no_banco.ler_de_teste(con)}
+    if op == "decisoes_de_teste.apagar":
+        _sem_argumentos(op, argumentos)
+        return {"apagadas": decisoes_no_banco.apagar_de_teste(con)}
     if op == "exigencias.contar":
         _sem_argumentos(op, argumentos)
         with leitura_do_piloto.transacao_so_leitura(con):

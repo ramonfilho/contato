@@ -320,6 +320,19 @@ def _aviso_das_edicoes_sem_leitura(faltam: dict[int, str], textos: dict) -> str:
             f"sem limite de noites, até serem lidas ({lista})")
 
 
+def classifica_e_grava(pedir: Pedir, novas: list[dict], chave: str, modo: str, **kwargs) -> tuple[dict, dict | None, list[dict]]:
+    """O caminho de toda decisão nova depois da regra: a classificação e a gravação. Devolve o relatório de cada uma e as linhas que foram
+    ao banco. A prova com gravação (contato/prova_do_par.py --grava) passa por aqui, para provar o mesmo código da noite."""
+    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
+    classificacao = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
+                                                        "sem_classe", "aguardando", "motivos", "custo_usd")}}
+    linhas = da.para_gravar(c["linhas"])
+    if not linhas:
+        return classificacao, None, []
+    respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
+    return classificacao, {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}, linhas
+
+
 def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.Cliente, abre_csv=None, modo: str,
                       chave_do_modelo: Callable[[], str], abre_modelo=None, limite_s: float = da.LIMITE_S,
                       recusa_do_diario_sem_alarme: bool = False, sonda: Callable[[], list[dict]] | None = None) -> dict:
@@ -381,13 +394,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     if modo == "regra_e_par" and any(classificador.precisa_do_modelo(x) for x in novas):
         chave = chave_do_modelo()
     kwargs = {} if abre_modelo is None else {"abre": abre_modelo}
-    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
-    rel["classificacao"] = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
-                                                                "sem_classe", "aguardando", "motivos", "custo_usd")}}
-    linhas = da.para_gravar(c["linhas"])
-    if linhas:
-        respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
-        rel["gravacao"] = {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}
+    rel["classificacao"], rel["gravacao"], _ = classifica_e_grava(pedir, novas, chave, modo, **kwargs)
     # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco. O dia anda mesmo com edição faltando,
     # porque ela tem o próprio lugar na lista das que faltaram
     if rel["tce_mg"] and "erro" not in rel["tce_mg"]:
