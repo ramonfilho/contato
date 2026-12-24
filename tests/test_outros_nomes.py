@@ -75,6 +75,21 @@ def test_a_falha_ou_a_demora_dos_nomes_nao_derruba_a_busca(monkeypatch):
     assert [numero_de(c) for c in r["prova"]["primeiras"]] == [1, 2, 4]
 
 
+def test_a_busca_de_um_nome_que_trava_fica_de_fora(monkeypatch):
+    solta = threading.Event()
+    monkeypatch.setattr(entrega, "TEMPO_DAS_BUSCAS_DOS_NOMES_S", 0.2)
+
+    def buscar(objeto, registro):
+        if objeto == "nome a":
+            solta.wait(5)
+        return BUSCAS[objeto]
+    try:
+        r = sugerir(monkeypatch, lambda objeto: {"nomes": ["nome a", "nome b"], "custo_usd": 0.0}, buscar=buscar)
+        assert [numero_de(c) for c in r["prova"]["primeiras"]] == [1, 2, 4] and not solta.is_set()
+    finally:
+        solta.set()
+
+
 def test_os_nomes_saem_junto_com_a_primeira_busca(monkeypatch):
     juntos = threading.Barrier(2, timeout=5)      # só passa quando os dois estão rodando ao mesmo tempo
 

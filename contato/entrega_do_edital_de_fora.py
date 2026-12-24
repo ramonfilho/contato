@@ -52,7 +52,7 @@ import sys
 import time
 import urllib.error
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,7 @@ VARIAVEL_RESERVA, LUGARES_DA_NOTA = "CONTATO_ENTREGA_RESERVA_8", 8
 # A busca também com 3 a 5 outros nomes do pedido, escritos pelo modelo (contato/outros_nomes.py, Decisão 219). Desligada até o julgamento cego.
 VARIAVEL_OUTROS_NOMES = "CONTATO_ENTREGA_OUTROS_NOMES"
 TEMPO_DOS_NOMES_S = 2.5           # contado do começo do pedido: passou disso, a busca segue só com o pedido original
+TEMPO_DAS_BUSCAS_DOS_NOMES_S = 2.5   # as buscas dos nomes, todas juntas: a que não acabou fica de fora, para sobrar tempo ao modelo
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
@@ -380,8 +381,11 @@ def _com_os_outros_nomes(achadas: list[dict[str, Any]], pedido_dos_nomes: Future
             return []
     if not r["nomes"]:
         return achadas, r
-    with ThreadPoolExecutor(len(r["nomes"])) as fila:
-        return outros_nomes.juntar(achadas, list(fila.map(busca_do_nome, r["nomes"]))), r
+    fila = ThreadPoolExecutor(len(r["nomes"]))
+    buscas = [fila.submit(busca_do_nome, nome) for nome in r["nomes"]]
+    prontas, _ = wait(buscas, timeout=TEMPO_DAS_BUSCAS_DOS_NOMES_S)
+    fila.shutdown(wait=False)
+    return outros_nomes.juntar(achadas, [b.result() for b in buscas if b in prontas]), r
 
 
 def _confere_o_documento(documento: Any) -> None:
