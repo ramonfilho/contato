@@ -156,6 +156,20 @@ def test_por_maioria_vale_o_que_duas_das_tres_sustentam(votos, qual, compra, mon
     assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 3 são cobradas, mesmo a que não foi esperada
 
 
+@pytest.mark.parametrize(("votos", "compra"), [
+    (("parecida 3", "igual 2", "parecida 1"), "b"),        # o voto de igual vem antes dos de parecida
+    (("igual 3", "parecida 1", "igual 2"), "b"),           # dois votos de igual em compras diferentes: a primeira da lista
+    (("parecida 3", "parecida 2", "parecida 1"), "a"),     # nenhum igual: a primeira da lista
+    (("igual 1", "parecida 3", "parecida 3"), "c"),        # a mais citada continua valendo
+])
+def test_no_empate_vale_o_igual_e_depois_a_ordem_da_busca(votos, compra, monkeypatch):
+    """A ordem de chegada das respostas não decide mais nada."""
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
+    for ordem in (votos, votos[::-1]):
+        r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*map(_ficha, ordem)))
+        assert (r["veredito"], r["parecida"]) == ("parecida", compra)
+
+
 @pytest.mark.parametrize(("votos", "numero"), [
     (("1", "nenhuma", "1"), 1), (("nenhuma", "2", "nenhuma"), None), (("3", "1", "nenhuma"), 1), (("3", "2", "3"), 3), (("3", "2", "1"), 1),
     (("2", FORA, "2"), 2), (("2", FORA, FORA), 2), (("nenhuma", FORA, "2"), None)])
@@ -303,6 +317,25 @@ REPUBLICADA = [  # as três linhas da compra 8 da Saúde no portal (22/12/2026),
     _linha("x-000201", 0.94, "8", "40", MOTOBOY, cnpj="11111111000111"),  # outro órgão: outra compra
     _linha("x-000300", 0.10, "1", "1/2026", "Aquisição de café"),
 ]
+
+
+@pytest.mark.parametrize(("texto", "fica"), [
+    ("[Portal de Compras Públicas] - A Prefeitura torna pública a abertura do Processo número 7/2024. O objeto da presente licitação é: Aquisição de cadeiras para as escolas",
+     "Aquisição de cadeiras para as escolas"),
+    ("CONCORRÊNCIA ELETRÔNICA N. 008/2026 PROCESSO N. 054/2026 OBJETO IMPLANTAÇÃO DA PISTA DE CAMINHADA", "IMPLANTAÇÃO DA PISTA DE CAMINHADA"),
+    ("Objeto: Aquisição de aparelho de audiometria", "Aquisição de aparelho de audiometria"),
+    # sem preâmbulo antes do marcador, com pouco texto depois ou sem marcador, nada sai
+    ("Contratação de curso para os auditores fiscais. O objeto consiste na realização de turmas", None),
+    ("ATA DO PE Nº. 067/2024 REFERENTE AO ITEM 03 - VEÍCULO COM ACESSIBILIDADE, CUJO OBJETO CONSISTE NA AQUISIÇÃO DE VEÍCULOS", None),
+    ("Torna público o processo n. 5/2024. OBJETO: café", None), ("Aquisição de café torrado", None), ("", None)])
+def test_o_preambulo_do_edital_sai_antes_do_corte(texto, fica):
+    assert base_de_leitura.sem_preambulo(texto) == (texto if fica is None else fica)
+
+
+def test_o_juiz_le_o_que_a_compra_comprou_e_nao_o_preambulo():
+    preambulo = "A Prefeitura torna pública a abertura do Processo número 7/2024, " + "regido pela Lei Federal, " * 20
+    [c] = base_de_leitura._candidatas_do_juiz([_linha("x-1", 1.0, "1", "7/2024", f"{preambulo}. OBJETO: Aquisição de cadeiras escolares, CPF 111.444.777-35")], com_vetor=False)
+    assert c["objeto"] == "Aquisição de cadeiras escolares, CPF [CPF oculto]"
 
 
 def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):

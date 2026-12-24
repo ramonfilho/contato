@@ -15,7 +15,7 @@ import pytest
 
 from contato import acesso_do_piloto as acesso
 from contato import compras_para_escolher as escolher
-from contato import db, formas_do_documento, nuvem, vetor_de_sentido
+from contato import base_de_leitura, db, formas_do_documento, nuvem, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -228,13 +228,53 @@ def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documen
 def test_a_compra_que_e_so_parecida_nao_conta_como_repetida():
     base = {"cnpj_orgao": "1", "processo": "189", "numero_da_compra": "59", "modalidade_nome": "Pregão - Eletrônico", "registro_preco": 1,
             "objeto": "[Portal de Compras Públicas] - Aquisição de seringa hipodérmica 1 ml para insulina, com agulha, para a rede do município, lote 1"}
-    igual = lambda **m: escolher.mesma_compra(base, {**base, **m})  # noqa: E731
+    igual = lambda **m: base_de_leitura.mesma_compra(base, {**base, **m})  # noqa: E731
     assert igual(processo="0189/2025", numero_da_compra="059-Republicação") and igual(objeto=base["objeto"][31:].upper().replace("HIPODÉRMICA 1", "HIPODERMICA1"))
-    assert not escolher.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
+    assert not base_de_leitura.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
     for troca in ({"cnpj_orgao": "2"}, {"processo": "190"}, {"numero_da_compra": "60"}, {"modalidade_nome": "Dispensa"}, {"registro_preco": 0},
-                  {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": base["objeto"].replace("insulina", "vacinação")}, {"objeto": None}):
+                  {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": "Aquisição de cadeiras para a rede do município, lote 1"},
+                  {"objeto": base["objeto"].replace("lote 1", "item 3")}, {"objeto": None}):
         assert not igual(**troca), troca
-    assert not escolher.mesma_compra({**base, "processo": None}, {**base, "processo": None})
+    assert not base_de_leitura.mesma_compra({**base, "processo": None}, {**base, "processo": None})
+
+
+def test_a_republicacao_com_o_objeto_reescrito_e_a_mesma_compra_e_o_ano_distante_separa():
+    a = {"cnpj_orgao": "1", "processo": "100", "numero_da_compra": "17", "modalidade_nome": "Dispensa", "registro_preco": 0, "ano_da_compra": 2024,
+         "objeto": "[Portal de Compras Públicas] - Aquisição de 06 (seis) toldos retráteis para atender ordens judiciais da Secretaria Municipal de Saúde"}
+    mesma = lambda **m: base_de_leitura.mesma_compra(a, {**a, **m})  # noqa: E731
+    reescrito = "Aquisição de 05 toldos retráteis / cobertura para atendimento de ordem judicial."
+    assert mesma(objeto=reescrito, processo="100/2024") and mesma(objeto=reescrito, ano_da_compra=2025)
+    assert mesma(objeto=f"A Prefeitura torna pública a abertura do Processo número 100/2024, regido pela Lei 14.133/2021. O objeto da presente licitação é: {reescrito}")
+    assert not mesma(ano_da_compra=2026) and not mesma(objeto="Aquisição de licença de software para a Secretaria Municipal de Saúde")
+
+
+def test_a_repetida_nao_ocupa_vaga_entre_as_20_e_a_publicacao_sem_lote_nao_liga_dois_lotes(con, usuarios):
+    objeto = "Aquisição de café torrado e moído para as escolas"
+    chaves = [_compra(con, n, objeto + mais, tipos=(TR,)) for n, mais in ((1, ""), (2, ", conforme o edital e seus anexos"), (3, " da rede"))]
+    for chave in chaves:
+        _republicada(con, chave)
+    for n, nome in enumerate("abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem".split(), 4):
+        _compra(con, n, f"Aquisição de café e {nome}", tipos=(TR,))
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
+    assert len(lista) == 20 and lista[0]["publicacoes"] == 3 and set(lista[0]["linhas_da_mesma_compra"]) == set(chaves)
+    for chave, lote in zip(chaves, ("", ", lote 1", ", lote 02"), strict=True):
+        con.execute("UPDATE compra_publicada_do_orgao SET objeto = %s WHERE chave_origem = %s", (objeto + lote, chave))
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
+    assert not any(set(chaves[1:]) <= set(c["linhas_da_mesma_compra"]) for c in lista) and sorted(c["publicacoes"] for c in lista)[-2:] == [1, 2]
+
+
+def test_a_escolha_mostra_o_objeto_inteiro_sem_cpf(con, usuarios, processo, site):
+    """A cópia da escolha tem até 400 caracteres, e o CPF cortado ao meio nela não pode aparecer."""
+    comeco = "Aquisição de café torrado e moído para " + "as escolas da rede municipal, " * 12
+    objeto = comeco[:392] + " 111.444.777-35 e entrega no FIM DO OBJETO"
+    chave = _compra(con, 1, objeto)
+    _gravar(con, usuarios["saude"], processo, TR, chave)
+    guardado = con.execute("SELECT objeto FROM escolha_da_compra_parecida").fetchone()["objeto"]
+    assert len(guardado) == 400 and "111" not in guardado
+    lido = escolher.modelo(con, usuarios["saude"], processo, tipo=TR)["escolha"]["objeto"]
+    assert lido == objeto.replace("111.444.777-35", "[CPF oculto]")
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "FIM DO OBJETO" in corpo and "[CPF oculto]" in corpo and "111.444" not in corpo
 
 
 # ---------- as três regras da escolha ----------

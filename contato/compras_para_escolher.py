@@ -27,8 +27,6 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
-from difflib import SequenceMatcher
 from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
@@ -42,7 +40,6 @@ TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento n
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
 CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
-OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
 # o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
 UNIDADE_SEM_SECRETARIA = re.compile(r"(unidade unica|(prefeitura( municipal)?|municipio)( de contagem)?( mg)?)?")
@@ -103,42 +100,16 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
         tem = True   # edital_de_fora.texto busca qualquer um dos três no portal, e só na hora se sabe se o órgão publicou
     else:
         tem = any(tipo in d for d in _documentos(con, vigente["linhas_da_mesma_compra"]).values())
-        if tem and forma is not None and vigente["tipo"] != tipo:
-            compra = con.execute("SELECT modalidade_nome FROM compra_publicada_do_orgao WHERE chave_origem = %s", (vigente["chave_compra"],)).fetchone()
-            tem = compra is None or formas_do_documento.serve(tipo, forma, compra["modalidade_nome"])
+        compra = con.execute("SELECT objeto, modalidade_nome FROM compra_publicada_do_orgao WHERE chave_origem = %s", (vigente["chave_compra"],)).fetchone()
+        if compra is not None:
+            # a cópia da escolha tem até 400 caracteres. A tela e o redator leem o objeto inteiro da base
+            vigente = {**vigente, "objeto": sem_cpf(compra["objeto"])}
+            if tem and forma is not None and vigente["tipo"] != tipo:
+                tem = formas_do_documento.serve(tipo, forma, compra["modalidade_nome"])
     # quem escolheu com este mesmo documento na tela já viu o aviso de que ele falta: não se pergunta outra vez
     if tem or vigente["tipo"] == tipo:
         return {"situacao": "escolhida", "motivo": None, "escolha": vigente, "tem_o_documento": tem}
     return {"situacao": "perguntar", "motivo": "falta_o_documento", "escolha": vigente, "tem_o_documento": False}
-
-
-def _objeto_corrido(texto: str | None) -> str:
-    """As letras e os algarismos do objeto, sem a etiqueta do portal, acento, caixa, espaço nem pontuação."""
-    limpo = base_de_leitura._ETIQUETA_DO_OBJETO.sub("", texto or "")
-    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", limpo) if not unicodedata.combining(c))
-    return "".join(re.findall(r"[a-z0-9]", sem_acento.lower()))
-
-
-def _ano_do_processo(processo: str | None) -> str | None:
-    achado = re.search(r"/\s*(\d{4})\s*$", processo or "")
-    return achado[1] if achado else None
-
-
-def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """A mesma compra publicada duas vezes no portal: mesmo órgão, mesmo número de processo e de compra (sem zero à esquerda nem sufixo), mesma
-    modalidade, mesmo registro de preços e mesmo objeto. O ano da compra não entra, porque a republicação de janeiro sai com o ano novo, e o
-    ano escrito no processo só separa quando os dois o trazem. O objeto é o mesmo com OBJETO_IGUAL das letras iguais e os mesmos algarismos, na mesma
-    ordem (o lote 1 e o lote 2 são compras diferentes). Sem processo ou sem número não se junta nada."""
-    numero = base_de_leitura._numero_sem_enfeite
-    for campo in ("processo", "numero_da_compra"):
-        if not numero(a[campo]) or numero(a[campo]) != numero(b[campo]):
-            return False
-    if any(a[k] != b[k] for k in ("cnpj_orgao", "modalidade_nome", "registro_preco")):
-        return False
-    anos = {_ano_do_processo(a["processo"]), _ano_do_processo(b["processo"])} - {None}
-    x, y = _objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"])
-    return (len(anos) < 2 and bool(x) and re.findall(r"\d", x) == re.findall(r"\d", y)
-            and (x == y or SequenceMatcher(None, x, y, autojunk=False).ratio() >= OBJETO_IGUAL))
 
 
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
@@ -202,16 +173,8 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
         (TAMANHO_DO_COMECO + FOLGA, linhas, SEGURA, tipo)).fetchall()}
-    # a busca já juntou as linhas de mesmo ano e mesmo objeto. Aqui a republicação com outro ano ou com o objeto redigitado entra na primeira dela.
-    juntas: list[dict[str, Any]] = []
-    for c in lista:
-        igual = next((j for j in juntas if mesma_compra(ficha[j["chave_compra"]], ficha[c["chave_compra"]])), None)
-        if igual is None:
-            juntas.append(dict(c))
-        else:
-            igual["linhas_da_mesma_compra"] = igual["linhas_da_mesma_compra"] + c["linhas_da_mesma_compra"]
     saida = []
-    for c in juntas:
+    for c in lista:      # a busca já juntou as publicações da mesma compra (base_de_leitura.mesma_compra)
         # o cartão é o da publicação que tem o documento da vez, e o da primeira na busca quando nenhuma tem
         com_documento = [k for k in c["linhas_da_mesma_compra"] if tipo in documentos.get(k, {})]
         if com_documento and c["chave_compra"] not in com_documento:
@@ -262,7 +225,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
-             (objeto or "")[:400] or None, (orgao or "")[:200] or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
+             (sem_cpf(objeto) or "")[:400] or None, (orgao or "")[:200] or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 

@@ -64,6 +64,8 @@ Processamento:
    outra linha, com o mesmo órgão, ano, número, processo e objeto (a compra 8 da Saúde, processo 40, está em 000037, 000105 "008-
    Republicação" e 000159, que só perde a etiqueta "[Portal de Compras Públicas] -" do objeto). Essas linhas viram uma candidata só, a
    primeira delas na ordem da busca, e a candidata leva em `linhas_da_mesma_compra` as chaves de todas, para a resposta apontar a compra.
+   Desde 24/12/2026 a republicação com o objeto reescrito também é a mesma compra (mesma_compra), e o objeto que o juiz lê começa depois do
+   preâmbulo do edital (sem_preambulo), antes do corte.
 11- Os números em dúvida (23/12/2026, Decisão 190): cada trecho de página escaneada leva os da página dele. Os das outras páginas das
    mesmas compras (parte duvidosa, de outro tipo, repetida ou além do limite) saem em `numeros_em_duvida_fora_dos_trechos`, por página, com
    o tipo e a separação da parte e o pedaço de texto em volta do número. O texto dessas partes continua fora da base (regra 7).
@@ -286,7 +288,7 @@ def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
     verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
     linhas = con.execute(
         "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.processo, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
-        "c.origem, c.municipio, c.uf, c.modalidade_nome, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
+        "c.origem, c.municipio, c.uf, c.modalidade_nome, c.registro_preco, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
         "coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
         "FROM compra_publicada_do_orgao c "
         "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
@@ -489,31 +491,106 @@ def _numero_sem_enfeite(valor: Any) -> str:
     return achado.group(1) if achado else texto
 
 
-def _mesma_compra(compra: dict[str, Any]) -> tuple:
-    """A identidade da compra para o juiz (regra 10): órgão, ano, número, processo e objeto, sem os enfeites da republicação."""
-    objeto = _ETIQUETA_DO_OBJETO.sub("", " ".join((compra.get("objeto") or "").split()).casefold())
-    return (compra.get("cnpj_orgao"), compra.get("ano_da_compra"), _numero_sem_enfeite(compra.get("numero_da_compra")),
-            _numero_sem_enfeite(compra.get("processo")), objeto)
+# O preâmbulo do edital que o órgão publica no lugar do objeto: "A Prefeitura torna pública a abertura do Processo número 061/2024 [...]. O objeto da
+# presente licitação é: Contratação de [...]", ou "CONCORRÊNCIA ELETRÔNICA N. 008/2026 PROCESSO N. 054/2026 OBJETO IMPLANTAÇÃO DA PISTA [...]".
+_SINAL_DE_PREAMBULO = re.compile(r"\btorna(?:-se)? p[úu]blic|\bpre[âa]mbulo\b|\b(?:processo|edital|preg[ãa]o|concorr[êe]ncia|dispensa|chamada p[úu]blica)\b[^.;:]{0,40}?"
+                                 r"\bn(?:[º°.o]|[úu]mero)", re.IGNORECASE)
+_MARCADOR_DO_OBJETO = re.compile(
+    r"\bobjeto\s*:\s*"
+    r"|(?<!cujo )(?<!cujo o )(?-i:\bOBJETO\s+(?=[A-ZÀ-Ú]{4}))"
+    r"|\bobjeto\s+d[aoe]\w*\s+[^.;:]{0,60}?\b(?:é|s[ãa]o)\b\s*:?\s*"
+    r"|\b(?:constitui|tem|tendo)\s+(?:por\s+|como\s+)?objeto\s+(?:d[aoe]\w*\s+(?:presente\s+)?\w+\s+)?", re.IGNORECASE)
+MINIMO_DEPOIS_DO_PREAMBULO = 20          # com menos caracteres que isso depois do marcador, o texto fica inteiro
+# A republicação costuma reescrever o objeto ou trazer o preâmbulo junto. Conferido par a par nas 891 compras de 24/12/2026, entre as de mesmo órgão,
+# processo, número e modalidade: as republicações têm de 0,69 para cima, e as compras de outro assunto, até 0,16. Dois pares em dúvida (0,50 e 0,52) ficam separados.
+PALAVRAS_EM_COMUM = 0.6
+LETRAS_DO_RADICAL = 5                    # "judicial" e "judiciais", "atender" e "atendimento" contam como a mesma palavra
+_LOTE_OU_ITEM = re.compile(r"\b(?:lotes?|item|itens)\s+(?:n[º°.o]*\s*)?((?:\d+|[ivx]+)\b(?:\s*(?:,|e)\s*(?:\d+|[ivx]+)\b)*)")
+# As palavras que quase todo objeto traz e que não dizem o que se comprou: sem isto, cadeira e seringa "para a rede do município" passam de 60%.
+_SEM_ASSUNTO = frozenset(p[:LETRAS_DO_RADICAL] for p in (
+    "para com por que dos das nos nas aos uma pelo pela seu sua seus suas aquisicao contratacao empresa pessoa juridica especializada prestacao servicos "
+    "fornecimento registro precos futura eventual objeto lote item atender atendimento demanda necessidades secretaria municipal municipio prefeitura rede "
+    "conforme condicoes quantidades exigencias especificacoes estabelecidas edital anexos termo referencia").split())
+
+
+def sem_preambulo(texto: str) -> str:
+    """O texto a partir do que a compra comprou. Só corta quando há marcador do objeto e o que vem antes dele é nada, a etiqueta do portal ou um
+    preâmbulo (torna público, número do processo ou do edital). O texto que fala em objeto no meio da descrição fica inteiro."""
+    achado = _MARCADOR_DO_OBJETO.search(texto)
+    if achado is None or len(texto) - achado.end() < MINIMO_DEPOIS_DO_PREAMBULO:
+        return texto
+    antes = _ETIQUETA_DO_OBJETO.sub("", texto[:achado.start()]).strip()
+    return texto[achado.end():] if not antes or _SINAL_DE_PREAMBULO.search(antes) else texto
+
+
+def _palavras_e_lotes(objeto: str | None) -> tuple[frozenset[str], frozenset[str]]:
+    """As palavras do começo do objeto sem preâmbulo (o radical, sem acento e sem as de _SEM_ASSUNTO) e os números de lote ou de item que ele cita."""
+    limpo = sem_preambulo(_ETIQUETA_DO_OBJETO.sub("", " ".join((objeto or "").split())))
+    limpo = "".join(c for c in unicodedata.normalize("NFKD", limpo) if not unicodedata.combining(c)).lower()
+    lotes = frozenset(n.lstrip("0") for trecho in _LOTE_OU_ITEM.findall(limpo) for n in re.findall(r"\d+|[ivx]+", trecho))
+    return frozenset(p[:LETRAS_DO_RADICAL] for p in re.findall(r"[a-z]{3,}", limpo[:CORTE_DO_OBJETO_DO_JUIZ])) - _SEM_ASSUNTO, lotes
+
+
+def _ano_do_processo(processo: str | None) -> str | None:
+    achado = re.search(r"/\s*(\d{4})\s*$", processo or "")
+    return achado[1] if achado else None
+
+
+def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """A mesma compra publicada duas vezes no portal: mesmo órgão, mesmo número de processo e de compra (sem zero à esquerda nem sufixo), mesma
+    modalidade, mesmo registro de preços, ano compatível e PALAVRAS_EM_COMUM das palavras do objeto mais curto. O ano da compra pode variar em um,
+    porque a republicação de janeiro sai com o ano novo, e o ano escrito no processo só separa quando os dois o trazem. Lote ou item de número
+    diferente é outra compra. Sem processo, sem número ou sem objeto não se junta nada."""
+    for campo in ("processo", "numero_da_compra"):
+        if not _numero_sem_enfeite(a.get(campo)) or _numero_sem_enfeite(a.get(campo)) != _numero_sem_enfeite(b.get(campo)):
+            return False
+    if any(a.get(k) != b.get(k) for k in ("cnpj_orgao", "modalidade_nome", "registro_preco")):
+        return False
+    if len({_ano_do_processo(a["processo"]), _ano_do_processo(b["processo"])} - {None}) > 1:
+        return False
+    if a.get("ano_da_compra") and b.get("ano_da_compra") and abs(int(a["ano_da_compra"]) - int(b["ano_da_compra"])) > 1:
+        return False
+    (x, lotes_x), (y, lotes_y) = _palavras_e_lotes(a.get("objeto")), _palavras_e_lotes(b.get("objeto"))
+    if not x or not y or (lotes_x and lotes_y and lotes_x != lotes_y):
+        return False
+    return len(x & y) >= PALAVRAS_EM_COMUM * min(len(x), len(y))
+
+
+def _publicacao_igual(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """O mesmo ano e o mesmo objeto, letra por letra (sem a etiqueta e a caixa). Vale também para a linha sem processo ou sem número."""
+    objeto_a, objeto_b = (_ETIQUETA_DO_OBJETO.sub("", " ".join((c.get("objeto") or "").split()).casefold()) for c in (a, b))
+    return a.get("ano_da_compra") == b.get("ano_da_compra") and objeto_a == objeto_b
+
+
+def _juntar_publicacoes(compras: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """As linhas agrupadas por compra. Uma linha entra no grupo quando é a mesma compra que todas as de lá, para a publicação sem lote não ligar o
+    lote 1 ao lote 2. A conta segue a ordem da chave, e por isso o grupo não muda de um pedido para outro. Só se comparam objetos de linhas com o
+    mesmo órgão, número e processo."""
+    por_numero: dict[tuple, list[list[dict[str, Any]]]] = {}
+    for compra in sorted(compras, key=lambda c: c["chave_compra"]):
+        grupos = por_numero.setdefault((compra.get("cnpj_orgao"), _numero_sem_enfeite(compra.get("numero_da_compra")),
+                                        _numero_sem_enfeite(compra.get("processo"))), [])
+        grupo = next((g for g in grupos if all(_publicacao_igual(compra, c) or mesma_compra(compra, c) for c in g)), None)
+        if grupo is None:
+            grupos.append([compra])
+        else:
+            grupo.append(compra)
+    return [g for grupos in por_numero.values() for g in grupos]
 
 
 def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None) -> list[dict[str, Any]]:
     """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. São `quantas`,
-    ou CANDIDATAS_DO_JUIZ. As linhas da
-    mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em `linhas_da_mesma_compra`. A nota de
-    sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira."""
+    ou CANDIDATAS_DO_JUIZ. As linhas da mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em
+    `linhas_da_mesma_compra`, antes do corte, para a repetida não ocupar vaga. A nota de sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira."""
     quantas = quantas or CANDIDATAS_DO_JUIZ
-    pelas_palavras = sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"]))
-    linhas: dict[tuple, list[str]] = {}
-    primeira: dict[tuple, dict[str, Any]] = {}
-    melhor_sentido: dict[tuple, float] = {}
-    for compra in pelas_palavras:
-        identidade = _mesma_compra(compra)
-        linhas.setdefault(identidade, []).append(compra["chave_compra"])
-        primeira.setdefault(identidade, compra)
-        if compra.get("sentido") is not None:
-            melhor_sentido[identidade] = max(compra["sentido"], melhor_sentido.get(identidade, compra["sentido"]))
-    # cópias, para as linhas da busca não mudarem. O dict guarda a ordem de entrada, que é a das palavras.
-    distintas = [{**compra, "sentido": melhor_sentido.get(identidade)} for identidade, compra in primeira.items()]
+    ordem_das_palavras = lambda c: (-c["semelhanca"], c["chave_compra"])  # noqa: E731
+    distintas = []
+    for grupo in _juntar_publicacoes(de_contagem):
+        grupo.sort(key=ordem_das_palavras)
+        # cópia, para as linhas da busca não mudarem
+        distintas.append({**grupo[0], "sentido": max((c["sentido"] for c in grupo if c.get("sentido") is not None), default=None),
+                          "linhas": [c["chave_compra"] for c in grupo]})
+    distintas.sort(key=ordem_das_palavras)
     if not com_vetor:
         escolhidas = distintas[:quantas]
     else:
@@ -527,9 +604,10 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
                 escolhidas.append(compra)
                 chaves.add(compra["chave_compra"])
         escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
-    return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": sem_cpf(" ".join((c["objeto"] or "").split()))[:CORTE_DO_OBJETO_DO_JUIZ],
+    return [{"numero": i, "chave_compra": c["chave_compra"],
+             "objeto": sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split())))[:CORTE_DO_OBJETO_DO_JUIZ],
              "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido")),
-             "linhas_da_mesma_compra": linhas[_mesma_compra(c)]} for i, c in enumerate(escolhidas, 1)]
+             "linhas_da_mesma_compra": c["linhas"]} for i, c in enumerate(escolhidas, 1)]
 
 
 def _dar_nota(compras: list[dict[str, Any]], pedido, formas_do_objeto, peso, vetor, vetores: dict[str, Any]) -> None:
