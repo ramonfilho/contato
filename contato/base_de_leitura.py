@@ -578,7 +578,7 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
                 chaves.add(compra["chave_compra"])
         escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
     return [{"numero": i, "chave_compra": c["chave_compra"],
-             "objeto": sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split())))[:CORTE_DO_OBJETO_DO_JUIZ],
+             "objeto": cpf_mal_lido_com_bolinhas(sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split()))))[:CORTE_DO_OBJETO_DO_JUIZ],
              "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido")),
              "linhas_da_mesma_compra": c["linhas"]} for i, c in enumerate(escolhidas, 1)]
 

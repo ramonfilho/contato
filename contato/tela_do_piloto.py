@@ -241,7 +241,7 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
             raise FonteIndisponivel(str(erro)) from None
         if not isinstance(dados, dict) or dados.get("ok") is not True:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
-            raise FonteIndisponivel(f"{op} recusado: {str(motivo)[:200]}")
+            raise FonteIndisponivel(f"{op} recusado: {para_o_log(motivo)[:200]}")
         return dados.get("resultado")
     return Fonte(chamar, guardar_cascata_segundos)
 
@@ -567,7 +567,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
             try:
                 dados = fornecedores_na_tela.buscar_em_outros_orgaos(de_fora, emp)
             except nuvem.NuvemErro as erro:
-                raise FonteIndisponivel(f"contratos em outros orgaos: {str(erro)[:160]}") from None
+                raise FonteIndisponivel(f"contratos em outros orgaos: {para_o_log(erro)[:160]}") from None
             if consulta.get("pedaco") == "1":
                 return _resposta(200, fornecedores_na_tela.outros_orgaos(emp, dados))
             return _resposta(200, fornecedores_na_tela.pagina_da_empresa(base=base, cascata=cascata, emp=emp, dados=dados))
@@ -880,7 +880,7 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
     except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
-        return None, {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+        return None, {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
 
 
 def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
@@ -902,7 +902,7 @@ def listar_tres(evento: dict, fonte: Fonte) -> dict:
         return {"ok": True, "op": op, "resultado": fonte.tres_compras(evento["usuario_id"], evento["tipo"], evento["objeto"],
                                                                       evento.get("secretaria"), evento.get("forma"))}
     except FonteIndisponivel as erro:
-        return {"ok": False, "op": op, "erro": str(erro)[:300]}
+        return {"ok": False, "op": op, "erro": para_o_log(erro)[:300]}
 
 
 def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, dict], Any] | None = None,
@@ -938,7 +938,7 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
     try:
         resposta = banco(funcao, {"op": "base_de_leitura.buscar", **argumentos, **({"candidatas_do_juiz": True} if com_juiz else {})})
     except nuvem.NuvemErro as erro:
-        return {"ok": False, "op": "base_de_leitura.buscar", "erro": f"NuvemErro: {str(erro)[:300]}"}
+        return {"ok": False, "op": "base_de_leitura.buscar", "erro": f"NuvemErro: {para_o_log(erro)[:300]}"}
     fim = time.perf_counter()
     if not (isinstance(resposta, dict) and resposta.get("ok") is True and isinstance(resposta.get("resultado"), dict)):
         return resposta
@@ -965,7 +965,7 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
         else:
             decisao = juiz.julgar(argumentos["objeto"], candidatas, juiz.chave_do_parametro(parametro))
     except juiz.ErroDoJuiz as erro:
-        resultado["juiz"] = {**bloco, **info, "erro": f"ErroDoJuiz: {str(erro)[:200]}",
+        resultado["juiz"] = {**bloco, **info, "erro": f"ErroDoJuiz: {para_o_log(erro)[:200]}",
                              "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
         return resposta
     info.update(decisao)
@@ -985,10 +985,10 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
     try:
         segunda = banco(funcao, {"op": "base_de_leitura.buscar", **argumentos, "escolha_do_juiz": escolha or juiz.NENHUMA})
     except nuvem.NuvemErro as erro:
-        segunda = {"ok": False, "erro": f"NuvemErro: {str(erro)[:200]}"}
+        segunda = {"ok": False, "erro": f"NuvemErro: {para_o_log(erro)[:200]}"}
     if not (isinstance(segunda, dict) and segunda.get("ok") is True and isinstance(segunda.get("resultado"), dict)):
         erro = segunda.get("erro") if isinstance(segunda, dict) else type(segunda).__name__
-        resultado["juiz"] = {**bloco, **info, "erro": f"segunda chamada ao banco: {str(erro)[:200]}",
+        resultado["juiz"] = {**bloco, **info, "erro": f"segunda chamada ao banco: {para_o_log(erro)[:200]}",
                              "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
         return resposta
     fim = time.perf_counter()
@@ -1043,5 +1043,5 @@ def handler(evento: object, contexto: object = None) -> dict:
     try:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
-        print(para_o_log(f"[tela-do-piloto] {str(erro)[:200]}"), file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         return _resposta(502, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))

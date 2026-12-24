@@ -18,3 +18,6 @@
 - Todo aviso de log dessas funções e todo erro devolvido passam pela regra.
 - `tests/test_porta_do_cpf.py` percorre essas saídas com CPF inventado e reprova a que nascer sem a regra.
 - Sem migração, e nada é regravado no banco.
+- A regra lê o texto inteiro antes de qualquer corte: o pedido de 500 letras, o objeto do juiz e o da escolha, a citação, a pista do órgão, o motivo
+  da parte e todo erro. O CPF que começava antes do corte deixava até 10 algarismos. O texto que o banco já guardou cortado perde, ao sair, o
+  começo de CPF que ficou no fim. A caixa do pedido continua com o que o servidor digitou.

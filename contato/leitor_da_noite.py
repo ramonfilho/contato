@@ -136,11 +136,11 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
                 seguidas = 0
             except leitor.FonteRecusou as erro:
                 r["parou_por"] = "recusa"
-                r["recusa"] = str(erro)[:300]
+                r["recusa"] = para_o_log(erro)[:300]
                 break
             except Exception as erro:  # noqa: BLE001 - uma compra que falha não para a fila: anota e segue na próxima
                 r["falhas"] += 1
-                r["compras_com_falha"].append({"chave_compra": chave, "erro": f"{type(erro).__name__}: {str(erro)[:160]}"})
+                r["compras_com_falha"].append({"chave_compra": chave, "erro": f"{type(erro).__name__}: {para_o_log(erro)[:160]}"})
                 seguidas += 1
                 if seguidas >= FALHAS_SEGUIDAS_PARA_PARAR:
                     r["parou_por"] = "falhas_seguidas"
@@ -149,7 +149,7 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
         try:
             leitor.medir_textos_antigos(pedir, prazo, r)
         except Exception as erro:  # noqa: BLE001 - a medida é extra: não derruba a noite
-            r["erro_na_medida"] = f"{type(erro).__name__}: {str(erro)[:160]}"
+            r["erro_na_medida"] = f"{type(erro).__name__}: {para_o_log(erro)[:160]}"
     return r
 
 
@@ -161,7 +161,7 @@ def _carga(pedir: Pedir, cliente: Mapping[str, Any], agora: dt.datetime, tempo_d
         r["faltam"] = int(pedir(leitor.OP_PENDENTES, {
             "limite": 1, "espera_dias": cliente.get(leitor.CHAVE_DA_ESPERA, leitor.ESPERA_PADRAO_DA_LISTA_DIAS)}).get("da_carga") or 0)
     except Exception as erro:  # noqa: BLE001 - a contagem é só para o teto
-        r["erro"] = f"{type(erro).__name__}: {str(erro)[:200]}"
+        r["erro"] = f"{type(erro).__name__}: {para_o_log(erro)[:200]}"
     if r["faltam"] and not r["pausada"] and local.hour == 0 and local.date() <= CARGA_ATE:
         r["teto_dos_arquivos_s"] = max(tempo_dos_arquivos_s, TEMPO_DOS_ARQUIVOS_NA_CARGA_S)
     return r
@@ -198,7 +198,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
         try:
             r["fontes"] = atualizar_fontes(max(0.0, min(tempo_das_fontes_s, sobra() - (RESERVA_DA_IMAGEM_S if com_imagem else 0.0))))
         except Exception as erro:  # noqa: BLE001 - a etapa 0 caiu inteira: as do portal federal seguem
-            texto = f"{type(erro).__name__}: {str(erro)[:200]}"
+            texto = f"{type(erro).__name__}: {para_o_log(erro)[:200]}"
             r["fontes"] = {"situacao": "erro", "erro": texto, "aviso": [f"a atualização das fontes caiu: {texto}"]}
 
     trava = _Trava(pedir, dono, relogio)
@@ -210,7 +210,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
                 r["arquivos"] = ler_arquivos(pedir, cliente, prazo_ate(tempo_dos_arquivos_s), vistas, buscar=buscar, dormir=dormir,
                                              relogio=relogio, trava=trava, com_carga=not carga["pausada"])
             except Exception as erro:  # noqa: BLE001 - a etapa caiu inteira (o banco não respondeu): as outras seguem
-                r["arquivos"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+                r["arquivos"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
             if (r["arquivos"] or {}).get("parou_por") == "recusa":
                 r["recusa"] = True
     finally:
@@ -232,7 +232,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
                 r["imagem"] = leitura_de_imagem.rodar(pedir, buscar=buscar, dormir=dormir, relogio=relogio, tempo_s=tempo_da_etapa,
                                                       teto_de_paginas=teto_de_paginas, **kwargs)
             except Exception as erro:  # noqa: BLE001
-                r["imagem"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+                r["imagem"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
             r["recusa"] = r["recusa"] or r["imagem"].get("parou_por") == "recusa"
     r["segundos"] = round(relogio() - inicio, 1)
     r["compras_vistas"] = len(vistas)
