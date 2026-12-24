@@ -18,6 +18,7 @@ import json
 from typing import Any
 
 from contato import db
+from contato.cpf_no_texto import nome_sem_cpf, sem_cpf
 
 LIMITE_MAXIMO = 500
 LIMITE_PADRAO = 200
@@ -132,6 +133,9 @@ def pagina(con: db.Conexao, conjunto: str, depois_de: Any = None, limite: Any = 
     tamanho = 0
     for linha in linhas[:limite]:
         registro = {nome: (list(linha[nome]) if isinstance(linha[nome], (list, tuple)) else linha[nome]) for nome in linha.keys()}
+        for campo, limpa in (("objeto", sem_cpf), ("fornecedor", nome_sem_cpf)):
+            if campo in registro:
+                registro[campo] = limpa(registro[campo])
         tamanho += len(json.dumps(registro, default=str))
         if saida and tamanho > BYTES_MAXIMOS_DA_RESPOSTA:
             break
