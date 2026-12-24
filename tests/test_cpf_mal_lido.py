@@ -11,7 +11,7 @@ from tests.test_base_de_leitura import MUNICIPIO, TR, _compra_com_partes, _parte
 from tests.test_cpf_no_texto import FORMAS
 from tests.test_sinais_dos_numeros_chegam import _conferencia
 
-# o CPF inventado 123.456.789-09 e o que a leitura de imagem faz com ele
+# o mesmo CPF inventado de tests/test_cpf_no_texto.py, e o que a leitura de imagem faz com ele
 MAL_LIDOS = ["CPF: 12345678901", "CPF nº 12345678911", "CPF: 123 456789 - 0%", "CPF: ' aa. 123. 4/5 -a", "CPF sob o nº. 1 2 3 . 4 5 6 . 7 8 9 - 0 9",
              "CPF: 123.456.7", "CPF/MF nº 123.456.78-09", "CPF: 123.4S6.789-09", "C.P.F. 123,456,789-0", "CPE: 12345678901", "cpf 1234567",
              "TESTE:12345678901", "TESTE:1234567890", "portadora do 123.456.789-0S", "portadora do 123.456.78-09", "CPF\n123.456.789-0",
