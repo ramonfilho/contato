@@ -8,6 +8,10 @@
 -- Este índice põe o fornecedor na frente e a assinatura logo depois, da mais nova para a mais velha. O banco lê as primeiras linhas da
 -- empresa já na ordem da tela e para. Só os contratos entram (a condição é a mesma da consulta).
 --
+-- O fornecedor entra como a expressão (fornecedor_cnpj || ''), que tem o mesmo valor, para só a consulta da aba usar este índice. Com a
+-- coluna direta, a busca da comparação entre fontes (contato/comparacao_entre_fontes.py, consulta_dos_candidatos_sem_cnpj) trocava o índice
+-- da 0026 por este e lia todos os contratos da empresa no país: numa tabela de teste de 500 mil contratos, 69.650 blocos em vez de 428.
+--
 -- Sem travar a escrita: CREATE INDEX CONCURRENTLY deixa as coletas gravarem enquanto o índice se monta. Ele lê a tabela duas vezes. Um
 -- processo só faz a montagem, porque o banco de 1 GB tem perto de 100 MB livres e cada processo auxiliar pediria mais memória.
 -- Nenhuma linha muda. Rodar de novo não muda nada: o índice que ficou pela metade (inválido, de uma rodada que caiu) sai e é refeito.
@@ -23,7 +27,7 @@ DO $$ BEGIN
 END $$;
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_publicacao_contrato_por_fornecedor_e_assinatura
-  ON publicacao (fornecedor_cnpj, assinada_em DESC NULLS LAST)
+  ON publicacao ((fornecedor_cnpj || ''), assinada_em DESC NULLS LAST)
   WHERE etapa = 'contrato';
 
 RESET max_parallel_maintenance_workers;

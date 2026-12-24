@@ -33,6 +33,7 @@ CAMPOS = ("fonte", "chave_origem", "orgao", "municipio", "uf", "objeto", "valor_
 
 _INDICE_PRONTO = ("SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
                   "WHERE c.relname = %s AND c.relnamespace = current_schema()::regnamespace AND i.indisvalid")
+# A expressão (fornecedor_cnpj || '') é a do índice da 0034, e só com ela o banco o usa (o motivo está na migração).
 # A comparação só é procurada para as linhas que o LIMIT deixou.
 _CONTRATOS = f"""SELECT a.*, v.outra_fonte, v.chave_origem_na_outra_fonte AS outra_chave FROM (
   SELECT p.fonte, p.chave_origem, p.orgao, p.municipio, p.uf, p.objeto, p.valor_final, p.assinada_em, p.situacao, p.cancelada, p.rescindido,
@@ -40,7 +41,7 @@ _CONTRATOS = f"""SELECT a.*, v.outra_fonte, v.chave_origem_na_outra_fonte AS out
          CASE WHEN p.rescindido = 1 AND p.rescindido_em IS NOT NULL THEN p.rescindido_em
               ELSE GREATEST(p.vigencia_fim, p.fim_da_vigencia_nos_aditivos, p.fim_da_vigencia_no_contrato) END AS fim
   FROM publicacao p
-  WHERE p.etapa = 'contrato' AND p.fornecedor_cnpj = %(cnpj)s
+  WHERE p.etapa = 'contrato' AND (p.fornecedor_cnpj || '') = %(cnpj)s
     AND (p.cnpj_orgao IS NULL OR p.cnpj_orgao <> ALL(%(orgaos)s::text[]))
     AND NOT (p.cnpj_orgao IS NULL AND p.ibge IS NOT DISTINCT FROM %(ibge)s::text)
   ORDER BY p.assinada_em DESC NULLS LAST LIMIT {LIDOS + 1}) a
