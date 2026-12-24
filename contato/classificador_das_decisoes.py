@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from contato import decisoes_tribunais as dtr
+from contato.porta_do_cpf import texto_sem_cpf
 
 MODOS = ("desligada", "regra", "regra_e_par")
 MODELO_BARATO = "claude-haiku-5-5"
@@ -146,7 +147,7 @@ def pedido(texto: str, modelo: str) -> dict:
     return {"model": modelo, "max_tokens": MAX_TOKENS,
             "output_config": {"effort": ESFORCO, "format": {"type": "json_schema", "schema": ESQUEMA}},
             "system": [{"type": "text", "text": SISTEMA, "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": f"<decisao>\n{texto}\n</decisao>"}]}
+            "messages": [{"role": "user", "content": f"<decisao>\n{texto_sem_cpf(texto)}\n</decisao>"}]}
 
 
 def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:

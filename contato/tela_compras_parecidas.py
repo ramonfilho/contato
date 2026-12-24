@@ -55,6 +55,7 @@ from contato import formas_do_documento, nuvem
 from contato import tela_visual as visual
 from contato.cpf_no_texto import sem_cpf
 from contato.tela_visual import _e, icone
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 ROTA = "/compras-parecidas"
 VARIAVEL_FUNCAO_DE_FORA = "CONTATO_TELA_FUNCAO_EDITAL_DE_FORA"   # vazia: a busca em outros órgãos ainda não está ligada, e a página não a oferece
@@ -155,7 +156,7 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
     escolhida_pelo_juiz}, ...], "recusadas_pelo_juiz": [as 3 primeiras da busca, quando o modelo disse nenhuma]}}. As recusadas aparecem com o
     aviso de que são só as mais próximas (Decisão 147: "147: SIM"), e nenhuma vem selecionada. Quando só o modelo falha ("juiz_falhou"), as
     3 de "primeiras_da_busca" aparecem sem aviso e sem seleção, como na Decisão 193. Qualquer outra falha vira falhou."""
-    pedido = {"op": OP_DE_FORA, "objeto": objeto, "documento": tipo, **({"forma": FORMA_PARA_A_BUSCA_DE_FORA[forma]} if forma else {})}
+    pedido = {"op": OP_DE_FORA, "objeto": texto_sem_cpf(objeto), "documento": tipo, **({"forma": FORMA_PARA_A_BUSCA_DE_FORA[forma]} if forma else {})}
     try:
         r = (invocar or nuvem.invocar)(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
         resultado = r["resultado"] if r["ok"] is True else {"situacao": "busca_falhou"}
@@ -163,7 +164,7 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         if resultado["situacao"] not in ("encontradas", "nenhuma") and not sem_o_modelo:
             raise ValueError(f"situacao {resultado['situacao']}")
         if sem_o_modelo:
-            print(f"[tela-do-piloto] outros orgaos sem o modelo: {str(resultado.get('motivo'))[:200]}", file=sys.stderr, flush=True)
+            print(para_o_log(f"[tela-do-piloto] outros orgaos sem o modelo: {str(resultado.get('motivo'))[:200]}"), file=sys.stderr, flush=True)
         so_proximas = resultado["situacao"] == "nenhuma"
         achadas = [c for c in (resultado["primeiras_da_busca"] if sem_o_modelo else resultado.get("recusadas_pelo_juiz") or [] if so_proximas
                                else resultado["compras"])[:QUANTAS]
@@ -171,7 +172,7 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
                 "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}
     except (nuvem.NuvemErro, KeyError, TypeError, ValueError, AttributeError) as erro:
-        print(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}: {str(erro)[:200]}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}: {str(erro)[:200]}"), file=sys.stderr, flush=True)
         return {"situacao": "falhou", "compras": [], "sugerida": None, "so_proximas": False}
 
 
@@ -181,7 +182,7 @@ def adiantar_os_textos(funcao: str, chaves: list[str], tipo: str) -> None:
     try:
         nuvem.disparar(funcao, {"op": OP_ADIANTAR, "chaves": chaves, "documento": tipo})
     except nuvem.NuvemErro as erro:
-        print(f"[tela-do-piloto] adiantar os textos: {str(erro)[:200]}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] adiantar os textos: {str(erro)[:200]}"), file=sys.stderr, flush=True)
 
 
 # ---------- a lista assinada que volta no formulário ----------
@@ -265,7 +266,7 @@ class _Pagina:
 
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         """A frase escondida diz a que pedido a lista responde. O tela.js a mostra quando uma busca nova não volta e esta lista continua na tela."""
-        antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(sem_cpf(self.texto)))}</p>' if lista["compras"] else ""
+        antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(texto_sem_cpf(sem_cpf(self.texto))))}</p>' if lista["compras"] else ""
         return antiga + self._avisos_e_cartoes(lista, tem_de_fora)
 
     def _avisos_e_cartoes(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
@@ -425,7 +426,7 @@ def _lista_da_troca(tela: Any, pg: _Pagina, fonte: Any) -> dict[str, Any] | None
     try:
         lista = fonte.compras_mostradas(pg.usuario_id, pg.processo, pg.tipo, pg.p["processo"]["secretaria"], pg.forma)
     except tela.FonteIndisponivel as falha:
-        print(f"[tela-do-piloto] compras da troca: {str(falha)[:200]}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] compras da troca: {str(falha)[:200]}"), file=sys.stderr, flush=True)
         return None
     # o cartão pode ser o de outra publicação da mesma compra
     marcada = next((c["chave_compra"] for c in lista["compras"] if escolha["chave_compra"] in c["linhas_da_mesma_compra"]), None)
@@ -488,11 +489,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         lista = fonte.tres_compras(usuario_id, pg.tipo, pg.texto, p["processo"]["secretaria"], forma, **({"so_palavras": True} if campos.get("so_palavras") == "1" else {}))
     except tela.FonteIndisponivel as falha:
         if "palavra que a busca entenda" not in str(falha):
-            print(f"[tela-do-piloto] compras parecidas: a busca caiu: {str(falha)[:200]}", file=sys.stderr, flush=True)
+            print(para_o_log(f"[tela-do-piloto] compras parecidas: a busca caiu: {str(falha)[:200]}"), file=sys.stderr, flush=True)
             # o tela.js refaz o pedido e, se ele não voltar, deixa na tela a lista que já estava. Sem JavaScript, volta o botão da busca.
             return tela._resposta(502, "") if campos.get("pedaco") == "1" or campos.get("refaz") == "1" else tela._resposta(200, pg.inteira(pg.lista_por_vir()))
         return _recusa(tela, pg, so_a_lista, "Escreva o que você quer comprar com palavras, e não só com números.")
-    print(f"[tela-do-piloto] compras parecidas: {json.dumps(lista['medida'])}", flush=True)
+    print(para_o_log(f"[tela-do-piloto] compras parecidas: {json.dumps(lista['medida'])}"), flush=True)
     corpo = pg.corpo_da_lista(lista, bool(funcao_de_fora))
     return tela._resposta(200, f'<div id="lista">{corpo}</div>' if so_a_lista else pg.inteira(corpo))
 

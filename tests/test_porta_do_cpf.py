@@ -1,0 +1,227 @@
+"""Nenhuma saída do sistema de compras mostra CPF (contato/porta_do_cpf.py). Todo CPF daqui é inventado.
+
+O teste percorre as operações da função do banco e da função dos outros órgãos, as rotas da tela, o que vai ao modelo e o que vai a log. A saída
+nova que nascer sem a regra reprova aqui, e a exceção nova só passa quando entra na lista deste arquivo."""
+from __future__ import annotations
+
+import ast
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from contato import classificador_das_decisoes, db, entrega_do_edital_de_fora, nuvem, porta_do_cpf, processo_da_compra, vetor_de_sentido
+from contato import juiz_da_base_de_leitura as juiz
+from contato import tela_compras_parecidas as pagina
+from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas
+from contato.lambdas import compras_banco, falha
+from contato.porta_do_cpf import CAMPOS_FORA, CODIGOS, FORA, resposta_sem_cpf
+from tests.test_compras_para_escolher import TR, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures
+from tests.test_tela_do_piloto import consultar
+
+RAIZ = Path(__file__).resolve().parents[1]
+CPF = "123.456.789-" + "09"
+FORMAS = [CPF, CPF.replace(".", " "), "12345678909", "CPF: 12345678911", "CPF: 123 IDA 45 67", "CPF 123.4a6.789-09"]
+PESSOA = f"Joana CPF {CPF} e Rosa CPF: 123 IDA 45 67 de Teste"
+VAZOU = re.compile(r"123.?456.?789|123.?4a6|\b45 67\b|12345678911")
+CODIGO = (RAIZ / "contato/lambdas/compras_banco.py").read_text(encoding="utf-8")
+
+
+def _limpo(saida) -> None:
+    escrito = saida if isinstance(saida, str) else json.dumps(saida, ensure_ascii=False, default=str)
+    achou = VAZOU.search(escrito)
+    assert not achou, escrito[max(0, achou.start() - 120):achou.end() + 40]
+
+
+# ---------- as exceções são só estas. Mexer aqui é decidir que uma saída pode mostrar CPF
+
+def test_as_excecoes_sao_so_as_combinadas():
+    assert set(FORA) == {"leitura_de_imagem.paginas_pendentes", "exigencias.textos"} and all(FORA.values())
+    assert {op: set(c) for op, c in CAMPOS_FORA.items()} == {
+        "compras_para_escolher.pedido": {"texto", "texto_buscado"}, "pedido.encaixar": {"texto"}, "busca.buscar": {"termo"}}
+    assert set(FORA).union(CAMPOS_FORA) <= set(compras_banco.OPERACOES)
+    assert CODIGOS.isdisjoint({"texto", "titulo", "objeto", "trecho", "descricao", "nome", "motivo", "orgao", "fornecedor", "credor", "linha", "comeco", "erro"})
+
+
+# ---------- toda operação da função do banco
+
+@pytest.mark.parametrize("op", compras_banco.OPERACOES)
+def test_toda_operacao_da_funcao_do_banco_sai_pela_porta(op, monkeypatch):
+    """A operação nova entra em OPERACOES e cai aqui sozinha: a resposta dela, em qualquer campo de texto, sai sem CPF."""
+    cru = {"campo_novo": FORMAS, "dentro": [{"titulo": PESSOA, "chave_compra": "18715508000131-1-000027/2025", "valor": 12.5}], "nada": None}
+    monkeypatch.setattr(compras_banco, "_executar", lambda con, qual, argumentos: cru)
+    r = compras_banco.executar(None, op, {})
+    if op in FORA:
+        assert r is cru
+        return
+    _limpo(r)
+    assert r["dentro"][0]["chave_compra"] == "18715508000131-1-000027/2025" and r["dentro"][0]["valor"] == 12.5 and r["nada"] is None
+
+
+def test_so_a_porta_chama_as_operacoes_por_dentro():
+    chamam = [n for n in ast.walk(ast.parse(CODIGO)) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_executar"]
+    assert len(chamam) == 1 and "return resposta_sem_cpf(_executar(con, op, argumentos), op)" in CODIGO
+    for arquivo in (RAIZ / "contato").rglob("*.py"):
+        assert "compras_banco._executar" not in arquivo.read_text(encoding="utf-8"), arquivo
+
+
+def test_a_porta_guarda_codigos_numeros_e_tamanho():
+    resumo, vetor = "12345678909" + "a" * 53, "A1b2" * 100
+    r = {"texto": f"valor R$ 1.234,56, processo 038/2025, Lei 14.133/2021, CNPJ 12.345.678/0001-95, tel (31) 98765-4321, {CPF}", "sha": resumo, "v": vetor,
+         "numero": "12345678909", "link": "https://portal.invalid/12345678909", "linhas_da_mesma_compra": ["12345678909"], "par": (1, CPF)}
+    s = resposta_sem_cpf(r)
+    assert s["texto"] == r["texto"].replace(CPF, "•••.•••.•••-••") and s["par"] == (1, "•••.•••.•••-••")
+    assert {c: s[c] for c in r if c not in ("texto", "par")} == {c: r[c] for c in r if c not in ("texto", "par")}
+    assert resposta_sem_cpf({"fornecedor_cnpj": "12345678900"}) == {"fornecedor_cnpj": "•" * 11}
+    assert resposta_sem_cpf({"fornecedor_cnpj": "12345678000195"}) == {"fornecedor_cnpj": "12345678000195"}
+
+
+@pytest.mark.parametrize("texto", [*FORMAS, PESSOA, "CPF: 123.456.7 x 150 casas", f"Joana, CPF {OCULTO} 150 unidades", f"CPF: {CPF} 150 unidades"])
+def test_passar_a_regra_duas_vezes_da_o_mesmo(texto):
+    uma = cpf_mal_lido_com_bolinhas(texto)
+    assert cpf_mal_lido_com_bolinhas(uma) == uma and ("150 unidades" in uma) == ("150 unidades" in texto)
+
+
+# ---------- com o banco de verdade: CPF em todo campo de texto que vem de documento ou de pessoa
+
+@pytest.fixture
+def cheio(con, compras, usuarios, processo):  # noqa: F811
+    with db.escrever(con):
+        con.execute("UPDATE compra_publicada_do_orgao SET objeto = objeto || ' ' || %s, situacao = %s, amparo_legal = %s", (PESSOA, PESSOA, PESSOA))
+        con.execute("UPDATE documento_da_compra SET titulo = 'doc ' || %s", (PESSOA,))
+        con.execute("UPDATE parte_do_documento_da_compra SET titulo = 'parte ' || %s, texto = %s || chr(10) || texto", (PESSOA, PESSOA))
+        con.execute("UPDATE texto_do_documento_da_compra SET texto = 'berimbau ' || %s || ' ' || texto", (PESSOA,))
+        con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) "
+                    "VALUES ('PCA-TESTE/2026', '18715508000131', 2026, 1, 0, '2026-12-24', '2026-12-24')")
+        con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, descricao, categoria, valor_total, data_desejada, lido_em) "
+                    "VALUES ('PCA-TESTE/2026', 1, '18715508000131', 2026, %s, 'Material', 10, '2026-05-10', '2026-12-24')", (f"berimbau {PESSOA}",))
+        con.execute("INSERT INTO contrato_do_cliente (fonte, chave_origem, cnpj_orgao, objeto, valor, fornecedor_cnpj, fornecedor, assinada_em, copiado_em, "
+                    "atualizado_em) VALUES ('tce_mg', 'CT-1', '18715508000131', %s, 1, '12345678909', %s, '2026-03-02', '2026-12-24T10:00:00-03:00', '2026-12-24T10:00:00-03:00')",
+                    (f"berimbau {PESSOA}", f"JOANA DE TESTE {CPF}"))
+    novo = processo_da_compra.abrir(con, usuarios["saude"], sistema="edital-com-ia", secretaria="saude", referencia="2026/2", titulo=f"café {PESSOA}")["id"]
+    etapas = [linha["slug"] for linha in con.execute("SELECT slug FROM etapa_do_processo ORDER BY passo").fetchall()]
+    processo_da_compra.avancar(con, usuarios["saude"], novo, para_etapa=etapas[2])
+    processo_da_compra.devolver(con, usuarios["saude"], novo, para_etapa=etapas[1], motivo=PESSOA)
+    return {"processo": novo, "saude": usuarios["saude"], "central": usuarios["central"], "cafe": compras["cafe"]}
+
+
+def test_as_leituras_do_banco_cheio_de_cpf_saem_limpas(con, cheio):  # noqa: F811
+    u, p, cafe = cheio["central"], cheio["processo"], cheio["cafe"]
+    compras_banco.executar(con, "compras_para_escolher.escolher", {
+        "usuario_id": cheio["saude"], "processo_id": p, "tipo": TR, "origem": "contagem", "mostradas": [cafe], "chave_compra": cafe,
+        "texto_buscado": f"café {PESSOA}"})
+    pedidos = [
+        ("busca.buscar", {"usuario_id": u, "q": "berimbau"}), ("base_de_leitura.buscar", {"usuario_id": u, "tipo": TR, "objeto": f"café torrado e moído {PESSOA}"}),
+        ("base_de_leitura.buscar", {"usuario_id": u, "tipo": TR, "objeto": "café torrado e moído", "candidatas_do_juiz": True}),
+        ("compras_para_escolher.candidatas", {"usuario_id": u, "tipo": TR, "objeto": f"café torrado {PESSOA}"}),
+        ("compras_para_escolher.modelo", {"usuario_id": cheio["saude"], "processo_id": p, "tipo": TR}),
+        ("compras_para_escolher.mostradas", {"usuario_id": cheio["saude"], "processo_id": p, "tipo": TR}),
+        ("partes_do_documento_da_compra.buscar", {"usuario_id": u, "chave_compra": cafe}), ("processo.listar", {"usuario_id": cheio["saude"]}),
+        ("processo.ler", {"usuario_id": cheio["saude"], "processo_id": p}), ("acesso.processos", {"usuario_id": cheio["saude"], "sistema": "edital-com-ia"}),
+        ("vetor_de_sentido.pendentes", {}),
+        *(("leitura.pagina", {"conjunto": c}) for c in ("compras", "documentos", "itens_do_plano", "contratos"))]
+    for op, argumentos in pedidos:
+        r = compras_banco.executar(con, op, argumentos)
+        _limpo(r)
+        assert "Joana" in json.dumps(r, ensure_ascii=False, default=str), op      # o texto da pessoa chegou, só que sem o número
+    pedido = compras_banco.executar(con, "compras_para_escolher.pedido", {"usuario_id": cheio["saude"], "processo_id": p, "tipo": TR})
+    assert CPF in pedido["texto"] and CPF in pedido["estado"]["escolha"]["texto_buscado"]      # o servidor relê o que digitou
+    _limpo({**pedido, "texto": "", "estado": {**pedido["estado"], "escolha": {**pedido["estado"]["escolha"], "texto_buscado": ""}}})
+    assert CPF in con.execute("SELECT texto FROM parte_do_documento_da_compra LIMIT 1").fetchone()["texto"]      # o guardado não muda
+
+
+def test_as_paginas_da_tela_saem_limpas_menos_a_caixa_do_pedido(cheio, site):  # noqa: F811
+    for rota, consulta in (("/processos", ""), ("/busca", "q=berimbau"), ("/fornecedores", ""), ("/", "")):
+        r = consultar(site.fonte, rota, consulta, site.sessao)
+        assert r["statusCode"] == 200, rota
+        _limpo(r["body"])
+    corpo = site.abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
+    assert "Começo do documento" in corpo
+    _limpo(re.sub(r'<textarea.*?</textarea>|<input type="hidden" name="(?:texto|lista)"[^>]*>', "", corpo, flags=re.S))
+    inteira = site.so_abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
+    assert any(CPF in caixa for caixa in re.findall(r"<textarea.*?</textarea>", inteira, re.S))
+
+
+def test_a_tela_so_fala_com_o_banco_pela_porta():
+    for nome in ("tela_do_piloto.py", "tela_compras_parecidas.py", "fornecedores_na_tela.py", "tela_visual.py"):
+        assert ".execute(" not in (RAIZ / "contato" / nome).read_text(encoding="utf-8"), nome
+
+
+# ---------- a função dos outros órgãos
+
+@pytest.mark.parametrize("op", sorted(entrega_do_edital_de_fora.CAMPOS))
+def test_toda_operacao_dos_outros_orgaos_sai_limpa_e_o_log_tambem(op, monkeypatch, capsys):
+    resultado = {"situacao": "entregue", "motivo": PESSOA, "texto": PESSOA, "compras": [{"chave": "k", "objeto": PESSOA}], "contratos": [{"objeto": PESSOA}],
+                 "ha_mais": False, "tempos_ms": {}, "documento": {"titulo": PESSOA}}
+    for nome in ("sugerir", "texto", "adiantar", "contratos_da_empresa"):
+        monkeypatch.setattr(entrega_do_edital_de_fora, nome, lambda *a, **k: resultado)
+    r = entrega_do_edital_de_fora.handler({"op": op})
+    assert r["ok"] is True and "•" in json.dumps(r, ensure_ascii=False)
+    _limpo(r)
+    _limpo("".join(capsys.readouterr()))
+
+
+# ---------- o que vai ao modelo
+
+# quem fala com um modelo, e onde a regra entra. Arquivo novo que chame um modelo tem de entrar aqui
+FALAM_COM_MODELO = {
+    "contato/juiz_da_base_de_leitura.py": "pergunta passa a regra", "contato/vetor_de_sentido.py": "texto_do_vetor passa a regra",
+    "contato/classificador_das_decisoes.py": "pedido passa a regra", "contato/tela_do_piloto.py": "só pelo juiz e pelo vetor",
+    "contato/copias_do_sentido.py": "só o toque, sem texto", "contato/nuvem.py": "só o transporte",
+    "contato/modelo.py": "da venda, fora do sistema de compras", "contato/fontes/pncp_assinatura.py": "da captação, fora do sistema de compras",
+    "contato/fontes/portal_prefeitura.py": "da captação, fora do sistema de compras", "carga_mapa/rota_do_modelo.py": "da captação, fora do sistema de compras",
+    "carga_mapa/leitura_do_modelo.py": "da captação, fora do sistema de compras"}
+
+
+def test_nenhum_arquivo_novo_fala_com_um_modelo_sem_entrar_na_lista():
+    sinais = re.compile(r"api\.anthropic\.com|messages\.create|funcao_do_modelo|invocar_modelo|bedrock-runtime")
+    achados = {str(a.relative_to(RAIZ)) for pasta in ("contato", "carga_mapa") for a in (RAIZ / pasta).rglob("*.py") if sinais.search(a.read_text(encoding="utf-8"))}
+    assert achados == set(FALAM_COM_MODELO)
+
+
+@pytest.mark.parametrize("cpf", FORMAS)
+def test_o_modelo_nao_le_o_cpf_do_pedido_nem_das_compras(cpf, monkeypatch):
+    texto, enviados = f"café para Joana {cpf}", []
+    enviados.append(juiz.corpo(texto, [{"numero": 1, "chave_compra": "k", "objeto": texto}], juiz.SISTEMA_COM_PARECIDA))
+    enviados.append(classificador_das_decisoes.pedido(texto, "claude-haiku-5-5"))
+
+    def modelo(funcao, evento, **_):
+        enviados.append(evento)
+        raise nuvem.NuvemErro("fora do ar")
+    monkeypatch.setattr(vetor_de_sentido, "funcao_do_modelo", lambda: "f")
+    with pytest.raises(nuvem.NuvemErro):
+        vetor_de_sentido.calcular_um(texto, modelo)
+    pagina.buscar_de_fora(texto, "funcao", "edital", None, modelo)
+    assert len(enviados) == 4
+    for enviado in enviados:
+        assert "café para Joana" in json.dumps(enviado, ensure_ascii=False)
+        _limpo(enviado)
+
+
+def test_a_busca_de_fora_limpa_o_pedido_que_chega_direto():
+    vistos = []
+    entrega_do_edital_de_fora.sugerir(f"café {PESSOA}", buscar=lambda objeto, registro: vistos.append(objeto) or [])
+    assert vistos and vistos[0].startswith("café Joana")
+    _limpo(vistos)
+
+
+# ---------- o que vai a log
+
+COM_LOG = ("tela_do_piloto", "tela_compras_parecidas", "fornecedores_na_tela", "entrega_do_edital_de_fora", "deposito_de_um_dia", "leitura_de_imagem",
+           "leitor_da_noite", "copias_do_sentido", "documentos_da_compra", "documentos_da_compra_leitor", "compras_leitor", "base_de_leitura",
+           "busca_do_piloto", "compras_para_escolher", "processo_da_compra", "numeros_em_duvida", "partes_no_banco", "vetor_de_sentido",
+           "juiz_da_base_de_leitura", "leitura_do_piloto", "fila_da_leitura_de_imagem", *(f"lambdas/{a.stem}" for a in (RAIZ / "contato/lambdas").glob("compras_*.py")))
+
+
+@pytest.mark.parametrize("nome", COM_LOG)
+def test_todo_aviso_de_log_passa_pela_porta(nome):
+    arvore = ast.parse((RAIZ / f"contato/{nome}.py").read_text(encoding="utf-8"))
+    for n in ast.walk(arvore):
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "print" and n.args:
+            assert all(isinstance(a, ast.Constant) or getattr(getattr(a, "func", None), "id", "") == "para_o_log" for a in n.args), f"{nome}:{n.lineno}"
+
+
+def test_o_erro_e_o_aviso_saem_sem_cpf():
+    _limpo(falha("x", ValueError(PESSOA)))
+    _limpo(porta_do_cpf.para_o_log(f"[tela] {PESSOA}"))
