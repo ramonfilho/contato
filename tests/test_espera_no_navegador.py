@@ -199,6 +199,29 @@ def test_trocar_volta_com_a_que_o_servidor_escolheu_marcada(pagina, processo):  
     assert pagina.pg.locator("#lista input:checked").count() == 1 and marcada.get_attribute("value") == outra and len(pagina.buscas) == 1
 
 
+def test_trocar_a_de_outro_orgao_e_continuar_sem_mexer_nao_troca_a_compra(pagina, processo):  # noqa: F811
+    pagina.site.ligar_a_busca_de_fora()
+    pagina.site.juiz(None)
+    pagina.abrir(processo)
+    fora = pagina.pg.locator("#de-fora li.compra")
+    playwright.expect(fora).to_have_count(3)
+    segunda = pagina.pg.locator("#de-fora input[name='escolha']").nth(1)
+    chave = segunda.get_attribute("value")
+    segunda.check()
+    pagina.pg.click("#de-fora >> text=Continuar com a selecionada")
+    playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
+    pagina.abrir(processo, "&trocar=1")
+    playwright.expect(fora).to_have_count(3)
+    assert [i.get_attribute("value") for i in pagina.pg.locator("#lista input:checked").all()] == [chave]
+    assert "A sua escolha atual é “Aquisição de café de fora 2”" in pagina.pg.inner_text("main")
+    pagina.pg.locator("form:has(#contagem-1) >> text=Continuar com a selecionada").click()      # nenhuma marcada em Contagem: o navegador não envia
+    assert pagina.pg.locator("text=vai para").count() == 0
+    pagina.pg.click("#de-fora >> text=Continuar com a selecionada")
+    playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
+    pagina.abrir(processo)
+    assert "Aquisição de café de fora 2" in pagina.pg.inner_text("main")
+
+
 @pytest.mark.parametrize("fim", ["responde", "cai"])
 def test_a_espera_dos_outros_orgaos_muda_de_frase_com_o_tempo(pagina, processo, fim):  # noqa: F811
     pagina.site.ligar_a_busca_de_fora()

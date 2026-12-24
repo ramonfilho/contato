@@ -34,6 +34,7 @@ O que acontece:
    aos 5, 10 e 15 segundos (FRASES_DA_ESPERA_DE_FORA).
 7- Trocar relê as compras que estavam na tela na hora da escolha, sem busca e sem modelo, e a que o servidor escolheu vem marcada. Só Procurar de novo busca outra vez. Quando a mesma
    lista não pode ser repetida (a escolha é de outro órgão, ou uma das compras saiu da base) ou a leitura passa de PRAZO_DA_TROCA_S, a página busca como na primeira vez.
+   Em toda lista, quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da página diz qual é a escolha atual.
 Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
 """
 from __future__ import annotations
@@ -230,13 +231,32 @@ class _Pagina:
         partes = {"processo": str(self.processo), "tipo": self.tipo, **({"forma": self.forma} if self.forma else {}), **mais}
         return ROTA + "?" + "&".join(f"{k}={v}" for k, v in partes.items())
 
+    def marcada(self, lista: dict[str, Any]) -> str | None:
+        """A compra que vem marcada. Sem escolha para este documento, é a sugerida pelo modelo. Com escolha, é só a que o servidor escolheu, e nenhuma
+        quando ela não está na lista ou ele segue sem modelo: Continuar sem mexer nunca troca a escolha. O selo guarda sempre a sugerida."""
+        if self.p["estado"]["situacao"] == "perguntar":
+            return lista["sugerida"]
+        # o cartão pode ser o de outra publicação da mesma compra
+        dela = set(self.p["estado"]["escolha"]["linhas_da_mesma_compra"])
+        return next((c["chave_compra"] for c in lista["compras"] if not dela.isdisjoint(c["linhas_da_mesma_compra"])), None)
+
+    def escolha_atual(self) -> str:
+        estado = self.p["estado"]
+        if estado["situacao"] == "perguntar":
+            return ""
+        if estado["situacao"] == "sem_modelo":
+            return f'<p class="sub">{_e(SEM_MODELO_ATUAL)}</p>\n'
+        objeto, orgao = _objeto(estado["escolha"]), estado["escolha"].get("orgao")
+        qual = f"“{objeto if len(objeto) <= 160 else objeto[:160].rstrip() + '...'}”" + (f", de {orgao}" if orgao else "")
+        return f'<p class="sub">{_e(ESCOLHA_ATUAL.format(qual))}</p>\n'
+
     def formulario_da_lista(self, lista: dict[str, Any], origem: str, so_o_documento: bool) -> str:
         selo = selar(self.segredo, {
             "u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": origem, "s": lista["sugerida"], "d": so_o_documento,
             "c": [[c["chave_compra"], c["linhas_da_mesma_compra"], *([c["objeto"][:200], c["orgao"][:80]] if origem == "outro_orgao" else [])]
                   for c in lista["compras"]]})
         return (f'<form method="post" action="{_e(self.base)}{ROTA}" aria-label="Escolher a compra">{self.escondidos("escolher", lista=selo)}'
-                f'{_cartoes(lista, self.tipo, origem)}<div class="acoes"><button class="br-button primary" type="submit">Continuar com a selecionada'
+                f'{_cartoes(lista, self.tipo, origem, self.marcada(lista))}<div class="acoes"><button class="br-button primary" type="submit">Continuar com a selecionada'
                 "</button></div></form>")
 
     def procura_de_fora(self, motivo: str, sozinha: bool) -> str:
@@ -282,7 +302,7 @@ class _Pagina:
             aviso = (_aviso("Não encontramos uma compra igual em Contagem.", "As mais próximas estão abaixo.") if lista["modelo_disse"] == "parecida"
                      else _aviso("Não encontramos compras parecidas em Contagem."))
             return topo + aviso + fora + perto
-        selecionada = next((c for c in lista["compras"] if c["chave_compra"] == _marcada(lista)), None)
+        selecionada = next((c for c in lista["compras"] if c["chave_compra"] == self.marcada(lista)), None)
         # na lista do Trocar não se sabe se o modelo achou só parecidas: sem sugerida, a oferta fica, sem aviso
         fora = self.procura_de_fora("sem_parecida", False) if tem_de_fora and lista["modelo_disse"] == RELIDA and lista["sugerida"] is None else ""
         if not any(self.tipo in c["documentos"] for c in lista["compras"]):
@@ -324,7 +344,7 @@ class _Pagina:
         return visual.pagina_com_casca(
             "Compras parecidas",
             f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
-            f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n<div id="lista">{corpo}</div>\n'
+            f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{self.escolha_atual() if com_sem_modelo else ""}{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n<div id="lista">{corpo}</div>\n'
             f'<div class="acoes rodape-da-escolha">{sem}<a class="br-button" href="{_e(self.base)}/processos">Voltar para os processos</a></div>',
             base=self.base, cascata=self.cascata, ativo="processos",
             migalhas=[(self.cascata["prefeitura"]["nome"], f"{self.base}/"), ("Processos de compra", f"{self.base}/processos"), ("Compras parecidas", None)])
@@ -333,6 +353,9 @@ class _Pagina:
 CARREGANDO = (f'<div id="carregando" class="carregando" hidden><p class="espera" role="status">{icone("search")}<span></span></p>'
               f'<div class="cartoes-por-vir" aria-hidden="true" data-frases="{_e(json.dumps(FRASES_DA_ESPERA, ensure_ascii=False))}"><i></i><i></i><i></i></div></div>')
 LISTA_ANTIGA = "As compras abaixo respondem ao pedido “{}”."
+# no alto da página da lista, quando o documento já tem escolha
+ESCOLHA_ATUAL = "A sua escolha atual é {}. Ela continua valendo até você trocar."
+SEM_MODELO_ATUAL = "A sua escolha atual é seguir sem modelo. Ela continua valendo até você trocar."
 RELIDA = "relida"                        # a lista do Trocar: o que o modelo disse não fica gravado, só a sugerida
 ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
 # a frase muda nos mesmos segundos da espera de Contagem
@@ -393,12 +416,7 @@ def _aberta(c: dict[str, Any], tipo: str) -> str:
     return f"<dl>{ficha}</dl>{comeco}{portal}"
 
 
-def _marcada(lista: dict[str, Any]) -> str | None:
-    """A compra que vem marcada: a que o servidor já escolheu, no Trocar, ou a sugerida pelo modelo. O selo do formulário guarda sempre a sugerida."""
-    return lista.get("marcada") or lista["sugerida"]
-
-
-def _cartoes(lista: dict[str, Any], tipo: str, grupo: str) -> str:
+def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) -> str:
     saida = ""
     for n, c in enumerate(lista["compras"], 1):
         id_ = f"{grupo}-{n}"
@@ -407,7 +425,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str) -> str:
         publicacoes = f'<span>Esta compra tem {c["publicacoes"]} publicações no portal.</span>' if c.get("publicacoes", 1) > 1 else ""
         saida += (
             f'<li class="compra"><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
-            f'{" checked" if c["chave_compra"] == _marcada(lista) else ""} required>'
+            f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
             f'<details name="{grupo}"><summary><span class="abre">Abrir esta compra</span><span class="fecha">Voltar para a lista</span></summary>'
@@ -420,7 +438,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str) -> str:
 # ---------- as rotas ----------
 
 def _lista_da_troca(tela: Any, pg: _Pagina, fonte: Any) -> dict[str, Any] | None:
-    """As compras que estavam na tela na hora da escolha, com a que o servidor escolheu marcada, ou None quando a página tem de buscar."""
+    """As compras que estavam na tela na hora da escolha, ou None quando a página tem de buscar."""
     escolha = pg.p["estado"]["escolha"] or {}
     if escolha.get("origem") != "contagem":
         return None
@@ -429,9 +447,7 @@ def _lista_da_troca(tela: Any, pg: _Pagina, fonte: Any) -> dict[str, Any] | None
     except tela.FonteIndisponivel as falha:
         print(f"[tela-do-piloto] compras da troca: {str(falha)[:200]}", file=sys.stderr, flush=True)
         return None
-    # o cartão pode ser o de outra publicação da mesma compra
-    marcada = next((c["chave_compra"] for c in lista["compras"] if escolha["chave_compra"] in c["linhas_da_mesma_compra"]), None)
-    return {"compras": lista["compras"], "sugerida": lista["sugerida"], "marcada": marcada, "modelo_disse": RELIDA} if lista["compras"] else None
+    return {"compras": lista["compras"], "sugerida": lista["sugerida"], "modelo_disse": RELIDA} if lista["compras"] else None
 
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, cascata: dict, segredo: str,
