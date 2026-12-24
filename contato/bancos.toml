@@ -131,7 +131,7 @@ para_que = "Toda compra e todo contrato lidos das fontes, uma linha por publica�
 grava = ["captacao"]
 le = ["captacao", "sisc"]
 codigo = ["contato/publicacao.py", "contato/tce_mg.py", "contato/termo_do_contrato.py"]
-observacao = "O SISC lê por contratos.ler_do_cliente, compras.ler_do_cliente e compras_parecidas.buscar."
+observacao = "O SISC lê por contratos.ler_do_cliente, compras.ler_do_cliente, compras_parecidas.buscar e contratos.da_empresa_em_outros_orgaos."
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
@@ -142,7 +142,7 @@ para_que = "Diz quando dois contratos de fontes diferentes são o mesmo contrato
 grava = ["captacao", "sisc"]
 le = ["captacao", "sisc"]
 codigo = ["contato/contrato_entre_fontes.py"]
-observacao = "O SISC lê por contratos.ler_do_cliente e dispara a comparação por contratos.comparar_entre_fontes."
+observacao = "O SISC lê por contratos.ler_do_cliente e contratos.da_empresa_em_outros_orgaos, e dispara a comparação por contratos.comparar_entre_fontes."
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
@@ -255,8 +255,9 @@ banco = "contato-venda"
 nome = "progresso_da_leitura_por_data_e_fonte"
 para_que = "Quanto de cada dia de cada fonte já foi lido."
 grava = ["captacao"]
-le = ["captacao"]
+le = ["captacao", "sisc"]
 codigo = ["contato/publicacao.py", "contato/tce_mg.py"]
+observacao = "O SISC lê por contratos.da_empresa_em_outros_orgaos, para dizer desde que dia há contratos guardados."
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
