@@ -210,7 +210,7 @@ def test_no_ar_o_modelo_responde_3_vezes_e_vale_a_maioria(monkeypatch):
     assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"][:2] == [compra(2)["chave"]] * 2 and set(pedidos) == {juiz.SISTEMA}
     # a mais longa com 30 compras levou 8,4 s (estimado do Mac), e o prazo do pedido acaba antes de a página parar de esperar
     assert tempos == {(entrega.TEMPO_DO_MODELO_S, entrega.MAX_TOKENS_DE_FORA)} and 1.5 * 8.4 < entrega.TEMPO_DO_MODELO_S and 1.4 * 2080 <= entrega.MAX_TOKENS_DE_FORA
-    assert entrega.TEMPO_DO_MODELO_S < entrega.PRAZO_DO_PEDIDO_S <= tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S - 1.5
+    assert entrega.TEMPO_DO_MODELO_S < entrega.PRAZO_DO_PEDIDO_S <= tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S - 3.5   # a folga da partida fria
     assert tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S < 20      # o teto de espera (Ramon, 23/12/2026)
     assert r["custo_do_modelo_usd"] == pytest.approx(3 * (1000 * 0.10 + 50 * 0.50) / 1e6)
 
