@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import TR, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
 from tests.test_tela_do_piloto import BASE, SEGREDO
@@ -32,10 +33,12 @@ def navegador():
 
 
 class Pagina:
-    """A página aberta. `regra(campos)` diz o que fazer com cada busca: "responde", "segura" (nunca volta) ou "cai" (502)."""
+    """A página aberta. `regra(campos)` diz o que fazer com cada busca: "responde", "segura" (nunca volta) ou "cai" (502). `regra_de_fora` diz o mesmo
+    da busca em outros órgãos."""
 
     def __init__(self, navegador, site, monkeypatch):  # noqa: F811
         self.site, self.buscas, self.regra, self.presas, self.erros = site, [], lambda campos: "responde", [], []
+        self.regra_de_fora = lambda campos: "responde"
         self.pg = navegador.new_context(locale="pt-BR").new_page()
         self.pg.clock.install()
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
@@ -45,9 +48,10 @@ class Pagina:
         pedido, partes = rota.request, urlsplit(rota.request.url)
         corpo = pedido.post_data or ""
         campos = {k: v[0] for k, v in parse_qs(corpo).items()}
-        if campos.get("acao") == "buscar":
-            self.buscas.append(campos)
-            destino = self.regra(campos)
+        if campos.get("acao") in ("buscar", "de_fora"):
+            if campos["acao"] == "buscar":
+                self.buscas.append(campos)
+            destino = (self.regra if campos["acao"] == "buscar" else self.regra_de_fora)(campos)
             if destino == "segura":
                 self.presas.append(rota)
                 return
@@ -180,6 +184,45 @@ def test_trocar_mostra_as_mesmas_compras_sem_pedir_busca(pagina, processo):  # n
     playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
     pagina.abrir(processo, "&trocar=1")
     assert _mostradas(pagina.pg.content()) == antes and pagina.cartoes == 3 and not pagina.esperando and len(pagina.buscas) == 1
+
+
+def test_trocar_volta_com_a_que_o_servidor_escolheu_marcada(pagina, processo):  # noqa: F811
+    pagina.abrir(processo)
+    marcada = pagina.pg.locator("#lista input:checked")
+    playwright.expect(marcada).to_have_count(1)
+    outra = _mostradas(pagina.pg.content())[1]
+    assert marcada.get_attribute("value") != outra
+    pagina.pg.check(f"#lista input[value='{outra}']")
+    pagina.pg.click("text=Continuar com a selecionada")
+    playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
+    pagina.abrir(processo, "&trocar=1")
+    assert pagina.pg.locator("#lista input:checked").count() == 1 and marcada.get_attribute("value") == outra and len(pagina.buscas) == 1
+
+
+@pytest.mark.parametrize("fim", ["responde", "cai"])
+def test_a_espera_dos_outros_orgaos_muda_de_frase_com_o_tempo(pagina, processo, fim):  # noqa: F811
+    pagina.site.ligar_a_busca_de_fora()
+    pagina.site.juiz(None)                                                  # sem parecida em Contagem, a busca de fora sai sozinha
+    pagina.regra_de_fora = lambda campos: "segura"
+    pagina.abrir(processo)
+    espera, vistas = pagina.pg.locator("#de-fora .espera"), []
+    playwright.expect(espera).to_be_visible()
+    vistas.append(espera.inner_text())
+    for _ in range(3):
+        pagina.passar(5.5 if len(vistas) == 1 else 5)
+        vistas.append(espera.inner_text())
+    assert vistas == [f for _, f in parecidas.FRASES_DA_ESPERA_DE_FORA] and len(set(vistas)) == 4
+    assert pagina.cartoes == 3 and pagina.pg.locator("#lista .br-message.danger").count() == 0      # as de Contagem ficam na tela enquanto isso
+    if fim == "responde":
+        pagina.entregar(pagina.presas[0])
+        playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
+    else:                                                                   # sem resposta volta o botão, e a busca seguinte recomeça da primeira frase
+        pagina.presas[0].fulfill(status=502, body="")
+        playwright.expect(espera).to_be_hidden()
+        pagina.pg.click("#de-fora button")
+        assert espera.inner_text() == parecidas.ESPERA_DE_FORA
+        pagina.passar(4)
+        assert espera.inner_text() == parecidas.ESPERA_DE_FORA
 
 
 def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, processo, compras):  # noqa: F811

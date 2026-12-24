@@ -43,10 +43,21 @@
   }
   todos('[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
 
+  // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases. Devolve a função que para a troca.
+  function contarFrases(frase, dono) {
+    var relogios = [];
+    JSON.parse(dono.getAttribute('data-frases') || '[]').forEach(function (f) {
+      if (f[0] === 0) frase.textContent = f[1];
+      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, f[0] * 1000));
+    });
+    return function () { relogios.forEach(clearTimeout); };
+  }
+
   // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera quando responde.
   function procurarDeFora(form) {
     var espera = $('.espera', form), botao = $('button', form), aviso = $('.br-message', form);
     if (aviso) aviso.remove();
+    var parar = espera ? contarFrases($('span', espera), espera) : function () {};
     if (espera) espera.hidden = false;
     if (botao) botao.hidden = true;
     form.setAttribute('aria-busy', 'true');
@@ -58,9 +69,11 @@
     }).then(function (html) {
       var novo = new DOMParser().parseFromString(html, 'text/html').getElementById('de-fora');
       if (!novo) throw new Error('sem o pedaco');
+      parar();
       form.replaceWith(novo);
       ligarDeFora(novo);
     }).catch(function () {
+      parar();
       form.removeAttribute('aria-busy');
       if (espera) espera.hidden = true;
       if (botao) botao.hidden = false;
@@ -75,17 +88,14 @@
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.
-  var espera = $('#carregando'), relogios = [];
+  var espera = $('#carregando'), pararFrases = null;
   function esperando(sim) {
     var lista = $('#lista'), frase = $('.espera span', espera);
-    relogios.forEach(clearTimeout);
-    relogios = [];
+    if (pararFrases) pararFrases();
+    pararFrases = null;
     espera.hidden = !sim;
     frase.textContent = '';
-    if (sim) JSON.parse($('[data-frases]', espera).getAttribute('data-frases')).forEach(function (f) {
-      if (f[0] === 0) frase.textContent = f[1];
-      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, f[0] * 1000));
-    });
+    if (sim) pararFrases = contarFrases(frase, $('[data-frases]', espera));
     if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
   }
   // Pede a busca por até 20 s. Aos 12 s sai um segundo pedido, só pelas palavras, sem largar o completo: a resposta dele fica guardada e entra aos
