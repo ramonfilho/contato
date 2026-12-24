@@ -35,6 +35,24 @@
     if (!e.ctrlKey && !e.metaKey && !e.shiftKey) carregando(); }); });
   window.addEventListener('pageshow', function () { if (area) area.setAttribute('aria-busy', 'false'); });
 
+  // Pedido: a lista fechada mostra só o começo do item do catálogo, e o texto inteiro do escolhido fica embaixo dela quando não cabe.
+  todos('select[data-inteiro]').forEach(function (lista) {
+    var texto = document.createElement('p');
+    texto.className = 'ajuda';
+    texto.setAttribute('data-item-de', lista.id);
+    lista.insertAdjacentElement('afterend', texto);
+    var regua = document.createElement('canvas').getContext('2d');
+    function mostrar() {
+      texto.textContent = lista.options[lista.selectedIndex].text;
+      regua.font = getComputedStyle(lista).font;
+      texto.hidden = regua.measureText(texto.textContent).width + 32 <= lista.clientWidth;      // 32: a seta e a borda da lista
+    }
+    lista.addEventListener('change', mostrar);
+    window.addEventListener('resize', mostrar);
+    window.addEventListener('pageshow', mostrar);
+    mostrar();
+  });
+
   // Retorno das ações: o aviso curto depois de exportar.
   function aviso(texto) {
     var lugar = $('.avisos'); if (!lugar) return;

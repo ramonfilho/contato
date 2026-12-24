@@ -12,6 +12,7 @@ import datetime as dt_
 import functools
 import hashlib
 import html
+import re
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -110,6 +111,25 @@ def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> st
             f'<script src="{estatico(base, "tela.js")}" defer></script>\n</head>\n')
 
 
+def com_rotulos(corpo: str) -> str:
+    """Põe em cada célula o nome da coluna dela (data-th). No celular a linha da tabela vira um bloco, e o tela.css mostra esse nome em cima do valor."""
+    def tabela_(achado: re.Match) -> str:
+        cabeca, resto = achado[0].split("</thead>", 1)
+        nomes = [re.sub(r"<[^>]+>", "", th) for th in re.findall(r"<th\b[^>]*>(.*?)</th>", cabeca, re.S)]
+
+        def linha(tr: re.Match) -> str:
+            coluna = 0
+
+            def celula(td: re.Match) -> str:
+                nonlocal coluna
+                nome, vao = nomes[coluna] if coluna < len(nomes) else "", re.search(r'colspan="(\d+)"', td[2])
+                coluna += int(vao[1]) if vao else 1
+                return td[0] if td[1] == "th" or "data-th" in td[2] else f'<td data-th="{nome}"{td[2]}>'
+            return re.sub(r"<(td|th)\b([^>]*)>", celula, tr[0])
+        return cabeca + "</thead>" + re.sub(r"<tr\b.*?</tr>", linha, resto, flags=re.S)
+    return re.sub(r"<table>.*?</table>", tabela_, corpo, flags=re.S)
+
+
 def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo: str = "", migalhas: list | None = None,
                      busca: str = "", exemplo: bool = False) -> str:
     u, c = cascata["usuario"], cascata
@@ -156,7 +176,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             '<div class="corpo">\n'
             f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
             f'<ul>{itens}</ul>\n</nav>\n<div class="veu" hidden></div>\n'
-            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{corpo}\n</main>\n</div>\n'
+            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{com_rotulos(corpo)}\n</main>\n</div>\n'
             '<div class="avisos" role="status" aria-live="polite"></div>\n</body>\n</html>\n')
 
 
@@ -290,7 +310,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                     rotulo = "Material" if o["tipo"] == "material" else "Serviço"
                     opcoes += f'<option value="{_e(valor)}"{marca}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
                 achado = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label>'
-                          f'<select id="i_{n}" name="i_{n}">{opcoes}</select>')
+                          f'<select id="i_{n}" name="i_{n}" data-inteiro>{opcoes}</select>')
             else:
                 achado = '<p class="ajuda">Nenhum item do catálogo se encaixou neste texto. Tente outras palavras em "outro item".</p>'
             corpos += (f'<tr><td>{_e(l["texto"])}<input type="hidden" name="t_{n}" value="{_e(l["texto"])}"></td>'
@@ -321,9 +341,9 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
         secretaria = _campo_select("pd-secretaria", "secretaria", "Secretaria que pede", [("", "Escolha a secretaria")]
                                    + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""))
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off">'
-            f'<input type="hidden" name="token" value="{_e(token)}">{secretaria}'
+            f'<input type="hidden" name="token" value="{_e(token)}">{secretaria}<p class="explica">{_e(legenda)}</p>'
             '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
-            f'<table><caption>{_e(legenda)}</caption><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>{botoes}</form>')
+            f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>{botoes}</form>')
     corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
              '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
              f'{aviso}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
