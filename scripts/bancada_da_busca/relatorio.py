@@ -138,21 +138,19 @@ def _ressalvas(v: dict[str, Any]) -> list[str]:
 
 
 def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) -> list[str]:
-    etapas = (("vetor do pedido", "vetor"), ("banco, somando as chamadas", "banco"), ("modelo, até duas respostas iguais", "modelo"), ("a busca inteira", "total"))
+    etapas = (("vetor do pedido", "vetor"), ("banco, somando as chamadas", "banco"), ("banco, na primeira busca, com a memória vazia", "primeira_busca"))
     linhas = [["mediana, em ms", *(v["nome"] for v in versoes)]] + [[nome, *(f"{v['tempo']['mac'][campo]:.0f}" for v in versoes)] for nome, campo in etapas]
-    saida = ["MEDIDO NO MAC, com a cópia da base. A busca inteira sai do código de cada versão, com o que ele faz em paralelo, e o modelo entra com o tempo da API.",
-             *_tabela(linhas),
-             "As linhas do modelo e da busca inteira usam o tempo que cada resposta levou na hora em que foi pedida, às vezes em outro dia. Elas não comparam as versões.",
-             *(f"Na {v['nome']}, a primeira busca, com a memória da função vazia, levou {v['tempo']['primeira_busca_ms']:.0f} ms só no banco do Mac." for v in versoes), ""]
+    saida = ["MEDIDO NO MAC, com a cópia da base. O modelo fica de fora, porque pela assinatura ele às vezes segura a pergunta, e no ar isso não acontece.", *_tabela(linhas), ""]
     if calibracao is None or not versoes[0]["tempo"].get("ar"):
         return [*saida, "ESTIMADO PARA O AR: não há estimativa, porque a bancada ainda não foi calibrada. O comando provar calibra com uma rodada que o ar já respondeu."]
     buscas = len(versoes[0]["tempo"]["ar"]["segundos"])
-    saida.append(f"ESTIMADO PARA O AR. Não é medida. A conta repete as {buscas} buscas que o ar fez com o commit {calibracao['commit'][:7]}, da prova de {calibracao['quando']}, cada uma uma vez só, com o "
-                 "tempo que cada etapa teve lá, e o código da versão diz o que corre junto. Por isso o resultado não muda com o tamanho do conjunto. O Mac entra só com o quanto cada chamada ao "
-                 "banco mudou de uma versão para a outra, medido na mesma hora, e mudança de até 15% é ruído dele e não conta. Vale para uma pessoa por vez.")
+    saida.append(f"ESTIMADO PARA O AR. Não é medida. A conta refaz as {buscas} buscas que o ar fez com o commit {calibracao['commit'][:7]}, da prova de {calibracao['quando']}, com os mesmos pedidos e com o tempo "
+                 "que cada etapa teve lá, e o código da versão diz o que corre junto. Os pedidos deste conjunto não entram, e por isso a mesma versão tem o mesmo tempo em conjunto de qualquer "
+                 "tamanho. O Mac entra só com o quanto cada chamada ao banco mudou de uma versão para a outra, e mudança de até 20% é ruído dele e não conta. Vale para uma pessoa por vez.")
     for v in versoes:
-        outra = versoes[0] if v is not versoes[0] else None
-        saida += [f"- {v['nome']}: {distribuicao(v['tempo']['ar']['segundos'])}. {_do_limite(v, outra)}.", *(f"  {frase}" for frase in _ressalvas(v))]
+        ar, outra = v["tempo"]["ar"], versoes[0] if v is not versoes[0] else None
+        saida += [f"- {v['nome']}: {distribuicao(ar['segundos'])}. {_do_limite(v, outra)}. Medida às {ar['medido_em']}, com a carga do Mac em {decimal(ar['carga_do_mac'], 1)}.",
+                  *(f"  {frase}" for frase in _ressalvas(v))]
     return [*saida, f"O que vale para o pacote que não passa nos 3 segundos: {conta.ENTRE_3_E_20}"]
 
 
@@ -183,7 +181,7 @@ def texto(m: dict[str, Any]) -> str:
                *([f"- {versoes[0]['soma']['fora_da_base']} pedidos saíram da conta, porque nenhuma das compras certas está na cópia."] if versoes[0]["soma"]["fora_da_base"] else []),
                *(f"- O modelo falhou em {v['soma']['modelo_falhou']} pedidos na {v['nome']}." for v in versoes if v["soma"]["modelo_falhou"]),
                f"- A medida levou {_minutos(m['duracao_s'])} e fez {m['perguntas']} perguntas novas ao modelo pela assinatura do Claude, sem gasto na conta da API.",
-               f"- A carga do Mac no fim da medida era {decimal(m['carga_do_mac'], 1)}. A estimativa para o ar desconta a carga, porque o commit da calibração é medido junto.",
+               "- A carga do Mac não entra na estimativa para o ar, porque a versão e o commit da calibração são medidos um depois do outro.",
                "- Os números por pedido estão no arquivo de mesmo nome com final .json."]
     return "\n".join(partes) + "\n"
 
@@ -215,7 +213,7 @@ def texto_da_prova(p: dict[str, Any], passou: bool) -> str:
         *([f"- Previsto antes, só com a calibração do commit {p['anterior']['commit'][:7]}, de {p['anterior']['quando']}: {distribuicao(t['previsto']['segundos'])}."
            + (" A função que calcula o vetor mudou entre os dois commits, e o Mac não vê essa mudança." if t["previsto"]["vetor_mudou"] else "")
            + (" " + _palpite("A versão da prova", t["previsto"]["palpites"]) if t["previsto"]["palpites"] else "")] if t["previsto"] else []),
-        f"- No Mac, sem levar ao ar, a busca inteira teve mediana de {t['mac']['total']:.0f} ms: vetor {t['mac']['vetor']:.0f}, banco {t['mac']['banco']:.0f} e modelo {t['mac']['modelo']:.0f}.",
+        f"- No Mac, a mediana foi de {t['mac']['vetor']:.0f} ms no vetor do pedido e de {t['mac']['banco']:.0f} ms no banco.",
         "- A estimativa calibrada com a própria rodada repete as buscas dela, e por isso só mostra que a conta fecha. A prova do tempo é a previsão, feita sem ver a rodada.",
         "", "4. A CONCLUSÃO",
         (f"O primeiro cartão bateu com o da página no ar em {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}, e "

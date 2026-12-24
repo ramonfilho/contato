@@ -1,5 +1,7 @@
 """Uma medida: a cópia conferida, os pedidos de resposta sabida, os do conjunto e o tempo, versão por versão, em passos que ficam guardados.
 
+O acerto sai dos pedidos do conjunto. O tempo não: ele refaz as buscas da rodada do ar da calibração, com os mesmos pedidos dela (Medida._estimativa). Em
+24/12/2026 os dois usavam os pedidos do conjunto, e o mesmo commit passava na régua do tempo com 122 pedidos e não passava com 40.
 Entrada: o nome do conjunto, o dia da cópia, quanto esta chamada pode durar e o que identifica a medida (os commits e a calibração).
 O que acontece: cada passo pronto vai para um arquivo da pasta fechada. O passo que não cabe no tempo da chamada levanta FaltouTempo, e a chamada seguinte
 do mesmo comando lê os prontos e continua do primeiro que falta. A pasta dos passos e os clones do banco somem quando a medida termina.
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import shutil
 import statistics
 import time
@@ -22,15 +25,16 @@ from scripts.bancada_da_busca import conjuntos, conta, copia, roda, versoes
 
 RESPOSTAS = conjuntos.FECHADA / "respostas_do_modelo"
 EM_ANDAMENTO = conjuntos.FECHADA / "em_andamento"
+TEMPOS = conjuntos.FECHADA / "tempos"
 # Paráfrases públicas, do gabarito do repositório, sem outra compra que também sirva. Em 24/12/2026 os lotes 15 e 17 acertaram as cinco nas três respostas do
 # modelo. O objeto da compra copiado letra por letra não serve: o modelo o toma por repetição do pedido e aponta outra, só parecida.
 CONHECIDAS = ("000069/2024", "000149/2024", "000130/2024", "000081/2025", "000111/2024")
 # Coisas que prefeitura nenhuma compra. O modelo não pode dizer que Contagem já comprou.
 NUNCA_COMPRADAS = ("Contratação de voo tripulado à Lua para doze passageiros, com treinamento em gravidade zero",
                    "Aquisição de submarino nuclear de patrulha oceânica, com torpedos e tripulação")
-PEDIDOS_DO_TEMPO = 40             # quantos pedidos do conjunto dizem quanto cada chamada ao banco demora no Mac
+PEDIDOS_SEM_CALIBRACAO = 40       # enquanto o ar não calibrou o tempo, só o banco do Mac é medido, com até 40 pedidos do conjunto
 MS_POR_PEDACO = 4.1               # cada pedaço de palavra a mais na resposta do modelo, medido em 219 respostas de 24/12/2026 (a outra medida do dia deu 4,06)
-RUIDO_DO_MAC = 0.15               # em 24/12/2026 a mesma versão, medida 8 vezes seguidas, variou até 10% por chamada com a carga em 4, e até 14% com ela em 8
+RUIDO_DO_MAC = 0.20               # em 24/12/2026 a mesma versão, medida várias vezes seguidas, variou até 10% por chamada com a carga do Mac em 4, e até 20% com ela em 8
 MUDOU_MUITO = 2.0                 # a chamada que ficou mais de 2 vezes maior ou menor no Mac faz outra coisa, e o tempo dela no ar é um palpite
 PRIMEIRO_PASSO_S = 20             # no começo de uma chamada o passo comprido entra mesmo sem caber, senão ele nunca seria feito
 
@@ -81,23 +85,15 @@ def estima_chamadas(no_mac: list[list[Any]], da_busca: dict[str, float], tipico:
     return [[op, no_ar(op, ms)] for op, ms in no_mac]
 
 
-def buscas_estimadas(pedidos: list[dict[str, Any]], no_mac: dict[str, list[list[Any]]], calibracao: dict[str, Any], mudou: dict[str, float], da_calibracao: dict[str, float],
-                     a_mais_no_modelo: float) -> list[dict[str, Any]]:
-    """As buscas que a versão faria no ar: uma para cada busca que o ar fez na rodada da calibração, todas elas e uma vez só cada uma, com os pedidos do conjunto
-    em rodízio. Por isso o resultado não muda com o tamanho do conjunto. Em 24/12/2026 ele mudava: o conjunto de 122 pedidos só usava 10 das 40 buscas do ar, sem
-    a mais lenta delas, e uma versão 0,88 s mais lenta em toda busca passaria."""
-    buscas = calibracao["buscas"]
-    tipico = {op: statistics.median(b["banco"][op] for b in buscas if op in b["banco"]) for op in {op for b in buscas for op in b["banco"]}}
-    saida = []
-    for i, busca in enumerate(buscas):
-        pedido = pedidos[i % len(pedidos)]
-        saida.append({"pedido": {**pedido, "n": str(i)}, "do_conjunto": pedido["n"], "fora": busca["fora"], "chamadas": estima_chamadas(no_mac[pedido["n"]], busca["banco"], tipico, mudou, da_calibracao),
-                      "espera": {"vetor": busca["vetor"], "modelo": busca["modelo"] + a_mais_no_modelo}})
-    return saida
+def buscas_estimadas(no_mac: dict[str, list[list[Any]]], buscas: dict[str, dict[str, Any]], mudou: dict[str, float], da_calibracao: dict[str, float], a_mais_no_modelo: float) -> dict[str, dict[str, Any]]:
+    """{pedido da rodada do ar: a busca que a versão faria para ele no ar}, com as chamadas ao banco, a espera do vetor e a do modelo."""
+    tipico = {op: statistics.median(b["banco"][op] for b in buscas.values() if op in b["banco"]) for op in {op for b in buscas.values() for op in b["banco"]}}
+    return {n: {"chamadas": estima_chamadas(no_mac[n], b["banco"], tipico, mudou, da_calibracao), "espera": {"vetor": b["vetor"], "modelo": b["modelo"] + a_mais_no_modelo}}
+            for n, b in buscas.items()}
 
 
 class Medida:
-    def __init__(self, conjunto: str, banco: str, ficha: dict[str, Any] | None, segundos: float, pasta: Path, identidade: list[Any]):
+    def __init__(self, conjunto: str, banco: str, ficha: dict[str, Any] | None, segundos: float, pasta: Path, identidade: list[Any], refazer_tempo: bool = False):
         import psycopg
         conta.confere_o_conhecido()
         self.comeco, self.ate, self.pasta, self.copia = time.time(), time.time() + segundos, pasta, banco
@@ -115,14 +111,13 @@ class Medida:
         fora = [p["n"] for p in self.conhecidos if p["chave"] and p["chave"] not in self.na_base]
         if fora:
             raise versoes.Parou(f"a compra dos pedidos de resposta sabida não está na cópia ({', '.join(fora)}): troque em scripts/bancada_da_busca/medida.py")
-        self.vetores, self.clones = versoes.Vetores(), []
-        self.bancos: dict[str, dict[str, float]] = {}        # por commit, quanto cada chamada ao banco levou no Mac nesta medida
+        self.vetores, self.clones, self.refazer_tempo = versoes.Vetores(), [], refazer_tempo
         # o gabarito fica aqui. O processo da versão recebe só o pedido
-        self.pedidos = [{k: c[k] for k in ("n", "pedido", "tipo", "forma", "secretaria")} for c in self.conjunto["casos"]]
-        self.do_tempo = espalhados(self.pedidos, PEDIDOS_DO_TEMPO)
-        # a bancada que mudou não aproveita passo feito pela de antes
-        da_bancada = [a.read_text(encoding="utf-8") for a in sorted(Path(__file__).parent.glob("*.py"))]
-        self.passos = EM_ANDAMENTO / roda.resumo_de([*identidade, self.base["impressao"], self.conjunto["nome"], self.conjunto["guardado_em"], da_bancada])[:16]
+        self.pedidos = [_so_o_pedido(c) for c in self.conjunto["casos"]]
+        self.sabidos = [{k: p[k] for k in ("n", "pedido", "tipo")} for p in self.conhecidos]
+        # a bancada que mudou não aproveita passo nem tempo feito pela de antes
+        self.da_bancada = roda.resumo_de([a.read_text(encoding="utf-8") for a in sorted(Path(__file__).parent.glob("*.py"))])
+        self.passos = EM_ANDAMENTO / roda.resumo_de([*identidade, self.base["impressao"], self.conjunto["nome"], self.conjunto["guardado_em"], self.da_bancada])[:16]
         self.ja, self.antes = self._ler("conta") or {"segundos": 0.0, "perguntas": 0}, _respostas_guardadas()
 
     # ---- os passos
@@ -160,7 +155,7 @@ class Medida:
     # ---- uma versão
 
     def _abrir(self, commit: str) -> SimpleNamespace:
-        """O que os processos da versão precisam: a pasta do código, a tarefa, com o banco e os vetores dos pedidos, e {pedido: resumo do vetor dele}."""
+        """O que os processos da versão precisam: a pasta do código e a tarefa, com o banco dela."""
         codigo, banco, feito = versoes.extrair(commit, self.pasta), self.copia, "a cópia, sem mudança"
         ficha = self.passo(f"{commit[:12]}_ficha", lambda: versoes.ficha_da_versao(self.copia, codigo), 3)
         if versoes.precisa_de_clone(ficha):
@@ -169,28 +164,32 @@ class Medida:
             feito = f"um clone com {versoes.migracoes_novas(ficha)} migrações novas e {clone['vetores_refeitos']} vetores de compra refeitos"
             if banco not in self.clones:
                 self.clones.append(banco)
-        conhecidos = [{k: p[k] for k in ("n", "pedido", "tipo")} for p in self.conhecidos]
-        tarefa = {"banco": versoes.url_de(banco), "usuario_id": self.base["usuario_id"], "respostas": str(RESPOSTAS), "claude": self.claude, "ate": self.ate - 8}
-        tarefa["vetores"], resumos = self.passo(f"{commit[:12]}_vetores", lambda: self.vetores.dos_pedidos(codigo, {**tarefa, "pedidos": conhecidos + self.pedidos}), 25)
-        return SimpleNamespace(commit=commit, codigo=codigo, tarefa=tarefa, resumos=resumos, banco=feito)
+        return SimpleNamespace(commit=commit, codigo=codigo, banco=feito, tarefa={
+            "banco": versoes.url_de(banco), "usuario_id": self.base["usuario_id"], "respostas": str(RESPOSTAS), "claude": self.claude, "ate": self.ate - 8, "sabido": self.sabidos[0]})
+
+    def _tarefa(self, aberta: SimpleNamespace, pedidos: list[dict[str, Any]], de_que: str) -> tuple[dict[str, Any], dict[str, float]]:
+        """(a tarefa da versão com estes pedidos e os vetores deles, {pedido: quanto o vetor levou no Mac}). Os pedidos de resposta sabida vão sempre juntos."""
+        vetores, resumos = self.passo(f"{aberta.commit[:12]}_vetores_{de_que}", lambda: self.vetores.dos_pedidos(aberta.codigo, {**aberta.tarefa, "pedidos": self.sabidos + pedidos}), 25)
+        return {**aberta.tarefa, "vetores": vetores, "pedidos": pedidos}, {p["n"]: vetores[resumos[p["n"]]]["ms"] for p in pedidos}
 
     def versao(self, nome: str, commit: str, calibracao: dict[str, Any] | None, anterior: dict[str, Any] | None = None) -> dict[str, Any]:
         """Os pedidos conhecidos, os do conjunto e o tempo. Com `anterior`, o tempo é também previsto por outra calibração, para a prova comparar."""
         print(f"{time.strftime('%H:%M:%S')} {nome}: {commit[:7]} {versoes.assunto(commit)[:90]}", flush=True)
         aberta = self._abrir(commit)
-        conhecidos = [{k: p[k] for k in ("n", "pedido", "tipo")} for p in self.conhecidos]
-        errados = erros_nos_conhecidos(self.conhecidos, self.passo(f"{commit[:12]}_conhecidos", lambda: self._respostas(aberta, conhecidos, nome), 25), self.compra_de)
+        tarefa, _ = self._tarefa(aberta, self.pedidos, "do_conjunto")
+        conhecidas = self.passo(f"{commit[:12]}_conhecidos", lambda: self._respostas(aberta, {**tarefa, "pedidos": self.sabidos}, nome), 25)
+        errados = erros_nos_conhecidos(self.conhecidos, conhecidas, self.compra_de)
         if errados:
             raise versoes.Parou(f"a {nome} ({commit[:7]}) errou pedidos de resposta sabida ({', '.join(errados)}). Nenhum número foi escrito")
-        respostas = self.passo(f"{commit[:12]}_acerto", lambda: self._respostas(aberta, self.pedidos, nome), 15)
+        respostas = self.passo(f"{commit[:12]}_acerto", lambda: self._respostas(aberta, tarefa, nome), 15)
         print(f"{time.strftime('%H:%M:%S')} {nome}: {len(self.pedidos)} pedidos respondidos. Agora o tempo", flush=True)
-        tempo = self._tempo(aberta, respostas, calibracao, anterior)
+        tempo = self._tempo(aberta, conhecidas, calibracao, anterior)
         linhas = [conta.julga(caso, respostas[caso["n"]], self.na_base, self.compra_de) for caso in self.conjunto["casos"]]
         return {"nome": nome, "commit": commit, "assunto": versoes.assunto(commit), "banco": aberta.banco, "linhas": linhas, "soma": conta.soma(linhas), "respostas": respostas,
                 "custo_por_pedido": statistics.mean(r["custo_usd"] for r in respostas.values()), "tempo": tempo}
 
-    def _respostas(self, aberta: SimpleNamespace, pedidos: list[dict[str, Any]], nome: str) -> dict[str, dict[str, Any]]:
-        linhas = versoes.rodar(aberta.codigo, {**aberta.tarefa, "modo": "acerto", "pedidos": pedidos}, versoes.PROCESSOS)
+    def _respostas(self, aberta: SimpleNamespace, tarefa: dict[str, Any], nome: str) -> dict[str, dict[str, Any]]:
+        linhas, pedidos = versoes.rodar(aberta.codigo, {**tarefa, "modo": "acerto"}, versoes.PROCESSOS), tarefa["pedidos"]
         prontas = {linha["n"]: linha for linha in linhas if not linha.get("sem_modelo")}
         if len(linhas) > len(prontas):
             raise versoes.Parou(f"o programa do Claude não respondeu, e faltam {len(pedidos) - len(prontas)} de {len(pedidos)} pedidos na {nome}. As respostas que vieram ficaram guardadas")
@@ -200,54 +199,67 @@ class Medida:
 
     # ---- o tempo
 
-    def _banco_no_mac(self, aberta: SimpleNamespace, sem_modelo: bool = False) -> tuple[dict[str, list[list[Any]]], float]:
-        """({pedido: cada chamada ao banco com os ms dela}, os ms da primeira busca). A mediana por chamada fica em self.bancos."""
-        nome = f"{aberta.commit[:12]}_tempo_banco{'_sem_modelo' if sem_modelo else ''}"
-        primeira, *medidas = self.passo(nome, lambda: versoes.rodar(aberta.codigo, {**aberta.tarefa, "modo": "banco", "sem_modelo": sem_modelo, "pedidos": self.do_tempo}), 35)
+    def _banco_no_mac(self, aberta: SimpleNamespace, tarefa: dict[str, Any], de_que: str, sem_modelo: bool = False) -> SimpleNamespace:
+        """Quanto cada chamada ao banco leva no Mac: por pedido, a mediana de cada uma e a soma da primeira busca, com a memória da função vazia."""
+        nome = f"{aberta.commit[:12]}_banco_{de_que}{'_sem_modelo' if sem_modelo else ''}"
+        primeira, *medidas = self.passo(nome, lambda: versoes.rodar(aberta.codigo, {**tarefa, "modo": "banco", "sem_modelo": sem_modelo}), 35)
         por_chamada: dict[str, list[float]] = {}
         for op, ms in (x for m in medidas for x in m["chamadas"]):
             por_chamada.setdefault(op, []).append(ms)
-        self.bancos[aberta.commit] = {op: statistics.median(v) for op, v in por_chamada.items()}
-        return {m["n"]: m["chamadas"] for m in medidas}, primeira["primeira_busca_ms"]
+        return SimpleNamespace(por_pedido={m["n"]: m["chamadas"] for m in medidas}, mediana={op: statistics.median(v) for op, v in por_chamada.items()}, primeira_ms=primeira["primeira_busca_ms"],
+                               soma_ms=statistics.median(sum(ms for _, ms in m["chamadas"]) for m in medidas))
 
-    def _referencia(self, commit: str) -> dict[str, float]:
-        """Quanto cada chamada ao banco leva no Mac com o commit da calibração, medido nesta mesma medida. O tempo guardado no dia da calibração não serve: com o
-        Mac mais carregado do que naquela hora, a versão que não mudou nada pareceria mais lenta."""
-        if commit not in self.bancos:
-            self._banco_no_mac(self._abrir(commit), sem_modelo=True)
-        return self.bancos[commit]
+    def _tempo(self, aberta: SimpleNamespace, conhecidas: dict[str, dict[str, Any]], calibracao: dict[str, Any] | None, anterior: dict[str, Any] | None) -> dict[str, Any]:
+        """O tempo no Mac e, com uma calibração, o estimado para o ar. O formato da pergunta e o tamanho da resposta do modelo saem dos pedidos de resposta sabida,
+        que são os mesmos em toda medida."""
+        votos = [voto for r in conhecidas.values() for voto in r["votos"]]
+        do_modelo = {"pergunta": roda.resumo_de(sorted({voto["pergunta"] for voto in votos})), "saida": statistics.median(voto["saida"] for voto in votos)}
+        no_ar = {qual: self._estimativa(aberta, c, **do_modelo) for qual, c in (("ar", calibracao), ("previsto", anterior)) if c is not None}
+        if not no_ar:
+            tarefa, do_vetor = self._tarefa(aberta, espalhados(self.pedidos, PEDIDOS_SEM_CALIBRACAO), "sem_calibracao")
+            banco = self._banco_no_mac(aberta, tarefa, "sem_calibracao")
+            return {**do_modelo, "mac": {"vetor": statistics.median(do_vetor.values()), "banco": banco.soma_ms, "primeira_busca": banco.primeira_ms}, "ar": None, "previsto": None}
+        return {**do_modelo, "mac": next(iter(no_ar.values()))["mac"], "ar": no_ar.get("ar"), "previsto": no_ar.get("previsto")}
 
-    def _tempo(self, aberta: SimpleNamespace, respostas: dict[str, dict[str, Any]], calibracao: dict[str, Any] | None, anterior: dict[str, Any] | None) -> dict[str, Any]:
-        """O tempo no Mac e, com uma calibração, o estimado para o ar.
-        A estimativa repete as buscas que o ar já fez, com o vetor, cada chamada ao banco, o modelo e o que fica fora da busca juntos como aconteceram, e o código
-        da versão diz o que corre junto. O Mac só diz quanto cada chamada ao banco mudou de uma versão para a outra. O tempo do modelo no Mac não serve, porque pela
-        assinatura ele tem uma cauda que o ar não tem: em 24/12/2026, 9 de cada 10 buscas até 2,9 s no Mac e até 1,4 s no ar."""
-        commit, (no_mac, primeira_ms) = aberta.commit, self._banco_no_mac(aberta)
+    def _estimativa(self, aberta: SimpleNamespace, c: dict[str, Any], pergunta: str, saida: float) -> dict[str, Any]:
+        """O tempo que a versão teria no ar, pela calibração `c`. Ela refaz as buscas daquela rodada, com os mesmos pedidos e com o vetor, o modelo e o que fica fora
+        da busca como aconteceram para cada um, e o código da versão diz o que corre junto. O Mac só diz quanto cada chamada ao banco mudou, com a versão e o
+        commit da calibração medidos um depois do outro, para a carga dele não entrar. O tempo do modelo no Mac não serve, porque pela assinatura ele tem uma cauda
+        que o ar não tem: em 24/12/2026, 9 de cada 10 buscas até 2,9 s no Mac e até 1,4 s no ar.
+        Nada aqui vem do conjunto que está sendo medido. O resultado fica guardado por versão, cópia e calibração, e é o mesmo em toda medida. O tamanho da resposta
+        (`saida`) fica fora da chave, porque ele oscila uma ou duas unidades conforme a terceira resposta do modelo chega ou não a tempo de entrar na conta."""
+        chave = roda.resumo_de([aberta.commit, {k: c[k] for k in ("commit", "conjunto", "buscas")}, c.get("pergunta"), c.get("saida"), pergunta, self.base["impressao"], self.da_bancada])
+        arquivo, de_que = TEMPOS / f"{chave[:32]}.json.gz", f"da_rodada_{chave[:8]}"
+        if arquivo.exists() and not (self.refazer_tempo and self._ler(de_que) is None):
+            return json.loads(gzip.decompress(arquivo.read_bytes()))
+        casos = conjuntos.abrir(c["conjunto"])["casos"]
+        if len(casos) != len(c["buscas"]):
+            raise versoes.Parou(f"a calibração do tempo tem {len(c['buscas'])} buscas, e o conjunto dela tem {len(casos)} pedidos. Rode de novo o comando provar")
+        buscas = {f"tempo {i}": busca for i, busca in enumerate(c["buscas"], 1)}
+        pedidos = [{**_so_o_pedido(caso), "n": n} for n, caso in zip(buscas, casos, strict=True)]
+        tarefa, do_vetor = self._tarefa(aberta, pedidos, de_que)
+        banco = self._banco_no_mac(aberta, tarefa, de_que)
+        if c["commit"] == aberta.commit:
+            da_calibracao = banco.mediana
+        else:
+            outra = self._abrir(c["commit"])
+            da_calibracao = self._banco_no_mac(outra, self._tarefa(outra, pedidos, de_que)[0], de_que, sem_modelo=True).mediana
+        mudou, outra_pergunta = quanto_mudou(banco.mediana, da_calibracao), c.get("pergunta") not in (None, pergunta)
+        # a versão que muda a pergunta muda o tamanho da resposta
+        estimadas = buscas_estimadas(banco.por_pedido, buscas, mudou, da_calibracao, MS_POR_PEDACO * (saida - c["saida"]) if outra_pergunta else 0.0)
+        feitas = self.passo(f"{aberta.commit[:12]}_espera_{de_que}", lambda: {linha["n"]: linha for linha in versoes.rodar(aberta.codigo, {
+            **tarefa, "modo": "espera", "chamadas": {n: b["chamadas"] for n, b in estimadas.items()}, "espera": {n: b["espera"] for n, b in estimadas.items()}}, versoes.ESPERAS_JUNTAS)}, 30)
+        resultado = {"segundos": [round((feitas[n]["total"] + buscas[n]["fora"]) / 1000, 3) for n in buscas], "medido_em": time.strftime("%d/%m/%Y %H:%M:%S"), "carga_do_mac": round(os.getloadavg()[0], 1),
+                     "mac": {"vetor": statistics.median(do_vetor.values()), "banco": banco.soma_ms, "primeira_busca": banco.primeira_ms}, "mudou": mudou, "pergunta_mudou": outra_pergunta,
+                     "palpites": sum(op not in mudou or max(mudou[op], 1 / mudou[op]) > MUDOU_MUITO for op in banco.mediana), "vetor_mudou": not versoes.mesma_funcao_do_vetor(aberta.commit, c["commit"]),
+                     "por_busca": [{"busca": n, "chamadas_ao_banco": estimadas[n]["chamadas"], "ms": feitas[n]} for n in buscas]}
+        conjuntos.gravar_de_uma_vez(arquivo, gzip.compress(json.dumps(resultado).encode()))
+        self._guardar(de_que, True)
+        return resultado
 
-        def com_espera(qual: str, buscas: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
-            return self.passo(f"{commit[:12]}_tempo_{qual}", lambda: {t["n"]: t for t in versoes.rodar(aberta.codigo, {
-                **aberta.tarefa, "modo": "espera", "pedidos": [b["pedido"] for b in buscas], "chamadas": {b["pedido"]["n"]: b["chamadas"] for b in buscas},
-                "espera": {b["pedido"]["n"]: b["espera"] for b in buscas}}, versoes.ESPERAS_JUNTAS)}, 30)
-        do_vetor = lambda p: aberta.tarefa["vetores"][aberta.resumos[p["n"]]]["ms"]
-        mac = com_espera("mac", [{"pedido": p, "chamadas": no_mac[p["n"]], "espera": {"vetor": do_vetor(p), "modelo": None}} for p in self.do_tempo])
-        votos = [voto for r in respostas.values() for voto in r["votos"]]
-        pergunta, saida = roda.resumo_de(sorted({voto["pergunta"] for voto in votos})), statistics.median(voto["saida"] for voto in votos)
-        no_ar: dict[str, dict[str, Any]] = {}
-        for qual, c in (("ar", calibracao), ("previsto", anterior)):
-            if c is None:
-                continue
-            a_mais = MS_POR_PEDACO * (saida - c["saida"]) if c.get("pergunta") not in (None, pergunta) else 0.0      # a versão que muda a pergunta muda o tamanho da resposta
-            da_calibracao = self._referencia(c["commit"])
-            mudou = quanto_mudou(self.bancos[commit], da_calibracao)
-            buscas = buscas_estimadas(self.do_tempo, no_mac, c, mudou, da_calibracao, a_mais)
-            feitas = com_espera(qual, buscas)
-            no_ar[qual] = {"segundos": [round((feitas[b["pedido"]["n"]]["total"] + b["fora"]) / 1000, 3) for b in buscas],
-                           "palpites": sum(op not in mudou or max(mudou[op], 1 / mudou[op]) > MUDOU_MUITO for op in self.bancos[commit]), "mudou": mudou,
-                           "vetor_mudou": not versoes.mesma_funcao_do_vetor(commit, c["commit"]), "pergunta_mudou": c.get("pergunta") not in (None, pergunta),
-                           "por_busca": [{"pedido": b["do_conjunto"], "chamadas_ao_banco": b["chamadas"], "ms": feitas[b["pedido"]["n"]]} for b in buscas]}
-        return {"mac": {etapa: statistics.median(t[etapa] for t in mac.values()) for etapa in ("vetor", "banco", "modelo", "total")}, "banco_do_mac": self.bancos[commit],
-                "primeira_busca_ms": primeira_ms, "pergunta": pergunta, "saida": saida, "ar": no_ar.get("ar"), "previsto": no_ar.get("previsto"),
-                "por_pedido": [{"n": p["n"], "chamadas_ao_banco": no_mac[p["n"]], "ms": mac[p["n"]]} for p in self.do_tempo]}
+
+def _so_o_pedido(caso: dict[str, Any]) -> dict[str, Any]:
+    return {k: caso[k] for k in ("n", "pedido", "tipo", "forma", "secretaria")}
 
 
 def _respostas_guardadas() -> int:

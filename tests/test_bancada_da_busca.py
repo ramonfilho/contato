@@ -466,18 +466,19 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
 
 def test_o_tempo_sai_do_codigo_da_versao(tarefa, tmp_path):
     pronta, _ = _com_vetores(tarefa)
-    versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
+    pronta["sabido"] = pronta["pedidos"][0]
+    versoes.rodar(RAIZ, {**pronta, "modo": "acerto", "pedidos": pronta["pedidos"][:1]})
+    feitas = len(list((tmp_path / "chamadas").iterdir()))
     primeira, *medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})
     assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes"]
     chamadas = lambda *ms: {m["n"]: [[op, x] for (op, _), x in zip(m["chamadas"], ms)] for m in medidas}
     espera = lambda vetor, modelo: {n: {"vetor": vetor, "modelo": modelo} for n in "123"}
-    # o preparo corre junto com o vetor, e os cartões junto com o modelo, que responde em 400 ms
-    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(40.0, 20.0, 30.0), "espera": espera(20.0, None)}, 3):
+    # o preparo corre junto com o vetor, e os cartões junto com o modelo
+    for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(40.0, 20.0, 30.0), "espera": espera(20.0, 400.0)}, 3):
         assert 455 <= linha["total"] < 1500 and linha["banco"] >= 85 and linha["modelo"] >= 395
     for linha in versoes.rodar(RAIZ, {**pronta, "modo": "espera", "chamadas": chamadas(200.0, 100.0, 150.0), "espera": espera(500.0, 1200.0)}, 3):
         assert linha["total"] >= 1795 and linha["total"] < linha["vetor"] + linha["banco"] + linha["modelo"]
-    # o commit da calibração só tem o banco medido, com as mesmas chamadas e sem pergunta nenhuma ao modelo
-    feitas = len(list((tmp_path / "chamadas").iterdir()))
+    # o commit da calibração só tem o banco medido, com as mesmas chamadas. E nenhum dos modos do tempo faz pergunta nova: só a do pedido sabido foi feita
     _, *de_referencia = versoes.rodar(RAIZ, {**pronta, "respostas": str(tmp_path / "vazia"), "modo": "banco", "sem_modelo": True})
     assert [[op for op, _ in m["chamadas"]] for m in de_referencia] == [[op for op, _ in m["chamadas"]] for m in medidas] and len(list((tmp_path / "chamadas").iterdir())) == feitas
 
@@ -489,8 +490,8 @@ def test_cada_chamada_ao_banco_leva_o_tempo_dela_no_ar():
     estima = lambda no_mac, mediana: medida.estima_chamadas(no_mac, no_ar, tipico, medida.quanto_mudou(mediana, calibracao), calibracao)
     iguais = estima([["preparar", 23.0], ["candidatas", 5.0], ["cartoes", 30.0]], calibracao)
     assert iguais == [["preparar", 380.0], ["candidatas", 60.0], ["cartoes", 98.0]]                     # a versão que não muda o banco leva o tempo que o ar já teve
-    # a variação do próprio Mac, de até 15% para cima ou para baixo, não vira mudança da versão
-    assert estima([["preparar", 23.0]], {"preparar": 22.9}) == estima([["preparar", 23.0]], {"preparar": 17.5}) == [["preparar", 380.0]] != estima([["preparar", 23.0]], {"preparar": 23.2})
+    # a variação do próprio Mac, de até 20% para cima ou para baixo, não vira mudança da versão
+    assert estima([["preparar", 23.0]], {"preparar": 23.9}) == estima([["preparar", 23.0]], {"preparar": 16.8}) == [["preparar", 380.0]] != estima([["preparar", 23.0]], {"preparar": 24.2})
     mudou = estima([["preparar", 44.0], ["nova", 10.0]], {"preparar": 40.0, "nova": 10.0})
     assert mudou[0] == ["preparar", 760.0] and mudou[1][1] == pytest.approx(10 * 530 / 43)              # o dobro no Mac é o dobro no ar, e a chamada nova vai pelo banco inteiro
 
@@ -529,9 +530,10 @@ def test_a_assinatura_presa_nao_vira_tempo_nem_erro_da_versao(tarefa, tmp_path, 
     pronta, _ = _com_vetores(tarefa)
     r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})}
     assert r["1"]["disse"] == "escolheu"                     # 30 s de API não derrubam o acerto
+    pronta["sabido"] = pronta["pedidos"][0]
     medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})[1:]
     (linha,) = versoes.rodar(RAIZ, {**pronta, "pedidos": pronta["pedidos"][:1], "modo": "espera", "chamadas": {m["n"]: m["chamadas"] for m in medidas},
-                                    "espera": {"1": {"vetor": 1.0, "modelo": None}}})
+                                    "espera": {"1": {"vetor": 1.0, "modelo": 30000.0}}})
     assert 7900 < linha["modelo"] < 9500                     # e na conta do tempo a chamada para no limite de 8 s da versão
 
 
@@ -649,15 +651,15 @@ def test_os_pedidos_de_resposta_sabida():
 
 def _versao(nome, commit, linhas, segundos):
     return {"nome": nome, "commit": commit * 40, "assunto": "um assunto", "banco": "a cópia, sem mudança", "linhas": linhas, "soma": conta.soma(linhas), "custo_por_pedido": 0.0016,
-            "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "modelo": 1300.0, "total": 1400.0}, "primeira_busca_ms": 900.0, "por_pedido": [],
-                      "ar": {"segundos": segundos, "vetor_mudou": False, "pergunta_mudou": False, "palpites": 0}}}
+            "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "primeira_busca": 900.0}, "ar": {
+                "segundos": segundos, "vetor_mudou": False, "pergunta_mudou": False, "palpites": 0, "medido_em": "24/12/2026 17:44:00", "carga_do_mac": 4.2}}}
 
 
 def _uma_medida(**troca):
     ar, nova = _linhas(*[1] * 7, 2, 3, None), _linhas(*[1] * 9, 2)
     return {"feita_em": "24/12/2026 17:45:10", "bancada": "commit abc1234", "conjunto": {"nome": "prova-a", "pedidos": 10}, "decide": True, "e_o_do_ar": False, "conhecidos": 7,
             "base": {"banco": "bancada_2026_12_24", "quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 682},
-            "calibracao": {"commit": "c" * 40, "quando": "24/12/2026 17:30:00", "pedidos": 40}, "comparacao": conta.compara(ar, nova), "duracao_s": 300, "perguntas": 240, "carga_do_mac": 4.0,
+            "calibracao": {"commit": "c" * 40, "quando": "24/12/2026 17:30:00", "pedidos": 40}, "comparacao": conta.compara(ar, nova), "duracao_s": 300, "perguntas": 240,
             "versoes": [_versao("versão do ar", "a", ar, [2.8, 3.2]), _versao("versão medida", "b", nova, [2.0, 2.2])], **troca}
 
 
@@ -670,7 +672,7 @@ def _medida_com_tempo(do_ar, da_nova):
 def test_o_arquivo_traz_o_commit_a_base_e_o_resultado_contra_as_reguas():
     texto = relatorio.texto(_uma_medida())
     for frase in ("b" * 40, "a" * 40, "bancada_2026_12_24", "conferida em 24/12/2026 17:20:00", "A régua é 9 de 10 certo e 10 de 10 entre as opções.", "21/12/2026 às 18:28:01",
-                  "22/12/2026 às 15:33:01", "238: SIM", "24/12/2026 às 15:55:57", "scripts/bancada_da_busca, commit abc1234", "decide se a versão sobe", "MEDIDO NO MAC", "ESTIMADO PARA O AR. Não é medida", "acima de 3 s: 1 de 2. NÃO PASSA", "acima de 3 s: 0 de 2. PASSA"):
+                  "22/12/2026 às 15:33:01", "238: SIM", "24/12/2026 às 15:55:57", "scripts/bancada_da_busca, commit abc1234", "Medida às 24/12/2026 17:44:00, com a carga do Mac em 4,2.", "decide se a versão sobe", "MEDIDO NO MAC", "ESTIMADO PARA O AR. Não é medida", "acima de 3 s: 1 de 2. NÃO PASSA", "acima de 3 s: 0 de 2. PASSA"):
         assert frase in texto, frase
     assert re.search(r"certa entre as 3 opções +9 +9 +10 +10 +10 de 10", texto) and re.search(r"resultado +NÃO PASSA +não decide +PASSA +não decide", texto)
     assert "ganhou 2 (8, 9) e perdeu 0. Chance do acaso: 50,0%." in texto
@@ -769,7 +771,7 @@ def bancada_montada(no_ar, pasta, tarefa, monkeypatch):
     monkeypatch.setattr(versoes, "PROCESSOS", 2)
     monkeypatch.setattr(versoes, "no_ar", lambda: pytest.fail("o teste foi ao GitHub"))
     for modulo, nome, valor in ((medida, "RESPOSTAS", conjuntos.FECHADA / "respostas"), (medida, "EM_ANDAMENTO", conjuntos.FECHADA / "em_andamento"),
-                                (comando, "MEDIDAS", conjuntos.PASTA / "medidas"), (comando, "CALIBRACAO", conjuntos.PASTA / "calibracao.json")):
+                                (comando, "MEDIDAS", conjuntos.PASTA / "medidas"), (comando, "CALIBRACAO", conjuntos.PASTA / "calibracao.json"), (medida, "TEMPOS", conjuntos.FECHADA / "tempos")):
         monkeypatch.setattr(modulo, nome, valor)
     monkeypatch.setattr(medida.shutil, "which", lambda _: tarefa["claude"])
     sabidos = [{"n": f"conhecido {n}", "pedido": pedido, "tipo": TR, "chave": f"{MUNICIPIO}-1-{n:06d}/2026"} for n, (_, pedido) in SABIDAS.items()]
@@ -808,24 +810,27 @@ def de_papel(bancada_montada, pasta, monkeypatch, capsys):
     dia, nome = bancada_montada
     _conferida(nome)
     chave = lambda n: f"{MUNICIPIO}-1-{n:06d}/2026"
-    papel = SimpleNamespace(cartoes=lambda commit, n: [[chave(1)], [chave(2)], [chave(3)]], mac={}, padrao=(17.0, 7.0, 18.0), carga=1.0)
+    papel = SimpleNamespace(cartoes=lambda commit, n: [[chave(1)], [chave(2)], [chave(3)]], mac={}, padrao=(17.0, 7.0, 18.0), carga=1.0, medidas_do_banco=0, respostas=0)
+    conjuntos.guardar("rodada-do-ar", "fixo", *_conjunto(pasta, *range(1, 41), texto="pedido da rodada do ar"))
 
     def rodar(codigo, tarefa, juntos=1):
         do_mac = dict(zip((PREPARO, LISTA, CARTOES), papel.mac.get(codigo.name, papel.padrao)))
-        if tarefa["modo"] == "banco":
-            return [{"primeira_busca_ms": 900.0}, *({"n": p["n"], "chamadas": [[op, ms * papel.carga] for op, ms in do_mac.items()]} for p in tarefa["pedidos"])]
+        if tarefa["modo"] == "banco":                        # cada pedido demora um tanto diferente no banco, como na base de verdade
+            papel.medidas_do_banco += 1
+            demora = lambda p: papel.carga * (1 + len(p["pedido"]) % 7 / 5 + sum(map(ord, p["pedido"])) % 11 / 10)
+            return [{"primeira_busca_ms": 900.0}, *({"n": p["n"], "chamadas": [[op, ms * demora(p)] for op, ms in do_mac.items()]} for p in tarefa["pedidos"])]
         saida = []
         for p in tarefa["pedidos"]:
             if tarefa["modo"] == "acerto":
                 sabida = str(p["n"]).startswith("conhecido") and [[chave(int(p["n"].split()[1]))], [chave(1)], [chave(2)]]
                 cartoes = sabida or papel.cartoes(codigo.name, p["n"])
-                disse = "nenhuma" if str(p["n"]).startswith("nunca") else "escolheu"
+                disse, papel.respostas = "nenhuma" if str(p["n"]).startswith("nunca") else "escolheu", papel.respostas + 1
                 saida.append({"n": p["n"], "cartoes": cartoes, "lista": cartoes, "selecionada": cartoes[0] if disse == "escolheu" else None, "disse": disse, "custo_usd": 0.0016,
-                              "votos": [{"pergunta": "a", "saida": 180}]})
+                              "votos": [{"pergunta": "a", "saida": 170 + papel.respostas}]})      # o tamanho da resposta oscila de uma medida para a outra
             else:                                            # o preparo junto com o vetor, a lista, e os cartões junto com o modelo, como a página faz
                 ms, espera = dict(tarefa["chamadas"][p["n"]]), tarefa["espera"][p["n"]]
-                modelo = 1300.0 if espera["modelo"] is None else espera["modelo"]
-                saida.append({"n": p["n"], "vetor": espera["vetor"], "banco": sum(ms.values()), "modelo": modelo, "total": max(espera["vetor"], ms[PREPARO]) + ms[LISTA] + max(modelo, ms[CARTOES])})
+                saida.append({"n": p["n"], "vetor": espera["vetor"], "banco": sum(ms.values()), "modelo": espera["modelo"],
+                              "total": max(espera["vetor"], ms[PREPARO]) + ms[LISTA] + max(espera["modelo"], ms[CARTOES])})
         return saida
     monkeypatch.setattr(versoes, "rodar", rodar)
     monkeypatch.setattr(versoes, "extrair", lambda commit, destino: destino / commit[:12])
@@ -834,9 +839,9 @@ def de_papel(bancada_montada, pasta, monkeypatch, capsys):
     monkeypatch.setattr(versoes, "mesma_funcao_do_vetor", lambda a, b: True)
     monkeypatch.setattr(versoes, "no_python_da_nuvem", lambda: None)
 
-    def medir(conjunto, commit="HEAD", ar="HEAD"):
+    def medir(conjunto, *mais, commit="HEAD", ar="HEAD"):
         capsys.readouterr()
-        monkeypatch.setattr(sys, "argv", ["bancada", "medir", "--conjunto", conjunto, "--base", dia, "--commit", commit, "--ar", ar])
+        monkeypatch.setattr(sys, "argv", ["bancada", "medir", "--conjunto", conjunto, "--base", dia, "--commit", commit, "--ar", ar, *mais])
         assert comando.main() == 0
         return capsys.readouterr().out
     return medir, papel
@@ -846,12 +851,13 @@ def _calibracao(commit, demorada=11):
     """40 buscas do ar, todas de 1,9 s, menos uma de 3,3 s. Em 24/12/2026 a demorada era a décima primeira."""
     normal = {"vetor": 250.0, "modelo": 1200.0, "banco": {PREPARO: 380.0, LISTA: 60.0, CARTOES: 98.0}, "fora": 280.0}
     lenta = {**normal, "banco": {PREPARO: 1016.0, LISTA: 311.0, CARTOES: 150.0}, "fora": 780.0}
-    conjuntos.gravar_de_uma_vez(comando.CALIBRACAO, json.dumps({"commit": commit, "quando": "24/12/2026 17:52:58", "pedidos": 40, "conjunto": "x", "pergunta": None, "saida": 180,
+    conjuntos.gravar_de_uma_vez(comando.CALIBRACAO, json.dumps({"commit": commit, "quando": "24/12/2026 17:52:58", "pedidos": 40, "conjunto": "rodada-do-ar", "pergunta": None, "saida": 180,
                                                                 "banco_do_mac": {PREPARO: 17.0, LISTA: 7.0, CARTOES: 18.0}, "buscas": [lenta if i == demorada else normal for i in range(40)]}).encode())
 
 
 def test_o_resultado_do_tempo_nao_muda_com_o_tamanho_do_conjunto(de_papel, pasta):
-    """O mesmo commit dava NÃO PASSA com 40 pedidos e PASSA com 61 e com 122, porque o conjunto maior pulava as buscas do ar, e a mais lenta ficava de fora."""
+    """O mesmo commit dava NÃO PASSA com 40 pedidos e PASSA com 61 e com 122, porque o conjunto maior pulava as buscas do ar, e a mais lenta ficava de fora. O tempo
+    agora não usa pedido nenhum do conjunto: ele sai dos pedidos da rodada do ar."""
     medir, papel = de_papel
     do_tempo = lambda texto: next(linha for linha in texto.splitlines() if linha.startswith("- Tempo, estimado para o ar:"))
     tamanhos = (18, 33, 40, 61, 122)
@@ -859,13 +865,31 @@ def test_o_resultado_do_tempo_nao_muda_com_o_tamanho_do_conjunto(de_papel, pasta
         conjuntos.guardar(f"com-{quantos}", "fixo", *_conjunto(pasta, *range(1, quantos + 1)))
     _calibracao(versoes.resolver("HEAD"))
     assert {"acima de 3 s: 1 de 40" in do_tempo(medir(f"com-{q}")) for q in tamanhos} == {True} and len({do_tempo(medir(f"com-{q}")) for q in tamanhos}) == 1
-    # e a versão mais lenta em toda busca também não ganha nada com um conjunto maior
-    papel.mac[versoes.resolver("HEAD")[:12]] = (17.0, 137.0, 18.0)
+    # a versão que mudou o banco também tem um resultado só, e a mais lenta em toda busca não ganha nada com um conjunto maior
+    papel.mac[versoes.resolver("HEAD")[:12]] = (30.0, 9.0, 18.0)
     _calibracao(versoes.resolver("HEAD~1"))
+    assert len({do_tempo(medir(f"com-{q}", ar="HEAD~1")) for q in tamanhos}) == 1
+    papel.mac[versoes.resolver("HEAD")[:12]] = (17.0, 137.0, 18.0)
+    _calibracao(versoes.resolver("HEAD~1"), demorada=12)
     textos = [medir(f"com-{q}", ar="HEAD~1") for q in tamanhos]
     lentas = {do_tempo(texto) for texto in textos}
     assert all("- AVISO: A versão medida tem 1 chamada ao banco nova ou que mudou mais de 2 vezes desde a calibração" in texto for texto in textos)
     assert len(lentas) == 1 and "fica barrada, porque são 40 de 40 entre 3 e 20 segundos, contra 1 na versão comparada" in lentas.pop()
+
+
+def test_o_tempo_de_uma_versao_e_medido_uma_vez_so(de_papel, pasta):
+    """Medido de novo a cada conjunto, o ruído do Mac daria à mesma versão 3 pedidos acima de 3 s numa medida e 4 na outra."""
+    medir, papel = de_papel
+    for nome in ("conjunto-um", "conjunto-dois"):
+        conjuntos.guardar(nome, "fixo", *_conjunto(pasta, 1, 2, texto=f"pedido {nome}"))
+    _calibracao(versoes.resolver("HEAD~1"))
+    primeira, papel.carga = medir("conjunto-um", ar="HEAD~1"), 1.7
+    vezes = papel.medidas_do_banco
+    segunda = medir("conjunto-dois", ar="HEAD~1")
+    da_conta = lambda texto: [linha for linha in texto.splitlines() if "acima de 3 s" in linha or "Medida às" in linha]
+    assert vezes == 3 and papel.medidas_do_banco == vezes and da_conta(primeira) == da_conta(segunda)       # a comparada, a medida e a comparada de novo, sem o modelo
+    medir("conjunto-dois", "--refazer-tempo", ar="HEAD~1")
+    assert papel.medidas_do_banco == 2 * vezes
 
 
 def test_a_carga_do_mac_nao_entra_na_estimativa(de_papel, pasta):
@@ -875,7 +899,7 @@ def test_a_carga_do_mac_nao_entra_na_estimativa(de_papel, pasta):
     _calibracao("c" * 40)                                    # o commit da calibração não é nenhum dos dois que a medida compara
     com_carga = []
     for papel.carga in (1.0, 2.5):
-        com_carga.append([linha for linha in medir("com-40", ar="HEAD~1").splitlines() if "acima de 3 s" in linha])
+        com_carga.append([linha.split(" Medida às")[0] for linha in medir("com-40", "--refazer-tempo", ar="HEAD~1").splitlines() if "acima de 3 s" in linha])
     assert com_carga[0] == com_carga[1] and all("acima de 3 s: 1 de 40" in linha for linha in com_carga[0])
 
 
@@ -988,7 +1012,7 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     if codigo == 0:                                          # o primeiro cartão do pedido sem parecida depende do vetor inventado
         assert executar("medir", *comum, "--ar", "HEAD") == 0
         saida = capsys.readouterr().out
-        assert "ESTIMADO PARA O AR. Não é medida" in saida and "A conta repete as 3 buscas que o ar fez" in saida
+        assert "ESTIMADO PARA O AR. Não é medida" in saida and "A conta refaz as 3 buscas que o ar fez" in saida
         tempo = json.loads(max(comando.MEDIDAS.glob("medida_*.json"), key=lambda a: a.stat().st_mtime).read_text())["versoes"][0]["tempo"]["ar"]
         # 500 do vetor, a lista, 1.200 do modelo e 400 fora da busca
         assert len(tempo["segundos"]) == 3 and all(2.15 < s < 3.0 for s in tempo["segundos"]) and not tempo["pergunta_mudou"]

@@ -4,16 +4,18 @@ Para que serve: medir o código do commit como ele é, e não uma imitação del
 e troca só o que sai do programa: a função do banco vira a mesma operação na cópia, a função do vetor vira o vetor calculado no Mac, e a pergunta à API da
 Anthropic vai pelo programa do Claude, que usa a assinatura. Votos, prazos, ordem e cartões são os da versão. Porta que mudou de nome para a medida.
 Entrada, em JSON pela entrada padrão: "codigo" (a pasta do commit), "banco", "usuario_id", "modo", "pedidos" (sem o gabarito, que nunca chega aqui), "vetores",
-"respostas" (a pasta das respostas do modelo), "claude", "ate" (a hora de parar) e, no modo espera, "espera" e "chamadas".
+"respostas" (a pasta das respostas do modelo), "claude", "ate" (a hora de parar), nos modos do tempo "sabido" (um pedido de resposta sabida, já respondido) e,
+no modo espera, "espera" e "chamadas".
 O que acontece, por modo:
 - ficha e migrar: dizem as migrações e o modelo de vetores que a versão espera, e migram o clone da versão que tem migração nova.
 - eventos: anota o que a versão pede à função do vetor, para vetores.py calcular antes.
 - acerto: responde cada pedido e devolve as compras dos 3 cartões, a selecionada, o que o modelo disse e a lista que ele leu. A resposta do modelo fica
   guardada pelo resumo da pergunta, e por isso duas versões que fazem a mesma pergunta recebem as mesmas respostas.
-- banco: passa os pedidos 3 vezes, um de cada vez e sem espera nenhuma, e mede cada chamada ao banco. Com "sem_modelo", nenhuma pergunta é feita, e serve
-  para medir o banco do commit da calibração sem gastar perguntas.
-- espera: repete cada pedido com a resposta que o banco e o modelo já deram e a espera que cada etapa tem, a do Mac ou a estimada para o ar. O tempo do
-  pedido sai do próprio código da versão, com o que ele faz em paralelo.
+- banco: passa os pedidos 3 vezes, um de cada vez e sem espera nenhuma, e mede cada chamada ao banco. Com "sem_modelo" o modelo nem é chamado, e serve para
+  medir o banco do commit da calibração.
+- espera: repete cada pedido com a resposta que o banco já deu e a espera estimada para cada etapa no ar. O tempo do pedido sai do próprio código da versão,
+  com o que ele faz em paralelo.
+Nos dois modos do tempo nenhuma pergunta nova é feita. O conteúdo da resposta do modelo não muda a demora, e a que ele deu ao pedido sabido serve para todos.
 Saída: uma linha de JSON por pedido. O erro diz o arquivo e a linha, sem o texto do pedido.
 """
 from __future__ import annotations
@@ -173,7 +175,9 @@ class Versao:
         self.vez: dict[str, int] = defaultdict(int)
         self.eventos: dict[str, dict[str, Any]] = {}
         self.votos: list[dict[str, Any]] = []
-        self.espera: dict[str, Any] | None = None            # no modo espera, do pedido da vez: {"vetor": ms, "modelo": ms, ou None para o tempo que ele teve no Mac}
+        self.espera: dict[str, float] | None = None          # no modo espera, do pedido da vez: {"vetor": ms, "modelo": ms}
+        self.ultima: dict[str, Any] | None = None            # a última resposta do modelo, no formato que esta versão entende
+        self.pronta: dict[str, Any] | None = None            # nos modos do tempo, a resposta que serve para todo pedido
         nuvem, juiz = self.v.nuvem, self.v.juiz
         nuvem.invocar, nuvem.cliente, nuvem.ler_parametro = self._funcao_do_vetor, self._sem_nuvem, lambda nome, **_: "a bancada nao tem chave"
         juiz.chamar = self._modelo
@@ -205,6 +209,13 @@ class Versao:
     def _modelo(self, chave: str, pedido: dict[str, Any], abre: Any = None, tempo: float | None = None) -> dict[str, Any]:
         if self.tarefa.get("sem_modelo"):
             raise self.v.juiz.ErroDoJuiz("a bancada so mede o banco")
+        if self.pronta is not None:
+            if self.espera is not None:
+                ms, limite = self.espera["modelo"], 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
+                time.sleep(min(ms, limite) / 1000)
+                if ms > limite:                               # no ar a chamada teria parado no limite da versão
+                    raise self.v.juiz.ErroDoJuiz("TimeoutError")
+            return copy.deepcopy(self.pronta)
         resumo = resumo_de(pedido)
         with self.trava:
             # as respostas da mesma pergunta se repetem em rodízio. A terceira pode começar com o pedido seguinte já rodando, e a lista é a do pedido dela
@@ -212,13 +223,9 @@ class Versao:
         _, resposta, nova = self.respostas.pegar(pedido, vez)
         uso = resposta["corpo"]["usage"]
         with self.trava:
+            self.ultima = resposta["corpo"]
             votos.append({"ms": resposta["ms"], "entrada": uso["input_tokens"], "saida": uso["output_tokens"], "nova": nova,
                           "pergunta": resumo_de({k: v for k, v in pedido.items() if k != "messages"})})
-        if self.espera is not None:
-            ms, limite = resposta["ms"] if self.espera["modelo"] is None else self.espera["modelo"], 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
-            time.sleep(min(ms, limite) / 1000)
-            if ms > limite:                                   # no ar a chamada teria parado no limite da versão
-                raise self.v.juiz.ErroDoJuiz("TimeoutError")
         return copy.deepcopy(resposta["corpo"])
 
     def _na_copia(self, anotadas: list[dict[str, Any]]) -> Any:
@@ -304,10 +311,15 @@ class Versao:
                 break
             _escreve({"n": pedido["n"], **em_cartoes(feito["resultado"], feito["chamadas"]), "votos": feito["votos"], "custo_usd": feito["resultado"]["medida"].get("custo_usd", 0.0)})
 
+    def _aprontar(self) -> list[dict[str, Any]]:
+        """A primeira busca, com o pedido de resposta sabida. Devolve as chamadas dela ao banco, que são as mais lentas: a cópia nova da função lê as compras inteiras."""
+        chamadas = self._pedido(self.tarefa["sabido"])["chamadas"]
+        self.pronta = self.ultima
+        return chamadas
+
     def banco(self) -> None:
         pedidos = self.tarefa["pedidos"]
-        primeira = self._pedido(pedidos[0])["chamadas"]       # a cópia nova da função do banco lê as compras inteiras
-        _escreve({"primeira_busca_ms": round(sum(c["ms"] for c in primeira), 1)})
+        _escreve({"primeira_busca_ms": round(sum(c["ms"] for c in self._aprontar()), 1)})
         voltas = [[self._pedido(p)["chamadas"] for p in pedidos] for _ in range(VOLTAS_DO_BANCO)]
         for p, *passadas in zip(pedidos, *voltas, strict=True):
             if len({tuple(c["op"] for c in passada) for passada in passadas}) != 1:
@@ -315,6 +327,7 @@ class Versao:
             _escreve({"n": p["n"], "chamadas": [[iguais[0]["op"], round(statistics.median(c["ms"] for c in iguais), 1)] for iguais in zip(*passadas, strict=True)]})
 
     def esperar(self) -> None:
+        self._aprontar()
         for p in self.tarefa["pedidos"]:
             gravadas, medidas = self._pedido(p)["chamadas"], self.tarefa["chamadas"][p["n"]]
             if [c["op"] for c in gravadas] != [op for op, _ in medidas]:

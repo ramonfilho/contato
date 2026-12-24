@@ -8,7 +8,8 @@ Quem usa: quem confere uma versão antes de publicar. O arquivo de cada medida e
 Como se prova: tests/test_bancada_da_busca.py, e o comando provar, que mede uma versão que já esteve no ar e compara com o que o ar respondeu.
 
 O que decide, sempre com a frase do Ramon ao lado no arquivo da medida: o acerto conta a compra que deu origem ao pedido e as outras do mesmo objeto que o
-gabarito diz que valem (Decisão 133), e quem diz que duas publicações são a mesma compra é a base do dia, nunca a versão medida.
+gabarito diz que valem (Decisão 133), e quem diz que duas publicações são a mesma compra é a base do dia, nunca a versão medida. O tempo é o da versão, medido
+sempre com os pedidos da última rodada do ar, e não muda com o conjunto.
 
 Uso, da raiz do repositório, sempre em primeiro plano. Cada chamada para sozinha em até 170 segundos, porque o Claude Code passa para segundo plano o comando
 que chega a 180. Quando o trabalho não coube, ela diz isso e sai com o código 4: chame de novo o mesmo comando, e ele continua de onde parou.

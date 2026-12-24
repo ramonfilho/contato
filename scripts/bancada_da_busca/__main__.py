@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
-import os
 import re
 import sys
 import tempfile
@@ -139,7 +138,7 @@ def listar(_: argparse.Namespace) -> int:
 
 def _comecar(a: argparse.Namespace, pasta: str, identidade: list[Any]) -> medida.Medida:
     banco = nome_da_copia(a.base)
-    return medida.Medida(a.conjunto, banco, ficha_da_copia(banco), a.segundos, Path(pasta), [a.comando, *identidade])
+    return medida.Medida(a.conjunto, banco, ficha_da_copia(banco), a.segundos, Path(pasta), [a.comando, *identidade], a.refazer_tempo)
 
 
 def calibracao_guardada() -> dict[str, Any] | None:
@@ -170,8 +169,7 @@ def medir(a: argparse.Namespace) -> int:
     feita = {"feita_em": quando, "bancada": versoes.da_bancada(), "conjunto": conjuntos.resumo(m.conjunto), "decide": conjuntos.decide(m.conjunto, nova), "base": {"banco": m.copia, **{
         k: m.base[k] for k in ("quando", "commit_do_ar", "compras_da_prefeitura")}}, "e_o_do_ar": nova == do_ar and not a.ar, "escolhido_a_mao": bool(a.ar), "avisos": _avisos(m, nova, do_ar),
         "conhecidos": len(m.conhecidos), "calibracao": calibracao,
-        "comparacao": conta.compara(feitas[0]["linhas"], feitas[-1]["linhas"]) if len(feitas) > 1 else None, "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"],
-        "carga_do_mac": round(os.getloadavg()[0], 1), "versoes": [{k: v for k, v in f.items() if k != "respostas"} for f in feitas]}
+        "comparacao": conta.compara(feitas[0]["linhas"], feitas[-1]["linhas"]) if len(feitas) > 1 else None, "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"], "versoes": [{k: v for k, v in f.items() if k != "respostas"} for f in feitas]}
     escrito = relatorio.texto(feita)
     arquivo = relatorio.gravar(feita, MEDIDAS, relatorio.nome_do_arquivo("medida", quando, nova, m.conjunto["nome"]), escrito)
     conjuntos.anotar_medida(m.conjunto["nome"], nova, arquivo)
@@ -237,7 +235,7 @@ def provar(a: argparse.Namespace) -> int:
         casos = m.conjunto["casos"]
         if {c["n"]: c["pedido"] for c in casos} != {n: r["pedido"] for n, r in ar.items()}:
             raise versoes.Parou("os pedidos do conjunto não são os da rodada no ar")
-        provisoria = {"commit": commit, "buscas": [{"vetor": r["etapas"]["vetor"], "modelo": r["etapas"]["modelo"], "banco": r["banco"], "fora": round(1000 * r["segundos"] - r["total_ms"], 1)}
+        provisoria = {"commit": commit, "conjunto": m.conjunto["nome"], "buscas": [{"vetor": r["etapas"]["vetor"], "modelo": r["etapas"]["modelo"], "banco": r["banco"], "fora": round(1000 * r["segundos"] - r["total_ms"], 1)}
                                                    for r in (ar[c["n"]] for c in casos)]}
         try:
             feita = m.versao("bancada", commit, provisoria, anterior=anterior)
@@ -255,7 +253,7 @@ def provar(a: argparse.Namespace) -> int:
     passou = prova["concordam"]["bancada e página no ar"]["primeiro_cartao"] >= CONCORDANCIA_MINIMA * len(casos)
     prova["calibrou"] = passou and mais_nova_que_a_guardada(guardada, rodada_em)
     if prova["calibrou"]:
-        conjuntos.gravar_de_uma_vez(CALIBRACAO, json.dumps({**provisoria, "quando": quando, "rodada_em": rodada_em, "pedidos": len(casos), "conjunto": m.conjunto["nome"], **{
+        conjuntos.gravar_de_uma_vez(CALIBRACAO, json.dumps({**provisoria, "quando": quando, "rodada_em": rodada_em, "pedidos": len(casos), **{
             k: feita["tempo"][k] for k in ("pergunta", "saida")}}, indent=1).encode())
     escrito = relatorio.texto_da_prova(prova, passou)
     arquivo = relatorio.gravar(prova, MEDIDAS, relatorio.nome_do_arquivo("prova", quando, commit, m.conjunto["nome"]), escrito)
@@ -277,6 +275,7 @@ def _argumentos() -> argparse.Namespace:
         if com_medida:
             c.add_argument("--commit", required=True, help="o commit a medir")
             c.add_argument("--conjunto", required=True, help="o nome de um conjunto guardado")
+            c.add_argument("--refazer-tempo", action="store_true", help="mede de novo o tempo das versões, em vez de usar o que já foi medido nesta cópia")
         if com_medida or nome in ("guardar", "ineditas"):
             c.add_argument("--base", help="o dia da cópia (AAAA-MM-DD). O padrão é a de hoje")
         if com_medida or nome == "copiar":

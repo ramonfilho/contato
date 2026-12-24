@@ -6,8 +6,9 @@ pasta de dados não mostrar pedido nem resposta. Há dois tipos:
 - fixo: serve para comparar versões quantas vezes for preciso.
 - inedito: feito só de compras nunca usadas. Ele decide se uma versão sobe, e uma vez só: depois que mede um commit, vale como fixo para os outros.
 Uma compra foi usada quando ela, ou outra publicação dela, já foi a resposta certa de um pedido (vistas). O programa olha três lugares: compras_usadas.txt, que
-recebe as compras de todo conjunto guardado, os próprios conjuntos, pelo texto do pedido, e todo gabarito solto na pasta de dados. O terceiro existe porque a
-lista é feita à mão: em 24/12/2026 ela não tinha os 330 pedidos que ajustaram a nota da busca, e 136 compras deles passavam por nunca usadas.
+recebe as compras de todo conjunto guardado, os próprios conjuntos, pelo texto do pedido, e todo gabarito em JSON solto na pasta de dados. O terceiro existe
+porque a lista é feita à mão: em 24/12/2026 ela não tinha os 330 pedidos que ajustaram a nota da busca, e 136 compras deles passavam por nunca usadas. O
+gabarito que não é JSON, ou que fica fora da pasta de dados, só entra pela lista.
 Saída: o conjunto aberto na memória. O programa só mostra contagens, e nunca o texto do pedido nem a chave de uma compra.
 """
 from __future__ import annotations
@@ -41,8 +42,8 @@ Quem constrói ou conserta a busca não abre a pasta nao_abrir. Ela tem os pedid
 arquivos passa a ajustar a busca para eles, e a medida deixa de valer.
 O programa abre os conjuntos sozinho e só mostra números. As medidas prontas ficam em medidas, sem texto de pedido e sem chave de compra.
 compras_usadas.txt tem as compras que já foram a resposta certa de algum pedido. O conjunto inédito não pode ter nenhuma delas, nem outra publicação delas.
-Quem ajusta a busca com pedidos próprios soma as compras deles à lista: python3 scripts/bancada_da_busca usadas --somar <gabarito>. O programa também procura
-sozinho os gabaritos que ficam na pasta de dados.
+Quem ajusta a busca com pedidos próprios soma as compras deles à lista: python3 scripts/bancada_da_busca usadas --somar <gabarito>. O programa acha sozinho
+só o gabarito em JSON que fica na pasta de dados.
 Quem escreve um conjunto inédito não é quem constrói. Ele parte da lista que o comando ineditas grava aqui dentro e, depois de guardar o conjunto, apaga os
 arquivos de origem, que ficam em texto aberto.
 """
