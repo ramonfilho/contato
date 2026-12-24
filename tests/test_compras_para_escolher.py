@@ -10,6 +10,7 @@ import json
 import re
 import socket
 import threading
+import time
 
 import pytest
 
@@ -85,7 +86,7 @@ def _juiz(escolha):
 @pytest.fixture
 def site(con, usuarios, monkeypatch):
     """A tela sobre o banco de teste. `site.juiz` troca o que o modelo diz, e `site.pedidos` guarda o que foi à função dos outros órgãos."""
-    def chamar(op, argumentos):
+    def chamar(op, argumentos, leitura_s=None):
         try:
             return compras_banco.executar(con, op, argumentos)
         except EventoInvalido as erro:      # como a função do banco responde à tela na nuvem
@@ -668,6 +669,29 @@ def test_trocar_busca_quando_nao_da_para_repetir_a_lista(con, compras, site, usu
     assert r["statusCode"] == 200 and "data-lista" in r["body"] and "br-message danger" not in r["body"]
 
 
+def test_a_leitura_da_troca_que_para_nao_segura_a_pagina(compras, site, processo, na_lambda, monkeypatch, capsys):  # noqa: F811
+    """A função do banco recebe o pedido e não responde. Passado o prazo da troca, a página abre com a espera e a busca, sem aviso."""
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    site.enviar(corpo, acao="escolher", escolha=_mostradas(corpo)[0])
+    assert 0 < pagina.PRAZO_DA_TROCA_S <= 5
+    monkeypatch.setattr(pagina, "PRAZO_DA_TROCA_S", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as mudo:
+        def conexao(host):
+            con = http.client.HTTPConnection(*mudo.getsockname(), timeout=10)      # sem o prazo da troca, seriam 10 s
+            con.connect()
+            nuvem._conexoes[host] = con
+            return con
+        monkeypatch.setattr(nuvem, "_conexoes", {})
+        monkeypatch.setattr(nuvem, "_conexao_viva", conexao)
+        monkeypatch.setattr(site.fonte, "compras_mostradas", tela.fonte_pela_lambda("banco").compras_mostradas)
+        inicio = time.perf_counter()
+        r = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")
+        levou = time.perf_counter() - inicio
+        assert nuvem._conexoes == {}                      # a conexão parada não volta para a próxima chamada
+    assert r["statusCode"] == 200 and 0.25 <= levou < 3 and "TimeoutError" in capsys.readouterr().err
+    assert "data-lista" in r["body"] and "cartoes-por-vir" in r["body"] and "br-message danger" not in r["body"]
+
+
 def test_trocar_sem_selecionada_oferece_outros_orgaos_sem_aviso(compras, site, processo):
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # o modelo disse nenhuma
@@ -679,7 +703,7 @@ def test_trocar_sem_selecionada_oferece_outros_orgaos_sem_aviso(compras, site, p
 
 def test_o_pedido_so_pelas_palavras_da_menos_tempo_ao_modelo(compras, site, usuarios, monkeypatch):
     """Ele sai aos 12 s da espera e tem de voltar antes dos 20 s, mesmo com o modelo parado."""
-    assert 12 + pagina.PRAZO_SO_PALAVRAS_S < 20
+    assert 12 + pagina.PRAZO_SO_PALAVRAS_S <= 17
     solta = threading.Event()
     monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})
     monkeypatch.setattr(pagina, "PRAZO_SO_PALAVRAS_S", 0.3)

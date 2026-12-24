@@ -32,7 +32,7 @@ O que acontece:
    aos 20 se a completa não vier. Se nada volta, a lista que estava na tela continua, com a frase que diz a que pedido ela responde e sem
    compra selecionada. Sem JavaScript, a página abre com um botão que faz a mesma busca.
 7- Trocar relê as compras que estavam na tela na hora da escolha, sem busca e sem modelo. Só Procurar de novo busca outra vez. Quando a mesma
-   lista não pode ser repetida (a escolha é de outro órgão, ou uma das compras saiu da base), a página busca como na primeira vez.
+   lista não pode ser repetida (a escolha é de outro órgão, ou uma das compras saiu da base) ou a leitura passa de PRAZO_DA_TROCA_S, a página busca como na primeira vez.
 Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
 """
 from __future__ import annotations
@@ -64,7 +64,8 @@ FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dis
 TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
 QUANTAS = 3
 PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
-PRAZO_SO_PALAVRAS_S = 6.5                # o pedido só pelas palavras sai aos 12 s da espera: com o site e a rede, volta antes dos 20 s
+PRAZO_SO_PALAVRAS_S = 5.0                # o pedido só pelas palavras sai aos 12 s da espera: sobram 3 s para o site e a rede antes dos 20 s
+PRAZO_DA_TROCA_S = 3.0                   # o Trocar relê as compras antes de a página abrir. Passando disso, ela abre com a espera e a busca
 PRAZO_MINIMO_DO_MODELO_S = 1.0
 # As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.
 FRASES_DA_ESPERA = (
