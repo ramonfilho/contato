@@ -36,6 +36,7 @@ class Mundo:
         self.trava_livre = True
         self.da_carga = 0
         self.argumentos: list[dict] = []
+        self.por_refazer: list[dict] = [{"documentos": 0, "mudaram": 0, "faltam": 0}]   # uma resposta por pedido de refazer as partes, e a última se repete
 
     def relogio(self) -> float:
         return self.agora
@@ -53,6 +54,12 @@ class Mundo:
             return {"total_pendentes": len(self.compras), "da_carga": self.da_carga, "compras": [{"chave_compra": c, "arquivos_lidos": []} for c in self.compras]}
         if op == leitor.OP_MEDIR_TEXTOS:
             return {"medidos": 0, "ruins": 0, "faltam": 0}
+        if op == leitor.OP_REFAZER_PARTES:
+            resposta = self.por_refazer.pop(0) if len(self.por_refazer) > 1 else self.por_refazer[0]
+            if isinstance(resposta, Exception):
+                raise resposta
+            self.agora += resposta.get("segundos", 0)
+            return resposta
         raise AssertionError(f"pedido inesperado: {op}")
 
 
@@ -379,3 +386,85 @@ def test_o_banco_que_nao_conta_a_carga_deixa_o_teto_de_sempre(monkeypatch, mundo
     r = noite.rodar(pedir, CLIENTE, relogio=mundo.relogio, dormir=lambda s: None, dono="teste", agora=noite_de(2026, 12, 28))
     assert r["carga"]["teto_dos_arquivos_s"] == noite.TEMPO_DOS_ARQUIVOS_S and "fora do ar" in r["carga"]["erro"]
     assert r["arquivos"]["compras_lidas"] == 4
+
+
+# ---------- a regra nova da separação no que já estava separado, e a lista das compras sem termo (24/12/2026) ----------
+
+def test_a_noite_refaz_as_partes_da_regra_velha_antes_da_fila_e_depois_faz_um_pedido_so(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo)
+    mundo.por_refazer = [{"documentos": 12, "mudaram": 5, "faltam": 9}, {"documentos": 9, "mudaram": 0, "faltam": 0}]
+    r = roda(mundo)["arquivos"]
+    assert (r["partes_conferidas"], r["partes_refeitas"], r["partes_por_refazer"]) == (21, 5, 0) and "erro_nas_partes" not in r
+    pedidos = [p for p in mundo.pedidos if p in (leitor.OP_REFAZER_PARTES, leitor.OP_PENDENTES)]
+    # o primeiro pedido da fila só conta a carga. Os outros vêm depois das partes, porque a fila pergunta quais compras têm termo seguro
+    assert pedidos[:4] == [leitor.OP_PENDENTES, leitor.OP_REFAZER_PARTES, leitor.OP_REFAZER_PARTES, leitor.OP_PENDENTES]
+    assert pedidos.count(leitor.OP_REFAZER_PARTES) == 2 and visto["lidas"] == chaves(4)
+    seguinte = Mundo(chaves(4))
+    roda(seguinte)
+    assert seguinte.pedidos.count(leitor.OP_REFAZER_PARTES) == 1
+
+
+@pytest.mark.parametrize("resposta", [RuntimeError("operacao desconhecida"), {"documentos": 0, "mudaram": 0, "faltam": 3}])
+def test_refazer_que_falha_ou_que_nao_avanca_nao_segura_a_leitura_da_noite(monkeypatch, mundo, resposta):
+    # a função do banco de antes da publicação não conhece a operação, e o documento que ela recusa não pode repetir para sempre
+    visto = liga(monkeypatch, mundo)
+    mundo.por_refazer = [resposta]
+    r = roda(mundo)
+    assert visto["lidas"] == chaves(4) and visto["ordem"][-1] == "imagem" and mundo.pedidos.count(leitor.OP_REFAZER_PARTES) == 1
+    if isinstance(resposta, Exception):
+        assert r["arquivos"]["erro_nas_partes"] == "RuntimeError: operacao desconhecida"
+    else:
+        assert r["arquivos"]["partes_por_refazer"] == 3
+
+
+def test_refazer_para_quando_o_tempo_da_etapa_acaba_e_a_noite_seguinte_continua(monkeypatch):
+    mundo = Mundo([])
+    liga(monkeypatch, mundo)
+    mundo.por_refazer = [{"documentos": 5, "mudaram": 5, "faltam": 900, "segundos": 20.0}]
+    r = roda(mundo, tempo_s=2000.0, tempo_dos_arquivos_s=200.0)["arquivos"]
+    assert r["partes_por_refazer"] == 900 and mundo.agora <= 200.0 - leitor.MARGEM_DA_MEDIDA_S + 20
+
+
+def test_so_o_disparo_a_mao_pede_de_novo_a_lista_das_compras_sem_termo(monkeypatch, mundo):
+    instante = "2026-12-26T10:00:00-03:00"
+    liga(monkeypatch, mundo)
+    roda(mundo)
+    assert not any("sem_termo_lidas_antes_de" in a for a in mundo.argumentos)
+    outro = Mundo(chaves(2))
+    roda(outro, sem_termo_antes_de=instante)
+    assert [a.get("sem_termo_lidas_antes_de") for a in outro.argumentos[1:]] == [instante] * (len(outro.argumentos) - 1) and len(outro.argumentos) > 1
+
+
+def sem_configuracao(monkeypatch) -> None:
+    from contato import compras_leitor, config
+    monkeypatch.setattr(config, "carregar", lambda instancia: None)
+    monkeypatch.setattr(compras_leitor, "cliente_da_config", lambda cfg: {"funcao_do_banco": "f"})
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao: "pedir")
+
+
+@pytest.mark.parametrize("ambiente, esperado", [({}, None), ({noite.CHAVE_SEM_TERMO: ""}, None),
+                                                ({noite.CHAVE_SEM_TERMO: "2026-12-26T10:00:00-03:00"}, "2026-12-26T10:00:00-03:00")])
+def test_o_instante_do_disparo_a_mao_chega_a_rodada_pela_variavel(monkeypatch, ambiente, esperado):
+    visto = {}
+    monkeypatch.setattr(noite, "rodar", lambda pedir, cliente, **k: visto.update(k) or {"recusa": False})
+    sem_configuracao(monkeypatch)
+    assert noite.main([], {noite.CHAVE_LIGADO: "1", li.CHAVE_LIGADA: "0", **ambiente}) == 0
+    assert visto["sem_termo_antes_de"] == esperado
+
+
+def test_a_regra_nova_que_nao_chegou_aos_textos_aparece_na_linha_da_rodada_sem_mudar_a_saida(monkeypatch):
+    from carga_mapa import rodada
+    erros = []
+    monkeypatch.setattr(noite, "rodar", lambda pedir, cliente, **k: {"recusa": False, "arquivos": {"erro_nas_partes": "RuntimeError: statement timeout"}})
+    sem_configuracao(monkeypatch)
+
+    def registrada(programa, funcao, linhas, registro):
+        try:
+            return funcao()
+        except Exception as erro:
+            erros.append(str(erro))
+            raise
+
+    monkeypatch.setattr(rodada, "rodar", registrada)
+    assert noite.main([], {noite.CHAVE_LIGADO: "1", li.CHAVE_LIGADA: "0"}) == 0
+    assert erros == ["a regra nova da separação não chegou a todos os textos: RuntimeError: statement timeout"]

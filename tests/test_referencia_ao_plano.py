@@ -248,3 +248,27 @@ def test_o_zip_segue_a_mesma_regra_e_aponta_a_pagina_do_pdf_de_dentro():
 def test_a_pagina_que_nao_da_para_conferir_conta_como_escaneada():
     lido = regra.texto_do_arquivo(b"%PDF-1.4 quebrado", pdf=lambda _: FRASES + "\f\f")
     assert [p.pagina for p in lido.paginas_sem_texto] == [2]
+
+
+# ---------- o ZIP com documentos que a leitura não abre (24/12/2026) ----------
+
+def test_o_zip_com_mais_documentos_do_que_a_leitura_abre_diz_quantos_ficaram_de_fora():
+    # antes disso o ZIP de 23 documentos entrava com 20, e nada dizia que o texto não estava inteiro
+    pdf = pdf_de_paginas("texto")
+    inteiro = regra.texto_do_arquivo(_zip(**{f"p{n:02d}.pdf": pdf for n in range(regra.MAXIMO_NO_ZIP)}))
+    assert inteiro.documentos_de_fora == 0 and regra.aviso_dos_de_fora(inteiro.documentos_de_fora) is None
+    lido = regra.texto_do_arquivo(_zip(**{f"p{n:02d}.pdf": pdf for n in range(regra.MAXIMO_NO_ZIP + 3)}))
+    assert len(regra.paginas_do_texto(lido.texto)) == regra.MAXIMO_NO_ZIP and lido.documentos_de_fora == 3
+    assert regra.aviso_dos_de_fora(3) == "3 documento(s) de dentro do arquivo compactado ficaram sem ler"
+    assert regra.texto_do_arquivo(pdf).documentos_de_fora == 0
+
+
+@pytest.mark.parametrize("nomes, lidos, de_fora", [
+    (["a.pdf", "b.docx"], ["a.pdf", "b.docx"], 0),
+    (["a.pdf", "planta.dwg", "foto.png", "orcamento.xlsx", "leia.txt"], ["a.pdf"], 0),        # a planilha e o desenho não têm texto a separar
+    (["a.pdf", "anexo.doc", "minuta.rtf", "projetos.zip", "mapas.rar"], ["a.pdf"], 4),
+    (["TR/termo.pdf", "TR/termo.docx", "TR/Termo.DOC"], ["TR/termo.pdf"], 0),                  # o Word do PDF que já foi lido é o mesmo documento
+    (["TR/termo.pdf", "ETP/termo.docx"], ["TR/termo.pdf"], 1),                                 # o mesmo nome em outra pasta é outro documento
+    (["a.pdf", "~$a.docx", "TR/~$b.docx", "__MACOSX/._a.pdf", ".oculto.pdf"], ["a.pdf"], 0)])  # as sobras do Word e do macOS
+def test_so_o_documento_com_texto_conta_como_deixado_de_fora(nomes, lidos, de_fora):
+    assert regra.documentos_sem_ler(nomes, lidos) == de_fora

@@ -285,7 +285,12 @@ def test_nome_errado_na_regra_para_na_leitura(tmp_path):
     ("edital", [arquivo(1, tipo=1, titulo="Aviso de dispensa"), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], 1),
     ("edital", [arquivo(1, tipo=4), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], None),
     ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=4, titulo="TR")], 2), ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=7)], 2),
-    ("contrato", [arquivo(1, tipo=16), arquivo(2, tipo=12, titulo="contrato")], 2)])
+    ("contrato", [arquivo(1, tipo=16), arquivo(2, tipo=12, titulo="contrato")], 2),
+    # 24/12/2026: o termo e o estudo publicados com outro tipo são achados pelo título, e o tipo certo continua na frente
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="TERMO_DE_REFER_NCIA_Aud.pdf"), arquivo(3, tipo=16, titulo="Errata do termo de referencia")], 2),
+    ("termo_de_referencia", [arquivo(1, tipo=4, titulo="anexo I"), arquivo(2, tipo=20, titulo="Termo de Referência")], 1),
+    ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=16, titulo="ETP_Campo_Estrelilha__vs01.pdf")], 2),
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="ETP.pdf"), arquivo(3, tipo=16, titulo="TR.pdf", ativo=False)], None)])
 def test_o_documento_da_lista(documento, lista, numero):
     achado = entrega.documento_da_lista(lista, documento)
     assert (achado and achado["sequencialDocumento"]) == numero
@@ -311,6 +316,13 @@ def test_cada_fim_do_portal_tem_uma_situacao_e_so_a_entrega_traz_texto(portal, s
     r = entrega.texto(CHAVE, baixar=portal, dormir=lambda s: None)
     assert r["situacao"] == situacao and situacao in entrega.SITUACOES_DO_TEXTO and bool(r["texto"]) == (situacao == "entregue")
     assert r["chave"] == CHAVE
+
+
+def test_o_zip_com_documentos_que_a_leitura_nao_abriu_sai_marcado_como_cortado():
+    muitos = {f"p{n:02d}": pdf(TEXTO) for n in range(22)}
+    for dentro, cortado in ((muitos, True), ({"edital": pdf(TEXTO)}, False)):
+        r = entrega.texto(CHAVE, baixar=Portal([arquivo(1)], _zip(**dentro)), dormir=lambda s: None)
+        assert (r["situacao"], r["documento"]["cortado"]) == ("entregue", cortado)
 
 
 def test_o_portal_fora_do_ar_vira_situacao():

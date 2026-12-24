@@ -31,7 +31,7 @@ Processamento:
    LIMIAR_DE_COMPRA_PARECIDA, de órgão que não é da lista do cliente, não cancelada e de 2024 em diante, em ordem de semelhança e, a igual,
    da publicação mais recente (ORDEM_DA_ESCOLHA, pergunta aberta na devolução do PR).
 5- Para cada candidata, em ordem, até MAXIMO_DE_COMPRAS_TENTADAS: se o banco já a tem, usa o que ele tem (nenhum pedido ao portal). Senão
-   pede a lista de arquivos e baixa os do tipo pedido no portal (estudo técnico: 7 e 30, termo de referência: 4, 31, 6 e 32, edital: 2) e, depois deles, o arquivo do edital (o termo e o estudo costumam ir dentro dele),
+   pede a lista de arquivos e baixa os do tipo pedido no portal (estudo técnico: 7 e 30, termo de referência: 4, 31, 6 e 32, edital: 2), os de outro tipo cujo título diz que são o documento pedido e, depois deles, o arquivo do edital (o termo e o estudo costumam ir dentro dele),
    no máximo MAXIMO_DE_ARQUIVOS_POR_COMPRA. Lê o texto (quem chama diz como, e a guarda de qualidade pode recusar), separa em partes pela
    mesma regra do banco e grava a compra com a origem, a esfera, o município e a UF, o documento, o texto e as partes, mesmo quando o tipo
    não aparece, para a próxima busca não baixar de novo. A compra serve quando tem parte SEGURA do tipo pedido. A primeira que serve fecha
@@ -59,6 +59,7 @@ from contato import documentos_da_compra_leitor as leitor
 from contato import partes_do_documento_da_compra as partes
 from contato import referencia_ao_plano
 from contato.base_de_leitura import LIMIAR_DE_COMPRA_PARECIDA
+from contato.depois_do_texto_novo import MAXIMO_DO_TEXTO
 from contato.nome_do_arquivo_da_compra import documento_do_titulo
 
 HOST = "https://www.pncp.gov.br"
@@ -81,7 +82,7 @@ OP_COMPRA, OP_SEMELHANCA, OP_GUARDADAS = "compra_de_fora.gravar", "compra_de_for
 
 Banco = Callable[[str, dict], Any]
 Baixar = Callable[[str, int], tuple[int, bytes, bool]]
-LerTexto = Callable[[bytes], str]
+LerTexto = Callable[[bytes], "str | referencia_ao_plano.TextoLido"]   # quem devolve só o texto não sabe dizer se ficou documento de fora
 AceitaTexto = Callable[[str], bool]
 
 
@@ -89,8 +90,8 @@ class PortalFora(RuntimeError):
     """O portal não respondeu (conexão derrubada duas vezes, resposta que não é JSON). A busca fora para, e a resposta de Contagem sai."""
 
 
-def _texto_do_pdf_ou_zip(corpo: bytes) -> str:
-    return referencia_ao_plano.texto_do_arquivo(corpo).texto
+def _texto_do_pdf_ou_zip(corpo: bytes) -> referencia_ao_plano.TextoLido:
+    return referencia_ao_plano.texto_do_arquivo(corpo)
 
 
 @dataclass
@@ -200,17 +201,19 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
     escolhidos = sorted((a for a in lista if isinstance(a, dict) and do_tipo(a) and isinstance(a.get("sequencialDocumento"), int)),
                         key=lambda a: (ids.index(a["tipoDocumentoId"]) if not contrato and a.get("tipoDocumentoId") in ids else 0,
                                        a["sequencialDocumento"]))[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
-    lidos: list[tuple[dict, bytes, str]] = []
+    lidos: list[tuple[dict, bytes, referencia_ao_plano.TextoLido]] = []
     for arquivo in escolhidos:
         codigo, corpo, grande = ctx.pedir(f"{base}/arquivos/{arquivo['sequencialDocumento']}", MAXIMO_DO_ARQUIVO_BYTES)
         if codigo != 200 or grande or not corpo:
             continue
         try:
-            texto = ctx.ler_texto(corpo)
+            lido = ctx.ler_texto(corpo)
         except referencia_ao_plano.ArquivoIlegivel:
             continue
-        if ctx.aceita_texto(texto):
-            lidos.append((arquivo, corpo, texto))
+        if isinstance(lido, str):
+            lido = referencia_ao_plano.TextoLido(None, lido)
+        if ctx.aceita_texto(lido.texto):
+            lidos.append((arquivo, corpo, lido))
     if not lidos:
         return False
     ctx.banco(OP_COMPRA, {"compra": compra})
@@ -218,14 +221,17 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
         "chave_compra": compra["chave_origem"], "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
         "arquivos_na_lista": len(lista), "completa": False, "arquivos": [
             {"sequencial_documento": a["sequencialDocumento"], "tipo_id": a.get("tipoDocumentoId"), "tipo_nome": a.get("tipoDocumentoNome"),
-             "titulo": a.get("titulo"), "tamanho_bytes": len(corpo), "situacao": "nao_citou"} for a, corpo, _ in lidos]})
+             "titulo": a.get("titulo"), "tamanho_bytes": len(corpo), "situacao": "nao_citou",
+             "motivo": referencia_ao_plano.aviso_dos_de_fora(lido.documentos_de_fora)} for a, corpo, lido in lidos]})
     documentos = []
-    for arquivo, _, texto in lidos:
+    for arquivo, _, lido in lidos:
         sequencial = arquivo["sequencialDocumento"]
-        ctx.banco("documentos_da_compra.gravar_texto", {"chave_compra": compra["chave_origem"], "sequencial_documento": sequencial, "texto": texto})
+        ctx.banco("documentos_da_compra.gravar_texto", {"chave_compra": compra["chave_origem"], "sequencial_documento": sequencial, "texto": lido.texto,
+                                                        **({"cortado_na_leitura": True} if lido.documentos_de_fora else {})})
+        texto = lido.texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]   # as partes saem do texto como o banco o guarda
         # o contrato é uma parte só, do arquivo inteiro: o portal já disse que o arquivo é o contrato, e a separação não procura contrato
         separadas = ([partes.Parte(partes.CONTRATO, 1, len(partes.paginas_do_texto(texto)), arquivo.get("titulo"), partes.SEGURA, None)]
-                     if contrato else partes.separar_em_partes(texto))
+                     if contrato else partes.separar_em_partes(texto, cortado=len(texto) >= MAXIMO_DO_TEXTO))
         documentos.append({"sequencial_documento": sequencial, "versao_da_regra": partes.VERSAO_DA_REGRA, "partes": [
             {**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in separadas]})
     ctx.banco("partes_do_documento_da_compra.gravar", {"chave_compra": compra["chave_origem"], "documentos": documentos})

@@ -271,6 +271,8 @@ class _NoiteComErro(RuntimeError):
 
 def _erros_da_noite(r: Mapping[str, Any], faltam: list[str]) -> str | None:
     partes = [f"{etapa}: {(r.get(etapa) or {}).get('erro')}" for etapa in ("fontes", "arquivos", "imagem") if (r.get(etapa) or {}).get("erro")]
+    if (r.get("arquivos") or {}).get("erro_nas_partes"):
+        partes.append(f"a regra nova da separação não chegou a todos os textos: {r['arquivos']['erro_nas_partes']}")
     if r["recusa"]:
         partes.append("o portal recusou o pedido")
     if faltam:
