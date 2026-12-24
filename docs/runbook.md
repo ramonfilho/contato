@@ -332,11 +332,14 @@ com o `deploy.sh`. Nenhum número de teto muda sem ordem dele.
 
 A publicação sai sozinha pelo GitHub a cada commit que entra na `main` (`.github/workflows/publica.yml`). O workflow
 assume o papel `github-publica-captacao` pelo vínculo de confiança com a AWS, sem senha nem chave guardada. No Mac
-roda só a conferência, num comando, de dentro da pasta do repositório:
+quem publica é o roteiro da fila, que confere o veredito e a medida de cada pacote do lote e chama o `scripts/publica.py`:
 
 ```bash
-python3 scripts/publica.py <número da PR>
+bash /Users/ramonmoreira/Desktop/empregabilidade/estrategia/escritorio_2026-10/dados/roda_lote_fila.sh <lote anterior> <este lote> <número da PR> <pasta da sala>
 ```
+
+Desde 24/12/2026 o `scripts/publica.py` chamado direto não publica e diz isso. A exceção é a conferência de uma PR que já entrou, que
+não faz merge: `python3 scripts/publica.py <número da PR> --sem-merge`. É com ela que se retoma a publicação interrompida depois do merge.
 
 A descrição da PR precisa da linha `Item do checklist: <link do cartão> | <nome exato do item>`, ou `Item do checklist: nenhum`. Sem ela o comando não começa e diz o que falta. Antes da AWS e do merge ele também lê o cartão no quadro (só leitura) e para quando o item não existe com esse nome, mostrando os nomes parecidos do cartão.
 

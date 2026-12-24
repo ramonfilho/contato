@@ -4,6 +4,9 @@
 Por que existe (09/12/2026): a publicação da PR 60 foi conferida à mão, passo a passo, por um agente. Os passos são
 sempre os mesmos, então viraram este programa.
 
+Quem pode chamar (24/12/2026): só o roteiro da fila (roda_lote_fila.sh), que confere antes a conferência e a medida de cada pacote do lote. Chamado
+direto, o programa não publica e diz isso (recusa_fora_da_fila). O --sem-merge continua direto, porque ele só confere a PR que já entrou.
+
 Entrada: o número da PR.
 
 O que acontece, nesta ordem:
@@ -65,7 +68,7 @@ data e a hora no nome, escrito linha por linha na hora e com a hora em cada linh
 a publicação segue. O arquivo passa por sem_credencial_no_arquivo, que tira senha, chave e token.
 Enquanto espera a CI, o porteiro, a contagem das tabelas (a dele ou a de outra publicação), a rodada de publicação, o log
 dela ou a rodada do leitor, o programa escreve o que está esperando e quanto falta, a cada AVISO_A_CADA_S segundos. O
-Ctrl+C escreve em uma frase o que continua na nuvem e o comando que retoma.
+Ctrl+C escreve em uma frase o que continua na nuvem e como retomar: antes do merge, pelo roteiro da fila, e depois dele, com o --sem-merge.
 
 Nenhum passo daqui usa o login do administrador (perfil ramon-admin, que vence em 12 horas). Em 11/12/2026 o padrão
 do --perfil era esse login, e a conferência da PR 76 parou nele. Tudo o que o programa lê na nuvem (a identidade, a
@@ -77,7 +80,7 @@ contagens, e o texto de erro passa por sem_segredo antes de sair.
 Uso:  python3 scripts/publica.py <pr> [--repo dono/nome] [--sem-merge] [--perfil agentes] [--regiao us-east-1]
           [--teto-ci 1800] [--teto-publicacao <do workflow>] [--teto-rodada 1800] [--intervalo 20] [--destruicoes-esperadas 0]
           [--sem-porteiro] [--teto-porteiro 900] [--espera-o-leitor]
-      A descrição da PR precisa da linha "Item do checklist:" (passo 0).
+      A descrição da PR precisa da linha "Item do checklist:" (passo 0). Sem o --sem-merge, quem chama é o roteiro da fila.
 """
 import argparse
 import base64
@@ -106,6 +109,10 @@ import porteiro_leitores as porteiro  # noqa: E402
 CERTO, FALHOU, SEM_NUVEM, INTERROMPIDO = 0, 1, 2, 130
 REPO = "ramonfilho/contato"
 WORKFLOW = "publica.yml"
+# O roteiro que publica os lotes. Ele mora fora do repositório, ao lado do registro das publicações, e chama este programa.
+ROTEIRO_DA_FILA = "roda_lote_fila.sh"
+_DA_FILA = re.compile(rf"(?:\S*/)?(?:ba)?sh\s+(?:-\S+\s+)*(?:\S*/)?{re.escape(ROTEIRO_DA_FILA)}(?:\s|$)")
+ACIMA_NO_MAXIMO = 8      # quantos processos acima são olhados: entre os dois há o shell do roteiro e, no Mac, o do pyenv
 # O perfil da conferência. O tests/test_perfil_aws.py reprova o programa de scripts/ que volte a ter o login do
 # administrador como padrão.
 PERFIL_PADRAO = "agentes"
@@ -349,7 +356,37 @@ def frase_da_interrupcao(pr, andamento, na_contagem, comando):
         ficou += (f", a contagem das tabelas, que só lê, continua na nuvem por até {por_extenso(LIMITE_DA_CONTAGEM_S)}")
     if andamento.get("chamou_o_leitor"):
         ficou += ", a rodada do leitor do Portal que ele chamou continua na nuvem por até 10 min"
-    return f"O programa parou com o Ctrl+C: {ficou}, e o mesmo comando retoma: {comando}"
+    if "--sem-merge" in comando.split():
+        return f"O programa parou com o Ctrl+C: {ficou}, e o mesmo comando retoma: {comando}"
+    if andamento["fase"] in ("comeco", "ci"):
+        return f"O programa parou com o Ctrl+C: {ficou}, e quem retoma é o mesmo comando do roteiro da fila, {ROTEIRO_DA_FILA}"
+    return f"O programa parou com o Ctrl+C: {ficou}, e este comando retoma só a conferência: {comando} --sem-merge"
+
+
+def pela_fila(roda=None, processo=None):
+    """Verdadeiro quando algum processo acima deste é o roteiro da fila. A prova é a linha de comando de quem chamou, lida pelo ps, e não uma variável
+    de ambiente, que ficaria valendo no terminal depois de escrita uma vez. O ps que não responde conta como fora da fila."""
+    processo = os.getppid() if processo is None else processo
+    for _ in range(ACIMA_NO_MAXIMO):
+        r = (roda or roda_de_verdade)(["ps", "-o", "ppid=,command=", "-p", processo])
+        achou = re.match(r"\s*(\d+)\s+(.*)", r.stdout or "") if r.returncode == 0 else None
+        if not achou:
+            return False
+        if _DA_FILA.match(achou.group(2)):
+            return True
+        processo = int(achou.group(1))
+        if processo <= 1:
+            return False
+    return False
+
+
+def recusa_fora_da_fila(argv, roda=None, escreve=print):
+    """O código de saída de quem chama o programa direto para publicar, ou None quando ele pode seguir."""
+    if le_opcoes(argv).sem_merge or pela_fila(roda):
+        return None
+    escreve(f"A publicação não começou. Este programa só publica quando o roteiro da fila ({ROTEIRO_DA_FILA}) o chama, porque é o roteiro que confere o "
+            "veredito e a medida de cada pacote do lote. Para só conferir uma PR que já entrou, use --sem-merge.")
+    return FALHOU
 
 
 def roda_de_verdade(args):
@@ -1228,4 +1265,5 @@ def _publica(a, roda, agora, dorme, escreve, relogio, andamento):
 
 
 if __name__ == "__main__":
-    sys.exit(publica())
+    fora = recusa_fora_da_fila(sys.argv[1:])
+    sys.exit(publica() if fora is None else fora)
