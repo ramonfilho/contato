@@ -6,7 +6,7 @@ O que acontece: cada pedido vai à função carga-mapa-compras-edital-de-fora no
 texto do edital da primeira das 3 compras (edital_de_fora.texto), ou das --textos primeiras. Um pedido por vez e com pausa, porque cada
 texto faz dois pedidos ao portal nacional. Nada é julgado aqui. O portal que recusa para a rodada inteira.
 Saída: uma linha por pedido em --saida: {"id", "pedido", "forma", "documento", "resposta", "textos", "segundos_vistos_daqui"}. Em resposta.resultado vão
-as 10 primeiras (prova.primeiras), as 3 na ordem, cada uma com a forma que o portal informa (compras), a frase do juiz, os tempos e o custo do modelo. Em textos, a resposta de cada
+as que o modelo leu (prova.primeiras, até 20), as 3 na ordem, cada uma com a forma que o portal informa (compras), a frase do juiz, os tempos e o custo do modelo. Em textos, a resposta de cada
 texto pedido, com o documento e o texto devolvido. Rodar de novo
 continua de onde parou: o pedido que já tem resposta boa não é refeito.
 
