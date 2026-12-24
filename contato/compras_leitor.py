@@ -22,14 +22,14 @@ noturna (contato/compras_contratos.py).
 3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
    sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
    prefeitura (a operação 4). O campo modo (anual ou mensal) só diz qual relógio chamou.
-5- compras.documentos (pacote 1 do item 9, contato/documentos_da_compra_leitor.py): lê, nas compras que o banco ainda não leu, a lista de
-   arquivos e o edital, o termo, o projeto básico e o estudo, e grava a linha do plano anual que o texto cita. Retoma entre chamadas.
 4- plano.secretarias (item 8 do cartão do sistema 1): lê o plano do portal federal e, depois, a página de transparência da
    prefeitura (portal.contagem.mg.gov.br/portal/transparencia/822/plano-de-contratacoes-anual/), acha o PDF mais recente de cada
    plano, baixa, tira o texto em Python puro (contato/plano_pdf.py, pdfminer.six) e manda as linhas à operação
    secretaria_do_plano.gravar da função do banco. Só 2 pedidos por PDF, com 3 s entre eles, o robô se identifica no User-Agent,
    e a leitura PARA no primeiro HTTP 401, 403, 429 ou 5xx, na primeira resposta que não seja um PDF e na primeira página de
    verificação (captcha): nada é tentado de novo e a invocação fica marcada como falha. Rodar duas vezes não muda nenhuma linha.
+Os arquivos das compras não são lidos aqui: quem lê é o leitor único das 00:30 (contato/leitor_da_noite.py), e a operação
+compras.documentos saiu desta função em 23/12/2026 (item 0.1.15).
 Saída: um dicionário com `completo` (false quando ficou pela metade), `pendentes`, as contagens e o resumo. Falha do portal
 ou leitura que não bate com o total do portal sobe como exceção, para a invocação ficar marcada como falha.
 """
@@ -435,18 +435,17 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
 
 # ---------- a porta das quatro operações ----------
 
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "compras.documentos", "pagamentos.ler")
+OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
 CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
           "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "compras.documentos": {"hoje", "cnpj", "limite_de_compras"}, "pagamentos.ler": {"hoje", "desde"}}
+          "pagamentos.ler": {"hoje", "desde"}}
 MODOS = ("anual", "mensal")
 
 
 def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pedir: Pedir, *, prazo: Prazo,
           cliente_de_compras: pncp.Cliente | None = None, cliente_do_plano: pncp.Cliente | None = None,
           buscar_pdf: Buscar | None = None, dormir: Callable[[float], None] = time.sleep,
-          buscar_documento: documentos_da_compra_leitor.Buscar | None = None,
-          relogio: Callable[[], float] = time.monotonic, portal_de_pagamentos: pagamentos_do_municipio.Portal | None = None) -> dict:
+          portal_de_pagamentos: pagamentos_do_municipio.Portal | None = None) -> dict:
     """Valida o evento e roda a operação. Evento com campo fora da lista, CNPJ que não é do cliente ou data mal escrita é recusado."""
     if op not in OPERACOES:
         raise ValueError(f"operacao {op!r} fora de {list(OPERACOES)}")
@@ -475,12 +474,6 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
             raise ValueError("ano tem de ser um inteiro entre 2000 e o ano seguinte")
         anos = [ano] if ano is not None else plano_anual.anos_da_rotina(hoje)
         return ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=anos, cnpj=cnpj)
-    if op == "compras.documentos":
-        limite = argumentos.get("limite_de_compras", documentos_da_compra_leitor.LIMITE_PADRAO_DE_COMPRAS)
-        if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= documentos_da_compra_leitor.LIMITE_MAXIMO_DE_COMPRAS:
-            raise ValueError(f"limite_de_compras tem de ser um inteiro de 1 a {documentos_da_compra_leitor.LIMITE_MAXIMO_DE_COMPRAS}")
-        return documentos_da_compra_leitor.ler_documentos(pedir, cliente, prazo, cnpj=cnpj, limite_de_compras=limite,
-                                                          buscar=buscar_documento, dormir=dormir, relogio=relogio)
     if op == "pagamentos.ler":
         portal = portal_de_pagamentos or pagamentos_do_municipio.Portal(pagamentos_do_municipio.PORTAL, pagamentos_do_municipio.GRUPO_UG, dormir=dormir)
         meses = None
