@@ -10,8 +10,9 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, encaixe_no_catalogo, processo_da_compra
+from contato import compras_para_escolher, db, encaixe_no_catalogo, processo_da_compra
 from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 
 BASE = "/prefeituras/compras"
@@ -148,7 +149,7 @@ def test_a_troca_do_item_pela_lista_e_pelo_campo_de_busca_guarda_o_texto_dela_e_
     assert abre(fonte, saude, [("papel", "5")], escolhas={1: "material:1002"})["statusCode"] == 303
     # troca pelo campo "outro item": ela escreve o que quer no lugar e a página mostra o novo encaixe antes de abrir
     nova = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "encaixar", "t_1": "papel", "n_1": "2", "b_1": "caneta azul"}, sessao=saude)
-    assert "Material 1003 - CANETA ESFEROGRAFICA AZUL" in nova["body"] and 'name="t_1" value="papel"' in nova["body"]
+    assert "Material 1003 - CANETA ESFEROGRAFICA AZUL" in nova["body"] and 'name="t_1" type="text" maxlength="500" value="papel"' in nova["body"]
     assert 'name="a_1" value="caneta azul"' in nova["body"]   # a página guarda a busca que gerou a lista
     assert abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1003"}, buscas={1: "caneta azul"}, a_1="caneta azul")["statusCode"] == 303
     linhas = con.execute("SELECT codigo, texto FROM item_do_pedido ORDER BY id").fetchall()
@@ -159,12 +160,12 @@ def test_a_busca_digitada_sem_atualizar_itens_volta_na_pagina_com_o_item_dela_e_
     saude = sessao_de(fonte, "saude")
     # ela escreve "caneta azul" em Trocar por outro item e clica direto em Abrir pedido, com o papel ainda escolhido na lista
     r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "caneta azul"})
-    assert r["statusCode"] == 200 and "ainda não tinha sido aplicada" in r["body"]
+    assert r["statusCode"] == 200 and "Uma das linhas mudou de item, e nada foi gravado ainda." in r["body"]
     assert '<option value="material:1003" selected>' in r["body"] and 'name="b_1" type="text" maxlength="500" value="caneta azul"' in r["body"]
     assert 'name="a_1" value="caneta azul"' in r["body"] and con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
     # o item escolhido também aparece entre os resultados da busca nova: mesmo assim a página volta, porque a busca não foi aplicada
     r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "papel"}, a_1="caneta azul")
-    assert r["statusCode"] == 200 and "ainda não tinha sido aplicada" in r["body"] and 'name="a_1" value="papel"' in r["body"]
+    assert r["statusCode"] == 200 and "Uma das linhas mudou de item" in r["body"] and 'name="a_1" value="papel"' in r["body"]
     # confirmado o item da busca, o pedido abre com ele e com o texto dela
     assert abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1003"}, buscas={1: "caneta azul"}, a_1="caneta azul")["statusCode"] == 303
     assert [(l["codigo"], l["texto"]) for l in con.execute("SELECT codigo, texto FROM item_do_pedido").fetchall()] == [(1003, "papel")]
@@ -216,7 +217,6 @@ def test_o_postgres_e_quem_separa_os_itens_do_pedido_e_recusa_a_gravacao_em_secr
     ([{"tipo": "material", "codigo": 1001, "quantidade": 0, "texto": "x"}], "maior que zero"),
     ([{"tipo": "material", "codigo": 1001, "quantidade": -2, "texto": "x"}], "maior que zero"),
     ([{"tipo": "material", "codigo": 1001, "quantidade": "abc", "texto": "x"}], "tem de ser um numero"),
-    ([{"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": "x"}, {"tipo": "material", "codigo": 1001, "quantidade": 2, "texto": "y"}], "duas vezes"),
     ([{"tipo": "outro", "codigo": 1001, "quantidade": 1, "texto": "x"}], "fora do catalogo"),
 ])
 def test_pedido_fora_da_regra_e_recusado_sem_abrir_processo_nenhum(con, itens, trecho):
@@ -224,6 +224,65 @@ def test_pedido_fora_da_regra_e_recusado_sem_abrir_processo_nenhum(con, itens, t
     retorno = compras_banco.executar(con, "pedido.abrir", {"usuario_id": quem, "secretaria": "saude", "itens": itens})
     assert retorno["aberto"] is False and trecho in retorno["texto"]
     assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 and not con.in_transaction
+
+
+def test_o_mesmo_codigo_em_duas_linhas_abre_o_pedido_e_quem_le_os_itens_ve_as_duas(fonte, con):
+    """Os leitores do item do pedido: a lista de itens, a de processos, o texto da busca das compras parecidas e o apagador de dado de teste."""
+    saude = sessao_de(fonte, "saude")
+    quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    r = abre(fonte, saude, [("papel para a recepção", "2"), ("papel da impressora", "5")], {1: "material:1001", 2: "material:1001"})
+    assert r["statusCode"] == 303
+    processo = con.execute("SELECT id FROM processo").fetchone()["id"]
+    itens = processo_da_compra.itens_do_pedido(con, quem, processo)
+    assert [(i["codigo"], i["texto"], float(i["quantidade"])) for i in itens] == [(1001, "papel para a recepção", 2.0), (1001, "papel da impressora", 5.0)]
+    assert compras_para_escolher.pedido(con, quem, processo)["texto"] == "papel para a recepção; papel da impressora"
+    assert "e mais 1" in tratar(fonte, "/processos", sessao=saude)["body"]
+    con.execute("UPDATE processo SET referencia = 'TESTE-1'")
+    assert con.execute("SELECT apagar_dado_de_teste() AS n").fetchone()["n"]["item_do_pedido"] == 2
+
+
+def test_nenhuma_regra_do_banco_exige_codigo_sem_repeticao_no_pedido(con):
+    unicas = con.execute("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'item_do_pedido' AND indexdef LIKE '%UNIQUE%'").fetchall()
+    assert [u["indexdef"] for u in unicas if "codigo" in u["indexdef"]] == [] and len(unicas) == 1      # só a chave da linha
+
+
+def test_a_consulta_de_uma_linha_devolve_so_a_coluna_dela_e_nao_grava(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", **c}, sessao=saude)  # noqa: E731
+    r = linha(q="papel")
+    assert r["statusCode"] == 200 and "<html" not in r["body"] and '<select id="i_3" name="i_3"' in r["body"] and 'name="a_3" value="papel"' in r["body"]
+    outro = "material:1002" if '<option value="material:1001" selected>' in r["body"] else "material:1001"
+    assert f'<option value="{outro}" selected>' in linha(q="papel", item=outro)["body"]          # o item que ela já tinha escolhido continua
+    assert "Nenhum item do catálogo" in linha(q="zzzzqq")["body"] and 'name="a_3" value="zzzzqq"' in linha(q="zzzzqq")["body"]
+    assert [linha(q="papel", n=n)["statusCode"] for n in ("0", "6", "x", "")] == [400] * 4 and linha(q=" ")["statusCode"] == 400
+    assert linha(q="papel", token="0" * 64)["statusCode"] == 403 and tratar(fonte, "/pedido", "POST", {"acao": "linha", "n": "1", "q": "papel"})["statusCode"] == 303
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
+
+
+def test_abrir_com_uma_linha_sem_item_ou_com_o_texto_mudado_mostra_o_item_e_nao_grava(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    r = abre(fonte, saude, LINHAS, {1: "material:1001"}, a_1="preciso de papel sulfite a4 branco")      # a segunda não teve resposta
+    assert r["statusCode"] == 200 and "Material 1002 - PAPEL TOALHA" in r["body"] and "nada foi gravado ainda" in r["body"] and "br-message danger" not in r["body"]
+    r = abre(fonte, saude, [("caneta azul", "2")], {1: "material:1001"}, a_1="papel sulfite")            # o texto mudou depois da consulta
+    assert r["statusCode"] == 200 and '<option value="material:1003" selected>' in r["body"]
+    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
+    assert abre(fonte, saude, [("caneta azul", "2")], {1: "material:1003"}, a_1="caneta azul")["statusCode"] == 303
+
+
+@pytest.mark.parametrize("quantas", [16, 50])
+def test_o_teto_de_linhas_mora_num_lugar_so(fonte, con, monkeypatch, quantas):
+    """Trocar LINHAS_DO_PEDIDO basta: a página, o tamanho do envio, a consulta de todas e a gravação acompanham."""
+    monkeypatch.setattr(visual, "LINHAS_DO_PEDIDO", quantas)
+    assert quantas <= processo_da_compra.MAXIMO_DE_ITENS_DO_PEDIDO
+    saude = sessao_de(fonte, "saude")
+    linhas = [((f"papel sulfite para a seção {n} " + "ã" * 500)[:500], str(n)) for n in range(1, quantas + 1)]
+    assert f'name="t_{quantas}"' in tratar(fonte, "/pedido", sessao=saude)["body"]
+    pagina = encaixa(fonte, saude, linhas)
+    assert pagina["statusCode"] == 200 and pagina["body"].count("<select id=\"i_") == quantas
+    r = abre(fonte, saude, linhas, {n: "material:1001" for n in range(1, quantas + 1)}, {n: linhas[n - 1][0] for n in range(1, quantas + 1)},
+             **{f"a_{n}": linhas[n - 1][0] for n in range(1, quantas + 1)})
+    assert r["statusCode"] == 303
+    assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido ORDER BY id").fetchall()] == list(range(1, quantas + 1))
 
 
 def test_envio_do_pedido_sem_o_token_da_sessao_e_recusado_e_nada_e_aberto(fonte, con):
