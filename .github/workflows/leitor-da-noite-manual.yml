@@ -7,7 +7,8 @@
 # 30 dias (gh workflow run leitor-da-noite-manual.yml -f decretos=true).
 # Desde 23/12/2026 há um segundo campo, "prova_do_par" (Decisão 211): com até 10 chaves de decisões já guardadas, a tarefa roda SÓ o par
 # de modelos que classifica decisão nova (contato/prova_do_par.py), sem Portal, sem site de tribunal e sem gravar, e escreve no registro o
-# que cada modelo respondeu. Vazio, o disparo faz o de sempre. A prova recusa com qualquer tarefa no cluster carga-mapa.
+# que cada modelo respondeu. Com "prova_com_gravacao" marcado, ela grava decisões de teste, lê e apaga. "simula_recusa_do_tribunal", sozinho,
+# simula a recusa do diário do TCE-MG para o alarme tocar. Com os três vazios, o disparo faz o de sempre. A prova recusa com qualquer tarefa no cluster carga-mapa.
 # O que acontece: o papel github-publica-captacao (OIDC, só na main) lê o agendamento, copia dele a definição de tarefa e a rede
 # (as variáveis do leitor moram na definição, então são as mesmas das 00:30), sobe uma tarefa e acompanha até ela parar.
 # A permissão que isso exige (ecs:RunTask só nessa definição e nesse cluster, e iam:PassRole só nos dois papéis dela) está na política
@@ -28,6 +29,14 @@ on:
         description: "Só a prova do par de modelos: até 10 chaves de decisões guardadas, separadas por vírgula. Vazio: a leitura de sempre"
         type: string
         default: ""
+      prova_com_gravacao:
+        description: "Com as chaves acima: grava decisões de teste pelo caminho da decisão nova, lê de volta e apaga no fim"
+        type: boolean
+        default: false
+      simula_recusa_do_tribunal:
+        description: "Sozinho: simula a recusa do diário do TCE-MG, sem ir ao site, para o alarme mandar o e-mail uma vez"
+        type: boolean
+        default: false
 
 concurrency:
   group: leitor-da-noite-manual
@@ -63,13 +72,28 @@ jobs:
         env:
           DECRETOS: ${{ inputs.decretos }}
           PROVA_DO_PAR: ${{ inputs.prova_do_par }}
+          COM_GRAVACAO: ${{ inputs.prova_com_gravacao }}
+          SIMULA_RECUSA: ${{ inputs.simula_recusa_do_tribunal }}
         run: |
-          if [ -n "$PROVA_DO_PAR" ]; then
+          if [ "$SIMULA_RECUSA" = "true" ]; then
+            if [ -n "$PROVA_DO_PAR" ] || [ "$COM_GRAVACAO" = "true" ] || [ "$DECRETOS" = "true" ]; then
+              echo "recusado: a recusa simulada roda sozinha"
+              exit 1
+            fi
+            python3 scripts/aws/dispara_leitor_da_noite.py "simula-recusa-${{ github.run_id }}" --simula-recusa
+          elif [ -z "$PROVA_DO_PAR" ] && [ "$COM_GRAVACAO" = "true" ]; then
+            echo "recusado: a prova com gravação precisa das chaves no campo prova_do_par"
+            exit 1
+          elif [ -n "$PROVA_DO_PAR" ]; then
             if [ "$DECRETOS" = "true" ]; then
               echo "recusado: a prova do par roda sozinha, sem o campo decretos"
               exit 1
             fi
-            python3 scripts/aws/dispara_leitor_da_noite.py "prova-do-par-${{ github.run_id }}" --prova-do-par "$PROVA_DO_PAR"
+            if [ "$COM_GRAVACAO" = "true" ]; then
+              python3 scripts/aws/dispara_leitor_da_noite.py "prova-do-par-${{ github.run_id }}" --prova-do-par "$PROVA_DO_PAR" --grava
+            else
+              python3 scripts/aws/dispara_leitor_da_noite.py "prova-do-par-${{ github.run_id }}" --prova-do-par "$PROVA_DO_PAR"
+            fi
           elif [ "$DECRETOS" = "true" ]; then
             python3 scripts/aws/dispara_leitor_da_noite.py "manual-${{ github.run_id }}" --decretos
           else

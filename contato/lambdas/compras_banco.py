@@ -83,6 +83,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    com causa dada por modelo e por regra, as sem classe (os dois modelos discordaram), as que aguardam, as de Contagem e o dia da última carga que mudou linha. Só leitura.
    decisoes.chaves (não recebe campo, só leitura, 22/12/2026): a chave de cada decisão gravada (tribunal, numero, chave), com data, decisao
    e resultado, para a atualização das decisões no leitor da noite (contato/atualizacao_da_noite.py) saber o que já está guardado.
+   decisoes_de_teste.ler e decisoes_de_teste.apagar (23/12/2026, migração 0047, nenhuma recebe campo): leem e apagam só as decisões com chave
+   TESTE-, que a prova do par (contato/prova_do_par.py --grava) grava pela decisoes.gravar. Buscar, estado e chaves nunca devolvem essas linhas.
 9.4- exigencias.contar (item 0.1.5, só leitura, não recebe campo): conta as exigências em vigor da tabela exigencia_do_documento_da_compra, numa
    transação só de leitura, sem devolver texto de exigência. Devolve {"total", "retiradas", "por_tribunal" (TCE-MG, TCU e sem_tribunal, que é a lei
    e os decretos), "por_documento", "por_norma" (lei, decreto, decisao_tce_mg, decisao_tcu)}. A soma de por_tribunal fecha com o total.
@@ -241,6 +243,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.candidatas", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("fornecedores.listar",)  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
+OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
@@ -984,6 +987,12 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "decisoes.chaves":
         _sem_argumentos(op, argumentos)
         return {"decisoes": decisoes_no_banco.chaves(con)}
+    if op == "decisoes_de_teste.ler":
+        _sem_argumentos(op, argumentos)
+        return {"decisoes": decisoes_no_banco.ler_de_teste(con)}
+    if op == "decisoes_de_teste.apagar":
+        _sem_argumentos(op, argumentos)
+        return {"apagadas": decisoes_no_banco.apagar_de_teste(con)}
     if op == "exigencias.contar":
         _sem_argumentos(op, argumentos)
         with leitura_do_piloto.transacao_so_leitura(con):
