@@ -49,7 +49,7 @@ import gabarito_do_sinal_da_base_de_leitura as sinal  # noqa: E402
 import separa_partes_dos_pdfs as separa  # noqa: E402
 
 from contato import acesso_do_piloto as acesso  # noqa: E402
-from contato import base_de_leitura, db, documentos_da_compra, partes_no_banco  # noqa: E402
+from contato import base_de_leitura, compras_na_memoria, db, documentos_da_compra, partes_no_banco  # noqa: E402
 from contato import partes_do_documento_da_compra as partes  # noqa: E402
 from contato.lambdas import compras_banco  # noqa: E402
 
@@ -473,7 +473,7 @@ def _palavras_como_antes(con: db.Conexao, textos: list[str]) -> list[frozenset[s
     linhas = con.execute(
         "SELECT x.n, coalesce(tsvector_to_array(to_tsvector('portuguese', normaliza_busca(x.t))), '{}') AS l "
         "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
-    return [frozenset(p for p in linha["l"] if len(p) >= base_de_leitura.TAMANHO_MINIMO_DA_PALAVRA and not p.isdigit())
+    return [frozenset(p for p in linha["l"] if len(p) >= compras_na_memoria.TAMANHO_MINIMO_DA_PALAVRA and not p.isdigit())
             for linha in linhas]
 
 
