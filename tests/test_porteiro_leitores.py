@@ -3,7 +3,9 @@ rodada e a decisão de esperar. As horas do registro são as medidas em 13/12/20
 8 minutos e 27 segundos de cada quarto de hora, rodada de 10 a 11 s). Nenhum teste usa rede: o aws e o gh são uma
 função de mentira. O caminho inteiro, com o merge, está em tests/test_publica.py."""
 import json
+import socket
 import sys
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -314,7 +316,9 @@ def test_na_duvida_sobre_a_lista_de_arquivos_o_porteiro_espera(arquivos):
     assert frase.startswith("O porteiro espera como antes, na dúvida: ")
 
 
-# ---------------------------------------------------------------- os dois toques do piloto não contam (21/12/2026)
+# ---------------------------------------------------------------- os toques do piloto não contam (21/12/2026)
+
+TOQUE_DE_FORA = "carga-mapa-compras-toque-edital-de-fora"
 
 
 def _relogios_lidos(nomes):
@@ -334,10 +338,13 @@ def _relogios_lidos(nomes):
     return [r["nome"] for r in porteiro.relogios_ligados("agentes", "us-east-1", roda)], sorted(lidos)
 
 
-def test_a_lista_dos_toques_e_fechada_e_tem_so_os_tres_nomes_do_piloto():
-    assert porteiro.RELOGIOS_DE_TOQUE == frozenset({"carga-mapa-compras-toque-tela", "carga-mapa-compras-toque-banco", "carga-mapa-compras-toque-sentido"})
+def test_a_lista_dos_toques_e_fechada_e_tem_so_os_quatro_nomes_do_piloto():
+    assert porteiro.RELOGIOS_DE_TOQUE == frozenset({"carga-mapa-compras-toque-tela", "carga-mapa-compras-toque-banco", "carga-mapa-compras-toque-sentido",
+                                                    TOQUE_DE_FORA})
     texto = (RAIZ / "carga_mapa" / "terraform" / "compras_toque.tf").read_text(encoding="utf-8")
     assert '"${var.prefixo}-compras-toque-${each.key}"' in texto and "tela" in texto and "banco" in texto
+    de_fora = (RAIZ / "carga_mapa" / "terraform" / "compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    assert '"${var.prefixo}-compras-toque-edital-de-fora"' in de_fora and 'jsonencode({ toque = "edital_de_fora" })' in de_fora
 
 
 def test_os_dois_toques_ficam_fora_e_nao_sao_nem_lidos():
@@ -351,10 +358,57 @@ def test_os_dois_toques_ficam_fora_e_nao_sao_nem_lidos():
     "carga-mapa-leitor-lento-contratos", "carga-mapa-comparacao-tce-mg", "carga-mapa-conferencia-prorrogacao",
     "carga-mapa-leitura-do-modelo", "carga-mapa-historico-contratos", "carga-mapa-compras-leitor-compras",
     "carga-mapa-compras-rotinas", "carga-mapa-compras-leitura-imagem",
-    # nomes parecidos com os dois toques: só o nome exato fica de fora
+    # nomes parecidos com os dos toques: só o nome exato fica de fora
     "carga-mapa-compras-toque-tela-2", "carga-mapa-compras-toque-outro", "carga-mapa-compras-toque",
     "carga-mapa-toque-tela", "carga-mapa-compras-toque-banco-copia", "Carga-Mapa-Compras-Toque-Tela",
+    "carga-mapa-compras-toque-edital-de-fora-2", "carga-mapa-compras-edital-de-fora",
 ])
 def test_qualquer_outro_relogio_da_carga_ligado_continua_contando(nome):
     contados, lidos = _relogios_lidos([nome, "carga-mapa-compras-toque-tela"])
     assert contados == [nome] and lidos == [nome]
+
+
+def test_o_toque_da_busca_de_fora_nao_tranca_a_publicacao_que_muda_o_banco():
+    """O trecho protegido, com a imagem das fontes, é mais comprido que os 5 minutos deste relógio: contado como leitor, ele segura em todo
+    segundo do ritmo dele, e a publicação só acaba no teto da espera. Por isso ele fica de fora e nem é lido."""
+    toque = {"nome": TOQUE_DE_FORA, "expressao": "rate(5 minutes)", "fuso": "UTC", "funcao": "carga-mapa-compras-edital-de-fora"}
+    for passaram_s in range(1, 300):
+        observado = {TOQUE_DE_FORA: ([terminada(HORA_CHEIA - passaram_s, 0.8)], 0.8)}
+        assert porteiro.bloqueios([toque], observado, HORA_CHEIA, porteiro.INICIO_CRITICO_S, porteiro.FIM_CRITICO_COM_IMAGEM_S)
+    contados, lidos = _relogios_lidos([TOQUE_DE_FORA, "carga-mapa-laco-pncp"])
+    assert contados == ["carga-mapa-laco-pncp"] and lidos == ["carga-mapa-laco-pncp"]
+
+
+def test_o_toque_da_busca_de_fora_so_le_o_arquivo_dela_no_deposito(monkeypatch):
+    """É o que deixa o porteiro não contar este relógio: o toque não abre banco, não chama o Portal e não grava. Se ele passar a fazer uma
+    dessas coisas, este teste reprova, e o nome sai da lista."""
+    from contato import entrega_do_edital_de_fora as entrega
+    from contato import indice_de_fora
+    pedidos = []
+
+    class Conexao:
+        def __init__(self, host, **_):
+            self.host = host
+
+        def request(self, metodo, caminho, body=None, headers=None):
+            pedidos.append((metodo, self.host, caminho.split("/")[1], body))
+
+        def getresponse(self):
+            return types.SimpleNamespace(status=404, read=lambda: b"")
+
+        def close(self):
+            pass
+
+    def proibido(*_, **__):
+        raise AssertionError("o toque abriu uma conexão que não é a do arquivo da busca")
+
+    for nome, valor in {"AWS_ACCESS_KEY_ID": "chave-de-teste", "AWS_SECRET_ACCESS_KEY": "valor-de-teste", "AWS_REGION": "us-east-1",
+                        entrega.VARIAVEL_BALDE_DO_INDICE: "balde-de-teste"}.items():
+        monkeypatch.setenv(nome, valor)
+    monkeypatch.setattr(indice_de_fora.http.client, "HTTPSConnection", Conexao)
+    monkeypatch.setattr(socket, "socket", proibido)
+    monkeypatch.setattr(socket, "create_connection", proibido)
+    monkeypatch.setattr(entrega, "BUSCA_PADRAO", entrega.busca_no_arquivo)
+    monkeypatch.setattr(entrega, "_indice_aberto", None)
+    assert entrega.handler({"toque": "edital_de_fora"}) == {"toque": "sem indice", "erro": "IndiceAusente"}
+    assert set(pedidos) == {("GET", "balde-de-teste.s3.us-east-1.amazonaws.com", indice_de_fora.PASTA_NO_BALDE, None)}
