@@ -4,7 +4,8 @@ Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.l
 "mensal"} no dia 1 de cada mês e {"op": "plano.rotina", "modo": "anual"} em 2 de janeiro. O disparo simulado é o mesmo evento
 mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
 lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é
-{"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. A leitura dos documentos das compras (pacote 1 do item 9) é {"op": "compras.documentos"}.
+{"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. Os arquivos das compras são
+lidos pelo leitor único das 00:30 (contato/leitor_da_noite.py), e não por esta função.
 O que acontece: esta função não tem rede privada, banco nem segredo. Pede ao banco do piloto a lista de órgãos do cliente (tabela
 orgao_do_cliente) no começo de cada chamada, e na leitura do município grava também as compras de órgão fora da lista e, no
 fim, pede a classificação (inclui sozinha o órgão municipal do Poder Executivo, manda o resto à lista de dúvida). Lê o portal (contato/compras_leitor.py) e grava

@@ -14,7 +14,7 @@ import pytest
 from carga_mapa import pncp
 from contato import compras_leitor, db, documentos_da_compra, documentos_da_compra_leitor as leitor, plano_anual
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
-from contato.lambdas import EventoInvalido, compras_banco
+from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe, cliente as cliente_do_portal
 
@@ -343,21 +343,25 @@ def test_operacoes_novas_recusam_pedido_fora_da_regra(con, op, argumentos):
         compras_banco.executar(con, op, argumentos)
 
 
-def test_as_operacoes_novas_estao_na_lista_fechada_e_o_leitor_aceita_o_evento():
+def test_as_operacoes_novas_do_banco_estao_na_lista_fechada():
     for op in ("documentos_da_compra.pendentes", "documentos_da_compra.gravar", "documentos_da_compra.contar",
                "documentos_da_compra.citacoes", "plano_anual.contar"):
         assert op in compras_banco.OPERACOES
-    assert "compras.documentos" in compras_leitor.OPERACOES
-    assert compras_leitor.CAMPOS["compras.documentos"] == {"hoje", "cnpj", "limite_de_compras"}
 
 
-def test_o_evento_do_leitor_valida_campos_e_roda_pela_porta_unica(con, pedir, tres_compras):
-    r = compras_leitor.rodar("compras.documentos", {"limite_de_compras": 5}, CLIENTE, pedir, prazo=SEM_LIMITE,
-                             buscar_documento=tres_compras, dormir=sem_espera)
-    assert r["compras_gravadas"] == 3
-    for ruim in ({"limite_de_compras": 0}, {"limite_de_compras": True}, {"cnpj": "00000000000000"}, {"refazer": True}):
-        with pytest.raises(ValueError):
-            compras_leitor.rodar("compras.documentos", ruim, CLIENTE, pedir, prazo=SEM_LIMITE, buscar_documento=tres_compras)
+def test_a_funcao_dos_leitores_nao_le_mais_os_documentos_e_continua_com_os_pagamentos_e_os_planos(monkeypatch):
+    """Item 0.1.15: quem lê os arquivos das compras é o leitor único das 00:30 (contato/leitor_da_noite.py)."""
+    assert compras_leitor.OPERACOES == ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
+    assert set(compras_leitor.CAMPOS) == set(compras_leitor.OPERACOES)
+
+    def nao_chama(*_a, **_k):
+        raise AssertionError("o evento recusado nao pode chegar ao banco nem ao portal")
+
+    with pytest.raises(ValueError, match="compras.documentos"):
+        compras_leitor.rodar("compras.documentos", {}, CLIENTE, nao_chama, prazo=SEM_LIMITE)
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", nao_chama)
+    with pytest.raises(RuntimeError, match="EventoInvalido: operacao 'compras.documentos' fora de"):
+        lambda_leitor.handler({"op": "compras.documentos"})
 
 
 # ---------- pacote 2: o código do grupo no plano ----------
