@@ -562,10 +562,11 @@ def test_falha_da_reserva_conta_o_evento_que_o_barramento_recusou():
     assert laco.falha_da_reserva(resultado) == "modalidade 8: o barramento recusou 2 eventos"
 
 
-def _chamada_da_reserva(fonte, armazem, publicador, quando: str, hoje: bool = False) -> tuple[dict, dict]:
+def _chamada_da_reserva(fonte, armazem, publicador, quando: str, hoje: bool = False,
+                        tem_tempo=lambda: True) -> tuple[dict, dict]:
     """Uma chamada da reserva na hora dada. Com hoje, é a da noite, que lê o próprio dia e não o fecha."""
     resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_de(fonte), armazem, publicador,
-                                 datetime.fromisoformat(quando), registrar=lambda s: None, hoje=hoje)
+                                 datetime.fromisoformat(quando), tem_tempo=tem_tempo, registrar=lambda s: None, hoje=hoje)
     return resultado, resultado["modalidades"][0]
 
 
@@ -628,6 +629,25 @@ def test_lista_de_mais_de_uma_pagina_que_volta_vazia_continua_sendo_erro(tmp_pat
         resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, f"2026-11-14T{hora}")
         assert manha["sem_avanco"] == [DIA] and "pagina vazia" in laco.falha_da_reserva(resultado)
     assert paginas_pedidas(fonte) == [(DIA, 25), (DIA, 1)] * 2  # a página 1 vazia diz que não há para onde recuar
+
+
+@pytest.mark.parametrize("parou_por", ["queda", "tempo"])
+def test_leitura_parada_na_pagina_1_de_uma_lista_maior_nao_fecha_o_dia_com_a_lista_vindo_vazia(tmp_path, parou_por):
+    # A lista tem 120 compras em 3 páginas, e a chamada das 06:00 só leu a página 1. As respostas vazias das 06:20 e das 06:40
+    # são defeito do Portal, porque 50 compras lidas dizem que a lista pode ter mais de uma página.
+    fonte = FonteQueCai([compra(n) for n in range(120)], fora={2, 3} if parou_por == "queda" else set())
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    tem_tempo = (lambda: True) if parou_por == "queda" else (lambda: not fonte.urls)
+    _, primeira = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00", tem_tempo=tem_tempo)
+    assert (primeira["itens"], primeira["dias"][0]["pagina"], primeira["fim"]) == (50, 1, False)
+    fonte.fora.clear()
+    guardadas, fonte.itens = fonte.itens, []
+    for hora in ("06:20:00", "06:40:00"):
+        resultado, vazia = _chamada_da_reserva(fonte, armazem, publicador, f"2026-11-14T{hora}")
+        assert vazia["sem_avanco"] == [DIA] and "pagina vazia" in laco.falha_da_reserva(resultado)
+    fonte.itens = guardadas
+    resultado, cheia = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T07:20:00")
+    assert laco.falha_da_reserva(resultado) is None and (cheia["itens"], cheia["fim"]) == (70, True)
 
 
 @pytest.mark.parametrize("da_noite", [1830, 1850])  # com 1850 a última compra lida fecha a página 16, que fica sem compra nova

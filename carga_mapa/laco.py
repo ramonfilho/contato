@@ -960,7 +960,7 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
     caminho do laço (publicacao.linhas e banco.gravar_publicacoes): a compra antiga que o órgão atualizou chega à tabela
     com a hora nova de atualização, e a cópia do piloto de compras leva essa hora ao leitor de documentos.
     A lista de uma página que já tinha compra e veio vazia não é erro (24/12/2026): o dia fecha quando duas chamadas
-    seguidas a acham vazia. A lista de mais de uma página que vem vazia continua sendo erro."""
+    seguidas a acham vazia. A lista de mais de uma página, ou com a página 1 cheia, que vem vazia continua sendo erro."""
     iso, dia = data.isoformat(), data.strftime("%Y%m%d")
     campo = pncp.CAMPO_HORA[ROTA_RESERVA]
     comeco = int((estado["cursores"].get(iso) or {}).get("pagina") or 0)
@@ -985,8 +985,9 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
             r["paginas"] += lido["paginas"]
             if lido["total"] is None:
                 cursor = estado["cursores"][iso]
-                if int(cursor.get("pagina") or 1) > 1:
-                    # Mais de 50 compras não saem todas da lista de um dia em poucas horas: é o Portal que falhou.
+                if int(cursor.get("pagina") or 1) > 1 or len(cursor["vistos"]) >= pncp.TAMANHO_PAGINA:
+                    # Mais de 50 compras não saem todas da lista de um dia em poucas horas: é o Portal que falhou. A página 1
+                    # cheia também conta, porque a leitura pode ter parado nela com mais páginas na lista.
                     if tem_tempo():
                         parou = "o PNCP devolveu pagina vazia para um dia que tinha itens"
                     break  # sem tempo para olhar a página 1: a chamada seguinte continua daqui
