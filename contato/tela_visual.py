@@ -286,64 +286,70 @@ def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
                             migalhas=[(c["prefeitura"]["nome"], None), (c["setor"]["nome"], None)])
 
 
-LINHAS_DO_PEDIDO = 5
+LINHAS_DO_PEDIDO = 5                     # o teto de linhas da tela, num lugar só. O banco aceita até processo_da_compra.MAXIMO_DE_ITENS_DO_PEDIDO
+CONSULTAS_JUNTAS_DO_PEDIDO = 2           # quantas linhas a página consulta ao mesmo tempo. Cada consulta usa uma conexão do banco
+SEM_ITEM_NO_CATALOGO = 'Nenhum item do catálogo se encaixou neste texto. Tente outras palavras em "outro item".'
+ESPERA_DA_LINHA = "Procurando o item no catálogo."
+LINHA_SEM_RESPOSTA = "O item desta linha aparece quando você clicar em Abrir pedido."
+ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda."
+CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
 
 
-def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", encaixado: bool = False) -> str:
-    """O pedido em texto livre. Passo 1: as linhas de texto e quantidade. Passo 2 (encaixado): cada texto aparece com o item do catálogo em
-    que se encaixou (código e descrição), uma lista com as alternativas e um campo para buscar outro item, que é como se troca. O texto
-    que a pessoa escreveu nunca muda de lugar: ele volta em campo escondido e é gravado junto do item escolhido."""
+def item_da_linha(n: int, linha: dict) -> str:
+    """O que vai na coluna do item: a lista com o item encaixado e as alternativas, e em a_n o texto que as gerou. Sem encaixe, só o item que a pessoa
+    já tinha escolhido, para a consulta seguinte o manter."""
+    e = linha.get("encaixe")
+    if e is None:
+        return f'<input type="hidden" name="i_{n}" value="{_e(linha.get("item", ""))}">'
+    guardado = f'<input type="hidden" name="a_{n}" value="{_e(linha.get("aplicada", ""))}">'
+    if not e["opcoes"]:
+        return f'<p class="ajuda">{_e(SEM_ITEM_NO_CATALOGO)}</p>{guardado}'
+    opcoes = ""
+    for o in e["opcoes"]:
+        valor = o["tipo"] + ":" + str(o["codigo"])
+        marca = " selected" if valor == e["escolhido"] else ""
+        rotulo = "Material" if o["tipo"] == "material" else "Serviço"
+        opcoes += f'<option value="{_e(valor)}"{marca}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
+    return (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label>'
+            f'<select id="i_{n}" name="i_{n}" data-inteiro>{opcoes}</select>{guardado}')
+
+
+def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores: dict, erro: str = "", aviso: str = "") -> str:
+    """O pedido em texto livre, numa tabela só. O tela.js consulta cada linha sozinha quando a pessoa sai do campo, e o item aparece na linha dela.
+    Trocar é escolher outro na lista ou escrever em Trocar por outro item. Sem JavaScript, o botão Encontrar no catálogo faz a consulta de todas."""
     central = cascata["usuario"]["papel"] == "central"
-    aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
-             f'<span class="message-title">{_e(erro)}</span></div></div>' if erro else "")
+    classe, papel, ic = ("danger", "alert", "x") if erro else ("info", "status", "info")
+    aviso = (f'<div class="br-message {classe}" role="{papel}"><div class="icon">{icone(ic)}</div><div class="content">'
+             f'<span class="message-title">{_e(erro or aviso)}</span></div></div>' if erro or aviso else "")
     por_n = {l["n"]: l for l in linhas}
     corpos = ""
     for n in range(1, LINHAS_DO_PEDIDO + 1):
-        l = por_n.get(n)
-        if encaixado and l is not None:
-            e = l["encaixe"]
-            if e["opcoes"]:
-                opcoes = ""
-                for o in e["opcoes"]:
-                    valor = o["tipo"] + ":" + str(o["codigo"])
-                    marca = " selected" if valor == e["escolhido"] else ""
-                    rotulo = "Material" if o["tipo"] == "material" else "Serviço"
-                    opcoes += f'<option value="{_e(valor)}"{marca}>{rotulo} {o["codigo"]} - {_e(o["descricao"])}</option>'
-                achado = (f'<label class="sr-only" for="i_{n}">Item do catálogo da linha {n}</label>'
-                          f'<select id="i_{n}" name="i_{n}" data-inteiro>{opcoes}</select>')
-            else:
-                achado = '<p class="ajuda">Nenhum item do catálogo se encaixou neste texto. Tente outras palavras em "outro item".</p>'
-            corpos += (f'<tr><td>{_e(l["texto"])}<input type="hidden" name="t_{n}" value="{_e(l["texto"])}"></td>'
-                       f'<td class="num">{_e(l["quantidade_digitada"])}<input type="hidden" name="n_{n}" value="{_e(l["quantidade_digitada"])}"></td>'
-                       f'<td>{achado}</td>'
-                       f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
-                       f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código">'
-                       f'<input type="hidden" name="a_{n}" value="{_e(l.get("aplicada", ""))}"></td></tr>')
-        elif not encaixado:
-            texto, qtd = (l["texto"], l["quantidade_digitada"]) if l else ("", "")
-            corpos += (f'<tr><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
-                       f'<input id="t_{n}" name="t_{n}" type="text" maxlength="500" value="{_e(texto)}" placeholder="Ex.: resma de papel sulfite A4"></td>'
-                       f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
-                       f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(qtd)}"></td></tr>')
-    if encaixado:
-        cabeca = ('<th scope="col">O que você escreveu</th><th scope="col" class="num">Quantidade</th>'
-                  '<th scope="col">Item do catálogo federal</th><th scope="col">Trocar por outro item</th>')
-        botoes = ('<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
-                  '<button class="br-button secondary" type="submit" name="acao" value="encaixar">Atualizar itens</button>'
-                  '<button class="br-button secondary" type="submit" name="acao" value="editar">Corrigir o texto</button></div>')
-        legenda = "Confira o item de cada linha. Para trocar, escolha outro na lista ou escreva o nome ou o código em Trocar por outro item e clique em Atualizar itens."
-    else:
-        cabeca = '<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
-        botoes = '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="encaixar">Encontrar no catálogo</button></div>'
-        legenda = "Escreva o que você precisa e a quantidade. O sistema encontra o item no catálogo federal e mostra para você conferir."
+        l = por_n.get(n) or {"texto": "", "quantidade_digitada": ""}
+        corpos += (f'<tr data-linha="{n}"><td><label class="sr-only" for="t_{n}">O que você precisa, linha {n}</label>'
+                   f'<input id="t_{n}" name="t_{n}" type="text" maxlength="500" value="{_e(l["texto"])}" placeholder="Ex.: papel sulfite A4"></td>'
+                   f'<td><label class="sr-only" for="n_{n}">Quantidade, linha {n}</label>'
+                   f'<input id="n_{n}" name="n_{n}" type="text" inputmode="decimal" size="8" value="{_e(l["quantidade_digitada"])}"></td>'
+                   f'<td data-item aria-live="polite">{item_da_linha(n, l)}</td>'
+                   f'<td><label class="sr-only" for="b_{n}">Buscar outro item para a linha {n}</label>'
+                   f'<input id="b_{n}" name="b_{n}" type="text" maxlength="500" value="{_e(l.get("busca", ""))}" placeholder="nome ou código"></td></tr>')
+    cabeca = ('<th scope="col">O que você precisa (escreva do seu jeito)</th><th scope="col">Quantidade</th>'
+              '<th scope="col">Item do catálogo federal</th><th scope="col">Trocar por outro item</th>')
+    legenda = ("Escreva o que você precisa e a quantidade. O item do catálogo federal aparece na linha, para você conferir. Para trocar, escolha outro na "
+               "lista ou escreva o nome ou o código em Trocar por outro item.")
     secretaria = ""
     if central:
         secretaria = _campo_select("pd-secretaria", "secretaria", "Secretaria que pede", [("", "Escolha a secretaria")]
                                    + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""))
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off">'
+    # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" '
+            f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-confira="{_e(CONFIRA_O_PEDIDO)}">'
+            '<button type="submit" name="acao" value="encaixar" hidden>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}">{secretaria}<p class="explica">{_e(legenda)}</p>'
             '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
-            f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>{botoes}</form>')
+            f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>'
+            '<p class="explica" role="status" data-estado></p>'
+            '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
+            '<noscript><button class="br-button secondary" type="submit" name="acao" value="encaixar">Encontrar no catálogo</button></noscript></div></form>')
     corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
              '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
              f'{aviso}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')

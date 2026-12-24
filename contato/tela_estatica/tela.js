@@ -36,22 +36,98 @@
   window.addEventListener('pageshow', function () { if (area) area.setAttribute('aria-busy', 'false'); });
 
   // Pedido: a lista fechada mostra só o começo do item do catálogo, e o texto inteiro do escolhido fica embaixo dela quando não cabe.
-  todos('select[data-inteiro]').forEach(function (lista) {
-    var texto = document.createElement('p');
+  function mostrarInteiro(lista) {
+    var texto = document.createElement('p'), regua = document.createElement('canvas').getContext('2d');
     texto.className = 'ajuda';
     texto.setAttribute('data-item-de', lista.id);
     lista.insertAdjacentElement('afterend', texto);
-    var regua = document.createElement('canvas').getContext('2d');
     function mostrar() {
+      if (!lista.isConnected) { window.removeEventListener('resize', mostrar); return; }
       texto.textContent = lista.options[lista.selectedIndex].text;
       regua.font = getComputedStyle(lista).font;
       texto.hidden = regua.measureText(texto.textContent).width + 32 <= lista.clientWidth;      // 32: a seta e a borda da lista
     }
     lista.addEventListener('change', mostrar);
     window.addEventListener('resize', mostrar);
-    window.addEventListener('pageshow', mostrar);
     mostrar();
-  });
+  }
+  todos('select[data-inteiro]').forEach(mostrarInteiro);
+  window.addEventListener('pageshow', function () { window.dispatchEvent(new Event('resize')); });
+
+  // Pedido: quem sai do campo do texto, ou do campo Trocar por outro item, dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao
+  // mesmo tempo, e a linha lenta não segura a seguinte. A que falha é refeita 2 vezes. Se não volta, o Abrir pedido procura o item no servidor, que
+  // o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a pessoa confere o item e clica de novo.
+  var pedido = $('form[data-pedido]');
+  if (pedido) {
+    var fila = [], correndo = 0, querAbrir = false, estado = $('[data-estado]', pedido);
+    var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
+    var procurado = function (linha) { return (campo(linha, 'b').value.trim() || campo(linha, 't').value.trim()).split(/\s+/).join(' '); };
+    var andar = function () {
+      while (fila.length && correndo < Number(pedido.getAttribute('data-pedido'))) consultar(fila.shift());
+      if (querAbrir && !fila.length && !correndo) {
+        querAbrir = false;
+        estado.textContent = pedido.getAttribute('data-confira');
+      }
+    };
+    var consultar = function (linha) {
+      var q = procurado(linha), lugar = $('[data-item]', linha), tentativas = 0;
+      correndo += 1;
+      function acabar() { linha.pedindo = null; correndo -= 1; if (procurado(linha) !== q) pedirItem(linha); andar(); }
+      if (!q) { acabar(); return; }
+      (function pedir() {
+        var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
+        var dados = new URLSearchParams({ token: $('[name="token"]', pedido).value, acao: 'linha', n: linha.getAttribute('data-linha'), q: q, item: linha.item || '' });
+        fetch(pedido.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+          if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);      // a sessão que venceu leva à página de entrada
+          return r.text();
+        }).then(function (html) {
+          clearTimeout(corte);
+          if (procurado(linha) === q) {
+            lugar.innerHTML = html;
+            todos('select[data-inteiro]', lugar).forEach(mostrarInteiro);
+            linha.item = '';
+          }
+          acabar();
+        }).catch(function () {
+          clearTimeout(corte);
+          tentativas += 1;
+          if (tentativas < 3 && procurado(linha) === q) { setTimeout(pedir, 1000); return; }
+          if (procurado(linha) === q) lugar.innerHTML = '<p class="ajuda">' + pedido.getAttribute('data-sem-resposta') + '</p>';
+          acabar();
+        });
+      })();
+    };
+    var pedirItem = function (linha) {
+      var q = procurado(linha), lugar = $('[data-item]', linha), gerou = campo(linha, 'a');
+      if (gerou && gerou.value === q && !linha.pedindo) return;       // o item na tela já é o deste texto
+      if (linha.pedindo) { lugar.innerHTML = q ? '<p class="ajuda">' + pedido.getAttribute('data-espera') + '</p>' : ''; return; }      // a consulta que corre pede de novo ao acabar
+      lugar.innerHTML = q ? '<p class="ajuda">' + pedido.getAttribute('data-espera') + '</p>' : '';
+      if (!q) return;
+      linha.pedindo = q;
+      fila.push(linha);
+      andar();
+    };
+    var linhas = todos('tr[data-linha]', pedido);
+    linhas.forEach(function (linha) {
+      ['t', 'b'].forEach(function (letra) { campo(linha, letra).addEventListener('change', function () { estado.textContent = ''; pedirItem(linha); }); });
+      var guardado = $('input[name^="i_"]', linha);      // a página que voltou com erro: o item que a pessoa já tinha escolhido
+      linha.item = guardado ? guardado.value : '';
+      if (procurado(linha)) pedirItem(linha);
+    });
+    // Enter passa ao campo seguinte, e nunca abre o pedido sem a pessoa clicar.
+    pedido.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || !e.target.matches('input')) return;
+      e.preventDefault();
+      var campos = todos('input:not([type="hidden"]), select, .acoes button', pedido);
+      campos[campos.indexOf(e.target) + 1].focus();
+    });
+    pedido.addEventListener('submit', function (e) {
+      if (!fila.length && !correndo) return;
+      e.preventDefault();
+      querAbrir = true;
+      estado.textContent = pedido.getAttribute('data-terminando');
+    });
+  }
 
   // Retorno das ações: o aviso curto depois de exportar.
   function aviso(texto) {
