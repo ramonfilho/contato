@@ -23,8 +23,9 @@ O que acontece, nesta ordem:
 3- Observações: "Alterado pelo" e "Revogado pelo" que apontam para decreto fora da base fazem baixar esse decreto, pelo id do link.
 4- confere: toda norma citada no texto íntegro, na ementa e nas Observações dos decretos da base que não está na base sai na lista
    citadas_fora_da_base. O aviso nasce quando falta decreto de Contagem. A norma citada de fora (lei, decreto federal ou estadual) só
-   entra no aviso com aviso_de_norma_de_fora ligado, e cada uma avisa uma vez só: as já avisadas ficam em varredura.json. Sem essa
-   memória, as 9 normas federais que a Decisão 106 deixou "citada, não guardada" avisariam em toda varredura.
+   entra no aviso com aviso_de_norma_de_fora ligado. Cada norma avisa uma vez só, o decreto de Contagem também (Decisão 217.7): as já
+   avisadas ficam em varredura.json. Sem essa memória, os 13 decretos de Contagem fora da base e as 9 normas federais que a Decisão 106
+   deixou "citada, não guardada" avisariam em toda varredura.
 5- corta: refaz os registros por artigo pelo contato/normas_corte.py e conta os novos, os mudados e os que saíram, contra o arquivo
    anterior.
 6- normas federais (Decisões 105, 106 e 126, 23/12/2026): depois das de Contagem, relê na página da Câmara dos Deputados cada arquivo de
@@ -64,7 +65,7 @@ CLIENTE = "leitor-pesquisa-publica/1.0"
 PAUSA = 3.0
 PAGINAS_NO_MAXIMO = 60
 ARQUIVO_DA_ULTIMA_VARREDURA = "varredura.json"
-NORMAS_DE_FORA_AVISADAS = "normas_de_fora_avisadas"      # em varredura.json: as normas de fora de Contagem que já saíram num aviso
+NORMAS_DE_FORA_AVISADAS = "normas_de_fora_avisadas"      # em varredura.json: as normas fora da base que já saíram num aviso
 PASTA_DOS_DECRETOS = "decretos_contagem"
 PASTA_DOS_ANTERIORES = "anteriores"
 ARQUIVO_DOS_REGISTROS = "normas_por_artigo.jsonl"
@@ -390,8 +391,10 @@ def citadas_fora_da_base(raiz: str | Path) -> list[dict]:
 
 
 def _mesma_citacao(a: dict, b: dict) -> bool:
-    """A mesma norma, escrita com ou sem o ano e com ou sem a esfera ("Lei nº 9.784" e "Lei Federal nº 9.784, de 1999")."""
-    return ((a["tipo"], a["numero"]) == (b["tipo"], b["numero"]) and (a["ano"] == b["ano"] or not a["ano"] or not b["ano"])
+    """A mesma norma, escrita com ou sem o ano e com ou sem a esfera ("Lei nº 9.784" e "Lei Federal nº 9.784, de 1999"). No decreto de
+    Contagem o ano conta, porque o número se repete de um ano para outro."""
+    sem_ano = not (a["ano"] and b["ano"]) and not e_decreto_de_contagem(a)
+    return ((a["tipo"], a["numero"]) == (b["tipo"], b["numero"]) and (a["ano"] == b["ano"] or sem_ano)
             and (a["esfera"] == b["esfera"] or not a["esfera"] or not b["esfera"]))
 
 
@@ -522,7 +525,8 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     """A varredura inteira (passos 1 a 5 do cabeçalho). Sem gravar, nada muda na pasta e o relatório diz o que mudaria.
     baixar_decreto_de_compras (Decisão 100, ligada): o decreto novo de compras que não altera nenhum guardado entra inteiro e avisa.
     aviso_de_norma_de_fora (ligada na nuvem pela Decisão 214): a norma citada e fora da base que não é decreto de Contagem também entra
-    no aviso, uma vez só. A varredura que parou num bloqueio não a avisa nem a anota, e a próxima que terminar avisa."""
+    no aviso. Essa norma e o decreto de Contagem fora da base (Decisão 217.7, sem chave) avisam uma vez só. A varredura que parou num
+    bloqueio não os avisa nem os anota, e a próxima que terminar avisa."""
     raiz = Path(raiz)
     pasta = _pasta_dos_decretos(raiz)
     base = normas_da_base(raiz)
@@ -633,12 +637,14 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
     if gravar and rel["registros"]["novos"] + rel["registros"]["mudados"] + rel["registros"]["saidos"]:
         normas_corte.gravar(registros, arquivo_registros)
     rel["citadas_fora_da_base"] = citadas_fora_da_base(raiz) if gravar else citadas_fora_da_base_com(raiz, novos_md)
-    faltam = [f"decreto {c['numero']}/{c['ano'] or '?'} (citado em {', '.join(c['citada_em'][:3])})"
-              for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]]
     avisadas = ultima.get(NORMAS_DE_FORA_AVISADAS, [])
+    decretos_novos = [c for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]
+                      and not any(_mesma_citacao(c, x) for x in avisadas)] if ultima_nova else []
+    faltam = [f"decreto {c['numero']}/{c['ano'] or '?'} (citado em {', '.join(c['citada_em'][:3])})" for c in decretos_novos]
     novas_de_fora = normas_de_fora_novas(rel["citadas_fora_da_base"], avisadas) if aviso_de_norma_de_fora and ultima_nova else []
-    if novas_de_fora:
-        ultima_nova[NORMAS_DE_FORA_AVISADAS] = avisadas + novas_de_fora
+    if decretos_novos or novas_de_fora:
+        ultima_nova[NORMAS_DE_FORA_AVISADAS] = avisadas + [
+            {k: c[k] for k in ("tipo", "esfera", "numero", "ano")} for c in decretos_novos + novas_de_fora]
     rel["normas_de_fora_novas"] = de_fora = [f"{c['tipo']} {c['numero']}/{c['ano'] or '?'}" for c in novas_de_fora]
     rel["ultima_nova"] = ultima_nova
     if gravar and ultima_nova:
@@ -651,8 +657,8 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
         if rel["dados_da_norma_mudaram"] else []) + (
         ["Lei 14.133 na Câmara, conferir: " + " | ".join(da_camara[:5])] if da_camara else []) + (
         [f"{len(compras)} decretos novos de compras entraram na base: " + " | ".join(compras[:5])] if compras else []) + (
-        [f"{len(faltam)} decretos de Contagem citados e fora da base: " + " | ".join(faltam[:5])] if faltam else []) + (
-        [f"{len(de_fora)} normas de fora citadas e fora da base: " + ", ".join(de_fora)] if de_fora else [])   # inteira: cada norma só avisa uma vez
+        [f"{len(faltam)} decretos de Contagem citados e fora da base: " + " | ".join(faltam)] if faltam else []) + (
+        [f"{len(de_fora)} normas de fora citadas e fora da base: " + ", ".join(de_fora)] if de_fora else [])   # listas inteiras: cada norma só avisa uma vez
     return rel
 
 
