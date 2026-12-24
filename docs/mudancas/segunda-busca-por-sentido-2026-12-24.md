@@ -12,8 +12,12 @@
 - A função do banco guarda as compras e os vetores na memória da cópia dela (`contato/compras_na_memoria.py`), e a cada pedido lê do banco só a linha que
   mudou. A versão de cada linha é o `xmin` e o `ctid` do Postgres, então a memória nunca fica atrás do banco.
 - A tela guarda até 4 conexões abertas por endereço (`contato/nuvem.py`), e as do modelo que escolhe são abertas enquanto a busca corre.
+- A função `carga-mapa-compras-sentido` lê o arquivo dos pesos do modelo inteiro (1,1 GB) antes do pedido (`comecar_a_leitura`, em
+  `carga_mapa/sentido/sentido.py`). A leitura começa quando a cópia sobe, depois da carga do modelo, e corre em outra linha de execução. O pedido não
+  espera por ela, e o toque de 5 em 5 minutos espera por até 30 s. Antes, a palavra que a cópia nunca tinha visto vinha do disco da imagem na hora.
+  A imagem da função é montada de novo na publicação. As 5 cópias acordadas passam de uns US$ 2,0 para até US$ 3,5 por mês (`custo_por_mes`).
 - Se `preparar` falha, a busca faz tudo numa chamada só, como antes. A medida no registro da tela ganha `ms_do_preparo` e `ms_dos_cartoes`.
 - Nenhum banco, tabela, migração ou recurso novo na nuvem.
 - Só vai ao ar depois de prova cega nova, porque muda a busca.
 - Testes: `tests/test_busca_em_paralelo.py`, `tests/test_compras_na_memoria.py`, `tests/test_vetor_de_sentido.py`, `tests/test_compras_para_escolher.py`,
-  `tests/test_juiz_da_base_de_leitura.py` e `tests/test_tela_velocidade.py`.
+  `tests/test_juiz_da_base_de_leitura.py`, `tests/test_tela_velocidade.py`, `tests/test_sentido_da_imagem.py` e `tests/test_copias_do_sentido.py`.

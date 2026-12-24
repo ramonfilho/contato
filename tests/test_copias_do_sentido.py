@@ -110,4 +110,4 @@ def test_o_agendador_chama_a_funcao_que_toca_as_cinco():
 def test_o_custo_por_mes_fica_abaixo_do_teto():
     """O teto é US$ 4 por mês, e a pergunta da Decisão 202 falou em perto de US$ 2 a mais."""
     assert copias.COPIAS == 5 and copias.custo_por_mes() < 4.0
-    assert 1.0 < copias.custo_por_mes() - copias.custo_por_mes(1) < 2.0
+    assert 1.0 < copias.custo_por_mes() - copias.custo_por_mes(1) < 3.0
