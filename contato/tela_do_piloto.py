@@ -189,11 +189,17 @@ class Fonte:
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
                      so_palavras: bool = False) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
-        vetor de sentido: é o último pedido da página, quando os anteriores caíram."""
+        vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s."""
         from contato import tela_compras_parecidas
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas,
                                              vetor=(lambda _: (None, {})) if so_palavras else vetor_do_pedido,
-                                             secretaria=secretaria, forma=forma)
+                                             secretaria=secretaria, forma=forma,
+                                             **({"prazo_s": tela_compras_parecidas.PRAZO_SO_PALAVRAS_S} if so_palavras else {}))
+
+    def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
+        """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar)."""
+        return self._chamar("compras_para_escolher.mostradas", {"usuario_id": usuario_id, "processo_id": processo_id, "tipo": tipo,
+                                                                **({"secretaria": secretaria} if secretaria else {}), **({"forma": forma} if forma else {})})
 
     def gravar_escolha(self, usuario_id: int, processo_id: int, dados: dict) -> dict:
         return self._chamar("compras_para_escolher.escolher", {"usuario_id": usuario_id, "processo_id": processo_id, **dados})
