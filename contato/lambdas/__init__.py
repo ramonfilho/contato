@@ -13,6 +13,7 @@ import os
 
 from contato.config import INSTANCIAS
 from contato.guarda import sem_senha
+from contato.porta_do_cpf import para_o_log
 
 VARIAVEL_INSTANCIA = "CONTATO_INSTANCIA"
 TAMANHO_MAXIMO_ERRO = 500
@@ -44,5 +45,5 @@ def ok(op: str, resultado: object) -> dict:
 
 
 def falha(op: object, erro: BaseException) -> dict:
-    texto = sem_senha(f"{type(erro).__name__}: {erro}")[:TAMANHO_MAXIMO_ERRO]
+    texto = para_o_log(sem_senha(f"{type(erro).__name__}: {erro}"))[:TAMANHO_MAXIMO_ERRO]
     return {"ok": False, "op": op if isinstance(op, str) else None, "erro": texto}

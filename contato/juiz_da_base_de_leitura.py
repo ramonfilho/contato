@@ -16,8 +16,8 @@ Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sem
 agente que não construiu a peça.
 
 Entrada: o objeto do pedido e a lista de candidatas ({"numero", "chave_compra", "objeto"}, numeradas de 1 em diante).
-Processamento: Claude Haiku 5.5 pela Messages API, por urllib e sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
-carga_mapa/rota_do_modelo.py). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
+Processamento: Claude Haiku 5.5 pela Messages API, sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
+carga_mapa/rota_do_modelo.py), pelas conexões que contato/nuvem.py mantém abertas (_abrir). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
 número da candidata ou só "nenhuma"), que acertou 58 das 64 formas da calibração (a versão que pedia só o número acertou 54). O
 pensamento fica desligado (thinking disabled, que o Haiku 5.5 aceita no esforço padrão, medium), porque a resposta é uma frase e o
 tempo conta. A escolha sai da última linha que tem texto: um número de 1 ao total de candidatas, e a palavra "nenhuma" ausente. Linha
@@ -27,8 +27,10 @@ Saída: {"modelo", "escolha" (a chave ou None), "numero" (ou None), "resposta" (
 """
 from __future__ import annotations
 
+import io
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -38,8 +40,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
+
+
+
 MODELO = "claude-haiku-5-5"
-URL = "https://api.anthropic.com/v1/messages"
+HOST = "api.anthropic.com"
+URL = f"https://{HOST}/v1/messages"
 VERSAO_DA_API = "2023-06-01"
 VARIAVEL_DO_PARAMETRO = "CONTATO_TELA_PARAMETRO_DO_JUIZ"
 NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra parecida (o mesmo valor de contato/base_de_leitura.py)
@@ -79,9 +86,9 @@ class ErroDoJuiz(RuntimeError):
 
 
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
-    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só."""
-    linhas = [f"{c['numero']}. {' '.join(str(c['objeto'] or '').split())}" for c in candidatas]
-    return f"Pedido: {' '.join(objeto.split())}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
+    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só e sem CPF."""
+    linhas = [f"{c['numero']}. {texto_sem_cpf(' '.join(str(c['objeto'] or '').split()))}" for c in candidatas]
+    return f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
@@ -126,7 +133,33 @@ def custo_em_dolar(uso: dict[str, Any]) -> float:
     return soma / 1e6
 
 
-def chamar(chave: str, pedido: dict[str, Any], abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
+def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
+    """O POST por uma conexão da reserva (contato/nuvem.py), que a tela abre enquanto a busca corre, em vez de um aperto de mão novo por pergunta. A
+    conexão guardada pode ter caído do outro lado: aí a pergunta vai de novo, uma vez, numa nova. A resposta de erro sai como no urllib."""
+    from contato import nuvem  # só aqui: o teste passa um `abre` falso
+    for tentativa in (1, 2):
+        try:
+            with nuvem.conexao(requisicao.host) as con:
+                con.sock.settimeout(timeout)
+                con.request("POST", requisicao.selector, body=requisicao.data, headers=dict(requisicao.header_items()))
+                resposta, dados = nuvem.resposta_inteira(con)
+            break
+        except (ConnectionError, ssl.SSLError):
+            if tentativa == 2:
+                raise
+    if resposta.status >= 400:
+        raise urllib.error.HTTPError(requisicao.full_url, resposta.status, resposta.reason, resposta.headers, io.BytesIO(dados))
+    return io.BytesIO(dados)
+
+
+def aquecer(parametro: str) -> None:
+    """Lê a chave e abre as conexões das VOTOS perguntas antes de elas saírem."""
+    from contato import nuvem
+    chave_do_parametro(parametro)
+    nuvem.abrir_antes(HOST, VOTOS)
+
+
+def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
     """Uma chamada à Messages API. O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")
@@ -140,7 +173,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = urllib.request.u
             dito = (json.loads(erro.read()) or {}).get("error") or {}
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
-        raise ErroDoJuiz(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}"[:300].replace(chave, "[oculto]")) from None
+        raise ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]")) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
     if not isinstance(dado, dict):
@@ -157,7 +190,7 @@ def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
         try:
             _chave[nome] = ler(nome, decifrar=True)
         except Exception as erro:  # noqa: BLE001 - a mensagem do leitor já vem sem o valor
-            raise ErroDoJuiz(f"chave nao lida: {str(erro)[:200]}") from None
+            raise ErroDoJuiz(f"chave nao lida: {para_o_log(erro)[:200]}") from None
     return _chave[nome]
 
 
@@ -180,7 +213,7 @@ def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: C
     escolhida = achada if qual == IGUAL else None
     tres = {"veredito": qual, "parecida": achada["chave_compra"] if qual == PARECIDA else None} if com_parecida else {}
     return {"modelo": dado.get("model", MODELO), **tres, "escolha": escolhida["chave_compra"] if escolhida else None,
-            "numero": escolhida["numero"] if escolhida else None, "resposta": texto[:300],
+            "numero": escolhida["numero"] if escolhida else None, "resposta": para_o_log(texto)[:300],
             "tokens_de_entrada": uso.get("input_tokens", 0) + uso.get("cache_read_input_tokens", 0) + uso.get("cache_creation_input_tokens", 0),
             "tokens_de_saida": uso.get("output_tokens", 0), "custo_usd": round(custo_em_dolar(uso), 8), "ms": ms}
 
@@ -245,7 +278,7 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
         return {"modelo": votos[0]["modelo"], "escolha": eleita and eleita["escolha"], "numero": eleita and eleita["numero"],
                 "resposta": (eleita or next((v for v in votos if not v["escolha"]), votos[0]))["resposta"],
                 "votos": [v["escolha"] or NENHUMA for v in votos], "tokens_de_saida": max(v["tokens_de_saida"] for v in votos),
-                **({"falhas": str(erro)[:200]} if erro else {}), **conta}
+                **({"falhas": para_o_log(erro)[:200]} if erro else {}), **conta}
     qual, compra = _maioria(votos, candidatas)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
             "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], **conta}

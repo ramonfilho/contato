@@ -59,6 +59,7 @@ from contato import deposito_de_um_dia, nuvem
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
@@ -79,10 +80,9 @@ PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxim
 CANDIDATAS_DO_JUIZ = 10
 CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1", ligada no Terraform pela Decisão 206 (23/12/2026)
 VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
-# Duas formas de a compra de maior nota chegar ao modelo mesmo sendo de fora de Minas (Decisão 218, 23/12/2026). Ler 30 está
-# ligada no Terraform, e a reserva não (Decisão 219, depois do julgamento cego). Minas continua na frente da lista nas duas (Decisão 17).
+# Com 30, a compra de maior nota chega ao modelo mesmo sendo de fora de Minas. Ligada no Terraform (Decisão 219, 23/12/2026, depois do
+# julgamento cego). Minas continua na frente da lista (Decisão 17).
 VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
-VARIAVEL_RESERVA, LUGARES_DA_NOTA = "CONTATO_ENTREGA_RESERVA_8", 8
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
@@ -168,9 +168,9 @@ def busca_na_captacao(objeto: str, registro: str = COMPRA, *, invocar: Callable[
     try:
         r = invocar(funcao, pedido) if invocar else nuvem.invocar(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_S)
     except nuvem.NuvemErro as erro:
-        raise BuscaFalhou(str(erro)[:300]) from None
+        raise BuscaFalhou(para_o_log(erro)[:300]) from None
     if not (isinstance(r, dict) and r.get("ok") is True and isinstance(r.get("resultado"), dict)):
-        raise BuscaFalhou(str(r.get("erro") if isinstance(r, dict) else type(r).__name__)[:300])
+        raise BuscaFalhou(para_o_log(r.get("erro") if isinstance(r, dict) else type(r).__name__)[:300])
     return _na_interface(r["resultado"]["compras"], registro)
 
 
@@ -203,9 +203,9 @@ def busca_no_arquivo(objeto: str, registro: str = COMPRA, *, indice: Callable[[]
     try:
         r = indice_de_fora.buscar(indice(), objeto=objeto, limite=LIMITE_POR_GRUPO, registro=registro, compra_pelo_contrato=registro == COMPRA)
     except compra_parecida_na_captacao.EntradaInvalida as erro:
-        raise BuscaFalhou(str(erro)[:300]) from None
+        raise BuscaFalhou(para_o_log(erro)[:300]) from None
     except indice_de_fora.IndiceAusente as erro:
-        raise BuscaFalhou(f"o indice nao foi lido: {erro}"[:300]) from None
+        raise BuscaFalhou(para_o_log(f"o indice nao foi lido: {erro}")[:300]) from None
     return _na_interface(r["compras"], registro)
 
 
@@ -213,15 +213,9 @@ BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDI
 
 
 def as_que_o_modelo_le(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30. Com VARIAVEL_RESERVA, 8
-    desses lugares são das de maior nota de qualquer estado, e os outros são das primeiras da busca que sobraram."""
+    """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30."""
     ligada = lambda nome: os.environ.get(nome) == "1"  # noqa: E731
-    quantas = CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ
-    if not ligada(VARIAVEL_RESERVA):
-        return compras[:quantas]
-    da_nota = sorted(range(len(compras)), key=lambda i: -(compras[i].get("semelhanca") or 0.0))[:LUGARES_DA_NOTA]   # no empate, a ordem da busca
-    da_busca = [i for i in range(len(compras)) if i not in da_nota][:quantas - LUGARES_DA_NOTA]
-    return [compras[i] for i in sorted(da_nota + da_busca)]
+    return compras[:CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ]
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -330,7 +324,7 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any,
         codigo, corpo, grande = pede("arquivo", documento["endereco"], MAXIMO_DO_ARQUIVO_BYTES)
         leitor._conferir("o documento", codigo, corpo)
     except leitor.FonteRecusou as erro:
-        return "portal_recusou", {**documento, "motivo": str(erro)[:200]}, "", tempos
+        return "portal_recusou", {**documento, "motivo": para_o_log(erro)[:200]}, "", tempos
     except (urllib.error.URLError, TimeoutError, OSError) as erro:
         return "portal_falhou", {**documento, "motivo": leitor.motivo_sem_resposta(erro)}, "", tempos
     except ValueError:
@@ -344,7 +338,7 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any,
     try:
         lido = arquivos.texto_do_arquivo(corpo, pdf=texto_pelo_pdfium)
     except arquivos.ArquivoIlegivel as erro:
-        return "sem_texto", {**documento, "motivo": str(erro)[:200]}, "", tempos
+        return "sem_texto", {**documento, "motivo": para_o_log(erro)[:200]}, "", tempos
     texto = lido.texto.replace("\x00", "")
     guardado = texto[:MAXIMO_DO_TEXTO]
     nota = qualidade.nota(guardado) if lido.situacao is None and guardado.strip() else None
@@ -384,7 +378,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     _confere_o_documento(documento)
     if not isinstance(prova, bool):
         raise EntradaInvalida("prova tem de ser verdadeiro ou falso")
-    objeto = objeto.strip()
+    objeto = texto_sem_cpf(objeto.strip())
     inicio = relogio()
     tempos: dict[str, float] = {}
     r: dict[str, Any] = {"situacao": "nenhuma", "compras": [], "juiz": None, "custo_do_modelo_usd": 0.0}
@@ -417,7 +411,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         decisao = julgar(objeto, numeradas) if julgar else _voto_no_prazo(objeto, numeradas, lambda: PRAZO_DO_PEDIDO_S - (relogio() - inicio))
     except juiz.ErroDoJuiz as erro:
         tempos["juiz"] = (relogio() - t) * 1000
-        return fecha("juiz_falhou", motivo=str(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
+        return fecha("juiz_falhou", motivo=para_o_log(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
     tempos["juiz"] = (relogio() - t) * 1000
     r["juiz"] = decisao
     r["custo_do_modelo_usd"] = decisao.get("custo_usd", 0.0)
@@ -494,7 +488,7 @@ def contratos_da_empresa(pedido: dict[str, Any], *, invocar: Callable[..., Any] 
                                           {"op": OP_NA_CAPTACAO, **{c: pedido.get(c) for c in sorted(CAMPOS[OP_CONTRATOS])}},
                                           leitura_s=TEMPO_DOS_CONTRATOS_S)
     if not isinstance(resposta, dict) or resposta.get("ok") is not True:
-        raise nuvem.NuvemErro(str(resposta.get("erro") if isinstance(resposta, dict) else type(resposta).__name__)[:300])
+        raise nuvem.NuvemErro(para_o_log(resposta.get("erro") if isinstance(resposta, dict) else type(resposta).__name__)[:300])
     return resposta["resultado"]
 
 
@@ -522,11 +516,11 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         try:
             resultado = contratos_da_empresa(evento)
         except nuvem.NuvemErro as erro:
-            print(json.dumps({"op": op, "erro": str(erro)[:300]}, ensure_ascii=False), file=sys.stderr, flush=True)
-            return {"ok": False, "op": op, "erro": f"NuvemErro: {str(erro)[:300]}"}
-        print(json.dumps({"op": op, "contratos": len(resultado["contratos"]), "ha_mais": resultado["ha_mais"],
-                          "ms": round((time.perf_counter() - inicio) * 1000, 1)}), file=sys.stderr, flush=True)
-        return {"ok": True, "op": op, "resultado": resultado}
+            print(para_o_log(json.dumps({"op": op, "erro": para_o_log(erro)[:300]}, ensure_ascii=False)), file=sys.stderr, flush=True)
+            return {"ok": False, "op": op, "erro": f"NuvemErro: {para_o_log(erro)[:300]}"}
+        print(para_o_log(json.dumps({"op": op, "contratos": len(resultado["contratos"]), "ha_mais": resultado["ha_mais"],
+                          "ms": round((time.perf_counter() - inicio) * 1000, 1)})), file=sys.stderr, flush=True)
+        return {"ok": True, "op": op, "resultado": resposta_sem_cpf(resultado)}
     try:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:
@@ -542,8 +536,9 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             resultado = adiantar(chaves, documento, deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
-    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado}},
-                     ensure_ascii=False), file=sys.stderr, flush=True)
+    resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF
+    print(para_o_log(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado}},
+                     ensure_ascii=False)), file=sys.stderr, flush=True)
     return {"ok": True, "op": op, "resultado": resultado}
 
 
