@@ -21,6 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 from contato import nuvem, vetor_de_sentido
+from contato.porta_do_cpf import para_o_log
 
 COPIAS = 5
 SEGURA_MS = 400           # o vetor do toque leva de 130 a 230 ms na cópia acordada, e os 5 pedidos saem em poucos milésimos de segundo
@@ -36,7 +37,7 @@ def acordar(chamar: Callable[..., list[Any]] | None = None) -> dict[str, int]:
         resultado = {"acordadas": len(set(nomes)), "subindo": len(respostas) - len(nomes), "rodadas": rodada}
         if len(set(nomes)) == len(nomes):
             break
-    print(f"[copias-do-sentido] {resultado}", flush=True)
+    print(para_o_log(f"[copias-do-sentido] {resultado}"), flush=True)
     return resultado
 
 

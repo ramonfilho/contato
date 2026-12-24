@@ -38,6 +38,7 @@ from typing import Any
 from carga_mapa import rodada
 from contato import compras_da_copia, conferencia_da_copia, config, db, nuvem
 from contato.nova_tentativa import com_nova_tentativa
+from contato.porta_do_cpf import para_o_log
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
@@ -95,7 +96,7 @@ def pedir_pela_nuvem(cfg: config.Config) -> Pedir:
         resposta = nuvem.invocar(funcao, {"op": op, **argumentos})
         if not isinstance(resposta, Mapping) or not resposta.get("ok"):
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
-            raise CopiaFalhou(f"a captacao recusou {op}: {str(erro)[:300]}")
+            raise CopiaFalhou(f"a captacao recusou {op}: {para_o_log(erro)[:300]}")
         return resposta["resultado"]
     return com_nova_tentativa(pedir)
 
@@ -130,7 +131,7 @@ def comparar_antes(pedir: Pedir, cliente: Mapping[str, Any], par: tuple[str, str
         try:
             resposta = pedir(OP_DE_COMPARACAO, argumentos)
         except Exception as erro:  # noqa: BLE001 - a cópia segue com o que há
-            resultado["motivo"] = f"erro na pagina {resultado['paginas'] + 1}: {str(erro)[:200]}"
+            resultado["motivo"] = f"erro na pagina {resultado['paginas'] + 1}: {para_o_log(erro)[:200]}"
             return resultado
         resultado["paginas"] += 1
         resultado["comparadas"] += int(resposta.get("comparadas") or 0)
@@ -547,6 +548,6 @@ def _pedir_a(funcao: str) -> Pedir:
         resposta = nuvem.invocar(funcao, {"op": op, **argumentos})
         if not isinstance(resposta, Mapping) or not resposta.get("ok"):
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
-            raise CopiaFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
+            raise CopiaFalhou(f"a funcao do banco do piloto recusou {op}: {para_o_log(erro)[:300]}")
         return resposta["resultado"]
     return com_nova_tentativa(pedir)

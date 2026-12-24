@@ -38,8 +38,9 @@ from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
 from contato.compras_na_memoria import ComprasNaMemoria
-from contato.cpf_no_texto import FOLGA, cpf_com_bolinhas, sem_cpf
+from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
+from contato.porta_do_cpf import corta_sem_cpf
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
 CONTAGEM, OUTRO_ORGAO, SEM_MODELO = "contagem", "outro_orgao", "sem_modelo"
@@ -254,7 +255,7 @@ def _com_o_cartao(con: db.Conexao, prefeitura_id: int, lista: list[dict[str, Any
         "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
     documentos = _documentos(con, linhas)
     cadastro = _cadastro_de_secretarias(con, prefeitura_id)
-    comeco = {l["chave_compra"]: cpf_com_bolinhas(l["comeco"])[:TAMANHO_DO_COMECO] for l in con.execute(
+    comeco = {l["chave_compra"]: cpf_mal_lido_com_bolinhas(l["comeco"])[:TAMANHO_DO_COMECO] for l in con.execute(
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
         (TAMANHO_DO_COMECO + FOLGA, linhas, SEGURA, tipo)).fetchall()}
@@ -341,7 +342,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
-             (sem_cpf(objeto) or "")[:400] or None, (orgao or "")[:200] or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
+             cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 
