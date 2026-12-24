@@ -167,6 +167,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
+17.1- prova.isolamento_pelo_plano (24/12/2026, item 0.4): recebe usuario_id (um usuário central), secretaria e outra (dois slugs). Liga uma compra
+   inventada a uma linha do plano da primeira, confere que só ela e o central a acham, numa transação que termina sempre desfeita, e devolve
+   cada passo com o esperado, o visto e se bateu (contato/isolamento_pelo_plano.py). Não liga compra real.
 21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
 20- dado_de_teste.apagar (22/12/2026, migração 0037, Decisão 84): não recebe campo e apaga só o dado com o marcador de teste (usuario.email terminado em
    @teste.invalid, processo.referencia e compra_publicada_do_orgao.chave_origem começando com TESTE-), devolvendo as linhas apagadas por tabela. Recusa, sem apagar,
@@ -211,6 +214,7 @@ from contato import (
     documentos_da_compra,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
+    isolamento_pelo_plano,
     leitura_do_piloto,
     modelo_de_documento,
     normas_por_artigo,
@@ -244,6 +248,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
+OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
@@ -1131,6 +1136,14 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return processo_da_compra.prova(con, _inteiro(argumentos, "usuario_id", 1), sistema=_texto(argumentos, "sistema"),
                                             secretaria=_texto(argumentos, "secretaria"), outra=_texto(argumentos, "outra"))
         except processo_da_compra.ProcessoInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "prova.isolamento_pelo_plano":
+        if set(argumentos) != {"usuario_id", "secretaria", "outra"}:
+            raise EventoInvalido("prova.isolamento_pelo_plano recebe so usuario_id, secretaria e outra")
+        try:
+            return isolamento_pelo_plano.prova(con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"),
+                                               outra=_texto(argumentos, "outra"))
+        except isolamento_pelo_plano.ProvaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
     if op == "leitura.pagina":
         if not {"conjunto"} <= set(argumentos) <= {"conjunto", "depois_de", "limite", "cnpj"}:

@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import re
 import string
+from collections.abc import Callable
 from typing import Any
 
 from contato import acesso_do_piloto, db, plano_pdf
@@ -79,11 +80,11 @@ def _padrao(termo: str) -> str:
     return "%" + re.sub(r"([\\%_])", r"\\\1", chao) + "%"
 
 
-def _secretarias_visiveis(con: db.Conexao, usuario_id: int) -> tuple[bool, list[dict]]:
+def _secretarias_visiveis(con: db.Conexao, usuario_id: int, visao: Callable = acesso_do_piloto.visao_do_usuario) -> tuple[bool, list[dict]]:
     quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if quem is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+    with visao(con, usuario_id) as v:
         lista = [dict(l) for l in v.execute("SELECT id, slug, nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
     return quem.papel == "central", [{"id": int(s["id"]), "slug": s["slug"], "nome": s["nome"],
                                       "apelidos": json.loads(s["apelidos"] or "[]")} for s in lista]
@@ -250,9 +251,11 @@ def _nivel(exato: str, forma: str, outros: str = "FALSE") -> str:
     return f"CASE WHEN {exato} OR {outros} THEN 0 WHEN {forma} THEN 1 ELSE 2 END"
 
 
-def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO) -> dict:
+def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO,
+           visao: Callable = acesso_do_piloto.visao_do_usuario) -> dict:
+    """`visao` só muda na prova desfeita (contato/isolamento_pelo_plano.py), que busca dentro da transação dela."""
     termo = limpar(texto)
-    central, secretarias = _secretarias_visiveis(con, usuario_id)
+    central, secretarias = _secretarias_visiveis(con, usuario_id, visao)
     por_id = {s["id"]: s for s in secretarias}
     ids = sorted(por_id)
     padrao = _padrao(termo)
