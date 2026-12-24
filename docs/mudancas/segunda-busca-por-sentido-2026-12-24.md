@@ -7,9 +7,6 @@
   empurrou a certa para baixo, e em 2 pedidos conhecidos a certa saiu da lista.
 - O cosseno cru continua saindo no campo `sentido`, e o limiar da busca do redator continua sobre ele. A `nota` sai ao lado.
 - A nota usa os vetores que já estão guardados. Não há migração nem preenchimento.
-- Quando mais de uma compra é a mesma coisa do pedido e a escolhida pelo modelo não tem o documento da vez, passa na frente, já selecionada, a que tem
-  (`com_o_documento`, em `contato/tela_compras_parecidas.py`). A escolhida fica em segundo. Quem diz quais são a mesma coisa é o modelo, numa sexta linha
-  da resposta (`OUTRAS IGUAIS`), e só vale a que todas as respostas que chegaram citaram. O apoio é a Decisão 133.
 - A espera cai sem mudar a lista. O vetor do pedido sai antes de a página ler o processo, e o banco prepara a busca enquanto ele é calculado
   (`compras_para_escolher.preparar`). Os cartões saem enquanto o modelo escolhe (`compras_para_escolher.cartoes`). As chamadas ao banco vão uma por vez.
 - A função do banco guarda as compras e os vetores na memória da cópia dela (`contato/compras_na_memoria.py`), e a cada pedido lê do banco só a linha que
@@ -18,9 +15,11 @@
 - A função `carga-mapa-compras-sentido` lê o arquivo dos pesos do modelo inteiro (1,1 GB) antes do pedido (`comecar_a_leitura`, em
   `carga_mapa/sentido/sentido.py`). A leitura começa quando a cópia sobe, depois da carga do modelo, e corre em outra linha de execução. O pedido não
   espera por ela, e o toque de 5 em 5 minutos espera por até 30 s. Antes, a palavra que a cópia nunca tinha visto vinha do disco da imagem na hora.
-  A imagem da função é montada de novo na publicação. As 5 cópias acordadas passam de uns US$ 2,0 para até US$ 3,5 por mês (`custo_por_mes`).
+  A imagem da função é montada de novo na publicação.
+- A memória dessa função vai de 2.048 para 2.560 MB (`carga_mapa/terraform/compras_sentido.tf`), para os pesos inteiros caberem com o lote da noite. No pior
+  caso da conta, as 5 cópias acordadas passam de US$ 2,01 para US$ 4,30 por mês (`custo_por_mes`, Decisão 241).
 - Se `preparar` falha, a busca faz tudo numa chamada só, como antes. A medida no registro da tela ganha `ms_do_preparo` e `ms_dos_cartoes`.
-- Nenhum banco, tabela, migração ou recurso novo na nuvem.
+- Nenhum banco, tabela, migração ou recurso novo na nuvem. Muda só a memória da função do vetor.
 - Só vai ao ar depois de prova cega nova, porque muda a busca.
 - Testes: `tests/test_busca_em_paralelo.py`, `tests/test_compras_na_memoria.py`, `tests/test_vetor_de_sentido.py`, `tests/test_compras_para_escolher.py`,
   `tests/test_juiz_da_base_de_leitura.py`, `tests/test_tela_velocidade.py`, `tests/test_sentido_da_imagem.py` e `tests/test_copias_do_sentido.py`.

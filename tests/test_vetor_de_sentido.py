@@ -142,7 +142,7 @@ def test_calcular_manda_o_tipo_e_o_texto_limpo_a_funcao_do_modelo_e_estima_o_cus
     r = vs.calcular(["  frigobar   para   a sede  ", "outra coisa"], invocar=modelo)
     assert modelo.pedidos == [("carga-mapa-compras-sentido", {"op": "vetores", "tipo": "query",
                                                              "textos": ["frigobar para a sede", "outra coisa"]})]
-    assert r["custo_usd"] == pytest.approx(0.05 * 2.0 * 0.0000133334 + 0.0000002, abs=1e-9) and r["ms_do_modelo"] == 50.0
+    assert r["custo_usd"] == pytest.approx(0.05 * 2.5 * 0.0000133334 + 0.0000002, abs=1e-9) and r["ms_do_modelo"] == 50.0
     assert len(r["vetores"]) == 2 and vs.de_base64(r["vetores"][0])[0] == pytest.approx(1.0) and r["tipo"] == "query"
     vs.calcular(["cafe"], invocar=modelo, tipo=vs.TIPO_COMPRA)
     assert modelo.pedidos[-1][1]["tipo"] == "passage"

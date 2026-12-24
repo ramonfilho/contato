@@ -108,9 +108,9 @@ def _vota(*textos):
 
 
 def _ficha(voto):
-    """As linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2". Em "igual 1 2,3" as outras iguais são a 2 e a 3."""
-    resultado, numero, *outras = voto.split()
-    return f"PEDIDO: café\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}\nOUTRAS IGUAIS: {outras[0] if outras else 'nenhuma'}"
+    """As cinco linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2"."""
+    resultado, numero = voto.split()
+    return f"PEDIDO: café\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}"
 
 
 @pytest.mark.parametrize(("texto", "qual", "numero"), [
@@ -141,26 +141,6 @@ def test_so_a_pagina_das_3_faz_a_pergunta_de_tres_respostas():
 
 
 FORA = juiz.ErroDoJuiz("fora")
-
-
-@pytest.mark.parametrize(("votos", "iguais"), [
-    (("igual 1", "igual 1", "igual 1"), ["a"]), (("igual 1 3", "igual 1 2,3", "igual 1 3"), ["a", "c"]),     # a 2 só uma resposta citou
-    (("igual 3 1", "igual 1 3"), ["a", "c"]), (("igual 1 3", "igual 1 3", "igual 1"), ["a"]),                 # na ordem da lista, e só a que todas citaram
-    (("igual 2 1,9", "igual 2 1"), ["a", "b"]), (("igual 2 1",), []),                                         # uma resposta só não basta
-    (("igual 1 3", "igual 1 3", "diferente 1"), []),                                                          # uma discordou
-    (("parecida 1 2", "parecida 1 2", "parecida 1 2"), []), (("diferente 1 2", "igual 1 2", "diferente 1 2"), [])])
-def test_as_outras_compras_iguais_so_valem_quando_todas_as_respostas_as_citam(votos, iguais, monkeypatch):
-    respostas = [juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(_ficha(v)), com_parecida=True) for v in votos]
-    assert juiz._iguais(respostas, CANDIDATAS) == iguais
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
-    assert juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[_ficha("igual 2 3")] * 3))["iguais"] == ["b", "c"]
-    assert juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[_ficha("parecida 2 3")] * 3))["iguais"] == []
-
-
-def test_a_resposta_sem_a_linha_das_outras_iguais_continua_valendo():
-    texto = _ficha("igual 2").rsplit("\n", 1)[0]
-    r = juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: _resposta_do_modelo(texto), com_parecida=True)
-    assert (r["escolha"], r["iguais"]) == ("b", []) and juiz.SISTEMA_COM_PARECIDA.index("RESULTADO:") < juiz.SISTEMA_COM_PARECIDA.index("OUTRAS IGUAIS:")
 
 
 @pytest.mark.parametrize(("votos", "qual", "compra"), [

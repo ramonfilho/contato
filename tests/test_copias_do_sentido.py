@@ -108,6 +108,8 @@ def test_o_agendador_chama_a_funcao_que_toca_as_cinco():
 
 
 def test_o_custo_por_mes_fica_abaixo_do_teto():
-    """O teto é US$ 4 por mês, e a pergunta da Decisão 202 falou em perto de US$ 2 a mais."""
-    assert copias.COPIAS == 5 and copias.custo_por_mes() < 4.0
-    assert 1.0 < copias.custo_por_mes() - copias.custo_por_mes(1) < 3.0
+    """A Decisão 202 falou em perto de US$ 2 a mais por mês, com 2.048 MB e sem a leitura dos pesos. Os limites de hoje são os da Decisão 241
+    (24/12/2026): o valor da conta com 2.560 MB, com uma folga pequena. A conta: cada cópia paga 2,5 GB a US$ 0,0000133334 por GB e segundo, em 8.640 toques
+    de 0,45 s e em 360 subidas de 60 s, que é o pior caso. Dá US$ 0,85 por cópia, US$ 4,30 com as 5 e US$ 3,42 a mais que com uma só."""
+    assert copias.COPIAS == 5 and copias.custo_por_mes() < 4.4
+    assert 1.0 < copias.custo_por_mes() - copias.custo_por_mes(1) < 3.5
