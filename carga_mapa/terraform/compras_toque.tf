@@ -21,7 +21,7 @@ locals {
 resource "aws_scheduler_schedule" "compras_toque" {
   for_each            = local.toques_compras
   name                = "${var.prefixo}-compras-toque-${each.key}"
-  description         = "Toque a cada 5 minutos na função ${each.key} do piloto de compras: responde sem abrir o banco e sem gravar"
+  description         = "Toque a cada 5 minutos na função ${each.key} do piloto de compras: mantém a função acordada, sem gravar"
   schedule_expression = "rate(5 minutes)"
   state               = var.toque_compras_ligado ? "ENABLED" : "DISABLED"
 

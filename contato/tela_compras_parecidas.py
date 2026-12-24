@@ -78,7 +78,7 @@ QUANTAS = 3
 PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
 PRAZO_SO_PALAVRAS_S = 5.0                # o pedido só pelas palavras sai aos 12 s da espera: sobram 3 s para o site e a rede antes dos 20 s
 PRAZO_DA_TROCA_S = 3.0                   # o Trocar relê as compras antes de a página abrir. Passando disso, ela abre com a espera e a busca
-PRAZO_DO_CLIQUE_S = 5.0                  # quanto o clique espera a página já com a lista. Medido em 24/12/2026: a busca inteira leva de 1,8 a 2,9 s no servidor
+PRAZO_DO_CLIQUE_S = 5.0                  # quanto o clique espera a página já com a lista. Em 192 buscas de 24/12/2026, 1,7 s na mediana e 2,3 s em 95% delas
 PRAZO_MINIMO_DO_MODELO_S = 1.0
 PRAZO_DO_PREPARO_S = 8.0                 # a conexão do banco espera até 6 s quando o teto dele está cheio. Passando disso, a busca faz tudo numa chamada só
 # As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.

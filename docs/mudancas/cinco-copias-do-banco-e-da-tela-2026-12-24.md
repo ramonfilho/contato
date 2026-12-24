@@ -5,7 +5,8 @@
      por 0,08 s e devolve o nome dela. Nome repetido faz sair outra leva, segurando o dobro.
   2. **A cópia fica pronta:** a do banco com a conexão aberta e as compras na memória, a da página com os módulos e a chave do modelo lidos.
   3. **Conexões:** ficam 5 abertas. O toque só abre conexão quando não há a de mais ninguém: com 3 pessoas no Novo pedido (6 consultas, pacote 403), a soma no
-     instante dele fica em 6, ou 7 quando nenhuma cópia tocada tem conexão para contar. O toque nunca espera vaga.
+     instante dele fica em 6, ou 7 quando nenhuma cópia tocada tem conexão para contar. O toque nunca espera vaga. Só passa de 10 se as 6 consultas
+     chegarem juntas no 0,08 s do toque, e aí a 11ª espera a primeira das outras acabar. As 5 paradas seguram uns 15 MB dos 90 MB livres do banco.
   4. **Depois da publicação:** ela dá o toque assim que o terraform termina, e as conexões das cópias antigas saem na hora, em vez de ocupar metade do teto por
      minutos. Quem clicar entre a troca da função e o toque (uns 2 minutos no lote 18) ainda paga uma cópia nova.
   5. **Outras funções:** a busca nos outros órgãos tem o mesmo problema (4 s com cópia nova) e entra. Entrar, Início, Processos, Novo pedido e Fornecedores usam
