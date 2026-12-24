@@ -48,6 +48,7 @@ from psycopg.types.json import Jsonb
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
+from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
                                          SITUACOES_DO_ARQUIVO, pagina_tem_texto)
@@ -559,4 +560,4 @@ def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = N
         "ORDER BY r.chave_compra, r.sequencial_documento, r.ordem LIMIT %s", (item, item, id_pca, id_pca, limite)).fetchall()
     return {"citacoes": [{**{k: l[k] for k in ("chave_compra", "numero_da_compra", "modalidade_nome", "ano_da_compra", "objeto",
                                                 "id_pca", "ano_do_plano", "grupo_codigo", "classe_codigo", "linha")},
-                          "sequencial_documento": int(l["sequencial_documento"]), "itens": list(l["itens"])} for l in linhas]}
+                          "objeto": sem_cpf(l["objeto"]), "sequencial_documento": int(l["sequencial_documento"]), "itens": list(l["itens"])} for l in linhas]}
