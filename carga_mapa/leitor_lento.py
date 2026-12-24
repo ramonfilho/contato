@@ -176,8 +176,9 @@ class ClienteLento:
             self.esperas += 1
             self._dormir(ESPERA_PELA_VEZ_S)
 
-    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None) -> pncp.Pagina:
-        url = pncp.montar_url(rota, dia, modalidade, numero, uf)
+    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None,
+               ate: str | None = None) -> pncp.Pagina:
+        url = pncp.montar_url(rota, dia, modalidade, numero, uf, ate=ate)
         onde = f"PNCP {rota} dia {dia} pagina {numero}"
         self._respeitar_pausa()
         self._esperar_a_vez()
@@ -264,7 +265,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
         dia = proximo.strftime("%Y%m%d")
         try:
             lido = laco.ler_novos(cliente, pncp.ROTA_CONTRATOS, dia, 0, estado.get("cursor"), uf=cfg.uf,
-                                  paginas_max=falta, tem_tempo=tem_tempo, parcial=True)
+                                  paginas_max=falta, tem_tempo=tem_tempo, parcial=True, fecha=inicio.date())
         except pncp.FonteFora as erro:  # a página falhou sem a leitura andar
             resumo["parou_por"] = str(erro)
             break
@@ -273,6 +274,9 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
         if lido["total"] is None:
             resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()}, que já tinha contrato lido"
             break
+        if lido["vazia"] == "sem prova":  # nem o mês seguinte trouxe contrato: é o Portal que falhou, e a rodada seguinte pergunta de novo
+            resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()} e nos 30 dias seguintes"
+            break
         try:
             laco._despachar_contratos(cfg, dia, lido, armazem, relogio(), banco, resumo)
             linha = banco.gravar_leituras([publicacao.leitura_contratos(dia, None if cfg.uf else lido["total"])])[0]
@@ -280,9 +284,12 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
             resumo["erros"].append(str(erro))
             resumo["parou_por"] = "o banco recusou a gravação"
             break
-        if lido["fim"]:
+        if lido["fim"] and not laco.completo(linha) and estado.get("relendo") != proximo.isoformat():
+            estado["cursor"], estado["relendo"] = None, proximo.isoformat()  # a conta não bateu: o dia é relido uma vez, do começo
+        elif lido["fim"]:
+            estado.pop("relendo", None)
             if not laco.completo(linha) and proximo.isoformat() not in estado["abaixo"]:
-                estado["abaixo"].append(proximo.isoformat())  # o banco ficou com menos de 98% do total do Portal
+                estado["abaixo"].append(proximo.isoformat())  # relido, o banco continua com menos contratos que o Portal
             proximo += timedelta(days=1)
             estado["proximo"], estado["cursor"] = proximo.isoformat(), None
             resumo["dias_lidos"] += 1

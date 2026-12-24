@@ -13,7 +13,7 @@
 # 3- fluxo_falhou: a execução de um dos dois fluxos que falhou ou passou do tempo, e a tarefa do fluxo que passou do
 #    tempo. Pega também a falha que nem chega a subir contêiner, como uma permissão que falta no RunTask.
 # 4- leitura_incompleta (08/12/2026): a quarta regra, e a única que não vem de serviço da AWS. O laço do PNCP publica
-#    o evento leitura.incompleta no barramento da captação quando um dia fechado continua com menos de 98% das
+#    o evento leitura.incompleta no barramento da captação quando um dia fechado continua com menos que o total das
 #    compras no banco dois dias depois de entrar na releitura (carga_mapa/laco.py, reler_incompletos), e a regra
 #    fica nesse barramento. O evento de barramento próprio cobra 1 dólar por milhão, e este sai no máximo uma vez
 #    por dia para cada dia incompleto.

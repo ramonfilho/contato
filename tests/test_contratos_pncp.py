@@ -19,7 +19,7 @@ from carga_mapa import compra, laco, pncp  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import publicacao  # noqa: E402
 from contato.lambdas import banco  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa, FonteQueCai, cliente_de, cliente_que_volta  # noqa: E402
+from tests.test_carga_mapa import FonteFalsa, FonteQueAnda, FonteQueCai, cliente_de, cliente_que_volta  # noqa: E402
 from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: E402, F401
 from tests.test_publicacao import AGORA, item, ler, marcar_completos, pecas, quantas  # noqa: E402
 
@@ -255,6 +255,45 @@ def test_a_leitura_dos_contratos_anda_em_fatias_e_a_rodada_seguinte_continua_do_
     assert len(list(tmp_path.glob("bruto/pncp/contratos/**/*.json"))) == 2  # um arquivo por fatia
 
 
+def _le_ate_completar(fonte, tmp_path) -> tuple[leitor.BancoMemoria, list[dict]]:
+    """Roda a conferência dos contratos do dia 04/12, com um dia entre uma rodada e outra, até o registro ter o dia inteiro."""
+    (armazem, publicador), memoria, rodadas = pecas(tmp_path), leitor.BancoMemoria(), []
+    cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=40)
+    for n in range(3):
+        agora = AGORA + timedelta(hours=25 * n)
+        marcar_contratos_completos(memoria, agora, DIA)
+        rodadas.append(ler_contratos(cfg, fonte, armazem, publicador, agora, memoria))
+        if laco.completo(memoria.leituras.get(("pncp", "contrato", DIA))):
+            break
+    return memoria, rodadas
+
+
+def _fora_do_banco(fonte: FonteFalsa, memoria: leitor.BancoMemoria) -> list[str]:
+    return [i["numeroControlePNCP"] for i in fonte.itens if ("pncp", i["numeroControlePNCP"]) not in memoria.publicacoes]
+
+
+def test_achado_a5_uma_resposta_vazia_por_engano_nao_da_por_lido_o_dia_inteiro_de_contratos(tmp_path):
+    fonte = FonteQueAnda([contrato(n) for n in range(1200)], vazias={1})
+    memoria, rodadas = _le_ate_completar(fonte, tmp_path)
+    assert _fora_do_banco(fonte, memoria) == [] and len(rodadas) == 2
+    assert "vazia" in rodadas[0]["erro"] and rodadas[0]["dias"] == []  # na primeira o dia ficou sem linha no registro
+
+
+def test_achado_a5_a_lista_de_contratos_que_vem_vazia_ate_no_mes_nunca_da_o_dia_por_lido(tmp_path):
+    fonte = FonteFalsa([])
+    memoria, rodadas = _le_ate_completar(fonte, tmp_path)
+    assert len(rodadas) == 3 and ("pncp", "contrato", DIA) not in memoria.leituras
+
+
+@pytest.mark.parametrize("sai", [3, 900])  # um contrato já lido e um que ainda não foi lido
+def test_achado_a7_o_contrato_excluido_durante_a_leitura_nao_deixa_outro_fora_do_banco(tmp_path, sai):
+    fonte = FonteQueAnda([contrato(n) for n in range(2100)],
+                         lambda f: f.itens.pop(sai) if len(f.itens) == 2100 and len(f.urls) == 2 else None)
+    memoria, rodadas = _le_ate_completar(fonte, tmp_path)
+    assert len(fonte.itens) == 2099 and _fora_do_banco(fonte, memoria) == []
+    assert len(rodadas) <= 2 and laco.completo(memoria.leituras[("pncp", "contrato", DIA)])
+
+
 def test_com_uf_na_configuracao_o_registro_fica_sem_o_total_e_o_dia_no_meio_continua_do_cursor(tmp_path):
     itens = [contrato(n) for n in range(1100)] + [contrato(n, unidadeOrgao=DE_SP) for n in range(1100, 1200)]
     armazem, publicador = pecas(tmp_path)
@@ -340,14 +379,15 @@ def test_banco_que_recusa_o_contrato_vira_erro_da_rodada_sem_perder_as_compras(t
 
 # ---------- o banco de verdade ----------
 
-def test_os_contratos_entram_no_banco_de_verdade_com_as_colunas_da_migracao_0007(na_banco, tmp_path):
+def test_os_contratos_entram_no_banco_de_verdade_com_as_colunas_da_migracao_0007(na_banco, tmp_path, monkeypatch):
     """O caminho inteiro: o laço lê o dia 04/12 da lista de contratos e o banco fecha o dia contra o total do Portal."""
     itens = [contrato(n) for n in range(7)] + [
         contrato(7, tipoPessoa="PF", niFornecedor="***000000**", nomeRazaoSocialFornecedor="PESSOA DE EXEMPLO")]
     nuvem = leitor.BancoLambda(InvocadorLocal(), FUNCAO_BANCO)
     armazem, publicador = pecas(tmp_path)
-    cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=400)
-    resumo = ler_contratos(cfg, FonteFalsa(itens), armazem, publicador, AGORA, nuvem)
+    monkeypatch.setattr(laco, "DIAS_DA_PROVA", 400)  # o contrato de hoje prova os 362 dias vazios, com 2 pedidos em cada um
+    cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=800)
+    resumo = ler_contratos(cfg, FonteFalsa([*itens, contrato(900, "2026-12-08")]), armazem, publicador, AGORA, nuvem)
     assert resumo["erro"] is None and resumo["publicacoes"] == 8 and resumo["abaixo"] == []
     registro = {linha["dia"]: linha for linha in nuvem.ler_leituras("pncp", "contrato", "2025-12-08")}
     assert (registro[DIA]["total_fonte"], registro[DIA]["total_gravado"]) == (8, 8)

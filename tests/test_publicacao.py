@@ -165,14 +165,14 @@ def marcar_completos(memoria: leitor.BancoMemoria, agora: datetime, *menos: str)
             memoria.gravar_leituras([leitor.leitura(data.strftime("%Y%m%d"), 8, 0)])
 
 
-def test_o_dia_completo_tem_98_por_cento_do_total_da_fonte():
-    assert laco.completo({"total_fonte": 100, "total_gravado": 98}) is True
-    assert laco.completo({"total_fonte": 100, "total_gravado": 97}) is False
-    assert laco.completo({"total_fonte": 2787, "total_gravado": 2731}) is False  # 97,99%
+def test_o_dia_completo_tem_o_total_da_fonte_inteiro():
+    assert laco.completo({"total_fonte": 100, "total_gravado": 100}) is True
+    assert laco.completo({"total_fonte": 100, "total_gravado": 101}) is True  # a compra que saiu da lista continua no banco
+    assert laco.completo({"total_fonte": 100, "total_gravado": 99}) is False  # com o corte de 98% ela nunca mais era lida
     assert laco.completo({"total_fonte": 0, "total_gravado": 0}) is True
     assert laco.completo({"total_fonte": None, "total_gravado": 5}) is True  # a fonte não disse o total
     assert laco.completo(None) is False  # o dia sem linha no registro ainda não foi conferido
-    assert (laco.DIAS_CONFERIDOS, laco.MINIMO_GRAVADO_PCT, laco.DIAS_ATE_ALERTA) == (30, 98, 2)
+    assert (laco.DIAS_CONFERIDOS, laco.DIAS_ATE_ALERTA) == (30, 2)
     fechados = [data.isoformat() for data in laco.dias_fechados(AGORA)]
     assert fechados[:2] == ["2026-12-05", "2026-12-04"] and fechados[-1] == "2026-11-08" and len(fechados) == 28
 
@@ -213,13 +213,13 @@ def test_rodar_com_a_chave_confere_os_dias_fechados_depois_dos_dias_abertos(tmp_
     itens = [item(n, "2026-12-08") for n in range(3)] + [item(n, "2026-12-03") for n in range(100, 160)]
     armazem, publicador = pecas(tmp_path)
     memoria = leitor.BancoMemoria()
-    cfg = laco.Config(grava_publicacao=True, paginas_releitura=40)
+    cfg = laco.Config(grava_publicacao=True, paginas_releitura=60)
     resultado = laco.rodar(cfg, cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA, registrar=lambda _: None,
                            banco=memoria)
     assert resultado["erros"] == []
     releitura = resultado["modalidades"][0]["releitura"]
-    # os 27 dias fechados sem compra custam 1 página cada, e o dia 03/12 custa 3 (a 1, a 2 e a 1 de novo)
-    assert releitura["paginas"] == 30 and releitura["abaixo"] == [] and releitura["erro"] is None
+    # os 27 dias fechados sem compra custam 2 pedidos cada (a lista vazia e a prova), e o dia 03/12 custa 3 (a 1, a 2 e a 1)
+    assert releitura["paginas"] == 57 and releitura["abaixo"] == [] and releitura["erro"] is None
     assert memoria.leituras[("pncp", "compra/8", "2026-12-03")]["total_gravado"] == 60
     assert len(memoria.publicacoes) == 63
     assert len(memoria.leituras) == 31  # os 3 dias abertos e os 28 fechados
@@ -279,7 +279,7 @@ def test_dia_que_continua_abaixo_dois_dias_depois_vira_um_alerta_por_dia(tmp_pat
     (entrada,) = publicador.entradas
     assert entrada["DetailType"] == evento.TIPO_LEITURA_INCOMPLETA == "leitura.incompleta"
     assert entrada["Source"] == evento.FONTE
-    assert json.loads(entrada["Detail"]) == {"fonte": "pncp", "lista": "compra/8", "minimo_pct": 98, "quantos": 1,
+    assert json.loads(entrada["Detail"]) == {"fonte": "pncp", "lista": "compra/8", "minimo_pct": 100, "quantos": 1,
                                              "dias": "2026-12-01: 90 de 100"}
 
     segunda = rodada(AGORA + timedelta(minutes=15))  # relido até o fim há menos de 24 horas: espera
@@ -287,6 +287,23 @@ def test_dia_que_continua_abaixo_dois_dias_depois_vira_um_alerta_por_dia(tmp_pat
 
     terceira = rodada(AGORA + timedelta(hours=25))  # um dia depois o laço relê e avisa de novo
     assert (terceira["paginas"], terceira["alertas"]) == (3, [dia]) and len(publicador.entradas) == 2
+
+
+def test_o_dia_que_veio_vazio_sem_prova_so_entra_no_registro_quando_outra_rodada_acha_o_mesmo(tmp_path):
+    # A modalidade rara, sem compra nenhuma do dia até hoje: a pergunta do período também vem vazia e não prova nada.
+    dia = "2026-12-04"
+    (armazem, publicador), memoria, fonte = pecas(tmp_path), leitor.BancoMemoria(), FonteFalsa([])
+    marcar_completos(memoria, AGORA, dia)
+
+    def rodada(agora: datetime) -> dict:
+        return laco.reler_incompletos(laco.Config(grava_publicacao=True), 8, cliente_de(fonte), armazem, publicador, agora,
+                                      lambda: True, memoria)
+
+    primeira = rodada(AGORA)
+    assert (primeira["paginas"], primeira["erro"]) == (2, None) and ("pncp", "compra/8", dia) not in memoria.leituras
+    rodada(AGORA + timedelta(minutes=15))
+    assert memoria.leituras[("pncp", "compra/8", dia)]["total_fonte"] == 0
+    assert rodada(AGORA + timedelta(minutes=30))["paginas"] == 0
 
 
 def test_pncp_fora_no_meio_da_releitura_para_a_releitura_e_a_rodada_termina_sem_erro(tmp_path):
@@ -315,8 +332,9 @@ def test_releitura_fecha_o_dia_incompleto_no_banco_de_verdade(na_banco, tmp_path
     (linha,) = nuvem.gravar_leituras([leitor.leitura("20261204", 8, 120)])
     assert (linha["total_fonte"], linha["total_gravado"]) == (120, 40)
     armazem, publicador = pecas(tmp_path)
-    cfg = laco.Config(grava_publicacao=True, paginas_releitura=40)
-    resumo = laco.reler_incompletos(cfg, 8, cliente_de(FonteFalsa(itens)), armazem, publicador, AGORA, lambda: True, nuvem)
+    cfg = laco.Config(grava_publicacao=True, paginas_releitura=60)
+    fonte = FonteFalsa([*itens, item(900, "2026-12-08")])  # a compra de hoje prova os dias vazios antes dela
+    resumo = laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, publicador, AGORA, lambda: True, nuvem)
     assert resumo["erro"] is None and dia in resumo["dias"] and resumo["abaixo"] == []
     assert resumo["publicacoes"] == 120
     registro = {linha["dia"]: linha for linha in nuvem.ler_leituras("pncp", "compra/8", "2026-11-08")}

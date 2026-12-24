@@ -496,7 +496,7 @@ SELECT fonte, etapa, COUNT(*) FROM publicacao GROUP BY fonte, etapa ORDER BY fon
 
 - **Chave:** `fonte`, `lista` e `pedaco` (PK). Registrar o mesmo pedaço de novo troca os totais e o `lido_em`, e o `primeira_leitura_em` fica (`contato/publicacao.py`, `gravar_leituras`).
 - **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia. A compra que a migração 0010 copiou da tabela antiga de compras fica fora da conta enquanto nenhum leitor a regrava (ela está sem `situacao`, `modalidade_nome`, `esfera` e `poder`), porque com ela na conta o dia copiado parecia inteiro e a conferência do laço não o relia.
-- **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos de 98% do total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
+- **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos que o total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
 - **Escreve:** o laço do PNCP, pela operação `leituras.gravar` da Lambda banco. **Lê:** o laço do PNCP, pela operação `leituras.ler`.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
