@@ -304,7 +304,7 @@ def test_com_vetor_as_candidatas_vem_tambem_pelo_sentido(con, usuario, base, mon
 
 
 def _linha(chave, semelhanca, numero, processo, objeto, sentido=None, cnpj="18715508000131"):
-    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
+    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "nota": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
             "numero_da_compra": numero, "processo": processo, "objeto": objeto}
 
 
@@ -351,7 +351,7 @@ def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):
 def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
-    linhas = [dict(x, sentido=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
+    linhas = [dict(x, sentido=s, nota=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
     c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
     # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
     # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)
@@ -547,7 +547,7 @@ def test_o_429_da_chamada_leve_e_do_boto3_vira_limite_do_modelo(na_lambda, monke
 
 def test_a_copia_noturna_para_no_primeiro_429_e_grava_o_que_ja_calculou(monkeypatch):
     monkeypatch.setattr(vs, "COMPRAS_POR_PAGINA", 3)
-    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "hash_do_texto": f"h{i}"} for i in range(6)]
+    compras = [{"chave_compra": f"c{i}", "texto": f"objeto {i}", "texto_sem_padrao": f"so o objeto {i}", "hash_do_texto": f"h{i}", "so_o_segundo": False} for i in range(6)]
     gravados, paginas = [], []
 
     def pedir(op, argumentos):
@@ -558,7 +558,7 @@ def test_a_copia_noturna_para_no_primeiro_429_e_grava_o_que_ja_calculou(monkeypa
         gravados.extend(v["chave_compra"] for v in argumentos["vetores"])
         return {"gravados": len(argumentos["vetores"])}
 
-    monkeypatch.setattr(vs, "TEXTOS_POR_LOTE_DO_PREENCHIMENTO", 1)
+    monkeypatch.setattr(vs, "COMPRAS_POR_LOTE_DO_PREENCHIMENTO", 1)
     modelo = _Modelo({}, limite_na=3)
     r = vs.preencher(pedir, invocar=modelo)
     assert len(modelo.pedidos) == 3 and gravados == ["c0", "c1"] and len(paginas) == 1  # nenhuma chamada depois da recusa

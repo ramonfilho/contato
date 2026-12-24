@@ -8,7 +8,7 @@ da compra e a tabela escolha_da_compra_parecida (migração 0044).
 Quem usa: a página das compras parecidas (contato/tela_compras_parecidas.py) e, no passo 3, o redator, por `modelo`.
 Como se prova: tests/test_compras_para_escolher.py.
 
-São cinco operações da função do banco:
+São sete operações da função do banco:
 1- pedido: o texto do pedido do processo (o que a secretaria escreveu em cada item, ou o título), o documento da vez, pela etapa, e o que já
    foi escolhido.
 2- candidatas: as 20 candidatas do juiz (Decisão 188), já sem as formas que não servem para a compra nova, com o que o cartão e a compra aberta mostram. Quem escolhe a primeira é o modelo barato, fora da
@@ -16,6 +16,9 @@ São cinco operações da função do banco:
 3- escolher: grava a escolha. Uma linha por escolha, sem apagar.
 4- modelo: a compra que o redator lê para um documento, ou o motivo de não haver.
 5- mostradas: as compras que estavam na tela quando ele escolheu, relidas pela chave, para o Trocar não buscar de novo.
+6- preparar e 7- cartoes: a mesma busca de `candidatas` partida em pedaços que correm ao mesmo tempo que outra coisa (24/12/2026). A tela pede `preparar`
+   enquanto o vetor do pedido é calculado, depois `candidatas` com o preparo e sem o cartão, e pede `cartoes` enquanto o modelo escolhe. O resultado é o
+   mesmo de `candidatas` sozinha.
 
 As três regras da Decisão 141, na conta de `_vigente`:
 - A escolha vale para a compra inteira (vale_para = compra). A mais nova vale.
@@ -26,6 +29,7 @@ As três regras da Decisão 141, na conta de `_vigente`:
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import unicodedata
@@ -33,6 +37,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
+from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
 
@@ -116,11 +121,18 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
     return {"situacao": "perguntar", "motivo": "falta_o_documento", "escolha": vigente, "tem_o_documento": False}
 
 
+@functools.lru_cache(maxsize=16384)
 def _objeto_corrido(texto: str | None) -> str:
     """As letras e os algarismos do objeto, sem a etiqueta do portal, acento, caixa, espaço nem pontuação."""
     limpo = base_de_leitura._ETIQUETA_DO_OBJETO.sub("", texto or "")
     sem_acento = "".join(c for c in unicodedata.normalize("NFKD", limpo) if not unicodedata.combining(c))
     return "".join(re.findall(r"[a-z0-9]", sem_acento.lower()))
+
+
+@functools.lru_cache(maxsize=16384)
+def _mesmo_objeto(x: str, y: str) -> bool:
+    """Os dois objetos corridos têm OBJETO_IGUAL das letras iguais e os mesmos algarismos, na mesma ordem."""
+    return bool(x) and re.findall(r"\d", x) == re.findall(r"\d", y) and (x == y or SequenceMatcher(None, x, y, autojunk=False).ratio() >= OBJETO_IGUAL)
 
 
 def _ano_do_processo(processo: str | None) -> str | None:
@@ -140,9 +152,7 @@ def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
     if any(a[k] != b[k] for k in ("cnpj_orgao", "modalidade_nome", "registro_preco")):
         return False
     anos = {_ano_do_processo(a["processo"]), _ano_do_processo(b["processo"])} - {None}
-    x, y = _objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"])
-    return (len(anos) < 2 and bool(x) and re.findall(r"\d", x) == re.findall(r"\d", y)
-            and (x == y or SequenceMatcher(None, x, y, autojunk=False).ratio() >= OBJETO_IGUAL))
+    return len(anos) < 2 and _mesmo_objeto(_objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"]))
 
 
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
@@ -181,21 +191,58 @@ def _nome_da_secretaria(unidade: str | None, dona: dict[str, Any] | None) -> str
     return SECRETARIA_NAO_INFORMADA if UNIDADE_SEM_SECRETARIA.fullmatch(plano_pdf.normalizar(unidade)) else unidade
 
 
-def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
-               secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
-    """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
-    para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
-    volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
-    SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183)."""
-    _tipo(tipo)
-    _forma(forma)
-    objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
+def _quem_pede(con: db.Conexao, usuario_id: int) -> acesso_do_piloto.Usuario:
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise EntradaInvalida("usuario fora do cadastro")
-    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA,
+    return usuario
+
+
+def preparar(con: db.Conexao, usuario_id: int, *, objeto: str, guardada: ComprasNaMemoria) -> dict[str, Any]:
+    """A parte de `candidatas` que não depende do vetor do pedido. A resposta volta inteira no campo `preparo` de `candidatas`."""
+    objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
+    _quem_pede(con, usuario_id)
+    return base_de_leitura.preparar_candidatas(con, objeto, guardada)
+
+
+def _preparo(preparo: Any) -> dict[str, Any] | None:
+    if preparo is not None and (not isinstance(preparo, dict) or set(preparo) != {"versao", "palavras"} or not isinstance(preparo["versao"], str)
+                                or not isinstance(preparo["palavras"], dict)
+                                or not all(isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n <= 1.000001 for n in preparo["palavras"].values())):
+        raise EntradaInvalida("preparo tem de ser a resposta de compras_para_escolher.preparar")
+    return preparo
+
+
+def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
+               secretaria: str | None = None, forma: str | None = None, preparo: dict[str, Any] | None = None, com_o_cartao: bool = True,
+               guardada: ComprasNaMemoria | None = None) -> dict[str, Any]:
+    """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
+    para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
+    volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
+    SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183). Sem `com_o_cartao` volta só o que o modelo lê."""
+    _tipo(tipo)
+    _forma(forma)
+    objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
+    if not isinstance(com_o_cartao, bool):
+        raise EntradaInvalida("com_o_cartao tem de ser verdadeiro ou falso")
+    usuario = _quem_pede(con, usuario_id)
+    lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo),
                                                    serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
-    return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria)}
+    return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista}
+
+
+def cartoes(con: db.Conexao, usuario_id: int, *, tipo: str, candidatas: Any, secretaria: str | None = None) -> dict[str, Any]:
+    """O cartão e a compra aberta das candidatas que a operação `candidatas` devolveu sem eles, na mesma ordem."""
+    _tipo(tipo)
+    usuario = _quem_pede(con, usuario_id)
+    if (not isinstance(candidatas, list) or len(candidatas) > CANDIDATAS_DA_PAGINA
+            or not all(isinstance(c, dict) and {"chave_compra", "objeto", "linhas_da_mesma_compra"} <= set(c) and isinstance(c["linhas_da_mesma_compra"], list)
+                       and c["chave_compra"] in c["linhas_da_mesma_compra"] for c in candidatas)):
+        raise EntradaInvalida("candidatas tem de ser a lista que compras_para_escolher.candidatas devolveu")
+    try:
+        return {"tipo": tipo, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, candidatas, tipo, secretaria)}
+    except KeyError:
+        raise EntradaInvalida("uma das candidatas nao esta na base") from None
 
 
 def _com_o_cartao(con: db.Conexao, prefeitura_id: int, lista: list[dict[str, Any]], tipo: str, secretaria: str | None) -> list[dict[str, Any]]:
@@ -238,9 +285,7 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
     _tipo(tipo)
     _forma(forma)
     vazia: dict[str, Any] = {"tipo": tipo, "compras": [], "sugerida": None}
-    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
-    if usuario is None:
-        raise EntradaInvalida("usuario fora do cadastro")
+    usuario = _quem_pede(con, usuario_id)
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         vigente = _vigente(v, processo_id, tipo)      # a regra de acesso por linha: a escolha do processo de outra secretaria não aparece
         if vigente is None or vigente["origem"] != CONTAGEM:

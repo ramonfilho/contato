@@ -47,6 +47,7 @@ from __future__ import annotations
 import base64
 import copy
 import csv
+import functools
 import hashlib
 import hmac
 import importlib
@@ -57,6 +58,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -188,14 +190,18 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, limite_da_parecida: int | None = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
-        vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s."""
+        vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
+        que adiantar_a_busca devolveu para este mesmo objeto. `limite_da_parecida` é só da medida, pela operação direta."""
         from contato import tela_compras_parecidas
-        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas,
-                                             vetor=(lambda _: (None, {})) if so_palavras else vetor_do_pedido,
-                                             secretaria=secretaria, forma=forma,
-                                             **({"prazo_s": tela_compras_parecidas.PRAZO_SO_PALAVRAS_S} if so_palavras else {}))
+        julgar = julgar_candidatas if limite_da_parecida is None else functools.partial(julgar_candidatas, limite=limite_da_parecida)
+        if so_palavras:
+            return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar, vetor=None, secretaria=secretaria,
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S)
+        adiantada = adiantada or adiantar_a_busca(objeto)
+        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar, vetor=lambda _: adiantada.result(),
+                                             secretaria=secretaria, forma=forma)
 
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
@@ -873,33 +879,57 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
     from contato import vetor_de_sentido
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
+    inicio = time.perf_counter()
+    levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}  # noqa: E731
     try:
         vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
-        return vetor_de_sentido.para_base64(vetor), dict(gasto)
+        return vetor_de_sentido.para_base64(vetor), {**gasto, **levou()}
     except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
-        return None, {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+        return None, {"erro": f"{type(erro).__name__}: {str(erro)[:200]}", **levou()}
 
 
-def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
+def _aquecer_o_modelo() -> None:
+    """Lê a chave e abre as conexões do modelo que escolhe enquanto o vetor e o banco trabalham. É só adiantamento: se falhar, a pergunta faz isso na hora dela."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if parametro and nuvem.na_lambda():
+        try:
+            juiz.aquecer(parametro)
+        except (juiz.ErroDoJuiz, OSError) as erro:
+            print(f"[tela-do-piloto] aquecer o modelo: {type(erro).__name__}", file=sys.stderr, flush=True)
+
+
+def adiantar_a_busca(objeto: str) -> Future:
+    """Começa a calcular o vetor do pedido e volta na hora. O resultado é o de vetor_do_pedido, para o tres_compras deste mesmo objeto."""
+    fila = ThreadPoolExecutor(2)
+    do_vetor = fila.submit(vetor_do_pedido, objeto)
+    fila.submit(_aquecer_o_modelo)
+    fila.shutdown(wait=False)
+    return do_vetor
+
+
+def julgar_candidatas(objeto: str, candidatas: list[dict], limite: int | None = None) -> dict:
     """O juiz da página das 3 compras: 3 respostas ao mesmo tempo, e vale a maioria (Decisão 182), com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
-    return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
+    return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro), limite=limite or juiz.LIMITE_DA_PARECIDA)
 
 
 def listar_tres(evento: dict, fonte: Fonte) -> dict:
-    """A operação direta compras_para_escolher.listar (usuario_id, tipo, objeto e, se quiser, secretaria e forma): as 3 que a página mostraria,
-    para a prova e a medida."""
+    """A operação direta compras_para_escolher.listar (usuario_id, tipo, objeto e, se quiser, secretaria, forma e limite_da_parecida): as 3 que a página
+    mostraria, para a prova e a medida. O limite_da_parecida (1, 2 ou 3) só existe aqui: a página usa sempre o LIMITE_DA_PARECIDA do juiz."""
+    from contato.juiz_da_base_de_leitura import LIMITES_DA_PARECIDA
     op, obrigatorios = "compras_para_escolher.listar", {"op", "usuario_id", "tipo", "objeto"}
-    if not obrigatorios <= set(evento) <= obrigatorios | {"secretaria", "forma"}:
-        return {"ok": False, "op": op, "erro": "EventoInvalido: recebe usuario_id, tipo, objeto e, se quiser, secretaria e forma"}
+    limite = evento.get("limite_da_parecida")
+    if not obrigatorios <= set(evento) <= obrigatorios | {"secretaria", "forma", "limite_da_parecida"} or not (limite is None or limite in LIMITES_DA_PARECIDA):
+        return {"ok": False, "op": op, "erro": "EventoInvalido: recebe usuario_id, tipo, objeto e, se quiser, secretaria, forma e limite_da_parecida"}
     try:
         return {"ok": True, "op": op, "resultado": fonte.tres_compras(evento["usuario_id"], evento["tipo"], evento["objeto"],
-                                                                      evento.get("secretaria"), evento.get("forma"))}
+                                                                      evento.get("secretaria"), evento.get("forma"), limite_da_parecida=limite)}
     except FonteIndisponivel as erro:
         return {"ok": False, "op": op, "erro": str(erro)[:300]}
 

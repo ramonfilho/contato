@@ -33,6 +33,10 @@ O que acontece:
    compra selecionada. Sem JavaScript, a página abre com um botão que faz a mesma busca.
 7- Trocar relê as compras que estavam na tela na hora da escolha, sem busca e sem modelo. Só Procurar de novo busca outra vez. Quando a mesma
    lista não pode ser repetida (a escolha é de outro órgão, ou uma das compras saiu da base) ou a leitura passa de PRAZO_DA_TROCA_S, a página busca como na primeira vez.
+8- O que não depende um do outro corre junto (24/12/2026), e a lista é a mesma de quando corria em fila. O vetor do pedido sai antes de a página ler o
+   processo. Enquanto ele é calculado, o banco prepara a parte da busca pelas palavras e deixa os vetores das compras na memória. Quando ele chega, o banco
+   compara com os dois vetores de cada compra numa passada só. Enquanto o modelo escolhe, o banco monta os cartões. As chamadas ao banco vão uma por vez,
+   porque o usuário dele tem teto de conexões.
 Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
 """
 from __future__ import annotations
@@ -67,6 +71,7 @@ PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026)
 PRAZO_SO_PALAVRAS_S = 5.0                # o pedido só pelas palavras sai aos 12 s da espera: sobram 3 s para o site e a rede antes dos 20 s
 PRAZO_DA_TROCA_S = 3.0                   # o Trocar relê as compras antes de a página abrir. Passando disso, ela abre com a espera e a busca
 PRAZO_MINIMO_DO_MODELO_S = 1.0
+PRAZO_DO_PREPARO_S = 8.0                 # a conexão do banco espera até 6 s quando o teto dele está cheio. Passando disso, a busca faz tudo numa chamada só
 # As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.
 FRASES_DA_ESPERA = (
     (0, "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."),
@@ -95,43 +100,65 @@ def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[
     return primeira + sorted(outras, key=lambda c: not c["mesma_secretaria"])
 
 
-def listar(chamar_banco: Callable[[str, dict], dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]],
+def _preparar(chamar_banco: Callable[..., dict], usuario_id: int, objeto: str) -> dict[str, Any] | None:
+    """A parte da busca que não depende do vetor do pedido. Quando ela falha, volta None, e a busca faz tudo numa chamada só, depois do vetor."""
+    try:
+        return chamar_banco("compras_para_escolher.preparar", {"usuario_id": usuario_id, "objeto": objeto}, leitura_s=PRAZO_DO_PREPARO_S)
+    except RuntimeError as erro:                 # a FonteIndisponivel da tela
+        if "palavra que a busca entenda" in str(erro):
+            raise
+        print(f"[tela-do-piloto] preparo da busca: {str(erro)[:200]}", file=sys.stderr, flush=True)
+        return None
+
+
+def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None,
            prazo_s: float | None = None) -> dict[str, Any]:
-    """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, e `julgar` é o juiz da base de leitura.
-    `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
+    """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
+    da base de leitura. `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
     Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "medida"}. A parecida vem
-    primeiro nas "compras", e só a mesma coisa vem em "sugerida"."""
+    primeiro nas "compras", e só a mesma coisa vem em "sugerida". Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
+    depois do vetor, e `ms_dos_cartoes` corre junto com `ms_do_modelo`."""
     from contato import juiz_da_base_de_leitura as juiz
-    inicio = time.perf_counter()
-    pronto, medida = vetor(objeto)
-    t_vetor = time.perf_counter()
-    candidatas = chamar_banco("compras_para_escolher.candidatas", {
-        "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}),
-        **({"secretaria": secretaria} if secretaria else {}), **({"forma": forma} if forma else {})})["candidatas"]
-    t_banco = time.perf_counter()
-    decisao: dict[str, Any] = {}
-    disse = "nenhuma"
-    if candidatas:
-        fila = ThreadPoolExecutor(1)      # o modelo que demora não segura a página além do prazo
-        try:
-            resposta = fila.submit(julgar, objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto_para_o_juiz"]}
-                                                    for n, c in enumerate(candidatas, 1)])
-            decisao = resposta.result(timeout=max(PRAZO_MINIMO_DO_MODELO_S, (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s) - (t_banco - inicio)))
-            disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
-        except juiz.ErroDoJuiz as erro:
-            disse = "falhou"
-            decisao = {"erro": str(erro)[:200]}
-        except TimeoutError:
-            disse = "falhou"
-            decisao = {"erro": "o modelo passou do prazo da pagina"}
-        finally:
-            fila.shutdown(wait=False)
-    fim = time.perf_counter()
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
-    return {"compras": as_tres(candidatas, decisao.get("escolha") or decisao.get("parecida")), "sugerida": decisao.get("escolha"), "modelo_disse": disse,
+    pronto, medida, preparo, decisao, disse = None, {}, None, {}, "nenhuma"
+    fila = ThreadPoolExecutor(2)          # o vetor e, depois, o modelo. O modelo que demora não segura a página além do prazo
+    inicio = t_preparo = time.perf_counter()
+    try:
+        if vetor is not None:
+            do_vetor = fila.submit(vetor, objeto)
+            preparo, t_preparo = _preparar(chamar_banco, usuario_id, objeto), time.perf_counter()
+            pronto, medida = do_vetor.result()
+        t_vetor = time.perf_counter()
+        candidatas = chamar_banco("compras_para_escolher.candidatas", {
+            "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}),
+            **({"preparo": preparo, "com_o_cartao": False} if preparo else {"secretaria": secretaria} if secretaria else {})})["candidatas"]
+        t_banco = t_cartoes = time.perf_counter()
+        if candidatas:
+            do_modelo = fila.submit(julgar, objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto" if preparo else "objeto_para_o_juiz"]}
+                                                     for n, c in enumerate(candidatas, 1)])
+            if preparo:
+                candidatas = chamar_banco("compras_para_escolher.cartoes", {"usuario_id": usuario_id, "tipo": tipo, "candidatas": candidatas,
+                                                                            **({"secretaria": secretaria} if secretaria else {})})["candidatas"]
+                t_cartoes = time.perf_counter()
+            ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
+            try:
+                decisao = do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))
+                disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
+            except juiz.ErroDoJuiz as erro:
+                disse, decisao = "falhou", {"erro": str(erro)[:200]}
+            except TimeoutError:
+                disse, decisao = "falhou", {"erro": "o modelo passou do prazo da pagina"}
+    finally:
+        fila.shutdown(wait=False)
+    fim = time.perf_counter()
+    # o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
+    do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
+    escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
+    return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
             "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
-                       "ms_do_vetor": ms(inicio, t_vetor), "ms_do_banco": ms(t_vetor, t_banco), "ms_do_modelo": ms(t_banco, fim),
+                       "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
+                       "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
                        **({"erro_do_vetor": medida["erro"]} if "erro" in medida else {}),
                        **({"erro_do_modelo": decisao["erro"]} if "erro" in decisao else {})}}
@@ -426,6 +453,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     conferido por quem chama. `tela` é o módulo contato.tela_do_piloto, que traz a resposta HTTP, o vetor e o juiz."""
     entrada = campos if metodo == "POST" else consulta
     numero, tipo, forma = entrada.get("processo", ""), entrada.get("tipo") or None, entrada.get("forma") or None
+    # o vetor do pedido não depende do processo: ele começa a ser calculado antes de o banco dizer se o processo existe e se a pessoa o vê
+    digitado, adiantada = " ".join(campos.get("texto", "").split())[:TAMANHO_DO_TEXTO], None
+    if campos.get("acao") == "buscar" and campos.get("so_palavras") != "1" and len(digitado) >= 3:
+        adiantada = tela.adiantar_a_busca(digitado)
     p = None
     if re.fullmatch(r"[1-9]\d{0,8}", numero) and (tipo is None or tipo in TIPOS) and (forma is None or forma in formas_do_documento.GRUPOS):
         p = fonte.pedido_para_escolher(usuario_id, int(numero), tipo, forma)
@@ -473,7 +504,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if len(pg.texto) < 3:
         return _recusa(tela, pg, so_a_lista, "Escreva o que você quer comprar.")
     try:
-        lista = fonte.tres_compras(usuario_id, pg.tipo, pg.texto, p["processo"]["secretaria"], forma, **({"so_palavras": True} if campos.get("so_palavras") == "1" else {}))
+        lista = fonte.tres_compras(usuario_id, pg.tipo, pg.texto, p["processo"]["secretaria"], forma, **({"so_palavras": True} if campos.get("so_palavras") == "1" else {}),
+                                   **({"adiantada": adiantada} if adiantada is not None and pg.texto == digitado else {}))
     except tela.FonteIndisponivel as falha:
         if "palavra que a busca entenda" not in str(falha):
             print(f"[tela-do-piloto] compras parecidas: a busca caiu: {str(falha)[:200]}", file=sys.stderr, flush=True)
