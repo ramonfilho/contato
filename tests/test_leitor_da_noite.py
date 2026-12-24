@@ -320,7 +320,7 @@ def test_o_terraform_liga_a_atualizacao_das_fontes_com_a_classificacao_pela_regr
         assert f'name = "{nome}"' in container
     assert "default     = false" in LEITURA_TF.split('variable "diario_do_tce_mg_bloqueado_sem_alarme"')[1].split("\n}\n")[0]
     assert 'default     = "regra_e_par"' in LEITURA_TF.split('variable "classificacao_das_decisoes"')[1].split("\n}\n")[0]
-    assert "default     = false" in LEITURA_TF.split('variable "aviso_de_norma_de_fora"')[1].split("\n}\n")[0]
+    assert "default     = true" in LEITURA_TF.split('variable "aviso_de_norma_de_fora"')[1].split("\n}\n")[0]
     assert "default     = true" in LEITURA_TF.split('variable "atualizacao_das_fontes_ligada"')[1].split("\n}\n")[0]
 
 

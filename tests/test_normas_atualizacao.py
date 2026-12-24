@@ -315,6 +315,53 @@ def test_norma_de_fora_so_avisa_com_a_chave_da_decisao_99(tmp_path):
     assert any(a.startswith("1 normas de fora citadas e fora da base: decreto 11462/2023") for a in ligado["aviso"])
 
 
+def _de_fora(rel: dict) -> list[str]:
+    return [a for a in rel["aviso"] if "normas de fora" in a]
+
+
+def test_norma_de_fora_avisa_uma_vez_so_e_a_citacao_nova_avisa(tmp_path):
+    """Decisão 214: a norma citada e não guardada não gera aviso em toda varredura."""
+    raiz = portfolio(tmp_path)
+    obs = OBS_10 + "<p>Regulamenta a Lei Federal nº 9.784, de 29 de janeiro de 1999</p>"
+
+    def varre(obs_10, hoje, **kw):
+        return na.varrer(raiz, cliente(paginas_do_portal(obs_10=obs_10)), hoje=hoje, **{"aviso_de_norma_de_fora": True, **kw})
+
+    assert _de_fora(varre(obs, "2026-12-22", aviso_de_norma_de_fora=False)) == []     # a chave desligada não anota nada
+    assert _de_fora(varre(obs, "2026-12-23", gravar=False))                           # o ensaio mostra e não anota
+    assert _de_fora(varre(obs, "2026-12-23")) == ["1 normas de fora citadas e fora da base: lei 9784/1999"]
+    segunda = varre(obs, "2027-01-22")
+    assert _de_fora(segunda) == [] and segunda["normas_de_fora_novas"] == []
+    assert any(c["numero"] == 9784 for c in segunda["citadas_fora_da_base"])          # ela continua na lista do banco
+    # a mesma lei escrita sem o ano e sem a esfera não é nova, e a lei que ninguém citava é
+    outra = obs + "<p>Conforme a Lei nº 9.784 e a Lei Federal nº 13.709, de 2018</p>"
+    assert _de_fora(varre(outra, "2027-02-21")) == ["1 normas de fora citadas e fora da base: lei 13709/2018"]
+    varre(outra, "2027-03-23", aviso_de_norma_de_fora=False)                          # desligar e religar não apaga a memória
+    assert _de_fora(varre(outra, "2027-04-22")) == []
+
+
+def test_varredura_bloqueada_nao_gasta_o_aviso_da_norma_de_fora(tmp_path):
+    raiz = portfolio(tmp_path)
+    obs = OBS_10 + "<p>Regulamenta a Lei Federal nº 9.784, de 29 de janeiro de 1999</p>"
+    paginas = paginas_do_portal(obs_10=obs)
+    na.varrer(raiz, cliente(paginas), hoje="2026-12-22")
+    parou = na.varrer(raiz, cliente(paginas, erro_em="/view/"), hoje="2026-12-23", aviso_de_norma_de_fora=True)
+    assert parou["bloqueio"] and parou["citadas_fora_da_base"] and _de_fora(parou) == []
+    assert _de_fora(na.varrer(raiz, cliente(paginas), hoje="2026-12-24", aviso_de_norma_de_fora=True))
+
+
+def test_as_9_federais_da_decisao_106_avisam_uma_vez_na_base_de_verdade():
+    """A base da semente cita as 9 normas federais que a Decisão 106 deixou "citada, não guardada". Depois do primeiro aviso, nenhuma
+    norma de fora dela é nova."""
+    from contato import atualizacao_da_noite
+    citadas = na.citadas_fora_da_base(atualizacao_da_noite.SEMENTE_DOS_DECRETOS)
+    novas = na.normas_de_fora_novas(citadas, [])
+    as_nove = {("lei", 9069, 1995), ("lei", 9784, 1999), ("lei", 12527, 2011), ("lei", 12846, 2013), ("lei", 13105, 2015),
+               ("lei", 13709, 2018), ("decreto-lei", 4657, 1942), ("decreto", 9830, 2019), ("decreto", 8660, 2016)}
+    assert as_nove <= {(c["tipo"], c["numero"], c["ano"]) for c in novas}
+    assert na.normas_de_fora_novas(citadas, novas) == []
+
+
 def test_registros_das_normas_traz_a_norma_inteira():
     registros = [{"norma": "decreto", "numero": 10, "ano": 2026, "artigo": "1"}, {"norma": "lei", "numero": 14133, "ano": 2021, "artigo": "1"},
                  {"norma": "decreto", "numero": 10, "ano": 2026, "artigo": "2"}]

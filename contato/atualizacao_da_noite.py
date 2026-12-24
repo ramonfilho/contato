@@ -12,7 +12,7 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
 - ATUALIZACAO_BALDE: o nome do balde do estado.
 - LEITOR_DA_NOITE_DECRETOS_AGORA=1: o botão dos decretos (o disparo à mão com o campo decretos), que varre sem esperar os 30 dias.
 - CLASSIFICACAO_DAS_DECISOES: desligada, regra ou regra_e_par (contato/classificador_das_decisoes.py, Decisões 101 e 120).
-- AVISO_DE_NORMA_DE_FORA=1: a norma citada fora da base que não é decreto de Contagem também avisa (Decisão 99, desligada).
+- AVISO_DE_NORMA_DE_FORA=1: a norma citada fora da base que não é decreto de Contagem também avisa, uma vez só (Decisão 214, ligada).
 - DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME=1: a recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do
   aviso, e a noite não sai com o código 3 por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 na prova de
   22/12/2026, e a Decisão 113 do Ramon (22/12/2026, às 16:33:11: "Sim, pode testar SP.") aprovou testar a região de São Paulo e tirar o
@@ -265,7 +265,7 @@ def atualiza_decretos(pedir: Pedir, raiz: Path, hoje: dt.date, *, botao: bool, c
              "bloqueio": rel["bloqueio"], "bloqueio_da_camara": rel["bloqueio_da_camara"], "registros": rel["registros"],
              "citadas_fora_da_base": len(rel["citadas_fora_da_base"]),
              "decretos_de_contagem_fora_da_base": sum(1 for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]),
-             "aviso": list(rel["aviso"]), "gravacao": None}
+             "normas_de_fora_novas": rel["normas_de_fora_novas"], "aviso": list(rel["aviso"]), "gravacao": None}
     if tocadas:
         arquivo = na._pasta_dos_decretos(raiz) / na.ARQUIVO_DOS_REGISTROS
         registros = [json.loads(x) for x in arquivo.read_text(encoding="utf-8").splitlines() if x.strip()]
