@@ -344,8 +344,11 @@ locals {
   # falhou às 05:15:06: às 05:16 o alarme já olhava das 05:01 em diante, e a falha não avisou ninguém. Com 4 janelas ele olha pelo menos 20
   # minutos, mais do que os 900 s que a função pode durar. Um erro só continua bastando para ligar, e ele prende o alarme uns 30 minutos.
   # O alarme da conferência de prorrogação (prorrogacao.tf) tem a mesma conta, e o tests/test_alarmes.py confere todos.
+  # A cópia das compras do dia pode durar 600 s, e o toque de 5 em 5 minutos (compras_toque.tf) chama a mesma função e grava um ponto com zero
+  # erro. Com 1 janela o alarme dela olhava só o ponto mais novo e perdia a falha que demora mais de uns 4 minutos.
   janelas_do_alarme_de_erro = {
     compras_catalogo = 4
+    compras_copia    = 4
     compras_leitor   = 4
     migracao         = 4
   }

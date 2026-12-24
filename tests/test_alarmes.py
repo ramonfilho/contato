@@ -209,10 +209,21 @@ DURACAO_FORA_DA_PASTA = {"var.funcao_banco": 15, "var.funcao_porta": 180}
 FOLGA_DA_METRICA_S = 120  # o fim da chamada, a métrica chegar e o alarme ser avaliado, de minuto em minuto
 
 
-def alcance_s(periodo: int, janelas: int) -> int:
+def alcance_s(periodo: int, janelas: int, tocada: bool) -> int:
     """Quanto tempo para trás o alarme enxerga. Com 1 janela a AWS olha 3 períodos (medido em 24/12/2026: o alarme de 5 minutos ligou pelo
-    ponto de 15 minutos antes e o perdeu no minuto seguinte). Com mais janelas conta só o que a AWS promete, período vezes janelas."""
-    return periodo * (3 if janelas == 1 else janelas)
+    ponto de 15 minutos antes e o perdeu no minuto seguinte). Com mais janelas conta só o que a AWS promete, período vezes janelas.
+    A função tocada de 5 em 5 minutos grava sempre um ponto novo com zero erro, e aí 1 janela vale 1 período só."""
+    return periodo * (3 if janelas == 1 and not tocada else janelas)
+
+
+def tocadas(tudo: str) -> set[str]:
+    """As funções que um relógio de 5 em 5 minutos chama, pelo nome do recurso."""
+    toques = re.search(r"toques_compras = \{(.+?)\n  \}", tudo, re.DOTALL).group(1)
+    achadas: set[str] = set()
+    for corpo in re.findall(r'resource "aws_scheduler_schedule" "\w+" \{(.+?)\n\}', tudo, re.DOTALL):
+        if re.search(r'schedule_expression\s*=\s*"rate\(5 minutes\)"', corpo):
+            achadas.update(re.findall(r"aws_lambda_function\.(\w+)", toques if "each.value.funcao" in corpo else corpo))
+    return achadas
 
 
 def alarmes_de_erro(textos: dict[str, str]) -> dict[str, tuple[int, int]]:
@@ -220,11 +231,15 @@ def alarmes_de_erro(textos: dict[str, str]) -> dict[str, tuple[int, int]]:
     tudo = "\n".join(textos.values())
     teto_do_laco = re.search(r"limite_laco_s\s*=\s*min\((\d+),", tudo)
     duracao: dict[str, int] = dict(DURACAO_FORA_DA_PASTA)
+    com_toque = tocadas(tudo)
     for recurso, corpo in re.findall(r'resource "aws_lambda_function" "(\w+)" \{(.+?)\n\}', tudo, re.DOTALL):
         tempo = re.search(r"\n\s+timeout\s*=\s*(\S+)", corpo)
         valor = tempo.group(1) if tempo else "3"  # sem timeout escrito a AWS usa 3 s
         segundos = int(teto_do_laco.group(1)) if valor == "local.limite_laco_s" else int(valor)
-        duracao[recurso] = duracao[re.search(r"function_name\s*=\s*(\S+)", corpo).group(1)] = segundos
+        nome_da_funcao = re.search(r"function_name\s*=\s*(\S+)", corpo).group(1)
+        duracao[recurso] = duracao[nome_da_funcao] = segundos
+        if recurso in com_toque:
+            com_toque.add(nome_da_funcao)
     mapa = re.search(r"janelas_do_alarme_de_erro = \{(.+?)\n  \}", tudo, re.DOTALL).group(1)
     janelas = {nome: int(n) for nome, n in re.findall(r"^\s+(\w+)\s*=\s*(\d+)", mapa, re.MULTILINE)}
     bloco = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", tudo, re.DOTALL).group(1)
@@ -237,10 +252,10 @@ def alarmes_de_erro(textos: dict[str, str]) -> dict[str, tuple[int, int]]:
             entradas = re.findall(r"^\s+(\w+)\s*=\s*\{ funcao = ([\w.]+)", bloco, re.MULTILINE)
             assert len(entradas) == bloco.count("funcao = ") and set(janelas) <= {chave for chave, _ in entradas}
             for chave, funcao in entradas:
-                achados[f"{nome}[{chave}]"] = (alcance_s(periodo, janelas.get(chave, 1)), duracao[funcao])
+                achados[f"{nome}[{chave}]"] = (alcance_s(periodo, janelas.get(chave, 1), funcao in com_toque), duracao[funcao])
         else:
             recurso = re.search(r"FunctionName\s*=\s*aws_lambda_function\.(\w+)", corpo).group(1)
-            achados[nome] = (alcance_s(periodo, numero(corpo, "evaluation_periods")), duracao[recurso])
+            achados[nome] = (alcance_s(periodo, numero(corpo, "evaluation_periods"), recurso in com_toque), duracao[recurso])
     return achados
 
 
@@ -282,8 +297,13 @@ resource "aws_cloudwatch_metric_alarm" "nova_com_erro" {
 """
     assert curtos(textos) == {"nova_com_erro"}
     del textos["novo.tf"]
-    textos["alerta.tf"] = re.sub(r"\n    migracao +=\s*4", "", textos["alerta.tf"])
+    alerta = textos["alerta.tf"]
+    textos["alerta.tf"] = re.sub(r"\n    migracao +=\s*4", "", alerta)
     assert curtos(textos) == {"funcao_com_erro[migracao]"}
+    # a cópia das compras do dia dura até 600 s e divide a função com o toque de 5 em 5 minutos: o valor antigo, 1 janela, é apontado
+    assert {"compras_copia", "compras_tela", "compras_banco", "compras_edital_de_fora"} == tocadas("\n".join(textos.values()))
+    textos["alerta.tf"] = re.sub(r"\n    compras_copia +=\s*4", "", alerta)
+    assert textos["alerta.tf"] != alerta and curtos(textos) == {"funcao_com_erro[compras_copia]"}
 
 
 def test_a_conexao_recusada_do_banco_do_piloto_acende_o_alarme_pelo_registro_da_funcao():
