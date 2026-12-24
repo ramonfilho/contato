@@ -80,7 +80,7 @@ _TERMO = re.compile(r"^(?:termo de referencia|projeto basico)\b")
 _ESTUDO = re.compile(r"^estudo tecnico preliminar\b")
 _MINUTA = re.compile(r"^(?:minuta\s+(?:d[eoa]s?\s+)?(?:termo\s+de\s+)?(?:contrat|credenciament)\w*|minuta\s+contrato|contrato administrativo\s*n)")
 _ATA = re.compile(r"^(?:minuta (?:d[ea]s? )?)?ata de registro de precos?\b")
-_APENSO = re.compile(r"^apenso\s+(?:(?:d[oa]|ao?)\s+)?(?:termo de referencia|projeto basico)\s*[-–—]\s*(?P<resto>estudo tecnico preliminar\b.*)$")
+_APENSO = re.compile(r"^apenso\s+(?:(?:d[oa]|ao?)\s+)?(?:termo de referencia|projeto basico)\s*[-–\u2014]\s*(?P<resto>estudo tecnico preliminar\b.*)$")
 _FRASE_DE_ABERTURA = re.compile(r"^(?:o )?presente (?P<quem>estudo tecnico preliminar|termo de referencia|projeto basico)\b")
 _EDITAL = re.compile(r"^(?:edital\b|minuta do edital\b|aviso (?:de )?(?:dispensa|contratacao direta|licitacao|edital)\b|processo licitatorio\b|processo de dispensa\b|"
                      r"(?:pregao|concorrencia|dispensa|inexigibilidade|credenciamento|leilao)\b.*\b(?:n[uo]mero|n[o°º.]|\d))")
@@ -192,8 +192,8 @@ def _tipo_do_titulo_do_anexo(resto: str) -> str:
     return ANEXO
 
 
-_ANEXO_NO_MEIO = re.compile(rf"\bANEXO\s*(?P<num>{_NUMERAL_MAIUSCULO})(?![A-Z\d])\s*[-–—:]\s*(?=\S)")
-_COMECO_DA_PRIMEIRA_SECAO = re.compile(r"\s+1\s*(?:[.)–—-]|\.\s*1\b)\s*.*$")
+_ANEXO_NO_MEIO = re.compile(rf"\bANEXO\s*(?P<num>{_NUMERAL_MAIUSCULO})(?![A-Z\d])\s*[-–\u2014:]\s*(?=\S)")
+_COMECO_DA_PRIMEIRA_SECAO = re.compile(r"\s+1\s*(?:[.)–\u2014-]|\.\s*1\b)\s*.*$")
 VIZINHANCA_DA_LISTA = 120        # letras depois de "ANEXO I - TÍTULO" em que outro anexo citado diz que é lista
 MAXIMO_DE_PALAVRAS_DO_TITULO = 12
 MAXIMO_DE_PALAVRAS_COM_PONTO_FINAL = 5
@@ -372,7 +372,7 @@ def _e_pagina_de_indice(linhas: list[str]) -> bool:
 
 
 # A abertura de um termo, de um estudo ou de um edital: a seção 1 ou, sem número, a palavra que a nomeia.
-_SECAO_NUMERADA = re.compile(r"^(?:(?P<numero>\d{1,2}(?!\.\d{3})(?:(?:\s*\.\s*\d{1,2})+\b|(?=\s*[.)–—-])))|(?P<solto>\d{1,2})\s+[A-ZÀ-Ý]{4,}|(?P<romano>[IVX]{1,4})\s*[.)–—-]\s)")
+_SECAO_NUMERADA = re.compile(r"^(?:(?P<numero>\d{1,2}(?!\.\d{3})(?:(?:\s*\.\s*\d{1,2})+\b|(?=\s*[.)–\u2014-])))|(?P<solto>\d{1,2})\s+[A-ZÀ-Ý]{4,}|(?P<romano>[IVX]{1,4})\s*[.)–\u2014-]\s)")
 _A_PRIMEIRA = re.compile(r"0?1(?:\s*\.\s*0?[01])*")   # 1, 1.1, 1.1.1: o 1.4.5 já é o meio da seção 1
 _PALAVRA_DE_ABERTURA = re.compile(r"(?:objeto|introducao|informacoes (?:basicas|gerais)|condicoes gerais da contratacao)\b")
 LETRAS_DE_UM_SUBTITULO = 60
@@ -395,7 +395,7 @@ def _abre_na_secao_1(linhas: list[str]) -> bool | None:
     return None
 
 
-_ABERTURA_DE_DOCUMENTO = re.compile(r"\b1\s*[.)–—-]?\s*(?:d[aeo]s? |identificacao |definicao |descricao )*(?:objeto|condicoes gerais|introducao|identificacao|informacoes)\b")
+_ABERTURA_DE_DOCUMENTO = re.compile(r"\b1\s*[.)–\u2014-]?\s*(?:d[aeo]s? |identificacao |definicao |descricao )*(?:objeto|condicoes gerais|introducao|identificacao|informacoes)\b")
 
 
 def _abre_como_documento(linhas: list[str]) -> bool:
@@ -526,7 +526,7 @@ MINIMO_DE_ASSUNTOS = 7
 _MARCA_DO_FORMULARIO = re.compile(r"\bunidade (?:solicitante|requisitante)\b|\bidentificacao d[oa] (?:termo|estudo|area)\b|^(?:tr|etp|dfd) n")
 TIPOS_COM_CORPO = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ATA_DE_REGISTRO_DE_PRECOS)   # o anexo pode ter três linhas
 _PRIMEIRO_NUMERAL = ("i", "l", "|", "1", "unico")   # o "ANEXO I" dentro do termo, do estudo ou da minuta é o anexo dela mesma ("l" e "|" são o I da leitura por imagem)
-_ESTUDO_ANEXO_AO_TERMO = re.compile(r"termo de referencia\s*[-–—]\s*estudo tecnico preliminar")
+_ESTUDO_ANEXO_AO_TERMO = re.compile(r"termo de referencia\s*[-–\u2014]\s*estudo tecnico preliminar")
 
 
 @dataclass(frozen=True)
