@@ -943,6 +943,24 @@ def test_a_conta_acusa_a_compra_que_nao_veio_e_a_passada_seguinte_a_le(tmp_path)
     assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
 
 
+def test_a_passada_em_que_o_total_subiu_nao_fecha_o_dia_sozinha(tmp_path):
+    # Com compra entrando e saindo do meio da lista durante a leitura, a conta pode bater por acaso com uma compra sem ler.
+    for caso in range(80):
+        sorteio, armazem = random.Random(caso), arm.ArmazemPasta(tmp_path / str(caso))
+
+        def mexe(fonte: FonteFalsa) -> None:
+            if len(fonte.urls) < 25 and sorteio.random() < 0.8:
+                lugar = sorteio.randrange(len(fonte.itens))
+                if sorteio.random() < 0.5:
+                    fonte.itens.insert(lugar, {**fonte.itens[lugar], "numeroControlePNCP": f"{9000 + len(fonte.urls)}-1-000001/2026"})
+                else:
+                    fonte.itens.pop(lugar)
+
+        fonte = FonteQueAnda([compra(n) for n in range(1000)], mexe)
+        assert _manhas_ate_fechar(fonte, armazem) <= 3
+        assert _faltam(fonte, _do_bruto(tmp_path / str(caso)), "dataAtualizacaoGlobal") == [], f"caso {caso}"
+
+
 def test_das_10h_em_diante_o_dia_aberto_e_erro_com_a_falta_e_o_motivo_e_o_que_sai_da_janela_tambem(tmp_path):
     fonte, armazem = FonteQueRepete([compra(n) for n in range(230)], pagina=3, vezes=99), arm.ArmazemPasta(tmp_path)
 

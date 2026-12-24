@@ -294,6 +294,23 @@ def test_achado_a7_o_contrato_excluido_durante_a_leitura_nao_deixa_outro_fora_do
     assert len(rodadas) <= 2 and laco.completo(memoria.leituras[("pncp", "contrato", DIA)])
 
 
+def test_o_contrato_que_entra_no_meio_da_lista_ja_lida_e_achado_na_leitura_seguinte(tmp_path):
+    # Um contrato já lido sai, e outro entra na parte já lida. O total volta ao que era, e a conta bateria sem o que entrou.
+    def mexe(fonte: FonteFalsa) -> None:
+        if len(fonte.urls) == 2 and len(fonte.itens) == 2100:
+            fonte.itens.pop(3)
+        elif len(fonte.urls) == 5 and len(fonte.itens) == 2099:
+            fonte.itens.insert(10, contrato(7000))
+
+    fonte = FonteQueAnda([contrato(n) for n in range(2100)], mexe)
+    memoria, rodadas = _le_ate_completar(fonte, tmp_path)
+    if len(rodadas) == 1:  # o registro já dava o dia por completo, e quem o traz de volta é a conta da leitura
+        marcar_contratos_completos(memoria, AGORA + timedelta(hours=25), DIA)
+        cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=40)
+        ler_contratos(cfg, fonte, *pecas(tmp_path), AGORA + timedelta(hours=25), memoria)
+    assert _fora_do_banco(fonte, memoria) == []
+
+
 def test_a_conta_e_a_da_leitura_e_o_contrato_a_mais_no_banco_nao_esconde_o_que_nao_veio(tmp_path):
     # O banco tem um contrato que o órgão excluiu do Portal, e na leitura do dia outro não veio. O banco fica com 1.200 de 1.200.
     fonte, (armazem, publicador), memoria = FonteQueRepete([contrato(n) for n in range(1200)], pagina=2), pecas(tmp_path), leitor.BancoMemoria()
