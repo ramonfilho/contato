@@ -12,13 +12,23 @@ from __future__ import annotations
 import os
 import sys
 
+from carga_mapa import rodada
 from contato import catalogo_federal_nuvem
 from contato.lambdas import falha, ok, operacao
+from contato.nova_tentativa import registro_na_captacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo.carregar",)
 
 
+def _linhas(resposta: dict) -> tuple[int, int]:
+    """Lidas são as linhas do arquivo da fonte, e gravadas os itens novos, alterados e os que a fonte deixou de trazer."""
+    tipos = [t for t in resposta["resultado"].values() if isinstance(t, dict)]
+    return (sum(rodada.soma(t, "linhas_no_arquivo") for t in tipos),
+            sum(rodada.soma(t, "novos", "alterados", "fora_do_arquivo") for t in tipos))
+
+
+@rodada.registrada("carga-mapa-compras-catalogo", _linhas, registro_na_captacao)
 def handler(evento: object = None, contexto: object = None) -> dict:
     op = evento.get("op") if isinstance(evento, dict) else None
     try:

@@ -300,6 +300,7 @@ VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:0
 - **O batimento sai daqui:** a visão `heartbeat` calcula a última rodada boa, a última falha e as falhas seguidas destas linhas. Não existe tabela de batimento separada.
 - **A instância não se repete aqui:** ela mora uma vez em `identidade_do_banco_e_ponto_de_parada_de_cada_fonte`.
 - **Escreve:** `contato/jobs/base.py`, em toda rodada (hoje: grava `rodando` antes do corpo e `ok` ou `falhou` depois). O gateway de modelo (4.6) grava tokens e custo.
+- **As funções da nuvem:** desde 23/12/2026 as operações `runs.abrir` e `runs.fechar` da função do banco gravam a rodada de cada função agendada (`carga_mapa/rodada.py`). A linha `rodando` há mais do dobro do tempo máximo do programa vira `falhou` na abertura seguinte de qualquer rodada.
 - **Lê:** a visão `heartbeat` e a cobrança mensal por cliente (F.4).
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -320,6 +321,9 @@ VALUES (3, NULL, 2, 'instagram', 'bruno.modelo', 'tse_2024', '2026-10-23T08:20:0
 | `lote` | INTEGER | 1 quando a chamada foi pelo lote (Batch API) | `0` | `0` ou `1` |
 | `custo_usd` | REAL | O custo da rodada em dólares | `0.004` | 0 ou mais |
 | `erro` | TEXT | O traceback inteiro quando falhou | `Traceback (most recent call last): ...` | texto ou nulo |
+| `lidas` | INTEGER | Quantas linhas a rodada leu da fonte dela | `2437` | 0 ou mais, nulo quando o programa não conta |
+| `gravadas` | INTEGER | Quantas linhas a rodada gravou ou mudou | `12` | 0 ou mais, nulo quando o programa não conta |
+| `tentativas` | INTEGER | O maior número de vezes que uma chamada da rodada foi feita | `2` | 1 (nada foi repetido) a 4, nulo nas linhas de antes de 23/12/2026 |
 
 ```sql
 INSERT INTO historico_de_execucao_dos_programas_com_custo_e_erro (id, job, run_id, versao, inicio, fim, estado, itens, modelo, tokens_entrada, tokens_saida,

@@ -81,7 +81,7 @@ def test_cliente_espera_3_segundos_entre_pedidos_e_tenta_de_novo_no_429():
     pagina = cliente.pagina("publicacao", DIA, 8, 1)
     assert (pagina.total_paginas, pagina.total_registros, len(pagina.itens)) == (2, 60, 50)
     assert cliente.pedidos == 2
-    assert dormidas[0] == 6.0  # a espera crescente depois do 429
+    assert dormidas[0] == 2.0  # a primeira pausa da regra única (item 0.1.18)
     assert 2.9 < dormidas[1] <= 3.0  # o intervalo entre o primeiro e o segundo pedido
     cliente.pagina("publicacao", DIA, 8, 2)
     assert 2.9 < dormidas[2] <= 3.0
@@ -98,14 +98,14 @@ def test_cliente_204_vira_pagina_vazia_e_400_nao_repete():
     assert len(fonte.urls) == 1
 
 
-def test_cliente_desiste_depois_de_3_quedas():
+def test_cliente_desiste_depois_de_3_repeticoes():
     def cai(url: str) -> tuple[int, bytes]:
         raise ConnectionResetError("reset")
 
     cliente = pncp.Cliente(buscar=cai, dormir=lambda s: None, relogio=lambda: 0.0)
     with pytest.raises(pncp.FonteFora, match="ConnectionResetError"):
         cliente.pagina("publicacao", DIA, 8, 1)
-    assert cliente.pedidos == 3
+    assert cliente.pedidos == 4  # a chamada e as 3 repetições (item 0.1.18)
 
 
 # ---------- o cursor ----------
@@ -309,7 +309,7 @@ def test_pncp_fora_nao_mexe_no_cursor_e_vira_erro(tmp_path):
     laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
     antes = armazem.ler("estado/pncp_publicacao_8.json")
     fonte.itens += [compra(n) for n in range(10, 20)]
-    fonte.falhas = [500, 500, 500]
+    fonte.falhas = [500] * 4
     resultado = laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
     assert resultado["modalidades"] == [] and "HTTP 500" in resultado["erros"][0]
     assert armazem.ler("estado/pncp_publicacao_8.json") == antes
@@ -1078,12 +1078,12 @@ def test_hora_do_pncp_ganha_o_fuso_e_hora_ruim_fica_nula():
     assert compra_laco._hora("31/12/2026") is None and compra_laco._hora(None) is None
 
 
-def test_a_funcao_do_banco_que_estoura_o_tempo_ganha_duas_chamadas_a_mais():
+def test_a_funcao_do_banco_que_estoura_o_tempo_ganha_tres_chamadas_a_mais():
     # 10/12/2026, 06:08: a carga diária das Câmaras segurou a trava de escrita do banco por mais de 15 s, a função do
     # banco morreu no limite de tempo e o robô de histórico terminou com "recusou publicacoes.gravar: None".
+    # Desde 23/12/2026 (item 0.1.18) a regra é a de carga_mapa/rodada.py: 3 repetições, com 2, 4 e 8 s.
     import io
 
-    from carga_mapa import compra as compra_laco
     from carga_mapa import publicacao as publicacao_laco
 
     estouro = (b'{"errorMessage": "2026-12-10T09:08:30.394Z b712d34f Task timed out after 15.00 seconds", '
@@ -1107,14 +1107,19 @@ def test_a_funcao_do_banco_que_estoura_o_tempo_ganha_duas_chamadas_a_mais():
     cliente = Cliente([estouro, ok])
     banco = publicacao_laco.BancoLambda(cliente, "contato-venda-banco", dormir=pausas.append)
     assert banco.gravar_publicacoes([linha]) == 1
-    assert cliente.pedidos == ["publicacoes.gravar"] * 2 and pausas == [compra_laco.PAUSA_BANCO_S]
-    # três estouros seguidos viram erro, com o texto que a AWS escreveu no lugar do None
-    cliente = Cliente([estouro] * 3)
+    assert cliente.pedidos == ["publicacoes.gravar"] * 2 and pausas == [2.0]
+    pausas.clear()
+    # quatro estouros seguidos viram erro, com o texto que a AWS escreveu no lugar do None
+    cliente = Cliente([estouro] * 4)
     banco = publicacao_laco.BancoLambda(cliente, "contato-venda-banco", dormir=pausas.append)
     with pytest.raises(publicacao_laco.PublicacaoNaoGravada, match="Task timed out after 15.00 seconds"):
         banco.gravar_publicacoes([linha])
-    assert len(cliente.pedidos) == compra_laco.TENTATIVAS_BANCO == 3
-    # a recusa com resposta (pedido malformado, erro do banco) não ganha chamada nova
+    assert len(cliente.pedidos) == 4 and pausas == [2.0, 4.0, 8.0]
+    # a consulta que o banco cancelou por tempo volta como resposta, e também é repetida
+    cancelada = b'{"ok": false, "op": "publicacoes.gravar", "erro": "QueryCanceled: canceling statement due to statement timeout"}'
+    cliente = Cliente([cancelada, ok])
+    assert publicacao_laco.BancoLambda(cliente, "contato-venda-banco", dormir=pausas.append).gravar_publicacoes([linha]) == 1
+    # a recusa por outro motivo (pedido malformado, regra do banco) não ganha chamada nova
     recusa = b'{"ok": false, "op": "publicacoes.gravar", "erro": "EventoInvalido: campo desconhecido"}'
     cliente = Cliente([recusa, ok])
     banco = publicacao_laco.BancoLambda(cliente, "contato-venda-banco", dormir=pausas.append)

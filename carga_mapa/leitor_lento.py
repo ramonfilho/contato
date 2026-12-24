@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from carga_mapa import armazem as arm
-from carga_mapa import compra, evento, laco, pncp, publicacao, vez
+from carga_mapa import compra, evento, laco, pncp, publicacao, rodada, vez
 
 CHAVE_DO_ESTADO = "estado/pncp_leitor_lento_contratos.json"
 PRIMEIRO_DIA = date(2022, 1, 1)
@@ -236,7 +236,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
     de, ate = date.fromisoformat(estado["de"]), date.fromisoformat(estado["ate"])
     proximo = date.fromisoformat(estado["proximo"])
     resumo = {"leitor_lento": publicacao.LISTA_CONTRATOS, "ligado": opcoes.ligado, "dias_lidos": 0, "paginas": 0,
-              "publicacoes": 0, "recusas": 0, "parou_por": None, "erros": []}
+              "contratos_lidos": 0, "publicacoes": 0, "recusas": 0, "parou_por": None, "erros": []}
     descansa_ate = laco._momento(estado.get("descansa_ate")) if estado.get("descansa_ate") else None
 
     def pode_seguir() -> bool:
@@ -269,6 +269,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
             resumo["parou_por"] = str(erro)
             break
         resumo["paginas"] += lido["paginas"]
+        resumo["contratos_lidos"] += len(lido["novos"])
         if lido["total"] is None:
             resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()}, que já tinha contrato lido"
             break
@@ -329,6 +330,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
     return resumo
 
 
+@rodada.registrada("carga-mapa-leitor-lento-contratos", lambda r: (r["contratos_lidos"], r["contratos_gravados"]))
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda do leitor lento, chamada pelo relógio dele uma vez por hora (terraform/leitor_lento.tf)."""
     import boto3  # só existe na nuvem e na imagem
@@ -356,5 +358,5 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     if resultado["erros"]:
         print(json.dumps({"leitor_lento": publicacao.LISTA_CONTRATOS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)
-        raise RuntimeError("; ".join(resultado["erros"]))
+        raise rodada.com_contagens(RuntimeError("; ".join(resultado["erros"])), resultado)
     return resultado

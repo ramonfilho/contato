@@ -21,13 +21,33 @@ import os
 import sys
 import time
 
+from carga_mapa import rodada
 from contato import compras_leitor, config
 from contato.lambdas import EventoInvalido, falha, ok, operacao
+from contato.nova_tentativa import registro_na_captacao
 
 INSTANCIA = "compras"
 NOME_DA_TRAVA = "leitor"
 
 
+def _programa(evento: object) -> str | None:
+    """O nome da rodada leva a operação, porque três relógios chamam esta função. Operação que não existe não vira rodada."""
+    op = evento.get("op") if isinstance(evento, dict) else None
+    return f"carga-mapa-compras-leitor {op}" if op in compras_leitor.OPERACOES else None
+
+
+def _linhas(resposta: dict) -> tuple[int | None, int | None]:
+    """As linhas de cada operação que tem relógio: os pagamentos e a rotina do plano. As operações chamadas à mão ficam sem contagem."""
+    r = resposta.get("resultado", resposta)
+    if "meses" in r:
+        return r["linhas_lidas"], sum(rodada.soma(m, "novos", "mudados", "zerados") for m in r["meses"])
+    if "planos" in r:
+        return (sum(rodada.soma(p, "itens_lidos") for p in r["planos"]),
+                sum(rodada.soma(p, "novos", "alterados", "retirados", "completados") for p in r["planos"]))
+    return None, None
+
+
+@rodada.registrada(_programa, _linhas, registro_na_captacao)
 def handler(evento: object, contexto: object = None) -> dict:
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
@@ -61,9 +81,9 @@ def handler(evento: object, contexto: object = None) -> dict:
                 motivo = " | ".join(resultado["pendentes"])
                 print(f"[compras-leitor] pagamentos.ler, o que faltou: {motivo}", file=sys.stderr, flush=True)
                 if "desde" not in argumentos or resultado.get("com_alarme"):
-                    raise RuntimeError(f"a leitura dos pagamentos ficou pela metade ou recusou linha: {motivo}")
+                    raise rodada.com_contagens(RuntimeError(f"a leitura dos pagamentos ficou pela metade ou recusou linha: {motivo}"), resultado)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)
         print(f"[compras-leitor] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
-        raise RuntimeError(resposta["erro"]) from None
+        raise rodada.com_contagens(RuntimeError(resposta["erro"]), getattr(erro, "resultado_da_rodada", None)) from None
