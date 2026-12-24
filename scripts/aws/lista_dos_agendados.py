@@ -9,8 +9,9 @@ O que acontece: um leitor pequeno do HCL (a linguagem do Terraform) faz as conta
 ${}, for, jsonencode e templatefile. O que só a nuvem sabe (um ARN, o número da conta) fica com o próprio nome. O que ele não sabe ler levanta
 NaoSeiLer com o nome do recurso: o teste reprova a PR, e a montagem do pacote para, em vez de um programa ficar de fora calado.
 Saída: uma lista em JSON, um item por relógio, na ordem do nome. Todo item tem nome, recurso (o endereço no Terraform), descricao, horario, fuso e
-ligado (falso no relógio que uma variável do Terraform desliga). O relógio de função tem também funcao e evento, o de contêiner tem conteiner, e o fluxo tem chama (as funções e os programas que ele
-começa) e sem_esperar (os que ele sobe sem esperar o fim).
+ligado (falso no relógio que uma variável do Terraform desliga). O relógio de função tem também funcao e evento, e paradas quando a função tem uma
+variável de ambiente com o nome acabado em HORAS_PARADAS (as horas de Brasília em que ela para de propósito). O de contêiner tem conteiner. O fluxo
+tem chama (as funções e os programas que ele começa) e sem_esperar (os que ele sobe sem esperar o fim).
 Quem chama: scripts/aws/montar_pacote_lambda.sh compras, que põe a lista no pacote como contato/agendados.json, e os testes.
 Como se prova: tests/test_lista_dos_agendados.py.
 
@@ -477,11 +478,29 @@ def _relogio(nuvem: Declaracao, bloco: Bloco, escopo: dict) -> dict:
     alvo = bloco.dentro("target")
     arn = nuvem.atributo(alvo, "arn", escopo)
     if ":function:" in arn:
-        return {**item, "funcao": arn.split(":")[-1], "evento": json.loads(nuvem.atributo(alvo, "input", escopo, "{}"))}
+        funcao = arn.split(":")[-1]
+        return {**item, "funcao": funcao, "evento": json.loads(nuvem.atributo(alvo, "input", escopo, "{}")), **_horas_paradas(nuvem, funcao)}
     if arn.startswith("aws_ecs_cluster."):
         tarefa = nuvem.atributo(alvo.dentro("ecs_parameters"), "task_definition_arn", escopo)
         return {**item, "conteiner": tarefa.split("/")[-1]}
     raise NaoSeiLer(f"ele chama {arn}, e a conferência não sabe achar a rodada desse tipo de alvo")
+
+
+def _horas_paradas(nuvem: Declaracao, funcao: str) -> dict:
+    """{"paradas": [6, 12]} na função que não trabalha das 6 às 12 de Brasília. A rodada dessas horas sai certa sem fazer nada."""
+    for bloco in nuvem.do_tipo("aws_lambda_function"):
+        ambiente = next((b.atributos.get("variables", []) for b in bloco.blocos if b.tipo == "environment"), [])
+        nome = next((p.valor for p in ambiente if p.tipo == "nome" and p.valor.endswith("HORAS_PARADAS")), None)
+        if nome is None or nuvem.atributo(bloco, "function_name", {"count": {"index": 0}}) != funcao:
+            continue
+        horas = nuvem.conta(ambiente)[nome].strip()
+        if not horas:   # vazio é a função que não para
+            return {}
+        de, ate = map(int, horas.split("-")) if re.fullmatch(r"\d+-\d+", horas) else (0, 0)
+        if not 0 <= de < ate <= 24 or ate - de == 24:
+            raise NaoSeiLer(f"não sei ler as horas paradas {horas!r} de {nome}")
+        return {"paradas": [de, ate]}
+    return {}
 
 
 def _programas_do_comando(comando: list[str]) -> list[str]:
@@ -490,11 +509,12 @@ def _programas_do_comando(comando: list[str]) -> list[str]:
 
     programas = []
     for modulo, fonte in _CHAMA_PYTHON.findall(" ".join(comando)):
-        if modulo == "carga_mapa.fontes":
-            chamados = [c[2] for c in fontes.comandos(fonte, "", date.today(), ("MG",))] if fonte in fontes.FONTES else []
-            programas += [m for m in chamados if m.startswith("contato.jobs.")]
-        else:
+        if modulo != "carga_mapa.fontes":
             programas.append(modulo)
+        elif fonte in fontes.NO_REGISTRO:   # a varredura inteira tem uma linha, certa só quando nenhum comando dela falhou
+            programas.append(fontes.NO_REGISTRO[fonte])
+        elif fonte in fontes.FONTES:
+            programas += [c[2] for c in fontes.comandos(fonte, "", date.today(), ("MG",)) if c[2].startswith("contato.jobs.")]
     return [programa.rsplit(".", 1)[-1] for programa in dict.fromkeys(programas)]
 
 

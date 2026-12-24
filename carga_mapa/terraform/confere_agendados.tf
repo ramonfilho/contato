@@ -8,9 +8,11 @@
 # consulta.ler), ou na métrica da AWS quando ele não grava rodada, e compara com a hora em que ele devia ter rodado (contato/agendados.py).
 # Saída: um e-mail pelo tópico do alerta (alerta.tf) e uma linha de log por conferência. Nada é gravado em banco nenhum.
 # Por que 12:10: é a primeira hora em que tudo da madrugada e da manhã já acabou. A última chamada da manhã é a da reserva das 11:40, que pode
-# durar 15 minutos, e a carga das 06:00 tem até as 12:00 pelo tempo máximo dela. O catálogo das 14:00 de sábado e domingo é visto no dia seguinte.
-# A permissão é só de leitura e de envio ao tópico. O IAM não separa as operações da função do banco da captação: esta só pede a consulta.ler,
-# que roda numa transação só de leitura.
+# durar 15 minutos, e a carga das 06:00 tem até as 12:00 pelo tempo máximo dela. No dia 16 a parte do TSE da carga mensal pode ir até as 13:00, e
+# a que ainda estiver rodando às 12:10 é julgada no dia seguinte. A chamada das 14:00 do catálogo, no domingo, é vista na segunda. A das 14:00 de
+# sábado não é vista, porque no domingo às 12:10 já vale a das 08:00 de domingo.
+# A permissão é só de leitura e de envio ao tópico. O IAM não separa as operações da função do banco da captação: o código desta recusa todas
+# menos a consulta.ler, que roda numa transação só de leitura.
 # Custo: os dois alarmes daqui, US$ 0,20 por mês. A função roda uns 30 s por dia e fica na faixa gratuita, e as métricas lidas custam menos de
 # US$ 0,01 por mês (US$ 0,01 a cada mil métricas pedidas).
 

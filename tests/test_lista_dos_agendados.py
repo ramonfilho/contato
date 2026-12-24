@@ -124,7 +124,7 @@ def test_as_contas_do_terraform_dao_o_que_a_nuvem_mostra(lista):
     assert (diario["horario"], diario["fuso"]) == ("cron(0 9 * * ? *)", "UTC")
     assert {"carga_fontes", "carga_pncp_assinatura", "carga-mapa-reserva-pncp"} <= set(diario["chama"])
     assert diario["sem_esperar"] == ["montagem_do_indice_de_fora"]
-    assert (mensal["horario"], mensal["sem_esperar"]) == ("cron(0 9 16 * ? *)", ["carga_fontes", "carga_cidades_dos_consorcios"])
+    assert (mensal["horario"], mensal["chama"], mensal["sem_esperar"]) == ("cron(0 9 16 * ? *)", *[["varredura_receita", "varredura_tse"]] * 2)
     assert (fechadas["horario"], fechadas["sem_esperar"]) == ("cron(0 0 * * ? *)", ["carga_fonte_fechada"])
 
 
@@ -140,6 +140,20 @@ def test_o_programa_desligado_na_declaracao_fica_marcado(copia):
     assert copia(FUNCAO_NOVA + CHAVE + desligado)["carga-mapa-novo"]["ligado"] is False
     sem_copia = RELOGIO_NOVO.replace("  description", "  count = var.chave ? 1 : 0\n  description")
     assert copia(FUNCAO_NOVA + CHAVE + sem_copia)["carga-mapa-novo"]["ligado"] is False
+
+
+@pytest.mark.parametrize("horas, paradas", [
+    ('"6-12"', [6, 12]), ("var.das_paradas", [22, 24]), ('""', None), ('"22-6"', "erro"), ('"0-24"', "erro"), ('"manhã"', "erro")])
+def test_a_hora_parada_sai_da_variavel_de_ambiente_da_funcao(copia, horas, paradas):
+    """A rodada da hora em que o programa para de propósito sai certa sem fazer nada, e a conferência precisa saber qual é."""
+    ambiente = ('  function_name = "${var.prefixo}-novo"\n  environment {\n    variables = {\n      NOVO_BALDE         = aws_s3_bucket.dados.bucket\n'
+                f"      NOVO_HORAS_PARADAS = {horas}\n    }}\n  }}\n")
+    funcao = FUNCAO_NOVA.replace('  function_name = "${var.prefixo}-novo"\n', ambiente) + 'variable "das_paradas" {\n  default = "22-24"\n}\n'
+    if paradas == "erro":
+        with pytest.raises(lista_dos_agendados.NaoSeiLer, match=r"\.novo: não sei ler as horas paradas"):
+            copia(funcao + RELOGIO_NOVO)
+    else:
+        assert copia(funcao + RELOGIO_NOVO)["carga-mapa-novo"].get("paradas") == paradas
 
 
 def test_o_relogio_que_depende_de_uma_imagem_nova_entra_ligado(copia, tmp_path):

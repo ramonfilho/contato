@@ -7,6 +7,8 @@ O que acontece: a lista dos programas vem no pacote (contato/agendados.py). Para
 2- na métrica da AWS (chamadas e erros da função), quando ele não grava;
 3- na lista de execuções do Airflow sem servidor, quando ele é um fluxo.
 A AWS diz também quando cada relógio nasceu e se ele está ligado. contato/agendados.py dá o veredito e escreve o e-mail.
+A permissão da AWS alcança a função do banco da captação inteira, e ela também tem operações de gravar. Daqui só sai a consulta.ler, que roda
+numa transação só de leitura: so_de_leitura recusa qualquer outra antes de o pedido sair.
 Uma leitura que falha não derruba as outras: os programas dela saem no e-mail como sem conferir.
 Saída: um e-mail só pelo tópico do alerta, quando há o que avisar, e uma linha de log com a situação de cada programa. Nada é gravado em banco
 nenhum. O erro que impede a conferência inteira sobe, e o alarme desta função avisa.
@@ -32,6 +34,7 @@ from contato.nova_tentativa import registro_na_captacao
 
 VARIAVEL_DO_TOPICO = "CONTATO_TOPICO_DO_ALERTA"
 INSTANCIA = "compras"
+LEITURA = "consulta.ler"
 TABELA = "historico_de_execucao_dos_programas_com_custo_e_erro"
 ULTIMAS = 400                 # rodadas lidas de cada programa: cabem nas 500 linhas da consulta.ler
 DIAS_DA_METRICA = 14          # quanto para trás se procura a última rodada certa do programa que não grava rodada
@@ -48,12 +51,20 @@ def _cliente(servico: str, tentativas: int = 3) -> Any:
                                                retries={"total_max_attempts": tentativas, "mode": "standard"}))
 
 
+def so_de_leitura(pedir: Callable[[dict], Any]) -> Callable[[dict], Any]:
+    """O mesmo caminho até a função do banco da captação, que recusa toda operação que não seja a de leitura."""
+    def pedir_a_leitura(pedido: dict) -> Any:
+        if pedido.get("op") != LEITURA:
+            raise PermissionError(f"a conferencia so pede {LEITURA}, e nao {pedido.get('op')!r}")
+        return pedir(pedido)
+    return pedir_a_leitura
+
+
 class Leituras:
     """O que a conferência lê da nuvem. `cliente` dá o cliente do boto3 de um serviço, e `pedir` chama a função do banco da captação."""
 
     def __init__(self, cliente: Callable[[str], Any], pedir: Callable[[dict], Any]):
-        self.cliente, self.pedir = functools.cache(cliente), pedir
-        self.do_registro = functools.cache(self._do_registro)   # dois relógios podem começar o mesmo programa
+        self.cliente, self.pedir = functools.cache(cliente), so_de_leitura(pedir)
         self.relogios = functools.cache(self._relogios)
         self.fluxos = functools.cache(self._fluxos)
         self._caidas: dict[str, Exception] = {}
@@ -87,10 +98,15 @@ class Leituras:
 
     def estado(self, a: dict) -> Relogio | None:
         """O estado do relógio do programa na nuvem, ou None quando ele não existe lá."""
-        if "chama" not in a:
-            return self.relogios().get(a["nome"])
-        fluxo = self.fluxos().get(a["nome"])
-        return fluxo and Relogio(fluxo["CreatedAt"], fluxo["WorkflowStatus"] == "READY")
+        if "chama" in a:
+            fluxo = self.fluxos().get(a["nome"])
+            relogio = fluxo and Relogio(fluxo["CreatedAt"], fluxo["WorkflowStatus"] == "READY")
+        else:
+            relogio = self.relogios().get(a["nome"])
+        if relogio and agendados.NOMES_NOVOS.intersection(agendados.programas_que_julgam(a)):
+            propria = self.relogios().get(agendados.PROPRIA)   # antes de esta conferência nascer, a rodada dele foi gravada com outro nome
+            return relogio._replace(nasceu=max(relogio.nasceu, propria.nasceu)) if propria else relogio
+        return relogio
 
     def do_fluxo(self, nome: str) -> list[Rodada]:
         """As execuções de um fluxo. A AWS as devolve por versão do fluxo, fora da ordem do tempo, e por isso vêm todas."""
@@ -99,21 +115,21 @@ class Leituras:
         return [Rodada(e.get("StartedAt") or e["CreatedOn"], _ESTADO_DO_FLUXO.get(e["Status"], "rodando"))
                 for e in (execucao["RunDetailSummary"] for execucao in execucoes)]
 
-    def _do_registro(self, programa: str) -> list[Rodada]:
+    def do_registro(self, programa: str) -> list[Rodada]:
         """As últimas rodadas do programa e a última que terminou certa, que pode ser mais velha."""
         if not _PROGRAMA.fullmatch(programa):
             raise ValueError(f"nome de programa fora da regra: {programa!r}")
         do_programa = f"SELECT id, inicio, estado FROM {TABELA} WHERE job = '{programa}'"
         sql = (f"WITH ultimas AS ({do_programa} ORDER BY id DESC LIMIT {ULTIMAS}), certa AS ({do_programa} AND estado = 'ok' ORDER BY id DESC LIMIT 1) "
                "SELECT inicio, estado FROM ultimas UNION SELECT inicio, estado FROM certa")
-        resposta = self._ler("banco da captação", lambda: rodada.tentar(lambda: self.pedir({"op": "consulta.ler", "sql": sql}), "consulta.ler"))
-        return [Rodada(dt.datetime.fromisoformat(inicio), estado) for inicio, estado in resposta["linhas"]]
+        resposta = self._ler("banco da captação", lambda: rodada.tentar(lambda: self.pedir({"op": LEITURA, "sql": sql}), LEITURA))
+        return [Rodada(dt.datetime.fromisoformat(inicio), estado, programa) for inicio, estado in resposta["linhas"]]
 
     def da_metrica(self, funcao: str, desde: dt.datetime, agora: dt.datetime) -> list[Rodada]:
         """Uma rodada por janela de 5 minutos em que a função foi chamada, certa quando alguma chamada dela terminou sem erro. A AWS guarda as
         janelas de 5 minutos por 63 dias, e o programa mais raro que isso é lido por hora."""
         desde = min(desde - agendados.MARGEM, agora - dt.timedelta(days=DIAS_DA_METRICA))
-        minutos = 5 if agora - desde < dt.timedelta(days=60) else 60
+        minutos = agendados.JANELA_DA_METRICA.seconds // 60 if agora - desde < dt.timedelta(days=60) else 60
         desde = desde.replace(minute=desde.minute // minutos * minutos, second=0, microsecond=0)
         consultas = [{"Id": nome.lower(), "MetricStat": {"Metric": {"Namespace": "AWS/Lambda", "MetricName": nome, "Dimensions": [
             {"Name": "FunctionName", "Value": funcao}]}, "Period": 60 * minutos, "Stat": "Sum"}} for nome in ("Invocations", "Errors")]
@@ -124,16 +140,16 @@ class Leituras:
                 for hora, chamadas in somas["invocations"].items() if chamadas]
 
 
-def rodadas_de(a: dict, todos: list[dict], leituras: Leituras, agora: dt.datetime) -> tuple[list[Rodada], bool]:
-    """As rodadas que contam para um programa, e se elas vieram do registro de rodada."""
-    julgam = agendados.programas_que_julgam(a, todos)
-    achadas = [r for programa in julgam for r in leituras.do_registro(programa) if agendados.e_deste(a, todos, programa, r.inicio)]
+def rodadas_de(a: dict, leituras: Leituras, agora: dt.datetime) -> list[Rodada]:
+    """As rodadas que contam para um programa."""
+    julgam = agendados.programas_que_julgam(a)
+    achadas = [r for programa in julgam for r in leituras.do_registro(programa)]
     if "chama" in a:
         # O fluxo que não espera o contêiner termina certo assim que o contêiner sobe. O fim de verdade é a linha do programa no registro.
         achadas += [r._replace(estado="rodando") if julgam and r.estado == "ok" else r for r in leituras.do_fluxo(a["nome"])]
     elif not julgam:
         achadas = leituras.da_metrica(a["funcao"], agendados.janela(a, agora)[1] or agora, agora)
-    return achadas, bool(julgam)
+    return achadas
 
 
 def conferir(lista: list[dict], leituras: Leituras, agora: dt.datetime) -> tuple[list[tuple[dict, agendados.Veredito]], list[dict]]:
@@ -141,8 +157,7 @@ def conferir(lista: list[dict], leituras: Leituras, agora: dt.datetime) -> tuple
     vereditos, sem_conferir = [], []
     for a in lista:
         try:
-            achadas, pelo_registro = rodadas_de(a, lista, leituras, agora)
-            vereditos.append((a, agendados.julgar(a, achadas, leituras.estado(a), agora, pelo_registro=pelo_registro)))
+            vereditos.append((a, agendados.julgar(a, rodadas_de(a, leituras, agora), leituras.estado(a), agora)))
         except Exception as erro:  # noqa: BLE001 - uma leitura que falha não pode esconder os outros programas
             print(f"[confere-agendados] {a['nome']}: {type(erro).__name__}: {sem_senha(str(erro))[:300]}", file=sys.stderr, flush=True)
             sem_conferir.append(a)
