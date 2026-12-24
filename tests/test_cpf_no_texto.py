@@ -10,7 +10,7 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import busca_do_piloto, compras_para_escolher, db, fornecedores_do_piloto, leitura_do_piloto
 from contato import compra_parecida_na_captacao as parecida
-from contato.cpf_no_texto import nome_sem_cpf, sem_cpf
+from contato.cpf_no_texto import cpf_com_bolinhas, nome_sem_cpf, sem_cpf
 from contato.lambdas import compras_banco
 
 A, B, C, D = "123", "456", "789", "09"          # um CPF inventado e válido
@@ -38,7 +38,7 @@ def test_o_cpf_digitado_errado_sai_do_nome_e_da_forma_de_cpf():
 def test_numero_que_nao_e_cpf_fica():
     for texto in ("Manutenção do elevador nº 12345678900 instalado no bloco B", "Processo 1234 567890 12345 6789 10 da saúde",
                   "Emenda individual 202412.34567/2024", "CNPJ 21.222.324/0001-25", "CNPJ 21222324000125", "Pregão 100 200 300 40 unidades",
-                  "Valor de R$ 1.234.567,89", "Processo 0001234-56.2023.8.13.0079", "Telefone (31) 98765-4321", "", None):
+                  "Valor de R$ 1.234.567,89", "portadora do CNPJ nº 00.000.000/000-00, com sede", "Processo 0001234-56.2023.8.13.0079", "Telefone (31) 98765-4321", "", None):
         assert sem_cpf(texto) == texto
     for nome in ("11.222.333 Rosa de Teste", "21.222.324 JOANA DE TESTE", "21.222.324/0001-25 JOANA", "3M do Brasil Ltda", "Posto 040 Km 512", None):
         assert nome_sem_cpf(nome) == nome
@@ -113,3 +113,60 @@ def test_as_compras_de_outros_orgaos_saem_sem_o_cpf():
     linha = dict.fromkeys(("etapa", "chave_compra", "chave_origem", "publicada_em", "assinada_em", "fonte", "orgao", "cnpj_orgao", "municipio", "uf",
                            "esfera", "valor_final", "valor_estimado", "situacao", "modalidade", "registro_preco"))
     assert parecida.linha_da_resposta({**linha, "objeto": "Oficina com " + FORMAS[2]}, "Minas", 0.5, 1)["objeto"] == "Oficina com [CPF oculto]"
+
+
+def _documento(con, texto):
+    con.execute("INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, objeto, lido_em, atualizado_em) VALUES ('c1', '00000000000191', 'Oficina', %s, %s)",
+                (AGORA, AGORA))
+    con.execute("INSERT INTO leitura_de_documentos_da_compra (chave_compra, arquivos_na_lista, lista_lida_em, situacao) VALUES ('c1', 1, %s, 'citou')", (AGORA,))
+    con.execute("INSERT INTO documento_da_compra (chave_compra, sequencial_documento, titulo, situacao, lido_em) VALUES ('c1', 1, 'Edital', 'citou', %s)", (AGORA,))
+    con.execute("INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, metodo, gravado_em) "
+                "VALUES ('c1', 1, %s, %s, 'pdftotext', %s)", (texto, len(texto), AGORA))
+
+
+@pytest.mark.parametrize("cpf", FORMAS)
+@pytest.mark.parametrize("longe", range(80, 112, 3))
+def test_as_bolinhas_guardam_o_tamanho_e_o_numero_que_nao_e_cpf(cpf, longe):
+    texto = "x" * longe + f" CPF {cpf} e o elevador 12345678900"
+    limpo = cpf_com_bolinhas(texto)
+    assert len(limpo) == len(texto) and cpf not in limpo and "•••" in limpo and limpo.endswith("elevador 12345678900")
+
+
+def test_o_trecho_do_edital_na_busca_esconde_o_cpf_ate_o_partido_pelo_corte_e_o_texto_guardado_fica(con):
+    uid = con.execute("SELECT id FROM usuario").fetchone()["id"]
+    cpf = f"{A}.{B}.{C}-" + D
+    for antes in (*range(92, 116), 40):          # o corte do trecho cai em cada algarismo do CPF que vem antes, e também antes e depois dele
+        for depois in (30, *range(148, 172, 2)):
+            texto = "palavra " * 30 + cpf + " " + "y" * antes + " berimbau " + "z" * depois + " " + cpf + " fim" * 40
+            with db.escrever(con):
+                con.execute("DELETE FROM texto_do_documento_da_compra")
+                con.execute("DELETE FROM leitura_de_documentos_da_compra")
+                con.execute("DELETE FROM compra_publicada_do_orgao")
+                _documento(con, texto)
+            [doc] = next(g for g in busca_do_piloto.buscar(con, uid, "berimbau")["grupos"] if g["tipo"] == "documento")["itens"]
+            assert not any(c.isdigit() for c in doc["trecho"]), (antes, depois, doc["trecho"])
+            assert doc["trecho"][slice(*doc["destaque"])] == "berimbau"
+    assert con.execute("SELECT texto FROM texto_do_documento_da_compra").fetchone()["texto"] == texto
+
+
+def test_o_credor_sai_sem_o_cpf_e_a_conta_por_mes_continua_igual(con):
+    nomes = [f"MUNICIPIO DE TESTE {cpf}" for cpf in FORMAS] + ["CAMARA DE TESTE", "PREFEITURA 12345678900"]
+    with db.escrever(con):
+        for mes in (1, 2):
+            for n, nome in enumerate(nomes):
+                con.execute("INSERT INTO pagamento_a_credor (ano, mes, credor, credor_normalizado, pagamentos, valor_centavos, naps, fonte, lido_em) "
+                            "VALUES (2026, %s, %s, %s, 1, %s, '1', 'teste', %s)", (mes, nome, nome, 10 ** (n % 9) * mes, AGORA[:10]))
+    for limite in (1, 3, 500):
+        linhas, depois = [], None
+        while True:
+            r = leitura_do_piloto.pagina(con, "pagamentos_a_credor", depois, limite)
+            assert _limpo(r)
+            linhas, depois = linhas + r["linhas"], r["proxima"]
+            if depois is None:
+                break
+        assert len(linhas) == len({(l["mes"], l.get("chave_do_credor", l["credor"])) for l in linhas}) == 2 * len(nomes)
+        no_banco = {l["mes"]: int(l["soma"]) for l in con.execute("SELECT mes, sum(valor_centavos) AS soma FROM pagamento_a_credor GROUP BY mes").fetchall()}
+        assert {m: sum(l["valor_centavos"] for l in linhas if l["mes"] == m) for m in (1, 2)} == no_banco
+        assert {l["credor"] for l in linhas} == {"MUNICIPIO DE TESTE [CPF oculto]", "CAMARA DE TESTE", "PREFEITURA 12345678900"}
+    with pytest.raises(leitura_do_piloto.PedidoInvalido):
+        leitura_do_piloto.pagina(con, "pagamentos_a_credor", [2026, 1, "md5:nada"])

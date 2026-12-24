@@ -32,7 +32,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
-from contato.cpf_no_texto import sem_cpf
+from contato.cpf_no_texto import FOLGA, cpf_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
 
 TIPOS = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL)
@@ -198,10 +198,10 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
     documentos = _documentos(con, linhas)
     cadastro = _cadastro_de_secretarias(con, usuario.prefeitura_id)
-    comeco = {l["chave_compra"]: l["comeco"] for l in con.execute(
+    comeco = {l["chave_compra"]: cpf_com_bolinhas(l["comeco"])[:TAMANHO_DO_COMECO] for l in con.execute(
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
-        (TAMANHO_DO_COMECO, linhas, SEGURA, tipo)).fetchall()}
+        (TAMANHO_DO_COMECO + FOLGA, linhas, SEGURA, tipo)).fetchall()}
     # a busca já juntou as linhas de mesmo ano e mesmo objeto. Aqui a republicação com outro ano ou com o objeto redigitado entra na primeira dela.
     juntas: list[dict[str, Any]] = []
     for c in lista:
