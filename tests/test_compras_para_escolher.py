@@ -735,6 +735,31 @@ def test_trocar_sem_sugerida_marca_a_escolhida_e_oferece_outros_orgaos_sem_aviso
     assert 'data-de-fora="clique"' in trocar and "br-message" not in trocar
 
 
+@pytest.mark.parametrize("como", ["continuar", "procurar_de_novo", "outro_orgao", "sem_modelo"])
+def test_trocar_a_escolha_que_valia_so_para_um_documento_nao_muda_a_dos_outros(con, compras, site, usuarios, processo, como):
+    u = usuarios["saude"]
+    site.ligar_a_busca_de_fora()
+    _gravar(con, u, processo, ETP, compras["obra"])                                  # a da compra inteira, sem termo de referência
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # o modelo não sugeriu nenhuma
+    site.enviar(corpo.split('id="h-perto"')[1], acao="escolher", escolha=compras["cha"])
+    trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _marcada(trocar) == [compras["cha"]]
+    if como == "continuar":
+        r = site.enviar(trocar, acao="escolher", escolha=compras["cha"])
+    elif como == "procurar_de_novo":
+        nova = site.enviar(trocar, acao="buscar", texto="aquisição de café")["body"]
+        r = site.enviar(nova.split('id="h-perto"')[1], acao="escolher", escolha=compras["leite"])
+    elif como == "outro_orgao":
+        pedaco = site.enviar(trocar, acao="de_fora", pedaco="1")["body"]
+        r = site.enviar(pedaco, acao="escolher", escolha=_mostradas(pedaco)[0])
+    else:
+        r = site.enviar(trocar, acao="sem_modelo")
+    assert r["statusCode"] == 303
+    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == ["compra", "documento", "documento"]
+    for tipo in (ETP, EDITAL):
+        assert escolher.modelo(con, u, processo, tipo=tipo)["escolha"]["chave_compra"] == compras["obra"]
+
+
 def test_trocar_avisa_quando_a_escolhida_que_volta_marcada_nao_tem_o_documento(compras, site, processo):
     site.juiz(compras["leite"])
     antes = site.enviar(site.so_abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto="reforma de praça com café")["body"]

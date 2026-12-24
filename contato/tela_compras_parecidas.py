@@ -214,6 +214,8 @@ class _Pagina:
         self.base, self.segredo, self.usuario_id, self.cascata, self.p = base, segredo, usuario_id, cascata, p
         self.texto, self.forma, self.tipo, self.processo = texto, forma, p["tipo"], p["processo"]["id"]
         self.falta_na_escolhida = p["estado"]["motivo"] == "falta_o_documento"
+        # a escolha que já valia só para este documento continua valendo só para ele quando o servidor a troca
+        self.so_o_documento = self.falta_na_escolhida or (p["estado"]["escolha"] or {}).get("vale_para") == "documento"
 
     @property
     def documento(self) -> str:
@@ -261,7 +263,7 @@ class _Pagina:
         if achadas["so_proximas"]:
             aviso, titulo = _aviso("Também não encontramos compras parecidas em outros órgãos.", "As compras abaixo são só as mais próximas."), "As mais próximas em outros órgãos"
         return (f'<section id="de-fora" class="de-fora" aria-labelledby="h-fora">{aviso}<h2 id="h-fora" class="h-mini">{titulo}</h2>'
-                + self.formulario_da_lista(achadas, "outro_orgao", motivo == "falta_o_documento") + "</section>")
+                + self.formulario_da_lista(achadas, "outro_orgao", self.so_o_documento or motivo == "falta_o_documento") + "</section>")
 
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         """A frase escondida diz a que pedido a lista responde. O tela.js a mostra quando uma busca nova não volta e esta lista continua na tela."""
@@ -269,7 +271,7 @@ class _Pagina:
         return antiga + self._avisos_e_cartoes(lista, tem_de_fora)
 
     def _avisos_e_cartoes(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
-        cartoes = self.formulario_da_lista(lista, "contagem", self.falta_na_escolhida) if lista["compras"] else ""
+        cartoes = self.formulario_da_lista(lista, "contagem", self.so_o_documento) if lista["compras"] else ""
         topo = ""
         if self.falta_na_escolhida:
             topo = _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
@@ -450,7 +452,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
 
     if acao == "sem_modelo":
         fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
-                                                      "so_o_documento": pg.falta_na_escolhida})
+                                                      "so_o_documento": pg.so_o_documento})
         return tela._redireciona(base, pg.endereco())
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
