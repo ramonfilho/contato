@@ -54,6 +54,11 @@ class LimiteDoModelo(NuvemErro):
     (contato/vetor_de_sentido.py, preencher): com a cota em zero, cada chamada seguinte também falharia."""
 
 
+class ChamadaRecusada(NuvemErro):
+    """A AWS respondeu que a chamada não vale (sem permissão, função que não existe) ou a função terminou com erro. Repetir dá no mesmo. O tempo esgotado e o
+    excesso de chamadas não são isto."""
+
+
 def na_lambda(ambiente: dict[str, str] | None = None) -> bool:
     """True quando o código roda dentro de uma Lambda."""
     return bool((os.environ if ambiente is None else ambiente).get(VARIAVEL_LAMBDA))
@@ -302,7 +307,9 @@ def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = T
                 resposta = con.getresponse()
                 dados = resposta.read()
                 if resposta.status != 200 or resposta.getheader("x-amz-function-error"):
-                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
+                    passageira = resposta.status == 429 or resposta.status >= 500
+                    raise (NuvemErro if passageira else ChamadaRecusada)(
+                        f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
                 respostas.append(json.loads(dados))
             except NuvemErro as erro:
                 respostas.append(erro)

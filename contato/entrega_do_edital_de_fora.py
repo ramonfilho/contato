@@ -59,6 +59,7 @@ from contato import deposito_de_um_dia, nuvem
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
+from contato import toque
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 
 OP_SUGERIR = "edital_de_fora.sugerir"
@@ -498,15 +499,20 @@ def _deposito() -> Any:
     return deposito_de_um_dia.Deposito(balde, nuvem.cliente("s3")) if balde else None
 
 
+def _aprontar_a_copia() -> dict[str, str]:
+    """O índice aberto, sem buscar nem gravar."""
+    if BUSCA_PADRAO is busca_no_arquivo:
+        try:
+            _indice_do_arquivo()
+        except Exception as erro:  # noqa: BLE001 - o toque nunca vira erro da função: o pedido de verdade diz o motivo
+            return {"toque": "sem indice", "erro": type(erro).__name__}
+    return {"toque": "ok"}
+
+
 def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     """A chamada direta pela API da Lambda. A função não tem endereço público: quem chama precisa da permissão do IAM."""
-    if evento == TOQUE:   # o toque que mantém a função acordada: abre o índice e responde, sem buscar nem gravar
-        if BUSCA_PADRAO is busca_no_arquivo:
-            try:
-                _indice_do_arquivo()
-            except Exception as erro:  # noqa: BLE001 - o toque nunca vira erro da função: o pedido de verdade diz o motivo
-                return {"toque": "sem indice", "erro": type(erro).__name__}
-        return {"toque": "ok"}
+    if toque.e_toque(evento, TOQUE):   # o que segura a cópia vem de contato/copias_do_sentido.py
+        return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else _aprontar_a_copia()
     op = evento.get("op") if isinstance(evento, dict) else None
     if op not in CAMPOS or set(evento) - {"op"} - CAMPOS[op]:
         return {"ok": False, "op": op if isinstance(op, str) else None,

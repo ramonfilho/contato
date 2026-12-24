@@ -8,9 +8,12 @@ Quem usa: contato/lambdas/compras_banco.py. Como se prova: tests/test_conexao_da
 O que acontece:
 1- Com o teto cheio, a abertura espera e tenta sozinha por até ESPERA_S. Nada rodou ainda, então a gravação também pode esperar.
 2- Depois de cada operação a função conta as conexões do usuário. Com mais de PODEM_FICAR abertas, ela fecha a sua, e quem está na espera entra. Com
-   poucas, ela fica aberta, e a próxima operação da mesma página não paga a abertura.
-3- A conexão parada há mais de PARADA_NO_MAXIMO_S é trocada antes do uso. O banco derruba a que passa de OCIOSA_NO_BANCO_S, que o papel traz
-   (contato/lambdas/compras_migracao.py): a cópia congelada pela AWS não consegue fechar a dela sozinha.
+   poucas, ela fica aberta, e a próxima operação da mesma página não paga a abertura. São as das 5 cópias acordadas (contato/copias_do_sentido.py).
+3- A conexão parada há mais de PARADA_NO_MAXIMO_S é trocada antes do uso, e a que está parada há mais de CONFERE_DEPOIS_DE_S só é usada depois de o banco
+   responder por ela. O banco derruba a que passa de OCIOSA_NO_BANCO_S, que o papel traz (contato/lambdas/compras_migracao.py): a cópia congelada pela
+   AWS não consegue fechar a dela sozinha. Os dois tempos passam dos 5 minutos entre um toque e outro, para a conexão atravessar o intervalo aberta.
+4- O toque usa as 5 conexões ao mesmo tempo. Logo depois dele, a que está parada há mais de ORFA_DEPOIS_DE_S é de uma cópia que a AWS já descartou, ou que
+   sobrou de um pico, e `recolher` a fecha no banco. Sem isso, as 5 das cópias que a publicação trocou seguravam metade do teto por mais uns 7 minutos.
 """
 from __future__ import annotations
 
@@ -24,9 +27,11 @@ from contato import db
 
 ESPERA_S = 6.0                # a página espera a lista por até 20 s, e a função do banco tem 30 s
 PAUSA_INICIAL_S, PAUSA_MAXIMA_S = 0.05, 0.4
-PODEM_FICAR = 4
-PARADA_NO_MAXIMO_S = 240
-OCIOSA_NO_BANCO_S = 300
+PODEM_FICAR = 5
+PARADA_NO_MAXIMO_S = 390
+OCIOSA_NO_BANCO_S = 420
+CONFERE_DEPOIS_DE_S = 30
+ORFA_DEPOIS_DE_S = 60         # nenhuma operação para de falar com o banco por mais de 30 s, que é o tempo máximo da função
 CHEIO = ("too many connections", "remaining connection slots", "too many clients")
 
 
@@ -42,7 +47,9 @@ class ConexaoDaFuncao:
 
     def abrir(self) -> db.Conexao:
         """A conexão guardada, ou uma nova. Com o teto cheio, tenta de novo por até ESPERA_S, com pausas que crescem e não batem juntas."""
-        if self._con is not None and (self._con.closed or self._con.broken or self._agora() - self._usada_em > PARADA_NO_MAXIMO_S):
+        parada = self._agora() - self._usada_em
+        if self._con is not None and (self._con.closed or self._con.broken or parada > PARADA_NO_MAXIMO_S
+                                      or parada > CONFERE_DEPOIS_DE_S and not self._responde()):
             self.fechar()
         if self._con is None:
             inicio, pausa, esperas = self._agora(), PAUSA_INICIAL_S, 0
@@ -59,6 +66,21 @@ class ConexaoDaFuncao:
                 print(f"[conexao] o teto estava cheio: esperou {self._agora() - inicio:.2f} s", file=sys.stderr, flush=True)
         self._usada_em = self._agora()
         return self._con
+
+    def _responde(self) -> bool:
+        try:
+            self._con.execute("SELECT 1")
+            return True
+        except db.Error:
+            return False
+
+    def recolher(self) -> int:
+        """Fecha no banco as conexões órfãs do mesmo usuário e diz quantas eram. A cópia que ainda vive confere a dela antes de usar."""
+        try:
+            return self._con.execute("SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity WHERE usename = session_user AND state = 'idle' "
+                                     "AND state_change < clock_timestamp() - make_interval(secs => %s)", (ORFA_DEPOIS_DE_S,)).fetchone()["n"]
+        except db.Error:            # elas caem sozinhas em OCIOSA_NO_BANCO_S
+            return 0
 
     def soltar(self) -> None:
         """Depois da operação: fecha a conexão quebrada, e também a boa quando há mais de PODEM_FICAR do mesmo usuário abertas."""

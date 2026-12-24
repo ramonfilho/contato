@@ -224,6 +224,7 @@ from contato import (
     partes_no_banco,
     processo_da_compra,
     secretaria_do_plano,
+    toque,
     trava_do_leitor,
     vetor_de_sentido,
 )
@@ -251,6 +252,7 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
+TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
@@ -1219,14 +1221,30 @@ def _soltar() -> None:
         _guardada.soltar()
 
 
-def e_toque(evento: object) -> bool:
-    """O toque do agendador (compras_toque.tf): `{"op": "toque"}` e mais nada. Mantém a função acordada, sem abrir o banco."""
-    return isinstance(evento, dict) and evento == {"op": "toque"}
+def _aprontar_a_copia() -> dict:
+    """O que a primeira busca pagaria nesta cópia: a conexão aberta e as compras na memória. O toque nunca derruba a função: a falha fica no registro, na
+    mesma linha das outras, que o alarme da conexão recusada conta (alerta.tf)."""
+    try:
+        _compras.atualizar(_abrir(INSTANCIA), com_vetores=True)
+        return {"compras": len(_compras.compras())}
+    except Exception as erro:  # noqa: BLE001 - toda falha vira a linha do registro e a resposta, sem senha
+        motivo = falha("toque", erro)["erro"]
+        print(para_o_log(f"[compras-banco] toque: {motivo}"), file=sys.stderr, flush=True)
+        return {"sem_banco": motivo}
+
+
+def _toque(evento: dict) -> dict:
+    """O toque do agendador só mantém a função acordada. O que segura (contato/copias_do_sentido.py) também deixa a cópia pronta, e a conexão dela fica
+    aberta para a primeira pessoa: quem fecha a sua, quando passam de PODEM_FICAR, é a cópia que atendeu uma pessoa."""
+    if "segura_ms" not in evento:
+        return ok("toque", None)
+    pronta = toque.segurar(evento, _aprontar_a_copia)
+    return ok("toque", {**pronta, "orfas": 0 if "sem_banco" in pronta else _guardada.recolher()})
 
 
 def handler(evento: object, contexto: object = None) -> dict:
-    if e_toque(evento):
-        return ok("toque", None)
+    if toque.e_toque(evento, TOQUE):
+        return _toque(evento)
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
         instancia = instancia_do_ambiente()

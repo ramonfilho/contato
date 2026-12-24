@@ -1,11 +1,13 @@
 # O toque que mantém acordadas a tela, o banco e, desde 22/12/2026, o modelo da busca por sentido do piloto de compras (20/12/2026).
 # Entrada: o agendador da AWS (EventBridge Scheduler), a cada 5 minutos, um evento por função.
 # O que acontece: a tela responde {"toque": "ok"} e o banco responde ok("toque"), antes de qualquer checagem de login, de repasse ou de
-# banco (e_toque em contato/tela_do_piloto.py e em contato/lambdas/compras_banco.py). Nada é gravado e o banco não é aberto.
+# banco (e_toque em contato/toque.py). Nada é gravado e o banco não é aberto.
 # Saída: o container de cada função fica vivo entre as visitas, e a partida a frio (cerca de 1,4 s na tela e 1 s no banco, medida
 # nos registros de 20/12/2026) deixa de cair na primeira página depois de um intervalo. Sem instância reservada, sem custo fixo.
-# O modelo (compras_sentido.tf, Decisão 118) fica com 5 cópias acordadas (Decisão 202, 23/12/2026). O agendador chama a função da cópia noturna, que
-# manda os 5 toques juntos (contato/copias_do_sentido.py): cinco relógios soltos não sairiam no mesmo instante e cairiam na mesma cópia.
+# O terceiro relógio mantém 5 cópias acordadas do modelo (compras_sentido.tf, Decisão 202, 23/12/2026) e, desde 24/12/2026 (Decisão 266), também da tela,
+# do banco e da busca em outros órgãos. O agendador chama a função da cópia noturna, que manda os 5 toques juntos a cada função, uma função depois da outra
+# (contato/copias_do_sentido.py): cinco relógios soltos não sairiam no mesmo instante e cairiam na mesma cópia. Esses toques deixam a cópia pronta, e o do
+# banco abre a conexão e lê as compras do dia, sem gravar. Os relógios da tela e do banco continuam: se o terceiro parar, uma cópia de cada segue acordada.
 # A mesma política do relógio (compras_funcoes.tf) deixa o papel chamar as três funções.
 
 locals {

@@ -67,6 +67,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+from contato import toque
 from contato.porta_do_cpf import para_o_log
 
 def __getattr__(nome: str) -> Any:
@@ -848,10 +849,20 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, cascata, segredo, base)
 
 
-def e_toque(evento: object) -> bool:
-    """O toque do agendador (compras_toque.tf): o evento `{"toque": "compras"}` e mais nada. O endereço da função põe sempre `requestContext`
-    e `rawPath` no evento, e por isso quem chega pela internet nunca monta um evento assim."""
-    return isinstance(evento, dict) and evento == {"toque": "compras"}
+TOQUE = {"toque": "compras"}      # o endereço da função põe sempre requestContext e rawPath no evento, e quem chega pela internet nunca monta um assim
+
+
+def _aprontar_a_copia() -> dict:
+    """O que a primeira pessoa pagaria nesta cópia: os módulos que só entram quando a página pede e a chave do modelo que escolhe."""
+    from contato import fornecedores_na_tela, juiz_da_base_de_leitura as juiz, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    try:
+        if parametro:
+            juiz.chave_do_parametro(parametro)
+    except juiz.ErroDoJuiz as erro:              # a pergunta lê a chave na hora dela, e o motivo fica no registro
+        print(para_o_log(f"[tela-do-piloto] toque: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+        return {"sem_chave": True}
+    return {}
 
 
 OPERACOES_DIRETAS = ("base_de_leitura.buscar", "compras_para_escolher.listar")
@@ -1046,8 +1057,8 @@ def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
 
 
 def handler(evento: object, contexto: object = None) -> dict:
-    if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
-        return {"toque": "ok"}
+    if toque.e_toque(evento, TOQUE):  # nada de cookie, de repasse, de banco ou de gravação. O que segura (contato/copias_do_sentido.py) também apronta a cópia
+        return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else {"toque": "ok"}
     op = operacao_direta(evento)
     if op is not None:  # chamada da nuvem pela API da Lambda, com a permissão do IAM: nada de cookie nem de repasse
         funcao = os.environ.get(VARIAVEL_FUNCAO, "")
