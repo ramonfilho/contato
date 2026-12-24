@@ -21,6 +21,7 @@ from collections.abc import Callable
 from typing import Any
 
 from contato import nuvem, vetor_de_sentido
+from contato.porta_do_cpf import para_o_log
 
 COPIAS = 5
 SEGURA_MS = 400           # o vetor do toque leva de 130 a 230 ms na cópia acordada, e os 5 pedidos saem em poucos milésimos de segundo
@@ -36,14 +37,15 @@ def acordar(chamar: Callable[..., list[Any]] | None = None) -> dict[str, int]:
         resultado = {"acordadas": len(set(nomes)), "subindo": len(respostas) - len(nomes), "rodadas": rodada}
         if len(set(nomes)) == len(nomes):
             break
-    print(f"[copias-do-sentido] {resultado}", flush=True)
+    print(para_o_log(f"[copias-do-sentido] {resultado}"), flush=True)
     return resultado
 
 
-def custo_por_mes(copias: int = COPIAS, *, segundos_do_toque: float = SEGURA_MS / 1000 + 0.05, segundos_da_subida: float = 30.0,
+def custo_por_mes(copias: int = COPIAS, *, segundos_do_toque: float = SEGURA_MS / 1000 + 0.05, segundos_da_subida: float = 60.0,
                   trocas_por_dia: float = 12.0) -> float:
     """Em dólar, por mês de 30 dias. O toque: 288 por dia, com cada cópia presa pelo tempo dela e quem toca esperando por todas. A subida: a AWS trocou
-    a cópia perto de cada 2 horas em 23/12/2026, e a cópia nova cobrou de 10 a 22 s até responder o primeiro cálculo. A conta usa 30 s."""
+    a cópia perto de cada 2 horas em 23/12/2026, e a cópia nova cobrou de 10 a 22 s até responder o primeiro cálculo. Desde 24/12/2026 o primeiro toque dela também espera a leitura dos pesos, por
+    até 30 s. A conta usa 60 s, que é o pior caso."""
     preco = vetor_de_sentido.PRECO_GB_SEGUNDO
     toques = 288 * 30
     modelo = copias * vetor_de_sentido.MEMORIA_DA_FUNCAO_GB * preco * (toques * segundos_do_toque + 30 * trocas_por_dia * segundos_da_subida)

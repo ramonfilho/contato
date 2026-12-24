@@ -41,7 +41,7 @@ resource "aws_lambda_function" "compras_sentido" {
   package_type  = "Image"
   image_uri     = var.imagem_sentido_uri
   architectures = ["arm64"]
-  memory_size   = 2048 # o modelo ocupou até 1,14 GB na medida do Mac (contato/vetor_de_sentido.py, MEMORIA_DA_FUNCAO_GB, usa este valor)
+  memory_size   = 2560 # com os pesos lidos inteiros, o lote mais pesado foi a 2.235 MB (Decisão 241, 24/12/2026). MEMORIA_DA_FUNCAO_GB, em contato/vetor_de_sentido.py, usa este valor
   timeout       = 120  # a partida que passa dos 10 s do init é refeita dentro deste tempo
 
   depends_on = [aws_cloudwatch_log_group.compras_sentido, aws_iam_role_policy.compras_sentido]

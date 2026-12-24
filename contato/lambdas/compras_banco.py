@@ -227,8 +227,10 @@ from contato import (
     trava_do_leitor,
     vetor_de_sentido,
 )
+from contato.compras_na_memoria import ComprasNaMemoria
 from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
@@ -244,7 +246,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
-             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.candidatas", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+             "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
@@ -257,6 +259,7 @@ LIMITE_MAXIMO_DA_PROVA = 20
 ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {}
 
 _guardada: ConexaoDaFuncao | None = None
+_compras = ComprasNaMemoria()          # as compras da base de leitura, que esta cópia da função guarda entre um pedido e outro
 
 
 def catalogo(con: db.Conexao) -> dict:
@@ -756,7 +759,9 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 
 CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
     "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
-    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma"}),
+    "compras_para_escolher.preparar": ({"usuario_id", "objeto"}, set()),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao"}),
+    "compras_para_escolher.cartoes": ({"usuario_id", "tipo", "candidatas"}, {"secretaria"}),
     "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
                                        {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
     "compras_para_escolher.modelo": ({"usuario_id", "processo_id", "tipo"}, {"com_texto", "forma"}),
@@ -771,8 +776,12 @@ def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -
     resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id")}
     usuario = _inteiro(argumentos, "usuario_id", 1)
     try:
+        if op == "compras_para_escolher.preparar":
+            return compras_para_escolher.preparar(con, usuario, **resto, guardada=_compras)
         if op == "compras_para_escolher.candidatas":
-            return compras_para_escolher.candidatas(con, usuario, **resto)
+            return compras_para_escolher.candidatas(con, usuario, **resto, guardada=_compras)
+        if op == "compras_para_escolher.cartoes":
+            return compras_para_escolher.cartoes(con, usuario, **resto)
         processo = _inteiro(argumentos, "processo_id", 1)
         if op == "compras_para_escolher.pedido":
             return compras_para_escolher.pedido(con, usuario, processo, **resto)
@@ -795,7 +804,7 @@ def base_de_leitura_buscar(con: db.Conexao, argumentos: dict) -> dict:
                                       limite=argumentos.get("limite", base_de_leitura.LIMITE_PADRAO_DE_TRECHOS),
                                       vetor_do_pedido=argumentos.get("vetor_do_pedido"),
                                       candidatas_do_juiz=argumentos.get("candidatas_do_juiz", False),
-                                      escolha_do_juiz=argumentos.get("escolha_do_juiz"))
+                                      escolha_do_juiz=argumentos.get("escolha_do_juiz"), guardada=_compras)
     except base_de_leitura.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
@@ -886,13 +895,18 @@ def rotinas(con: db.Conexao) -> dict:
             resultados[nome] = funcao(con)
         except Exception as erro:  # noqa: BLE001 - uma rotina que falha não para as outras
             falhas.append(nome)
-            print(f"[compras-banco] rotina {nome} falhou: {falha(None, erro)['erro']}", file=sys.stderr, flush=True)
+            print(para_o_log(f"[compras-banco] rotina {nome} falhou: {falha(None, erro)['erro']}"), file=sys.stderr, flush=True)
     if falhas:
         raise RuntimeError(f"rotinas que falharam: {', '.join(falhas)} (o motivo de cada uma esta no log da funcao)")
     return {"rotinas": resultados}
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py)."""
+    return resposta_sem_cpf(_executar(con, op, argumentos), op)
+
+
+def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "catalogo":
         _sem_argumentos(op, argumentos)
         return catalogo(con)
@@ -1222,7 +1236,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         return ok(op, executar(_abrir(instancia), op, argumentos))
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
-        print(f"[compras-banco] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-banco] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
         return resposta
     finally:
         _soltar()

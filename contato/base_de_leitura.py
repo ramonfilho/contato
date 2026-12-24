@@ -55,9 +55,10 @@ Processamento:
    Enquanto o limiar é None, o sentido só sai na resposta (sinal.sentido, e "sentido" em cada compra e em cada trecho).
 10- O segundo passo, o juiz (22/12/2026, Decisão 110): quem chama pode pedir as candidatas do juiz (candidatas_do_juiz) e depois mandar
    a escolha dele (escolha_do_juiz). As candidatas são as CANDIDATAS_DO_JUIZ (10) compras de Contagem mais perto do pedido: sem vetor,
-   as 10 primeiras pelas palavras. Com vetor, as PELAS_PALAVRAS_DO_JUIZ (3) primeiras pelas palavras e o resto pelo sentido (a compra
-   sem vetor vem depois das que têm, pelas palavras), listadas pelo sentido. O objeto de cada uma vai cortado em CORTE_DO_OBJETO_DO_JUIZ
-   (400) caracteres. Quem lê as candidatas e escolhe é o modelo barato, fora da rede privada (contato/juiz_da_base_de_leitura.py, pela
+   as 10 primeiras pelas palavras. Com vetor, as PELAS_PALAVRAS_DO_JUIZ (3) primeiras pelas palavras e o resto pela nota de sentido (a
+   compra sem vetor vem depois das que têm, pelas palavras), listadas por essa nota. Desde 24/12/2026 a nota desconta a
+   parte que é igual em todo texto (contato/vetor_de_sentido.py, Comparador). O cosseno cru, que ordenava antes, continua na resposta como
+   `sentido`. O objeto de cada uma vai cortado em CORTE_DO_OBJETO_DO_JUIZ (400) caracteres. Quem lê as candidatas e escolhe é o modelo barato, fora da rede privada (contato/juiz_da_base_de_leitura.py, pela
    tela). A escolha manda no sinal: "nenhuma" deixa Contagem sem compra parecida, e a chave de uma candidata põe essa compra como a mais
    parecida e a primeira da leitura, seguida das outras que passaram do limiar das palavras.
    As 10 candidatas são compras distintas (conserto de 22/12/2026, depois da prova cega no ar): a republicação no portal entra como
@@ -78,6 +79,7 @@ das compras já está no banco), e nada conhece a cidade: o órgão e a esfera s
 """
 from __future__ import annotations
 
+import functools
 import math
 import time
 import re
@@ -88,6 +90,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db, vetor_de_sentido
+from contato.compras_na_memoria import ESFERA_DE_CONTAGEM as ESFERA_DE_CONTAGEM, ComprasNaMemoria, palavra_que_conta as _palavra_que_conta
 from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
@@ -134,9 +137,7 @@ SEMELHANCA_DE_TEXTO_REPETIDO = 0.9
 PALAVRAS_DA_SEQUENCIA = 5
 AMOSTRA_DA_SEQUENCIA = 8                 # 1 em 8 sequências de cinco palavras entra na comparação
 PROPORCAO_DE_TAMANHO_PARA_REPETIDO = 0.8  # só compara duas partes quando a menor tem pelo menos 80% das palavras da maior
-TAMANHO_MINIMO_DA_PALAVRA = 3
 CASAS = 4
-ESFERA_DE_CONTAGEM = "municipal"
 MEDIDA_PELOS_DOCUMENTOS = "cobertura das palavras do objeto, ponderada pela raridade nos documentos das compras de Contagem (0 a 1)"
 MEDIDA_PELOS_OBJETOS = ("cobertura das palavras do objeto, ponderada pela raridade nos objetos das compras de Contagem (0 a 1), porque "
                         "nenhum documento de Contagem tem texto")
@@ -162,10 +163,6 @@ def palavras(con: db.Conexao, textos: list[str]) -> list[frozenset[str]]:
         "SELECT x.n, coalesce(tsvector_to_array(to_tsvector('portuguese', normaliza_busca(x.t))), '{}') AS l "
         "FROM unnest(%s::text[]) WITH ORDINALITY AS x(t, n) ORDER BY x.n", ([t or "" for t in textos],)).fetchall()
     return [frozenset(p for p in linha["l"] if _palavra_que_conta(p)) for linha in linhas]
-
-
-def _palavra_que_conta(p: str) -> bool:
-    return len(p) >= TAMANHO_MINIMO_DA_PALAVRA and not any(ch.isdigit() for ch in p)
 
 
 def formas(con: db.Conexao, textos: list[str]) -> list[frozenset[str]]:
@@ -245,14 +242,15 @@ def cobertura(pedido: frozenset[str], outro: frozenset[str], peso: Callable[[str
               formas_do_pedido: dict[str, frozenset[str]] | None = None, formas_do_outro: frozenset[str] | None = None) -> float:
     """A soma dos pesos das palavras do pedido que o outro texto também tem, dividida pela soma dos pesos de todas as palavras do pedido.
     Com as formas dos dois lados, o radical em comum sem nenhuma forma do pedido no outro texto conta só FRACAO_DO_SO_RADICAL do peso."""
-    total = sum(peso(p) for p in pedido)
+    em_comum = pedido.intersection(outro)
+    total = sum(peso(p) for p in pedido) if em_comum else 0.0
     if total <= 0:
         return 0.0
     def parte(p: str) -> float:
         if formas_do_pedido is None or formas_do_outro is None or not formas_do_pedido.get(p):
             return 1.0
         return 1.0 if formas_do_pedido[p] & formas_do_outro else FRACAO_DO_SO_RADICAL
-    return sum(peso(p) * parte(p) for p in pedido & outro) / total
+    return sum(peso(p) * parte(p) for p in em_comum) / total
 
 
 # ---------------------------------------------------------------------------------------------------------- texto repetido
@@ -284,26 +282,9 @@ def mesmo_texto(a: tuple[int, frozenset[int] | str], b: tuple[int, frozenset[int
 # ------------------------------------------------------------------------------------------------------------------- leitura
 
 def compras_da_base(con: db.Conexao) -> list[dict[str, Any]]:
-    """As compras que têm ao menos uma parte vigente, com o órgão, a esfera dos documentos e as palavras do objeto. `de_contagem` é
-    verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
-    linhas = con.execute(
-        "SELECT c.chave_origem AS chave_compra, c.numero_da_compra, c.ano_da_compra, c.processo, c.orgao, c.cnpj_orgao, c.unidade, c.objeto, "
-        "c.origem, c.municipio, c.uf, c.modalidade_nome, c.registro_preco, c.palavras_do_objeto, c.formas_do_objeto, e.esfera, e.esferas, "
-        "coalesce(o.situacao = 'incluido', FALSE) AS na_lista "
-        "FROM compra_publicada_do_orgao c "
-        "JOIN (SELECT d.chave_compra, min(d.esfera) AS esfera, count(DISTINCT coalesce(d.esfera, '-')) AS esferas FROM documento_da_compra d "
-        "      WHERE EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = d.chave_compra "
-        "                    AND p.sequencial_documento = d.sequencial_documento AND p.vigente) "
-        "      GROUP BY d.chave_compra) e ON e.chave_compra = c.chave_origem "
-        "LEFT JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao ORDER BY c.chave_origem").fetchall()
-    compras = [dict(linha) for linha in linhas]
-    for compra in compras:
-        # as palavras e as formas vêm guardadas na compra (migração 0034), com o mesmo corte de palavras() e formas()
-        compra["palavras"] = frozenset(p for p in compra.pop("palavras_do_objeto") if _palavra_que_conta(p))
-        compra["formas"] = frozenset(p for p in compra.pop("formas_do_objeto") if _palavra_que_conta(p))
-        compra["esfera"] = compra["esfera"] if compra.pop("esferas") == 1 else None
-        compra["de_contagem"] = bool(compra.pop("na_lista")) and compra["esfera"] == ESFERA_DE_CONTAGEM
-    return compras
+    """As compras que têm ao menos uma parte vigente, com o órgão, a esfera dos documentos e as palavras do objeto, em ordem de chave.
+    `de_contagem` é verdadeiro quando o órgão está na lista do cliente e todos os documentos com parte da compra são da esfera municipal."""
+    return ComprasNaMemoria().atualizar(con, com_vetores=False).compras()
 
 
 def _numero(compra: dict[str, Any]) -> str | None:
@@ -441,6 +422,11 @@ def _paginas_que_podem_sair(paginas: list[tuple[dict[str, Any], int, str]], limi
     return ficam
 
 
+def _titulo(titulo: str | None) -> str | None:
+    """O título do documento ou da parte sem o CPF de quem o arquivo cita. O título nulo volta nulo."""
+    return cpf_mal_lido_com_bolinhas(titulo) if titulo else titulo
+
+
 def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozenset[str], peso: Callable[[str], float],
              limite: int, conferidos: dict[tuple[str, int], dict]) -> list[dict[str, Any]]:
     """Cada página das partes escolhidas vira um trecho, com a origem de cada repetição. Roda depois das duas escolhas, para a parte de
@@ -452,8 +438,8 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
         compra = parte["compra"]
         pagina = parte["pagina_inicial"] + indice
         trechos.append((compra["posicao"], {
-            **_origem(compra, parte, pagina), "titulo_do_documento": parte["titulo_do_documento"], "tipo_no_portal": parte["tipo_nome"],
-            "tipo_da_parte": parte["tipo"], "titulo_da_parte": parte["titulo"], "paginas_da_parte": [parte["pagina_inicial"], parte["pagina_final"]],
+            **_origem(compra, parte, pagina), "titulo_do_documento": _titulo(parte["titulo_do_documento"]), "tipo_no_portal": parte["tipo_nome"],
+            "tipo_da_parte": parte["tipo"], "titulo_da_parte": _titulo(parte["titulo"]), "paginas_da_parte": [parte["pagina_inicial"], parte["pagina_final"]],
             "semelhanca_da_compra": round(compra["semelhanca"], CASAS), "sentido_da_compra": _arredonda(compra.get("sentido")),
             "semelhanca_da_pagina": round(cobertura(pedido, conjunto, peso), CASAS),
             # o CPF não sai para a redação, que manda este texto a um modelo. O texto guardado no banco e a conta de semelhança não mudam
@@ -484,6 +470,7 @@ def _fora_dos_trechos(con: db.Conexao, conferidos: dict[tuple[str, int], dict], 
 _ETIQUETA_DO_OBJETO = re.compile(r"^\[[^\]]*\]\s*-\s*")  # "[Portal de Compras Públicas] - ", que a republicação às vezes perde
 
 
+@functools.lru_cache(maxsize=16384)
 def _numero_sem_enfeite(valor: Any) -> str:
     """O número da compra ou do processo sem zero à esquerda nem sufixo: "008-Republicação", "8" e "0008" dão "8", "063/2026" dá "63".
     Sem algarismo no começo, o texto inteiro, sem caixa e com os espaços juntados."""
@@ -514,11 +501,15 @@ def sem_preambulo(texto: str) -> str:
     return texto[achado.end():] if not antes or _SINAL_DE_PREAMBULO.search(antes) else texto
 
 
+@functools.lru_cache(maxsize=16384)
+def _objeto_sem_enfeite(objeto: str) -> str:
+    return _ETIQUETA_DO_OBJETO.sub("", " ".join(objeto.split()).casefold())
+
+
 def _mesma_compra(compra: dict[str, Any]) -> tuple:
     """A identidade da compra para o juiz (regra 10): órgão, ano, número, processo e objeto, sem os enfeites da republicação."""
-    objeto = _ETIQUETA_DO_OBJETO.sub("", " ".join((compra.get("objeto") or "").split()).casefold())
     return (compra.get("cnpj_orgao"), compra.get("ano_da_compra"), _numero_sem_enfeite(compra.get("numero_da_compra")),
-            _numero_sem_enfeite(compra.get("processo")), objeto)
+            _numero_sem_enfeite(compra.get("processo")), _objeto_sem_enfeite(compra.get("objeto") or ""))
 
 
 def _juntar_republicacoes(distintas: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -536,81 +527,107 @@ def _juntar_republicacoes(distintas: list[dict[str, Any]]) -> list[dict[str, Any
             juntas.append(compra)
         else:
             igual["linhas"] = igual["linhas"] + compra["linhas"]
-            igual["sentido"] = max((x["sentido"] for x in (igual, compra) if x["sentido"] is not None), default=None)
+            for campo in ("sentido", "nota"):
+                igual[campo] = max((x[campo] for x in (igual, compra) if x[campo] is not None), default=None)
     return juntas
+
+
+def _pela_nota(c: dict[str, Any]) -> tuple:
+    """A ordem da nota de sentido. A compra sem vetor vem depois das que têm, pelas palavras."""
+    return c["nota"] is None, -(c["nota"] or 0.0), -c["semelhanca"], c["chave_compra"]
 
 
 def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None) -> list[dict[str, Any]]:
     """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. São `quantas`,
-    ou CANDIDATAS_DO_JUIZ. As linhas da
-    mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em `linhas_da_mesma_compra`. A nota de
-    sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira."""
+    ou CANDIDATAS_DO_JUIZ. As linhas da mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em
+    `linhas_da_mesma_compra`. A nota de sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira."""
     quantas = quantas or CANDIDATAS_DO_JUIZ
-    pelas_palavras = sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"]))
-    linhas: dict[tuple, list[str]] = {}
-    primeira: dict[tuple, dict[str, Any]] = {}
-    melhor_sentido: dict[tuple, float] = {}
-    for compra in pelas_palavras:
-        identidade = _mesma_compra(compra)
-        linhas.setdefault(identidade, []).append(compra["chave_compra"])
-        primeira.setdefault(identidade, compra)
-        if compra.get("sentido") is not None:
-            melhor_sentido[identidade] = max(compra["sentido"], melhor_sentido.get(identidade, compra["sentido"]))
-    # cópias, para as linhas da busca não mudarem. O dict guarda a ordem de entrada, que é a das palavras.
-    distintas = _juntar_republicacoes([{**compra, "sentido": melhor_sentido.get(identidade), "linhas": linhas[identidade]}
-                                       for identidade, compra in primeira.items()])
-    if not com_vetor:
-        escolhidas = distintas[:quantas]
+    juntas: dict[tuple, dict[str, Any]] = {}
+    for compra in sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"])):
+        primeira = juntas.setdefault(_mesma_compra(compra), {**compra, "linhas": []})      # uma cópia: as linhas da busca não mudam
+        primeira["linhas"].append(compra["chave_compra"])
+        for campo in ("sentido", "nota"):
+            if compra[campo] is not None and (primeira[campo] is None or compra[campo] > primeira[campo]):
+                primeira[campo] = compra[campo]
+    distintas = _juntar_republicacoes(list(juntas.values()))          # na ordem das palavras, que é a de entrada no dict
+    if com_vetor:
+        pelas_palavras = distintas[:min(PELAS_PALAVRAS_DO_JUIZ, quantas)]
+        ja_entraram = {c["chave_compra"] for c in pelas_palavras}
+        pelo_sentido = [c for c in sorted(distintas, key=_pela_nota) if c["chave_compra"] not in ja_entraram]
+        escolhidas = sorted(pelas_palavras + pelo_sentido[:quantas - len(pelas_palavras)], key=_pela_nota)
     else:
-        pelo_sentido = sorted(distintas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
-        escolhidas = distintas[:PELAS_PALAVRAS_DO_JUIZ]
-        chaves = {c["chave_compra"] for c in escolhidas}
-        for compra in pelo_sentido:
-            if len(escolhidas) >= quantas:
-                break
-            if compra["chave_compra"] not in chaves:
-                escolhidas.append(compra)
-                chaves.add(compra["chave_compra"])
-        escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
+        escolhidas = distintas[:quantas]
     return [{"numero": i, "chave_compra": c["chave_compra"],
-             "objeto": sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split())))[:CORTE_DO_OBJETO_DO_JUIZ],
-             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido")),
+             "objeto": cpf_mal_lido_com_bolinhas(sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split()))))[:CORTE_DO_OBJETO_DO_JUIZ],
+             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c["sentido"]), "nota": _arredonda(c["nota"]),
              "linhas_da_mesma_compra": c["linhas"]} for i, c in enumerate(escolhidas, 1)]
 
 
-def _dar_nota(compras: list[dict[str, Any]], pedido, formas_do_objeto, peso, vetor, vetores: dict[str, Any]) -> None:
-    """Põe em cada compra a semelhança pelas palavras (regra 4) e a de sentido (regra 9), que fica None sem vetor."""
+def _vetor_conferido(vetor_do_pedido: str | None) -> Any:
+    if vetor_do_pedido is None:
+        return None
+    try:
+        return vetor_de_sentido.de_base64(vetor_do_pedido)
+    except vetor_de_sentido.VetorInvalido as erro:
+        raise EntradaInvalida(f"vetor_do_pedido: {erro}") from None
+
+
+def _dar_semelhanca(compras: list[dict[str, Any]], pedido: frozenset[str], formas_do_objeto: dict[str, frozenset[str]], peso: Callable[[str], float]) -> None:
+    """Põe em cada compra a semelhança pelas palavras (regra 4)."""
+    peso = {p: peso(p) for p in pedido}.__getitem__        # o logaritmo sai uma vez por palavra, e não uma vez por compra
     for compra in compras:
-        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto,
-                                         formas_do_outro=compra["formas"])
-        guardado = vetores.get(compra["chave_compra"])
-        compra["sentido"] = vetor_de_sentido.cosseno(vetor, guardado) if guardado is not None else None
+        compra["semelhanca"] = cobertura(pedido, compra["palavras"], peso, formas_do_pedido=formas_do_objeto, formas_do_outro=compra["formas"])
 
 
-def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
-                           serve: Callable[[Any], bool] | None = None) -> list[dict[str, Any]]:
-    """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
-    entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
-    montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas."""
-    vetor = None
-    if vetor_do_pedido is not None:
-        try:
-            vetor = vetor_de_sentido.de_base64(vetor_do_pedido)
-        except vetor_de_sentido.VetorInvalido as erro:
-            raise EntradaInvalida(f"vetor_do_pedido: {erro}") from None
+def _dar_sentido(compras: list[dict[str, Any]], vetor: Any) -> None:
+    """Põe em cada compra o cosseno cru (`sentido`, regra 9) e a nota que ordena a lista do juiz (`nota`, regra 10). Sem vetor, os dois ficam None."""
+    comparador = vetor_de_sentido.Comparador(vetor) if vetor is not None else None
+    for compra in compras:
+        compra["sentido"], compra["nota"] = comparador.notas(compra["vetor"]) if comparador and compra["vetor"] else (None, None)
+
+
+def _pedido_em_palavras(con: db.Conexao, objeto: str) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    """As palavras do objeto novo e as formas de cada uma (palavras_do_pedido e formas_do_pedido)."""
     pedido = palavras_do_pedido(con, objeto)
     if not pedido:
         raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
-    de_contagem = [c for c in compras_da_base(con) if c["de_contagem"]]
-    peso, _ = peso_do_pedido(con, pedido, de_contagem)
-    vetores = vetor_de_sentido.vetores_das_compras(con) if vetor is not None else {}
-    _dar_nota(de_contagem, pedido, formas_do_pedido(con, objeto), peso, vetor, vetores)
-    return _candidatas_do_juiz([c for c in de_contagem if serve is None or serve(c["modalidade_nome"])], vetor is not None, quantas)
+    return pedido, formas_do_pedido(con, objeto)
+
+
+def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria) -> dict[str, Any]:
+    """A parte da busca que não depende do vetor do pedido, para rodar enquanto ele é calculado: deixa a memória igual ao banco, já com os vetores das
+    compras, e dá a semelhança de cada uma pelas palavras. Quem chama devolve a resposta inteira em `preparo`, no candidatas_de_contagem."""
+    pedido, formas_do_objeto = _pedido_em_palavras(con, objeto)
+    de_contagem = [c for c in guardada.atualizar(con, com_vetores=True).compras() if c["de_contagem"]]
+    _dar_semelhanca(de_contagem, pedido, formas_do_objeto, peso_do_pedido(con, pedido, de_contagem)[0])
+    return {"versao": guardada.versao, "palavras": {c["chave_compra"]: c["semelhanca"] for c in de_contagem if c["semelhanca"]}}
+
+
+def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
+                           serve: Callable[[Any], bool] | None = None, guardada: ComprasNaMemoria | None = None,
+                           preparo: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
+    entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
+    montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas.
+    Com `preparo` (preparar_candidatas), a semelhança pelas palavras já vem pronta, e a memória só é conferida no banco quando não é a mesma."""
+    vetor, guardada = _vetor_conferido(vetor_do_pedido), guardada or ComprasNaMemoria()
+    if preparo is None or preparo["versao"] != guardada.versao:
+        guardada.atualizar(con, com_vetores=vetor is not None)
+    de_contagem = [c for c in guardada.compras() if c["de_contagem"]]
+    if preparo is None:
+        pedido, formas_do_objeto = _pedido_em_palavras(con, objeto)
+        _dar_semelhanca(de_contagem, pedido, formas_do_objeto, peso_do_pedido(con, pedido, de_contagem)[0])
+    else:
+        for compra in de_contagem:
+            compra["semelhanca"] = preparo["palavras"].get(compra["chave_compra"], 0.0)
+    de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
+    _dar_sentido(de_contagem, vetor)
+    return _candidatas_do_juiz(de_contagem, vetor is not None, quantas)
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,
            vetor_do_pedido: str | None = None, candidatas_do_juiz: bool = False,
-           escolha_do_juiz: str | None = None) -> dict[str, Any]:
+           escolha_do_juiz: str | None = None, guardada: ComprasNaMemoria | None = None) -> dict[str, Any]:
     """Os trechos das compras de Contagem mais parecidas com o objeto, do tipo de documento que vai ser escrito, e o sinal de quando
     Contagem não tem compra parecida. O material de outra esfera sai separado, com o aviso.
 
@@ -619,18 +636,14 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     como parecida pelas palavras ou pelo sentido, e a ordem passa a ser a do sentido. Sem ele, a busca é a de sempre.
 
     `candidatas_do_juiz` (Decisão 110) acrescenta à resposta as compras que o juiz lê ("juiz": candidatas e a primeira parecida da busca
-    sem juiz), e `escolha_do_juiz` é a resposta dele: NENHUMA ou a chave de uma compra de Contagem da base (regra 10)."""
+    sem juiz), e `escolha_do_juiz` é a resposta dele: NENHUMA ou a chave de uma compra de Contagem da base (regra 10).
+    `guardada` são as compras que a função do banco mantém na memória entre um pedido e outro (contato/compras_na_memoria.py)."""
     inicio = time.perf_counter()
     if not isinstance(candidatas_do_juiz, bool):
         raise EntradaInvalida("candidatas_do_juiz tem de ser verdadeiro ou falso")
     if escolha_do_juiz is not None and (not isinstance(escolha_do_juiz, str) or not 1 <= len(escolha_do_juiz) <= 200):
         raise EntradaInvalida(f"escolha_do_juiz tem de ser {NENHUMA!r} ou a chave de uma compra de Contagem")
-    vetor = None
-    if vetor_do_pedido is not None:
-        try:
-            vetor = vetor_de_sentido.de_base64(vetor_do_pedido)
-        except vetor_de_sentido.VetorInvalido as erro:
-            raise EntradaInvalida(f"vetor_do_pedido: {erro}") from None
+    vetor = _vetor_conferido(vetor_do_pedido)
     if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
         raise EntradaInvalida("usuario fora do cadastro")
     if tipo not in TIPOS_DA_REDACAO:
@@ -640,18 +653,15 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     if isinstance(limite, bool) or not isinstance(limite, int) or not 1 <= limite <= LIMITE_MAXIMO_DE_TRECHOS:
         raise EntradaInvalida(f"limite tem de ser um inteiro de 1 a {LIMITE_MAXIMO_DE_TRECHOS}")
     objeto = objeto.strip()
-    pedido = palavras_do_pedido(con, objeto)
-    if not pedido:
-        raise EntradaInvalida("o objeto nao tem nenhuma palavra que a busca entenda (so numeros ou palavras curtas)")
-    formas_do_objeto = formas_do_pedido(con, objeto)
+    pedido, formas_do_objeto = _pedido_em_palavras(con, objeto)
     t_montagem = time.perf_counter()
-    compras = compras_da_base(con)
+    guardada = (guardada or ComprasNaMemoria()).atualizar(con, com_vetores=vetor is not None)
+    compras = guardada.compras()
     de_contagem = [c for c in compras if c["de_contagem"]]
     peso, medida = peso_do_pedido(con, pedido, de_contagem)
     t_consulta = time.perf_counter()
-    vetores = vetor_de_sentido.vetores_das_compras(con) if vetor is not None else {}
-    t_vetores = time.perf_counter()
-    _dar_nota(compras, pedido, formas_do_objeto, peso, vetor, vetores)
+    _dar_semelhanca(compras, pedido, formas_do_objeto, peso)
+    _dar_sentido(compras, vetor)
     usa_sentido = vetor is not None and LIMIAR_DE_SENTIDO is not None
     ordem = _ordem_das_compras(usa_sentido)
     de_contagem.sort(key=ordem)
@@ -713,8 +723,8 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
         "repetidos": {"partes_juntadas": repetidas + repetidas_de_outra,
                       "compras_juntadas": sum(len(c["mesmo_texto_em"]) for c in compras_da_resposta + outras_da_resposta)},
         # o tempo de cada etapa dentro da função, em milissegundos, para a medida no ar não depender do relógio de quem chama
-        "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": ms(t_montagem, t_consulta),
-                      "leitura_dos_vetores": ms(t_consulta, t_vetores), "nota_de_parecenca": ms(t_vetores, t_nota),
+        "tempos_ms": {"montagem_do_pedido": ms(inicio, t_montagem), "consulta_ao_banco": round(ms(t_montagem, t_consulta) - guardada.ms_dos_vetores, 1),
+                      "leitura_dos_vetores": guardada.ms_dos_vetores, "nota_de_parecenca": ms(t_consulta, t_nota),
                       "leitura_das_partes": ms(t_nota, fim), "total": ms(inicio, fim)},
     }
 

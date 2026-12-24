@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from contato import nuvem
 from contato import tela_visual as visual
+from contato.porta_do_cpf import para_o_log
 
 ROTA = "fornecedores"
 ORDENS = {"nome": "Nome da empresa", "valor": "Maior valor contratado", "contratos": "Mais contratos"}
@@ -89,7 +90,7 @@ def buscar_em_outros_orgaos(funcao: str, emp: dict, invocar: Callable[..., Any] 
     """Os contratos da empresa em outros órgãos. Qualquer falha levanta NuvemErro."""
     r = (invocar or nuvem.invocar)(funcao, {"op": OP_DE_FORA, **{c: emp[c] for c in ("cnpj", "orgaos", "ibge")}}, leitura_s=TEMPO_DE_FORA_S)
     if not isinstance(r, dict) or r.get("ok") is not True or not isinstance(r.get("resultado"), dict):
-        raise nuvem.NuvemErro(str(r.get("erro") if isinstance(r, dict) else type(r).__name__)[:200])
+        raise nuvem.NuvemErro(para_o_log(r.get("erro") if isinstance(r, dict) else type(r).__name__)[:200])
     return r["resultado"]
 
 

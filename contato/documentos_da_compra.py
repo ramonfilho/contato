@@ -52,6 +52,7 @@ from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
                                          SITUACOES_DO_ARQUIVO, pagina_tem_texto)
+from contato.porta_do_cpf import corta_sem_cpf
 
 LIMITE_DE_PENDENTES = 500
 LIMITE_DAS_CITACOES = 100
@@ -553,11 +554,11 @@ def textos_sem_partes(con: db.Conexao) -> dict:
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:
     """As citações guardadas, com o número e a modalidade da compra. `item` filtra pelo número de item citado, `id_pca` pelo plano."""
     linhas = con.execute(
-        "SELECT r.chave_compra, c.numero_da_compra, c.modalidade_nome, c.ano_da_compra, left(c.objeto, 120) AS objeto, r.sequencial_documento, "
+        "SELECT r.chave_compra, c.numero_da_compra, c.modalidade_nome, c.ano_da_compra, c.objeto, r.sequencial_documento, "
         "r.id_pca, r.ano_do_plano, r.itens, r.grupo_codigo, r.classe_codigo, r.linha FROM referencia_ao_plano_na_compra r "
         "JOIN compra_publicada_do_orgao c ON c.chave_origem = r.chave_compra "
         "WHERE r.vigente AND (%s::integer IS NULL OR %s = ANY(r.itens)) AND (%s::text IS NULL OR r.id_pca = %s) "
         "ORDER BY r.chave_compra, r.sequencial_documento, r.ordem LIMIT %s", (item, item, id_pca, id_pca, limite)).fetchall()
     return {"citacoes": [{**{k: l[k] for k in ("chave_compra", "numero_da_compra", "modalidade_nome", "ano_da_compra", "objeto",
                                                 "id_pca", "ano_do_plano", "grupo_codigo", "classe_codigo", "linha")},
-                          "objeto": sem_cpf(l["objeto"]), "sequencial_documento": int(l["sequencial_documento"]), "itens": list(l["itens"])} for l in linhas]}
+                          "objeto": corta_sem_cpf(sem_cpf(l["objeto"] or ""), 120) or None, "sequencial_documento": int(l["sequencial_documento"]), "itens": list(l["itens"])} for l in linhas]}

@@ -217,7 +217,7 @@ def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documen
         [c] = [c for c in lista if c["publicacoes"] > 1]
         assert c["chave_compra"] == aberta and set(c["linhas_da_mesma_compra"]) == {a, b} and set(c["documentos"]) == {ETP, TR, EDITAL}
         assert c["comeco"].startswith(f"COMEÇO {tipo}") and len(lista) == 4
-    site.juiz(b)
+    site.juiz(a)      # o modelo escolhe pela primeira publicação da busca, e o cartão é o da que tem o documento da vez
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     assert len(_mostradas(corpo)) == 3 and _marcada(corpo) == [b] and a not in _mostradas(corpo) and len(outras.intersection(_mostradas(corpo))) == 2
     assert corpo.count("Esta compra tem 2 publicações no portal.") == 1 and "R$ 2,00 (estimado)" in corpo
@@ -405,7 +405,6 @@ def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, p
         def conexao(host):
             con = http.client.HTTPConnection(*mudo.getsockname(), timeout=5)
             con.connect()
-            nuvem._conexoes[host] = con
             return con
         monkeypatch.setattr(nuvem, "_conexoes", {})
         monkeypatch.setattr(nuvem, "_conexao_viva", conexao)
@@ -421,7 +420,7 @@ def test_quando_o_vetor_demora_a_pagina_segue_so_pelas_palavras(compras, site, p
 def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site, processo, monkeypatch):
     site.juiz(compras["leite"])
     listar, chamadas = site.fonte.tres_compras, []
-    monkeypatch.setattr(site.fonte, "tres_compras", lambda *a: chamadas.append(a) or listar(*a))
+    monkeypatch.setattr(site.fonte, "tres_compras", lambda *a, **k: chamadas.append(a) or listar(*a, **k))
     r = site.so_abrir(f"processo={processo}&tipo={TR}")
     assert r["statusCode"] == 200 and chamadas == [] and "data-lista" in r["body"] and _mostradas(r["body"]) == []
     frases = json.loads(html.unescape(re.search(r'data-frases="([^"]*)"', r["body"])[1]))
@@ -712,7 +711,6 @@ def test_a_leitura_da_troca_que_para_nao_segura_a_pagina(compras, site, processo
         def conexao(host):
             con = http.client.HTTPConnection(*mudo.getsockname(), timeout=10)      # sem o prazo da troca, seriam 10 s
             con.connect()
-            nuvem._conexoes[host] = con
             return con
         monkeypatch.setattr(nuvem, "_conexoes", {})
         monkeypatch.setattr(nuvem, "_conexao_viva", conexao)
