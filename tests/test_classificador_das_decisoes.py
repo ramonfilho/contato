@@ -203,3 +203,18 @@ def test_a_tese_do_tcu_guarda_o_informativo_no_resultado(resposta):
     tese = linha(tribunal="TCU", resultado="tese do Informativo de Licitações e Contratos 500/2025", decisao="Tese: é regular.")
     r, _ = classifica([tese], resposta, resposta)
     assert (r["linhas"][0]["resultado"], r["linhas"][0]["decisao"]) == (tese["resultado"], tese["decisao"])
+
+
+SANADA = {**TECNICA, "grupo": "sanada_pela_administracao"}
+TEXTO_SANADA = "extinto sem mérito (irregularidade sanada pela administração)"
+
+
+@pytest.mark.parametrize("resposta,resultado,decisao,fica,decisao_fica", [
+    (TECNICA, "a ler", "a ler, multa", "defeito confirmado, segundo a ementa", "defeito confirmado, segundo a ementa, multa"),
+    (SANADA, "a ler", "a ler", TEXTO_SANADA, TEXTO_SANADA),
+    (TECNICA, "parcialmente procedente", "parcialmente procedente, multa", "parcialmente procedente", "parcialmente procedente, multa"),
+])
+def test_o_resultado_a_ler_segue_o_grupo_com_causa_em_que_o_par_concorda(resposta, resultado, decisao, fica, decisao_fica):
+    r, _ = classifica([linha(resultado=resultado, decisao=decisao)], resposta, resposta)
+    nova = r["linhas"][0]
+    assert (nova["grupo"], nova["causa_id"], nova["resultado"], nova["decisao"]) == (resposta["grupo"], "qualificacao_tecnica", fica, decisao_fica)

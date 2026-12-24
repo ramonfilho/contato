@@ -72,8 +72,10 @@ COMO_CAUSA = "modelo"
 GRUPOS_DO_MODELO = ("com_causa", "sem_causa_escrita", "improcedente", "sanada_pela_administracao")
 GRUPOS_COM_CAUSA = ("com_causa", "sanada_pela_administracao")
 A_LER = "a ler"            # o resultado que a regra da carga escreve quando não acha o veredito (dtr.resultado_e_causas)
-# o resultado da decisão do TCE-MG nos grupos sem causa, com as palavras que as linhas guardadas já usam
-RESULTADO_DO_GRUPO = {"improcedente": "improcedente", "sem_causa_escrita": "ementa sem a causa do defeito"}
+# o resultado da decisão do TCE-MG em cada grupo, com as palavras que as linhas guardadas já usam
+RESULTADO_DO_GRUPO = {"improcedente": "improcedente", "sem_causa_escrita": "ementa sem a causa do defeito",
+                      "com_causa": "defeito confirmado, segundo a ementa",
+                      "sanada_pela_administracao": "extinto sem mérito (irregularidade sanada pela administração)"}
 CAUSAS = {ident: (frase, documento) for ident, frase, documento, _ in dtr.CAUSAS}
 _HTTP_DEFINITIVO = (400, 401, 402, 403, 404)
 
@@ -226,8 +228,8 @@ def sem_classe(linha: Mapping) -> dict:
 
 
 def resultado_do_grupo(linha: Mapping, grupo: str) -> dict:
-    """O resultado segue o grupo sem causa em que o par concordou, em vez de ficar "a ler". No sem_causa_escrita, o resultado que a regra
-    leu na ementa (procedente, cautelar) continua, porque ele não contradiz o grupo. A tese do TCU não muda: o resultado dela é o
+    """O resultado segue o grupo em que o par concordou, em vez de ficar "a ler". Fora do improcedente, o resultado que a regra leu na
+    ementa (procedente, cautelar) continua: só o "a ler" é trocado. A tese do TCU não muda: o resultado dela é o
     informativo de onde veio. A decisão em palavras, que a regra começa pelo resultado, troca o começo junto."""
     antes = str(linha.get("resultado", ""))
     if linha.get("tribunal") == "TCU" or (grupo != "improcedente" and not antes.startswith(A_LER)):
@@ -254,7 +256,7 @@ def aplica(linha: Mapping, r: Resposta) -> tuple[dict, str]:
         return aguardando(linha), "o trecho não é cópia literal do texto"
     frase, documento = CAUSAS[r.causa_id]
     artigo = dtr.acha_artigo(texto, trecho) or "nao citado no texto da ementa"
-    return {**linha, "grupo": r.grupo, "causa": frase, "causa_id": r.causa_id, "causas": [r.causa_id], "documento": documento,
+    return {**linha, **resultado_do_grupo(linha, r.grupo), "grupo": r.grupo, "causa": frase, "causa_id": r.causa_id, "causas": [r.causa_id], "documento": documento,
             "artigo": artigo, "trecho": trecho, "como_causa": COMO_CAUSA}, ""
 
 
