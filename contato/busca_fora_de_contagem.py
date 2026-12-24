@@ -59,6 +59,7 @@ from contato import documentos_da_compra_leitor as leitor
 from contato import partes_do_documento_da_compra as partes
 from contato import referencia_ao_plano
 from contato.base_de_leitura import LIMIAR_DE_COMPRA_PARECIDA
+from contato.nome_do_arquivo_da_compra import documento_do_titulo
 
 HOST = "https://www.pncp.gov.br"
 URL_BUSCA = HOST + "/api/search/"
@@ -194,9 +195,10 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
         # O termo de referência e o estudo técnico quase sempre vão dentro do PDF do edital (medido em 19/12/2026: 14 de 15 compras federais
         # de computadores só listavam um arquivo "Edital"), então o arquivo do edital também é lido, depois dos arquivos do tipo pedido.
         ids = TIPOS_NO_PORTAL[tipo] + (() if tipo == partes.EDITAL else TIPOS_NO_PORTAL[partes.EDITAL])
-        do_tipo = lambda a: a.get("statusAtivo", True) is not False and a.get("tipoDocumentoId") in ids  # noqa: E731
+        # O termo e o estudo também saem com outro tipo ("Outros Documentos"), e aí o título é que diz (24/12/2026).
+        do_tipo = lambda a: a.get("statusAtivo", True) is not False and (a.get("tipoDocumentoId") in ids or documento_do_titulo(a.get("titulo")) == tipo)  # noqa: E731
     escolhidos = sorted((a for a in lista if isinstance(a, dict) and do_tipo(a) and isinstance(a.get("sequencialDocumento"), int)),
-                        key=lambda a: (ids.index(a["tipoDocumentoId"]) if not contrato and a["tipoDocumentoId"] in ids else 0,
+                        key=lambda a: (ids.index(a["tipoDocumentoId"]) if not contrato and a.get("tipoDocumentoId") in ids else 0,
                                        a["sequencialDocumento"]))[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]
     lidos: list[tuple[dict, bytes, str]] = []
     for arquivo in escolhidos:

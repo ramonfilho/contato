@@ -18,6 +18,9 @@ O que acontece, nesta ordem:
    LEITOR_DA_NOITE_DECRETOS_AGORA=1 (containerOverrides, só essa variável: o resto vem da definição). Falha o workflow quando o
    contêiner sai com código diferente de 0 e de 3. O 3 é o aviso da atualização das fontes (contato/leitor_da_noite.py), que o alarme
    da tarefa parada já manda por e-mail: a rodada terminou e o workflow passa.
+   Com --sem-termo-antes-de INSTANTE (o campo "sem_termo_antes_de" do workflow, 24/12/2026), a tarefa sobe com a variável
+   LEITOR_DA_NOITE_SEM_TERMO_ANTES_DE e pede de novo a lista de arquivos das compras sem termo de referência cuja lista foi lida antes desse
+   instante. Repetir com o mesmo instante só faz o que faltou.
 Com --prova-do-par CHAVES (o campo "prova_do_par" do workflow, Decisão 211, 23/12/2026), a tarefa sobe com o comando
 `python -m contato.prova_do_par CHAVES` no lugar da leitura: só o par de modelos das decisões, em até 10 decisões já guardadas, sem Portal,
 sem site de tribunal e sem gravar. Com --grava, as decisões viram decisões de teste, que ela grava, lê e apaga. Com --simula-recusa, sem
@@ -49,6 +52,8 @@ ESPERA_ENTRE_CONSULTAS_S = 30.0
 TEMPO_MAXIMO_S = 7500.0          # o leitor para sozinho aos 6.300 s: a folga cobre subir o contêiner e puxar a imagem
 CONTEINER = "leitura-de-imagem"  # o nome do contêiner na definição (carga_mapa/terraform/compras_leitura_de_imagem.tf)
 VARIAVEL_DOS_DECRETOS = "LEITOR_DA_NOITE_DECRETOS_AGORA"
+VARIAVEL_SEM_TERMO = "LEITOR_DA_NOITE_SEM_TERMO_ANTES_DE"
+SEM_TERMO = "--sem-termo-antes-de"
 MODULO_DA_PROVA = "contato.prova_do_par"
 MAXIMO_DA_PROVA = 10              # o mesmo teto de contato/prova_do_par.py
 GRAVA = "--grava"                 # as duas opções de contato/prova_do_par.py, com o mesmo nome aqui e lá
@@ -96,7 +101,18 @@ def chaves_da_prova(texto: str) -> list[str]:
     return chaves
 
 
-def comando_de_subida(alvo: dict, quem: str, decretos: bool = False, prova: list[str] | None = None) -> list[str]:
+def instante(texto: str) -> str:
+    """A data e hora com o fuso, como 2026-12-26T10:00:00-03:00. Sem o fuso, o banco compararia a hora errada, então recusa."""
+    try:
+        lido = dt.datetime.fromisoformat(texto.strip())
+    except ValueError:
+        lido = None
+    if lido is None or lido.tzinfo is None:
+        raise Recusa(f"recusado: {SEM_TERMO} recebe uma data e hora com o fuso, como 2026-12-26T10:00:00-03:00")
+    return lido.isoformat(timespec="seconds")
+
+
+def comando_de_subida(alvo: dict, quem: str, decretos: bool = False, prova: list[str] | None = None, sem_termo: str | None = None) -> list[str]:
     rede = alvo["rede"]
     atributos = f"subnets=[{','.join(rede['Subnets'])}],securityGroups=[{','.join(rede.get('SecurityGroups', []))}]," \
                 f"assignPublicIp={rede.get('AssignPublicIp', 'DISABLED')}"
@@ -106,16 +122,16 @@ def comando_de_subida(alvo: dict, quem: str, decretos: bool = False, prova: list
         # o comando inteiro é trocado, e não uma variável: numa imagem sem este módulo a tarefa falha, em vez de rodar a leitura inteira
         sobre = {"containerOverrides": [{"name": CONTEINER, "command": ["python", "-m", MODULO_DA_PROVA, *prova]}]}
         comando += ["--overrides", json.dumps(sobre, separators=(",", ":"))]
-    elif decretos:
-        sobre = {"containerOverrides": [{"name": CONTEINER, "environment": [{"name": VARIAVEL_DOS_DECRETOS, "value": "1"}]}]}
-        comando += ["--overrides", json.dumps(sobre, separators=(",", ":"))]
+    elif decretos or sem_termo:
+        variaveis = [*([{"name": VARIAVEL_DOS_DECRETOS, "value": "1"}] if decretos else []), *([{"name": VARIAVEL_SEM_TERMO, "value": sem_termo}] if sem_termo else [])]
+        comando += ["--overrides", json.dumps({"containerOverrides": [{"name": CONTEINER, "environment": variaveis}]}, separators=(",", ":"))]
     return comando
 
 
 def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], None] = time.sleep,
-             relogio: Callable[[], float] = time.monotonic, decretos: bool = False, prova: list[str] | None = None) -> int:
-    if prova and decretos:
-        raise Recusa("recusado: a prova do par roda sozinha, sem o campo decretos")
+             relogio: Callable[[], float] = time.monotonic, decretos: bool = False, prova: list[str] | None = None, sem_termo: str | None = None) -> int:
+    if prova and (decretos or sem_termo):
+        raise Recusa("recusado: a prova do par roda sozinha, sem o campo decretos e sem as listas")
     if not prova and na_janela_da_rodada(agora):
         raise Recusa("recusado: de 22:30 a 01:30 (Brasília) a rodada agendada das 00:30 manda no leitor")
     alvo = alvo_do_agendamento(aws)
@@ -125,7 +141,7 @@ def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], 
         raise Recusa(f"recusado: há {len(rodando['taskArns'])} tarefa(s) no cluster {CLUSTER}, e a prova do par só roda com ele parado")
     if rodando.get("taskArns"):
         raise Recusa("recusado: já existe tarefa do leitor da noite rodando, e duas ao mesmo tempo se quebram")
-    saida = aws(comando_de_subida(alvo, quem, decretos, prova)) or {}
+    saida = aws(comando_de_subida(alvo, quem, decretos, prova, sem_termo)) or {}
     if saida.get("failures") or len(saida.get("tasks", [])) != 1:
         raise RuntimeError(f"o ECS não subiu a tarefa: {json.dumps(saida.get('failures'))[:300]}")
     tarefa = saida["tasks"][0]["taskArn"]
@@ -153,7 +169,11 @@ def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], 
 
 def main(argv: list[str] | None = None) -> int:
     argumentos = list(sys.argv[1:] if argv is None else argv)
-    texto_da_prova = None
+    texto_da_prova = sem_termo = None
+    if SEM_TERMO in argumentos:
+        onde = argumentos.index(SEM_TERMO)
+        sem_termo = " ".join(argumentos[onde + 1:onde + 2])
+        del argumentos[onde:onde + 2]
     if "--prova-do-par" in argumentos:
         onde = argumentos.index("--prova-do-par")
         texto_da_prova = " ".join(argumentos[onde + 1:onde + 2])
@@ -171,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
             extra = {"prova": [SIMULA_RECUSA]}
         elif texto_da_prova is not None:
             extra = {"prova": [*([GRAVA] if grava else []), *chaves_da_prova(texto_da_prova)]}
+        if sem_termo is not None:
+            extra["sem_termo"] = instante(sem_termo)
         return disparar(aws_de_verdade, dt.datetime.now(dt.UTC), quem, decretos=decretos, **extra)
     except Recusa as erro:
         print(str(erro), file=sys.stderr)

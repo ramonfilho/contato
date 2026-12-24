@@ -13,8 +13,11 @@ O que acontece:
    o portal não atualizou não volta, e o arquivo que já tem situação final nunca é baixado de novo (o portal não troca o conteúdo
    de um sequencial: a troca vira sequencial novo). Por isso a segunda rodada seguida não faz pedido nenhum ao portal.
 2- Para cada compra: 1 pedido da lista de arquivos e 1 por arquivo de edital, termo de referência, projeto básico ou estudo técnico
-   (sem nenhum desses, vale o aviso ou o ato de contratação direta). Cada arquivo vira texto (contato/referencia_ao_plano.py),
-   ganha uma das seis situações e as citações da linha do plano. A compra é gravada de uma vez, pela função do banco.
+   (sem nenhum desses, vale o aviso ou o ato de contratação direta). Desde 24/12/2026 baixa também o arquivo de qualquer outro tipo cujo
+   título diz que ele é o termo, o projeto básico ou o estudo (contato/nome_do_arquivo_da_compra.py), porque há órgão que o publica como
+   "Outros Documentos". Cada arquivo vira texto (contato/referencia_ao_plano.py), ganha uma das seis situações e as citações da linha do
+   plano. O ZIP que tem mais documentos do que a leitura abre leva o aviso no motivo, e o texto dele vai marcado como cortado. A compra é
+   gravada de uma vez, pela função do banco.
 3- A leitura retoma entre chamadas: cada chamada faz o que cabe nos 900 s da função, grava a compra inteira que terminou e devolve
    `completo` = false com as compras que faltam. Arquivo maior que 20 MiB vira "grande_demais" sem ser lido (a função tem 256 MB).
 Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
@@ -25,6 +28,8 @@ resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 4
    (contato/leitura_de_imagem.py). O arquivo misto (23/12/2026: páginas de texto e páginas escaneadas) guarda o texto que tem, e o pedido
    leva os números das páginas sem texto, com que o banco o põe na mesma fila. O texto guardado passa por contato/depois_do_texto_novo.py. No fim da chamada, com o tempo que
    sobra, o leitor pede ao banco a medida dos textos antigos (documentos_da_compra.medir_textos), um lote por pedido.
+5- Quando a regra da separação em partes muda, `refazer_partes` pede ao banco que separe de novo os textos que ele já guarda
+   (partes_do_documento_da_compra.refazer, 24/12/2026), um lote por pedido, até não faltar nenhum. A leitura das 00:30 faz isso antes da fila.
 Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados, os textos gravados e
 recusados, os textos medidos e as compras por situação.
 """
@@ -44,15 +49,18 @@ from carga_mapa import pncp
 from contato import depois_do_texto_novo
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
+from contato.nome_do_arquivo_da_compra import documento_do_titulo
 from contato.porta_do_cpf import para_o_log
 
 OP_PENDENTES = "documentos_da_compra.pendentes"
 OP_GRAVAR = "documentos_da_compra.gravar"
 OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
 OP_MEDIR_TEXTOS = "documentos_da_compra.medir_textos"
+OP_REFAZER_PARTES = "partes_do_documento_da_compra.refazer"
 METODO = "pdfminer"
 MARGEM_DA_MEDIDA_S = 60.0    # um pedido de medida leva uns 6 s no banco (hipótese, em documentos_da_compra.CARACTERES_POR_MEDIDA)
 MAXIMO_DE_MEDIDAS = 20       # pedidos de medida por chamada: 20 lotes de 50 textos passam dos 376 textos de hoje
+MAXIMO_DE_REFAZIMENTOS = 300 # pedidos de `refazer_partes` numa rodada: os 871 textos de 24/12/2026 cabem em 70 lotes de 2 milhões de letras
 LIMITE_PADRAO_DE_COMPRAS = 50
 LIMITE_MAXIMO_DE_COMPRAS = 500
 MAXIMO_DO_ARQUIVO_BYTES = 20 * 1024 * 1024
@@ -142,13 +150,15 @@ def _conferir(rotulo: str, codigo: int, corpo: bytes) -> None:
 
 
 def arquivos_da_lista(lista: Any) -> list[dict]:
-    """Os arquivos ativos de edital, termo, projeto básico e estudo (ou, sem nenhum, os de contratação direta), na ordem do sequencial."""
+    """Os arquivos ativos de edital, termo, projeto básico e estudo (ou, sem nenhum, os de contratação direta), mais os de qualquer outro tipo cujo
+    título diz que são o termo ou o estudo, na ordem do sequencial."""
     if not isinstance(lista, list):
         return []
     ativos = [a for a in lista if isinstance(a, dict) and a.get("statusAtivo", True) is not False
               and isinstance(a.get("sequencialDocumento"), int) and not isinstance(a.get("sequencialDocumento"), bool)]
     escolhidos = [a for a in ativos if a.get("tipoDocumentoId") in TIPOS_PRINCIPAIS] or \
                  [a for a in ativos if a.get("tipoDocumentoId") in TIPOS_DE_RESERVA]
+    escolhidos += [a for a in ativos if a not in escolhidos and documento_do_titulo(a.get("titulo"))]
     return sorted(escolhidos, key=lambda a: a["sequencialDocumento"])
 
 
@@ -157,7 +167,7 @@ def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None, regra.Texto
         situacao, achadas, lido = regra.situacao_referencias_e_texto(corpo)
     except regra.ArquivoIlegivel as erro:
         return regra.FORMATO_NAO_LIDO, [], para_o_log(f"arquivo que a biblioteca nao abre ({erro})")[:300], regra.TextoLido(regra.FORMATO_NAO_LIDO, "")
-    return situacao, [a.como_dicionario() for a in achadas], None, lido
+    return situacao, [a.como_dicionario() for a in achadas], regra.aviso_dos_de_fora(lido.documentos_de_fora), lido
 
 
 def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Buscar, ritmo: Ritmo, prazo, r: dict) -> None:
@@ -237,7 +247,8 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     for numero, lido in textos.items():
         sem_texto = [p.pagina for p in lido.paginas_sem_texto]   # só o arquivo misto manda o campo
         t = pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": lido.texto, "metodo": METODO,
-                                    **({"paginas_sem_texto": sem_texto} if sem_texto else {})})
+                                    **({"paginas_sem_texto": sem_texto} if sem_texto else {}),
+                                    **({"cortado_na_leitura": True} if lido.documentos_de_fora else {})})
         r["para_a_leitura_de_imagem"] += bool(t.get("na_fila"))
         if not t.get("gravado"):
             r["textos_recusados"] += 1
@@ -277,6 +288,20 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
         r["completo"] = False   # o lote pediu menos do que falta: a chamada seguinte continua
     medir_textos_antigos(pedir, prazo, r)
     return r
+
+
+def refazer_partes(pedir: Pedir, prazo, r: dict, continua: Callable[[], bool] = lambda: True) -> None:
+    """Leva a regra nova da separação ao que já está separado, um lote por pedido, até o banco dizer que não falta nenhum. Sem nada a refazer é um
+    pedido só. Para quando o tempo acaba, quando `continua` diz que não (a trava) ou quando um pedido não avança (documento que o banco recusa)."""
+    for _ in range(MAXIMO_DE_REFAZIMENTOS):
+        if not prazo.cabe(MARGEM_DA_MEDIDA_S) or not continua():
+            return
+        m = pedir(OP_REFAZER_PARTES, {})
+        r["partes_conferidas"] += m["documentos"]
+        r["partes_refeitas"] += m["mudaram"]
+        r["partes_por_refazer"] = m["faltam"]
+        if not m["faltam"] or not m["documentos"]:
+            return
 
 
 def medir_textos_antigos(pedir: Pedir, prazo, r: dict) -> None:

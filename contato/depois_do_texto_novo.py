@@ -37,7 +37,8 @@ def separar_em_partes(pedir: Pedir, chave_compra: str, sequencial_documento: int
     """Separa o texto que o banco acabou de guardar e manda as partes com o md5 desse texto. O banco grava, refaz ou deixa intacto.
     O texto em branco não tem parte e vai com a lista vazia: se o documento tinha partes de outro texto, elas deixam de valer."""
     guardado = texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
-    achadas = partes.separar_em_partes(guardado)
+    # o texto do tamanho do teto parou nele, aqui ou em quem leu: a última parte não tem o fim
+    achadas = partes.separar_em_partes(guardado, cortado=len(guardado) >= MAXIMO_DO_TEXTO)
     return pedir(OP_GRAVAR_PARTES, {"chave_compra": chave_compra, "documentos": [{
         "sequencial_documento": sequencial_documento, "versao_da_regra": partes.VERSAO_DA_REGRA,
         "md5_do_texto": hashlib.md5(guardado.encode("utf-8")).hexdigest(),

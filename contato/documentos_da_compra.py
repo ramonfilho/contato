@@ -10,7 +10,9 @@ O que acontece:
    o leitor não baixar de novo um arquivo de situação final. Desde 19/12/2026 a fila só traz compra de órgão 'incluido' em
    orgao_do_cliente. A compra de órgão em 'excecao' ou 'duvida' (ou sem linha na lista) sai da fila sem que nada seja escrito ou
    apagado, e a resposta conta quantas saíram por situação do órgão (puladas_fora_da_lista). O motivo fica na linha do órgão. Se uma
-   pessoa incluir o órgão, a compra volta sozinha para a fila.
+   pessoa incluir o órgão, a compra volta sozinha para a fila. Desde 24/12/2026 aceita sem_termo_lidas_antes_de: a compra sem termo de
+   referência seguro cuja lista foi lida antes desse instante volta uma vez, no fim da fila, porque o leitor passou a achar pelo título o
+   termo que o órgão publicou como "Outros Documentos". Só o disparo à mão manda o campo, e a rodada da noite não o tem.
 2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
    (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. A lista que nem
    respondeu (motivo começando por MOTIVO_SEM_RESPOSTA) também fica em 'erro', mas volta na rodada seguinte, sem a espera (19/12/2026).
@@ -126,17 +128,41 @@ _DA_CARGA = (f"({_DE_ANTES_DO_PILOTO} AND (l.chave_compra IS NULL OR (l.situacao
              f"AND (l.lista_motivo IS NULL OR starts_with(l.lista_motivo, '{MOTIVO_SEM_RESPOSTA}')))))")
 
 
+# A compra já lida que volta para a lista ser pedida de novo (24/12/2026): a lida antes do instante pedido, sem termo de referência seguro. Gravada a
+# leitura nova, a hora dela passa do instante e a compra sai da fila, com ou sem termo achado. O instante nulo não traz nenhuma.
+_VOLTA_SEM_TERMO = (
+    "(l.lista_lida_em < %s::text AND NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p WHERE p.chave_compra = c.chave_origem AND p.vigente "
+    "AND p.separacao = 'segura' AND p.tipo = 'termo_de_referencia'))")
+
+
+def _instante(valor: Any) -> str | None:
+    """O instante no mesmo formato e no mesmo fuso de lista_lida_em, para os dois se compararem como texto."""
+    if valor is None:
+        return None
+    try:
+        lido = dt.datetime.fromisoformat(valor)
+    except (TypeError, ValueError):
+        lido = None
+    if lido is None or lido.tzinfo is None:
+        raise EntradaInvalida("sem_termo_lidas_antes_de tem de ser uma data e hora ISO com o fuso, como 2026-12-26T10:00:00-03:00")
+    return lido.astimezone(db.FUSO).isoformat(timespec="seconds")
+
+
 def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias: int = ESPERA_PADRAO_DA_LISTA_DIAS,
-              com_carga: bool = True) -> dict:
+              com_carga: bool = True, sem_termo_lidas_antes_de: str | None = None) -> dict:
     """A fila da leitura. As compras da carga vêm depois das outras, para a compra nova do dia não esperar por elas, e `da_carga` conta
-    quantas ainda não foram lidas até o fim. Com com_carga falso elas não vêm na lista nem no total, mas `da_carga` conta do mesmo jeito."""
+    quantas ainda não foram lidas até o fim. Com com_carga falso elas não vêm na lista nem no total, mas `da_carga` conta do mesmo jeito.
+    As que voltam só para a lista ser pedida de novo (sem_termo_lidas_antes_de) vêm depois de todas."""
     corte = _corte_da_espera(espera_dias)
+    antes_de = _instante(sem_termo_lidas_antes_de)
     vem = f" AND NOT {_FORA_PELA_SITUACAO}" + ("" if com_carga else f" AND NOT {_DA_CARGA}")
+    precisa = f"({_PRECISA_DE_LEITURA} OR {_VOLTA_SEM_TERMO})"
     linhas = con.execute(
         "SELECT c.chave_origem, c.cnpj_orgao, c.atualizada_no_portal_em FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
-        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND " + _PRECISA_DE_LEITURA + vem + " "
-        f"ORDER BY {_DA_CARGA}, c.chave_origem LIMIT %s", (cnpj, cnpj, corte, limite)).fetchall()
+        "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND " + precisa + vem + " "
+        f"ORDER BY NOT COALESCE({_PRECISA_DE_LEITURA}, FALSE), {_DA_CARGA}, c.chave_origem LIMIT %s",
+        (cnpj, cnpj, corte, antes_de, corte, limite)).fetchall()
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
     for d in con.execute(
@@ -147,7 +173,7 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
         "ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND "
-        + _PRECISA_DE_LEITURA + vem, (cnpj, cnpj, corte)).fetchone()["n"]
+        + precisa + vem, (cnpj, cnpj, corte, antes_de)).fetchone()["n"]
     carga = con.execute(
         f"SELECT COUNT(*) FILTER (WHERE NOT {_NAO_VALE}) AS faltam, COUNT(*) FILTER (WHERE {_NAO_VALE}) AS fora FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
@@ -311,9 +337,9 @@ def gravar_texto(con: db.Conexao, *, chave_compra: str, sequencial_documento: in
     O texto que não é bom não entra e põe o arquivo na fila da leitura de imagem, quando o banco ainda não tem texto bom dele. O texto
     bom que é pior que o guardado também não entra. Repetir com o mesmo texto não regrava. A resposta diz se gravou e por quê.
 
-    cortado_na_leitura (20/12/2026): quem leu já cortou o texto no teto, como a leitura de imagem faz para o pedido caber na função.
-    O texto chega com o tamanho do teto e o corte daqui não o vê, então a linha grava truncado verdadeiro por este aviso. O mesmo
-    texto de novo com o aviso marca truncado na linha que já existe.
+    cortado_na_leitura (20/12/2026): quem leu já cortou o texto no teto, como a leitura de imagem faz para o pedido caber na função, ou
+    deixou sem ler documentos de dentro do ZIP ou do RAR (24/12/2026). O texto chega inteiro aos olhos daqui, então a linha grava truncado
+    verdadeiro por este aviso. O mesmo texto de novo com o aviso marca truncado na linha que já existe.
 
     paginas_sem_texto (23/12/2026): as páginas escaneadas do arquivo misto, a partir de 1. Com o texto bom guardado e alguma delas ainda
     vazia nele, o arquivo entra na fila da leitura de imagem, e na_fila volta verdadeiro.
@@ -487,7 +513,8 @@ def contar(con: db.Conexao) -> dict:
     Desde 20/12/2026 conta também as partes (migrações 0022 e 0028): as vigentes e quantas não têm md5_do_texto, os documentos com
     parte vigente e quantos deles têm as partes do texto que está gravado hoje (o md5 confere), as linhas guardadas nas substituídas
     e os textos guardados sem nenhuma parte vigente. É o que a conferência sem o CloudWatch usa para provar que o passo da leitura
-    diária grava o md5 e para achar o texto que ficou sem partes. textos_truncados conta os textos cortados no teto (truncado)."""
+    diária grava o md5 e para achar o texto que ficou sem partes. textos_truncados conta os textos que não têm tudo o que o arquivo tem: os
+    cortados no teto e os de ZIP ou RAR com documento que a leitura não abriu (truncado)."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()

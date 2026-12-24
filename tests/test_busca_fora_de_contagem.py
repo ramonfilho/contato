@@ -84,12 +84,19 @@ class Portal:
         return 200, self.corpos[chave], False
 
 
+# A folha com menos de 300 letras é folha de rosto para a separação das partes, e o termo de verdade nunca é tão curto.
+RESTO_DO_DOCUMENTO = ("\n3. DA EXECUCAO\nO contratado comeca em dez dias depois da ordem de servico e entrega o relatorio de cada mes ao fiscal."
+                      "\n4. DO PAGAMENTO\nO orgao paga em trinta dias, contados da nota conferida pelo fiscal do contrato.")
+
+
 def texto_tr(assunto: str) -> str:
-    return f"TERMO DE REFERÊNCIA\n1. DO OBJETO\nContratação de {assunto} para o municipio.\f2. DA JUSTIFICATIVA\n{assunto} com justificativa de necessidade e prazo."
+    return (f"TERMO DE REFERÊNCIA\n1. DO OBJETO\nContratação de {assunto} para o municipio.\f2. DA JUSTIFICATIVA\n{assunto} com justificativa de "
+            f"necessidade e prazo.{RESTO_DO_DOCUMENTO}")
 
 
 def texto_etp(assunto: str) -> str:
-    return f"ESTUDO TÉCNICO PRELIMINAR\n1. NECESSIDADE\nContratação de {assunto} para o orgao.\f2. LEVANTAMENTO\n{assunto} com levantamento de mercado."
+    return (f"ESTUDO TÉCNICO PRELIMINAR\n1. NECESSIDADE\nContratação de {assunto} para o orgao.\f2. LEVANTAMENTO\n{assunto} com levantamento de "
+            f"mercado.{RESTO_DO_DOCUMENTO}")
 
 
 def montar(con, portal: Portal, **extra) -> busca.Contexto:
