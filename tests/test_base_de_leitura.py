@@ -93,6 +93,16 @@ def base(con):
     return {"cafe": cafe, "acucar": acucar, "ambulancia": ambulancia}
 
 
+def test_o_indice_das_palavras_nao_guarda_documento_na_fila(con, base):
+    """Migração 0050. A fila era lida inteira a cada palavra do pedido. A função do Postgres diz quantas páginas havia nela."""
+    esvazia = "SELECT gin_clean_pending_list(%s::regclass) AS paginas"
+    assert con.execute("SELECT count(*) AS n FROM texto_do_documento_da_compra").fetchone()["n"] >= 3
+    assert con.execute(esvazia, ("texto_do_documento_da_compra_busca",)).fetchone()["paginas"] == 0
+    con.execute("ALTER INDEX texto_do_documento_da_compra_busca SET (fastupdate = on)")           # como era: o mesmo documento ficaria na fila
+    con.execute("UPDATE texto_do_documento_da_compra SET texto = texto || ' outra palavra'")
+    assert con.execute(esvazia, ("texto_do_documento_da_compra_busca",)).fetchone()["paginas"] > 0
+
+
 def test_trechos_da_compra_parecida_em_ordem_com_a_pagina_certa(con, usuario, base):
     r = base_de_leitura.buscar(con, usuario, tipo=TR, objeto="café torrado e moído")
     assert r["sinal"]["contagem_tem_compra_parecida"] is True and r["sinal"]["medida"] == base_de_leitura.MEDIDA_PELOS_DOCUMENTOS
