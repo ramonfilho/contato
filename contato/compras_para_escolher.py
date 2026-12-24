@@ -106,6 +106,7 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
         return {"situacao": "perguntar", "motivo": "sem_escolha", "escolha": None, "tem_o_documento": False}
     if vigente["origem"] == SEM_MODELO:
         return {"situacao": "sem_modelo", "motivo": None, "escolha": vigente, "tem_o_documento": False}
+    a_forma_recusa = False
     if vigente["origem"] == OUTRO_ORGAO:
         tem = True   # edital_de_fora.texto busca qualquer um dos três no portal, e só na hora se sabe se o órgão publicou
     else:
@@ -116,10 +117,11 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
             vigente = {**vigente, "objeto": sem_cpf(compra["objeto"])}
             if tem and forma is not None and vigente["tipo"] != tipo:
                 tem = formas_do_documento.serve(tipo, forma, compra["modalidade_nome"])
+                a_forma_recusa = not tem
     # quem escolheu com este mesmo documento na tela já viu o aviso de que ele falta: não se pergunta outra vez
     if tem or vigente["tipo"] == tipo:
         return {"situacao": "escolhida", "motivo": None, "escolha": vigente, "tem_o_documento": tem}
-    return {"situacao": "perguntar", "motivo": "falta_o_documento", "escolha": vigente, "tem_o_documento": False}
+    return {"situacao": "perguntar", "motivo": "falta_o_documento", "escolha": vigente, "tem_o_documento": False, "a_forma_recusa": a_forma_recusa}
 
 
 @functools.lru_cache(maxsize=16384)
