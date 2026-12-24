@@ -171,29 +171,40 @@ class Medida:
         mac = com_espera("mac", no_mac, {"vetor": {r: v["ms"] for r, v in tarefa["vetores"].items()}})
         votos = [voto for r in respostas.values() for voto in r["votos"]]
         pergunta, saida = roda.resumo_de(sorted({voto["pergunta"] for voto in votos})), statistics.median(voto["saida"] for voto in votos)
-        no_ar, segundos = {}, {}
+        no_ar, segundos, novas = {}, {}, {}
         for qual, c in (("ar", calibracao), ("previsto", anterior)):
             if c is None:
                 continue
             # no commit da calibração a conta usa o Mac de agora, para a carga dele não entrar na estimativa
             da_calibracao = banco_do_mac if c["commit"] == commit else banco_do_ar if qual == "ar" and banco_do_ar else c["banco_do_mac"]
+            tipico = {op: statistics.median(b["banco"][op] for b in c["buscas"] if op in b["banco"]) for op in {op for b in c["buscas"] for op in b["banco"]}}
+            novas[qual] = len(set(banco_do_mac) - set(tipico))
             a_mais = MS_POR_PEDACO * (saida - c["saida"]) if c.get("pergunta") not in (None, pergunta) else 0.0      # a versão que muda a pergunta muda o tamanho da resposta
             buscas = {p["n"]: c["buscas"][i % len(c["buscas"])] for i, p in enumerate(todos)}
-            no_ar[qual] = com_espera(qual, {n: estima_chamadas(chamadas, buscas[n]["banco"], banco_do_mac, da_calibracao) for n, chamadas in no_mac.items()}, {
+            no_ar[qual] = com_espera(qual, {n: estima_chamadas(chamadas, buscas[n]["banco"], tipico, banco_do_mac, da_calibracao) for n, chamadas in no_mac.items()}, {
                 "vetor": {resumos[n]: b["vetor"] for n, b in buscas.items()}, "modelo_ms": {n: b["modelo"] + a_mais for n, b in buscas.items()}})
             segundos[qual] = [round((no_ar[qual][p["n"]]["total"] + buscas[p["n"]]["fora"]) / 1000, 3) for p in pedidos]
         return {"mac": {etapa: statistics.median(t[etapa] for t in mac.values()) for etapa in ("vetor", "banco", "modelo", "total")}, "banco_do_mac": banco_do_mac,
                 "segundos_no_ar": segundos.get("ar", []), "segundos_previstos": segundos.get("previsto", []), "pergunta": pergunta, "saida": saida,
                 "pergunta_mudou": calibracao is not None and calibracao.get("pergunta") not in (None, pergunta), "primeira_busca_ms": primeira["primeira_busca_ms"],
+                "chamadas_novas": novas.get("ar", 0), "chamadas_novas_na_previsao": novas.get("previsto", 0),
                 "vetor_mudou": calibracao is not None and not versoes.mesma_funcao_do_vetor(commit, calibracao["commit"]),
                 "por_pedido": [{"n": n, "chamadas_ao_banco": chamadas, "mac_ms": mac[n], "ar_ms": no_ar.get("ar", {}).get(n)} for n, chamadas in no_mac.items()]}
 
 
-def estima_chamadas(no_mac: list[list[Any]], da_busca_no_ar: dict[str, float], mediana: dict[str, float], da_calibracao: dict[str, float]) -> list[list[Any]]:
-    """Cada chamada ao banco com o tempo que ela levaria no ar. A que o ar já fez leva o tempo daquela busca, vezes o quanto ela mudou no Mac. A que o ar nunca
-    fez leva o tempo do Mac vezes o quanto o banco inteiro demora a mais no ar."""
-    vezes = sum(da_busca_no_ar.values()) / sum(da_calibracao[op] for op in da_busca_no_ar)
-    return [[op, da_busca_no_ar[op] * mediana[op] / da_calibracao[op] if op in da_busca_no_ar else ms * vezes] for op, ms in no_mac]
+def estima_chamadas(no_mac: list[list[Any]], da_busca: dict[str, float], tipico: dict[str, float], mediana: dict[str, float], da_calibracao: dict[str, float]) -> list[list[Any]]:
+    """Cada chamada ao banco com o tempo que ela levaria no ar. A que o ar já fez leva o tempo que teve naquela busca, e o tempo típico dela cresce ou encolhe no
+    tanto que a chamada mudou no Mac. O atraso daquela busca fica como foi, porque a fila e a função fria não crescem com o trabalho da chamada. Multiplicar tudo
+    levava uma busca de 3,3 s a 6,6 s na volta do lote 17 para o 15. A chamada que o ar nunca fez leva o tempo do Mac vezes o quanto o banco inteiro demora a mais
+    no ar, e é um palpite: em 24/12/2026 ele deu 365 ms onde o ar levou 533."""
+    vezes = sum(tipico.values()) / sum(da_calibracao[op] for op in tipico)
+
+    def no_ar(op: str, ms: float) -> float:
+        if op not in da_busca:
+            return ms * vezes
+        mudou = mediana[op] / da_calibracao[op]
+        return max(da_busca[op] + tipico[op] * (mudou - 1), da_busca[op] * min(1.0, mudou))
+    return [[op, no_ar(op, ms)] for op, ms in no_mac]
 
 
 def _respostas_guardadas() -> int:

@@ -41,6 +41,15 @@ def _pedidos(n: int) -> str:
     return f"{n} pedido{'s' if n != 1 else ''}"
 
 
+def _minutos(segundos: float) -> str:
+    n = round(segundos / 60)
+    return "menos de 1 minuto" if n < 1 else f"{n} minuto{'s' if n != 1 else ''}"
+
+
+def _palpite(quem: str, novas: int) -> str:
+    return f"{quem} faz {novas} {'chamadas' if novas != 1 else 'chamada'} ao banco que a rodada da calibração não tinha, e o tempo {'delas' if novas != 1 else 'dela'} no ar é um palpite."
+
+
 def _resultado(versoes: list[dict[str, Any]], comparacao: dict[str, dict[str, Any]] | None) -> list[str]:
     """A conclusão, em três frases, antes dos números."""
     medida, saida = versoes[-1], []
@@ -111,6 +120,7 @@ def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) 
                  "que cada etapa teve lá, e o código da versão diz o que corre junto. O Mac entra só com o quanto cada chamada ao banco mudou de uma versão para a outra. Vale para uma pessoa por vez.")
     saida += [f"- {v['nome']}: {distribuicao(v['tempo']['segundos_no_ar'])}. {conta.contra_o_limite_do_tempo(v['tempo']['segundos_no_ar'])['resultado']}." for v in versoes]
     saida += [f"A função que calcula o vetor mudou na {v['nome']} desde a calibração, e a estimativa não vê essa mudança." for v in versoes if v["tempo"]["vetor_mudou"]]
+    saida += [_palpite(f"A {v['nome']}", v["tempo"]["chamadas_novas"]) for v in versoes if v["tempo"]["chamadas_novas"]]
     saida += [f"A pergunta ao modelo mudou na {v['nome']}, e a estimativa soma ou tira 4,1 ms por pedaço de resposta de diferença." for v in versoes if v["tempo"]["pergunta_mudou"]]
     return saida
 
@@ -140,7 +150,7 @@ def texto(m: dict[str, Any]) -> str:
                "- As duas versões recebem as mesmas respostas do modelo quando fazem a mesma pergunta, e por isso só a mudança da lista ou da pergunta as separa.",
                *([f"- {versoes[0]['soma']['fora_da_base']} pedidos saíram da conta, porque a compra certa não está na cópia."] if versoes[0]["soma"]["fora_da_base"] else []),
                *(f"- O modelo falhou em {v['soma']['modelo_falhou']} pedidos na {v['nome']}." for v in versoes if v["soma"]["modelo_falhou"]),
-               f"- A medida levou {m['duracao_s'] / 60:.0f} minutos e fez {m['perguntas']} perguntas novas ao modelo pela assinatura do Claude, sem gasto na conta da API.",
+               f"- A medida levou {_minutos(m['duracao_s'])} e fez {m['perguntas']} perguntas novas ao modelo pela assinatura do Claude, sem gasto na conta da API.",
                f"- A carga do Mac no fim da medida era {decimal(m['carga_do_mac'], 1)}. Quando ela sobe, os tempos do Mac sobem nas duas versões.",
                "- Os números por pedido estão no arquivo de mesmo nome com final .json."]
     return "\n".join(partes) + "\n"
@@ -171,13 +181,14 @@ def texto_da_prova(p: dict[str, Any], passou: bool) -> str:
         f"- Medido no ar: {distribuicao(t['medidos_no_ar'])}.",
         f"- Estimado pela bancada, já calibrada com esta rodada: {distribuicao(t['segundos_no_ar'])}.",
         *([f"- Previsto antes, só com a calibração do commit {p['anterior']['commit'][:7]}, de {p['anterior']['quando']}: {distribuicao(t['segundos_previstos'])}."
-           + (" A função que calcula o vetor mudou entre os dois commits, e o Mac não vê essa mudança." if p["anterior"]["vetor_mudou"] else "")] if t["segundos_previstos"] else []),
+           + (" A função que calcula o vetor mudou entre os dois commits, e o Mac não vê essa mudança." if p["anterior"]["vetor_mudou"] else "")
+           + (" " + _palpite("A versão da prova", t["chamadas_novas_na_previsao"]) if t["chamadas_novas_na_previsao"] else "")] if t["segundos_previstos"] else []),
         f"- No Mac, sem levar ao ar, a busca inteira teve mediana de {t['mac']['total']:.0f} ms: vetor {t['mac']['vetor']:.0f}, banco {t['mac']['banco']:.0f} e modelo {t['mac']['modelo']:.0f}.",
         "- A estimativa calibrada com a própria rodada repete as buscas dela, e por isso só mostra que a conta fecha. A prova do tempo é a previsão, feita sem ver a rodada.",
         "", "4. A CONCLUSÃO",
         (f"O primeiro cartão bateu com o da página no ar em {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}, e a calibração do tempo foi guardada." if passou
          else f"O primeiro cartão bateu com o do ar em só {p['concordam']['bancada e página no ar']['primeiro_cartao']} de {total}. A bancada não repete o ar, e nada foi calibrado."),
-        f"A prova levou {p['duracao_s'] / 60:.0f} minutos e fez {p['perguntas']} perguntas novas ao modelo, pela assinatura do Claude."]
+        f"A prova levou {_minutos(p['duracao_s'])} e fez {p['perguntas']} perguntas novas ao modelo, pela assinatura do Claude."]
     return "\n".join(partes) + "\n"
 
 

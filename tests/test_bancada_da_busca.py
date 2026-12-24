@@ -365,10 +365,18 @@ def test_o_tempo_sai_do_codigo_da_versao(tarefa):
 def test_cada_chamada_ao_banco_leva_o_tempo_dela_no_ar():
     """No ar de 24/12/2026 o preparo levou 19 vezes o tempo do Mac, e os cartões 6. Um fator só para o banco inteiro erraria os dois."""
     no_ar, calibracao = {"preparar": 380.0, "candidatas": 60.0, "cartoes": 98.0}, {"preparar": 20.0, "candidatas": 6.0, "cartoes": 17.0}
-    iguais = medida.estima_chamadas([["preparar", 23.0], ["candidatas", 5.0], ["cartoes", 30.0]], no_ar, calibracao, calibracao)
+    tipico = {"preparar": 380.0, "candidatas": 60.0, "cartoes": 90.0}
+    iguais = medida.estima_chamadas([["preparar", 23.0], ["candidatas", 5.0], ["cartoes", 30.0]], no_ar, tipico, calibracao, calibracao)
     assert iguais == [["preparar", 380.0], ["candidatas", 60.0], ["cartoes", 98.0]]                     # a versão que não muda o banco leva o tempo que o ar já teve
-    mudou = medida.estima_chamadas([["preparar", 44.0], ["nova", 10.0]], no_ar, {"preparar": 40.0, "nova": 10.0}, calibracao)
-    assert mudou[0] == ["preparar", 760.0] and mudou[1][1] == pytest.approx(10 * 538 / 43)              # o dobro no Mac é o dobro no ar, e a chamada nova vai pelo banco inteiro
+    mudou = medida.estima_chamadas([["preparar", 44.0], ["nova", 10.0]], no_ar, tipico, {"preparar": 40.0, "nova": 10.0}, calibracao)
+    assert mudou[0] == ["preparar", 760.0] and mudou[1][1] == pytest.approx(10 * 530 / 43)              # o dobro no Mac é o dobro no ar, e a chamada nova vai pelo banco inteiro
+
+
+def test_o_atraso_de_uma_busca_no_ar_nao_cresce_com_o_trabalho_da_chamada():
+    """O lote 15 faz numa chamada só o que o 17 faz em três. Multiplicar por 14 uma chamada que já tinha atrasado no ar inventava uma busca de 6,6 s."""
+    estima = lambda busca, mac, antes: medida.estima_chamadas([["candidatas", 1.0]], {"candidatas": busca}, {"candidatas": 60.0}, {"candidatas": mac}, {"candidatas": antes})[0][1]
+    assert estima(60.0, 84.0, 6.0) == 840.0 and estima(310.0, 84.0, 6.0) == 1090.0                     # os 250 ms de atraso continuam 250
+    assert estima(60.0, 3.0, 6.0) == 30.0 and estima(310.0, 3.0, 6.0) == 280.0 and estima(20.0, 3.0, 6.0) == 10.0      # e o tempo nunca fica negativo
 
 
 def test_o_que_a_bancada_nao_imita_para_a_medida(tarefa, tmp_path):
@@ -456,7 +464,7 @@ def test_os_pedidos_de_resposta_sabida():
 def _versao(nome, commit, linhas, segundos):
     return {"nome": nome, "commit": commit * 40, "assunto": "um assunto", "banco": "a cópia, sem mudança", "linhas": linhas, "soma": conta.soma(linhas), "custo_por_pedido": 0.0016,
             "tempo": {"mac": {"vetor": 20.0, "banco": 60.0, "modelo": 1300.0, "total": 1400.0}, "segundos_no_ar": segundos, "primeira_busca_ms": 900.0,
-                      "vetor_mudou": False, "pergunta_mudou": False, "por_pedido": []}}
+                      "vetor_mudou": False, "pergunta_mudou": False, "chamadas_novas": 0, "por_pedido": []}}
 
 
 def _uma_medida(**troca):
@@ -480,6 +488,10 @@ def test_o_arquivo_traz_o_commit_a_base_e_o_resultado_contra_as_reguas():
     assert "\u2014" not in texto and ";" not in texto and not conta.CHAVE.search(texto)
     sem = relatorio.texto(_uma_medida(calibracao=None, decide=False))
     assert "ainda não foi calibrada" in sem and "não decide sozinho" in sem
+    com_palpite = _uma_medida()
+    com_palpite["versoes"][1]["tempo"]["chamadas_novas"] = 2
+    assert "palpite" not in texto and "A versão medida faz 2 chamadas ao banco que a rodada da calibração não tinha, e o tempo delas no ar é um palpite." in relatorio.texto(com_palpite)
+    assert [relatorio._minutos(s) for s in (20, 61, 540)] == ["menos de 1 minuto", "1 minuto", "9 minutos"]
 
 
 def test_a_linha_do_pacote_no_arquivo_que_a_publicacao_le(tmp_path):
