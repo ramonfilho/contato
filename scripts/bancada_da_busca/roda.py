@@ -4,14 +4,15 @@ Para que serve: medir o código do commit como ele é, e não uma imitação del
 e troca só o que sai do programa: a função do banco vira a mesma operação na cópia, a função do vetor vira o vetor calculado no Mac, e a pergunta à API da
 Anthropic vai pelo programa do Claude, que usa a assinatura. Votos, prazos, ordem e cartões são os da versão. Porta que mudou de nome para a medida.
 Entrada, em JSON pela entrada padrão: "codigo" (a pasta do commit), "banco", "usuario_id", "modo", "pedidos" (sem o gabarito, que nunca chega aqui), "vetores",
-"respostas" (a pasta das respostas do modelo), "claude", "ate" (a hora de parar) e, no modo tempo, "esperas".
+"respostas" (a pasta das respostas do modelo), "claude", "ate" (a hora de parar) e, no modo espera, "espera" e "chamadas".
 O que acontece, por modo:
 - ficha e migrar: dizem as migrações e o modelo de vetores que a versão espera, e migram o clone da versão que tem migração nova.
 - eventos: anota o que a versão pede à função do vetor, para vetores.py calcular antes.
 - acerto: responde cada pedido e devolve as compras dos 3 cartões, a selecionada, o que o modelo disse e a lista que ele leu. A resposta do modelo fica
   guardada pelo resumo da pergunta, e por isso duas versões que fazem a mesma pergunta recebem as mesmas respostas.
-- tempo: passa os pedidos 3 vezes sem espera e mede cada chamada ao banco. Depois repete todos com as respostas gravadas e a espera de cada etapa (as do Mac
-  e as estimadas para o ar), e o tempo do pedido sai do próprio código da versão, com o que ele faz em paralelo.
+- banco: passa os pedidos 3 vezes, um de cada vez e sem espera nenhuma, e mede cada chamada ao banco.
+- espera: repete cada pedido com a resposta que o banco e o modelo já deram e a espera que cada etapa tem, a do Mac ou a estimada para o ar. O tempo do
+  pedido sai do próprio código da versão, com o que ele faz em paralelo.
 Saída: uma linha de JSON por pedido. O erro diz o arquivo e a linha, sem o texto do pedido.
 """
 from __future__ import annotations
@@ -30,7 +31,6 @@ import threading
 import time
 import traceback
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -38,15 +38,14 @@ from typing import Any
 PORTAS = {
     "db": ("contato.db", ("conectar", "conectar_leitura", "listar_migracoes", "versao_atual")),
     "nuvem": ("contato.nuvem", ("invocar", "ler_parametro", "cliente", "NuvemErro")),
-    "juiz": ("contato.juiz_da_base_de_leitura", ("chamar", "VARIAVEL_DO_PARAMETRO", "TEMPO_DA_CHAMADA_S", "ErroDoJuiz")),
+    "juiz": ("contato.juiz_da_base_de_leitura", ("chamar", "VARIAVEL_DO_PARAMETRO", "TEMPO_DA_CHAMADA_S", "VOTOS", "ErroDoJuiz")),
     "tela": ("contato.tela_do_piloto", ("listar_tres", "Fonte", "vetor_do_pedido", "FonteIndisponivel")),
     "pagina": ("contato.tela_compras_parecidas", ("TAMANHO_DO_TEXTO", "PRAZO_DA_BUSCA_S")),
     "banco": ("contato.lambdas.compras_banco", ("executar", "PASTA")),
     "vetor": ("contato.vetor_de_sentido", ("MODELO", "DIMENSOES")),
 }
-VOLTAS_DO_TEMPO = 3
+VOLTAS_DO_BANCO = 3
 TENTATIVAS_DO_MODELO = 3
-JUNTOS_NA_ESPERA = 40
 
 
 class ForaDaBancada(Exception):
@@ -162,7 +161,7 @@ class Versao:
         self.vez: dict[str, int] = defaultdict(int)
         self.eventos: dict[str, dict[str, Any]] = {}
         self.votos: list[dict[str, Any]] = []
-        self.espera: dict[str, Any] | None = None            # no modo tempo: quanto cada etapa demora
+        self.espera: dict[str, Any] | None = None            # no modo espera: quanto cada etapa demora
         nuvem, juiz = self.v.nuvem, self.v.juiz
         nuvem.invocar, nuvem.cliente, nuvem.ler_parametro = self._funcao_do_vetor, self._sem_nuvem, lambda nome, **_: "a bancada nao tem chave"
         juiz.chamar = self._modelo
@@ -192,8 +191,9 @@ class Versao:
 
     def _modelo(self, chave: str, pedido: dict[str, Any], abre: Any = None, tempo: float | None = None) -> dict[str, Any]:
         resumo = resumo_de(pedido)
-        with self.trava:                                      # a terceira resposta pode chegar com o pedido seguinte já rodando, e a lista é a do pedido dela
-            vez, self.vez[resumo], votos = self.vez[resumo], self.vez[resumo] + 1, self.votos
+        with self.trava:
+            # as respostas da mesma pergunta se repetem em rodízio. A terceira pode começar com o pedido seguinte já rodando, e a lista é a do pedido dela
+            vez, self.vez[resumo], votos = self.vez[resumo] % self.v.juiz.VOTOS, self.vez[resumo] + 1, self.votos
         _, resposta, nova = self.respostas.pegar(pedido, vez)
         ms, limite = resposta["ms"] * (self.espera["modelo"] if self.espera is not None else 1.0), 1000 * (tempo or self.v.juiz.TEMPO_DA_CHAMADA_S)
         uso = resposta["corpo"]["usage"]
@@ -251,7 +251,6 @@ class Versao:
 
     def _pedido(self, pedido: dict[str, Any]) -> dict[str, Any]:
         """O pedido na cópia, com as chamadas ao banco e as respostas do modelo anotadas."""
-        self.vez.clear()
         self.votos, anotadas = [], []
         resultado = self._listar(pedido, self._na_copia(anotadas))
         return {"resultado": resultado, "chamadas": anotadas, "votos": self.votos}
@@ -286,34 +285,26 @@ class Versao:
                 break
             _escreve({"n": pedido["n"], **em_cartoes(feito["resultado"], feito["chamadas"]), "votos": feito["votos"], "custo_usd": feito["resultado"]["medida"].get("custo_usd", 0.0)})
 
-    def tempo(self) -> None:
-        pedidos, esperas = self.tarefa["pedidos"], self.tarefa["esperas"]
+    def banco(self) -> None:
+        pedidos = self.tarefa["pedidos"]
         primeira = self._pedido(pedidos[0])["chamadas"]       # a cópia nova da função do banco lê as compras inteiras
-        voltas = [{p["n"]: self._pedido(p) for p in pedidos} for _ in range(VOLTAS_DO_TEMPO)]
-        gravadas = {}
-        for p in pedidos:
-            passadas = [v[p["n"]]["chamadas"] for v in voltas]
+        _escreve({"primeira_busca_ms": round(sum(c["ms"] for c in primeira), 1)})
+        voltas = [[self._pedido(p)["chamadas"] for p in pedidos] for _ in range(VOLTAS_DO_BANCO)]
+        for p, *passadas in zip(pedidos, *voltas, strict=True):
             if len({tuple(c["op"] for c in passada) for passada in passadas}) != 1:
                 raise ForaDaBancada("a mesma busca chamou o banco de jeitos diferentes")
-            gravadas[p["n"]] = [{**iguais[0], "ms": statistics.median(c["ms"] for c in iguais)} for iguais in zip(*passadas, strict=True)]
-        com_espera, fatores = {}, {}
-        for nome, espera in esperas.items():                  # "mac" vem primeiro
-            if "alvo" in espera:                              # os tempos do ar deste mesmo commit: quantas vezes o do Mac, medido agora
-                espera = {**espera, **{etapa: espera["alvo"][etapa] / statistics.median(f[etapa] for f in com_espera["mac"].values()) for etapa in ("banco", "modelo")}}
-            self.espera, fatores[nome] = espera, {etapa: espera[etapa] for etapa in ("banco", "modelo")}
-            self.vez.clear()
-            with ThreadPoolExecutor(min(JUNTOS_NA_ESPERA, len(pedidos))) as fila:
-                com_espera[nome] = dict(zip((p["n"] for p in pedidos), fila.map(lambda p: self._cronometra(p, gravadas[p["n"]]), pedidos), strict=True))
-        self.espera = None
-        _escreve({"primeira_busca_ms": sum(c["ms"] for c in primeira), "fatores": fatores})
-        for p in pedidos:
-            _escreve({"n": p["n"], "chamadas_ao_banco": [[c["op"].rsplit(".", 1)[-1], round(c["ms"], 1)] for c in gravadas[p["n"]]],
-                      **{nome: feitos[p["n"]] for nome, feitos in com_espera.items()}})
+            _escreve({"n": p["n"], "chamadas": [[iguais[0]["op"], round(statistics.median(c["ms"] for c in iguais), 1)] for iguais in zip(*passadas, strict=True)]})
 
-    def _cronometra(self, pedido: dict[str, Any], gravadas: list[dict[str, Any]]) -> dict[str, float]:
-        inicio = time.perf_counter()
-        medida = self._listar(pedido, self._das_gravadas(gravadas))["medida"]
-        return {"total": round((time.perf_counter() - inicio) * 1000, 1), **etapas_da_medida(medida)}
+    def esperar(self) -> None:
+        for p in self.tarefa["pedidos"]:
+            gravadas, medidas = self._pedido(p)["chamadas"], self.tarefa["chamadas"][p["n"]]
+            if [c["op"] for c in gravadas] != [op for op, _ in medidas]:
+                raise ForaDaBancada("a mesma busca chamou o banco de jeitos diferentes")
+            self.espera = self.tarefa["espera"]
+            inicio = time.perf_counter()
+            medida = self._listar(p, self._das_gravadas([{**c, "ms": ms} for c, (_, ms) in zip(gravadas, medidas, strict=True)]))["medida"]
+            _escreve({"n": p["n"], "total": round((time.perf_counter() - inicio) * 1000, 1), **etapas_da_medida(medida)})
+            self.espera = None
 
 
 def etapas_da_medida(medida: dict[str, Any]) -> dict[str, float]:
@@ -340,7 +331,8 @@ def main() -> int:
     tarefa = json.load(sys.stdin)
     try:
         versao = Versao(tarefa)
-        {"ficha": versao.ficha, "migrar": versao.migrar, "eventos": versao.anotar_eventos, "acerto": versao.acerto, "tempo": versao.tempo}[tarefa["modo"]]()
+        {"ficha": versao.ficha, "migrar": versao.migrar, "eventos": versao.anotar_eventos, "acerto": versao.acerto, "banco": versao.banco,
+         "espera": versao.esperar}[tarefa["modo"]]()
     except ForaDaBancada as erro:
         print(f"PAREI: {erro}", file=sys.stderr)
         return 3

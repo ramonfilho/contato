@@ -43,6 +43,7 @@ USUARIO_DA_COPIA = "central@bancada.invalid"
 GRAVADORES = 3
 AMOSTRA = 40
 PEDIDOS_CONTRA_O_AR = 6
+FOLGA_DA_NOTA = 0.0005                  # o vetor do Mac e o da nuvem diferem na sexta casa, e duas compras com a mesma nota podem trocar de lugar
 CITA_O_PROPRIO = 0.70                   # em 19/12/2026, 86% das compras tinham documento com o número delas, e 10% com o número de outra sorteada
 _TABELAS_DA_BANCADA = """
 CREATE TABLE IF NOT EXISTS bancada_ficha (chave TEXT PRIMARY KEY, valor JSONB NOT NULL);
@@ -304,11 +305,19 @@ def conferir(con: Any, ar: Ar, pendentes: list[str], listas: list[tuple[list, li
     if listas is not None:
         iguais, pior = 0, 0.0
         for la, ca in listas:
-            iguais += [c[0] for c in la] == [c[0] for c in ca] and [c[2:] for c in la] == [c[2:] for c in ca]
+            iguais += mesma_lista(la, ca)
             pior = max([pior, *(abs(a[1] - b[1]) for a, b in zip(la, ca) if a[0] == b[0] and a[1] is not None and b[1] is not None)])
         item("listas de compras parecidas iguais às do ar, na mesma ordem e com os mesmos documentos", len(listas), iguais)
         itens[-1]["maior_diferenca_da_nota"] = round(pior, 4)
     return itens
+
+
+def mesma_lista(la: list[tuple], ca: list[tuple]) -> bool:
+    """As mesmas compras, com as mesmas publicações e os mesmos documentos, na mesma ordem. Só troca de lugar quem tem a mesma nota."""
+    notas = {c[0]: c[1] for c in la}
+    if {c[0]: c[2:] for c in la} != {c[0]: c[2:] for c in ca}:
+        return False
+    return all(a[0] == b[0] or (notas[a[0]] is not None and notas[b[0]] is not None and abs(notas[a[0]] - notas[b[0]]) <= FOLGA_DA_NOTA) for a, b in zip(la, ca, strict=True))
 
 
 def _pedidos_contra_o_ar(con: Any) -> list[dict[str, Any]]:

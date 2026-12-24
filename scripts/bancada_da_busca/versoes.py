@@ -36,6 +36,7 @@ PACOTES = ("psycopg", "psycopg-binary", "boto3", "botocore")         # nas vers�
 PYTHON_DO_MODELO = os.environ.get("CONTATO_BANCADA_PYTHON_DO_MODELO") or str(Path.home() / ".pyenv" / "shims" / "python3")
 PASTAS_DA_VERSAO = ("contato", "carga_mapa", "instancias")
 PROCESSOS = 3                                                        # cada um faz 3 perguntas ao modelo ao mesmo tempo
+ESPERAS_JUNTAS = 8                                                   # na repetição com espera quase tudo é sono, e cada processo faz um pedido de cada vez
 NOME_DA_COPIA = re.compile(r"bancada_\d{4}_\d{2}_\d{2}(_[0-9a-f]{7})?")
 
 
@@ -147,7 +148,7 @@ def processo(python: str, programa: str, tarefa: dict[str, Any], codigo: Path | 
 
 
 def rodar(codigo: Path, tarefa: dict[str, Any], juntos: int = 1) -> list[dict[str, Any]]:
-    """Chama roda.py. No modo acerto os pedidos se dividem entre `juntos` processos, cada um com a sua conexão."""
+    """Chama roda.py. Com `juntos`, os pedidos se dividem entre esses processos, cada um com a sua conexão."""
     grupos = [tarefa["pedidos"][i::juntos] for i in range(juntos)] if juntos > 1 else [tarefa["pedidos"]]
     with ThreadPoolExecutor(juntos) as fila:
         partes = list(fila.map(lambda pedidos: processo(sys.executable, "roda.py", {"codigo": str(codigo), **tarefa, "pedidos": pedidos}, codigo), [g for g in grupos if g]))

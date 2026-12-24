@@ -33,6 +33,7 @@ PARECIDO_DEMAIS = 0.35            # a compra com outra de objeto parecido não s
 # Coisas que prefeitura nenhuma compra. O modelo não pode dizer que Contagem já comprou.
 NUNCA_COMPRADAS = ("Contratação de voo tripulado à Lua para doze passageiros, com treinamento em gravidade zero",
                    "Aquisição de submarino nuclear de patrulha oceânica, com torpedos e tripulação")
+PEDIDOS_DO_TEMPO = 40
 CONCORDANCIA_MINIMA = 0.8         # do primeiro cartão contra o do ar. Abaixo disso a prova não calibra nada
 
 
@@ -173,20 +174,32 @@ class Medida:
                 raise versoes.Parou(f"a {nome} ({commit[:7]}) errou pedidos de resposta sabida ({', '.join(errados)}). Nenhum número foi escrito")
             respostas = self._respostas(codigo, tarefa, pedidos, nome)
             print(f"{time.strftime('%H:%M:%S')} {nome}: {len(pedidos)} pedidos respondidos. Agora o tempo", flush=True)
-            esperas = {"mac": {"vetor": {r: vetores[r]["ms"] for r in resumos.values()}, "banco": 1.0, "modelo": 1.0}}
-            for qual, c in (("ar", calibracao), ("previsto", anterior)):
-                if c is not None:
-                    vistos = {resumos[p["n"]]: c["vetor_ms"][i % len(c["vetor_ms"])] for i, p in enumerate(pedidos)}
-                    esperas[qual] = {"vetor": vistos, **({"alvo": c["alvo"]} if c["commit"] == commit else (fatores if qual == "ar" and fatores else c["fatores"]))}
-            primeira, *tempos = versoes.rodar(codigo, {**tarefa, "modo": "tempo", "pedidos": pedidos, "esperas": esperas})
+            tempo = self._tempo(codigo, tarefa, pedidos, resumos, commit, calibracao, fatores, anterior)
         linhas = [conta.julga(caso, respostas[caso["n"]], self.na_base) for caso in self.conjunto["casos"]]
-        mac = {etapa: statistics.median(t["mac"][etapa] for t in tempos) for etapa in ("vetor", "banco", "modelo", "total")}
-        no_ar = {qual: [round((t[qual]["total"] + c["fora_ms"]) / 1000, 3) for t in tempos] for qual, c in (("ar", calibracao), ("previsto", anterior)) if c is not None}
         return {"nome": nome, "commit": commit, "assunto": versoes.assunto(commit), "banco": feito, "linhas": linhas, "soma": conta.soma(linhas), "respostas": respostas,
-                "custo_por_pedido": statistics.mean(r["custo_usd"] for r in respostas.values()),
-                "tempo": {"mac": mac, "segundos_no_ar": no_ar.get("ar", []), "segundos_previstos": no_ar.get("previsto", []), "fatores": primeira["fatores"].get("ar"),
-                          "primeira_busca_ms": primeira["primeira_busca_ms"], "vetor_mudou": calibracao is not None and not self._mesma_funcao_do_vetor(commit, calibracao["commit"]),
-                          "por_pedido": [{"n": t["n"], "chamadas_ao_banco": t["chamadas_ao_banco"], "mac_ms": t["mac"], "ar_ms": t.get("ar")} for t in tempos]}}
+                "custo_por_pedido": statistics.mean(r["custo_usd"] for r in respostas.values()), "tempo": tempo}
+
+    def _tempo(self, codigo: Path, tarefa: dict[str, Any], todos: list[dict[str, Any]], resumos: dict[str, str], commit: str, calibracao: dict[str, Any] | None,
+               fatores: dict[str, float] | None, anterior: dict[str, Any] | None) -> dict[str, Any]:
+        """O tempo de até PEDIDOS_DO_TEMPO pedidos, espalhados pelo conjunto: no Mac e, com uma calibração, estimado para o ar."""
+        pedidos = todos[::-(-len(todos) // PEDIDOS_DO_TEMPO)]
+        primeira, *medidas = versoes.rodar(codigo, {**tarefa, "modo": "banco", "pedidos": pedidos})
+        tarefa = {**tarefa, "modo": "espera", "pedidos": pedidos, "chamadas": {m["n"]: m["chamadas"] for m in medidas}}
+        com_espera = lambda espera: {t["n"]: t for t in versoes.rodar(codigo, {**tarefa, "espera": espera}, versoes.ESPERAS_JUNTAS)}
+        mac = com_espera({"vetor": {r: v["ms"] for r, v in tarefa["vetores"].items()}, "banco": 1.0, "modelo": 1.0})
+        medianas = {etapa: statistics.median(t[etapa] for t in mac.values()) for etapa in ("vetor", "banco", "modelo", "total")}
+        usados, no_ar = {}, {}
+        for qual, c in (("ar", calibracao), ("previsto", anterior)):
+            if c is None:
+                continue
+            # quantas vezes o ar demora mais que o Mac. No commit da calibração a conta usa o Mac de agora, para a carga dele não entrar na estimativa
+            usados[qual] = ({etapa: c["alvo"][etapa] / medianas[etapa] for etapa in ("banco", "modelo")} if c["commit"] == commit else fatores if qual == "ar" and fatores else c["fatores"])
+            vistos = {resumos[p["n"]]: c["vetor_ms"][i % len(c["vetor_ms"])] for i, p in enumerate(todos)}
+            no_ar[qual] = com_espera({"vetor": vistos, **usados[qual]})
+        segundos = lambda qual, c: [round((no_ar[qual][p["n"]]["total"] + c["fora_ms"]) / 1000, 3) for p in pedidos] if qual in no_ar else []
+        return {"mac": medianas, "segundos_no_ar": segundos("ar", calibracao), "segundos_previstos": segundos("previsto", anterior), "fatores": usados.get("ar"),
+                "primeira_busca_ms": primeira["primeira_busca_ms"], "vetor_mudou": calibracao is not None and not self._mesma_funcao_do_vetor(commit, calibracao["commit"]),
+                "por_pedido": [{"n": m["n"], "chamadas_ao_banco": m["chamadas"], "mac_ms": mac[m["n"]], "ar_ms": no_ar.get("ar", {}).get(m["n"])} for m in medidas]}
 
     def _mesma_funcao_do_vetor(self, a: str, b: str) -> bool:
         return a == b or not versoes._git("diff", "--name-only", a, b, "--", "carga_mapa/sentido", "carga_mapa/terraform/compras_sentido.tf")

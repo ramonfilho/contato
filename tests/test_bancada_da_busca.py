@@ -250,6 +250,12 @@ def test_a_copia_confere_e_da_as_mesmas_listas_do_ar(no_ar, copiada):
     assert con.execute("SELECT count(*) FROM vetor_de_sentido_da_compra").fetchone()[0] == len(OBJETOS) - 1      # as 4 de Contagem e a de fora com parte e vetor
 
 
+def test_so_o_empate_da_nota_troca_a_ordem():
+    lista = [("a", 0.5, ["a"], {}, "x"), ("b", 0.4999, ["b"], {}, "y"), ("c", 0.3, ["c"], {}, "z")]
+    assert copia.mesma_lista(lista, [lista[1], lista[0], lista[2]]) and not copia.mesma_lista(lista, [lista[0], lista[2], lista[1]])
+    assert not copia.mesma_lista(lista, [lista[0], lista[1], ("c", 0.3, ["c"], {}, "outro texto")]) and not copia.mesma_lista(lista, lista[:2])
+
+
 def test_texto_trocado_depois_da_chegada_nao_passa(no_ar, copiada):
     ar = _ar(no_ar)
     con, pendentes = copiada(ar)
@@ -342,18 +348,18 @@ def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_g
     assert feitas == 9 and versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}) and len(list((tmp_path / "chamadas").iterdir())) == feitas      # a mesma pergunta não se repete
 
 
-def test_o_tempo_sai_do_codigo_da_versao_e_do_ar(tarefa):
+def test_o_tempo_sai_do_codigo_da_versao(tarefa):
     pronta, eventos = _com_vetores(tarefa)
     versoes.rodar(RAIZ, {**pronta, "modo": "acerto"})
+    primeira, *medidas = versoes.rodar(RAIZ, {**pronta, "modo": "banco"})
+    assert primeira["primeira_busca_ms"] > 0 and [op.rsplit(".", 1)[-1] for op, _ in medidas[0]["chamadas"]] == ["preparar", "candidatas", "cartoes"]
+    esperas = {**pronta, "modo": "espera", "chamadas": {m["n"]: [[op, ms] for (op, _), ms in zip(m["chamadas"], (40.0, 20.0, 30.0))] for m in medidas}}
     vetor = lambda ms: {e["resumo"]: ms for e in eventos.values()}
-    esperas = {"mac": {"vetor": vetor(20.0), "banco": 1.0, "modelo": 1.0}, "ar": {"vetor": vetor(500.0), "alvo": {"banco": 300.0, "modelo": 1200.0}}}
-    primeira, *linhas = versoes.rodar(RAIZ, {**pronta, "modo": "tempo", "esperas": esperas})
-    assert primeira["primeira_busca_ms"] > 0 and primeira["fatores"]["mac"] == {"banco": 1.0, "modelo": 1.0} and 2.5 < primeira["fatores"]["ar"]["modelo"] < 3.1
-    assert [c[0] for c in linhas[0]["chamadas_ao_banco"]] == ["preparar", "candidatas", "cartoes"]
-    for linha in linhas:
-        assert 420 < linha["mac"]["total"] < 900 and 1700 < linha["ar"]["total"] < 2600 and 1150 < linha["ar"]["modelo"] < 1400
-        # o preparo corre junto com o vetor, e os cartões junto com o modelo: a busca inteira é mais curta que a soma das etapas
-        assert linha["ar"]["total"] < linha["ar"]["vetor"] + linha["ar"]["banco"] + linha["ar"]["modelo"]
+    # o preparo corre junto com o vetor, e os cartões junto com o modelo, que responde em 400 ms
+    for linha in versoes.rodar(RAIZ, {**esperas, "espera": {"vetor": vetor(20.0), "banco": 1.0, "modelo": 1.0}}, 3):
+        assert 455 <= linha["total"] < 1500 and linha["banco"] >= 85 and linha["modelo"] >= 395
+    for linha in versoes.rodar(RAIZ, {**esperas, "espera": {"vetor": vetor(500.0), "banco": 5.0, "modelo": 3.0}}, 3):
+        assert linha["total"] >= 1795 and linha["total"] < linha["vetor"] + linha["banco"] + linha["modelo"]
 
 
 def test_o_que_a_bancada_nao_imita_para_a_medida(tarefa, tmp_path):
