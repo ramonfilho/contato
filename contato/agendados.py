@@ -18,6 +18,8 @@ O que acontece, para cada programa:
 7- O programa que ainda não teve a primeira hora depois de nascer não é julgado.
 Cada relógio tem no registro um nome só dele. Dois relógios que chamam a mesma função (a reserva da manhã e a da noite, o plano mensal e o
 anual) gravam nomes diferentes, e por isso a rodada de um não encobre a falta do outro.
+O que ela não vê: ela acredita no estado que o programa grava. A rodada que ele grava certa sem ter lido nada sai certa aqui também, e a rodada
+certa cuja linha não entrou no registro sai como se não tivesse rodado.
 Saída: um veredito por programa e, quando há o que avisar, o assunto e o corpo de um e-mail só.
 Como se prova: tests/test_confere_agendados.py.
 """
