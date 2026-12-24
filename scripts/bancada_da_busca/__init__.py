@@ -7,7 +7,8 @@ vetores que a função da nuvem usa (vetores.py) e o modelo que escolhe, pelo pr
 Quem usa: quem confere uma versão antes de publicar. O arquivo de cada medida entra em vereditos_do_lote_<N>.txt, que o roteiro da publicação lê.
 Como se prova: tests/test_bancada_da_busca.py, e o comando provar, que mede uma versão que já esteve no ar e compara com o que o ar respondeu.
 
-Uso, da raiz do repositório, sempre em primeiro plano. Cada comando para sozinho antes de 10 minutos, e chamado de novo continua de onde parou:
+Uso, da raiz do repositório, sempre em primeiro plano. Cada chamada para sozinha em até 170 segundos, porque o Claude Code passa para segundo plano o comando
+que chega a 180. Quando o trabalho não coube, ela diz isso e sai com o código 4: chame de novo o mesmo comando, e ele continua de onde parou.
   python3 scripts/bancada_da_busca copiar
   python3 scripts/bancada_da_busca guardar --nome <nome> --tipo fixo --pedidos <pedidos.json> --gabarito <gabarito.json>
   python3 scripts/bancada_da_busca medir --commit <commit> --conjunto <nome> [--lote <N> --pacote <número>]

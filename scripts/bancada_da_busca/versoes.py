@@ -4,8 +4,8 @@ Entrada: os commits e a cópia da base.
 O que acontece:
 - no_ar() lê no GitHub o commit da última publicação verde. A AWS não é consultada.
 - extrair() põe o código do commit numa pasta temporária, sem mexer em nenhuma cópia de trabalho do repositório.
-- banco_da_versao() dá à versão a cópia da base. A versão com migração nova, ou com outro modelo de vetores, ganha um clone só dela, migrado e com os
-  vetores refeitos como a publicação faria, e o clone é apagado no fim. A cópia nunca muda.
+- ficha_da_versao() diz se a versão roda na cópia da base como ela está. A que tem migração nova, ou outro modelo de vetores, ganha um clone só dela
+  (montar_clone), migrado e com os vetores refeitos como a publicação faria, e o clone é apagado no fim. A cópia nunca muda.
 - rodar() chama roda.py com o Python da nuvem, e vetores_de() chama vetores.py com o Python que tem o torch.
 Saída: o que cada processo respondeu, já lido do JSON.
 """
@@ -19,7 +19,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -98,6 +97,10 @@ def resolver(commit: str) -> str:
 
 def assunto(commit: str) -> str:
     return _git("log", "-1", "--format=%s", commit)
+
+
+def mesma_funcao_do_vetor(a: str, b: str) -> bool:
+    return a == b or not _git("diff", "--name-only", a, b, "--", "carga_mapa/sentido", "carga_mapa/terraform/compras_sentido.tf")
 
 
 def extrair(commit: str, destino: Path) -> Path:
@@ -203,22 +206,20 @@ def apagar(banco: str) -> None:
         con.execute(f'DROP DATABASE IF EXISTS "{banco}" WITH (FORCE)')
 
 
-@contextlib.contextmanager
-def banco_da_versao(copia: str, codigo: Path, commit: str) -> Iterator[tuple[str, str]]:
-    """(o endereço do banco que a versão usa, o que foi preciso fazer nele)."""
-    ficha = processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "ficha", "banco": url_de(copia), "pedidos": [], "respostas": "", "claude": ""}, codigo)[0]
-    if ficha["migracoes_do_codigo"] <= ficha["migracoes_do_banco"] and ficha["modelo_do_codigo"] == ficha["modelo_do_banco"]:
-        yield url_de(copia), "a cópia, sem mudança"
-        return
+def ficha_da_versao(copia: str, codigo: Path) -> dict[str, Any]:
+    """As migrações e o modelo de vetores que a versão espera, e os que a cópia tem."""
+    return processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "ficha", "banco": url_de(copia), "pedidos": [], "respostas": "", "claude": ""}, codigo)[0]
+
+
+def precisa_de_clone(ficha: dict[str, Any]) -> bool:
+    return ficha["migracoes_do_codigo"] > ficha["migracoes_do_banco"] or ficha["modelo_do_codigo"] != ficha["modelo_do_banco"]
+
+
+def montar_clone(copia: str, codigo: Path, commit: str) -> dict[str, Any]:
+    """Um clone da cópia só para a versão, migrado e com os vetores que ela pede. Quem mede apaga no fim."""
     clone = f"{copia}_{commit[:7]}"
     apagar(clone)
-    inicio = time.perf_counter()
     with administrador() as con:
         con.execute(f'CREATE DATABASE "{clone}" TEMPLATE "{copia}"')
-    try:
-        processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "migrar", "banco": url_de(clone), "pedidos": [], "respostas": "", "claude": ""}, codigo)
-        refeitos = vetores_de(codigo, {"compras": url_de(clone)})[0]
-        yield url_de(clone), (f"um clone com {ficha['migracoes_do_codigo'] - ficha['migracoes_do_banco']} migrações novas e {refeitos['gravados']} vetores de compra "
-                              f"refeitos, em {time.perf_counter() - inicio:.0f} s")
-    finally:
-        apagar(clone)
+    processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "migrar", "banco": url_de(clone), "pedidos": [], "respostas": "", "claude": ""}, codigo)
+    return {"banco": clone, "vetores_refeitos": vetores_de(codigo, {"compras": url_de(clone), "segundos": 3600})[0]["gravados"]}

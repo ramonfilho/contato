@@ -89,11 +89,11 @@ def somar_usadas(chaves: set[str], fonte: str) -> int:
     ja = usadas()
     novas = sorted(chaves - set(ja))
     if novas:
-        _gravar(USADAS, "".join(f"{chave}\t{de}\n" for chave, de in sorted({**ja, **{chave: fonte for chave in novas}}.items())).encode())
+        gravar_de_uma_vez(USADAS, "".join(f"{chave}\t{de}\n" for chave, de in sorted({**ja, **{chave: fonte for chave in novas}}.items())).encode())
     return len(novas)
 
 
-def _gravar(arquivo: Path, dados: bytes) -> None:
+def gravar_de_uma_vez(arquivo: Path, dados: bytes) -> None:
     """De uma vez: quem lê nunca pega o arquivo pela metade."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     provisorio = arquivo.with_name(f".{arquivo.name}.{os.getpid()}")
@@ -108,9 +108,9 @@ def _arquivo(nome: str) -> Path:
 
 
 def _guardar_aberto(conjunto: dict[str, Any]) -> None:
-    _gravar(_arquivo(conjunto["nome"]), gzip.compress(json.dumps(conjunto, ensure_ascii=False).encode(), mtime=0))
+    gravar_de_uma_vez(_arquivo(conjunto["nome"]), gzip.compress(json.dumps(conjunto, ensure_ascii=False).encode(), mtime=0))
     if not (PASTA / "LEIA_ANTES.txt").exists():
-        _gravar(PASTA / "LEIA_ANTES.txt", LEIA_ANTES.encode())
+        gravar_de_uma_vez(PASTA / "LEIA_ANTES.txt", LEIA_ANTES.encode())
 
 
 def guardar(nome: str, tipo: str, pedidos: Path, gabarito: Path, secretaria: str | None = None) -> dict[str, Any]:

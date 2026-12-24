@@ -21,7 +21,7 @@ from contato import acesso_do_piloto as acesso
 from contato import db, vetor_de_sentido
 from contato.lambdas import compras_banco
 from scripts.bancada_da_busca import __main__ as comando
-from scripts.bancada_da_busca import conjuntos, conta, copia, relatorio, roda, versoes
+from scripts.bancada_da_busca import conjuntos, conta, copia, medida, relatorio, roda, versoes
 from tests.conftest import url_admin_teste
 from tests.test_base_de_leitura import EDITAL, FORA, MUNICIPIO, TR, _compra_com_partes, _parte, _texto
 
@@ -400,13 +400,13 @@ def test_os_pedidos_de_resposta_sabida():
     objetos = [f"{x} " * 3 + f"objeto comprido da compra {x} com palavras que nenhuma outra repete {x}{x} {x}{x}{x}" for x in "abcdefg"]
     objetos[1] = objetos[0] + " republicada"                 # as duas primeiras são quase iguais, e nenhuma serve
     compras = [(K(i), o, [p for p in palavras(o) if p[0] * len(p) == p] + [f"so{i // 2 if i < 2 else i}"]) for i, o in enumerate(objetos)]
-    conhecidos = comando.escolhe_conhecidos(compras)
+    conhecidos = medida.escolhe_conhecidos(compras)
     assert [p["chave"] for p in conhecidos] == [K(2), K(3), K(4), K(5), K(6), None, None]
     respostas = {p["n"]: {"disse": "escolheu", "cartoes": [[p["chave"]]], "selecionada": [p["chave"]]} if p["chave"] else {"disse": "parecida", "cartoes": [[K(9)]], "selecionada": None}
                  for p in conhecidos}
-    assert comando.erros_nos_conhecidos(conhecidos, respostas) == []
+    assert medida.erros_nos_conhecidos(conhecidos, respostas) == []
     respostas["conhecido 2"]["cartoes"], respostas["nunca 1"]["disse"] = [[K(9)], [K(3)]], "escolheu"
-    assert comando.erros_nos_conhecidos(conhecidos, respostas) == ["conhecido 2", "nunca 1"]
+    assert medida.erros_nos_conhecidos(conhecidos, respostas) == ["conhecido 2", "nunca 1"]
 
 
 # ------------------------------------------------------------------------------------------------------------------ o arquivo da medida
@@ -417,7 +417,7 @@ def _versao(nome, commit, linhas, segundos):
                       "vetor_mudou": False, "por_pedido": []}}
 
 
-def _medida(**troca):
+def _uma_medida(**troca):
     ar, nova = _linhas(*[1] * 7, 2, 3, None), _linhas(*[1] * 9, 2)
     return {"feita_em": "24/12/2026 17:45:10", "conjunto": {"nome": "prova-a", "pedidos": 10}, "decide": True, "e_o_do_ar": False, "conhecidos": 7,
             "base": {"banco": "bancada_2026_12_24", "quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 682},
@@ -426,7 +426,7 @@ def _medida(**troca):
 
 
 def test_o_arquivo_traz_o_commit_a_base_e_o_resultado_contra_as_reguas():
-    texto = relatorio.texto(_medida())
+    texto = relatorio.texto(_uma_medida())
     for frase in ("b" * 40, "a" * 40, "bancada_2026_12_24", "conferida em 24/12/2026 17:20:00", "A régua é 9 de 10 certo e 10 de 10 entre as opções.", "21/12/2026 às 18:28:01",
                   "22/12/2026 às 15:33:01", "decide se a versão sobe", "MEDIDO NO MAC", "ESTIMADO PARA O AR. Não é medida", "acima de 3 s: 1 de 2. NÃO PASSA", "acima de 3 s: 0 de 2. PASSA"):
         assert frase in texto, frase
@@ -436,19 +436,19 @@ def test_o_arquivo_traz_o_commit_a_base_e_o_resultado_contra_as_reguas():
     assert texto.index("RESULTADO\n- Acerto: PASSA. A certa saiu entre as 3 opções em 10 de 10, no primeiro cartão em 9 e já selecionada em 9.") < texto.index("1. CONTRA A RÉGUA")
     assert "- Contra o ar, no primeiro cartão: ganhou 2 e perdeu 0. A diferença não passa do que o acaso daria." in texto
     assert "\u2014" not in texto and ";" not in texto and not conta.CHAVE.search(texto)
-    sem = relatorio.texto(_medida(calibracao=None, decide=False))
+    sem = relatorio.texto(_uma_medida(calibracao=None, decide=False))
     assert "ainda não foi calibrada" in sem and "não decide sozinho" in sem
 
 
 def test_a_linha_do_pacote_no_arquivo_que_a_publicacao_le(tmp_path):
-    arquivo, medida = tmp_path / "vereditos_do_lote_18.txt", tmp_path / "medida.txt"
-    assert relatorio.apontar(arquivo, "394", "a" * 40, medida) == f"394 | {'a' * 40} | falta a conferência | {medida}"
+    arquivo, da_medida = tmp_path / "vereditos_do_lote_18.txt", tmp_path / "medida.txt"
+    assert relatorio.apontar(arquivo, "394", "a" * 40, da_medida) == f"394 | {'a' * 40} | falta a conferência | {da_medida}"
     arquivo.write_text(f"# lote 18\n394 | {'a' * 7} | conferencia_394.txt | medida_velha.txt\n395 | {'c' * 40} | conferencia_395.txt | não muda acerto nem tempo: só o texto da tela\n")
-    relatorio.apontar(arquivo, "394", "a" * 40, medida)
+    relatorio.apontar(arquivo, "394", "a" * 40, da_medida)
     linhas = arquivo.read_text().splitlines()
-    assert linhas[1] == f"394 | {'a' * 40} | conferencia_394.txt | {medida}" and linhas[0] == "# lote 18" and linhas[2].startswith("395 | ")
-    relatorio.apontar(arquivo, "394", "b" * 40, medida)      # a conferência era de outro commit, e não vale para este
-    assert arquivo.read_text().splitlines()[1] == f"394 | {'b' * 40} | falta a conferência | {medida}"
+    assert linhas[1] == f"394 | {'a' * 40} | conferencia_394.txt | {da_medida}" and linhas[0] == "# lote 18" and linhas[2].startswith("395 | ")
+    relatorio.apontar(arquivo, "394", "b" * 40, da_medida)      # a conferência era de outro commit, e não vale para este
+    assert arquivo.read_text().splitlines()[1] == f"394 | {'b' * 40} | falta a conferência | {da_medida}"
     # o formato que dados/roda_lote_fila.sh confere: quatro campos, o número do pacote e o commit
     assert all(len(c) == 4 and re.fullmatch(r"\d+", c[0]) and re.fullmatch(r"[0-9a-f]{7,40}", c[1]) for linha in linhas[1:] if (c := [x.strip() for x in linha.split("|")]))
 
@@ -490,9 +490,10 @@ def bancada_montada(no_ar, pasta, tarefa, monkeypatch):
     monkeypatch.setattr(versoes, "SERVIDOR", re.sub(r"/[^/]+$", "", url_admin_teste().split("?")[0]))
     monkeypatch.setattr(versoes, "vetores_de", lambda codigo, t: [{"resumo": r, "resposta": _funcao_do_vetor("", e), "ms": 20.0} for r, e in t["eventos"].items()])
     monkeypatch.setattr(versoes, "PROCESSOS", 2)
-    for nome, valor in (("RESPOSTAS", conjuntos.FECHADA / "respostas"), ("MEDIDAS", conjuntos.PASTA / "medidas"), ("CALIBRACAO", conjuntos.PASTA / "calibracao.json")):
-        monkeypatch.setattr(comando, nome, valor)
-    monkeypatch.setattr(comando.shutil, "which", lambda _: tarefa["claude"])
+    for modulo, nome, valor in ((medida, "RESPOSTAS", conjuntos.FECHADA / "respostas"), (medida, "EM_ANDAMENTO", conjuntos.FECHADA / "em_andamento"),
+                                (comando, "MEDIDAS", conjuntos.PASTA / "medidas"), (comando, "CALIBRACAO", conjuntos.PASTA / "calibracao.json")):
+        monkeypatch.setattr(modulo, nome, valor)
+    monkeypatch.setattr(medida.shutil, "which", lambda _: tarefa["claude"])
     dia = f"{random.randint(1000, 1999)}-01-01"
     nome = comando.nome_da_copia(dia)
     with versoes.administrador() as admin:
@@ -527,16 +528,22 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
         copia.anotar(con, "conferida", {"quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 7, "usuario_id": con.execute(
             "SELECT id FROM usuario WHERE email = %s", (copia.USUARIO_DA_COPIA,)).fetchone()[0], "impressao": copia.impressao(con)})
-    assert executar("medir", *comum, "--ar", "HEAD~1", "--lote", "18", "--pacote", "394") == 0
+    # a chamada que não tem tempo para tudo guarda o que fez, e a seguinte continua
+    monkeypatch.setattr(medida, "PRIMEIRO_PASSO_S", 0)
+    pedido = ("medir", *comum, "--ar", "HEAD~1", "--lote", "18", "--pacote", "394")
+    assert executar(*pedido, "--segundos", "28") == 4 and "continua de onde parou" in capsys.readouterr().out and not comando.MEDIDAS.exists()
+    (passos,) = medida.EM_ANDAMENTO.iterdir()
+    assert {"conta.json.gz"} < {a.name for a in passos.iterdir()} and any(a.name.endswith("_ficha.json.gz") for a in passos.iterdir())
+    assert executar(*pedido) == 0 and list(medida.EM_ANDAMENTO.iterdir()) == []
     saida = capsys.readouterr().out
     # a do pedido 1 em primeiro, a do 2 fora do primeiro lugar, porque o modelo aponta a que o gabarito deixa à parte
     assert re.search(r"certa no primeiro cartão +1 +1 +1 +1 +2 de 2", saida) and "à parte no primeiro cartão: 1 pedido na versão do ar, 1 pedido na versão medida." in saida and "É igual." in saida and "ainda não foi calibrada" in saida
-    (medida,) = comando.MEDIDAS.glob("medida_*.json")
-    dados = json.loads(medida.read_text())
+    (arquivo,) = comando.MEDIDAS.glob("medida_*.json")
+    dados = json.loads(arquivo.read_text())
     assert [x["certa_nas_3"] == 1 for x in dados["versoes"][1]["linhas"] if x["tipo"] == "certa"] == [True, False] and dados["conhecidos"] == 4
-    assert not conta.CHAVE.search(medida.read_text()) and "submarino oceânico" not in medida.read_text()
-    assert (pasta / "vereditos_do_lote_18.txt").read_text().split(" | ")[2:] == ["falta a conferência", f"{medida.with_suffix('.txt')}\n"]
-    assert conjuntos.abrir("ponta")["medidas"][0]["arquivo"] == medida.with_suffix(".txt").name
+    assert not conta.CHAVE.search(arquivo.read_text()) and "submarino oceânico" not in arquivo.read_text()
+    assert (pasta / "vereditos_do_lote_18.txt").read_text().split(" | ")[2:] == ["falta a conferência", f"{arquivo.with_suffix('.txt')}\n"]
+    assert conjuntos.abrir("ponta")["medidas"][0]["arquivo"] == arquivo.with_suffix(".txt").name
 
     # a cópia mexida depois de conferida não serve
     with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:

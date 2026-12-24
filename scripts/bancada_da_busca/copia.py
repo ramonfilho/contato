@@ -42,6 +42,7 @@ USUARIO_DO_AR = 1                       # o usuário central do cadastro. As ope
 USUARIO_DA_COPIA = "central@bancada.invalid"
 GRAVADORES = 3
 AMOSTRA = 40
+CONFERENCIA_S = 60                      # quanto a conferência leva. Ela não começa quando falta menos que isso para o fim da chamada
 PEDIDOS_CONTRA_O_AR = 6
 FOLGA_DA_NOTA = 0.0005                  # o vetor do Mac e o da nuvem diferem na sexta casa, e duas compras com a mesma nota podem trocar de lugar
 CITA_O_PROPRIO = 0.70                   # em 19/12/2026, 86% das compras tinham documento com o número delas, e 10% com o número de outra sorteada
@@ -337,6 +338,13 @@ def _lista(resposta: dict[str, Any]) -> list[tuple]:
     return [(c["chave_compra"], c.get("nota", c.get("sentido")), c["linhas_da_mesma_compra"], c["documentos"], resumo(c["comeco"])) for c in resposta["candidatas"]]
 
 
+def _nao_acabou(con: Any) -> int:
+    """O que já foi copiado e calculado fica no banco, e a próxima chamada continua daqui."""
+    contas = {nome: con.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0] for nome, tabela in (("lidas", "bancada_compra_lida"), ("vetores", "vetor_de_sentido_da_compra"))}
+    print(json.dumps({"acabou": False, **contas, "de": con.execute("SELECT count(DISTINCT chave_compra) FROM documento_da_compra").fetchone()[0]}))
+    return 0
+
+
 def main() -> int:
     tarefa = json.load(sys.stdin)
     sys.path.insert(0, tarefa["codigo"])
@@ -350,14 +358,21 @@ def main() -> int:
     inicio = time.time()
     try:
         if not montar(con, ar, lambda: db.conectar("compras", tarefa["banco"], migrar_ao_abrir=False), ate, diz):
-            print(json.dumps({"acabou": False, "lidas": con.execute("SELECT count(*) FROM bancada_compra_lida").fetchone()[0]}))
-            return 0
-        diz(f"textos copiados, {ar.chamadas} chamadas ao ar em {time.time() - inicio:.0f} s. Agora os vetores das compras")
-        feitos = versoes.vetores_de(codigo, {"compras": tarefa["banco"]})[0]
+            return _nao_acabou(con)
+        diz(f"textos copiados ({ar.chamadas} chamadas ao ar nesta vez)")
+        if "vetores" not in ficha(con):
+            if ate - time.time() < 20:
+                return _nao_acabou(con)
+            feitos = versoes.vetores_de(codigo, {"compras": tarefa["banco"], "segundos": ate - time.time() - 10})[0]
+            if feitos["faltam"]:
+                return _nao_acabou(con)
+            anotar(con, "vetores", feitos["gravados"])
+            diz("vetores das compras calculados. Agora a conferência")
+        if ate - time.time() < CONFERENCIA_S and time.time() - inicio > 20:
+            return _nao_acabou(con)
         pendentes = pendentes_no_ar(ar)
         con.execute("DELETE FROM vetor_de_sentido_da_compra WHERE chave_compra = ANY(%s)", (pendentes,))
         con.execute("ANALYZE")
-        diz(f"{feitos['gravados']} vetores calculados. Agora a conferência")
         central = con.execute("SELECT id FROM usuario WHERE email = %s", (USUARIO_DA_COPIA,)).fetchone()[0]
 
         pedidos = _pedidos_contra_o_ar(con)

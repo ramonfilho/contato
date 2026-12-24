@@ -3,7 +3,8 @@
 É um processo à parte porque o torch está no Python do pyenv, e não no da nuvem. versoes.py e copia.py é que o chamam.
 Entrada, em JSON pela entrada padrão: "codigo" (a pasta do commit) e um destes modos:
 - "eventos": {resumo: o pedido que a versão faria à função do vetor}. Cada um é respondido sozinho, como no ar, e o tempo dele é medido.
-- "compras": o endereço da cópia. Calcula o vetor das compras que a versão diz que faltam, pelo caminho da cópia noturna (vetor_de_sentido.preencher).
+- "compras": o endereço da cópia. Calcula o vetor das compras que a versão diz que faltam, pelo caminho da cópia noturna (vetor_de_sentido.preencher), até
+  "segundos". O que faltar fica para a chamada seguinte.
 Saída: uma linha de JSON por vetor de pedido, ou uma com a contagem das compras.
 """
 from __future__ import annotations
@@ -38,11 +39,11 @@ def dos_eventos(sentido: Any, eventos: dict[str, dict[str, Any]]) -> None:
         print(json.dumps({"resumo": resumo, "resposta": resposta, "ms": round((time.perf_counter() - inicio) * 1000, 1)}), flush=True)
 
 
-def das_compras(sentido: Any, banco: str) -> None:
+def das_compras(sentido: Any, banco: str, segundos: float) -> None:
     from contato import db, vetor_de_sentido
     from contato.lambdas import compras_banco
     con = db.conectar("compras", banco, migrar_ao_abrir=False)
-    feito = vetor_de_sentido.preencher(lambda op, argumentos: compras_banco.executar(con, op, argumentos), lambda _funcao, evento: sentido.handler(evento), tempo_maximo_s=3600)
+    feito = vetor_de_sentido.preencher(lambda op, argumentos: compras_banco.executar(con, op, argumentos), lambda _funcao, evento: sentido.handler(evento), tempo_maximo_s=segundos)
     con.close()
     print(json.dumps({k: feito[k] for k in ("gravados", "falhas", "faltam")}), flush=True)
 
@@ -53,7 +54,7 @@ def main() -> None:
     if "eventos" in tarefa:
         dos_eventos(sentido, tarefa["eventos"])
     else:
-        das_compras(sentido, tarefa["compras"])
+        das_compras(sentido, tarefa["compras"], tarefa["segundos"])
 
 
 if __name__ == "__main__":
