@@ -301,9 +301,11 @@ def test_o_dia_que_veio_vazio_sem_prova_so_entra_no_registro_quando_outra_rodada
 
     primeira = rodada(AGORA)
     assert (primeira["paginas"], primeira["erro"]) == (2, None) and ("pncp", "compra/8", dia) not in memoria.leituras
-    rodada(AGORA + timedelta(minutes=15))
+    rodada(AGORA + timedelta(minutes=15))  # uma falha do Portal pode durar mais que uma rodada
+    assert ("pncp", "compra/8", dia) not in memoria.leituras
+    rodada(AGORA + timedelta(hours=2))
     assert memoria.leituras[("pncp", "compra/8", dia)]["total_fonte"] == 0
-    assert rodada(AGORA + timedelta(minutes=30))["paginas"] == 0
+    assert rodada(AGORA + timedelta(hours=3))["paginas"] == 0
 
 
 def test_pncp_fora_no_meio_da_releitura_para_a_releitura_e_a_rodada_termina_sem_erro(tmp_path):

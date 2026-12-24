@@ -19,7 +19,7 @@ from carga_mapa import compra, laco, pncp  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import publicacao  # noqa: E402
 from contato.lambdas import banco  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa, FonteQueAnda, FonteQueCai, cliente_de, cliente_que_volta  # noqa: E402
+from tests.test_carga_mapa import FonteFalsa, FonteQueAnda, FonteQueCai, FonteQueRepete, cliente_de, cliente_que_volta  # noqa: E402
 from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: E402, F401
 from tests.test_publicacao import AGORA, item, ler, marcar_completos, pecas, quantas  # noqa: E402
 
@@ -292,6 +292,20 @@ def test_achado_a7_o_contrato_excluido_durante_a_leitura_nao_deixa_outro_fora_do
     memoria, rodadas = _le_ate_completar(fonte, tmp_path)
     assert len(fonte.itens) == 2099 and _fora_do_banco(fonte, memoria) == []
     assert len(rodadas) <= 2 and laco.completo(memoria.leituras[("pncp", "contrato", DIA)])
+
+
+def test_a_conta_e_a_da_leitura_e_o_contrato_a_mais_no_banco_nao_esconde_o_que_nao_veio(tmp_path):
+    # O banco tem um contrato que o órgão excluiu do Portal, e na leitura do dia outro não veio. O banco fica com 1.200 de 1.200.
+    fonte, (armazem, publicador), memoria = FonteQueRepete([contrato(n) for n in range(1200)], pagina=2), pecas(tmp_path), leitor.BancoMemoria()
+    memoria.gravar_publicacoes(leitor.linhas_contratos([contrato(9000)], CAMPO, None))
+    cfg = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=40)
+    rodadas = []
+    for n in range(2):
+        marcar_contratos_completos(memoria, AGORA + timedelta(hours=25 * n), DIA)
+        rodadas.append(ler_contratos(cfg, fonte, armazem, publicador, AGORA + timedelta(hours=25 * n), memoria))
+        if n == 0:
+            assert laco.completo(memoria.leituras[("pncp", "contrato", DIA)]) and rodadas[0]["abaixo"] == [DIA]
+    assert _fora_do_banco(fonte, memoria) == [] and rodadas[1]["abaixo"] == []
 
 
 def test_com_uf_na_configuracao_o_registro_fica_sem_o_total_e_o_dia_no_meio_continua_do_cursor(tmp_path):

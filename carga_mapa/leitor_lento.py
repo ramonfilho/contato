@@ -284,12 +284,14 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
             resumo["erros"].append(str(erro))
             resumo["parou_por"] = "o banco recusou a gravação"
             break
-        if lido["fim"] and not laco.completo(linha) and estado.get("relendo") != proximo.isoformat():
-            estado["cursor"], estado["relendo"] = None, proximo.isoformat()  # a conta não bateu: o dia é relido uma vez, do começo
+        # A conta bate quando a leitura contou tantos contratos quantos o maior total declarado, e o banco tem o total.
+        bateu = lido["fim"] and not lido["faltam"] and laco.completo(linha)
+        if lido["fim"] and not bateu and estado.get("relendo") != proximo.isoformat():
+            estado["cursor"], estado["relendo"] = None, proximo.isoformat()  # o dia é relido uma vez, do começo
         elif lido["fim"]:
             estado.pop("relendo", None)
-            if not laco.completo(linha) and proximo.isoformat() not in estado["abaixo"]:
-                estado["abaixo"].append(proximo.isoformat())  # relido, o banco continua com menos contratos que o Portal
+            if not bateu and proximo.isoformat() not in estado["abaixo"]:
+                estado["abaixo"].append(proximo.isoformat())  # relido, a conta continua sem bater
             proximo += timedelta(days=1)
             estado["proximo"], estado["cursor"] = proximo.isoformat(), None
             resumo["dias_lidos"] += 1
