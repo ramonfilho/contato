@@ -86,7 +86,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db, vetor_de_sentido
-from contato.cpf_no_texto import sem_cpf
+from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
@@ -454,7 +454,8 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
             "tipo_da_parte": parte["tipo"], "titulo_da_parte": parte["titulo"], "paginas_da_parte": [parte["pagina_inicial"], parte["pagina_final"]],
             "semelhanca_da_compra": round(compra["semelhanca"], CASAS), "sentido_da_compra": _arredonda(compra.get("sentido")),
             "semelhanca_da_pagina": round(cobertura(pedido, conjunto, peso), CASAS),
-            "texto": texto.strip()[:TAMANHO_MAXIMO_DO_TRECHO],
+            # o CPF não sai para a redação, que manda este texto a um modelo. O texto guardado no banco e a conta de semelhança não mudam
+            "texto": cpf_mal_lido_com_bolinhas(texto).strip()[:TAMANHO_MAXIMO_DO_TRECHO],
             # 23/12/2026, Decisão 190: os números em que as duas leituras da página escaneada discordam. None: a página não foi conferida
             "numeros_em_duvida": numeros_da_pagina(conferidos.get((compra["chave_compra"], int(parte["sequencial_documento"]))), pagina),
             "repetido_em": [{**r, "pagina": (r["paginas"][0] + indice) if r["mesmas_paginas"] else None}
