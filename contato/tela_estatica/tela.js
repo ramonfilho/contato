@@ -297,6 +297,17 @@
   // O endereço da página fica sem o lista=1: recarregar, guardar ou mandar o endereço abre a página na hora, com a espera.
   if (location.search.indexOf('&lista=1') > 0) history.replaceState(null, '', location.href.replace('&lista=1', ''));
 
+  // O caminho do site até o sistema fecha depois de uns 20 segundos sem pedido, e abrir outra vez custa 0,4 s ao pedido seguinte. Quem volta a mexer na
+  // página já o abre, com um pedido leve, antes de clicar.
+  var logo = $('a.logo'), ultimoPedido = Date.now();
+  if (logo) ['pointermove', 'pointerdown', 'keydown'].forEach(function (gesto) {
+    document.addEventListener(gesto, function () {
+      if (Date.now() - ultimoPedido < 20000) return;
+      ultimoPedido = Date.now();
+      fetch(logo.href + 'no-ar', { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
+    }, { passive: true });
+  });
+
   // Fornecedores: ao abrir uma empresa, os contratos dela em outros órgãos são buscados uma vez e entram abaixo dos da prefeitura. O pedido que
   // cai é refeito a cada 2 s, por até 20 s. Se nada volta, fica o botão, que leva à página da empresa.
   function buscarOutros(lugar) {

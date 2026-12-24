@@ -409,6 +409,21 @@ def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_process
     playwright.expect(nos_processos.pg.locator("#lista li.compra")).to_have_count(3)
 
 
+def test_quem_volta_a_mexer_na_pagina_abre_o_caminho_antes_do_clique(nos_processos):
+    """Um pedido leve no primeiro movimento depois de 20 s, e não um por movimento."""
+    leves, pg = [], nos_processos.pg
+    pg.on("request", lambda r: leves.append(r.url) if r.url.endswith("/no-ar") else None)
+    pg.mouse.move(300, 300)
+    assert leves == []                           # a página acabou de abrir, e o caminho está aberto
+    for vez in (1, 2):
+        nos_processos.passar(21)
+        for x in (320, 340, 360):
+            pg.mouse.move(x, 300)
+        pg.keyboard.press("Tab")
+        nos_processos.passar(0.5)
+        assert leves == [f"{RAIZ}{BASE}/no-ar"] * vez
+
+
 def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
     nos_processos.link.click()
     nos_processos.pg.click("text=Seguir sem modelo")

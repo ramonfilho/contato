@@ -260,11 +260,12 @@ def test_o_teto_dos_servicos_pede_e_para_o_lote_do_modelo_e_nada_mais_do_bedrock
 
 def test_a_publicacao_chama_as_funcoes_do_banco_do_piloto_e_cria_o_endereco_da_tela_sem_mudar_o_teto():
     # 18/12/2026: o piloto de compras. O papel chama só a migração e o banco do piloto, e cria e muda o endereço só da
-    # função da tela. As quatro ações já cabem no teto de hoje nesses nomes, e por isso nenhum teto muda.
+    # função da tela. As quatro ações já cabem no teto de hoje nesses nomes, e por isso nenhum teto muda. Desde 24/12/2026 ele
+    # chama também a cópia noturna, com o toque que acorda as cópias das funções trocadas (contato/copias_do_sentido.py).
     texto = (VINCULO / "main.tf").read_text(encoding="utf-8")
     chama = re.search(r'Sid\s*=\s*"ChamaAsFuncoesDoBancoDoPiloto"(.*?)\n\s*\}', texto, re.DOTALL).group(1)
     assert re.search(r'Action\s*=\s*"lambda:InvokeFunction"', chama)
-    assert re.findall(r'function:\$\{var\.prefixo\}-([a-z-]+)"', chama) == ["compras-migracao", "compras-banco"]
+    assert re.findall(r'function:\$\{var\.prefixo\}-([a-z-]+)"', chama) == ["compras-migracao", "compras-banco", "compras-copia"]
     endereco = re.search(r'Sid\s*=\s*"EnderecoDaTelaDoPiloto"(.*?)\n\s*\}', texto, re.DOTALL).group(1)
     assert re.search(r'Action\s*=\s*\["lambda:CreateFunctionUrlConfig", "lambda:UpdateFunctionUrlConfig"\]', endereco)
     assert re.findall(r'function:\$\{var\.prefixo\}-([a-z-]+)"', endereco) == ["compras-tela"]
@@ -276,6 +277,7 @@ def test_a_publicacao_chama_as_funcoes_do_banco_do_piloto_e_cria_o_endereco_da_t
     funcao = "arn:aws:lambda:us-east-1:111122223333:function:"
     for acao, nome in (("lambda:InvokeFunction", "carga-mapa-compras-migracao"),
                        ("lambda:InvokeFunction", "carga-mapa-compras-banco"),
+                       ("lambda:InvokeFunction", "carga-mapa-compras-copia"),
                        ("lambda:CreateFunctionUrlConfig", "carga-mapa-compras-tela"),
                        ("lambda:UpdateFunctionUrlConfig", "carga-mapa-compras-tela"),
                        ("lambda:AddPermission", "carga-mapa-compras-tela")):
