@@ -485,6 +485,9 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
     assert "Não encontramos compras parecidas em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
+    assert [s for s, _ in pagina.FRASES_DA_ESPERA_DE_FORA] == [s for s, _ in pagina.FRASES_DA_ESPERA] == [0, 5, 10, 15]
+    assert all(html.escape(f) in corpo for _, f in pagina.FRASES_DA_ESPERA_DE_FORA)
+    assert not any(ruim in f.lower() for _, f in pagina.FRASES_DA_ESPERA_DE_FORA for ruim in ("erro", "falh", "de novo", "tente", "novamente"))
     assert "As mais próximas em Contagem" in corpo and _marcada(corpo) == [] and site.pedidos == []   # a página não espera a busca de fora
     r = site.enviar(corpo, acao="de_fora", pedaco="1")
     assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
@@ -644,8 +647,9 @@ def test_trocar_rele_as_mesmas_compras_sem_buscar_nem_perguntar_ao_modelo(con, c
     request.getfixturevalue("como_compras_app")                                      # com a regra de acesso por linha da nuvem
     _sem_busca(site, monkeypatch)
     trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
-    lista = lambda corpo: corpo.split('<ol class="compras-parecidas">')[1].split("</ol>")[0]  # noqa: E731
-    assert _mostradas(trocar) == vistas and _marcada(trocar) == [compras["leite"]] and lista(trocar) == lista(antes)
+    lista = lambda corpo: corpo.split('<ol class="compras-parecidas">')[1].split("</ol>")[0].replace(" checked", "")  # noqa: E731
+    assert _marcada(antes) == [compras["leite"]] and vistas[1] != compras["leite"]
+    assert _mostradas(trocar) == vistas and _marcada(trocar) == [vistas[1]] and lista(trocar) == lista(antes)      # a que ele escolheu, e não a sugerida
     assert "Procurar de novo" in trocar and "data-lista" not in trocar
     assert site.enviar(trocar, acao="escolher", escolha=vistas[2])["statusCode"] == 303
     con.execute("RESET ROLE")
@@ -721,13 +725,48 @@ def test_a_leitura_da_troca_que_para_nao_segura_a_pagina(compras, site, processo
     assert "data-lista" in r["body"] and "cartoes-por-vir" in r["body"] and "br-message danger" not in r["body"]
 
 
-def test_trocar_sem_selecionada_oferece_outros_orgaos_sem_aviso(compras, site, processo):
+def test_trocar_sem_sugerida_marca_a_escolhida_e_oferece_outros_orgaos_sem_aviso(compras, site, processo):
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # o modelo disse nenhuma
     contagem = corpo.split('id="h-perto"')[1]
     site.enviar(contagem, acao="escolher", escolha=_mostradas(corpo)[0])
     trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
-    assert len(_mostradas(trocar)) == 3 and _marcada(trocar) == [] and 'data-de-fora="clique"' in trocar and "br-message" not in trocar
+    assert len(_mostradas(trocar)) == 3 and _marcada(trocar) == [_mostradas(corpo)[0]]
+    assert 'data-de-fora="clique"' in trocar and "br-message" not in trocar
+
+
+@pytest.mark.parametrize("como", ["continuar", "procurar_de_novo", "outro_orgao", "sem_modelo"])
+def test_trocar_a_escolha_que_valia_so_para_um_documento_nao_muda_a_dos_outros(con, compras, site, usuarios, processo, como):
+    u = usuarios["saude"]
+    site.ligar_a_busca_de_fora()
+    _gravar(con, u, processo, ETP, compras["obra"])                                  # a da compra inteira, sem termo de referência
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # o modelo não sugeriu nenhuma
+    site.enviar(corpo.split('id="h-perto"')[1], acao="escolher", escolha=compras["cha"])
+    trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _marcada(trocar) == [compras["cha"]]
+    if como == "continuar":
+        r = site.enviar(trocar, acao="escolher", escolha=compras["cha"])
+    elif como == "procurar_de_novo":
+        nova = site.enviar(trocar, acao="buscar", texto="aquisição de café")["body"]
+        r = site.enviar(nova.split('id="h-perto"')[1], acao="escolher", escolha=compras["leite"])
+    elif como == "outro_orgao":
+        pedaco = site.enviar(trocar, acao="de_fora", pedaco="1")["body"]
+        r = site.enviar(pedaco, acao="escolher", escolha=_mostradas(pedaco)[0])
+    else:
+        r = site.enviar(trocar, acao="sem_modelo")
+    assert r["statusCode"] == 303
+    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == ["compra", "documento", "documento"]
+    for tipo in (ETP, EDITAL):
+        assert escolher.modelo(con, u, processo, tipo=tipo)["escolha"]["chave_compra"] == compras["obra"]
+
+
+def test_trocar_avisa_quando_a_escolhida_que_volta_marcada_nao_tem_o_documento(compras, site, processo):
+    site.juiz(compras["leite"])
+    antes = site.enviar(site.so_abrir(f"processo={processo}&tipo={TR}")["body"], acao="buscar", texto="reforma de praça com café")["body"]
+    assert compras["obra"] in _mostradas(antes) and _marcada(antes) == [compras["leite"]] and "data-da-selecionada" not in antes
+    site.enviar(antes, acao="escolher", escolha=compras["obra"])                     # a única sem termo de referência
+    trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _marcada(trocar) == [compras["obra"]] and f'data-da-selecionada="{compras["obra"]}"' in trocar
 
 
 def test_o_pedido_so_pelas_palavras_da_menos_tempo_ao_modelo(compras, site, usuarios, monkeypatch):
