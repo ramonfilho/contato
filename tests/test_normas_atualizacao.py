@@ -265,6 +265,31 @@ def test_decreto_citado_fora_da_base_vira_aviso(tmp_path):
     assert rel["aviso"] and "decreto 50/2026" in rel["aviso"][0]
 
 
+def test_decreto_de_contagem_fora_da_base_avisa_uma_vez_so_e_o_novo_ainda_avisa(tmp_path):
+    """Decisão 217.7: o decreto citado e fora da base avisa na primeira varredura que termina, sem depender da chave, e não nas outras."""
+    raiz = portfolio(tmp_path)
+
+    def varre(citados, hoje, **kw):
+        obs = OBS_10 + "".join(f"<p>Regulamenta o {c}</p>" for c in citados)
+        rel = na.varrer(raiz, cliente(paginas_do_portal(obs_10=obs), **kw), hoje=hoje)
+        return rel, [a for a in rel["aviso"] if "decretos de Contagem citados" in a]
+
+    seis = [f"Decreto nº {n}, de 2025" for n in range(50, 56)]
+    primeira = varre(seis, "2026-12-23")[1]
+    assert len(primeira) == 1 and primeira[0].startswith("6 decretos de Contagem citados e fora da base: ")
+    segunda, aviso = varre(seis, "2027-01-22")
+    assert aviso == [] and sum(c["decreto_de_contagem"] for c in segunda["citadas_fora_da_base"]) == 6   # segue na lista do banco
+    assert all(f"decreto {n}/2025" in primeira[0] for n in range(50, 56))   # a lista inteira, porque nenhum volta a avisar
+    # o mesmo número em outro ano é outro decreto, e a varredura que para num bloqueio não gasta o aviso dele
+    sete = [*seis, "Decreto nº 50, de 2024"]
+    pasta = raiz / na.PASTA_DOS_DECRETOS / "decreto_10_2026.md"
+    pasta.write_text(pasta.read_text(encoding="utf-8") + "\nDecreto nº 50, de 2024\n", encoding="utf-8")
+    parou, aviso = varre(sete, "2027-02-21", erro_em="/view/")
+    assert parou["bloqueio"] and aviso == []
+    assert varre(sete, "2027-02-22")[1] == ["1 decretos de Contagem citados e fora da base: decreto 50/2024 (citado em decreto 10/2026)"]
+    assert varre(sete, "2027-03-24")[1] == []
+
+
 def test_bloqueio_para_a_varredura_e_nao_grava_a_ultima_varredura(tmp_path):
     raiz = portfolio(tmp_path)
     rel = na.varrer(raiz, cliente(paginas_do_portal(), erro_em="/view/100", codigo=429), hoje="2026-12-22")
