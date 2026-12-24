@@ -66,6 +66,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+from contato.porta_do_cpf import para_o_log
 
 def __getattr__(nome: str) -> Any:
     """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
@@ -594,7 +595,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     try:
         todos = plano.itens(cascata["secretarias"])
     except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra que está abrindo, volta sozinha, e nada do erro vaza
-        print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}"), file=sys.stderr, flush=True)
         p = parametros_do_painel(consulta, cascata)
         return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
                                             r=exemplo.resumo([]), ano_sem_dados=False, erro=True))
@@ -1042,5 +1043,5 @@ def handler(evento: object, contexto: object = None) -> dict:
     try:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
-        print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] {str(erro)[:200]}"), file=sys.stderr, flush=True)
         return _resposta(502, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))

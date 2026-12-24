@@ -63,7 +63,7 @@ def cpf_com_bolinhas(texto: str) -> str:
 
 
 # a palavra CPF, também como a leitura de imagem a erra (CPE, GPF), e o que pode vir entre ela e o número
-_ROTULO = re.compile(r"(?<![^\W\d_])(?:[Cc]\.?\s?[Pp]\.?\s?[Ff]|[CG]P[FE])(?![^\W\d_])")
+_ROTULO = re.compile(r"(?<![^\W\d_])(?:[Cc]\.?\s?[Pp]\.?\s?[Ff]|[CG]P[FE])(?![^\W\d_]| oculto\])")
 _ENTRE_ROTULO_E_NUMERO = re.compile(r"(?:[^\w\n]|_|\b(?:n\.?[ºo°]?|º|sob|o|a|do|da|de|MF|CNPJ|RG|n[uú]mero|inscrit[oa])\b){0,30}", re.IGNORECASE)
 _SUJEIRA = re.compile(r"(?:[\W_]{0,6}[^\W\d_]{1,4}){0,2}[\W_]{0,6}(?=\d{3})")   # palavra curta mal lida ou linha nova: só vale antes de três algarismos
 _NAO_E_CPF = re.compile(r"\d{2}\.?\d{3}\.?\d{3}\s?/|\d{14}|\d{2}/\d{2}/\d{2}|\d{1,2}\.\d{3}/\d{2}"
@@ -106,16 +106,20 @@ _NUMERO_INTEIRO = re.compile(r"\d{2}/\d{2}/\d{2,4}|\d{1,3}(?:\.\d{3})*,\d{2}(?!\
 # data, dinheiro, processo com o ano, CNPJ, telefone, número de processo e quantidade com a unidade
 
 
-def _sobras(texto: str, rotulo: int, ate: int) -> list[tuple[int, int]]:
+def _sobras(texto: str, rotulo: int, ate: int, *, no_campo: bool = False) -> list[tuple[int, int]]:
     """Os algarismos do CPF que ficaram depois de letras ("CPF: 123 IDA 98 22"). `rotulo` é onde acaba a palavra CPF, e `ate`, onde acaba o pedaço
-    já achado (o próprio `rotulo`, quando nenhum foi). Para no CPF completo, na linha em branco, em outro campo e no número que tem outra forma."""
-    if ate == rotulo and not _CAMPO.match(texto, rotulo):
+    já achado (o próprio `rotulo`, quando nenhum foi). Para no CPF completo, na linha em branco, em outro campo e no número que tem outra forma. `no_campo`
+    diz que o texto já começa dentro do campo."""
+    if ate == rotulo and not no_campo and not _CAMPO.match(texto, rotulo):
         return []
-    lugares, algarismos = [], sum(ch.isdigit() for ch in texto[rotulo:ate])
+    lugares, algarismos = [], sum(ch.isdigit() or ch == "•" for ch in texto[rotulo:ate])
     while algarismos < 11:
         entre = _ENTRE_AS_SOBRAS.match(texto, ate)
         if not entre or _OUTRO_CAMPO.search(entre.group()) or _ROTULO.search(entre.group()) or _NAO_E_CPF.match(texto, entre.end()) \
                 or _NUMERO_INTEIRO.match(texto, entre.end()):
+            break
+        algarismos += entre.group().count("•")   # o pedaço que já virou bolinhas: passar a regra duas vezes dá o mesmo que uma
+        if algarismos >= 11:
             break
         ate = re.compile(r"\d+").match(texto, entre.end()).end()
         algarismos += ate - entre.end()
@@ -123,6 +127,19 @@ def _sobras(texto: str, rotulo: int, ate: int) -> list[tuple[int, int]]:
             break
         lugares.append((entre.end(), ate))
     return lugares
+
+
+def tem_a_palavra_cpf(texto: str) -> bool:
+    return bool(_ROTULO.search(texto))
+
+
+def ponta_com_bolinhas(trecho: str) -> str:
+    """O trecho cortado como se a palavra CPF tivesse ficado logo antes do corte: somem os algarismos da ponta que podem ser o resto dele."""
+    comeco = re.compile(r"\d*").match(trecho).end()
+    letras = list(trecho)
+    for inicio, fim in [(0, comeco), *_sobras(trecho, 0, comeco, no_campo=True)]:
+        letras[inicio:fim] = "•" * (fim - inicio)
+    return "".join(letras)
 
 
 def _da_assinatura(m: re.Match) -> bool:
@@ -151,6 +168,8 @@ def cpf_mal_lido_com_bolinhas(texto: str, *, sem_rotulo: bool = False) -> str:
         if not texto[comeco:comeco + 1].isdigit():
             sujeira = _SUJEIRA.match(texto, rotulo.end())
             comeco = sujeira.end() if sujeira else len(texto)
+        if "•" in texto[rotulo.end():comeco]:      # o número já virou bolinhas: falta só o que sobrou dele
+            comeco = len(texto)
         if comeco >= len(texto):
             lugares += _sobras(texto, rotulo.end(), rotulo.end())
         elif not _NAO_E_CPF.match(texto, comeco):

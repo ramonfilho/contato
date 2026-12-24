@@ -70,25 +70,21 @@ def test_o_cpf_mal_lido_some_do_trecho_e_das_duas_leituras(escrito):
         assert {n["primeira"], n["segunda"]} <= {OCULTO, None} and not re.search(r"\d", n["trecho"]), n
 
 
-@pytest.mark.parametrize("escrito", [e for e in MAL_LIDOS if e not in SOBRAS])
+@pytest.mark.parametrize("escrito", MAL_LIDOS)
 def test_o_trecho_cortado_em_qualquer_ponto_do_cpf_mal_lido_nao_o_mostra(escrito):
     for longe in range(0, 50):
         for segunda in (f"Joana {escrito} " + "x" * longe + " termo 132/2026 fim", "termo 132/2026 " + "x" * longe + f" {escrito} fim"):
-            achado = next(n for n in conferencia_dos_numeros.divergencias("nada", segunda) if n["segunda"] == "132/2026")
-            [n] = numeros_em_duvida.com_trecho(_conferencia("nada", [achado]), "nada")
+            achado = next(n for n in conferencia_dos_numeros.divergencias("CPF", segunda) if n["segunda"] == "132/2026")
+            [n] = numeros_em_duvida.com_trecho(_conferencia("CPF", [achado]), "CPF")      # a primeira leitura da página tem a palavra
             assert n["segunda"] == "132/2026" and "".join(re.findall(r"\d", n["trecho"])) == "1322026", (longe, n)
 
 
-@pytest.mark.parametrize("escrito", SOBRAS)
-def test_o_cpf_em_pedacos_some_do_trecho_cortado_enquanto_a_palavra_cpf_esta_nele(escrito):
-    """Limite conhecido: quando o corte leva a palavra CPF e o que resta começa por letras, o trecho guardado não diz que o número é de um CPF."""
-    for longe in range(0, 50):
-        for segunda in (f"Joana {escrito} " + "x" * longe + " termo 132/2026 fim", "termo 132/2026 " + "x" * longe + f" {escrito} fim"):
-            achado = next(n for n in conferencia_dos_numeros.divergencias("nada", segunda) if n["segunda"] == "132/2026")
-            [n] = numeros_em_duvida.com_trecho(_conferencia("nada", [achado]), "nada")
-            assert n["segunda"] == "132/2026" and "132/2026" in n["trecho"]
-            for depois in re.split(r"CP[FE]", n["trecho"])[1:]:
-                assert not re.search(r"\d", depois.replace("132/2026", "")), (longe, n)
+def test_a_ponta_do_trecho_so_perde_algarismos_na_pagina_que_tem_a_palavra_cpf():
+    ler = lambda trecho, com_cpf: numeros_em_duvida._trecho_guardado_sem_cpf(trecho, "7", com_cpf)  # noqa: E731
+    assert ler("IDA 45 67 fim, com 7 pacotes de 30 kg", True) == ("IDA •• •• fim, com 7 pacotes de 30 kg", False)
+    assert ler("IDA 45 67 fim, com 7 pacotes de 30 kg", False) == ("IDA 45 67 fim, com 7 pacotes de 30 kg", False)
+    assert ler("segundo a Lei 14133 vao 7 pacotes", True) == ("segundo a Lei 14133 vao 7 pacotes", False)
+    assert ler("xx R$ 45,00 por 7 pacotes", True) == ("xx R$ 45,00 por 7 pacotes", False)
 
 
 def test_a_base_entrega_a_pagina_sem_cpf_e_o_texto_guardado_fica(con, usuario):  # noqa: F811

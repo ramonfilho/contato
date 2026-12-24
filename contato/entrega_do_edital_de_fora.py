@@ -59,6 +59,7 @@ from contato import deposito_de_um_dia, nuvem
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
@@ -384,7 +385,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     _confere_o_documento(documento)
     if not isinstance(prova, bool):
         raise EntradaInvalida("prova tem de ser verdadeiro ou falso")
-    objeto = objeto.strip()
+    objeto = texto_sem_cpf(objeto.strip())
     inicio = relogio()
     tempos: dict[str, float] = {}
     r: dict[str, Any] = {"situacao": "nenhuma", "compras": [], "juiz": None, "custo_do_modelo_usd": 0.0}
@@ -522,11 +523,11 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         try:
             resultado = contratos_da_empresa(evento)
         except nuvem.NuvemErro as erro:
-            print(json.dumps({"op": op, "erro": str(erro)[:300]}, ensure_ascii=False), file=sys.stderr, flush=True)
+            print(para_o_log(json.dumps({"op": op, "erro": str(erro)[:300]}, ensure_ascii=False)), file=sys.stderr, flush=True)
             return {"ok": False, "op": op, "erro": f"NuvemErro: {str(erro)[:300]}"}
-        print(json.dumps({"op": op, "contratos": len(resultado["contratos"]), "ha_mais": resultado["ha_mais"],
-                          "ms": round((time.perf_counter() - inicio) * 1000, 1)}), file=sys.stderr, flush=True)
-        return {"ok": True, "op": op, "resultado": resultado}
+        print(para_o_log(json.dumps({"op": op, "contratos": len(resultado["contratos"]), "ha_mais": resultado["ha_mais"],
+                          "ms": round((time.perf_counter() - inicio) * 1000, 1)})), file=sys.stderr, flush=True)
+        return {"ok": True, "op": op, "resultado": resposta_sem_cpf(resultado)}
     try:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:
@@ -542,8 +543,9 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             resultado = adiantar(chaves, documento, deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
-    print(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado}},
-                     ensure_ascii=False), file=sys.stderr, flush=True)
+    resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF
+    print(para_o_log(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado}},
+                     ensure_ascii=False)), file=sys.stderr, flush=True)
     return {"ok": True, "op": op, "resultado": resultado}
 
 

@@ -229,6 +229,7 @@ from contato import (
 )
 from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
@@ -886,13 +887,18 @@ def rotinas(con: db.Conexao) -> dict:
             resultados[nome] = funcao(con)
         except Exception as erro:  # noqa: BLE001 - uma rotina que falha não para as outras
             falhas.append(nome)
-            print(f"[compras-banco] rotina {nome} falhou: {falha(None, erro)['erro']}", file=sys.stderr, flush=True)
+            print(para_o_log(f"[compras-banco] rotina {nome} falhou: {falha(None, erro)['erro']}"), file=sys.stderr, flush=True)
     if falhas:
         raise RuntimeError(f"rotinas que falharam: {', '.join(falhas)} (o motivo de cada uma esta no log da funcao)")
     return {"rotinas": resultados}
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py)."""
+    return resposta_sem_cpf(_executar(con, op, argumentos), op)
+
+
+def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "catalogo":
         _sem_argumentos(op, argumentos)
         return catalogo(con)
@@ -1222,7 +1228,7 @@ def handler(evento: object, contexto: object = None) -> dict:
         return ok(op, executar(_abrir(instancia), op, argumentos))
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
-        print(f"[compras-banco] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-banco] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
         return resposta
     finally:
         _soltar()

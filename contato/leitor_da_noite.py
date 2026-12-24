@@ -47,6 +47,7 @@ from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem
 from contato.compras_leitor import Prazo
 from contato.nova_tentativa import registro_na_captacao
+from contato.porta_do_cpf import para_o_log
 
 CHAVE_LIGADO = "LEITOR_DA_NOITE_LIGADO"
 CHAVE_TEMPO = "LEITOR_DA_NOITE_TEMPO_S"
@@ -216,7 +217,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
         try:
             trava.soltar()
         except Exception as erro:  # noqa: BLE001 - a trava vence sozinha, e soltar não pode esconder o resultado
-            print(f"[leitor-da-noite] a trava nao foi solta ({type(erro).__name__}): vence sozinha", file=sys.stderr, flush=True)
+            print(para_o_log(f"[leitor-da-noite] a trava nao foi solta ({type(erro).__name__}): vence sozinha"), file=sys.stderr, flush=True)
     if r["recusa"]:
         r["imagem"] = {"parou_por": "nao_rodou", "motivo": "recusa"}
     elif not com_imagem:
@@ -268,7 +269,7 @@ def _erros_da_noite(r: Mapping[str, Any], faltam: list[str]) -> str | None:
 def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = None) -> int:
     ambiente = os.environ if ambiente is None else ambiente
     if not ligado(ambiente):
-        print(json.dumps({"leitor_da_noite": "desligado", "motivo": f"{CHAVE_LIGADO} nao e 1: nada foi baixado nem lido"}), flush=True)
+        print(para_o_log(json.dumps({"leitor_da_noite": "desligado", "motivo": f"{CHAVE_LIGADO} nao e 1: nada foi baixado nem lido"})), flush=True)
         return 0
     from contato import compras_leitor, config  # só aqui: a chave desligada não lê configuração nem abre a AWS
     cliente = compras_leitor.cliente_da_config(config.carregar("compras"))
@@ -299,7 +300,7 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
         pass  # a linha da rodada já saiu como falha, e o código de saída abaixo continua dizendo o que avisar
     if faltam:
         r["imagem"] = {"parou_por": "sem_programa", "faltam": faltam}
-    print(json.dumps({"leitor_da_noite": r}, ensure_ascii=False), flush=True)
+    print(para_o_log(json.dumps({"leitor_da_noite": r}, ensure_ascii=False)), flush=True)
     if r["recusa"]:
         return 1
     if faltam:

@@ -38,6 +38,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from contato.porta_do_cpf import texto_sem_cpf
+
+
 MODELO = "claude-haiku-5-5"
 URL = "https://api.anthropic.com/v1/messages"
 VERSAO_DA_API = "2023-06-01"
@@ -79,9 +82,9 @@ class ErroDoJuiz(RuntimeError):
 
 
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
-    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só."""
-    linhas = [f"{c['numero']}. {' '.join(str(c['objeto'] or '').split())}" for c in candidatas]
-    return f"Pedido: {' '.join(objeto.split())}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
+    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só e sem CPF."""
+    linhas = [f"{c['numero']}. {texto_sem_cpf(' '.join(str(c['objeto'] or '').split()))}" for c in candidatas]
+    return f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:

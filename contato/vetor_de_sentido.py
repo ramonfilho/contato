@@ -41,6 +41,7 @@ from operator import mul
 from typing import Any
 
 from contato import nuvem
+from contato.porta_do_cpf import texto_sem_cpf
 
 MODELO = "intfloat/multilingual-e5-base"
 DIMENSOES = 768
@@ -75,8 +76,8 @@ class VetorInvalido(ValueError):
 # ------------------------------------------------------------------------------------------------------------ o vetor em si
 
 def texto_do_vetor(texto: str) -> str:
-    """O texto que vai ao modelo: sem espaço repetido e cortado em TAMANHO_MAXIMO_DO_TEXTO caracteres."""
-    return " ".join(str(texto).split())[:TAMANHO_MAXIMO_DO_TEXTO]
+    """O texto que vai ao modelo: sem espaço repetido, sem CPF e cortado em TAMANHO_MAXIMO_DO_TEXTO caracteres."""
+    return texto_sem_cpf(" ".join(str(texto).split()))[:TAMANHO_MAXIMO_DO_TEXTO]
 
 
 def custo_em_dolar(ms: float) -> float:

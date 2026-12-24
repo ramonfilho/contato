@@ -19,7 +19,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from contato import db
-from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas, sem_cpf
+from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas, ponta_com_bolinhas, sem_cpf, tem_a_palavra_cpf
 
 MAXIMO_DE_NUMEROS = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
 MAXIMO_DO_NUMERO = 200
@@ -104,9 +104,10 @@ def _bolinhas(texto: str) -> str:
     return re.sub(r"\d", "•", texto)
 
 
-def _trecho_guardado_sem_cpf(trecho: str, numero: str) -> tuple[str, bool]:
+def _trecho_guardado_sem_cpf(trecho: str, numero: str, pagina_com_cpf: bool = False) -> tuple[str, bool]:
     """O trecho que a segunda leitura guardou, sem CPF, e se o próprio número é CPF ou parte de um. O trecho foi cortado antes de ir ao banco, e
-    o CPF partido pelo corte não é reconhecido: os algarismos encostados no começo ou no fim viram bolinhas, salvo o número em dúvida."""
+    o CPF partido pelo corte não é reconhecido: os algarismos encostados no começo ou no fim viram bolinhas, salvo o número em dúvida. Na página que
+    tem a palavra CPF somem também os que vêm depois de letras na ponta ("IDA 45 67"), porque o corte pode ter levado a palavra."""
     o_numero = re.compile(rf"(?<!\d){re.escape(numero)}(?!\d)")
     falta = {"P": "C", "F": "CP"}.get(trecho[:1].upper(), "") if re.match(r"P?F\b", trecho, re.IGNORECASE) else ""   # a palavra CPF cortada
     limpo = _ONZE.sub("•" * 11, cpf_mal_lido_com_bolinhas(falta + trecho)[len(falta):])
@@ -118,8 +119,9 @@ def _trecho_guardado_sem_cpf(trecho: str, numero: str) -> tuple[str, bool]:
     resto = _RESTO_DE_PALAVRA.match(trecho)
     pulo = resto.end() if resto else len(trecho)
     como_cpf = trecho[:pulo] + cpf_mal_lido_com_bolinhas("CPF " + trecho[pulo:], sem_rotulo=True)[4:]
+    ponta = ponta_com_bolinhas(trecho[:a]) + trecho[a:] if pagina_com_cpf else trecho
     # a faixa da ponta some inteira, menos o número: na borda da página, o igual a ele que está no meio pode ser um pedaço do CPF
-    return "".join("•" if ch.isdigit() and (k < comeco or k >= fim or como_cpf[k] == "•") and not a <= k < b else ch
+    return "".join("•" if ch.isdigit() and (k < comeco or k >= fim or "•" in (como_cpf[k], ponta[k])) and not a <= k < b else ch
                    for k, ch in enumerate(limpo)), False
 
 
@@ -158,6 +160,8 @@ def com_trecho(conferencia: dict, texto: str) -> list[dict]:
             ate = fim
     limpo = "".join([*pedacos, limpo[ate:]])
     escondidos = {i for i, n in enumerate(conferencia["numeros"]) if n["inicio"] is not None and limpo[n["inicio"]:n["fim"]] != n["primeira"]}
+    com_cpf = {n["pagina"] for n in conferencia["numeros"] if n["trecho"] and tem_a_palavra_cpf(n["trecho"])}
+    com_cpf |= {pagina for pagina, (comeco, fim) in limites.items() if tem_a_palavra_cpf(texto[comeco:fim])}
     saida = []
     for i, n in enumerate(conferencia["numeros"]):
         trecho, esconde = n["trecho"], i in escondidos
@@ -165,7 +169,7 @@ def com_trecho(conferencia: dict, texto: str) -> list[dict]:
             comeco, fim = limites.get(n["pagina"], (0, len(texto)))
             trecho = " ".join(limpo[max(comeco, n["inicio"] - TRECHO):min(fim, n["fim"] + TRECHO)].split())
         elif trecho is not None:
-            trecho, esconde = _trecho_guardado_sem_cpf(trecho, n["segunda"])
+            trecho, esconde = _trecho_guardado_sem_cpf(trecho, n["segunda"], n["pagina"] in com_cpf)
         else:
             esconde = _e_cpf(n["segunda"])
         saida.append({**n, **({c: n[c] and OCULTO for c in ("primeira", "segunda")} if esconde else {}), "trecho": trecho})

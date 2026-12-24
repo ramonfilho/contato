@@ -342,7 +342,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
             parametros).fetchall()]
         trechos = _trechos(con, documentos, [_padrao_do_trecho(con, tokens, vizinhas, d["nivel"]) for d in documentos])
 
-    itens_plano = [{"tipo": "plano", "titulo": l["descricao"] or "(sem descrição)", "secretaria": _nome_do_plano(l, por_id),
+    itens_plano = [{"tipo": "plano", "titulo": cpf_mal_lido_com_bolinhas(l["descricao"] or "(sem descrição)"), "secretaria": _nome_do_plano(l, por_id),
                     "valor": l["valor_total"], "numero": f"{l['id_pca']}, item {l['numero_item']}", "data": l["data_desejada"],
                     "acerto": ACERTOS[l["nivel"]], "link": None} for l in plano]
     itens_compra = [{"tipo": "compra", "titulo": sem_cpf(l["objeto"]) or "(sem objeto)",
