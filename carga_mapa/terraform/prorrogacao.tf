@@ -91,6 +91,8 @@ resource "aws_scheduler_schedule" "prorrogacao" {
 # normal, e o segundo dia não mandava e-mail. A janela é de 5 minutos desde 22/12/2026 (Decisão 95): com 1 hora, um erro
 # só prendia o alarme umas 3 horas (a explicação e a medida estão em alerta.tf, no alarme funcao_com_erro). É este
 # alarme que avisa do arquivo de respostas recusado e da rodada das dúvidas que não gravou arquivo (carga_mapa/duvidas.py).
+# São 4 janelas desde 24/12/2026, e 1 erro ainda basta: a função pode durar 900 s, a métrica leva a hora do começo da
+# chamada, e com 1 janela a falha perto do fim do tempo não avisava (a medida está em alerta.tf, janelas_do_alarme_de_erro).
 
 resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" {
   count               = local.com_laco ? 1 : 0
@@ -100,7 +102,8 @@ resource "aws_cloudwatch_metric_alarm" "prorrogacao_com_erro" {
   metric_name         = "Errors"
   statistic           = "Sum"
   period              = 300
-  evaluation_periods  = 1
+  evaluation_periods  = 4
+  datapoints_to_alarm = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"

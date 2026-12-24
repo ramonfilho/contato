@@ -342,9 +342,12 @@ locals {
   # Quantas janelas de 5 minutos o alarme de erro olha, na função que pode falhar depois de 15 minutos (24/12/2026). A métrica Errors leva a
   # hora em que a chamada COMEÇOU, e o alarme de 1 janela só enxerga os últimos 15 minutos. A leitura dos pagamentos que começou às 05:00:49
   # falhou às 05:15:06: às 05:16 o alarme já olhava das 05:01 em diante, e a falha não avisou ninguém. Com 4 janelas ele olha pelo menos 20
-  # minutos, mais do que os 900 s que a função pode durar. Um erro só continua bastando para ligar.
+  # minutos, mais do que os 900 s que a função pode durar. Um erro só continua bastando para ligar, e ele prende o alarme uns 30 minutos.
+  # O alarme da conferência de prorrogação (prorrogacao.tf) tem a mesma conta, e o tests/test_alarmes.py confere todos.
   janelas_do_alarme_de_erro = {
-    compras_leitor = 4
+    compras_catalogo = 4
+    compras_leitor   = 4
+    migracao         = 4
   }
 }
 
