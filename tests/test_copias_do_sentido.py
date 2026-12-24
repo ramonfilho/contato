@@ -88,9 +88,9 @@ def test_cada_funcao_fica_com_cinco_copias_diferentes(lambda_local, capsys):
     assert copias.acordar() == {"banco": BANCO, "tela": CINCO, "outros_orgaos": CINCO, "sentido": CINCO}      # o toque de 5 em 5 minutos: uma leva só
     assert all(len(dela) == 5 for dela in lambda_local.copias.values()) and lambda_local.mais_abertas == 5      # as mesmas 5, sem subir outra
     por_funcao = {funcao: evento for funcao, evento, _ in lambda_local.eventos}
-    assert por_funcao == {"carga-mapa-compras-banco": {"op": "toque", "segura_ms": 150}, "carga-mapa-compras-tela": {"toque": "compras", "segura_ms": 150},
-                          "carga-mapa-compras-edital-de-fora": {"toque": "edital_de_fora", "segura_ms": 150},
-                          "carga-mapa-compras-sentido": {"toque": "sentido", "segura_ms": 400}}
+    assert por_funcao == {"carga-mapa-compras-banco": {"op": "toque", "segura_ms": 80}, "carga-mapa-compras-tela": {"toque": "compras", "segura_ms": 80},
+                          "carga-mapa-compras-edital-de-fora": {"toque": "edital_de_fora", "segura_ms": 80},
+                          "carga-mapa-compras-sentido": {"toque": "sentido", "segura_ms": 200}}
     assert {tipo for _, _, tipo in lambda_local.eventos} == {"RequestResponse"}
 
 
@@ -117,7 +117,7 @@ def test_toques_na_mesma_copia_saem_outra_vez_segurando_mais(monkeypatch):
     def chamar(funcao, eventos, leitura_s):
         pedidos.append({e["segura_ms"] for e in eventos})
         return [{"toque": "ok", "copia": "a" if len(pedidos) == 1 else str(n)} for n in range(len(eventos))]
-    assert copias.acordar(chamar) == {"tela": {**CINCO, "levas": 2}} and pedidos == [{150}, {300}]
+    assert copias.acordar(chamar) == {"tela": {**CINCO, "levas": 2}} and pedidos == [{80}, {160}]
 
 
 @pytest.mark.parametrize("de_pessoas, com_conexao, abertas_no_pior", [
@@ -216,7 +216,8 @@ def test_o_nome_a_memoria_e_a_permissao_sao_os_do_terraform():
 
 def test_o_custo_por_mes_e_o_que_o_pacote_diz():
     """A conta de cada função: 5 cópias, cada uma com a memória dela a US$ 0,0000133334 por GB e segundo, em 8.640 toques e em 360 subidas. A do vetor é a
-    das Decisões 202 e 241 (US$ 4,26, com a subida de 60 s, que é o pior caso). As outras três somam US$ 0,76, e quem toca passa de US$ 0,05 a US$ 0,12."""
-    conta, uma = copias.custo_por_mes(), copias.custo_por_mes(1)
-    assert copias.COPIAS == 5 and conta["sentido"] < 4.3 and 1.0 < conta["sentido"] - uma["sentido"] < 3.5
-    assert conta["banco"] + conta["tela"] + conta["outros_orgaos"] < 0.8 and conta["quem_toca"] < 0.13
+    das Decisões 202 e 241, com a subida de 60 s, que é o pior caso, e o toque dela segura a metade do tempo de antes."""
+    conta = copias.custo_por_mes()
+    assert copias.COPIAS == 5 and round(conta["sentido"], 2) == 3.97
+    assert {nome: round(conta[nome], 2) for nome in ("banco", "tela", "outros_orgaos", "quem_toca")} == {
+        "banco": 0.24, "tela": 0.1, "outros_orgaos": 0.24, "quem_toca": 0.11}

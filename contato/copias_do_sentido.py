@@ -49,14 +49,15 @@ class Funcao(NamedTuple):
     subida_s: float                 # quanto a cópia nova cobra até ficar pronta, para o custo
 
 
-# De 24/12/2026, em 61 toques: os 5 chegam às cópias dentro de 17 ms em 9 de cada 10, e o pior levou 336 ms. O toque segura pouco porque a pessoa que clica
-# com as 5 ocupadas espera uma cópia nascer. O do vetor segura mais: o cálculo dele já leva de 130 a 230 ms.
+# Medido em 61 toques de 24/12/2026: os 5 chegam às cópias com até 23 ms entre o primeiro e o último em 60 deles, e 336 ms no outro, que a segunda leva
+# conserta. O toque segura pouco porque a pessoa que clica com as 5 ocupadas espera uma cópia nascer: com estes tempos, uma página em cada 480. O do vetor
+# segura mais, porque o cálculo dele já leva de 130 a 230 ms.
 FUNCOES = {
-    "banco": Funcao("carga-mapa-compras-banco", {"op": "toque"}, 150, 1769 / 1024, 2.4),
-    "tela": Funcao("carga-mapa-compras-tela", {"toque": "compras"}, 150, 1.0, 0.8),
-    "outros_orgaos": Funcao("carga-mapa-compras-edital-de-fora", {"toque": "edital_de_fora"}, 150, 1769 / 1024, 2.5),
+    "banco": Funcao("carga-mapa-compras-banco", {"op": "toque"}, 80, 1769 / 1024, 2.4),
+    "tela": Funcao("carga-mapa-compras-tela", {"toque": "compras"}, 80, 1.0, 0.8),
+    "outros_orgaos": Funcao("carga-mapa-compras-edital-de-fora", {"toque": "edital_de_fora"}, 80, 1769 / 1024, 2.5),
     # a cópia nova cobrou de 10 a 22 s até responder o primeiro cálculo, e o primeiro toque dela espera a leitura dos pesos por até 30 s
-    "sentido": Funcao(vetor_de_sentido.funcao_do_modelo(), {"toque": "sentido"}, 400, vetor_de_sentido.MEMORIA_DA_FUNCAO_GB, 60.0),
+    "sentido": Funcao(vetor_de_sentido.funcao_do_modelo(), {"toque": "sentido"}, 200, vetor_de_sentido.MEMORIA_DA_FUNCAO_GB, 60.0),
 }
 
 
