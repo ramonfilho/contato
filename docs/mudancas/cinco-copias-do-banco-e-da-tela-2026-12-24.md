@@ -22,8 +22,8 @@
      alarme que a função já tem.
 - Custo a mais, por mês: US$ 0,65 pelas cópias e por quem as toca e uns US$ 0,17 pela memória maior no uso de rotina, menos US$ 0,29 porque o toque do
   vetor segura a metade do tempo. Dá perto de US$ 0,53. A conta das cópias está em `custo_por_mes`, com teste.
-- O que só acontece de vez em quando: 1 página em cada 480 cai no 0,08 s em que as 5 cópias estão ocupadas com o toque e espera uma cópia nascer.
-- Está por cima do 403 (0b895fe), porque a numeração das migrações não aceita salto. `git diff 0b895fe` mostra só o que é deste pacote.
+- O que só acontece de vez em quando: perto de 1 página em cada 450 cai no 0,08 s em que as 5 cópias estão ocupadas com o toque e espera uma cópia nascer.
+- Está por cima do 403 (1a5e1c1), porque a numeração das migrações não aceita salto. `git diff 1a5e1c1` mostra só o que é deste pacote.
 - Nos arquivos que os dois pacotes mudam, são deste: em `contato/tela_do_piloto.py`, o toque, `_compras_parecidas`, o `molde` em `_processos` e o `lista=1` em
   `_para_onde_volta`. Em `contato/tela_estatica/tela.js`, o parâmetro `ja` de `contarFrases` e `pedirBusca` e os dois blocos antes de Fornecedores (o clique e o caminho até a AWS). Em
   `contato/tela_visual.py`, o `molde` de `pagina_processos`. No `O_QUE_EXISTE.md`, uma linha.
@@ -33,5 +33,6 @@
   2,41 e 2,83 sem mexer. Nenhuma passou de 3 s. Essa conta não inclui cópia nascendo.
 - O número que fecha a prova no ar, escrito antes de publicar: com 3 páginas juntas depois de 15 minutos sem uso, nenhuma acima de 3 s do clique até a lista. Com
   5 juntas, medir e anotar. O robô da prova move o mouse meio segundo antes de clicar, como uma pessoa. O clique seco soma 0,4 s.
+- Para voltar atrás, desfazer só o código: o arquivo da migração 0050 fica, e o índice sem fila serve ao código antigo.
 - Testes: `tests/test_copias_do_sentido.py`, `tests/test_tela_toque.py`, `tests/test_conexao_da_funcao.py`, `tests/test_compras_para_escolher.py`,
   `tests/test_sistema_volta_sozinho.py`, `tests/test_base_de_leitura.py` e, no Chromium sem janela, `tests/test_espera_no_navegador.py`.

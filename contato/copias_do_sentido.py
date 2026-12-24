@@ -50,7 +50,7 @@ class Funcao(NamedTuple):
 
 
 # Medido em 61 toques de 24/12/2026: os 5 chegam às cópias com até 23 ms entre o primeiro e o último em 60 deles, e 336 ms no outro, que a segunda leva
-# conserta. O toque segura pouco porque a pessoa que clica com as 5 ocupadas espera uma cópia nascer: com estes tempos, uma página em cada 480. O do vetor
+# conserta. O toque segura pouco porque a pessoa que clica com as 5 ocupadas espera uma cópia nascer: com estes tempos, perto de uma página em cada 450. O do vetor
 # segura mais, porque o cálculo dele já leva de 130 a 230 ms.
 FUNCOES = {
     "banco": Funcao("carga-mapa-compras-banco", {"op": "toque"}, 80, 1769 / 1024, 2.4),
