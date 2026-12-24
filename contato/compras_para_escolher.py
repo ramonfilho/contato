@@ -8,13 +8,14 @@ da compra e a tabela escolha_da_compra_parecida (migração 0044).
 Quem usa: a página das compras parecidas (contato/tela_compras_parecidas.py) e, no passo 3, o redator, por `modelo`.
 Como se prova: tests/test_compras_para_escolher.py.
 
-São quatro operações da função do banco:
+São cinco operações da função do banco:
 1- pedido: o texto do pedido do processo (o que a secretaria escreveu em cada item, ou o título), o documento da vez, pela etapa, e o que já
    foi escolhido.
 2- candidatas: as 20 candidatas do juiz (Decisão 188), já sem as formas que não servem para a compra nova, com o que o cartão e a compra aberta mostram. Quem escolhe a primeira é o modelo barato, fora da
    rede privada, na tela.
 3- escolher: grava a escolha. Uma linha por escolha, sem apagar.
 4- modelo: a compra que o redator lê para um documento, ou o motivo de não haver.
+5- mostradas: as compras que estavam na tela quando ele escolheu, relidas pela chave, para o Trocar não buscar de novo.
 
 As três regras da Decisão 141, na conta de `_vigente`:
 - A escolha vale para a compra inteira (vale_para = compra). A mais nova vale.
@@ -191,13 +192,18 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         raise EntradaInvalida("usuario fora do cadastro")
     lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA,
                                                    serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
+    return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria)}
+
+
+def _com_o_cartao(con: db.Conexao, prefeitura_id: int, lista: list[dict[str, Any]], tipo: str, secretaria: str | None) -> list[dict[str, Any]]:
+    """As compras da lista com o que o cartão e a compra aberta mostram, na mesma ordem. Cada uma traz chave_compra, objeto e linhas_da_mesma_compra."""
     linhas = [k for c in lista for k in c["linhas_da_mesma_compra"]]
     ficha = {l["chave_origem"]: dict(l) for l in con.execute(
         "SELECT chave_origem, cnpj_orgao, objeto, orgao, unidade, numero_da_compra, ano_da_compra, processo, modalidade, modalidade_nome, registro_preco, "
         "amparo_legal, valor_estimado, valor_final, situacao, left(publicada_em, 10) AS publicada_em, link_do_portal "
         "FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)", (linhas,)).fetchall()}
     documentos = _documentos(con, linhas)
-    cadastro = _cadastro_de_secretarias(con, usuario.prefeitura_id)
+    cadastro = _cadastro_de_secretarias(con, prefeitura_id)
     comeco = {l["chave_compra"]: cpf_com_bolinhas(l["comeco"])[:TAMANHO_DO_COMECO] for l in con.execute(
         "SELECT DISTINCT ON (chave_compra) chave_compra, left(ltrim(texto, E' \\n\\r\\t\\f'), %s) AS comeco FROM parte_do_documento_da_compra "
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
@@ -227,7 +233,40 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         f.update(secretaria=_nome_da_secretaria(f["unidade"], dona), mesma_secretaria=bool(dona and dona["slug"] == secretaria))
         saida.append({**c, "objeto_para_o_juiz": c["objeto"], **f, "objeto": sem_cpf(f["objeto"]), "documentos": juntos,
                       "comeco": comeco.get(c["chave_compra"])})
-    return {"tipo": tipo, "objeto": objeto, "candidatas": saida}
+    return saida
+
+
+def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict[str, Any]:
+    """As compras de Contagem que estavam na tela quando o servidor fez a escolha que vale para este documento, na mesma ordem e com a sugerida de
+    então, para o Trocar não buscar nem perguntar ao modelo de novo. Volta "compras" vazia quando não dá para repetir a mesma lista, e a página
+    então busca: a escolha é de outro órgão ou sem modelo, uma compra saiu da base, duas viraram uma só, ou a forma da compra nova não aceita uma delas."""
+    _tipo(tipo)
+    _forma(forma)
+    vazia: dict[str, Any] = {"tipo": tipo, "compras": [], "sugerida": None}
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise EntradaInvalida("usuario fora do cadastro")
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        vigente = _vigente(v, processo_id, tipo)      # a regra de acesso por linha: a escolha do processo de outra secretaria não aparece
+        if vigente is None or vigente["origem"] != CONTAGEM:
+            return vazia
+        vista = v.execute("SELECT mostradas, sugerida FROM escolha_da_compra_parecida WHERE id = %s", (vigente["id"],)).fetchone()
+    # as linhas do mesmo órgão com documento lido, porque a escolha guarda uma chave por compra mostrada, e a republicação é outra linha
+    base = {l["chave_origem"]: dict(l) for l in con.execute(
+        "SELECT chave_origem, cnpj_orgao, objeto, processo, numero_da_compra, ano_da_compra, modalidade_nome, registro_preco FROM compra_publicada_do_orgao "
+        "WHERE cnpj_orgao IN (SELECT cnpj_orgao FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)) "
+        "AND chave_origem IN (SELECT chave_compra FROM parte_do_documento_da_compra WHERE vigente) ORDER BY chave_origem", (vista["mostradas"],)).fetchall()}
+    if not all(k in base and formas_do_documento.serve(tipo, forma, base[k]["modalidade_nome"]) for k in vista["mostradas"]):
+        return vazia
+    igual = lambda a, b: base_de_leitura._mesma_compra(a) == base_de_leitura._mesma_compra(b) or mesma_compra(a, b)  # noqa: E731
+    lista = [{"chave_compra": k, "objeto": sem_cpf(base[k]["objeto"] or ""),
+              "linhas_da_mesma_compra": [k, *(o for o, linha in base.items() if o != k and igual(base[k], linha))]} for k in vista["mostradas"]]
+    if any(not set(vista["mostradas"]).isdisjoint(c["linhas_da_mesma_compra"][1:]) for c in lista):
+        return vazia
+    compras = _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria)
+    # o cartão pode ser o de outra publicação da mesma compra, quando o documento da vez mudou
+    sugerida = next((c["chave_compra"] for c in compras if vista["sugerida"] in c["linhas_da_mesma_compra"]), None)
+    return {"tipo": tipo, "compras": compras, "sugerida": sugerida}
 
 
 def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, origem: str, mostradas: Any, texto_buscado: str,

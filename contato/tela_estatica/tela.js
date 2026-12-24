@@ -88,34 +88,53 @@
     });
     if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
   }
-  // Pede a busca por até 20 s. O pedido que cai é refeito a cada 2 s, e dos 12 s em diante sai só pelas palavras, que é mais rápido. `pronto` recebe
-  // a página que voltou. Se nada volta, a página fica como estava.
-  function pedirBusca(form, marca, pronto) {
-    var inicio = Date.now(), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
-    esperando(true);
-    function pedir() {
+  // Pede a busca por até 20 s. Aos 12 s sai um segundo pedido, só pelas palavras, sem largar o completo: a resposta dele fica guardada e entra aos
+  // 20 s se a completa não vier. O pedido que cai é refeito a cada 2 s, e a cada meio segundo depois dos 17 s, até os 20 s. `pronto` recebe a
+  // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima.
+  var encerrarBusca = null;
+  function pedirBusca(form, marca, pronto, nada) {
+    var inicio = Date.now(), controle = new AbortController(), guardada = null, acabou = false;
+    if (encerrarBusca) encerrarBusca();
+    function encerrar() {
+      acabou = true;
+      clearTimeout(segundo);
+      clearTimeout(corte);
+      controle.abort();
+      encerrarBusca = null;
+    }
+    function mostrar(pagina) {
+      encerrar();
+      if (pagina) pronto(pagina); else if (nada) nada();
+      esperando(false);
+      if (pagina) ligarDeFora($('#de-fora'));
+    }
+    function pedir(soPalavras) {
+      if (acabou) return;
       var dados = new URLSearchParams(new FormData(form));
       dados.append(marca, '1');
-      if (Date.now() - inicio >= 12000) dados.append('so_palavras', '1');
+      if (soPalavras) dados.append('so_palavras', '1');
       fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
         if (!r.ok && r.status !== 400) throw new Error('resposta ' + r.status);
         return r.text();
       }).then(function (html) {
+        if (acabou) return;
         var pagina = new DOMParser().parseFromString(html, 'text/html');
         if (!pagina.getElementById('lista') || $('form[data-lista]', pagina)) throw new Error('sem a lista');
-        clearTimeout(corte);
-        pronto(pagina);
-        esperando(false);
-        ligarDeFora($('#de-fora'));
-      }).catch(function () {
-        if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
-        clearTimeout(corte);
-        esperando(false);
-      });
+        if (soPalavras) guardada = pagina; else mostrar(pagina);
+      }).catch(function () { if (!acabou) setTimeout(function () { pedir(soPalavras); }, Date.now() - inicio < 17000 ? 2000 : 500); });
     }
-    pedir();
+    var segundo = setTimeout(function () { pedir(true); }, 12000), corte = setTimeout(function () { mostrar(guardada); }, 20000);
+    encerrarBusca = encerrar;
+    esperando(true);
+    pedir(false);
+  }
+  // O aviso de que a selecionada não tem o documento só vale enquanto ela é a marcada.
+  function avisoDaSelecionada() {
+    var aviso = $('#lista [data-da-selecionada]'), marcada = $('#lista input[name="escolha"]:checked');
+    if (aviso) aviso.hidden = !marcada || marcada.value !== aviso.getAttribute('data-da-selecionada');
   }
   if (espera) {
+    document.addEventListener('change', function (e) { if (e.target.name === 'escolha') avisoDaSelecionada(); });
     var porVir = $('form[data-lista]'), outroTexto = $('form.procurar');
     var trocar = function (pagina, seletor) {
       var novo = $(seletor, pagina), velho = $(seletor);
@@ -126,10 +145,17 @@
       porVir.addEventListener('submit', function (e) { e.preventDefault(); primeira(); });
       primeira();
     }
-    // Procurar de novo troca a lista e o rodapé, que leva o texto novo. Se a busca não volta, a lista que estava na tela continua nela.
+    // Procurar de novo troca a lista e o rodapé, que leva o texto novo. Se a busca não volta, a lista que estava na tela continua nela, com a
+    // frase que diz a que pedido ela responde e sem compra selecionada, porque o texto do pedido já é outro.
     if (outroTexto) outroTexto.addEventListener('submit', function (e) {
       e.preventDefault();
-      pedirBusca(outroTexto, 'refaz', function (pagina) { trocar(pagina, '#lista'); trocar(pagina, '.rodape-da-escolha'); });
+      pedirBusca(outroTexto, 'refaz', function (pagina) { trocar(pagina, '#lista'); trocar(pagina, '.rodape-da-escolha'); }, function () {
+        var frase = $('#lista .lista-antiga');
+        if (!frase) return;
+        frase.hidden = false;
+        todos('#lista input[name="escolha"]').forEach(function (i) { i.checked = false; });
+        avisoDaSelecionada();
+      });
     });
   }
 

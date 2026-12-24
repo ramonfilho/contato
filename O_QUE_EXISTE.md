@@ -1039,6 +1039,7 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   compra atualizada de novo passa para a lista do dia novo, e a de 22/12 foi de 105 para 86 páginas entre a noite e a manhã.
   Com a página guardada vazia, a leitura pede a página 1, que diz o total, e pula para a última (testes em
   `tests/test_carga_mapa.py`).
+- 24/12/2026 (escrito, ainda não publicado): na página das compras parecidas, aos 12 s de espera sai também um pedido só pelas palavras, que entra aos 20 s se a busca completa não vier. Se nada volta, a lista antiga diz a que pedido responde. A compra selecionada sem o documento da vez ganha aviso, e a oferta de outros órgãos fica antes dos cartões. O botão Trocar relê as mesmas compras pela operação `compras_para_escolher.mostradas`, sem busca e sem modelo (`contato/tela_compras_parecidas.py`, `contato/compras_para_escolher.py`, `contato/tela_estatica/tela.js`).
 
 ## 5. Números medidos em 08/12/2026
 
