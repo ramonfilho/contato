@@ -88,6 +88,9 @@ VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
 # três textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
+# O que conta como espaço no texto do pedido, igual em ESPACOS do tela.js: a página e o servidor comparam o texto que gerou o item. O \s do Python e o do
+# navegador discordam em U+FEFF, U+001C a U+001F e U+0085, e o U+0000 não cabe no banco
+ESPACOS = re.compile(r"[\s\x00\x1c-\x1f\x85\ufeff]+")
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
@@ -182,9 +185,10 @@ class Fonte:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
         return self._chamar("pedido.encaixar", {"textos": textos})["encaixes"]
 
-    def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict]) -> dict:
-        """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou."""
-        return self._chamar("pedido.abrir", {"usuario_id": usuario_id, "secretaria": secretaria, "itens": itens})
+    def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict], pagina: str = "") -> dict:
+        """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou.
+        O segundo envio da mesma `pagina` com o mesmo pedido volta com o processo do primeiro."""
+        return self._chamar("pedido.abrir", {"usuario_id": usuario_id, "secretaria": secretaria, "itens": itens, **({"pagina": pagina} if pagina else {})})
 
     def pedido_para_escolher(self, usuario_id: int, processo_id: int, tipo: str | None, forma: str | None = None) -> dict:
         """O pedido do processo e a compra parecida já escolhida (contato/compras_para_escolher.py). Volta achou=False fora do alcance."""
@@ -713,7 +717,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
-    limpo = lambda nome: " ".join(campos.get(nome, "").split())[:500]  # noqa: E731
+    limpo = lambda nome: ESPACOS.sub(" ", campos.get(nome, "")).strip()[:500]  # noqa: E731
     if campos.get("acao") == "linha":
         n, texto = campos.get("n", ""), limpo("q")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
@@ -726,7 +730,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     for n in range(1, visual.LINHAS_DO_PEDIDO + 1):
         texto = limpo(f"t_{n}")
         quantidade_digitada = campos.get(f"n_{n}", "").strip()
-        if not texto and not quantidade_digitada:
+        if not texto and not quantidade_digitada and not limpo(f"b_{n}"):
             continue
         quantidade = _valor(quantidade_digitada)
         if not texto or quantidade is None or quantidade <= 0:
@@ -754,12 +758,14 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         _encaixar(fonte, linhas)
         if any(not l["encaixe"]["opcoes"] for l in linhas):
             return pagina(400, "Falta o item do catálogo em uma das linhas. Escreva outras palavras em Trocar por outro item.")
-        return pagina(200, aviso="Uma das linhas mudou de item, e nada foi gravado ainda. Confira os itens e clique em Abrir pedido.")
+        quais = [str(l["n"]) for l in linhas if l in trocadas or l in sem_item]
+        mudou = f"A linha {quais[0]} mudou" if len(quais) == 1 else f"As linhas {', '.join(quais[:-1])} e {quais[-1]} mudaram"
+        return pagina(200, aviso=f"{mudou} de item, e nada foi gravado ainda. Confira e clique em Abrir pedido.")
     itens = []
     for l in linhas:
         tipo, codigo = l["item"].split(":")
         itens.append({"tipo": tipo, "codigo": int(codigo), "quantidade": str(l["quantidade"]), "texto": l["texto"]})
-    retorno = fonte.abrir_pedido(usuario_id, secretaria, itens)
+    retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
         return _redireciona(base, "/processos?aberto=1")
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
