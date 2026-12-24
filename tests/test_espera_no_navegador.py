@@ -52,7 +52,7 @@ class Pagina:
                 self.presas.append(rota)
                 return
             if destino == "cai":
-                rota.fulfill(status=502, body="")
+                rota.fulfill(status=503, body="")      # o código da tela quando o banco cai
                 return
         self.entregar(rota, partes, corpo)
 

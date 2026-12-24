@@ -306,7 +306,7 @@ def test_empresa_fora_da_aba_falha_da_captacao_e_quem_nao_entrou(fonte, con, cap
     assert tela.tratar(_pedido("/fornecedores", None, f"empresa={ALFA}&pedaco=1"), fonte, SEGREDO, BASE)["statusCode"] == 303
     assert captacao.pedidos == []   # nenhum desses chegou à captação
     captacao.resposta = {"ok": False, "erro": "IndiceAusente"}
-    with pytest.raises(tela.FonteIndisponivel):   # a tela responde 502, e o tela.js pede de novo
+    with pytest.raises(tela.FonteIndisponivel):   # a tela responde 503, e o tela.js pede de novo
         tela.tratar(_pedido("/fornecedores", central, f"empresa={ALFA}&pedaco=1"), fonte, SEGREDO, BASE)
     monkeypatch.delenv(fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA)
     assert "data-outros=" not in tela.tratar(_pedido("/fornecedores", central), fonte, SEGREDO, BASE)["body"]
