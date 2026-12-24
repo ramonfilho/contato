@@ -253,16 +253,17 @@ def test_o_termo_publicado_como_outros_documentos_e_achado_pelo_titulo(con, usua
 
 def test_o_texto_com_documentos_de_fora_e_o_que_parou_no_teto_ficam_marcados_como_cortados(con, usuario, monkeypatch):
     from contato import documentos_da_compra, referencia_ao_plano
+    from contato import partes_do_documento_da_compra as partes
     p = Portal()
     for seq, publicada in ((113, "2025-01-01T10:00:00"), (114, "2025-12-01T10:00:00")):   # a 114 vem primeiro, não serve, e a busca passa à 113
         prepara(p, ("M", "MG"), item(OUTRO, 2025, seq, "Limpeza de piscina", publicada=publicada), 2, "Edital",
                 f"EDITAL DE PREGAO {seq}\nlimpeza de piscina\f" + texto_tr("piscina"))
     ctx = montar(con, p)
-    inteiro = len(texto_tr("piscina")) + len("EDITAL DE PREGAO 113\nlimpeza de piscina\f")
+    inteiro = len(texto_tr("piscina")) + len("EDITAL DE PREGAO 113\nlimpeza de piscina\f") + partes.FOLGA_DO_TETO
     for modulo in (busca, documentos_da_compra):
         monkeypatch.setattr(modulo, "MAXIMO_DO_TEXTO", inteiro)
     # a 113 é um ZIP com 2 documentos que a leitura não abriu, e o texto da 114 passa do teto do banco
-    ctx.ler_texto = lambda corpo: (referencia_ao_plano.TextoLido(None, corpo.decode()[:-1], documentos_de_fora=2) if b"PREGAO 113" in corpo else corpo.decode() + " e mais")
+    ctx.ler_texto = lambda corpo: (referencia_ao_plano.TextoLido(None, corpo.decode(), documentos_de_fora=2) if b"PREGAO 113" in corpo else corpo.decode() + "e mais " * 40)
     busca.buscar(ctx, usuario, tipo=TR, objeto="Limpeza de piscina", incluir_federal=False)
     linhas = con.execute("SELECT d.chave_compra, t.truncado, d.motivo, p.separacao FROM documento_da_compra d JOIN texto_do_documento_da_compra t USING (chave_compra, sequencial_documento) "
                          "JOIN parte_do_documento_da_compra p USING (chave_compra, sequencial_documento) WHERE p.tipo = %s ORDER BY 1", (TR,)).fetchall()

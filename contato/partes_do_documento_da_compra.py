@@ -675,6 +675,14 @@ def _inicios(p: _Paginas) -> tuple[list[_Inicio], set[tuple[int, str]]]:
     return inicios, conhecidos
 
 
+FOLGA_DO_TETO = 200   # letras: quem corta o texto no teto pode recuar até isso, para não deixar no banco o começo de um CPF
+
+
+def parou_no_teto(texto: str, teto: int) -> bool:
+    """O texto que chega ao teto do banco parou nele, aqui ou em quem leu o arquivo, e o que vinha depois não está aqui."""
+    return len(texto) > teto - FOLGA_DO_TETO
+
+
 def separar_em_partes(texto: str, *, cortado: bool = False) -> list[Parte]:
     """As partes do texto de um arquivo da compra. Texto vazio devolve lista vazia. `cortado` diz que o texto parou no teto do banco: a última
     parte fica duvidosa, porque o fim dela não está aqui."""

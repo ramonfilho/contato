@@ -360,7 +360,7 @@ def test_refazer_anda_por_lote_e_o_documento_maior_que_o_lote_vai_sozinho(con, m
 
 def test_refazer_marca_como_cortado_o_texto_que_parou_no_teto_e_deixa_a_ultima_parte_duvidosa(con, monkeypatch):
     # 24/12/2026: um edital federal parou no teto do banco antes de a marca existir, e a última parte dele saía segura
-    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO), (2, COM_TERMO[:-9]))
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO), (2, COM_TERMO[:-regra.FOLGA_DO_TETO]))
     monkeypatch.setattr(partes_no_banco, "MAXIMO_DO_TEXTO", len(COM_TERMO))
     r = partes_no_banco.refazer(con)
     assert (r["mudaram"], r["iguais"], r["marcados_como_cortados"]) == (1, 1, 1)

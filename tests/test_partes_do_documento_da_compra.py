@@ -629,6 +629,10 @@ def test_v4_no_texto_cortado_a_ultima_parte_e_duvidosa_e_as_outras_nao():
     assert [x.separacao for x in cortadas] == [p.SEGURA, p.SEGURA, p.DUVIDOSA] and "cortado" in cortadas[-1].motivo
 
 
+def test_v4_o_texto_parou_no_teto_tambem_quando_o_corte_recuou_para_nao_partir_um_cpf():
+    assert [p.parou_no_teto("x" * n, 1000) for n in (1000, 1000 - p.FOLGA_DO_TETO + 1, 1000 - p.FOLGA_DO_TETO, 10)] == [True, True, False, False]
+
+
 def test_v4_o_corte_da_pagina_nao_vai_ao_banco():
     texto = _texto(_edital("EDITAL 1/2026"), f"{CAB}\n{_enche()}\nANEXO I – TERMO DE REFERÊNCIA\n{DO_TERMO}\n{_enche()}")
     for parte in p.separar_em_partes(texto):

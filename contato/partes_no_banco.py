@@ -199,7 +199,7 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
         chave = (k["chave_compra"], int(k["sequencial_documento"]))
         linha = con.execute("SELECT texto, md5(texto) AS md5 FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
                             chave).fetchone()
-        cortado = len(linha["texto"]) >= MAXIMO_DO_TEXTO
+        cortado = regra.parou_no_teto(linha["texto"], MAXIMO_DO_TEXTO)
         novas = [_parte({**p.como_dicionario(), "texto": regra.texto_da_parte(linha["texto"], p)})
                  for p in regra.separar_em_partes(linha["texto"], cortado=cortado)]
         r["letras"] += int(k["letras"])

@@ -495,11 +495,11 @@ def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, ped
 
 def test_o_texto_que_parou_no_teto_deixa_a_ultima_parte_duvidosa_e_as_outras_seguras(con, pedir, monkeypatch):
     # 24/12/2026: o edital federal que parou no teto do banco entrava com a última parte segura, como se o fim estivesse ali
-    cabe = "EDITAL DE PREGAO ELETRONICO N 10/2026\n" + DO_EDITAL + BOM + "\fANEXO I - TERMO DE REFERENCIA\n" + BOM
+    cabe = "EDITAL DE PREGAO ELETRONICO N 10/2026\n" + DO_EDITAL + BOM + "\fANEXO I - TERMO DE REFERENCIA\n" + BOM * 2
     for modulo in (documentos_da_compra, depois_do_texto_novo, partes_no_banco):
         monkeypatch.setattr(modulo, "MAXIMO_DO_TEXTO", len(cabe))
     documento(con, 1, 1, 2)
-    for seq, texto in ((1, cabe + "\n" + BOM), (2, cabe[:-1])):
+    for seq, texto in ((1, cabe + "\n" + BOM), (2, cabe[:-partes.FOLGA_DO_TETO])):
         assert gravar(con, 1, texto, "pdfminer", seq)["gravado"] is True
         assert depois_do_texto_novo.rodar(pedir, chave(1), seq, texto) == {"passos": 1, "falhas": []}
     assert [(p["tipo"], p["separacao"]) for p in partes_vigentes(con, 1, 1)] == [("edital", "segura"), ("termo_de_referencia", "duvidosa")]
