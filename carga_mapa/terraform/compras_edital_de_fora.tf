@@ -1,7 +1,7 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
 # Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de três pedidos: edital_de_fora.sugerir (o objeto), edital_de_fora.adiantar (as 3 chaves) e
 # edital_de_fora.texto (a chave).
-# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 20
+# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 30
 # primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
 # o texto na mesma resposta (contato/entrega_do_edital_de_fora.py). O adiantar baixa antes do clique e
 # guarda por 1 dia numa pasta do balde de dados.
@@ -32,13 +32,13 @@ variable "busca_de_fora_le_20" {
 }
 
 variable "busca_de_fora_le_30" {
-  description = "O modelo lê as 30 primeiras compras da busca em outros órgãos, para a de maior nota chegar a ele mesmo sendo de fora de Minas. Desligada até o julgamento cego dizer qual forma liga (Decisão 218, 23/12/2026)."
+  description = "O modelo lê as 30 primeiras compras da busca em outros órgãos, para a de maior nota chegar a ele mesmo sendo de fora de Minas. Ligada pela Decisão 219 (23/12/2026): no julgamento cego foi a única forma a passar na régua, com 36, 36 e 35 de 41 pedidos. Em false, valem as 20 de busca_de_fora_le_20."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "busca_de_fora_reserva_8" {
-  description = "Das compras que o modelo lê na busca em outros órgãos, 8 são as de maior nota de qualquer estado, e o resto segue a ordem da busca, com Minas na frente. Desligada até o julgamento cego dizer qual forma liga (Decisão 218, 23/12/2026)."
+  description = "Das compras que o modelo lê na busca em outros órgãos, 8 são as de maior nota de qualquer estado, e o resto segue a ordem da busca, com Minas na frente. Fica desligada: no julgamento cego deu 35 de 41 nas 3 rodadas, abaixo da régua de 36 (Decisão 219, 23/12/2026)."
   type        = bool
   default     = false
 }
@@ -120,7 +120,7 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
   handler       = "contato.entrega_do_edital_de_fora.handler"
   architectures = ["arm64"]
   memory_size   = 1769 # a memória que dá um processador inteiro à função: o texto do PDF pesa em CPU
-  timeout       = 90   # a busca (até 20 s), o juiz (8 s), a lista, os 3 s entre os dois pedidos e o arquivo
+  timeout       = 90   # a busca (até 20 s), o juiz (15 s), a lista, os 3 s entre os dois pedidos e o arquivo
 
   filename         = var.pacote_edital_zip
   source_code_hash = filebase64sha256(var.pacote_edital_zip)

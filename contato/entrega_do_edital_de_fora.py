@@ -19,7 +19,7 @@ também as 10 primeiras)}.
 1- Uma busca só devolve as compras parecidas em ordem, só com o registro que tem o documento pedido: a compra (também a que a captação só
    conhece pelo contrato, com a chave da compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
    que a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a
-   resposta diz isso em regra_da_forma. Ficam as primeiras (20 no ar, ver as_que_o_modelo_le), com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
+   resposta diz isso em regra_da_forma. Ficam as primeiras (30 no ar, ver as_que_o_modelo_le), com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
    uma consulta anterior já olhou leva tem_o_documento, verdadeiro ou falso, e a página avisa no cartão quando é falso.
 2- O juiz escolhe a primeira das 3 entre as que leu, em 3 perguntas ao mesmo tempo, e vale a maioria (Decisão 218), ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
    para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026 o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também
@@ -76,13 +76,14 @@ PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxim
 CANDIDATAS_DO_JUIZ = 10
 CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1", ligada no Terraform pela Decisão 206 (23/12/2026)
 VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
-# Duas formas de a compra de maior nota chegar ao modelo mesmo sendo de fora de Minas (Decisão 218, 23/12/2026). As duas nascem desligadas, até o
-# julgamento cego dizer qual liga. Minas continua na frente da lista nas duas (Decisão 17).
+# Duas formas de a compra de maior nota chegar ao modelo mesmo sendo de fora de Minas (Decisão 218, 23/12/2026). Ler 30 está
+# ligada no Terraform, e a reserva não (Decisão 219, depois do julgamento cego). Minas continua na frente da lista nas duas (Decisão 17).
 VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
 VARIAVEL_RESERVA, LUGARES_DA_NOTA = "CONTATO_ENTREGA_RESERVA_8", 8
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
+TEMPO_DO_MODELO_S = 15.0          # com 30 compras a resposta mais longa de 1.107 levou uns 8,4 s, e o limite geral é 8. A página espera 25 s
 TAMANHO_DO_OBJETO = (3, 2000)
 CIDADE_DO_CLIENTE = ("contagem", "MG")
 EDITAL = "edital"
@@ -399,7 +400,8 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     t = relogio()
     try:
         decisao = julgar(objeto, numeradas) if julgar else juiz.julgar_por_maioria(
-            objeto, numeradas, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")), com_parecida=False)
+            objeto, numeradas, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")), com_parecida=False,
+            chamada=lambda chave, corpo: juiz.chamar(chave, corpo, tempo=TEMPO_DO_MODELO_S))
     except juiz.ErroDoJuiz as erro:
         tempos["juiz"] = (relogio() - t) * 1000
         return fecha("juiz_falhou", motivo=str(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
