@@ -290,6 +290,8 @@ def test_nome_errado_na_regra_para_na_leitura(tmp_path):
     ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="TERMO_DE_REFER_NCIA_Aud.pdf"), arquivo(3, tipo=16, titulo="Errata do termo de referencia")], 2),
     ("termo_de_referencia", [arquivo(1, tipo=4, titulo="anexo I"), arquivo(2, tipo=20, titulo="Termo de Referência")], 1),
     ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=16, titulo="ETP_Campo_Estrelilha__vs01.pdf")], 2),
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=6, titulo="PB_obra.pdf"), arquivo(3, tipo=16, titulo="TR antigo.pdf")], 2),   # o tipo projeto básico
+    ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=6, titulo="PB_obra.pdf")], None),
     ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="ETP.pdf"), arquivo(3, tipo=16, titulo="TR.pdf", ativo=False)], None)])
 def test_o_documento_da_lista(documento, lista, numero):
     achado = entrega.documento_da_lista(lista, documento)

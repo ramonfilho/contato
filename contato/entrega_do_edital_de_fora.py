@@ -94,6 +94,7 @@ TAMANHO_DO_OBJETO = (3, 2000)
 CIDADE_DO_CLIENTE = ("contagem", "MG")
 EDITAL = "edital"
 TIPO_EDITAL, TIPO_AVISO, TIPO_OUTROS = 2, 1, 16   # o tipoDocumentoId do portal: o edital, o aviso de contratação direta e os outros
+TIPO_PROJETO_BASICO = 6           # nas obras ele é o termo de referência, como no leitor das compras de Contagem
 DOCUMENTOS = {EDITAL: TIPO_EDITAL, "termo_de_referencia": 4, "estudo_tecnico": 7, "contrato": 12}
 COMPRA, CONTRATO = "compra", "contrato"   # o registro do portal: o pedido de contrato quer o contrato, e os outros documentos a compra
 URL_CONTRATO = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{seq}"
@@ -285,7 +286,8 @@ def documento_da_lista(lista: Any, documento: str = EDITAL) -> dict[str, Any] | 
         return [a for a in ativos if a.get("tipoDocumentoId") == tipo and palavra in str(a.get("titulo") or "").lower()]
 
     if documento != EDITAL:   # sem o tipo certo vale o título: há órgão que publica o termo e o estudo como "Outros Documentos" (24/12/2026)
-        achados = com(DOCUMENTOS[documento]) or [a for a in ativos if documento_do_titulo(a.get("titulo")) == documento]
+        achados = (com(DOCUMENTOS[documento]) or (com(TIPO_PROJETO_BASICO) if documento == "termo_de_referencia" else [])
+                   or [a for a in ativos if documento_do_titulo(a.get("titulo")) == documento])
     else:
         achados = (com(TIPO_EDITAL, "edital") or com(TIPO_OUTROS, "edital") or com(TIPO_EDITAL, "aviso") or com(TIPO_AVISO, "aviso")
                    or com(TIPO_OUTROS, "aviso") or com(TIPO_EDITAL))

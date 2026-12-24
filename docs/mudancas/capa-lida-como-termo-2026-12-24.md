@@ -10,7 +10,7 @@
 - Operação nova na função do banco, `partes_do_documento_da_compra.refazer`: separa de novo, do texto guardado, os documentos separados por uma regra mais velha, um lote por chamada. O leitor da
   noite a chama antes da fila, então a regra nova chega sozinha ao que já estava separado. A separação antiga vai inteira para `parte_do_documento_da_compra_substituida`.
 - O leitor passa a baixar o termo e o estudo publicados com outro tipo ("Outros Documentos", ato que autoriza a contratação direta), pelo título (`contato/nome_do_arquivo_da_compra.py`). A
-  mesma regra vale na busca fora de Contagem e na entrega do edital de fora.
+  mesma regra vale na busca fora de Contagem e na entrega do edital de fora, que passa a aceitar também o tipo projeto básico quando o pedido é o termo.
 - Campo novo `sem_termo_antes_de` no disparo à mão do leitor da noite: pede de novo a lista de arquivos das compras sem termo seguro, uma vez cada.
 - A marca de cortado (`truncado`) passa a valer também para o ZIP e o RAR com documentos que a leitura não abriu, e chega ao texto que parou no teto antes de a marca existir. A última parte do
   texto cortado fica duvidosa.
