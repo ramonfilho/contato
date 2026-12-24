@@ -39,8 +39,8 @@ MAXIMO_DA_VERSAO = 40
 CAMPOS_DA_PARTE = {"tipo", "pagina_inicial", "pagina_final", "titulo", "separacao", "motivo", "texto"}
 CAMPOS_DO_DOCUMENTO = {"sequencial_documento", "versao_da_regra", "partes"}
 MD5 = re.compile(r"^[0-9a-f]{32}$")
-# 2 milhões de letras por chamada de `refazer`. A separação lê uns 6 milhões por segundo no Mac (os 871 textos, 140 milhões de letras, em 25 s,
-# 24/12/2026), e a hipótese é a função do banco ser 15 a 20 vezes mais lenta, como na medida dos textos: uns 6 s, dentro dos 30 s dela.
+# 2 milhões de letras por chamada de `refazer`. No ensaio inteiro no Mac (24/12/2026: 871 textos, 140 milhões de letras) foram 76 chamadas em 26,8 s, e a
+# mais demorada levou 0,55 s. Mesmo com a função do banco 20 vezes mais lenta que o Mac, ela acaba em 11 s, dentro dos 30 s da função.
 LETRAS_POR_CHAMADA = 2_000_000
 
 

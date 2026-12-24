@@ -18,7 +18,8 @@ Saída: lista de Parte (tipo, pagina_inicial, pagina_final contadas de 1, títul
 "duvidosa" e o motivo da dúvida). É "segura" quando o título aparece entre as 3 primeiras linhas da página e nada no trecho é
 estranho. É "duvidosa" quando a parte é não identificada, quando o título está mais abaixo na página, quando o tipo veio de uma frase
 ("O presente Estudo Técnico Preliminar...") e não de um título, quando a parte tem página sem texto (escaneada sem leitura) e quando o
-texto veio sem separação de páginas. Nada aqui chama rede, banco ou modelo: é texto entrando e lista saindo.
+texto veio sem separação de páginas. Desde a versão 4 o texto da parte pode tirar algumas dessas dúvidas (item c, abaixo). Nada aqui chama rede,
+banco ou modelo: é texto entrando e lista saindo.
 
 Versão 4 (24/12/2026, medida em 871 documentos da base): só a parte segura chega ao redator, e ela errava nos dois sentidos.
 a) A folha de rosto do anexo (o título e até LETRAS_DA_FOLHA_DE_ROSTO letras) saía como termo seguro em 48 compras. Agora é duvidosa.
@@ -325,7 +326,7 @@ def _titulo_no_corpo(linhas: list[str], posicao: int, fim_da_pagina_anterior: st
 def _titulo_no_meio_da_linha(linhas: list[str]) -> _Titulo | None:
     """Leitura por imagem cola o logotipo ao título ("REFEITURA DE (()Transcon CONTAGEM ANEXO I - QUALIFICAÇÃO"), e há PDF que devolve a página
     inteira numa linha só, com o timbre antes do título. Só vale "ANEXO" em maiúsculas, com numeral e título, nas duas primeiras linhas, e a
-    lista de anexos no fim do edital ("ANEXO I – TERMO DE REFERÊNCIA; 19.2. ANEXO II – MINUTA") não abre. A separação sai duvidosa."""
+    lista de anexos no fim do edital ("ANEXO I – TERMO DE REFERÊNCIA; 19.2. ANEXO II – MINUTA") não abre. Sai duvidosa, a não ser que o texto prove."""
     for posicao, original in enumerate(linhas[:2]):
         if _ANEXO.match(dobra(original)):
             continue
@@ -347,7 +348,7 @@ def _titulo_solto_no_meio_da_linha(linhas: list[str]) -> _Titulo | None:
     """Leitura por imagem cola o logotipo ao título ("és CONTAGEM Sus TERMO DE REFERÊNCIA / PROJETO BÁSICO"). Vale o título de tipo, todo em
     maiúsculas, que fecha a linha depois de um ruído curto das três primeiras linhas, quando o ruído não termina em palavra de ligação
     ("DE ACORDO COM O TERMO DE REFERÊNCIA" é frase). Depois dele podem vir até quatro restos do logotipo, de até duas letras cada um
-    ("PROJETO BÁSICO (a"). A separação sai duvidosa, porque o título não está no começo da linha."""
+    ("PROJETO BÁSICO (a"). O título não está no começo da linha, e por isso a separação sai duvidosa, a não ser que o texto prove."""
     for posicao, original in enumerate(linhas[:LINHAS_QUE_VALEM_SEGURO]):
         achou = _TITULO_SOLTO_NO_MEIO.search(original)
         if not achou or achou.start() == 0:
@@ -441,7 +442,7 @@ def _chave_do_anexo(titulo: _Titulo, aberta: str | None = None) -> str | None:
 
 def _titulo_da_pagina(linhas: list[str], primeira_pagina: bool, fim_da_pagina_anterior: str | None = None) -> _Titulo | None:
     """O título que abre uma parte nesta página. Primeiro o das linhas do topo (na primeira página, título explícito de tipo vale mais que
-    o de edital), depois o que fica no meio ou no pé da página (a parte começa na página dele, e a separação sai duvidosa)."""
+    o de edital), depois o que fica no meio ou no pé da página (a parte começa ali, e a separação sai duvidosa, a não ser que o texto prove)."""
     if _e_pagina_de_indice(linhas):
         return _titulo_depois_da_lista(linhas)   # índice, sumário ou lista de anexos: cita os títulos, não começa nenhum
     topo = linhas[:LINHAS_DO_TOPO_PAGINA_1 if primeira_pagina else LINHAS_DO_TOPO]

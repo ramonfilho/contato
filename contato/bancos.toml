@@ -527,10 +527,10 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "texto_do_documento_da_compra"
-para_que = "O texto de cada arquivo, com a medida da qualidade e os números em que as duas leituras da página escaneada discordam."
+para_que = "O texto de cada arquivo, com a medida da qualidade, a marca de que ficou texto de fora e os números em que as duas leituras da página escaneada discordam."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/documentos_da_compra.py"]
+codigo = ["contato/documentos_da_compra.py", "contato/partes_no_banco.py"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
@@ -568,7 +568,7 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "parte_do_documento_da_compra_substituida"
-para_que = "As partes antigas, guardadas quando o texto muda."
+para_que = "As partes antigas, guardadas quando o texto ou a regra da separação muda."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/partes_no_banco.py"]
