@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from contato import compras_para_escolher as escolher
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from tests.test_compras_para_escolher import TR, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
@@ -197,6 +198,85 @@ def test_trocar_volta_com_a_que_o_servidor_escolheu_marcada(pagina, processo):  
     playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
     pagina.abrir(processo, "&trocar=1")
     assert pagina.pg.locator("#lista input:checked").count() == 1 and marcada.get_attribute("value") == outra and len(pagina.buscas) == 1
+
+
+def test_trocar_a_de_outro_orgao_e_continuar_sem_mexer_nao_troca_a_compra(pagina, processo):  # noqa: F811
+    pagina.site.ligar_a_busca_de_fora()
+    pagina.site.juiz(None)
+    pagina.abrir(processo)
+    fora = pagina.pg.locator("#de-fora li.compra")
+    playwright.expect(fora).to_have_count(3)
+    segunda = pagina.pg.locator("#de-fora input[name='escolha']").nth(1)
+    chave = segunda.get_attribute("value")
+    segunda.check()
+    pagina.pg.click("#de-fora >> text=Continuar com a selecionada")
+    playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
+    pagina.abrir(processo, "&trocar=1")
+    playwright.expect(fora).to_have_count(3)
+    assert [i.get_attribute("value") for i in pagina.pg.locator("#lista input:checked").all()] == [chave]
+    assert "A sua escolha atual é “Aquisição de café de fora 2”" in pagina.pg.inner_text("main")
+    pagina.pg.locator("form:has(#contagem-1) >> text=Continuar com a selecionada").click()      # nenhuma marcada em Contagem: o navegador não envia
+    assert pagina.pg.locator("text=vai para").count() == 0
+    pagina.pg.click("#de-fora >> text=Continuar com a selecionada")
+    playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
+    pagina.abrir(processo)
+    assert "Aquisição de café de fora 2" in pagina.pg.inner_text("main")
+
+
+def _ultima(pagina):
+    p = pagina.site.fonte.pedido_para_escolher(pagina.site.quem, pagina.processo, TR, None)
+    return (p["estado"]["escolha"] or {}).get("chave_compra")
+
+
+@pytest.fixture
+def com_escolha(pagina, processo, usuarios, compras, con):  # noqa: F811
+    """A página com a compra do terceiro cartão já escolhida, e a sugerida no primeiro."""
+    pagina.site.quem, pagina.processo = usuarios["saude"], processo
+    pagina.escolher = lambda chave: escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=chave, sugerida=compras["leite"],
+                                                      mostradas=[compras["leite"], compras["cafe"], compras["cha"]], texto_buscado="café")
+    pagina.escolher(compras["cha"])
+    return pagina
+
+
+@pytest.mark.parametrize("caso", ["foco_na_marcada", "clica_na_marcada", "clica_em_outra"])
+def test_o_enter_manda_a_marcada_e_nao_a_do_primeiro_cartao(com_escolha, compras, processo, caso):  # noqa: F811
+    com_escolha.abrir(processo, "&trocar=1")
+    cartoes = com_escolha.pg.locator("#lista li.compra")
+    playwright.expect(cartoes).to_have_count(3)
+    if caso == "foco_na_marcada":
+        com_escolha.pg.locator("#lista input:checked").focus()
+    else:
+        cartoes.nth(2 if caso == "clica_na_marcada" else 1).locator("label").click()
+    com_escolha.pg.keyboard.press("Enter")
+    playwright.expect(com_escolha.pg.locator("text=vai para")).to_be_visible()
+    assert _ultima(com_escolha) == compras["cafe" if caso == "clica_em_outra" else "cha"]
+
+
+def test_voltar_do_navegador_depois_de_continuar_com_esta_traz_a_compra_nova(com_escolha, compras, processo):  # noqa: F811
+    com_escolha.abrir(processo, "&trocar=1")
+    cartao = com_escolha.pg.locator("#lista li.compra").nth(1)
+    cartao.locator("summary").click()
+    cartao.locator("text=Continuar com esta").click()
+    playwright.expect(com_escolha.pg.locator("text=vai para")).to_be_visible()
+    assert _ultima(com_escolha) == compras["cafe"]
+    com_escolha.pg.go_back()
+    marcada = com_escolha.pg.locator("#lista input:checked")
+    playwright.expect(marcada).to_have_count(1)
+    com_escolha.pg.click("#lista >> text=Continuar com a selecionada")
+    playwright.expect(com_escolha.pg.locator("text=vai para")).to_be_visible()
+    assert _ultima(com_escolha) == compras["cafe"]
+
+
+def test_procurar_de_novo_troca_a_frase_da_escolha_junto_com_a_lista(com_escolha, compras, processo, con):  # noqa: F811
+    con.execute("UPDATE compra_publicada_do_orgao SET modalidade_nome = 'Pregão - Eletrônico' WHERE chave_origem = %s", (compras["cha"],))
+    com_escolha.site.juiz(compras["cafe"])
+    com_escolha.pg.goto(f"{RAIZ}{BASE}/compras-parecidas?processo={processo}&tipo=edital&trocar=1")
+    frase = com_escolha.pg.get_by_text("A sua escolha atual é")
+    playwright.expect(frase).to_be_visible()
+    com_escolha.pg.select_option("#cp-forma", "dispensa")
+    com_escolha.pg.click("form.procurar button")
+    playwright.expect(com_escolha.pg.get_by_text("A compra escolhida não tem edital que sirva de modelo.")).to_be_visible()
+    assert frase.count() == 0 and com_escolha.pg.locator("#lista input:checked").count() == 0
 
 
 @pytest.mark.parametrize("fim", ["responde", "cai"])
