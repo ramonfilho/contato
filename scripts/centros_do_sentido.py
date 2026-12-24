@@ -50,7 +50,7 @@ def main() -> None:
     uso.add_argument("--cnpj", default=sinal.CNPJ_MUNICIPIO, help="só as compras deste órgão entram na média")
     uso.add_argument("--saida", type=Path, default=vs.CENTROS)
     a = uso.parse_args()
-    import sentido                       # noqa: PLC0415 - o torch só entra aqui
+    import sentido                       # o torch só entra aqui
     pasta = CACHE / sentido.REVISAO
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     sentido.PASTA_DO_MODELO = str(pasta)
