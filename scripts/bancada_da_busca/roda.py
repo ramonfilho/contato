@@ -281,9 +281,9 @@ class Versao:
                 break
             try:
                 feito = self._pedido(pedido)
-            except SemResposta:
+            except SemResposta:                               # a assinatura chegou ao limite, ou a rede caiu: insistir nos outros só gasta tempo
                 _escreve({"n": pedido["n"], "sem_modelo": True})
-                continue
+                break
             _escreve({"n": pedido["n"], **em_cartoes(feito["resultado"], feito["chamadas"]), "votos": feito["votos"], "custo_usd": feito["resultado"]["medida"].get("custo_usd", 0.0)})
 
     def tempo(self) -> None:

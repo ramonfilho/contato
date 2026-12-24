@@ -194,7 +194,8 @@ class Medida:
         prontas = {linha["n"]: linha for linha in linhas if not linha.get("sem_modelo")}
         faltam = len(pedidos) - len(prontas)
         if faltam:
-            raise versoes.Parou(f"faltam {faltam} de {len(pedidos)} pedidos na {nome} ({'o modelo não respondeu' if len(linhas) == len(pedidos) else 'o tempo desta chamada acabou'}). "
+            porque = "o programa do Claude não respondeu" if len(linhas) > len(prontas) else "o tempo desta chamada acabou"
+            raise versoes.Parou(f"faltam {faltam} de {len(pedidos)} pedidos na {nome} ({porque}). "
                                 "As respostas que vieram ficaram guardadas. Rode de novo o mesmo comando, e ele continua de onde parou")
         return prontas
 
@@ -295,7 +296,8 @@ def _argumentos() -> argparse.Namespace:
             c.add_argument("--conjunto", required=True, help="o nome de um conjunto guardado")
             c.add_argument("--base", help="o dia da cópia (AAAA-MM-DD). O padrão é a de hoje")
         if com_medida or nome == "copiar":
-            c.add_argument("--segundos", type=float, default=540.0, help="quanto esta chamada pode rodar antes de parar")
+            # o que falta depois da leitura (os vetores e a conferência, ou o tempo e o relatório) leva perto de 2 minutos
+            c.add_argument("--segundos", type=float, default=420.0, help="até quando esta chamada começa leitura ou pergunta nova. O padrão deixa tudo abaixo de 10 minutos")
         return c
     comando("copiar", copiar).add_argument("--refazer", action="store_true", help="apaga a cópia de hoje e começa de novo")
     g = comando("guardar", guardar)
