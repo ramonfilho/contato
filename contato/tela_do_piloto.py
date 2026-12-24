@@ -24,6 +24,7 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
   GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)
+  GET  /fornecedores?empresa=<CNPJ>  os contratos dessa empresa em outros órgãos, buscados na hora no banco da captação (com pedaco=1, só o pedaço que a aba põe na empresa aberta)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
@@ -208,6 +209,10 @@ class Fonte:
     def fornecedores(self, usuario_id: int, p: dict) -> dict:
         """As empresas que já venderam, com os contratos de cada uma, iguais para todo usuário logado (fornecedores.listar da função do banco)."""
         return self._chamar("fornecedores.listar", {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]})
+
+    def empresa(self, usuario_id: int, cnpj: str) -> dict:
+        """O nome da empresa da aba e os órgãos que ficam fora do pedido à captação (fornecedores.empresa da função do banco)."""
+        return self._chamar("fornecedores.empresa", {"usuario_id": usuario_id, "cnpj": cnpj})
 
     def cotacoes_gravadas(self) -> list[dict]:
         return self._chamar("cotacao_dolar.ler", {})
@@ -543,8 +548,20 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=fonte.busca(usuario_id, q), limite=LIMITE_DA_BUSCA))
     if rota == "/fornecedores":
         from contato import fornecedores_na_tela  # só aqui: o resto da tela não paga a importação
+        cnpj, de_fora = consulta.get("empresa", ""), os.environ.get(fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA, "")
+        if cnpj:
+            emp = fonte.empresa(usuario_id, cnpj) if de_fora and re.fullmatch(r"[0-9]{14}", cnpj) else {"achou": False}
+            if not emp["achou"]:
+                return nao_achou("Esta empresa não está na lista de fornecedores.")
+            try:
+                dados = fornecedores_na_tela.buscar_em_outros_orgaos(de_fora, emp)
+            except nuvem.NuvemErro as erro:
+                raise FonteIndisponivel(f"contratos em outros orgaos: {str(erro)[:160]}") from None
+            if consulta.get("pedaco") == "1":
+                return _resposta(200, fornecedores_na_tela.outros_orgaos(emp, dados))
+            return _resposta(200, fornecedores_na_tela.pagina_da_empresa(base=base, cascata=cascata, emp=emp, dados=dados))
         p = fornecedores_na_tela.parametros(consulta)
-        return _resposta(200, fornecedores_na_tela.pagina(base=base, cascata=cascata, p=p, dados=fonte.fornecedores(usuario_id, p)))
+        return _resposta(200, fornecedores_na_tela.pagina(base=base, cascata=cascata, p=p, dados=fonte.fornecedores(usuario_id, p), de_fora=bool(de_fora)))
     if partes[0] == visual.CUSTO_IA:
         if not (central and cascata["usuario"].get("ve_custo") is True) or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
             return nao_achou()  # quem não tem a permissão ve_custo (só a Bring Data) recebe o mesmo 404 de página que não existe

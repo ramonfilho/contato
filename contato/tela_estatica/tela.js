@@ -133,6 +133,34 @@
     });
   }
 
+  // Fornecedores: ao abrir uma empresa, os contratos dela em outros órgãos são buscados uma vez e entram abaixo dos da prefeitura. O pedido que
+  // cai é refeito a cada 2 s, por até 20 s. Se nada volta, fica o botão, que leva à página da empresa.
+  function buscarOutros(lugar) {
+    var espera = $('.espera', lugar), botao = $('a', lugar), inicio = Date.now();
+    var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
+    function esperar(sim) { espera.hidden = !sim; botao.hidden = sim; lugar.setAttribute('aria-busy', sim ? 'true' : 'false'); }
+    esperar(true);
+    (function pedir() {
+      fetch(lugar.getAttribute('data-outros') + '&pedaco=1', { credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+        if (!r.ok) throw new Error('resposta ' + r.status);
+        return r.text();
+      }).then(function (html) {
+        var novo = $('.outros-orgaos', new DOMParser().parseFromString(html, 'text/html'));
+        if (!novo) throw new Error('sem o pedaco');
+        clearTimeout(corte);
+        lugar.replaceWith(novo);
+      }).catch(function () {
+        if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
+        clearTimeout(corte);
+        esperar(false);
+      });
+    })();
+  }
+  todos('[data-outros]').forEach(function (lugar) {
+    var empresa = lugar.closest('details'), pedido = false;
+    empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar); } });
+  });
+
   // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
   todos('[data-volta]').forEach(function (bloco) {
     var inicio = Date.now(), frase = $('.espera span', bloco);

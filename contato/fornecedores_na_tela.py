@@ -4,19 +4,28 @@ Entrada: a string de consulta do pedido (q, ordem, pagina) e a resposta da opera
 (contato/fornecedores_do_piloto.py).
 Processamento: limpa os três parâmetros e monta o HTML com a casca da tela (contato/tela_visual.py). Esta peça não abre o banco e
 não importa o psycopg, porque a partida a frio da tela não paga esse custo. Todo usuário logado recebe a mesma página (decisão 1088).
+Os contratos da empresa em outros órgãos (parte 2, Decisão 205, 23/12/2026): quando a pessoa abre uma empresa, o tela.js pede
+/fornecedores?empresa=<CNPJ>&pedaco=1 e põe a resposta dentro dela. Sem JavaScript, o botão leva à página da empresa, com a mesma lista. O
+pedido vai à operação contratos_de_fora.da_empresa da função carga-mapa-compras-edital-de-fora, que a tela já pode chamar.
 Saída: a página em /fornecedores, com os totais, quantos contratos ficaram fora por falta de CNPJ, a busca por nome ou CNPJ (formulário GET, que não grava nada),
 a lista de empresas e, dentro de cada uma, os contratos. Não há rota que grave: POST em /fornecedores recebe 405 da própria tela.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 from urllib.parse import urlencode
 
+from contato import nuvem
 from contato import tela_visual as visual
 
 ROTA = "fornecedores"
 ORDENS = {"nome": "Nome da empresa", "valor": "Maior valor contratado", "contratos": "Mais contratos"}
 POR_PAGINA = 25
+VARIAVEL_FUNCAO_DE_FORA = "CONTATO_TELA_FUNCAO_EDITAL_DE_FORA"   # a mesma das compras parecidas. Vazia, a aba mostra só os contratos daqui
+OP_DE_FORA = "contratos_de_fora.da_empresa"
+TEMPO_DE_FORA_S = 10.0            # o banco corta a leitura aos 5 s
 
 
 def parametros(consulta: dict[str, str]) -> dict:
@@ -76,7 +85,67 @@ def _contrato(c: dict) -> str:
             f'<td>{e(_situacao(c))}</td></tr>')
 
 
-def _empresa(emp: dict) -> str:
+def buscar_em_outros_orgaos(funcao: str, emp: dict, invocar: Callable[..., Any] | None = None) -> dict:
+    """Os contratos da empresa em outros órgãos. Qualquer falha levanta NuvemErro."""
+    r = (invocar or nuvem.invocar)(funcao, {"op": OP_DE_FORA, **{c: emp[c] for c in ("cnpj", "orgaos", "ibge")}}, leitura_s=TEMPO_DE_FORA_S)
+    if not isinstance(r, dict) or r.get("ok") is not True or not isinstance(r.get("resultado"), dict):
+        raise nuvem.NuvemErro(str(r.get("erro") if isinstance(r, dict) else type(r).__name__)[:200])
+    return r["resultado"]
+
+
+def _guardados(g: dict) -> str:
+    """Desde que dia os contratos estão guardados, e o período que a cópia do portal ainda não trouxe."""
+    if not g.get("desde"):
+        return ""
+    falta = (f' Os publicados de {_dia(g["faltam_de"])} a {_dia(g["faltam_ate"])} ainda estão sendo copiados e podem faltar aqui.'
+             if g.get("faltam_de") else "")
+    return f'<p class="ajuda">Guardamos os contratos publicados no portal nacional desde {_dia(g["desde"])}.{falta}</p>'
+
+
+def _contrato_de_fora(c: dict) -> str:
+    e = visual._e
+    link = c.get("link") if str(c.get("link") or "").startswith(("https://", "http://")) else None
+    objeto = (f'<a href="{e(link)}" rel="noopener" target="_blank">{e(c["objeto"])}{visual.icone("external", "ic mini")}</a>' if link else e(c["objeto"]))
+    onde = " - ".join(str(c[k]) for k in ("municipio", "uf") if c.get(k))
+    return (f'<tr><td>{e(c["orgao"] or "Órgão não informado")}<br><span class="ajuda">{e(onde)}</span></td><td>{objeto}</td>'
+            f'<td class="num">{e(_reais(c["valor_final"]))}</td><td>{e(_dia(c["assinada_em"]))}</td><td>{e(_dia(c["fim"]))}</td>'
+            f'<td>{e(_situacao(c))}</td></tr>')
+
+
+def outros_orgaos(emp: dict, dados: dict) -> str:
+    """O pedaço com os contratos em outros órgãos, igual dentro da aba e na página da empresa."""
+    e, contratos = visual._e, dados["contratos"]
+    n, orgaos = len(contratos), len({(c["orgao"], c["municipio"], c["uf"]) for c in contratos})
+    if not n:
+        corpo = "<p>Não há contrato desta empresa com outro órgão entre os que temos guardados.</p>"
+    else:
+        quantos = (f"Os {visual.numero_br(n)} contratos mais recentes" if dados["ha_mais"] else
+                   f'{visual.numero_br(n)} contrato{"" if n == 1 else "s"}')
+        cabeca = "".join(f'<th scope="col"{classe}>{t}</th>' for t, classe in (
+            ("Órgão", ""), ("Objeto", ""), ("Valor", ' class="num"'), ("Assinado em", ""), ("Vigência até", ""), ("Situação", "")))
+        corpo = (f'<p>{quantos}, em {visual.numero_br(orgaos)} órgão{"" if orgaos == 1 else "s"}.</p>'
+                 '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" '
+                 f'aria-label="Contratos de {e(emp["nome"])} em outros órgãos"><table><thead><tr>{cabeca}</tr></thead><tbody>'
+                 + "".join(_contrato_de_fora(c) for c in contratos) + "</tbody></table></div></div>")
+    return f'<div class="outros-orgaos"><h3 class="h-mini">Em outros órgãos</h3>{corpo}{_guardados(dados["guardados"])}</div>'
+
+
+def _lugar_dos_outros(emp: dict, base: str) -> str:
+    alvo = visual._e(f'{base}/{ROTA}?empresa={emp["cnpj"]}')
+    return (f'<div class="outros-orgaos" data-outros="{alvo}"><p class="espera" role="status" hidden>{visual.icone("refresh")}'
+            '<span>Buscando os contratos em outros órgãos.</span></p>'
+            f'<a class="br-button secondary" href="{alvo}">Ver os contratos em outros órgãos</a></div>')
+
+
+def pagina_da_empresa(*, base: str, cascata: dict, emp: dict, dados: dict) -> str:
+    e = visual._e
+    corpo = (f'<div class="titulo-pagina"><h1>{e(emp["nome"])}</h1></div>\n<p class="sub">CNPJ {e(_cnpj(emp["cnpj"]))}</p>\n'
+             f'{outros_orgaos(emp, dados)}\n<p><a class="br-button secondary" href="{e(base)}/{ROTA}?q={e(emp["cnpj"])}">Voltar para a empresa</a></p>')
+    return visual.pagina_com_casca(emp["nome"], corpo, base=base, cascata=cascata, ativo=ROTA,
+                                   migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Fornecedores", f"{base}/{ROTA}"), (emp["nome"], None)])
+
+
+def _empresa(emp: dict, base: str, de_fora: bool) -> str:
     e = visual._e
     cabeca = ('<th scope="col">Objeto</th><th scope="col">Secretaria</th>'
               '<th scope="col" class="num">Valor</th><th scope="col">Assinado em</th><th scope="col">Vigência até</th><th scope="col">Situação</th>')
@@ -87,7 +156,7 @@ def _empresa(emp: dict) -> str:
     return (f'<li class="br-card resultado"><span class="titulo">{e(emp["nome"])}</span>'
             f'<p>CNPJ {e(_cnpj(emp["cnpj"]))} · {visual.numero_br(n)} contrato{"" if n == 1 else "s"} · {e(_reais(emp["valor"]))} · '
             f'último contrato em {e(_dia(emp["ultimo"]) or "data não informada")}</p>'
-            f'<details><summary>Ver {"o contrato" if n == 1 else f"os {visual.numero_br(n)} contratos"}</summary>{contratos}</details></li>')
+            f'<details><summary>Ver {"o contrato" if n == 1 else f"os {visual.numero_br(n)} contratos"}</summary>{contratos}{_lugar_dos_outros(emp, base) if de_fora else ""}</details></li>')
 
 
 def _paginacao(dados: dict, p: dict, base: str) -> str:
@@ -107,7 +176,7 @@ def _paginacao(dados: dict, p: dict, base: str) -> str:
             f'<li><span class="page active" aria-current="page">{pagina}</span></li>{prox}</ul></nav></div>')
 
 
-def pagina(*, base: str, cascata: dict, p: dict, dados: dict) -> str:
+def pagina(*, base: str, cascata: dict, p: dict, dados: dict, de_fora: bool = False) -> str:
     e = visual._e
     r = dados["resumo"]
     um = r["fora"] == 1
@@ -128,7 +197,7 @@ def pagina(*, base: str, cascata: dict, p: dict, dados: dict) -> str:
                                     f'<a class="br-button secondary" href="{e(base)}/{ROTA}">Limpar a busca</a>') if p["q"] else
                 visual.estado_vazio("Ainda não há contratos de fornecedores.", "Quando a cópia noturna trouxer os contratos, as empresas aparecem aqui."))
     else:
-        lista = "".join(_empresa(emp) for emp in dados["empresas"])
+        lista = "".join(_empresa(emp, base, de_fora) for emp in dados["empresas"])
         area = f'<ul class="resultados">{lista}</ul>{_paginacao(dados, p, base)}'
     corpo = (f'<div class="titulo-pagina"><h1>Fornecedores</h1></div>\n'
              f'<p class="sub">As empresas que já venderam para a prefeitura, com os contratos de cada uma.</p>\n'
