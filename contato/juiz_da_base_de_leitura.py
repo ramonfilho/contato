@@ -61,27 +61,15 @@ IGUAL, PARECIDA = "igual", "parecida"
 # Com o pensamento desligado, o modelo começava pela resposta e quase nunca dizia parecida (0 de 4 no ar em 23/12/2026). Por isso ele preenche a
 # comparação linha a linha, e o resultado é a última. Medida no Mac em 23/12/2026, com o pensamento desligado: parecida em 11 de 12 pedidos novos, e
 # 1 de 12 com a pergunta de antes.
-_COM_PARECIDA = (
+SISTEMA_COM_PARECIDA = (
     "Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Ache a candidata mais próxima do pedido e "
     "responda só com estas cinco linhas, curtas:\n"
     "PEDIDO: o que o pedido quer comprar\nMAIS PRÓXIMA: o número da candidata\nELA COMPRA: o que a candidata comprou\n"
     "DIFERENÇA: o que o pedido quer e ela não comprou, ou nada\nRESULTADO: igual, parecida ou diferente\n"
-    "Igual: o assunto é o mesmo, ainda que com outras palavras, menos detalhes, outra quantidade ou outra forma de contratar. ")
-# Onde a parecida acaba e começa a diferente. O 1 é o que está no ar desde 23/12/2026. O 2 e o 3 alargam a parecida, para a coisa que Contagem nunca comprou
-# (Ramon, 23/12/2026: "Óbvio que quando não tem mostra as parecidas."), e esperam a medida de scripts/mede_a_lista_das_parecidas.py: o que alargar não
-# pode achar parecida para o pedido em que a resposta certa é nenhuma.
-LIMITES_DA_PARECIDA = {
-    1: ("Parecida: é outra coisa do mesmo tipo, e o documento dela serviria de ponto de partida, como um produto que cumpre a mesma função, ou o mesmo "
-        "serviço com outro tema, para outro público ou em outro lugar. "
-        "Diferente: só a área ou o público é o mesmo, ou nem isso."),
-    2: ("Parecida: é outra coisa, mas do mesmo gênero, e quem vai escrever o documento novo aproveitaria partes do dela: um produto da mesma família, ou uma "
-        "obra, um evento, um curso, um exame, um aluguel ou um serviço do mesmo gênero, ainda que mudem o tema, o público, o lugar ou o tamanho. "
-        "Diferente: o que se compra é de outro gênero, mesmo que a área ou o público seja o mesmo."),
-    3: ("Parecida: é outra coisa, mas alguma parte do documento dela ajudaria quem vai escrever o documento novo, porque o gênero da compra, a área ou o uso é "
-        "próximo. Diferente: não há nada em comum além de ser compra da prefeitura."),
-}
-LIMITE_DA_PARECIDA = 1           # o único parâmetro de quanto a página chama de parecida
-SISTEMA_COM_PARECIDA = _COM_PARECIDA + LIMITES_DA_PARECIDA[LIMITE_DA_PARECIDA]
+    "Igual: o assunto é o mesmo, ainda que com outras palavras, menos detalhes, outra quantidade ou outra forma de contratar. "
+    "Parecida: é outra coisa do mesmo tipo, e o documento dela serviria de ponto de partida, como um produto que cumpre a mesma função, ou o mesmo "
+    "serviço com outro tema, para outro público ou em outro lugar. "
+    "Diferente: só a área ou o público é o mesmo, ou nem isso.")
 MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 NUMERO = re.compile(r"\b(\d{1,2})\b")
@@ -100,7 +88,7 @@ def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
-    return {"model": MODELO, "max_tokens": MAX_TOKENS if sistema == SISTEMA else MAX_TOKENS_COM_PARECIDA, "system": sistema, "thinking": {"type": "disabled"},
+    return {"model": MODELO, "max_tokens": MAX_TOKENS_COM_PARECIDA if sistema == SISTEMA_COM_PARECIDA else MAX_TOKENS, "system": sistema, "thinking": {"type": "disabled"},
             "messages": [{"role": "user", "content": pergunta(objeto, candidatas)}]}
 
 
@@ -203,13 +191,13 @@ def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
 
 
 def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
-           com_parecida: bool = False, limite: int = LIMITE_DA_PARECIDA) -> dict[str, Any]:
+           com_parecida: bool = False) -> dict[str, Any]:
     """A escolha do juiz para um pedido. Levanta ErroDoJuiz quando o modelo não deu uma resposta inteira. Com `com_parecida`, a pergunta é a de três
-    respostas: "veredito" diz qual foi, "escolha" só vem na igual, e a parecida vem em "parecida". `limite` é um dos LIMITES_DA_PARECIDA."""
+    respostas: "veredito" diz qual foi, "escolha" só vem na igual, e a parecida vem em "parecida"."""
     if not candidatas:
         raise ErroDoJuiz("sem candidatas")
     inicio = time.perf_counter()
-    dado = (chamada or chamar)(chave, corpo(objeto, candidatas, _COM_PARECIDA + LIMITES_DA_PARECIDA[limite] if com_parecida else SISTEMA))
+    dado = (chamada or chamar)(chave, corpo(objeto, candidatas, SISTEMA_COM_PARECIDA if com_parecida else SISTEMA))
     ms = round((time.perf_counter() - inicio) * 1000, 1)
     if dado.get("stop_reason") != "end_turn":
         raise ErroDoJuiz(f"o modelo parou por {dado.get('stop_reason')!r}")
@@ -253,8 +241,7 @@ def _maioria_de_duas(votos: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str,
-                       chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None,
-                       limite: int = LIMITE_DA_PARECIDA) -> dict[str, Any]:
+                       chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None) -> dict[str, Any]:
     """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
     lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
     que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
@@ -267,8 +254,7 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
     erro: ErroDoJuiz | None = None
     fila = ThreadPoolExecutor(VOTOS)
     try:
-        perguntas = [fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=com_parecida, limite=limite) for _ in range(VOTOS)]
-        for pronta in as_completed(perguntas, timeout=prazo_s):
+        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=com_parecida) for _ in range(VOTOS)], timeout=prazo_s):
             try:
                 votos.append(pronta.result())
             except ErroDoJuiz as falha:

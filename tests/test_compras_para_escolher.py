@@ -773,7 +773,7 @@ def test_a_pagina_pergunta_3_vezes_ao_modelo_e_fica_com_a_maioria(con, compras, 
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
     respostas = [("nenhuma", None), ("igual", compras["leite"]), ("igual", compras["leite"])]
 
-    def julgar(*a, com_parecida, limite):
+    def julgar(*a, com_parecida):
         qual, chave = respostas.pop(0)
         return {"modelo": "m", "veredito": qual, "escolha": chave, "parecida": None, "custo_usd": 0.0002}
     monkeypatch.setattr(juiz, "julgar", julgar)
