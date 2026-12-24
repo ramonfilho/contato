@@ -25,6 +25,7 @@ O que acontece:
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
    contato/formas_do_documento.py) e o processo não guarda a forma. Sem resposta, nada sai, e o cartão mostra a forma de cada compra.
 5- A escolha vai ao banco assinada: a lista mostrada volta no formulário com uma assinatura, e chave fora dela é recusada.
+   Em toda lista, quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da página diz qual é a escolha atual.
 6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Passando
    disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página diz que a
    busca falhou nem pede para tentar de novo ("Um aviso de tente novamente é inaceitável"). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
@@ -34,7 +35,6 @@ O que acontece:
    aos 5, 10 e 15 segundos (FRASES_DA_ESPERA_DE_FORA).
 7- Trocar relê as compras que estavam na tela na hora da escolha, sem busca e sem modelo, e a que o servidor escolheu vem marcada. Só Procurar de novo busca outra vez. Quando a mesma
    lista não pode ser repetida (a escolha é de outro órgão, ou uma das compras saiu da base) ou a leitura passa de PRAZO_DA_TROCA_S, a página busca como na primeira vez.
-   Em toda lista, quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da página diz qual é a escolha atual.
 Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
 """
 from __future__ import annotations
