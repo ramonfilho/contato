@@ -13,6 +13,7 @@ import functools
 import hashlib
 import html
 import re
+import secrets
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -344,7 +345,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-confira="{_e(CONFIRA_O_PEDIDO)}">'
             '<button type="submit" name="acao" value="encaixar" hidden>Encontrar no catálogo</button>'
-            f'<input type="hidden" name="token" value="{_e(token)}">{secretaria}<p class="explica">{_e(legenda)}</p>'
+            f'<input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="pagina" value="{secrets.token_hex(8)}">{secretaria}<p class="explica">{_e(legenda)}</p>'
             '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
             f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}</tbody></table></div></div>'
             '<p class="explica" role="status" data-estado></p>'
