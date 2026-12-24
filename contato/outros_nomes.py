@@ -54,7 +54,9 @@ def pedir(objeto: str, chave: str, tempo: float, chamada: Callable[..., dict] | 
 
 def juntar(do_pedido: list[dict[str, Any]], dos_nomes: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Uma lista só: primeiro as compras da busca do pedido, na ordem dela, e depois as que só os outros nomes acharam, da nota maior para a menor.
-    A `nota` é a média das notas da compra em todas as buscas, com zero onde ela não apareceu."""
+    A `nota` é a média das notas da compra em todas as buscas, com zero onde ela não apareceu.
+    A que só os nomes acharam leva `so_pelos_nomes`, para continuar atrás das outras quando a lista muda de ordem (o topo dela é o que a tela
+    mostra quando o modelo não escolhe nenhuma). Minas vem na frente em cada uma das duas partes."""
     buscas = [do_pedido, *dos_nomes]
     compras: dict[str, dict[str, Any]] = {}
     soma: dict[str, float] = {}
@@ -64,4 +66,4 @@ def juntar(do_pedido: list[dict[str, Any]], dos_nomes: list[list[dict[str, Any]]
             soma[c["chave"]] = soma.get(c["chave"], 0.0) + (c.get("semelhanca") or 0.0)
     com_nota = {k: {**c, "nota": round(soma[k] / len(buscas), 4)} for k, c in compras.items()}
     originais = [com_nota.pop(c["chave"]) for c in do_pedido]
-    return originais + sorted(com_nota.values(), key=lambda c: (c.get("uf") != "MG", -c["nota"]))
+    return originais + sorted(({**c, "so_pelos_nomes": True} for c in com_nota.values()), key=lambda c: (c.get("uf") != "MG", -c["nota"]))

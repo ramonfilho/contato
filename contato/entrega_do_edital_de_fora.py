@@ -218,16 +218,14 @@ BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDI
 def as_que_o_modelo_le(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30. Com VARIAVEL_RESERVA, 8
     desses lugares são das de maior nota de qualquer estado, e os outros são das primeiras da busca que sobraram (com as duas, 22 mais 8).
-    Com outros nomes a lista já vem com `nota`, e Minas passa para a frente depois da escolha, para não tirar o lugar da busca do pedido."""
+    A ordem que chega é a que sai: com outros nomes, as compras da busca do pedido seguem na frente das que só os nomes acharam."""
     ligada = lambda nome: os.environ.get(nome) == "1"  # noqa: E731
     quantas = CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ
-    com_nomes = any("nota" in c for c in compras)
-    minas_na_frente = lambda lidas: sorted(lidas, key=lambda c: c.get("uf") != "MG") if com_nomes else lidas  # noqa: E731
     if not ligada(VARIAVEL_RESERVA):
-        return minas_na_frente(compras[:quantas])
+        return compras[:quantas]
     da_nota = sorted(range(len(compras)), key=lambda i: -(compras[i].get("nota", compras[i].get("semelhanca")) or 0.0))[:LUGARES_DA_NOTA]   # no empate, a ordem da busca
     da_busca = [i for i in range(len(compras)) if i not in da_nota][:quantas - LUGARES_DA_NOTA]
-    return minas_na_frente([compras[i] for i in sorted(da_nota + da_busca)])
+    return [compras[i] for i in sorted(da_nota + da_busca)]
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -253,9 +251,10 @@ def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: di
 
 
 def com_o_documento_na_frente(primeiras: list[dict[str, Any]], documento: str, forma: str | None, vistos: dict[str, bool]) -> list[dict[str, Any]]:
-    """As mesmas compras, com as que têm o documento na frente. Quem entra na lista não muda, e entre iguais vale a ordem da busca."""
+    """As mesmas compras, com as que têm o documento na frente. Quem entra na lista não muda, e entre iguais vale a ordem da busca.
+    A que só os outros nomes acharam nunca passa na frente de uma da busca do pedido, mesmo tendo o documento."""
     marcadas = [{**c, "tem_o_documento": vistos[c["chave"]]} if c["chave"] in vistos else c for c in primeiras]
-    return sorted(marcadas, key=lambda c: _posto(c, documento, forma, vistos))
+    return sorted(marcadas, key=lambda c: (c.get("so_pelos_nomes", False), _posto(c, documento, forma, vistos)))
 
 
 # ---------- o portal e o texto ----------

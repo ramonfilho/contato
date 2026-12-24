@@ -46,12 +46,27 @@ def sugerir(monkeypatch, nomear, buscar=lambda objeto, registro: BUSCAS[objeto],
     return entrega.sugerir(OBJETO, documento="termo_de_referencia", prova=True, buscar=buscar, julgar=mais.get("julgar", escolhe(1)), nomear=nomear)
 
 
-def test_a_chave_ligada_junta_as_buscas_com_minas_na_frente(monkeypatch):
+def test_a_chave_ligada_junta_as_buscas_com_a_do_pedido_na_frente(monkeypatch):
     r = sugerir(monkeypatch, lambda objeto: {"nomes": ["nome a", "nome b"], "custo_usd": 0.0001})
-    assert [numero_de(c) for c in r["prova"]["primeiras"]] == [3, 1, 2, 4]
+    assert [numero_de(c) for c in r["prova"]["primeiras"]] == [1, 2, 3, 4]   # a 3 é de Minas, mas só um nome a achou
     assert r["custo_do_modelo_usd"] == pytest.approx(0.0005) and r["outros_nomes"]["nomes"] == ["nome a", "nome b"] and "outros_nomes" in r["tempos_ms"]
     r = sugerir(monkeypatch, lambda objeto: pytest.fail("com a chave desligada o modelo não é chamado"), ligada="0")
     assert [numero_de(c) for c in r["prova"]["primeiras"]] == [1, 2] and "outros_nomes" not in r
+
+
+def test_quem_so_os_nomes_acharam_nunca_passa_na_frente_da_busca_do_pedido(monkeypatch):
+    """Achado do julgamento cego de 23/12/2026: a compra certa foi da 1ª para a 25ª posição. Nem Minas nem o edital à vista mudam isso."""
+    buscas = {OBJETO: [compra(1, uf="SP", forma="dispensa"), compra(2, uf="SP", forma=None)],
+              "nome a": [compra(n, semelhanca=1.0) for n in range(3, 40)]}
+    monkeypatch.setenv(entrega.VARIAVEL_OUTROS_NOMES, "1")
+    for le_30, reserva in (("1", "0"), ("1", "1")):
+        monkeypatch.setenv(entrega.VARIAVEL_LE_30, le_30)
+        monkeypatch.setenv(entrega.VARIAVEL_RESERVA, reserva)
+        r = entrega.sugerir(OBJETO, buscar=lambda objeto, registro: buscas[objeto], julgar=escolhe(None), prova=True,
+                            nomear=lambda objeto: {"nomes": ["nome a"], "custo_usd": 0.0})
+        lidas = [numero_de(c) for c in r["prova"]["primeiras"]]
+        assert lidas[:2] == [2, 1] and len(lidas) == 30       # entre as duas do pedido, vale a ordem do edital (Decisão 203)
+        assert [numero_de(c) for c in r["recusadas_pelo_juiz"]][:2] == [2, 1]
 
 
 def test_a_falha_ou_a_demora_dos_nomes_nao_derruba_a_busca(monkeypatch):
