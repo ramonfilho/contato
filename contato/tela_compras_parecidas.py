@@ -492,7 +492,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if "palavra que a busca entenda" not in str(falha):
             print(f"[tela-do-piloto] compras parecidas: a busca caiu: {str(falha)[:200]}", file=sys.stderr, flush=True)
             # o tela.js refaz o pedido e, se ele não voltar, deixa na tela a lista que já estava. Sem JavaScript, volta o botão da busca.
-            return tela._resposta(502, "") if campos.get("pedaco") == "1" or campos.get("refaz") == "1" else tela._resposta(200, pg.inteira(pg.lista_por_vir()))
+            return tela._resposta(503, "") if campos.get("pedaco") == "1" or campos.get("refaz") == "1" else tela._resposta(200, pg.inteira(pg.lista_por_vir()))
         return _recusa(tela, pg, so_a_lista, "Escreva o que você quer comprar com palavras, e não só com números.")
     print(f"[tela-do-piloto] compras parecidas: {json.dumps(lista['medida'])}", flush=True)
     corpo = pg.corpo_da_lista(lista, bool(funcao_de_fora))
