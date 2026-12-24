@@ -119,8 +119,7 @@ def test_o_vetor_vai_e_volta_em_base64_com_norma_1():
     volta = vs.de_base64(vs.para_base64(cru))
     assert len(volta) == vs.DIMENSOES and volta[0] == pytest.approx(0.6) and volta[1] == pytest.approx(0.8)
     assert len(base64.b64decode(vs.para_base64(cru))) == 3072
-    assert vs.cosseno(volta, volta) == pytest.approx(1.0, abs=1e-6)
-    assert vs.cosseno(vs.de_base64(vs.para_base64(_unitario((0, 1.0)))), vs.de_base64(vs.para_base64(_unitario((1, 1.0))))) == 0
+    assert sum(x * x for x in volta) == pytest.approx(1.0, abs=1e-6)
 
 
 @pytest.mark.parametrize("ruim", [None, 3, "nao e base64!", base64.b64encode(b"\0" * 400).decode(),
@@ -237,10 +236,12 @@ def test_a_funcao_do_banco_lista_o_que_falta_grava_e_esquece_o_vetor_de_objeto_q
     assert g == {"gravados": 1, "sem_compra": 1}
     r = compras_banco.executar(con, "vetor_de_sentido.pendentes", {"limite": 1})
     assert len(r["compras"]) == 1 and r["faltam"] == 2 and r["compras"][0]["chave_compra"] != base["cafe"]
-    assert set(vs.vetores_das_compras(con)) == {base["cafe"]}
+    todas = list(base.values())
+    guardado = vs.ler_vetores(con, todas)
+    assert set(guardado) == {base["cafe"]} and guardado[base["cafe"]].numeros[0] == 1.0
     with db.escrever(con):
         con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Aquisição de café em grão' WHERE chave_origem = %s", (base["cafe"],))
-    assert vs.vetores_das_compras(con) == {}  # o vetor guardado é do objeto antigo
+    assert vs.ler_vetores(con, todas) == {}  # o vetor guardado é do objeto antigo
     assert compras_banco.executar(con, "vetor_de_sentido.pendentes", {})["faltam"] == 3
 
 

@@ -7,6 +7,7 @@ import json
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,7 @@ def na_lambda(monkeypatch):
                         ("AWS_SECRET_ACCESS_KEY", "segredo-de-teste"), ("AWS_SESSION_TOKEN", "token-de-teste"), ("AWS_REGION", "us-east-1")):
         monkeypatch.setenv(nome, valor)
     monkeypatch.setattr(nuvem, "_leve_desligado", False)
+    monkeypatch.setattr(nuvem, "_conexoes", {})
 
 
 def _com_resposta(monkeypatch, resposta):
@@ -201,30 +203,53 @@ def test_nome_de_funcao_fora_do_padrao_vai_pelo_boto3(na_lambda, monkeypatch):
     assert nuvem._invocar_leve("../outra:funcao", b"{}") is None
 
 
-def test_conexao_que_o_servidor_fechou_e_descartada_antes_do_uso(monkeypatch):
-    aqui, ali = socket.socketpair()
-    antiga = type("C", (), {"sock": aqui, "close": lambda self: setattr(self, "sock", None)})()
-    novas, pontas = [], []
+class _ConexaoLocal:
+    """No lugar da HTTPSConnection: um par de sockets, com a ponta do servidor à mão do teste."""
 
-    class Nova:
-        def __init__(self, *a, **k):
-            novas.append(self)
-            self.sock = None
+    def __init__(self, *a, **k):
+        self.sock, self.ponta, self.parada_desde = None, None, time.time()
 
-        def connect(self):
-            self.sock, ponta = socket.socketpair()
-            pontas.append(ponta)  # a outra ponta fica aberta: o servidor não fechou
+    def connect(self):
+        self.sock, self.ponta = socket.socketpair()
 
-        def close(self):
-            self.sock = None
+    def close(self):
+        self.sock = None
 
-    monkeypatch.setattr(nuvem.http.client, "HTTPSConnection", Nova)
+
+@pytest.fixture
+def conexoes_locais(monkeypatch):
+    monkeypatch.setattr(nuvem.http.client, "HTTPSConnection", _ConexaoLocal)
     monkeypatch.setattr(nuvem, "_contexto_tls", lambda: None)
-    monkeypatch.setattr(nuvem, "_conexoes", {"h": antiga})
-    ali.close()  # o servidor fechou: o socket fica legível (fim de arquivo) sem pedido nenhum
-    assert nuvem._conexao_viva("h") is novas[0]
-    saudavel = novas[0]
-    assert nuvem._conexao_viva("h") is saudavel  # sem sinal de fechamento, a mesma conexão é reaproveitada
+    monkeypatch.setattr(nuvem, "_conexoes", {})
+
+
+def test_a_conexao_boa_volta_para_a_reserva_e_a_que_caiu_e_descartada_antes_do_uso(conexoes_locais):
+    with nuvem.conexao("h") as primeira:
+        pass
+    with nuvem.conexao("h") as segunda:
+        assert segunda is primeira and nuvem._conexoes["h"] == []      # sem sinal de fechamento, a mesma conexão é reaproveitada
+    primeira.ponta.close()                                             # o servidor fechou: o socket fica legível (fim de arquivo) sem pedido nenhum
+    with nuvem.conexao("h") as terceira:
+        assert terceira is not primeira
+    terceira.parada_desde -= nuvem.PARADA_NO_MAXIMO_S + 1              # parada demais: pode ter caído sem aviso enquanto a função estava congelada
+    with nuvem.conexao("h") as quarta:
+        assert quarta is not terceira
+
+
+def test_cada_pedido_ao_mesmo_tempo_tem_a_propria_conexao_e_a_que_falhou_nao_volta(conexoes_locais):
+    with nuvem.conexao("h") as uma, nuvem.conexao("h") as outra:
+        assert uma is not outra
+    assert len(nuvem._conexoes["h"]) == 2
+    with pytest.raises(TimeoutError), nuvem.conexao("h"):
+        raise TimeoutError("a resposta não veio")
+    assert len(nuvem._conexoes["h"]) == 1
+    with nuvem.conexao("h") as fechada:
+        fechada.close()                                                # o servidor mandou fechar
+    assert nuvem._conexoes["h"] == []
+    nuvem.abrir_antes("h", 3)
+    assert len(nuvem._conexoes["h"]) == 3 and len({id(c) for c in nuvem._conexoes["h"]}) == 3
+    nuvem.abrir_antes("h", 6)
+    assert len(nuvem._conexoes["h"]) == nuvem.PARADAS_POR_HOST
 
 
 # ---------------------------------------------------------------------------------------------------------

@@ -108,9 +108,9 @@ def _vota(*textos):
 
 
 def _ficha(voto):
-    """As cinco linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2"."""
-    resultado, numero = voto.split()
-    return f"PEDIDO: café\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}"
+    """As linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2". Em "igual 1 2,3" as outras iguais são a 2 e a 3."""
+    resultado, numero, *outras = voto.split()
+    return f"PEDIDO: café\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}\nOUTRAS IGUAIS: {outras[0] if outras else 'nenhuma'}"
 
 
 @pytest.mark.parametrize(("texto", "qual", "numero"), [
@@ -141,6 +141,26 @@ def test_so_a_pagina_das_3_faz_a_pergunta_de_tres_respostas():
 
 
 FORA = juiz.ErroDoJuiz("fora")
+
+
+@pytest.mark.parametrize(("votos", "iguais"), [
+    (("igual 1", "igual 1", "igual 1"), ["a"]), (("igual 1 3", "igual 1 2,3", "igual 1 3"), ["a", "c"]),     # a 2 só uma resposta citou
+    (("igual 3 1", "igual 1 3"), ["a", "c"]), (("igual 1 3", "igual 1 3", "igual 1"), ["a"]),                 # na ordem da lista, e só a que todas citaram
+    (("igual 2 1,9", "igual 2 1"), ["a", "b"]), (("igual 2 1",), []),                                         # uma resposta só não basta
+    (("igual 1 3", "igual 1 3", "diferente 1"), []),                                                          # uma discordou
+    (("parecida 1 2", "parecida 1 2", "parecida 1 2"), []), (("diferente 1 2", "igual 1 2", "diferente 1 2"), [])])
+def test_as_outras_compras_iguais_so_valem_quando_todas_as_respostas_as_citam(votos, iguais, monkeypatch):
+    respostas = [juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(_ficha(v)), com_parecida=True) for v in votos]
+    assert juiz._iguais(respostas, CANDIDATAS) == iguais
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
+    assert juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[_ficha("igual 2 3")] * 3))["iguais"] == ["b", "c"]
+    assert juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[_ficha("parecida 2 3")] * 3))["iguais"] == []
+
+
+def test_a_resposta_sem_a_linha_das_outras_iguais_continua_valendo():
+    texto = _ficha("igual 2").rsplit("\n", 1)[0]
+    r = juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: _resposta_do_modelo(texto), com_parecida=True)
+    assert (r["escolha"], r["iguais"]) == ("b", []) and juiz.SISTEMA_COM_PARECIDA.index("RESULTADO:") < juiz.SISTEMA_COM_PARECIDA.index("OUTRAS IGUAIS:")
 
 
 @pytest.mark.parametrize(("votos", "qual", "compra"), [
@@ -304,7 +324,7 @@ def test_com_vetor_as_candidatas_vem_tambem_pelo_sentido(con, usuario, base, mon
 
 
 def _linha(chave, semelhanca, numero, processo, objeto, sentido=None, cnpj="18715508000131"):
-    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
+    return {"chave_compra": chave, "semelhanca": semelhanca, "sentido": sentido, "nota": sentido, "cnpj_orgao": cnpj, "ano_da_compra": 2026,
             "numero_da_compra": numero, "processo": processo, "objeto": objeto}
 
 
@@ -351,7 +371,7 @@ def test_as_linhas_da_mesma_compra_viram_uma_candidata(monkeypatch):
 def test_com_vetor_as_linhas_da_mesma_compra_tambem_viram_uma(monkeypatch):
     monkeypatch.setattr(base_de_leitura, "CANDIDATAS_DO_JUIZ", 3)
     monkeypatch.setattr(base_de_leitura, "PELAS_PALAVRAS_DO_JUIZ", 1)
-    linhas = [dict(x, sentido=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
+    linhas = [dict(x, sentido=s, nota=s) for x, s in zip(REPUBLICADA, (0.5, 0.5, 0.9, 0.4, None, 0.8), strict=True)]
     c = base_de_leitura._candidatas_do_juiz(linhas, com_vetor=True)
     # a primeira pelas palavras (000037, que leva as três linhas) e as duas mais perto no sentido, sem repetir a mesma compra. A nota da
     # compra 000037 é a melhor das três linhas dela (0,9, da 000159), e por isso ela vem antes da 000300 (0,8)

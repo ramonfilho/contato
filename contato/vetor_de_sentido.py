@@ -15,7 +15,7 @@ Quem usa:
   (preencher) e manda à função do banco gravar. A mesma função calcula vetores à mão (calcular), para a prova no Mac;
 - a tela (contato/tela_do_piloto.py), também fora da rede privada, calcula o vetor do pedido e chama base_de_leitura.buscar com ele;
 - a função do banco do piloto (contato/lambdas/compras_banco.py), na rede privada e sem internet, só lê e grava os vetores, pelas
-  operações vetor_de_sentido.pendentes e vetor_de_sentido.gravar, e compara na busca (vetores_das_compras e cosseno).
+  operações vetor_de_sentido.pendentes e vetor_de_sentido.gravar, e compara na busca (ler_vetores e Comparador).
 Como se prova: tests/test_vetor_de_sentido.py, e a prova com os pedidos reais em scripts/prova_da_busca_por_sentido.py.
 
 Entrada: textos (o objeto de cada compra, ou o objeto do pedido novo).
@@ -26,11 +26,19 @@ e por isso a semelhança de dois vetores é só a soma dos produtos (o cosseno),
 banco, numa coluna bytea.
 Saída: o vetor, o tempo que a função do modelo mediu e o custo em dólar, estimado pelo preço da Lambda Arm (não há cobrança por chamada).
 Nada aqui abre o banco sozinho: as funções que leem ou gravam recebem a conexão de quem chama.
+
+A nota que ordena a busca (24/12/2026): entre 18:00 e 20:00 de 23/12/2026 entraram 447 compras antigas na base, e em dois pedidos conhecidos a compra
+certa saiu das 20 que o modelo lê. O cosseno cru não separa bem: ele fica entre 0,75 e 0,90 para qualquer par de textos, e a compra de texto genérico
+fica alta para todo pedido, então cada compra que entra empurra a certa para baixo. A nota desconta o que é igual em todo texto: do pedido sai a média
+dos pedidos, da compra sai a média das compras (contato/centros_do_sentido.json, feito por scripts/centros_do_sentido.py), e o cosseno é entre o que
+sobra. Ela vai de -1 a 1, e perto de 0 quer dizer nada a ver. Usa os vetores que já estão guardados. O cosseno cru continua saindo como `sentido`, porque
+o limiar da busca do redator é sobre ele.
 """
 from __future__ import annotations
 
 import base64
 import functools
+import json
 import math
 import os
 import sys
@@ -38,7 +46,8 @@ import time
 from array import array
 from collections.abc import Callable, Iterable
 from operator import mul
-from typing import Any
+from pathlib import Path
+from typing import Any, NamedTuple
 
 from contato import nuvem
 
@@ -61,6 +70,7 @@ TEXTOS_POR_LOTE_DO_PREENCHIMENTO = 16  # quantos objetos de compra vão juntos n
 COMPRAS_POR_PAGINA = 100               # quantas compras sem vetor a função do banco devolve por vez
 TEMPO_MAXIMO_DO_PREENCHIMENTO_S = 240  # a cópia noturna tem 600 s, e as outras partes dela levam até 390 s no pior caso
 BYTES_POR_NUMERO = 4
+CENTROS = Path(__file__).resolve().parent / "centros_do_sentido.json"
 OP_PENDENTES = "vetor_de_sentido.pendentes"
 OP_GRAVAR = "vetor_de_sentido.gravar"
 
@@ -133,9 +143,44 @@ def de_base64(texto: object) -> array:
     return _normalizado(desempacotar(dados))
 
 
-def cosseno(a: array, b: array) -> float:
-    """A semelhança de sentido de dois vetores de norma 1: a soma dos produtos, de -1 a 1 (1 é o mesmo sentido)."""
-    return sum(map(mul, a, b))
+# math.sumprod entrou no Python 3.12 (a função na nuvem roda no 3.13) e faz a conta em C, sobre listas, umas 5 vezes mais rápido
+_produto: Callable[[list[float], list[float]], float] = getattr(math, "sumprod", None) or (lambda a, b: sum(map(mul, a, b)))
+
+
+class Pronto(NamedTuple):
+    """O vetor de uma compra pronto para a comparação: o que não depende do pedido já vem calculado."""
+    numeros: list[float]
+    no_centro_do_pedido: float        # o produto com a média dos pedidos, para devolver o cosseno cru
+    distancia: float                  # o tamanho do que sobra do vetor sem a média das compras
+
+
+@functools.cache
+def _centros() -> dict[str, list[float]]:
+    dados = json.loads(CENTROS.read_text(encoding="utf-8"))
+    if (dados["modelo"], dados["dimensoes"]) != (MODELO, DIMENSOES):
+        raise VetorInvalido(f"{CENTROS.name} e de outro modelo: rode scripts/centros_do_sentido.py")
+    return {nome: desempacotar(base64.b64decode(dados[nome])).tolist() for nome in ("pedido", "compra")}
+
+
+def aprontar(vetor: array) -> Pronto:
+    numeros, media = vetor.tolist(), _centros()["compra"]
+    ao_quadrado = _produto(numeros, numeros) - 2 * _produto(numeros, media) + _produto(media, media)
+    return Pronto(numeros, _produto(numeros, _centros()["pedido"]), math.sqrt(max(ao_quadrado, 1e-12)))
+
+
+class Comparador:
+    """O pedido sem a média dos pedidos, pronto para dar a nota de cada compra."""
+
+    def __init__(self, vetor_do_pedido: array):
+        sobra = [x - m for x, m in zip(vetor_do_pedido, _centros()["pedido"], strict=True)]
+        self._tamanho = math.sqrt(max(_produto(sobra, sobra), 1e-12))
+        self._pedido = [x / self._tamanho for x in sobra]
+        self._no_centro = _produto(self._pedido, _centros()["compra"])
+
+    def notas(self, compra: Pronto) -> tuple[float, float]:
+        """(o cosseno cru, a nota que ordena a busca). As duas saem da mesma passada."""
+        produto = _produto(self._pedido, compra.numeros)
+        return produto * self._tamanho + compra.no_centro_do_pedido, (produto - self._no_centro) / compra.distancia
 
 
 # ------------------------------------------------------------------------------------------- a chamada à função do modelo
@@ -303,10 +348,11 @@ def gravar(con: Any, modelo: object, dimensoes: object, vetores: object) -> dict
     return {"gravados": gravados, "sem_compra": len(linhas) - gravados}
 
 
-def vetores_das_compras(con: Any) -> dict[str, array]:
-    """O vetor de cada compra, só quando é do modelo de hoje e do objeto de hoje (o vetor de objeto que mudou fica de fora até a cópia
-    noturna refazer)."""
+def ler_vetores(con: Any, chaves: list[str]) -> dict[str, Pronto]:
+    """Os vetores prontos das compras pedidas, só os do modelo de hoje e do objeto de hoje (o do objeto que mudou fica de fora até a cópia noturna
+    refazer). Os números viajam em binário: em texto, cada byte ocupa dois caracteres."""
     linhas = con.execute(
         "SELECT v.chave_compra, v.vetor FROM vetor_de_sentido_da_compra v JOIN compra_publicada_do_orgao c ON c.chave_origem = v.chave_compra "
-        "WHERE v.modelo = %s AND v.dimensoes = %s AND v.hash_do_texto = md5(c.objeto)", (MODELO, DIMENSOES)).fetchall()
-    return {linha["chave_compra"]: desempacotar(linha["vetor"]) for linha in linhas}
+        "WHERE v.chave_compra = ANY(%s) AND v.modelo = %s AND v.dimensoes = %s AND v.hash_do_texto = md5(c.objeto)",
+        (chaves, MODELO, DIMENSOES), binary=True).fetchall()
+    return {linha["chave_compra"]: aprontar(desempacotar(linha["vetor"])) for linha in linhas}

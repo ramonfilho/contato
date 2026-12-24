@@ -16,8 +16,8 @@ Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sem
 agente que não construiu a peça.
 
 Entrada: o objeto do pedido e a lista de candidatas ({"numero", "chave_compra", "objeto"}, numeradas de 1 em diante).
-Processamento: Claude Haiku 5.5 pela Messages API, por urllib e sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
-carga_mapa/rota_do_modelo.py). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
+Processamento: Claude Haiku 5.5 pela Messages API, sem o SDK (o pacote da tela é leve, como a rota da Anthropic em
+carga_mapa/rota_do_modelo.py), pelas conexões que contato/nuvem.py mantém abertas (_abrir). O pedido de sistema é o da versão 2 da prova (uma frase curta com o motivo e, na última linha, só o
 número da candidata ou só "nenhuma"), que acertou 58 das 64 formas da calibração (a versão que pedia só o número acertou 54). O
 pensamento fica desligado (thinking disabled, que o Haiku 5.5 aceita no esforço padrão, medium), porque a resposta é uma frase e o
 tempo conta. A escolha sai da última linha que tem texto: um número de 1 ao total de candidatas, e a palavra "nenhuma" ausente. Linha
@@ -27,8 +27,10 @@ Saída: {"modelo", "escolha" (a chave ou None), "numero" (ou None), "resposta" (
 """
 from __future__ import annotations
 
+import io
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -39,7 +41,8 @@ from pathlib import Path
 from typing import Any
 
 MODELO = "claude-haiku-5-5"
-URL = "https://api.anthropic.com/v1/messages"
+HOST = "api.anthropic.com"
+URL = f"https://{HOST}/v1/messages"
 VERSAO_DA_API = "2023-06-01"
 VARIAVEL_DO_PARAMETRO = "CONTATO_TELA_PARAMETRO_DO_JUIZ"
 NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra parecida (o mesmo valor de contato/base_de_leitura.py)
@@ -58,16 +61,19 @@ IGUAL, PARECIDA = "igual", "parecida"
 # Com o pensamento desligado, o modelo começava pela resposta e quase nunca dizia parecida (0 de 4 no ar em 23/12/2026). Por isso ele preenche a
 # comparação linha a linha, e o resultado é a última. Medida no Mac em 23/12/2026, com o pensamento desligado: parecida em 11 de 12 pedidos novos, e
 # 1 de 12 com a pergunta de antes.
+# A sexta linha (24/12/2026) vem depois do resultado, para não mudar a escolha. Ela diz quais outras compras são a mesma coisa, e a página põe na frente
+# a que tem o documento da vez.
 SISTEMA_COM_PARECIDA = (
     "Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Ache a candidata mais próxima do pedido e "
-    "responda só com estas cinco linhas, curtas:\n"
+    "responda só com estas seis linhas, curtas:\n"
     "PEDIDO: o que o pedido quer comprar\nMAIS PRÓXIMA: o número da candidata\nELA COMPRA: o que a candidata comprou\n"
     "DIFERENÇA: o que o pedido quer e ela não comprou, ou nada\nRESULTADO: igual, parecida ou diferente\n"
+    "OUTRAS IGUAIS: os números das outras candidatas que também são iguais ao pedido, ou nenhuma\n"
     "Igual: o assunto é o mesmo, ainda que com outras palavras, menos detalhes, outra quantidade ou outra forma de contratar. "
     "Parecida: é outra coisa do mesmo tipo, e o documento dela serviria de ponto de partida, como um produto que cumpre a mesma função, ou o mesmo "
     "serviço com outro tema, para outro público ou em outro lugar. "
     "Diferente: só a área ou o público é o mesmo, ou nem isso.")
-MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
+MAX_TOKENS_COM_PARECIDA = 600    # as linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 NUMERO = re.compile(r"\b(\d{1,2})\b")
 
@@ -104,7 +110,7 @@ def _linha(resposta: str, nome: str) -> str:
 
 
 def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:
-    """As cinco linhas da pergunta de três respostas: igual ou parecida, com a candidata, ou nenhuma (o "diferente"). Sem o resultado, ou com igual
+    """O resultado da pergunta de três respostas: igual ou parecida, com a candidata, ou nenhuma (o "diferente"). Sem o resultado, ou com igual
     ou parecida sem o número de uma candidata, levanta ErroDoJuiz, porque resposta fora do formato não pode contar como "nenhuma"."""
     resultado, numero = _linha(resposta, "RESULTADO"), NUMERO.search(_linha(resposta, "MAIS PR[ÓO]XIMA"))
     if resultado.startswith("diferente"):
@@ -114,6 +120,12 @@ def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict
     if qual is None or achada is None:
         raise ErroDoJuiz("a resposta veio fora do formato")
     return qual, achada
+
+
+def outras_iguais(resposta: str, candidatas: list[dict[str, Any]]) -> list[str]:
+    """As chaves das outras candidatas que a resposta disse serem iguais ao pedido. Sem a linha, ou com número fora da lista, não vem nada."""
+    numeros = {int(n) for n in NUMERO.findall(_linha(resposta, "OUTRAS IGUAIS"))}
+    return [c["chave_compra"] for c in candidatas if c["numero"] in numeros]
 
 
 def custo_em_dolar(uso: dict[str, Any]) -> float:
@@ -126,7 +138,33 @@ def custo_em_dolar(uso: dict[str, Any]) -> float:
     return soma / 1e6
 
 
-def chamar(chave: str, pedido: dict[str, Any], abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
+def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
+    """O POST por uma conexão da reserva (contato/nuvem.py), que a tela abre enquanto a busca corre, em vez de um aperto de mão novo por pergunta. A
+    conexão guardada pode ter caído do outro lado: aí a pergunta vai de novo, uma vez, numa nova. A resposta de erro sai como no urllib."""
+    from contato import nuvem  # só aqui: o teste passa um `abre` falso
+    for tentativa in (1, 2):
+        try:
+            with nuvem.conexao(requisicao.host) as con:
+                con.sock.settimeout(timeout)
+                con.request("POST", requisicao.selector, body=requisicao.data, headers=dict(requisicao.header_items()))
+                resposta, dados = nuvem.resposta_inteira(con)
+            break
+        except (ConnectionError, ssl.SSLError):
+            if tentativa == 2:
+                raise
+    if resposta.status >= 400:
+        raise urllib.error.HTTPError(requisicao.full_url, resposta.status, resposta.reason, resposta.headers, io.BytesIO(dados))
+    return io.BytesIO(dados)
+
+
+def aquecer(parametro: str) -> None:
+    """Lê a chave e abre as conexões das VOTOS perguntas antes de elas saírem."""
+    from contato import nuvem
+    chave_do_parametro(parametro)
+    nuvem.abrir_antes(HOST, VOTOS)
+
+
+def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
     """Uma chamada à Messages API. O erro traz o status e o texto da Anthropic, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoJuiz("a chave veio vazia do parametro")
@@ -164,7 +202,7 @@ def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
 def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
            com_parecida: bool = False) -> dict[str, Any]:
     """A escolha do juiz para um pedido. Levanta ErroDoJuiz quando o modelo não deu uma resposta inteira. Com `com_parecida`, a pergunta é a de três
-    respostas: "veredito" diz qual foi, "escolha" só vem na igual, e a parecida vem em "parecida"."""
+    respostas: "veredito" diz qual foi, "escolha" só vem na igual, com as outras iguais em "iguais", e a parecida vem em "parecida"."""
     if not candidatas:
         raise ErroDoJuiz("sem candidatas")
     inicio = time.perf_counter()
@@ -178,7 +216,8 @@ def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: C
     uso = dado.get("usage") or {}
     qual, achada = veredito(texto, candidatas) if com_parecida else (IGUAL, escolha(texto, candidatas))
     escolhida = achada if qual == IGUAL else None
-    tres = {"veredito": qual, "parecida": achada["chave_compra"] if qual == PARECIDA else None} if com_parecida else {}
+    tres = {"veredito": qual, "parecida": achada["chave_compra"] if qual == PARECIDA else None,
+            "iguais": outras_iguais(texto, candidatas) if qual == IGUAL else []} if com_parecida else {}
     return {"modelo": dado.get("model", MODELO), **tres, "escolha": escolhida["chave_compra"] if escolhida else None,
             "numero": escolhida["numero"] if escolhida else None, "resposta": texto[:300],
             "tokens_de_entrada": uso.get("input_tokens", 0) + uso.get("cache_read_input_tokens", 0) + uso.get("cache_creation_input_tokens", 0),
@@ -200,6 +239,14 @@ def _maioria(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> t
     return NENHUMA, None
 
 
+def _iguais(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> list[str]:
+    """As compras que todas as respostas disseram serem a mesma coisa do pedido, na ordem da lista. Uma resposta só não basta, e uma que discorda tira a
+    compra: na medida de 24/12/2026, as que só 2 das 3 citaram eram às vezes de outra coisa."""
+    citadas = [{v["escolha"], *v["iguais"]} for v in votos if v["veredito"] == IGUAL]
+    em_todas = set.intersection(*citadas) if len(citadas) == len(votos) > 1 else set()
+    return [c["chave_compra"] for c in candidatas if c["chave_compra"] in em_todas]
+
+
 def _maioria_de_duas(votos: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Na pergunta de duas respostas: a compra mais citada, quando mais da metade das respostas escolheu alguma, ou None. No empate vale a que
     vem primeiro na lista. Duas compras podem servir ao mesmo pedido, e por isso cada resposta citar uma não vira "nenhuma"."""
@@ -215,7 +262,8 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
                        chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None) -> dict[str, Any]:
     """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
     lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
-    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
+    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "iguais" (as compras
+    que todas as respostas disseram serem a mesma coisa, só quando o veredito é igual), "parecida" e "votos".
     Sem `com_parecida` a pergunta é a de duas respostas (busca em outros órgãos), e saem "escolha", "numero", "resposta" e "votos".
     Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
     if not candidatas:
@@ -248,4 +296,5 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
                 **({"falhas": str(erro)[:200]} if erro else {}), **conta}
     qual, compra = _maioria(votos, candidatas)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
+            "iguais": _iguais(votos, candidatas) if qual == IGUAL else [],
             "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], **conta}
