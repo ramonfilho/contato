@@ -12,3 +12,5 @@
 - Dez alarmes novos avisam por e-mail o programa que não rodou (Decisão 212), por volta de US$ 1,00 por mês. Ficam de fora a rotina do plano
   anual (o CloudWatch olha no máximo 7 dias para trás) e a comparação entre fontes (a função do banco é chamada por todos).
 - O papel do leitor de pagamentos e do plano, o do catálogo e o do leitor da noite passam a poder chamar a função do banco da captação.
+- A carga das fontes e a das fontes fechadas gravam também as linhas lidas e gravadas. A rodada que leu e não gravou nada perdia as duas
+  contagens, porque `Itens(0)` vale falso em Python, e isso foi corrigido em `contato/jobs/base.py`.

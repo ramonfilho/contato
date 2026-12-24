@@ -66,6 +66,22 @@ CARREGADORES = {"receita": _carregar_receita, "tse": _carregar_tse, "sapl": _car
                 "dom_amm": _carregar_dom_amm}
 
 
+def _linhas(fonte: str, r: dict) -> tuple[int, int]:
+    """As linhas lidas e gravadas de uma fonte (colunas da linha da rodada, item 0.1.18), tiradas das contagens do leitor dela. Gravada é
+    a linha que foi ao banco, nova ou atualizada: o órgão ou a pessoa, e cada porta."""
+    def soma(*comecos: str) -> int:
+        return sum(v for k, v in r.items() if isinstance(v, int) and k.split(".")[-1].startswith(comecos))
+
+    if fonte == "receita":  # todo órgão lido é gravado
+        return r.get("lidos", 0), r.get("lidos", 0) + soma("porta_")
+    if fonte == "tse":  # cada candidato e cada link cai numa contagem só, e ues_sem_cidade conta cidades
+        return soma("") - soma("ues_sem_cidade"), soma("pessoa_", "porta_")
+    if fonte == "sapl":
+        return soma("vereadores_lidos", "slug_sem_cidade", "vereador_fora_da_instancia"), soma("pessoa_nova", "porta_")
+    return (soma("materias_lidas"),  # dom_amm: uma gravação por ato, menos os que o leitor deixa de fora
+            soma(*(t for t in dom_amm.ORDEM_TIPO if t != "substituicao")) - soma("nome_de_cidade", "ato_sem_municipio"))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--fonte", choices=FONTES + ("todas",), default="todas")
@@ -84,13 +100,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--uf BR so vale com --fonte tse")
 
     def corpo(cfg: config.Config, con) -> int:
-        itens = 0
+        itens = lidas = gravadas = 0
         for fonte in escolhidas:
             extra = {"desde": proprios.desde} if fonte == "dom_amm" else {}
             resultado = CARREGADORES[fonte](cfg, con, proprios.uf, pasta, proprios.mes, **extra)
             print(f"[{NOME}] {cfg.instancia} {fonte}: {json.dumps(resultado, ensure_ascii=False, sort_keys=True)}")
             itens += sum(v for v in resultado.values() if isinstance(v, int))
-        return itens
+            da_fonte = _linhas(fonte, resultado)
+            lidas, gravadas = lidas + da_fonte[0], gravadas + da_fonte[1]
+        return base.Itens(itens, lidas=lidas, gravadas=gravadas)
 
     return base.executar(
         NOME, corpo, resto,

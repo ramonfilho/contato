@@ -1,5 +1,5 @@
--- Migração de número provisório (23/12/2026: 0034 é o próximo livre na main, e está reservado para a aba de fornecedores, então
--- quem monta o lote renumera). A linha de cada rodada de programa ganha as contagens e as tentativas (item 0.1.18).
+-- A linha de cada rodada de programa ganha as contagens e as tentativas (item 0.1.18, 23/12/2026). O número é o próximo livre na main. O
+-- pacote 360 (aba de fornecedores) também traz uma 0034, e o segundo dos dois a entrar passa para 0035: a numeração não aceita salto.
 --
 -- O problema: a tabela já guarda começo, fim, estado e erro de cada rodada, mas só dos programas que rodam em contêiner. As funções da
 -- nuvem (a cópia noturna, os leitores do Portal, o catálogo) não deixavam linha, e nenhuma linha dizia quanto a rodada leu e gravou.

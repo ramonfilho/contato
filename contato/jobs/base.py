@@ -124,8 +124,8 @@ def executar(
                 (nome, run_id, versao, inicio),
             )
         try:
-            feito = corpo(cfg, con) or 0
-            itens = int(feito)
+            feito = corpo(cfg, con)
+            itens = int(feito or 0)  # Itens(0) é falso, e a noite que leu e não gravou também leva as contagens
         except Exception:  # noqa: BLE001  (o traceback inteiro vai para historico_de_execucao_dos_programas_com_custo_e_erro.erro, engenharia 3.5)
             erro = traceback.format_exc()
             with db.escrever(con):
