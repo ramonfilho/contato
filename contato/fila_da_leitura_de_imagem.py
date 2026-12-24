@@ -23,6 +23,7 @@ import datetime as dt
 from typing import Any
 
 from contato import db
+from contato.porta_do_cpf import para_o_log
 
 MOTIVOS = ("escaneado", "grande_demais", "formato_nao_lido", "fonte_quebrada", "ilegivel", "vazio")
 SITUACOES_FINAIS = ("lido", "ilegivel", "sem_leitor", "falhou")
@@ -101,7 +102,7 @@ def concluir(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, s
             "legibilidade = COALESCE(%s, legibilidade), paginas = COALESCE(%s, paginas), paginas_com_ocr = COALESCE(%s, paginas_com_ocr), "
             "segundos = COALESCE(%s, segundos), tentativas = tentativas + 1, tentada_em = %s "
             "WHERE chave_compra = %s AND sequencial_documento = %s RETURNING tentativas",
-            (situacao, None if resultado is None else resultado[:MAXIMO_DO_RESULTADO], None if metodo is None else metodo[:60],
+            (situacao, None if resultado is None else para_o_log(resultado)[:MAXIMO_DO_RESULTADO], None if metodo is None else metodo[:60],
              _numero_ou_nulo(legibilidade, "legibilidade", False), _numero_ou_nulo(paginas, "paginas", True),
              _numero_ou_nulo(paginas_com_ocr, "paginas_com_ocr", True), _numero_ou_nulo(segundos, "segundos", False),
              db.agora_iso(), chave_compra, sequencial_documento)).fetchone()

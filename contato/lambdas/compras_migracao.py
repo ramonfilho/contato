@@ -36,6 +36,7 @@ from psycopg import sql
 from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento, regra_no_texto_completado, resumo_e_artigo_das_decisoes, rotulos_das_decisoes
 from contato.conexao_da_funcao import OCIOSA_NO_BANCO_S
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
+from contato.porta_do_cpf import para_o_log
 
 INSTANCIA = "compras"
 OPERACOES = ("estado", "migrar", "usuario.criar")
@@ -193,23 +194,23 @@ def handler(evento: object, contexto: object = None) -> dict:
         op, argumentos = operacao(evento, OPERACOES)
         if op == "usuario.criar":
             resultado = criar_usuario(instancia, argumentos)
-            print(f"[compras-migracao] usuario.criar: papel {resultado['papel']}, redefinido {resultado['redefinido']}", flush=True)
+            print(para_o_log(f"[compras-migracao] usuario.criar: papel {resultado['papel']}, redefinido {resultado['redefinido']}"), flush=True)
             return ok(op, resultado)
         if argumentos:
             raise EventoInvalido(f"a operacao {op} nao aceita {sorted(argumentos)}")
         if op == "estado":
             return ok(op, estado(instancia))
         resultado = migrar(instancia)
-        print(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
+        print(para_o_log(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
               f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}, "
               f"exigencias {resultado['exigencias']}, modelo de documento {resultado['modelo_de_documento']}, "
               f"rotulos das decisoes {resultado['rotulos_das_decisoes']}, "
               f"regra no texto completado {resultado['regra_no_texto_completado']}, "
-              f"resumo e artigo das decisoes {resultado['resumo_e_artigo_das_decisoes']}", flush=True)
+              f"resumo e artigo das decisoes {resultado['resumo_e_artigo_das_decisoes']}"), flush=True)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
         if op == "usuario.criar" and not isinstance(erro, (EventoInvalido, acesso_do_piloto.CadastroInvalido)):
             resposta["erro"] = f"{type(erro).__name__}: falha ao gravar o usuario"  # nada do evento volta, nem por erro do banco
-        print(f"[compras-migracao] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-migracao] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
         return resposta

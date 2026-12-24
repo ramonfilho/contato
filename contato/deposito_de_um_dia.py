@@ -23,6 +23,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any
 
+from contato.porta_do_cpf import para_o_log
+
 PASTA = "textos_de_fora/"
 VEZ = PASTA + "vez.json"
 VALIDADE_S = 24 * 3600
@@ -37,7 +39,7 @@ def _codigo(erro: Exception) -> str:
 
 
 def _aviso(o_que: str, erro: Exception) -> None:
-    print(f"[deposito-de-um-dia] {o_que}: {_codigo(erro)}", file=sys.stderr, flush=True)
+    print(para_o_log(f"[deposito-de-um-dia] {o_que}: {_codigo(erro)}"), file=sys.stderr, flush=True)
 
 
 class Deposito:

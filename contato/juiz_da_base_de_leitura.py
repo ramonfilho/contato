@@ -40,6 +40,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
+
+
+
 MODELO = "claude-haiku-5-5"
 HOST = "api.anthropic.com"
 URL = f"https://{HOST}/v1/messages"
@@ -82,9 +86,9 @@ class ErroDoJuiz(RuntimeError):
 
 
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
-    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só."""
-    linhas = [f"{c['numero']}. {' '.join(str(c['objeto'] or '').split())}" for c in candidatas]
-    return f"Pedido: {' '.join(objeto.split())}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
+    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só e sem CPF."""
+    linhas = [f"{c['numero']}. {texto_sem_cpf(' '.join(str(c['objeto'] or '').split()))}" for c in candidatas]
+    return f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
@@ -169,7 +173,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
             dito = (json.loads(erro.read()) or {}).get("error") or {}
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
-        raise ErroDoJuiz(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}"[:300].replace(chave, "[oculto]")) from None
+        raise ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]")) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
     if not isinstance(dado, dict):
@@ -186,7 +190,7 @@ def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
         try:
             _chave[nome] = ler(nome, decifrar=True)
         except Exception as erro:  # noqa: BLE001 - a mensagem do leitor já vem sem o valor
-            raise ErroDoJuiz(f"chave nao lida: {str(erro)[:200]}") from None
+            raise ErroDoJuiz(f"chave nao lida: {para_o_log(erro)[:200]}") from None
     return _chave[nome]
 
 
@@ -209,7 +213,7 @@ def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: C
     escolhida = achada if qual == IGUAL else None
     tres = {"veredito": qual, "parecida": achada["chave_compra"] if qual == PARECIDA else None} if com_parecida else {}
     return {"modelo": dado.get("model", MODELO), **tres, "escolha": escolhida["chave_compra"] if escolhida else None,
-            "numero": escolhida["numero"] if escolhida else None, "resposta": texto[:300],
+            "numero": escolhida["numero"] if escolhida else None, "resposta": para_o_log(texto)[:300],
             "tokens_de_entrada": uso.get("input_tokens", 0) + uso.get("cache_read_input_tokens", 0) + uso.get("cache_creation_input_tokens", 0),
             "tokens_de_saida": uso.get("output_tokens", 0), "custo_usd": round(custo_em_dolar(uso), 8), "ms": ms}
 
@@ -274,7 +278,7 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
         return {"modelo": votos[0]["modelo"], "escolha": eleita and eleita["escolha"], "numero": eleita and eleita["numero"],
                 "resposta": (eleita or next((v for v in votos if not v["escolha"]), votos[0]))["resposta"],
                 "votos": [v["escolha"] or NENHUMA for v in votos], "tokens_de_saida": max(v["tokens_de_saida"] for v in votos),
-                **({"falhas": str(erro)[:200]} if erro else {}), **conta}
+                **({"falhas": para_o_log(erro)[:200]} if erro else {}), **conta}
     qual, compra = _maioria(votos, candidatas)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
             "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], **conta}

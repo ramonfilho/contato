@@ -16,6 +16,7 @@ from carga_mapa import rodada
 from contato import catalogo_federal_nuvem
 from contato.lambdas import falha, ok, operacao
 from contato.nova_tentativa import registro_na_captacao
+from contato.porta_do_cpf import para_o_log
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo.carregar",)
@@ -40,5 +41,5 @@ def handler(evento: object = None, contexto: object = None) -> dict:
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)
-        print(f"[compras-catalogo] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-catalogo] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
         raise RuntimeError(resposta["erro"]) from None

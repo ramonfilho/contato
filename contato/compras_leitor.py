@@ -61,6 +61,7 @@ from contato import (
     plano_pdf,
     secretaria_do_plano,
 )
+from contato.porta_do_cpf import para_o_log
 
 OP_PLANO = "plano_anual.gravar"
 OP_CONFERIDOS = "plano_anual.conferidos"
@@ -142,7 +143,7 @@ def pedir_ao_piloto(funcao: str, api: Any = None) -> Pedir:
         resposta = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api)
         if not isinstance(resposta, Mapping) or not resposta.get("ok"):
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
-            raise LeitorFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
+            raise LeitorFalhou(f"a funcao do banco do piloto recusou {op}: {para_o_log(erro)[:300]}")
         return resposta["resultado"]
     return com_nova_tentativa(pedir)
 
