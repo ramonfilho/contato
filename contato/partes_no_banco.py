@@ -23,7 +23,9 @@ import re
 from typing import Any
 
 from contato import acesso_do_piloto, db
+from contato.corte_na_gravacao import corta_para_gravar
 from contato.partes_do_documento_da_compra import DUVIDOSA, SEGURA, TIPOS
+from contato.porta_do_cpf import ponta_do_corte
 
 MAXIMO_DE_DOCUMENTOS_POR_LOTE = 50
 MAXIMO_DE_PARTES_POR_DOCUMENTO = 300
@@ -31,6 +33,7 @@ MAXIMO_DO_TEXTO_DA_PARTE = 1_500_000
 MAXIMO_DO_TITULO = 300
 MAXIMO_DO_MOTIVO = 300
 MAXIMO_DA_VERSAO = 40
+_TITULO_NO_MOTIVO = re.compile(r"cara de título dentro da parte, na página \d+: .{60}\Z", re.DOTALL)
 CAMPOS_DA_PARTE = {"tipo", "pagina_inicial", "pagina_final", "titulo", "separacao", "motivo", "texto"}
 CAMPOS_DO_DOCUMENTO = {"sequencial_documento", "versao_da_regra", "partes"}
 MD5 = re.compile(r"^[0-9a-f]{32}$")
@@ -52,7 +55,7 @@ def _texto_ou_nulo(valor: Any, nome: str, maximo: int) -> str | None:
     if not isinstance(valor, str):
         raise EntradaInvalida(f"{nome} tem de ser um texto")
     limpo = valor.replace("\x00", "").strip()
-    return limpo[:maximo] or None
+    return corta_para_gravar(limpo, maximo) or None
 
 
 def _parte(p: Any) -> dict[str, Any]:
@@ -69,7 +72,7 @@ def _parte(p: Any) -> dict[str, Any]:
         raise EntradaInvalida("parte duvidosa tem de dizer o motivo da duvida")
     if not isinstance(p["texto"], str):
         raise EntradaInvalida("texto tem de ser um texto")
-    texto = p["texto"].replace("\x00", "")[:MAXIMO_DO_TEXTO_DA_PARTE]
+    texto = corta_para_gravar(p["texto"].replace("\x00", ""), MAXIMO_DO_TEXTO_DA_PARTE)
     return {"tipo": p["tipo"], "pagina_inicial": inicial, "pagina_final": final, "titulo": _texto_ou_nulo(p.get("titulo"), "titulo", MAXIMO_DO_TITULO),
             "separacao": p["separacao"], "motivo": motivo if p["separacao"] == DUVIDOSA else None, "texto": texto}
 
@@ -162,6 +165,12 @@ def situacao_escrita(separacao: str, motivo: str | None) -> str:
     return f"separacao duvidosa: {motivo or 'motivo nao registrado'}"
 
 
+def _motivo_sem_ponta(motivo: str | None) -> str | None:
+    """O motivo gravado até 24/12/2026 pode acabar num título cortado em 60 letras antes da regra do CPF."""
+    achou = _TITULO_NO_MOTIVO.search(motivo or "")
+    return ponta_do_corte(motivo) if achou else motivo
+
+
 def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | None = None,
            sequencial_documento: int | None = None, com_texto: bool = True) -> dict[str, Any]:
     """As partes vigentes de uma compra, em ordem de documento e de página. `tipo` e `sequencial_documento` filtram.
@@ -179,4 +188,4 @@ def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | N
         "CASE WHEN %s THEN texto END AS texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente "
         "AND (%s::text IS NULL OR tipo = %s) AND (%s::integer IS NULL OR sequencial_documento = %s) "
         "ORDER BY sequencial_documento, ordem", (com_texto, chave_compra, tipo, tipo, sequencial_documento, sequencial_documento)).fetchall()
-    return {"chave_compra": chave_compra, "partes": [{**dict(l), "situacao": situacao_escrita(l["separacao"], l["motivo"])} for l in linhas]}
+    return {"chave_compra": chave_compra, "partes": [{**dict(l), "motivo": _motivo_sem_ponta(l["motivo"]), "situacao": situacao_escrita(l["separacao"], _motivo_sem_ponta(l["motivo"]))} for l in linhas]}

@@ -65,6 +65,7 @@ from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
 from contato import normas_corte, repasse_do_diario, valores_da_lei
+from contato.porta_do_cpf import para_o_log
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -303,7 +304,7 @@ def _sonda_sem_erro(sonda: Callable[[], list[dict]]) -> list[dict]:
         return sonda()
     except Exception as erro:  # noqa: BLE001
         return [{"nome": "sonda", "url": "", "codigo": 0, "bytes": 0, "titulo": "", "borda_f5": False,
-                 "erro": f"{type(erro).__name__}: {str(erro)[:120]}"}]
+                 "erro": f"{type(erro).__name__}: {para_o_log(erro)[:120]}"}]
 
 
 def _resumo_do_endereco(e: dict) -> str:
@@ -373,7 +374,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
                 rel["tce_mg"]["outros_enderecos"] = enderecos = _sonda_sem_erro(sonda)
                 nota.append("outros endereços do TCE-MG pela nuvem: " + ", ".join(_resumo_do_endereco(e) for e in enderecos))
     except Exception as erro:  # noqa: BLE001 - o diário caiu (extrator, rede): o TCU segue
-        rel["tce_mg"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+        rel["tce_mg"] = {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
         aviso.append(f"diário do TCE-MG falhou: {rel['tce_mg']['erro']}")
     estado_tcu = _le_json(pasta / ARQUIVO_DO_ETAG)
     estado_tcu_novo = None
@@ -387,7 +388,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
             rel["tcu"] = {"csv": "mudou ou primeira cópia", **{k: u[k] for k in ("itens", "linhas", "novas", "iguais")}}
             novas += u.get("novas_inteiras", [])
     except Exception as erro:  # noqa: BLE001
-        rel["tcu"] = {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+        rel["tcu"] = {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
         aviso.append(f"informativo do TCU falhou: {rel['tcu']['erro']}")
         estado_tcu_novo = None
     chave = ""
@@ -434,7 +435,7 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
         try:
             achou = baixa_estado(s3, balde, pasta)
         except Exception as erro:  # noqa: BLE001 - sem o estado, nada roda: rodar da semente regravaria o que já está no S3
-            return {"situacao": "sem_estado", "erro": f"{type(erro).__name__}: {str(erro)[:200]}",
+            return {"situacao": "sem_estado", "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}",
                     "aviso": [f"o estado da atualização das fontes não foi lido do S3: {type(erro).__name__}"]}
         if not achou:
             semeia(pasta)
@@ -450,14 +451,14 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
             r["aviso"] += r["decretos"]["aviso"]
         except Exception as erro:  # noqa: BLE001 - a varredura ou a gravação caiu: a pasta volta ao que era, e a próxima noite tenta
             _volta_copia(copias / PASTA_DOS_DECRETOS, pasta / PASTA_DOS_DECRETOS)
-            r["decretos"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+            r["decretos"] = {"rodou": False, "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
             r["aviso"].append(f"atualização dos decretos falhou: {r['decretos']['erro']}")
         try:
             r["valores_da_lei"] = valores_da_lei.confere(pasta / PASTA_DOS_DECRETOS, cliente, hoje)
             r["aviso"] += r["valores_da_lei"].pop("aviso")
             r["nota"] += r["valores_da_lei"].pop("nota")
         except Exception as erro:  # noqa: BLE001 - o aviso dos valores nunca derruba a noite
-            r["valores_da_lei"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+            r["valores_da_lei"] = {"rodou": False, "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
             r["aviso"].append(f"a leitura dos valores da Lei 14.133 falhou: {r['valores_da_lei']['erro']}")
         sobra = tempo_s - (relogio() - inicio)
         if sobra < 60:
@@ -473,7 +474,7 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
                 r["nota"] += r["decisoes"].pop("nota")
             except Exception as erro:  # noqa: BLE001
                 _volta_copia(copias / PASTA_DAS_DECISOES, pasta / PASTA_DAS_DECISOES)
-                r["decisoes"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+                r["decisoes"] = {"rodou": False, "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
                 r["aviso"].append(f"atualização das decisões falhou: {r['decisoes']['erro']}")
         try:
             r["bytes_do_estado"] = sobe_estado(s3, balde, pasta)

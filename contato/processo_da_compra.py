@@ -29,6 +29,7 @@ import psycopg
 
 from contato import acesso_do_piloto, db
 from contato.cpf_no_texto import sem_cpf
+from contato.porta_do_cpf import ponta_do_corte, texto_sem_cpf
 
 TAMANHO_DA_REFERENCIA = 80
 TAMANHO_DO_TITULO = 300
@@ -128,6 +129,8 @@ def abrir(con: db.Conexao, usuario_id: int, *, sistema: str, secretaria: str, re
     """Abre o processo de uma secretaria, na etapa do pedido. A secretaria abre o dela, e o setor central abre por qualquer uma."""
     referencia = _campo("referencia", referencia, TAMANHO_DA_REFERENCIA)
     titulo = _campo("titulo", titulo, TAMANHO_DO_TITULO)
+    if len(titulo) == TAMANHO_DO_TITULO:      # o navegador corta aqui o texto colado, e o corte pode ter caído dentro de um CPF
+        titulo = ponta_do_corte(texto_sem_cpf(titulo))
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         novo = _abrir_em(a, sistema=sistema, secretaria=secretaria, referencia=referencia, titulo=titulo)
     return {"id": novo, "etapa": acesso_do_piloto.ETAPA_INICIAL}

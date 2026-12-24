@@ -37,6 +37,7 @@ from typing import Any
 
 from carga_mapa import rodada
 from contato import compras_do_cliente, compras_do_orgao, conferencia_da_copia, orgaos_do_cliente
+from contato.corte_na_gravacao import corta_para_gravar
 
 OP_DE_LEITURA = "compras.ler_do_cliente"
 OP_DE_GRAVACAO = "compras_do_cliente.gravar"
@@ -80,7 +81,7 @@ def de_fora_do_piloto(compra: Mapping[str, Any]) -> dict:
     objeto = orgaos_do_cliente._texto(compra.get("objeto"))
     return {"chave_origem": compra["chave_origem"], "cnpj_orgao": compra["cnpj_orgao"], "orgao": orgaos_do_cliente._texto(compra.get("orgao")),
             "esfera": compra.get("esfera"), "poder": compra.get("poder"), "unidade": orgaos_do_cliente._texto(compra.get("unidade")),
-            "objeto": objeto[:orgaos_do_cliente.TAMANHO_DO_TEXTO] if objeto else None,
+            "objeto": corta_para_gravar(objeto, orgaos_do_cliente.TAMANHO_DO_TEXTO) if objeto else None,
             "modalidade_nome": compra.get("modalidade_nome"), "publicada_em": compra.get("publicada_em"),
             "link_do_portal": compras_do_orgao.link_da_compra(compra["chave_origem"])}
 

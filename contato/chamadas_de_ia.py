@@ -24,6 +24,7 @@ from typing import Any
 from contato import db, nuvem
 from contato import registro as registro_runs
 from contato.registro import PedidoInvalido, RegistroErro
+from contato.porta_do_cpf import para_o_log
 
 TIPOS = ("leitura", "redacao", "conferencia")
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
@@ -220,7 +221,7 @@ class RegistroDoPilotoPelaLambda(RegistroDoPiloto):
             raise RegistroErro(f"{op}: {erro}") from None
         if not isinstance(dados, dict) or dados.get("ok") is not True:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
-            raise RegistroErro(f"{op} recusado por {self.funcao}: {str(motivo)[:300]}")
+            raise RegistroErro(f"{op} recusado por {self.funcao}: {para_o_log(motivo)[:300]}")
         return dados.get("resultado")
 
     def ping(self) -> None:

@@ -38,6 +38,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import compras_do_orgao, db
+from contato.corte_na_gravacao import corta_para_gravar
+from contato.porta_do_cpf import corta_sem_cpf, ponta_do_corte, texto_sem_cpf
 
 SITUACOES = ("incluido", "excecao", "duvida")
 TAMANHO_DO_TEXTO = 600
@@ -86,7 +88,7 @@ def compra_de_fora(item: Mapping[str, Any]) -> dict | None:
     objeto = _texto(item.get("objetoCompra"))
     return {"chave_origem": chave, "cnpj_orgao": cnpj, "orgao": _texto(orgao.get("razaoSocial")), "esfera": _texto(orgao.get("esferaId")),
             "poder": _texto(orgao.get("poderId")), "unidade": _texto(unidade.get("nomeUnidade")),
-            "objeto": objeto[:TAMANHO_DO_TEXTO] if objeto else None, "modalidade_nome": _texto(item.get("modalidadeNome")),
+            "objeto": corta_para_gravar(objeto, TAMANHO_DO_TEXTO) if objeto else None, "modalidade_nome": _texto(item.get("modalidadeNome")),
             "publicada_em": _texto(item.get("dataPublicacaoPncp")), "link_do_portal": compras_do_orgao.link_da_compra(chave)}
 
 
@@ -148,20 +150,20 @@ def _prova_de_dinheiro(con: db.Conexao, cnpj: str, cidade: str | None) -> str | 
     que decide: desde 19/12/2026 ela não inclui ninguém.
     1- um contrato da cópia do cliente que tem o órgão como fornecedor. 2- uma compra do órgão cujo texto cita a prefeitura."""
     contrato = con.execute(
-        "SELECT fonte, chave_origem, orgao, left(objeto, 160) AS objeto FROM contrato_do_cliente WHERE fornecedor_cnpj = %s "
+        "SELECT fonte, chave_origem, orgao, objeto FROM contrato_do_cliente WHERE fornecedor_cnpj = %s "
         "ORDER BY fonte, chave_origem LIMIT 1", (cnpj,)).fetchone()
     if contrato is not None:
         quantos = int(con.execute("SELECT count(*) AS n FROM contrato_do_cliente WHERE fornecedor_cnpj = %s", (cnpj,)).fetchone()["n"])
         return (f"{quantos} contrato(s) do cliente têm este órgão como fornecedor, por exemplo {contrato['fonte']}:"
-                f"{contrato['chave_origem']} ({contrato['orgao'] or 'órgão sem nome'}): {contrato['objeto'] or 'sem objeto'}")
+                f"{contrato['chave_origem']} ({contrato['orgao'] or 'órgão sem nome'}): {corta_sem_cpf(contrato['objeto'] or 'sem objeto', 160)}")
     if cidade:
         alvo = _como_padrao(cidade)
         compra = con.execute(
-            "SELECT chave_origem, link_do_portal, left(objeto, 160) AS objeto FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s "
+            "SELECT chave_origem, link_do_portal, objeto FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s "
             "AND (objeto ILIKE %s OR unidade ILIKE %s OR objeto ILIKE %s OR unidade ILIKE %s) ORDER BY chave_origem LIMIT 1",
             (cnpj, f"%prefeitura%{alvo}%", f"%prefeitura%{alvo}%", f"%município de {alvo}%", f"%município de {alvo}%")).fetchone()
         if compra is not None:
-            return f"a compra {compra['chave_origem']} do órgão cita a prefeitura: {compra['objeto'] or ''} ({compra['link_do_portal'] or 'sem link'})"
+            return f"a compra {compra['chave_origem']} do órgão cita a prefeitura: {corta_sem_cpf(compra['objeto'] or '', 160)} ({compra['link_do_portal'] or 'sem link'})"
     return None
 
 
@@ -216,6 +218,14 @@ def classificar(con: db.Conexao, ciclo: str, agora: str | None = None, cidade: s
     return r
 
 
+def _prova_sem_ponta(prova: str | None) -> str | None:
+    """A prova gravada até 24/12/2026 traz o objeto cortado em 160 letras antes da regra do CPF, no fim da frase ou logo antes do endereço."""
+    if prova is None:
+        return None
+    frase, endereco = re.fullmatch(r"(.*?)( \((?:https?://\S+|sem link)\))?", prova, re.DOTALL).groups()
+    return ponta_do_corte(texto_sem_cpf(frase)) + (endereco or "")
+
+
 def duvidas(con: db.Conexao, limite: int = LIMITE_DA_LISTA_DE_DUVIDAS) -> dict:
     """Só lê. A lista que a Bring Data lê: cada órgão em dúvida com nome, esfera, poder, quantidade de compras e o texto de até
     três compras (as mais recentes), com o endereço da compra no portal."""
@@ -228,7 +238,7 @@ def duvidas(con: db.Conexao, limite: int = LIMITE_DA_LISTA_DE_DUVIDAS) -> dict:
             "SELECT chave_origem, unidade, objeto, modalidade_nome, publicada_em, link_do_portal FROM compra_de_orgao_fora_da_lista "
             "WHERE cnpj_orgao = %s ORDER BY publicada_em DESC NULLS LAST, chave_origem LIMIT %s",
             (o["cnpj"], LIMITE_DE_TEXTOS_POR_ORGAO)).fetchall()
-        saida.append({**{c: o[c] for c in ("cnpj", "nome", "esfera", "poder", "motivo", "prova", "decidido_em")},
+        saida.append({**{c: o[c] for c in ("cnpj", "nome", "esfera", "poder", "motivo", "decidido_em")}, "prova": _prova_sem_ponta(o["prova"]),
                       "compras": int(o["compras_no_municipio"]), "textos": [dict(t) for t in textos]})
     return {"duvidas": saida}
 
@@ -273,7 +283,7 @@ def pendentes_de_confirmacao(con: db.Conexao) -> dict:
         " UNION SELECT f.chave_origem FROM compra_de_orgao_fora_da_lista f WHERE f.cnpj_orgao = o.cnpj) u) AS compras "
         "FROM orgao_do_cliente o WHERE o.confirmacao_pendente IS NOT NULL ORDER BY o.situacao, o.nome NULLS LAST, o.cnpj").fetchall()
     orgaos = [{**{c: l[c] for c in ("cnpj", "nome", "situacao", "esfera", "poder", "motivo", "prova", "confirmacao_pendente", "decidido_em")},
-               **{c: int(l[c]) for c in ("compras", "compras_da_lista", "compras_de_fora")}} for l in linhas]
+               "prova": _prova_sem_ponta(l["prova"]), **{c: int(l[c]) for c in ("compras", "compras_da_lista", "compras_de_fora")}} for l in linhas]
     por_situacao: dict[str, int] = {}
     for o in orgaos:
         por_situacao[o["situacao"]] = por_situacao.get(o["situacao"], 0) + 1

@@ -27,6 +27,8 @@ import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from contato.corte_na_gravacao import corta_para_gravar
+
 # As situações de um arquivo lido. As quatro primeiras são finais (o arquivo não é baixado de novo), e "falhou" tenta na rodada seguinte.
 CITOU = "citou"
 NAO_CITOU = "nao_citou"
@@ -179,7 +181,7 @@ def achar_referencias(texto: str) -> list[Referencia]:
             ano = int(junto["id_pca"].rsplit("/", 1)[1])
         else:
             ano = int(junto["grupo"].rsplit("-", 1)[1]) if junto.get("grupo") else None
-        linha = " | ".join(_limpa(texto[f.inicio:f.fim]) for f in frases)[:MAXIMO_DA_LINHA]
+        linha = corta_para_gravar(" | ".join(_limpa(texto[f.inicio:f.fim]) for f in frases), MAXIMO_DA_LINHA)
         referencia = Referencia(junto.get("id_pca"), ano, junto.get("itens", ()), junto.get("grupo"), junto.get("classe"), linha)
         chave = (referencia.id_pca, referencia.itens, referencia.grupo_codigo, referencia.classe_codigo)
         if chave not in vistas:

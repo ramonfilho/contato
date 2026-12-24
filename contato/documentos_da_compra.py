@@ -48,10 +48,12 @@ from psycopg.types.json import Jsonb
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
+from contato.corte_na_gravacao import corta_para_gravar
 from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
                                          SITUACOES_DO_ARQUIVO, pagina_tem_texto)
+from contato.porta_do_cpf import corta_sem_cpf
 
 LIMITE_DE_PENDENTES = 500
 LIMITE_DAS_CITACOES = 100
@@ -168,7 +170,7 @@ def _texto(valor: Any, maximo: int) -> str | None:
         return None
     if not isinstance(valor, str):
         raise EntradaInvalida("campo de texto com outro tipo")
-    return valor[:maximo]
+    return corta_para_gravar(valor, maximo)
 
 
 def _inteiro_ou_nulo(valor: Any) -> int | None:
@@ -265,7 +267,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
                     "ano_do_plano = EXCLUDED.ano_do_plano, itens = EXCLUDED.itens, grupo_codigo = EXCLUDED.grupo_codigo, "
                     "classe_codigo = EXCLUDED.classe_codigo, linha = EXCLUDED.linha, lida_em = EXCLUDED.lida_em, vigente = TRUE",
                     (chave_compra, a["sequencial_documento"], ordem, _texto(r.get("id_pca"), 60), _inteiro_ou_nulo(r.get("ano_do_plano")),
-                     list(r.get("itens", [])), _texto(r.get("grupo_codigo"), 40), _texto(r.get("classe_codigo"), 40), r["linha"][:400], agora))
+                     list(r.get("itens", [])), _texto(r.get("grupo_codigo"), 40), _texto(r.get("classe_codigo"), 40), corta_para_gravar(r["linha"], 400), agora))
         situacoes = [l["situacao"] for l in con.execute(
             "SELECT situacao FROM documento_da_compra WHERE chave_compra = %s", (chave_compra,)).fetchall()]
         situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa, lista_falhou is not None)
@@ -279,7 +281,7 @@ COLUNAS_DA_MEDIDA = ("legibilidade", "lixo", "paginas", "paginas_ruins", "ilegiv
 def texto_guardado(texto: str) -> str:
     """O texto como o banco o guarda: sem o caractere nulo (o Postgres não aceita) e cortado em MAXIMO_DO_TEXTO. A carga das medidas
     do Mac usa esta mesma função para calcular o md5 que confere se o texto do arquivo é o que está no banco."""
-    return texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
+    return corta_para_gravar(texto.replace("\x00", ""), MAXIMO_DO_TEXTO)
 
 
 def _valores_da_medida(n: qualidade.Nota) -> tuple:
@@ -553,11 +555,11 @@ def textos_sem_partes(con: db.Conexao) -> dict:
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:
     """As citações guardadas, com o número e a modalidade da compra. `item` filtra pelo número de item citado, `id_pca` pelo plano."""
     linhas = con.execute(
-        "SELECT r.chave_compra, c.numero_da_compra, c.modalidade_nome, c.ano_da_compra, left(c.objeto, 120) AS objeto, r.sequencial_documento, "
+        "SELECT r.chave_compra, c.numero_da_compra, c.modalidade_nome, c.ano_da_compra, c.objeto, r.sequencial_documento, "
         "r.id_pca, r.ano_do_plano, r.itens, r.grupo_codigo, r.classe_codigo, r.linha FROM referencia_ao_plano_na_compra r "
         "JOIN compra_publicada_do_orgao c ON c.chave_origem = r.chave_compra "
         "WHERE r.vigente AND (%s::integer IS NULL OR %s = ANY(r.itens)) AND (%s::text IS NULL OR r.id_pca = %s) "
         "ORDER BY r.chave_compra, r.sequencial_documento, r.ordem LIMIT %s", (item, item, id_pca, id_pca, limite)).fetchall()
     return {"citacoes": [{**{k: l[k] for k in ("chave_compra", "numero_da_compra", "modalidade_nome", "ano_da_compra", "objeto",
                                                 "id_pca", "ano_do_plano", "grupo_codigo", "classe_codigo", "linha")},
-                          "objeto": sem_cpf(l["objeto"]), "sequencial_documento": int(l["sequencial_documento"]), "itens": list(l["itens"])} for l in linhas]}
+                          "objeto": corta_sem_cpf(sem_cpf(l["objeto"] or ""), 120) or None, "sequencial_documento": int(l["sequencial_documento"]), "itens": list(l["itens"])} for l in linhas]}

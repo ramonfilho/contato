@@ -441,6 +441,11 @@ def _paginas_que_podem_sair(paginas: list[tuple[dict[str, Any], int, str]], limi
     return ficam
 
 
+def _titulo(titulo: str | None) -> str | None:
+    """O título do documento ou da parte sem o CPF de quem o arquivo cita. O título nulo volta nulo."""
+    return cpf_mal_lido_com_bolinhas(titulo) if titulo else titulo
+
+
 def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozenset[str], peso: Callable[[str], float],
              limite: int, conferidos: dict[tuple[str, int], dict]) -> list[dict[str, Any]]:
     """Cada página das partes escolhidas vira um trecho, com a origem de cada repetição. Roda depois das duas escolhas, para a parte de
@@ -452,8 +457,8 @@ def _trechos(con: db.Conexao, novas_partes: list[dict[str, Any]], pedido: frozen
         compra = parte["compra"]
         pagina = parte["pagina_inicial"] + indice
         trechos.append((compra["posicao"], {
-            **_origem(compra, parte, pagina), "titulo_do_documento": parte["titulo_do_documento"], "tipo_no_portal": parte["tipo_nome"],
-            "tipo_da_parte": parte["tipo"], "titulo_da_parte": parte["titulo"], "paginas_da_parte": [parte["pagina_inicial"], parte["pagina_final"]],
+            **_origem(compra, parte, pagina), "titulo_do_documento": _titulo(parte["titulo_do_documento"]), "tipo_no_portal": parte["tipo_nome"],
+            "tipo_da_parte": parte["tipo"], "titulo_da_parte": _titulo(parte["titulo"]), "paginas_da_parte": [parte["pagina_inicial"], parte["pagina_final"]],
             "semelhanca_da_compra": round(compra["semelhanca"], CASAS), "sentido_da_compra": _arredonda(compra.get("sentido")),
             "semelhanca_da_pagina": round(cobertura(pedido, conjunto, peso), CASAS),
             # o CPF não sai para a redação, que manda este texto a um modelo. O texto guardado no banco e a conta de semelhança não mudam
@@ -573,7 +578,7 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
                 chaves.add(compra["chave_compra"])
         escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
     return [{"numero": i, "chave_compra": c["chave_compra"],
-             "objeto": sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split())))[:CORTE_DO_OBJETO_DO_JUIZ],
+             "objeto": cpf_mal_lido_com_bolinhas(sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split()))))[:CORTE_DO_OBJETO_DO_JUIZ],
              "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido")),
              "linhas_da_mesma_compra": c["linhas"]} for i, c in enumerate(escolhidas, 1)]
 

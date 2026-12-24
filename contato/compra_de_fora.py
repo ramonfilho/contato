@@ -25,6 +25,7 @@ from typing import Any
 
 from contato import base_de_leitura, db
 from contato.base_de_leitura import cobertura, palavras
+from contato.corte_na_gravacao import corta_para_gravar
 
 ESFERAS = ("municipal", "estadual", "federal", "distrital")
 MAXIMO_DE_CANDIDATAS = 200
@@ -44,7 +45,7 @@ def _texto(valor: Any, nome: str, maximo: int, obrigatorio: bool = False) -> str
         return None
     if not isinstance(valor, str) or (obrigatorio and not valor.strip()):
         raise EntradaInvalida(f"{nome} tem de ser um texto")
-    return valor[:maximo]
+    return corta_para_gravar(valor, maximo)
 
 
 def _inteiro(valor: Any, nome: str) -> int | None:
