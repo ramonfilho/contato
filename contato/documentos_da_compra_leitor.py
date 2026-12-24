@@ -44,6 +44,7 @@ from carga_mapa import pncp
 from contato import depois_do_texto_novo
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
+from contato.porta_do_cpf import para_o_log
 
 OP_PENDENTES = "documentos_da_compra.pendentes"
 OP_GRAVAR = "documentos_da_compra.gravar"
@@ -112,7 +113,7 @@ def motivo_sem_resposta(erro: BaseException) -> str:
     tipos = type(erro).__name__
     if isinstance(razao, BaseException):
         tipos += "/" + type(razao).__name__
-    texto = " ".join(str(razao if razao is not None else erro).split())[:MAXIMO_DA_RAZAO]
+    texto = para_o_log(" ".join(str(razao if razao is not None else erro).split()))[:MAXIMO_DA_RAZAO]
     return f"{MOTIVO_SEM_RESPOSTA} ({tipos}: {texto})" if texto else f"{MOTIVO_SEM_RESPOSTA} ({tipos})"
 
 
@@ -155,7 +156,7 @@ def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None, regra.Texto
     try:
         situacao, achadas, lido = regra.situacao_referencias_e_texto(corpo)
     except regra.ArquivoIlegivel as erro:
-        return regra.FORMATO_NAO_LIDO, [], f"arquivo que a biblioteca nao abre ({erro})"[:300], regra.TextoLido(regra.FORMATO_NAO_LIDO, "")
+        return regra.FORMATO_NAO_LIDO, [], para_o_log(f"arquivo que a biblioteca nao abre ({erro})")[:300], regra.TextoLido(regra.FORMATO_NAO_LIDO, "")
     return situacao, [a.como_dicionario() for a in achadas], None, lido
 
 

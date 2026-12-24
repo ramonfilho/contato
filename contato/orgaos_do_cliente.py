@@ -38,6 +38,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import compras_do_orgao, db
+from contato.porta_do_cpf import corta_sem_cpf
 
 SITUACOES = ("incluido", "excecao", "duvida")
 TAMANHO_DO_TEXTO = 600
@@ -148,20 +149,20 @@ def _prova_de_dinheiro(con: db.Conexao, cnpj: str, cidade: str | None) -> str | 
     que decide: desde 19/12/2026 ela não inclui ninguém.
     1- um contrato da cópia do cliente que tem o órgão como fornecedor. 2- uma compra do órgão cujo texto cita a prefeitura."""
     contrato = con.execute(
-        "SELECT fonte, chave_origem, orgao, left(objeto, 160) AS objeto FROM contrato_do_cliente WHERE fornecedor_cnpj = %s "
+        "SELECT fonte, chave_origem, orgao, objeto FROM contrato_do_cliente WHERE fornecedor_cnpj = %s "
         "ORDER BY fonte, chave_origem LIMIT 1", (cnpj,)).fetchone()
     if contrato is not None:
         quantos = int(con.execute("SELECT count(*) AS n FROM contrato_do_cliente WHERE fornecedor_cnpj = %s", (cnpj,)).fetchone()["n"])
         return (f"{quantos} contrato(s) do cliente têm este órgão como fornecedor, por exemplo {contrato['fonte']}:"
-                f"{contrato['chave_origem']} ({contrato['orgao'] or 'órgão sem nome'}): {contrato['objeto'] or 'sem objeto'}")
+                f"{contrato['chave_origem']} ({contrato['orgao'] or 'órgão sem nome'}): {corta_sem_cpf(contrato['objeto'] or 'sem objeto', 160)}")
     if cidade:
         alvo = _como_padrao(cidade)
         compra = con.execute(
-            "SELECT chave_origem, link_do_portal, left(objeto, 160) AS objeto FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s "
+            "SELECT chave_origem, link_do_portal, objeto FROM compra_de_orgao_fora_da_lista WHERE cnpj_orgao = %s "
             "AND (objeto ILIKE %s OR unidade ILIKE %s OR objeto ILIKE %s OR unidade ILIKE %s) ORDER BY chave_origem LIMIT 1",
             (cnpj, f"%prefeitura%{alvo}%", f"%prefeitura%{alvo}%", f"%município de {alvo}%", f"%município de {alvo}%")).fetchone()
         if compra is not None:
-            return f"a compra {compra['chave_origem']} do órgão cita a prefeitura: {compra['objeto'] or ''} ({compra['link_do_portal'] or 'sem link'})"
+            return f"a compra {compra['chave_origem']} do órgão cita a prefeitura: {corta_sem_cpf(compra['objeto'] or '', 160)} ({compra['link_do_portal'] or 'sem link'})"
     return None
 
 

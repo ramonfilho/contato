@@ -275,7 +275,7 @@ def _conferir_paginas(alvos: list[tuple[PaginaDeImagem, str, int]], pasta: Path,
             segunda = segunda_leitura(alvo, pasta, roda)
             achados = [] if segunda is None else conferencia.divergencias(texto, segunda)
         except Exception as erro:  # noqa: BLE001 - a segunda leitura nunca derruba a primeira nem as outras páginas
-            print(para_o_log(f"[leitura-de-imagem] a segunda leitura falhou ({type(erro).__name__}: {str(erro)[:120]})"), file=sys.stderr, flush=True)
+            print(para_o_log(f"[leitura-de-imagem] a segunda leitura falhou ({type(erro).__name__}: {para_o_log(erro)[:120]})"), file=sys.stderr, flush=True)
             c.falharam.append(alvo.pagina)
             continue
         if segunda is None:
@@ -445,7 +445,7 @@ def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
     finally:
         doc.unlink(missing_ok=True)
     if lido.returncode != 0:
-        raise SemLeitor(f"o catdoc nao leu o .doc (codigo {lido.returncode}: {lido.stderr.strip()[:120]})")
+        raise SemLeitor(f"o catdoc nao leu o .doc (codigo {lido.returncode}: {para_o_log(lido.stderr.strip())[:120]})")
     return Leitura(lido.stdout, METODO_DOC, 1, 0)
 
 
@@ -461,7 +461,7 @@ def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vi
         if feito.returncode == -signal.SIGXFSZ:
             raise SemLeitor("o RAR aberto passa do teto")
         if feito.returncode != 0:
-            raise SemLeitor(f"o RAR nao abre (codigo {feito.returncode}: {feito.stderr.strip()[:120]})")
+            raise SemLeitor(f"o RAR nao abre (codigo {feito.returncode}: {para_o_log(feito.stderr.strip())[:120]})")
         try:
             with tarfile.open(tar) as arquivo:
                 membros = [(m.name, m.size, lambda m=m: arquivo.extractfile(m).read()) for m in arquivo.getmembers() if m.isfile()]
@@ -582,7 +582,7 @@ class Trava:
 
 def _concluir(pedir: Pedir, doc: Mapping[str, Any], situacao: str, resultado: str, **medidas: Any) -> None:
     pedir(OP_CONCLUIR, {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"], "situacao": situacao,
-                        "resultado": resultado[:300], **{k: v for k, v in medidas.items() if v is not None}})
+                        "resultado": para_o_log(resultado)[:300], **{k: v for k, v in medidas.items() if v is not None}})
 
 
 def compra_no_portal(chave: str) -> tuple[str, int, int] | None:
@@ -789,7 +789,7 @@ def _retomar(pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Rod
             raise
         except Exception as erro:  # noqa: BLE001 - a retomada de um arquivo não para a dos outros
             r["falhas_na_retomada"] += 1
-            print(para_o_log(f"[leitura-de-imagem] a retomada falhou ({type(erro).__name__}: {str(erro)[:120]})"), file=sys.stderr, flush=True)
+            print(para_o_log(f"[leitura-de-imagem] a retomada falhou ({type(erro).__name__}: {para_o_log(erro)[:120]})"), file=sys.stderr, flush=True)
 
 
 def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = roda_de_verdade, dormir: Callable[[float], None] = time.sleep,
@@ -854,7 +854,7 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
             _retomar(pedir, buscar, ritmo, roda, vigia, lambda: relogio() + MARGEM_DO_ARQUIVO_S < fim, vistos, r)
     except leitor.FonteRecusou as erro:
         r["parou_por"] = "recusa"
-        r["recusa"] = str(erro)[:300]
+        r["recusa"] = para_o_log(erro)[:300]
     finally:
         try:
             trava.soltar()

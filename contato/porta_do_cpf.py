@@ -36,12 +36,30 @@ CODIGOS = frozenset(
 # os números em dúvida já saem limpos de com_trecho (contato/numeros_em_duvida.py), que lê a página inteira em volta de cada um
 _JA_LIMPOS = frozenset(("numeros_em_duvida", "numeros_em_duvida_fora_do_trecho", "numeros_em_duvida_fora_dos_trechos"))
 _E_CODIGO = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|https?://\S+|[A-Za-z0-9+/=_\-]{200,}")
+# os tamanhos em que o texto é cortado antes de ir ao banco (título, motivo, linha citada, objeto, pedido e documento). O texto que sai com um deles
+# pode ter perdido o fim de um CPF, e o banco não guarda o resto
+CORTES_GUARDADOS = frozenset((80, 120, 160, 200, 300, 400, 500, 600, 2000, 1_500_000))
+_E = r"[\s./\-\u2010-\u2015]{0,3}"
+_COMECO_DE_CPF = re.compile(rf"(?<!\d)(?:\d{{3}}{_E}(?:\d{{3}}{_E}(?:\d{{3}}{_E}\d?|\d{{0,2}})|\d{{0,2}})|\d{{1,2}}\s?)\Z")
 _ALGARISMO = re.compile(r"\d")
 _DOCUMENTO_DE_PESSOA = re.compile(r"\d{11}")
 
 
 def texto_sem_cpf(texto: str) -> str:
-    return texto if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto) else cpf_mal_lido_com_bolinhas(texto)
+    if not _ALGARISMO.search(texto) or _E_CODIGO.fullmatch(texto):
+        return texto
+    limpo = cpf_mal_lido_com_bolinhas(texto)
+    return ponta_do_corte(limpo) if len(texto) in CORTES_GUARDADOS else limpo
+
+
+def ponta_do_corte(texto: str) -> str:
+    """O texto que já chegou cortado, sem o começo de CPF que o corte deixou no fim: até 10 algarismos que podem ser os primeiros de um."""
+    return _COMECO_DE_CPF.sub(lambda m: _ALGARISMO.sub("•", m.group()), texto)
+
+
+def corta_sem_cpf(texto: str, tamanho: int) -> str:
+    """O corte certo: a regra lê o texto inteiro, e só depois ele é cortado."""
+    return texto_sem_cpf(texto)[:tamanho]
 
 
 def _e_campo_de_codigo(campo: Any, valor: Any) -> bool:

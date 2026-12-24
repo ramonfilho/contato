@@ -52,7 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from contato import decisoes_tribunais as dtr
-from contato.porta_do_cpf import texto_sem_cpf
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 MODOS = ("desligada", "regra", "regra_e_par")
 MODELO_BARATO = "claude-haiku-5-5"
@@ -166,7 +166,7 @@ def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, t
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
         texto = f"Anthropic: HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}"
-        raise ErroDoModelo(texto[:300].replace(chave, "***"), definitivo=erro.code in _HTTP_DEFINITIVO) from None
+        raise ErroDoModelo(para_o_log(texto)[:300].replace(chave, "***"), definitivo=erro.code in _HTTP_DEFINITIVO) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoModelo(f"Anthropic: {type(erro).__name__}") from None
     if not isinstance(dado, dict):
@@ -328,10 +328,10 @@ def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable 
                 if ao_responder is not None:
                     ao_responder(modelo, r)
         except ErroDoModelo as erro:
-            motivos[str(erro)[:120]] += 1
+            motivos[para_o_log(erro)[:120]] += 1
             saida.append(aguardando(linha))
             if erro.definitivo:
-                parou = f"parado depois de erro definitivo: {str(erro)[:80]}"
+                parou = f"parado depois de erro definitivo: {para_o_log(erro)[:80]}"
             continue
         nova, motivo = aplica_par(linha, *respostas)
         if motivo:
@@ -399,7 +399,7 @@ def medir(arquivos: list[str], saida: str, chave: str, fios: int = 8, abre: Call
             for modelo in PAR:
                 respostas.append(classifica_texto(chave, texto_da_decisao(g), modelo, abre, dorme))
         except ErroDoModelo as e:
-            erro = str(e)[:120]
+            erro = para_o_log(e)[:120]
         nova, motivo = (aguardando(g), erro) if erro else aplica_par(g, *respostas)
         if motivo == SEM_CLASSE:
             situacao = "sem classe"

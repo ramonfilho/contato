@@ -14,6 +14,7 @@ import pytest
 from contato import classificador_das_decisoes, db, entrega_do_edital_de_fora, nuvem, porta_do_cpf, processo_da_compra, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
+from contato import tela_do_piloto as tela
 from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas
 from contato.lambdas import compras_banco, falha
 from contato.porta_do_cpf import CAMPOS_FORA, CODIGOS, FORA, resposta_sem_cpf
@@ -225,3 +226,110 @@ def test_todo_aviso_de_log_passa_pela_porta(nome):
 def test_o_erro_e_o_aviso_saem_sem_cpf():
     _limpo(falha("x", ValueError(PESSOA)))
     _limpo(porta_do_cpf.para_o_log(f"[tela] {PESSOA}"))
+
+
+# ---------- o corte vem depois da regra: o CPF que começa antes do corte e acaba depois dele não deixa pedaço
+
+NUMEROS = [CPF, CPF.replace(".", " ").replace("-", " "), "12345678909"]
+_DO_CPF = re.compile(r"1234|123[ .]4|(?<!\d)12?3?\s?\Z")
+
+
+def _cortados(tamanho: int):
+    """O texto comprido com um CPF sem a palavra CPF antes, em cada posição em que o corte cai dentro dele."""
+    for numero in NUMEROS:
+        for dentro in range(1, len(numero)):
+            yield (("palavra da Joana de Teste " * (tamanho // 20 + 1))[:tamanho - dentro - 1] + " " + numero + " e mais palavras no fim do texto").replace("\n", " ")
+
+
+def _sem_pedaco(saida: str) -> None:
+    assert "palavra" in saida and not _DO_CPF.search(saida), saida[-60:]
+
+
+def _estoura(texto):
+    def chamada(*_, **__):
+        raise nuvem.NuvemErro(texto)
+    return chamada
+
+
+CORTES = {
+    "a porta": (300, lambda t: porta_do_cpf.corta_sem_cpf(t, 300)),
+    "o texto que o banco guardou cortado": (400, lambda t: resposta_sem_cpf({"linha": t[:400]})["linha"]),
+    "o titulo que o banco guardou cortado": (120, lambda t: resposta_sem_cpf([{"titulo": t[:120]}])[0]["titulo"]),
+    "o motivo da parte": (60, lambda t: porta_do_cpf.corta_sem_cpf(t, 60)),
+    "o vetor": (vetor_de_sentido.TAMANHO_MAXIMO_DO_TEXTO, vetor_de_sentido.texto_do_vetor),
+    "o erro devolvido": (480, lambda t: falha("x", ValueError(t))["erro"]),
+    "o erro da funcao dos outros orgaos": (300, lambda t: _erro_dos_outros_orgaos(t)),
+    "o erro da busca de fora": (300, lambda t: _erro_da_busca(t)),
+    "o erro do vetor": (200, lambda t: tela.vetor_do_pedido("café", _estoura(t), lambda: 1e12)[1]["erro"]),
+}
+
+
+def _erro_dos_outros_orgaos(texto):
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(entrega_do_edital_de_fora, "contratos_da_empresa", _estoura(texto))
+        return entrega_do_edital_de_fora.handler({"op": entrega_do_edital_de_fora.OP_CONTRATOS})["erro"]
+
+
+def _erro_da_busca(texto):
+    with pytest.raises(entrega_do_edital_de_fora.BuscaFalhou) as erro:
+        entrega_do_edital_de_fora.busca_na_captacao("café", invocar=_estoura(texto), funcao="f")
+    return str(erro.value)
+
+
+@pytest.mark.parametrize("onde", CORTES)
+def test_o_corte_dentro_do_cpf_nao_deixa_pedaco(onde):
+    tamanho, corta = CORTES[onde]
+    for texto in _cortados(tamanho):
+        _sem_pedaco(corta(texto))
+
+
+def test_o_pedido_comprido_vai_sem_pedaco_de_cpf_ao_modelo_e_a_pagina():
+    n = pagina.TAMANHO_DO_TEXTO
+    for texto in _cortados(n):
+        p = {"tipo": TR, "processo": {"id": 1}, "estado": {"motivo": None}}
+        for digitado in (texto[:n], " ".join(texto[:n].split())):      # o formulário tira o espaço que sobrou no fim
+            pg = pagina._Pagina("", "s", 1, {"token": "t"}, p, digitado, None)
+            _sem_pedaco(pg.texto_para_fora)
+            assert pg.texto == digitado and f'value="{digitado}"' in pg.escondidos("buscar", texto=pg.texto)      # a caixa fica como ele digitou
+    curto = pagina._Pagina("", "s", 1, {"token": "t"}, p, "café, 12", None)
+    assert curto.texto_para_fora == "café, 12"
+
+
+def test_o_pedido_comprido_pela_pagina_inteira(cheio, site, monkeypatch):  # noqa: F811
+    enviados = []
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: enviados.append(objeto) or (None, {}))
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: enviados.append(objeto) or {"escolha": None, "custo_usd": 0.0})
+    site.ligar_a_busca_de_fora()
+    for texto in list(_cortados(pagina.TAMANHO_DO_TEXTO))[::4]:
+        espera = site.so_abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
+        lista = site.enviar(espera, acao="buscar", texto="café " + texto[5:], qual=-1)["body"]
+        frase = re.search(r'class="lista-antiga"[^>]*>(.*?)</p>', lista, re.S)
+        _sem_pedaco(frase[1].rstrip("”.\n "))
+        site.enviar(lista, acao="de_fora")
+    enviados += [evento["objeto"] for _, evento in site.pedidos if "objeto" in evento]
+    assert len(enviados) >= 20
+    for enviado in enviados:
+        _sem_pedaco(enviado)
+
+
+def test_o_objeto_da_escolha_e_o_do_juiz_sao_cortados_depois_da_regra(con, cheio):  # noqa: F811
+    errado = "CPF: 123 IDA 45 67"      # só a regra do CPF mal lido o reconhece
+    for dentro in range(1, len(errado)):
+        objeto = "Aquisição de café torrado e moído " + ("palavra " * 60)[:400 - dentro - 35] + " " + errado + " fim"
+        with db.escrever(con):
+            con.execute("UPDATE compra_publicada_do_orgao SET objeto = %s WHERE chave_origem = %s", (objeto, cheio["cafe"]))
+        r = compras_banco._executar(con, "base_de_leitura.buscar", {"usuario_id": cheio["central"], "tipo": TR, "objeto": "café torrado", "candidatas_do_juiz": True})
+        compras_banco.executar(con, "compras_para_escolher.escolher", {
+            "usuario_id": cheio["saude"], "processo_id": cheio["processo"], "tipo": TR, "origem": "contagem", "mostradas": [cheio["cafe"]],
+            "chave_compra": cheio["cafe"], "texto_buscado": "café"})
+        with db.escrever(con):
+            con.execute("SELECT set_config('app.papel', 'carga', false)")
+        do_juiz = next(c["objeto"] for c in r["juiz"]["candidatas"] if c["chave_compra"] == cheio["cafe"])
+        assert len(do_juiz) == 400 and not re.search(r"\d", do_juiz), do_juiz[-40:]
+
+
+def test_nenhum_erro_e_cortado_antes_da_regra():
+    """`str(erro)[:200]` corta primeiro. O certo é para_o_log(erro)[:200], ou corta_sem_cpf para o texto."""
+    antes = re.compile(r"\bstr\((?:erro|falha|motivo|mensagem|e)\)\[:|\bleft\((?:\w\.)?(?:objeto|titulo|texto|linha|descricao), \d")
+    for nome in (*COM_LOG, "nuvem", "chamadas_de_ia", "compras_contratos", "orgaos_do_cliente", "classificador_das_decisoes"):
+        assert not antes.search((RAIZ / f"contato/{nome}.py").read_text(encoding="utf-8")), nome

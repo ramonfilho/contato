@@ -41,7 +41,7 @@ from operator import mul
 from typing import Any
 
 from contato import nuvem
-from contato.porta_do_cpf import texto_sem_cpf
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 MODELO = "intfloat/multilingual-e5-base"
 DIMENSOES = 768
@@ -158,7 +158,7 @@ def vetores(textos: list[str], tipo: str = TIPO_PEDIDO, invocar: Invocar | None 
     resposta = chamar(funcao_do_modelo(), {"op": "vetores", "tipo": tipo, "textos": [texto_do_vetor(t) for t in textos]})
     if not isinstance(resposta, dict) or resposta.get("ok") is not True:
         erro = resposta.get("erro") if isinstance(resposta, dict) else type(resposta).__name__
-        raise VetorInvalido(f"a funcao do modelo recusou: {str(erro)[:200]}")
+        raise VetorInvalido(f"a funcao do modelo recusou: {para_o_log(erro)[:200]}")
     if resposta.get("modelo") != MODELO or resposta.get("dimensoes") != DIMENSOES:
         raise VetorInvalido(f"a funcao do modelo respondeu {resposta.get('modelo')} com {resposta.get('dimensoes')} numeros")
     lista = resposta.get("vetores")
@@ -202,7 +202,7 @@ def _do_lote(lote: list[dict], invocar: Invocar | None, falhas: list[str]) -> tu
             except nuvem.LimiteDoModelo:
                 raise
             except (VetorInvalido, nuvem.NuvemErro) as erro:
-                falhas.append(f"{compra['chave_compra']}: {str(erro)[:120]}")
+                falhas.append(f"{compra['chave_compra']}: {para_o_log(erro)[:120]}")
                 continue
             pares.append((compra, vetor))
             custo += gasto["custo_usd"]
@@ -238,7 +238,7 @@ def preencher(pedir: Pedir, invocar: Invocar | None = None, relogio: Callable[[]
             try:
                 itens, gasto = _do_lote(lote, invocar, falhas)
             except nuvem.LimiteDoModelo as erro:
-                parou_pelo_limite = f"{lote[0]['chave_compra']}: {str(erro)[:120]}"
+                parou_pelo_limite = f"{lote[0]['chave_compra']}: {para_o_log(erro)[:120]}"
                 break
             depois_de = lote[-1]["chave_compra"]
             para_gravar += itens

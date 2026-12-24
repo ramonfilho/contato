@@ -26,6 +26,8 @@ import time
 import urllib.parse
 from typing import Any
 
+from contato.porta_do_cpf import para_o_log
+
 VARIAVEL_LAMBDA = "AWS_LAMBDA_FUNCTION_NAME"  # a própria Lambda define esta variável em toda execução
 TEMPO_CONEXAO_S = 5
 TEMPO_LEITURA_S = 30
@@ -202,7 +204,7 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
         _leve_desligado = True  # a função não rodou (a recusa é da assinatura ou da permissão), então repetir pelo boto3 não duplica nada
         return None
     if resposta.status != (202 if tipo == "Event" else 200):
-        raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+        raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
     return dados, bool(resposta.getheader("x-amz-function-error"))
 
 
@@ -230,11 +232,11 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
     try:
         dados = json.loads(corpo) if corpo else None
     except json.JSONDecodeError:
-        raise NuvemErro(f"{funcao} devolveu algo que nao e JSON: {corpo[:200]!r}") from None
+        raise NuvemErro(f"{funcao} devolveu algo que nao e JSON: {para_o_log(repr(corpo[:2000]))[:200]}") from None
     if resposta.get("FunctionError"):
         tipo = dados.get("errorType") if isinstance(dados, dict) else None
         mensagem = dados.get("errorMessage") if isinstance(dados, dict) else dados
-        raise NuvemErro(f"{funcao} falhou: {tipo}: {str(mensagem)[:300]}")
+        raise NuvemErro(f"{funcao} falhou: {tipo}: {para_o_log(mensagem)[:300]}")
     return dados
 
 
@@ -265,7 +267,7 @@ def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = T
                 resposta = con.getresponse()
                 dados = resposta.read()
                 if resposta.status != 200 or resposta.getheader("x-amz-function-error"):
-                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
                 respostas.append(json.loads(dados))
             except NuvemErro as erro:
                 respostas.append(erro)
@@ -339,9 +341,9 @@ def _invocar_modelo_leve(modelo: str, corpo: bytes, ambiente: dict[str, str] | N
         _modelo_leve_desligado = True  # o modelo não rodou (a recusa é da assinatura ou da permissão): repetir pelo boto3 não cobra duas vezes
         return None
     if resposta.status == 429:
-        raise LimiteDoModelo(f"modelo {modelo} falhou: HTTP 429: {dados[:200]!r}")
+        raise LimiteDoModelo(f"modelo {modelo} falhou: HTTP 429: {para_o_log(repr(dados[:2000]))[:200]}")
     if resposta.status != 200:
-        raise NuvemErro(f"modelo {modelo} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+        raise NuvemErro(f"modelo {modelo} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
     return dados
 
 
@@ -363,11 +365,11 @@ def invocar_modelo(modelo: str, pedido: dict, *, api: Any = None) -> dict:
         except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
             codigo = str(((getattr(erro, "response", None) or {}).get("Error") or {}).get("Code", ""))
             classe = LimiteDoModelo if codigo in ("ThrottlingException", "TooManyRequestsException") else NuvemErro
-            raise classe(f"modelo {modelo} falhou: {type(erro).__name__}: {str(erro)[:300]}") from None
+            raise classe(f"modelo {modelo} falhou: {type(erro).__name__}: {para_o_log(erro)[:300]}") from None
     try:
         dados = json.loads(corpo)
     except json.JSONDecodeError:
-        raise NuvemErro(f"modelo {modelo} devolveu algo que nao e JSON: {corpo[:200]!r}") from None
+        raise NuvemErro(f"modelo {modelo} devolveu algo que nao e JSON: {para_o_log(repr(corpo[:2000]))[:200]}") from None
     if not isinstance(dados, dict):
         raise NuvemErro(f"modelo {modelo} devolveu {type(dados).__name__} em vez de um objeto")
     return dados

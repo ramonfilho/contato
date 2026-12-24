@@ -67,7 +67,7 @@ def handler(evento: object = None, contexto: object = None) -> dict:
         try:
             return ok(op, copias_do_sentido.acordar())
         except nuvem.NuvemErro as erro:      # o toque seguinte vem em 5 minutos, e a repetição da cópia noturna não vale para ele
-            print(para_o_log(f"[compras-copia] {op}: {str(erro)[:200]}"), file=sys.stderr, flush=True)
+            print(para_o_log(f"[compras-copia] {op}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             return falha(op, erro)
     if op == OP_CALCULAR:
         try:
