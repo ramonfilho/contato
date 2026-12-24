@@ -17,11 +17,11 @@ Processamento, em quatro passos:
 3- Agrupa por CNPJ: uma linha por empresa, com o nome mais usado nos contratos, quantos contratos, a soma dos valores e o dia do
    último contrato assinado.
 4- Para as empresas da página, lê os contratos (objeto, secretaria, valor, datas, situação e o link da fonte).
-Saída: {"resumo" (empresas, contratos, valor, fora e copias), "total" (empresas que bateram com a busca), "pagina",
+Saída: {"atualizado_em" (a hora da última cópia boa dos contratos, ou nulo), "resumo" (empresas, contratos, valor, fora e copias), "total" (empresas que bateram com a busca), "pagina",
 "paginas", "empresas": [...]}. Só lê: nenhuma linha é gravada, e nada aqui chama modelo de IA.
 
 Quando a cópia da noite falha, a tabela fica como estava, porque a cópia grava tudo ou nada: a aba responde com os contratos da última
-cópia boa, e o contrato novo aparece na próxima que terminar.
+cópia boa, com a data dela na página, e o contrato novo aparece na próxima que terminar.
 
 Fora desta peça (parte 2 do item 4.3, que espera decisão): os contratos da mesma empresa em outros órgãos, que moram no banco
 da captação.
@@ -32,7 +32,7 @@ import json
 import re
 from typing import Any
 
-from contato import acesso_do_piloto, busca_do_piloto, db
+from contato import acesso_do_piloto, busca_do_piloto, compras_contratos, db
 from contato.cpf_no_texto import NOME_LIMPO, nomes_limpos, sem_cpf
 
 POR_PAGINA = 25
@@ -139,4 +139,4 @@ def listar(con: db.Conexao, usuario_id: int, q: Any = None, ordem: Any = None, p
                 "vigencia_fim": c["fim_da_vigencia_corrigido"] or c["vigencia_fim"], "situacao": c["situacao"],
                 "cancelada": bool(c["cancelada"]), "rescindido": bool(c["rescindido"]), "aditivos": c["aditivos"],
                 "link": _primeiro_link(c["links"])})
-    return {"resumo": resumo, "total": total, "pagina": pagina, "paginas": paginas, "empresas": empresas}
+    return {"atualizado_em": compras_contratos.ultima_copia(con), "resumo": resumo, "total": total, "pagina": pagina, "paginas": paginas, "empresas": empresas}

@@ -26,6 +26,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
+7.01- contratos_do_cliente.marcar_copia: sem argumento. A cópia noturna chama depois de gravar e conferir os contratos, e a operação grava a
+   hora da última cópia boa em identidade_do_banco_e_ponto_de_parada_de_cada_fonte. fornecedores.listar devolve essa hora.
 7.1- compras_do_cliente.gravar: {"compras": [...], "de_fora": [...], "ciclo": "AAAA-MM-DD"}, o que a cópia noturna leu da lista
    da captação (contato/compras_da_copia.py, item 0.1.14, 20/12/2026). compras são as compras dos órgãos incluídos, nas 22 colunas de
    compra_publicada_do_orgao, e de_fora as da cidade que são de órgão fora da lista. Grava só o que mudou, numa transação só, sem apagar
@@ -217,12 +219,13 @@ from contato import (
     trava_do_leitor,
     vetor_de_sentido,
 )
+from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "modelo_de_documento.contar",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
@@ -243,7 +246,7 @@ LIMITE_MAXIMO_DA_PROVA = 20
 # nome da rotina: função que recebe a conexão e devolve um dicionário. Uma PR por rotina acrescenta a dela aqui.
 ROTINAS: dict[str, Callable[[db.Conexao], dict]] = {}
 
-_conexao: db.Conexao | None = None
+_guardada: ConexaoDaFuncao | None = None
 
 
 def catalogo(con: db.Conexao) -> dict:
@@ -989,6 +992,9 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return modelo_de_documento.contar(con)
     if op == "contratos_do_cliente.gravar":
         return contratos_do_cliente_gravar(con, argumentos)
+    if op == "contratos_do_cliente.marcar_copia":
+        _sem_argumentos(op, argumentos)
+        return compras_contratos.marcar_copia(con)
     if op == "compras_do_cliente.gravar":
         return compras_do_cliente_gravar(con, argumentos)
     if op == "contratos_do_cliente.contar":
@@ -1146,17 +1152,16 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
 
 
 def _abrir(instancia: str) -> db.Conexao:
-    global _conexao
-    if _conexao is None or _conexao.closed or _conexao.broken:
-        cfg = config.carregar(instancia)
-        _conexao = db.conectar_restrito(instancia, db.url_da_config(cfg))
-    return _conexao
+    global _guardada
+    if _guardada is None:
+        _guardada = ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia))))
+    return _guardada.abrir()
 
 
-def _descartar_se_quebrada() -> None:
-    global _conexao
-    if _conexao is not None and (_conexao.closed or _conexao.broken):
-        _conexao = None
+def _soltar() -> None:
+    """Depois de cada operação, com erro ou sem: a conexão quebrada sai, e a boa só fica quando há poucas abertas."""
+    if _guardada is not None:
+        _guardada.soltar()
 
 
 def e_toque(evento: object) -> bool:
@@ -1175,7 +1180,8 @@ def handler(evento: object, contexto: object = None) -> dict:
         op, argumentos = operacao(evento, OPERACOES)
         return ok(op, executar(_abrir(instancia), op, argumentos))
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
-        _descartar_se_quebrada()
         resposta = falha(op, erro)
         print(f"[compras-banco] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
         return resposta
+    finally:
+        _soltar()

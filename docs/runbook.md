@@ -896,6 +896,23 @@ python -m contato.tce_mg termos --perfil agentes --data-nova-depois-de 2036-12-3
 5. Trocar a regra da data que vale entre vários aditivos é trocar a constante `DATA_QUE_VALE_ENTRE_OS_ADITIVOS` e rodar
    o passo 3 de novo, que refaz a coluna de cada contrato.
 
+## Gravar as apostilas do tribunal
+
+Desde a migração 0033 (23/12/2026) a apostila é o terceiro tipo de termo da tabela `termo_do_contrato`. A carga de pasta
+nova já a manda com os outros termos. As apostilas dos arquivos que já entraram vão por este comando, depois da publicação
+e antes da carga das 21:00, com Contagem primeiro. O que ele não gravar, a primeira pasta nova grava:
+
+```bash
+~/.venvs/contato/bin/python -m contato.tce_mg apostilas ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD> --cidades 3118601 --perfil agentes
+~/.venvs/contato/bin/python -m contato.tce_mg termos --perfil agentes
+~/.venvs/contato/bin/python -m contato.tce_mg apostilas ~/sistemas/venda/tce_mg/dt=<AAAA-MM-DD> --perfil agentes
+```
+
+Com o arquivo de 17/12/2026, o primeiro comando envia e grava 1.367, e o segundo mostra 1.367 na linha do tipo `apostila`.
+Rodar o primeiro de novo grava 0. O terceiro é o estado inteiro: 150.052 apostilas em 301 lotes de 500, com 2 s entre
+eles. Ele para no lote que leva mais de 8 s ou que falha, e rodar de novo grava só o que falta. O comando não escreve em
+contrato nenhum. A consulta da data do último reajuste está em `docs/banco_de_dados.md`, na tabela `termo_do_contrato`.
+
 ## O contrato que só veio em aditivo
 
 Desde 16/12/2026 o contrato que a fonte só cita em aditivo conta como contrato ativo. Palavras do Ramon, 16/12/2026:
