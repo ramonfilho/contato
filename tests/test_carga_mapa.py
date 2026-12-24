@@ -620,6 +620,13 @@ def test_a_lista_vazia_que_o_portal_nao_prova_so_fecha_o_dia_com_duas_chamadas_s
     assert arm.ler_json(armazem, CHAVE_RESERVA)["fechados"] == {"2026-11-13": "2026-11-14T08:20:00"}
 
 
+def test_a_lista_vazia_que_aguarda_a_segunda_olhada_nao_vira_erro_das_10h(tmp_path):
+    # Numa manhã com o Portal a 27 s por página, como a de 10/12/2026, a primeira olhada nas listas pequenas sai depois das 10h.
+    resultado, manha = _chamada_da_reserva(FonteFalsa([]), arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria(), "2026-11-14T10:40:00")
+    assert laco.falha_da_reserva(resultado) is None and manha["fim"] is False
+    assert manha["faltam"][0]["motivo"].startswith("a lista veio vazia sem prova")
+
+
 def test_chamada_da_noite_que_acha_a_lista_vazia_nao_vira_erro_e_a_da_manha_le_o_que_chegou_depois(tmp_path):
     # O caso de 23/12/2026: a compra lida às 16:20 mudou de modalidade no mesmo dia e saiu da lista, que veio vazia às
     # 18:20, às 20:20 e às 22:20. As quatro compras seguintes só apareceram de madrugada.
@@ -976,6 +983,20 @@ def test_o_dia_que_a_versao_anterior_fechou_sem_contar_volta_sozinho_depois_dos_
         assert all(conta["faltam"] == 0 and conta["no_portal"] == 120 for conta in guardado["contas"].values())
     antes = len(fonte.urls)
     assert all(m["nada_a_fazer"] for m in chamada("2026-11-14T06:40:00")["modalidades"]) and len(fonte.urls) == antes
+
+
+def test_o_dia_antigo_no_meio_da_primeira_passada_nao_vira_erro_das_10h_e_o_que_termina_com_falta_vira(tmp_path):
+    fonte, armazem = FonteQueRepete(compras_do_dia("2026-11-12", 230), pagina=3, vezes=99), arm.ArmazemPasta(tmp_path)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {"2026-11-12": "2026-11-13T06:01:00",
+                                                                        "2026-11-13": "2026-11-14T06:01:00"}})
+    guardado = arm.ler_json(armazem, CHAVE_RESERVA)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {**guardado, "contas": {"2026-11-13": {"passadas": 1, "faltam": 0}}})
+    resultado, _ = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T10:20:00",
+                                       tem_tempo=lambda: len(fonte.urls) < 3)
+    assert laco.falha_da_reserva(resultado) is None
+    assert [d["motivo"] for m in resultado["modalidades"] for d in m["faltam"]] == ["a passada parou na pagina 3 de 5"]
+    resultado, _ = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T10:40:00")
+    assert "o dia 20261112 segue aberto na modalidade 8, com 1 compras sem ler" in laco.falha_da_reserva(resultado)
 
 
 def test_o_dia_fechado_sem_conta_pedido_a_mao_e_lido_de_novo(tmp_path):

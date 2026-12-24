@@ -1415,7 +1415,8 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
         for data in pendentes:
             if sem_conta and not (tem_tempo() and cfg.paginas_max > resumo["paginas"]):
                 break  # o dia que nem começou continua fechado, e a chamada seguinte o lê
-            estado["fechados"].pop(data.isoformat(), None)
+            if fechou := estado["fechados"].pop(data.isoformat(), None):  # fechado sem conta: volta a ficar aberto e é contado
+                estado["contas"][data.isoformat()] = {"passadas": 0, "fechou_sem_conta": fechou}
             r = le(cfg, modalidade, data, estado, chave_e, cliente, armazem, publicador, agora, tem_tempo, registrar, resumo, banco)
             resumo["dias"].append(r)
             if le is _adiantar_dia and not hoje:
@@ -1423,6 +1424,11 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
             if not r["fim"]:
                 resumo["faltam"].append({"dia": r["dia"], "pagina": r["pagina"], "total_paginas": r["total_paginas"],
                                          "faltam": r.get("faltam"), "motivo": r["erro"] or r["motivo"] or "a leitura parou pelo tempo"})
+                conta = estado["contas"].get(data.isoformat()) or {}
+                # Dois dias abertos podem esperar sem virar erro: o que veio vazio e aguarda a segunda olhada, porque nele nada se
+                # sabe que falte, e o antigo, fechado sem conta, que ainda está na primeira passada.
+                if not r["erro"] and (conta.get("vazia_em") or conta.get("fechou_sem_conta") and not conta["passadas"]):
+                    resumo["faltam"][-1]["espera"] = True
     finally:
         estado.pop("ocupada_ate", None)
         arm.gravar_json(armazem, chave_e, estado)
@@ -1493,14 +1499,14 @@ def falha_da_reserva(resultado: dict) -> str | None:
 
     Vira erro o dia em que a leitura tentou e não andou nada (o Portal fora ou sem página nova), o evento que o barramento
     recusou, o dia que saiu da janela sem fechar e, das HORA_DA_COBRANCA em diante, todo dia que segue aberto, com quantas
-    compras faltam e o motivo. É por esse erro que a conferência dos agendados das 12:10 sabe que ficou coisa sem ler."""
+    compras faltam e o motivo, menos o que pode esperar (_reconciliar_modalidade). É por esse erro que a conferência dos agendados das 12:10 sabe que ficou coisa sem ler."""
     partes: list[str] = []
     for resumo in resultado["modalidades"]:
         if resumo.get("sem_avanco"):
             motivos = ". ".join(f"{d['dia']}: {d['erro']}" for d in resumo["dias"] if d["dia"] in resumo["sem_avanco"])
             partes.append(f"reserva sem avanco na modalidade {resumo['modalidade']}: {motivos}")
         for aberto in resumo["faltam"] if resumo.get("cobra") else []:
-            if aberto["dia"] not in resumo["sem_avanco"]:
+            if aberto["dia"] not in resumo["sem_avanco"] and not aberto.get("espera"):
                 quantas = f", com {aberto['faltam']} compras sem ler" if aberto["faltam"] else ""
                 partes.append(f"o dia {aberto['dia']} segue aberto na modalidade {resumo['modalidade']}{quantas}: {aberto['motivo']}")
         if resumo.get("abandonados"):
