@@ -31,6 +31,18 @@ variable "busca_de_fora_le_20" {
   default     = true
 }
 
+variable "busca_de_fora_le_30" {
+  description = "O modelo lê as 30 primeiras compras da busca em outros órgãos, para a de maior nota chegar a ele mesmo sendo de fora de Minas. Desligada até o julgamento cego dizer qual forma liga (Decisão 218, 23/12/2026)."
+  type        = bool
+  default     = false
+}
+
+variable "busca_de_fora_reserva_8" {
+  description = "Das compras que o modelo lê na busca em outros órgãos, 8 são as de maior nota de qualquer estado, e o resto segue a ordem da busca, com Minas na frente. Desligada até o julgamento cego dizer qual forma liga (Decisão 218, 23/12/2026)."
+  type        = bool
+  default     = false
+}
+
 variable "toque_do_edital_de_fora_ligado" {
   description = "Cria um relógio que chama a função a cada 5 minutos, para a primeira busca não esperar a partida fria. Desligado, o relógio não existe. Ligado pela Decisão 164 (23/12/2026)."
   type        = bool
@@ -118,6 +130,8 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
       CONTATO_ENTREGA_FUNCAO_DA_BUSCA = var.funcao_banco
       CONTATO_ENTREGA_BALDE           = aws_s3_bucket.dados.bucket
       CONTATO_ENTREGA_LE_20           = var.busca_de_fora_le_20 ? "1" : "0"
+      CONTATO_ENTREGA_LE_30           = var.busca_de_fora_le_30 ? "1" : "0"
+      CONTATO_ENTREGA_RESERVA_8       = var.busca_de_fora_reserva_8 ? "1" : "0"
       # com o balde a busca lê o arquivo, e vazio ela volta a perguntar à função do banco
       CONTATO_ENTREGA_BALDE_DO_INDICE = var.busca_de_fora_no_arquivo ? aws_s3_bucket.dados.bucket : ""
       # o nome do parâmetro da chave do juiz, nunca o valor

@@ -197,6 +197,34 @@ def test_o_modelo_le_20_no_ar_e_10_com_a_chave_desligada(monkeypatch):
     assert re.search(entrega.VARIAVEL_LE_20 + r'\s*=\s*var\.busca_de_fora_le_20 \? "1" : "0"', tf)
 
 
+def test_no_ar_o_modelo_responde_3_vezes_e_vale_a_maioria(monkeypatch):
+    """Decisão 218 (23/12/2026). Sem um julgar de fora, a função usa o voto, com a pergunta de duas respostas."""
+    pedidos = []
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo: pedidos.append(corpo["system"]) or {
+        "stop_reason": "end_turn", "content": [{"type": "text", "text": "É a mesma coisa.\n2"}], "usage": {"input_tokens": 1000, "output_tokens": 50}})
+    r = entrega.sugerir(OBJETO, buscar=lambda o, registro: [compra(n) for n in range(1, 6)])
+    assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"][:2] == [compra(2)["chave"]] * 2 and set(pedidos) == {juiz.SISTEMA}
+    assert r["custo_do_modelo_usd"] == pytest.approx(3 * (1000 * 0.10 + 50 * 0.50) / 1e6)
+
+
+def test_as_duas_formas_de_a_maior_nota_chegar_ao_modelo_nascem_desligadas(monkeypatch):
+    """Decisão 218: ler 30, ou separar 8 dos 20 lugares para as de maior nota de qualquer estado. Nas duas Minas segue na frente (Decisão 17)."""
+    lista = [compra(n, semelhanca=0.4) for n in range(1, 21)] + [compra(n, uf="SP", semelhanca=0.3 + n / 100) for n in range(21, 41)]
+    lidas = lambda compras=lista: [numero_de(c) for c in entrega.as_que_o_modelo_le(compras)]  # noqa: E731
+    monkeypatch.setenv(entrega.VARIAVEL_LE_20, "1")
+    assert lidas() == list(range(1, 21))
+    monkeypatch.setenv(entrega.VARIAVEL_LE_30, "1")
+    assert lidas() == list(range(1, 31))
+    monkeypatch.setenv(entrega.VARIAVEL_LE_30, "0")
+    monkeypatch.setenv(entrega.VARIAVEL_RESERVA, "1")
+    assert lidas() == [*range(1, 13), *range(33, 41)]            # as 12 primeiras de Minas, e as 8 de maior nota
+    assert lidas(lista[:20]) == list(range(1, 21)) and lidas(lista[:5]) == [1, 2, 3, 4, 5]
+    tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    for nome, variavel in (("busca_de_fora_le_30", entrega.VARIAVEL_LE_30), ("busca_de_fora_reserva_8", entrega.VARIAVEL_RESERVA)):
+        assert re.search(rf'variable "{nome}" \{{[^}}]*default\s*=\s*false', tf) and re.search(rf'{variavel}\s*=\s*var\.{nome} \? "1" : "0"', tf)
+
+
 def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):
     """Decisão 17 (19/12/2026): a busca entrega Minas primeiro, e ler mais só acrescenta compras no fim da lista. A de fora só entra
     depois de acabarem as de Minas. A ordem das que têm edital (Decisão 203) vem depois, dentro das que entraram."""
