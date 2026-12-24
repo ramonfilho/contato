@@ -19,7 +19,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from contato import db
-from contato.cpf_no_texto import OCULTO, cpf_com_bolinhas, sem_cpf
+from contato.cpf_no_texto import FOLGA, OCULTO, cpf_com_bolinhas, sem_cpf
 
 MAXIMO_DE_NUMEROS = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
 MAXIMO_DO_NUMERO = 200
@@ -105,11 +105,21 @@ def _trecho_guardado_sem_cpf(trecho: str, numero: str) -> tuple[str, bool]:
     if sem_cpf(numero) != numero or len(o_numero.findall(limpo)) != len(o_numero.findall(trecho)):
         return _bolinhas(limpo), True
     comeco, fim = re.match(_PEDACO_DE_CPF, limpo).end(), re.search(_PEDACO_DE_CPF + "$", limpo).start()
-    lugares = [m.span() for m in o_numero.finditer(limpo)]
-    if lugares:
-        a, b = min(lugares, key=lambda l: abs(l[0] + l[1] - len(limpo)))   # o número em dúvida é o do meio do trecho
-        comeco, fim = min(comeco, a), max(fim, b)
-    return _bolinhas(limpo[:comeco]) + limpo[comeco:max(comeco, fim)] + _bolinhas(limpo[max(comeco, fim):]), False
+    a, b = min((m.span() for m in o_numero.finditer(limpo)), key=lambda l: abs(l[0] + l[1] - len(limpo)), default=(0, 0))
+    # a faixa da ponta some inteira, menos o número: na borda da página, o igual a ele que está no meio pode ser um pedaço do CPF
+    return "".join("•" if ch.isdigit() and (k < comeco or k >= fim) and not a <= k < b else ch for k, ch in enumerate(limpo)), False
+
+
+def _cpf_com_a_segunda(texto: str, n: dict) -> list[tuple[int, int]]:
+    """Os pedaços do texto que formam um CPF quando a segunda leitura entra no lugar da primeira ("111.222.33 - 96" com a segunda
+    "111.222.333"), para o CPF não ser deduzido das duas. Lista vazia quando não formam."""
+    antes, depois = texto[max(0, n["inicio"] - FOLGA):n["inicio"]], texto[n["fim"]:n["fim"] + FOLGA]
+    junto = cpf_com_bolinhas(antes + n["segunda"] + depois)
+    if junto[len(antes):len(antes) + len(n["segunda"])] == n["segunda"]:
+        return []
+    cauda = len(antes) + len(n["segunda"])
+    return [(n["inicio"], n["fim"]), *((n["inicio"] - len(antes) + k, n["inicio"] - len(antes) + k + 1) for k, ch in enumerate(antes) if junto[k] != ch),
+            *((n["fim"] + k, n["fim"] + k + 1) for k, ch in enumerate(depois) if junto[cauda + k] != ch)]
 
 
 def com_trecho(conferencia: dict, texto: str) -> list[dict]:
@@ -120,17 +130,21 @@ def com_trecho(conferencia: dict, texto: str) -> list[dict]:
     CPF, ou o número é parte de um, as duas somem e o lugar dele no trecho também vira bolinhas."""
     limites = {p["pagina"]: (p["inicio"], p["fim"]) for p in conferencia["paginas_conferidas"]}
     limpo = cpf_com_bolinhas(texto)   # as bolinhas guardam o tamanho do texto, e as posições continuam valendo
-    escondidos = set()
-    for i, n in enumerate(conferencia["numeros"]):
-        if n["inicio"] is not None and (limpo[n["inicio"]:n["fim"]] != n["primeira"]
-                                        or any(sem_cpf(n[c]) != n[c] for c in ("primeira", "segunda"))):
-            escondidos.add(i)
+    lugares = []
+    for n in conferencia["numeros"]:
+        if n["inicio"] is not None:
+            if any(sem_cpf(n[c]) != n[c] for c in ("primeira", "segunda")):
+                lugares.append((n["inicio"], n["fim"]))
+            if n["segunda"] is not None:
+                lugares += _cpf_com_a_segunda(texto, n)
     pedacos, ate = [], 0   # numa passada só: o texto pode ter mais de um milhão de caracteres
-    for inicio, fim in sorted((conferencia["numeros"][i]["inicio"], conferencia["numeros"][i]["fim"]) for i in escondidos):
-        if inicio >= ate:
+    for inicio, fim in sorted(lugares):
+        if fim > ate:
+            inicio = max(inicio, ate)
             pedacos += [limpo[ate:inicio], _bolinhas(limpo[inicio:fim])]
             ate = fim
     limpo = "".join([*pedacos, limpo[ate:]])
+    escondidos = {i for i, n in enumerate(conferencia["numeros"]) if n["inicio"] is not None and limpo[n["inicio"]:n["fim"]] != n["primeira"]}
     saida = []
     for i, n in enumerate(conferencia["numeros"]):
         trecho, esconde = n["trecho"], i in escondidos

@@ -125,6 +125,36 @@ def test_o_numero_encostado_no_do_corte_continua_no_trecho():
 
 
 @pytest.mark.parametrize("cpf", FORMAS)
+@pytest.mark.parametrize("numero", ["9", "09", "123", "456", "789", "3", "1"])
+def test_o_numero_igual_a_um_pedaco_do_cpf_na_borda_da_pagina_nao_o_mostra(cpf, numero):
+    for longe in range(0, 60):
+        for segunda in (f"Joana CPF {cpf} " + "x" * longe + f" {numero}", f"{numero} " + "x" * longe + f" CPF {cpf} Joana"):
+            for achado in conferencia_dos_numeros.divergencias("nada", segunda):
+                [n] = numeros_em_duvida.com_trecho(_conferencia("nada", [achado]), "nada")
+                if n["segunda"] == numero:      # à vista só o próprio número, no lugar dele ou no pedaço igual a ele
+                    assert set(re.findall(r"\d+", n["trecho"])) <= {numero}, (longe, n)
+
+
+@pytest.mark.parametrize("primeira, resto, segunda", [("123.456.78", " - 09", "123.456.789"), ("23.456.789", "-09", "123.456.789"),
+                                                      ("123.456.78", " 09", "123.456.789"), ("456.780", " 09", "456.789")])
+def test_o_cpf_que_se_deduz_das_duas_leituras_nao_sai(primeira, resto, segunda):
+    texto = "Joana, CPF " + ("123." if segunda == "456.789" else "") + primeira + resto + ", assina"
+    i, j = texto.index(primeira), texto.index("09")
+    lidos = numeros_em_duvida.com_trecho(_conferencia(texto, [
+        {"primeira": primeira, "segunda": segunda, "inicio": i, "fim": i + len(primeira), "trecho": None},
+        {"primeira": "09", "segunda": None, "inicio": j, "fim": j + 2, "trecho": None}]), texto)
+    assert [(n["primeira"], n["segunda"]) for n in lidos] == [(OCULTO, OCULTO), (OCULTO, None)]
+    assert all(_digitos(n["trecho"]) == "" and "Joana" in n["trecho"] for n in lidos)
+
+
+def test_o_valor_em_reais_lido_diferente_continua_a_vista():
+    texto = "valor de R$ 529.982.24 em 25 parcelas"
+    [n] = numeros_em_duvida.com_trecho(_conferencia(texto, [
+        {"primeira": "529.982.24", "segunda": "529.982,24", "inicio": 12, "fim": 22, "trecho": None}]), texto)
+    assert (n["primeira"], n["segunda"], n["trecho"]) == ("529.982.24", "529.982,24", texto)
+
+
+@pytest.mark.parametrize("cpf", FORMAS)
 def test_as_leituras_que_sao_cpf_ou_parte_dele_somem(cpf):
     so_digitos = _digitos(cpf)
     errado = so_digitos[:4] + str((int(so_digitos[4]) + 1) % 10) + so_digitos[5:]      # a outra leitura errou um algarismo
