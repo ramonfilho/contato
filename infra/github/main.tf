@@ -230,13 +230,15 @@ locals {
       },
       # O piloto de compras (18/12/2026, carga_mapa/terraform/compras_funcoes.tf): o workflow chama a migração do banco
       # compras-piloto (com o dono) e a função do banco do piloto (a prova de uma gravação e uma leitura, com o usuário
-      # restrito). Só essas duas. O papel já troca o código delas pela regra FuncoesDaCarga, então chamar não dá a ele
-      # nada que a troca do código não desse.
+      # restrito). Desde 24/12/2026 ele chama também a cópia noturna, só com o toque que acorda as cópias das funções que a
+      # publicação acabou de trocar (contato/copias_do_sentido.py). Só essas três. O papel já troca o código delas pela regra
+      # FuncoesDaCarga, então chamar não dá a ele nada que a troca do código não desse.
       {
         Sid = "ChamaAsFuncoesDoBancoDoPiloto", Effect = "Allow", Action = "lambda:InvokeFunction",
         Resource = [
           "arn:aws:lambda:${local.rc}:function:${var.prefixo}-compras-migracao",
           "arn:aws:lambda:${local.rc}:function:${var.prefixo}-compras-banco",
+          "arn:aws:lambda:${local.rc}:function:${var.prefixo}-compras-copia",
         ]
       },
       # O endereço da tela do piloto (passo 5): a função carga-mapa-compras-tela ganha o endereço próprio da Lambda

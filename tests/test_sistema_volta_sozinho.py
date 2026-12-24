@@ -38,6 +38,13 @@ def test_a_leitura_que_cai_volta_sozinha_para_o_mesmo_endereco(fora):
     assert '<noscript><meta http-equiv="refresh"' in r["body"]
 
 
+def test_a_pagina_que_volta_nao_pergunta_pela_busca_inteira(fora):
+    """O clique em Compras parecidas pede lista=1. A pergunta de 3 em 3 segundos vai ao endereço comum, que não busca nada."""
+    r = tela.handler({**pedido("/compras-parecidas", sessao=fora), "rawQueryString": "processo=5&lista=1"})
+    b = _bloco(r["body"])
+    assert r["statusCode"] == 503 and b["volta"] == b["verifica"] == f"{BASE}/compras-parecidas?processo=5"
+
+
 @pytest.mark.parametrize(("rota", "campos", "volta", "verifica", "envio"), [
     ("/pedido", {}, "/processos", "/processos", True), ("/usuarios", {}, "/usuarios", "/usuarios", True),
     ("/compras-parecidas", {"processo": "5", "tipo": "edital", "forma": "<x>", "acao": "escolher"}, "/compras-parecidas?processo=5&amp;tipo=edital",
