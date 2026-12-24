@@ -110,7 +110,8 @@ class FonteIndisponivel(RuntimeError):
 
 
 class Fonte:
-    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco.
+    """Quem responde às três operações. `chamar(op, argumentos)` devolve o resultado da operação da função do banco. A operação que tem prazo
+    próprio manda também `leitura_s`, quantos segundos a tela espera a resposta.
     Com `guardar_cascata_segundos` maior que zero, a cascata de cada usuário (a lista das secretarias, os sistemas) fica em memória
     esse tempo, e o login já a traz junto (uma chamada ao banco em vez de duas). Quem grava algo que muda a cascata chama
     `esquecer_cascata`."""
@@ -189,11 +190,20 @@ class Fonte:
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
                      so_palavras: bool = False) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
-        vetor de sentido: é o último pedido da página, quando os anteriores caíram."""
+        vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s."""
         from contato import tela_compras_parecidas
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas,
                                              vetor=(lambda _: (None, {})) if so_palavras else vetor_do_pedido,
-                                             secretaria=secretaria, forma=forma)
+                                             secretaria=secretaria, forma=forma,
+                                             **({"prazo_s": tela_compras_parecidas.PRAZO_SO_PALAVRAS_S} if so_palavras else {}))
+
+    def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
+        """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
+        A página só abre depois desta leitura, e por isso ela tem prazo curto: a que passa dele vira FonteIndisponivel, e a página abre buscando."""
+        from contato import tela_compras_parecidas
+        return self._chamar("compras_para_escolher.mostradas", {"usuario_id": usuario_id, "processo_id": processo_id, "tipo": tipo,
+                                                                **({"secretaria": secretaria} if secretaria else {}), **({"forma": forma} if forma else {})},
+                            leitura_s=tela_compras_parecidas.PRAZO_DA_TROCA_S)
 
     def gravar_escolha(self, usuario_id: int, processo_id: int, dados: dict) -> dict:
         return self._chamar("compras_para_escolher.escolher", {"usuario_id": usuario_id, "processo_id": processo_id, **dados})
@@ -223,9 +233,9 @@ class Fonte:
 
 
 def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: float = CASCATA_SEGUNDOS) -> Fonte:
-    def chamar(op: str, argumentos: dict) -> Any:
+    def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:
-            dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api)
+            dados = nuvem.invocar(funcao, {"op": op, **argumentos}, api=api, **({"leitura_s": leitura_s} if leitura_s is not None else {}))
         except nuvem.NuvemErro as erro:
             raise FonteIndisponivel(str(erro)) from None
         if not isinstance(dados, dict) or dados.get("ok") is not True:
@@ -249,7 +259,7 @@ def fonte_direta(con: Any) -> Fonte:
     """A mesma fonte, chamando a operação no banco de uma conexão aberta (para teste e para o ensaio local)."""
     from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
 
-    return Fonte(lambda op, argumentos: compras_banco.executar(con, op, argumentos))
+    return Fonte(lambda op, argumentos, leitura_s=None: compras_banco.executar(con, op, argumentos))
 
 
 # ---------------------------------------------------------------------------------------------------------

@@ -207,6 +207,10 @@ def test_no_ar_o_modelo_responde_3_vezes_e_vale_a_maioria(monkeypatch):
     monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: pedidos.append(corpo["system"]) or tempos.add((tempo, corpo["max_tokens"])) or {
         "stop_reason": "end_turn", "content": [{"type": "text", "text": "É a mesma coisa.\n2"}], "usage": {"input_tokens": 1000, "output_tokens": 50}})
     r = entrega.sugerir(OBJETO, buscar=lambda o, registro: [compra(n) for n in range(1, 6)])
+    # a terceira pergunta não é esperada pela função. Aqui ela é, senão cai na conta do teste seguinte
+    limite = time.monotonic() + 5
+    while len(pedidos) < 3 and time.monotonic() < limite:
+        time.sleep(0.01)
     assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"][:2] == [compra(2)["chave"]] * 2 and set(pedidos) == {juiz.SISTEMA}
     # a mais longa com 30 compras levou 8,4 s (estimado do Mac), e o prazo do pedido acaba antes de a página parar de esperar
     assert tempos == {(entrega.TEMPO_DO_MODELO_S, entrega.MAX_TOKENS_DE_FORA)} and 1.5 * 8.4 < entrega.TEMPO_DO_MODELO_S and 1.4 * 2080 <= entrega.MAX_TOKENS_DE_FORA

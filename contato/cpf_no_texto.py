@@ -9,6 +9,10 @@ O que acontece:
 - nome_sem_cpf, para o nome: o número sai, com a palavra CPF que vier antes. Aqui os dígitos verificadores não contam: na amostra de
   23/12/2026 (1% dos contratos do país), todo número de 11 algarismos em nome vinha logo depois do nome de uma pessoa, até os digitados errado.
 - cpf_com_bolinhas, para o trecho do edital na tela: a regra do objeto, sem mudar o tamanho do texto. O texto guardado não muda.
+- cpf_mal_lido_com_bolinhas, para o texto de página escaneada: a de cima e mais o CPF que a leitura de imagem errou. Some o número logo depois da
+  palavra CPF (mesmo com algarismo a menos ou letra no meio), o de 10 a 12 algarismos colado ao nome na assinatura digital ("JOANA:123...") e
+  o que tem a forma de CPF com um algarismo a menos ou uma letra no fim. O CNPJ, a data e o número de lei depois da palavra CPF ficam,
+  e também o telefone e o processo escritos depois de dois-pontos.
 - nomes_limpos, para as consultas: os nomes da tabela que mudam, para a busca e a ordem usarem o nome já limpo.
 Saída: o texto sem o CPF. O CNPJ e o começo de CNPJ que abre o nome do microempreendedor ficam.
 Quem usa: a aba de fornecedores, a busca geral, as compras parecidas, a base de leitura, o processo e as leituras por página.
@@ -55,6 +59,56 @@ def cpf_com_bolinhas(texto: str) -> str:
     """A mesma regra do objeto, com cada algarismo do CPF trocado por uma bolinha. O tamanho do texto não muda, e por isso o lugar da palavra em
     destaque e o corte do trecho continuam valendo."""
     return _NO_OBJETO.sub(lambda m: re.sub(r"\d", "•", m.group()) if _e_cpf(m.group()) else m.group(), texto)
+
+
+# a palavra CPF, também como a leitura de imagem a erra (CPE, GPF), e o que pode vir entre ela e o número
+_ROTULO = re.compile(r"(?<![^\W\d_])(?:[Cc]\.?\s?[Pp]\.?\s?[Ff]|[CG]P[FE])(?![^\W\d_])")
+_ENTRE_ROTULO_E_NUMERO = re.compile(r"(?:[^\w\n]|_|\b(?:n\.?[ºo°]?|º|sob|o|a|do|da|de|MF|CNPJ|RG|n[uú]mero|inscrit[oa])\b){0,30}", re.IGNORECASE)
+_SUJEIRA = re.compile(r"(?:[\W_]{0,6}[^\W\d_]{1,4}){0,2}[\W_]{0,6}(?=\d{3})")   # palavra curta mal lida ou linha nova: só vale antes de três algarismos
+_NAO_E_CPF = re.compile(r"\d{2}\.?\d{3}\.?\d{3}\s?/|\d{14}|\d{2}/\d{2}/\d{2}|\d{1,2}\.\d{3}/\d{2}"
+                        r"|\d{1,4}/(?:19|20)\d{2}(?![\d./\-]|\s?\d)")   # CNPJ, data, número de lei e número com o ano
+_SEPARADOR_MAL_LIDO = re.compile(r"[\W_]{0,4}(?:[^\W\d_](?![^\W\d_]))?[\W_]{0,3}(?=\d)")
+_ASSINATURA = re.compile(r"([^\W\d_]+):(\d{10,12})(?!\d)")   # sem espaço depois dos dois-pontos, como o certificado digital escreve
+_NAO_E_NOME = frozenset("tel telefone telefones fone fax cel celular whatsapp zap contato processo protocolo sei contrato edital nota empenho pedido "
+                        "codigo código numero número conta agencia agência matricula matrícula id nire cep cnpj inscricao inscrição".split())
+_FORMA_MAL_LIDA = re.compile(r"(?<![\d.,])(?:\d{3}[.,]\s?\d{3}[.,]\s?\d{2,3}|\d{2}[.,]\d{3}[.,]\d{3}|\d{3}[.,]\d{2}[.,]\d{3})"
+                             r"\s?[\-\u2010-\u2015]\s?[\dOoIlSsBZ%]{1,2}(?!\w)")
+
+
+def _fim_do_numero(texto: str, comeco: int) -> int:
+    """Onde acaba o CPF mal lido que começa em `comeco`: até 11 algarismos, com até uma letra solta entre eles. Menos de três não é CPF."""
+    fim, algarismos = comeco, 0
+    while fim < len(texto):
+        grupo = re.compile(r"\d+").match(texto, fim)
+        algarismos, fim = algarismos + len(grupo.group()), grupo.end()
+        entre = _SEPARADOR_MAL_LIDO.match(texto, fim)
+        if algarismos >= 11 or not entre or (algarismos >= 9 and "\n" in entre.group()) or "\n\n" in entre.group():
+            break
+        fim = entre.end()
+    return fim if algarismos >= 3 else comeco
+
+
+def cpf_mal_lido_com_bolinhas(texto: str) -> str:
+    """cpf_com_bolinhas e mais o CPF que a leitura de imagem errou. O tamanho do texto também não muda."""
+    # os CPFs certos são achados no texto original: a regra do mal lido, ao esconder um pedaço deles, deixaria o resto à vista
+    lugares = [m.span() for m in _NO_OBJETO.finditer(texto) if _e_cpf(m.group())]
+    lugares += [m.span() for m in _FORMA_MAL_LIDA.finditer(texto)]
+    lugares += [m.span(2) for m in _ASSINATURA.finditer(texto) if m.group(1).lower() not in _NAO_E_NOME]
+    for rotulo in _ROTULO.finditer(texto):
+        entre = _ENTRE_ROTULO_E_NUMERO.match(texto, rotulo.end())
+        comeco = entre.end()
+        if not texto[comeco:comeco + 1].isdigit():
+            sujeira = _SUJEIRA.match(texto, rotulo.end())
+            comeco = sujeira.end() if sujeira else len(texto)
+        if comeco < len(texto) and not _NAO_E_CPF.match(texto, comeco):
+            lugares.append((comeco, _fim_do_numero(texto, comeco)))
+    pedacos, ate = [], 0
+    for inicio, fim in sorted(lugares):
+        if fim > ate:
+            inicio = max(inicio, ate)
+            pedacos += [texto[ate:inicio], re.sub(r"\d", "•", texto[inicio:fim])]
+            ate = fim
+    return cpf_com_bolinhas("".join([*pedacos, texto[ate:]]))
 
 
 def nome_sem_cpf(nome: Any) -> Any:
