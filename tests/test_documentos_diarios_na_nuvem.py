@@ -38,6 +38,7 @@ from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, SEM_LIMITE
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, arquivo, chave, compra, sem_espera
 from tests.test_qualidade_do_texto import CID, DE_PONTA_CABECA, TYPE3
+from tests.test_referencia_ao_plano import _zip, pdf_de_paginas
 
 RAIZ = Path(__file__).resolve().parents[1]
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -670,7 +671,11 @@ class Programas:
         return subprocess.CompletedProcess(comando, 0, saida, "")
 
     def leituras(self) -> int:
-        return sum(c[0] == "tesseract" for c in self.comandos)
+        """As da primeira leitura. A segunda, a dos números, é a única que informa a resolução."""
+        return sum(c[0] == "tesseract" and "--dpi" not in c for c in self.comandos)
+
+    def segundas_leituras(self) -> int:
+        return sum(c[0] == "tesseract" and "--dpi" in c for c in self.comandos)
 
 
 def nada():
@@ -690,6 +695,30 @@ def test_a_pagina_que_nao_fica_legivel_em_giro_nenhum_fica_com_a_mais_legivel(tm
     programas = Programas([DE_PONTA_CABECA])
     texto, giros = li.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, programas)
     assert giros == 3 and q.legibilidade(texto) < q.LEGIBILIDADE_DO_GIRO
+
+
+def _com_nota(centesimos: int, marca: str) -> str:
+    """Um texto de 95 palavras com a legibilidade pedida, em centésimos, e uma marca que diz qual leitura é."""
+    return " ".join(["de"] * centesimos + [marca] * (95 - centesimos))
+
+
+@pytest.mark.parametrize("notas, fica, giros_tentados", [
+    ((23, 10, 26, 10), "empe", 3),        # o caso das duas páginas reais: em pé 0,232, a 90 graus 0,259. O ganho de 0,03 não troca
+    ((20, 23, 10, 23), "empe", 3),        # dois ganhos de 0,03 também não: a conta sai sempre da leitura em pé
+    ((10, 13, 15, 12), "noventa", 3),     # ganho de 0,05, mesmo abaixo de 0,25: troca
+    ((10, 15, 16, 17), "duzentos", 3),    # entre as giradas que passam, fica a mais legível
+    ((22, 24, 30, 10), "noventa", 2),     # a de 180 não alcança o ganho, a de 90 alcança e encerra
+])
+def test_a_leitura_girada_so_troca_a_em_pe_com_ganho_de_4_centesimos(tmp_path, notas, fica, giros_tentados):
+    leituras = iter([_com_nota(n, m) for n, m in zip(notas, ("empe", "oitenta", "noventa", "duzentos"))])
+    programas = Programas([BOM])
+
+    def roda(comando):
+        saida = programas(comando)
+        return subprocess.CompletedProcess(comando, 0, next(leituras), "") if comando[0] == "tesseract" else saida
+
+    texto, giros = li.ocr_da_pagina(tmp_path / "a.pdf", 1, tmp_path, roda)
+    assert fica in texto.split() and giros == giros_tentados
 
 
 def test_o_pdf_com_texto_vai_pelo_pdftotext_e_so_a_pagina_ruim_vai_ao_ocr(tmp_path):
@@ -867,6 +896,54 @@ def test_a_rodada_le_a_fila_grava_o_texto_conclui_e_solta_a_trava(con, pedir):
     assert pedir("trava_do_leitor.pegar", {"nome": li.NOME_DA_TRAVA, "dono": "outro", "segundos": 60})["pegou"] is True
 
 
+CHAVE_DE_TESTE = "TESTE-" + chave(1).replace("/", "-")
+TABELAS_DA_COMPRA = {"compra_publicada_do_orgao": "chave_origem", "leitura_de_documentos_da_compra": "chave_compra",
+                     "documento_da_compra": "chave_compra", "leitura_de_imagem_do_documento": "chave_compra",
+                     "texto_do_documento_da_compra": "chave_compra", "parte_do_documento_da_compra": "chave_compra",
+                     "parte_do_documento_da_compra_substituida": "chave_compra"}
+
+
+def linhas_da_compra(con, de_teste: bool) -> dict[str, list[tuple]]:
+    """Tudo o que as tabelas da compra guardam, linha por linha, só das compras de teste ou só das reais."""
+    return {t: [tuple(l) for l in con.execute(f"SELECT * FROM {t} WHERE starts_with({c}, 'TESTE-') = %s ORDER BY 1, 2", (de_teste,)).fetchall()]
+            for t, c in TABELAS_DA_COMPRA.items()}
+
+
+def test_a_compra_de_teste_le_o_arquivo_real_que_ela_aponta_e_a_limpeza_leva_tudo(con, pedir):
+    # a compra real 2 e a de teste, que aponta a real 1, estão na fila da mesma rodada
+    documento(con, 2, 1, situacao="escaneado")
+    assert pedir("dado_de_teste.gravar_compra", {"chave_origem": CHAVE_DE_TESTE})["gravada"] is True
+    pedir("documentos_da_compra.gravar", {"chave_compra": CHAVE_DE_TESTE, "atualizada_no_portal_em": None, "arquivos_na_lista": 1,
+                                          "completa": True, "arquivos": [{"sequencial_documento": 3, "tipo_id": 4, "situacao": "escaneado"}]})
+    baixados = []
+
+    def buscar(url, maximo):
+        baixados.append(url)
+        return 200, b"%PDF-1.4 escaneado", False
+
+    edital = "1. DO OBJETO\n" + BOM + "\n2. DO PRAZO\n" + BOM
+    r = li.rodar(pedir, buscar=buscar, roda=Programas([edital]), dormir=sem_espera, relogio=Relogio(), dono="teste")
+    assert (r["lidos"], r["sem_leitor"], r["falhas"], r["falhas_depois_do_texto"], r["parou_por"]) == (2, 0, 0, 0, "fila_vazia")
+    real_2 = li.url_arquivo(CNPJ, 2026, 2, 1)
+    assert sorted(baixados) == sorted([li.url_arquivo(CNPJ, 2026, 1, 3), real_2])   # o endereço da compra real não muda
+    gravado = linhas_da_compra(con, de_teste=True)
+    assert all(len(gravado[t]) == 1 for t in list(TABELAS_DA_COMPRA)[:5]) and gravado["parte_do_documento_da_compra"]
+    saida = next(d for d in pedir("leitura_de_imagem.saidas", {})["documentos"] if d["chave_compra"] == CHAVE_DE_TESTE)
+    assert (saida["situacao"], saida["paginas_com_ocr"], saida["texto"]["metodo"]) == ("lido", 1, li.METODO_OCR)
+
+    reais = linhas_da_compra(con, de_teste=False)
+    assert pedir("dado_de_teste.apagar", {})["compra_publicada_do_orgao"] == 1
+    assert not any(linhas_da_compra(con, de_teste=True).values()), "sobrou linha da compra de teste"
+    assert linhas_da_compra(con, de_teste=False) == reais
+
+
+@pytest.mark.parametrize("ruim", ["TESTE-PROVA-9", "TESTE-18715508000131-1-1", "TESTE-18715508000131-2-1-2026", "XTESTE-18715508000131-1-1-2026",
+                                  "18715508000131-1-000001-2026", "TESTE-18715508000131-1-1/2026"])
+def test_a_chave_que_nao_aponta_compra_do_portal_continua_sem_leitor(ruim):
+    assert li.compra_no_portal(ruim) is None
+    assert li.compra_no_portal(chave(1)) == li.compra_no_portal(CHAVE_DE_TESTE) == (CNPJ, 1, 2026)
+
+
 def test_o_texto_cortado_na_leitura_de_imagem_chega_ao_banco_como_truncado(con, pedir, monkeypatch):
     # o teto da leitura de imagem no fim da página 2 de um escaneado de 4 páginas: o OCR para ali e a linha do texto diz truncado
     pagina = len(BOM.strip())
@@ -1025,11 +1102,12 @@ def test_a_leitura_de_imagem_esta_ligada_e_so_reusa_o_que_ja_existe():
     assert 'default     = "cron(30 0 * * ? *)"' in LEITURA_TF
     assert '"python", "-m", "contato.leitor_da_noite"' in LEITURA_TF
     # nada novo de rede, nada pago além do Fargate e do log, e o papel da tarefa só chama a função do banco
+    # e, desde 23/12/2026, a que repassa o pedido ao diário do TCE-MG por São Paulo (Decisão 174)
     for proibido in ('resource "aws_security_group"', "aws_nat_gateway", "aws_vpc_endpoint", 'resource "aws_ecr_repository"'):
         assert proibido not in LEITURA_TF
     assert "textract" not in LEITURA_TF.lower()
     papel = LEITURA_TF.split('data "aws_iam_policy_document" "leitura_de_imagem"')[1].split("\n}\n")[0]
-    assert papel.count('"lambda:InvokeFunction"') == 1 and "local.nome_compras_banco" in papel
+    assert papel.count('"lambda:InvokeFunction"') == 2 and "local.nome_compras_banco" in papel and "[local.arn_diario_de_minas]" in papel
     assert LEITURA_TF.count("permissions_boundary = local.teto_dos_servicos") == 1
 
 
@@ -1039,6 +1117,95 @@ def test_a_imagem_das_fontes_traz_o_tesseract_com_o_portugues_e_os_leitores_do_d
     # o catdoc vem do pacote catdoc e o bsdtar do libarchive-tools: todo programa que a leitura confere está na imagem
     assert set(li.PROGRAMAS) == {"pdfinfo", "pdftotext", "pdftoppm", "tesseract", "catdoc", "bsdtar"}
     assert "libreoffice" not in dockerfile.lower()
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 5.1- O arquivo misto: páginas de texto e páginas escaneadas no mesmo arquivo (23/12/2026)
+
+def noite(pedir, portal, roda):
+    """As duas etapas das 00:30: a leitura dos arquivos e a leitura de imagem."""
+    lida = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    return lida, li.rodar(pedir, buscar=portal, roda=roda, dormir=sem_espera, dono="prova")
+
+
+def portal_com(con, n: int, corpo: bytes) -> PortalDeDocumentos:
+    compra(con, n)
+    portal = PortalDeDocumentos()
+    portal.lista(n, arquivo(1))
+    portal.corpo(n, 1, corpo)
+    return portal
+
+
+def test_o_pdf_misto_entra_na_fila_e_so_a_pagina_escaneada_vai_ao_ocr(con, pedir):
+    corpo = pdf_de_paginas("texto", "imagem", "texto")
+    portal = portal_com(con, 1, corpo)
+    lida = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert (lida["textos_gravados"], lida["textos_recusados"], lida["para_a_leitura_de_imagem"]) == (1, 0, 1)
+    antes = linha_do_texto(con, 1)["texto"].split("\f")
+    assert (linha_da_fila(con, 1)["motivo"], linha_da_fila(con, 1)["situacao"]) == ("escaneado", "esperando") and not antes[1].strip()
+    programas = Programas(["LIDA DE NOVO", BOM, "LIDA DE NOVO"])
+    r = li.rodar(pedir, buscar=portal, roda=programas, dormir=sem_espera, dono="prova")
+    assert (r["lidos"], r["paginas"], r["paginas_com_ocr"], programas.leituras()) == (1, 3, 1, 1)
+    linha = linha_do_texto(con, 1)
+    depois = linha["texto"].split("\f")
+    assert depois[1] == BOM.strip() and [depois[0], *depois[2:]] == [antes[0], *antes[2:]]
+    assert linha["metodo"] == li.METODO_MISTO and linha_da_fila(con, 1)["situacao"] == "lido"
+    # a noite seguinte não baixa nem lê nada de novo
+    portal.urls.clear()
+    assert noite(pedir, portal, programas)[1]["documentos"] == 0 and portal.arquivos_pedidos() == []
+
+
+def test_o_zip_misto_le_so_as_paginas_escaneadas_dos_pdfs_de_dentro(con, pedir):
+    corpo = _zip(**{"a.pdf": pdf_de_paginas("imagem", "imagem"), "b.pdf": pdf_de_paginas("texto", "imagem")})
+    programas = Programas([BOM + " um", BOM + " dois"])
+    lida, r = noite(pedir, portal_com(con, 1, corpo), programas)
+    assert lida["para_a_leitura_de_imagem"] == 1 and (r["lidos"], r["paginas"], r["paginas_com_ocr"]) == (1, 4, 3)
+    paginas = linha_do_texto(con, 1)["texto"].split("\f")
+    assert [p.split()[-1] for p in (paginas[0], paginas[1], paginas[3])] == ["um", "dois", "dois"] and "palavra7" in paginas[2]
+    assert not any("a.pdf" in x or "b.pdf" in x for c in programas.comandos for x in c)
+
+
+def test_o_misto_de_fonte_quebrada_segue_pelo_caminho_do_pdftotext(tmp_path, monkeypatch):
+    monkeypatch.setattr(li.regra, "texto_do_arquivo", lambda _: li.regra.TextoLido(None, CID + "\f\f", (li.regra.PaginaSemTexto(2),)))
+    assert li.texto_do_misto(b"%PDF-1.4", tmp_path, Programas([BOM, BOM]), 100, nada) is None
+
+
+def test_o_ocr_que_nao_acha_nada_deixa_o_texto_como_estava_e_o_teto_de_paginas_vale(con, pedir, tmp_path):
+    corpo = pdf_de_paginas("texto", "imagem")
+    with pytest.raises(li.TetoDePaginas):
+        li.texto_do_misto(corpo, tmp_path, Programas(["", ""]), 0, nada)
+    portal = portal_com(con, 1, corpo)
+    leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    antes = linha_do_texto(con, 1)["texto"]
+    assert li.rodar(pedir, buscar=portal, roda=Programas(["", ""]), dormir=sem_espera, dono="prova")["lidos"] == 1
+    assert linha_do_texto(con, 1)["texto"] == antes and linha_da_fila(con, 1)["situacao"] == "lido"
+
+
+def test_a_compra_ja_gravada_com_a_pagina_vazia_entra_na_fila_quando_e_relida(con, pedir):
+    # o caso das compras lidas antes do conserto: o texto já está no banco, com a página escaneada vazia, e a releitura a põe na fila
+    portal = portal_com(con, 1, pdf_de_paginas("texto", "imagem"))
+    documento(con, 1)
+    texto_antigo(con, 1, 1, BOM + "\f\f")
+    lote = pedir(leitor.OP_PENDENTES, {"limite": 50})
+    assert lote["total_pendentes"] == 0 and linha_da_fila(con, 1) is None
+    r = collections.defaultdict(int, por_situacao={}, pendentes=[])
+    leitor._ler_compra(chave(1), {"atualizada_no_portal_em": "2026-12-01T10:00:00", "arquivos_lidos": []}, pedir, portal,
+                       leitor.Ritmo(sem_espera, lambda: 0.0), SEM_LIMITE, r)
+    assert r["para_a_leitura_de_imagem"] == 1 and linha_da_fila(con, 1)["situacao"] == "esperando"
+    # com a página já lida no texto guardado, a releitura não põe nada na fila
+    documento(con, 2)
+    completo = BOM + "\f" + BOM + "\f"
+    texto_antigo(con, 2, 1, completo)
+    g = documentos_da_compra.gravar_texto(con, chave_compra=chave(2), sequencial_documento=1, texto=completo, metodo="pdfminer", paginas_sem_texto=[2])
+    assert g["na_fila"] is False and linha_da_fila(con, 2) is None
+
+
+@pytest.mark.parametrize("ruim", ["2", [0], [True], [1.5]])
+def test_a_lista_de_paginas_sem_texto_fora_do_formato_e_recusada(con, ruim):
+    documento(con, 1)
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, "documentos_da_compra.gravar_texto",
+                               {"chave_compra": chave(1), "sequencial_documento": 1, "texto": BOM, "paginas_sem_texto": ruim})
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -1093,6 +1260,20 @@ def test_o_documento_escaneado_novo_faz_o_caminho_inteiro_ate_a_busca(con, pedir
     leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
     assert li.rodar(pedir, buscar=portal, roda=li.roda_de_verdade, dormir=sem_espera, dono="prova")["documentos"] == 0
     assert portal.arquivos_pedidos() == []
+
+
+MISTOS_REAIS = {9: [2], 107: [2], 175: [2, 3, 4]}   # as compras da Prefeitura de 2026 com páginas escaneadas no meio do texto
+
+
+@pytest.mark.skipif(not (TEM_PROGRAMAS and all(_real(CNPJ, 2026, n, 1).exists() for n in MISTOS_REAIS)),
+                    reason="os PDFs mistos ou o tesseract não estão nesta máquina")
+@pytest.mark.parametrize("n, faltavam", MISTOS_REAIS.items())
+def test_o_pdf_misto_de_verdade_recupera_as_paginas_escaneadas_na_mesma_noite(con, pedir, n, faltavam):
+    lida, r = noite(pedir, portal_com(con, n, _real(CNPJ, 2026, n, 1).read_bytes()), li.roda_de_verdade)
+    assert (lida["para_a_leitura_de_imagem"], r["lidos"], r["paginas_com_ocr"]) == (1, 1, len(faltavam))
+    linha = linha_do_texto(con, n)
+    paginas = linha["texto"].split("\f")
+    assert linha["metodo"] == li.METODO_MISTO and all(len(re.sub(r"\s", "", paginas[p - 1])) > 800 for p in faltavam)
 
 
 # ---------------------------------------------------------------------------------------------------------

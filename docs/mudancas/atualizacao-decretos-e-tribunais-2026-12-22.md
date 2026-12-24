@@ -29,3 +29,6 @@
 - A frase que dizia que decisões tinham sido lidas por gente saiu do código, dos testes, das notas e dos documentos: o rótulo
   guardado veio de regra escrita ou de modelo (Sonnet 5.5). O filtro de `decisoes.buscar` passa a se chamar
   `so_rotuladas_por_modelo`, e `decisoes.estado` conta também as sem classe e as que aguardam. Nenhum rótulo guardado mudou.
+- Em 23/12/2026, no ramo rotulos-modelo-forte-2026-12-23: 365 decisões que o Sonnet 5.5 tinha rotulado recebem o rótulo do
+  Fable 5.2 no banco do piloto (`contato/rotulos_das_decisoes.py`, migração 0043), com a origem escrita. A lista de exigências
+  não muda.

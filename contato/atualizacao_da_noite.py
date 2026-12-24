@@ -22,6 +22,9 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
   (contato/decisoes_doc_tce_mg.sonda_enderecos: etce, dadosabertos, tcjuris, www e mapjuris) e põe o código de resposta de cada um
   na nota e em decisoes.tce_mg.outros_enderecos. O Ramon descartou a leitura pelo Mac (22/12/2026, às 17:25:32: "Não. Solução online
   é o desejado aqui."), e a sonda mede qual endereço aceita a nuvem. Ela só lê a página inicial e nunca muda o aviso.
+- DIARIO_DO_TCE_MG_POR_SAO_PAULO: o ARN da função que repassa cada pedido ao diário a partir de São Paulo (contato/repasse_do_diario.py,
+  Decisão 174, 23/12/2026: "174: sim"). Vazia, o pedido sai direto do contêiner. Com ela no ar, a chave do item anterior nasce desligada, e a
+  recusa volta ao aviso e ao e-mail.
 O que acontece, nesta ordem:
 1- estado: baixa o pacote do S3 para uma pasta temporária. Na primeira vez (o objeto não existe) a pasta nasce da semente que vai na
    imagem: contato/dados/base_dos_decretos (a Lei 14.133, os 34 decretos de Contagem e o normas_por_artigo.jsonl do item 0.1.6) e
@@ -32,9 +35,13 @@ O que acontece, nesta ordem:
    em lotes de até 200 linhas que nunca partem um artigo (a gravação classifica as versões de um artigo dentro do lote). Depois, a
    operação normas.releitura recebe as normas que a varredura leu no portal (o dia vira conferida_em no catálogo, Decisão 105: "Cento e
    cinco, reler tudo.") e as normas citadas e fora da base com quem cita (Decisão 106), que ficam no banco como citadas e não guardadas.
+   De 29/12 a 31/01, uma vez por semana, lê também a página da Lei 14.133 na Câmara e avisa quando o decreto anual dos valores chega
+   (contato/valores_da_lei.py, Decisão 152). A leitura mora nesta etapa e não tem agendamento próprio.
 3- decisões: pede ao banco as chaves guardadas (decisoes.chaves) e roda o diário do TCE-MG (a janela vai da última decisão guardada, ou
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
-   As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas.
+   As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
+   da função de São Paulo, falha de rede ou falta de tempo) sai no aviso com o número e o motivo, e nada dela é gravado. O número
+   dela fica no lido_ate.json, e ela é pedida de novo toda noite, mesmo fora da janela e sem limite de noites, até ser lida.
 4- o estado volta ao S3. A parte cuja gravação no banco falhou volta ao que era antes, para a próxima noite tentar de novo.
 Saída: o relatório (dict) com decretos, decisoes, aviso (lista de textos), nota (o que não pede alarme) e segundos. Nenhuma senha ou chave entra nele.
 Robô honesto: os leitores de cada portal fazem uma requisição por vez, com 3 s entre elas, TLS ligado, e param na primeira recusa.
@@ -57,7 +64,7 @@ from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
-from contato import normas_corte
+from contato import normas_corte, repasse_do_diario, valores_da_lei
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -78,6 +85,7 @@ PASTA_DOS_DECRETOS = "decretos"
 PASTA_DAS_DECISOES = "decisoes"
 PASTA_DO_DIARIO = "tce_mg"        # dentro de decisoes/: o processos_com_ementa.json fica, o pdf/ e o txt/ da noite não sobem
 ARQUIVO_DO_LIDO_ATE = "lido_ate.json"
+EDICOES_QUE_FALTARAM = "tce_mg_edicoes_que_faltaram"      # no lido_ate.json: edição -> data (dd/mm/aaaa)
 ARQUIVO_DO_ETAG = "tcu_estado.json"
 LEITURAS_DO_TCE_MG = "leituras_tce_mg.jsonl"
 LEITURAS_DO_TCU = "tcu_leituras.jsonl"
@@ -305,6 +313,13 @@ def _resumo_do_endereco(e: dict) -> str:
     return f"{e['nome']} HTTP {e['codigo']} ({e.get('bytes', 0)} bytes{', borda F5' if e.get('borda_f5') else ''})"
 
 
+def _aviso_das_edicoes_sem_leitura(faltam: dict[int, str], textos: dict) -> str:
+    motivos = {f["edicao"]: f["erro"] for f in textos.get("falhas", [])}
+    lista = ", ".join(f"edição {e}, de {data}: {motivos.get(e, 'o tempo da etapa acabou antes do download')}" for e, data in faltam.items())
+    return (f"diário do TCE-MG: {len(faltam)} edição(ões) sem leitura, e nada delas foi gravado. Elas são pedidas de novo toda noite, "
+            f"sem limite de noites, até serem lidas ({lista})")
+
+
 def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.Cliente, abre_csv=None, modo: str,
                       chave_do_modelo: Callable[[], str], abre_modelo=None, limite_s: float = da.LIMITE_S,
                       recusa_do_diario_sem_alarme: bool = False, sonda: Callable[[], list[dict]] | None = None) -> dict:
@@ -322,11 +337,20 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     leituras = da.le_jsonl(pasta / LEITURAS_DO_TCE_MG) if (pasta / LEITURAS_DO_TCE_MG).exists() else []
     try:
         t = da.atualiza_tce_mg(cliente, guardadas, leituras, trabalho, hoje, limite_s=limite_s, so_novas=True,
-                               lido_ate=lido.get("tce_mg", ""))
+                               lido_ate=lido.get("tce_mg", ""),
+                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()})
         rel["tce_mg"] = {k: t.get(k) for k in ("janela", "edicoes_achadas", "linhas_da_janela", "novas", "iguais", "republicadas",
                                                  "bloqueio")}
         rel["tce_mg"]["edicoes_lidas"] = len(list((trabalho / "txt").glob("*.txt"))) if (trabalho / "txt").exists() else 0
         novas += t.get("novas_inteiras", [])
+        if "sem_leitura" in t:        # a recusa já na busca não chega aqui, e a lista das noites anteriores fica como está
+            faltam = t["sem_leitura"]
+            rel["tce_mg"]["edicoes_sem_leitura"] = list(faltam)
+            lido = {k: v for k, v in lido.items() if k != EDICOES_QUE_FALTARAM}
+            if faltam:
+                lido[EDICOES_QUE_FALTARAM] = {str(e): data for e, data in faltam.items()}
+                if not t.get("bloqueio"):
+                    aviso.append(_aviso_das_edicoes_sem_leitura(faltam, t["textos"]))
         if t.get("bloqueio"):
             if recusa_do_diario_sem_alarme:
                 nota.append(f"diário do TCE-MG recusou: {t['bloqueio']} (sem alarme, pela chave {CHAVE_DIARIO_SEM_ALARME})")
@@ -364,9 +388,13 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     if linhas:
         respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
         rel["gravacao"] = {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}
-    # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco
-    if rel["tce_mg"] and "erro" not in rel["tce_mg"] and not rel["tce_mg"].get("bloqueio"):
-        _grava_json(pasta / ARQUIVO_DO_LIDO_ATE, {**lido, "tce_mg": hoje.isoformat()})
+    # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco. O dia anda mesmo com edição faltando,
+    # porque ela tem o próprio lugar na lista das que faltaram
+    if rel["tce_mg"] and "erro" not in rel["tce_mg"]:
+        if not rel["tce_mg"].get("bloqueio"):
+            lido["tce_mg"] = hoje.isoformat()
+        if lido:
+            _grava_json(pasta / ARQUIVO_DO_LIDO_ATE, lido)
     if estado_tcu_novo is not None:
         _grava_json(pasta / ARQUIVO_DO_ETAG, estado_tcu_novo)
     rel["aviso"] = aviso
@@ -407,15 +435,23 @@ def rodar(pedir: Pedir, ambiente: Mapping[str, str], *, hoje: dt.date, s3, ssm=N
         r["semente_nova"] = semeia_o_que_falta(pasta) if achou else []
         _guarda_copia(pasta / PASTA_DOS_DECRETOS, copias / PASTA_DOS_DECRETOS)
         _guarda_copia(pasta / PASTA_DAS_DECISOES, copias / PASTA_DAS_DECISOES)
+        cliente = cliente_dos_decretos or na.Cliente()
         try:
             r["decretos"] = atualiza_decretos(pedir, pasta / PASTA_DOS_DECRETOS, hoje, botao=ambiente.get(CHAVE_DECRETOS_AGORA) == "1",
-                                              cliente=cliente_dos_decretos or na.Cliente(),
+                                              cliente=cliente,
                                               aviso_de_norma_de_fora=ambiente.get(CHAVE_AVISO_DE_FORA) == "1")
             r["aviso"] += r["decretos"]["aviso"]
         except Exception as erro:  # noqa: BLE001 - a varredura ou a gravação caiu: a pasta volta ao que era, e a próxima noite tenta
             _volta_copia(copias / PASTA_DOS_DECRETOS, pasta / PASTA_DOS_DECRETOS)
             r["decretos"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
             r["aviso"].append(f"atualização dos decretos falhou: {r['decretos']['erro']}")
+        try:
+            r["valores_da_lei"] = valores_da_lei.confere(pasta / PASTA_DOS_DECRETOS, cliente, hoje)
+            r["aviso"] += r["valores_da_lei"].pop("aviso")
+            r["nota"] += r["valores_da_lei"].pop("nota")
+        except Exception as erro:  # noqa: BLE001 - o aviso dos valores nunca derruba a noite
+            r["valores_da_lei"] = {"rodou": False, "erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+            r["aviso"].append(f"a leitura dos valores da Lei 14.133 falhou: {r['valores_da_lei']['erro']}")
         sobra = tempo_s - (relogio() - inicio)
         if sobra < 60:
             r["decisoes"] = {"rodou": False, "motivo": "o tempo da etapa acabou nos decretos"}
@@ -448,4 +484,4 @@ def rodar_na_nuvem(pedir: Pedir, ambiente: Mapping[str, str], tempo_s: float = T
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     regiao = ambiente.get("AWS_REGION") or os.environ.get("AWS_REGION")
     return rodar(pedir, ambiente, hoje=hoje, s3=boto3.client("s3", region_name=regiao), ssm=boto3.client("ssm", region_name=regiao),
-                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos)
+                 tempo_s=tempo_s, sonda_dos_enderecos=doc.sonda_enderecos, cliente_do_diario=repasse_do_diario.cliente_do_diario(ambiente))

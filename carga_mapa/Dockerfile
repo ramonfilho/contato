@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils t
 # montagem com cache repetiria a versão de quando a camada foi guardada, e a montagem sem cache pegaria a mais nova do
 # PyPI.
 COPY --from=contato scripts/aws/requisitos_lambda.txt /app/requisitos.txt
-RUN pip install --no-cache-dir -r /app/requisitos.txt dbt-postgres==1.11.0 dbt-core==1.13.0b1
+RUN pip install --no-cache-dir -r /app/requisitos.txt dbt-postgres==1.11.0 dbt-core==1.13.0b1 numpy==2.4.6 snowballstemmer==3.2.1
 # O clone entra inteiro porque o contato/config.py lê instancias/<instancia>.toml ao lado do pacote.
 COPY --from=contato contato /app/contato_repo/contato
 COPY --from=contato instancias /app/contato_repo/instancias

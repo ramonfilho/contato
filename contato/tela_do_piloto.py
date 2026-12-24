@@ -22,6 +22,8 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
   GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa no item do catálogo e mostra, e ela abre (POST, 303 para /processos?aberto=1)
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
+  GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
+  GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
   GET  /custo-ia          o relatório de custo de IA, só do usuário com a permissão ve_custo (a Bring Data) (chamadas_de_ia.relatorio), com /custo-ia/exportar em planilha
   GET  /static/<arquivo>  folhas, script, fonte e logos (sem login)
@@ -58,7 +60,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, unquote, urlencode
 
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
@@ -147,6 +149,10 @@ class Fonte:
         else:
             self._cascatas.pop(usuario_id, None)
 
+    def no_ar(self) -> None:
+        """Levanta FonteIndisponivel quando a função do banco ou o banco não respondem."""
+        self._chamar("ping", {})
+
     def processos(self, usuario_id: int, sistema: str) -> dict | None:
         return self._chamar("acesso.processos", {"usuario_id": usuario_id, "sistema": sistema})
 
@@ -174,6 +180,23 @@ class Fonte:
         """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou."""
         return self._chamar("pedido.abrir", {"usuario_id": usuario_id, "secretaria": secretaria, "itens": itens})
 
+    def pedido_para_escolher(self, usuario_id: int, processo_id: int, tipo: str | None, forma: str | None = None) -> dict:
+        """O pedido do processo e a compra parecida já escolhida (contato/compras_para_escolher.py). Volta achou=False fora do alcance."""
+        return self._chamar("compras_para_escolher.pedido", {"usuario_id": usuario_id, "processo_id": processo_id,
+                                                             **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
+
+    def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
+                     so_palavras: bool = False) -> dict:
+        """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
+        vetor de sentido: é o último pedido da página, quando os anteriores caíram."""
+        from contato import tela_compras_parecidas
+        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas,
+                                             vetor=(lambda _: (None, {})) if so_palavras else vetor_do_pedido,
+                                             secretaria=secretaria, forma=forma)
+
+    def gravar_escolha(self, usuario_id: int, processo_id: int, dados: dict) -> dict:
+        return self._chamar("compras_para_escolher.escolher", {"usuario_id": usuario_id, "processo_id": processo_id, **dados})
+
     def busca(self, usuario_id: int, q: str) -> dict:
         """O que bate com o texto, já limitado pelo banco ao que esse usuário pode ver."""
         return self._chamar("busca.buscar", {"usuario_id": usuario_id, "q": q})
@@ -181,6 +204,10 @@ class Fonte:
     def custo(self, filtros: dict) -> dict:
         """O relatório de custo de IA (chamadas_de_ia.relatorio) com os filtros que têm valor."""
         return self._chamar("chamadas_de_ia.relatorio", {k: v for k, v in filtros.items() if v})
+
+    def fornecedores(self, usuario_id: int, p: dict) -> dict:
+        """As empresas que já venderam, com os contratos de cada uma, iguais para todo usuário logado (fornecedores.listar da função do banco)."""
+        return self._chamar("fornecedores.listar", {"usuario_id": usuario_id, "q": p["q"], "ordem": p["ordem"], "pagina": p["pagina"]})
 
     def cotacoes_gravadas(self) -> list[dict]:
         return self._chamar("cotacao_dolar.ler", {})
@@ -456,6 +483,9 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
 
     if rota.startswith("/static/"):
         return _estatico(rota[len("/static/"):], "v" in _consulta(evento)) if metodo == "GET" else _resposta(405, "")
+    if rota == "/no-ar" and metodo == "GET":    # a página que espera o sistema voltar pergunta aqui
+        fonte.no_ar()
+        return _resposta(200, "ok", extra={"content-type": "text/plain; charset=utf-8"})
     if rota == "/entrar":
         if metodo == "GET":
             return _resposta(200, visual.pagina_de_entrada(base), extra={"cache-control": "public, max-age=300"})  # sem dado de ninguém: o navegador reaproveita
@@ -485,6 +515,8 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return _pedido(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota == "/processos" and metodo in ("GET", "POST"):
         return _processos(evento, fonte, usuario_id, sessao, base, metodo, segredo)
+    if rota == "/compras-parecidas" and metodo in ("GET", "POST"):
+        return _compras_parecidas(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota == "/usuarios" and metodo in ("GET", "POST"):
         return _usuarios(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if metodo != "GET":
@@ -509,6 +541,10 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         if len(q) < 2:
             return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=None, limite=LIMITE_DA_BUSCA, curto=bool(q)))
         return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=fonte.busca(usuario_id, q), limite=LIMITE_DA_BUSCA))
+    if rota == "/fornecedores":
+        from contato import fornecedores_na_tela  # só aqui: o resto da tela não paga a importação
+        p = fornecedores_na_tela.parametros(consulta)
+        return _resposta(200, fornecedores_na_tela.pagina(base=base, cascata=cascata, p=p, dados=fonte.fornecedores(usuario_id, p)))
     if partes[0] == visual.CUSTO_IA:
         if not (central and cascata["usuario"].get("ve_custo") is True) or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
             return nao_achou()  # quem não tem a permissão ve_custo (só a Bring Data) recebe o mesmo 404 de página que não existe
@@ -530,7 +566,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:
         todos = plano.itens(cascata["secretarias"])
-    except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra o aviso com "Tentar de novo" e nada do erro vaza
+    except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra que está abrindo, volta sozinha, e nada do erro vaza
         print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
         p = parametros_do_painel(consulta, cascata)
         return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
@@ -573,7 +609,7 @@ def _cascata(fonte: Fonte, usuario_id: int, segredo: str, sessao: str | None) ->
 
 
 def _envio_recusado(base: str, cascata: dict | None) -> dict:
-    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão. Abra a página de novo e envie outra vez.",
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão, e nada foi gravado.",
                                                 base, cascata))
 
 
@@ -768,13 +804,25 @@ def repasse_confere(evento: dict, esperado: str) -> bool:
     return hmac.compare_digest(recebido.encode(), esperado.encode())
 
 
+def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
+    """A página em que o servidor escolhe entre 3 compras parecidas (contato/tela_compras_parecidas.py, Decisões 138 e 140 a 145)."""
+    if usuario_id is None:
+        return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
+    from contato import tela_compras_parecidas  # só aqui: o resto da tela não paga a importação
+    cascata = _cascata(fonte, usuario_id, segredo, sessao)
+    campos = _formulario(evento) if metodo == "POST" else {}
+    if metodo == "POST" and not _token_confere(campos, segredo, sessao):
+        return _envio_recusado(base, cascata)
+    return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, cascata, segredo, base)
+
+
 def e_toque(evento: object) -> bool:
     """O toque do agendador (compras_toque.tf): o evento `{"toque": "compras"}` e mais nada. O endereço da função põe sempre `requestContext`
     e `rawPath` no evento, e por isso quem chega pela internet nunca monta um evento assim."""
     return isinstance(evento, dict) and evento == {"toque": "compras"}
 
 
-OPERACOES_DIRETAS = ("base_de_leitura.buscar",)
+OPERACOES_DIRETAS = ("base_de_leitura.buscar", "compras_para_escolher.listar")
 # Depois de um limite de chamadas (nuvem.LimiteDoModelo), a tela deixa de pedir o vetor por 10 minutos: cada pedido recusado custaria uma
 # chamada a mais antes da busca. Nasceu com o HTTP 429 do Titan V2 (cota 0 desde 22/12/2026) e continua valendo para a função do modelo
 # aberto (Decisão 118). O relógio é do container, e um container novo tenta de novo na primeira busca.
@@ -789,6 +837,44 @@ def operacao_direta(evento: object) -> str | None:
     if not isinstance(evento, dict) or evento.get("op") not in OPERACOES_DIRETAS or set(CAMPOS_DO_ENDERECO) & set(evento):
         return None
     return evento["op"]
+
+
+def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | None = None,
+                    relogio: Callable[[], float] = time.monotonic) -> tuple[str | None, dict[str, Any]]:
+    """O vetor de sentido do pedido em base64, com o que a chamada gastou, ou None com o erro (a busca sai então só pelas palavras)."""
+    global _sentido_parado_ate
+    from contato import vetor_de_sentido
+    if relogio() < _sentido_parado_ate:
+        return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
+    try:
+        vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
+        return vetor_de_sentido.para_base64(vetor), dict(gasto)
+    except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
+        if isinstance(erro, nuvem.LimiteDoModelo):
+            _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
+        return None, {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+
+
+def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
+    """O juiz da página das 3 compras: 3 respostas ao mesmo tempo, e vale a maioria (Decisão 182), com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
+    return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
+
+
+def listar_tres(evento: dict, fonte: Fonte) -> dict:
+    """A operação direta compras_para_escolher.listar (usuario_id, tipo, objeto e, se quiser, secretaria e forma): as 3 que a página mostraria,
+    para a prova e a medida."""
+    op, obrigatorios = "compras_para_escolher.listar", {"op", "usuario_id", "tipo", "objeto"}
+    if not obrigatorios <= set(evento) <= obrigatorios | {"secretaria", "forma"}:
+        return {"ok": False, "op": op, "erro": "EventoInvalido: recebe usuario_id, tipo, objeto e, se quiser, secretaria e forma"}
+    try:
+        return {"ok": True, "op": op, "resultado": fonte.tres_compras(evento["usuario_id"], evento["tipo"], evento["objeto"],
+                                                                      evento.get("secretaria"), evento.get("forma"))}
+    except FonteIndisponivel as erro:
+        return {"ok": False, "op": op, "erro": str(erro)[:300]}
 
 
 def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, dict], Any] | None = None,
@@ -807,7 +893,6 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
     busca pelas palavras (a mesma primeira compra parecida, ou nenhuma), a resposta fica como veio. Quando é outra, a tela chama o banco
     de novo com escolha_do_juiz, e a resposta passa a ser essa. Se o juiz falhar (chave, erro, tempo, recusa), a resposta é a das palavras
     e "juiz" diz o erro. Em "juiz" vão as candidatas, a escolha, a frase do modelo, os tokens, o custo e o tempo."""
-    global _sentido_parado_ate
     from contato import juiz_da_base_de_leitura as juiz, vetor_de_sentido  # só aqui: o resto da tela nunca paga a importação
     inicio = time.perf_counter()
     argumentos = {k: v for k, v in evento.items() if k not in ("op", "juiz")}
@@ -816,17 +901,10 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
     objeto = argumentos.get("objeto")
     medida: dict[str, Any] = {"modelo": vetor_de_sentido.MODELO}
     if isinstance(objeto, str) and objeto.strip() and "vetor_do_pedido" not in argumentos:
-        if relogio() < _sentido_parado_ate:
-            medida["erro"] = f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"
-        else:
-            try:
-                vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
-                argumentos["vetor_do_pedido"] = vetor_de_sentido.para_base64(vetor)
-                medida.update(gasto)
-            except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
-                if isinstance(erro, nuvem.LimiteDoModelo):
-                    _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
-                medida["erro"] = f"{type(erro).__name__}: {str(erro)[:200]}"
+        vetor, gasto = vetor_do_pedido(objeto, invocar_modelo, relogio)
+        medida.update(gasto)
+        if vetor is not None:
+            argumentos["vetor_do_pedido"] = vetor
     t_vetor = time.perf_counter()
     banco = invocar_banco or nuvem.invocar
     try:
@@ -893,6 +971,26 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
     return segunda
 
 
+VOLTA_DO_ENVIO = {"/pedido": "/processos", "/entrar": "/entrar", "/sair": "/entrar"}    # os outros envios voltam para a própria página
+
+
+def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
+    """(o endereço que a página abre quando o sistema voltar, o que ela pergunta enquanto espera, se o que caiu era um envio). A leitura volta
+    para o mesmo endereço. O envio nunca é refeito: ele leva à página que mostra o que ficou gravado. A página de entrada abre sem banco, e
+    por isso quem estava entrando ou saindo pergunta por /no-ar."""
+    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
+    rota = "/" + re.sub(r"[^!-~]", "", str(evento.get("rawPath") or "/")).removeprefix(base).strip("/")
+    if metodo == "GET":
+        consulta = re.sub(r"[^!-~]", "", str(evento.get("rawQueryString") or ""))      # vai a um cabeçalho: só caractere visível
+        return f"{base}{rota}{'?' + consulta if consulta else ''}", None, False
+    destino = VOLTA_DO_ENVIO.get(rota, rota)
+    if rota == "/compras-parecidas":
+        campos = _formulario(evento)
+        guardados = {k: campos[k] for k in ("processo", "tipo", "forma") if re.fullmatch(r"[a-z0-9_]{1,40}", campos.get(k, ""))}
+        destino += "?" + urlencode(guardados) if guardados else ""
+    return base + destino, f"{base}/no-ar" if destino == "/entrar" else None, rota not in ("/entrar", "/sair")
+
+
 def handler(evento: object, contexto: object = None) -> dict:
     if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
         return {"toque": "ok"}
@@ -901,13 +999,15 @@ def handler(evento: object, contexto: object = None) -> dict:
         funcao = os.environ.get(VARIAVEL_FUNCAO, "")
         if not funcao:
             return {"ok": False, "op": op, "erro": "configuracao incompleta"}
-        return buscar_com_sentido(evento, funcao)
+        return listar_tres(evento, _fonte_do_container(funcao)) if op == "compras_para_escolher.listar" else buscar_com_sentido(evento, funcao)
     base = os.environ.get(VARIAVEL_BASE, BASE_PADRAO)
     segredo = os.environ.get(VARIAVEL_SEGREDO, "")
     funcao = os.environ.get(VARIAVEL_FUNCAO, "")
     if len(segredo) < 32 or not funcao:
         print("[tela-do-piloto] configuracao incompleta", file=sys.stderr, flush=True)
-        return _resposta(503, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        # sem configuração nem o tela.js abre, então quem recarrega a página é o cabeçalho
+        destino = _para_onde_volta(evento if isinstance(evento, dict) else {}, base)[0]
+        return _resposta(503, visual.pagina_que_volta(base, destino, fora=True), extra={"refresh": f"10;url={destino}"})
     # O endereço da função abre sem login da AWS. Quem não vem pelo site (sem o cabeçalho combinado) leva 403 antes de qualquer outra coisa.
     if not repasse_confere(evento if isinstance(evento, dict) else {}, os.environ.get(VARIAVEL_REPASSE, "")):
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
@@ -916,4 +1016,4 @@ def handler(evento: object, contexto: object = None) -> dict:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
-        return _resposta(502, visual.pagina_de_erro("Tela indisponível", "Tente de novo em alguns minutos.", base))
+        return _resposta(502, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))

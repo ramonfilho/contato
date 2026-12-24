@@ -1,0 +1,14 @@
+# Tudo o que o pacote "edital" leva (scripts/aws/montar_pacote_lambda.sh edital, 23/12/2026). Ele não usa requisitos_lambda.txt: sem o SDK da
+# Anthropic e a pdfminer o zip cai pela metade e a função parte mais depressa. As versões repetidas são as de lá (o teste confere).
+# O pypdfium2 (licença BSD e Apache) traz o pdfium compilado, que lê o texto do PDF muito mais rápido que a pdfminer. O psycopg entra porque
+# o cliente do portal (contato/fontes/pncp_assinatura.py) importa contato/db.py. Esta função não abre banco.
+pypdfium2==5.16.0
+psycopg==3.3.8
+psycopg-binary==3.3.8
+typing_extensions==4.16.0
+boto3==1.43.127
+botocore==1.43.127
+# A busca de compras de outros órgãos lida do arquivo (contato/indice_de_fora.py, 23/12/2026). O snowballstemmer (licença BSD) é o mesmo
+# algoritmo de radicais do dicionário português do Postgres.
+numpy==2.4.6
+snowballstemmer==3.2.1

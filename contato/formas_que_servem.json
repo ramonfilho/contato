@@ -1,0 +1,10 @@
+{
+ "documentos_em_que_a_forma_exclui": ["edital"],
+ "grupos_que_nao_se_misturam": [
+  ["pregao_eletronico", "pregao_presencial", "concorrencia_eletronica", "concorrencia_presencial"],
+  ["dispensa"],
+  ["credenciamento"]
+ ],
+ "decidida_em": "23/12/2026",
+ "de_onde_veio": "Decisões 143 e 144 do Ramon ('143, 144 e 145: sim'), sobre a medida de 464 documentos de Contagem: o edital ou aviso de dispensa não serve de modelo para licitação nem o contrário, o credenciamento fica à parte, e pregão, registro de preços e concorrência servem entre si. No termo de referência, no contrato e no estudo técnico a forma não exclui. Forma fora dos grupos (inexigibilidade, leilão e outras) ficou sem decidir na medida e nunca é excluída, a mesma regra da página das 3 compras. O registro de preços não separa."
+}

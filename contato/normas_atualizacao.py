@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import html
+import http.client
 import json
 import os
 import re
@@ -87,6 +88,10 @@ class PedeLogin(Exception):
     """A página da norma mandou para o login: só aquela norma fica de fora."""
 
 
+class LeituraCortada(OSError):
+    """A conexão caiu no meio da resposta, duas vezes seguidas: só aquela página fica de fora, com o endereço no erro."""
+
+
 class PaginaSemNorma(ValueError):
     """A página não trouxe os campos da norma (o JSON do componente)."""
 
@@ -104,6 +109,18 @@ class Cliente:
         self.pedidos = 0
 
     def _pede(self, url: str, timeout: int = 60) -> str:
+        """A página, com uma segunda tentativa quando a conexão cai no meio da resposta. Em 23/12/2026 uma resposta cortada na nuvem
+        derrubou a varredura inteira. A recusa (Bloqueio) nunca é repetida."""
+        try:
+            return self._pede_uma_vez(url, timeout)
+        except (http.client.HTTPException, ConnectionError):
+            pass
+        try:
+            return self._pede_uma_vez(url, timeout)
+        except (http.client.HTTPException, ConnectionError) as e:
+            raise LeituraCortada(f"{type(e).__name__} em {url}, duas vezes seguidas") from e
+
+    def _pede_uma_vez(self, url: str, timeout: int) -> str:
         if self._ultimo is not None:
             espera = self._ultimo + self.pausa - self.relogio()
             if espera > 0:
@@ -114,6 +131,9 @@ class Cliente:
             with self._abre(req, timeout=timeout) as r:
                 final = r.geturl() if hasattr(r, "geturl") else url
                 bruto = r.read()
+        except (http.client.HTTPException, ConnectionError):
+            self._ultimo = self.relogio()
+            raise
         except urllib.error.HTTPError as e:
             self._ultimo = self.relogio()
             if e.code in (401, 403, 429, 451):
@@ -464,7 +484,7 @@ def _rele_as_federais(raiz: Path, cliente: Cliente, hoje: str, rel: dict) -> dic
         except Bloqueio as e:
             rel["bloqueio_da_camara"] = str(e)
             break
-        except (normas_da_camara.PaginaDaCamaraMudou, PedeLogin, urllib.error.URLError, TimeoutError) as e:
+        except (normas_da_camara.PaginaDaCamaraMudou, PedeLogin, urllib.error.URLError, TimeoutError, LeituraCortada) as e:
             rel["falhas"].append({"id": normas_da_camara.PAGINAS[norma][0], "motivo": f"reler {caminho.name}", "erro": str(e)})
             continue
         rel["relidos"] += 1
@@ -503,7 +523,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
         except PedeLogin as e:
             rel["pedem_login"].append({"id": str(ident), "motivo": motivo, "erro": str(e)})
             return
-        except (PaginaSemNorma, urllib.error.URLError, TimeoutError) as e:
+        except (PaginaSemNorma, urllib.error.URLError, TimeoutError, LeituraCortada) as e:
             rel["falhas"].append({"id": str(ident), "motivo": motivo, "erro": str(e)})
             return
         tipo, ano = tipo_e_ano(dados, tipo_da_lista, ano_da_lista)
@@ -551,7 +571,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
             except PedeLogin as e:
                 rel["pedem_login"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
                 continue
-            except (PaginaSemNorma, urllib.error.URLError, TimeoutError) as e:
+            except (PaginaSemNorma, urllib.error.URLError, TimeoutError, LeituraCortada) as e:
                 rel["falhas"].append({"id": link.group(1), "motivo": f"reler {caminho.name}", "erro": str(e)})
                 continue
             rel["relidos"] += 1

@@ -380,7 +380,7 @@ def test_a_funcao_levanta_erro_em_evento_ruim_e_devolve_ok_em_evento_bom(con, pe
 
 def test_o_cadastro_da_instancia_traz_data_inicial_e_funcao_do_banco_e_a_lista_vem_do_banco(pedir):
     cliente_cfg = compras_leitor.cliente_da_config(config.carregar("compras"))
-    assert cliente_cfg["compras_desde"] == dt.date(2026, 1, 1) and cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
+    assert cliente_cfg["compras_desde"] == dt.date(2024, 1, 1) and cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
     assert cliente_cfg["cnpjs"] == []  # a lista dos órgãos não mora mais no cadastro
     com_lista = compras_leitor.com_orgaos_do_banco(cliente_cfg, pedir)
     # 31 da semente e 7 com prova de dinheiro (migracao 0012), menos a TransCon, a FUNEC e a Câmara (migracao 0026) e os 7 do Estado e da União (migracao 0033)

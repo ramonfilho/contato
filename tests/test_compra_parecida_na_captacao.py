@@ -591,3 +591,18 @@ def test_o_preenchimento_da_0029_aguenta_gravacao_ao_mesmo_tempo_sem_impasse(ban
     assert parecida._palavras_guardadas_prontas(con) is True
     con.close()
 
+
+
+def test_o_registro_pedido_e_o_unico_que_sai_e_a_compra_traz_a_modalidade(con):
+    _publicacao(con, "01165729000180-1-000397/2026", "chafariz de granito para a praca")
+    con.execute("UPDATE publicacao SET modalidade = 6, registro_preco = 1")
+    _publicacao(con, "01165729000180-2-000010/2026", "chafariz de granito para a praca", etapa="contrato", chave_compra="01165729000180-1-000397/2026")
+    _publicacao(con, "01165729000180-2-000011/2026", "chafariz de granito para a praca", etapa="contrato", chave_compra="01165729000180-1-000398/2026")
+
+    def achadas(**mais):
+        return [(c["chave_origem"][15:], c["modalidade"], c["registro_preco"]) for c in parecida.buscar(con, objeto="chafariz de granito", **mais)["compras"]]
+    assert achadas(registro="compra") == [("1-000397/2026", 6, 1)]
+    assert sorted(achadas(registro="contrato")) == [("2-000010/2026", None, None), ("2-000011/2026", None, None)]
+    assert len(achadas()) == 2
+    with pytest.raises(parecida.EntradaInvalida, match="registro"):
+        achadas(registro="ata")

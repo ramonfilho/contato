@@ -1,5 +1,5 @@
 #!/bin/bash
-# montar_pacote_lambda.sh [venda|partido|compras|tela] [pasta de saída]: monta o zip único das duas Lambdas da instância
+# montar_pacote_lambda.sh [venda|partido|compras|tela|edital] [pasta de saída]: monta o zip único das duas Lambdas da instância
 # (contato-<instancia>-banco e contato-<instancia>-porta) para Linux arm64 e python3.13, sem tocar na AWS.
 # Tarefa 3 da captação, plano de 06/11/2026: um zip só para as duas Lambdas, sem bucket no S3, com o boto3 dentro.
 #
@@ -22,14 +22,16 @@
 # contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/. No pacote "tela" (a tela do piloto
 # de compras) a função é só uma, contato.tela_do_piloto.handler. Ele não tem TOML (a tela não abre o banco, só chama
 # a função do banco do piloto) e leva as folhas, o script, a fonte e os logos de contato/tela_estatica/ junto do pacote contato/.
+# No pacote "edital" (23/12/2026) a função é só uma, contato.entrega_do_edital_de_fora.handler, que entrega ao redator o edital de outro
+# órgão. Ele também não tem TOML, leva o cliente do portal federal, e as dependências dele são só as de scripts/aws/requisitos_edital.txt.
 # Variáveis para teste: CONTATO_PIP (um executável no lugar de "python3 -m pip") e CONTATO_PYTHON (o python que
 # monta o zip). Nenhum segredo entra no zip: o TOML só tem nomes de variável, e o config recusa um TOML com valor.
 set -euo pipefail
 
 INSTANCIA="${1:-venda}"
 case "$INSTANCIA" in
-  venda|partido|compras|tela) ;;
-  *) echo "uso: scripts/aws/montar_pacote_lambda.sh [venda|partido|compras|tela] [pasta de saida]" >&2; exit 2 ;;
+  venda|partido|compras|tela|edital) ;;
+  *) echo "uso: scripts/aws/montar_pacote_lambda.sh [venda|partido|compras|tela|edital] [pasta de saida]" >&2; exit 2 ;;
 esac
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
 SAIDA="${2:-$RAIZ/dist}"
@@ -46,6 +48,10 @@ NOME="contato_lambda_${INSTANCIA}_arm64"
 ARQUIVOS_DA_INSTANCIA=("$TOML" "$RAIZ/contato/lambdas/banco.py" "$RAIZ/contato/lambdas/porta.py")
 if [ "$INSTANCIA" = "tela" ]; then
   ARQUIVOS_DA_INSTANCIA=("$RAIZ/contato/tela_do_piloto.py")
+fi
+if [ "$INSTANCIA" = "edital" ]; then
+  ARQUIVOS_DA_INSTANCIA=("$RAIZ/contato/entrega_do_edital_de_fora.py")
+  REQUISITOS="$RAIZ/scripts/aws/requisitos_edital.txt"
 fi
 for arquivo in "$REQUISITOS" "${ARQUIVOS_DA_INSTANCIA[@]}"; do
   if [ ! -f "$arquivo" ]; then
@@ -95,10 +101,11 @@ shutil.copytree(raiz / "contato", pacote, ignore=shutil.ignore_patterns("__pycac
 (montagem / "carga_mapa").mkdir()
 # No pacote do piloto de compras entram também o cliente do portal federal e os campos de compra que a função dos leitores
 # (contato/lambdas/compras_leitor.py) usa.
-leitores = ("pncp.py", "compra.py", "publicacao.py") if instancia == "compras" else ()
+leitores = ("pncp.py", "compra.py", "publicacao.py") if instancia in ("compras", "edital") else ()
 for nome in ("__init__.py", "permissoes.py", *leitores):
     shutil.copy2(raiz / "carga_mapa" / nome, montagem / "carga_mapa" / nome)
-if instancia != "tela":
+sem_toml = instancia in ("tela", "edital")
+if not sem_toml:
     (montagem / "instancias").mkdir()
     shutil.copy2(raiz / "instancias" / f"{instancia}.toml", montagem / "instancias" / f"{instancia}.toml")
 # O catálogo de produtos é da venda e só entra no pacote dela: a Lambda banco lê os termos dele para marcar a
@@ -145,8 +152,13 @@ if instancia == "tela":
         "contato/tela_estatica/logo-branca-bring.svg", "contato/tela_estatica/logo-azul-escura-bring.svg",
         "boto3/__init__.py",
     ]
+if instancia == "edital":
+    obrigatorios = ["contato/entrega_do_edital_de_fora.py", "contato/formas_que_servem.json", "contato/juiz_da_base_de_leitura.py",
+                    "contato/precos_modelo.json", "contato/nuvem.py", *(f"carga_mapa/{n}" for n in leitores), "boto3/__init__.py",
+                    "psycopg/__init__.py", "pypdfium2/__init__.py", "numpy/__init__.py", "snowballstemmer/__init__.py",
+                    "contato/indice_de_fora.py"]
 faltam = [nome for nome in obrigatorios if nome not in nomes]
-outra = [n for n in nomes if n.startswith("instancias/") and (instancia == "tela" or n not in (f"instancias/{instancia}.toml", *da_venda))]
+outra = [n for n in nomes if n.startswith("instancias/") and (sem_toml or n not in (f"instancias/{instancia}.toml", *da_venda))]
 if faltam or outra:
     print(json.dumps({"faltam": faltam, "de_outra_instancia": outra}, ensure_ascii=False), file=sys.stderr)
     sys.exit(1)
@@ -173,6 +185,7 @@ resumo = {
         ["contato.lambdas.compras_banco.handler", "contato.lambdas.compras_migracao.handler"]
         if instancia == "compras"
         else ["contato.tela_do_piloto.handler"] if instancia == "tela"
+        else ["contato.entrega_do_edital_de_fora.handler"] if instancia == "edital"
         else ["contato.lambdas.banco.handler", "contato.lambdas.porta.handler"]
     ),
     "runtime": "python3.13",

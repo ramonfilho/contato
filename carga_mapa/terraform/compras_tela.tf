@@ -110,6 +110,8 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_BASE         = var.tela_caminho_base
       CONTATO_TELA_FUNCAO_BANCO = local.nome_compras_banco_da_tela
       CONTATO_FUNCAO_DO_SENTIDO = local.nome_compras_sentido
+      # a função das 3 compras de outros órgãos (compras_edital_de_fora.tf, que também dá à tela a permissão de chamá-la)
+      CONTATO_TELA_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
     }

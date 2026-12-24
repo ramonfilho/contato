@@ -21,7 +21,8 @@ resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 4
 (captcha), sem tentar de novo e deixando a invocação marcada como falha. Do edital ficam as citações e, desde a migração 0013, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
 4- O texto vai ao banco com o método (pdfminer), e o banco só guarda o texto bom (contato/qualidade_do_texto.py, 19/12/2026). O texto
    de fonte quebrada, ilegível ou de arquivo escaneado fica de fora e o arquivo entra na fila da leitura de imagem, que lê pelo OCR
-   (contato/leitura_de_imagem.py). O texto guardado passa por contato/depois_do_texto_novo.py. No fim da chamada, com o tempo que
+   (contato/leitura_de_imagem.py). O arquivo misto (23/12/2026: páginas de texto e páginas escaneadas) guarda o texto que tem, e o pedido
+   leva os números das páginas sem texto, com que o banco o põe na mesma fila. O texto guardado passa por contato/depois_do_texto_novo.py. No fim da chamada, com o tempo que
    sobra, o leitor pede ao banco a medida dos textos antigos (documentos_da_compra.medir_textos), um lote por pedido.
 Saída: um dicionário com `completo`, `pendentes`, a quantidade de pedidos, de arquivos e de bytes baixados, os textos gravados e
 recusados, os textos medidos e as compras por situação.
@@ -149,12 +150,12 @@ def arquivos_da_lista(lista: Any) -> list[dict]:
     return sorted(escolhidos, key=lambda a: a["sequencialDocumento"])
 
 
-def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None, str]:
+def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None, regra.TextoLido]:
     try:
-        situacao, achadas, texto = regra.situacao_referencias_e_texto(corpo)
+        situacao, achadas, lido = regra.situacao_referencias_e_texto(corpo)
     except regra.ArquivoIlegivel as erro:
-        return regra.FORMATO_NAO_LIDO, [], f"arquivo que a biblioteca nao abre ({erro})"[:300], ""
-    return situacao, [a.como_dicionario() for a in achadas], None, texto
+        return regra.FORMATO_NAO_LIDO, [], f"arquivo que a biblioteca nao abre ({erro})"[:300], regra.TextoLido(regra.FORMATO_NAO_LIDO, "")
+    return situacao, [a.como_dicionario() for a in achadas], None, lido
 
 
 def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Buscar, ritmo: Ritmo, prazo, r: dict) -> None:
@@ -191,7 +192,7 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     escolhidos = arquivos_da_lista(lista)
     ja_lidos = {a["sequencial_documento"] for a in compra["arquivos_lidos"]}
     gravados: list[dict] = []
-    textos: dict[int, str] = {}   # o texto de cada arquivo lido, para a busca da tela (vai depois da compra, um pedido por arquivo)
+    textos: dict[int, regra.TextoLido] = {}   # o texto de cada arquivo lido, para a busca da tela (vai depois da compra, um pedido por arquivo)
     completa = True
     recusa: FonteRecusou | None = None
     for arquivo in escolhidos:
@@ -224,21 +225,23 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         else:
             r["arquivos_baixados"] += 1
             r["bytes_baixados"] += len(corpo)
-            situacao, referencias, motivo, texto = _ler_arquivo(corpo)
+            situacao, referencias, motivo, lido = _ler_arquivo(corpo)
             gravados.append({**base, "situacao": situacao, "motivo": motivo, "tamanho_bytes": len(corpo),
                              "impressao_digital": hashlib.sha256(corpo).hexdigest(), "referencias": referencias})
-            if texto.strip():
-                textos[numero] = texto
+            if lido.texto.strip():
+                textos[numero] = lido
     g = pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
                           "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados})
-    for numero, texto in textos.items():
-        t = pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": texto, "metodo": METODO})
+    for numero, lido in textos.items():
+        sem_texto = [p.pagina for p in lido.paginas_sem_texto]   # só o arquivo misto manda o campo
+        t = pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": lido.texto, "metodo": METODO,
+                                    **({"paginas_sem_texto": sem_texto} if sem_texto else {})})
+        r["para_a_leitura_de_imagem"] += bool(t.get("na_fila"))
         if not t.get("gravado"):
             r["textos_recusados"] += 1
-            r["para_a_leitura_de_imagem"] += bool(t.get("na_fila"))
             continue
         r["textos_gravados"] += 1
-        r["falhas_depois_do_texto"] += len(depois_do_texto_novo.rodar(pedir, chave, numero, texto)["falhas"])
+        r["falhas_depois_do_texto"] += len(depois_do_texto_novo.rodar(pedir, chave, numero, lido.texto)["falhas"])
     r["compras_gravadas"] += 1
     r["por_situacao"][g["situacao"]] = r["por_situacao"].get(g["situacao"], 0) + 1
     if not completa:

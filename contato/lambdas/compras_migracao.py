@@ -18,7 +18,10 @@ O que acontece:
           secretarias de contato/dados/cadastro_do_piloto_de_compras.json), a lista de exigências da lei e dos decretos
           (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl), a das decisões dos tribunais
           (contato/dados/exigencias_das_decisoes.jsonl) e o modelo de documento de Contagem
-          (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Rodar de novo não muda nada, fora
+          (contato/dados/modelo_de_documento_de_contagem.json), só com INSERT e UPDATE. Troca também o rótulo antigo das
+          decisões relidas pelo modelo forte (contato/rotulos_das_decisoes.py), uma vez por decisão, e o das 18 decisões que a regra tinha lido
+          com o texto cortado (contato/regra_no_texto_completado.py), e conserta o resumo e o artigo de 168 decisões
+          (contato/resumo_e_artigo_das_decisoes.py). Rodar de novo não muda nada, fora
           a senha, que volta ao valor da variável.
 Saída: {"ok": true, "op": ..., "resultado": {...}} ou {"ok": false, "op": ..., "erro": "..."}, sem senha e sem o
 endereço do banco.
@@ -30,7 +33,7 @@ from pathlib import Path
 
 from psycopg import sql
 
-from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento
+from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento, regra_no_texto_completado, resumo_e_artigo_das_decisoes, rotulos_das_decisoes
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -149,6 +152,9 @@ def migrar(instancia: str) -> dict:
             con, exigencias_da_compra.carregar_decisoes(), exigencias_da_compra.CAMPOS_DECISAO,
             exigencias_da_compra.NORMAS_DAS_DECISOES)
         modelo = modelo_de_documento.gravar(con, modelo_de_documento.carregar())
+        rotulos = rotulos_das_decisoes.gravar(con, rotulos_das_decisoes.carregar())
+        texto_completado = regra_no_texto_completado.gravar(con, regra_no_texto_completado.carregar())
+        resumo_e_artigo = resumo_e_artigo_das_decisoes.gravar(con, resumo_e_artigo_das_decisoes.carregar())
         return {
             "versao_antes": antes,
             "versao": db.versao_atual(con),
@@ -161,6 +167,9 @@ def migrar(instancia: str) -> dict:
             "exigencias": exigencias,
             "exigencias_das_decisoes": das_decisoes,
             "modelo_de_documento": modelo,
+            "rotulos_das_decisoes": rotulos,
+            "regra_no_texto_completado": texto_completado,
+            "resumo_e_artigo_das_decisoes": resumo_e_artigo,
             "tabelas": db.tabelas(con),
         }
     finally:
@@ -185,7 +194,10 @@ def handler(evento: object, contexto: object = None) -> dict:
         resultado = migrar(instancia)
         print(f"[compras-migracao] versao {resultado['versao_antes']} -> {resultado['versao']}, "
               f"aplicadas {resultado['aplicadas']}, cadastro {resultado['cadastro']}, "
-              f"exigencias {resultado['exigencias']}, modelo de documento {resultado['modelo_de_documento']}", flush=True)
+              f"exigencias {resultado['exigencias']}, modelo de documento {resultado['modelo_de_documento']}, "
+              f"rotulos das decisoes {resultado['rotulos_das_decisoes']}, "
+              f"regra no texto completado {resultado['regra_no_texto_completado']}, "
+              f"resumo e artigo das decisoes {resultado['resumo_e_artigo_das_decisoes']}", flush=True)
         return ok(op, resultado)
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)

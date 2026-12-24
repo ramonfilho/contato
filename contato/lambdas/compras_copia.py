@@ -25,12 +25,13 @@ from __future__ import annotations
 import os
 import sys
 
-from contato import compras_contratos, config, nuvem, vetor_de_sentido
+from contato import compras_contratos, config, copias_do_sentido, nuvem, vetor_de_sentido
 from contato.lambdas import falha, ok
 
 INSTANCIA = "compras"
 OP_PREENCHER = "vetor_de_sentido.preencher"
 OP_CALCULAR = "vetor_de_sentido.calcular"
+OP_ACORDAR = "copias_do_sentido.acordar"    # o toque de 5 em 5 minutos (compras_toque.tf)
 
 
 def _ao_piloto() -> compras_contratos.Pedir:
@@ -43,6 +44,12 @@ def _ao_piloto() -> compras_contratos.Pedir:
 def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     op = evento.get("op") if isinstance(evento, dict) else None
+    if op == OP_ACORDAR:
+        try:
+            return ok(op, copias_do_sentido.acordar())
+        except nuvem.NuvemErro as erro:      # o toque seguinte vem em 5 minutos, e a repetição da cópia noturna não vale para ele
+            print(f"[compras-copia] {op}: {str(erro)[:200]}", file=sys.stderr, flush=True)
+            return falha(op, erro)
     if op == OP_CALCULAR:
         try:
             if not {"op", "textos"} <= set(evento) <= {"op", "textos", "tipo"}:

@@ -1,0 +1,293 @@
+"""A entrega do edital de outro órgão ao redator (contato/entrega_do_edital_de_fora.py), sem rede: a busca, o juiz e o portal são falsos."""
+from __future__ import annotations
+
+import io
+import json
+import re
+import tempfile
+import urllib.error
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from contato import entrega_do_edital_de_fora as entrega
+from contato import juiz_da_base_de_leitura as juiz
+from contato import nuvem
+from tests.pdf_apoio import pdf_de_teste
+
+TEXTO = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. "
+OBJETO = "Aquisição de material de limpeza"
+
+
+def pdf(texto: str) -> bytes:
+    with tempfile.TemporaryDirectory() as pasta:
+        caminho = Path(pasta) / "a.pdf"
+        pdf_de_teste(texto, caminho)
+        return caminho.read_bytes()
+
+
+def compra(n: int, **troca) -> dict:
+    return {"chave": f"18457226000181-1-{n:06d}/2026", "objeto": f"material {n}",
+            "orgao": "Prefeitura", "municipio": "Betim", "uf": "MG", "semelhanca": 0.5, "forma": "pregao_eletronico", **troca}
+
+
+def numero_de(c: dict) -> int:
+    return int(c["chave"][17:-5])
+
+
+class Portal:
+    """A lista de arquivos e os arquivos de uma compra. Anota os endereços pedidos."""
+
+    def __init__(self, lista, corpo: bytes = b"", codigo: int = 200, codigo_da_lista: int = 200, grande: bool = False):
+        self.lista, self.corpo, self.codigo, self.codigo_da_lista, self.grande, self.pedidos = lista, corpo, codigo, codigo_da_lista, grande, []
+
+    def __call__(self, url, maximo):
+        self.pedidos.append(url)
+        if url.endswith("/arquivos"):
+            return self.codigo_da_lista, json.dumps(self.lista).encode(), False
+        return self.codigo, self.corpo, self.grande
+
+
+def arquivo(n: int, tipo: int = 2, titulo: str = "Edital.pdf", ativo: bool = True) -> dict:
+    return {"sequencialDocumento": n, "tipoDocumentoId": tipo, "titulo": titulo, "tipoDocumentoNome": "Edital", "statusAtivo": ativo}
+
+
+def escolhe(numero):
+    def julgar(objeto, candidatas):
+        julgar.viu = candidatas
+        c = candidatas[numero - 1] if numero else None
+        return {"numero": numero, "escolha": c and c["chave_compra"], "custo_usd": 0.0004, "resposta": "motivo"}
+    return julgar
+
+
+CHAVE = "18457226000181-1-000002/2026"
+
+
+def pedir(compras=None, numero=1, **mais):
+    return entrega.sugerir(OBJETO, buscar=lambda objeto, registro: compras if compras is not None else [compra(n) for n in range(1, 6)],
+                           julgar=mais.pop("julgar", escolhe(numero)), **mais)
+
+
+def test_uma_busca_so_da_as_3_com_a_do_juiz_na_frente():
+    buscas = []
+
+    def buscar(objeto, registro):
+        buscas.append((objeto, registro))
+        return [compra(n) for n in range(1, 6)]
+    r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(4))
+    assert buscas == [(OBJETO, "compra")] and r["situacao"] == "encontradas" and r["custo_do_modelo_usd"] == 0.0004
+    assert [(numero_de(c), c["escolhida_pelo_juiz"]) for c in r["compras"]] == [(4, True), (1, False), (2, False)]
+    assert set(r["tempos_ms"]) == {"busca", "juiz", "total"} and "prova" not in r
+    assert [numero_de(c) for c in pedir(compras=[compra(1), compra(2)], numero=1)["compras"]] == [1, 2]   # menos de 3 na busca
+
+
+def test_nenhuma_do_juiz_ou_da_busca_nao_devolve_compra():
+    r = pedir(numero=None)
+    assert (r["situacao"], r["compras"]) == ("nenhuma", []) and [numero_de(c) for c in r["recusadas_pelo_juiz"]] == [1, 2, 3]
+    vazio = pedir(compras=[], julgar=None)   # sem candidata o juiz nem é chamado
+    assert (vazio["situacao"], vazio["compras"], vazio["juiz"]) == ("nenhuma", [], None)
+
+
+def test_o_juiz_le_so_as_10_primeiras_de_fora_da_cidade_e_o_modo_de_prova_as_devolve():
+    julgar = escolhe(10)
+    r = pedir(compras=[compra(0, municipio="Contagem"), *[compra(n) for n in range(1, 15)]], julgar=julgar, prova=True)
+    assert [c["numero"] for c in julgar.viu] == list(range(1, 11)) and julgar.viu[0]["objeto"] == "material 1"
+    assert [numero_de(c) for c in r["prova"]["primeiras"]] == list(range(1, 11)) and r["prova"]["achadas_pela_busca"] == 15
+    assert [numero_de(c) for c in r["compras"]] == [10, 1, 2]
+
+
+def test_a_falha_do_juiz_ou_da_busca_nunca_devolve_compra():
+    def quebra(*_):
+        raise juiz.ErroDoJuiz("HTTP 529")
+    r = pedir(julgar=quebra)
+    assert (r["situacao"], r["compras"]) == ("juiz_falhou", [])
+
+    def sem_busca(objeto, registro):
+        raise entrega.BuscaFalhou("passou de 8000 ms")
+    r = entrega.sugerir(OBJETO, buscar=sem_busca)
+    assert (r["situacao"], r["compras"], r["motivo"]) == ("busca_falhou", [], "passou de 8000 ms")
+
+
+def test_o_texto_da_compra_que_o_servidor_escolheu_sai_com_a_pausa_do_robo():
+    portal, esperas = Portal([arquivo(1)], pdf(TEXTO)), []
+    r = entrega.texto(CHAVE, baixar=portal, dormir=esperas.append)
+    assert r["situacao"] == "entregue" and "material de limpeza" in r["texto"] and r["documento"]["sequencial"] == 1
+    assert [u.split("/compras/")[1] for u in portal.pedidos] == ["2026/2/arquivos", "2026/2/arquivos/1"]
+    assert len(esperas) == 1 and 2.5 < esperas[0] <= 3   # 3 s entre os dois pedidos ao portal
+    assert set(r["tempos_ms"]) == {"lista_de_arquivos", "arquivo", "espera_entre_pedidos", "texto", "total"}
+
+
+PREGAO, DISPENSA = "pregao_eletronico", "dispensa"
+
+
+def sequenciais(**mais) -> list[int]:
+    compras = [compra(1, forma=DISPENSA), compra(2, forma=None), compra(3, forma=PREGAO + "_registro_de_precos"), compra(4, forma="credenciamento"),
+               compra(5, forma="concorrencia_eletronica"), compra(6, forma="inexigibilidade"), compra(7, forma=PREGAO)]
+    return sorted(numero_de(c) for c in pedir(compras=compras, prova=True, **mais)["prova"]["primeiras"])   # quem fica, e não a ordem
+
+
+def test_o_pedido_de_contrato_vai_ao_registro_do_contrato():
+    portal = Portal([arquivo(1, tipo=12, titulo="contrato")], pdf(TEXTO))
+    r = entrega.texto("18457226000181-2-000009/2026", "contrato", baixar=portal, dormir=lambda s: None)
+    assert r["situacao"] == "entregue" and portal.pedidos[1].endswith("/orgaos/18457226000181/contratos/2026/9/arquivos/1")
+    vistos = []
+    entrega.sugerir(OBJETO, documento="contrato", buscar=lambda objeto, registro: vistos.append(registro) or [], julgar=None)
+    assert vistos == ["contrato"]
+
+
+def test_a_regra_da_forma_que_o_ramon_decidiu():
+    # Decisões 143 e 144 (23/12/2026), com o arquivo que vai no pacote
+    for licitacao in (PREGAO, PREGAO + "_registro_de_precos", "concorrencia_presencial"):
+        assert sequenciais(forma=licitacao) == [2, 3, 5, 6, 7]   # a 2 sem forma e a 6 inexigibilidade ficaram sem decidir
+    assert sequenciais(forma=DISPENSA) == [1, 2, 6] and sequenciais(forma="credenciamento") == [2, 4, 6]
+    assert sequenciais(forma="inexigibilidade") == sequenciais(forma="concurso") == list(range(1, 8))
+    for documento in ("termo_de_referencia", "contrato", "estudo_tecnico"):   # neles a forma não exclui
+        assert sequenciais(forma=PREGAO, documento=documento) == list(range(1, 8))
+    assert sequenciais() == list(range(1, 8))   # sem a forma do pedido a regra não tem como valer, e a resposta diz
+    assert pedir()["regra_da_forma"] == {"a_forma_exclui": True, "aplicada": False, "tiradas": 0}
+    assert pedir(compras=[compra(1, forma=DISPENSA), compra(2)], forma=PREGAO)["regra_da_forma"] == {
+        "a_forma_exclui": True, "aplicada": True, "tiradas": 1}
+
+
+def test_no_edital_a_licitacao_vem_na_frente_e_a_dispensa_fica_na_dela():
+    """Decisão 203 (23/12/2026): primeiro as compras com edital que o sistema abre. A forma diz quase tudo: na amostra de 23/12/2026 o pregão e
+    a concorrência abriram em 9 de 11, e a contratação direta em 5 de 28."""
+    lista = [compra(1, forma="dispensa"), compra(2, forma=None), compra(3, forma="pregao_eletronico_registro_de_precos"),
+             compra(4, forma="inexigibilidade"), compra(5, forma="concorrencia_eletronica")]
+    ordem = lambda **mais: [numero_de(c) for c in pedir(compras=lista, numero=1, prova=True, **mais)["prova"]["primeiras"]]  # noqa: E731
+    assert ordem() == [3, 5, 2, 1, 4]                                   # sem a forma do pedido
+    assert ordem(forma="pregao_eletronico") == [3, 5, 2, 4]             # a dispensa já saía pela regra da forma
+    assert ordem(forma="dispensa") == [1, 2, 4]                         # quem pede dispensa fica com a ordem da busca, e a licitação já saía
+    assert ordem(documento="termo_de_referencia") == [1, 2, 3, 4, 5]    # a medida é do edital, e os outros documentos seguem como estavam
+    onze = [compra(n, forma=None) for n in range(1, 11)] + [compra(11)]
+    assert 11 not in [numero_de(c) for c in pedir(compras=onze, prova=True)["prova"]["primeiras"]]   # a ordem muda dentro das 10, e não quem entra nelas
+
+
+def test_o_que_uma_consulta_descobriu_vale_na_seguinte():
+    lista = [compra(1), compra(2), compra(3, forma=None), compra(4)]
+    vistos = {lista[0]["chave"]: False, lista[2]["chave"]: True}
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista, julgar=escolhe(1), ja_vistos=lambda chaves, documento: vistos)
+    assert [(numero_de(c), c.get("tem_o_documento")) for c in r["compras"]] == [(3, True), (2, None), (4, None)]
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista[:2], julgar=escolhe(None), ja_vistos=lambda chaves, documento: vistos)
+    assert [(numero_de(c), c.get("tem_o_documento")) for c in r["recusadas_pelo_juiz"]] == [(2, None), (1, False)]
+
+
+def test_nome_errado_na_regra_para_na_leitura(tmp_path):
+    ruim = tmp_path / "r.json"
+    ruim.write_text(json.dumps({"documentos_em_que_a_forma_exclui": ["edital"], "grupos_que_nao_se_misturam": [["pregao", DISPENSA]]}))
+    with pytest.raises(ValueError, match="pregao"):
+        entrega.ler_regra(ruim)
+    assert entrega.forma_da_compra(6, 1) == PREGAO + "_registro_de_precos" and entrega.forma_da_compra(8, 0) == DISPENSA
+    assert entrega.forma_da_compra(None, 1) is None
+
+
+@pytest.mark.parametrize("documento, lista, numero", [
+    ("edital", [arquivo(3, titulo="Edital retificado"), arquivo(1), arquivo(4, tipo=4)], 3),
+    ("edital", [arquivo(1, titulo="ETP.pdf"), arquivo(2, titulo="Edital"), arquivo(3, titulo="Mapa.pdf")], 2),
+    ("edital", [arquivo(1, titulo="PE 071/2026"), arquivo(2, ativo=False)], 1),
+    ("edital", [arquivo(1, titulo="PO_Mobiliario.pdf"), arquivo(2, tipo=16, titulo="Edital_PE_moveis.pdf")], 2),
+    ("edital", [arquivo(1, tipo=1, titulo="Aviso de dispensa"), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], 1),
+    ("edital", [arquivo(1, tipo=4), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], None),
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=4, titulo="TR")], 2), ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=7)], 2),
+    ("contrato", [arquivo(1, tipo=16), arquivo(2, tipo=12, titulo="contrato")], 2)])
+def test_o_documento_da_lista(documento, lista, numero):
+    achado = entrega.documento_da_lista(lista, documento)
+    assert (achado and achado["sequencialDocumento"]) == numero
+
+
+def _zip(**dentro) -> bytes:
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for nome, corpo in dentro.items():
+            z.writestr(nome + ".pdf", corpo)
+    return b.getvalue()
+
+
+@pytest.mark.parametrize("portal, situacao", [
+    (Portal([arquivo(1)], _zip(edital=pdf(TEXTO))), "entregue"),
+    (Portal([arquivo(1, tipo=4)]), "sem_documento"), (Portal([], codigo_da_lista=204), "sem_documento"),
+    (Portal([arquivo(1)], codigo=429), "portal_recusou"), (Portal([arquivo(1)], codigo_da_lista=503), "portal_recusou"),
+    (Portal([arquivo(1)], codigo=404), "portal_falhou"), (Portal([arquivo(1)], codigo_da_lista=404), "portal_falhou"),
+    (Portal([arquivo(1)], grande=True), "grande_demais"),
+    (Portal([arquivo(1)], b"\xd0\xcf\x11\xe0 doc antigo"), "sem_texto"), (Portal([arquivo(1)], b"%PDF-1.4 quebrado"), "sem_texto"),
+    (Portal([arquivo(1)], pdf("")), "sem_texto")])
+def test_cada_fim_do_portal_tem_uma_situacao_e_so_a_entrega_traz_texto(portal, situacao):
+    r = entrega.texto(CHAVE, baixar=portal, dormir=lambda s: None)
+    assert r["situacao"] == situacao and situacao in entrega.SITUACOES_DO_TEXTO and bool(r["texto"]) == (situacao == "entregue")
+    assert r["chave"] == CHAVE
+
+
+def test_o_portal_fora_do_ar_vira_situacao():
+    def sem_rede(url, maximo):
+        raise urllib.error.URLError("sem rede")
+    assert entrega.texto(CHAVE, baixar=sem_rede, dormir=lambda s: None)["situacao"] == "portal_falhou"
+
+
+def test_a_busca_de_hoje_segue_a_interface():
+    linha = {"objeto": "limpeza", "orgao": "P", "municipio": "Betim", "uf": "MG", "semelhanca": 0.4, "modalidade": 6, "registro_preco": 1,
+             "baixar": {"compra": {"chave": "18457226000181-1-000007/2026"}, "contrato": {"chave": "18457226000181-2-000009/2026"}}}
+    pedidos = []
+
+    def invocar(funcao, pedido):
+        pedidos.append((funcao, pedido))
+        return {"ok": True, "resultado": {"compras": [linha, {**linha, "baixar": None}, {**linha, "baixar": {"compra": None, "contrato": {}}}]}}
+    achadas = entrega.busca_na_captacao(OBJETO, invocar=invocar, funcao="contato-venda-banco")
+    assert pedidos == [("contato-venda-banco", {"op": "compras_parecidas.buscar", "objeto": OBJETO, "limite": 20, "registro": "compra"})]
+    assert len(achadas) == 1 and set(achadas[0]) == set(compra(1)) and achadas[0]["forma"] == "pregao_eletronico_registro_de_precos"
+
+    assert [c["chave"] for c in entrega.busca_na_captacao(OBJETO, "contrato", invocar=invocar, funcao="x")] == ["18457226000181-2-000009/2026"] and pedidos[1][1]["registro"] == "contrato"
+
+    def recusa(funcao, pedido):
+        raise nuvem.NuvemErro("HTTP 429")
+    for ruim in (recusa, lambda f, p: {"ok": False, "erro": "EventoInvalido: passou de 8000 ms"}):
+        with pytest.raises(entrega.BuscaFalhou):
+            entrega.busca_na_captacao(OBJETO, invocar=ruim, funcao="x")
+
+
+S, T = entrega.OP_SUGERIR, entrega.OP_TEXTO
+
+
+@pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": S}, {"op": S, "objeto": "ab"}, {"op": S, "objeto": OBJETO, "forma": "pregao"},
+                                    {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "documento": "ata"}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
+                                    {"op": T, "chave": "18457226000181-2-000002/2026"}, {"op": T, "chave": CHAVE, "documento": "contrato"}, {"op": T, "chave": CHAVE, "objeto": OBJETO}])
+def test_o_pedido_fora_do_formato_e_recusado(evento):
+    r = entrega.handler(evento)
+    assert r["ok"] is False and r["erro"].startswith("EntradaInvalida")
+
+
+def test_a_resposta_da_funcao_cabe_nos_6_mb_e_o_log_nao_leva_o_texto(monkeypatch, capsys):
+    monkeypatch.setattr(entrega, "texto", lambda chave, documento, deposito: {"situacao": "entregue", "chave": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
+    r = entrega.handler({"op": T, "chave": CHAVE})
+    assert len(json.dumps(r, ensure_ascii=False).encode()) < 6_000_000 and "ã" not in capsys.readouterr().err
+
+
+def test_a_versao_do_pdfium_e_a_mesma_no_pacote_e_na_ci():
+    raiz = Path(entrega.__file__).resolve().parents[1]
+    versoes = {re.search(r"^pypdfium2==(\S+)$", (raiz / f).read_text(), re.MULTILINE)[1] for f in ("requirements.txt", "scripts/aws/requisitos_edital.txt")}
+    assert len(versoes) == 1
+
+
+def test_o_modo_de_prova_grava_cada_pedido_e_refaz_so_o_que_a_busca_perdeu(tmp_path):
+    import importlib.util
+    raiz = Path(entrega.__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("prova_da_entrega", raiz / "scripts" / "prova_da_entrega_do_edital_de_fora.py")
+    prova = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(prova)
+    pedidos, saida = tmp_path / "p.jsonl", tmp_path / "s.jsonl"
+    pedidos.write_text('{"id": 1, "objeto": "limpeza"}\n{"id": 2, "objeto": "obra", "forma": "dispensa"}\n')
+    vistos, situacoes = [], iter(["encontradas", "busca_falhou", "nenhuma"])
+
+    def chamada(pedido, perfil):
+        vistos.append(pedido)
+        if pedido["op"] == T:
+            return {"ok": True, "resultado": {"situacao": "entregue", "texto": "ç"}}
+        s = next(situacoes)
+        return {"ok": True, "resultado": {"situacao": s, "compras": [{"chave": f"c{n}"} for n in range(3)] if s == "encontradas" else [], "prova": {}}}
+    argumentos = ["--pedidos", str(pedidos), "--saida", str(saida), "--textos", "2"]
+    for _ in range(2):
+        assert prova.main(argumentos, chamada, lambda s: None) == 0
+    assert [p.get("objeto") or p["chave"] for p in vistos] == ["limpeza", "c0", "c1", "obra", "obra"]
+    assert vistos[3]["forma"] == "dispensa" and vistos[0]["prova"] is True
+    linhas = [json.loads(x) for x in saida.read_text().splitlines()]
+    assert [(x["id"], x["resposta"]["resultado"]["situacao"], len(x["textos"])) for x in linhas] == [(1, "encontradas", 2), (2, "nenhuma", 0)]

@@ -24,9 +24,16 @@ lê o arquivo da memória da página em pedaços. O token nunca sai da página: 
 parâmetros.
 
 Regra dura do teste de robô. O programa só espera, até 60 segundos, o quadro sumir sozinho. Ele nunca clica no quadro,
-nunca lê o que há dentro dele, nunca recarrega a página e nunca tenta de novo no mesmo dia. Se o quadro fica, ou volta
-no meio da rodada, a aba fica parada nesse ponto, a situação vira "parou_no_teste_de_robo" e o aviso é gravado. A
-rodada de outro dia só lê a aba: com o quadro na tela ela sai sem tocar em nada, e sem o quadro a visita começa dali.
+nunca lê o que há dentro dele e nunca tenta de novo no mesmo dia. Se o quadro fica, ou volta no meio da rodada, a aba
+fica parada nesse ponto, a situação vira "parou_no_teste_de_robo" e o aviso é gravado. A rodada de outro dia só lê a
+aba: com o quadro na tela ela sai sem tocar em nada, e sem o quadro a visita começa dali.
+
+A exceção é a caixa vazia (Ramon, 23/12/2026, Decisão 154: "154, sim."). Em 23/12/2026 a página do teste, que fica em
+outro servidor do Tribunal, não carregou, e a caixa "AUTENTICANDO" ficou sem teste nenhum para alguém resolver. Nesse
+caso a situação vira "caixa_do_teste_vazia", e a primeira rodada do dia seguinte abre o portal de novo, uma vez, se a
+caixa continuar vazia por mais 60 segundos. Essa abertura é a entrada do dia, e nunca há duas. Para saber que a caixa
+está vazia o programa só confere se o quadro ainda está na página em branco em que ele nasce. Quando o teste carrega,
+o navegador não deixa esta página ver nada dele, e a caixa conta como teste na tela.
 Recusa do site (403, 429 ou a página "Request Rejected") para a rodada na hora, e nenhuma rodada tenta de novo até
 alguém liberar com --libera.
 
@@ -102,6 +109,10 @@ NUMERO_DO_PACOTE = re.compile(r"/(\d+)$")
 # (baixado, com o mesmo conteúdo), dispensado (Órgão de um ano sem Contratos novos), sem_pacote (o ano novo ainda não
 # saiu no portal) e sem_linha (a tela não tem o que já teve).
 FECHADO = ("ok", "mesmo", "igual", "dispensado", "sem_pacote", "sem_linha")
+TESTE_NA_TELA = "parou_no_teste_de_robo"
+CAIXA_VAZIA = "caixa_do_teste_vazia"
+MOTIVO_DA_CAIXA_VAZIA = ("a caixa AUTENTICANDO abriu vazia, porque a página do teste de robô, que fica em outro servidor "
+                         "do Tribunal, não carregou")
 SEM_PARADA = ("carga_boa", "sem_arquivo_novo", "em_andamento", "nunca_rodou", "liberado")
 NO_MANIFESTO = ("bytes", "sha256", "membros", "linhas_contratos", "linhas_csv", "gerado_no_tribunal_em")
 PARA_COMPARAR = ("sinais", "bytes", "membros", "conteudo", "gerado_no_tribunal_em")
@@ -186,8 +197,10 @@ var corpo=document.body?document.body.innerText:'';
 var ap=document.querySelector('app-public'); var t=ap?ap.innerText:'';
 var l=document.querySelector('p-dropdown[formcontrolname=descExercicio] .p-dropdown-label');
 var c=window.__tce||null;
+var quadros=Array.from(document.querySelectorAll('iframe')).filter(function(f){ return String(f.src).indexOf('captcha')>-1; });
+var branco=function(f){ try{ var d=f.contentDocument; return !!d && d.URL==='about:blank'; }catch(e){ return false; } };
 JSON.stringify({host:location.host, hash:location.hash.slice(0,120), titulo:document.title.slice(0,60), carregando:(!document.body||location.host===''),
- capt:Array.from(document.querySelectorAll('iframe')).filter(function(f){ return String(f.src).indexOf('captcha')>-1; }).length,
+ capt:quadros.length, vazios:quadros.filter(branco).length,
  aut:(corpo.indexOf('AUTENTICANDO')>-1), rej:(corpo.indexOf('Request Rejected')>-1),
  cartao:q('#cliqueJurisdicionado'), contratos:q('#cliqueContratos'), municipio:q('p-dropdown[formcontrolname=municipio]'),
  pacote:(t.indexOf('TODOS OS MUNIC')>-1), ano:(l?l.textContent.trim():null),
@@ -391,7 +404,13 @@ def linhas_da_parada(situacao: str, motivo: str, janela: int | None, quando: str
     aba e link. Nunca passam de 3."""
     abre = ("Aviso do Escritório (outra sessão ignora, e a do Escritório repete em uma linha no bloco de estado de "
             "toda resposta, até o aviso sumir): a visita diária ao site do Tribunal de Contas de Minas parou em " + quando)
-    if situacao == "parou_no_teste_de_robo":
+    if situacao == CAIXA_VAZIA:
+        return [
+            f"{abre}: {motivo}.",
+            "Não há teste para resolver nem passo do Ramon. A tarefa abre o portal de novo sozinha, uma vez, na primeira "
+            "rodada do dia seguinte. Se a caixa vier vazia outra vez, ela para de novo e espera mais um dia.",
+        ]
+    if situacao == TESTE_NA_TELA:
         return [
             f"{abre} no teste de robô do portal ({motivo}), e nada foi clicado nem recarregado.",
             f"O passo é do Ramon: no Safari, na janela de trabalho minimizada no Dock (id {janela}), aba \"DADOS "
@@ -518,6 +537,11 @@ def quadro_na_tela(t: dict) -> bool:
     return bool(t.get("capt") or t.get("aut") or t.get("host") != HOST)
 
 
+def caixa_vazia(t: dict) -> bool:
+    """O quadro do teste está na tela do portal, e a página do teste não carregou dentro dele."""
+    return bool(t.get("host") == HOST and t.get("capt") and t.get("vazios") == t.get("capt"))
+
+
 def checa(t: dict, desde_ms: int) -> None:
     """Recusa do site: a rodada para na hora, sem tocar em nada."""
     if t.get("rej"):
@@ -543,7 +567,7 @@ def tela_livre(aba, rel: Relogio, rodada: dict) -> dict:
     checa(t, rodada.get("desde_ms", 0))
     if quadro_na_tela(t) and not t.get("carregando"):
         rodada["quadro_voltou"] = rodada.get("quadro_voltou", 0) + 1
-        raise Parada("parou_no_teste_de_robo", "o quadro do teste voltou no meio da rodada")
+        raise Parada(TESTE_NA_TELA, "o quadro do teste voltou no meio da rodada")
     return t
 
 
@@ -571,8 +595,10 @@ def espera_quadro(aba, rel: Relogio, limite: float = ESPERA_QUADRO_S) -> dict:
                 if livres >= 2:  # duas leituras seguidas sem o quadro, para não contar o instante antes de ele surgir
                     return {"visto_s": visto, "sumiu_s": round(livre_em, 1)}
         if passou >= limite:
+            if t is not None and caixa_vazia(t):
+                raise Parada(CAIXA_VAZIA, f"{MOTIVO_DA_CAIXA_VAZIA} em {int(limite)} segundos")
             if t is not None and quadro_na_tela(t):
-                raise Parada("parou_no_teste_de_robo", f"o quadro não sumiu sozinho em {int(limite)} segundos")
+                raise Parada(TESTE_NA_TELA, f"o quadro não sumiu sozinho em {int(limite)} segundos")
             raise Parada("tela_mudada", f"a entrada do portal não apareceu em {int(limite)} segundos")
         rel.dorme(2)
 
@@ -986,6 +1012,30 @@ def o_que_aconteceu(item: dict) -> str:
     return f"{nome}: {veio}" + (", com o mesmo conteúdo da última vez, e não vai para a nuvem" if item["fase"] == "igual" else "")
 
 
+def o_quadro_no_outro_dia(aba, rel: Relogio, base: Path, st: dict, dia: str) -> str:
+    """A primeira coisa que a rodada faz no dia seguinte ao de uma parada no quadro do teste: ler a aba. Devolve "saiu"
+    (a visita começa dali, sem recarregar), "reabre" (a caixa está vazia, e o portal pode ser aberto uma vez) ou "fica".
+    Só a primeira leitura do dia pode reabrir, e só depois de a caixa seguir vazia por ESPERA_QUADRO_S, porque a página
+    que uma pessoa acabou de abrir também começa com a caixa vazia."""
+    primeira = st["rodada"].get("lida_em") != dia
+    t = le_tela(aba)
+    if primeira and caixa_vazia(t):
+        rel.dorme(ESPERA_QUADRO_S)
+        t = le_tela(aba)
+    if not quadro_na_tela(t):
+        return "saiu"
+    if primeira and caixa_vazia(t):
+        return "reabre"
+    st["rodada"]["lida_em"] = dia
+    agora = CAIXA_VAZIA if caixa_vazia(t) else TESTE_NA_TELA
+    if agora != st["situacao"] and not t.get("carregando"):  # o aviso diz o que está na tela hoje
+        st.update({"situacao": agora, "quando": agora_txt(),
+                   "motivo": MOTIVO_DA_CAIXA_VAZIA if agora == CAIXA_VAZIA else "há um teste de robô na tela"})
+        grava_aviso(st, st["rodada"].get("janela"))
+    grava_estado(base, st)
+    return "fica"
+
+
 def baixa(instancia: str, limite_s: float, rel: Relogio | None = None, aba=None) -> int:
     """A visita ao portal. Devolve 1 quando ela parou ou quando já houve uma entrada hoje que não terminou bem."""
     rel = rel or Relogio()
@@ -996,7 +1046,7 @@ def baixa(instancia: str, limite_s: float, rel: Relogio | None = None, aba=None)
     dia = data.isoformat()
     rodada = st.get("rodada") or {}
     continua = st.get("situacao") == "em_andamento" and rodada.get("dia") == dia
-    so_le = st.get("situacao") == "parou_no_teste_de_robo"
+    so_le = st.get("situacao") in (TESTE_NA_TELA, CAIXA_VAZIA)
     if st.get("situacao") == "recusa_do_site":
         diz("o site recusou em " + str(st.get("quando")) + ", e nenhuma rodada tenta de novo sem --libera")
         return 1
@@ -1019,13 +1069,18 @@ def baixa(instancia: str, limite_s: float, rel: Relogio | None = None, aba=None)
             aba = Aba(janela)
         else:
             janela, criada = getattr(aba, "janela", 0), False
+        if so_le and criada:
+            so_le = False  # a janela parada não existe mais, e a que acabou de nascer já é a entrada de hoje
         if so_le:
-            # rodada de outro dia depois da parada no teste: só lê a aba, sem navegar
-            t = le_tela(aba)
-            if quadro_na_tela(t):
+            quadro = o_quadro_no_outro_dia(aba, rel, base, st, dia)
+            if quadro == "fica":
                 diz("o quadro do teste de robô continua na tela: nada foi tocado")
                 return 1
-            diz("o quadro do teste de robô saiu da tela: a visita de hoje começa dali, sem recarregar")
+            if quadro == "reabre":
+                so_le = False
+                diz("a caixa do teste de robô continua vazia: o portal vai ser aberto de novo, uma vez hoje")
+            else:
+                diz("o quadro do teste de robô saiu da tela: a visita de hoje começa dali, sem recarregar")
         if continua:
             tela_livre(aba, rel, rodada)
         else:

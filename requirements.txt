@@ -63,3 +63,10 @@ charset-normalizer==3.5.3
 cryptography==51.0.1
 cffi==2.1.1
 pycparser==3.12
+# O pypdfium2 entrou em 23/12/2026 com a entrega do edital de outro órgão ao redator (contato/entrega_do_edital_de_fora.py). A versão é a de
+# scripts/aws/requisitos_edital.txt.
+pypdfium2==5.16.0
+# O numpy e o snowballstemmer entraram em 23/12/2026 com a busca de compras de outros órgãos lida de um arquivo (contato/indice_de_fora.py).
+# As versões são as de scripts/aws/requisitos_edital.txt e do carga_mapa/Dockerfile.
+numpy==2.4.6
+snowballstemmer==3.2.1

@@ -189,6 +189,59 @@ def test_cursor_depois_do_fim_da_lista_recua_em_vez_de_travar():
     assert lido["novos"] == [] and lido["cursor"]["pagina"] == 2 and lido["fim"]
 
 
+def _lista_que_encolheu(sobram: int, novas: int) -> tuple[FonteFalsa, dict, list[str]]:
+    """O dia lido até o fim em 25 páginas. Depois só sobram as últimas compras, e entram compras novas no fim."""
+    fonte = FonteFalsa([compra(n) for n in range(1230)])
+    cursor = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, None, paginas_max=30)["cursor"]
+    assert cursor["pagina"] == 25
+    del fonte.itens[:-sobram]  # as outras foram atualizadas no dia seguinte e saíram da lista deste dia
+    fonte.itens += [compra(n) for n in range(1230, 1230 + novas)]
+    fonte.urls.clear()
+    return fonte, cursor, [f"objeto {n}" for n in range(1230, 1230 + novas)]
+
+
+def test_lista_que_encolheu_mais_paginas_que_o_lote_pula_para_a_ultima_pagina():
+    # O caso de 23/12/2026: o cursor na página 105 e a lista com 86, e as 10 páginas do lote vinham todas vazias.
+    fonte, cursor, esperadas = _lista_que_encolheu(sobram=300, novas=70)
+    lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA, parcial=True)
+    assert [i["objetoCompra"] for i in lido["novos"]] == esperadas
+    assert (lido["total"], lido["fim"], lido["cursor"]["pagina"]) == (370, True, 8)
+    assert lido["paginas"] == len(fonte.urls) <= 5  # a do cursor, a 1, a última e o recuo até o piso
+
+
+def test_recuo_da_lista_que_encolheu_nao_pula_item_quando_passa_do_lote():
+    fonte, cursor, esperadas = _lista_que_encolheu(sobram=100, novas=700)  # 14 páginas novas, mais que o lote de 10
+    cliente, lidas = cliente_de(fonte), []
+    for _ in range(20):
+        lido = laco.ler_novos(cliente, laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA, parcial=True)
+        lidas += [i["objetoCompra"] for i in lido["novos"]]
+        cursor = lido["cursor"]
+        if lido["fim"]:
+            break
+    assert lidas == esperadas and lido["fim"]
+
+
+def test_recuo_da_lista_que_encolheu_sem_tempo_deixa_o_cursor_onde_estava():
+    fonte, cursor, _ = _lista_que_encolheu(sobram=100, novas=700)
+    lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA,
+                          tem_tempo=lambda: len(fonte.urls) < 6, parcial=True)
+    assert (lido["novos"], lido["cursor"], lido["fim"], lido["total"]) == ([], cursor, False, 800)
+
+
+def test_reserva_fecha_o_dia_que_encolheu_depois_da_chamada_da_noite(tmp_path):
+    fonte = FonteFalsa([compra(n) for n in range(1230)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    cfg = laco.Config(paginas_max=250)
+    noite, manha = datetime(2026, 11, 13, 22, 20), datetime(2026, 11, 14, 6, 0)
+    laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, noite, registrar=lambda linha: None, hoje=True)
+    del fonte.itens[:900]
+    fonte.itens += [compra(n) for n in range(1230, 1240)]
+    resultado = laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, manha, registrar=lambda linha: None)
+    dia = resultado["modalidades"][0]["dias"][0]
+    assert (dia["dia"], dia["da_pagina"], dia["pagina"], dia["itens"], dia["fim"], dia["erro"]) == (DIA, 25, 7, 10, True, None)
+    assert laco.falha_da_reserva(resultado) is None
+
+
 # ---------- o evento ----------
 
 def test_aberta_e_so_a_compra_com_encerramento_no_futuro():
@@ -732,7 +785,7 @@ def test_fluxo_diario_nao_baixa_a_tabela_de_municipios_do_ibge():
     tabela que quase nunca muda. A tarefa saiu do fluxo, e as do SAPL leem os nomes dos municípios no banco."""
     tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
     assert sorted(tarefas) == sorted(["sapl_norte_1", "sapl_norte_2", "sapl_nordeste_1", "sapl_nordeste_2", "sapl_sudeste",
-                                      "sapl_sul", "sapl_centro_oeste", "dom_amm", "carga_pncp_assinatura", "reserva_pncp",
+                                      "sapl_sul", "sapl_centro_oeste", "dom_amm", "carga_pncp_assinatura", "reserva_pncp", "indice_de_fora",
                                       "dbt"])
     for nome, tarefa in tarefas.items():
         comando = (tarefa.get("overrides") or {}).get("containerOverrides", [{}])[0].get("command", [])
@@ -740,6 +793,21 @@ def test_fluxo_diario_nao_baixa_a_tabela_de_municipios_do_ibge():
         if comando[:3] == ["python", "-m", "carga_mapa.fontes"] and comando[3] in fontes.FONTES:
             ufs = tuple(comando[5].split(",")) if "--ufs" in comando else None
             assert all("contato.fontes.ibge" not in c for c in fontes.comandos(comando[3], "/d", date(2026, 12, 14), ufs)), nome
+
+
+def test_o_arquivo_da_busca_de_fora_e_montado_no_fluxo_diario_sem_esperar_ninguem_e_com_4_gb():
+    tarefas = _fluxo("carga_diaria.yaml.tftpl")["carga_mapa_diaria"]["tasks"]
+    tarefa = tarefas["indice_de_fora"]
+    assert tarefa["overrides"]["containerOverrides"][0]["command"] == ["python", "-m", "contato.montagem_do_indice_de_fora"]
+    assert "dependencies" not in tarefa and tarefa["wait_for_completion"] is False and tarefa["overrides"]["memory"] == "4096"
+    assert not any("indice_de_fora" in t.get("dependencies", []) for t in tarefas.values())
+    fontes_tf = (PASTA / "terraform" / "fontes.tf").read_text(encoding="utf-8")
+    entrega_tf = (PASTA / "terraform" / "compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    assert all('Resource = "${aws_s3_bucket.dados.arn}/indice_de_fora/*"' in t or 'resources = ["${aws_s3_bucket.dados.arn}/indice_de_fora/*"]' in t
+               for t in (fontes_tf, entrega_tf))
+    # as Decisões 155 e 164 (23/12/2026) ligaram as duas chaves: a busca lê o arquivo, e o toque segura a função acordada
+    for chave in ("busca_de_fora_no_arquivo", "toque_do_edital_de_fora_ligado"):
+        assert re.search(rf'variable "{chave}" \{{[^}}]*default\s*=\s*true', entrega_tf), chave
 
 
 def test_fluxo_diario_roda_o_leitor_do_pncp_depois_do_dom_amm_e_deixa_o_do_portal_fora():
@@ -835,13 +903,15 @@ def test_bucket_apaga_a_extracao_mensal_e_o_bruto_da_receita_depois_de_35_dias()
     bloco = principal[principal.index('resource "aws_s3_bucket_lifecycle_configuration" "dados"'):]
     bloco = bloco[:bloco.index("\n}\n")]
     regras = bloco.split("rule {")[1:]
-    assert len(regras) == 2 and "transition" not in bloco
+    # a terceira é a do depósito de 1 dia dos textos de fora (Decisão 149, 23/12/2026), conferida em tests/test_deposito_de_um_dia.py
+    # e a quarta é a do que já se viu dos editais de fora (Decisão 203, 23/12/2026)
+    assert len(regras) == 4 and "transition" not in bloco
     prefixos = [re.search(r'prefix = "([^"]+)"', regra).group(1) for regra in regras]
-    assert prefixos == ["receita/mes=", "bruto/receita/"]
-    # as duas expiram no mesmo prazo, e os ids não se repetem (o S3 recusa id repetido na mesma configuração)
-    assert all("days = var.dias_dos_pedacos_receita" in regra and 'status = "Enabled"' in regra for regra in regras)
+    assert prefixos == ["receita/mes=", "bruto/receita/", "textos_de_fora/", "editais_vistos/"]
+    # as duas da Receita expiram no mesmo prazo, e os ids não se repetem (o S3 recusa id repetido na mesma configuração)
+    assert all("days = var.dias_dos_pedacos_receita" in regra and 'status = "Enabled"' in regra for regra in regras[:2])
     ids = re.findall(r'id\s*=\s*"([^"]+)"', bloco)
-    assert len(ids) == 2 and len(set(ids)) == 2
+    assert len(ids) == 4 and len(set(ids)) == 4
     # o arquivo bruto da Receita é o que a varredura sobe em bruto/<fonte>/dt=<dia>/
     assert fontes.chave_do_arquivo("receita", date(2026, 11, 16), "receita/Empresas0.zip").startswith("bruto/receita/")
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")

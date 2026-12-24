@@ -163,7 +163,7 @@ def test_estaticos_saem_sem_login_e_so_os_da_lista(fonte):
     assert "@govbr-ds/core 3.7.0" in tratar(fonte, "/static/govbr.css")["body"]
 
 
-def test_fonte_do_plano_fora_do_ar_mostra_o_aviso_com_tentar_de_novo(fonte):
+def test_fonte_do_plano_fora_do_ar_mostra_que_esta_abrindo_e_volta_sozinha(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE_CENTRAL)
 
     class Quebrada:
@@ -171,7 +171,7 @@ def test_fonte_do_plano_fora_do_ar_mostra_o_aviso_com_tentar_de_novo(fonte):
             raise RuntimeError("segredo-no-erro")
 
     r = tela.tratar(pedido("/plano-anual", sessao=central), fonte, SEGREDO, BASE, plano=Quebrada())
-    assert r["statusCode"] == 502 and "Tentar de novo" in r["body"] and "segredo-no-erro" not in r["body"]
+    assert r["statusCode"] == 502 and f'data-volta="{BASE}/plano-anual' in r["body"] and "de novo" not in r["body"] and "segredo-no-erro" not in r["body"]
 
 
 def test_custo_de_ia_so_para_o_central_e_sem_chamadas_diz_que_nao_ha_registro(fonte):

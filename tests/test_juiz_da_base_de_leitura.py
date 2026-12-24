@@ -17,6 +17,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 import urllib.error
 from pathlib import Path
 
@@ -84,6 +85,88 @@ def test_resposta_cortada_recusada_ou_vazia_vira_erro(resposta):
         juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: resposta)
     with pytest.raises(juiz.ErroDoJuiz, match="sem candidatas"):
         juiz.julgar("café", [], CHAVE_FALSA, chamada=lambda c, b: pytest.fail("sem candidatas o modelo não é chamado"))
+
+
+def _vota(*textos):
+    """Uma chamada falsa: cada pedido leva a próxima resposta da lista, e uma exceção da lista é levantada."""
+    fila = list(textos)
+
+    def chamada(chave, corpo):
+        proxima = fila.pop(0)
+        if isinstance(proxima, Exception):
+            raise proxima
+        return _resposta_do_modelo(proxima)
+    return chamada
+
+
+def _ficha(voto):
+    """As cinco linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2"."""
+    resultado, numero = voto.split()
+    return f"PEDIDO: café\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}"
+
+
+@pytest.mark.parametrize(("texto", "qual", "numero"), [
+    (_ficha("igual 1"), "igual", 1), (_ficha("Parecida 3"), "parecida", 3), (_ficha("diferente 2"), "nenhuma", None),
+    ("**PEDIDO:** 5 cafés\n\n**MAIS PRÓXIMA:** 2\n\n**RESULTADO:** **parecida**", "parecida", 2),
+    ("MAIS PRÓXIMA: nenhuma\nRESULTADO: diferente", "nenhuma", None)])
+def test_o_veredito_sai_das_linhas_que_o_modelo_preenche(texto, qual, numero):
+    achado, compra = juiz.veredito(texto, CANDIDATAS)
+    assert achado == qual and (compra["numero"] if compra else None) == numero
+
+
+@pytest.mark.parametrize("texto", ["nenhuma", "É café.\n1", "MAIS PRÓXIMA: 9\nRESULTADO: igual", "MAIS PRÓXIMA: 1\nDIFERENÇA: é parecida",
+                                   "O pedido não veio. Mande de novo."])
+def test_a_resposta_fora_do_formato_nao_conta_como_nenhuma(texto):
+    with pytest.raises(juiz.ErroDoJuiz, match="formato"):
+        juiz.veredito(texto, CANDIDATAS)
+
+
+def test_so_a_pagina_das_3_faz_a_pergunta_de_tres_respostas():
+    pedidos = []
+    chamada = lambda chave, corpo: pedidos.append(corpo["system"]) or _resposta_do_modelo(_ficha("parecida 3"))  # noqa: E731
+    r = juiz.julgar("mel", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=True)
+    assert (r["veredito"], r["escolha"], r["parecida"]) == ("parecida", None, "c") and "RESULTADO: igual, parecida ou diferente" in pedidos[0]
+    # a comparação vem antes do resultado, porque o pensamento está desligado
+    assert pedidos[0].index("ELA COMPRA") < pedidos[0].index("DIFERENÇA") < pedidos[0].index("RESULTADO")
+    juiz.julgar("mel", CANDIDATAS, CHAVE_FALSA, chamada=chamada)
+    assert pedidos[1] == juiz.SISTEMA and "parecida" not in juiz.SISTEMA      # o redator e a busca em outros órgãos seguem como estavam
+
+
+FORA = juiz.ErroDoJuiz("fora")
+
+
+@pytest.mark.parametrize(("votos", "qual", "compra"), [
+    (("igual 1", "diferente 1", "igual 1"), "igual", "a"), (("diferente 1", "igual 1", "igual 1"), "igual", "a"), (("igual 1", FORA, "igual 1"), "igual", "a"),
+    (("igual 1", FORA, FORA), "igual", "a"), (("parecida 3", "diferente 3", "parecida 3"), "parecida", "c"),
+    (("igual 1", "parecida 1", "diferente 1"), "parecida", "a"), (("igual 1", "igual 2", "diferente 1"), "parecida", "a"),
+    (("diferente 1", "igual 2", "diferente 1"), "nenhuma", None), (("parecida 1", "diferente 1", "diferente 1"), "nenhuma", None)])
+def test_por_maioria_vale_o_que_duas_das_tres_sustentam(votos, qual, compra, monkeypatch):
+    """O pedido 25 da prova de 23/12/2026: com a mesma lista, o modelo disse "nenhuma" uma vez e escolheu a certa na outra."""
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas: tarefas)      # as respostas chegam na ordem da lista
+    r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[v if isinstance(v, Exception) else _ficha(v) for v in votos]))
+    assert r["veredito"] == qual and (r["escolha"], r["parecida"]) == (compra if qual == "igual" else None, compra if qual == "parecida" else None)
+    assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 3 são cobradas, mesmo a que não foi esperada
+
+
+def test_por_maioria_sem_nenhuma_resposta_vira_erro():
+    with pytest.raises(juiz.ErroDoJuiz, match="fora"):
+        juiz.julgar_por_maioria("x", CANDIDATAS, CHAVE_FALSA, chamada=_vota(FORA, FORA, FORA))
+
+
+def test_por_maioria_pergunta_ao_mesmo_tempo_e_nao_espera_a_que_falta():
+    juntas, solta, vez = threading.Barrier(3, timeout=5), threading.Event(), iter(range(3))
+
+    def chamada(chave, corpo):
+        n = next(vez)
+        juntas.wait()                       # só passa quando as 3 estão no ar ao mesmo tempo
+        if n == 2:
+            solta.wait(5)
+        return _resposta_do_modelo(_ficha("igual 1"))
+    try:
+        assert juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada)["votos"] == ["igual a", "igual a"]
+        assert not solta.is_set()
+    finally:
+        solta.set()
 
 
 def test_a_chamada_manda_a_chave_no_cabecalho_e_nunca_no_erro():
