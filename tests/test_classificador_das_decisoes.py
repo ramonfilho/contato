@@ -179,3 +179,27 @@ def test_medir_separa_igual_mudou_e_sem_classe_e_retoma(tmp_path):
     assert resumo["custo_por_decisao_usd"] > 0
     de_novo = cl.medir([str(arquivo)], str(tmp_path / "s.jsonl"), "chave-de-teste", fios=1, abre=abre_com())
     assert de_novo == resumo   # nada é chamado outra vez
+
+
+SEM_CAUSA = {"grupo": "sem_causa_escrita", "causa_id": "", "trecho": ""}
+
+
+@pytest.mark.parametrize("resposta,resultado,decisao,fica,decisao_fica", [
+    (IMPROCEDENTE, "a ler", "a ler, arquivamento", "improcedente", "improcedente, arquivamento"),
+    (IMPROCEDENTE, "a ler", "a ler", "improcedente", "improcedente"),
+    (IMPROCEDENTE, "procedente", "procedente, multa", "improcedente", "improcedente, multa"),
+    (IMPROCEDENTE, "a ler (ata sem ementa)", "O texto da ata.", "improcedente", "O texto da ata."),
+    (SEM_CAUSA, "a ler", "a ler, multa", "ementa sem a causa do defeito", "ementa sem a causa do defeito, multa"),
+    (SEM_CAUSA, "cautelar (suspensão ou medida)", "cautelar (suspensão ou medida)", "cautelar (suspensão ou medida)", "cautelar (suspensão ou medida)"),
+])
+def test_o_resultado_segue_o_grupo_sem_causa_em_que_o_par_concorda(resposta, resultado, decisao, fica, decisao_fica):
+    r, _ = classifica([linha(resultado=resultado, decisao=decisao)], resposta, resposta)
+    nova = r["linhas"][0]
+    assert (nova["grupo"], nova["resultado"], nova["decisao"]) == (resposta["grupo"], fica, decisao_fica)
+
+
+@pytest.mark.parametrize("resposta", [IMPROCEDENTE, SEM_CAUSA])
+def test_a_tese_do_tcu_guarda_o_informativo_no_resultado(resposta):
+    tese = linha(tribunal="TCU", resultado="tese do Informativo de Licitações e Contratos 500/2025", decisao="Tese: é regular.")
+    r, _ = classifica([tese], resposta, resposta)
+    assert (r["linhas"][0]["resultado"], r["linhas"][0]["decisao"]) == (tese["resultado"], tese["decisao"])

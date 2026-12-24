@@ -71,6 +71,9 @@ SEM_CLASSE = "sem classe: os dois modelos discordam"
 COMO_CAUSA = "modelo"
 GRUPOS_DO_MODELO = ("com_causa", "sem_causa_escrita", "improcedente", "sanada_pela_administracao")
 GRUPOS_COM_CAUSA = ("com_causa", "sanada_pela_administracao")
+A_LER = "a ler"            # o resultado que a regra da carga escreve quando não acha o veredito (dtr.resultado_e_causas)
+# o resultado da decisão do TCE-MG nos grupos sem causa, com as palavras que as linhas guardadas já usam
+RESULTADO_DO_GRUPO = {"improcedente": "improcedente", "sem_causa_escrita": "ementa sem a causa do defeito"}
 CAUSAS = {ident: (frase, documento) for ident, frase, documento, _ in dtr.CAUSAS}
 _HTTP_DEFINITIVO = (400, 401, 402, 403, 404)
 
@@ -222,13 +225,27 @@ def sem_classe(linha: Mapping) -> dict:
     return _sem_rotulo(linha, SEM_CLASSE)
 
 
+def resultado_do_grupo(linha: Mapping, grupo: str) -> dict:
+    """O resultado segue o grupo sem causa em que o par concordou, em vez de ficar "a ler". No sem_causa_escrita, o resultado que a regra
+    leu na ementa (procedente, cautelar) continua, porque ele não contradiz o grupo. A tese do TCU não muda: o resultado dela é o
+    informativo de onde veio. A decisão em palavras, que a regra começa pelo resultado, troca o começo junto."""
+    antes = str(linha.get("resultado", ""))
+    if linha.get("tribunal") == "TCU" or (grupo != "improcedente" and not antes.startswith(A_LER)):
+        return {}
+    novo = RESULTADO_DO_GRUPO[grupo]
+    decisao = str(linha.get("decisao", ""))
+    if antes and (decisao == antes or decisao.startswith(f"{antes}, ")):
+        return {"resultado": novo, "decisao": novo + decisao[len(antes):]}
+    return {"resultado": novo}
+
+
 def aplica(linha: Mapping, r: Resposta) -> tuple[dict, str]:
     """Põe os rótulos do modelo na linha. Devolve (linha, motivo). O motivo vazio diz que a resposta passou na conferência."""
     if r.grupo not in GRUPOS_DO_MODELO:
         return aguardando(linha), f"grupo '{r.grupo}' fora da lista"
     base = {"causa": "", "causa_id": "", "causas": [], "documento": "", "artigo": "", "trecho": "", "como_causa": ""}
     if r.grupo not in GRUPOS_COM_CAUSA:
-        return {**linha, **base, "grupo": r.grupo}, ""
+        return {**linha, **base, "grupo": r.grupo, **resultado_do_grupo(linha, r.grupo)}, ""
     if r.causa_id not in CAUSAS:
         return aguardando(linha), f"causa '{r.causa_id}' fora da tabela"
     texto = texto_da_decisao(linha)
@@ -260,12 +277,13 @@ def precisa_do_modelo(linha: Mapping) -> bool:
 
 
 def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable = urllib.request.urlopen,
-               dorme: Callable = time.sleep, modo: str = "regra_e_par") -> dict:
+               dorme: Callable = time.sleep, modo: str = "regra_e_par", ao_responder: Callable[[str, Resposta], None] | None = None) -> dict:
     """Classifica as linhas novas conforme o modo. Em "desligada", toda linha fica aguardando classificação. Em "regra", a que a regra já
     classificou fica como está e as outras ficam aguardando, sem chamada. Em "regra_e_par", as outras vão aos dois modelos até o teto de
     decisões (duas chamadas por decisão). A que os dois rotulam diferente fica sem classe, e a que passa do teto, a que falha e a que não
     passa na conferência ficam aguardando. Devolve as linhas e as contagens (pela_regra, lidas_pelo_par, chamadas, classificadas,
-    sem_classe, aguardando, motivos, tokens e custo em dólares)."""
+    sem_classe, aguardando, motivos, tokens e custo em dólares). ao_responder, quando vem, recebe o modelo e a resposta de cada chamada
+    (é como a prova do par, contato/prova_do_par.py, escreve o que cada modelo disse)."""
     if modo not in MODOS:
         raise ValueError(f"modo '{modo}' fora de {MODOS}")
     saida: list[dict] = []
@@ -304,6 +322,8 @@ def classifica(linhas: Iterable[Mapping], chave: str, teto: int, abre: Callable 
                 entrada += r.tokens_de_entrada
                 saida_tokens += r.tokens_de_saida
                 custo += r.custo_usd
+                if ao_responder is not None:
+                    ao_responder(modelo, r)
         except ErroDoModelo as erro:
             motivos[str(erro)[:120]] += 1
             saida.append(aguardando(linha))
