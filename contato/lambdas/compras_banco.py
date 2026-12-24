@@ -1127,13 +1127,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
                 isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
             raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
-        return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+        with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
+            con.execute("SET LOCAL statement_timeout = 7500")
+            return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
     if op == "pedido.abrir":
-        if set(argumentos) != {"usuario_id", "secretaria", "itens"}:
-            raise EventoInvalido("pedido.abrir recebe so usuario_id, secretaria e itens (lista de tipo, codigo e quantidade)")
+        pagina = argumentos.get("pagina", "")
+        if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:
+            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade e texto) e, se quiser, pagina")
         try:
             return {"aberto": True, **processo_da_compra.abrir_pedido(
-                con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"])}
+                con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"], pagina=pagina)}
         except processo_da_compra.ProcessoInvalido as erro:
             return {"aberto": False, "texto": str(erro)}
     if op == "processo.abrir_pela_tela":
