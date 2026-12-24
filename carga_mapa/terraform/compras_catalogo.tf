@@ -36,6 +36,16 @@ data "aws_iam_policy_document" "compras_catalogo" {
     actions   = ["lambda:InvokeFunction"]
     resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"]
   }
+
+  # A linha de cada rodada mora no banco da captação (item 0.1.18): as operações runs.abrir e runs.fechar da função dele.
+  dynamic "statement" {
+    for_each = var.funcao_banco == "" ? [] : [var.funcao_banco]
+    content {
+      sid       = "RegistraARodadaNaCaptacao"
+      actions   = ["lambda:InvokeFunction"]
+      resources = ["arn:aws:lambda:${var.regiao}:${local.conta}:function:${statement.value}"]
+    }
+  }
 }
 
 resource "aws_iam_role" "compras_catalogo" {

@@ -32,6 +32,7 @@ from contato import catalogo_federal as cf
 from contato import catalogo_federal_em_lotes as lotes
 from contato import catalogo_federal_fonte as fonte
 from contato import config, nuvem
+from contato.nova_tentativa import com_nova_tentativa
 
 BYTES_POR_LOTE = 4_000_000   # o pedido é JSON com os acentos escapados, e a Lambda aceita 6 MB por chamada síncrona
 RESERVA_DE_TEMPO_S = 90      # uma gravação (30 s) mais o fechamento (30 s) e a folga
@@ -52,7 +53,7 @@ def pedir_ao_piloto(funcao: str) -> Pedir:
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
             raise CargaFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
         return resposta["resultado"]
-    return pedir
+    return com_nova_tentativa(pedir)
 
 
 class _Sha:

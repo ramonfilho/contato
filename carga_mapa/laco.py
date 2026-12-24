@@ -75,10 +75,10 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 
 from carga_mapa import armazem as arm
-from carga_mapa import compra, evento, pncp, publicacao, vez
+from carga_mapa import compra, evento, pncp, publicacao, rodada, vez
 
 # A função para de pedir página quando faltam 120 s, ou um quinto do tempo dela quando ela tem menos de 10 minutos. Um
-# pedido ao PNCP leva até 108 s no pior caso (três tentativas de 30 s com esperas de 6 e 12 s, pncp.py), e a margem de
+# página do PNCP leva até 108 s no pior caso, com as repetições dentro (TETO_DA_PAGINA_S, pncp.py), e a margem de
 # 25 s de antes era menor que o tempo de uma página lenta do Portal.
 MARGEM_MS = 120_000
 
@@ -637,6 +637,15 @@ def rodar_contratos(cfg: Config, cliente: pncp.Cliente, armazem, publicador, ago
     return resumo
 
 
+def _linhas_do_laco(resultado: dict) -> tuple[int, int]:
+    """As linhas da rodada (carga_mapa/rodada.py): lidas são os itens novos de cada lista, com os da releitura e os dos
+    contratos, e gravadas são as publicações que a função do banco confirmou."""
+    partes = [*resultado.get("modalidades", []), *(m.get("releitura") or {} for m in resultado.get("modalidades", [])),
+              resultado.get("contratos") or {}]
+    return sum(rodada.soma(p, "novos") for p in partes), sum(rodada.soma(p, "publicacoes") for p in partes)
+
+
+@rodada.registrada("carga-mapa-laco-pncp", _linhas_do_laco)
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda. As peças da nuvem (S3 e EventBridge) nascem aqui, do ambiente."""
     import boto3  # só existe na nuvem e na imagem
@@ -667,7 +676,7 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
                           tem_tempo_contratos=tem_tempo_contratos)
     if resultado["erros"]:
         print(json.dumps({"laco": "pncp", "erros": resultado["erros"]}, ensure_ascii=False), file=sys.stderr, flush=True)
-        raise RuntimeError("; ".join(resultado["erros"]))
+        raise rodada.com_contagens(RuntimeError("; ".join(resultado["erros"])), resultado)
     return resultado
 
 
@@ -732,6 +741,7 @@ def rodar_historico(cfg: Config, cliente: pncp.Cliente, armazem, publicador, ago
     return saida
 
 
+@rodada.registrada("carga-mapa-historico-contratos", lambda r: (None, r["contratos_gravados"]))
 def handler_historico(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda do robô de histórico dos contratos, chamada pelo relógio dele de 15 em 15 minutos."""
     import boto3  # só existe na nuvem e na imagem
@@ -751,7 +761,7 @@ def handler_historico(evento_aws: object = None, contexto: object = None) -> dic
     if resultado["erros"]:
         print(json.dumps({"historico": publicacao.LISTA_CONTRATOS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)
-        raise RuntimeError("; ".join(resultado["erros"]))
+        raise rodada.com_contagens(RuntimeError("; ".join(resultado["erros"])), resultado)
     return resultado
 
 
@@ -862,6 +872,7 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
     return resultado
 
 
+@rodada.registrada("carga-mapa-leitor-pregao-concorrencia-inexigibilidade", _linhas_do_laco)
 def handler_outras_modalidades(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda do leitor de pregão, concorrência e inexigibilidade, chamada pelo relógio dele de hora em hora."""
     import boto3  # só existe na nuvem e na imagem
@@ -884,7 +895,7 @@ def handler_outras_modalidades(evento_aws: object = None, contexto: object = Non
     if resultado["erros"]:
         print(json.dumps({"leitor": LEITOR_OUTRAS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)
-        raise RuntimeError("; ".join(resultado["erros"]))
+        raise rodada.com_contagens(RuntimeError("; ".join(resultado["erros"])), resultado)
     return resultado
 
 
@@ -1117,6 +1128,12 @@ def falha_da_reserva(resultado: dict) -> str | None:
     return "; ".join(partes) or None
 
 
+def _linhas_da_reserva(resultado: dict) -> tuple[int, int]:
+    return (sum(rodada.soma(m, "itens") for m in resultado["modalidades"]),
+            sum(rodada.soma(m, "publicacoes") for m in resultado["modalidades"]))
+
+
+@rodada.registrada("carga-mapa-reserva-pncp", _linhas_da_reserva)
 def handler_reconciliacao(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda da reserva diária, chamada pela varredura diária das 06:00 e pelo relógio da reserva.
 
@@ -1146,7 +1163,7 @@ def handler_reconciliacao(evento_aws: object = None, contexto: object = None) ->
                             limite_s=limite_s, banco=banco, hoje=bool(pedido.get("hoje")))
     falha = falha_da_reserva(resultado)
     if falha:
-        raise RuntimeError(falha)
+        raise rodada.com_contagens(RuntimeError(falha), resultado)
     return resultado
 
 

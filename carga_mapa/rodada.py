@@ -1,0 +1,208 @@
+"""A nova tentativa do erro passageiro e o registro de cada rodada, num lugar só (item 0.1.18 do sistema de compras, 23/12/2026).
+
+Serve para duas coisas. O erro que passa sozinho (a consulta que estoura o tempo do banco, a conexão recusada, o Portal fora do ar) é
+tentado de novo, em vez de derrubar a noite. E cada rodada de cada programa agendado deixa uma linha na tabela
+historico_de_execucao_dos_programas_com_custo_e_erro do banco da captação, com começo, fim, linhas lidas, linhas gravadas, tentativas e erro.
+
+A nova tentativa (tentar): a chamada que falha com erro passageiro é repetida até 3 vezes, com pausa de 2, 4 e 8 segundos (PAUSAS_S). Erro de
+dado ou de programa sobe na primeira vez. Quando a função da nuvem está perto do limite de tempo dela, a repetição não começa, porque a
+AWS mataria a função no meio e o motivo se perderia.
+
+O registro (registrada): entra o programa e a função que conta as linhas do resultado dele. A rodada abre a linha como "rodando" (operação
+runs.abrir da função do banco da captação) e fecha como ok ou falhou (runs.fechar). O registro que falha vira uma linha no log e nunca
+derruba a rodada. tentativas é o maior número de vezes que uma chamada da rodada foi feita: 1 quando nada foi repetido e 2 quando a
+primeira estourou o tempo e a segunda passou.
+
+A linha de log {"rodada_aberta": "<programa>"} sai no começo de toda rodada. É ela que o alarme de programa que não rodou conta
+(carga_mapa/terraform/programa_que_nao_rodou.tf), nos programas em que a contagem de chamadas da função não serve.
+
+Só a biblioteca padrão: este arquivo vai na imagem dos leitores do Portal, na imagem das fontes e nos zips das funções.
+"""
+from __future__ import annotations
+
+import functools
+import json
+import os
+import re
+import sys
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from typing import Any
+
+PAUSAS_S = (2.0, 4.0, 8.0)  # até 3 repetições: a chamada e mais três
+TEMPO_DE_UMA_CHAMADA_S = 35.0  # o que uma chamada à função do banco pode levar (30 s de espera e 5 s de conexão)
+TAMANHO_DO_ERRO = 8000  # as até 50 chaves de cada lista da conferência da cópia cabem inteiras
+OP_ABRIR = "runs.abrir"
+OP_FECHAR = "runs.fechar"
+
+# Só o erro que passa sozinho. O texto vem de três lugares: a mensagem do Postgres que a função do banco devolve, a da AWS quando a função
+# morre no limite dela, e a do cliente HTTP.
+_PASSAGEIRO = re.compile(
+    r"statement timeout|querycanceled"
+    r"|timed out|timedout|timeouterror|readtimeout|connecttimeout"
+    r"|connection refused|connectionrefused|connection reset|connectionreset|connection aborted|connectionaborted|broken ?pipe"
+    r"|remote ?disconnected|remote end closed|endpointconnectionerror|connectionclosederror"
+    r"|nao deu para abrir|too many connections|remaining connection slots|server closed the connection"
+    r"|terminating connection|the database system is"
+    r"|\bhttp (?:429|5\d\d)\b", re.IGNORECASE)
+_NUNCA = re.compile(r"password authentication|autentica|does not exist", re.IGNORECASE)  # a conexão que nunca abre
+
+_maior_tentativa = 1
+_restante_ms: Callable[[], float] | None = None
+
+
+def passageiro(motivo: object) -> bool:
+    """O motivo é de erro que passa sozinho. Exceção entra com o tipo e a mensagem."""
+    texto = f"{type(motivo).__name__}: {motivo}" if isinstance(motivo, BaseException) else str(motivo)
+    return bool(_PASSAGEIRO.search(texto)) and not _NUNCA.search(texto)
+
+
+def anotar(tentativa: int) -> None:
+    """A chamada que está na tentativa de número `tentativa` conta na linha da rodada."""
+    global _maior_tentativa
+    _maior_tentativa = max(_maior_tentativa, tentativa)
+
+
+def anotar_do_comeco() -> None:
+    """Uma rodada nova: nenhuma chamada foi repetida ainda."""
+    _repor(1)
+
+
+def tentativas() -> int:
+    return _maior_tentativa
+
+
+def cabe(segundos: float) -> bool:
+    """A função da nuvem ainda tem este tempo. Fora de uma rodada com limite, sempre cabe."""
+    return _restante_ms is None or _restante_ms() / 1000 > segundos
+
+
+def repetir_depois(tentativa: int, motivo: object, rotulo: str, dormir: Callable[[float], None] | None = None) -> bool:
+    """Depois da falha da tentativa de número `tentativa` (a primeira é 1): espera a pausa e devolve True quando é para repetir."""
+    if tentativa > len(PAUSAS_S) or not passageiro(motivo):
+        return False
+    pausa = PAUSAS_S[tentativa - 1]
+    if not cabe(pausa + TEMPO_DE_UMA_CHAMADA_S):
+        return False
+    print(json.dumps({"tentou_de_novo": rotulo, "tentativa": tentativa + 1, "pausa_s": pausa, "motivo": str(motivo)[:200]},
+                     ensure_ascii=False), file=sys.stderr, flush=True)
+    (dormir or time.sleep)(pausa)
+    anotar(tentativa + 1)
+    return True
+
+
+def tentar(chamar: Callable[[], Any], rotulo: str, *, so_se: Callable[[BaseException], bool] | None = None,
+           dormir: Callable[[float], None] | None = None) -> Any:
+    """Faz a chamada, e de novo quando o erro é passageiro. so_se recusa a repetição de um erro que a chamada não pode repetir."""
+    tentativa = 1
+    while True:
+        try:
+            return chamar()
+        except Exception as erro:  # noqa: BLE001 - o que não é passageiro sobe igual
+            if (so_se is not None and not so_se(erro)) or not repetir_depois(tentativa, erro, rotulo, dormir):
+                raise
+        tentativa += 1
+
+
+def com_contagens(erro: Exception, resultado: object) -> Exception:
+    """Prende no erro o que a rodada já tinha feito, para a linha da rodada que falhou sair com as contagens."""
+    erro.resultado_da_rodada = resultado  # type: ignore[attr-defined]
+    return erro
+
+
+def _pelo_ambiente() -> Callable[[dict], Any] | None:
+    """O pedido à função do banco da captação, pelo boto3, com o nome da variável CARGA_FUNCAO_BANCO. Sem ela não há registro."""
+    funcao = os.environ.get("CARGA_FUNCAO_BANCO", "")
+    if not funcao:
+        return None
+    import boto3  # só existe na nuvem e na imagem
+
+    cliente = boto3.client("lambda")
+
+    def pedir(pedido: dict) -> Any:
+        resposta = cliente.invoke(FunctionName=funcao, InvocationType="RequestResponse", Payload=json.dumps(pedido).encode("utf-8"))
+        dado = json.loads(resposta["Payload"].read())
+        if resposta.get("FunctionError") or not isinstance(dado, dict) or not dado.get("ok"):
+            raise RuntimeError(str((dado.get("erro") or dado.get("errorMessage")) if isinstance(dado, dict) else dado)[:300])
+        return dado["resultado"]
+    return pedir
+
+
+def _registrar(pedir: Callable[[dict], Any] | None, pedido: dict) -> None:
+    """Uma gravação do registro. As duas operações podem repetir: abrir não duplica o run_id, e fechar regrava o mesmo valor."""
+    if pedir is None:
+        return
+    maior = _maior_tentativa
+    try:
+        tentar(lambda: pedir(pedido), pedido["op"])
+    except Exception as erro:  # noqa: BLE001 - o registro nunca derruba a rodada
+        print(json.dumps({"registro_da_rodada": "falhou", "op": pedido["op"], "programa": pedido.get("programa"), "run_id": pedido["run_id"],
+                          "erro": f"{type(erro).__name__}: {erro}"[:300]}, ensure_ascii=False), file=sys.stderr, flush=True)
+    finally:
+        _repor(maior)  # a repetição do próprio registro não é da rodada
+
+
+def _repor(maior: int) -> None:
+    global _maior_tentativa
+    _maior_tentativa = maior
+
+
+def _contagens(contar: Callable[[Any], tuple[int | None, int | None]], resultado: object) -> dict:
+    try:
+        lidas, gravadas = contar(resultado) if resultado is not None else (None, None)
+    except Exception as erro:  # noqa: BLE001 - um resultado de outra forma fica sem contagem, e a rodada segue
+        print(f"[rodada] as contagens nao sairam: {type(erro).__name__}: {erro}", file=sys.stderr, flush=True)
+        lidas, gravadas = None, None
+    return {"lidas": lidas, "gravadas": gravadas}
+
+
+def rodar(programa: str, corpo: Callable[[], Any], contar: Callable[[Any], tuple[int | None, int | None]],
+          banco: Callable[[], Callable[[dict], Any] | None] = _pelo_ambiente,
+          restante_ms: Callable[[], float] | None = None) -> Any:
+    """Uma rodada do programa, com a linha dela no banco da captação. Devolve o que o corpo devolveu, ou levanta o erro dele."""
+    global _restante_ms
+    _repor(1)
+    _restante_ms = restante_ms
+    print(json.dumps({"rodada_aberta": programa}, ensure_ascii=False), flush=True)
+    run_id = uuid.uuid4().hex
+    try:
+        try:
+            pedir = banco()
+        except Exception as erro:  # noqa: BLE001 - sem o caminho do registro, a rodada segue sem a linha
+            print(f"[rodada] sem registro: {type(erro).__name__}: {erro}", file=sys.stderr, flush=True)
+            pedir = None
+        _registrar(pedir, {"op": OP_ABRIR, "programa": programa, "run_id": run_id})
+        try:
+            resultado = corpo()
+        except Exception as erro:
+            _registrar(pedir, {"op": OP_FECHAR, "run_id": run_id, "estado": "falhou", "tentativas": _maior_tentativa,
+                               "erro": f"{type(erro).__name__}: {erro}"[:TAMANHO_DO_ERRO],
+                               **_contagens(contar, getattr(erro, "resultado_da_rodada", None))})
+            raise
+        _registrar(pedir, {"op": OP_FECHAR, "run_id": run_id, "estado": "ok", "tentativas": _maior_tentativa, "erro": None,
+                           **_contagens(contar, resultado)})
+        return resultado
+    finally:
+        _restante_ms = None
+
+
+def registrada(programa: str | Callable[[object], str | None], contar: Callable[[Any], tuple[int | None, int | None]],
+               banco: Callable[[], Callable[[dict], Any] | None] | None = None) -> Callable:
+    """Põe o registro na entrada de uma função da nuvem. programa é o nome, ou a função que diz o nome pelo evento (None não registra)."""
+    def envolve(handler: Callable) -> Callable:
+        @functools.wraps(handler)
+        def entrada(evento: object = None, contexto: object = None) -> Any:
+            nome = programa(evento) if callable(programa) else programa
+            if nome is None:
+                return handler(evento, contexto)
+            restante = getattr(contexto, "get_remaining_time_in_millis", None)
+            return rodar(nome, lambda: handler(evento, contexto), contar, banco or _pelo_ambiente,
+                         restante if callable(restante) else None)
+        return entrada
+    return envolve
+
+
+def soma(resultado: Mapping, *campos: str) -> int:
+    """A soma dos campos inteiros de um resultado. O campo que não veio conta zero."""
+    return sum(int(resultado.get(campo) or 0) for campo in campos)

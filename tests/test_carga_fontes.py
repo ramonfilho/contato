@@ -35,8 +35,14 @@ def test_venda_todas_as_fontes(pasta_dados, novo_banco_url, capsys):
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE uf = 'MG'") == 4
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico IN ('nao_eleito', 'suplente')") == 0
     assert _conta(con, "SELECT COUNT(*) FROM pessoa WHERE papel_publico = 'lideranca'") == 0
-    run = con.execute("SELECT job, estado, itens FROM historico_de_execucao_dos_programas_com_custo_e_erro ORDER BY id DESC LIMIT 1").fetchone()
+    run = con.execute("SELECT job, estado, itens, lidas, gravadas FROM historico_de_execucao_dos_programas_com_custo_e_erro "
+                      "ORDER BY id DESC LIMIT 1").fetchone()
     assert tuple(run)[:2] == ("carga_fontes", "ok") and run["itens"] > 0
+    # As contagens da rodada (item 0.1.18): no banco vazio, gravada é a linha que está lá, menos as cidades, que já estavam.
+    no_banco = sum(_conta(con, f"SELECT COUNT(*) FROM {t}") for t in ("orgao", "pessoa", "forma_de_contato"))
+    lidos = {c: int(v) for c, v in con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte "
+                                               "WHERE chave LIKE '%\\_lidos'")}
+    assert run["gravadas"] == no_banco and run["lidas"] == sum(lidos.values()) + 1  # mais o vereador do SAPL de cidade fora do cadastro
     marcas = {c: v for c, v in con.execute("SELECT chave, valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave LIKE '%.ultima_data'")}
     assert set(marcas) == {"receita.ultima_data", "tse_2024.ultima_data", "tse_2022.ultima_data",
                            "sapl.ultima_data"}
@@ -128,3 +134,10 @@ def test_a_receita_le_o_cnpj_das_prefeituras_no_cadastro_e_para_quando_falta(pas
     assert _conta(con, "SELECT COUNT(*) FROM orgao WHERE tipo = 'prefeitura'") == 4
     assert _conta(con, "SELECT COUNT(*) FROM orgao") == 7
     con.close()
+
+
+def test_as_linhas_da_rodada_do_dom_amm_tiram_o_ato_que_fica_de_fora():
+    lido = {"materias_lidas": 40, "nomeacao": 6, "exoneracao": 3, "assinatura": 2, "substituicao": 1, "nome_de_cidade": 1,
+            "ato_sem_municipio": 2, "pessoa_nova": 5}
+    assert carga_fontes._linhas("dom_amm", lido) == (40, 8)
+    assert carga_fontes._linhas("dom_amm", {"pulada": "sem materia"}) == (0, 0)

@@ -290,6 +290,16 @@ def rodada(con: db.Conexao, s3: Any, qual: fonte_fechada.FonteFechada, pedido: a
     return resumo
 
 
+def _linhas(resumo: Mapping) -> tuple[int, int]:
+    """As linhas lidas e gravadas de uma fonte (colunas da linha da rodada, item 0.1.18), somados os contratos e os termos deles. Lida é
+    a linha do arquivo que foi comparada com o banco ou gravada. A noite sem arquivo novo só conta o passo dos aditivos."""
+    def soma(*campos: str) -> int:
+        return sum(int(resumo.get(campo) or 0) + int((resumo.get("aditivos_sem_contrato") or {}).get(campo) or 0) for campo in campos)
+
+    gravadas = soma("contratos", "termos", "termos_com_outra_chave", "contratos_sem_o_original")
+    return gravadas + soma("contratos_iguais", "termos_iguais"), gravadas
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--fonte", required=True, choices=[*sorted(fonte_fechada.FONTES), TODAS],
@@ -315,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     fontes = list(fonte_fechada.FONTES) if pedido.fonte == TODAS else [pedido.fonte]
 
     def corpo(cfg, con) -> int:
-        s3, contratos, falhas = cliente_s3(), 0, []
+        s3, contratos, lidas, gravadas, falhas = cliente_s3(), 0, 0, 0, []
         for nome in fontes:
             try:
                 with a_vez(con, nome) as minha:
@@ -326,10 +336,12 @@ def main(argv: list[str] | None = None) -> int:
                 falhas.append(f"{nome} ({type(erro).__name__}: {erro})")
                 continue
             contratos += int(resumo.get("contratos", 0))
+            da_fonte = _linhas(resumo)
+            lidas, gravadas = lidas + da_fonte[0], gravadas + da_fonte[1]
             print(f"[{NOME}] {cfg.instancia}: {json.dumps(resumo, ensure_ascii=False, sort_keys=True)}", flush=True)
         if falhas:
             raise RuntimeError("a carga falhou em " + ", ".join(falhas))
-        return contratos
+        return base.Itens(contratos, lidas=lidas, gravadas=gravadas)
 
     return base.executar(
         NOME, corpo, resto,

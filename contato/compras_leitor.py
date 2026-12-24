@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
+from contato.nova_tentativa import com_nova_tentativa
 from contato import (
     compras_do_orgao,
     config,
@@ -143,7 +144,7 @@ def pedir_ao_piloto(funcao: str, api: Any = None) -> Pedir:
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
             raise LeitorFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
         return resposta["resultado"]
-    return pedir
+    return com_nova_tentativa(pedir)
 
 
 def _tamanho(argumentos: dict) -> int:
@@ -269,7 +270,7 @@ def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, An
             if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
                 raise LeitorFalhou(f"o plano {plano.id_pca} nao cabe num pedido so a funcao do banco do piloto")
             g = pedir(OP_PLANO, pedido)
-            r["planos"].append({"cnpj": orgao, "ano": ano, **g, "situacao": "sem mudança" if g["sem_mudanca"] else "mudou"})
+            r["planos"].append({"cnpj": orgao, "ano": ano, "itens_lidos": len(plano.itens), **g, "situacao": "sem mudança" if g["sem_mudanca"] else "mudou"})
     gravados = [p for p in r["planos"] if p["id_pca"]]
     if not gravados:
         r["resumo"] = "nenhum plano publicado"

@@ -9,7 +9,7 @@ pelo db.conectar_restrito (dona conferida, sem bootstrap e sem migração), com 
 é a variável cifrada CONTATO_VENDA_BANCO_URL. A conexão fica aberta entre execuções da mesma Lambda quente.
 Saída: {"ok": true, "op": ..., "resultado": ...}, ou {"ok": false, ...} com o tipo do erro e a mensagem sem senha.
 
-As operações (a 54 é a mais nova):
+As operações (a 56 é a mais nova):
 1- catalogo: as tabelas e visões do banco, quantas das migrações estão lá, a versão do esquema e o inet_client_addr(),
    que mostra de que endereço a conexão saiu (172.31 é a VPC padrão). A lista vem do pg_catalog (db.tabelas e
    db.visoes), que mostra o nome de toda tabela ao usuário restrito sem dar leitura de nenhuma linha.
@@ -229,6 +229,10 @@ As operações (a 54 é a mais nova):
    (contato/contratos_da_empresa.py, item 4.3, 23/12/2026): os 100 contratos mais novos da empresa, de qualquer fonte, fora os dos órgãos
    da lista, pelo índice da migração 0034. Sem o índice ela recusa. O resultado é {"contratos": [...], "ha_mais": bool,
    "guardados": {"desde", "faltam_de", "faltam_ate"}}.
+55- runs.abrir: {"programa": ..., "run_id": ...}. Grava a linha "rodando" da rodada de um programa agendado (item 0.1.18, 23/12/2026,
+   contato/registro.py) e, antes, fecha como falha a linha presa em rodando por mais do dobro do tempo máximo do programa dela.
+56- runs.fechar: {"run_id": ..., "estado": "ok" ou "falhou", "lidas": n, "gravadas": n, "tentativas": n, "erro": texto}, só os dois
+   primeiros obrigatórios. Fecha a linha da rodada com as contagens. Quem chama as duas é carga_mapa/rodada.py.
 """
 from __future__ import annotations
 
@@ -283,7 +287,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
              "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar", "compras.ler_do_cliente",
-             "contratos.da_empresa_em_outros_orgaos")
+             "contratos.da_empresa_em_outros_orgaos", "runs.abrir", "runs.fechar")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -360,6 +364,14 @@ def _sem_argumentos(op: str, argumentos: dict) -> None:
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "runs.gravar":
         return registro.gravar(con, argumentos)
+    if op == "runs.abrir":
+        if set(argumentos) != {"programa", "run_id"}:
+            raise EventoInvalido("runs.abrir recebe programa e run_id")
+        return registro.abrir_rodada(con, argumentos["programa"], argumentos["run_id"])
+    if op == "runs.fechar":
+        if not {"run_id", "estado"} <= set(argumentos) <= {"run_id", "estado", "lidas", "gravadas", "tentativas", "erro"}:
+            raise EventoInvalido("runs.fechar recebe run_id e estado e, se quiser, lidas, gravadas, tentativas e erro")
+        return registro.fechar_rodada(con, **argumentos)
     if op == "runs.ler":
         if set(argumentos) != {"run_id"}:
             raise EventoInvalido("runs.ler recebe so o campo run_id")
@@ -520,11 +532,16 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
                                    "refazer_resultado", "cnpjs", "ibge"}:
             raise EventoInvalido("contratos.comparar_entre_fontes recebe so fonte, outra_fonte, limite, depois_de, "
                                  "so_suspeitos, refazer, refazer_resultado, cnpjs e ibge, todos opcionais")
-        resultado = comparacao_entre_fontes.comparar(
-            con, argumentos.get("fonte"), argumentos.get("outra_fonte"), limite=argumentos.get("limite"),
-            depois_de=argumentos.get("depois_de"), so_suspeitos=argumentos.get("so_suspeitos", True),
-            refazer=argumentos.get("refazer", False), refazer_resultado=argumentos.get("refazer_resultado"),
-            cnpjs=argumentos.get("cnpjs"), ibge=argumentos.get("ibge"))
+        def comparar() -> dict:
+            return comparacao_entre_fontes.comparar(
+                con, argumentos.get("fonte"), argumentos.get("outra_fonte"), limite=argumentos.get("limite"),
+                depois_de=argumentos.get("depois_de"), so_suspeitos=argumentos.get("so_suspeitos", True),
+                refazer=argumentos.get("refazer", False), refazer_resultado=argumentos.get("refazer_resultado"),
+                cnpjs=argumentos.get("cnpjs"), ibge=argumentos.get("ibge"))
+
+        # A chamada do relógio (só com o limite) é uma rodada de programa e deixa a linha dela. A da cópia noturna já está na linha da cópia.
+        resultado = (registro.rodada_de_uma_vez(con, "carga-mapa-comparacao-entre-fontes", comparar, lambda r: (r["comparadas"], r["comparadas"]))
+                     if set(argumentos) == {"limite"} else comparar())
         contagens = {campo: valor for campo, valor in resultado.items() if campo not in ("proxima", "por_par")}
         print(f"[contato-banco] {op}: {json.dumps(contagens)}", flush=True)  # a prova da rodada do relógio
         return resultado

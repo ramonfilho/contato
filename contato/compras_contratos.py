@@ -35,7 +35,9 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from carga_mapa import rodada
 from contato import compras_da_copia, conferencia_da_copia, config, db, nuvem
+from contato.nova_tentativa import com_nova_tentativa
 
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
@@ -95,7 +97,7 @@ def pedir_pela_nuvem(cfg: config.Config) -> Pedir:
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
             raise CopiaFalhou(f"a captacao recusou {op}: {str(erro)[:300]}")
         return resposta["resultado"]
-    return pedir
+    return com_nova_tentativa(pedir)
 
 
 def par_da_config(cfg: config.Config) -> tuple[str, str]:
@@ -166,7 +168,8 @@ def ler_da_captacao(pedir: Pedir, cliente: Mapping[str, Any], pagina: int = PAGI
             except CopiaFalhou as erro:
                 # A consulta passou dos 5 s do banco (a página dos contratos do Município no TCE-MG leva de 4,4 a 5,7 s):
                 # repete a mesma posição com metade da página, até 5 linhas, e segue com essa página nesse CNPJ.
-                if "statement timeout" not in str(erro) or tamanho <= PAGINA_MINIMA:
+                # Antes disso o pedido já foi repetido (contato/nova_tentativa.py), e por isso o tempo da leitura é conferido aqui também.
+                if "statement timeout" not in str(erro) or tamanho <= PAGINA_MINIMA or relogio() - comeco > TEMPO_MAXIMO_S:
                     raise
                 tamanho = max(PAGINA_MINIMA, tamanho // 2)
                 continue
@@ -528,9 +531,10 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
             pedir_a_captacao, ao_piloto, cnpjs, cliente["ibge"], desde=(cfg.dados.get("leitor") or {}).get("compras_desde"),
             cidade=(cfg.dados.get("cliente") or {}).get("nome"), relogio=relogio)
     except Exception as erro:  # noqa: BLE001 - os contratos já gravaram, e o erro sobe no fim
+        resultado["compras"] = getattr(erro, "resultado_da_rodada", None) or {}
         erros.append(f"compras: {erro}")
     if erros:
-        raise CopiaFalhou(" | ".join(erros))
+        raise rodada.com_contagens(CopiaFalhou(" | ".join(erros)), resultado)
     return resultado
 
 
@@ -541,4 +545,4 @@ def _pedir_a(funcao: str) -> Pedir:
             erro = resposta.get("erro") if isinstance(resposta, Mapping) else resposta
             raise CopiaFalhou(f"a funcao do banco do piloto recusou {op}: {str(erro)[:300]}")
         return resposta["resultado"]
-    return pedir
+    return com_nova_tentativa(pedir)

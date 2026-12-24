@@ -109,8 +109,10 @@ def test_a_leitura_usa_o_indice_da_0034_e_sem_ele_recusa(con):
     con.execute((ida.parent / "volta" / ida.name).read_text(encoding="utf-8"))
     with pytest.raises(peca.IndiceAusente):
         _pede(con)
-    con.execute("DELETE FROM schema_version WHERE versao = 34")
-    assert db.migrar(con) == [34]
+    # o migrar só aplica o que passa da versão atual, e a 0035 vem depois desta: ela sai também, pela volta dela
+    con.execute((ida.parent / "volta" / "0035_linhas_e_tentativas_de_cada_rodada.sql").read_text(encoding="utf-8"))
+    con.execute("DELETE FROM schema_version WHERE versao >= 34")
+    assert db.migrar(con) == [34, 35]
     assert _pede(con)["contratos"] == []
 
 

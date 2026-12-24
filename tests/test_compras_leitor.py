@@ -418,10 +418,11 @@ def test_a_funcao_dos_leitores_fica_fora_da_rede_privada_e_sem_segredo():
     assert 'nome_compras_leitor = "${var.prefixo}-compras-leitor"' in LEITOR_TF
 
 
-def test_o_papel_dos_leitores_so_chama_a_funcao_do_banco_do_piloto():
+def test_o_papel_dos_leitores_so_chama_a_funcao_do_banco_do_piloto_e_a_que_guarda_a_linha_da_rodada():
     politica = LEITOR_TF.split('data "aws_iam_policy_document" "compras_leitor"')[1].split('resource "aws_iam_role" "compras_leitor"')[0]
-    assert politica.count('"lambda:InvokeFunction"') == 1 and "function:${local.nome_compras_banco}" in politica
-    assert "lambda:*" not in politica and "captacao" not in politica and "var.funcao_banco" not in politica
+    assert politica.count('"lambda:InvokeFunction"') == 2 and "function:${local.nome_compras_banco}" in politica
+    # a função do banco da captação entrou em 23/12/2026 (item 0.1.18), só para a linha de cada rodada
+    assert "RegistraARodadaNaCaptacao" in politica and "lambda:*" not in politica
     assert "permissions_boundary = local.teto_dos_servicos" in LEITOR_TF
     assert 'name   = "chama-o-banco-do-piloto"' in LEITOR_TF
 

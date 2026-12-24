@@ -264,8 +264,8 @@ antes_do_mapa = true
 [[tabela]]
 banco = "contato-venda"
 nome = "historico_de_execucao_dos_programas_com_custo_e_erro"
-para_que = "Uma linha por rodada de programa, com custo e erro."
-grava = ["captacao"]
+para_que = "Uma linha por rodada de programa, com as linhas lidas e gravadas, as tentativas, o custo e o erro. Desde 23/12/2026 também as rodadas do SISC."
+grava = ["captacao", "sisc"]
 le = ["captacao"]
 codigo = ["contato/registro.py", "contato/jobs/base.py"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."

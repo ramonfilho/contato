@@ -11,6 +11,8 @@ import urllib.parse
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from carga_mapa import armazem as arm  # noqa: E402
 from carga_mapa import compra, laco, pncp  # noqa: E402
@@ -96,11 +98,21 @@ def test_url_dos_contratos_pede_a_pagina_de_500_sem_modalidade_e_sem_uf():
 
 
 def test_a_espera_do_pedido_de_contratos_cabe_na_margem_que_o_laco_guarda_para_ele():
-    assert (pncp.TAMANHO_PAGINA_CONTRATOS, pncp.LIMITE_CONTRATOS_S, pncp.TENTATIVAS_CONTRATOS) == (500, 55.0, 2)
-    assert isinstance(pncp.cliente_contratos(), pncp.Cliente)
-    # duas tentativas de 55 s e as esperas entre elas (9 s) terminam antes dos 150 s que o laço guarda
-    pior_caso_s = pncp.LIMITE_CONTRATOS_S * pncp.TENTATIVAS_CONTRATOS + 9
-    assert pior_caso_s * 1000 < laco.MARGEM_CONTRATOS_MS == 150_000
+    assert (pncp.TAMANHO_PAGINA_CONTRATOS, pncp.LIMITE_CONTRATOS_S) == (500, 55.0)
+    # o Portal que não responde: cada pedido gasta os 55 s inteiros. Só cabem dois no teto da página, e o terceiro não começa
+    agora = [0.0]
+
+    def nao_responde(url: str) -> tuple[int, bytes]:
+        agora[0] += pncp.LIMITE_CONTRATOS_S
+        raise TimeoutError("timed out")
+
+    cliente = pncp.cliente_contratos()
+    cliente._buscar, cliente._relogio = nao_responde, lambda: agora[0]
+    cliente._dormir = lambda s: agora.__setitem__(0, agora[0] + s)
+    with pytest.raises(pncp.FonteFora, match="TimeoutError"):
+        cliente.pagina(pncp.ROTA_CONTRATOS, "20261204", 0, 1)
+    assert cliente.pedidos == 2 and agora[0] == 112.0 <= pncp.TETO_DA_PAGINA_CONTRATOS_S
+    assert pncp.TETO_DA_PAGINA_CONTRATOS_S * 1000 < laco.MARGEM_CONTRATOS_MS == 150_000
     assert laco.MARGEM_CONTRATOS_MS > laco.MARGEM_MS
 
 

@@ -39,7 +39,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from carga_mapa import armazem, duvidas, evento, orgaos_com_potencial, pncp, publicacao
+from carga_mapa import armazem, duvidas, evento, orgaos_com_potencial, pncp, publicacao, rodada
 
 ROTA_CONTRATO = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
 PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequencial/ano, a chave do contrato no Portal
@@ -301,6 +301,14 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
     return resumo
 
 
+def _linhas(resultado: dict) -> tuple[int, int]:
+    """Lidos são os contratos e as compras que o Portal respondeu, e gravados os que o banco confirmou."""
+    compras = resultado.get("compras_abertas") or {}
+    return (rodada.soma(resultado, "conferidos") + rodada.soma(compras, "conferidas"),
+            rodada.soma(resultado, "gravados") + rodada.soma(compras, "gravadas"))
+
+
+@rodada.registrada("carga-mapa-conferencia-prorrogacao", _linhas)
 def handler(evento_aws: object = None, contexto: object = None) -> dict:
     """A entrada da Lambda da conferência. Ela precisa da variável CARGA_FUNCAO_BANCO, com o nome da Lambda banco, e lê
     na CARGA_PEDIDOS_PRORROGACAO o teto de pedidos ao Portal da rodada."""
@@ -384,11 +392,8 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
     print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras,
                       "duvidas_da_classificacao": duvidas_do_dia, "orgaos_com_potencial": orgaos_do_dia},
                      ensure_ascii=False), flush=True)
-    if falha_das_compras is not None:
-        raise falha_das_compras
-    if falha_das_duvidas is not None:
-        raise falha_das_duvidas
-    if falha_dos_orgaos is not None:
-        raise falha_dos_orgaos
+    for falha in (falha_das_compras, falha_das_duvidas, falha_dos_orgaos):
+        if falha is not None:
+            raise rodada.com_contagens(falha, {**resultado, "compras_abertas": compras})
     return {**resultado, "compras_abertas": compras, "duvidas_da_classificacao": duvidas_do_dia,
             "orgaos_com_potencial": orgaos_do_dia}

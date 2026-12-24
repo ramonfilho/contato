@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         soma = cidades_do_consorcio.gravar_pelo_portal_em_fatias(con, ate, proprios.meses, proprios.dias_por_fatia,
                                                                  proprios.so_contar)
         print(f"[{NOME}] {cfg.instancia}: {json.dumps(soma, ensure_ascii=False, sort_keys=True)}")
-        return soma["pares"]
+        return base.Itens(soma["pares"], lidas=soma["contratos_lidos"], gravadas=soma["gravadas"] + soma["atualizadas"])
 
     return base.executar(
         NOME, corpo, resto,
