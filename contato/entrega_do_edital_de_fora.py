@@ -79,10 +79,9 @@ PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxim
 CANDIDATAS_DO_JUIZ = 10
 CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1", ligada no Terraform pela Decisão 206 (23/12/2026)
 VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
-# Duas formas de a compra de maior nota chegar ao modelo mesmo sendo de fora de Minas (Decisão 218, 23/12/2026). Ler 30 está
-# ligada no Terraform, e a reserva não (Decisão 219, depois do julgamento cego). Minas continua na frente da lista nas duas (Decisão 17).
+# Com 30, a compra de maior nota chega ao modelo mesmo sendo de fora de Minas. Ligada no Terraform (Decisão 219, 23/12/2026, depois do
+# julgamento cego). Minas continua na frente da lista (Decisão 17).
 VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
-VARIAVEL_RESERVA, LUGARES_DA_NOTA = "CONTATO_ENTREGA_RESERVA_8", 8
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 TEMPO_DA_BUSCA_S = 20.0
@@ -213,15 +212,9 @@ BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDI
 
 
 def as_que_o_modelo_le(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30. Com VARIAVEL_RESERVA, 8
-    desses lugares são das de maior nota de qualquer estado, e os outros são das primeiras da busca que sobraram."""
+    """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30."""
     ligada = lambda nome: os.environ.get(nome) == "1"  # noqa: E731
-    quantas = CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ
-    if not ligada(VARIAVEL_RESERVA):
-        return compras[:quantas]
-    da_nota = sorted(range(len(compras)), key=lambda i: -(compras[i].get("semelhanca") or 0.0))[:LUGARES_DA_NOTA]   # no empate, a ordem da busca
-    da_busca = [i for i in range(len(compras)) if i not in da_nota][:quantas - LUGARES_DA_NOTA]
-    return [compras[i] for i in sorted(da_nota + da_busca)]
+    return compras[:CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ]
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
