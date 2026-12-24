@@ -25,6 +25,7 @@ contato = ["migrations/*.sql", "precos_modelo.json", "precos/*.json", "texto/*.m
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+faulthandler_timeout = 120  # o teste parado há 2 minutos escreve no registro a linha em que parou, e a rodada segue
 markers = [
     "em_serie: o resultado depende do servidor Postgres inteiro, e a CI roda o teste depois da rodada em paralelo",
 ]
