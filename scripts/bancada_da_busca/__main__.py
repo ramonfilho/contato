@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.bancada_da_busca import conjuntos, conta, relatorio, roda, versoes  # noqa: E402
+from scripts.bancada_da_busca import conjuntos, conta, copia, relatorio, roda, versoes  # noqa: E402
 
 RESPOSTAS = conjuntos.FECHADA / "respostas_do_modelo"
 MEDIDAS = conjuntos.PASTA / "medidas"
@@ -143,6 +143,8 @@ class Medida:
             raise versoes.Parou("não achei o programa do Claude (claude) no Mac")
         self.vetores, self.antes = versoes.Vetores(), self._respostas_guardadas()
         with psycopg.connect(versoes.url_de(self.copia), autocommit=True) as con:
+            if copia.impressao(con) != self.base["impressao"]:
+                raise versoes.Parou(f"a cópia {self.copia} mudou depois de conferida. Rode de novo: python3 scripts/bancada_da_busca copiar --refazer")
             compras = con.execute(
                 "SELECT c.chave_origem, c.objeto, c.palavras_do_objeto FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao AND o.situacao = 'incluido' "
                 "JOIN bancada_compra_lida l ON l.chave_compra = c.chave_origem AND l.partes > 0 WHERE c.objeto IS NOT NULL ORDER BY md5(c.chave_origem)").fetchall()

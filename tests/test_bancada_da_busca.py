@@ -520,7 +520,7 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     assert executar("medir", *comum) == 3 and "não há cópia conferida" in capsys.readouterr().err
     with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
         copia.anotar(con, "conferida", {"quando": "24/12/2026 17:20:00", "commit_do_ar": "a" * 40, "compras_da_prefeitura": 7, "usuario_id": con.execute(
-            "SELECT id FROM usuario WHERE email = %s", (copia.USUARIO_DA_COPIA,)).fetchone()[0]})
+            "SELECT id FROM usuario WHERE email = %s", (copia.USUARIO_DA_COPIA,)).fetchone()[0], "impressao": copia.impressao(con)})
     assert executar("medir", *comum, "--ar", "HEAD~1", "--lote", "18", "--pacote", "394") == 0
     saida = capsys.readouterr().out
     # a do pedido 1 em primeiro, a do 2 fora do primeiro lugar, porque o modelo aponta a que o gabarito deixa à parte
@@ -531,6 +531,14 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     assert not conta.CHAVE.search(medida.read_text()) and "submarino oceânico" not in medida.read_text()
     assert (pasta / "vereditos_do_lote_18.txt").read_text().split(" | ")[2:] == ["falta a conferência", f"{medida.with_suffix('.txt')}\n"]
     assert conjuntos.abrir("ponta")["medidas"][0]["arquivo"] == medida.with_suffix(".txt").name
+
+    # a cópia mexida depois de conferida não serve
+    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
+        for sinal in ("x", ""):
+            con.execute("UPDATE texto_do_documento_da_compra SET texto = CASE WHEN %s = '' THEN left(texto, -1) ELSE texto || %s END WHERE chave_compra = %s", (sinal, sinal, chave(2)))
+            assert (copia.impressao(con) == copia.ficha(con)["conferida"]["impressao"]) == (sinal == "")
+            if sinal:
+                assert executar("medir", *comum, "--ar", "HEAD") == 3 and "mudou depois de conferida" in capsys.readouterr().err
 
     # a rodada do ar, de mentira: as mesmas compras, com o tempo do ar
     casos = {c["n"]: c for c in conjuntos.abrir("ponta")["casos"]}

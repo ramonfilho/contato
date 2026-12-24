@@ -140,6 +140,18 @@ def ficha(con: Any) -> dict[str, Any]:
     return {linha[0]: linha[1] for linha in con.execute("SELECT chave, valor FROM bancada_ficha").fetchall()}
 
 
+def impressao(con: Any) -> str:
+    """O resumo de tudo o que a busca lê da cópia. Ele é guardado na conferência, e cada medida o refaz: cópia mexida depois não serve."""
+    return con.execute(
+        "SELECT md5(string_agg(x, ',' ORDER BY x)) FROM ("
+        "SELECT 'c' || chave_origem || md5(concat_ws('|', objeto, cnpj_orgao, unidade, numero_da_compra, ano_da_compra, processo, modalidade_nome, registro_preco)) AS x FROM compra_publicada_do_orgao "
+        "UNION ALL SELECT 'd' || chave_compra || ':' || sequencial_documento || coalesce(esfera, '') FROM documento_da_compra "
+        "UNION ALL SELECT 'p' || chave_compra || ':' || sequencial_documento || ':' || ordem || tipo || separacao || vigente || md5(texto) FROM parte_do_documento_da_compra "
+        "UNION ALL SELECT 't' || chave_compra || ':' || sequencial_documento || md5(texto) FROM texto_do_documento_da_compra "
+        "UNION ALL SELECT 'v' || chave_compra || modelo || dimensoes || hash_do_texto || md5(vetor) FROM vetor_de_sentido_da_compra "
+        "UNION ALL SELECT 'o' || cnpj || situacao || coalesce(esfera, '') FROM orgao_do_cliente) y").fetchone()[0]
+
+
 def _orgaos_do_ar(con: Any, do_ar: set[str], dia: str) -> None:
     """A lista de órgãos nasce das migrações. Aqui ela fica com os mesmos órgãos incluídos que o ar tem hoje."""
     daqui = {linha[0] for linha in con.execute("SELECT cnpj FROM orgao_do_cliente WHERE situacao = 'incluido'").fetchall()}
@@ -351,7 +363,7 @@ def main() -> int:
         print(f"PAREI: {erro}", file=sys.stderr)
         return 3
     if all(i["bate"] for i in itens):
-        anotar(con, "conferida", {"quando": time.strftime("%d/%m/%Y %H:%M:%S"), "commit_do_ar": tarefa["commit"], "itens": itens, "usuario_id": central, "sem_vetor_no_ar": len(pendentes),
+        anotar(con, "conferida", {"quando": time.strftime("%d/%m/%Y %H:%M:%S"), "impressao": impressao(con), "commit_do_ar": tarefa["commit"], "itens": itens, "usuario_id": central, "sem_vetor_no_ar": len(pendentes),
                                   "compras_da_prefeitura": con.execute("SELECT count(*) FROM compra_publicada_do_orgao c JOIN orgao_do_cliente o ON o.cnpj = c.cnpj_orgao "
                                                                        "AND o.situacao = 'incluido' WHERE EXISTS (SELECT 1 FROM bancada_compra_lida l WHERE l.chave_compra = c.chave_origem "
                                                                        "AND l.partes > 0)").fetchone()[0]})
