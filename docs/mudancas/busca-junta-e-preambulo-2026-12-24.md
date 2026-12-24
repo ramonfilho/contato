@@ -1,11 +1,7 @@
 ## Sem tag, 24/12/2026 (branch busca-junta-e-preambulo-2026-12-24)
 
-- A função que reconhece a mesma compra publicada duas vezes, `mesma_compra`, passa de `contato/compras_para_escolher.py` para
-  `contato/base_de_leitura.py`. Ela pede mesmo órgão, processo, número, modalidade e registro de preços, ano compatível (até um de diferença) e o
-  mesmo objeto, sem o preâmbulo, a menos de espaço, pontuação, acento e caixa. Antes ela pedia 98% das letras iguais. Na dúvida ficam as duas.
-- Lote, item, grupo, etapa ou parcela de número diferente nunca junta. O número é procurado no texto inteiro, com o preâmbulo, em qualquer escrita
-  ("lote: 1", "LOTE-01", "item 1.2", "2ª etapa").
-- A junção acontece antes do corte da lista, na página (20 compras) e na busca do redator (10). A publicação repetida deixa de ocupar vaga.
+- A junção da compra publicada duas vezes acontece antes do corte da lista, na página (20 compras) e na busca do redator (10), e a publicação repetida
+  deixa de ocupar vaga. A regra que diz o que é a mesma compra (`mesma_compra`) não muda.
 - O modelo lê o objeto a partir do que a compra comprou: `sem_preambulo` tira o preâmbulo do edital antes do corte de 400 caracteres. Na base de
   24/12/2026 ela muda 28 dos 891 objetos.
 - Quando as três respostas do modelo citam compras diferentes, vale a que teve voto de igual e depois a primeira da busca. Antes valia a que chegasse

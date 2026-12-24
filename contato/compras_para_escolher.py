@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
+from difflib import SequenceMatcher
 from typing import Any
 
 from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
@@ -40,6 +42,7 @@ TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento n
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
 CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
+OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
 # o que o portal traz no lugar da secretaria, já normalizado: o vazio, "Unidade Única" ou o nome da prefeitura inteira. O nome tem de ser só isso
 UNIDADE_SEM_SECRETARIA = re.compile(r"(unidade unica|(prefeitura( municipal)?|municipio)( de contagem)?( mg)?)?")
@@ -112,6 +115,35 @@ def _estado(con: db.Conexao, vigente: dict[str, Any] | None, tipo: str, forma: s
     return {"situacao": "perguntar", "motivo": "falta_o_documento", "escolha": vigente, "tem_o_documento": False}
 
 
+def _objeto_corrido(texto: str | None) -> str:
+    """As letras e os algarismos do objeto, sem a etiqueta do portal, acento, caixa, espaço nem pontuação."""
+    limpo = base_de_leitura._ETIQUETA_DO_OBJETO.sub("", texto or "")
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", limpo) if not unicodedata.combining(c))
+    return "".join(re.findall(r"[a-z0-9]", sem_acento.lower()))
+
+
+def _ano_do_processo(processo: str | None) -> str | None:
+    achado = re.search(r"/\s*(\d{4})\s*$", processo or "")
+    return achado[1] if achado else None
+
+
+def mesma_compra(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """A mesma compra publicada duas vezes no portal: mesmo órgão, mesmo número de processo e de compra (sem zero à esquerda nem sufixo), mesma
+    modalidade, mesmo registro de preços e mesmo objeto. O ano da compra não entra, porque a republicação de janeiro sai com o ano novo, e o
+    ano escrito no processo só separa quando os dois o trazem. O objeto é o mesmo com OBJETO_IGUAL das letras iguais e os mesmos algarismos, na mesma
+    ordem (o lote 1 e o lote 2 são compras diferentes). Sem processo ou sem número não se junta nada."""
+    numero = base_de_leitura._numero_sem_enfeite
+    for campo in ("processo", "numero_da_compra"):
+        if not numero(a[campo]) or numero(a[campo]) != numero(b[campo]):
+            return False
+    if any(a[k] != b[k] for k in ("cnpj_orgao", "modalidade_nome", "registro_preco")):
+        return False
+    anos = {_ano_do_processo(a["processo"]), _ano_do_processo(b["processo"])} - {None}
+    x, y = _objeto_corrido(a["objeto"]), _objeto_corrido(b["objeto"])
+    return (len(anos) < 2 and bool(x) and re.findall(r"\d", x) == re.findall(r"\d", y)
+            and (x == y or SequenceMatcher(None, x, y, autojunk=False).ratio() >= OBJETO_IGUAL))
+
+
 def pedido(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str | None = None, forma: str | None = None) -> dict[str, Any]:
     """O pedido do processo, com a regra de acesso por linha: o processo de outra secretaria responde como o que não existe."""
     if tipo is not None:
@@ -174,7 +206,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         "WHERE chave_compra = ANY(%s) AND vigente AND separacao = %s AND tipo = %s ORDER BY chave_compra, sequencial_documento, ordem",
         (TAMANHO_DO_COMECO + FOLGA, linhas, SEGURA, tipo)).fetchall()}
     saida = []
-    for c in lista:      # a busca já juntou as publicações da mesma compra (base_de_leitura.mesma_compra)
+    for c in lista:      # a busca já juntou as publicações da mesma compra, com mesma_compra
         # o cartão é o da publicação que tem o documento da vez, e o da primeira na busca quando nenhuma tem
         com_documento = [k for k in c["linhas_da_mesma_compra"] if tipo in documentos.get(k, {})]
         if com_documento and c["chave_compra"] not in com_documento:

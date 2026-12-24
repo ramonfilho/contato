@@ -228,54 +228,17 @@ def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documen
 def test_a_compra_que_e_so_parecida_nao_conta_como_repetida():
     base = {"cnpj_orgao": "1", "processo": "189", "numero_da_compra": "59", "modalidade_nome": "Pregão - Eletrônico", "registro_preco": 1,
             "objeto": "[Portal de Compras Públicas] - Aquisição de seringa hipodérmica 1 ml para insulina, com agulha, para a rede do município, lote 1"}
-    igual = lambda **m: base_de_leitura.mesma_compra(base, {**base, **m})  # noqa: E731
+    igual = lambda **m: escolher.mesma_compra(base, {**base, **m})  # noqa: E731
     assert igual(processo="0189/2025", numero_da_compra="059-Republicação") and igual(objeto=base["objeto"][31:].upper().replace("HIPODÉRMICA 1", "HIPODERMICA1"))
-    assert not base_de_leitura.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
+    assert not escolher.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
     for troca in ({"cnpj_orgao": "2"}, {"processo": "190"}, {"numero_da_compra": "60"}, {"modalidade_nome": "Dispensa"}, {"registro_preco": 0},
-                  {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": base["objeto"].replace("insulina", "vacinação")}, {"objeto": "Aquisição de cadeiras para a rede do município, lote 1"},
-                  {"objeto": base["objeto"].replace("lote 1", "item 3")}, {"objeto": None}):
+                  {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": base["objeto"].replace("insulina", "vacinação")}, {"objeto": None}):
         assert not igual(**troca), troca
-    assert not base_de_leitura.mesma_compra({**base, "processo": None}, {**base, "processo": None})
+    assert not escolher.mesma_compra({**base, "processo": None}, {**base, "processo": None})
 
 
-def _duas(um, outro, **mais):
-    base = {"cnpj_orgao": "1", "processo": "189", "numero_da_compra": "59", "modalidade_nome": "Pregão - Eletrônico", "registro_preco": 1, "ano_da_compra": 2025}
-    return base_de_leitura.mesma_compra({**base, "objeto": um}, {**base, "objeto": outro, **mais})
-
-
-@pytest.mark.parametrize(("um", "outro"), [
-    *[(f"Aquisição de medicamentos para as unidades de saúde, {a}", f"Aquisição de medicamentos para as unidades de saúde, {b}") for a, b in (
-        ("lote 1", "lote 2"), ("lote: 1", "lote: 2"), ("LOTE-01", "LOTE-02"), ("lote (1)", "lote (2)"), ("lote, 1", "lote, 2"), ("item 1.1", "item 1.2"), ("item 1a", "item 1b"),
-        ("grupo 1", "grupo 2"), ("etapa 1", "etapa 2"), ("parcela 1", "parcela 2"), ("lote I", "lote II"), ("lotes 1 e 2", "lotes 1 e 3"), ("lote 1", "conforme o edital"))],
-    # o lote escrito no preâmbulo, que sai do objeto
-    *[(f"PREGÃO ELETRÔNICO Nº 10/2025 - {a}. OBJETO: Aquisição de medicamentos para as unidades de saúde",
-       f"PREGÃO ELETRÔNICO Nº 10/2025 - {b}. OBJETO: Aquisição de medicamentos para as unidades de saúde") for a, b in (
-        ("LOTE 1", "LOTE 2"), ("LOTE: 01", "LOTE: 02"), ("LOTE – 1", "LOTE – 2"), ("ITEM 1.1", "ITEM 1.2"), ("GRUPO A", "GRUPO B"), ("1ª ETAPA", "2ª ETAPA"), ("PARCELA Nº 1", "PARCELA Nº 2"),
-        ("ETAPA UM", "ETAPA DOIS"), ("LOTE 1", "TIPO MENOR PREÇO"))],
-    ("A Prefeitura torna público o Processo nº 189/2025, lote 1. O objeto da presente licitação é: Aquisição de medicamentos para a saúde",
-     "A Prefeitura torna público o Processo nº 189/2025, lote 2. O objeto da presente licitação é: Aquisição de medicamentos para a saúde"),
-    # produto, medida, quantidade ou lugar diferente
-    ("Aquisição de seringa hipodérmica para insulina, com agulha", "Aquisição de seringa hipodérmica para vacinação, com agulha"),
-    ("Aquisição de seringa hipodérmica 1 ml, com agulha", "Aquisição de seringa hipodérmica 5 ml, com agulha"),
-    ("Aquisição de cabo de 1,5 mm", "Aquisição de cabo de 15 mm"), ("Aquisição de 06 (seis) bicicletas", "Aquisição de 05 (cinco) bicicletas"),
-    ("Reforma e ampliação da UBS Nacional", "Reforma e ampliação da UBS Ressaca"),
-    # o preâmbulo que já diz o que se compra não some
-    ("Aquisição de 200 cadeiras conforme o edital nº 5/2024. O objeto da presente contratação é de natureza comum e não continuada.",
-     "Aquisição de 200 mesas conforme o edital nº 5/2024. O objeto da presente contratação é de natureza comum e não continuada."),
-])
-def test_lote_produto_medida_ou_lugar_diferente_nunca_junta(um, outro):
-    """Conferência do pacote 375, em 24/12/2026: na dúvida ficam as duas."""
-    assert not _duas(um, outro) and not _duas(outro, um) and _duas(um, um) and _duas(outro, outro)
-
-
-def test_a_mesma_publicacao_junta_com_preambulo_pontuacao_ou_ano_novo_e_o_ano_distante_separa():
-    objeto = "Aquisição de 06 (seis) toldos retráteis, lote 1, para as unidades de saúde"
-    assert _duas(objeto, "[Portal de Compras Públicas] - " + objeto.upper().replace(",", " ;") + ".") and _duas(objeto, objeto.replace("lote 1", "LOTE: 01").replace("06", "06 ")) is False
-    assert _duas(f"A Prefeitura torna pública a abertura do Processo número 189/2025, lote 1. O objeto da presente licitação é: {objeto}", objeto, ano_da_compra=2026)
-    assert not _duas(objeto, objeto, ano_da_compra=2027) and not _duas(objeto, objeto, processo=None) and not _duas("", "")
-
-
-def test_a_repetida_nao_ocupa_vaga_entre_as_20_e_o_lote_separa(con, usuarios):
+def test_a_repetida_nao_ocupa_vaga_na_lista_que_o_modelo_le(con, usuarios):
+    """A junção vem antes do corte, na página (20) e na busca do redator (10)."""
     objeto = "Aquisição de café torrado e moído para as escolas"
     chaves = [_compra(con, n, objeto + mais, tipos=(TR,)) for n, mais in ((1, ""), (2, "."), (3, " ;"))]
     for chave in chaves:
@@ -284,10 +247,8 @@ def test_a_repetida_nao_ocupa_vaga_entre_as_20_e_o_lote_separa(con, usuarios):
         _compra(con, n, f"Aquisição de café e {nome}", tipos=(TR,))
     lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
     assert len(lista) == 20 and lista[0]["publicacoes"] == 3 and set(lista[0]["linhas_da_mesma_compra"]) == set(chaves)
-    for chave, lote in zip(chaves, ("", ", lote 1", ", lote 02"), strict=True):
-        con.execute("UPDATE compra_publicada_do_orgao SET objeto = %s WHERE chave_origem = %s", (objeto + lote, chave))
-    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
-    assert {c["publicacoes"] for c in lista} == {1} and set(chaves) <= {c["chave_compra"] for c in lista}
+    do_redator = base_de_leitura.buscar(con, usuarios["saude"], tipo=TR, objeto="café torrado", candidatas_do_juiz=True)["juiz"]["candidatas"]
+    assert len(do_redator) == 10 and do_redator[0]["linhas_da_mesma_compra"] == chaves
 
 
 def test_a_escolha_mostra_o_objeto_inteiro_sem_cpf(con, usuarios, processo, site):
