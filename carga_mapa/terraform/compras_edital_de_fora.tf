@@ -126,7 +126,7 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
   handler       = "contato.entrega_do_edital_de_fora.handler"
   architectures = ["arm64"]
   memory_size   = 1769 # a memória que dá um processador inteiro à função: o texto do PDF pesa em CPU
-  timeout       = 90   # sugerir: a busca e o modelo, até uns 18 s. texto e adiantar: a lista, os 3 s entre dois pedidos ao portal e o arquivo
+  timeout       = 90   # sugerir: a busca e o modelo, até uns 16 s. texto e adiantar: a lista, os 3 s entre dois pedidos ao portal e o arquivo
 
   filename         = var.pacote_edital_zip
   source_code_hash = filebase64sha256(var.pacote_edital_zip)
