@@ -20,7 +20,8 @@ O que acontece, nesta ordem:
    da tarefa parada já manda por e-mail: a rodada terminou e o workflow passa.
 Com --prova-do-par CHAVES (o campo "prova_do_par" do workflow, Decisão 211, 23/12/2026), a tarefa sobe com o comando
 `python -m contato.prova_do_par CHAVES` no lugar da leitura: só o par de modelos das decisões, em até 10 decisões já guardadas, sem Portal,
-sem site de tribunal e sem gravar. Ela recusa com qualquer tarefa no cluster e não tem a janela do passo 1, porque leva minutos e não grava.
+sem site de tribunal e sem gravar. Com --grava, as decisões viram decisões de teste, que ela grava, lê e apaga. Com --simula-recusa, sem
+chaves, ela simula a recusa do diário do TCE-MG sem ir ao site e tem de sair com o código 3, que faz o alarme tocar. Ela recusa com qualquer tarefa no cluster e não tem a janela do passo 1, porque leva minutos e não mexe em decisão de verdade.
 Saída: o código 0 quando a tarefa terminou com 0 ou 3, e 1 em qualquer recusa, falha ao subir ou outra saída.
 Nenhuma escrita no banco acontece aqui: quem grava é o próprio leitor, pela função carga-mapa-compras-banco.
 """
@@ -50,6 +51,8 @@ CONTEINER = "leitura-de-imagem"  # o nome do contêiner na definição (carga_ma
 VARIAVEL_DOS_DECRETOS = "LEITOR_DA_NOITE_DECRETOS_AGORA"
 MODULO_DA_PROVA = "contato.prova_do_par"
 MAXIMO_DA_PROVA = 10              # o mesmo teto de contato/prova_do_par.py
+GRAVA = "--grava"                 # as duas opções de contato/prova_do_par.py, com o mesmo nome aqui e lá
+SIMULA_RECUSA = "--simula-recusa"
 SAIDAS_BOAS = (0, 3)             # 3: a rodada terminou com aviso da atualização das fontes
 
 Aws = Callable[[list[str]], dict | list | str | None]
@@ -128,12 +131,16 @@ def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], 
     tarefa = saida["tasks"][0]["taskArn"]
     print(f"tarefa subida (uma só): {tarefa}", flush=True)
     fim = relogio() + TEMPO_MAXIMO_S
+    simula = prova == [SIMULA_RECUSA]
     while relogio() < fim:
         dormir(ESPERA_ENTRE_CONSULTAS_S)
         t = aws(["ecs", "describe-tasks", "--cluster", CLUSTER, "--tasks", tarefa])["tasks"][0]
         if t.get("lastStatus") == "STOPPED":
             codigos = [c.get("exitCode") for c in t.get("containers", [])]
             print(f"tarefa parou: {t.get('stopCode')} {t.get('stoppedReason', '')[:200]} códigos {codigos}", flush=True)
+            if simula:   # a simulação só passa quando sai com o aviso, porque é essa parada que faz o alarme tocar
+                print("a recusa simulada " + ("saiu com aviso: confira o e-mail do alarme" if codigos == [3] else "NÃO saiu com o código 3"), flush=True)
+                return 0 if codigos == [3] else 1
             if codigos and all(c == 0 for c in codigos):
                 return 0
             if codigos and all(c in SAIDAS_BOAS for c in codigos):
@@ -151,11 +158,19 @@ def main(argv: list[str] | None = None) -> int:
         onde = argumentos.index("--prova-do-par")
         texto_da_prova = " ".join(argumentos[onde + 1:onde + 2])
         del argumentos[onde:onde + 2]
-    decretos = "--decretos" in argumentos
-    nomes = [a for a in argumentos if a != "--decretos"]
+    decretos, grava, simula = (o in argumentos for o in ("--decretos", GRAVA, SIMULA_RECUSA))
+    nomes = [a for a in argumentos if a not in ("--decretos", GRAVA, SIMULA_RECUSA)]
     quem = (nomes or ["disparo-manual"])[0]
     try:
-        extra = {} if texto_da_prova is None else {"prova": chaves_da_prova(texto_da_prova)}
+        if simula and (grava or texto_da_prova is not None):
+            raise Recusa("recusado: a recusa simulada roda sozinha, sem chaves e sem a gravação")
+        if grava and texto_da_prova is None:
+            raise Recusa("recusado: a prova com gravação precisa das chaves no campo prova_do_par")
+        extra = {}
+        if simula:
+            extra = {"prova": [SIMULA_RECUSA]}
+        elif texto_da_prova is not None:
+            extra = {"prova": [*([GRAVA] if grava else []), *chaves_da_prova(texto_da_prova)]}
         return disparar(aws_de_verdade, dt.datetime.now(dt.UTC), quem, decretos=decretos, **extra)
     except Recusa as erro:
         print(str(erro), file=sys.stderr)

@@ -17,10 +17,11 @@ import urllib.request
 BASE = "https://doc.tce.mg.gov.br"
 CLIENTE = "leitor-pesquisa-publica/1.0"
 PAUSA = 3.0
+PAGINA_DE_RECUSA = b"The requested URL was rejected"      # a borda do TCE-MG recusou assim o painel dele em 10/12/2026, com uma pagina no lugar do erro
 
 
 class Bloqueio(Exception):
-    """429, 403 ou captcha: o leitor para e nao tenta de novo."""
+    """429, 403, captcha ou a pagina de recusa da borda: o leitor para e nao tenta de novo."""
 
 
 def _tira_tags(trecho: str) -> str:
@@ -82,6 +83,8 @@ class Cliente:
         self._ultimo = time.monotonic()
         if b"captcha" in bruto[:200000].lower() and b"g-recaptcha" in bruto.lower():
             raise Bloqueio(f"captcha em {url}")
+        if PAGINA_DE_RECUSA in bruto[:5000]:
+            raise Bloqueio(f"pagina de recusa da borda do tribunal em {url}")
         return bruto
 
     def busca(self, termo: str, inicio: str, fim: str, max_paginas: int | None = None,
