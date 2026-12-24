@@ -1043,7 +1043,7 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   `tests/test_carga_mapa.py`).
 - 24/12/2026 (escrito, ainda não publicado): na página das compras parecidas, aos 12 s de espera sai também um pedido só pelas palavras, que entra aos 20 s se a busca completa não vier. Se nada volta, a lista antiga diz a que pedido responde. A compra selecionada sem o documento da vez ganha aviso, e a oferta de outros órgãos fica antes dos cartões. O botão Trocar relê as mesmas compras pela operação `compras_para_escolher.mostradas`, sem busca e sem modelo (`contato/tela_compras_parecidas.py`, `contato/compras_para_escolher.py`, `contato/tela_estatica/tela.js`).
 - 24/12/2026 (escrito, ainda não publicado): na mesma página, a espera da busca em outros órgãos muda de frase aos 5, 10 e 15 s (`FRASES_DA_ESPERA_DE_FORA`), e o Trocar volta com a compra que o servidor escolheu marcada, em vez da sugerida pelo modelo (`contato/tela_compras_parecidas.py`, `contato/tela_estatica/tela.js`).
-- 24/12/2026 (escrito, ainda não publicado): em toda lista da mesma página, também na de outros órgãos, quem já escolheu vê marcada só a escolha dele, ou nenhuma quando ela não está na lista. O alto da página diz qual é a escolha atual (`marcada` e `escolha_atual` em `contato/tela_compras_parecidas.py`).
+- 24/12/2026 (escrito, ainda não publicado): em toda lista da mesma página, também na de outros órgãos, quem já escolheu vê marcada só a escolha dele, ou nenhuma quando ela não está na lista. O alto da lista diz qual é a escolha atual, e a página montada antes dela não grava por cima (`marcada`, `escolha_atual` e `id_da_escolha` em `contato/tela_compras_parecidas.py`).
 
 ## 5. Números medidos em 08/12/2026
 

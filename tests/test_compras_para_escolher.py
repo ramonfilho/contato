@@ -828,6 +828,46 @@ def test_continuar_sem_mexer_nunca_muda_a_escolha_do_servidor(con, compras, site
         assert (pagina.SEM_MODELO_ATUAL if caminho == "sem_modelo" else "A sua escolha atual é “") in aberta
 
 
+def test_dois_cartoes_que_dividem_uma_republicacao_e_a_marcada_e_a_escolhida(con, site, usuarios, processo):
+    objeto = "Aquisição de café torrado e moído para a rede municipal"
+    a, b, x = (_compra(con, n, objeto) for n in (1, 2, 3))
+    for chave, numero, ano in ((a, "189/2024", 2024), (b, "189/2025", 2025), (x, "189", 2026)):      # a sem ano conta como repetida das outras duas
+        _republicada(con, chave, processo=numero, ano_da_compra=ano)
+    outra = _compra(con, 4, "Café solúvel")
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=b, linhas=[b, x], mostradas=[a, b, outra], sugerida=a,
+                      texto_buscado="café")
+    corpo = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _mostradas(corpo) == [a, b, outra] and _marcada(corpo) == [b]
+
+
+def test_no_edital_dizer_a_forma_e_procurar_de_novo_nao_marca_a_sugerida(con, compras, site, usuarios, processo):
+    """A escolhida é um pregão, e a compra nova vira dispensa: a página pergunta de novo só para o edital, sem marcar nenhuma no lugar dele."""
+    con.execute("UPDATE compra_publicada_do_orgao SET modalidade_nome = 'Pregão - Eletrônico' WHERE chave_origem = %s", (compras["cha"],))
+    u = usuarios["saude"]
+    escolher.escolher(con, u, processo, tipo=TR, origem="contagem", chave_compra=compras["cha"], mostradas=[compras["cha"]], texto_buscado="café")
+    site.juiz(compras["cafe"])
+    corpo = site.enviar(site.so_abrir(f"processo={processo}&tipo={EDITAL}&trocar=1")["body"], acao="buscar", texto="café", forma="dispensa", refaz="1")["body"]
+    assert "A compra escolhida não tem edital que sirva de modelo." in corpo and _mostradas(corpo)[0] == compras["cafe"]
+    assert _marcada(corpo) == [] and "A sua escolha atual" not in corpo              # o aviso da lista já diz o que vale
+    _continuar_sem_mexer(site, con, corpo)
+    assert escolher.modelo(con, u, processo, tipo=EDITAL)["escolha"]["chave_compra"] == compras["cha"]
+
+
+def test_a_pagina_de_antes_da_escolha_nao_grava_por_cima_dela(con, compras, site, processo):
+    """A outra aba, ou a página que o navegador guardou inteira ao Voltar. Enviar duas vezes a mesma compra não é troca."""
+    site.juiz(compras["leite"])
+    velha = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # aberta sem escolha, com a sugerida marcada
+    assert site.enviar(velha, acao="escolher", escolha=compras["cha"])["statusCode"] == 303
+    assert site.enviar(velha, acao="escolher", escolha=compras["cha"])["statusCode"] == 303      # o clique duplo
+    r = site.enviar(velha, acao="escolher", escolha=_marcada(velha)[0])
+    assert r["statusCode"] == 400 and html.escape(pagina.LISTA_VELHA) in r["body"] and "data-lista" in r["body"]
+    linhas = con.execute("SELECT chave_compra FROM escolha_da_compra_parecida ORDER BY id").fetchall()
+    assert [l["chave_compra"] for l in linhas] == [compras["cha"]]
+    nova = site.enviar(r["body"], acao="buscar")["body"]                              # a lista de agora volta com a escolha dele, e a troca grava
+    assert _marcada(nova) == [compras["cha"]] and site.enviar(nova, acao="escolher", escolha=compras["cafe"])["statusCode"] == 303
+    assert con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 2
+
+
 def test_a_escolha_atual_so_aparece_na_lista_de_quem_ja_escolheu(con, compras, site, usuarios, processo):
     """Longa, ela é cortada com reticências. Sem CPF, porque é o texto que sai de _vigente."""
     assert "A sua escolha atual" not in site.abrir(f"processo={processo}&tipo={TR}")["body"]
