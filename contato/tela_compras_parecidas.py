@@ -25,8 +25,8 @@ O que acontece:
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
    contato/formas_do_documento.py) e o processo não guarda a forma. Sem resposta, nada sai, e o cartão mostra a forma de cada compra.
 5- A escolha vai ao banco assinada: a lista mostrada volta no formulário com uma assinatura, e chave fora dela é recusada.
-   Em toda lista, quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da lista diz qual é a escolha atual.
-   A assinatura leva também a escolha que valia quando a página foi montada: a página velha não grava por cima da escolha feita depois.
+   Quem já escolheu vê marcada só a escolha dele, ou nenhuma se ela não está ali, e o alto da lista diz qual é a escolha atual. A assinatura leva a
+   que veio marcada: Continuar sem mexer deixa a escolha gravada como está, também na página velha, e o clique em outra sempre grava.
 6- A busca pode levar até 20 segundos (Decisão 189 e a troca do teto, 23/12/2026), e a frase da espera muda com o tempo. Passando
    disso, saem as achadas só pelas palavras, sem aviso (Decisão 193: "193 Sim."). Nada na página diz que a
    busca falhou nem pede para tentar de novo ("Um aviso de tente novamente é inaceitável"). Por isso a página abre na hora, com a mensagem de espera e o carregamento, e o
@@ -250,7 +250,6 @@ class _Pagina:
         self.base, self.segredo, self.usuario_id, self.cascata, self.p = base, segredo, usuario_id, cascata, p
         self.texto, self.forma, self.tipo, self.processo = texto, forma, p["tipo"], p["processo"]["id"]
         self.falta_na_escolhida = p["estado"]["motivo"] == "falta_o_documento"
-        self.id_da_escolha = (p["estado"]["escolha"] or {}).get("id")
         # a escolha que já valia só para este documento continua valendo só para ele quando o servidor a troca
         self.so_o_documento = self.falta_na_escolhida or (p["estado"]["escolha"] or {}).get("vale_para") == "documento"
 
@@ -277,10 +276,10 @@ class _Pagina:
         return ROTA + "?" + "&".join(f"{k}={v}" for k, v in partes.items())
 
     def marcada(self, lista: dict[str, Any]) -> str | None:
-        """A compra que vem marcada. Sem escolha no processo, é a sugerida pelo modelo. Com escolha, é só a que o servidor escolheu, e nenhuma quando ela
-        não está na lista ou ele segue sem modelo: Continuar sem mexer nunca troca a escolha. O selo guarda sempre a sugerida."""
+        """A compra que vem marcada. É a sugerida pelo modelo quando não há escolha ou quando a escolhida não tem o documento da vez (Decisão 138). Nos
+        outros casos é só a que o servidor escolheu, e nenhuma quando ela não está na lista, não serve pela forma ou ele segue sem modelo."""
         escolha = self.p["estado"]["escolha"]
-        if escolha is None:
+        if escolha is None or (self.falta_na_escolhida and not self.p["estado"].get("a_forma_recusa")):
             return lista["sugerida"]
         # o cartão pode ser o de outra publicação da mesma compra. O que traz a própria chave escolhida ganha do que só divide uma republicação com ela
         chave, dela = escolha["chave_compra"], set(escolha["linhas_da_mesma_compra"])
@@ -303,7 +302,7 @@ class _Pagina:
 
     def formulario_da_lista(self, lista: dict[str, Any], origem: str, so_o_documento: bool) -> str:
         selo = selar(self.segredo, {
-            "u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": origem, "s": lista["sugerida"], "d": so_o_documento, "e": self.id_da_escolha,
+            "u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": origem, "s": lista["sugerida"], "d": so_o_documento, "m": self.marcada(lista),
             "c": [[c["chave_compra"], c["linhas_da_mesma_compra"], *([c["objeto"][:200], c["orgao"][:80]] if origem == "outro_orgao" else [])]
                   for c in lista["compras"]]})
         return (f'<form method="post" action="{_e(self.base)}{ROTA}" aria-label="Escolher a compra" autocomplete="off">{self.escondidos("escolher", lista=selo)}'
@@ -410,7 +409,6 @@ LISTA_ANTIGA = "As compras abaixo respondem ao pedido “{}”."
 # no alto da lista, quando o documento já tem escolha
 ESCOLHA_ATUAL = "A sua escolha atual é {}. Ela continua valendo até você trocar."
 SEM_MODELO_ATUAL = "A sua escolha atual é seguir sem modelo. Ela continua valendo até você trocar."
-LISTA_VELHA = "A lista desta página não vale mais. Escolha uma das compras abaixo."
 RELIDA = "relida"                        # a lista do Trocar: o que o modelo disse não fica gravado, só a sugerida
 ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
 # a frase muda nos mesmos segundos da espera de Contagem
@@ -532,22 +530,18 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista["u"], lista["p"], lista["t"]) != (usuario_id, pg.processo, pg.tipo):
-            erro = LISTA_VELHA
+            erro = "A lista desta página não vale mais. Escolha uma das compras abaixo."
         else:
             compra = next((c for c in lista["c"] if c[0] == (campos.get("seguir_com") or campos.get("escolha"))), None)
-            if compra is not None and lista.get("e") != pg.id_da_escolha:      # a página é de antes da escolha que vale agora
-                if (p["estado"]["escolha"] or {}).get("chave_compra") in compra[1]:
-                    return tela._redireciona(base, pg.endereco())
-                erro = LISTA_VELHA
-            elif compra is not None:
+            if compra is not None:
+                if p["estado"]["situacao"] != "perguntar" and compra[0] == lista.get("m") and not campos.get("seguir_com"):
+                    return tela._redireciona(base, pg.endereco())      # ele não mexeu na que veio marcada: vale a escolha gravada, também na página velha
                 fonte.gravar_escolha(usuario_id, pg.processo, {
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": [c[0] for c in lista["c"]],
-                    "sugerida": lista["s"], "texto_buscado": lista["x"], "so_o_documento": lista["d"],
+                    "sugerida": lista["s"], "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
                 return tela._redireciona(base, pg.endereco())
-            else:
-                erro = "Escolha uma das compras da lista."
-            pg.texto = lista["x"]
+            erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
         achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma)

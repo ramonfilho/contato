@@ -753,7 +753,8 @@ def test_trocar_a_escolha_que_valia_so_para_um_documento_nao_muda_a_dos_outros(c
     else:
         r = site.enviar(trocar, acao="sem_modelo")
     assert r["statusCode"] == 303
-    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == ["compra", "documento", "documento"]
+    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == (
+        ["compra", "documento"] + ["documento"] * (como != "continuar"))                 # sem mexer, nada é gravado de novo
     for tipo in (ETP, EDITAL):
         assert escolher.modelo(con, u, processo, tipo=tipo)["escolha"]["chave_compra"] == compras["obra"]
 
@@ -853,19 +854,41 @@ def test_no_edital_dizer_a_forma_e_procurar_de_novo_nao_marca_a_sugerida(con, co
     assert escolher.modelo(con, u, processo, tipo=EDITAL)["escolha"]["chave_compra"] == compras["cha"]
 
 
-def test_a_pagina_de_antes_da_escolha_nao_grava_por_cima_dela(con, compras, site, processo):
-    """A outra aba, ou a página que o navegador guardou inteira ao Voltar. Enviar duas vezes a mesma compra não é troca."""
+@pytest.mark.parametrize("como", ["sem_mexer", "clica_em_outra", "continuar_com_esta", "clica_na_que_vale"])
+def test_na_pagina_velha_o_clique_grava_e_continuar_sem_mexer_deixa_a_escolha_gravada(con, compras, site, usuarios, processo, como):
     site.juiz(compras["leite"])
     velha = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # aberta sem escolha, com a sugerida marcada
-    assert site.enviar(velha, acao="escolher", escolha=compras["cha"])["statusCode"] == 303
-    assert site.enviar(velha, acao="escolher", escolha=compras["cha"])["statusCode"] == 303      # o clique duplo
-    r = site.enviar(velha, acao="escolher", escolha=_marcada(velha)[0])
-    assert r["statusCode"] == 400 and html.escape(pagina.LISTA_VELHA) in r["body"] and "data-lista" in r["body"]
-    linhas = con.execute("SELECT chave_compra FROM escolha_da_compra_parecida ORDER BY id").fetchall()
-    assert [l["chave_compra"] for l in linhas] == [compras["cha"]]
-    nova = site.enviar(r["body"], acao="buscar")["body"]                              # a lista de agora volta com a escolha dele, e a troca grava
-    assert _marcada(nova) == [compras["cha"]] and site.enviar(nova, acao="escolher", escolha=compras["cafe"])["statusCode"] == 303
-    assert con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 2
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=compras["cha"], mostradas=[compras["cha"]], texto_buscado="café")
+    campos, fica = {"sem_mexer": ({"escolha": compras["leite"]}, "cha"), "clica_em_outra": ({"escolha": compras["cafe"]}, "cafe"),
+                    "continuar_com_esta": ({"escolha": compras["leite"], "seguir_com": compras["leite"]}, "leite"),
+                    "clica_na_que_vale": ({"escolha": compras["cha"]}, "cha")}[como]
+    assert _marcada(velha) == [compras["leite"]] and site.enviar(velha, acao="escolher", **campos)["statusCode"] == 303
+    assert escolher.modelo(con, usuarios["saude"], processo, tipo=TR)["escolha"]["chave_compra"] == compras[fica]
+
+
+def test_na_pagina_velha_a_sugerida_para_o_documento_que_falta_nao_muda_a_escolha_dos_outros(con, compras, site, usuarios, processo):
+    u = usuarios["saude"]
+    site.juiz(compras["leite"])
+    velha = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    _gravar(con, u, processo, ETP, compras["obra"])                                  # em outra aba, para todos, e ela não tem termo de referência
+    site.enviar(velha, acao="escolher", escolha=_marcada(velha)[0])
+    ficou = {t: escolher.modelo(con, u, processo, tipo=t)["escolha"]["chave_compra"] for t in (ETP, TR, EDITAL)}
+    assert ficou == {ETP: compras["obra"], TR: compras["leite"], EDITAL: compras["obra"]}
+
+
+def test_a_escolhida_sem_o_documento_traz_a_sugerida_marcada_em_contagem_e_de_fora(con, compras, site, usuarios, processo):
+    """Decisão 138: a primeira já vem selecionada, para quem confia seguir com um clique."""
+    u = usuarios["saude"]
+    site.ligar_a_busca_de_fora()
+    _gravar(con, u, processo, ETP, compras["obra"])
+    site.juiz(None)
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert _marcada(corpo) == [] and _marcada(site.enviar(corpo, acao="de_fora", pedaco="1")["body"]) == CHAVES_DE_FORA[:1]
+    site.juiz(compras["leite"])
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "A escolhida continua valendo para os outros: Reforma de praça" in corpo
+    assert _marcada(corpo) == [compras["leite"]] == _mostradas(corpo)[:1] and _continuar_sem_mexer(site, con, corpo)["chave_compra"] == compras["leite"]
+    assert escolher.modelo(con, u, processo, tipo=ETP)["escolha"]["chave_compra"] == compras["obra"]
 
 
 def test_a_escolha_atual_so_aparece_na_lista_de_quem_ja_escolheu(con, compras, site, usuarios, processo):
