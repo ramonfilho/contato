@@ -1,0 +1,15 @@
+"""A bancada da busca das compras parecidas: mede no Mac, antes de publicar, o acerto e o tempo de uma versão (Decisão 233, 24/12/2026).
+
+Para que serve: até 24/12/2026 a busca só era medida depois de publicada, e o erro aparecia horas depois. A bancada roda o commit pedido numa cópia da base
+do dia, ao lado da versão que está no ar, com os mesmos pedidos e a mesma conta.
+O que consome: a base do piloto, só com leitura (copia.py), os conjuntos de pedidos com gabarito, que ficam fora do repositório (conjuntos.py), o modelo de
+vetores que a função da nuvem usa (vetores.py) e o modelo que escolhe, pelo programa do Claude no Mac (roda.py).
+Quem usa: quem confere uma versão antes de publicar. O arquivo de cada medida entra em vereditos_do_lote_<N>.txt, que o roteiro da publicação lê.
+Como se prova: tests/test_bancada_da_busca.py, e o comando provar, que mede uma versão que já esteve no ar e compara com o que o ar respondeu.
+
+Uso, da raiz do repositório:
+  python3 scripts/bancada_da_busca copiar
+  python3 scripts/bancada_da_busca guardar --nome <nome> --tipo fixo --pedidos <pedidos.json> --gabarito <gabarito.json>
+  python3 scripts/bancada_da_busca medir --commit <commit> --conjunto <nome> [--lote <N> --pacote <número>]
+  python3 scripts/bancada_da_busca provar --commit <commit que esteve no ar> --conjunto <nome> --saidas <saidas.jsonl da rodada no ar>
+"""
