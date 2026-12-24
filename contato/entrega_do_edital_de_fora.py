@@ -19,9 +19,9 @@ também as 10 primeiras)}.
 1- Uma busca só devolve as compras parecidas em ordem, só com o registro que tem o documento pedido: a compra (também a que a captação só
    conhece pelo contrato, com a chave da compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
    que a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a
-   resposta diz isso em regra_da_forma. Ficam as 20 primeiras (10 com a chave VARIAVEL_LE_20 desligada), com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
+   resposta diz isso em regra_da_forma. Ficam as 10 primeiras, com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
    uma consulta anterior já olhou leva tem_o_documento, verdadeiro ou falso, e a página avisa no cartão quando é falso.
-2- O juiz escolhe a primeira das 3 entre as que leu, ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
+2- O juiz escolhe a primeira das 3 entre as 10, ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
    para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026 o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também
    vem vazia, porque a primeira da busca erra 5 em cada 16 (22/12/2026), e as 3 primeiras vão em primeiras_da_busca. A página as mostra sem
    nenhuma selecionada, em vez de uma tela vazia, como na Decisão 193 (23/12/2026, "193 Sim.").
@@ -74,7 +74,7 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 30.0      # três editais de tamanho comum levam uns 22 s (conta sobre a medida de 23/12/2026)
 PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxima tentativa pode dar certo
 CANDIDATAS_DO_JUIZ = 10
-CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1", que é como o Terraform a liga desde a Decisão 206 (23/12/2026)
+CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1". Nasce desligada: espera o julgamento cego e o sim do Ramon
 VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
 QUANTAS_DEVOLVE = 3
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
@@ -225,7 +225,7 @@ def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: di
 
 
 def com_o_documento_na_frente(primeiras: list[dict[str, Any]], documento: str, forma: str | None, vistos: dict[str, bool]) -> list[dict[str, Any]]:
-    """As mesmas compras, com as que têm o documento na frente. Quem entra na lista não muda, e entre iguais vale a ordem da busca."""
+    """As mesmas compras, com as que têm o documento na frente. Quem entra nas 10 não muda, e entre iguais vale a ordem da busca."""
     marcadas = [{**c, "tem_o_documento": vistos[c["chave"]]} if c["chave"] in vistos else c for c in primeiras]
     return sorted(marcadas, key=lambda c: _posto(c, documento, forma, vistos))
 
