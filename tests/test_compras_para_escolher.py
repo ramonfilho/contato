@@ -16,7 +16,7 @@ import pytest
 
 from contato import acesso_do_piloto as acesso
 from contato import compras_para_escolher as escolher
-from contato import db, formas_do_documento, nuvem, vetor_de_sentido
+from contato import base_de_leitura, db, formas_do_documento, nuvem, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -236,6 +236,35 @@ def test_a_compra_que_e_so_parecida_nao_conta_como_repetida():
                   {"processo": None}, {"objeto": base["objeto"].replace("lote 1", "lote 2")}, {"objeto": base["objeto"].replace("insulina", "vacinação")}, {"objeto": None}):
         assert not igual(**troca), troca
     assert not escolher.mesma_compra({**base, "processo": None}, {**base, "processo": None})
+
+
+def test_a_repetida_nao_ocupa_vaga_na_lista_que_o_modelo_le(con, usuarios):
+    """A junção vem antes do corte, na página (20) e na busca do redator (10)."""
+    objeto = "Aquisição de café torrado e moído para as escolas"
+    chaves = [_compra(con, n, objeto + mais, tipos=(TR,)) for n, mais in ((1, ""), (2, "."), (3, " ;"))]
+    for chave in chaves:
+        _republicada(con, chave)
+    for n, nome in enumerate("abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem".split(), 4):
+        _compra(con, n, f"Aquisição de café e {nome}", tipos=(TR,))
+    lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
+    assert len(lista) == 20 and lista[0]["publicacoes"] == 3 and set(lista[0]["linhas_da_mesma_compra"]) == set(chaves)
+    do_redator = base_de_leitura.buscar(con, usuarios["saude"], tipo=TR, objeto="café torrado", candidatas_do_juiz=True)["juiz"]["candidatas"]
+    assert len(do_redator) == 10 and do_redator[0]["linhas_da_mesma_compra"] == chaves
+
+
+def test_a_escolha_mostra_o_objeto_inteiro_sem_cpf(con, usuarios, processo, site):
+    """A cópia da escolha tem até 400 caracteres, e o CPF cortado ao meio nela não pode aparecer."""
+    comeco = "Aquisição de café torrado e moído para " + "as escolas da rede municipal, " * 12
+    cpf = "111.444." + "777-35"          # inventado, em pedaços por causa do grep da CI
+    objeto = comeco[:392] + f" {cpf} e entrega no FIM DO OBJETO"
+    chave = _compra(con, 1, objeto)
+    _gravar(con, usuarios["saude"], processo, TR, chave)
+    guardado = con.execute("SELECT objeto FROM escolha_da_compra_parecida").fetchone()["objeto"]
+    assert len(guardado) == 400 and "111" not in guardado
+    lido = escolher.modelo(con, usuarios["saude"], processo, tipo=TR)["escolha"]["objeto"]
+    assert lido == objeto.replace(cpf, "[CPF oculto]")
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "FIM DO OBJETO" in corpo and "[CPF oculto]" in corpo and "111.444" not in corpo
 
 
 # ---------- as três regras da escolha ----------

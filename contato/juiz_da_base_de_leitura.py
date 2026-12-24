@@ -185,15 +185,18 @@ def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: C
             "tokens_de_saida": uso.get("output_tokens", 0), "custo_usd": round(custo_em_dolar(uso), 8), "ms": ms}
 
 
-def _maioria(votos: list[dict[str, Any]]) -> tuple[str, str | None]:
+def _maioria(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> tuple[str, str | None]:
     """O que mais da metade das respostas sustenta. Igual pede a mesma compra na maioria. Parecida pede que a maioria tenha dito igual ou parecida, e
-    a compra é a mais citada por elas. O resto é nenhuma. Assim, uma igual, uma parecida e uma nenhuma dão parecida."""
+    a compra é a mais citada por elas. No empate vale a que teve voto de igual, e depois a que vem primeiro na lista, e nunca a resposta que chegou
+    antes. O resto é nenhuma. Assim, uma igual, uma parecida e uma nenhuma dão parecida."""
     iguais = Counter(v["escolha"] for v in votos if v["veredito"] == IGUAL).most_common(1)
     if iguais and iguais[0][1] * 2 > len(votos):
         return IGUAL, iguais[0][0]
     perto = [v["escolha"] or v["parecida"] for v in votos if v["veredito"] != NENHUMA]
     if len(perto) * 2 > len(votos):
-        return PARECIDA, Counter(perto).most_common(1)[0][0]
+        citadas, com_igual = Counter(perto), {v["escolha"] for v in votos if v["veredito"] == IGUAL}
+        lugar = {c["chave_compra"]: n for n, c in enumerate(candidatas)}
+        return PARECIDA, min(citadas, key=lambda k: (-citadas[k], k not in com_igual, lugar.get(k, len(lugar))))
     return NENHUMA, None
 
 
@@ -243,6 +246,6 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
                 "resposta": (eleita or next((v for v in votos if not v["escolha"]), votos[0]))["resposta"],
                 "votos": [v["escolha"] or NENHUMA for v in votos], "tokens_de_saida": max(v["tokens_de_saida"] for v in votos),
                 **({"falhas": str(erro)[:200]} if erro else {}), **conta}
-    qual, compra = _maioria(votos)
+    qual, compra = _maioria(votos, candidatas)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
             "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], **conta}
