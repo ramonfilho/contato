@@ -12,6 +12,7 @@ import pytest
 from contato import db, exigencias_das_decisoes as gerador, exigencias_da_compra as lista
 from contato.frases_das_decisoes import CLASSE_DOCUMENTO
 from contato.lambdas import compras_banco
+from scripts import compara_exigencias_com_o_banco as comparador
 
 DECISOES = gerador.ler_decisoes()
 EXIGENCIAS = lista.carregar_decisoes()
@@ -298,3 +299,54 @@ def test_exigencias_contar_nao_aceita_parametro_que_vire_sql(con, argumentos):
     with pytest.raises(compras_banco.EventoInvalido):
         compras_banco.executar(con, "exigencias.contar", argumentos)
     assert compras_banco.executar(con, "exigencias.contar", {})["total"] == 444 + len(EXIGENCIAS)
+
+
+# ---------- a leitura exigencias.textos, que a prova no ar compara com os arquivos ----------
+
+def _do_arquivo() -> dict[str, dict]:
+    das_leis = [{**e, "link": None, "tribunal": None} for e in lista.carregar()]
+    return {e["chave"]: e for e in das_leis + EXIGENCIAS}
+
+
+def test_exigencias_textos_devolve_cada_campo_de_cada_linha_igual_ao_arquivo(con):
+    assert "exigencias.textos" in compras_banco.OPERACOES
+    assert compras_banco.executar(con, "exigencias.textos", {}) == {"total": 0, "exigencias": []}
+    _gravar_as_duas(con)
+    r = compras_banco.executar(con, "exigencias.textos", {})
+    assert r["total"] == len(r["exigencias"]) == 444 + len(EXIGENCIAS) == 620
+    assert {e["chave"]: e for e in r["exigencias"]} == _do_arquivo()
+    assert len(json.dumps(r).encode()) < 3_000_000  # a resposta da função da nuvem tem teto de 6 MB
+
+
+def test_exigencias_textos_nao_traz_a_retirada_nao_recebe_campo_e_nao_escreve(con):
+    _gravar_as_duas(con)
+    lista.gravar(con, EXIGENCIAS[:-1], lista.CAMPOS_DECISAO, lista.NORMAS_DAS_DECISOES)
+    foto = "SELECT * FROM exigencia_do_documento_da_compra ORDER BY chave"
+    antes = con.execute(foto).fetchall()
+    r = compras_banco.executar(con, "exigencias.textos", {})
+    assert r["total"] == 619 and EXIGENCIAS[-1]["chave"] not in {e["chave"] for e in r["exigencias"]}
+    assert con.execute(foto).fetchall() == antes
+    for argumentos in ({"limite": 1}, {"chave": "x"}, {"usuario_id": 1}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            compras_banco.executar(con, "exigencias.textos", argumentos)
+
+
+def test_a_comparacao_com_o_arquivo_aponta_a_que_falta_a_que_sobra_e_o_campo_diferente(con, tmp_path, capsys):
+    _gravar_as_duas(con)
+    resposta = {"ok": True, "op": "exigencias.textos", "resultado": compras_banco.executar(con, "exigencias.textos", {})}
+    arquivo = tmp_path / "resposta.json"
+    arquivo.write_text(json.dumps(resposta), encoding="utf-8")
+    assert comparador.main([str(arquivo)]) == 0
+    assert "620 no banco, 620 nos arquivos, 620 iguais" in capsys.readouterr().out
+    linhas = resposta["resultado"]["exigencias"]
+    sumiu, mudou = linhas.pop(0), linhas[0]
+    mudou["trecho"] += " "
+    linhas.append({**sumiu, "chave": "sobra"})
+    arquivo.write_text(json.dumps(resposta), encoding="utf-8")
+    assert comparador.main([str(arquivo)]) == 1
+    saida = capsys.readouterr().out
+    assert "620 no banco, 620 nos arquivos, 618 iguais" in saida
+    assert f"falta no banco: {sumiu['chave']}" in saida and "sobra no banco: sobra" in saida
+    assert f"diferente: {mudou['chave']} (trecho)" in saida
+    arquivo.write_text(json.dumps({"ok": False, "op": "exigencias.textos", "erro": "x"}), encoding="utf-8")
+    assert comparador.main([str(arquivo)]) == 2

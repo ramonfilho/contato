@@ -223,3 +223,43 @@ def test_o_workflow_so_faz_a_prova_quando_o_campo_vem_preenchido():
     assert "PROVA_DO_PAR: ${{ inputs.prova_do_par }}" in FLUXO and 'if [ -n "$PROVA_DO_PAR" ]; then' in FLUXO
     roteiro = FLUXO[FLUXO.index("        run: |"):]
     assert "${{ inputs." not in roteiro   # o texto do campo só chega ao shell por variável
+
+
+def test_as_duas_opcoes_da_prova_chegam_ao_comando_do_conteiner(monkeypatch):
+    visto = []
+    monkeypatch.setattr(dispara, "disparar", lambda aws, agora, quem, **kw: visto.append(kw["prova"]) or 0)
+    assert dispara.main(["m", "--prova-do-par", "a-1,b-2", "--grava"]) == 0 and dispara.main(["m", "--simula-recusa"]) == 0
+    assert visto == [["--grava", "a-1", "b-2"], ["--simula-recusa"]]
+
+
+@pytest.mark.parametrize("argumentos", [["--grava"], ["--simula-recusa", "--grava"], ["--simula-recusa", "--prova-do-par", "a-1"],
+                                        ["--simula-recusa", "--decretos"]])
+def test_opcao_da_prova_mal_combinada_nunca_vira_a_leitura_inteira(argumentos, monkeypatch, capsys):
+    aws = AwsDeMentira()
+    monkeypatch.setattr(dispara, "aws_de_verdade", aws)
+    assert dispara.main(["m", *argumentos]) == 1 and "recusado" in capsys.readouterr().err and aws.subidas() == []
+
+
+@pytest.mark.parametrize("codigo,fim", [(3, 0), (0, 1), (1, 1)])
+def test_a_recusa_simulada_so_passa_com_o_codigo_do_aviso(codigo, fim):
+    aws = AwsDeMentira(estados=[{"lastStatus": "STOPPED", "containers": [{"exitCode": codigo}]}])
+    assert prova(aws, hora(12, 0), chaves=["--simula-recusa"]) == fim
+
+
+@pytest.mark.parametrize("campos,chamada", [
+    ({}, 'manual-1'), ({"DECRETOS": "true"}, 'manual-1 --decretos'), ({"PROVA_DO_PAR": "a-1"}, 'prova-do-par-1 --prova-do-par a-1'),
+    ({"PROVA_DO_PAR": "a-1", "COM_GRAVACAO": "true"}, 'prova-do-par-1 --prova-do-par a-1 --grava'),
+    ({"SIMULA_RECUSA": "true"}, 'simula-recusa-1 --simula-recusa'), ({"COM_GRAVACAO": "true"}, None),
+    ({"SIMULA_RECUSA": "true", "PROVA_DO_PAR": "a-1"}, None), ({"SIMULA_RECUSA": "true", "DECRETOS": "true"}, None)])
+def test_o_roteiro_do_workflow_chama_o_programa_certo(campos, chamada, tmp_path):
+    import os
+    import subprocess
+    import textwrap
+    roteiro = textwrap.dedent(FLUXO[FLUXO.index("        run: |") + len("        run: |\n"):]).replace("${{ github.run_id }}", "1")
+    (tmp_path / "python3").write_text('#!/bin/sh\nshift\necho "CHAMOU $*"\n')
+    (tmp_path / "python3").chmod(0o755)
+    vazios = {"DECRETOS": "false", "PROVA_DO_PAR": "", "COM_GRAVACAO": "false", "SIMULA_RECUSA": "false"}
+    r = subprocess.run(["bash", "-e", "-c", roteiro], capture_output=True, text=True, check=False,
+                       env={**vazios, **campos, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert (r.returncode, "CHAMOU" in r.stdout) == ((0, True) if chamada else (1, False))
+    assert chamada is None or r.stdout == f"CHAMOU {chamada}\n"

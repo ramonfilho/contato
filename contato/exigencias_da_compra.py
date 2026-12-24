@@ -141,3 +141,11 @@ def contar(con: db.Conexao) -> dict[str, Any]:
     retiradas = con.execute("SELECT COUNT(*) AS n FROM exigencia_do_documento_da_compra WHERE retirada_em IS NOT NULL").fetchone()
     return {"total": sum(por_tribunal.values()), "retiradas": int(retiradas["n"]), "por_tribunal": por_tribunal,
             "por_documento": agrupar("documento"), "por_norma": agrupar("norma")}
+
+
+def textos(con: db.Conexao) -> dict[str, Any]:
+    """Só lê: cada exigência em vigor (retirada_em vazia) com todos os campos do arquivo, na ordem da chave. As da lei e dos decretos
+    vêm com link e tribunal vazios. São 620 linhas e perto de 0,5 MB em 23/12/2026, dentro do teto de 6 MB da resposta da função."""
+    linhas = con.execute(f"SELECT {', '.join(CAMPOS_DECISAO)} FROM exigencia_do_documento_da_compra "  # noqa: S608
+                         "WHERE retirada_em IS NULL ORDER BY chave").fetchall()
+    return {"total": len(linhas), "exigencias": [{campo: linha[campo] for campo in CAMPOS_DECISAO} for linha in linhas]}

@@ -10,7 +10,8 @@ falsas (pedido de algo que Contagem nunca comprou que sai com compra parecida) f
 O que consome: as candidatas que a função do banco devolve com candidatas_do_juiz (regra 10 de contato/base_de_leitura.py) e a chave
 da Anthropic, num parâmetro cifrado do SSM cujo nome vem do ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ). O Terraform só passa o nome.
 Quem usa: a tela do piloto, na operação direta base_de_leitura.buscar (contato/tela_do_piloto.py, buscar_com_sentido).
-A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria.
+A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria, e a busca em outros órgãos
+(contato/entrega_do_edital_de_fora.py) também, com a pergunta de duas respostas.
 Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sempre um falso), e a prova cega no ar, feita por um
 agente que não construiu a peça.
 
@@ -196,11 +197,24 @@ def _maioria(votos: list[dict[str, Any]]) -> tuple[str, str | None]:
     return NENHUMA, None
 
 
+def _maioria_de_duas(votos: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Na pergunta de duas respostas: a compra mais citada, quando mais da metade das respostas escolheu alguma, ou None. No empate vale a que
+    vem primeiro na lista. Duas compras podem servir ao mesmo pedido, e por isso cada resposta citar uma não vira "nenhuma"."""
+    escolheram = [v for v in votos if v["escolha"]]
+    if len(escolheram) * 2 <= len(votos):
+        return None
+    citadas = Counter(v["numero"] for v in escolheram)
+    numero = min(citadas, key=lambda n: (-citadas[n], n))
+    return next(v for v in escolheram if v["numero"] == numero)
+
+
 def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str,
-                       chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
+                       chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None) -> dict[str, Any]:
     """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
     lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
-    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos"."""
+    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
+    Sem `com_parecida` a pergunta é a de duas respostas (busca em outros órgãos), e saem "escolha", "numero", "resposta" e "votos".
+    Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
     if not candidatas:
         raise ErroDoJuiz("sem candidatas")
     inicio = time.perf_counter()
@@ -208,19 +222,27 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
     erro: ErroDoJuiz | None = None
     fila = ThreadPoolExecutor(VOTOS)
     try:
-        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=True) for _ in range(VOTOS)]):
+        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=com_parecida) for _ in range(VOTOS)], timeout=prazo_s):
             try:
                 votos.append(pronta.result())
             except ErroDoJuiz as falha:
                 erro = falha
                 continue
-            if Counter((v["veredito"], v["escolha"] or v["parecida"]) for v in votos).most_common(1)[0][1] * 2 > VOTOS:
+            if Counter((v.get("veredito"), v["escolha"] or v.get("parecida")) for v in votos).most_common(1)[0][1] * 2 > VOTOS:
                 break
+    except TimeoutError:
+        erro = ErroDoJuiz("o modelo passou do prazo")
     finally:
         fila.shutdown(wait=False)
     if not votos:
         raise erro or ErroDoJuiz("nenhuma resposta")
+    conta = {"ms": round((time.perf_counter() - inicio) * 1000, 1), "custo_usd": round(sum(v["custo_usd"] for v in votos) / len(votos) * VOTOS, 8)}
+    if not com_parecida:
+        eleita = _maioria_de_duas(votos)
+        return {"modelo": votos[0]["modelo"], "escolha": eleita and eleita["escolha"], "numero": eleita and eleita["numero"],
+                "resposta": (eleita or next((v for v in votos if not v["escolha"]), votos[0]))["resposta"],
+                "votos": [v["escolha"] or NENHUMA for v in votos], "tokens_de_saida": max(v["tokens_de_saida"] for v in votos),
+                **({"falhas": str(erro)[:200]} if erro else {}), **conta}
     qual, compra = _maioria(votos)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
-            "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos],
-            "ms": round((time.perf_counter() - inicio) * 1000, 1), "custo_usd": round(sum(v["custo_usd"] for v in votos) / len(votos) * VOTOS, 8)}
+            "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], **conta}

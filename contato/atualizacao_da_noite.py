@@ -12,7 +12,7 @@ Entrada: o estado no S3 (s3://<balde>/atualizacao_das_fontes/estado.tar.gz), a f
 - ATUALIZACAO_BALDE: o nome do balde do estado.
 - LEITOR_DA_NOITE_DECRETOS_AGORA=1: o botão dos decretos (o disparo à mão com o campo decretos), que varre sem esperar os 30 dias.
 - CLASSIFICACAO_DAS_DECISOES: desligada, regra ou regra_e_par (contato/classificador_das_decisoes.py, Decisões 101 e 120).
-- AVISO_DE_NORMA_DE_FORA=1: a norma citada fora da base que não é decreto de Contagem também avisa (Decisão 99, desligada).
+- AVISO_DE_NORMA_DE_FORA=1: a norma citada fora da base que não é decreto de Contagem também avisa, uma vez só (Decisão 214, ligada).
 - DIARIO_DO_TCE_MG_BLOQUEADO_SEM_ALARME=1: a recusa do diário do TCE-MG (403, 429 ou captcha) vai para a nota do relatório em vez do
   aviso, e a noite não sai com o código 3 por causa dela. O diário recusou a nuvem dos Estados Unidos com HTTP 403 na prova de
   22/12/2026, e a Decisão 113 do Ramon (22/12/2026, às 16:33:11: "Sim, pode testar SP.") aprovou testar a região de São Paulo e tirar o
@@ -265,7 +265,7 @@ def atualiza_decretos(pedir: Pedir, raiz: Path, hoje: dt.date, *, botao: bool, c
              "bloqueio": rel["bloqueio"], "bloqueio_da_camara": rel["bloqueio_da_camara"], "registros": rel["registros"],
              "citadas_fora_da_base": len(rel["citadas_fora_da_base"]),
              "decretos_de_contagem_fora_da_base": sum(1 for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]),
-             "aviso": list(rel["aviso"]), "gravacao": None}
+             "normas_de_fora_novas": rel["normas_de_fora_novas"], "aviso": list(rel["aviso"]), "gravacao": None}
     if tocadas:
         arquivo = na._pasta_dos_decretos(raiz) / na.ARQUIVO_DOS_REGISTROS
         registros = [json.loads(x) for x in arquivo.read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -318,6 +318,19 @@ def _aviso_das_edicoes_sem_leitura(faltam: dict[int, str], textos: dict) -> str:
     lista = ", ".join(f"edição {e}, de {data}: {motivos.get(e, 'o tempo da etapa acabou antes do download')}" for e, data in faltam.items())
     return (f"diário do TCE-MG: {len(faltam)} edição(ões) sem leitura, e nada delas foi gravado. Elas são pedidas de novo toda noite, "
             f"sem limite de noites, até serem lidas ({lista})")
+
+
+def classifica_e_grava(pedir: Pedir, novas: list[dict], chave: str, modo: str, **kwargs) -> tuple[dict, dict | None, list[dict]]:
+    """O caminho de toda decisão nova depois da regra: a classificação e a gravação. Devolve o relatório de cada uma e as linhas que foram
+    ao banco. A prova com gravação (contato/prova_do_par.py --grava) passa por aqui, para provar o mesmo código da noite."""
+    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
+    classificacao = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
+                                                        "sem_classe", "aguardando", "motivos", "custo_usd")}}
+    linhas = da.para_gravar(c["linhas"])
+    if not linhas:
+        return classificacao, None, []
+    respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
+    return classificacao, {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}, linhas
 
 
 def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.Cliente, abre_csv=None, modo: str,
@@ -381,13 +394,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     if modo == "regra_e_par" and any(classificador.precisa_do_modelo(x) for x in novas):
         chave = chave_do_modelo()
     kwargs = {} if abre_modelo is None else {"abre": abre_modelo}
-    c = classificador.classifica(novas, chave, TETO_DE_DECISOES_DO_PAR, modo=modo, **kwargs)
-    rel["classificacao"] = {"modo": modo, **{k: c[k] for k in ("pela_regra", "lidas_pelo_par", "chamadas", "classificadas",
-                                                                "sem_classe", "aguardando", "motivos", "custo_usd")}}
-    linhas = da.para_gravar(c["linhas"])
-    if linhas:
-        respostas = [pedir("decisoes.gravar", {"linhas": lote}) for lote in _em_lotes(linhas)]
-        rel["gravacao"] = {"lotes": len(respostas), **_soma(respostas, ("linhas", "novas", "mudadas", "iguais"))}
+    rel["classificacao"], rel["gravacao"], _ = classifica_e_grava(pedir, novas, chave, modo, **kwargs)
     # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco. O dia anda mesmo com edição faltando,
     # porque ela tem o próprio lugar na lista das que faltaram
     if rel["tce_mg"] and "erro" not in rel["tce_mg"]:

@@ -5,6 +5,8 @@ import io
 import json
 import re
 import tempfile
+import threading
+import time
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -197,6 +199,60 @@ def test_o_modelo_le_20_no_ar_e_10_com_a_chave_desligada(monkeypatch):
     assert re.search(entrega.VARIAVEL_LE_20 + r'\s*=\s*var\.busca_de_fora_le_20 \? "1" : "0"', tf)
 
 
+def test_no_ar_o_modelo_responde_3_vezes_e_vale_a_maioria(monkeypatch):
+    """Decisão 218 (23/12/2026). Sem um julgar de fora, a função usa o voto, com a pergunta de duas respostas."""
+    from contato import tela_compras_parecidas
+    pedidos, tempos = [], set()
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: pedidos.append(corpo["system"]) or tempos.add((tempo, corpo["max_tokens"])) or {
+        "stop_reason": "end_turn", "content": [{"type": "text", "text": "É a mesma coisa.\n2"}], "usage": {"input_tokens": 1000, "output_tokens": 50}})
+    r = entrega.sugerir(OBJETO, buscar=lambda o, registro: [compra(n) for n in range(1, 6)])
+    assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"][:2] == [compra(2)["chave"]] * 2 and set(pedidos) == {juiz.SISTEMA}
+    # a mais longa com 30 compras levou 8,4 s (estimado do Mac), e o prazo do pedido acaba antes de a página parar de esperar
+    assert tempos == {(entrega.TEMPO_DO_MODELO_S, entrega.MAX_TOKENS_DE_FORA)} and 1.5 * 8.4 < entrega.TEMPO_DO_MODELO_S and 1.4 * 2080 <= entrega.MAX_TOKENS_DE_FORA
+    assert entrega.TEMPO_DO_MODELO_S < entrega.PRAZO_DO_PEDIDO_S <= tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S - 3.5   # a folga da partida fria
+    assert tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S < 20      # o teto de espera (Ramon, 23/12/2026)
+    assert r["custo_do_modelo_usd"] == pytest.approx(3 * (1000 * 0.10 + 50 * 0.50) / 1e6)
+
+
+def test_a_busca_e_o_modelo_lentos_juntos_cabem_no_prazo_e_mostram_as_3_da_busca(monkeypatch):
+    """Decisão 221 (23/12/2026): a página para antes de 20 s, e o modelo só tem o que a busca deixou. No estouro saem as 3 primeiras da busca."""
+    solta, chamadas = threading.Event(), []
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: chamadas.append(tempo) or solta.wait(5) and {})
+    monkeypatch.setattr(entrega, "PRAZO_DO_PEDIDO_S", 0.6)
+
+    def pedido(demora):
+        inicio = time.perf_counter()
+        r = entrega.sugerir(OBJETO, buscar=lambda o, registro: time.sleep(demora) or [compra(n) for n in range(1, 6)])
+        assert r["situacao"] == "juiz_falhou" and [numero_de(c) for c in r["primeiras_da_busca"]] == [1, 2, 3]
+        return time.perf_counter() - inicio
+    try:
+        assert 0.55 < pedido(0.3) < 2 and chamadas and max(chamadas) <= 0.31      # o que sobrou da busca, e não os 15 s
+        chamadas.clear()
+        assert pedido(0.7) < 2 and chamadas == []                              # a busca gastou tudo: o modelo nem é chamado
+        assert not solta.is_set()
+    finally:
+        solta.set()
+
+
+def test_no_ar_o_modelo_le_30_e_a_reserva_fica_desligada(monkeypatch):
+    """Decisões 218 e 219: ler 30, ou separar 8 dos 20 lugares para as de maior nota de qualquer estado. Nas duas Minas segue na frente (Decisão 17)."""
+    lista = [compra(n, semelhanca=0.4) for n in range(1, 21)] + [compra(n, uf="SP", semelhanca=0.3 + n / 100) for n in range(21, 41)]
+    lidas = lambda compras=lista: [numero_de(c) for c in entrega.as_que_o_modelo_le(compras)]  # noqa: E731
+    monkeypatch.setenv(entrega.VARIAVEL_LE_20, "1")
+    assert lidas() == list(range(1, 21))
+    monkeypatch.setenv(entrega.VARIAVEL_LE_30, "1")
+    assert lidas() == list(range(1, 31))
+    monkeypatch.setenv(entrega.VARIAVEL_LE_30, "0")
+    monkeypatch.setenv(entrega.VARIAVEL_RESERVA, "1")
+    assert lidas() == [*range(1, 13), *range(33, 41)]            # as 12 primeiras de Minas, e as 8 de maior nota
+    assert lidas(lista[:20]) == list(range(1, 21)) and lidas(lista[:5]) == [1, 2, 3, 4, 5]
+    tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    for nome, variavel, valor in (("busca_de_fora_le_30", entrega.VARIAVEL_LE_30, "true"), ("busca_de_fora_reserva_8", entrega.VARIAVEL_RESERVA, "false")):
+        assert re.search(rf'variable "{nome}" \{{[^}}]*default\s*=\s*{valor}', tf) and re.search(rf'{variavel}\s*=\s*var\.{nome} \? "1" : "0"', tf)
+
+
 def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):
     """Decisão 17 (19/12/2026): a busca entrega Minas primeiro, e ler mais só acrescenta compras no fim da lista. A de fora só entra
     depois de acabarem as de Minas. A ordem das que têm edital (Decisão 203) vem depois, dentro das que entraram."""
@@ -208,7 +264,7 @@ def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):
     assert ufs(de("MG", 1, 12) + de("SP", 13, 20)) == ["MG"] * 12 + ["SP"] * 8
     tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
     limite = int(re.search(r"timeout\s*=\s*(\d+)", tf)[1])
-    assert entrega.TEMPO_DA_BUSCA_S + juiz.TEMPO_DA_CHAMADA_S < limite / 2
+    assert entrega.PRAZO_DO_PEDIDO_S < limite / 2
 
 
 def test_nome_errado_na_regra_para_na_leitura(tmp_path):

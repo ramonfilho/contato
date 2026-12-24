@@ -60,9 +60,9 @@ variable "classificacao_das_decisoes" {
 }
 
 variable "aviso_de_norma_de_fora" {
-  description = "A norma citada e fora da base que não é decreto de Contagem também entra no aviso dos decretos (Decisão 99, ainda sem decisão do Ramon: desligada)."
+  description = "A norma citada e fora da base que não é decreto de Contagem também entra no aviso dos decretos, uma vez só por norma (contato/normas_atualizacao.py). Ligada em 23/12/2026 pela Decisão 214."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "diario_do_tce_mg_bloqueado_sem_alarme" {

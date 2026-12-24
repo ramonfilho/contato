@@ -1,7 +1,8 @@
 """O leitor dos documentos das compras no portal federal (PNCP), que roda FORA da rede privada (pacote 1 da ligação do plano, 18/12/2026).
 
-Entrada: o evento `compras.documentos` da função carga-mapa-compras-leitor (contato/compras_leitor.py), com os campos opcionais
-cnpj e limite_de_compras (1 a 500, padrão 50), a lista de CNPJs do cliente e a função que chama o banco do piloto.
+Entrada: a lista de CNPJs do cliente e a função que chama o banco do piloto. Quem chama é o leitor único das 00:30
+(contato/leitor_da_noite.py), compra por compra. A operação `compras.documentos` da função carga-mapa-compras-leitor saiu em
+23/12/2026 (item 0.1.15), e `ler_documentos`, a leitura de um lote inteiro que ela chamava, ficou só com os testes desta leitura.
 O que acontece:
 0- A lista vazia (HTTP 204, compra sem arquivo publicado) vira sem_arquivo, e a compra só volta quando o portal atualiza a compra.
    A lista que dá erro que não é recusa (404, resposta que não é JSON) é gravada com a situação 'erro' e o motivo, e a compra só volta

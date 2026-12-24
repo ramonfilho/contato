@@ -149,6 +149,26 @@ def test_o_trecho_do_edital_na_busca_esconde_o_cpf_ate_o_partido_pelo_corte_e_o_
     assert con.execute("SELECT texto FROM texto_do_documento_da_compra").fetchone()["texto"] == texto
 
 
+@pytest.mark.parametrize("cpf", FORMAS)
+def test_o_pedaco_em_volta_do_numero_em_duvida_na_tela_esconde_o_cpf(cpf):
+    """O pedaço de texto em volta de cada número em dúvida vai à tela, o das páginas do trecho achado e o das outras. O CPF vira bolinhas nele,
+    mesmo partido pelo corte, também no pedaço que veio da segunda leitura, e some das duas leituras do número."""
+    for distancia in range(0, 45, 3):
+        pagina = f"credora Joana CPF {cpf} " + "x" * distancia + " codigo 24905201 do elemento"
+        texto, i, segunda = pagina + "\f" + pagina, pagina.index("24905201"), len(pagina) + 1
+        numeros = [{"pagina": n, "primeira": "24905201", "segunda": "44905207", "inicio": c + i, "fim": c + i + 8, "trecho": None} for n, c in ((1, 0), (2, segunda))]
+        numeros += [{"pagina": n, "primeira": None, "segunda": "7/2026", "inicio": None, "fim": None, "trecho": f"CPF {cpf} OBRA 7/2026"} for n in (1, 2)]
+        paginas = [{"pagina": 1, "inicio": 0, "fim": len(pagina)}, {"pagina": 2, "inicio": segunda, "fim": len(texto)}]
+        r = busca_do_piloto._numeros_em_duvida({"paginas_conferidas": paginas, "numeros": numeros}, texto, 0, 5)
+        assert [len(r[lista]) for lista in ("numeros_em_duvida", "numeros_em_duvida_fora_do_trecho")] == [2, 2]
+        for n in r["numeros_em_duvida"] + r["numeros_em_duvida_fora_do_trecho"]:
+            assert (n["primeira"] or n["segunda"]) in n["trecho"]
+            assert not any(c.isdigit() for c in n["trecho"].replace("24905201", "").replace("7/2026", "")), (distancia, n["trecho"])
+    o_proprio = {"pagina": 1, "primeira": cpf, "segunda": cpf, "inicio": 0, "fim": len(cpf), "trecho": None}
+    r = busca_do_piloto._numeros_em_duvida({"paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": len(cpf)}], "numeros": [o_proprio]}, cpf, 0, 5)
+    assert not any(c.isdigit() for campo in ("primeira", "segunda", "trecho") for c in r["numeros_em_duvida"][0][campo])
+
+
 def test_o_credor_sai_sem_o_cpf_e_a_conta_por_mes_continua_igual(con):
     nomes = [f"MUNICIPIO DE TESTE {cpf}" for cpf in FORMAS] + ["CAMARA DE TESTE", "PREFEITURA 12345678900"]
     with db.escrever(con):
