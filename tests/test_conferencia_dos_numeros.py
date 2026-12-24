@@ -319,9 +319,7 @@ def test_a_conferencia_fora_do_formato_e_recusada(con, estraga):  # noqa: F811
 
 def test_pagina_sem_conferencia_nao_e_pagina_sem_erro():
     conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"))
-    lida = {**conferencia, "numeros": no_banco.com_trecho(conferencia, UM)}
-    [n] = numeros_da_pagina(lida, 1)
-    assert (n["primeira"], n["segunda"]) == ("24905207", "44905207") and "24905207" in n["trecho"]
+    assert numeros_da_pagina(conferencia, 1) == [{"primeira": "24905207", "segunda": "44905207", "trecho": None}]
     assert numeros_da_pagina(_conferencia(UM), 1) == [] and numeros_da_pagina(conferencia, 2) is None and numeros_da_pagina(None, 1) is None
 
 
@@ -329,24 +327,11 @@ def test_a_busca_diz_os_numeros_da_pagina_do_trecho_e_quais_estao_nele():
     so_da_segunda = {"pagina": 1, "primeira": None, "segunda": "132/2026", "inicio": None, "fim": None, "trecho": "x"}
     conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"), so_da_segunda)
     i = UM.index("24905207")
-    ler = lambda *a: busca_do_piloto._numeros_em_duvida(conferencia, UM, *a)  # noqa: E731
-    volta = " ".join(UM[max(0, i - no_banco.TRECHO):i + 8 + no_banco.TRECHO].split())
-    esperado = [{"pagina": 1, "primeira": "24905207", "segunda": "44905207", "trecho": volta, "no_trecho": True},
-                {"pagina": 1, "primeira": None, "segunda": "132/2026", "trecho": "x", "no_trecho": False}]
-    assert ler(i - 5, i + 20) == {"numeros_em_duvida": esperado, "numeros_em_duvida_fora_do_trecho": []}
-    assert [n["no_trecho"] for n in ler(0, 5)["numeros_em_duvida"]] == [False, False]
-    fora = ler(len(UM) + 1, len(UM) + 9)   # o trecho achado está em página que ninguém conferiu: os números da página 1 vêm mesmo assim
-    assert fora["numeros_em_duvida"] is None and [n["trecho"] for n in fora["numeros_em_duvida_fora_do_trecho"]] == [volta, "x"]
-    assert busca_do_piloto._numeros_em_duvida(None, None, 0, 5) == {"numeros_em_duvida": None, "numeros_em_duvida_fora_do_trecho": None}
-
-
-def test_o_trecho_do_numero_nao_passa_da_pagina_dele():
-    texto = "fim da um 7\f8 comeco da dois"
-    conferencia = {"paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": 11}, {"pagina": 2, "inicio": 12, "fim": len(texto)}], "numeros": [
-        {"pagina": 1, "primeira": "7", "segunda": None, "inicio": 10, "fim": 11, "trecho": None},
-        {"pagina": 2, "primeira": "8", "segunda": "3", "inicio": 12, "fim": 13, "trecho": None}]}
-    assert [n["trecho"] for n in no_banco.com_trecho(conferencia, texto)] == ["fim da um 7", "8 comeco da dois"]
-    assert no_banco.TRECHO == c.TRECHO
+    esperado = [{"pagina": 1, "primeira": "24905207", "segunda": "44905207", "no_trecho": True},
+                {"pagina": 1, "primeira": None, "segunda": "132/2026", "no_trecho": False}]
+    assert busca_do_piloto._numeros_em_duvida(conferencia, i - 5, i + 20) == esperado
+    assert [n["no_trecho"] for n in busca_do_piloto._numeros_em_duvida(conferencia, 0, 5)] == [False, False]
+    assert busca_do_piloto._numeros_em_duvida(conferencia, len(UM) + 1, len(UM) + 9) is None and busca_do_piloto._numeros_em_duvida(None, 0, 5) is None
 
 
 # ---------- a prova com as páginas reais: os códigos que a primeira leitura troca e a coluna que ela perde

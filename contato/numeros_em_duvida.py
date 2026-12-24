@@ -3,10 +3,8 @@
 Entrada: a conexão do banco do piloto. Quem grava a conferência junto do texto é documentos_da_compra.gravar_texto, com o que a leitura de
 imagem mandou. Aqui ficam:
 1- conferir_o_formato, que recusa a conferência fora do formato ou com posição que não aponta o número no texto.
-2- numeros_em_duvida, que devolve a conferência como está guardada, e com_trecho, que põe em cada número o pedaço de texto em volta dele, na hora de ler: o da primeira leitura sai do texto guardado, pela
-   posição que a conferência já tem, e o que só a segunda achou já vem com o dela. A busca da tela (contato/busca_do_piloto.py) e a base de
-   leitura do redator (contato/base_de_leitura.py) usam a mesma função. fora_dos_trechos leva à base os números das páginas que não viram
-   trecho (parte duvidosa, de outro tipo, repetida ou além do limite), com o tipo e a separação da parte.
+2- numeros_em_duvida e numeros_da_pagina, que a base de leitura do redator usa (contato/base_de_leitura.py). A busca da tela lê a mesma
+   coluna direto, junto do trecho (contato/busca_do_piloto.py).
 3- A retomada: pendentes diz os arquivos com página que ficou sem a segunda leitura, paginas_pendentes devolve o texto delas, e completar
    junta o resultado à conferência guardada. A página de antes da migração tem a coluna nula e nunca entra (Decisão 186, "Não reler").
 Nada aqui escolhe uma das leituras, e a forma de mostrar a divergência ao servidor ainda não foi decidida.
@@ -23,8 +21,6 @@ from contato import db
 MAXIMO_DE_NUMEROS = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
 MAXIMO_DO_NUMERO = 200
 MAXIMO_DO_TRECHO = 400
-TRECHO = 40                # caracteres de cada lado do número, o mesmo de contato/conferencia_dos_numeros.py (o teste confere)
-MAXIMO_FORA_DOS_TRECHOS = 3000   # números fora dos trechos numa resposta, para ela caber na função do banco. O total sai sempre
 MAXIMO_DE_TENTATIVAS = 3   # a segunda leitura que falha três vezes não é mais tentada. O tempo que acaba não conta como tentativa
 MAXIMO_DE_DOCUMENTOS = 500
 _CAMPOS = {"arquivo_sha256", "paginas_conferidas", "paginas_pendentes", "paginas_sem_conferencia", "numeros"}
@@ -89,66 +85,12 @@ def numeros_em_duvida(con: db.Conexao, documentos: list[tuple[str, int]]) -> dic
     return {(l["chave_compra"], int(l["sequencial_documento"])): l["conferencia"] for l in linhas}
 
 
-def com_trecho(conferencia: dict, texto: str) -> list[dict]:
-    """Os números da conferência, cada um com o trecho em volta dele. O número que está no texto guardado leva o pedaço do texto, sem passar
-    da página dele. O que só a segunda leitura achou fica com o trecho dela, que já está guardado."""
-    limites = {p["pagina"]: (p["inicio"], p["fim"]) for p in conferencia["paginas_conferidas"]}
-    saida = []
-    for n in conferencia["numeros"]:
-        trecho = n["trecho"]
-        if n["inicio"] is not None:
-            comeco, fim = limites.get(n["pagina"], (0, len(texto)))
-            trecho = " ".join(texto[max(comeco, n["inicio"] - TRECHO):min(fim, n["fim"] + TRECHO)].split())
-        saida.append({**n, "trecho": trecho})
-    return saida
-
-
-def conferencias_com_trecho(con: db.Conexao, chaves: list[str]) -> dict[tuple[str, int], dict]:
-    """Só lê: a conferência de cada arquivo conferido das compras pedidas, já com o trecho em volta de cada número."""
-    if not chaves:
-        return {}
-    linhas = con.execute(
-        "SELECT chave_compra, sequencial_documento, texto, conferencia_dos_numeros AS conferencia FROM texto_do_documento_da_compra "
-        "WHERE chave_compra = ANY(%s) AND conferencia_dos_numeros IS NOT NULL ORDER BY chave_compra, sequencial_documento", (chaves,)).fetchall()
-    return {(l["chave_compra"], int(l["sequencial_documento"])): {**l["conferencia"], "numeros": com_trecho(l["conferencia"], l["texto"])}
-            for l in linhas}
-
-
 def numeros_da_pagina(conferencia: dict | None, pagina: int) -> list[dict] | None:
-    """Os números em dúvida de uma página, com as duas leituras e o trecho. Lista vazia quando as duas concordam em tudo, e None quando a
-    página não foi conferida, porque página sem conferência não é página sem erro."""
+    """Os números em dúvida de uma página, com as duas leituras. Lista vazia quando as duas concordam em tudo, e None quando a página não
+    foi conferida, porque página sem conferência não é página sem erro."""
     if conferencia is None or all(p["pagina"] != pagina for p in conferencia["paginas_conferidas"]):
         return None
     return [{"primeira": n["primeira"], "segunda": n["segunda"], "trecho": n["trecho"]} for n in conferencia["numeros"] if n["pagina"] == pagina]
-
-
-def fora_dos_trechos(con: db.Conexao, conferidos: dict[tuple[str, int], dict], nos_trechos: set[tuple[str, int, int]]) -> dict:
-    """Só lê: os números em dúvida das páginas que não estão em `nos_trechos` (compra, documento, página), por página, com o tipo e a separação
-    de cada parte vigente que tem a página. Só o número e o trecho dele saem daqui, e nunca o texto da parte que a base deixa de fora.
-    `total` conta todos, também quando a lista para em MAXIMO_FORA_DOS_TRECHOS."""
-    por_pagina: dict[tuple[str, int, int], list[dict]] = {}
-    for (chave, sequencial), conferencia in conferidos.items():
-        for n in conferencia["numeros"]:
-            if (chave, sequencial, n["pagina"]) not in nos_trechos:
-                por_pagina.setdefault((chave, sequencial, n["pagina"]), []).append({c: n[c] for c in ("primeira", "segunda", "trecho")})
-    if not por_pagina:
-        return {"total": 0, "paginas": []}
-    partes: dict[tuple[str, int], list[dict]] = {}
-    for l in con.execute(
-            "SELECT chave_compra, sequencial_documento, ordem, tipo, separacao, pagina_inicial, pagina_final FROM parte_do_documento_da_compra "
-            "WHERE vigente AND chave_compra = ANY(%s) ORDER BY chave_compra, sequencial_documento, ordem",
-            (sorted({chave for chave, _, _ in por_pagina}),)).fetchall():
-        partes.setdefault((l["chave_compra"], int(l["sequencial_documento"])), []).append(l)
-    paginas, cabem = [], MAXIMO_FORA_DOS_TRECHOS
-    for (chave, sequencial, pagina), numeros in sorted(por_pagina.items()):
-        if cabem <= 0:
-            break
-        paginas.append({"chave_compra": chave, "sequencial_documento": sequencial, "pagina": pagina,
-                        "partes": [{"ordem": p["ordem"], "tipo": p["tipo"], "separacao": p["separacao"]}
-                                   for p in partes.get((chave, sequencial), []) if p["pagina_inicial"] <= pagina <= p["pagina_final"]],
-                        "numeros": numeros[:cabem]})
-        cabem -= len(numeros)
-    return {"total": sum(map(len, por_pagina.values())), "paginas": paginas}
 
 
 # ---------- a retomada das páginas que ficaram sem a segunda leitura
