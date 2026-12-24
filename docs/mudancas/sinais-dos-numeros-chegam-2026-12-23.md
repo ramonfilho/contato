@@ -8,5 +8,5 @@
 - O trecho do número que está no texto guardado é montado na leitura, pela posição que a conferência já tem. Não há migração, nada é regravado
   no banco e nenhuma página é relida (Decisão 186).
 - Medido no Postgres de teste com os 841 números da prova: o código de antes devolve 261 na base e o novo devolve 841, todos com trecho. A
-  maior resposta da base foi de 166 KB para 177 KB. A da busca da tela foi de 26 KB para 111 KB, num termo que está em quase todo documento.
+  maior resposta da base foi de 166 KB para 177 KB. A da busca da tela foi de 24 KB para 111 KB no termo "contrato".
 - A lista fora dos trechos para em 3.000 números por resposta, e `total` diz quantos são.
