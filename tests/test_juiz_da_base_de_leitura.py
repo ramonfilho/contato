@@ -90,7 +90,7 @@ def test_resposta_cortada_recusada_ou_vazia_vira_erro(resposta):
 def test_o_limite_da_resposta_cabe_a_mais_longa_medida_com_folga():
     """Em 23/12/2026 o limite era de 300 tokens, e em 164 respostas a mais longa teve 407: o modelo nem sempre fica numa frase curta. A resposta
     cortada virava falha. Com o dobro da maior ela cabe, e a chamada ainda acaba dentro do tempo (407 tokens levaram 2,1 s, e o tempo é de 8 s)."""
-    assert 1.4 * 2080 <= juiz.MAX_TOKENS <= 4000   # 2.080 foi a mais longa de 1.107 respostas com 20 e 30 compras
+    assert 2 * 407 <= juiz.MAX_TOKENS <= 1200
     longa = _resposta_do_modelo("Parágrafo longo. " * 60 + "\n\n2", saida=407)
     assert juiz.julgar("remoção de pacientes", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: longa)["numero"] == 2
 
@@ -150,7 +150,7 @@ FORA = juiz.ErroDoJuiz("fora")
     (("diferente 1", "igual 2", "diferente 1"), "nenhuma", None), (("parecida 1", "diferente 1", "diferente 1"), "nenhuma", None)])
 def test_por_maioria_vale_o_que_duas_das_tres_sustentam(votos, qual, compra, monkeypatch):
     """O pedido 25 da prova de 23/12/2026: com a mesma lista, o modelo disse "nenhuma" uma vez e escolheu a certa na outra."""
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas: tarefas)      # as respostas chegam na ordem da lista
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)      # as respostas chegam na ordem da lista
     r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*[v if isinstance(v, Exception) else _ficha(v) for v in votos]))
     assert r["veredito"] == qual and (r["escolha"], r["parecida"]) == (compra if qual == "igual" else None, compra if qual == "parecida" else None)
     assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 3 são cobradas, mesmo a que não foi esperada
@@ -161,7 +161,7 @@ def test_por_maioria_vale_o_que_duas_das_tres_sustentam(votos, qual, compra, mon
     (("2", FORA, "2"), 2), (("2", FORA, FORA), 2), (("nenhuma", FORA, "2"), None)])
 def test_por_maioria_com_a_pergunta_de_duas_respostas(votos, numero, monkeypatch):
     """A busca em outros órgãos (Decisão 218, 23/12/2026). Cada resposta citar uma compra não vira "nenhuma": no empate vale a primeira da lista."""
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas: tarefas)
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
     pedidos, respostas = [], _vota(*[v if isinstance(v, Exception) else "Motivo.\n" + v for v in votos])
     r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b["system"]) or respostas(c, b), com_parecida=False)
     assert (r["numero"], r["escolha"]) == (numero, numero and CANDIDATAS[numero - 1]["chave_compra"]) and set(pedidos) == {juiz.SISTEMA}
@@ -170,10 +170,29 @@ def test_por_maioria_com_a_pergunta_de_duas_respostas(votos, numero, monkeypatch
 
 def test_a_resposta_cortada_nao_derruba_as_outras_duas(monkeypatch):
     """No ar, em 23/12/2026, uma resposta cortada em 123 fez a página perder a escolha do modelo."""
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas: tarefas)
+    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
     fila = iter([_resposta_do_modelo("Parágrafo sem fim", parada="max_tokens"), _resposta_do_modelo("Café.\n1"), _resposta_do_modelo("Café.\n1")])
     r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: next(fila), com_parecida=False)
     assert r["numero"] == 1 and "max_tokens" in r["falhas"]
+
+
+@pytest.mark.parametrize("com_parecida", [True, False])
+def test_por_maioria_com_prazo_a_resposta_que_nao_chegou_nao_vota(com_parecida):
+    solta, vez = threading.Event(), iter(range(6))
+    texto = _ficha("igual 2") if com_parecida else "Café.\n2"
+
+    def chamada(chave, corpo):
+        if next(vez) != 0:
+            solta.wait(5)
+        return _resposta_do_modelo(texto)
+    try:
+        r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=com_parecida, prazo_s=0.2)
+        assert r["escolha"] == "b" and len(r["votos"]) == 1
+        with pytest.raises(juiz.ErroDoJuiz, match="prazo"):
+            juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=com_parecida, prazo_s=0.1)
+        assert not solta.is_set()
+    finally:
+        solta.set()
 
 
 def test_por_maioria_sem_nenhuma_resposta_vira_erro():

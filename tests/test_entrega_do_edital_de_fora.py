@@ -5,6 +5,8 @@ import io
 import json
 import re
 import tempfile
+import threading
+import time
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -202,13 +204,36 @@ def test_no_ar_o_modelo_responde_3_vezes_e_vale_a_maioria(monkeypatch):
     from contato import tela_compras_parecidas
     pedidos, tempos = [], set()
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
-    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: pedidos.append(corpo["system"]) or tempos.add(tempo) or {
+    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: pedidos.append(corpo["system"]) or tempos.add((tempo, corpo["max_tokens"])) or {
         "stop_reason": "end_turn", "content": [{"type": "text", "text": "É a mesma coisa.\n2"}], "usage": {"input_tokens": 1000, "output_tokens": 50}})
     r = entrega.sugerir(OBJETO, buscar=lambda o, registro: [compra(n) for n in range(1, 6)])
     assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"][:2] == [compra(2)["chave"]] * 2 and set(pedidos) == {juiz.SISTEMA}
-    # a mais longa com 30 compras levou 8,4 s no ar (estimado do Mac), e a página espera 25 s: sobra para a busca
-    assert tempos == {entrega.TEMPO_DO_MODELO_S} and 1.5 * 8.4 < entrega.TEMPO_DO_MODELO_S < tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S - 5
+    # a mais longa com 30 compras levou 8,4 s (estimado do Mac), e o prazo do pedido acaba antes de a página parar de esperar
+    assert tempos == {(entrega.TEMPO_DO_MODELO_S, entrega.MAX_TOKENS_DE_FORA)} and 1.5 * 8.4 < entrega.TEMPO_DO_MODELO_S and 1.4 * 2080 <= entrega.MAX_TOKENS_DE_FORA
+    assert entrega.TEMPO_DO_MODELO_S < entrega.PRAZO_DO_PEDIDO_S <= tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S - 1.5
+    assert tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S < 20      # o teto de espera (Ramon, 23/12/2026)
     assert r["custo_do_modelo_usd"] == pytest.approx(3 * (1000 * 0.10 + 50 * 0.50) / 1e6)
+
+
+def test_a_busca_e_o_modelo_lentos_juntos_cabem_no_prazo_e_mostram_as_3_da_busca(monkeypatch):
+    """Decisão 221 (23/12/2026): a página para antes de 20 s, e o modelo só tem o que a busca deixou. No estouro saem as 3 primeiras da busca."""
+    solta, chamadas = threading.Event(), []
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: chamadas.append(tempo) or solta.wait(5) and {})
+    monkeypatch.setattr(entrega, "PRAZO_DO_PEDIDO_S", 0.6)
+
+    def pedido(demora):
+        inicio = time.perf_counter()
+        r = entrega.sugerir(OBJETO, buscar=lambda o, registro: time.sleep(demora) or [compra(n) for n in range(1, 6)])
+        assert r["situacao"] == "juiz_falhou" and [numero_de(c) for c in r["primeiras_da_busca"]] == [1, 2, 3]
+        return time.perf_counter() - inicio
+    try:
+        assert 0.55 < pedido(0.3) < 2 and chamadas and max(chamadas) <= 0.31      # o que sobrou da busca, e não os 15 s
+        chamadas.clear()
+        assert pedido(0.7) < 2 and chamadas == []                              # a busca gastou tudo: o modelo nem é chamado
+        assert not solta.is_set()
+    finally:
+        solta.set()
 
 
 def test_no_ar_o_modelo_le_30_e_a_reserva_fica_desligada(monkeypatch):
@@ -239,7 +264,7 @@ def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):
     assert ufs(de("MG", 1, 12) + de("SP", 13, 20)) == ["MG"] * 12 + ["SP"] * 8
     tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
     limite = int(re.search(r"timeout\s*=\s*(\d+)", tf)[1])
-    assert entrega.TEMPO_DA_BUSCA_S + entrega.TEMPO_DO_MODELO_S < limite / 2
+    assert entrega.PRAZO_DO_PEDIDO_S < limite / 2
 
 
 def test_nome_errado_na_regra_para_na_leitura(tmp_path):
