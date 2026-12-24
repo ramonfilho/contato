@@ -9,6 +9,7 @@ import copy
 import datetime as dt
 import gzip
 import json
+import re
 import urllib.parse
 from pathlib import Path
 
@@ -438,9 +439,16 @@ def test_os_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert "horario_leitor_compras" not in LEITOR_TF
     # o relógio das 05:30 dos documentos (19/12/2026) saiu em 20/12/2026: o leitor único das 00:30 (compras_leitura_de_imagem.tf) o substituiu
     assert 'jsonencode({ op = "compras.documentos" })' not in LEITOR_TF
-    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 3
+    assert LEITOR_TF.count("maximum_retry_attempts = 0") == 4  # os 3 relógios e a função
     assert LEITOR_TF.count('schedule_expression_timezone = "America/Sao_Paulo"') == 3
     assert "aws_vpc_endpoint" not in LEITOR_TF and "aws_nat_gateway" not in LEITOR_TF
+
+
+def test_a_aws_nao_repete_a_funcao_do_leitor():
+    """24/12/2026: o portal dos pagamentos respondeu 500, e a AWS repetiu a rodada inteira mais duas vezes, até as 05:46."""
+    bloco = re.search(r'resource "aws_lambda_function_event_invoke_config" "compras_leitor_repeticao" \{(.+?)\n\}', LEITOR_TF, re.DOTALL).group(1)
+    assert "function_name          = aws_lambda_function.compras_leitor.function_name" in bloco
+    assert "maximum_retry_attempts = 0" in bloco
 
 
 def test_o_pacote_do_piloto_leva_o_cliente_do_portal_e_a_funcao_dos_leitores():
