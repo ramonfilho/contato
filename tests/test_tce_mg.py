@@ -610,7 +610,8 @@ def test_os_termos_do_arquivo_vao_para_o_lugar_comum_e_o_termo_de_outro_ano_acha
             termo("aditivo", "7000003", "1111111"),
         ]
         resultado = banco.executar(con, "termos_do_contrato.gravar", {"termos": de_outro_ano})
-        assert resultado == {"gravados": 4, "aditivos": 3, "rescisoes": 1, "com_data": 3, "sem_contrato_na_hora": 1,
+        assert resultado == {"gravados": 4, "iguais": 0, "aditivos": 3, "rescisoes": 1, "apostilas": 0, "com_data": 3,
+                             "sem_contrato_na_hora": 1,
                              "contratos_ligados": 2, "linhas_de_aditivo_encerradas": 0}
         assert _dos_termos(con, "4026477") == ("2202-11-22", 3, 0, None)   # a maior data, sem teto
         assert _dos_termos(con, "3979694") == (None, 0, 1, "2025-11-01")   # rescindido, com a data da rescisão
@@ -1506,3 +1507,140 @@ def test_a_operacao_nova_da_unidade_recusa_pedido_fora_da_regra(banco_url):
                                                             "sem_par_no_arquivo": 0}
     finally:
         con.close()
+
+
+# ---------------------------------------------------------------- a apostila, o terceiro tipo de termo (23/12/2026)
+
+REAJUSTE_NA_LEI_ANTIGA = "1 - VARIAÇÃO DO VALOR CONTRATUAL PARA FAZER FACE AO REAJUSTE OU À REPACTUAÇÃO DE PREÇOS PREVISTOS NO PRÓPRIO CONTRATO"
+REAJUSTE_NA_LEI_NOVA = "1 - REAJUSTE DE PREÇO PREVISTO NO CONTRATO"
+EMPENHO = "3 - EMPENHO DE DOTAÇÕES ORÇAMENTÁRIAS"
+
+
+def _apostila(chave: str, contrato: str, dia: str, tipo: str = REAJUSTE_NA_LEI_NOVA, valor: str = "0", numero: str = "1") -> dict:
+    """Uma linha do apostContrato.csv, com as colunas do arquivo real de 17/12/2026."""
+    return {"seq_apostilamento": chave, "seq_contrato": contrato, "seq_orgao": PREFEITURA, "cod_orgao": "02",
+            "num_ano_referencia": dia[:4], "num_mes_referencia": "1", "dsc_tipo_apost": tipo, "num_apostilamento": numero,
+            "dat_apostilamento": dia, "dsc_tipo_alteracao": "1 - ACRÉSCIMO DE VALOR", "dsc_alteracao": 'REAJUSTE "IPCA"',
+            "vlr_apostilamento": valor}
+
+
+def _com_apostilas() -> dict[int, dict[str, list[dict]]]:
+    """Os pacotes de _de_dezembro com 6 apostilas, em dois anos: a do contrato de outro ano, a do que tem outra chave (nos
+    dois anos), a do contrato que só tem apostila, a de um contrato fora do arquivo, e uma linha sem chave, que não entra."""
+    anos = _de_dezembro()
+    anos[2025]["apostContrato"] = [
+        _apostila("71", "100", "20250110", REAJUSTE_NA_LEI_ANTIGA, "1500.75"), _apostila("72", "300", "20250301"),
+        _apostila("73", "101", "20250401")]
+    anos[2026]["apostContrato"] = [
+        _apostila("74", "100", "20260201", EMPENHO, numero="2"), _apostila("75", "300", "20260301", numero="2"),
+        _apostila("76", "777", "20260401"), _apostila("", "100", "20260401")]
+    return anos
+
+
+def _apostilas_do_banco(con) -> dict[str, tuple]:
+    return {linha["chave_origem"]: tuple(linha)[1:] for linha in con.execute(
+        "SELECT chave_origem, chave_origem_do_contrato, assinado_em, ano_do_arquivo FROM termo_do_contrato "
+        "WHERE tipo = 'apostila' ORDER BY chave_origem")}
+
+
+AS_SEIS = {"71": ("100", "2025-01-10", 2025), "72": ("900", "2025-03-01", 2025), "73": ("101", "2025-04-01", 2025),
+           "74": ("100", "2026-02-01", 2026), "75": ("900", "2026-03-01", 2026), "76": ("777", "2026-04-01", 2026)}
+
+
+def test_a_apostila_entra_pelo_comando_a_parte_sem_mudar_contrato_e_a_segunda_rodada_grava_zero(banco_url, tmp_path, capsys):
+    """O caminho da publicação: a base já tem o arquivo inteiro sem as apostilas, e o comando as grava em lotes."""
+    sem = _download_de_anos(tmp_path / "sem", "2026-12-11", _de_dezembro())
+    com = _download_de_anos(tmp_path / "com", "2026-12-11", _com_apostilas())
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        tce_mg.carregar(str(sem), tce_mg.DestinoBanco(con), **SILENCIO)
+
+        def do_contrato() -> list[tuple]:
+            return [tuple(linha) for linha in con.execute("SELECT * FROM publicacao ORDER BY fonte, chave_origem")]
+
+        antes, outros_termos = do_contrato(), _da_base(con)[1]
+        sonos: list[float] = []
+        total = tce_mg.carregar_apostilas(str(com), tce_mg.DestinoBanco(con), [IBGE], lote=4, dorme=sonos.append, **SILENCIO)
+        assert total == {"lotes": 2, "enviadas": 6, "gravadas": 6, "iguais": 0, "sem_contrato_na_hora": 1, "parou_por": None}
+        assert sonos == [tce_mg.PAUSA_ENTRE_FATIAS_S]
+        assert _apostilas_do_banco(con) == AS_SEIS
+        assert dict(con.execute("SELECT numero, tipo_na_fonte, alteracao_de_valor, descricao, valor, novo_fim_da_vigencia, "
+                                "rescindido_em FROM termo_do_contrato WHERE chave_origem = '71'").fetchone()) == {
+            "numero": "1", "tipo_na_fonte": REAJUSTE_NA_LEI_ANTIGA, "alteracao_de_valor": "1 - ACRÉSCIMO DE VALOR",
+            "descricao": 'REAJUSTE "IPCA"', "valor": 1500.75, "novo_fim_da_vigencia": None, "rescindido_em": None}
+        # O fim, os aditivos e a rescisão de todo contrato, e a linha inteira dele, são os mesmos.
+        assert do_contrato() == antes
+        assert [t for t in _da_base(con)[1] if t["tipo"] != "apostila"] == outros_termos
+
+        # A segunda rodada, pela linha de comando e com todas as cidades, grava 0.
+        capsys.readouterr()
+        assert tce_mg.main(["apostilas", str(com), "--banco", banco_url, "--pausa", "0"]) == 0
+        impresso = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert (impresso["enviadas"], impresso["gravadas"], impresso["iguais"]) == (6, 0, 6)
+
+        # A data do último reajuste de cada contrato (a consulta de docs/banco_de_dados.md): o empenho não conta.
+        reajustes = con.execute(
+            "SELECT chave_origem_do_contrato, MAX(assinado_em) FROM termo_do_contrato WHERE fonte = 'tce_mg' "
+            "AND tipo = 'apostila' AND tipo_na_fonte LIKE '1 - %' GROUP BY 1 ORDER BY 1").fetchall()
+        assert [tuple(linha) for linha in reajustes] == [
+            ("100", "2025-01-10"), ("101", "2025-04-01"), ("777", "2026-04-01"), ("900", "2026-03-01")]
+        assert tce_mg.contar_termos(con)["termos_por_fonte_e_tipo"][1] == {
+            "fonte": "tce_mg", "tipo": "apostila", "termos": 6, "com_contrato": 5, "sem_contrato": 1, "com_data": 6,
+            "sem_data": 0, "com_data_nova_depois_da_data_pedida": 0}
+    finally:
+        con.close()
+
+
+def test_a_carga_da_noite_grava_a_apostila_nova_e_deixa_a_base_igual_a_do_comando_a_parte(banco_url, tmp_path):
+    """A pasta nova que chega depois: com so_o_que_mudou só a apostila que falta é gravada, com a mesma chave de contrato
+    que o comando à parte usa, e por isso nenhuma volta a mudar."""
+    primeira = _download_de_anos(tmp_path / "a", "2026-12-11", _com_apostilas())
+    nova = _com_apostilas()
+    nova[2026]["apostContrato"].append(_apostila("77", "101", "20261215"))
+    segunda = _download_de_anos(tmp_path / "b", "2026-12-20", nova)
+    con = db.conectar("venda", banco_url)
+    try:
+        _mapa(con)
+        destino = tce_mg.DestinoBanco(con)
+        tce_mg.carregar(str(primeira), destino, **SILENCIO)
+        assert _apostilas_do_banco(con) == AS_SEIS
+        assert tce_mg.carregar_apostilas(str(primeira), destino, pausa=0, **SILENCIO)["gravadas"] == 0
+        contratos = _da_base(con)[0]
+        total = tce_mg.carregar(str(segunda), destino, so_o_que_mudou=True, **SILENCIO)
+        assert (total["contratos"], total["termos"], total["termos_com_outra_chave"]) == (0, 1, 0)
+        assert _apostilas_do_banco(con) == {**AS_SEIS, "77": ("101", "2026-12-15", 2026)}
+        assert _da_base(con)[0] == contratos
+    finally:
+        con.close()
+
+
+def test_o_comando_das_apostilas_para_no_lote_lento_e_na_falha_e_recusa_pedido_fora_da_regra(tmp_path):
+    pasta = str(_download_de_anos(tmp_path, "2026-12-11", _com_apostilas()))
+    relogio = _Relogio("2026-12-23T13:00:00")
+
+    class Destino:
+        def __init__(self, demora=0.0, erro=None):
+            self.demora, self.erro, self.lotes = demora, erro, 0
+
+        def pedir(self, op, argumentos):
+            assert op == "termos_do_contrato.gravar" and argumentos["so_o_que_mudou"] is True
+            self.lotes += 1
+            relogio.t += self.demora
+            if self.erro:
+                raise self.erro
+            return {"gravados": len(argumentos["termos"]), "iguais": 0, "sem_contrato_na_hora": 0}
+
+    opcoes = {"lote": 2, "relogio": relogio.relogio, "dorme": relogio.dorme, **SILENCIO}
+    lento, falho = Destino(demora=9.0), Destino(erro=RuntimeError("Task timed out"))
+    total = tce_mg.carregar_apostilas(pasta, lento, **opcoes)
+    assert (total["gravadas"], lento.lotes) == (2, 1) and "acima do teto" in total["parou_por"]
+    total = tce_mg.carregar_apostilas(pasta, falho, **opcoes)
+    assert (total["gravadas"], falho.lotes) == (0, 1) and "o lote 1 falhou" in total["parou_por"]
+    assert tce_mg.carregar_apostilas(pasta, Destino(), ["3118601"], **opcoes)["enviadas"] == 0  # a cidade não está no arquivo
+    for errado in ({"lote": 0}, {"lote": 501}):
+        with pytest.raises(tce_mg.PedidoInvalido, match="lote"):
+            tce_mg.carregar_apostilas(pasta, Destino(), **{**opcoes, **errado})
+    for cidades in ([], IBGE, ["123"]):
+        with pytest.raises(tce_mg.PedidoInvalido, match="cidades"):
+            tce_mg.carregar_apostilas(pasta, Destino(), cidades, **opcoes)

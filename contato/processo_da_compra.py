@@ -28,6 +28,7 @@ from typing import Any
 import psycopg
 
 from contato import acesso_do_piloto, db
+from contato.cpf_no_texto import sem_cpf
 
 TAMANHO_DA_REFERENCIA = 80
 TAMANHO_DO_TITULO = 300
@@ -254,7 +255,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
     ligadas = lido.pop("ligadas")
     compras = con.execute(f"SELECT {', '.join(COLUNAS_DA_COMPRA)} FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s) "
                           "ORDER BY publicada_em, chave_origem", (list(ligadas),)).fetchall()
-    return {**lido, "compras_publicadas": [{**dict(c), "ligada_em": ligadas[c["chave_origem"]]} for c in compras]}
+    return {**lido, "compras_publicadas": [{**dict(c), "objeto": sem_cpf(c["objeto"]), "ligada_em": ligadas[c["chave_origem"]]} for c in compras]}
 
 
 # ---------------------------------------------------------------------------------------------------------

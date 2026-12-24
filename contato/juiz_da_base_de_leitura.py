@@ -42,7 +42,10 @@ URL = "https://api.anthropic.com/v1/messages"
 VERSAO_DA_API = "2023-06-01"
 VARIAVEL_DO_PARAMETRO = "CONTATO_TELA_PARAMETRO_DO_JUIZ"
 NENHUMA = "nenhuma"              # a escolha que manda o banco tirar a compra parecida (o mesmo valor de contato/base_de_leitura.py)
-MAX_TOKENS = 300                # a resposta é uma frase e um número (na prova, uns 50 tokens)
+# O pedido é uma frase curta e o número, mas o modelo às vezes escreve parágrafos: em 164 respostas de 23/12/2026 a mediana foi de 103 tokens com
+# SISTEMA e 144 com SISTEMA_COM_PARECIDA, e a maior teve 407. Com o limite de 300 essas vinham cortadas, sem a última linha, e viravam falha. A
+# pergunta fica como foi calibrada, porque trocar a frase muda as escolhas. Só se paga o que o modelo escreve, e não o limite.
+MAX_TOKENS = 1000
 VOTOS = 3                       # Decisão 182 (Ramon, 23/12/2026: "Cento e oitenta e dois, pode ser."): 3 respostas, e vale a maioria
 TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 30 s para tudo
 SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "

@@ -217,12 +217,6 @@ variable "horarios_reserva" {
   default     = "cron(20/20 6-11 * * ? *)"
 }
 
-variable "historico_contratos_ligado" {
-  description = "Liga o robô de histórico dos contratos (a função carga-mapa-historico-contratos, chamada de 15 em 15 minutos). Ligado, só ele lê a lista de contratos, e o laço de 15 minutos fica com as compras. A carga dos 12 meses fechou em 10/12/2026 às 20:49:40, e desde 11/12/2026 o padrão é false: o relógio do robô fica parado (a função, o log e o cursor continuam existindo), e o laço volta a ler os contratos de cada dia que fecha. Para religar, uma PR põe true aqui."
-  type        = bool
-  default     = false
-}
-
 variable "paginas_historico_contratos" {
   description = "O teto de páginas de contrato por rodada do robô de histórico (CARGA_PAGINAS_CONTRATOS na função dele). A rodada tem 810 s de leitura: 40 páginas cabem com o Portal a 16 a 20 s por página, e a 43 s por página o tempo da função para a leitura perto da página 18."
   type        = number
@@ -284,15 +278,15 @@ variable "comparacao_tce_mg_ligada" {
 }
 
 variable "ritmo_comparacao_tce_mg" {
-  description = "O horário do relógio da comparação entre fontes, na hora de Brasília: aos 14, 29, 44 e 59 minutos de cada hora, menos na hora das 06:00, que é a do fluxo diário. Cada minuto cai 6 minutos depois do começo de uma rodada do leitor de 15 minutos (08, 23, 38 e 53), que grava no banco nos primeiros 3 minutos. O minuto 14 cai depois do teto da leitura do modelo, que começa perto do minuto 05 e para aos 300 s, e o 59 cai antes dela. São 92 chamadas por dia, com até 800 contratos por hora. Até 13/12/2026 era rate(2 minutes), que batia com todos eles. Em 15/12/2026, com a fila vazia, as duas leituras da chamada levaram menos de 1 segundo cada, com a ida e a volta até a nuvem. A função do banco tem 15 s, então duas chamadas nunca rodam juntas."
+  description = "O horário do relógio da comparação entre fontes, na hora de Brasília: uma vez por noite, às 23:44, 6 minutos antes da cópia noturna do piloto (horario_rotinas_compras, 23:50), que copia as ligações gravadas aqui. O minuto 44 cai 6 minutos depois do começo de uma rodada do leitor de 15 minutos (38), que grava no banco nos primeiros 3 minutos, e longe da leitura do modelo, que começa perto do minuto 05. Até 23/12/2026 eram 92 chamadas por dia, aos 14, 29, 44 e 59 minutos de cada hora menos a das 06:00, e a maioria voltava com 0 contratos. O contrato suspeito novo espera a comparação antes de ir ao modelo, então agora ele espera até a noite."
   type        = string
-  default     = "cron(14/15 0-5,7-23 * * ? *)"
+  default     = "cron(44 23 * * ? *)"
 }
 
 variable "limite_comparacao_tce_mg" {
-  description = "Quantas linhas cada chamada do relógio compara, de 1 a 500 (o MAXIMO_POR_CHAMADA de contato/comparacao_entre_fontes.py). Em 12/12/2026, chamadas de 500 linhas em 8 ondas ao mesmo tempo passaram dos 15 s da função e empilharam consultas no banco. O relógio faz uma chamada de 200 por vez."
+  description = "Quantas linhas cada chamada do relógio compara, de 1 a 500 (o MAXIMO_POR_CHAMADA de contato/comparacao_entre_fontes.py). Era 200 com 92 chamadas por dia. Com uma chamada por noite são 500: os suspeitos novos primeiro, e o lugar que sobra procura de novo os que saíram como nao_tem, do resultado mais antigo para o mais novo (foram 2.770 comparações em 22/12/2026, então a fila dá uma volta em cerca de 6 noites). Uma chamada de 200 levou 1,6 s em 22/12/2026. Em 12/12/2026, chamadas de 500 linhas em 8 ondas ao mesmo tempo passaram dos 15 s da função. Hoje é uma chamada só, com o prazo de 13 s da própria operação, e o que não couber fica na fila."
   type        = number
-  default     = 200
+  default     = 500
 
   validation {
     condition     = var.limite_comparacao_tce_mg >= 1 && var.limite_comparacao_tce_mg <= 500

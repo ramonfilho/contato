@@ -38,6 +38,7 @@ import string
 from typing import Any
 
 from contato import acesso_do_piloto, db, plano_pdf
+from contato.cpf_no_texto import FOLGA, NOME_LIMPO, cpf_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
 from contato.numeros_em_duvida import com_trecho
 
 LIMITE_POR_GRUPO = 25
@@ -183,15 +184,17 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
         regras.append(("\\m" + _com_acentos(padrao) + "[[:alnum:]]*") if padrao else "^")
     brutos = con.execute(
         "SELECT x.chave, x.seq, GREATEST(p.pos - %(antes)s, 1) AS inicio, substr(t.texto, GREATEST(p.pos - %(antes)s, 1), %(total)s) AS janela, "
+        "substr(t.texto, GREATEST(p.pos - %(antes)s - %(folga)s, 1), %(total)s + 2 * %(folga)s) AS com_folga, "
         "length(t.texto) AS tamanho, t.conferencia_dos_numeros AS conferencia, "
         "CASE WHEN t.conferencia_dos_numeros IS NOT NULL THEN t.texto END AS texto_conferido FROM unnest(%(chaves)s::text[], %(seqs)s::int[], %(regras)s::text[]) AS x(chave, seq, regra) "
         "JOIN texto_do_documento_da_compra t ON t.chave_compra = x.chave AND t.sequencial_documento = x.seq "
         "CROSS JOIN LATERAL (SELECT regexp_instr(t.texto, x.regra, 1, 1, 0, 'i') AS pos) p",
-        {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
+        {"antes": TRECHO_ANTES, "total": TRECHO_TOTAL, "folga": FOLGA, "chaves": chaves, "seqs": sequenciais, "regras": regras}).fetchall()
     saida: dict[tuple[str, int], dict] = {}
     for b in brutos:
         padrao = por_chave[(b["chave"], int(b["seq"]))]
-        limpo = " ".join(b["janela"].split())
+        pula = int(b["inicio"]) - max(int(b["inicio"]) - FOLGA, 1)   # quantos caracteres da folga vieram antes da janela
+        limpo = " ".join(cpf_com_bolinhas(b["com_folga"])[pula:pula + len(b["janela"])].split())
         achou = re.search(r"\b" + padrao + "[a-z0-9]*", _dobrar(limpo)) if padrao else None
         antes = "… " if int(b["inicio"]) > 1 else ""
         depois = " …" if int(b["inicio"]) - 1 + len(b["janela"]) < int(b["tamanho"]) else ""
@@ -206,7 +209,7 @@ def _numeros_em_duvida(conferencia: dict | None, texto: str | None, inicio: int,
     """Os números do documento em que as duas leituras discordam (23/12/2026, Decisão 190), cada um com a página, as duas leituras e o pedaço
     de texto em volta dele. Em numeros_em_duvida vão os das páginas que o trecho achado toca, e no_trecho diz se o número aparece nele. None
     quando nenhuma dessas páginas foi conferida. Em numeros_em_duvida_fora_do_trecho vão os das outras páginas do documento, e None quando o
-    documento nunca foi conferido."""
+    documento nunca foi conferido. O CPF não sai: com_trecho o tira das duas leituras e do trecho."""
     if conferencia is None or texto is None:
         return {"numeros_em_duvida": None, "numeros_em_duvida_fora_do_trecho": None}
     paginas = {p["pagina"] for p in conferencia["paginas_conferidas"] if p["inicio"] < fim and p["fim"] > inicio}
@@ -302,7 +305,8 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     nomes = [l["secretaria"] for l in con.execute("SELECT DISTINCT secretaria FROM contrato_do_cliente_sem_duplicado").fetchall()]
     parametros["nomes"] = _nomes_da_secretaria(nomes, secretarias)
     parametros["d"] = f"%{digitos}%"
-    exato, forma, erro = _campos("k.objeto", "k.fornecedor", "k.secretaria")
+    parametros["nomes_limpos"] = nomes_limpos(con)
+    exato, forma, erro = _campos("k.objeto", NOME_LIMPO, "k.secretaria")
     outros = (f"({_plano('k.chave_origem')} LIKE %(p)s ESCAPE '\\'"
               + (" OR regexp_replace(COALESCE(k.fornecedor_cnpj, ''), '[^0-9]', '', 'g') LIKE %(d)s" if len(digitos) >= 4 else "") + ")")
     visivel = "" if central else " AND k.secretaria = ANY(%(nomes)s::text[])"
@@ -337,20 +341,20 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     itens_plano = [{"tipo": "plano", "titulo": l["descricao"] or "(sem descrição)", "secretaria": _nome_do_plano(l, por_id),
                     "valor": l["valor_total"], "numero": f"{l['id_pca']}, item {l['numero_item']}", "data": l["data_desejada"],
                     "acerto": ACERTOS[l["nivel"]], "link": None} for l in plano]
-    itens_compra = [{"tipo": "compra", "titulo": l["objeto"] or "(sem objeto)",
+    itens_compra = [{"tipo": "compra", "titulo": sem_cpf(l["objeto"]) or "(sem objeto)",
                      "secretaria": _nome_no_cadastro(l["unidade"], secretarias),
                      "valor": l["valor_final"] if l["valor_final"] is not None else l["valor_estimado"],
                      "numero": _numero_da_compra(l), "modalidade": l["modalidade_nome"], "situacao": l["situacao"],
                      "data": l["publicada_em"], "acerto": _acerto(l, numero), "campo": _campo(l, numero),
                      "link": _so_http(l["link_do_portal"])} for l in compras]
-    itens_contrato = [{"tipo": "contrato", "titulo": l["objeto"] or "(sem objeto)",
+    itens_contrato = [{"tipo": "contrato", "titulo": sem_cpf(l["objeto"]) or "(sem objeto)",
                        "secretaria": _nome_no_cadastro(l["secretaria"], secretarias),
-                       "valor": l["valor"], "numero": l["chave_origem"], "fornecedor": l["fornecedor"],
+                       "valor": l["valor"], "numero": l["chave_origem"], "fornecedor": nome_sem_cpf(l["fornecedor"]),
                        "fornecedor_cnpj": l["fornecedor_cnpj"], "situacao": l["situacao"], "data": l["assinada_em"],
                        "vigencia_fim": l["vigencia_fim"], "acerto": _acerto(l, numero), "campo": _campo(l, numero),
                        "link": _primeiro_link(l["links"])} for l in contratos]
     itens_documento = [{"tipo": "documento", "titulo": l["titulo"] or l["tipo_nome"] or "(documento sem nome)",
-                        "tipo_do_documento": l["tipo_nome"], "compra": l["objeto"] or "(sem objeto)",
+                        "tipo_do_documento": l["tipo_nome"], "compra": sem_cpf(l["objeto"]) or "(sem objeto)",
                         "secretaria": _nome_no_cadastro(l["unidade"], secretarias),
                         "valor": l["valor_final"] if l["valor_final"] is not None else l["valor_estimado"],
                         "numero": _numero_da_compra(l), "modalidade": l["modalidade_nome"], "data": l["publicada_em"],

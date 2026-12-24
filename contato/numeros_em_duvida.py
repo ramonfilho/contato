@@ -19,6 +19,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from contato import db
+from contato.cpf_no_texto import OCULTO, cpf_com_bolinhas, sem_cpf
 
 MAXIMO_DE_NUMEROS = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
 MAXIMO_DO_NUMERO = 200
@@ -89,17 +90,58 @@ def numeros_em_duvida(con: db.Conexao, documentos: list[tuple[str, int]]) -> dic
     return {(l["chave_compra"], int(l["sequencial_documento"])): l["conferencia"] for l in linhas}
 
 
+_PEDACO_DE_CPF = r"[\d\s./\-\u2010-\u2015]*"   # algarismos e os separadores que cpf_no_texto aceita entre eles
+
+
+def _bolinhas(texto: str) -> str:
+    return re.sub(r"\d", "•", texto)
+
+
+def _trecho_guardado_sem_cpf(trecho: str, numero: str) -> tuple[str, bool]:
+    """O trecho que a segunda leitura guardou, sem CPF, e se o próprio número é CPF ou parte de um. O trecho foi cortado antes de ir ao banco, e
+    o CPF partido pelo corte não é reconhecido: os algarismos encostados no começo ou no fim viram bolinhas, salvo o número em dúvida."""
+    o_numero = re.compile(rf"(?<!\d){re.escape(numero)}(?!\d)")
+    limpo = cpf_com_bolinhas(trecho)
+    if sem_cpf(numero) != numero or len(o_numero.findall(limpo)) != len(o_numero.findall(trecho)):
+        return _bolinhas(limpo), True
+    comeco, fim = re.match(_PEDACO_DE_CPF, limpo).end(), re.search(_PEDACO_DE_CPF + "$", limpo).start()
+    lugares = [m.span() for m in o_numero.finditer(limpo)]
+    if lugares:
+        a, b = min(lugares, key=lambda l: abs(l[0] + l[1] - len(limpo)))   # o número em dúvida é o do meio do trecho
+        comeco, fim = min(comeco, a), max(fim, b)
+    return _bolinhas(limpo[:comeco]) + limpo[comeco:max(comeco, fim)] + _bolinhas(limpo[max(comeco, fim):]), False
+
+
 def com_trecho(conferencia: dict, texto: str) -> list[dict]:
     """Os números da conferência, cada um com o trecho em volta dele. O número que está no texto guardado leva o pedaço do texto, sem passar
-    da página dele. O que só a segunda leitura achou fica com o trecho dela, que já está guardado."""
+    da página dele. O que só a segunda leitura achou fica com o trecho dela, que já está guardado.
+
+    O CPF não sai, nem na base do redator nem na busca da tela: ele vira bolinhas no texto antes do corte. Quando uma das duas leituras é um
+    CPF, ou o número é parte de um, as duas somem e o lugar dele no trecho também vira bolinhas."""
     limites = {p["pagina"]: (p["inicio"], p["fim"]) for p in conferencia["paginas_conferidas"]}
+    limpo = cpf_com_bolinhas(texto)   # as bolinhas guardam o tamanho do texto, e as posições continuam valendo
+    escondidos = set()
+    for i, n in enumerate(conferencia["numeros"]):
+        if n["inicio"] is not None and (limpo[n["inicio"]:n["fim"]] != n["primeira"]
+                                        or any(sem_cpf(n[c]) != n[c] for c in ("primeira", "segunda"))):
+            escondidos.add(i)
+    pedacos, ate = [], 0   # numa passada só: o texto pode ter mais de um milhão de caracteres
+    for inicio, fim in sorted((conferencia["numeros"][i]["inicio"], conferencia["numeros"][i]["fim"]) for i in escondidos):
+        if inicio >= ate:
+            pedacos += [limpo[ate:inicio], _bolinhas(limpo[inicio:fim])]
+            ate = fim
+    limpo = "".join([*pedacos, limpo[ate:]])
     saida = []
-    for n in conferencia["numeros"]:
-        trecho = n["trecho"]
+    for i, n in enumerate(conferencia["numeros"]):
+        trecho, esconde = n["trecho"], i in escondidos
         if n["inicio"] is not None:
             comeco, fim = limites.get(n["pagina"], (0, len(texto)))
-            trecho = " ".join(texto[max(comeco, n["inicio"] - TRECHO):min(fim, n["fim"] + TRECHO)].split())
-        saida.append({**n, "trecho": trecho})
+            trecho = " ".join(limpo[max(comeco, n["inicio"] - TRECHO):min(fim, n["fim"] + TRECHO)].split())
+        elif trecho is not None:
+            trecho, esconde = _trecho_guardado_sem_cpf(trecho, n["segunda"])
+        else:
+            esconde = sem_cpf(n["segunda"]) != n["segunda"]
+        saida.append({**n, **({c: n[c] and OCULTO for c in ("primeira", "segunda")} if esconde else {}), "trecho": trecho})
     return saida
 
 

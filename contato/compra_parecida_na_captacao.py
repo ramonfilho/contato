@@ -47,6 +47,7 @@ from psycopg.errors import QueryCanceled
 
 from contato import base_de_leitura as leitura
 from contato import db
+from contato.cpf_no_texto import sem_cpf
 
 
 class EntradaInvalida(ValueError):
@@ -348,7 +349,7 @@ def linha_da_resposta(linha: dict[str, Any], grupo: str, nota: float, contratos:
     data = linha["publicada_em"] or linha["assinada_em"]
     return {
         "grupo": grupo, "semelhanca": round(nota, leitura.CASAS), "fonte": linha["fonte"], "etapa": linha["etapa"],
-        "chave_origem": linha["chave_origem"], "objeto": linha["objeto"], "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
+        "chave_origem": linha["chave_origem"], "objeto": sem_cpf(linha["objeto"]), "orgao": linha["orgao"], "cnpj_orgao": linha["cnpj_orgao"],
         "municipio": linha["municipio"], "uf": linha["uf"], "esfera": linha["esfera"],
         "valor": linha["valor_final"] if linha["valor_final"] is not None else linha["valor_estimado"], "data": data[:10] if data else None,
         "situacao": linha["situacao"], "modalidade": linha["modalidade"], "registro_preco": linha["registro_preco"], "contratos_da_compra": contratos,

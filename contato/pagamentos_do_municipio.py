@@ -49,6 +49,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from contato import db, orgaos_do_cliente
+from contato.cpf_no_texto import sem_cpf
 
 AGENTE = "carga-mapa/1.0"
 PORTAL = "https://contaspublicas.contagem.mg.gov.br"
@@ -453,7 +454,7 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
                                     "ELSE prova || ' | ' || %s END WHERE cnpj = %s", (prova, "%pagamento(s) da prefeitura%", prova, cnpj))
                     situacao = atual["situacao"]
                 con.execute("UPDATE credor_publico_sem_cnpj SET cnpj_ligado = %s WHERE credor = %s", (cnpj, s["credor"]))
-                ligados.append({"cnpj": cnpj, "credor": s["credor"], "situacao": situacao, **soma})
+                ligados.append({"cnpj": cnpj, "credor": sem_cpf(s["credor"]), "situacao": situacao, **soma})
             else:
                 if candidatos:
                     motivo = "o nome casa com mais de um CNPJ conhecido: " + ", ".join(candidatos)
@@ -468,7 +469,7 @@ def ligar(con: db.Conexao, dia: str, fonte: str) -> dict:
                     "pagamentos = EXCLUDED.pagamentos, valor_centavos = EXCLUDED.valor_centavos, de_mes = EXCLUDED.de_mes, "
                     "ate_mes = EXCLUDED.ate_mes, naps = EXCLUDED.naps, visto_em = EXCLUDED.visto_em",
                     (s["credor"], motivo, soma["pagamentos"], soma["centavos"], soma["de"], soma["ate"], soma["naps"], dia))
-                sem_cnpj.append({"credor": s["credor"], **soma})
+                sem_cnpj.append({"credor": sem_cpf(s["credor"]), **soma})
     return {"dia": dia, "credores": len(somas), "ligados": ligados, "sem_cnpj": sem_cnpj[:LIMITE_DE_CREDORES_SEM_CNPJ],
             "total_sem_cnpj": len(sem_cnpj)}
 
@@ -477,4 +478,4 @@ def credores_sem_cnpj(con: db.Conexao, limite: int = LIMITE_DE_CREDORES_SEM_CNPJ
     """Só lê: os credores públicos sem CNPJ, do maior valor para o menor, para a Bring Data ligar ou decidir."""
     linhas = con.execute("SELECT credor, motivo, pagamentos, valor_centavos, de_mes, ate_mes, naps FROM credor_publico_sem_cnpj "
                          "WHERE cnpj_ligado IS NULL ORDER BY valor_centavos DESC, credor LIMIT %s", (limite,)).fetchall()
-    return [dict(l) for l in linhas]
+    return [{**l, "credor": sem_cpf(l["credor"])} for l in linhas]

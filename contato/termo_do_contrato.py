@@ -1,13 +1,13 @@
-"""O aditivo e a rescisão de contrato de qualquer fonte, num lugar só, e a ligação deles ao contrato (migração 0024).
+"""O aditivo, a rescisão e a apostila de contrato de qualquer fonte, num lugar só, e a ligação ao contrato (migração 0024).
 
 Palavras do Ramon, 15/12/2026, "3.7.2- aprovado, pode construir.", sobre o texto: "O aditivo de qualquer fonte mora num
 lugar só, também com a fonte na linha." No mesmo dia, sobre qual data vale entre vários aditivos, "4- Maior data.",
 sobre a rescisão, "5- Entra." (o texto: "entrar, com o contrato rescindido valendo como encerrado na data da
 rescisão"), e sobre a data digitada errada pelo órgão, "6- Pode manter a data absurda original do aditivo."
 
-Entrada: os termos que o leitor de uma fonte entrega. Cada termo traz a fonte, o tipo (aditivo ou rescisão), a chave
-dele nessa fonte, a chave do contrato nessa fonte (a chave_origem da publicacao) e, quando há, a data nova de fim (no
-aditivo) ou a data da rescisão.
+Entrada: os termos que o leitor de uma fonte entrega. Cada termo traz a fonte, o tipo (aditivo, rescisão ou
+apostila), a chave dele nessa fonte, a chave do contrato nessa fonte (a chave_origem da publicacao) e, quando há, a
+data nova de fim (no aditivo), a data da rescisão ou a data do registro (na apostila).
 O que acontece:
 1- gravar confere o pedido e grava ou troca cada termo na tabela termo_do_contrato, pela chave (fonte, tipo,
    chave_origem). O termo entra com ou sem o contrato dele na publicacao. Gravar termo não cria contrato: quem cria é o
@@ -18,6 +18,10 @@ O que acontece:
    o termo que chegou antes do contrato é ligado quando o contrato chega.
 3- A data que vale entre vários aditivos do mesmo contrato mora só em DATA_QUE_VALE_ENTRE_OS_ADITIVOS (a maior). Não há
    teto nem filtro de data: a data fica como veio no aditivo e é usada como está.
+   A apostila (migração 0033, 23/12/2026) é o registro simples do reajuste previsto no contrato e do empenho. Ela fica
+   guardada com a data, o tipo nas palavras da fonte, o valor e a descrição, e nunca escreve na publicacao: não muda o
+   fim da vigência, a contagem de aditivos nem a rescisão, nem no contrato que só tem apostila
+   (TIPOS_QUE_MUDAM_O_CONTRATO).
 4- contar só lê: por fonte e por tipo, quantos termos acham o contrato na publicacao, quantos não acham e quantos
    trazem data. A leitura anda em fatias pela chave primária da tabela (contato/contagem_em_fatias.py), para a conta
    caber no tempo da função do banco com a tabela cheia.
@@ -40,7 +44,7 @@ O que acontece:
       contrato novo e encerra a linha que ficou sem termo nenhum (cancelada = 1). Nenhuma linha é apagada, e a situação
       do órgão (contato/situacao.py) deixa a linha encerrada fora da conta.
 6- que_mudaram também só lê: dos termos que o leitor montou, diz quais são novos ou diferentes dos da tabela, para a
-   carga que confere a fonte todo dia gravar só esses.
+   carga que confere a fonte todo dia gravar só esses. gravar com so_o_que_mudou faz essa conta antes de gravar.
 Saída: de gravar, quantos termos foram gravados e quantos contratos foram ligados. De ligar, quantos contratos mudaram.
 De contar, as contagens por fonte e tipo da fatia lida, com `proxima` dizendo onde o pedido seguinte continua. De
 gravar_contratos_sem_o_original, quantos contratos entraram, quantos ficaram de fora por cada motivo e quantos a busca
@@ -62,12 +66,17 @@ from contato import contagem_em_fatias, db, publicacao
 TABELA = "termo_do_contrato"
 ADITIVO = "aditivo"
 RESCISAO = "rescisao"
-TIPOS = (ADITIVO, RESCISAO)
+APOSTILA = "apostila"
+TIPOS = (ADITIVO, RESCISAO, APOSTILA)
+# Só estes escrevem no contrato. A apostila não muda o fim, a contagem de aditivos nem a rescisão, e o contrato que só
+# tem apostila é, para a ligação, um contrato sem termo.
+TIPOS_QUE_MUDAM_O_CONTRATO = (ADITIVO, RESCISAO)
+_QUE_MUDAM_O_CONTRATO = "t.tipo IN (" + ", ".join(f"'{tipo}'" for tipo in TIPOS_QUE_MUDAM_O_CONTRATO) + ")"
 MAXIMO_POR_PEDIDO = 500
 CHAVE = ("fonte", "tipo", "chave_origem")  # a chave primária, por onde a contagem anda
 
 CAMPOS_OBRIGATORIOS = ("fonte", "tipo", "chave_origem", "chave_origem_do_contrato")
-CAMPOS_TEXTO = ("numero", "tipo_na_fonte", "alteracao_de_valor")
+CAMPOS_TEXTO = ("numero", "tipo_na_fonte", "alteracao_de_valor", "descricao")
 CAMPOS_VALOR = ("valor",)
 CAMPOS_DATA = ("assinado_em", "novo_fim_da_vigencia", "rescindido_em")
 CAMPOS_INTEIRO = ("ano_do_arquivo",)
@@ -114,10 +123,11 @@ _O_QUE_OS_TERMOS_DIZEM = (
     f"(COUNT(*) FILTER (WHERE t.tipo = '{ADITIVO}'))::integer AS aditivos, "
     f"(COUNT(*) FILTER (WHERE t.tipo = '{RESCISAO}') > 0)::integer AS rescindido, "
     f"{DATA_QUE_VALE_ENTRE_AS_RESCISOES} AS rescindido_em "
-    f"FROM {TABELA} t WHERE t.fonte = %(fonte)s AND t.chave_origem_do_contrato = ANY(%(contratos)s) GROUP BY 1"
+    f"FROM {TABELA} t WHERE t.fonte = %(fonte)s AND t.chave_origem_do_contrato = ANY(%(contratos)s) "
+    f"AND {_QUE_MUDAM_O_CONTRATO} GROUP BY 1"
 )
-# Refaz as quatro colunas só nos contratos pedidos que têm pelo menos um termo na tabela, e só quando o valor muda. O
-# contrato sem termo na tabela fica como está, porque nenhuma operação apaga termo.
+# Refaz as quatro colunas só nos contratos pedidos que têm pelo menos um aditivo ou uma rescisão na tabela, e só quando o
+# valor muda. O contrato sem nenhum dos dois na tabela fica como está, porque nenhuma operação apaga termo.
 _LIGAR = (
     "UPDATE publicacao p SET fim_da_vigencia_nos_aditivos = r.fim, aditivos = r.aditivos, rescindido = r.rescindido, "
     "rescindido_em = r.rescindido_em, atualizado_em = %(agora)s "
@@ -143,7 +153,8 @@ _ENCERRAR_A_LINHA_SEM_TERMO = (
     "rescindido_em = NULL, atualizado_em = %(agora)s "
     "WHERE p.fonte = %(fonte)s AND p.chave_origem = ANY(%(contratos)s) AND p.etapa = 'contrato' "
     f"AND p.tipo = '{SEM_O_ORIGINAL}' AND p.cancelada = 0 "
-    f"AND NOT EXISTS (SELECT 1 FROM {TABELA} t WHERE t.fonte = p.fonte AND t.chave_origem_do_contrato = p.chave_origem)"
+    f"AND NOT EXISTS (SELECT 1 FROM {TABELA} t WHERE t.fonte = p.fonte AND t.chave_origem_do_contrato = p.chave_origem "
+    f"AND {_QUE_MUDAM_O_CONTRATO})"
 )
 # O que decide se o contrato pedido conta: o que os termos dizem dele e se a publicacao já tem a linha dele.
 _ESTADO_DO_CONTRATO = (
@@ -165,12 +176,13 @@ _SEM_CONTRATO_NO_PEDIDO = (
 # Um lote da contagem: os termos depois da posição, na ordem da chave, cada um com o que a conta olha nele. O contrato
 # de cada termo é procurado na publicacao pela chave primária dela. As linhas que só existem por causa do aditivo são
 # poucas e saem à parte, pelo índice da etapa e do tipo, para o lote não abrir a linha da publicacao de cada termo.
-_COLUNAS_DO_LOTE = "fonte, tipo, chave_origem, chave_origem_do_contrato, novo_fim_da_vigencia, rescindido_em"
+_COLUNAS_DO_LOTE = "fonte, tipo, chave_origem, chave_origem_do_contrato, novo_fim_da_vigencia, rescindido_em, assinado_em"
 _LOTE_DA_CONTAGEM = (
     "WITH so_de_aditivo AS MATERIALIZED (SELECT fonte, chave_origem FROM publicacao "
     f"WHERE etapa = 'contrato' AND tipo = '{SEM_O_ORIGINAL}') "
     "SELECT t.fonte, t.tipo, t.chave_origem, (p.chave_origem IS NOT NULL AND s.chave_origem IS NULL) AS com_contrato, "
-    "(COALESCE(t.novo_fim_da_vigencia, t.rescindido_em) IS NOT NULL) AS com_data, "
+    f"(CASE WHEN t.tipo = '{APOSTILA}' THEN t.assinado_em ELSE COALESCE(t.novo_fim_da_vigencia, t.rescindido_em) END "
+    "IS NOT NULL) AS com_data, "
     "COALESCE(t.novo_fim_da_vigencia > %(depois_de)s::text, FALSE) AS com_data_nova_depois_da_data_pedida "
     "FROM ({termos}) t LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato "
     "LEFT JOIN so_de_aditivo s ON s.fonte = t.fonte AND s.chave_origem = t.chave_origem_do_contrato "
@@ -270,26 +282,39 @@ def ligar(cursor: Any, fonte: str, contratos: Sequence[str], agora: str) -> int:
     return cursor.rowcount
 
 
-def gravar(con: db.Conexao, termos: Any) -> dict:
+def _tem_data(linha: Mapping) -> bool:
+    """A data que diz o que o termo fez: a nova de fim no aditivo, a da rescisão, e a do registro na apostila."""
+    return bool(linha["assinado_em"] if linha["tipo"] == APOSTILA else linha["novo_fim_da_vigencia"] or linha["rescindido_em"])
+
+
+def gravar(con: db.Conexao, termos: Any, so_o_que_mudou: bool = False) -> dict:
     """Grava ou troca os termos numa transação e, na mesma transação, liga cada um ao contrato dele que já está na
-    publicacao. O termo sem contrato na base fica gravado. Devolve {"gravados": n, "aditivos": a, "rescisoes": r,
-    "com_data": d, "sem_contrato_na_hora": s, "contratos_ligados": c, "linhas_de_aditivo_encerradas": e}.
+    publicacao. O termo sem contrato na base fica gravado. Com so_o_que_mudou, o termo que já está igual na tabela não é
+    gravado de novo. Devolve {"gravados": n, "iguais": i, "aditivos": a, "rescisoes": r, "apostilas": p, "com_data": d,
+    "sem_contrato_na_hora": s, "contratos_ligados": c, "linhas_de_aditivo_encerradas": e}. iguais só conta com
+    so_o_que_mudou. A apostila é gravada e não toca em contrato nenhum.
     sem_contrato_na_hora conta os termos do pedido cujo contrato não estava na publicacao na hora da gravação, e a
     contagem que vale depois da carga inteira é a de contar. O termo que muda de contrato refaz os dois contratos, e
     linhas_de_aditivo_encerradas conta as linhas que só existiam por causa dele e ficaram sem termo."""
     linhas = conferir(termos)
+    pedidas = len(linhas)
+    if so_o_que_mudou:
+        linhas = [linha for fonte in sorted({linha["fonte"] for linha in linhas})
+                  for linha in que_mudaram(con, fonte, [outra for outra in linhas if outra["fonte"] == fonte])]
+    iguais = pedidas - len(linhas)
     if not linhas:
-        return {"gravados": 0, "aditivos": 0, "rescisoes": 0, "com_data": 0, "sem_contrato_na_hora": 0,
-                "contratos_ligados": 0, "linhas_de_aditivo_encerradas": 0}
+        return {"gravados": 0, "iguais": iguais, "aditivos": 0, "rescisoes": 0, "apostilas": 0, "com_data": 0,
+                "sem_contrato_na_hora": 0, "contratos_ligados": 0, "linhas_de_aditivo_encerradas": 0}
     agora = db.agora_iso()
+    que_mudam = [linha for linha in linhas if linha["tipo"] in TIPOS_QUE_MUDAM_O_CONTRATO]
     por_fonte: dict[str, list[str]] = {}
-    for linha in linhas:
+    for linha in que_mudam:
         por_fonte.setdefault(linha["fonte"], []).append(linha["chave_origem_do_contrato"])
     ligados = encerradas = 0
     with db.escrever(con), con.cursor() as cursor:
         deixados: dict[str, list[str]] = {}
         for linha in con.execute(_CONTRATOS_QUE_OS_TERMOS_DEIXAM, tuple(
-                [linha[campo] for linha in linhas] for campo in CAMPOS_OBRIGATORIOS)).fetchall():
+                [linha[campo] for linha in que_mudam] for campo in CAMPOS_OBRIGATORIOS)).fetchall():
             deixados.setdefault(linha["fonte"], []).append(linha["contrato"])
         cursor.executemany(_GRAVAR, [(*(linha[campo] for campo in CAMPOS), agora, agora) for linha in linhas])
         for fonte, contratos in sorted(por_fonte.items()):
@@ -300,10 +325,11 @@ def gravar(con: db.Conexao, termos: Any) -> dict:
         sem_contrato = int(con.execute(_SEM_CONTRATO_NO_PEDIDO, (
             [linha["fonte"] for linha in linhas], [linha["chave_origem_do_contrato"] for linha in linhas],
         )).fetchone()["total"])
-    return {"gravados": len(linhas),
+    return {"gravados": len(linhas), "iguais": iguais,
             "aditivos": sum(1 for linha in linhas if linha["tipo"] == ADITIVO),
             "rescisoes": sum(1 for linha in linhas if linha["tipo"] == RESCISAO),
-            "com_data": sum(1 for linha in linhas if linha["novo_fim_da_vigencia"] or linha["rescindido_em"]),
+            "apostilas": sum(1 for linha in linhas if linha["tipo"] == APOSTILA),
+            "com_data": sum(1 for linha in linhas if _tem_data(linha)),
             "sem_contrato_na_hora": sem_contrato, "contratos_ligados": ligados,
             "linhas_de_aditivo_encerradas": encerradas}
 
@@ -411,8 +437,8 @@ def contar(con: db.Conexao, fonte: Any = None, data_nova_depois_de: Any = None, 
            limite: Any = None, a_cada_lote: Callable[[contagem_em_fatias.Fatia, tuple | None, tuple], None] | None = None,
            relogio: Callable[[], float] = time.monotonic) -> dict:
     """Uma fatia da contagem. Só lê: por fonte e por tipo, quantos termos a fatia tem, quantos acham o contrato na
-    publicacao, quantos não acham, quantos trazem data (a data nova de fim no aditivo, a data da rescisão na rescisão)
-    e, quando data_nova_depois_de vem, quantos aditivos trazem data nova depois dela (a contagem das datas digitadas
+    publicacao, quantos não acham, quantos trazem data (a data nova de fim no aditivo, a da rescisão na rescisão, a do
+    registro na apostila) e, quando data_nova_depois_de vem, quantos aditivos trazem data nova depois dela (a contagem das datas digitadas
     erradas, que o código não corta). Com fonte, conta só a dela.
 
     A leitura anda pela chave primária, em lotes de `limite` termos, a partir de depois_de (o objeto que o pedido

@@ -40,6 +40,9 @@ from contato import compras_da_copia, conferencia_da_copia, config, db, nuvem
 OP_DE_LEITURA = "contratos.ler_do_cliente"
 OP_DE_GRAVACAO = "contratos_do_cliente.gravar"
 OP_DE_COMPARACAO = "contratos.comparar_entre_fontes"
+OP_DE_MARCAR = "contratos_do_cliente.marcar_copia"
+# A hora da última cópia boa dos contratos, na tabela que já guarda o ponto de cada fonte. A aba de fornecedores mostra esse dia ao servidor.
+CHAVE_DA_ULTIMA_COPIA = "contratos_do_cliente.ultima_copia_boa"
 TEMPO_MAXIMO_S = 150.0  # as 51 paginas de 50 levaram 66 s em 18/12/2026, e a maior delas 5,5 s
 # O tempo que a comparação da noite pode gastar antes de a leitura começar. A função da cópia tem 300 s, e cada pedido à
 # captação espera no máximo 30 s (contato/nuvem.py): 90 + 30 de uma página em andamento + 120 + 30 de leitura + a gravação.
@@ -328,6 +331,21 @@ def gravar_lidos(con: db.Conexao, lidos: Sequence[Mapping[str, Any]], ligacoes: 
     return contagem
 
 
+def marcar_copia(con: db.Conexao) -> dict:
+    """Grava a hora em que a cópia dos contratos terminou conferida. A noite sem contrato novo também conta, e a que falhou não chega aqui."""
+    agora = db.agora_iso()
+    with db.escrever(con):
+        con.execute("INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) "
+                    "ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor", (CHAVE_DA_ULTIMA_COPIA, agora))
+    return {"ultima_copia": agora}
+
+
+def ultima_copia(con: db.Conexao) -> str | None:
+    """Só lê: a hora da última cópia boa dos contratos, ou None enquanto nenhuma cópia terminou desde que a marca existe."""
+    linha = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s", (CHAVE_DA_ULTIMA_COPIA,)).fetchone()
+    return linha["valor"] if linha else None
+
+
 def contar(con: db.Conexao) -> dict:
     """Só lê: as contagens do que a cópia noturna deixou no banco do piloto (a tabela é pequena, uns milhares de linhas).
     contratos é o total de linhas de contrato_do_cliente, absorvidos os que viraram cópia de outro contrato (saem da visão
@@ -502,6 +520,7 @@ def rotina(instancia: str = "compras", pedir: Pedir | None = None, pedir_ao_pilo
             falta = conferencia_da_copia.faltas(conferencia)
             if falta:
                 raise CopiaFalhou(falta)
+            resultado.update(ao_piloto(OP_DE_MARCAR, {}))  # só a cópia gravada e conferida vira a data que a aba de fornecedores mostra
     except Exception as erro:  # noqa: BLE001 - a das compras ainda roda, e o erro sobe no fim
         erros.append(f"contratos: {erro}")
     try:
