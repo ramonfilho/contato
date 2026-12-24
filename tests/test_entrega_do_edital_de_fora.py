@@ -240,21 +240,18 @@ def test_a_busca_e_o_modelo_lentos_juntos_cabem_no_prazo_e_mostram_as_3_da_busca
         solta.set()
 
 
-def test_no_ar_o_modelo_le_30_e_a_reserva_fica_desligada(monkeypatch):
-    """Decisões 218 e 219: ler 30, ou separar 8 dos 20 lugares para as de maior nota de qualquer estado. Nas duas Minas segue na frente (Decisão 17)."""
+def test_no_ar_o_modelo_le_30(monkeypatch):
+    """Decisão 219: o modelo lê 30, na ordem da busca, com Minas na frente (Decisão 17). A nota maior de fora de Minas não muda a ordem."""
     lista = [compra(n, semelhanca=0.4) for n in range(1, 21)] + [compra(n, uf="SP", semelhanca=0.3 + n / 100) for n in range(21, 41)]
     lidas = lambda compras=lista: [numero_de(c) for c in entrega.as_que_o_modelo_le(compras)]  # noqa: E731
     monkeypatch.setenv(entrega.VARIAVEL_LE_20, "1")
     assert lidas() == list(range(1, 21))
     monkeypatch.setenv(entrega.VARIAVEL_LE_30, "1")
     assert lidas() == list(range(1, 31))
-    monkeypatch.setenv(entrega.VARIAVEL_LE_30, "0")
-    monkeypatch.setenv(entrega.VARIAVEL_RESERVA, "1")
-    assert lidas() == [*range(1, 13), *range(33, 41)]            # as 12 primeiras de Minas, e as 8 de maior nota
     assert lidas(lista[:20]) == list(range(1, 21)) and lidas(lista[:5]) == [1, 2, 3, 4, 5]
     tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
-    for nome, variavel, valor in (("busca_de_fora_le_30", entrega.VARIAVEL_LE_30, "true"), ("busca_de_fora_reserva_8", entrega.VARIAVEL_RESERVA, "false")):
-        assert re.search(rf'variable "{nome}" \{{[^}}]*default\s*=\s*{valor}', tf) and re.search(rf'{variavel}\s*=\s*var\.{nome} \? "1" : "0"', tf)
+    assert re.search(r'variable "busca_de_fora_le_30" \{[^}]*default\s*=\s*true', tf)
+    assert re.search(rf'{entrega.VARIAVEL_LE_30}\s*=\s*var\.busca_de_fora_le_30 \? "1" : "0"', tf)
 
 
 def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):

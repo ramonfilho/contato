@@ -509,7 +509,8 @@ def test_o_alarme_da_conferencia_de_prorrogacao_liga_com_um_erro_e_volta_ao_norm
                        re.DOTALL).group(1)
     assert re.search(r'alarm_name\s*= "\$\{local\.nome_prorrogacao\}-com-erro"', alarme)
     assert re.search(r'namespace\s*= "AWS/Lambda"', alarme) and re.search(r'metric_name\s*= "Errors"', alarme)
-    assert re.search(r"period\s*= 300\b", alarme) and re.search(r"evaluation_periods\s*= 1\b", alarme)
+    assert re.search(r"period\s*= 300\b", alarme) and re.search(r"evaluation_periods\s*= 4\b", alarme)
+    assert re.search(r"datapoints_to_alarm\s*= 1\b", alarme)  # um erro basta, e as 4 janelas cobrem os 900 s da função
     assert re.search(r"threshold\s*= 1\b", alarme) and re.search(r'treat_missing_data\s*= "notBreaching"', alarme)
     assert "FunctionName = aws_lambda_function.prorrogacao[0].function_name" in alarme
     molde = (pasta / "terraform" / "laco.tf").read_text(encoding="utf-8")

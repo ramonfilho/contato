@@ -597,7 +597,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra que está abrindo, volta sozinha, e nada do erro vaza
         print(para_o_log(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}"), file=sys.stderr, flush=True)
         p = parametros_do_painel(consulta, cascata)
-        return _resposta(502, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
+        return _resposta(503, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
                                             r=exemplo.resumo([]), ano_sem_dados=False, erro=True))
     if len(partes) == 2 and partes[1] == "exportar":
         p = parametros_do_painel(consulta, cascata)
@@ -1044,4 +1044,4 @@ def handler(evento: object, contexto: object = None) -> dict:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-        return _resposta(502, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))
+        return _resposta(503, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))
