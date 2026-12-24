@@ -171,7 +171,7 @@ def test_fonte_do_plano_fora_do_ar_mostra_que_esta_abrindo_e_volta_sozinha(fonte
             raise RuntimeError("segredo-no-erro")
 
     r = tela.tratar(pedido("/plano-anual", sessao=central), fonte, SEGREDO, BASE, plano=Quebrada())
-    assert r["statusCode"] == 502 and f'data-volta="{BASE}/plano-anual' in r["body"] and "de novo" not in r["body"] and "segredo-no-erro" not in r["body"]
+    assert r["statusCode"] == 503 and f'data-volta="{BASE}/plano-anual' in r["body"] and "de novo" not in r["body"] and "segredo-no-erro" not in r["body"]
 
 
 def test_custo_de_ia_so_para_o_central_e_sem_chamadas_diz_que_nao_ha_registro(fonte):
@@ -317,13 +317,13 @@ def test_sem_o_segredo_do_repasse_na_funcao_nem_o_cabecalho_certo_abre(nuvem_con
     assert tela.handler(com_repasse(pedido("/entrar"), "curto"), None)["statusCode"] == 403
 
 
-def test_funcao_do_banco_fora_do_ar_vira_502_generico(monkeypatch):
+def test_funcao_do_banco_fora_do_ar_vira_503_generico(monkeypatch):
     monkeypatch.setenv(tela.VARIAVEL_SEGREDO, SEGREDO)
     monkeypatch.setenv(tela.VARIAVEL_FUNCAO, "funcao")
     monkeypatch.setenv(tela.VARIAVEL_REPASSE, REPASSE)
     monkeypatch.setattr(tela.nuvem, "invocar", lambda *a, **k: (_ for _ in ()).throw(tela.nuvem.NuvemErro("segredo-no-erro")))
     r = tela.handler(com_repasse(pedido("/entrar", "POST", {"email": "a@b.invalid", "senha": "x"})), None)
-    assert r["statusCode"] == 502 and "segredo-no-erro" not in r["body"]
+    assert r["statusCode"] == 503 and "segredo-no-erro" not in r["body"]
 
 
 def test_a_fonte_pela_lambda_entrega_a_operacao_e_o_resultado(monkeypatch):

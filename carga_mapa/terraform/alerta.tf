@@ -339,6 +339,20 @@ locals {
     # o modelo aberto da busca por sentido (Decisão 118), que o mesmo toque chama
     compras_sentido = { funcao = local.nome_compras_sentido, alarme = "${local.nome_compras_sentido}-com-erro" }
   }
+
+  # Quantas janelas de 5 minutos o alarme de erro olha, na função que pode falhar depois de 15 minutos (24/12/2026). A métrica Errors leva a
+  # hora em que a chamada COMEÇOU, e o alarme de 1 janela só enxerga os últimos 15 minutos. A leitura dos pagamentos que começou às 05:00:49
+  # falhou às 05:15:06: às 05:16 o alarme já olhava das 05:01 em diante, e a falha não avisou ninguém. Com 4 janelas ele olha pelo menos 20
+  # minutos, mais do que os 900 s que a função pode durar. Um erro só continua bastando para ligar, e ele prende o alarme uns 30 minutos.
+  # O alarme da conferência de prorrogação (prorrogacao.tf) tem a mesma conta, e o tests/test_alarmes.py confere todos.
+  # A cópia das compras do dia pode durar 600 s, e o toque de 5 em 5 minutos (compras_toque.tf) chama a mesma função e grava um ponto com zero
+  # erro. Com 1 janela o alarme dela olhava só o ponto mais novo e perdia a falha que demora mais de uns 4 minutos.
+  janelas_do_alarme_de_erro = {
+    compras_catalogo = 4
+    compras_copia    = 4
+    compras_leitor   = 4
+    migracao         = 4
+  }
 }
 
 # A janela é de 5 minutos desde 22/12/2026 (Decisão 95 do chat do Escritório). Com a janela de 1 hora, um erro só
@@ -356,7 +370,8 @@ resource "aws_cloudwatch_metric_alarm" "funcao_com_erro" {
   metric_name         = "Errors"
   statistic           = "Sum"
   period              = 300
-  evaluation_periods  = 1
+  evaluation_periods  = lookup(local.janelas_do_alarme_de_erro, each.key, 1)
+  datapoints_to_alarm = contains(keys(local.janelas_do_alarme_de_erro), each.key) ? 1 : null
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"

@@ -192,9 +192,11 @@ def test_todo_alarme_que_liga_com_um_erro_so_olha_janelas_de_5_minutos():
     sozinho às 16:11, e nesse tempo uma falha nova não mandava e-mail. Os alarmes que pedem 2 pontos (laço, reserva,
     histórico, leitor lento e outras modalidades) continuam com 1 hora."""
     achados = alarmes()
+    # funcao_com_erro cobre várias funções: o número de janelas sai do mapa janelas_do_alarme_de_erro, e é 1 para quem não está nele
     de_um_erro = {nome: corpo for nome, corpo in achados.items()
                   if 'metric_name         = "Errors"' in corpo and numero(corpo, "threshold") == 1
-                  and numero(corpo, "evaluation_periods") == 1}
+                  and (nome == "funcao_com_erro" or numero(corpo, "evaluation_periods") == 1
+                       or re.search(r"datapoints_to_alarm\s*=\s*1\b", corpo))}
     assert {"funcao_com_erro", "prorrogacao_com_erro", "leitura_do_modelo_com_erro"} <= set(de_um_erro)
     for nome, corpo in de_um_erro.items():
         assert numero(corpo, "period") == 300, f"o alarme {nome} prende o disparo por horas depois de um erro só"
@@ -202,6 +204,108 @@ def test_todo_alarme_que_liga_com_um_erro_so_olha_janelas_de_5_minutos():
     for nome in ("laco_com_erro", "reserva_com_erro", "historico_com_erro", "leitor_lento_com_erro",
                  "outras_modalidades_com_erro"):
         assert numero(achados[nome], "period") == 3600 and numero(achados[nome], "datapoints_to_alarm") == 2
+
+
+# A duração máxima das duas funções que nascem fora desta pasta, lida na AWS em 24/12/2026.
+DURACAO_FORA_DA_PASTA = {"var.funcao_banco": 15, "var.funcao_porta": 180}
+FOLGA_DA_METRICA_S = 120  # o fim da chamada, a métrica chegar e o alarme ser avaliado, de minuto em minuto
+
+
+def alcance_s(periodo: int, janelas: int, tocada: bool) -> int:
+    """Quanto tempo para trás o alarme enxerga. Com 1 janela a AWS olha 3 períodos (medido em 24/12/2026: o alarme de 5 minutos ligou pelo
+    ponto de 15 minutos antes e o perdeu no minuto seguinte). Com mais janelas conta só o que a AWS promete, período vezes janelas.
+    A função tocada de 5 em 5 minutos grava sempre um ponto novo com zero erro, e aí 1 janela vale 1 período só."""
+    return periodo * (3 if janelas == 1 and not tocada else janelas)
+
+
+def tocadas(tudo: str) -> set[str]:
+    """As funções que um relógio de 5 em 5 minutos chama, pelo nome do recurso."""
+    toques = re.search(r"toques_compras = \{(.+?)\n  \}", tudo, re.DOTALL).group(1)
+    achadas: set[str] = set()
+    for corpo in re.findall(r'resource "aws_scheduler_schedule" "\w+" \{(.+?)\n\}', tudo, re.DOTALL):
+        if re.search(r'schedule_expression\s*=\s*"rate\(5 minutes\)"', corpo):
+            achadas.update(re.findall(r"aws_lambda_function\.(\w+)", toques if "each.value.funcao" in corpo else corpo))
+    return achadas
+
+
+def alarmes_de_erro(textos: dict[str, str]) -> dict[str, tuple[int, int]]:
+    """Cada alarme sobre a métrica Errors: o alcance dele e a duração máxima da função que ele vigia, em segundos."""
+    tudo = "\n".join(textos.values())
+    teto_do_laco = re.search(r"limite_laco_s\s*=\s*min\((\d+),", tudo)
+    duracao: dict[str, int] = dict(DURACAO_FORA_DA_PASTA)
+    com_toque = tocadas(tudo)
+    for recurso, corpo in re.findall(r'resource "aws_lambda_function" "(\w+)" \{(.+?)\n\}', tudo, re.DOTALL):
+        tempo = re.search(r"\n\s+timeout\s*=\s*(\S+)", corpo)
+        valor = tempo.group(1) if tempo else "3"  # sem timeout escrito a AWS usa 3 s
+        segundos = int(teto_do_laco.group(1)) if valor == "local.limite_laco_s" else int(valor)
+        nome_da_funcao = re.search(r"function_name\s*=\s*(\S+)", corpo).group(1)
+        duracao[recurso] = duracao[nome_da_funcao] = segundos
+        if recurso in com_toque:
+            com_toque.add(nome_da_funcao)
+    mapa = re.search(r"janelas_do_alarme_de_erro = \{(.+?)\n  \}", tudo, re.DOTALL).group(1)
+    janelas = {nome: int(n) for nome, n in re.findall(r"^\s+(\w+)\s*=\s*(\d+)", mapa, re.MULTILINE)}
+    bloco = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", tudo, re.DOTALL).group(1)
+    achados = {}
+    for nome, corpo in re.findall(r'resource "aws_cloudwatch_metric_alarm" "(\w+)" \{(.+?)\n\}', tudo, re.DOTALL):
+        if not re.search(r'metric_name\s*=\s*"Errors"', corpo):
+            continue
+        periodo = numero(corpo, "period")
+        if nome == "funcao_com_erro":
+            entradas = re.findall(r"^\s+(\w+)\s*=\s*\{ funcao = ([\w.]+)", bloco, re.MULTILINE)
+            assert len(entradas) == bloco.count("funcao = ") and set(janelas) <= {chave for chave, _ in entradas}
+            for chave, funcao in entradas:
+                achados[f"{nome}[{chave}]"] = (alcance_s(periodo, janelas.get(chave, 1), funcao in com_toque), duracao[funcao])
+        else:
+            recurso = re.search(r"FunctionName\s*=\s*aws_lambda_function\.(\w+)", corpo).group(1)
+            achados[nome] = (alcance_s(periodo, numero(corpo, "evaluation_periods"), recurso in com_toque), duracao[recurso])
+    return achados
+
+
+def curtos(textos: dict[str, str]) -> set[str]:
+    return {nome for nome, (alcance, duracao) in alarmes_de_erro(textos).items() if alcance < duracao + FOLGA_DA_METRICA_S}
+
+
+def test_todo_alarme_de_erro_enxerga_a_falha_da_rodada_que_usou_o_tempo_todo():
+    """24/12/2026: a métrica Errors leva a hora do começo da chamada. A leitura dos pagamentos começou às 05:00:49 e falhou às 05:15:06, e o
+    alarme de 1 janela, que às 05:16 já olhava das 05:01 em diante, não avisou. O alarme novo cujo alcance não cobre a duração máxima da
+    função dele, com 2 minutos de folga, cai aqui. A função que o teste não conhece também cai."""
+    textos = {a.name: a.read_text(encoding="utf-8") for a in sorted(TERRAFORM.glob("*.tf"))}
+    achados = alarmes_de_erro(textos)
+    assert {"funcao_com_erro[compras_leitor]", "funcao_com_erro[compras_catalogo]", "funcao_com_erro[migracao]", "prorrogacao_com_erro",
+            "funcao_com_erro[compras_copia]", "laco_com_erro"} <= set(achados)
+    assert not curtos(textos), f"alarme que perde a falha no fim do tempo da função: {sorted(curtos(textos))}"
+    corpo = alarmes()["funcao_com_erro"]
+    assert "evaluation_periods  = lookup(local.janelas_do_alarme_de_erro, each.key, 1)" in corpo
+    assert "datapoints_to_alarm = contains(keys(local.janelas_do_alarme_de_erro), each.key) ? 1 : null" in corpo  # um erro basta
+
+
+def test_o_alarme_novo_com_janela_curta_e_apontado():
+    """A prova do teste de cima: o alarme novo com 1 janela numa função de 900 s, no bloco comum ou num recurso próprio, é apontado."""
+    textos = {a.name: a.read_text(encoding="utf-8") for a in sorted(TERRAFORM.glob("*.tf"))}
+    textos["novo.tf"] = """
+resource "aws_lambda_function" "nova" {
+  function_name = local.nome_nova
+  timeout       = 900
+}
+
+resource "aws_cloudwatch_metric_alarm" "nova_com_erro" {
+  metric_name         = "Errors"
+  period              = 300
+  evaluation_periods  = 1
+  dimensions = {
+    FunctionName = aws_lambda_function.nova.function_name
+  }
+}
+"""
+    assert curtos(textos) == {"nova_com_erro"}
+    del textos["novo.tf"]
+    alerta = textos["alerta.tf"]
+    textos["alerta.tf"] = re.sub(r"\n    migracao +=\s*4", "", alerta)
+    assert curtos(textos) == {"funcao_com_erro[migracao]"}
+    # a cópia das compras do dia dura até 600 s e divide a função com o toque de 5 em 5 minutos: o valor antigo, 1 janela, é apontado
+    assert {"compras_copia", "compras_tela", "compras_banco", "compras_edital_de_fora"} == tocadas("\n".join(textos.values()))
+    textos["alerta.tf"] = re.sub(r"\n    compras_copia +=\s*4", "", alerta)
+    assert textos["alerta.tf"] != alerta and curtos(textos) == {"funcao_com_erro[compras_copia]"}
 
 
 def test_a_conexao_recusada_do_banco_do_piloto_acende_o_alarme_pelo_registro_da_funcao():
