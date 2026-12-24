@@ -240,9 +240,11 @@ def _maioria(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> t
 
 
 def _iguais(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> list[str]:
-    """As compras que mais da metade das respostas disse serem a mesma coisa do pedido, a mais citada primeiro, e no empate a que vem antes na lista."""
-    citadas = Counter(chave for v in votos if v["veredito"] == IGUAL for chave in {v["escolha"], *v["iguais"]})
-    return sorted((c["chave_compra"] for c in candidatas if citadas[c["chave_compra"]] * 2 > VOTOS), key=lambda chave: -citadas[chave])
+    """As compras que todas as respostas disseram serem a mesma coisa do pedido, na ordem da lista. Uma resposta só não basta, e uma que discorda tira a
+    compra: na medida de 24/12/2026, as que só 2 das 3 citaram eram às vezes de outra coisa."""
+    citadas = [{v["escolha"], *v["iguais"]} for v in votos if v["veredito"] == IGUAL]
+    em_todas = set.intersection(*citadas) if len(citadas) == len(votos) > 1 else set()
+    return [c["chave_compra"] for c in candidatas if c["chave_compra"] in em_todas]
 
 
 def _maioria_de_duas(votos: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -260,8 +262,8 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
                        chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None) -> dict[str, Any]:
     """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
     lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
-    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "iguais" (todas as compras
-    que a maioria disse serem a mesma coisa, só quando o veredito é igual), "parecida" e "votos".
+    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "iguais" (as compras
+    que todas as respostas disseram serem a mesma coisa, só quando o veredito é igual), "parecida" e "votos".
     Sem `com_parecida` a pergunta é a de duas respostas (busca em outros órgãos), e saem "escolha", "numero", "resposta" e "votos".
     Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
     if not candidatas:

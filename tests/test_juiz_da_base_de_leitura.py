@@ -144,11 +144,12 @@ FORA = juiz.ErroDoJuiz("fora")
 
 
 @pytest.mark.parametrize(("votos", "iguais"), [
-    (("igual 1", "igual 1", "igual 1"), ["a"]), (("igual 1 3", "igual 1 2,3", "igual 1"), ["a", "c"]),       # a 2 só uma resposta citou
-    (("igual 1 3,2", "igual 3 1", "igual 3 1,2"), ["a", "c", "b"]),                                           # a mais citada antes, e depois a ordem da lista
-    (("igual 2 1,9", "igual 2 1"), ["a", "b"]), (("igual 2 1",), []),                                         # uma resposta só não é a maioria
+    (("igual 1", "igual 1", "igual 1"), ["a"]), (("igual 1 3", "igual 1 2,3", "igual 1 3"), ["a", "c"]),     # a 2 só uma resposta citou
+    (("igual 3 1", "igual 1 3"), ["a", "c"]), (("igual 1 3", "igual 1 3", "igual 1"), ["a"]),                 # na ordem da lista, e só a que todas citaram
+    (("igual 2 1,9", "igual 2 1"), ["a", "b"]), (("igual 2 1",), []),                                         # uma resposta só não basta
+    (("igual 1 3", "igual 1 3", "diferente 1"), []),                                                          # uma discordou
     (("parecida 1 2", "parecida 1 2", "parecida 1 2"), []), (("diferente 1 2", "igual 1 2", "diferente 1 2"), [])])
-def test_as_outras_compras_iguais_valem_quando_a_maioria_as_cita(votos, iguais, monkeypatch):
+def test_as_outras_compras_iguais_so_valem_quando_todas_as_respostas_as_citam(votos, iguais, monkeypatch):
     respostas = [juiz.julgar("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(_ficha(v)), com_parecida=True) for v in votos]
     assert juiz._iguais(respostas, CANDIDATAS) == iguais
     monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
