@@ -168,3 +168,58 @@ def test_a_linha_de_comando_le_o_campo_dos_decretos(monkeypatch):
     monkeypatch.setattr(dispara, "disparar", disparar)
     assert dispara.main(["manual-9", "--decretos"]) == 0 and visto == {"quem": "manual-9", "decretos": True}
     assert dispara.main(["manual-10"]) == 0 and visto == {"quem": "manual-10", "decretos": False}
+
+
+def prova(aws, agora, chaves=("27828-7ce9e02c", "INFORMATIVO-LC-16625-0"), **kw):
+    return dispara.disparar(aws, agora, "manual-1", dormir=lambda s: None, prova=list(chaves), **kw)
+
+
+def test_a_prova_do_par_troca_so_o_comando_do_conteiner():
+    aws = AwsDeMentira()
+    assert prova(aws, hora(12, 0)) == 0
+    (sobe,) = aws.subidas()
+    assert json.loads(sobe[sobe.index("--overrides") + 1]) == {"containerOverrides": [
+        {"name": "leitura-de-imagem", "command": ["python", "-m", "contato.prova_do_par", "27828-7ce9e02c", "INFORMATIVO-LC-16625-0"]}]}
+    assert (RAIZ / "contato" / "prova_do_par.py").exists()
+
+
+def test_a_prova_recusa_com_qualquer_tarefa_no_cluster_e_nao_so_a_do_leitor():
+    aws = AwsDeMentira(rodando=[TAREFA])
+    with pytest.raises(dispara.Recusa, match="cluster carga-mapa"):
+        prova(aws, hora(12, 0))
+    assert aws.subidas() == []
+    (lista,) = [c for c in aws.chamadas if c[1] == "list-tasks"]
+    assert "--family" not in lista
+
+
+def test_a_prova_roda_na_janela_da_noite_e_nunca_junto_dos_decretos():
+    assert prova(AwsDeMentira(), hora(23, 0)) == 0   # ela não grava e não fala com o Portal: a janela é só da leitura inteira
+    aws = AwsDeMentira()
+    with pytest.raises(dispara.Recusa, match="sozinha"):
+        prova(aws, hora(12, 0), decretos=True)
+    assert aws.chamadas == []
+
+
+def test_as_chaves_da_prova_vem_por_virgula_ou_espaco():
+    assert dispara.chaves_da_prova("27828-7ce9e02c, 28066-301e93cd INFORMATIVO-LC-1-0") == ["27828-7ce9e02c", "28066-301e93cd", "INFORMATIVO-LC-1-0"]
+
+
+@pytest.mark.parametrize("texto", ["", "  ", ",", "a a", " ".join(f"k{i}" for i in range(11)), "a;b", "$(id)", "--decretos"])
+def test_lista_ruim_recusa_e_nunca_vira_a_leitura_inteira(texto, monkeypatch, capsys):
+    monkeypatch.setattr(dispara, "disparar", lambda *a, **k: pytest.fail("disparou"))
+    assert dispara.main(["manual-1", "--prova-do-par", texto]) == 1
+    assert "recusado" in capsys.readouterr().err
+
+
+def test_a_linha_de_comando_leva_as_chaves_da_prova(monkeypatch):
+    visto = {}
+    monkeypatch.setattr(dispara, "disparar", lambda aws, agora, quem, **kw: visto.update(quem=quem, **kw) or 0)
+    assert dispara.main(["manual-9", "--prova-do-par", "a-1,b-2"]) == 0
+    assert visto == {"quem": "manual-9", "decretos": False, "prova": ["a-1", "b-2"]}
+
+
+def test_o_workflow_so_faz_a_prova_quando_o_campo_vem_preenchido():
+    assert re.search(r'prova_do_par:\n(        .*\n)*        type: string\n        default: ""', FLUXO)
+    assert "PROVA_DO_PAR: ${{ inputs.prova_do_par }}" in FLUXO and 'if [ -n "$PROVA_DO_PAR" ]; then' in FLUXO
+    roteiro = FLUXO[FLUXO.index("        run: |"):]
+    assert "${{ inputs." not in roteiro   # o texto do campo só chega ao shell por variável

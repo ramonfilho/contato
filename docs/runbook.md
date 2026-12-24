@@ -816,13 +816,14 @@ O contrato que perde a ligação volta para a fila da leitura pelo modelo, porqu
 
 ### Conferir que o relógio da comparação disparou sozinho
 
-1. A regra é a `carga-mapa-comparacao-tce-mg`, no EventBridge Scheduler (grupo `default`), aos 14, 29, 44 e 59 minutos de
-   cada hora na hora de Brasília, menos na hora das 06:00.
+1. A regra é a `carga-mapa-comparacao-tce-mg`, no EventBridge Scheduler (grupo `default`), uma vez por noite, às 23:44
+   na hora de Brasília, desde 23/12/2026. A cópia noturna do piloto roda às 23:50 e copia as ligações que ela gravou.
 2. O log é o grupo `/aws/lambda/contato-venda-banco`. Cada chamada escreve uma linha que começa com
    `[contato-banco] contratos.comparar_entre_fontes: {"comparadas":`. Com erro, depois do nome da operação vem o texto do
    erro no lugar das contagens.
 3. Os campos a olhar são `comparadas` e `suspeitos_por_comparar`. Com a fila em dia o segundo vem em 0, e quando ele não
-   desce de uma chamada para a outra a fila está parada. O `comparadas` conta também os suspeitos procurados de novo,
+   desce de uma noite para a outra a fila está parada. Carga grande de uma fonte pode passar dos 500 por noite, e a
+   comparação à mão, na seção acima, esvazia a fila no mesmo dia. O `comparadas` conta também os suspeitos procurados de novo,
    que são os que saíram como `nao_tem` há mais de um dia (`DIAS_ATE_PROCURAR_DE_NOVO`, em
    `contato/comparacao_entre_fontes.py`), e por isso ele passa de 0 com a fila em dia.
 
