@@ -12,13 +12,14 @@ from tests.test_cpf_no_texto import FORMAS
 from tests.test_sinais_dos_numeros_chegam import _conferencia
 
 # o mesmo CPF inventado de tests/test_cpf_no_texto.py, e o que a leitura de imagem faz com ele
-MAL_LIDOS = ["CPF: 12345678901", "CPF nº 12345678911", "CPF: 123 456789 - 0%", "CPF: ' aa. 123. 4/5 -a", "CPF sob o nº. 1 2 3 . 4 5 6 . 7 8 9 - 0 9",
+MAL_LIDOS = ["CPF: 12345678901", "CPF nº 12345678911", "CPF n.º 12.456.789-09", "CPF/MF n.º 123.4a6.789-09", "CPF: 123 456789 - 0%", "CPF: ' aa. 123. 4/5 -a", "CPF sob o nº. 1 2 3 . 4 5 6 . 7 8 9 - 0 9",
              "CPF: 123.456.7", "CPF/MF nº 123.456.78-09", "CPF: 123.4S6.789-09", "C.P.F. 123,456,789-0", "CPE: 12345678901", "cpf 1234567",
              "TESTE:12345678901", "TESTE:1234567890", "portadora do 123.456.789-0S", "portadora do 123.456.78-09", "CPF\n123.456.789-0",
              "CPF/CNPJ: 123.456.789-1", *(f"CPF {f}" for f in FORMAS)]
 FICAM = ["CPF/CNPJ: 12.345.678/0001-95", "CPF/CNPJ 12345678000195", "copia do CPF em 10 dias", "CPF e RG. Lei 14.133/2021", "CPF 14.133/2021",
          "CPF, 24/12/2026", "CPF ate 2 vias", "despesa 33.90.39-56", "valor 123.456.789,09", "elevador 12345678900", "CEP 32.115-240",
-         "CPF\n\n2. OBJETO", "processo 038/2025", "R$ 1.030.200,10", "10.302.0012.1131", "CPF dos responsaveis 150 unidades"]
+         "CPF\n\n2. OBJETO", "processo 038/2025", "R$ 1.030.200,10", "10.302.0012.1131", "CPF dos responsaveis 150 unidades",
+         "CPF nº 12/2025", "CPF 123/2025", "Telefone:3133330000", "Tel:31999990000", "Processo:12345678911", "Joana: 3133330000"]
 
 
 @pytest.mark.parametrize("escrito", MAL_LIDOS)
@@ -26,6 +27,15 @@ def test_o_cpf_mal_lido_vira_bolinhas_sem_mudar_o_tamanho(escrito):
     texto = f"Joana de Teste, {escrito}, assina. Item 77 do edital"
     limpo = cpf_mal_lido_com_bolinhas(texto)
     assert len(limpo) == len(texto) and re.findall(r"\d+", limpo) == ["77"] and limpo.startswith("Joana de Teste, ")
+
+
+@pytest.mark.parametrize("cpf", [*FORMAS, "123.456.789-\n09", "123.456.789\n09", "123 456 789\n09", "12345678909"])
+@pytest.mark.parametrize("antes", ["CPF ", "CPF: ", "CPF/RG: 12.345.678 ", "RG e CPF 12345678 ", "CPF e RG nº 1.234.567 - ", "CPF nº 12/2025 ", "CPF 123 ",
+                                   "RG MG-12.345.678 CPF ", "JOANA:", "CPF: 123.456.7 ", ""])
+def test_o_cpf_escrito_certo_nao_e_quebrado_pela_regra_do_mal_lido(cpf, antes):
+    texto = f"Joana, {antes}{cpf}, assina"
+    limpo = cpf_mal_lido_com_bolinhas(texto)
+    assert len(limpo) == len(texto) and limpo.endswith(re.sub(r"\d", "•", cpf) + ", assina")
 
 
 @pytest.mark.parametrize("escrito", FICAM)
