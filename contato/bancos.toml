@@ -457,7 +457,8 @@ nome = "ligacao_do_plano_anual"
 para_que = "A ligação da linha do plano com a compra e com o contrato."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/ligacao_do_plano.py"]
+codigo = ["contato/ligacao_do_plano.py", "contato/isolamento_pelo_plano.py"]
+observacao = "Nenhuma ligação real no ar: ligar o plano às compras saiu de Contagem (decisão 1114). A prova.isolamento_pelo_plano grava e desfaz na mesma transação."
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 

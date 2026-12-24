@@ -412,6 +412,14 @@ class ResultadoDaGravacao:
     apagadas: int
 
 
+def inserir(con: db.Conexao, lig: Ligacao, agora: str) -> None:
+    con.execute(
+        "INSERT INTO ligacao_do_plano_anual (id_pca, numero_item, tipo_alvo, chave_alvo, fonte_do_alvo, situacao, "
+        "como, pontos, motivo, calculada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (lig.id_pca, lig.numero_item, lig.tipo_alvo, lig.chave_alvo, lig.fonte_do_alvo, lig.situacao, lig.como,
+         lig.pontos, json.dumps(lig.motivo, ensure_ascii=False, sort_keys=True), agora))
+
+
 def gravar(con: db.Conexao, linhas: Sequence[Mapping[str, Any]], resultado: ResultadoDaLigacao,
            agora: str | None = None) -> ResultadoDaGravacao:
     """Troca, numa transação, as ligações das linhas dadas pelas calculadas agora. Repetir o cálculo com o mesmo dado
@@ -425,11 +433,7 @@ def gravar(con: db.Conexao, linhas: Sequence[Mapping[str, Any]], resultado: Resu
             apagadas += con.execute("DELETE FROM ligacao_do_plano_anual WHERE id_pca = %s AND numero_item = %s",
                                     (id_pca, numero)).rowcount
         for lig in resultado.ligacoes:
-            con.execute(
-                "INSERT INTO ligacao_do_plano_anual (id_pca, numero_item, tipo_alvo, chave_alvo, fonte_do_alvo, situacao, "
-                "como, pontos, motivo, calculada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (lig.id_pca, lig.numero_item, lig.tipo_alvo, lig.chave_alvo, lig.fonte_do_alvo, lig.situacao, lig.como,
-                 lig.pontos, json.dumps(lig.motivo, ensure_ascii=False, sort_keys=True), agora))
+            inserir(con, lig, agora)
     return ResultadoDaGravacao(len(resultado.ligacoes), apagadas)
 
 

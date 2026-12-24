@@ -415,19 +415,20 @@ def por_secretaria(con: db.Conexao, usuario_id: int, dono: str | None = None) ->
     return saida
 
 
-def compras_por_secretaria(con: db.Conexao, usuario_id: int, origem: str) -> dict:
+def compras_por_secretaria(con: db.Conexao, usuario_id: int, origem: str, visao: Callable | None = None) -> dict:
     """Só lê (22/12/2026, Decisão 102, acréscimo): quantas compras da cidade (a `origem` que o chamador diz) o piloto tem de cada secretaria ou fundo, e quantas cada
     usuário enxerga. Entrada: o usuário em cujo nome a leitura roda e a origem das compras. Processamento: a unidade que a compra traz é ligada ao cadastro
     pelo mesmo caminho da busca (plano_pdf.no_cadastro), e a compra também fica visível à secretaria cujo item do plano anual está
     ligado a ela com situação certa (a regra de busca_do_piloto.buscar). Saída: por_unidade (nome original, compras, dono),
     por_dono (slug e quantas compras trazem a unidade dele), pelo_plano (slug e quantas compras ele vê só pela ligação do plano),
-    sem_dono, total e o_usuario_ve (as compras distintas que a regra de busca mostra a esse usuário, todas se for a central)."""
+    sem_dono, total e o_usuario_ve (as compras distintas que a regra de busca mostra a esse usuário, todas se for a central).
+    `visao` só muda na prova desfeita (contato/isolamento_pelo_plano.py), que conta dentro da transação dela."""
     from contato import acesso_do_piloto, plano_pdf
 
     quem = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if quem is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+    with (visao or acesso_do_piloto.visao_do_usuario)(con, usuario_id) as v:
         cadastro = [{"id": int(l["id"]), "slug": l["slug"], "nome": l["nome"], "apelidos": json.loads(l["apelidos"] or "[]")}
                     for l in v.execute("SELECT id, slug, nome, apelidos FROM secretaria ORDER BY nome").fetchall()]
     ids = [c["id"] for c in cadastro]
@@ -445,11 +446,14 @@ def compras_por_secretaria(con: db.Conexao, usuario_id: int, origem: str) -> dic
             por_dono[slug] = por_dono.get(slug, 0) + int(l["n"])
     por_unidade.sort(key=lambda x: (-x["compras"], x["unidade"] or ""))
     total = sum(x["compras"] for x in por_unidade)
-    pelo_plano = {r["slug"]: int(r["n"]) for r in con.execute(
-        "SELECT sec.slug, COUNT(DISTINCT c.chave_origem) AS n FROM compra_publicada_do_orgao c "
+    # O nome da secretaria vem do cadastro lido acima, e não de um JOIN com a tabela secretaria: fora da visão do usuário a regra de acesso
+    # por linha não devolve secretaria nenhuma ao usuário restrito do ar, e a contagem dava sempre zero (24/12/2026).
+    slug_do_id = {c["id"]: c["slug"] for c in cadastro}
+    pelo_plano = {slug_do_id[r["secretaria_id"]]: int(r["n"]) for r in con.execute(
+        "SELECT s.secretaria_id, COUNT(DISTINCT c.chave_origem) AS n FROM compra_publicada_do_orgao c "
         "JOIN ligacao_do_plano_anual l ON l.chave_alvo = c.chave_origem AND l.tipo_alvo = 'compra' AND l.situacao = 'certa' "
         "JOIN secretaria_do_item_do_plano s ON s.id_pca = l.id_pca AND s.numero_item = l.numero_item "
-        "JOIN secretaria sec ON sec.id = s.secretaria_id WHERE c.origem = %s GROUP BY sec.slug", (origem,)).fetchall()}
+        "WHERE c.origem = %s AND s.secretaria_id = ANY(%s::int[]) GROUP BY s.secretaria_id", (origem, ids)).fetchall()}
     if quem.papel == "central":
         ve = total
     else:
