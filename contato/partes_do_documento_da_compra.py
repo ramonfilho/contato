@@ -27,6 +27,8 @@ import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass
 
+from contato.porta_do_cpf import corta_sem_cpf
+
 EDITAL = "edital"
 TERMO_DE_REFERENCIA = "termo_de_referencia"
 ESTUDO_TECNICO = "estudo_tecnico"
@@ -412,7 +414,7 @@ def _titulo_estranho_dentro(no_corpo: list[list[_Titulo]], inicio: int, fim: int
                 continue
             if abridores and (indice, achado.texto) in abridores:
                 continue   # é o título de outra parte, que abriu na mesma página
-            return f"há linha com cara de título dentro da parte, na página {indice + 1}: {achado.texto[:60]}"
+            return f"há linha com cara de título dentro da parte, na página {indice + 1}: {corta_sem_cpf(achado.texto, 60)}"
     return None
 
 

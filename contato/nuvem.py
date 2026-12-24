@@ -12,6 +12,7 @@ O valor de um parâmetro cifrado nunca entra em log, erro ou retorno de quem cha
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import functools
 import hashlib
@@ -22,9 +23,13 @@ import os
 import re
 import select
 import ssl
+import threading
 import time
 import urllib.parse
+from collections.abc import Iterator
 from typing import Any
+
+from contato.porta_do_cpf import para_o_log
 
 VARIAVEL_LAMBDA = "AWS_LAMBDA_FUNCTION_NAME"  # a própria Lambda define esta variável em toda execução
 TEMPO_CONEXAO_S = 5
@@ -34,7 +39,10 @@ TEMPO_LEITURA_S = 30
 PADRAO_FUNCAO = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 VARIAVEIS_DA_CHAVE = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
 _leve_desligado = False  # vira True quando a AWS recusa a assinatura da chamada leve: dali em diante só o boto3
-_conexoes: dict[str, http.client.HTTPSConnection] = {}
+_conexoes: dict[str, list[http.client.HTTPSConnection]] = {}       # as que esperam o próximo pedido, por host
+_tranca = threading.Lock()
+PARADAS_POR_HOST = 4
+PARADA_NO_MAXIMO_S = 50.0                # a que espera há mais tempo pode ter caído do outro lado sem aviso, porque a AWS congela a função entre os pedidos
 
 
 class NuvemErro(RuntimeError):
@@ -85,18 +93,12 @@ def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
         cab = _assinar(os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ.get("AWS_SESSION_TOKEN"), regiao, host, "/", corpo,
                        dt.datetime.now(dt.timezone.utc), {"content-type": "application/x-amz-json-1.1", "x-amz-target": "AmazonSSM.GetParameter"},
                        servico="ssm")
-        con = _conexao_viva(host)
-        con.sock.settimeout(TEMPO_CONEXAO_S)
-        con.request("POST", "/", body=corpo, headers={**cab, "content-length": str(len(corpo))})
-        resposta = con.getresponse()
-        dados = resposta.read()
-        if resposta.getheader("connection", "").lower() == "close":
-            con.close()
+        with conexao(host) as con:
+            con.sock.settimeout(TEMPO_CONEXAO_S)
+            con.request("POST", "/", body=corpo, headers={**cab, "content-length": str(len(corpo))})
+            resposta, dados = resposta_inteira(con)
         return str(json.loads(dados)["Parameter"]["Value"]) if resposta.status == 200 else None
-    except Exception:  # noqa: BLE001 - a conexão quebrada sai da reserva, e nada da resposta (que pode ter o segredo) vira mensagem
-        antiga = _conexoes.pop(host, None)
-        if antiga is not None:
-            antiga.close()
+    except Exception:  # noqa: BLE001 - nada da resposta (que pode ter o segredo) vira mensagem
         return None
 
 
@@ -150,23 +152,64 @@ def _contexto_tls() -> ssl.SSLContext:
 
 
 def _conexao_viva(host: str) -> http.client.HTTPSConnection:
-    """A conexão https aberta com a API da Lambda, reaproveitada entre chamadas da mesma execução. Conexão que o servidor já
-    fechou (o socket fica legível sem pedido nenhum) é descartada antes do uso, e por isso nenhum pedido é repetido."""
-    con = _conexoes.get(host)
-    if con is not None and con.sock is not None:
+    """Uma conexão https aberta com o host, tirada da reserva ou nova. Conexão que o servidor já fechou (o socket fica legível sem pedido nenhum) ou
+    parada há mais de PARADA_NO_MAXIMO_S é descartada antes do uso, e por isso nenhum pedido é repetido."""
+    while True:
+        with _tranca:
+            reserva = _conexoes.get(host)
+            con = reserva.pop() if reserva else None
+        if con is None:
+            break
         try:
-            fechada = bool(select.select([con.sock], [], [], 0)[0])
+            fechada = con.sock is None or time.time() - con.parada_desde > PARADA_NO_MAXIMO_S or bool(select.select([con.sock], [], [], 0)[0])
         except (OSError, ValueError):
             fechada = True
-        if fechada:
-            con.close()
-            con = None
-    if con is None or con.sock is None:
-        con = http.client.HTTPSConnection(host, timeout=TEMPO_CONEXAO_S, context=_contexto_tls())
-        con.connect()
-        con.sock.settimeout(TEMPO_LEITURA_S)
-        _conexoes[host] = con
+        if not fechada:
+            return con
+        con.close()
+    con = http.client.HTTPSConnection(host, timeout=TEMPO_CONEXAO_S, context=_contexto_tls())
+    con.connect()
+    con.sock.settimeout(TEMPO_LEITURA_S)
     return con
+
+
+def _devolver(host: str, con: http.client.HTTPSConnection) -> None:
+    con.parada_desde = time.time()
+    with _tranca:
+        reserva = _conexoes.setdefault(host, [])
+        if len(reserva) < PARADAS_POR_HOST:
+            reserva.append(con)
+            return
+    con.close()
+
+
+@contextlib.contextmanager
+def conexao(host: str) -> Iterator[http.client.HTTPSConnection]:
+    """Uma conexão só de quem pediu, enquanto dura o pedido: a página fala com a função do vetor e com a do banco ao mesmo tempo (24/12/2026). Ela volta
+    para a reserva quando a resposta foi lida inteira. A que falhou no meio é fechada, e a próxima chamada não a encontra."""
+    con = _conexao_viva(host)
+    try:
+        yield con
+    except BaseException:
+        con.close()
+        raise
+    if con.sock is not None:
+        _devolver(host, con)
+
+
+def resposta_inteira(con: http.client.HTTPSConnection) -> tuple[http.client.HTTPResponse, bytes]:
+    resposta = con.getresponse()
+    dados = resposta.read()
+    if resposta.getheader("connection", "").lower() == "close":
+        con.close()
+    return resposta, dados
+
+
+def abrir_antes(host: str, quantas: int) -> None:
+    """Deixa `quantas` conexões abertas na reserva, para quem vai precisar delas daqui a pouco não esperar o aperto de mão do TLS."""
+    abertas = [_conexao_viva(host) for _ in range(quantas)]
+    for con in abertas:
+        _devolver(host, con)
 
 
 def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = None,
@@ -186,23 +229,17 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
                    dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": tipo})
     try:
-        con = _conexao_viva(host)
-        con.sock.settimeout(leitura_s)  # a conexão é a mesma para todas as funções, e cada chamada diz quanto espera
-        con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
-        resposta = con.getresponse()
-        dados = resposta.read()
-        if resposta.getheader("connection", "").lower() == "close":
-            con.close()
-    except Exception as erro:  # noqa: BLE001 - qualquer falha da rede vira o mesmo erro, e a conexão quebrada sai da reserva
-        antiga = _conexoes.pop(host, None)
-        if antiga is not None:
-            antiga.close()
+        with conexao(host) as con:
+            con.sock.settimeout(leitura_s)  # a reserva é a mesma para todas as funções, e cada chamada diz quanto espera
+            con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
+            resposta, dados = resposta_inteira(con)
+    except Exception as erro:  # noqa: BLE001 - qualquer falha da rede vira o mesmo erro
         raise NuvemErro(f"invocacao de {funcao} falhou: {type(erro).__name__}: {erro}") from None
     if resposta.status in (400, 401, 403):
         _leve_desligado = True  # a função não rodou (a recusa é da assinatura ou da permissão), então repetir pelo boto3 não duplica nada
         return None
     if resposta.status != (202 if tipo == "Event" else 200):
-        raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+        raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
     return dados, bool(resposta.getheader("x-amz-function-error"))
 
 
@@ -230,11 +267,11 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
     try:
         dados = json.loads(corpo) if corpo else None
     except json.JSONDecodeError:
-        raise NuvemErro(f"{funcao} devolveu algo que nao e JSON: {corpo[:200]!r}") from None
+        raise NuvemErro(f"{funcao} devolveu algo que nao e JSON: {para_o_log(repr(corpo[:2000]))[:200]}") from None
     if resposta.get("FunctionError"):
         tipo = dados.get("errorType") if isinstance(dados, dict) else None
         mensagem = dados.get("errorMessage") if isinstance(dados, dict) else dados
-        raise NuvemErro(f"{funcao} falhou: {tipo}: {str(mensagem)[:300]}")
+        raise NuvemErro(f"{funcao} falhou: {tipo}: {para_o_log(mensagem)[:300]}")
     return dados
 
 
@@ -265,7 +302,7 @@ def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = T
                 resposta = con.getresponse()
                 dados = resposta.read()
                 if resposta.status != 200 or resposta.getheader("x-amz-function-error"):
-                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
                 respostas.append(json.loads(dados))
             except NuvemErro as erro:
                 respostas.append(erro)
@@ -324,24 +361,19 @@ def _invocar_modelo_leve(modelo: str, corpo: bytes, ambiente: dict[str, str] | N
     cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, assinado, corpo,
                    dt.datetime.now(dt.timezone.utc), extras, servico="bedrock")
     try:
-        con = _conexao_viva(host)
-        con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
-        resposta = con.getresponse()
-        dados = resposta.read()
-        if resposta.getheader("connection", "").lower() == "close":
-            con.close()
-    except Exception as erro:  # noqa: BLE001 - qualquer falha da rede vira o mesmo erro, e a conexão quebrada sai da reserva
-        antiga = _conexoes.pop(host, None)
-        if antiga is not None:
-            antiga.close()
+        with conexao(host) as con:
+            con.sock.settimeout(TEMPO_LEITURA_S)
+            con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
+            resposta, dados = resposta_inteira(con)
+    except Exception as erro:  # noqa: BLE001 - qualquer falha da rede vira o mesmo erro
         raise NuvemErro(f"modelo {modelo} falhou: {type(erro).__name__}: {erro}") from None
     if resposta.status in (401, 403):
         _modelo_leve_desligado = True  # o modelo não rodou (a recusa é da assinatura ou da permissão): repetir pelo boto3 não cobra duas vezes
         return None
     if resposta.status == 429:
-        raise LimiteDoModelo(f"modelo {modelo} falhou: HTTP 429: {dados[:200]!r}")
+        raise LimiteDoModelo(f"modelo {modelo} falhou: HTTP 429: {para_o_log(repr(dados[:2000]))[:200]}")
     if resposta.status != 200:
-        raise NuvemErro(f"modelo {modelo} falhou: HTTP {resposta.status}: {dados[:200]!r}")
+        raise NuvemErro(f"modelo {modelo} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
     return dados
 
 
@@ -363,11 +395,11 @@ def invocar_modelo(modelo: str, pedido: dict, *, api: Any = None) -> dict:
         except Exception as erro:  # noqa: BLE001 - qualquer falha da AWS vira o mesmo erro
             codigo = str(((getattr(erro, "response", None) or {}).get("Error") or {}).get("Code", ""))
             classe = LimiteDoModelo if codigo in ("ThrottlingException", "TooManyRequestsException") else NuvemErro
-            raise classe(f"modelo {modelo} falhou: {type(erro).__name__}: {str(erro)[:300]}") from None
+            raise classe(f"modelo {modelo} falhou: {type(erro).__name__}: {para_o_log(erro)[:300]}") from None
     try:
         dados = json.loads(corpo)
     except json.JSONDecodeError:
-        raise NuvemErro(f"modelo {modelo} devolveu algo que nao e JSON: {corpo[:200]!r}") from None
+        raise NuvemErro(f"modelo {modelo} devolveu algo que nao e JSON: {para_o_log(repr(corpo[:2000]))[:200]}") from None
     if not isinstance(dados, dict):
         raise NuvemErro(f"modelo {modelo} devolveu {type(dados).__name__} em vez de um objeto")
     return dados

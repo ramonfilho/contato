@@ -57,6 +57,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -66,6 +67,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+from contato.porta_do_cpf import para_o_log
 
 def __getattr__(nome: str) -> Any:
     """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
@@ -188,14 +190,17 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
-        vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s."""
+        vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
+        que adiantar_a_busca devolveu para este mesmo objeto."""
         from contato import tela_compras_parecidas
-        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas,
-                                             vetor=(lambda _: (None, {})) if so_palavras else vetor_do_pedido,
-                                             secretaria=secretaria, forma=forma,
-                                             **({"prazo_s": tela_compras_parecidas.PRAZO_SO_PALAVRAS_S} if so_palavras else {}))
+        if so_palavras:
+            return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S)
+        adiantada = adiantada or adiantar_a_busca(objeto)
+        return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
+                                             secretaria=secretaria, forma=forma)
 
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
@@ -240,7 +245,7 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
             raise FonteIndisponivel(str(erro)) from None
         if not isinstance(dados, dict) or dados.get("ok") is not True:
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
-            raise FonteIndisponivel(f"{op} recusado: {str(motivo)[:200]}")
+            raise FonteIndisponivel(f"{op} recusado: {para_o_log(motivo)[:200]}")
         return dados.get("resultado")
     return Fonte(chamar, guardar_cascata_segundos)
 
@@ -566,7 +571,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
             try:
                 dados = fornecedores_na_tela.buscar_em_outros_orgaos(de_fora, emp)
             except nuvem.NuvemErro as erro:
-                raise FonteIndisponivel(f"contratos em outros orgaos: {str(erro)[:160]}") from None
+                raise FonteIndisponivel(f"contratos em outros orgaos: {para_o_log(erro)[:160]}") from None
             if consulta.get("pedaco") == "1":
                 return _resposta(200, fornecedores_na_tela.outros_orgaos(emp, dados))
             return _resposta(200, fornecedores_na_tela.pagina_da_empresa(base=base, cascata=cascata, emp=emp, dados=dados))
@@ -594,7 +599,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     try:
         todos = plano.itens(cascata["secretarias"])
     except Exception as erro:  # noqa: BLE001 - a fonte do plano caiu: a tela mostra que está abrindo, volta sozinha, e nada do erro vaza
-        print(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] plano anual indisponivel: {type(erro).__name__}"), file=sys.stderr, flush=True)
         p = parametros_do_painel(consulta, cascata)
         return _resposta(503, visual.painel(base=base, cascata=cascata, p=p, filtrados=[], pagina_itens=[], total_sem_filtro=0, total=0,
                                             r=exemplo.resumo([]), ano_sem_dados=False, erro=True))
@@ -873,13 +878,35 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
     from contato import vetor_de_sentido
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
+    inicio = time.perf_counter()
+    levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}  # noqa: E731
     try:
         vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
-        return vetor_de_sentido.para_base64(vetor), dict(gasto)
+        return vetor_de_sentido.para_base64(vetor), {**gasto, **levou()}
     except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
-        return None, {"erro": f"{type(erro).__name__}: {str(erro)[:200]}"}
+        return None, {"erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}", **levou()}
+
+
+def _aquecer_o_modelo() -> None:
+    """Lê a chave e abre as conexões do modelo que escolhe enquanto o vetor e o banco trabalham. É só adiantamento: se falhar, a pergunta faz isso na hora dela."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if parametro and nuvem.na_lambda():
+        try:
+            juiz.aquecer(parametro)
+        except (juiz.ErroDoJuiz, OSError) as erro:
+            print(para_o_log(f"[tela-do-piloto] aquecer o modelo: {type(erro).__name__}"), file=sys.stderr, flush=True)
+
+
+def adiantar_a_busca(objeto: str) -> Future:
+    """Começa a calcular o vetor do pedido e volta na hora. O resultado é o de vetor_do_pedido, para o tres_compras deste mesmo objeto."""
+    fila = ThreadPoolExecutor(2)
+    do_vetor = fila.submit(vetor_do_pedido, objeto)
+    fila.submit(_aquecer_o_modelo)
+    fila.shutdown(wait=False)
+    return do_vetor
 
 
 def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
@@ -901,7 +928,7 @@ def listar_tres(evento: dict, fonte: Fonte) -> dict:
         return {"ok": True, "op": op, "resultado": fonte.tres_compras(evento["usuario_id"], evento["tipo"], evento["objeto"],
                                                                       evento.get("secretaria"), evento.get("forma"))}
     except FonteIndisponivel as erro:
-        return {"ok": False, "op": op, "erro": str(erro)[:300]}
+        return {"ok": False, "op": op, "erro": para_o_log(erro)[:300]}
 
 
 def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, dict], Any] | None = None,
@@ -937,7 +964,7 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
     try:
         resposta = banco(funcao, {"op": "base_de_leitura.buscar", **argumentos, **({"candidatas_do_juiz": True} if com_juiz else {})})
     except nuvem.NuvemErro as erro:
-        return {"ok": False, "op": "base_de_leitura.buscar", "erro": f"NuvemErro: {str(erro)[:300]}"}
+        return {"ok": False, "op": "base_de_leitura.buscar", "erro": f"NuvemErro: {para_o_log(erro)[:300]}"}
     fim = time.perf_counter()
     if not (isinstance(resposta, dict) and resposta.get("ok") is True and isinstance(resposta.get("resultado"), dict)):
         return resposta
@@ -964,7 +991,7 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
         else:
             decisao = juiz.julgar(argumentos["objeto"], candidatas, juiz.chave_do_parametro(parametro))
     except juiz.ErroDoJuiz as erro:
-        resultado["juiz"] = {**bloco, **info, "erro": f"ErroDoJuiz: {str(erro)[:200]}",
+        resultado["juiz"] = {**bloco, **info, "erro": f"ErroDoJuiz: {para_o_log(erro)[:200]}",
                              "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
         return resposta
     info.update(decisao)
@@ -984,10 +1011,10 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
     try:
         segunda = banco(funcao, {"op": "base_de_leitura.buscar", **argumentos, "escolha_do_juiz": escolha or juiz.NENHUMA})
     except nuvem.NuvemErro as erro:
-        segunda = {"ok": False, "erro": f"NuvemErro: {str(erro)[:200]}"}
+        segunda = {"ok": False, "erro": f"NuvemErro: {para_o_log(erro)[:200]}"}
     if not (isinstance(segunda, dict) and segunda.get("ok") is True and isinstance(segunda.get("resultado"), dict)):
         erro = segunda.get("erro") if isinstance(segunda, dict) else type(segunda).__name__
-        resultado["juiz"] = {**bloco, **info, "erro": f"segunda chamada ao banco: {str(erro)[:200]}",
+        resultado["juiz"] = {**bloco, **info, "erro": f"segunda chamada ao banco: {para_o_log(erro)[:200]}",
                              "ms_total_da_tela": round((time.perf_counter() - inicio) * 1000, 1)}
         return resposta
     fim = time.perf_counter()
@@ -1042,5 +1069,5 @@ def handler(evento: object, contexto: object = None) -> dict:
     try:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
-        print(f"[tela-do-piloto] {str(erro)[:200]}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         return _resposta(503, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))

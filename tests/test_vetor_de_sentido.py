@@ -119,8 +119,7 @@ def test_o_vetor_vai_e_volta_em_base64_com_norma_1():
     volta = vs.de_base64(vs.para_base64(cru))
     assert len(volta) == vs.DIMENSOES and volta[0] == pytest.approx(0.6) and volta[1] == pytest.approx(0.8)
     assert len(base64.b64decode(vs.para_base64(cru))) == 3072
-    assert vs.cosseno(volta, volta) == pytest.approx(1.0, abs=1e-6)
-    assert vs.cosseno(vs.de_base64(vs.para_base64(_unitario((0, 1.0)))), vs.de_base64(vs.para_base64(_unitario((1, 1.0))))) == 0
+    assert sum(x * x for x in volta) == pytest.approx(1.0, abs=1e-6)
 
 
 @pytest.mark.parametrize("ruim", [None, 3, "nao e base64!", base64.b64encode(b"\0" * 400).decode(),
@@ -143,7 +142,7 @@ def test_calcular_manda_o_tipo_e_o_texto_limpo_a_funcao_do_modelo_e_estima_o_cus
     r = vs.calcular(["  frigobar   para   a sede  ", "outra coisa"], invocar=modelo)
     assert modelo.pedidos == [("carga-mapa-compras-sentido", {"op": "vetores", "tipo": "query",
                                                              "textos": ["frigobar para a sede", "outra coisa"]})]
-    assert r["custo_usd"] == pytest.approx(0.05 * 2.0 * 0.0000133334 + 0.0000002, abs=1e-9) and r["ms_do_modelo"] == 50.0
+    assert r["custo_usd"] == pytest.approx(0.05 * 2.5 * 0.0000133334 + 0.0000002, abs=1e-9) and r["ms_do_modelo"] == 50.0
     assert len(r["vetores"]) == 2 and vs.de_base64(r["vetores"][0])[0] == pytest.approx(1.0) and r["tipo"] == "query"
     vs.calcular(["cafe"], invocar=modelo, tipo=vs.TIPO_COMPRA)
     assert modelo.pedidos[-1][1]["tipo"] == "passage"
@@ -237,10 +236,12 @@ def test_a_funcao_do_banco_lista_o_que_falta_grava_e_esquece_o_vetor_de_objeto_q
     assert g == {"gravados": 1, "sem_compra": 1}
     r = compras_banco.executar(con, "vetor_de_sentido.pendentes", {"limite": 1})
     assert len(r["compras"]) == 1 and r["faltam"] == 2 and r["compras"][0]["chave_compra"] != base["cafe"]
-    assert set(vs.vetores_das_compras(con)) == {base["cafe"]}
+    todas = list(base.values())
+    guardado = vs.ler_vetores(con, todas)
+    assert set(guardado) == {base["cafe"]} and guardado[base["cafe"]].numeros[0] == 1.0
     with db.escrever(con):
         con.execute("UPDATE compra_publicada_do_orgao SET objeto = 'Aquisição de café em grão' WHERE chave_origem = %s", (base["cafe"],))
-    assert vs.vetores_das_compras(con) == {}  # o vetor guardado é do objeto antigo
+    assert vs.ler_vetores(con, todas) == {}  # o vetor guardado é do objeto antigo
     assert compras_banco.executar(con, "vetor_de_sentido.pendentes", {})["faltam"] == 3
 
 

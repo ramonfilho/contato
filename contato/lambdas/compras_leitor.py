@@ -26,6 +26,7 @@ from carga_mapa import rodada
 from contato import compras_leitor, config
 from contato.lambdas import EventoInvalido, falha, ok, operacao
 from contato.nova_tentativa import registro_na_captacao
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 NOME_DA_TRAVA = "leitor"
@@ -75,16 +76,16 @@ def handler(evento: object, contexto: object = None) -> dict:
             try:
                 pedir("trava_do_leitor.soltar", {"nome": NOME_DA_TRAVA, "dono": dono})
             except Exception as erro:  # noqa: BLE001 - a trava vence sozinha, e soltar não pode esconder o resultado
-                print(f"[compras-leitor] a trava nao foi solta ({type(erro).__name__}): vence sozinha", file=sys.stderr, flush=True)
+                print(para_o_log(f"[compras-leitor] a trava nao foi solta ({type(erro).__name__}): vence sozinha"), file=sys.stderr, flush=True)
         if not resultado["completo"]:
-            print(f"[compras-leitor] {op} ficou pela metade, faltam {len(resultado['pendentes'])}: a proxima chamada continua", file=sys.stderr, flush=True)
+            print(para_o_log(f"[compras-leitor] {op} ficou pela metade, faltam {len(resultado['pendentes'])}: a proxima chamada continua"), file=sys.stderr, flush=True)
             if op == "pagamentos.ler":
                 motivo = " | ".join(resultado["pendentes"])
-                print(f"[compras-leitor] pagamentos.ler, o que faltou: {motivo}", file=sys.stderr, flush=True)
+                print(para_o_log(f"[compras-leitor] pagamentos.ler, o que faltou: {motivo}"), file=sys.stderr, flush=True)
                 if "desde" not in argumentos or resultado.get("com_alarme"):
                     raise rodada.com_contagens(RuntimeError(f"a leitura dos pagamentos ficou pela metade ou recusou linha: {motivo}"), resultado)
-        return ok(op, resultado)
+        return ok(op, resposta_sem_cpf(resultado))
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)
-        print(f"[compras-leitor] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
+        print(para_o_log(f"[compras-leitor] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
         raise rodada.com_contagens(RuntimeError(resposta["erro"]), getattr(erro, "resultado_da_rodada", None)) from None
