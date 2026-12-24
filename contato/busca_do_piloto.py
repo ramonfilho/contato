@@ -209,15 +209,13 @@ def _numeros_em_duvida(conferencia: dict | None, texto: str | None, inicio: int,
     """Os números do documento em que as duas leituras discordam (23/12/2026, Decisão 190), cada um com a página, as duas leituras e o pedaço
     de texto em volta dele. Em numeros_em_duvida vão os das páginas que o trecho achado toca, e no_trecho diz se o número aparece nele. None
     quando nenhuma dessas páginas foi conferida. Em numeros_em_duvida_fora_do_trecho vão os das outras páginas do documento, e None quando o
-    documento nunca foi conferido. O CPF não sai: ele some das duas leituras e vira bolinhas no trecho, antes do corte (cpf_no_texto).
-    """
+    documento nunca foi conferido. O CPF não sai: com_trecho o tira das duas leituras e do trecho."""
     if conferencia is None or texto is None:
         return {"numeros_em_duvida": None, "numeros_em_duvida_fora_do_trecho": None}
     paginas = {p["pagina"] for p in conferencia["paginas_conferidas"] if p["inicio"] < fim and p["fim"] > inicio}
     perto, longe = [], []
-    for n in com_trecho(conferencia, cpf_com_bolinhas(texto)):   # as bolinhas guardam o tamanho do texto, e as posições continuam valendo
-        numero = {"pagina": n["pagina"], "primeira": sem_cpf(n["primeira"]), "segunda": sem_cpf(n["segunda"]),
-                  "trecho": n["trecho"] and cpf_com_bolinhas(n["trecho"])}   # o que só a segunda leitura achou traz o trecho dela, do banco
+    for n in com_trecho(conferencia, texto):
+        numero = {"pagina": n["pagina"], "primeira": n["primeira"], "segunda": n["segunda"], "trecho": n["trecho"]}
         if n["pagina"] in paginas:
             perto.append({**numero, "no_trecho": n["inicio"] is not None and n["inicio"] < fim and n["fim"] > inicio})
         else:
