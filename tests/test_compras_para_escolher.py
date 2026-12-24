@@ -493,6 +493,18 @@ def test_o_cartao_avisa_so_quando_o_sistema_sabe_que_a_compra_de_fora_nao_tem_o_
     assert site.enviar(pedaco, acao="escolher", escolha=c["chave"])["statusCode"] == 303
 
 
+def test_o_modelo_que_falha_na_busca_de_fora_mostra_as_3_da_busca_sem_aviso(compras, site, processo):
+    """O mesmo da Decisão 193 (23/12/2026, "193 Sim."): em vez de uma tela vazia, as 3 achadas sem o modelo, sem aviso nenhum."""
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
+    primeiras = [{**c, "escolhida_pelo_juiz": False} for c in DE_FORA["resultado"]["compras"]]
+    site.resposta = {"ok": True, "resultado": {"situacao": "juiz_falhou", "motivo": "max_tokens", "compras": [], "primeiras_da_busca": primeiras}}
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert _mostradas(pedaco) == [c["chave"] for c in primeiras] and _marcada(pedaco) == [] and len(site.adiantados) == 1
+    assert "Compras parecidas de outros órgãos" in pedaco and "br-message" not in pedaco and "de novo" not in pedaco
+    assert "Procurar em outros órgãos" not in pedaco and site.enviar(pedaco, acao="escolher", escolha=primeiras[0]["chave"])["statusCode"] == 303
+
+
 def test_quando_o_modelo_recusa_as_de_fora_elas_aparecem_como_so_as_mais_proximas(con, compras, site, processo):
     """Decisão 147: as 3 primeiras da busca aparecem com o aviso, e nenhuma vem selecionada."""
     site.ligar_a_busca_de_fora()

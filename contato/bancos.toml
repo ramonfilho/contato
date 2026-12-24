@@ -192,7 +192,7 @@ antes_do_mapa = true
 [[tabela]]
 banco = "contato-venda"
 nome = "termo_do_contrato"
-para_que = "Os aditivos e as rescisões de contrato, de qualquer fonte."
+para_que = "Os aditivos, as rescisões e as apostilas de contrato, de qualquer fonte."
 grava = ["captacao"]
 le = ["captacao"]
 codigo = ["contato/termo_do_contrato.py"]
@@ -305,10 +305,10 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "identidade_do_banco_e_ponto_de_parada_de_cada_fonte"
-para_que = "A instância dona do banco."
+para_que = "A instância dona do banco, e a hora da última cópia boa dos contratos, que a aba de fornecedores mostra."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/db.py"]
+codigo = ["contato/db.py", "contato/compras_contratos.py"]
 por_que_nova = "Cada banco guarda a ficha dele. É a mesma tabela nos dois bancos, com dados separados."
 antes_do_mapa = true
 

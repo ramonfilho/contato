@@ -122,9 +122,9 @@ resource "aws_lambda_function" "laco" {
       CARGA_FUNCAO_BANCO = var.funcao_banco
       # Liga a tabela publicacao, o registro de leitura e a releitura dos dias incompletos (migração 0006 do contato).
       CARGA_GRAVA_PUBLICACAO = var.grava_publicacao ? "1" : "0"
-      # Liga a leitura da lista de contratos (migração 0007 do contato). Só vale com a chave de cima ligada. Com o robô
-      # de histórico ligado (historico.tf), só ele lê contrato, e o laço fica com as compras.
-      CARGA_GRAVA_CONTRATOS = var.grava_contratos && !var.historico_contratos_ligado ? "1" : "0"
+      # Liga a leitura da lista de contratos (migração 0007 do contato). Só vale com a chave de cima ligada. Desde
+      # 23/12/2026 o laço é o único leitor diário dos contratos: o robô de histórico (historico.tf) ficou sem relógio.
+      CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"
       # Liga a marca de produto na gravação da publicação (migração 0008 do contato). Desligada, a publicação entra sem marca.
       CARGA_GRAVA_MARCA = var.grava_marca ? "1" : "0"
       # O intervalo do relógio, em segundos, que a rodada grava na vez do Portal (vez.py). O leitor lento dos contratos

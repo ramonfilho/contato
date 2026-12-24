@@ -175,7 +175,7 @@ def test_o_terraform_leva_a_chave_dos_contratos_e_ela_esta_ligada():
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
     # com o robô de histórico ligado, só ele lê contrato, e a chave do laço fica em 0
     # com ele desligado (11/12/2026), a chave do laço volta a 1
-    assert 'CARGA_GRAVA_CONTRATOS = var.grava_contratos && !var.historico_contratos_ligado ? "1" : "0"' in laco_tf
+    assert 'CARGA_GRAVA_CONTRATOS = var.grava_contratos ? "1" : "0"' in laco_tf
     # a chave entra só na função do laço, porque a reserva diária não lê contrato
     assert laco_tf.count("CARGA_GRAVA_CONTRATOS") == 1
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
@@ -486,7 +486,7 @@ def test_com_o_robo_ligado_o_leitor_e_o_robo_nao_disputam_cursor(tmp_path):
     assert armazem.ler(CHAVE_CONTRATOS) is not None
 
 
-def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_desligar():
+def test_o_robo_de_historico_existe_sem_relogio_e_o_laco_le_os_contratos():
     terraform = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
     historico_tf = (terraform / "historico.tf").read_text(encoding="utf-8")
     funcao = re.search(r'resource "aws_lambda_function" "historico" \{(.+?)\n\}', historico_tf, re.DOTALL).group(1)
@@ -494,16 +494,13 @@ def test_o_terraform_cria_o_robo_de_historico_com_relogio_proprio_e_chave_para_d
     assert "image_uri     = var.imagem_laco_uri" in funcao  # a mesma imagem do leitor
     assert "CARGA_PAGINAS_CONTRATOS = tostring(var.paginas_historico_contratos)" in funcao
     assert "CARGA_GRAVA_CONTRATOS" not in funcao  # o robô lê contrato pela entrada dele, sem a chave do laço
-    relogio = re.search(r'resource "aws_scheduler_schedule" "historico" \{(.+?)\n\}', historico_tf, re.DOTALL).group(1)
-    assert 'schedule_expression = "rate(15 minutes)"' in relogio and "maximum_retry_attempts = 0" in relogio
-    assert 'state               = local.historico_ligado ? "ENABLED" : "DISABLED"' in relogio
-    assert "historico_ligado = var.historico_contratos_ligado" in historico_tf
+    # a carga dos 12 meses fechou em 10/12/2026: o relógio saiu em 23/12/2026, com a variável que tirava os contratos do laço
+    assert "aws_scheduler_schedule" not in historico_tf
+    assert not [tf.name for tf in terraform.glob("*.tf") if "historico_contratos_ligado" in tf.read_text(encoding="utf-8")]
     variaveis = (terraform / "variables.tf").read_text(encoding="utf-8")
-    # a carga dos 12 meses fechou em 10/12/2026: o relógio do robô fica parado, e o laço volta a ler os contratos do dia
-    assert re.search(r'variable "historico_contratos_ligado" \{[^}]*default\s*=\s*false', variaveis, re.DOTALL)
     assert re.search(r'variable "paginas_historico_contratos" \{[^}]*default\s*=\s*40\b', variaveis, re.DOTALL)
     assert laco.MARGEM_HISTORICO_MS == 90_000  # a rodada de 900 s para de pedir página 90 s antes do fim
-    # a rodada que falha não é repetida pela Lambda, e o papel do relógio chama a função do robô
+    # a rodada que falha não é repetida pela Lambda
     laco_tf = (terraform / "laco.tf").read_text(encoding="utf-8")
     assert re.search(r"historico\s+= aws_lambda_function\.historico\[0\]\.function_name", laco_tf)
 

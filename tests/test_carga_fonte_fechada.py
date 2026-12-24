@@ -671,28 +671,29 @@ def test_o_relogio_chama_a_lambda_banco_e_o_papel_do_relogio_pode_chamar_a_funca
     assert 'var.funcao_banco == "" ? [] : [local.arn_da_funcao_banco]' in politica
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
     for nome, padrao in (("comparacao_tce_mg_ligada", "true"),
-                         ("ritmo_comparacao_tce_mg", '"cron(14/15 0-5,7-23 * * ? *)"'),
-                         ("limite_comparacao_tce_mg", "200"), ("hora_fontes_fechadas_utc", "0"),
+                         ("ritmo_comparacao_tce_mg", '"cron(44 23 * * ? *)"'),
+                         ("limite_comparacao_tce_mg", "500"), ("hora_fontes_fechadas_utc", "0"),
                          ("teto_fontes_fechadas_horas", "3")):
         bloco = _bloco(variaveis, f'variable "{nome}"')
         assert re.search(r"default\s*=\s*" + re.escape(padrao) + r"[ \t]*(\n|$)", bloco), nome
-    assert 200 <= tce_mg.MAXIMO_DA_COMPARACAO  # o limite do relógio cabe na operação
+    assert 500 <= tce_mg.MAXIMO_DA_COMPARACAO  # o limite do relógio cabe na operação
 
 
-def test_o_horario_do_relogio_da_comparacao_nao_bate_com_o_fluxo_diario_com_o_leitor_nem_com_a_leitura_do_modelo():
-    """Ligado desde 15/12/2026. O leitor de 15 minutos começa aos 08, 23, 38 e 53 minutos e a comparação não roda nos
+def test_a_comparacao_roda_uma_vez_por_noite_antes_da_copia_e_longe_do_leitor_e_da_leitura_do_modelo():
+    """Uma vez por noite desde 23/12/2026, antes da cópia do piloto, que copia as ligações. O leitor de 15 minutos começa aos 08, 23, 38 e 53 minutos e a comparação não roda nos
     PAUSA_NA_COLETA_S segundos dele. A leitura do modelo começa perto do minuto 05 e para no teto da função dela."""
     variaveis = (PASTA / "terraform" / "variables.tf").read_text(encoding="utf-8")
-    horario = re.search(r'default\s*=\s*"cron\((\d+)/(\d+) 0-5,7-23 \* \* \? \*\)"',
-                        _bloco(variaveis, 'variable "ritmo_comparacao_tce_mg"'))  # a hora 6 fica fora: o fluxo das 06:00
-    minutos = list(range(int(horario.group(1)), 60, int(horario.group(2))))
-    assert minutos == [14, 29, 44, 59]
+    uma_vez = r'default\s*=\s*"cron\((\d+) (\d+) \* \* \? \*\)"'
+    minuto, hora = map(int, re.search(uma_vez, _bloco(variaveis, 'variable "ritmo_comparacao_tce_mg"')).groups())
+    funcoes = (PASTA / "terraform" / "compras_funcoes.tf").read_text(encoding="utf-8")
+    da_copia = re.search(uma_vez, _bloco(funcoes, 'variable "horario_rotinas_compras"'))
+    assert hora == int(da_copia.group(2)) and 1 <= int(da_copia.group(1)) - minuto <= 15  # a função do banco tem 15 s
     ocupados = {minuto for comeco in (8, 23, 38, 53)
                 for minuto in range(comeco, comeco + tce_mg.PAUSA_NA_COLETA_S // 60 + 1)}
     leitura = (PASTA / "terraform" / "leitura_do_modelo.tf").read_text(encoding="utf-8")
     teto_s = int(re.search(r"^\s*timeout\s*=\s*(\d+)", leitura, re.MULTILINE).group(1))
     ocupados |= set(range(5, 5 + teto_s // 60 + 1))
-    assert not ocupados & set(minutos)
+    assert minuto not in ocupados
     utc = re.search(r"default\s*=\s*(\d+)", _bloco(variaveis, 'variable "hora_diaria_utc"')).group(1)
     assert int(utc) - 3 == 6  # o fluxo diário continua às 06:00 de Brasília
 

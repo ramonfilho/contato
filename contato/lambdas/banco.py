@@ -170,11 +170,12 @@ As operações (a 55 é a mais nova):
    (contato/contrato_entre_fontes.py, contar). A leitura anda pela chave primária, em lotes de limite linhas (5.000
    quando não vem), e a resposta traz `proxima`, que volta no depois_de do pedido seguinte e é nula no fim. Quem pede
    soma as fatias (contato/contagem_em_fatias.py). É a prova de que os contratos de uma fonte chegaram à tabela comum.
-44- termos_do_contrato.gravar: {"termos": [...]}, até 500. Grava ou troca os aditivos e as rescisões de contrato de
-   qualquer fonte na tabela termo_do_contrato (migração 0024), com a fonte na linha, e na mesma transação liga cada
-   termo ao contrato dele que já está na publicacao: o fim pelos aditivos (a maior data), a contagem de aditivos, se
+44- termos_do_contrato.gravar: {"termos": [...], "so_o_que_mudou": bool (opcional)}, até 500. Grava ou troca os
+   aditivos, as rescisões e as apostilas de contrato de qualquer fonte na tabela termo_do_contrato (migrações 0024 e
+   0033), com a fonte na linha. A apostila não mexe no contrato. Na mesma transação liga cada aditivo e cada rescisão ao contrato dele que já está na publicacao: o fim pelos aditivos (a maior data), a contagem de aditivos, se
    foi rescindido e a data da rescisão, com os termos de todos os anos (contato/termo_do_contrato.py, gravar). O termo
-   sem contrato na base fica gravado. O resultado é {"gravados": n, "aditivos": a, "rescisoes": r, "com_data": d,
+   sem contrato na base fica gravado. Com so_o_que_mudou, o termo igual ao da tabela não é gravado e conta em iguais. O
+   resultado é {"gravados": n, "iguais": i, "aditivos": a, "rescisoes": r, "apostilas": p, "com_data": d,
    "sem_contrato_na_hora": s, "contratos_ligados": c, "linhas_de_aditivo_encerradas": e}. O termo que muda de contrato
    refaz os dois, e a linha que só existia por causa dele (operação 48) e ficou sem termo é encerrada, sem ser apagada.
 45- termos_do_contrato.contar: {"fonte": texto, "data_nova_depois_de": data, "depois_de": posição, "limite": n}, os
@@ -552,9 +553,11 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("contratos_do_tribunal.levar_para_a_tabela_comum recebe so depois_de e limite")
         return tce_mg.levar_para_a_tabela_comum(con, argumentos.get("depois_de"), argumentos.get("limite"))
     if op == "termos_do_contrato.gravar":
-        if set(argumentos) != {"termos"}:
-            raise EventoInvalido("termos_do_contrato.gravar recebe so o campo termos")
-        return termo_do_contrato.gravar(con, argumentos["termos"])
+        if "termos" not in argumentos or not set(argumentos) <= {"termos", "so_o_que_mudou"}:
+            raise EventoInvalido("termos_do_contrato.gravar recebe o campo termos e, se quiser, so_o_que_mudou")
+        if not isinstance(argumentos.get("so_o_que_mudou", False), bool):
+            raise EventoInvalido("so_o_que_mudou tem de ser verdadeiro ou falso")
+        return termo_do_contrato.gravar(con, argumentos["termos"], argumentos.get("so_o_que_mudou", False))
     if op == "termos_do_contrato.gravar_contratos_sem_o_original":
         if set(argumentos) != {"contratos"}:
             raise EventoInvalido("termos_do_contrato.gravar_contratos_sem_o_original recebe so o campo contratos")

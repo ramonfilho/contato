@@ -82,6 +82,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db, vetor_de_sentido
+from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
 from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
 
@@ -389,7 +390,7 @@ def _escolher(con: db.Conexao, candidatas: list[dict[str, Any]], tipo: str,
         compras_da_resposta.append({
             "chave_compra": compra["chave_compra"], "numero_da_compra": _numero(compra), "orgao": compra["orgao"],
             "cnpj_orgao": compra["cnpj_orgao"], "unidade": compra["unidade"], "esfera": compra["esfera"], "origem": compra["origem"],
-            "municipio": compra["municipio"], "uf": compra["uf"], "objeto": compra["objeto"],
+            "municipio": compra["municipio"], "uf": compra["uf"], "objeto": sem_cpf(compra["objeto"]),
             "semelhanca": round(compra["semelhanca"], CASAS), "sentido": _arredonda(compra.get("sentido")),
             "tem_documento_do_tipo": bool(partes), "partes_do_tipo": len(partes),
             **resumo.get(compra["chave_compra"], {"tipos_seguros": [], "partes_duvidosas_do_tipo": 0, "partes_fora_por_duvida": 0}),
@@ -514,7 +515,7 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
                 escolhidas.append(compra)
                 chaves.add(compra["chave_compra"])
         escolhidas = sorted(escolhidas, key=lambda c: (c["sentido"] is None, -(c["sentido"] or 0.0), -c["semelhanca"], c["chave_compra"]))
-    return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": " ".join((c["objeto"] or "").split())[:CORTE_DO_OBJETO_DO_JUIZ],
+    return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": sem_cpf(" ".join((c["objeto"] or "").split()))[:CORTE_DO_OBJETO_DO_JUIZ],
              "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c.get("sentido")),
              "linhas_da_mesma_compra": linhas[_mesma_compra(c)]} for i, c in enumerate(escolhidas, 1)]
 

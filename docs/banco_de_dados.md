@@ -685,29 +685,30 @@ SELECT a.fonte, a.chave_origem, a.vigencia_fim, b.fonte AS outra_fonte, b.chave_
 
 ### `termo_do_contrato`
 
-**O que guarda:** o aditivo e a rescisão de contrato de qualquer fonte, uma linha por termo, com a fonte na linha. Nasceu na migração 0024, em 15/12/2026, com a decisão do Ramon do mesmo dia: "O aditivo de qualquer fonte mora num lugar só, também com a fonte na linha." A rescisão entrou no mesmo lugar ("5- Entra."), com o contrato rescindido valendo como encerrado na data da rescisão.
+**O que guarda:** o aditivo, a rescisão e, desde a migração 0033 (23/12/2026), a apostila de contrato de qualquer fonte, uma linha por termo, com a fonte na linha. A apostila é o registro simples, sem aditivo, que o órgão usa para o reajuste previsto no contrato e para o empenho. Nasceu na migração 0024, em 15/12/2026, com a decisão do Ramon do mesmo dia: "O aditivo de qualquer fonte mora num lugar só, também com a fonte na linha." A rescisão entrou no mesmo lugar ("5- Entra."), com o contrato rescindido valendo como encerrado na data da rescisão.
 
 - **Chave:** `fonte`, `tipo` e `chave_origem` (PK). Gravar de novo o mesmo termo troca a linha.
 - **Sem chave estrangeira, de propósito:** o termo liga ao contrato por valor (`fonte` e `chave_origem_do_contrato` contra `fonte` e `chave_origem` da `publicacao`), e entra antes de o contrato chegar. O termo sem contrato fica guardado e é ligado quando o contrato chega.
-- **A ligação:** a cada gravação, `contato/termo_do_contrato.py` (`ligar`) refaz na `publicacao` o fim pelos aditivos, a contagem de aditivos, se foi rescindido e a data da rescisão, com os termos de todos os anos. A data que vale entre vários aditivos é a maior (`DATA_QUE_VALE_ENTRE_OS_ADITIVOS`), e a data fica como veio, sem teto.
+- **A ligação:** a cada gravação, `contato/termo_do_contrato.py` (`ligar`) refaz na `publicacao` o fim pelos aditivos, a contagem de aditivos, se foi rescindido e a data da rescisão, com os termos de todos os anos. A data que vale entre vários aditivos é a maior (`DATA_QUE_VALE_ENTRE_OS_ADITIVOS`), e a data fica como veio, sem teto. A apostila não entra nessa conta (`TIPOS_QUE_MUDAM_O_CONTRATO`): ela nunca escreve na `publicacao`, nem no contrato que só tem apostila.
 - **Escreve:** o leitor de cada fonte, pela operação `termos_do_contrato.gravar` da Lambda banco (hoje o leitor de tribunal, `contato/tce_mg.py`). **Lê:** as contagens `termos_do_contrato.contar` e `contratos_do_tribunal.contar_termos`, e, desde 16/12/2026, a operação `termos_do_contrato.gravar_contratos_sem_o_original`, que decide pelos termos já gravados se o contrato que só veio em aditivo conta.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
 |---|---|---|---|---|
 | `fonte` | TEXT | A fonte que entregou o termo, como na coluna `fonte` da `publicacao` | `tce_mg` | obrigatório |
-| `tipo` | TEXT | O que o termo é | `aditivo` | `aditivo` ou `rescisao` |
+| `tipo` | TEXT | O que o termo é | `aditivo` | `aditivo`, `rescisao` ou `apostila` |
 | `chave_origem` | TEXT | A chave do termo dentro da fonte | `8152452` | obrigatório |
 | `chave_origem_do_contrato` | TEXT | A chave do contrato dentro da fonte, a `chave_origem` dele na `publicacao` | `4026477` | obrigatório, com ou sem linha na `publicacao` |
 | `numero` | TEXT | O número que o órgão deu ao termo | `1` | texto ou nulo |
 | `tipo_na_fonte` | TEXT | O tipo do termo nas palavras da fonte | `7 - ALTERAÇÃO DE PRAZO DE VIGENCIA` | texto ou nulo |
 | `alteracao_de_valor` | TEXT | O que o termo fez com o valor, nas palavras da fonte | `1 - ACRESCIMO DE VALOR` | texto ou nulo |
 | `valor` | DOUBLE PRECISION | O valor do termo | `10239.43` | número sem sinal ou nulo |
-| `assinado_em` | TEXT | A data da assinatura do termo | `2026-10-09` | data ou nulo |
+| `assinado_em` | TEXT | A data da assinatura do termo, e na apostila a data do registro | `2026-10-09` | data ou nulo |
 | `novo_fim_da_vigencia` | TEXT | A data nova de fim que o aditivo dá ao contrato, como veio da fonte | `2027-12-31` | data, só no aditivo, ou nulo no aditivo que não muda o prazo |
 | `rescindido_em` | TEXT | A data da rescisão | `2026-09-15` | data, só na rescisão, ou nulo |
 | `ano_do_arquivo` | INTEGER | O ano do arquivo em que a fonte entregou o termo | `2026` | de 2000 a 2100, ou nulo na fonte que não entrega por ano |
 | `lido_em` | TEXT | Quando o termo foi gravado pela primeira vez | `2026-12-15T10:00:00-03:00` | data e hora, obrigatório |
 | `atualizado_em` | TEXT | Quando o termo foi gravado pela última vez | `2026-12-15T10:00:00-03:00` | data e hora, obrigatório |
+| `descricao` | TEXT | O texto livre do termo, como veio da fonte. Hoje só a apostila o traz | `REAJUSTE DE PREÇOS` | texto ou nulo |
 
 ```sql
 -- Os termos de um contrato, de todos os anos, ao lado do que a ligação escreveu na publicacao.
@@ -716,6 +717,13 @@ SELECT t.tipo, t.chave_origem, t.ano_do_arquivo, t.novo_fim_da_vigencia, t.resci
   FROM termo_do_contrato t
   LEFT JOIN publicacao p ON p.fonte = t.fonte AND p.chave_origem = t.chave_origem_do_contrato
  WHERE t.fonte = 'tce_mg' AND t.chave_origem_do_contrato = '4026477';
+
+-- A data do último reajuste de cada contrato. No arquivo do Tribunal de Contas de Minas o tipo que começa com "1 - " é o
+-- do reajuste, nos dois nomes que ele tem (o da Lei 8.666 e o da Lei 14.133). O empenho e os outros tipos ficam fora.
+SELECT chave_origem_do_contrato, MAX(assinado_em) AS ultimo_reajuste
+  FROM termo_do_contrato
+ WHERE fonte = 'tce_mg' AND tipo = 'apostila' AND tipo_na_fonte LIKE '1 - %'
+ GROUP BY chave_origem_do_contrato;
 ```
 
 ### `palavras_da_publicacao`

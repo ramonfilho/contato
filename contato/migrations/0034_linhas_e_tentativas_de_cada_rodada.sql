@@ -1,4 +1,4 @@
--- Migração de número provisório (23/12/2026: 0033 é o próximo livre na main, e a 0033 e a 0034 têm dono em pacotes abertos, então
+-- Migração de número provisório (23/12/2026: 0034 é o próximo livre na main, e está reservado para a aba de fornecedores, então
 -- quem monta o lote renumera). A linha de cada rodada de programa ganha as contagens e as tentativas (item 0.1.18).
 --
 -- O problema: a tabela já guarda começo, fim, estado e erro de cada rodada, mas só dos programas que rodam em contêiner. As funções da

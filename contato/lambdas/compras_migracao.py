@@ -34,6 +34,7 @@ from pathlib import Path
 from psycopg import sql
 
 from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento, regra_no_texto_completado, resumo_e_artigo_das_decisoes, rotulos_das_decisoes
+from contato.conexao_da_funcao import OCIOSA_NO_BANCO_S
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
 INSTANCIA = "compras"
@@ -42,6 +43,9 @@ CAMPOS_DO_USUARIO = {"prefeitura", "email", "nome", "papel", "secretaria", "senh
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 PAPEL_RESTRITO = "compras_app"
 PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado pela migracao 0004
+# O teto fica em 10 (conta de 23/12/2026). O db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
+# Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Um teto maior também não atende
+# mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
 TETO_DE_CONEXOES = 10
 
 
@@ -78,6 +82,8 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
     verbo = "ALTER" if existe else "CREATE"
     con.execute(sql.SQL("{} ROLE {} LOGIN PASSWORD {} CONNECTION LIMIT {}").format(
         sql.SQL(verbo), nome, sql.Literal(senha), sql.Literal(TETO_DE_CONEXOES)))
+    # a cópia da função que a AWS congelou não fecha a conexão dela: o banco derruba a que passa deste tempo parada
+    con.execute(sql.SQL("ALTER ROLE {} SET idle_session_timeout = {}").format(nome, sql.Literal(f"{OCIOSA_NO_BANCO_S}s")))
     con.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, nome))
     con.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA {} TO {}").format(schema, nome))
     con.execute(sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}").format(schema, nome))
@@ -91,7 +97,7 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))
     return [
-        f"usuario {papel} com senha da variavel e teto de {TETO_DE_CONEXOES} conexoes",
+        f"usuario {papel} com senha da variavel e teto de {TETO_DE_CONEXOES} conexoes, e a parada cai em {OCIOSA_NO_BANCO_S} s",
         f"USAGE no esquema {esquema}",
         f"SELECT, INSERT, UPDATE nas tabelas de {esquema}, as de hoje e as que o dono criar",
         f"USAGE e SELECT nas sequencias de {esquema}",

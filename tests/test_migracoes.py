@@ -1081,7 +1081,8 @@ def test_migracao_0024_vai_e_volta_e_a_tabela_dos_termos_nasce_vazia_e_a_publica
             [*colunas[1], "unidade_codigo", "unidade"], colunas[2])
         assert db.colunas(con, TABELA_DA_0024) == [
             "fonte", "tipo", "chave_origem", "chave_origem_do_contrato", "numero", "tipo_na_fonte", "alteracao_de_valor",
-            "valor", "assinado_em", "novo_fim_da_vigencia", "rescindido_em", "ano_do_arquivo", "lido_em", "atualizado_em"]
+            "valor", "assinado_em", "novo_fim_da_vigencia", "rescindido_em", "ano_do_arquivo", "lido_em", "atualizado_em",
+            "descricao"]  # a 0033 veio junto e pôs a descricao no fim
         assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0024}").fetchone()[0] == 0
         assert con.execute("SELECT rescindido_em FROM publicacao WHERE chave_origem = '9000001'").fetchone()[0] is None
         nova = (f"INSERT INTO {TABELA_DA_0024} (fonte, tipo, chave_origem, chave_origem_do_contrato, novo_fim_da_vigencia, "
@@ -1092,7 +1093,7 @@ def test_migracao_0024_vai_e_volta_e_a_tabela_dos_termos_nasce_vazia_e_a_publica
             con.execute(nova, ("fonte_a", "rescisao", "1", "9000001", None, "2026-09-15", hora, hora))  # a mesma chave, outro tipo
             con.execute(nova, ("fonte_b", "aditivo", "1", "9000001", "2027-01-31", None, hora, hora))   # a mesma chave, outra fonte
         for linha in (("fonte_a", "aditivo", "1", "9000001", None, None, hora, hora),             # a mesma chave duas vezes
-                      ("fonte_a", "apostila", "3", "9000001", None, None, hora, hora),            # tipo fora da lista
+                      ("fonte_a", "outro", "3", "9000001", None, None, hora, hora),               # tipo fora da lista
                       ("fonte_a", "aditivo", "4", "", None, None, hora, hora),                    # sem a chave do contrato
                       ("fonte_a", "aditivo", "5", "9000001", None, "2026-09-15", hora, hora),     # data de rescisão no aditivo
                       ("fonte_a", "rescisao", "6", "9000001", "2027-01-31", None, hora, hora),    # data nova na rescisão
@@ -1210,3 +1211,29 @@ def test_migracao_0032_grava_no_banco_o_registro_das_consultas_lentas(banco_url)
     with psycopg.connect(banco_url) as nova:
         assert nova.execute("SHOW log_min_duration_statement").fetchone()[0] == "1s"
         assert nova.execute("SHOW log_lock_waits").fetchone()[0] == "on"
+
+
+def test_migracao_0033_aceita_a_apostila_e_a_volta_so_apaga_as_apostilas(banco_url):
+    """A 0033 alarga a regra do tipo de termo_do_contrato e cria a descricao. A volta tira as apostilas e a coluna, deixa o
+    aditivo como estava, e a ida de novo passa."""
+    ida = db.PASTA_MIGRACOES / "0033_apostila_como_terceiro_tipo_de_termo.sql"
+    con = db.conectar("venda", banco_url)
+    grava = ("INSERT INTO termo_do_contrato (fonte, tipo, chave_origem, chave_origem_do_contrato, lido_em, atualizado_em) "
+             "VALUES ('tce_mg', %s, '1', '10', %s, %s)")
+    hora = "2026-12-23T13:00:00-03:00"
+    try:
+        with db.escrever(con):
+            con.execute(grava, ("aditivo", hora, hora))
+            con.execute(grava, ("apostila", hora, hora))
+        with pytest.raises(psycopg.errors.CheckViolation), db.escrever(con):
+            con.execute(grava, ("outro", hora, hora))
+        _roda_o_arquivo(con, ida.parent / "volta" / ida.name)
+        assert [linha[0] for linha in con.execute("SELECT tipo FROM termo_do_contrato")] == ["aditivo"]
+        with pytest.raises(psycopg.errors.CheckViolation), db.escrever(con):
+            con.execute(grava, ("apostila", hora, hora))
+        _roda_o_arquivo(con, ida)
+        with db.escrever(con):
+            con.execute(grava, ("apostila", hora, hora))
+        assert {linha[0] for linha in con.execute("SELECT descricao FROM termo_do_contrato")} == {None}
+    finally:
+        con.close()
