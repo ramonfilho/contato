@@ -20,8 +20,8 @@
      cópia acordada. Na cópia que nasce, abrir a conexão e ler as compras caiu de 60 para 22 ms.
   10. **Aviso:** nenhum agendamento novo. O relógio do toque já está na conferência das 12:10, e os 5 toques recusados pela AWS terminam em erro e acendem o
      alarme que a função já tem.
-- Custo a mais: US$ 0,58 por mês pelas cópias e uns US$ 0,17 pela memória maior no uso de rotina, menos US$ 0,29 porque o toque do vetor segura a metade do
-  tempo. A conta está em `custo_por_mes`, com teste.
+- Custo a mais, por mês: US$ 0,65 pelas cópias e por quem as toca e uns US$ 0,17 pela memória maior no uso de rotina, menos US$ 0,29 porque o toque do
+  vetor segura a metade do tempo. Dá perto de US$ 0,53. A conta das cópias está em `custo_por_mes`, com teste.
 - O que só acontece de vez em quando: 1 página em cada 480 cai no 0,08 s em que as 5 cópias estão ocupadas com o toque e espera uma cópia nascer.
 - Está por cima do 403 (0b895fe), porque a numeração das migrações não aceita salto. `git diff 0b895fe` mostra só o que é deste pacote.
 - Nos arquivos que os dois pacotes mudam, são deste: em `contato/tela_do_piloto.py`, o toque, `_compras_parecidas`, o `molde` em `_processos` e o `lista=1` em

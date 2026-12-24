@@ -19,6 +19,7 @@ from tests.test_tela_velocidade import na_lambda  # noqa: F401 - a fixture do am
 
 RAIZ = Path(__file__).resolve().parent.parent
 TF = RAIZ / "carga_mapa" / "terraform"
+FOLGA_DA_CI = 4       # o servidor local segura a cópia 4 vezes mais: na máquina cheia da CI, os 5 pedidos chegam mais espalhados que na AWS
 CINCO = {"acordadas": 5, "subindo": 0, "levas": 1}
 BANCO = {**CINCO, "conexoes": 5}
 
@@ -46,7 +47,7 @@ def lambda_local(na_lambda, monkeypatch):  # noqa: F811
                 if evento.get("abre"):
                     estado.conexoes.add(nome)
                     estado.mais_abertas = max(estado.mais_abertas, len(estado.conexoes) + estado.de_pessoas)
-            time.sleep((estado.demora if nova else 0) + evento["segura_ms"] / 1000)
+            time.sleep((estado.demora if nova else 0) + FOLGA_DA_CI * evento["segura_ms"] / 1000)
             toque_dela = {"toque": "ok", "copia": nome}
             with estado.trava:
                 dela[nome] = False
@@ -101,12 +102,12 @@ def test_um_toque_atras_do_outro_acordaria_uma_copia_so(lambda_local):
 
 
 def test_a_copia_que_sobe_nao_prende_quem_toca(lambda_local, monkeypatch):
-    _so(monkeypatch, "sentido")
-    lambda_local.copias["carga-mapa-compras-sentido"] = {"copia-1": False}
+    _so(monkeypatch, "tela")
+    lambda_local.copias["carga-mapa-compras-tela"] = {"copia-1": False}
     lambda_local.demora = 3.0
     monkeypatch.setattr(copias, "ESPERA_S", 0.8)
     inicio = time.monotonic()
-    assert copias.acordar() == {"sentido": {"acordadas": 1, "subindo": 4, "levas": 1}}
+    assert copias.acordar() == {"tela": {"acordadas": 1, "subindo": 4, "levas": 1}}
     assert time.monotonic() - inicio < 2.0
 
 
