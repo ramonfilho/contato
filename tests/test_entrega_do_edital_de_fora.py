@@ -182,7 +182,7 @@ def test_o_modelo_que_falha_nao_esconde_as_3_da_busca():
     assert "primeiras_da_busca" not in pedir()
 
 
-def test_o_modelo_le_10_e_so_com_a_chave_ligada_le_20(monkeypatch):
+def test_o_modelo_le_20_no_ar_e_10_com_a_chave_desligada(monkeypatch):
     trinta = [compra(n) for n in range(1, 31)]
     lidas = lambda: len(pedir(compras=trinta, prova=True)["prova"]["primeiras"])  # noqa: E731
     assert lidas() == 10
@@ -193,8 +193,22 @@ def test_o_modelo_le_10_e_so_com_a_chave_ligada_le_20(monkeypatch):
     assert numero_de(pedir(compras=trinta, julgar=julgar)["compras"][0]) == 20 and len(julgar.viu) == 20
     raiz = Path(entrega.__file__).resolve().parents[1]
     tf = (raiz / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
-    assert re.search(r'variable "busca_de_fora_le_20" \{[^}]*default\s*=\s*false', tf)
+    assert re.search(r'variable "busca_de_fora_le_20" \{[^}]*default\s*=\s*true', tf)   # Decisão 206 (23/12/2026)
     assert re.search(entrega.VARIAVEL_LE_20 + r'\s*=\s*var\.busca_de_fora_le_20 \? "1" : "0"', tf)
+
+
+def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):
+    """Decisão 17 (19/12/2026): a busca entrega Minas primeiro, e ler mais só acrescenta compras no fim da lista. A de fora só entra
+    depois de acabarem as de Minas. A ordem das que têm edital (Decisão 203) vem depois, dentro das que entraram."""
+    monkeypatch.setenv(entrega.VARIAVEL_LE_20, "1")
+    regra = entrega.ler_regra()
+    de = lambda uf, inicio, quantas: [compra(n, uf=uf, municipio="Outra") for n in range(inicio, inicio + quantas)]  # noqa: E731
+    ufs = lambda achadas: [c["uf"] for c in entrega.as_primeiras(achadas, "edital", None, regra)[0]]  # noqa: E731
+    assert ufs(de("MG", 1, 20) + de("SP", 21, 20)) == ["MG"] * 20
+    assert ufs(de("MG", 1, 12) + de("SP", 13, 20)) == ["MG"] * 12 + ["SP"] * 8
+    tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
+    limite = int(re.search(r"timeout\s*=\s*(\d+)", tf)[1])
+    assert entrega.TEMPO_DA_BUSCA_S + juiz.TEMPO_DA_CHAMADA_S < limite / 2
 
 
 def test_nome_errado_na_regra_para_na_leitura(tmp_path):
