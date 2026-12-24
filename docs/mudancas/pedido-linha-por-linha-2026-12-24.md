@@ -12,4 +12,9 @@
 - (d) A prova fecha com 3 pessoas preenchendo 16 linhas ao mesmo tempo no ar, e nenhuma linha acima de 3 segundos, contados de sair do campo até o item aparecer.
 - O teto de linhas é um número só, LINHAS_DO_PEDIDO em contato/tela_visual.py. Ele continua 5, e o tamanho do envio sai dele. Os testes rodam com 16 e com 50.
 - Banco: migrações 0048 (código repetido) e 0049 (resumo do catálogo). Nenhum recurso novo na nuvem.
+- O que conta como espaço no texto é igual na página e no servidor (`ESPACOS`), e o caractere invisível colado no texto não impede o pedido.
+- O segundo clique em Abrir pedido na mesma página abre o processo que o primeiro gravou: a referência sai da página e do pedido, e não de sorteio.
+- Sem o resumo do catálogo, ou com ele vazio, a busca lê o catálogo inteiro, como antes. A ordem das linhas da busca fica escrita na consulta.
+- A linha que espera para refazer a consulta solta a vaga, e volta a tentar quando a internet volta. O banco para a consulta aos 7,5 segundos.
+- Para voltar atrás, desfazer só o código: os arquivos das migrações 0048 e 0049 ficam.
 - Testes: `tests/test_pedido_pelo_catalogo.py`, `tests/test_resumo_do_catalogo.py`, `tests/test_encaixe_gabarito.py` e, no Chromium sem janela, `tests/test_pedido_no_navegador.py` e `tests/test_telas_sem_corte_no_navegador.py`.

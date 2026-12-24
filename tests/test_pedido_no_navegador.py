@@ -6,10 +6,12 @@ Saída: a linha lenta não segura as outras, no máximo CONSULTAS_JUNTAS_DO_PEDI
 Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pulado."""
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qs
 
 import pytest
 
+from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
 from tests.test_telas_sem_corte_no_navegador import Telas, con  # noqa: F401 - as fixtures das telas
@@ -75,7 +77,7 @@ def test_a_linha_lenta_nao_segura_as_outras_e_cada_uma_e_consultada_uma_vez(tela
         t.escrever(n, texto)
     for n in (2, 3, 4):
         playwright.expect(t.item(n)).to_have_value("material:1")
-    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(visual.ESPERA_DA_LINHA)
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.ESPERA_DA_LINHA}")
     t.soltar()
     playwright.expect(t.item(1)).to_have_value("material:1")
     assert sorted(t.consultas) == ["bola 4", "bola de futsal azul", "bola futsal", "bola lenta"]
@@ -110,7 +112,9 @@ def test_abrir_antes_de_a_ultima_linha_responder_espera_mostra_o_item_e_nao_grav
     t.soltar()
     playwright.expect(t.item(2)).to_have_value("material:2")
     playwright.expect(estado).to_have_text(visual.CONFIRA_O_PEDIDO)
+    t.pg.click("button.primary[value=abrir]")                                        # o clique repetido, com o item recém-chegado, não conta
     assert _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert _gravados(con) == [(1, "bola futsal"), (2, "filtro desidratador")]
@@ -122,10 +126,10 @@ def test_a_linha_que_falha_e_refeita_e_o_servidor_mostra_o_item_dela_antes_de_gr
     t.escrever(1, "filtro desidratador")
     t.escrever(2, "bola futsal")
     playwright.expect(t.item(2)).to_be_visible()
-    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(visual.LINHA_SEM_RESPOSTA, timeout=8000)
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
     assert t.consultas.count("filtro desidratador") == 3
     t.pg.click("button.primary[value=abrir]")
-    playwright.expect(t.pg.get_by_text("Uma das linhas mudou de item, e nada foi gravado ainda.")).to_be_visible()
+    playwright.expect(t.pg.get_by_text("A linha 1 mudou de item, e nada foi gravado ainda.")).to_be_visible()
     playwright.expect(t.item(1)).to_have_value("material:2")
     assert _gravados(con) == [] and t.pg.locator(".br-message.danger").count() == 0
     t.pg.click("button.primary[value=abrir]")
@@ -161,6 +165,67 @@ def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con
     t.pg.press("#n_1", "Enter")
     t.pg.press("#b_1", "Enter")
     assert t.pg.evaluate("document.activeElement.id") == "t_2" and _gravados(con) == [] and not hasattr(t, "enviado")
+
+
+def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_caracteres(tela_do_pedido, con):  # noqa: F811
+    """Todos os 65.536 códigos de uma posição, pela expressão que está no tela.js e pela do servidor. Depois, a marca colada no texto, com clique de verdade."""
+    t = tela_do_pedido
+    js = re.search(r"var ESPACOS = (/.+?/)g;", (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8"))[1]
+    da_pagina = set(t.pg.evaluate(f"() => Array.from({{length: 65536}}, (_, i) => i).filter(i => {js}.test(String.fromCharCode(i)))"))
+    assert da_pagina == {i for i in range(65536) if tela.ESPACOS.fullmatch(chr(i))} and 0xFEFF in da_pagina and 0x85 in da_pagina
+    for n, (letra, texto) in enumerate([("t", "\ufeffbola futsal"), ("t", "bola\ufefffutsal"), ("b", "bola futsal\ufeff"), ("b", "bola\x85futsal")], 1):
+        if letra == "b":
+            t.pg.fill(f"#t_{n}", "bola")
+        t.pg.evaluate("([id, texto]) => { const c = document.getElementById(id); c.focus(); c.value = texto; c.dispatchEvent(new Event('change', {bubbles: true})); }",
+                      [f"{letra}_{n}", texto])
+        t.pg.fill(f"#n_{n}", "1")
+        playwright.expect(t.item(n)).to_be_visible()
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert len(_gravados(con)) == 4 and set(t.consultas) == {"bola futsal", "bola"}
+
+
+def test_a_linha_que_espera_para_refazer_solta_a_vaga_e_volta_quando_a_internet_volta(tela_do_pedido):
+    t = tela_do_pedido
+    t.regra = lambda q: "cai" if "ruim" in q else "responde"
+    t.escrever(1, "bola ruim 1")
+    t.escrever(2, "bola ruim 2")
+    t.escrever(3, "bola futsal")
+    playwright.expect(t.item(3)).to_be_visible(timeout=900)                           # as duas ruins ainda estão no intervalo de 1 s
+    for n in (1, 2):
+        playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item]")).to_have_text(f"Linha {n}: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
+    t.regra = lambda q: "responde"
+    t.pg.evaluate("window.dispatchEvent(new Event('online'))")
+    for n in (1, 2):
+        playwright.expect(t.item(n)).to_be_visible()
+
+
+def test_o_primeiro_clique_depois_da_troca_vale_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "filtro desidratador")                                             # o item comprido, que faz a linha alta
+    playwright.expect(t.item(1)).to_be_visible()
+    t.pg.fill("#b_1", "bola 4")
+    lugar = "() => document.querySelector('button.primary[value=abrir]').getBoundingClientRect().top + scrollY"
+    antes = t.pg.evaluate(lugar)
+    t.regra = lambda q: "segura"
+    t.pg.press("#b_1", "Tab")
+    assert t.pg.evaluate(lugar) == antes          # o botão não foge do clique
+    t.soltar()
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.regra = lambda q: "responde"
+    t.pg.fill("#t_1", "filtro novo")
+    t.pg.press("#t_1", "Tab")
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    assert t.pg.input_value("#b_1") == "" and t.consultas[-1] == "filtro novo"
+
+
+def test_o_enter_na_lista_do_item_nao_envia_a_pagina(tela_do_pedido):
+    t = tela_do_pedido
+    t.escrever(1, "bola futsal")
+    playwright.expect(t.item(1)).to_be_visible()
+    t.item(1).focus()
+    t.pg.keyboard.press("Enter")
+    assert t.pg.evaluate("document.activeElement.id") == "b_1" and not hasattr(t, "enviado")
 
 
 @pytest.mark.parametrize("quantas", [16, 50])

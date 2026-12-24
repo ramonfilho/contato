@@ -3,6 +3,8 @@ encaixa o texto num item do catálogo federal e mostra o código e a descrição
 processo na etapa do pedido e aparece em /processos. O texto que ela escreveu fica gravado junto do item, mesmo depois da troca. Quem vê o quê é a regra de
 acesso por linha do Postgres. Usuários, senhas e itens são fictícios (o catálogo de teste tem poucas linhas)."""
 import base64
+import re
+import threading
 import time
 from urllib.parse import urlencode
 
@@ -160,12 +162,12 @@ def test_a_busca_digitada_sem_atualizar_itens_volta_na_pagina_com_o_item_dela_e_
     saude = sessao_de(fonte, "saude")
     # ela escreve "caneta azul" em Trocar por outro item e clica direto em Abrir pedido, com o papel ainda escolhido na lista
     r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "caneta azul"})
-    assert r["statusCode"] == 200 and "Uma das linhas mudou de item, e nada foi gravado ainda." in r["body"]
+    assert r["statusCode"] == 200 and "A linha 1 mudou de item, e nada foi gravado ainda." in r["body"]
     assert '<option value="material:1003" selected>' in r["body"] and 'name="b_1" type="text" maxlength="500" value="caneta azul"' in r["body"]
     assert 'name="a_1" value="caneta azul"' in r["body"] and con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0
     # o item escolhido também aparece entre os resultados da busca nova: mesmo assim a página volta, porque a busca não foi aplicada
     r = abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1001"}, buscas={1: "papel"}, a_1="caneta azul")
-    assert r["statusCode"] == 200 and "Uma das linhas mudou de item" in r["body"] and 'name="a_1" value="papel"' in r["body"]
+    assert r["statusCode"] == 200 and "A linha 1 mudou de item" in r["body"] and 'name="a_1" value="papel"' in r["body"]
     # confirmado o item da busca, o pedido abre com ele e com o texto dela
     assert abre(fonte, saude, [("papel", "2")], escolhas={1: "material:1003"}, buscas={1: "caneta azul"}, a_1="caneta azul")["statusCode"] == 303
     assert [(l["codigo"], l["texto"]) for l in con.execute("SELECT codigo, texto FROM item_do_pedido").fetchall()] == [(1003, "papel")]
@@ -283,6 +285,74 @@ def test_o_teto_de_linhas_mora_num_lugar_so(fonte, con, monkeypatch, quantas):
              **{f"a_{n}": linhas[n - 1][0] for n in range(1, quantas + 1)})
     assert r["statusCode"] == 303
     assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido ORDER BY id").fetchall()] == list(range(1, quantas + 1))
+
+
+ESPACOS_EM_QUE_DISCORDAM = "\x00\x1c\x1d\x1e\x1f\x85\ufeff"      # o espaço do navegador e o do Python, e o U+0000, que o banco não guarda
+
+
+@pytest.mark.parametrize("marca", ESPACOS_EM_QUE_DISCORDAM + "\u00a0\u2028\u3000", ids=lambda c: f"U+{ord(c):04X}")
+def test_o_caractere_invisivel_colado_no_texto_nao_impede_o_pedido(fonte, con, marca):
+    """A página manda o texto já limpo, e o envio traz o texto como foi colado: os dois têm de dar o mesmo, no começo, no meio e no fim, nos dois campos."""
+    saude = sessao_de(fonte, "saude")
+    for texto in (f"{marca}caneta azul", f"caneta{marca}azul", f"caneta azul{marca}"):
+        for campos in ({"t_1": texto}, {"t_1": "papel", "b_1": texto}):
+            r = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "abrir", "n_1": "1", "i_1": "material:1003", "a_1": "caneta azul", **campos}, sessao=saude)
+            assert r["statusCode"] == 303, (texto, campos)
+    assert {l["texto"] for l in con.execute("SELECT texto FROM item_do_pedido").fetchall()} == {"caneta azul", "papel"}
+
+
+def _pagina(fonte, sessao):
+    return re.search(r'name="pagina" value="([^"]+)"', tratar(fonte, "/pedido", sessao=sessao)["body"])[1]
+
+
+def test_o_segundo_clique_da_mesma_pagina_abre_o_processo_que_o_primeiro_gravou(fonte, con):
+    saude, central = sessao_de(fonte, "saude"), sessao_de(fonte, "central")
+    quantos = lambda: con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"]  # noqa: E731
+    esc, pagina = {1: "material:1001", 2: "material:1002"}, _pagina(fonte, saude)
+    for _ in range(3):
+        assert abre(fonte, saude, LINHAS, esc, pagina=pagina)["statusCode"] == 303
+    assert quantos() == 1 and con.execute("SELECT count(*) AS n FROM item_do_pedido").fetchone()["n"] == 2
+    assert abre(fonte, saude, LINHAS[:1], {1: "material:1001"}, pagina=pagina)["statusCode"] == 303 and quantos() == 2      # o pedido mudou na mesma página
+    assert abre(fonte, saude, LINHAS, esc, pagina=_pagina(fonte, saude))["statusCode"] == 303 and quantos() == 3           # a página aberta de novo
+    assert abre(fonte, central, LINHAS, esc, pagina=pagina, secretaria="saude")["statusCode"] == 303 and quantos() == 4    # outra pessoa
+    assert len({l["referencia"] for l in con.execute("SELECT referencia FROM processo").fetchall()}) == 4
+
+
+def test_dois_envios_ao_mesmo_tempo_gravam_um_processo_so(novo_banco_url):
+    """O segundo clique chega com o primeiro ainda gravando: ele espera a trava da escrita e encontra o processo."""
+    url = novo_banco_url()
+    um = db.conectar("compras", url, pasta_migracoes=compras_banco.PASTA)
+    acesso.semear_cadastro(um, acesso.carregar_cadastro())
+    acesso.criar_usuario(um, prefeitura="contagem", email="saude@teste.invalid", nome="Saude", papel="secretaria", secretaria="saude", senha_clara=CHAVES["saude"])
+    semear_catalogo(um)
+    quem = acesso.autenticar(um, "saude@teste.invalid", CHAVES["saude"]).id
+    conexoes, voltaram, largada = [um] + [db.conectar("compras", url, pasta_migracoes=compras_banco.PASTA) for _ in range(3)], [], threading.Barrier(4)
+
+    def envia(con):
+        largada.wait()
+        voltaram.append(processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[
+            {"tipo": "material", "codigo": 1001, "quantidade": "2.0", "texto": "papel"}]))
+    fios = [threading.Thread(target=envia, args=(c,)) for c in conexoes]
+    [f.start() for f in fios], [f.join() for f in fios]
+    assert len(voltaram) == 4 and len({v["id"] for v in voltaram}) == 1 and um.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 1
+    [c.close() for c in conexoes]
+
+
+def test_a_referencia_que_coincide_com_a_de_outro_pedido_vira_outra(fonte, con):
+    quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
+    abrir = lambda texto: processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[  # noqa: E731
+        {"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": texto}])
+    primeiro = abrir("papel")
+    con.execute("UPDATE item_do_pedido SET texto = 'outro pedido'")                   # como se os seis caracteres fossem os de outro
+    segundo = abrir("papel")
+    assert segundo["id"] != primeiro["id"] and segundo["referencia"] != primeiro["referencia"]
+
+
+def test_a_linha_escrita_so_em_trocar_por_outro_item_nao_some_do_pedido(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    r = tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "abrir", "t_1": "papel", "n_1": "1", "i_1": "material:1001", "b_2": "caneta azul",
+                                          "i_2": "material:1003", "a_2": "caneta azul"}, sessao=saude)
+    assert r["statusCode"] == 400 and "Cada linha precisa do texto" in r["body"] and 'name="b_2" type="text" maxlength="500" value="caneta azul"' in r["body"]
 
 
 def test_envio_do_pedido_sem_o_token_da_sessao_e_recusado_e_nada_e_aberto(fonte, con):
