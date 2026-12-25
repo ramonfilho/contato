@@ -655,9 +655,9 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     falhou = 0  # quantas vezes seguidas a mesma página falhou
     try:
         for data, iso in zip(fechados, isos):
-            # na lista de contratos, o dia com cursor guardado ainda não foi lido até o fim, mesmo quando o registro o
-            # dá por completo (com a UF na configuração o registro não tem o total do PNCP)
-            no_meio = lista.contratos and iso in estado["cursores"]
+            # O dia com cursor guardado foi lido pela metade, e continua mesmo quando o registro o dá por completo: o banco nunca
+            # apaga a compra que saiu da lista, e a conta dele alcança o total sem a lista ter sido lida.
+            no_meio = iso in estado["cursores"]
             if not no_meio and (completo(registro.get(iso)) and iso not in estado["faltam"]
                                 or _ha_menos_de(estado["relidos"].get(iso), agora, HORAS_ENTRE_RELEITURAS)):
                 continue
@@ -695,7 +695,6 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                     _despachar_contratos(cfg, dia, lido, armazem, agora, banco, resumo)
                 else:
                     _despachar(cfg, modalidade, dia, lido, armazem, publicador, agora, banco, resumo)
-                registro[iso] = banco.gravar_leituras([_leitura(cfg, lista, dia, lido["total"])])[0]
                 if lido["fim"]:
                     estado["cursores"].pop(iso, None)
                     estado["relidos"][iso] = agora.isoformat(timespec="seconds")
@@ -705,6 +704,8 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 else:
                     estado["cursores"][iso] = lido["cursor"]
                 arm.gravar_json(armazem, chave_r, estado)
+                # A conta do dia vem depois do ponto: a função que morre entre as duas não deixa o dia completo com a lista pela metade.
+                registro[iso] = banco.gravar_leituras([_leitura(cfg, lista, dia, lido["total"])])[0]
                 if lido["fim"]:
                     break
                 if not lido["erro"]:
