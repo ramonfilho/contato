@@ -133,8 +133,8 @@ LICITACAO = {"pregao_eletronico", "pregao_presencial", "concorrencia_eletronica"
 ARQUIVO_DA_REGRA = Path(__file__).resolve().parent / "formas_que_servem.json"
 
 # A interface da busca: recebe o objeto e o registro do portal que serve (COMPRA ou CONTRATO) e devolve só esse registro, de outros órgãos, do
-# primeiro a ser tentado para o último. Cada um traz chave (a do registro), objeto, orgao, municipio, uf, semelhanca e forma (uma das formas
-# de FORMAS, ou None quando a busca não sabe). Trocar a arquitetura da busca é escrever outra função com esta assinatura e apontar BUSCA_PADRAO para ela.
+# primeiro a ser tentado para o último. Cada um traz chave (a do registro), objeto, orgao, municipio, uf, semelhanca, forma (uma das formas
+# de FORMAS, ou None quando a busca não sabe) e grupo (um de GRUPOS, para juntar duas buscas sem perder a ordem). Trocar a arquitetura da busca é escrever outra função com esta assinatura e apontar BUSCA_PADRAO para ela.
 Buscar = Callable[[str, str], list[dict[str, Any]]]
 Baixar = Callable[[str, int], tuple[int, bytes, bool]]
 

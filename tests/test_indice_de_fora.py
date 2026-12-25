@@ -261,8 +261,8 @@ def test_o_indice_aberto_troca_de_versao_sozinho_e_continua_no_antigo_quando_o_d
 def test_a_entrega_usa_o_arquivo_pela_interface_dela(montado):
     ix = ind.Indice(ind.FonteEmPasta(montado))
     achadas = entrega.busca_no_arquivo("manutenção predial", indice=lambda: ix)
-    assert len(achadas) == entrega.LIMITE_POR_GRUPO and set(achadas[0]) == {"chave", "objeto", "orgao", "municipio", "uf", "semelhanca", "forma"}
-    assert achadas[0]["forma"] == "pregao_eletronico_registro_de_precos" and achadas[0]["chave"].startswith("18457226000181-1-")
+    assert len(achadas) == entrega.LIMITE_POR_GRUPO and set(achadas[0]) == {"chave", "objeto", "orgao", "municipio", "uf", "semelhanca", "forma", "grupo"}
+    assert achadas[0]["grupo"] in entrega.GRUPOS and achadas[0]["forma"] == "pregao_eletronico_registro_de_precos" and achadas[0]["chave"].startswith("18457226000181-1-")
     assert entrega.busca_no_arquivo("manutenção predial", "contrato", indice=lambda: ix) == []
 
 
