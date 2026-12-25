@@ -88,6 +88,7 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
+TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 10 delas
 # três textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
@@ -873,7 +874,7 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
     from contato import tela_compras_parecidas  # só aqui: o resto da tela não paga a importação
     ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)  # noqa: E731
-    campos = _formulario(evento) if metodo == "POST" else {}
+    campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, ler_cascata())
     return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, ler_cascata, segredo, base)

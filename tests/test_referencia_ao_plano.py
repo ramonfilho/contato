@@ -185,6 +185,23 @@ def test_o_zip_de_dentro_que_nao_abre_nao_derruba_o_documento_do_lado():
     assert _le(_zip(**{"a.zip": b"PK quebrado"})).situacao == regra.FORMATO_NAO_LIDO
 
 
+@pytest.mark.parametrize("estrago", ["senha", "compressão que o Python não abre", "conteúdo trocado"])
+def test_o_zip_de_dentro_com_senha_nao_derruba_a_rodada(estrago):
+    """25/12/2026: o ZIP com o edital solto e um ZIP com senha ao lado é lido hoje pelo leitor da noite. A senha levantava um erro que ele não esperava, e a rodada
+    daquela noite e as seguintes paravam ali."""
+    dentro = bytearray(_zip(**{"x.pdf": _pdf("SEGREDO")}))
+    central = dentro.rindex(b"PK\x01\x02")
+    if estrago == "senha":
+        dentro[6] |= 1
+        dentro[central + 8] |= 1
+    elif estrago == "conteúdo trocado":
+        dentro[dentro.index(b"SEGREDO")] ^= 1
+    else:
+        dentro[8] = dentro[central + 10] = 97
+    lido = _le(_zip(**{"edital.pdf": _pdf("EDITAL"), "fechado.zip": bytes(dentro)}))
+    assert lido.situacao is None and "EDITAL" in lido.texto and "SEGREDO" not in lido.texto and lido.documentos_de_fora == 1
+
+
 def test_o_zip_que_se_diz_pdf_nao_abre_sem_fim():
     """O nome é dado de terceiro: um ZIP chamado de .pdf conta como mais um nível."""
     fundo = _pdf("EDITAL")

@@ -18,9 +18,8 @@ O que acontece:
    nenhuma vem selecionada.
 2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem. Com "nenhuma" ou só parecida, ela diz que está procurando em outros órgãos e faz
    essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
-   também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Ao mostrar os cartões de fora, a página
-   manda baixar o texto das 3, para o redator não esperar a escolha (Decisão 149, forma A). A busca de fora leva também o nome da coisa, que saiu da resposta do
-   modelo sobre Contagem.
+   também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Quando a busca de fora volta, a página
+   manda baixar o texto delas, para o redator não esperar a escolha (Decisão 149, forma A).
 3- Quando Contagem tem compra parecida mas nenhuma das 3 tem o documento da vez, ou a selecionada ou a escolhida não tem, a página avisa e
    oferece a mesma busca logo abaixo do aviso, antes dos cartões (Decisão 16, 19/12/2026: "Decisão 16: busca fora."). A escolha de fora vale então só para esse documento, e a de Contagem segue valendo.
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
@@ -45,12 +44,12 @@ O que acontece:
    pede esta página com lista=1, que já volta com a lista, num pedido só. Antes eram dois, um para a página abrir e outro para a lista, e o primeiro
    custava de 0,3 a 0,7 s a cada pessoa. A busca que falha, ou que passa de PRAZO_DO_CLIQUE_S, não segura a página: ela abre com a espera, como quando o
    endereço chega sem lista=1, e o tela.js pede a lista descontando os segundos que já passaram.
-10- Cada cartão diz em palavras o que a compra é: a mesma coisa que o pedido, parecida ou sem relação com ele (25/12/2026, DA_RELACAO). É o que o modelo
-   disse dela, na mesma resposta de sempre. As 3 continuam na tela, na mesma ordem. No Trocar os cartões saem sem isso, porque o banco guarda só as chaves.
-11- O cartão de fora diz também se a compra tem o documento da vez. O sistema só sabe depois de abrir os arquivos dela, alguns segundos depois de os cartões
-   aparecerem, e por isso o tela.js pergunta a cada 3 s (acao=conferir). A que tem o documento passa para a frente e fica marcada, se for a mesma coisa. Quando
-   nenhuma das 3 tem, uma de reserva entra no lugar de uma delas. Depois que a pessoa mexe na lista, e para quem já tinha escolhido, nada muda de lugar nem de
-   marca, só as etiquetas. A página da escolha feita também diz se o documento da compra de fora não chegou.
+10- Cada cartão de outro órgão diz em palavras o que a compra é: a mesma coisa que o pedido, parecida ou sem relação com ele (25/12/2026, DA_RELACAO).
+11- O cartão de fora diz também se a compra tem o documento da vez. O sistema abre os arquivos de até 10 compras, uma de cada vez, e o tela.js pergunta o que já se
+   sabe (acao=conferir). Os cartões só aparecem quando a ordem está decidida: assim que se acha a primeira igual que tem o documento, ou aos 20 segundos da busca,
+   com as frases de espera até lá ("teto de 20 segundos com múltiplos avisos", Ramon, 23/12/2026, 15:45:45). As que têm vêm na frente, depois as que ainda podem
+   ter. Dali em diante só muda a etiqueta de cada cartão, e nada troca de lugar nem de seleção sem o clique da pessoa. O que se acha depois entre as que não
+   apareceram a página oferece, e entra na lista quando a pessoa pede. A página da escolha feita também diz se o documento da compra de fora não chegou.
 Saída: a página, o pedaço dela com as 3 de Contagem, o pedaço com as 3 de outros órgãos ou, no acao=conferir, um JSON.
 """
 from __future__ import annotations
@@ -84,6 +83,7 @@ FORMA_PARA_A_BUSCA_DE_FORA = {"licitacao": "pregao_eletronico", "dispensa": "dis
 TEMPO_DA_BUSCA_DE_FORA_S = 19.5          # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo, como PRAZO_DA_BUSCA_S
 TEMPO_DA_CONFERENCIA_S = 5.0             # o que já se sabe dos documentos de fora: uma leitura do depósito, que o tela.js repete a cada 3 s sem segurar nada
 QUANTAS = 3
+QUANTAS_DE_RESERVA = 7                   # as de fora que o sistema também abre, e que entram no lugar das que não têm o documento. Com as 3 são 10
 PRAZO_DA_BUSCA_S = 19.5                  # os 20 s de espera (Ramon, 23/12/2026) menos meio segundo do site e da rede. O vetor para aos 17,5 s
 PRAZO_SO_PALAVRAS_S = 5.0                # o pedido só pelas palavras sai aos 12 s da espera: sobram 3 s para o site e a rede antes dos 20 s
 PRAZO_DA_TROCA_S = 3.0                   # o Trocar relê as compras antes de a página abrir. Passando disso, ela abre com a espera e a busca
@@ -98,7 +98,6 @@ FRASES_DA_ESPERA = (
     (15, "Só mais alguns segundos."),
 )
 TAMANHO_DO_OBJETO = 300                  # do objeto de cada compra de fora, na conferência do documento dela
-TAMANHO_DO_NOME = 120                    # o de contato/juiz_da_base_de_leitura.py, que escreve o nome da coisa
 TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
 ETIQUETA_DO_PORTAL = re.compile(r"^\s*\[[^\]]*\]\s*-?\s*")
@@ -136,9 +135,8 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
            prazo_s: float | None = None) -> dict[str, Any]:
     """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
     da base de leitura. `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
-    Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "nome", "medida"}. A parecida vem
-    primeiro nas "compras", e só a mesma coisa vem em "sugerida". Cada compra leva a "relacao" dela com o pedido (igual, parecida ou nenhuma), que é o que o
-    modelo disse dela, ou None sem a resposta dele. "nome" é o nome da coisa que ele leu no pedido, para a busca em outros órgãos. Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
+    Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "medida"}. A parecida vem
+    primeiro nas "compras", e só a mesma coisa vem em "sugerida". Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
     depois do vetor, e `ms_dos_cartoes` corre junto com `ms_do_modelo`."""
     from contato import juiz_da_base_de_leitura as juiz
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
@@ -176,9 +174,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     # o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
     do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
     escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
-    relacao = {do_cartao.get(chave, chave): qual for chave, qual in (decisao.get("relacao") or {}).items()}
-    return {"compras": [{**c, "relacao": relacao.get(c["chave_compra"])} for c in as_tres(candidatas, escolha or parecida)], "sugerida": escolha, "modelo_disse": disse,
-            "nome": decisao.get("nome"),
+    return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
             "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
@@ -198,15 +194,14 @@ def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
             "relacao": c.get("relacao"), "tem_o_documento": c.get("tem_o_documento")}
 
 
-def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None, nome: str | None = None) -> dict[str, Any]:
-    """As até 3 compras de outros órgãos, de uma busca só, e as de "reserva", que a página só mostra quando nenhuma das 3 tem o documento. `nome` é o da coisa,
-    como o modelo o leu na busca de Contagem. Interface: {"op": "edital_de_fora.sugerir", "objeto", "nome", "documento", "forma"} devolve
+def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """As até 3 compras de outros órgãos, de uma busca só, e as de "reserva", que a página põe no lugar das que não têm o documento. Interface: {"op":
+    "edital_de_fora.sugerir", "objeto", "documento", "forma"} devolve
     {"ok", "resultado": {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras" e "reserva": [{chave, objeto, orgao, municipio, uf, forma,
     relacao, tem_o_documento, escolhida_pelo_juiz}, ...], "recusadas_pelo_juiz": [as 3 primeiras da busca, quando o modelo disse nenhuma]}}. As recusadas aparecem com o
     aviso de que são só as mais próximas (Decisão 147: "147: SIM"), e nenhuma vem selecionada. Quando só o modelo falha ("juiz_falhou"), as
     3 de "primeiras_da_busca" aparecem sem aviso e sem seleção, como na Decisão 193. Qualquer outra falha vira falhou."""
-    pedido = {"op": OP_DE_FORA, "objeto": texto_sem_cpf(objeto), "documento": tipo, **({"forma": FORMA_PARA_A_BUSCA_DE_FORA[forma]} if forma else {}),
-              **({"nome": texto_sem_cpf(nome)} if nome else {})}
+    pedido = {"op": OP_DE_FORA, "objeto": texto_sem_cpf(objeto), "documento": tipo, **_a_forma(forma)}
     try:
         r = (invocar or nuvem.invocar)(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
         resultado = r["resultado"] if r["ok"] is True else {"situacao": "busca_falhou"}
@@ -216,34 +211,38 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         if sem_o_modelo:
             print(para_o_log(f"[tela-do-piloto] outros orgaos sem o modelo: {para_o_log(resultado.get('motivo'))[:200]}"), file=sys.stderr, flush=True)
         so_proximas = resultado["situacao"] == "nenhuma"
-        servem = lambda compras: [c for c in (compras or [])[:QUANTAS] if formas_do_documento.serve(tipo, forma, c.get("forma"))]  # noqa: E731
+        servem = lambda compras, quantas=QUANTAS: [c for c in (compras or [])[:quantas] if formas_do_documento.serve(tipo, forma, c.get("forma"))]  # noqa: E731
         achadas = servem(resultado["primeiras_da_busca"] if sem_o_modelo else resultado.get("recusadas_pelo_juiz") if so_proximas else resultado["compras"])
         return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
-                "reserva": [_cartao_de_fora(c) for c in servem(resultado.get("reserva"))] if achadas else [],
+                "reserva": [_cartao_de_fora(c) for c in servem(resultado.get("reserva"), QUANTAS_DE_RESERVA)] if achadas else [],
                 "sugerida": None if so_proximas else next((c["chave"] for c in achadas if c.get("escolhida_pelo_juiz") is True), None)}
     except (nuvem.NuvemErro, KeyError, TypeError, ValueError, AttributeError) as erro:
         print(para_o_log(f"[tela-do-piloto] busca em outros orgaos: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         return {"situacao": "falhou", "compras": [], "reserva": [], "sugerida": None, "so_proximas": False}
 
 
-def adiantar_os_textos(funcao: str, compras: list[list[str]], tipo: str, reserva: list[list[str]]) -> None:
+def _a_forma(forma: str | None) -> dict[str, str]:
+    return {"forma": FORMA_PARA_A_BUSCA_DE_FORA[forma]} if forma else {}
+
+
+def adiantar_os_textos(funcao: str, compras: list[list[str]], tipo: str, reserva: list[list[str]], forma: str | None) -> None:
     """Pede à função dos outros órgãos que comece a baixar o documento das compras mostradas, na ordem dos cartões, enquanto a pessoa os lê
-    (Decisão 149, forma A), e o das de reserva só se nenhuma delas o tiver. Cada compra vem como [chave, objeto], e o objeto barra o arquivo de outra compra
+    (Decisão 149, forma A), e depois o das de reserva, até 3 o terem. Cada compra vem como [chave, objeto], e o objeto barra o arquivo de outra compra
     publicado por engano. A página não espera: se o pedido falhar, o texto da escolhida é baixado na hora."""
     if not compras:
         return
     try:
         nuvem.disparar(funcao, {"op": OP_ADIANTAR, "chaves": [c[0] for c in compras], "reserva": [c[0] for c in reserva], "documento": tipo,
-                                "objetos": {c[0]: c[1] for c in [*compras, *reserva]}})
+                                "objetos": {c[0]: c[1] for c in [*compras, *reserva]}, **_a_forma(forma)})
     except nuvem.NuvemErro as erro:
         print(para_o_log(f"[tela-do-piloto] adiantar os textos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
 
-def conferidas(funcao: str, chaves: list[str], tipo: str, invocar: Callable[..., Any] | None = None) -> dict[str, bool | None]:
+def conferidas(funcao: str, chaves: list[str], tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None) -> dict[str, bool | None]:
     """{chave: a compra tem o documento?} das compras de fora que o sistema já abriu, com None na que não abriu, de que não se vai saber agora. A pergunta que
     falha é o mesmo que ainda não saber."""
     try:
-        r = (invocar or nuvem.invocar)(funcao, {"op": OP_CONFERIDAS, "chaves": chaves, "documento": tipo}, leitura_s=TEMPO_DA_CONFERENCIA_S)
+        r = (invocar or nuvem.invocar)(funcao, {"op": OP_CONFERIDAS, "chaves": chaves, "documento": tipo, **_a_forma(forma)}, leitura_s=TEMPO_DA_CONFERENCIA_S)
         return {**{k: None for k in r["resultado"].get("falharam", []) if k in chaves}, **{k: v is True for k, v in r["resultado"]["tem"].items() if k in chaves}}
     except (nuvem.NuvemErro, KeyError, TypeError, AttributeError) as erro:
         print(para_o_log(f"[tela-do-piloto] documentos de fora: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
@@ -347,9 +346,9 @@ class _Pagina:
             "n": len(lista["compras"]),
             "c": [[c["chave_compra"], c["linhas_da_mesma_compra"], *([c["objeto"][:200], c["orgao"][:80]] if origem == "outro_orgao" else [])]
                   for c in [*lista["compras"], *lista.get("reserva", [])]]})
-        # em outros órgãos o tela.js pode trocar a sugerida, quando se descobre qual delas tem o documento, e a escreve no campo
-        sugerida = {"sugerida": ""} if origem == "outro_orgao" else {}
-        return (f'<form method="post" action="{_e(self.base)}{ROTA}" aria-label="Escolher a compra" autocomplete="off">{self.escondidos("escolher", lista=selo, **sugerida)}'
+        # em outros órgãos o tela.js decide a sugerida e as que aparecem, pelo que já se sabe do documento de cada uma, e as escreve nos dois campos
+        do_script = {"sugerida": "", "vistas": ""} if origem == "outro_orgao" else {}
+        return (f'<form method="post" action="{_e(self.base)}{ROTA}" aria-label="Escolher a compra" autocomplete="off">{self.escondidos("escolher", lista=selo, **do_script)}'
                 # o Enter aciona o primeiro botão do formulário: este manda a marcada, e não a do primeiro cartão. Sem o autocomplete, o Voltar do
                 # navegador não repõe a marca antiga
                 '<button type="submit" hidden>Continuar</button>'
@@ -359,15 +358,15 @@ class _Pagina:
     def conferencia(self, compras: list[list[str]], reserva: list[list[str]], arruma: bool) -> str:
         """O formulário escondido com que o tela.js pergunta, de tempos em tempos, quais das compras de fora têm o documento. `arruma` deixa a página pôr na
         frente e marcar a que tem, e só vale quando a marca é a sugestão do sistema, e nunca a escolha da pessoa."""
-        selo = selar(self.segredo, {"u": self.usuario_id, "t": self.tipo, "k": compras, "r": reserva})
+        selo = selar(self.segredo, {"u": self.usuario_id, "t": self.tipo, "f": self.forma, "k": compras, "r": reserva})
         return (f'<form method="post" action="{_e(self.base)}{ROTA}" data-conferir{" data-arruma" if arruma else ""} hidden>'
                 f'{self.escondidos("conferir", lista=selo)}</form>')
 
-    def procura_de_fora(self, motivo: str, sozinha: bool, nome: str | None = None) -> str:
+    def procura_de_fora(self, motivo: str, sozinha: bool) -> str:
         """O pedaço que busca em outros órgãos. `sozinha` faz a busca assim que a página abre (tela.js). Sem JavaScript, é um botão."""
         botao = f"Procurar {self.documento} em outros órgãos" if motivo == "falta_o_documento" else "Procurar em outros órgãos"
         return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"ja" if sozinha else "clique"}">'
-                f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo, **({"nome": nome} if nome else {}))}'
+                f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo)}'
                 f'<p class="espera" role="status" data-frases="{_e(json.dumps(FRASES_DA_ESPERA_DE_FORA, ensure_ascii=False))}" hidden>{icone("search")}'
                 f'<span>{_e(ESPERA_DE_FORA)}</span></p>'
                 f'<button class="br-button secondary" type="submit">{_e(botao)}</button></form>')
@@ -389,7 +388,11 @@ class _Pagina:
         if achadas["so_proximas"]:
             aviso, titulo = _aviso("Também não encontramos compras parecidas em outros órgãos.", "As compras abaixo são só as mais próximas."), "As mais próximas em outros órgãos"
         return (f'<section id="de-fora" class="de-fora" aria-labelledby="h-fora">{aviso}<h2 id="h-fora" class="h-mini">{titulo}</h2>'
-                f'<p class="ajuda" role="status" data-aviso-da-lista data-subiu="{_e(SUBIU.format(self.documento))}" data-nenhuma="{_e(NENHUMA_TEM.format(self.documento))}" hidden></p>'
+                f'<div class="pilha" role="status" data-sinal data-uma="{_e(ACHOU_UMA.format(self.documento))}" data-varias="{_e(ACHOU_VARIAS.format(self.documento, n="{n}"))}">'
+                f'<p class="ajuda" data-quando="conferindo" hidden>{_e(CONFERINDO)}</p>'
+                f'<p class="ajuda" data-quando="achou" hidden><span data-quantas>{_e(ACHOU_VARIAS.format(self.documento, n=2))}</span> '
+                f'<button class="br-button secondary small" type="button" data-mostrar>{_e(MOSTRAR)}</button></p>'
+                f'<p class="ajuda" data-quando="nenhuma" hidden>{_e(NENHUMA_TEM.format(self.documento))}</p></div>'
                 + self.formulario_da_lista(achadas, "outro_orgao", self.so_o_documento or motivo == "falta_o_documento")
                 + self.conferencia(_para_conferir(achadas["compras"]), _para_conferir(achadas["reserva"]), self.a_marca_e_a_sugerida) + "</section>")
 
@@ -405,7 +408,7 @@ class _Pagina:
             topo = _aviso(f"A compra escolhida não tem {self.documento} que sirva de modelo.",
                           f'Escolha outra só para esse documento. A escolhida continua valendo para os outros: {_objeto(self.p["estado"]["escolha"])[:160]}')
         if lista["modelo_disse"] in ("parecida", "nenhuma"):
-            fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True, lista.get("nome")) if tem_de_fora else ""
+            fora = self.procura_de_fora("falta_o_documento" if self.falta_na_escolhida else "sem_parecida", True) if tem_de_fora else ""
             perto = f'<section aria-labelledby="h-perto"><h2 id="h-perto" class="h-mini">As mais próximas em Contagem</h2>{cartoes}</section>' if cartoes else ""
             aviso = (_aviso("Não encontramos uma compra igual em Contagem.", "As mais próximas estão abaixo.") if lista["modelo_disse"] == "parecida"
                      else _aviso("Não encontramos compras parecidas em Contagem."))
@@ -416,13 +419,13 @@ class _Pagina:
         if not any(self.tipo in c["documentos"] for c in lista["compras"]):
             topo += _aviso(f"Nenhuma destas compras de Contagem tem {self.documento}.",
                            "Você pode seguir com uma delas ou procurar em outros órgãos." if tem_de_fora else "")
-            fora = self.procura_de_fora("falta_o_documento", False, lista.get("nome")) if tem_de_fora else ""
+            fora = self.procura_de_fora("falta_o_documento", False) if tem_de_fora else ""
         elif selecionada is not None and self.tipo not in selecionada["documentos"]:
             # o tela.js esconde este aviso quando a pessoa marca outra compra, e a oferta fica
             aviso = _aviso(f"A compra selecionada não tem {self.documento}.",
                            "Você pode escolher outra da lista" + (" ou procurar em outros órgãos." if tem_de_fora else "."))
             topo += f'<div data-da-selecionada="{_e(selecionada["chave_compra"])}">{aviso}</div>'
-            fora = self.procura_de_fora("falta_o_documento", False, lista.get("nome")) if tem_de_fora else ""
+            fora = self.procura_de_fora("falta_o_documento", False) if tem_de_fora else ""
         return f'{topo}{fora}<section aria-labelledby="h-contagem"><h2 id="h-contagem" class="h-mini">As mais parecidas em Contagem</h2>{cartoes}</section>'
 
     def escolha_feita(self, tem_de_fora: bool) -> str:
@@ -434,7 +437,7 @@ class _Pagina:
         falta = "" if estado["tem_o_documento"] else f'<p class="ajuda">Ela não tem {_e(self.documento)}.</p>'
         fora = self.procura_de_fora("falta_o_documento", False) if falta and tem_de_fora else ""
         if e["origem"] == "outro_orgao" and tem_de_fora:      # quem escolheu antes de o sistema abrir o documento dela fica sabendo aqui
-            falta = f'<p class="documentos" data-documento="{_e(e["chave_compra"])}">{_do_documento(None, self.tipo)}</p>{self.conferencia(_para_conferir([e]), [], False)}'
+            falta = f'<p class="documentos" data-documento="{_e(e["chave_compra"])}"><span class="pilha">{_do_documento(None, self.tipo)}</span></p>{self.conferencia(_para_conferir([e]), [], False)}'
         return (f'{_aviso("Compra escolhida como modelo.")}<section class="bloco"><h2>{_e(_objeto(e))}</h2><p>{_e(e["orgao"])}</p>{falta}</section>'
                 f"{trocar}{fora}")
 
@@ -469,7 +472,9 @@ LISTA_ANTIGA = "As compras abaixo respondem ao pedido “{}”."
 ESCOLHA_ATUAL = "A sua escolha atual é {}. Ela continua valendo até você trocar."
 SEM_MODELO_ATUAL = "A sua escolha atual é seguir sem modelo. Ela continua valendo até você trocar."
 # quando o documento das compras de outros órgãos é conferido, com o documento da vez no lugar das chaves
-SUBIU = "A compra com {} que serve de modelo passou para o primeiro lugar."
+CONFERINDO = "Ainda estamos conferindo outras compras."
+ACHOU_UMA, ACHOU_VARIAS = "Achamos mais uma compra com {} que serve de modelo.", "Achamos mais {n} compras com {} que serve de modelo."
+MOSTRAR = "Mostrar na lista"
 NENHUMA_TEM = "Nenhuma destas compras tem {} que sirva de modelo."
 RELIDA = "relida"                        # a lista do Trocar: o que o modelo disse não fica gravado, só a sugerida
 ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
@@ -509,7 +514,7 @@ def _dia(texto: Any) -> str | None:
     return f"{achado[3]}/{achado[2]}/{achado[1]}" if achado else None
 
 
-# o que o modelo disse de cada compra, em palavras (24/12/2026). Sem a resposta dele, o cartão sai sem a etiqueta
+# o que o modelo disse de cada compra de outro órgão, em palavras (24/12/2026). Sem a resposta dele, o cartão sai sem a etiqueta
 DA_RELACAO = {"igual": ("ok", "check", "Mesma coisa que o pedido"), "parecida": ("info", "info", "Parecida com o pedido"), "nenhuma": ("warn", "x", "Sem relação com o pedido")}
 
 
@@ -527,13 +532,12 @@ def _do_documento(tem: bool | None, tipo: str) -> str:
 
 
 def _etiquetas(c: dict[str, Any], tipo: str) -> str:
-    relacao = _etiqueta(*DA_RELACAO[c["relacao"]]) if c.get("relacao") in DA_RELACAO else ""
     if c["documentos"] is None:      # de outro órgão
-        tem = c.get("tem_o_documento")
+        relacao, tem = _etiqueta(*DA_RELACAO[c["relacao"]]) if c.get("relacao") in DA_RELACAO else "", c.get("tem_o_documento")
         return (f'<p class="documentos" data-documento="{_e(c["chave_compra"])}" data-tem="{"" if tem is None else "sim" if tem else "nao"}">'
-                f'{relacao}{_do_documento(tem, tipo)}</p>')
+                f'{relacao}<span class="pilha">{_do_documento(tem, tipo)}</span></p>')
     falta = "" if tipo in c["documentos"] else _etiqueta("warn", "info", f"Sem {TIPOS[tipo].lower()}")
-    return f'<p class="documentos">{relacao}{falta}{"".join(_etiqueta("ok" if t == tipo else "mute", "check", n) for t, n in TIPOS.items() if t in c["documentos"])}</p>'
+    return f'<p class="documentos">{falta}{"".join(_etiqueta("ok" if t == tipo else "mute", "check", n) for t, n in TIPOS.items() if t in c["documentos"])}</p>'
 
 
 def _aberta(c: dict[str, Any], tipo: str) -> str:
@@ -555,14 +559,15 @@ def _aberta(c: dict[str, Any], tipo: str) -> str:
 
 
 def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) -> str:
-    saida, reserva = "", lista.get("reserva", [])       # a de reserva sai escondida, e o tela.js a mostra quando nenhuma das outras tem o documento
+    saida, reserva = "", lista.get("reserva", [])       # a de reserva sai escondida, e o tela.js decide quais das 10 aparecem
     for n, c in enumerate([*lista["compras"], *reserva], 1):
         id_ = f"{grupo}-{n}"
         numero = f'{c["numero_da_compra"]}/{c["ano_da_compra"]}' if c.get("numero_da_compra") else str(c["ano_da_compra"])
         de_quem = " - ".join(x for x in (c.get("orgao"), c.get("onde")) if x) if c["documentos"] is None else c.get("secretaria") or ""
         publicacoes = f'<span>Esta compra tem {c["publicacoes"]} publicações no portal.</span>' if c.get("publicacoes", 1) > 1 else ""
+        relacao = f' data-relacao="{_e(c["relacao"])}"' if c.get("relacao") else ""
         saida += (
-            f'<li class="compra" data-relacao="{_e(c.get("relacao") or "")}"{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
+            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
             f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
@@ -591,15 +596,15 @@ def _lista_da_troca(tela: Any, pg: _Pagina, fonte: Any) -> dict[str, Any] | None
 def _conferir(tela: Any, campos: dict[str, str], usuario_id: int, segredo: str) -> dict:
     """O que o sistema já sabe do documento das compras de fora que estão na tela, em JSON, para o tela.js: {chave: tem ou não tem}, com null na que não abriu.
     A que falta não aparece.
-    Enquanto falta saber de alguma, uma pergunta em cada 4 manda preparar de novo, porque só uma preparação roda por vez, e a de outra pessoa podia estar na
-    frente. A lista vem assinada, e por isso a pergunta não passa pelo banco."""
+    Enquanto falta saber de alguma, uma pergunta em cada 2 manda preparar de novo, porque só uma preparação roda por vez, a de outra pessoa podia estar na
+    frente, e cada volta abre só as que cabem no tempo dela. A lista vem assinada, e por isso a pergunta não passa pelo banco."""
     selo, funcao = abrir_selo(segredo, campos.get("lista", "")), os.environ.get(VARIAVEL_FUNCAO_DE_FORA, "")
     if not funcao or selo is None or selo.get("u") != usuario_id or not selo.get("k"):
         return tela._resposta(400, "{}", extra={"content-type": "application/json"})
-    tem = conferidas(funcao, [c[0] for c in [*selo["k"], *selo["r"]]], selo["t"])
-    falta = any(c[0] not in tem for c in selo["k"]) or (not any(tem.get(c[0]) for c in selo["k"]) and any(c[0] not in tem for c in selo["r"]))
-    if falta and re.fullmatch(r"\d{1,3}", campos.get("vez", "")) and int(campos["vez"]) % 4 == 3:
-        adiantar_os_textos(funcao, selo["k"], selo["t"], selo["r"])
+    tem = conferidas(funcao, [c[0] for c in [*selo["k"], *selo["r"]]], selo["t"], selo.get("f"))
+    falta = any(c[0] not in tem for c in selo["k"]) or (sum(v is True for v in tem.values()) < QUANTAS and any(c[0] not in tem for c in selo["r"]))
+    if falta and re.fullmatch(r"\d{1,3}", campos.get("vez", "")) and int(campos["vez"]) % 2 == 1:
+        adiantar_os_textos(funcao, selo["k"], selo["t"], selo["r"], selo.get("f"))
     return tela._resposta(200, json.dumps(tem), extra={"content-type": "application/json"})
 
 
@@ -661,8 +666,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                     return tela._redireciona(base, pg.endereco())      # ele não mexeu na que veio marcada: vale a escolha gravada, também na página velha
                 chaves = [c[0] for c in lista["c"]]
                 sugerida = campos["sugerida"] if campos.get("sugerida") in chaves else lista["s"]
-                # a de reserva só conta como mostrada quando foi ela a sugerida ou a escolhida
-                mostradas = list(dict.fromkeys([*chaves[:lista.get("n")], *([sugerida] if sugerida else []), compra[0]]))
+                vistas = [k for k in campos.get("vistas", "").split() if k in chaves][:QUANTAS] or chaves[:lista.get("n")]
+                mostradas = list(dict.fromkeys([*vistas, *([sugerida] if sugerida else []), compra[0]]))
                 fonte.gravar_escolha(usuario_id, pg.processo, {
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
@@ -671,8 +676,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
-        achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, nome=corta_sem_cpf(campos.get("nome", ""), TAMANHO_DO_NOME) or None)
-        adiantar_os_textos(funcao_de_fora, _para_conferir([c for c in achadas["compras"] if c["tem_o_documento"] is not False]), pg.tipo, _para_conferir(achadas["reserva"]))
+        achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma)
+        adiantar_os_textos(funcao_de_fora, _para_conferir([c for c in achadas["compras"] if c["tem_o_documento"] is not False]), pg.tipo, _para_conferir(achadas["reserva"]), forma)
         pedaco = pg.pedaco_de_fora(motivo, achadas)
         # o tela.js pede só o pedaço. Sem JavaScript, a página inteira volta com ele.
         return tela._resposta(200, pedaco if campos.get("pedaco") == "1" else pg.inteira(pedaco))

@@ -169,7 +169,7 @@ def test_guarda_por_30_dias_se_a_compra_tem_o_documento_que_o_sistema_abre(s3, d
 def test_o_que_foi_visto_demora_e_a_busca_nao_espera(deposito, monkeypatch):
     import time
     monkeypatch.setattr(dep, "ESPERA_DOS_VISTOS_S", 0.05)
-    monkeypatch.setattr(deposito, "_visto", lambda chave, documento: time.sleep(0.4) or True)
+    monkeypatch.setattr(deposito, "_visto", lambda chave, documento, serve: time.sleep(0.4) or True)
     inicio = time.perf_counter()
     assert deposito.vistos(CHAVES, "edital") == {} and time.perf_counter() - inicio < 0.3
 
@@ -205,7 +205,8 @@ def test_o_nao_tem_de_um_jeito_antigo_de_procurar_nao_vale_mais(s3, deposito):
     assert deposito.vistos(CHAVES, "termo_de_referencia") == {CHAVES[0]: False, CHAVES[1]: True} and deposito.ler(CHAVES[0], "termo_de_referencia")["situacao"] == "sem_documento"
 
 
-RESERVA = [f"18457226000181-1-{n:06d}/2026" for n in (4, 5)]
+SETE = [f"18457226000181-1-{n:06d}/2026" for n in range(4, 11)]
+RESERVA = SETE[:2]
 
 
 class PortalPorCompra(Portal):
@@ -221,19 +222,35 @@ class PortalPorCompra(Portal):
         return (codigo, corpo if numero in self.com else b"[]", grande) if url.endswith("/arquivos") else (codigo, corpo, grande)
 
 
-@pytest.mark.parametrize(("com", "feitas"), [
-    ((2, 4), {1: "sem_documento", 2: "entregue", 3: "sem_documento"}),                                              # uma das 3 tem: a reserva nem é aberta
-    ((4, 5), {1: "sem_documento", 2: "sem_documento", 3: "sem_documento", 4: "entregue"}),                          # nenhuma tem: para na primeira da reserva que tem
-    ((), {1: "sem_documento", 2: "sem_documento", 3: "sem_documento", 4: "sem_documento", 5: "sem_documento"})])
-def test_a_reserva_so_e_aberta_quando_nenhuma_das_tres_tem_o_documento(deposito, com, feitas):
-    r = adiantar(deposito, PortalPorCompra(*com), reserva=RESERVA)
-    assert r["situacao"] == "preparadas" and {int(k[17:23]): v for k, v in r["feitas"].items()} == feitas
+@pytest.mark.parametrize(("com", "abertas"), [
+    ((1, 2, 3, 4, 5), 3),                    # as 3 da tela têm o documento: a reserva nem é aberta
+    ((2, 4, 5), 5), ((3, 4, 5, 6), 5),       # segue até 3 terem, que é o que cabe na tela
+    ((9,), 10), ((), 10)])                   # confere as 10, e para quando elas acabam
+def test_a_reserva_e_aberta_ate_tres_compras_terem_o_documento(deposito, com, abertas):
+    """25/12/2026: as 3 primeiras podem não ter publicado o documento, e a quarta em diante tem. Antes a fila parava na primeira que tinha."""
+    r = adiantar(deposito, PortalPorCompra(*com), reserva=SETE)
+    esperado = {n: "entregue" if n in com else "sem_documento" for n in range(1, abertas + 1)}
+    assert r["situacao"] == "preparadas" and {int(k[17:23]): v for k, v in r["feitas"].items()} == esperado
     # a página lê do depósito o que se soube de cada uma, e a que não foi aberta não aparece
-    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {k: v == "entregue" for k, v in r["feitas"].items()}, "falharam": []}
+    assert entrega.conferidas([*CHAVES, *SETE], deposito=deposito) == {"tem": {k: v == "entregue" for k, v in r["feitas"].items()}, "falharam": []}
 
 
-def test_o_que_ja_se_sabe_das_tres_decide_a_reserva_sem_novo_download(deposito):
-    adiantar(deposito, PortalPorCompra(2))
+def test_a_volta_seguinte_continua_de_onde_a_outra_parou(deposito):
+    """Dez compras não cabem no tempo de uma volta. A página pede outra, e o que já se sabe não é pedido de novo."""
+    portal, agora = PortalPorCompra(9), [0.0]
+
+    def baixar(url, maximo):
+        agora[0] += 6
+        return portal(url, maximo)
+    voltas = []
+    while len(voltas) < 5 and (not voltas or voltas[-1]["situacao"] == "tempo"):
+        voltas.append(adiantar(deposito, baixar, reserva=SETE, relogio=lambda: agora[0]))
+    assert [v["situacao"] for v in voltas] == ["tempo", "preparadas"] and len(portal.pedidos) == len(set(portal.pedidos)) == 11
+    assert entrega.conferidas([*CHAVES, *SETE], deposito=deposito)["tem"] == {k: k[17:23] == "000009" for k in [*CHAVES, *SETE]}
+
+
+def test_o_que_ja_se_sabe_conta_para_as_tres_sem_novo_download(deposito):
+    adiantar(deposito, PortalPorCompra(1, 2, 3))
     portal = PortalPorCompra(4)
     assert set(adiantar(deposito, portal, reserva=RESERVA)["feitas"].values()) == {"ja_estava"} and portal.pedidos == []
 
@@ -285,8 +302,8 @@ def test_a_primeira_compra_que_falha_nao_deixa_as_outras_sem_preparo(s3, deposit
     """25/12/2026: a fila parava na primeira recusa, e quem escolhia a segunda ou a terceira esperava o download na hora."""
     portal = PortalQueFalha({1: falha})
     r = adiantar(deposito, portal, reserva=RESERVA)
-    assert r == {"situacao": "preparadas", "feitas": {CHAVES[0]: situacao, CHAVES[1]: "entregue", CHAVES[2]: "entregue"}}
-    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {CHAVES[1]: True, CHAVES[2]: True}, "falharam": [CHAVES[0]]}
+    assert r == {"situacao": "preparadas", "feitas": {CHAVES[0]: situacao, CHAVES[1]: "entregue", CHAVES[2]: "entregue", RESERVA[0]: "entregue"}}     # uma de reserva entra no lugar dela
+    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {CHAVES[1]: True, CHAVES[2]: True, RESERVA[0]: True}, "falharam": [CHAVES[0]]}
     antes = len(portal.pedidos)
     assert entrega.texto(CHAVES[1], deposito=deposito, baixar=portal)["de_onde"] == "deposito" and len(portal.pedidos) == antes   # quem escolhe a segunda não espera
     # a página pede o preparo de novo a cada poucos segundos, e a que falhou não volta para a frente da fila antes de 2 minutos
@@ -364,9 +381,9 @@ def test_a_pagina_de_verificacao_tambem_fala_do_robo(deposito):
 @pytest.mark.parametrize(("falha", "pedidas"), [
     ({1: 500, 2: 500, 3: 500}, [1, 2, 3]),                      # as três recusadas: o bloqueio é do portal, e a reserva não é pedida
     (dict.fromkeys((1, 2, 3), "sem resposta"), [1, 2, 3]),
-    ({1: 400, 2: 400, 3: 400}, [1, 2, 3, 4]),                   # o pedido que o portal não entende fala da compra, e não dele
-    ({2: 500, 3: 500}, [1, 2, 3]),                              # a primeira tem o documento: a reserva nem precisa
-    ({1: 500, 3: 500, 4: 500}, [1, 2, 3])])
+    ({1: 400, 2: 400, 3: 400}, [1, 2, 3, 4, 5]),                # o pedido que o portal não entende fala da compra, e não dele
+    ({2: 500, 3: 500}, [1, 2, 3]),
+    ({1: 500, 3: 500}, [1, 2, 3, 4, 5])])                       # uma recusa, depois outra, com uma que abriu no meio: não é o portal
 def test_as_tres_sao_sempre_pedidas_e_a_reserva_nao_insiste_num_portal_fora_do_ar(deposito, falha, pedidas):
     portal = PortalQueFalha(falha)
     r = adiantar(deposito, portal, reserva=RESERVA)
@@ -385,3 +402,41 @@ def test_sem_o_s3_nada_consta_como_falha(s3, deposito):
     assert deposito.que_falharam(CHAVES, "edital") == set() and deposito.robo_recusado() is False
     s3.fora = False
     assert deposito.que_falharam(CHAVES, "edital") == {CHAVES[0]} and deposito.que_falharam(CHAVES, "termo_de_referencia") == set() and deposito.que_falharam([], "edital") == set()
+
+
+def test_o_edital_de_outra_forma_nao_conta_e_a_fila_segue(deposito):
+    """Decisões 143 e 144: o aviso de dispensa não serve de modelo para licitação. A compra que só aparece pelo contrato vem sem a forma, e quem a diz é o edital."""
+    class PorForma(PortalPorCompra):
+        def __call__(self, url, maximo):
+            codigo, corpo, grande = super().__call__(url, maximo)
+            numero = int(url.split("/compras/2026/")[1].split("/")[0])
+            return codigo, corpo if url.endswith("/arquivos") else pdf(("AVISO DE DISPENSA. " if numero < 4 else "EDITAL DE PREGÃO ELETRÔNICO. ") + TEXTO), grande
+    portal, todas = PorForma(*range(1, 11)), [*CHAVES, *SETE]
+    r = adiantar(deposito, portal, reserva=SETE, forma="pregao_eletronico")
+    assert [int(k[17:23]) for k in r["feitas"]] == [1, 2, 3, 4, 5, 6] and set(r["feitas"].values()) == {"entregue"}
+    tem = lambda forma: entrega.conferidas(todas, forma=forma, deposito=deposito)["tem"]  # noqa: E731
+    assert [tem("pregao_eletronico")[k] for k in todas[:6]] == [False] * 3 + [True] * 3 and [tem("dispensa")[k] for k in todas[:6]] == [True] * 3 + [False] * 3
+    assert set(tem(None).values()) == {True} and set(tem(None)) == set(todas[:6])
+    # quem pede dispensa depois já tem as 3, sem ir ao portal, e o clique entrega o texto de qualquer uma
+    antes = len(portal.pedidos)
+    assert set(adiantar(deposito, portal, reserva=SETE, forma="dispensa")["feitas"].values()) == {"ja_estava"} and len(portal.pedidos) == antes
+    assert entrega.texto(CHAVES[0], deposito=deposito)["documento"]["forma"] == "dispensa"
+
+
+def test_quem_espera_a_vez_deixa_recado_e_a_reserva_cede(s3, deposito):
+    """A fila de 10 compras de uma pessoa não segura as 3 primeiras de outra."""
+    outra = [f"18457226000181-1-{n:06d}/2026" for n in (21, 22, 23)]
+
+    class ComOutraPessoa(PortalPorCompra):
+        def __call__(self, url, maximo):
+            if len(self.pedidos) == 1:      # a outra página pede no meio das 3 primeiras desta
+                assert adiantar(deposito, PortalPorCompra(), chaves=outra)["situacao"] == "sem_vez"
+            return super().__call__(url, maximo)
+    r = adiantar(deposito, ComOutraPessoa(9), reserva=SETE)
+    assert r["situacao"] == "cedeu" and list(r["feitas"]) == CHAVES
+    assert adiantar(deposito, PortalPorCompra(21), chaves=outra)["situacao"] == "preparadas"
+    assert deposito.outra_espera("edital|" + "|".join(outra)) is False                         # o recado de quem já foi atendido não segura ele mesmo
+    s3.envelhece(dep.RECADO, dep.VALIDADE_DO_RECADO_S + 1)
+    assert list(adiantar(deposito, PortalPorCompra(9), reserva=SETE)["feitas"]) == [*CHAVES, *SETE]
+    # a própria página, que pede de novo enquanto a dela roda, não se faz ceder
+    assert deposito.pegar_a_vez("a") is True and deposito.pegar_a_vez("a") is False and deposito.outra_espera("a") is False and deposito.outra_espera("b") is True

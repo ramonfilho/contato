@@ -18,6 +18,7 @@ import io
 import json
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 from pathlib import Path
 
@@ -107,10 +108,10 @@ def _vota(*textos):
     return chamada
 
 
-def _ficha(voto, primeiras="diferente, diferente, diferente", nome="café / cafezinho"):
-    """As seis linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2", e o que são as 3 primeiras."""
+def _ficha(voto):
+    """As cinco linhas que o modelo preenche: "igual 1", "parecida 3" ou "diferente 2"."""
     resultado, numero = voto.split()
-    return f"NOME: {nome}\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}\nPRIMEIRAS: {primeiras}"
+    return f"PEDIDO: café\nMAIS PRÓXIMA: {numero}\nELA COMPRA: algo\nDIFERENÇA: nada\nRESULTADO: {resultado}"
 
 
 @pytest.mark.parametrize(("texto", "qual", "numero"), [
@@ -135,7 +136,7 @@ def test_so_a_pagina_das_3_faz_a_pergunta_de_tres_respostas():
     r = juiz.julgar("mel", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=True)
     assert (r["veredito"], r["escolha"], r["parecida"]) == ("parecida", None, "c") and "RESULTADO: igual, parecida ou diferente" in pedidos[0]
     # a comparação vem antes do resultado, porque o pensamento está desligado
-    assert pedidos[0].index("NOME: ") < pedidos[0].index("ELA COMPRA") < pedidos[0].index("DIFERENÇA") < pedidos[0].index("RESULTADO") < pedidos[0].index("PRIMEIRAS")
+    assert pedidos[0].index("ELA COMPRA") < pedidos[0].index("DIFERENÇA") < pedidos[0].index("RESULTADO")
     juiz.julgar("mel", CANDIDATAS, CHAVE_FALSA, chamada=chamada)
     assert pedidos[1] == juiz.SISTEMA and "parecida" not in juiz.SISTEMA      # o redator segue como estava
 
@@ -170,51 +171,49 @@ def test_no_empate_vale_o_igual_e_depois_a_ordem_da_busca(votos, compra, monkeyp
         assert (r["veredito"], r["parecida"]) == ("parecida", compra)
 
 
-@pytest.mark.parametrize(("ficha", "relacao"), [
-    (_ficha("igual 1", "igual, diferente, parecida"), {"a": "igual", "b": "nenhuma", "c": "parecida"}),
-    (_ficha("igual 3", "1 é diferente; 2 é parecida; 3 é igual"), {"a": "nenhuma", "b": "parecida", "c": "igual"}),
-    (_ficha("igual 2", "igual, diferente, diferente"), {"a": "igual", "b": "igual", "c": "nenhuma"}),        # a mais próxima vale pelo resultado
-    (_ficha("parecida 3", "igual, diferente, parecida"), {"a": "parecida", "b": "nenhuma", "c": "parecida"}),  # se nem a mais próxima é igual, nenhuma é
-    (_ficha("diferente 1", "parecida, igual, diferente"), {"a": "nenhuma", "b": "nenhuma", "c": "nenhuma"}),
-    (_ficha("parecida 3", "parecida"), {"c": "parecida"}),                                                    # faltou palavra: não se sabe de qual ela é
-    ("MAIS PRÓXIMA: 1\nRESULTADO: igual", {"a": "igual"})])
-def test_a_resposta_diz_o_que_e_cada_uma_das_tres_primeiras(ficha, relacao):
-    assert juiz.relacao_das_primeiras(ficha, CANDIDATAS, *juiz.veredito(ficha, CANDIDATAS)) == relacao
-
-
-@pytest.mark.parametrize(("votos", "relacao"), [
-    ((("igual 1", "igual, parecida, diferente"), ("igual 1", "igual, parecida, diferente")), {"a": "igual", "b": "parecida", "c": "nenhuma"}),
-    ((("igual 1", "igual, igual, igual"), ("igual 1", "igual, igual, parecida")), {"a": "igual", "b": "igual", "c": "parecida"}),
-    # uma das duas respostas ligou a compra ao pedido: a página não diz que ela não tem relação
-    ((("igual 1", "igual, parecida, diferente"), ("igual 1", "igual, diferente, diferente")), {"a": "igual", "b": "parecida", "c": "nenhuma"}),
-    ((("parecida 3", "diferente, diferente, parecida"), ("diferente 1", "diferente, diferente, diferente"), ("parecida 3", "diferente, parecida, parecida")),
-     {"a": "nenhuma", "b": "nenhuma", "c": "parecida"}),
-    ((("diferente 1", "parecida, parecida, parecida"), ("diferente 2", "parecida, parecida, parecida")), {"a": "nenhuma", "b": "nenhuma", "c": "nenhuma"})])
-def test_a_relacao_de_cada_compra_sai_da_maioria(votos, relacao, monkeypatch):
+@pytest.fixture
+def em_ordem(monkeypatch):
+    """As respostas chegam uma de cada vez, na ordem em que o teste as escreveu."""
     monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
-    r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*(_ficha(*v) for v in votos)))
-    assert r["relacao"] == relacao
+    monkeypatch.setattr(juiz, "ThreadPoolExecutor", lambda quantas: ThreadPoolExecutor(1))
 
 
-@pytest.mark.parametrize(("linha", "nome"), [
-    ("Aquisição de quimioterápicos / remédio de câncer.", "aquisição de quimioterápicos remédio de câncer"), ("**café**", "café"), ("ar-condicionado 12.000 BTU", "ar-condicionado 12 000 btu"),
-    ("12", None), ("-", None), ("x" * 300, "x" * juiz.TAMANHO_DO_NOME)])
-def test_o_nome_da_coisa_sai_limpo_da_linha_dele(linha, nome):
-    assert juiz.nome_da_coisa(_ficha("igual 1", nome=linha)) == nome and juiz.nome_da_coisa("RESULTADO: igual") is None
-
-
-def test_o_nome_que_mais_respostas_deram_vale_e_no_empate_o_mais_curto(monkeypatch):
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
-    nome = lambda *nomes: juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=_vota(*(_ficha(v, nome=n) for v, n in nomes)))["nome"]  # noqa: E731
-    assert nome(("igual 1", "café torrado para a copa"), ("igual 1", "café")) == "café"
-    assert nome(("igual 1", "café torrado"), ("igual 2", "café"), ("igual 1", "café torrado")) == "café torrado"
-    assert nome(("igual 1", ""), ("igual 1", "12")) is None
+def test_a_pergunta_de_contagem_e_a_que_foi_medida():
+    """25/12/2026: uma linha a mais nesta pergunta tirou a compra certa do primeiro cartão em 4 de 101 pedidos. Mudar uma letra pede medida nova, e aí esta
+    impressão muda junto."""
+    import hashlib
+    assert hashlib.sha256((juiz.SISTEMA + juiz.SISTEMA_COM_PARECIDA).encode()).hexdigest()[:16] == "e905a602ac9f8407"
 
 
 # ------------------------------------------------------------------------------------------------------ a pergunta dos outros órgãos
 
+@pytest.mark.parametrize(("texto", "nomes"), [
+    ("EDITAL: Aquisição de quimioterápicos.\nPOPULAR: **remédio de câncer**\nOUTRO: antineoplásicos", ["aquisição de quimioterápicos", "remédio de câncer", "antineoplásicos"]),
+    ("Claro:\nedital: café\nPOPULAR: Café\nOUTRO: -", ["café"]), ("EDITAL: 12\nPOPULAR:\nOUTRO: ar-condicionado 12.000 BTU", ["ar-condicionado 12 000 btu"]),
+    ("EDITAL: " + "x" * 300, ["x" * juiz.TAMANHO_DO_NOME]), ("Não sei.", [])])
+def test_os_nomes_da_coisa_saem_limpos_e_sem_repetir(texto, nomes):
+    pedidos = []
+    r = juiz.nomes_da_coisa("café para o 529.982." + "247-25", CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b) or _resposta_do_modelo(texto))
+    assert r["nomes"] == nomes and r["custo_usd"] > 0 and "529" not in json.dumps(pedidos) and pedidos[0]["system"] == juiz.SISTEMA_DOS_NOMES
+    assert pedidos[0]["thinking"] == {"type": "disabled"}
+
+
+def test_a_pergunta_dos_nomes_tem_prazo_curto_e_a_falha_dela_e_erro_do_juiz(monkeypatch):
+    vistos = []
+    monkeypatch.setattr(juiz, "chamar", lambda chave, pedido, tempo: vistos.append(tempo) or _resposta_do_modelo("cortada", parada="max_tokens"))
+    with pytest.raises(juiz.ErroDoJuiz, match="max_tokens"):
+        juiz.nomes_da_coisa("café", CHAVE_FALSA)
+    assert vistos == [juiz.TEMPO_DOS_NOMES_S] and juiz.TEMPO_DOS_NOMES_S <= 4
+
+
+def test_a_pergunta_de_fora_separa_o_servico_do_material():
+    """25/12/2026: num pedido de serviço, as compras só do material tomaram as 3 da tela."""
+    assert juiz.SISTEMA_DE_FORA.index("O PEDIDO QUER: serviço, aluguel ou material") < juiz.SISTEMA_DE_FORA.index("IGUAIS: ")
+    assert "a compra só do material não é igual ao pedido do serviço, nem o contrário" in juiz.SISTEMA_DE_FORA
+
+
 def _fora(iguais="nenhuma", parecidas="nenhuma"):
-    return f"Motivo, que cita a 3 e a palavra nenhuma.\nIGUAIS: {iguais}\nPARECIDAS: {parecidas}"
+    return f"Motivo, que cita a 3 e a palavra nenhuma.\nO PEDIDO QUER: material, café\nIGUAIS: {iguais}\nPARECIDAS: {parecidas}"
 
 
 @pytest.mark.parametrize(("texto", "iguais", "parecidas"), [
@@ -237,9 +236,8 @@ def test_a_resposta_de_fora_sem_a_linha_das_iguais_nao_conta_como_nenhuma(texto)
     ((("1", "2"), ("2", "1"), ("nenhuma", "1, 2")), [], [1, 2]),
     ((("nenhuma", "3"), ("nenhuma", "3")), [], [3]), ((("nenhuma", "3"), ("nenhuma", "nenhuma")), [], []),
     ((("2", "nenhuma"), FORA, ("2", "nenhuma")), [2], []), ((("2, 1", "3"), FORA, FORA), [2, 1], [3])])
-def test_de_fora_vale_o_que_duas_das_tres_sustentam(votos, iguais, parecidas, monkeypatch):
+def test_de_fora_vale_o_que_duas_das_tres_sustentam(votos, iguais, parecidas, em_ordem):
     """Decisão 218 (23/12/2026), com a pergunta que traz todas as iguais, para a tela ter 3 e a reserva."""
-    monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
     pedidos, respostas = [], _vota(*[v if isinstance(v, Exception) else _fora(*v) for v in votos])
     r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b["system"]) or respostas(c, b))
     assert (r["iguais"], r["parecidas"]) == (iguais, parecidas) and r["escolha"] == (CANDIDATAS[iguais[0] - 1]["chave_compra"] if iguais else None)

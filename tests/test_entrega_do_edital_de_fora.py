@@ -68,6 +68,16 @@ def escolhe(*iguais, parecidas=()):
 CHAVE = "18457226000181-1-000002/2026"
 
 
+@pytest.fixture(autouse=True)
+def sem_os_nomes(monkeypatch):
+    """A pergunta dos nomes da coisa só sai no teste que a pede."""
+    monkeypatch.setattr(entrega, "_nomes_no_prazo", lambda objeto: {"nomes": [], "custo_usd": 0.0, "ms": 0.0})
+
+
+def diz(*nomes, custo=0.0):
+    return lambda objeto: {"nomes": list(nomes), "custo_usd": custo, "ms": 1.0}
+
+
 def pedir(compras=None, numero=1, **mais):
     return entrega.sugerir(OBJETO, buscar=lambda objeto, registro: compras if compras is not None else [compra(n) for n in range(1, 6)],
                            julgar=mais.pop("julgar", escolhe(numero)), **mais)
@@ -82,7 +92,7 @@ def test_uma_busca_so_da_as_3_com_a_do_juiz_na_frente():
     r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(4))
     assert buscas == [(OBJETO, "compra")] and r["situacao"] == "encontradas" and r["custo_do_modelo_usd"] == 0.0004
     assert [(numero_de(c), c["escolhida_pelo_juiz"]) for c in r["compras"]] == [(4, True), (1, False), (2, False)]
-    assert set(r["tempos_ms"]) == {"busca", "juiz", "total"} and "prova" not in r
+    assert set(r["tempos_ms"]) == {"nomes", "busca", "juiz", "total"} and "prova" not in r
     assert [numero_de(c) for c in pedir(compras=[compra(1), compra(2)], numero=1)["compras"]] == [1, 2]   # menos de 3 na busca
 
 
@@ -110,7 +120,9 @@ def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     r = pedir(compras=dez, julgar=escolhe(5, 9, 2, 7, 3, 6, parecidas=(1, 8)))
     # a primeira do modelo na frente, e as outras iguais na ordem da busca
     assert cartoes(r) == [(5, "igual", True), (2, "igual", False), (3, "igual", False)]
-    assert cartoes(r, "reserva") == [(6, "igual", False), (7, "igual", False), (9, "igual", False)]      # QUANTAS_DE_RESERVA
+    assert cartoes(r, "reserva") == [(6, "igual", False), (7, "igual", False), (9, "igual", False), (1, "parecida", False), (8, "parecida", False)]
+    r = pedir(compras=[compra(n) for n in range(1, 16)], julgar=escolhe(*range(1, 13), parecidas=(13, 14)))
+    assert [c[0] for c in cartoes(r) + cartoes(r, "reserva")] == list(range(1, 11))                    # com as 3 da tela são 10 a conferir
     r = pedir(compras=dez, julgar=escolhe(5, parecidas=(8, 1, 4, 2)))
     assert cartoes(r) == [(5, "igual", True), (1, "parecida", False), (2, "parecida", False)] and cartoes(r, "reserva") == [(4, "parecida", False), (8, "parecida", False)]
     r = pedir(compras=dez, julgar=escolhe(5))      # as seguintes da busca completam as 3, e o cartão diz que elas não têm relação
@@ -138,7 +150,7 @@ def test_a_que_tem_o_documento_vem_antes_da_que_nao_tem():
 
     def com(vistos, julgar):
         por_chave = {compra(n)["chave"]: tem for n, tem in vistos.items()}
-        return entrega.sugerir(OBJETO, documento="termo_de_referencia", buscar=lambda o, reg: lista, julgar=julgar, ja_vistos=lambda chaves, documento: por_chave)
+        return entrega.sugerir(OBJETO, documento="termo_de_referencia", buscar=lambda o, reg: lista, julgar=julgar, ja_vistos=lambda chaves, documento, serve: por_chave)
     # a ordem que o modelo lê já vem com as que costumam ter: 1, 4, 5 (pregão), 3 (sem forma) e 2 (dispensa). A escolha 5 é a da compra 2
     assert cartoes(com({}, escolhe(5, 1, 4))) == [(1, "igual", True), (3, "igual", False), (2, "igual", False)]
     # a que se sabe que tem passa na frente da primeira do modelo, e a que se sabe que não tem vai para o fim, sem marca
@@ -153,35 +165,52 @@ def test_a_que_tem_o_documento_vem_antes_da_que_nao_tem():
     assert cartoes(r) == [(5, "parecida", False), (1, "igual", False), (4, "igual", False)] and r["reserva"] == []
 
 
-def test_a_busca_sai_com_o_pedido_e_com_o_nome_da_coisa():
+def test_a_busca_sai_com_o_pedido_e_com_cada_nome_da_coisa():
     """24/12/2026: só o nome da coisa achava 11 compras, e o pedido inteiro, com o motivo e o lugar, nenhuma."""
     achadas = {OBJETO: [compra(1, semelhanca=0.4), compra(2, semelhanca=0.3), compra(9, semelhanca=0.9, uf="SP", grupo="brasil")],
-               "limpeza": [compra(2, semelhanca=0.8), compra(3, semelhanca=0.4), compra(1, semelhanca=0.2)]}
+               "limpeza": [compra(2, semelhanca=0.8), compra(3, semelhanca=0.4), compra(1, semelhanca=0.2)], "faxina": [compra(4, semelhanca=0.35)]}
     buscas = []
 
     def buscar(objeto, registro):
         buscas.append(objeto)
         return achadas[objeto]
-    juntas = entrega.pelo_pedido_e_pelo_nome(buscar, OBJETO, "limpeza", "compra")
-    # vale a maior das duas notas, no empate a soma, e Minas continua na frente (Decisão 17)
-    assert [numero_de(c) for c in juntas] == [2, 1, 3, 9] and sorted(buscas) == sorted(achadas)
+    juntas = entrega.pelo_pedido_e_pelos_nomes(buscar, OBJETO, lambda: ["limpeza", "faxina"], "compra")
+    # vale a maior das notas, no empate a soma, e Minas continua na frente (Decisão 17)
+    assert [numero_de(c) for c in juntas] == [2, 1, 3, 4, 9] and sorted(buscas) == sorted(achadas)
     buscas.clear()
-    for sem_nome in (None, OBJETO.upper()):
-        assert [numero_de(c) for c in entrega.pelo_pedido_e_pelo_nome(buscar, OBJETO, sem_nome, "compra")] == [1, 2, 9]
+    for sem_nome in ([], [OBJETO.upper()]):
+        assert [numero_de(c) for c in entrega.pelo_pedido_e_pelos_nomes(buscar, OBJETO, lambda: sem_nome, "compra")] == [1, 2, 9]
     assert buscas == [OBJETO, OBJETO]      # sem o nome, ou com o nome igual ao pedido, a busca é uma só
     muitas = [compra(n) for n in range(1, 41)]
-    assert len(entrega.pelo_pedido_e_pelo_nome(lambda o, r: muitas[:20] if o == OBJETO else muitas[20:], OBJETO, "limpeza", "compra")) == entrega.LIMITE_POR_GRUPO
+    assert len(entrega.pelo_pedido_e_pelos_nomes(lambda o, r: muitas[:20] if o == OBJETO else muitas[20:], OBJETO, lambda: ["limpeza"], "compra")) == entrega.LIMITE_POR_GRUPO
 
 
-def test_a_falha_de_uma_das_duas_buscas_nao_derruba_a_outra():
+def test_a_primeira_busca_corre_enquanto_o_modelo_diz_os_nomes():
+    juntos = threading.Barrier(2, timeout=5)
+
+    def buscar(objeto, registro):
+        return juntos.wait() * 0 or [compra(1)] if objeto == OBJETO else [compra(2)]
+    r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(1, 2), nomear=lambda objeto: juntos.wait() * 0 or diz("limpeza", custo=0.0001)(objeto))
+    assert r["nomes"] == ["limpeza"] and r["custo_do_modelo_usd"] == 0.0005 and set(r["tempos_ms"]) == {"nomes", "busca", "juiz", "total"}      # as duas perguntas entram no custo
+
+
+def test_sem_os_nomes_a_busca_sai_so_com_o_pedido(capsys):
+    def quebra(objeto):
+        raise juiz.ErroDoJuiz("HTTP 529")
+    buscas = []
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: buscas.append(o) or [compra(1)], julgar=escolhe(1), nomear=quebra)
+    assert r["situacao"] == "encontradas" and buscas == [OBJETO] and "529" in capsys.readouterr().err
+
+
+def test_a_falha_de_uma_das_buscas_nao_derruba_a_outra():
     def buscar(objeto, registro):
         if objeto == caiu or caiu == "as duas":
             raise entrega.BuscaFalhou("o indice nao foi lido")
         return [compra(1)]
     for caiu in (OBJETO, "limpeza"):
-        assert entrega.sugerir(OBJETO, nome="limpeza", buscar=buscar, julgar=escolhe(1))["situacao"] == "encontradas"
+        assert entrega.sugerir(OBJETO, nomear=diz("limpeza"), buscar=buscar, julgar=escolhe(1))["situacao"] == "encontradas"
     caiu = "as duas"
-    assert entrega.sugerir(OBJETO, nome="limpeza", buscar=buscar, julgar=escolhe(1))["situacao"] == "busca_falhou"
+    assert entrega.sugerir(OBJETO, nomear=diz("limpeza"), buscar=buscar, julgar=escolhe(1))["situacao"] == "busca_falhou"
 
 
 def test_o_modelo_le_so_o_comeco_do_objeto_comprido_e_a_consulta_custa_menos_de_1_centavo():
@@ -196,7 +225,7 @@ def test_o_modelo_le_so_o_comeco_do_objeto_comprido_e_a_consulta_custa_menos_de_
 
 def test_o_nome_da_coisa_vai_sem_cpf_para_a_busca():
     buscas = []
-    entrega.sugerir(OBJETO, nome="limpeza 529.982." + "247-25", buscar=lambda objeto, registro: buscas.append(objeto) or [compra(1)], julgar=escolhe(1))
+    entrega.sugerir(OBJETO, nomear=diz("limpeza 529.982." + "247-25"), buscar=lambda objeto, registro: buscas.append(objeto) or [compra(1)], julgar=escolhe(1))
     assert len(buscas) == 2 and not any("529" in b for b in buscas)
 
 
@@ -271,7 +300,7 @@ def test_no_edital_a_licitacao_vem_na_frente_e_a_dispensa_fica_na_dela():
 def test_o_que_ja_se_sabe_e_lido_enquanto_o_modelo_responde():
     """A leitura do depósito leva até 0,4 s, e a pessoa não espera por ela: as duas correm juntas."""
     juntos = threading.Barrier(2, timeout=5)
-    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: [compra(1), compra(2)], ja_vistos=lambda chaves, documento: juntos.wait() * 0 or {chaves[1]: True},
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: [compra(1), compra(2)], ja_vistos=lambda chaves, documento, serve: juntos.wait() * 0 or {chaves[1]: True},
                         julgar=lambda objeto, numeradas: juntos.wait() * 0 or escolhe(1, 2)(objeto, numeradas))
     assert [(numero_de(c), c["escolhida_pelo_juiz"]) for c in r["compras"]] == [(2, True), (1, False)] and "ja_vistos" not in r["tempos_ms"]
 
@@ -280,9 +309,9 @@ def test_o_que_uma_consulta_descobriu_vale_na_seguinte():
     lista = [compra(1), compra(2), compra(3, forma=None), compra(4)]
     vistos = {lista[0]["chave"]: False, lista[2]["chave"]: True}
     # o modelo lê pela forma da compra (1, 2, 4 e 3), e a tela já sai com o que se sabe
-    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista, julgar=escolhe(4), ja_vistos=lambda chaves, documento: vistos)
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista, julgar=escolhe(4), ja_vistos=lambda chaves, documento, serve: vistos)
     assert [(numero_de(c), c.get("tem_o_documento")) for c in r["compras"]] == [(3, True), (2, None), (4, None)]
-    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista[:2], julgar=escolhe(None), ja_vistos=lambda chaves, documento: vistos)
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista[:2], julgar=escolhe(None), ja_vistos=lambda chaves, documento, serve: vistos)
     assert [(numero_de(c), c.get("tem_o_documento")) for c in r["recusadas_pelo_juiz"]] == [(2, None), (1, False)]
 
 
@@ -593,8 +622,8 @@ S, T, A, C = entrega.OP_SUGERIR, entrega.OP_TEXTO, entrega.OP_ADIANTAR, entrega.
 @pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": S}, {"op": S, "objeto": "ab"}, {"op": S, "objeto": OBJETO, "forma": "pregao"},
                                     {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "documento": "ata"}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
                                     {"op": T, "chave": "18457226000181-2-000002/2026"}, {"op": T, "chave": CHAVE, "documento": "contrato"}, {"op": T, "chave": CHAVE, "objeto": 5}, {"op": A, "chaves": [CHAVE], "objetos": [OBJETO]},
-                                    {"op": S, "objeto": OBJETO, "nome": 5}, {"op": S, "objeto": OBJETO, "nome": "x" * 121}, {"op": A, "chaves": [CHAVE], "reserva": [CHAVE] * 4},
-                                    {"op": A, "chaves": [CHAVE], "reserva": "x"}, {"op": C}, {"op": C, "chaves": [CHAVE] * 7}, {"op": C, "chaves": ["x"]}])
+                                    {"op": S, "objeto": OBJETO, "nome": "x"}, {"op": A, "chaves": [CHAVE], "forma": "pregao"}, {"op": C, "chaves": [CHAVE], "forma": 5}, {"op": A, "chaves": [CHAVE], "reserva": [CHAVE] * 8},
+                                    {"op": A, "chaves": [CHAVE], "reserva": "x"}, {"op": C}, {"op": C, "chaves": [CHAVE] * 11}, {"op": C, "chaves": ["x"]}])
 def test_o_pedido_fora_do_formato_e_recusado(evento):
     r = entrega.handler(evento)
     assert r["ok"] is False and r["erro"].startswith("EntradaInvalida")
@@ -635,3 +664,33 @@ def test_o_modo_de_prova_grava_cada_pedido_e_refaz_so_o_que_a_busca_perdeu(tmp_p
     assert vistos[3]["forma"] == "dispensa" and vistos[0]["prova"] is True
     linhas = [json.loads(x) for x in saida.read_text().splitlines()]
     assert [(x["id"], x["resposta"]["resultado"]["situacao"], len(x["textos"])) for x in linhas] == [(1, "encontradas", 2), (2, "nenhuma", 0)]
+
+
+# ---------- a forma da compra que o próprio edital diz (Decisões 143 e 144) ----------
+
+def test_no_edital_de_dispensa_a_compra_que_se_sabe_de_dispensa_vem_antes():
+    lista = [compra(1, forma=None), compra(2, forma="dispensa"), compra(3, forma=None), compra(4, forma="dispensa")]
+    ordem = lambda documento, forma: [numero_de(c) for c in entrega.com_o_documento_na_frente(lista, documento, forma, {})]  # noqa: E731
+    assert ordem("edital", "dispensa") == [2, 4, 1, 3] and ordem("termo_de_referencia", "dispensa") == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize(("comeco", "forma"), [
+    ("PREFEITURA DE BETIM\nEDITAL DE PREGÃO ELETRÔNICO Nº 5/2026\nObjeto: café. Sem dispensa de garantia.", "pregao_eletronico"),
+    ("AVISO DE CONTRATAÇÃO DIRETA Nº 9/2026\nDispensa eletrônica", "dispensa"), ("EDITAL DE CREDENCIAMENTO Nº 2/2026, por inexigibilidade", "credenciamento"),
+    ("Edital de concorrência nº 1", "pregao_eletronico"), ("TERMO DE INEXIGIBILIDADE", "inexigibilidade"), ("Edital nº 4", None), ("x" * 3001 + " pregão", None)])
+def test_a_forma_sai_do_primeiro_nome_que_o_edital_traz(comeco, forma):
+    assert entrega.forma_do_edital(comeco) == forma
+
+
+def test_a_forma_que_o_edital_diz_segue_na_resposta_e_so_no_edital():
+    aviso = pdf("AVISO DE DISPENSA ELETRÔNICA nº 3 de 2026. " + TEXTO)
+    r = entrega.texto(CHAVE, baixar=Portal([arquivo(1)], aviso), dormir=lambda s: None)
+    assert (r["situacao"], r["documento"]["forma"]) == ("entregue", "dispensa")
+    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Portal([arquivo(1, tipo=4)], aviso), dormir=lambda s: None)
+    assert "forma" not in r["documento"]
+
+
+def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
+    serve = lambda documento, forma: [entrega.quem_serve(entrega.ler_regra(), documento, forma)(f) for f in ("pregao_eletronico", "dispensa", "credenciamento", "inexigibilidade", None)]  # noqa: E731
+    assert serve("edital", "concorrencia_eletronica") == [True, False, False, True, True] and serve("edital", "dispensa") == [False, True, False, True, True]
+    assert serve("edital", None) == serve("termo_de_referencia", "dispensa") == [True] * 5

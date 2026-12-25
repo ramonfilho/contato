@@ -28,6 +28,7 @@ import io
 import re
 import unicodedata
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -55,6 +56,7 @@ BYTES_POR_PONTO_DA_MASCARA = 0.0001
 CURVAS_DE_LETRA = 100   # a página de texto convertido em curvas tem 1.474 e 2.447 curvas, e as outras páginas sem texto têm até 8
 MAXIMO_NO_ZIP = 20  # arquivos de dentro de um ZIP que a leitura abre
 DO_DOCX = "word/document.xml"   # o que faz de um ZIP um DOCX
+DO_WORD_ANTIGO = (b"\xd0\xcf\x11\xe0", b"{\\rtf")   # o começo do .doc de 97 a 2003 e o do RTF
 DOCUMENTOS_DE_DENTRO = (".pdf", ".docx", ".doc", ".odt", ".rtf", ".zip", ".rar", ".7z")   # o que tem texto a ler: planilha, desenho e foto não contam
 MAXIMO_DENTRO_DO_ZIP_BYTES = 20 * 1024 * 1024
 MAXIMO_DO_ZIP_ABERTO_BYTES = 60 * 1024 * 1024
@@ -279,11 +281,11 @@ def _mostra_conteudo(pagina) -> bool:
 def paginas_escaneadas(corpo: bytes, paginas: list[int]) -> list[int]:
     """Das páginas sem texto de um PDF (números a partir de 1), as que mostram conteúdo. A que não dá para conferir conta como escaneada,
     porque ler uma página à toa custa segundos, e deixar de ler perde o texto sem aviso."""
-    from pdfminer.high_level import extract_pages
     try:
+        from pdfminer.high_level import extract_pages      # o pacote da função de outros órgãos não leva a pdfminer (scripts/aws/requisitos_edital.txt)
         layout = extract_pages(io.BytesIO(corpo), page_numbers=[p - 1 for p in paginas], laparams=None)
         return [p for p, pagina in zip(paginas, layout, strict=True) if _mostra_conteudo(pagina)]
-    except Exception:  # noqa: BLE001 - a pdfminer leu o texto e recusou a conferência da imagem
+    except Exception:  # noqa: BLE001 - a pdfminer não veio no pacote, ou leu o texto e recusou a conferência da imagem
         return list(paginas)
 
 
@@ -323,11 +325,11 @@ class LimiteDoZip:
             self.nivel -= 1
 
 
-def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> TextoLido:
+def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf, doc: Callable[[bytes], str] | None = None) -> TextoLido:
     """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP, também quando estão num ZIP dentro dele (24/12/2026), até NIVEIS_DE_ZIP e com
     os mesmos limites de quantidade e de tamanho somados. Imagem escaneada e formato desconhecido vêm sem texto. O arquivo misto vem com o texto que tem e
     com a lista das páginas que a leitura de imagem precisa ler. Ela não alcança o ZIP de dentro: a página sem texto dele fica vazia no lugar dela, não entra
-    na lista, e o documento conta como um que ficou sem ler."""
+    na lista, e o documento conta como um que ficou sem ler. Com `doc`, quem lê o Word antigo e o RTF, eles também são lidos, e sem ele são formato não lido."""
     if corpo[:4] == b"%PDF":
         texto = pdf(corpo)
         paginas = paginas_do_texto(texto)
@@ -335,6 +337,11 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
         if len(vazias) == len(paginas):
             return TextoLido(ESCANEADO, texto)
         return TextoLido(None, texto, tuple(PaginaSemTexto(n) for n in paginas_escaneadas(corpo, vazias)) if vazias else ())
+    if doc is not None and corpo.startswith(DO_WORD_ANTIGO):
+        try:
+            return TextoLido(None, doc(corpo))
+        except ValueError as erro:
+            raise ArquivoIlegivel(str(erro)) from None
     if corpo[:2] != b"PK":
         return TextoLido(FORMATO_NAO_LIDO, "")
     try:
@@ -347,7 +354,7 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
         soltos = sorted((i.filename, i.file_size) for i in arquivo.infolist() if i.filename.lower().endswith((".pdf", ".docx")) and not i.is_dir())
         if sum(tamanho for _, tamanho in soltos[:MAXIMO_NO_ZIP]) > MAXIMO_DO_ZIP_ABERTO_BYTES:
             return TextoLido(FORMATO_NAO_LIDO, "")
-        partes, de_fora = _os_de_dentro(arquivo, pdf, LimiteDoZip())
+        partes, de_fora = _os_de_dentro(arquivo, pdf, doc, LimiteDoZip())
     if any(p.situacao is None and p.texto.strip() for _, p in partes):
         # O pdfminer termina cada PDF com \f. Os textos entram crus e o \f de página só entra onde falta, para não nascer uma página
         # vazia entre dois PDFs (35 páginas em vez de 34, 20/12/2026) nem sumir a página vazia de verdade que um PDF tenha no fim.
@@ -368,22 +375,24 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
     return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for _, p in partes) else FORMATO_NAO_LIDO, "")
 
 
-def _os_de_dentro(arquivo: zipfile.ZipFile, pdf: Callable[[bytes], str], limite: LimiteDoZip,
+def _os_de_dentro(arquivo: zipfile.ZipFile, pdf: Callable[[bytes], str], doc: Callable[[bytes], str] | None, limite: LimiteDoZip,
                   antes: tuple[str, ...] = ()) -> tuple[list[tuple[tuple[str, ...], TextoLido]], int]:
-    """Os PDF e DOCX do ZIP e dos ZIPs de dentro dele, cada um com o caminho de nomes até ele, e quantos documentos ficaram sem ler. Os ZIPs de dentro são os
-    últimos a gastar o limite, e assim nada do que está solto deixa de ser lido por causa deles. O de dentro que não abre conta como não lido, sem derrubar o
-    que está ao lado."""
+    """Os PDF e DOCX (e, com `doc`, o Word antigo e o RTF) do ZIP e dos ZIPs de dentro dele, cada um com o caminho de nomes até ele, e quantos documentos ficaram
+    sem ler. Os ZIPs de dentro são os últimos a gastar o limite, e assim nada do que está solto deixa de ser lido por causa deles. O de dentro que não abre
+    conta como não lido, sem derrubar o que está ao lado, e o Word antigo com um PDF ou DOCX de mesmo nome ao lado fica de fora, porque é o mesmo documento."""
     infos = sorted((i for i in arquivo.infolist() if not i.is_dir()), key=lambda i: (i.filename.lower().endswith(".zip"), i.filename))
+    novos = {i.filename.lower().rsplit(".", 1)[0] for i in infos if i.filename.lower().endswith((".pdf", ".docx"))}
+    antigos = {i.filename for i in infos if doc is not None and i.filename.lower().endswith((".doc", ".rtf")) and i.filename.lower().rsplit(".", 1)[0] not in novos}
     partes: list[tuple[tuple[str, ...], TextoLido]] = []
     lidos, sem_ler = [], 0
     for info in infos:
-        e_zip = info.filename.lower().endswith(".zip")
-        if not (info.filename.lower().endswith((".pdf", ".docx")) or e_zip and limite.abre_outro()) or not limite.cabe(info.file_size):
+        e_zip, e_antigo = info.filename.lower().endswith(".zip"), info.filename in antigos
+        if not (info.filename.lower().endswith((".pdf", ".docx")) or e_antigo or e_zip and limite.abre_outro()) or not limite.cabe(info.file_size):
             continue
         corpo, caminho, faltou = arquivo.read(info), (*antes, info.filename), 0
         try:
             if corpo[:2] != b"PK":
-                lido = None if e_zip else texto_do_arquivo(corpo, pdf=pdf)
+                lido = None if e_zip else texto_do_arquivo(corpo, pdf=pdf, doc=doc)
                 dele = [] if lido is None or antes and lido.situacao == ESCANEADO else [(caminho, lido)]
                 faltou = int(bool(antes and dele and dele[0][1].paginas_sem_texto))
             else:
@@ -392,11 +401,11 @@ def _os_de_dentro(arquivo: zipfile.ZipFile, pdf: Callable[[bytes], str], limite:
                         dele = [(caminho, TextoLido(None, _texto_do_docx(corpo)))]
                     elif limite.abre_outro():
                         with limite.um_nivel_abaixo():
-                            dele, faltou = _os_de_dentro(outro, pdf, limite, caminho)
+                            dele, faltou = _os_de_dentro(outro, pdf, doc, limite, caminho)
                     else:
                         dele = []
-        except (zipfile.BadZipFile, ArquivoIlegivel) as erro:
-            if e_zip:
+        except (zipfile.BadZipFile, zlib.error, RuntimeError) as erro:      # o ZIP com senha levanta RuntimeError, e ArquivoIlegivel é um deles
+            if e_zip or e_antigo:
                 continue
             raise ArquivoIlegivel(str(erro)) from None
         if dele:

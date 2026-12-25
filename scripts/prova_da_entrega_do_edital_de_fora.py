@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None, chamada=chamar, dormir=time.sleep) -> in
             dormir(a.pausa)
         primeiro = False
         t = time.monotonic()
-        pedido = {"op": "edital_de_fora.sugerir", "objeto": p["objeto"], "prova": True, **{k: p[k] for k in ("forma", "documento", "nome") if p.get(k)}}
+        pedido = {"op": "edital_de_fora.sugerir", "objeto": p["objeto"], "prova": True, **{k: p[k] for k in ("forma", "documento") if p.get(k)}}
         linha = {"id": p["id"], "pedido": p["objeto"], "forma": p.get("forma"), "documento": p.get("documento", "edital"), "resposta": chamada(pedido, a.perfil)}
         linha["textos"] = []
         for c in ((linha["resposta"].get("resultado") or {}).get("compras") or [])[:a.textos]:

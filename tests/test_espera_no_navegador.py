@@ -211,7 +211,9 @@ def test_trocar_volta_com_a_que_o_servidor_escolheu_marcada(pagina, processo):  
 def test_trocar_a_de_outro_orgao_e_continuar_sem_mexer_nao_troca_a_compra(pagina, processo):  # noqa: F811
     pagina.site.ligar_a_busca_de_fora()
     pagina.site.juiz(None)
+    pagina.site.documentos = {c["chave"]: True for c in pagina.site.resposta["resultado"]["compras"]}
     pagina.abrir(processo)
+    pagina.passar(4)
     fora = pagina.pg.locator("#de-fora li.compra")
     playwright.expect(fora).to_have_count(3)
     segunda = pagina.pg.locator("#de-fora input[name='escolha']").nth(1)
@@ -220,6 +222,7 @@ def test_trocar_a_de_outro_orgao_e_continuar_sem_mexer_nao_troca_a_compra(pagina
     pagina.pg.click("#de-fora >> text=Continuar com a selecionada")
     playwright.expect(pagina.pg.locator("text=vai para")).to_be_visible()
     pagina.abrir(processo, "&trocar=1")
+    pagina.passar(4)
     playwright.expect(fora).to_have_count(3)
     assert [i.get_attribute("value") for i in pagina.pg.locator("#lista input:checked").all()] == [chave]
     assert "A sua escolha atual é “Aquisição de café de fora 2”" in pagina.pg.inner_text("main")
@@ -446,7 +449,7 @@ NAO_DEU = "Não deu para ver se tem termo de referência"
 
 @pytest.fixture
 def de_fora(pagina, processo, con):  # noqa: F811
-    """A página com 3 compras de fora, iguais ao pedido, e 2 de reserva. O sistema ainda não abriu o documento de nenhuma."""
+    """A página enquanto o sistema abre o documento de 5 compras de fora iguais ao pedido. Ele ainda não abriu nenhuma, e por isso os cartões não apareceram."""
     site, pagina.con = pagina.site, con  # noqa: F811
     site.ligar_a_busca_de_fora()
     site.juiz(None)
@@ -454,121 +457,205 @@ def de_fora(pagina, processo, con):  # noqa: F811
     site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": _de_fora((1, "igual", None, {"escolhida_pelo_juiz": True}), (2, "igual", None, {}), (3, "igual", None, {})),
                                                "reserva": _de_fora((4, "igual", None, {}), (5, "igual", None, {}))}}
     pagina.abrir(processo)
-    playwright.expect(pagina.pg.locator("#de-fora li.compra:visible")).to_have_count(3)
+    pagina.passar(2.5)
+    assert _na_tela(pagina) == [] and pagina.pg.locator("#de-fora .espera").is_visible() and len(site.adiantados) == 1
     return pagina
 
 
 def _na_tela(pagina):
     """Os cartões de fora à vista: (chave, marcada, a etiqueta do documento)."""
-    return pagina.pg.evaluate("""() => [...document.querySelectorAll('#de-fora li.compra')].filter(c => c.offsetParent).map(c => [c.querySelector('input').value, c.querySelector('input').checked,
-        [...c.querySelectorAll('[data-quando]')].filter(e => e.offsetParent).map(e => e.innerText.trim()).join(' | ')])""")
+    return pagina.pg.evaluate("""() => { const vista = e => e.offsetParent && getComputedStyle(e).visibility === 'visible';
+        return [...document.querySelectorAll('#de-fora li.compra')].filter(vista).map(c => [c.querySelector('input').value, c.querySelector('input').checked,
+            [...c.querySelectorAll('[data-quando]')].filter(vista).map(e => e.innerText.trim()).join(' | ')]); }""")
 
 
-def _aviso_da_lista(pagina):
-    aviso = pagina.pg.locator("#de-fora [data-aviso-da-lista]")
-    return aviso.inner_text() if aviso.is_visible() else ""
+def _sinal(pagina):
+    """A frase do alto da lista de fora."""
+    return " ".join(pagina.pg.evaluate("""() => [...document.querySelectorAll('#de-fora [data-sinal] > *')].filter(e => getComputedStyle(e).visibility === 'visible')
+        .map(e => e.innerText.trim()).join(' | ')""").split())
 
 
-def test_a_que_tem_o_documento_passa_para_a_frente_e_fica_marcada(de_fora):
-    """24/12/2026: em 5 de 6 pedidos a compra já vinha selecionada sem ter documento que chegasse ao redator."""
-    assert _na_tela(de_fora) == [[A, True, VENDO], [B, False, VENDO], [C, False, VENDO]] and _aviso_da_lista(de_fora) == ""
+def _mexeu(antes, depois):
+    """O que mudou de lugar ou de tamanho na página, com 1 ponto de folga para o arredondamento."""
+    return [(a, b) for a, b in zip(antes, depois, strict=True) if a[0] != b[0] or abs(a[1] - b[1]) > 1 or abs(a[2] - b[2]) > 1]
+
+
+def _lugares(pagina):
+    """Onde está cada cartão e cada botão da página: o que a pessoa pode estar para clicar. O movimento de entrada da página já acabou."""
+    pagina.pg.evaluate("() => document.getAnimations().forEach(a => a.finish())")
+    return pagina.pg.evaluate("() => [...document.querySelectorAll('li.compra, button, summary')].filter(e => e.offsetParent && !e.closest('[data-sinal]')).map(e => { const r = e.getBoundingClientRect(); "
+                              "return [e.innerText.slice(0, 40), Math.round(r.top), Math.round(r.height)]; })")
+
+
+def _gravada(pagina):
+    pagina.pg.click("#de-fora >> text=Continuar com a selecionada")
+    pagina.pg.wait_for_selector("text=vai para")
+    return pagina.con.execute("SELECT chave_compra, sugerida, mostradas FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()
+
+
+CONFERINDO, UMA, VARIAS = parecidas.CONFERINDO, parecidas.ACHOU_UMA.format("termo de referência"), parecidas.ACHOU_VARIAS
+NENHUMA = "Nenhuma destas compras tem termo de referência que sirva de modelo."
+
+
+def test_os_cartoes_de_fora_aparecem_quando_se_acha_a_primeira_que_tem_e_depois_nada_muda_de_lugar(de_fora):
+    """25/12/2026: em 22 de 24 cliques o cartão trocava de lugar debaixo do mouse. A página espera, com as frases de sempre, e os cartões já nascem na ordem."""
+    assert "Um momento" in de_fora.pg.inner_text("#de-fora .espera") and de_fora.pg.locator("section >> text=As mais próximas em Contagem").is_visible()      # Contagem não espera
     de_fora.site.documentos = {A: False}
+    de_fora.passar(2.5)
+    assert _na_tela(de_fora) == []
+    de_fora.site.documentos = {A: False, B: True}
+    de_fora.passar(2.5)
+    assert _na_tela(de_fora) == [[B, True, TEM], [C, False, VENDO], [D, False, VENDO]] and _sinal(de_fora) == CONFERINDO      # a que já se sabe que não tem ficou atrás
+    antes = _lugares(de_fora)
+    de_fora.site.documentos = {A: False, B: True, C: False, D: True, E: True}
     de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[B, False, VENDO], [C, False, VENDO], [A, False, NAO_TEM]]      # nenhuma marcada até se saber de uma que tem
-    de_fora.site.documentos = {A: False, C: True}
-    de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[C, True, TEM], [B, False, VENDO], [A, False, NAO_TEM]]
-    assert _aviso_da_lista(de_fora) == "A compra com termo de referência que serve de modelo passou para o primeiro lugar."
-    de_fora.site.documentos = {A: False, B: True, C: True}
-    de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[C, True, TEM], [B, False, TEM], [A, False, NAO_TEM]]
-    antes = len(de_fora.site.pedidos)
+    assert _na_tela(de_fora) == [[B, True, TEM], [C, False, NAO_TEM], [D, False, TEM]] and _mexeu(antes, _lugares(de_fora)) == []
+    assert _sinal(de_fora) == f"{UMA} Mostrar na lista"
+    perguntas = len(de_fora.site.pedidos)
     de_fora.passar(10)
-    assert len(de_fora.site.pedidos) == antes                                                    # de todas já se sabe: a página para de perguntar
-    de_fora.pg.click("#de-fora >> text=Continuar com a selecionada")
-    de_fora.pg.wait_for_selector("text=vai para")
-    linha = de_fora.con.execute("SELECT chave_compra, sugerida, mostradas FROM escolha_da_compra_parecida").fetchone()
-    assert (linha["chave_compra"], linha["sugerida"], linha["mostradas"]) == (C, C, [A, B, C])
+    assert len(de_fora.site.pedidos) == perguntas                                                # de todas já se sabe: a página para de perguntar
+    de_fora.pg.click("text=Mostrar na lista")                                                    # só a pessoa muda a lista
+    assert _na_tela(de_fora) == [[B, True, TEM], [D, False, TEM], [E, False, TEM]] and _sinal(de_fora) == ""
+    assert de_fora.pg.evaluate("() => [document.activeElement.value, document.activeElement.checked]") == [E, False]
+    linha = _gravada(de_fora)
+    assert (linha["chave_compra"], linha["sugerida"], linha["mostradas"]) == (B, B, [B, D, E])
 
 
-@pytest.mark.parametrize("gesto", ["marca outra", "abre um cartão"])
-def test_depois_que_a_pessoa_mexe_nada_muda_de_lugar_nem_de_marca(de_fora, gesto):
-    if gesto == "marca outra":
-        de_fora.pg.locator("#de-fora input[name='escolha']").nth(2).check()
-    else:
-        de_fora.pg.locator("#de-fora summary").nth(1).click()
-    marcada = C if gesto == "marca outra" else A
-    de_fora.site.documentos = {A: False, B: True, C: False}
+def test_no_teto_de_20_segundos_os_cartoes_aparecem_na_ordem_do_momento(de_fora):
+    """Ramon, 23/12/2026, 15:45:45: "teto de 20 segundos com múltiplos avisos"."""
+    frases = set()
+    for segundo in range(4, 20, 2):
+        de_fora.site.documentos = {A: False, B: False} if segundo > 12 else {}
+        de_fora.passar(2)
+        frases.add(de_fora.pg.inner_text("#de-fora .espera"))
+    assert len(frases) >= 3 and _na_tela(de_fora) == []                                          # 18,5 s
+    de_fora.passar(3)
+    assert _na_tela(de_fora) == [[C, True, VENDO], [D, False, VENDO], [E, False, VENDO]]         # as que ainda podem ter vêm antes das que não têm
+    de_fora.site.documentos = {A: False, B: False, C: False, D: True, E: False}
     de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[A, marcada == A, NAO_TEM], [B, False, TEM], [C, marcada == C, NAO_TEM]] and _aviso_da_lista(de_fora) == ""
+    assert _na_tela(de_fora) == [[C, True, NAO_TEM], [D, False, TEM], [E, False, NAO_TEM]] and _sinal(de_fora) == ""     # a marca não muda sem o clique da pessoa
 
 
-def test_a_de_reserva_entra_no_lugar_de_uma_que_nao_tem_e_a_tela_segue_com_3(de_fora):
-    de_fora.site.documentos = {A: False, B: False, C: False}
+def test_o_clique_na_compra_que_ja_vem_selecionada_e_escolha_da_pessoa(de_fora):
+    """No motor do Safari esse clique não mudava nada na opção nem dava o foco, e a página trocava a seleção depois dele."""
+    de_fora.passar(19)
+    assert [m for _, m, _ in _na_tela(de_fora)] == [True, False, False]
+    de_fora.pg.locator("#de-fora li.compra label").first.click()
+    de_fora.pg.mouse.click(5, 5)                                                                 # e depois ela clica num lugar vazio da página
+    de_fora.site.documentos = {A: False, B: False, C: False, D: True, E: True}
     de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[A, False, NAO_TEM], [B, False, NAO_TEM], [C, False, NAO_TEM]] and _aviso_da_lista(de_fora) == ""   # ainda falta a reserva
-    de_fora.site.documentos = {A: False, B: False, C: False, D: False, E: True}
-    de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[E, True, TEM], [A, False, NAO_TEM], [B, False, NAO_TEM]] and "passou para o primeiro lugar" in _aviso_da_lista(de_fora)
+    assert _sinal(de_fora) == f"{VARIAS.format('termo de referência', n=2)} Mostrar na lista"
+    de_fora.pg.click("text=Mostrar na lista")
+    assert _na_tela(de_fora) == [[D, False, TEM], [E, False, TEM], [A, True, NAO_TEM]]           # nem o pedido dela tira a que ela escolheu
+    assert _gravada(de_fora)["chave_compra"] == A
 
 
-def test_com_a_lista_mexida_a_de_reserva_entra_sem_tirar_a_da_pessoa(de_fora):
-    de_fora.pg.locator("#de-fora input[name='escolha']").nth(2).check()
-    de_fora.site.documentos = {A: False, B: False, C: False, D: True}
+def test_quem_nao_escolheu_e_pede_as_que_o_sistema_achou_ganha_a_primeira_selecionada(de_fora):
+    de_fora.passar(19)
+    de_fora.site.documentos = {A: False, B: False, C: False, D: True, E: False}
     de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[A, False, NAO_TEM], [D, False, TEM], [C, True, NAO_TEM]]
+    assert [m for _, m, _ in _na_tela(de_fora)] == [True, False, False]
+    de_fora.pg.click("text=Mostrar na lista")
+    assert _na_tela(de_fora) == [[D, True, TEM], [A, False, NAO_TEM], [B, False, NAO_TEM]]
+    linha = _gravada(de_fora)
+    assert (linha["chave_compra"], linha["sugerida"], linha["mostradas"]) == (D, D, [D, A, B])
+
+
+@pytest.mark.parametrize("largura", [1366, 390])
+@pytest.mark.parametrize("documentos", [{A: False}, {B: True}, {A: False, B: True, C: False, D: True, E: True}, dict.fromkeys((A, B, C, D, E), False)])
+def test_o_mouse_parado_num_cartao_clica_nele_depois_que_a_resposta_chega(de_fora, largura, documentos):
+    """O ensaio da conferência do pacote: o mouse já está em cima, a resposta chega, e a pessoa clica no mesmo ponto."""
+    de_fora.pg.set_viewport_size({"width": largura, "height": 900})
+    de_fora.passar(19)
+    antes = _lugares(de_fora)
+    for n, chave in enumerate((A, B, C)):
+        rotulo = de_fora.pg.locator("#de-fora li.compra:visible label").nth(n)
+        rotulo.scroll_into_view_if_needed()
+        caixa = rotulo.bounding_box()
+        x, y = caixa["x"] + 40, caixa["y"] + caixa["height"] / 2
+        de_fora.pg.mouse.move(x, y)
+        de_fora.site.documentos = documentos
+        de_fora.passar(3.5)
+        de_fora.pg.mouse.click(x, y)
+        assert [k for k, m, _ in _na_tela(de_fora) if m] == [chave]
+    de_fora.pg.evaluate("() => window.scrollTo(0, 0)")
+    assert _mexeu(antes, _lugares(de_fora)) == []
+
+
+def test_os_cartoes_de_fora_que_chegam_nao_empurram_o_de_contagem_que_esta_debaixo_do_mouse(de_fora):
+    """Eles entram acima dos de Contagem, que a pessoa já podia estar lendo."""
+    de_fora.pg.set_viewport_size({"width": 1366, "height": 700})
+    contagem = de_fora.pg.locator("section:has(#h-perto) li.compra")
+    contagem.nth(1).scroll_into_view_if_needed()
+    caixa = contagem.nth(1).locator("label").bounding_box()
+    x, y = caixa["x"] + 40, caixa["y"] + caixa["height"] / 2
+    de_fora.pg.mouse.move(x, y)
+    de_fora.site.documentos = {A: True}
+    de_fora.passar(2.5)
+    assert len(_na_tela(de_fora)) == 3 and abs(contagem.nth(1).locator("label").bounding_box()["y"] - caixa["y"]) < 2
+    de_fora.pg.mouse.click(x, y)
+    assert contagem.nth(1).locator("input").is_checked()
+
+
+def test_a_parecida_que_tem_o_documento_espera_as_iguais(de_fora, processo):  # noqa: F811
+    """Ela só vem na frente quando já se sabe que nenhuma igual o tem, e nunca vem selecionada."""
+    de_fora.site.resposta["resultado"].update(compras=_de_fora((1, "igual", None, {}), (2, "parecida", None, {}), (3, "nenhuma", None, {})), reserva=[])
+    de_fora.abrir(processo)
+    de_fora.site.documentos = {B: True, C: True}
+    de_fora.passar(4)
+    assert _na_tela(de_fora) == []
+    de_fora.site.documentos = {A: False, B: True, C: True}
+    de_fora.passar(2.5)
+    assert _na_tela(de_fora) == [[B, False, TEM], [A, False, NAO_TEM], [C, False, TEM]] and _sinal(de_fora) == ""
 
 
 def test_a_que_o_portal_recusou_nao_segura_as_outras(de_fora):
-    """25/12/2026: a recusada diz que não deu para ver, sem dizer que não tem o documento, e as outras duas seguem."""
-    assert all(etiqueta == VENDO for _, _, etiqueta in _na_tela(de_fora))                       # o aviso está na tela desde o começo
-    de_fora.site.documentos, de_fora.site.falharam = {}, [A]
+    """25/12/2026: a recusada diz que não deu para ver, sem dizer que não tem o documento."""
+    de_fora.site.documentos, de_fora.site.falharam = {B: True}, [A]
+    de_fora.passar(2.5)
+    assert _na_tela(de_fora) == [[B, True, TEM], [C, False, VENDO], [D, False, VENDO]]
+    de_fora.site.falharam = [A, C]
     de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, VENDO], [C, False, VENDO]]
-    de_fora.site.documentos = {B: True, C: False}
-    de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[B, True, TEM], [A, False, NAO_DEU], [C, False, NAO_TEM]]
-    antes = len(de_fora.site.pedidos)
-    de_fora.passar(10)
-    assert len(de_fora.site.pedidos) == antes
+    assert _na_tela(de_fora) == [[B, True, TEM], [C, False, NAO_DEU], [D, False, VENDO]]
 
 
-def test_com_as_tres_recusadas_a_pagina_nao_diz_que_nenhuma_tem(de_fora):
+def test_com_todas_recusadas_a_pagina_nao_espera_nem_diz_que_nenhuma_tem(de_fora):
     de_fora.site.falharam = [A, B, C, D, E]
-    de_fora.passar(3.5)
-    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, NAO_DEU], [C, False, NAO_DEU]] and _aviso_da_lista(de_fora) == ""
+    de_fora.passar(2.5)
+    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, NAO_DEU], [C, False, NAO_DEU]] and _sinal(de_fora) == ""
 
 
 def test_quando_nenhuma_tem_o_documento_a_pagina_diz(de_fora):
     de_fora.site.documentos = dict.fromkeys((A, B, C, D, E), False)
-    de_fora.passar(3.5)
-    assert [m for _, m, _ in _na_tela(de_fora)] == [False] * 3 and _aviso_da_lista(de_fora) == "Nenhuma destas compras tem termo de referência que sirva de modelo."
+    de_fora.passar(2.5)
+    assert _na_tela(de_fora) == [[A, False, NAO_TEM], [B, False, NAO_TEM], [C, False, NAO_TEM]] and _sinal(de_fora) == NENHUMA
 
 
 @pytest.mark.parametrize("largura", [1366, 390, 320])
 def test_as_etiquetas_cabem_no_cartao_em_qualquer_largura(de_fora, largura):
     """No celular, "Sem termo de referência que sirva de modelo" passava da borda do cartão e empurrava a página para o lado."""
     de_fora.pg.set_viewport_size({"width": largura, "height": 800})
-    for documentos in ({}, {A: False, B: True}):
+    for documentos in ({A: True}, {A: True, B: False, C: False, D: True, E: True}):
         de_fora.site.documentos = documentos
         de_fora.passar(3.5)
-        fora = de_fora.pg.evaluate("""() => [...document.querySelectorAll('.compra .br-tag')].filter(e => e.offsetParent).filter(e => {
-            const cartao = e.closest('.compra').getBoundingClientRect(), dela = e.getBoundingClientRect(); return dela.right > cartao.right || dela.left < cartao.left; }).map(e => e.innerText)""")
+        assert len(_na_tela(de_fora)) == 3
+        fora = de_fora.pg.evaluate("""() => [...document.querySelectorAll('.compra .br-tag, [data-sinal] > *')].filter(e => e.offsetParent).filter(e => {
+            const dono = e.closest('.compra, [data-sinal]').getBoundingClientRect(), dela = e.getBoundingClientRect(); return dela.right > dono.right + 1 || dela.left < dono.left - 1; }).map(e => e.innerText)""")
         assert fora == [] and de_fora.pg.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
-def test_sem_saber_a_etiqueta_de_espera_some_e_a_marca_fica(de_fora):
-    """O portal não respondeu em pouco mais de 1 minuto: a página volta a ser a de antes, sem falar em erro."""
-    de_fora.passar(80)
-    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, NAO_DEU], [C, False, NAO_DEU]] and _aviso_da_lista(de_fora) == ""
+def test_sem_saber_em_dois_minutos_e_meio_a_etiqueta_diz_que_nao_deu(de_fora):
+    """O portal não respondeu: a página não fala em erro, e a selecionada continua."""
+    de_fora.passar(150)
+    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, NAO_DEU], [C, False, NAO_DEU]] and _sinal(de_fora) == ""
 
 
 def test_quem_escolheu_antes_de_se_saber_ve_o_documento_na_pagina_da_escolha(de_fora, processo):  # noqa: F811
-    de_fora.pg.click("#de-fora >> text=Continuar com a selecionada")
-    de_fora.pg.wait_for_selector("text=vai para")
+    de_fora.passar(19)
+    assert _gravada(de_fora)["chave_compra"] == A
     de_fora.abrir(processo)
-    etiqueta = de_fora.pg.locator("[data-documento] [data-quando]:visible")
-    playwright.expect(etiqueta).to_have_text(VENDO)
+    etiquetas = lambda: de_fora.pg.evaluate("() => [...document.querySelectorAll('[data-documento] [data-quando]')].filter(e => getComputedStyle(e).visibility === 'visible').map(e => e.innerText.trim())")  # noqa: E731
+    assert etiquetas() == [VENDO]
     de_fora.site.documentos = {A: False}
     de_fora.passar(3.5)
-    playwright.expect(etiqueta).to_have_text(NAO_TEM)
+    assert etiquetas() == [NAO_TEM]
