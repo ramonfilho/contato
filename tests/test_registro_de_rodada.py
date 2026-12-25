@@ -14,6 +14,7 @@ from carga_mapa import fontes, laco, pncp, rodada
 from contato import compras_contratos, config, conferencia_da_copia, db, leitor_da_noite, nova_tentativa, nuvem, registro
 from contato.jobs import base
 from contato.lambdas import banco, compras_catalogo, compras_copia, compras_leitor
+from tests.vizinhos import TempoDoModulo
 
 RAIZ = Path(__file__).resolve().parents[1]
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -32,7 +33,7 @@ def con(banco_url):
 @pytest.fixture
 def pausas(monkeypatch):
     feitas: list[float] = []
-    monkeypatch.setattr(rodada.time, "sleep", feitas.append)
+    monkeypatch.setattr(rodada, "time", TempoDoModulo(sleep=feitas.append))
     return feitas
 
 

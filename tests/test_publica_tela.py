@@ -13,6 +13,7 @@ import pytest
 from tests.test_publica import (HORA0, RAIZ, Mundo, Resposta, _vez_da_contagem_do_teste,  # noqa: F401
                                 publica, rodada_do_leitor, rodadas_gh)
 from tests.test_publica_contagem import linhas
+from tests.vizinhos import TempoDoModulo
 
 
 class MundoLento(Mundo):
@@ -214,7 +215,7 @@ def test_a_frase_diz_quanto_falta_pela_ultima_vez_e_pelo_limite():
 
 def test_a_duracao_da_contagem_boa_fica_para_a_proxima_e_a_que_falhou_nao(monkeypatch):
     tempo = [0.0]
-    monkeypatch.setattr(publica.time, "monotonic", lambda: tempo[0])
+    monkeypatch.setattr(publica, "time", TempoDoModulo(monotonic=lambda: tempo[0]))
     for vale, levou in ((True, 163), (False, 900)):
         with publica.avisa_enquanto_espera("x", 960, print, duracao="contagem") as medida:
             tempo[0] += levou

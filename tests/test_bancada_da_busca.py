@@ -29,6 +29,7 @@ from scripts.bancada_da_busca import __main__ as comando
 from scripts.bancada_da_busca import conjuntos, conta, copia, medida, relatorio, roda, versoes
 from tests.conftest import url_admin_teste
 from tests.test_base_de_leitura import EDITAL, FORA, MUNICIPIO, TR, _compra_com_partes, _parte, _texto
+from tests.vizinhos import TempoDoModulo
 
 RAIZ = Path(__file__).resolve().parents[1]
 K = conta._k
@@ -785,7 +786,7 @@ def test_a_assinatura_presa_nao_vira_tempo_nem_erro_da_versao(tarefa, tmp_path, 
     de_verdade = programa.read_text()
     programa.write_text(de_verdade.replace("a = sys.argv\n", f"a = sys.argv\nif not os.path.exists({str(tmp_path / 'ja')!r}): open({str(tmp_path / 'ja')!r}, 'w').close(); sys.exit(1)\n", 1)
                         .replace('"duration_api_ms": 400', '"duration_api_ms": 30000'))
-    monkeypatch.setattr(roda.time, "sleep", lambda _: None)
+    monkeypatch.setattr(roda, "time", TempoDoModulo(sleep=lambda _: None))
     pedido = {"model": "claude-haiku-5-5", "max_tokens": 600, "system": "s", "thinking": {"type": "disabled"}, "messages": [{"role": "user", "content": "Pedido: café torrado\n\nCandidatas:\n1. Aquisição de café torrado\n"}]}
     assert roda.perguntar_ao_claude(str(programa), pedido)["ms"] == 30000 and (tmp_path / "ja").exists()
     with pytest.raises(roda.SemTempo):

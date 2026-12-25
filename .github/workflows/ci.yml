@@ -65,6 +65,7 @@ jobs:
   test:
     name: pytest (Python 3.11, cobertura mínima 60%)
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a rodada boa leva de 7 a 15. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
     # O Postgres de teste (fase 1 do porte, 05/11/2026): o mesmo papel do scripts/postgres_teste.sh no Mac, sem
     # senha (trust) porque o container morre com o job. tests/conftest.py lê a URL em CONTATO_TESTE_BANCO_URL.
     services:
