@@ -347,11 +347,14 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
             raise EntradaInvalida("processo fora do alcance do usuario")
+        valores = [processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
+                   cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso()]
+        # sem as relações a coluna nem é citada: o código sobe alguns segundos antes da migração 0052, e a página que já estava aberta não as traz
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
-            "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em, relacoes) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
-             cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso(), relacoes)).fetchone()
+            f"objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em{', relacoes' if relacoes else ''}) "
+            f"VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' if relacoes else ''}) RETURNING id",
+            [*valores, relacoes] if relacoes else valores).fetchone()
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 
