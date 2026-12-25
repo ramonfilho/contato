@@ -44,6 +44,7 @@ Saída: dicionários simples, que a função do banco devolve como JSON. Do edit
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import re
 import string
 from typing import Any
@@ -54,6 +55,7 @@ from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
 from contato.cpf_no_texto import sem_cpf
+from contato.partes_do_documento_da_compra import paginas_do_texto
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
                                          SITUACOES_DO_ARQUIVO, pagina_tem_texto)
@@ -627,6 +629,33 @@ def textos_sem_partes(con: db.Conexao) -> dict:
         {"chave_compra": l["chave_compra"], "sequencial_documento": int(l["sequencial_documento"]), "cnpj_orgao": l["cnpj_orgao"],
          "orgao": l["orgao"], "caracteres": int(l["caracteres"]), "metodo": l["metodo"], "leitura": leitura(l),
          "truncado": bool(l["truncado"]), "situacao_do_orgao": l["situacao_do_orgao"]} for l in linhas]}
+
+
+LIMITE_DAS_SOMAS = 100
+
+
+def soma_do_texto(texto: str) -> str:
+    """A soma de conferência de um texto, sem mostrar nada dele. O algarismo e a bolinha contam igual: quem lê o texto pela porta do CPF recebe
+    bolinhas no lugar dos algarismos, e a conta do outro lado tem de dar a mesma."""
+    return hashlib.md5(re.sub(r"[\d•]", "#", texto).encode(), usedforsecurity=False).hexdigest()
+
+
+def somas_dos_textos(con: db.Conexao, depois_de: list | None = None) -> dict:
+    """Só lê: o tamanho e a soma de conferência de cada texto guardado que tem parte vigente, em páginas, sem nenhum trecho do texto. O texto conta como as
+    partes o trazem, sem a página em branco do fim. Serve para a cópia da base no Mac (scripts/bancada_da_busca/copia.py) provar que não perdeu texto."""
+    if depois_de is not None and not (isinstance(depois_de, list) and len(depois_de) == 2 and isinstance(depois_de[0], str) and type(depois_de[1]) is int):
+        raise EntradaInvalida("depois_de tem de ser [chave_compra, sequencial_documento]")
+    linhas = con.execute(
+        "SELECT t.chave_compra, t.sequencial_documento, t.texto FROM texto_do_documento_da_compra t WHERE EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
+        "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente) "
+        + ("AND (t.chave_compra, t.sequencial_documento) > (%s::text, %s::integer) " if depois_de else "")
+        + "ORDER BY t.chave_compra, t.sequencial_documento LIMIT %s", (*(depois_de or ()), LIMITE_DAS_SOMAS)).fetchall()
+    textos = []
+    for l in linhas:
+        texto = "\f".join(paginas_do_texto(l["texto"]))
+        textos.append({"chave_compra": l["chave_compra"], "sequencial_documento": int(l["sequencial_documento"]), "caracteres": len(texto), "md5": soma_do_texto(texto)})
+    cheia = len(linhas) == LIMITE_DAS_SOMAS
+    return {"textos": textos, "proxima": [textos[-1]["chave_compra"], textos[-1]["sequencial_documento"]] if cheia else None}
 
 
 def citacoes(con: db.Conexao, *, item: int | None = None, id_pca: str | None = None, limite: int = 20) -> dict:

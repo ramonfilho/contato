@@ -10,13 +10,16 @@ Entrada, em JSON pela entrada padrão: "codigo" (a pasta do commit que está no 
 O que acontece:
 1- Lê as compras, as leituras e os documentos, em páginas, e a lista de órgãos da prefeitura.
 2- Lê as partes de cada compra que tem documento, pela chave dela. A resposta tem de vir com a mesma chave, e o resumo (md5) de cada parte é anotado na
-   chegada. O texto inteiro do documento não sai do ar por nenhuma operação: ele é refeito das páginas das partes, que cobrem o documento todo. O texto que o ar
+   chegada. O texto inteiro do documento não sai do ar por nenhuma operação: ele é refeito das páginas das partes, que cobrem o documento todo. A página
+   dividida entre duas partes chega em dois pedaços, um em cada uma, e os dois são emendados. A página em branco do fim do arquivo não vem em parte nenhuma, e
+   fica fora. O texto que o ar
    guarda sem partes entra vazio, para a contagem de documentos, que decide o peso das palavras, ser a mesma. O CPF já vem coberto.
 3- Calcula os vetores das compras com o modelo da nuvem (vetores.py), e tira os das compras que no ar ainda não têm vetor.
 4- Limpa as tabelas, como o Postgres do ar já fez com as dele (arrumar), para o tempo não depender de há quanto tempo a cópia foi feita.
 5- Junta as publicações que são a mesma compra (juntar_publicacoes), pela regra da página do commit que está no ar, e guarda a junção na cópia. Ela é a base de
    toda conta de acerto feita aqui, para nenhuma versão medida dizer ela mesma o que é a mesma compra.
-6- Confere (conferir): a contagem de cada tabela contra o ar, as linhas das compras lidas de novo no fim, o resumo de todas as partes contra o anotado na
+6- Confere (conferir): o tamanho de cada documento contra a soma dos pedaços das partes, o tamanho e a soma de conferência de cada documento contra o
+   banco do ar (documentos_da_compra.somas_dos_textos, e, enquanto o ar não tiver essa operação, só os documentos que leitura_de_imagem.saidas mostra), a contagem de cada tabela contra o ar, as linhas das compras lidas de novo no fim, o resumo de todas as partes contra o anotado na
    chegada, uma amostra dos textos lida de novo do ar, se o documento cita o número da própria compra, e se a lista de compras parecidas sai igual à da função
    do ar.
 O que já foi copiado fica, e chamar de novo continua de onde parou.
@@ -40,7 +43,8 @@ from typing import Any
 FUNCAO, PERFIL, REGIAO = "carga-mapa-compras-banco", "agentes", "us-east-1"
 SO_LEITURA = frozenset((
     "leitura.pagina", "orgaos_do_cliente.listar", "partes_do_documento_da_compra.buscar", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes",
-    "vetor_de_sentido.pendentes", "compras_para_escolher.candidatas"))
+    "vetor_de_sentido.pendentes", "compras_para_escolher.candidatas",
+    "documentos_da_compra.somas_dos_textos", "leitura_de_imagem.saidas"))
 TABELAS = {"compras": "compra_publicada_do_orgao", "leituras_de_documentos": "leitura_de_documentos_da_compra", "documentos": "documento_da_compra"}
 FORMATO = 2                             # a cópia de formato antigo não serve: o 1, de 24/12/2026 às 17:10, não tinha a junção das publicações
 USUARIO_DO_AR = 1                       # o usuário central do cadastro. As operações que o pedem só conferem que ele existe
@@ -121,14 +125,16 @@ class Ar:
 # ------------------------------------------------------------------------------------------------------------------------------- a cópia
 
 def texto_do_documento(partes: list[dict[str, Any]]) -> tuple[str, bool]:
-    """(o texto inteiro do documento, se todas as páginas vieram). A página dividida entre duas partes está nas duas, e entra uma vez."""
+    """(o texto inteiro do documento, se todas as páginas vieram). As partes vêm na ordem. A página dividida entre duas traz em cada uma só o pedaço dela
+    (partes_do_documento_da_compra.texto_da_parte), e os pedaços são emendados."""
     paginas: dict[int, str] = {}
     inteiro = True
     for p in partes:
         pedacos = p["texto"].split("\f")
         inteiro &= len(pedacos) == p["pagina_final"] - p["pagina_inicial"] + 1
         for i, pagina in enumerate(pedacos):
-            paginas.setdefault(p["pagina_inicial"] + i, pagina)
+            numero = p["pagina_inicial"] + i
+            paginas[numero] = paginas.get(numero, "") + pagina
     ultima = max(paginas, default=0)
     return "\f".join(paginas.get(n, "") for n in range(1, ultima + 1)), inteiro and len(paginas) == ultima
 
@@ -323,6 +329,46 @@ def cita(texto: str, numeros: list[tuple[str, str]]) -> bool:
     return any(re.search(rf"(?<!\d)0*{n}\s*/\s*(?:{ano}|{ano[2:]})(?!\d)", texto) for n, ano in numeros)
 
 
+def soma(texto: str) -> str:
+    """A soma de conferência que a função do ar também faz (documentos_da_compra.soma_do_texto): o algarismo e a bolinha do CPF coberto contam igual,
+    porque o texto chega à cópia já coberto."""
+    return hashlib.md5(re.sub(r"[\d•]", "#", texto).encode(), usedforsecurity=False).hexdigest()
+
+
+def documentos_diferentes(con: Any, ar: Ar) -> tuple[int, int, int]:
+    """(documentos com partes na cópia, quantos foram conferidos contra o banco, quantos diferem dele no tamanho ou na soma).
+
+    O ar que tem documentos_da_compra.somas_dos_textos confere todos. O que ainda não tem só mostra o tamanho e o md5 do texto cru dos arquivos que passaram
+    pela leitura de imagem: neles o md5 vale quando não há CPF coberto, e a página em branco do fim (um \f a mais no banco) não conta como diferença."""
+    daqui = {(linha[0], linha[1]): linha[2] for linha in con.execute(
+        "SELECT t.chave_compra, t.sequencial_documento, t.texto FROM texto_do_documento_da_compra t WHERE EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
+        "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente)").fetchall()}
+    la: dict[tuple[str, int], tuple[int, str]] = {}
+    try:
+        depois = None
+        while True:
+            r = ar("documentos_da_compra.somas_dos_textos", **({"depois_de": depois} if depois else {}))
+            la.update({(t["chave_compra"], t["sequencial_documento"]): (t["caracteres"], t["md5"]) for t in r["textos"]})
+            depois = r["proxima"]
+            if depois is None:
+                break
+    except CopiaErrada as erro:
+        if "somas_dos_textos' fora de" not in str(erro):
+            raise
+    else:
+        diferem = sum(k not in daqui or (len(daqui[k]), soma(daqui[k])) != la.get(k) for k in daqui.keys() | la.keys())
+        return len(daqui), len(daqui.keys() | la.keys()), diferem
+    conferidos = diferem = 0
+    for d in ar("leitura_de_imagem.saidas", limite=500)["documentos"]:
+        chave, do_ar = (d["chave_compra"], d["sequencial_documento"]), d["texto"]
+        if do_ar is None or chave not in daqui:
+            continue
+        texto, conferidos = daqui[chave], conferidos + 1
+        com_o_fim = texto + "\f" * (do_ar["caracteres"] - len(texto))
+        diferem += do_ar["caracteres"] - len(texto) not in (0, 1) or ("•" not in texto and hashlib.md5(com_o_fim.encode(), usedforsecurity=False).hexdigest() != do_ar["md5"])
+    return len(daqui), conferidos, diferem
+
+
 def conferir(con: Any, ar: Ar, pendentes: list[str], listas: list[tuple[list, list]] | None = None) -> list[dict[str, Any]]:
     """Cada conferência com o que o ar diz, o que a cópia tem e se bate. `listas` são as compras parecidas dos mesmos pedidos, no ar e na cópia."""
     itens: list[dict[str, Any]] = []
@@ -350,6 +396,14 @@ def conferir(con: Any, ar: Ar, pendentes: list[str], listas: list[tuple[list, li
     # o texto de cada parte é o que chegou para aquela compra: todas as partes, pelo resumo anotado na chegada
     item("partes com o texto que chegou para aquela compra", um("SELECT count(*) FROM bancada_parte_recebida"), um(
         "SELECT count(*) FROM bancada_parte_recebida r JOIN parte_do_documento_da_compra p USING (chave_compra, sequencial_documento, ordem) WHERE md5(p.texto) = r.md5"))
+    # nenhum pedaço de parte ficou de fora do documento, nem entrou duas vezes: a conta é feita no banco, sem usar texto_do_documento
+    inteiros = um("SELECT count(*) FROM texto_do_documento_da_compra t JOIN (SELECT chave_compra, sequencial_documento, "
+                  "sum(length(texto)) + count(*) FILTER (WHERE pagina_inicial > anterior) AS caracteres FROM (SELECT *, lag(pagina_final) OVER "
+                  "(PARTITION BY chave_compra, sequencial_documento ORDER BY ordem) AS anterior FROM parte_do_documento_da_compra WHERE vigente) x "
+                  "GROUP BY 1, 2) p USING (chave_compra, sequencial_documento) WHERE length(t.texto) = p.caracteres")
+    total, conferidos, diferem = documentos_diferentes(con, ar)
+    item("documentos com o texto inteiro das partes", total, inteiros)
+    item(f"documentos com o mesmo tamanho e a mesma soma que o banco (conferidos {conferidos} de {total}, diferem {diferem})", conferidos, conferidos - diferem)
     # uma amostra, lida de novo do ar pela chave da compra
     chaves = [linha[0] for linha in con.execute("SELECT chave_compra FROM bancada_compra_lida WHERE partes > 0 ORDER BY 1").fetchall()]
     amostra = random.Random(len(chaves)).sample(chaves, min(AMOSTRA, len(chaves)))
