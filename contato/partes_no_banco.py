@@ -27,7 +27,7 @@ import re
 import sys
 from typing import Any
 
-from contato import acesso_do_piloto, correcao_das_partes, db
+from contato import acesso_do_piloto, correcao_das_partes, db, parte_que_vale
 from contato import partes_do_documento_da_compra as regra
 from contato.documentos_da_compra import MAXIMO_DO_TEXTO
 from contato.partes_do_documento_da_compra import DUVIDOSA, SEGURA, TIPOS
@@ -239,25 +239,6 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
     return {**r, "faltam": int(con.execute(f"SELECT count(*) AS n {_DE_REGRA_VELHA}", (numero,)).fetchone()["n"])}
 
 
-def as_que_valem(con: db.Conexao, chave_compra: str) -> set[tuple[int, int]]:
-    """O arquivo e a ordem da parte que vale para cada documento principal da compra (edital, termo e estudo). O órgão publica o termo de novo quando o
-    corrige, e a compra fica com dois termos seguros: vale o último publicado que esteja inteiro (contato/partes_do_documento_da_compra.py,
-    esta_inteiro). Quando nenhum está, vale o último. O texto só é lido quando há mais de uma."""
-    por_tipo: dict[str, list[tuple[int, int]]] = {}
-    for l in con.execute("SELECT tipo, sequencial_documento, ordem FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente AND separacao = %s "
-                         "AND tipo = ANY(%s) ORDER BY sequencial_documento, ordem", (chave_compra, SEGURA, list(regra.ASSUNTOS))).fetchall():
-        por_tipo.setdefault(l["tipo"], []).append((int(l["sequencial_documento"]), int(l["ordem"])))
-    valem = set()
-    for tipo, lugares in por_tipo.items():
-        if len(lugares) > 1:
-            inteiras = [(int(l["sequencial_documento"]), int(l["ordem"])) for l in con.execute(
-                "SELECT sequencial_documento, ordem, texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente AND separacao = %s "
-                "AND tipo = %s ORDER BY sequencial_documento, ordem", (chave_compra, SEGURA, tipo)).fetchall() if regra.esta_inteiro(tipo, l["texto"])]
-            lugares = inteiras or lugares
-        valem.add(lugares[-1])
-    return valem
-
-
 def situacao_escrita(separacao: str, motivo: str | None) -> str:
     """A frase que acompanha a parte: a duvidosa nunca sai sem dizer que é duvidosa e por quê."""
     if separacao == SEGURA:
@@ -269,7 +250,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | N
            sequencial_documento: int | None = None, com_texto: bool = True) -> dict[str, Any]:
     """As partes vigentes de uma compra, em ordem de documento e de página. `tipo` e `sequencial_documento` filtram.
     Usuário fora do cadastro é recusado. Com com_texto falso a lista vem sem o texto, para escolher a parte antes de lê-la.
-    `vale` diz qual parte usar: nos três documentos principais só uma da compra inteira vale (as_que_valem), e nos outros tipos toda parte segura vale."""
+    `vale` diz qual parte usar: nos três documentos principais só uma da compra inteira vale (contato/parte_que_vale.py), e nos outros tipos toda parte segura vale."""
     if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
         raise EntradaInvalida("usuario fora do cadastro")
     if not isinstance(chave_compra, str) or not chave_compra:
@@ -283,7 +264,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | N
         "CASE WHEN %s THEN texto END AS texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente "
         "AND (%s::text IS NULL OR tipo = %s) AND (%s::integer IS NULL OR sequencial_documento = %s) "
         "ORDER BY sequencial_documento, ordem", (com_texto, chave_compra, tipo, tipo, sequencial_documento, sequencial_documento)).fetchall()
-    valem = as_que_valem(con, chave_compra)
+    valem = parte_que_vale.as_que_valem(con, chave_compra)
     return {"chave_compra": chave_compra, "partes": [{
         **dict(l), "situacao": situacao_escrita(l["separacao"], l["motivo"]),
         "vale": (l["sequencial_documento"], l["ordem"]) in valem if l["tipo"] in regra.ASSUNTOS else l["separacao"] == SEGURA} for l in linhas]}

@@ -4,8 +4,9 @@ Para que serve: a regra (contato/partes_do_documento_da_compra.py) separa o text
 motivo que é só daquele arquivo: o termo sem título depois do estudo, o título que a leitura por imagem estragou, o texto que veio numa página só, o
 orçamento de um fornecedor grudado no fim. Uma regra para cada um deles poderia estragar os outros. Aqui cada um é uma entrada de uma lista.
 O que consome: a chave da compra, o número do arquivo, o texto dele e contato/partes_corrigidas_a_mao.json.
-Quem usa: todo lugar que separa o documento de uma compra: a leitura diária (contato/depois_do_texto_novo.py), a operação que leva a regra nova ao que já
-estava separado (contato/partes_no_banco.py, refazer), a busca em outros órgãos (contato/busca_fora_de_contagem.py) e scripts/separa_partes_dos_pdfs.py.
+Quem usa: os três lugares do sistema que separam o documento de uma compra: a leitura diária (contato/depois_do_texto_novo.py), a operação que leva a regra
+nova ao que já estava separado (contato/partes_no_banco.py, refazer) e a busca em outros órgãos (contato/busca_fora_de_contagem.py). No Mac,
+scripts/separa_partes_dos_pdfs.py também.
 Como se prova: tests/test_correcao_das_partes.py.
 
 Cada documento da lista traz a compra, o número do arquivo (documento), quantas páginas ele tem, o motivo e um destes dois campos:
