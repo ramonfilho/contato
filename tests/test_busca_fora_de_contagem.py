@@ -19,7 +19,7 @@ from contato import busca_fora_de_contagem as busca
 from contato import documentos_da_compra_leitor as leitor
 from contato.lambdas import EventoInvalido, compras_banco
 from tests import documentos_de_mentira as mentira
-from tests.test_base_de_leitura import MUNICIPIO, PM, TR, ETP, _compra_com_partes, _parte, _texto
+from tests.test_base_de_leitura import MUNICIPIO, TR, ETP, _compra_com_partes, _parte, _texto
 
 OUTRO = "18602011000107"          # Patos de Minas, fora da lista do cliente
 BRASIL = "01611213000112"         # Ouroeste (SP)

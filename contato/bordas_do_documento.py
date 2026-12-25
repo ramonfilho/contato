@@ -17,6 +17,7 @@ Como se prova: tests/test_partes_do_documento_da_compra.py, e o gabarito das com
 from __future__ import annotations
 
 import bisect
+import functools
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -152,7 +153,9 @@ def linhas_e_lugares(pagina: str) -> list[tuple[str, int]]:
     return [(linha, onde) for linha, onde in limpas if len(linha) >= 3]
 
 
+@functools.lru_cache(maxsize=32768)
 def _sem_numeros(linha: str) -> str:
+    """A linha sem acento, com cada número trocado por #: a mesma no cabeçalho de todas as páginas."""
     return _DIGITOS.sub("#", dobra(linha))
 
 
@@ -236,12 +239,12 @@ class Leitura:
     def _le_o_timbre(self) -> None:
         """O timbre comprido, que o PDF devolve numa linha só com o endereço, só vale quando se repete. O logotipo que a leitura por imagem escreve cada vez de um
         jeito é reconhecido pelas palavras que o alto de três páginas ou mais traz."""
-        compridas = Counter(_DIGITOS.sub("#", d) for d in self.dobradas if LETRAS_DO_TIMBRE < len(d) <= 420)
-        self.do_timbre = [bool(_TIMBRE.match(d)) and (len(d) <= LETRAS_DO_TIMBRE or compridas[_DIGITOS.sub("#", d)] >= 3) for d in self.dobradas]
+        compridas = Counter(_sem_numeros(d) for d in self.dobradas if LETRAS_DO_TIMBRE < len(d) <= 420)
+        self.do_timbre = [bool(_TIMBRE.match(d)) and (len(d) <= LETRAS_DO_TIMBRE or compridas[_sem_numeros(d)] >= 3) for d in self.dobradas]
         vezes = Counter(palavra for pagina, k in self.inicio.items()
                         for palavra in {w for d in self.dobradas[k:min(k + 6, self.fim[pagina])] for w in _PALAVRA.findall(d)})
         self._do_logotipo = {palavra for palavra, n in vezes.items() if n >= 3}
-        self._paginas_da_linha = Counter(chave for _, chave in {(pagina, _DIGITOS.sub("#", d)) for pagina, d in zip(self.pagina_de, self.dobradas, strict=True)})
+        self._paginas_da_linha = Counter(chave for _, chave in {(pagina, _sem_numeros(d)) for pagina, d in zip(self.pagina_de, self.dobradas, strict=True)})
 
     def _le_as_secoes(self) -> None:
         self.secoes = [_secao(linha, dobrada) for linha, dobrada in zip(self.linhas, self.dobradas, strict=True)]
@@ -285,7 +288,7 @@ class Leitura:
         """Entre as linhas de `de` até antes de `ate` há duas ou mais com cara de assinatura: a matrícula, o cargo, a data, o traço. O nome da secretaria no timbre de um arquivo
         curto, em que a linha repetida ainda não é cabeçalho, não é assinatura."""
         do_timbre = max(2, FRACAO_DO_TIMBRE * self.numero_de_paginas)
-        return sum(bool(_ASSINATURA.search(self.dobradas[k])) and self._paginas_da_linha[_DIGITOS.sub("#", self.dobradas[k])] < do_timbre for k in range(de, ate)) >= 2
+        return sum(bool(_ASSINATURA.search(self.dobradas[k])) and self._paginas_da_linha[_sem_numeros(self.dobradas[k])] < do_timbre for k in range(de, ate)) >= 2
 
     def letras_entre(self, de: int, ate: int) -> int:
         """As letras das linhas de `de` até antes de `ate`, sem o timbre."""
