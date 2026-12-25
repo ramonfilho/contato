@@ -16,6 +16,7 @@ import pytest
 from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem
+from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
 
 TEXTO = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. "
@@ -395,7 +396,14 @@ def test_nome_errado_na_regra_para_na_leitura(tmp_path):
     ("edital", [arquivo(1, tipo=1, titulo="Aviso de dispensa"), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], 1),
     ("edital", [arquivo(1, tipo=4), arquivo(2, tipo=1, titulo="TERMO DE AUTORIZACAO")], None),
     ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=4, titulo="TR")], 2), ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=7)], 2),
-    ("contrato", [arquivo(1, tipo=16), arquivo(2, tipo=12, titulo="contrato")], 2)])
+    ("contrato", [arquivo(1, tipo=16), arquivo(2, tipo=12, titulo="contrato")], 2),
+    # 24/12/2026: o termo e o estudo publicados com outro tipo são achados pelo título, e o tipo certo continua na frente
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="TERMO_DE_REFER_NCIA_Aud.pdf"), arquivo(3, tipo=16, titulo="Errata do termo de referencia")], 2),
+    ("termo_de_referencia", [arquivo(1, tipo=4, titulo="anexo I"), arquivo(2, tipo=20, titulo="Termo de Referência")], 1),
+    ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=16, titulo="ETP_Campo_Estrelilha__vs01.pdf")], 2),
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=6, titulo="PB_obra.pdf"), arquivo(3, tipo=16, titulo="TR antigo.pdf")], 2),   # o tipo projeto básico
+    ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=6, titulo="PB_obra.pdf")], None),
+    ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="ETP.pdf"), arquivo(3, tipo=16, titulo="TR.pdf", ativo=False)], None)])
 def test_o_documento_da_lista(documento, lista, numero):
     achado = entrega.documento_da_lista(lista, documento)
     assert (achado and achado["sequencialDocumento"]) == numero
@@ -418,12 +426,9 @@ def test_os_arquivos_em_que_o_documento_pode_estar(documento, lista, abre):
     assert [(a["sequencialDocumento"], proprio) for a, proprio in entrega.arquivos_a_abrir(lista, documento)] == abre and len(abre) <= entrega.MAXIMO_DE_ARQUIVOS
 
 
-# cada página com um texto dela: a linha que se repete em todas, com outros números, é lida como cabeçalho
-CORPO, *OUTROS = [" ".join([f"A contratada entrega {coisa} em cinco dias, no almoxarifado da prefeitura, com a nota fiscal."] * 9)
-                  for coisa in ("o material de limpeza", "os baldes e as vassouras", "o sabão em pó", "a água sanitária")]
-TERMO = f"ANEXO I - TERMO DE REFERÊNCIA\n1. OBJETO\nTRECHO DO TERMO\n{OUTROS[0]}"
-EDITAL_COM_TERMO = "\f".join([f"EDITAL DE PREGÃO ELETRÔNICO 008/2026\n1. DO OBJETO\nTRECHO DO EDITAL\n{CORPO}", TERMO, f"2. JUSTIFICATIVA\n{OUTROS[1]}",
-                               f"ANEXO II - MINUTA DE CONTRATO\nCLÁUSULA PRIMEIRA\nTRECHO DA MINUTA\n{OUTROS[2]}"])
+EDITAL_COM_TERMO = mentira.arquivo(mentira.edital(), mentira.termo(), mentira.minuta("ANEXO II – MINUTA DE CONTRATO"))
+SO_O_EDITAL = mentira.arquivo(mentira.edital())
+DO_TERMO, DO_EDITAL, DA_MINUTA = "MODELO DE GESTÃO DO CONTRATO", "DA SESSÃO PÚBLICA", "Fica eleito o foro"
 
 
 class Compra(Portal):
@@ -443,16 +448,15 @@ def test_o_termo_que_esta_dentro_do_edital_chega_ao_redator_so_ele(monkeypatch):
     """24/12/2026: a entrega só aceitava o que foi publicado como termo, e a maioria dos órgãos o publica dentro do arquivo do edital."""
     portal = Compra(monkeypatch, [arquivo(1)], {1: EDITAL_COM_TERMO})
     r = entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)
-    assert r["situacao"] == "entregue" and r["documento"]["de_dentro"] is True and r["documento"]["paginas"] == 2
-    assert "TRECHO DO TERMO" in r["texto"] and "2. JUSTIFICATIVA" in r["texto"] and "TRECHO DO EDITAL" not in r["texto"] and "TRECHO DA MINUTA" not in r["texto"]
+    assert r["situacao"] == "entregue" and (r["documento"]["de_dentro"], r["documento"]["inteiro"], r["documento"]["paginas"]) == (True, True, len(mentira.termo()))
+    assert DO_TERMO in r["texto"] and "1. OBJETO" in r["texto"] and "ADEQUAÇÃO ORÇAMENTÁRIA" in r["texto"] and DO_EDITAL not in r["texto"] and DA_MINUTA not in r["texto"]
     # quem pede o edital recebe o arquivo inteiro, como antes
     assert entrega.texto(CHAVE, baixar=portal, dormir=lambda s: None)["texto"] == EDITAL_COM_TERMO
 
 
 @pytest.mark.parametrize("texto", [
-    "EDITAL DE PREGÃO 008/2026\n" + CORPO,                                                                  # não tem termo
-    f"EDITAL DE PREGÃO 008/2026\n{CORPO}\fANEXO I - TERMO DE REFERÊNCIA\nSecretaria de Obras",             # só a folha de rosto do termo
-    f"EDITAL DE PREGÃO 008/2026\n{CORPO}\f{TERMO}\f \f \f"])                                              # a separação ficou em dúvida, com páginas sem texto
+    SO_O_EDITAL,                                                                                                        # não tem termo
+    mentira.arquivo(mentira.edital(), mentira.capa("ANEXO I – TERMO DE REFERÊNCIA", "publicado em arquivo separado"))])    # só a folha de rosto dele, que a separação dá como duvidosa
 def test_sem_o_documento_por_certo_nada_chega_ao_redator(monkeypatch, texto):
     portal = Compra(monkeypatch, [arquivo(1)], {1: texto})
     r = entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)
@@ -461,17 +465,39 @@ def test_sem_o_documento_por_certo_nada_chega_ao_redator(monkeypatch, texto):
 
 def test_quando_o_primeiro_arquivo_nao_traz_o_documento_abre_mais_um_e_para(monkeypatch):
     lista = [arquivo(1), arquivo(2, tipo=16, titulo="Anexos"), arquivo(3, tipo=16, titulo="Mais anexos")]
-    portal = Compra(monkeypatch, lista, {1: "EDITAL DE PREGÃO 008/2026\n" + CORPO, 3: EDITAL_COM_TERMO})
+    portal = Compra(monkeypatch, lista, {1: SO_O_EDITAL, 3: EDITAL_COM_TERMO})
     r = entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)
     assert r["situacao"] == "entregue" and r["documento"]["sequencial"] == 3 and len(portal.pedidos) == 1 + entrega.MAXIMO_DE_ARQUIVOS
-    portal = Compra(monkeypatch, lista, dict.fromkeys((1, 2, 3), "EDITAL DE PREGÃO 008/2026\n" + CORPO))
+    portal = Compra(monkeypatch, lista, dict.fromkeys((1, 2, 3), SO_O_EDITAL))
     assert entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)["situacao"] == "sem_documento" and len(portal.pedidos) == 3
 
 
-def test_o_arquivo_com_o_nome_do_documento_sai_inteiro_mesmo_sem_a_separacao(monkeypatch):
-    portal = Compra(monkeypatch, [arquivo(1, tipo=16, titulo="TERMO DE REFERENCIA.pdf")], {1: CORPO})
+def test_o_documento_que_nao_esta_inteiro_nao_encerra_a_procura(monkeypatch):
+    """O órgão publica como termo de referência uma folha que manda ler o anexo do edital."""
+    lista = [arquivo(1), arquivo(2, tipo=4, titulo="TR")]
+    folha = f"{mentira.CAB}\nTERMO DE REFERÊNCIA\nVeja o Anexo I do edital.\n{mentira.enche(12)}"
+    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Compra(monkeypatch, lista, {1: EDITAL_COM_TERMO, 2: folha}), dormir=lambda s: None)
+    assert (r["situacao"], r["documento"]["sequencial"], r["documento"]["inteiro"]) == ("entregue", 1, True)
+    # sem outro melhor, vale o que há, e a resposta diz que não está inteiro
+    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Compra(monkeypatch, lista, {1: SO_O_EDITAL, 2: folha}), dormir=lambda s: None)
+    assert (r["situacao"], r["documento"]["sequencial"], r["documento"]["inteiro"], r["texto"]) == ("entregue", 2, False, folha)
+
+
+def test_o_arquivo_com_o_nome_do_documento_sai_completo_mesmo_sem_a_separacao(monkeypatch):
+    texto = f"{mentira.CAB}\n{mentira.enche(20)}"
+    portal = Compra(monkeypatch, [arquivo(1, tipo=16, titulo="TERMO DE REFERENCIA.pdf")], {1: texto})
     r = entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)
-    assert (r["situacao"], r["texto"], r["documento"]["de_dentro"]) == ("entregue", CORPO, False)
+    assert (r["situacao"], r["texto"], r["documento"]["de_dentro"]) == ("entregue", texto, False)
+
+
+def test_o_documento_de_outra_compra_nao_chega_ao_redator(monkeypatch):
+    """O órgão publica por engano, numa compra, o arquivo de outra. O objeto da compra vem da página, que já o tem."""
+    da_outra = "Contratação de serviços de dedetização, desratização e descupinização dos cemitérios"
+    portal = lambda: Compra(monkeypatch, [arquivo(1)], {1: EDITAL_COM_TERMO})  # noqa: E731
+    for documento in ("termo_de_referencia", "edital"):
+        pede = lambda objeto: entrega.texto(CHAVE, documento, objeto, baixar=portal(), dormir=lambda s: None)  # noqa: B023, E731
+        assert [pede(o)["situacao"] for o in (None, mentira.OBJETO, da_outra)] == ["entregue", "entregue", "sem_documento"]
+        assert "de outra compra" in pede(da_outra)["documento"]["motivo"]
 
 
 def test_a_leitura_que_demora_para_antes_do_fim_da_funcao(monkeypatch):
@@ -513,6 +539,13 @@ def test_cada_fim_do_portal_tem_uma_situacao_e_so_a_entrega_traz_texto(portal, s
     assert r["chave"] == CHAVE
 
 
+def test_o_zip_com_documentos_que_a_leitura_nao_abriu_sai_marcado_como_cortado():
+    muitos = {f"p{n:02d}": pdf(TEXTO) for n in range(22)}
+    for dentro, cortado in ((muitos, True), ({"edital": pdf(TEXTO)}, False)):
+        r = entrega.texto(CHAVE, baixar=Portal([arquivo(1)], _zip(**dentro)), dormir=lambda s: None)
+        assert (r["situacao"], r["documento"]["cortado"]) == ("entregue", cortado)
+
+
 def test_o_portal_fora_do_ar_vira_situacao():
     def sem_rede(url, maximo):
         raise urllib.error.URLError("sem rede")
@@ -545,7 +578,7 @@ S, T, A, C = entrega.OP_SUGERIR, entrega.OP_TEXTO, entrega.OP_ADIANTAR, entrega.
 
 @pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": S}, {"op": S, "objeto": "ab"}, {"op": S, "objeto": OBJETO, "forma": "pregao"},
                                     {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "documento": "ata"}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
-                                    {"op": T, "chave": "18457226000181-2-000002/2026"}, {"op": T, "chave": CHAVE, "documento": "contrato"}, {"op": T, "chave": CHAVE, "objeto": OBJETO},
+                                    {"op": T, "chave": "18457226000181-2-000002/2026"}, {"op": T, "chave": CHAVE, "documento": "contrato"}, {"op": T, "chave": CHAVE, "objeto": 5}, {"op": A, "chaves": [CHAVE], "objetos": [OBJETO]},
                                     {"op": S, "objeto": OBJETO, "nome": 5}, {"op": S, "objeto": OBJETO, "nome": "x" * 121}, {"op": A, "chaves": [CHAVE], "reserva": [CHAVE] * 4},
                                     {"op": A, "chaves": [CHAVE], "reserva": "x"}, {"op": C}, {"op": C, "chaves": [CHAVE] * 7}, {"op": C, "chaves": ["x"]}])
 def test_o_pedido_fora_do_formato_e_recusado(evento):
@@ -554,7 +587,7 @@ def test_o_pedido_fora_do_formato_e_recusado(evento):
 
 
 def test_a_resposta_da_funcao_cabe_nos_6_mb_e_o_log_nao_leva_o_texto(monkeypatch, capsys):
-    monkeypatch.setattr(entrega, "texto", lambda chave, documento, deposito: {"situacao": "entregue", "chave": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
+    monkeypatch.setattr(entrega, "texto", lambda chave, documento, objeto, deposito: {"situacao": "entregue", "chave": chave, "texto": "ã" * entrega.MAXIMO_DO_TEXTO, "tempos_ms": {}})
     r = entrega.handler({"op": T, "chave": CHAVE})
     assert len(json.dumps(r, ensure_ascii=False).encode()) < 6_000_000 and "ã" not in capsys.readouterr().err
 

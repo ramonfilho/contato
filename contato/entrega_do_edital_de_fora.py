@@ -71,8 +71,8 @@ OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
-CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nome"}, OP_TEXTO: {"chave", "documento"},
-          OP_ADIANTAR: {"chaves", "reserva", "documento"}, OP_CONFERIDAS: {"chaves", "documento"}, OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
+CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nome"}, OP_TEXTO: {"chave", "documento", "objeto"},
+          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos"}, OP_CONFERIDAS: {"chaves", "documento"}, OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
 TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
 OP_DA_BUSCA = "compras_parecidas.buscar"
@@ -113,7 +113,6 @@ MAXIMO_DE_PAGINAS = 1000
 MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra.py: a resposta cabe nos 6 MB da Lambda
 TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 157 de 160 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
-LETRAS_DO_MENOR_DOCUMENTO = 700   # a folha de rosto do anexo tem até 151 letras além do título, e o menor documento de verdade tem 728 (24/12/2026)
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
 SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_documento", "grande_demais", "sem_texto")
 # A modalidade no portal (codigoModalidadeContratacao) e o nome que a regra da forma usa
@@ -370,17 +369,17 @@ def arquivos_a_abrir(lista: Any, documento: str) -> list[tuple[dict[str, Any], b
 
 def documento_de_dentro(texto: str, documento: str) -> str | None:
     """O trecho do arquivo que é o documento pedido, pela mesma separação que serve às compras de Contagem (contato/partes_do_documento_da_compra.py). Só
-    vale o que ela dá por certo, porque é a regra do que chega ao redator. A folha de rosto do anexo não conta, e entre dois do mesmo tipo vale o maior."""
+    vale o que ela dá por certo, porque é a regra do que chega ao redator. Entre dois do mesmo tipo vale o que está inteiro, e entre os inteiros o maior."""
     trechos = [partes.texto_da_parte(texto, p) for p in partes.separar_em_partes(texto) if p.tipo == documento and p.separacao == partes.SEGURA]
-    maior = max(trechos, key=len, default="")
-    return maior if len(re.sub(r"\s", "", maior)) >= LETRAS_DO_MENOR_DOCUMENTO else None
+    return max(trechos, key=lambda trecho: (partes.esta_inteiro(documento, trecho), len(trecho)), default=None)
 
 
 def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio: Callable[[], float],
-               fim_do_pedido: float) -> tuple[str, dict[str, Any], str, dict[str, float]]:
+               fim_do_pedido: float, objeto: str | None = None) -> tuple[str, dict[str, Any], str, dict[str, float]]:
     """(situação, documento, texto, tempos) do registro que mora no endereço base: a lista de arquivos e, um de cada vez, os que podem trazer o documento,
-    até um deles entregar. Sem nenhum, a situação é a do arquivo que era o próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em
-    que tudo tem de estar pronto."""
+    até um deles o entregar inteiro. Sem nenhum inteiro vale o primeiro que entregou alguma coisa. Sem nenhuma entrega, a situação é a do arquivo que era o
+    próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em que tudo tem de estar pronto, e `objeto`, o da compra, para barrar o
+    documento de outra."""
     from contato import documentos_da_compra_leitor as leitor
     baixar = baixar or leitor.buscar_do_portal
     tempos: dict[str, float] = {}
@@ -397,7 +396,7 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
             tempos[nome] = tempos.get(nome, 0.0) + (relogio() - t) * 1000
 
     documento: dict[str, Any] = {}
-    fim: tuple[str, dict[str, Any]] = ("sem_documento", {})
+    fim: tuple[str, dict[str, Any], str] = ("sem_documento", {}, "")
     try:
         codigo, corpo, _ = pede("lista_de_arquivos", base + "/arquivos", leitor.MAXIMO_DA_LISTA_BYTES)
         leitor._conferir("a lista de arquivos", codigo, corpo)
@@ -411,25 +410,26 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
             codigo, corpo, grande = pede("arquivo", documento["endereco"], MAXIMO_DO_ARQUIVO_BYTES)
             leitor._conferir("o documento", codigo, corpo)
             t = relogio()
-            situacao, texto = _le_o_arquivo(codigo, corpo, grande, qual, proprio, documento, lambda: relogio() > fim_do_pedido)
+            situacao, texto = _le_o_arquivo(codigo, corpo, grande, qual, proprio, documento, objeto, lambda: relogio() > fim_do_pedido)
             tempos["texto"] = tempos.get("texto", 0.0) + (relogio() - t) * 1000
-            if situacao == "entregue":
+            if situacao == "entregue" and documento.get("inteiro", True):
                 return situacao, documento, texto, tempos
-            if fim[0] == "sem_documento" and situacao != "sem_documento":
-                fim = (situacao, documento)
+            if fim[0] != "entregue" and (situacao == "entregue" or fim[0] == "sem_documento"):
+                fim = (situacao, documento, texto)
     except leitor.FonteRecusou as erro:
         return "portal_recusou", {**documento, "motivo": para_o_log(erro)[:200]}, "", tempos
     except (urllib.error.URLError, TimeoutError, OSError) as erro:
         return "portal_falhou", {**documento, "motivo": leitor.motivo_sem_resposta(erro)}, "", tempos
     except ValueError:
         return "portal_falhou", {"motivo": "a lista de arquivos nao e um JSON"}, "", tempos
-    return *fim, "", tempos
+    return *fim, tempos
 
 
-def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: bool, documento: dict[str, Any],
+def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: bool, documento: dict[str, Any], objeto: str | None = None,
                   passou_do_tempo: Callable[[], bool] = lambda: False) -> tuple[str, str]:
     """A situação e o texto do documento pedido, num arquivo já baixado. `documento` ganha o que se soube do arquivo. O arquivo que o órgão marcou como o
-    documento sai inteiro. Dos outros sai só a parte que é o documento, e o que se chama como ele sai inteiro quando a separação não achou nenhuma."""
+    documento sai completo. Dos outros sai só a parte que é o documento, e o que se chama como ele sai completo quando a separação não achou nenhuma. O arquivo
+    que não fala do objeto da compra é de outra, e nada dele sai."""
     if codigo != 200:
         documento["motivo"] = f"HTTP {codigo} no arquivo"
         return "portal_falhou", ""
@@ -443,6 +443,10 @@ def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: b
         documento["motivo"] = para_o_log(erro)[:200]
         return "sem_texto", ""
     texto = lido.texto.replace("\x00", "")
+    de_outra = partes.de_outra_compra(objeto, texto) if lido.situacao is None and qual in partes.PRINCIPAIS else None
+    if de_outra:
+        documento["motivo"] = de_outra
+        return "sem_documento", ""
     if lido.situacao is None and not proprio:
         dentro = documento_de_dentro(texto, qual)
         if dentro is None and documento_do_titulo(documento["titulo"]) != qual:
@@ -454,7 +458,9 @@ def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: b
     if nota is None or not nota.bom:
         documento["motivo"] = lido.situacao or (nota.motivo if nota else "vazio")
         return "sem_texto", ""
-    documento.update(paginas=guardado.count("\f") + 1, caracteres=len(guardado), cortado=len(texto) > len(guardado))
+    documento.update(paginas=guardado.count("\f") + 1, caracteres=len(guardado), cortado=len(texto) > len(guardado) or lido.documentos_de_fora > 0)
+    if qual in partes.PRINCIPAIS:
+        documento["inteiro"] = partes.esta_inteiro(qual, guardado)
     return "entregue", guardado
 
 
@@ -568,9 +574,9 @@ def _endereco(chave: Any, documento: str) -> str:
 
 
 def _baixa_e_guarda(chave: str, documento: str, deposito: Any, baixar: Baixar | None, ritmo: Any, relogio: Callable[[], float],
-                    fim_do_pedido: float) -> dict[str, Any]:
+                    fim_do_pedido: float, objeto: str | None) -> dict[str, Any]:
     inicio = relogio()
-    situacao, arquivo, lido, tempos = _do_portal(_endereco(chave, documento), documento, baixar, ritmo, relogio, fim_do_pedido)
+    situacao, arquivo, lido, tempos = _do_portal(_endereco(chave, documento), documento, baixar, ritmo, relogio, fim_do_pedido, objeto)
     tempos["total"] = (relogio() - inicio) * 1000
     r = {"situacao": situacao, "chave": chave, "documento": arquivo, "texto": lido or None, "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}}
     if deposito is not None and situacao not in PASSAGEIRAS:
@@ -578,17 +584,25 @@ def _baixa_e_guarda(chave: str, documento: str, deposito: Any, baixar: Baixar | 
     return r
 
 
-def texto(chave: Any, documento: Any = EDITAL, *, deposito: Any = None, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
+def _objetos(objetos: Any) -> dict[str, str]:
+    if not isinstance(objetos, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in objetos.items()):
+        raise EntradaInvalida("os objetos têm de vir como {chave da compra: objeto}")
+    return objetos
+
+
+def texto(chave: Any, documento: Any = EDITAL, objeto: Any = None, *, deposito: Any = None, baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep,
           relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
-    """O texto inteiro do edital (ou do outro documento pedido) da compra que o servidor escolheu, para o redator."""
+    """O texto inteiro do edital (ou do outro documento pedido) da compra que o servidor escolheu, para o redator. Com o `objeto` dela, o documento de outra
+    compra publicado por engano não sai."""
     from contato.documentos_da_compra_leitor import Ritmo
     _confere_o_documento(documento)
     _endereco(chave, documento)   # recusa a chave errada antes de qualquer leitura
+    _objetos({} if objeto is None else {chave: objeto})
     inicio = relogio()
     guardado = deposito.ler(chave, documento) if deposito is not None else None
     if guardado is not None:
         return {**guardado, "de_onde": "deposito", "tempos_ms": {"total": round((relogio() - inicio) * 1000, 1)}}
-    return {**_baixa_e_guarda(chave, documento, deposito, baixar, Ritmo(dormir, relogio), relogio, inicio + FIM_DO_PEDIDO_S), "de_onde": "portal"}
+    return {**_baixa_e_guarda(chave, documento, deposito, baixar, Ritmo(dormir, relogio), relogio, inicio + FIM_DO_PEDIDO_S, objeto), "de_onde": "portal"}
 
 
 def _as_chaves(nome: str, chaves: Any, documento: str, minimo: int, maximo: int) -> list[str]:
@@ -599,15 +613,16 @@ def _as_chaves(nome: str, chaves: Any, documento: str, minimo: int, maximo: int)
     return chaves
 
 
-def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, *, deposito: Any, baixar: Baixar | None = None,
+def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos: Any = None, *, deposito: Any, baixar: Baixar | None = None,
              dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
     """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos. Quando nenhuma
     delas entrega o documento, segue pelas de reserva, até a primeira que entrega. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
-    dali que a página lê, por conferidas()."""
+    dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra."""
     from contato.documentos_da_compra_leitor import Ritmo
     _confere_o_documento(documento)
     chaves = _as_chaves("chaves", chaves, documento, 1, QUANTAS_DEVOLVE)
     reserva = _as_chaves("reserva", reserva if reserva is not None else [], documento, 0, QUANTAS_DE_RESERVA)
+    objetos = _objetos(objetos if objetos is not None else {})
     if deposito is None or not deposito.pegar_a_vez():
         return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}
     inicio, ritmo, feitas, entregou = relogio(), Ritmo(dormir, relogio), {}, False
@@ -621,7 +636,7 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, *, depos
             if guardado is not None:
                 feitas[chave], entregou = "ja_estava", entregou or guardado["situacao"] == "entregue"
                 continue
-            feitas[chave] = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio, inicio + FIM_DO_PEDIDO_S)["situacao"]
+            feitas[chave] = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio, inicio + FIM_DO_PEDIDO_S, objetos.get(chave))["situacao"]
             entregou = entregou or feitas[chave] == "entregue"
             if feitas[chave] == "portal_recusou":   # o robô para na primeira recusa
                 return {"situacao": "portal_recusou", "feitas": feitas}
@@ -671,7 +686,7 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     op = evento.get("op") if isinstance(evento, dict) else None
     if op not in CAMPOS or set(evento) - {"op"} - CAMPOS[op]:
         return {"ok": False, "op": op if isinstance(op, str) else None,
-                "erro": f"EntradaInvalida: o pedido e {OP_SUGERIR} (objeto, forma, documento, prova, nome) ou {OP_TEXTO} (chave, documento)"}
+                "erro": f"EntradaInvalida: o pedido e {OP_SUGERIR} (objeto, forma, documento, prova, nome) ou {OP_TEXTO} (chave, documento, objeto)"}
     if op == OP_CONTRATOS:
         inicio = time.perf_counter()
         try:
@@ -691,12 +706,12 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             chaves = [c["chave"] for c in resultado["compras"]]
         elif op == OP_TEXTO:
             chaves = [evento.get("chave")]
-            resultado = texto(chaves[0], documento, deposito=_deposito())
+            resultado = texto(chaves[0], documento, evento.get("objeto"), deposito=_deposito())
         elif op == OP_CONFERIDAS:
             return {"ok": True, "op": op, "resultado": conferidas(evento.get("chaves"), documento, deposito=_deposito())}   # a página pergunta a cada 3 s: sem linha no registro
         else:
             chaves = evento.get("chaves")
-            resultado = adiantar(chaves, documento, evento.get("reserva"), deposito=_deposito())
+            resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
     resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF

@@ -1,7 +1,8 @@
 """As partes do documento da compra guardadas no banco do piloto (contato/partes_no_banco.py, migração 0022), num esquema vazio
 do Postgres de teste: gravar em lote, rodar de novo sem duplicar, regra nova substituindo a antiga, a parte duvidosa com a situação
 escrita e a recusa do usuário fora do cadastro. Desde a migração 0028, os três casos da leitura diária (documento sem partes,
-texto trocado e texto igual) e a separação antiga guardada nas substituídas."""
+texto trocado e texto igual) e a separação antiga guardada nas substituídas. Desde 24/12/2026, a operação `refazer`, que leva a regra
+nova ao que já estava separado."""
 from __future__ import annotations
 
 import hashlib
@@ -9,9 +10,10 @@ import hashlib
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, documentos_da_compra, partes_no_banco
+from contato import correcao_das_partes, db, documentos_da_compra, partes_no_banco
 from contato import partes_do_documento_da_compra as regra
 from contato.lambdas import EventoInvalido, compras_banco
+from tests import documentos_de_mentira as d
 
 AGORA = "2026-12-19T10:00:00-03:00"
 CHAVE = "00000000000191-1-000010/2026"
@@ -283,3 +285,195 @@ def test_a_operacao_de_gravar_recusa_o_md5_e_os_campos_fora_do_formato(con, argu
     with pytest.raises(EventoInvalido):
         compras_banco.executar(con, "partes_do_documento_da_compra.gravar", argumentos)
     assert _vigentes(con) == []
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A regra nova no que já estava separado (24/12/2026): a leitura diária não mexe no documento cujo texto não mudou, então quem leva a regra
+# nova a ele é a operação refazer, a partir do texto guardado.
+
+COM_CAPA = d.arquivo(d.edital("EDITAL 1/2026"), d.capa("ANEXO I", "TERMO DE REFERÊNCIA", "(em arquivo separado)"), d.proposta())
+COM_TERMO = d.arquivo(d.edital("EDITAL 2/2026"), d.termo())
+
+
+def _pela_regra(texto, versao, **troca):
+    """As partes que a regra de hoje dá ao texto, com a versão pedida. `troca` muda a parte de um tipo, como a regra velha a dava."""
+    partes = [{**x.como_dicionario(), "texto": regra.texto_da_parte(texto, x)} for x in regra.separar_em_partes(texto)]
+    return {"sequencial_documento": 1, "versao_da_regra": versao, "partes": [{**x, **troca.get(x["tipo"], {})} for x in partes]}
+
+
+def _como_a_regra_3(con, monkeypatch, *documentos):
+    """Os documentos dados (sequencial, texto) como a regra 3 os deixou: a folha de rosto do termo saía segura."""
+    _na_hora(monkeypatch, HORA_DA_CARGA)
+    for sequencial, texto in documentos:
+        _com_texto(con, sequencial, texto)
+        partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[
+            {**_pela_regra(texto, "3", termo_de_referencia={"separacao": "segura", "motivo": None}), "sequencial_documento": sequencial}])
+    _na_hora(monkeypatch, HORA_DA_LEITURA)
+
+
+def test_refazer_tira_a_folha_de_rosto_do_termo_que_a_regra_velha_dava_como_segura(con, usuario, monkeypatch):
+    _como_a_regra_3(con, monkeypatch, (1, COM_CAPA))
+    antes = _linhas(con, 1)
+    assert [(l["tipo"], l["separacao"]) for l in antes] == [("edital", "segura"), ("termo_de_referencia", "segura"), ("anexo", "segura")]
+    r = compras_banco.executar(con, "partes_do_documento_da_compra.refazer", {})
+    assert r == {"documentos": 1, "mudaram": 1, "iguais": 0, "recusados": 0, "marcados_como_cortados": 0, "letras": len(COM_CAPA), "faltam": 0}
+    depois = partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]
+    assert [(p["tipo"], p["separacao"], p["versao_da_regra"]) for p in depois] == [
+        ("edital", "segura", regra.VERSAO_DA_REGRA), ("termo_de_referencia", "duvidosa", regra.VERSAO_DA_REGRA), ("anexo", "segura", regra.VERSAO_DA_REGRA)]
+    assert "folha de rosto" in depois[1]["motivo"]
+    # a separação antiga fica inteira nas substituídas, com a hora da troca, e a segunda chamada não acha mais nada
+    substituidas = _substituidas(con)
+    assert [{k: v for k, v in s.items() if k not in ("id", "substituida_em", "md5_do_texto_novo")} for s in substituidas] == antes
+    assert {s["substituida_em"] for s in substituidas} == {HORA_DA_LEITURA}
+    assert compras_banco.executar(con, "partes_do_documento_da_compra.refazer", {})["documentos"] == 0 and _substituidas(con) == substituidas
+
+
+def test_refazer_so_troca_a_versao_do_documento_em_que_a_regra_nova_da_as_mesmas_partes(con, monkeypatch):
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO))
+    antes = _linhas(con, 1)
+    r = partes_no_banco.refazer(con)
+    assert (r["documentos"], r["mudaram"], r["iguais"], r["faltam"]) == (1, 0, 1, 0)
+    assert _linhas(con, 1) == [{**l, "versao_da_regra": regra.VERSAO_DA_REGRA} for l in antes] and _substituidas(con) == []
+
+
+def test_refazer_deixa_o_contrato_de_fora_a_regra_de_hoje_a_mais_nova_e_o_documento_sem_texto(con, monkeypatch):
+    _na_hora(monkeypatch, HORA_DA_CARGA)
+    _com_texto(con, 1, COM_CAPA)
+    for documento in (_doc(1, "3", [_parte("contrato", 1, 3, titulo="CONTRATO 5/2026")]), _doc(1, regra.VERSAO_DA_REGRA), _doc(1, "99"), _doc(2, "3")):
+        partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[documento])   # o 2 não tem texto guardado
+        antes = (_linhas(con, 1), _linhas(con, 2))
+        assert partes_no_banco.refazer(con) == {"documentos": 0, "mudaram": 0, "iguais": 0, "recusados": 0, "marcados_como_cortados": 0, "letras": 0, "faltam": 0}
+        assert (_linhas(con, 1), _linhas(con, 2)) == antes
+
+
+def test_refazer_anda_por_lote_e_o_documento_maior_que_o_lote_vai_sozinho(con, monkeypatch):
+    _como_a_regra_3(con, monkeypatch, (1, COM_CAPA), (2, COM_CAPA + "x"))
+    r = partes_no_banco.refazer(con, letras_por_chamada=10)
+    assert (r["documentos"], r["letras"], r["faltam"]) == (1, len(COM_CAPA), 1)
+    assert [{l["versao_da_regra"] for l in _linhas(con, n)} for n in (1, 2)] == [{regra.VERSAO_DA_REGRA}, {"3"}]
+    r = partes_no_banco.refazer(con, letras_por_chamada=10)
+    assert (r["documentos"], r["faltam"]) == (1, 0)
+    # com os dois cabendo no lote, uma chamada basta
+    _como_a_regra_3(con, monkeypatch, (1, COM_CAPA), (2, COM_CAPA + "x"))
+    assert partes_no_banco.refazer(con)["documentos"] == 2
+
+
+def test_refazer_marca_como_cortado_o_texto_que_parou_no_teto_e_deixa_a_ultima_parte_duvidosa(con, monkeypatch):
+    # 24/12/2026: um edital federal parou no teto do banco antes de a marca existir, e a última parte dele saía segura
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO), (2, COM_TERMO[:-regra.FOLGA_DO_TETO]))
+    monkeypatch.setattr(partes_no_banco, "MAXIMO_DO_TEXTO", len(COM_TERMO))
+    r = partes_no_banco.refazer(con)
+    assert (r["mudaram"], r["iguais"], r["marcados_como_cortados"]) == (1, 1, 1)
+    assert [(l["separacao"], "cortado" in (l["motivo"] or "")) for l in _linhas(con, 1)] == [("segura", False), ("duvidosa", True)]
+    assert [l["separacao"] for l in _linhas(con, 2)] == ["segura", "segura"]
+    marcas = con.execute("SELECT sequencial_documento, truncado FROM texto_do_documento_da_compra ORDER BY 1").fetchall()
+    assert [tuple(m) for m in marcas] == [(1, True), (2, False)]
+
+
+def test_refazer_nao_mexe_no_documento_com_partes_demais_nem_no_que_mudou_de_texto_no_meio(con, monkeypatch):
+    _como_a_regra_3(con, monkeypatch, (1, COM_CAPA), (2, COM_TERMO))
+    antes = (_linhas(con, 1), _linhas(con, 2))
+    with monkeypatch.context() as m:
+        m.setattr(partes_no_banco, "MAXIMO_DE_PARTES_POR_DOCUMENTO", 1)
+        r = partes_no_banco.refazer(con)
+        assert (r["documentos"], r["recusados"], r["faltam"]) == (0, 2, 2)
+    separa = correcao_das_partes.separar_em_partes
+
+    def separa_e_o_texto_muda(texto, **mais):   # outra leitura troca o texto do documento 1 entre a conta e a gravação
+        if texto == COM_CAPA:
+            _com_texto(con, 1, COM_CAPA + "\nnova leitura")
+        return separa(texto, **mais)
+
+    with monkeypatch.context() as m:
+        m.setattr(correcao_das_partes, "separar_em_partes", separa_e_o_texto_muda)
+        r = partes_no_banco.refazer(con)
+    assert (r["documentos"], r["recusados"], r["faltam"]) == (1, 1, 1) and _linhas(con, 1) == antes[0]
+    r = partes_no_banco.refazer(con)            # a chamada seguinte separa o texto novo
+    assert (r["documentos"], r["mudaram"], r["faltam"]) == (1, 1, 0)
+
+
+@pytest.mark.parametrize("argumentos", [{"letras_por_chamada": 1}, {"chave_compra": CHAVE}])
+def test_a_operacao_de_refazer_nao_recebe_campo(con, argumentos):
+    assert "partes_do_documento_da_compra.refazer" in compras_banco.OPERACOES
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, "partes_do_documento_da_compra.refazer", argumentos)
+
+
+def test_refazer_segue_quando_um_documento_da_erro_na_separacao(con, monkeypatch, capsys):
+    _como_a_regra_3(con, monkeypatch, (1, COM_CAPA), (2, COM_CAPA + "x"))
+    antes, separa = _linhas(con, 1), correcao_das_partes.separar_documento
+
+    def o_1_quebra(chave, sequencial, texto, **mais):
+        if sequencial == 1:
+            raise RecursionError("texto estranho")
+        return separa(chave, sequencial, texto, **mais)
+
+    with monkeypatch.context() as m:
+        m.setattr(correcao_das_partes, "separar_documento", o_1_quebra)
+        r = partes_no_banco.refazer(con, letras_por_chamada=10)   # o 1 não ocupa o lugar do 2 no lote
+        assert (r["documentos"], r["mudaram"], r["recusados"], r["faltam"]) == (1, 1, 1, 1)
+        assert partes_no_banco.refazer(con)["documentos"] == 0    # quem chama para aqui, em vez de repetir a noite inteira
+    assert _linhas(con, 1) == antes and f"{CHAVE}/1 ficou com a separacao antiga: RecursionError" in capsys.readouterr().err
+    assert partes_no_banco.refazer(con)["faltam"] == 0
+
+
+def test_refazer_leva_a_correcao_conferida_a_olho_ao_documento_da_lista(con, usuario, monkeypatch):
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO), (2, COM_TERMO))
+    monkeypatch.setattr(correcao_das_partes, "_lista", lambda: {(CHAVE, 1): {"impressao": correcao_das_partes.impressao_do_texto(COM_TERMO), "motivo": "caso inventado", "partes": [
+        {"tipo": "edital", "de": 1, "ate": 6, "titulo": "EDITAL 2/2026"}, {"tipo": "anexo", "de": 7, "ate": 7, "titulo": None, "duvida": "é outro papel"}]}})
+    assert partes_no_banco.refazer(con)["mudaram"] == 1
+    assert [(p["sequencial_documento"], p["tipo"], p["pagina_final"], p["situacao"]) for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]] == [
+        (1, "edital", 6, "separacao segura"), (1, "anexo", 7, "separacao duvidosa: é outro papel"), (2, "edital", 3, "separacao segura"),
+        (2, "termo_de_referencia", 7, "separacao segura")]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O arquivo que o órgão publicou na compra errada (25/12/2026): quem separa na nuvem não sabe o objeto da compra, e o banco sabe.
+
+def _com_objeto(con, objeto):
+    con.execute("UPDATE compra_publicada_do_orgao SET objeto = %s WHERE chave_origem = %s", (objeto, CHAVE))
+
+
+@pytest.mark.parametrize("objeto, da_compra", [(d.OBJETO, True), ("Serviços de dedetização e desratização das unidades de saúde", False), ("Contratação de empresa especializada", True), (None, True)])
+def test_o_arquivo_que_nao_fala_do_objeto_da_compra_fica_duvidoso_na_leitura_diaria_e_no_refazer(con, monkeypatch, objeto, da_compra):
+    _com_objeto(con, objeto)
+    _com_texto(con, 1, COM_TERMO)
+    documento = {**_pela_regra(COM_TERMO, regra.VERSAO_DA_REGRA), "md5_do_texto": hashlib.md5(COM_TERMO.encode()).hexdigest()}
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[documento])
+    esperado = {("segura", None)} if da_compra else {("duvidosa", "o arquivo parece ser de outra compra: traz 0 das 2 palavras próprias do objeto desta")}
+    assert {(l["separacao"], l["motivo"]) for l in _linhas(con, 1)} == esperado
+    # a regra velha não conferia o objeto, e o refazer confere
+    _com_objeto(con, None)
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO))
+    assert {l["separacao"] for l in _linhas(con, 1)} == {"segura"}
+    _com_objeto(con, objeto)
+    partes_no_banco.refazer(con)
+    assert {(l["separacao"], l["motivo"]) for l in _linhas(con, 1)} == esperado
+
+
+def test_o_contrato_de_fora_nao_e_comparado_com_o_objeto(con):
+    _com_objeto(con, "Serviços de dedetização e desratização das unidades de saúde")
+    _com_texto(con, 1, COM_TERMO)
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, partes=[_parte("contrato", 1, 7, titulo="CONTRATO 5/2026")])])
+    assert [l["separacao"] for l in _linhas(con, 1)] == ["segura"]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A compra com o mesmo documento publicado mais de uma vez (24/12/2026): 17 compras da base têm mais de um termo seguro.
+
+INTEIRO = d.arquivo(d.termo())
+SO_UM_PEDACO = f"{d.CAB}\nTERMO DE REFERÊNCIA\n9. HABILITAÇÃO\nLeia-se: o prazo passa a ser de dez dias.\n{d.enche()}"
+
+
+@pytest.mark.parametrize("primeiro, segundo, vale", [(INTEIRO, INTEIRO, 2), (INTEIRO, SO_UM_PEDACO, 1), (SO_UM_PEDACO, INTEIRO, 2), (SO_UM_PEDACO, SO_UM_PEDACO, 2)])
+def test_do_documento_publicado_mais_de_uma_vez_vale_o_ultimo_que_esta_inteiro(con, usuario, primeiro, segundo, vale):
+    duvidosa = _parte("termo_de_referencia", 5, 6, "duvidosa", "folha de rosto", INTEIRO)
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[
+        _doc(1, partes=[_parte(), _parte("termo_de_referencia", 3, 4, texto=primeiro), _parte("anexo", 5, 5)]),
+        _doc(2, partes=[_parte("termo_de_referencia", 1, 4, texto=segundo), duvidosa])])
+    achadas = partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]
+    assert {(p["sequencial_documento"], p["ordem"]) for p in achadas if p["vale"]} == {(1, 1), (1, 3), (vale, 2 if vale == 1 else 1)}
+    # a pergunta por um arquivo só, ou sem o texto, não muda qual vale
+    for filtro in ({"sequencial_documento": 1}, {"tipo": "termo_de_referencia"}, {"com_texto": False}):
+        for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE, **filtro)["partes"]:
+            assert p["vale"] is next(x["vale"] for x in achadas if (x["sequencial_documento"], x["ordem"]) == (p["sequencial_documento"], p["ordem"]))

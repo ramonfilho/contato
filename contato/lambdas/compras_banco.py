@@ -100,9 +100,13 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou, fora a que nem respondeu, que volta sem espera) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
    'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. Desde 23/12/2026
    da_carga conta as compras de antes de 2026 que faltam ler, da_carga_fora_pela_situacao as revogadas, anuladas e suspensas delas, que não
-   são lidas, e com_carga falso (opcional) tira as da carga da lista. documentos_da_compra.gravar
+   são lidas, e com_carga falso (opcional) tira as da carga da lista. sem_termo_lidas_antes_de (opcional, data e hora ISO com o fuso, 24/12/2026)
+   traz de novo, no fim da fila, as compras cuja lista foi lida antes desse instante e que não têm termo de referência seguro, para o leitor
+   achar o termo publicado com outro tipo. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
-   situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
+   situação dela (contato/documentos_da_compra.py). documentos_da_compra.anotar_recusa (25/12/2026) recebe chave_compra, atualizada_no_portal_em e motivo,
+   conta mais uma recusa do portal nessa compra e devolve {recusas, na_lista}: com duas ela sai da fila por espera_dias e entra na lista
+   recusadas_pelo_portal de documentos_da_compra.contar. documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. Desde
@@ -156,13 +160,16 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
    processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
    ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
-16- as duas das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
+16- as três das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
    substitui a separação antiga do documento. Na leitura diária (contato/depois_do_texto_novo.py) cada documento traz também md5_do_texto,
    o md5 do texto gravado de que as partes saíram (migração 0028): o documento sem partes ganha as partes, o que tem partes de outro texto
    tem as partes refeitas (volta em refeitos, e a separação antiga vai inteira para parte_do_documento_da_compra_substituida na mesma
-   transação) e o que tem partes deste texto fica intacto (volta em intactos). partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
-   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
+   transação) e o que tem partes deste texto fica intacto (volta em intactos). partes_do_documento_da_compra.refazer (24/12/2026)
+   não recebe campo e separa de novo, do texto guardado, um lote dos documentos separados por uma regra mais velha. Devolve documentos, mudaram,
+   iguais, recusados, marcados_como_cortados, letras e faltam. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
+   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita e com vale,
+   que diz qual usar quando o órgão publicou o mesmo documento mais de uma vez (24/12/2026: o último que está inteiro).
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
 17.1- prova.isolamento_pelo_plano (24/12/2026, item 0.4): recebe usuario_id (um usuário central), secretaria e outra (dois slugs). Liga uma compra
@@ -236,7 +243,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
-             "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "documentos_da_compra.gravar", "documentos_da_compra.anotar_recusa", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
@@ -244,7 +251,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
@@ -526,8 +533,8 @@ def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
 
 
 def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
-    if not set(argumentos) <= {"limite", "cnpj", "espera_dias", "com_carga"}:
-        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj, espera_dias e com_carga")
+    if not set(argumentos) <= {"limite", "cnpj", "espera_dias", "com_carga", "sem_termo_lidas_antes_de"}:
+        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj, espera_dias, com_carga e sem_termo_lidas_antes_de")
     com_carga = argumentos.get("com_carga", True)
     if not isinstance(com_carga, bool):
         raise EventoInvalido("com_carga tem de ser verdadeiro ou falso")
@@ -537,7 +544,11 @@ def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
     espera = argumentos.get("espera_dias", documentos_da_compra.ESPERA_PADRAO_DA_LISTA_DIAS)
     if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
         raise EventoInvalido("espera_dias tem de ser um inteiro de 0 a 365")
-    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera, com_carga)
+    try:
+        return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera, com_carga,
+                                              argumentos.get("sem_termo_lidas_antes_de"))
+    except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
 
 
 def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
@@ -550,6 +561,15 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
         return documentos_da_compra.gravar(con, chave_compra=argumentos["chave_compra"], atualizada_no_portal_em=argumentos["atualizada_no_portal_em"],
                                            arquivos_na_lista=argumentos["arquivos_na_lista"], completa=argumentos["completa"],
                                            arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"))
+    except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def documentos_anotar_recusa(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"chave_compra", "atualizada_no_portal_em", "motivo"}:
+        raise EventoInvalido("documentos_da_compra.anotar_recusa recebe so chave_compra, atualizada_no_portal_em e motivo")
+    try:
+        return documentos_da_compra.anotar_recusa(con, **argumentos)
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
@@ -711,6 +731,9 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
             if set(argumentos) != {"chave_compra", "documentos"}:
                 raise EventoInvalido("partes_do_documento_da_compra.gravar recebe so chave_compra e documentos")
             return partes_no_banco.gravar(con, chave_compra=argumentos["chave_compra"], documentos=argumentos["documentos"])
+        if op == "partes_do_documento_da_compra.refazer":
+            _sem_argumentos(op, argumentos)
+            return partes_no_banco.refazer(con)
         if not {"usuario_id", "chave_compra"} <= set(argumentos) or set(argumentos) - {"usuario_id", "chave_compra", "tipo", "sequencial_documento", "com_texto"}:
             raise EventoInvalido("partes_do_documento_da_compra.buscar recebe usuario_id, chave_compra e, se quiser, tipo, sequencial_documento e com_texto")
         if not isinstance(argumentos.get("com_texto", True), bool):
@@ -1032,6 +1055,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_pendentes(con, argumentos)
     if op == "documentos_da_compra.gravar":
         return documentos_gravar(con, argumentos)
+    if op == "documentos_da_compra.anotar_recusa":
+        return documentos_anotar_recusa(con, argumentos)
     if op == "documentos_da_compra.gravar_texto":
         return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":

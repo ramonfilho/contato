@@ -152,7 +152,7 @@ resource "aws_cloudwatch_event_target" "tarefa_parou_com_erro" {
     input_template = <<-EOT
       "Carga do mapa: o contêiner <conteiner> parou com erro."
       "Comando: <comando>"
-      "Código de saída: <codigo> (124 é o teto de tempo do fluxo mensal, 3 no contêiner leitura-de-imagem é o aviso da atualização das fontes, e vazio é contêiner que não subiu)"
+      "Código de saída: <codigo> (124 é o teto de tempo do fluxo mensal, 3 no contêiner leitura-de-imagem é o aviso da atualização das fontes ou de compra que o portal recusou duas vezes, e vazio é contêiner que não subiu)"
       "Motivo: <motivo> (<parada>)"
       "Início e fim (UTC): <inicio> a <fim>"
       "Quem subiu: <quem>"

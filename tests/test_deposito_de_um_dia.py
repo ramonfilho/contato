@@ -245,3 +245,10 @@ def test_a_pergunta_da_pagina_so_le_o_deposito_e_nao_enche_o_registro(s3, deposi
     assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}}
     monkeypatch.setattr(entrega, "_deposito", lambda: None)
     assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}}
+
+
+def test_a_preparacao_leva_o_objeto_de_cada_compra_ate_a_leitura(deposito, monkeypatch):
+    lidos = []
+    monkeypatch.setattr(entrega, "_do_portal", lambda base, qual, baixar, ritmo, relogio, fim, objeto: lidos.append(objeto) or ("sem_documento", {}, "", {}))
+    entrega.adiantar(CHAVES[:2], "edital", RESERVA[:1], {CHAVES[0]: "canecas", RESERVA[0]: "copos"}, deposito=deposito, dormir=lambda s: None)
+    assert lidos == ["canecas", None, "copos"]

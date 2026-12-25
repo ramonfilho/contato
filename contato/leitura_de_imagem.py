@@ -180,6 +180,7 @@ class Leitura:
     giros: int = 0   # leituras a mais por causa do giro
     cortado: bool = False   # a leitura parou no teto do texto (MAXIMO_DO_TEXTO), e o resto do arquivo ficou sem ler
     de_imagem: list[PaginaDeImagem] = field(default_factory=list)   # as páginas em que o texto é o do OCR
+    documentos_de_fora: int = 0   # os de dentro do ZIP ou do RAR que a leitura não abriu (24/12/2026): passam de MAXIMO_NO_ZIP ou do tamanho
 
 
 def _teto(teto_do_texto: int | None) -> int:
@@ -404,6 +405,7 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
     if sum(por_nome[n][0] for n in nomes) > 3 * MAXIMO_DO_ARQUIVO_BYTES:
         raise SemLeitor(f"o {tipo} aberto passa do teto")
     partes: list[Leitura] = []
+    lidos: list[str] = []
     sobra = teto_de_paginas
     juntado, cortado = 0, False   # juntado: o tamanho do texto dos de dentro já lidos, com o separador de página entre eles
     for numero, nome in enumerate(nomes):
@@ -423,6 +425,7 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         parte.de_imagem = [replace(x, dentro=(nome, *x.dentro)) for x in parte.de_imagem]
         sobra -= parte.paginas_com_ocr
         partes.append(parte)
+        lidos.append(nome)
         cortado = cortado or parte.cortado
         if parte.texto.strip():
             juntado += len(parte.texto) + (1 if juntado else 0)
@@ -432,7 +435,8 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         de_imagem += [replace(x, pagina=x.pagina + antes) for x in parte.de_imagem]
         antes += parte.texto.count("\f") + 1
     return Leitura("\f".join(p.texto for p in com_texto), METODO_ZIP,
-                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado, de_imagem)
+                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado, de_imagem,
+                   regra.documentos_sem_ler(list(por_nome), lidos) + sum(p.documentos_de_fora for p in partes))
 
 
 def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
@@ -550,7 +554,7 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
     finally:
         if not any(x.pdf == pdf for x in de_imagem):
             pdf.unlink(missing_ok=True)
-    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado, de_imagem)
+    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado, de_imagem, lido.documentos_de_fora)
 
 
 # ---------- a rodada ----------
@@ -663,13 +667,14 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         return
     # as chaves cortado_na_leitura e conferencia_dos_numeros só vão quando existem, e o pedido sem elas fica igual ao de antes
     g = pedir(OP_GRAVAR_TEXTO, {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"],
-                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado else {}),
+                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado or lida.documentos_de_fora else {}),
                                 **({} if numeros is None else {"conferencia_dos_numeros": numeros})})
     medidas["legibilidade"] = g.get("legibilidade")
     if g.get("gravado"):
         falhas = depois_do_texto_novo.rodar(pedir, doc["chave_compra"], doc["sequencial_documento"], texto)["falhas"]
         r["falhas_depois_do_texto"] += len(falhas)
-        resultado = "texto gravado" + (f", cortado no teto de {MAXIMO_DO_TEXTO} caracteres" if cortado else "")
+        resultado = ", ".join(["texto gravado", *([f"cortado no teto de {MAXIMO_DO_TEXTO} caracteres"] if cortado else []),
+                               *([regra.aviso_dos_de_fora(lida.documentos_de_fora)] if lida.documentos_de_fora else [])])
         _concluir(pedir, doc, "lido", resultado, **medidas)
         r["lidos"] += 1
     elif g.get("bom"):

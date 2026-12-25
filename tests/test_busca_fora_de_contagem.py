@@ -18,7 +18,8 @@ from contato import base_de_leitura, db
 from contato import busca_fora_de_contagem as busca
 from contato import documentos_da_compra_leitor as leitor
 from contato.lambdas import EventoInvalido, compras_banco
-from tests.test_base_de_leitura import MUNICIPIO, PM, TR, ETP, _compra_com_partes, _parte, _texto
+from tests import documentos_de_mentira as mentira
+from tests.test_base_de_leitura import MUNICIPIO, TR, ETP, _compra_com_partes, _parte, _texto
 
 OUTRO = "18602011000107"          # Patos de Minas, fora da lista do cliente
 BRASIL = "01611213000112"         # Ouroeste (SP)
@@ -84,12 +85,16 @@ class Portal:
         return 200, self.corpos[chave], False
 
 
+# A separação reconhece o termo e o estudo pelos assuntos, e por isso o texto de mentira tem de tratar deles
+O_TERMO, O_ESTUDO, O_EDITAL = mentira.arquivo(mentira.termo("TERMO DE REFERÊNCIA")), mentira.arquivo(mentira.estudo()), mentira.arquivo(mentira.edital())
+
+
 def texto_tr(assunto: str) -> str:
-    return f"TERMO DE REFERÊNCIA\n1. DO OBJETO\nContratação de {assunto} para o municipio.\f2. DA JUSTIFICATIVA\n{assunto} com justificativa de necessidade e prazo."
+    return O_TERMO.replace("canecas de louça esmaltada", assunto)
 
 
 def texto_etp(assunto: str) -> str:
-    return f"ESTUDO TÉCNICO PRELIMINAR\n1. NECESSIDADE\nContratação de {assunto} para o orgao.\f2. LEVANTAMENTO\n{assunto} com levantamento de mercado."
+    return O_ESTUDO.replace("canecas de louça esmaltada", assunto)
 
 
 def montar(con, portal: Portal, **extra) -> busca.Contexto:
@@ -228,6 +233,40 @@ def test_compra_sem_o_tipo_pedido_passa_para_a_proxima(con, usuario):
     g = r["busca_fora"]["grupos"][0]
     assert g["chave_compra"] == com["numero_controle_pncp"] and g["tentadas"] == [sem["numero_controle_pncp"], com["numero_controle_pncp"]]
     assert any(f"orgaos/{OUTRO}/compras/2025/113/arquivos/1" in u for u in p.pedidos)     # o edital tambem e lido (o termo costuma ir dentro dele), e nao tem parte de termo
+
+
+def test_o_termo_publicado_como_outros_documentos_e_achado_pelo_titulo(con, usuario):
+    # 24/12/2026: o órgão que publica o termo com outro tipo ficava sem ele aqui também, como na leitura das compras de Contagem
+    p = Portal()
+    compra = item(OUTRO, 2025, 113, "Limpeza de piscina")
+    chave = compra["numero_controle_pncp"]
+    p.busca[("M", "MG")] = [compra]
+    p.arquivos[chave] = [{**lista_de(16, "Outros Documentos", 1)[0], "titulo": "Relatorio de analise do termo de referencia.pdf"},
+                         {**lista_de(16, "Outros Documentos", 2)[0], "titulo": "TERMO_DE_REFER_NCIA_piscina.pdf"}, *lista_de(2, "Edital", 3)]
+    p.corpos = {f"{chave}#2": texto_tr("piscina").encode(), f"{chave}#3": b"EDITAL DE PREGAO\nobjeto limpeza de piscina"}
+    r = busca.buscar(montar(con, p), usuario, tipo=TR, objeto="Limpeza de piscina", incluir_federal=False)
+    assert r["busca_fora"]["grupos"][0]["chave_compra"] == chave
+    assert [u.rsplit("/", 1)[1] for u in p.pedidos if "/arquivos/" in u] == ["2", "3"]
+
+
+def test_o_texto_com_documentos_de_fora_e_o_que_parou_no_teto_ficam_marcados_como_cortados(con, usuario, monkeypatch):
+    from contato import documentos_da_compra, referencia_ao_plano
+    from contato import partes_do_documento_da_compra as partes
+    p = Portal()
+    for seq, publicada in ((113, "2025-01-01T10:00:00"), (114, "2025-12-01T10:00:00")):   # a 114 vem primeiro, não serve, e a busca passa à 113
+        prepara(p, ("M", "MG"), item(OUTRO, 2025, seq, "Limpeza de piscina", publicada=publicada), 2, "Edital",
+                f"EDITAL DE PREGAO {seq}\nlimpeza de piscina\f" + texto_tr("piscina"))
+    ctx = montar(con, p)
+    inteiro = len(texto_tr("piscina")) + len("EDITAL DE PREGAO 113\nlimpeza de piscina\f") + partes.FOLGA_DO_TETO
+    for modulo in (busca, documentos_da_compra):
+        monkeypatch.setattr(modulo, "MAXIMO_DO_TEXTO", inteiro)
+    # a 113 é um ZIP com 2 documentos que a leitura não abriu, e o texto da 114 passa do teto do banco
+    ctx.ler_texto = lambda corpo: (referencia_ao_plano.TextoLido(None, corpo.decode(), documentos_de_fora=2) if b"PREGAO 113" in corpo else corpo.decode() + "e mais " * 40)
+    busca.buscar(ctx, usuario, tipo=TR, objeto="Limpeza de piscina", incluir_federal=False)
+    linhas = con.execute("SELECT d.chave_compra, t.truncado, d.motivo, p.separacao FROM documento_da_compra d JOIN texto_do_documento_da_compra t USING (chave_compra, sequencial_documento) "
+                         "JOIN parte_do_documento_da_compra p USING (chave_compra, sequencial_documento) WHERE p.tipo = %s ORDER BY 1", (TR,)).fetchall()
+    assert [tuple(l) for l in linhas] == [
+        (f"{OUTRO}-1-000113/2025", True, "2 documento(s) de dentro do arquivo compactado ficaram sem ler", "segura"), (f"{OUTRO}-1-000114/2025", True, None, "duvidosa")]
 
 
 def test_termo_dentro_do_pdf_do_edital_serve(con, usuario):

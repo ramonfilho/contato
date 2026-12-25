@@ -17,6 +17,9 @@ página sem texto. O PDF em que nenhuma página tem texto é "escaneado", como a
 texto das páginas que o têm vale, e as páginas sem texto que mostram conteúdo saem em TextoLido.paginas_sem_texto, para a leitura de
 imagem ler só elas. Mostra conteúdo a página com imagem em pelo menos 10% da área que não seja folha em branco escaneada, ou com letras
 desenhadas em curvas. No ZIP vale o mesmo: o PDF escaneado ao lado de um PDF de texto entra com as páginas vazias, no lugar delas.
+O ZIP com mais documentos do que a leitura abre (24/12/2026): TextoLido.documentos_de_fora conta os que ficaram sem ler (os que passam de
+MAXIMO_NO_ZIP, os grandes demais, os de Word antigo, os RAR de dentro e os ZIP de dentro que não abrem ou só têm imagem), para quem grava marcar o texto como
+cortado. Antes eles sumiam sem aviso.
 """
 from __future__ import annotations
 
@@ -50,6 +53,7 @@ BYTES_POR_PONTO_DO_FUNDO = 0.01
 BYTES_POR_PONTO_DA_MASCARA = 0.0001
 CURVAS_DE_LETRA = 100   # a página de texto convertido em curvas tem 1.474 e 2.447 curvas, e as outras páginas sem texto têm até 8
 MAXIMO_NO_ZIP = 20  # arquivos de dentro de um ZIP que a leitura abre
+DOCUMENTOS_DE_DENTRO = (".pdf", ".docx", ".doc", ".odt", ".rtf", ".zip", ".rar", ".7z")   # o que tem texto a ler: planilha, desenho e foto não contam
 MAXIMO_DENTRO_DO_ZIP_BYTES = 20 * 1024 * 1024
 MAXIMO_DO_ZIP_ABERTO_BYTES = 60 * 1024 * 1024
 NIVEIS_DE_ZIP = 3   # o ZIP publicado, o ZIP de dentro dele e mais um. O que está abaixo disso não é aberto
@@ -99,6 +103,22 @@ class TextoLido:
     situacao: str | None   # ESCANEADO ou FORMATO_NAO_LIDO quando não há texto a procurar, senão None
     texto: str
     paginas_sem_texto: tuple[PaginaSemTexto, ...] = ()   # as do arquivo misto, que a leitura de imagem precisa ler
+    documentos_de_fora: int = 0   # os de dentro do ZIP que a leitura não abriu
+
+
+def aviso_dos_de_fora(documentos: int) -> str | None:
+    """O motivo que fica no arquivo cujo ZIP ou RAR tem documento que a leitura não abriu."""
+    return f"{documentos} documento(s) de dentro do arquivo compactado ficaram sem ler" if documentos else None
+
+
+def documentos_sem_ler(nomes: list[str], lidos: list[str]) -> int:
+    """Quantos documentos com texto de dentro do ZIP ou do RAR a leitura não abriu. Não contam a planilha, a trava do Word ("~$nome.docx"), a pasta do
+    macOS nem o Word que está ao lado do PDF de mesmo nome já lido, porque é o mesmo documento."""
+    ja_lidos = {n.lower() for n in lidos}
+    sem_extensao = {n.rsplit(".", 1)[0] for n in ja_lidos}
+    return sum(1 for n in (nome.lower() for nome in nomes)
+               if n.endswith(DOCUMENTOS_DE_DENTRO) and n not in ja_lidos and not n.rsplit("/", 1)[-1].startswith(("~$", ".")) and not n.startswith("__macosx/")
+               and not (n.endswith((".doc", ".docx", ".odt", ".rtf")) and n.rsplit(".", 1)[0] in sem_extensao))
 
 
 def _dobra(texto: str) -> str:
@@ -285,7 +305,8 @@ class _DoZip:
 def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf, _resta: _DoZip | None = None) -> TextoLido:
     """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP, também quando estão num ZIP dentro dele (24/12/2026), até NIVEIS_DE_ZIP e com
     os mesmos limites de quantidade e de tamanho somados. Imagem escaneada e formato desconhecido vêm sem texto. O arquivo misto vem com o texto que tem e
-    com a lista das páginas que a leitura de imagem precisa ler. A página sem texto de um ZIP de dentro fica vazia no lugar dela, e não entra na lista."""
+    com a lista das páginas que a leitura de imagem precisa ler. A leitura de imagem não alcança o ZIP de dentro: a página sem texto dele fica vazia no lugar
+    dela, não entra na lista e conta como documento que ficou sem ler."""
     if corpo[:4] == b"%PDF":
         texto = pdf(corpo)
         paginas = paginas_do_texto(texto)
@@ -322,11 +343,13 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
             resta.nivel += 1
             try:
                 de_dentro = texto_do_arquivo(arquivo.read(info), pdf=pdf, _resta=resta)
-                partes.append((info.filename, replace(de_dentro, paginas_sem_texto=())))
+                if de_dentro.situacao is None:
+                    partes.append((info.filename, replace(de_dentro, paginas_sem_texto=(), documentos_de_fora=de_dentro.documentos_de_fora + bool(de_dentro.paginas_sem_texto))))
             except ArquivoIlegivel:   # o ZIP de dentro que não abre não derruba os documentos que estão ao lado dele
                 pass
             finally:
                 resta.nivel -= 1
+    de_fora = documentos_sem_ler(nomes, [nome for nome, _ in partes]) + sum(p.documentos_de_fora for _, p in partes)
     if any(p.situacao is None and p.texto.strip() for _, p in partes):
         # O pdfminer termina cada PDF com \f. Os textos entram crus e o \f de página só entra onde falta, para não nascer uma página
         # vazia entre dois PDFs (35 páginas em vez de 34, 20/12/2026) nem sumir a página vazia de verdade que um PDF tenha no fim.
@@ -343,7 +366,7 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
             junto += ("\f" if junto and not junto.endswith("\f") else "") + p.texto
             antes = junto.count("\f") - p.texto.count("\f")
             sem_texto.extend(PaginaSemTexto(antes + n, nome, n) for n in dele)
-        return TextoLido(None, junto, tuple(sem_texto))
+        return TextoLido(None, junto, tuple(sem_texto), de_fora)
     return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for _, p in partes) else FORMATO_NAO_LIDO, "")
 
 
