@@ -53,6 +53,7 @@ from psycopg.types.json import Jsonb
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
+from contato import recusa_do_portal
 from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
@@ -98,13 +99,6 @@ ESPERA_PADRAO_DA_LISTA_DIAS = 7   # só vale quando o leitor não manda a da con
 # "o pedido falhou (URLError: ...)". Essa lista volta na rodada seguinte, sem a espera, porque a falha não é da compra. Em 19/12/2026,
 # entre 20:39 e 21:02, metade dos pedidos da função dos leitores ao portal falhou assim, e 18 compras ficariam presas 7 dias.
 MOTIVO_SEM_RESPOSTA = "o pedido falhou"
-# A compra que o portal recusa. A recusa não deixava nada no banco, e toda rodada parava outra vez na mesma compra (25/12/2026). A conta mora no motivo da lista:
-# "o portal recusou 2 vezes: HTTP 500 no arquivo 3".
-MOTIVO_DE_RECUSA = "o portal recusou"
-RECUSAS_PARA_A_LISTA = 2
-MAXIMO_DA_RECUSA = 200
-LIMITE_DAS_RECUSADAS = 50
-_CONTA_DAS_RECUSAS = re.compile(rf"{MOTIVO_DE_RECUSA} (\d+) vez")
 
 
 def _corte_da_espera(dias: int) -> str:
@@ -112,8 +106,10 @@ def _corte_da_espera(dias: int) -> str:
     return (dt.datetime.now(db.FUSO) - dt.timedelta(days=dias)).isoformat(timespec="seconds")
 
 
-_JA_RECUSADA = f"COALESCE(starts_with(l.lista_motivo, '{MOTIVO_DE_RECUSA} '), FALSE)"
-_RECUSADA_UMA_VEZ = f"starts_with(l.lista_motivo, '{MOTIVO_DE_RECUSA} 1 vez:')"
+# A compra que o portal recusa. A recusa não deixava nada no banco, e toda rodada parava outra vez na mesma compra (25/12/2026). A conta mora no motivo da lista:
+# "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 3 da compra" (contato/recusa_do_portal.py).
+_JA_RECUSADA = recusa_do_portal.recusado("l.lista_motivo")
+_RECUSADA_UMA_VEZ = recusa_do_portal.recusado_uma_vez("l.lista_motivo")
 _NA_LISTA_DAS_RECUSADAS = f"(l.situacao = 'erro' AND {_JA_RECUSADA} AND NOT {_RECUSADA_UMA_VEZ})"
 # a que volta na rodada seguinte: a que ficou pela metade, a que o portal não respondeu e a recusada uma vez só
 _VOLTA_SEM_ESPERA = ("(l.situacao = 'pendente' OR (l.situacao = 'erro' AND (l.lista_motivo IS NULL "
@@ -286,7 +282,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
             "atualizada_no_portal_em = EXCLUDED.atualizada_no_portal_em, arquivos_na_lista = EXCLUDED.arquivos_na_lista, "
             # a leitura que parou no meio guarda a conta das recusas, que só a leitura completa apaga
             "lista_lida_em = EXCLUDED.lista_lida_em, lista_motivo = CASE WHEN NOT %s "
-            f"AND starts_with(leitura_de_documentos_da_compra.lista_motivo, '{MOTIVO_DE_RECUSA} ') "
+            f"AND {recusa_do_portal.recusado('leitura_de_documentos_da_compra.lista_motivo')} "
             "THEN leitura_de_documentos_da_compra.lista_motivo ELSE EXCLUDED.lista_motivo END",
             (chave_compra, atualizada_no_portal_em, arquivos_na_lista, agora, _texto(lista_falhou, MAXIMO_DO_MOTIVO), completa))
         for a in limpos:
@@ -328,20 +324,19 @@ def anotar_recusa(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em
     lista das recusadas."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
-    if not isinstance(motivo, str) or not 1 <= len(motivo) <= MAXIMO_DA_RECUSA:
-        raise EntradaInvalida(f"motivo tem de ser um texto de 1 a {MAXIMO_DA_RECUSA} caracteres")
+    if not isinstance(motivo, str) or not 1 <= len(motivo) <= recusa_do_portal.MAXIMO_DO_MOTIVO:
+        raise EntradaInvalida(f"motivo tem de ser um texto de 1 a {recusa_do_portal.MAXIMO_DO_MOTIVO} caracteres")
     with db.escrever(con):
         if con.execute("SELECT 1 FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone() is None:
             raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
         guardada = con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s FOR UPDATE", (chave_compra,)).fetchone()
-        antes = _CONTA_DAS_RECUSAS.match((guardada and guardada["lista_motivo"]) or "")
-        vezes = 1 + (int(antes.group(1)) if antes else 0)
+        vezes = 1 + recusa_do_portal.quantas(guardada and guardada["lista_motivo"])
         con.execute(
             "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, lista_motivo, situacao) "
             "VALUES (%s, %s, 0, %s, %s, 'erro') ON CONFLICT (chave_compra) DO UPDATE SET atualizada_no_portal_em = EXCLUDED.atualizada_no_portal_em, "
             "lista_lida_em = EXCLUDED.lista_lida_em, lista_motivo = EXCLUDED.lista_motivo, situacao = EXCLUDED.situacao",
-            (chave_compra, atualizada_no_portal_em, db.agora_iso(), f"{MOTIVO_DE_RECUSA} {vezes} {'vez' if vezes == 1 else 'vezes'}: {motivo}"))
-    return {"chave_compra": chave_compra, "recusas": vezes, "na_lista": vezes >= RECUSAS_PARA_A_LISTA}
+            (chave_compra, atualizada_no_portal_em, db.agora_iso(), recusa_do_portal.com_a_conta(vezes, motivo)))
+    return {"chave_compra": chave_compra, "recusas": vezes, "na_lista": vezes >= recusa_do_portal.PARA_A_LISTA}
 
 
 COLUNAS_DA_MEDIDA = ("legibilidade", "lixo", "paginas", "paginas_ruins", "ilegivel", "fonte_quebrada")
@@ -580,7 +575,7 @@ def contar(con: db.Conexao) -> dict:
     recusadas = con.execute(
         "SELECT l.chave_compra, l.lista_motivo, l.lista_lida_em, COUNT(*) OVER () AS total FROM leitura_de_documentos_da_compra l "
         "JOIN compra_publicada_do_orgao c ON c.chave_origem = l.chave_compra WHERE c.origem = 'contagem' AND " + _NA_LISTA_DAS_RECUSADAS + " "
-        "ORDER BY l.lista_lida_em DESC, l.chave_compra LIMIT %s", (LIMITE_DAS_RECUSADAS,)).fetchall()
+        "ORDER BY l.lista_lida_em DESC, l.chave_compra LIMIT %s", (recusa_do_portal.LIMITE_DA_LISTA,)).fetchall()
     sem_partes = con.execute(
         "SELECT COUNT(*) AS n FROM texto_do_documento_da_compra t WHERE NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
         "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente)").fetchone()["n"]

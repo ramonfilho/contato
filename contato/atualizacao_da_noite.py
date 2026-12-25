@@ -41,7 +41,8 @@ O que acontece, nesta ordem:
    do último dia lido, menos 7 dias, até hoje) e o CSV do informativo do TCU (só quando o ETag mudou). Só a decisão de chave nova entra.
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
    da função de São Paulo, falha de rede ou falta de tempo) sai no aviso com o número e o motivo, e nada dela é gravado. O número
-   dela fica no lido_ate.json, e ela é pedida de novo toda noite, mesmo fora da janela e sem limite de noites, até ser lida.
+   dela fica no lido_ate.json, e ela é pedida de novo toda noite, mesmo fora da janela e sem limite de noites, até ser lida. A edição que o
+   diário recusou fica ali também com a conta das recusas, e é a última a ser pedida. A partir da segunda noite ela não para mais as outras.
 4- o estado volta ao S3. A parte cuja gravação no banco falhou volta ao que era antes, para a próxima noite tentar de novo.
 Saída: o relatório (dict) com decretos, decisoes, aviso (lista de textos), nota (o que não pede alarme) e segundos. Nenhuma senha ou chave entra nele.
 Robô honesto: os leitores de cada portal fazem uma requisição por vez, com 3 s entre elas, TLS ligado, e param na primeira recusa.
@@ -86,6 +87,7 @@ PASTA_DAS_DECISOES = "decisoes"
 PASTA_DO_DIARIO = "tce_mg"        # dentro de decisoes/: o processos_com_ementa.json fica, o pdf/ e o txt/ da noite não sobem
 ARQUIVO_DO_LIDO_ATE = "lido_ate.json"
 EDICOES_QUE_FALTARAM = "tce_mg_edicoes_que_faltaram"      # no lido_ate.json: edição -> data (dd/mm/aaaa)
+EDICOES_RECUSADAS = "tce_mg_edicoes_recusadas"            # no lido_ate.json: edição -> em quantas noites o diário a recusou
 ARQUIVO_DO_ETAG = "tcu_estado.json"
 LEITURAS_DO_TCE_MG = "leituras_tce_mg.jsonl"
 LEITURAS_DO_TCU = "tcu_leituras.jsonl"
@@ -348,10 +350,11 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     trabalho = pasta / PASTA_DO_DIARIO
     trabalho.mkdir(parents=True, exist_ok=True)
     leituras = da.le_jsonl(pasta / LEITURAS_DO_TCE_MG) if (pasta / LEITURAS_DO_TCE_MG).exists() else []
+    recusadas = {int(e): int(vezes) for e, vezes in lido.get(EDICOES_RECUSADAS, {}).items()}
     try:
         t = da.atualiza_tce_mg(cliente, guardadas, leituras, trabalho, hoje, limite_s=limite_s, so_novas=True,
                                lido_ate=lido.get("tce_mg", ""),
-                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()})
+                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()}, recusadas=recusadas)
         rel["tce_mg"] = {k: t.get(k) for k in ("janela", "edicoes_achadas", "linhas_da_janela", "novas", "iguais", "republicadas",
                                                  "bloqueio")}
         rel["tce_mg"]["edicoes_lidas"] = len(list((trabalho / "txt").glob("*.txt"))) if (trabalho / "txt").exists() else 0
@@ -359,7 +362,9 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
         if "sem_leitura" in t:        # a recusa já na busca não chega aqui, e a lista das noites anteriores fica como está
             faltam = t["sem_leitura"]
             rel["tce_mg"]["edicoes_sem_leitura"] = list(faltam)
-            lido = {k: v for k, v in lido.items() if k != EDICOES_QUE_FALTARAM}
+            lido = {k: v for k, v in lido.items() if k not in (EDICOES_QUE_FALTARAM, EDICOES_RECUSADAS)}
+            if recusadas:
+                lido[EDICOES_RECUSADAS] = {str(e): vezes for e, vezes in recusadas.items()}
             if faltam:
                 lido[EDICOES_QUE_FALTARAM] = {str(e): data for e, data in faltam.items()}
                 if not t.get("bloqueio"):

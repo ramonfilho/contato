@@ -45,7 +45,7 @@ class Falso:
         if url.endswith("/Busca"):
             return Resposta(RESULTADO.encode())
         if "/ViewDiario/" in url:
-            return Resposta(b"%PDF-1.4 conteudo" if "28001" in url or "28002" in url else b"<html>nao e pdf</html>")
+            return Resposta(b"<html>nao e pdf</html>" if "28003" in url else b"%PDF-1.4 conteudo")
         return Resposta(HOME.encode())
 
 
@@ -125,6 +125,34 @@ def test_baixa_edicoes_so_pdf_pula_o_que_ja_tem_e_conta_o_que_falta(tmp_path):
 def test_baixa_edicoes_para_no_429(tmp_path):
     r = doc.baixa_edicoes(cliente(Falso(bloquear_em="ViewDiario")), [28001, 28002], str(tmp_path))
     assert r["bloqueio"] and r["baixadas"] == 0 and r["faltam"] == 2
+
+
+def test_a_primeira_edicao_recusada_em_tres_noites_nao_segura_as_outras(tmp_path):
+    """25/12/2026: o bloqueio numa edicao so parava toda noite nela, e as mais novas nunca eram lidas."""
+    recusadas: dict[int, int] = {}
+
+    def noite(n: int, **recusa) -> tuple[dict, list[str]]:
+        falso = Falso(**recusa)
+        r = doc.baixa_edicoes(cliente(falso), [28001, 28002, 28004], str(tmp_path / str(n)), recusadas=recusadas)
+        return r, [u.rsplit("/", 1)[1] for u, _ in falso.chamadas]
+
+    r, pedidas = noite(1, bloquear_em="ViewDiario/28001", codigo=403)
+    assert r["bloqueio"] and pedidas == ["28001"] and recusadas == {28001: 1}
+    r, pedidas = noite(2, bloquear_em="ViewDiario/28001", codigo=403)
+    assert pedidas == ["28002", "28004", "28001"] and r["bloqueio"] is None and (r["baixadas"], r["faltam"]) == (2, 1)
+    assert [f["edicao"] for f in r["falhas"]] == [28001] and r["falhas"][0]["erro"].startswith("o portal recusou 2 vezes: HTTP 403 em ")
+    r, pedidas = noite(3, bloquear_em="ViewDiario/28001", codigo=403)
+    assert pedidas[-1] == "28001" and r["bloqueio"] is None and recusadas == {28001: 3}
+    r, pedidas = noite(4)
+    assert r["baixadas"] == 3 and recusadas == {}           # a edicao veio, e a conta dela sai
+
+
+def test_a_recusa_que_fala_do_robo_e_a_de_duas_edicoes_seguidas_param_o_diario(tmp_path):
+    r = doc.baixa_edicoes(cliente(Falso(bloquear_em="ViewDiario/28002")), [28001, 28002], str(tmp_path / "a"), recusadas={28002: 5})
+    assert "429" in r["bloqueio"] and r["baixadas"] == 1
+    falso = Falso(bloquear_em="ViewDiario", codigo=403)
+    r = doc.baixa_edicoes(cliente(falso), [28001, 28002, 28004], str(tmp_path / "b"), recusadas={28001: 1, 28002: 1, 28004: 1})
+    assert r["bloqueio"] and len(falso.chamadas) == 2 and [f["edicao"] for f in r["falhas"]] == [28001]
 
 
 def test_edicoes_dos_registros_filtra_por_secao(tmp_path):

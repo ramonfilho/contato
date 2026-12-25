@@ -1073,6 +1073,157 @@ def test_a_recusa_do_portal_para_a_rodada_e_deixa_o_arquivo_na_fila(con, pedir):
     assert pedir("trava_do_leitor.pegar", {"nome": li.NOME_DA_TRAVA, "dono": "outro", "segundos": 60})["pegou"] is True
 
 
+# ---------- o arquivo escaneado que o portal recusa sempre não segura a fila (25/12/2026) ----------
+
+def endereco(n: int, seq: int = 1) -> str:
+    return li.url_arquivo(CNPJ, 2026, n, seq)
+
+
+def tres_escaneados(con, primeiro: tuple[int, bytes] = (500, b"")) -> PortalDeDocumentos:
+    """Três arquivos na fila de imagem, e o portal que recusa sempre o primeiro."""
+    portal = PortalDeDocumentos()
+    for n in (1, 2, 3):
+        documento(con, n, situacao="escaneado")
+        portal.corpo(n, 1, b"%PDF-1.4 escaneado")
+    portal.respostas[endereco(1)] = primeiro
+    return portal
+
+
+def rodada_da_imagem(pedir, portal, **extra) -> tuple[dict, list[str]]:
+    """Uma rodada. Devolve o que ela contou e os endereços que ela pediu ao portal."""
+    antes = len(portal.urls)
+    r = li.rodar(pedir, buscar=portal, roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste", **extra)
+    return r, portal.urls[antes:]
+
+
+def recusados(pedir) -> list[tuple]:
+    lista = pedir("leitura_de_imagem.contar", {})["recusados_pelo_portal"]
+    assert lista["total"] == len(lista["arquivos"])
+    return [(a["chave_compra"], a["sequencial_documento"], a["situacao"], a["motivo"]) for a in lista["arquivos"]]
+
+
+def na_fila_de_imagem(pedir) -> list[str]:
+    fila = pedir("leitura_de_imagem.pendentes", {})
+    assert fila["total_pendentes"] == len(fila["documentos"])
+    return [d["chave_compra"] for d in fila["documentos"]]
+
+
+def passa_o_tempo(con) -> None:
+    with db.escrever(con):
+        con.execute("UPDATE leitura_de_imagem_do_documento SET tentada_em = '2026-01-01T00:00:00-03:00' WHERE tentada_em IS NOT NULL")
+
+
+def test_o_primeiro_da_fila_recusado_em_tres_rodadas_vai_para_a_lista_e_os_de_tras_sao_lidos(con, pedir):
+    """A conferência de 24/12/2026: a leitura de imagem parava toda noite no mesmo arquivo, e os escaneados de trás nunca eram lidos."""
+    portal = tres_escaneados(con)
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert r["parou_por"] == "recusa" and pedidos == [endereco(1)] and recusados(pedir) == []
+    assert na_fila_de_imagem(pedir) == [chave(2), chave(3), chave(1)]      # o recusado volta na rodada seguinte, no fim da fila
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert pedidos == [endereco(2), endereco(3), endereco(1)] and (r["parou_por"], r["lidos"]) == ("fila_vazia", 2)
+    assert r["foram_para_a_lista_dos_recusados"] == 1
+    assert r["arquivos_recusados"] == [{"chave_compra": chave(1), "sequencial_documento": 1, "recusas": 2, "motivo": "HTTP 500 ao pedir o arquivo 1 da compra"}]
+    assert recusados(pedir) == [(chave(1), 1, "esperando", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra")]
+    assert [linha_da_fila(con, n)["situacao"] for n in (2, 3)] == ["lido", "lido"] and linha_do_texto(con, 1) is None
+    # a terceira rodada não pede o arquivo antes da espera, e depois dela a recusa também não para ninguém
+    assert rodada_da_imagem(pedir, portal)[1] == []
+    passa_o_tempo(con)
+    documento(con, 4, situacao="escaneado")
+    portal.corpo(4, 1, b"%PDF-1.4 escaneado")
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert pedidos == [endereco(4), endereco(1)] and (r["parou_por"], r["lidos"]) == ("fila_vazia", 1)
+    assert recusados(pedir)[0][3].startswith("o portal recusou 3 vezes: ") and linha_da_fila(con, 1)["tentativas"] == 0
+
+
+def test_o_arquivo_que_o_portal_volta_a_entregar_sai_da_lista_com_as_tres_tentativas_inteiras(con, pedir):
+    portal = tres_escaneados(con, (403, b""))
+    rodada_da_imagem(pedir, portal)
+    rodada_da_imagem(pedir, portal)
+    saida = next(d for d in pedir("leitura_de_imagem.saidas", {})["documentos"] if d["chave_compra"] == chave(1))
+    assert (saida["situacao"], saida["saiu_da_fila"], saida["tentativas"]) == ("esperando", False, 0)
+    assert saida["motivo_da_saida"] == "o portal recusou 2 vezes: HTTP 403 ao pedir o arquivo 1 da compra"
+    passa_o_tempo(con)
+    portal.corpo(1, 1, b"%PDF-1.4 escaneado")
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert pedidos == [endereco(1)] and r["lidos"] == 1 and recusados(pedir) == []
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["resultado"], f["tentativas"]) == ("lido", "texto gravado", 1)
+
+
+def test_o_arquivo_que_ja_tinha_falhado_e_foi_recusado_volta_na_rodada_seguinte(con, pedir):
+    portal = tres_escaneados(con, (404, b""))
+    rodada_da_imagem(pedir, portal)
+    assert (linha_da_fila(con, 1)["situacao"], linha_da_fila(con, 1)["tentativas"]) == ("falhou", 1)
+    passa_o_tempo(con)
+    portal.respostas[endereco(1)] = (503, b"")
+    assert rodada_da_imagem(pedir, portal)[0]["parou_por"] == "recusa"
+    assert na_fila_de_imagem(pedir) == [chave(1)] and linha_da_fila(con, 1)["tentativas"] == 1
+
+
+@pytest.mark.parametrize("resposta", [(429, b""), (200, b"<!DOCTYPE html><html><script src='https://exemplo/g-recaptcha'></script></html>")])
+def test_a_recusa_que_fala_do_robo_para_sempre_a_leitura_de_imagem_mas_nao_segura_as_seguintes(con, pedir, resposta):
+    portal = tres_escaneados(con, resposta)
+    assert rodada_da_imagem(pedir, portal)[1] == [endereco(1)]
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert r["parou_por"] == "recusa" and pedidos == [endereco(2), endereco(3), endereco(1)] and len(recusados(pedir)) == 1
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert (r["parou_por"], pedidos) == ("fila_vazia", [])
+
+
+def test_dois_arquivos_recusados_um_depois_do_outro_param_a_leitura_de_imagem(con, pedir):
+    portal = tres_escaneados(con)
+    for n in (2, 3):
+        portal.corpo(n, 1, b"", 502)
+    assert [rodada_da_imagem(pedir, portal)[1] for _ in range(3)] == [[endereco(1)], [endereco(2)], [endereco(3)]]   # cada noite para numa recusa nova
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert r["parou_por"] == "recusa" and pedidos == [endereco(1), endereco(2)] and r["foram_para_a_lista_dos_recusados"] == 2
+
+
+def test_a_recusa_no_fim_da_etapa_dos_arquivos_conta_como_a_anterior_da_leitura_de_imagem(con, pedir):
+    portal = tres_escaneados(con)
+    rodada_da_imagem(pedir, portal)
+    for n in (2, 3):
+        portal.corpo(n, 1, b"", 404)
+    r, pedidos = rodada_da_imagem(pedir, portal, recusou_o_anterior=True)
+    assert pedidos == [endereco(2), endereco(3), endereco(1)] and r["parou_por"] == "fila_vazia"      # os dois do meio responderam
+    passa_o_tempo(con)
+    with db.escrever(con):
+        con.execute("DELETE FROM leitura_de_imagem_do_documento WHERE chave_compra <> %s", (chave(1),))
+    r, pedidos = rodada_da_imagem(pedir, portal, recusou_o_anterior=True)
+    assert pedidos == [endereco(1)] and r["parou_por"] == "recusa"
+
+
+def test_sem_a_conta_no_banco_a_recusa_do_arquivo_para_a_rodada_como_antes(con, pedir, capsys):
+    """A função do banco de antes da publicação não conhece a operação."""
+    def banco_antigo(op, argumentos):
+        if op == li.OP_ANOTAR_RECUSA:
+            raise RuntimeError("EventoInvalido: operacao desconhecida")
+        return pedir(op, argumentos)
+
+    portal = tres_escaneados(con)
+    for _ in range(3):
+        r, pedidos = rodada_da_imagem(banco_antigo, portal)
+        assert r["parou_por"] == "recusa" and pedidos == [endereco(1)] and r["arquivos_recusados"][0]["recusas"] is None
+    assert "a recusa nao foi anotada" in capsys.readouterr().err and linha_da_fila(con, 1)["resultado"] is None
+
+
+@pytest.mark.parametrize("campos", [{"motivo": ""}, {"motivo": 500}, {"motivo": "x" * 201}, {"vezes": 2}, {"chave_compra": chave(99)}, {"sequencial_documento": "1"}])
+def test_a_recusa_do_arquivo_so_e_anotada_com_o_arquivo_e_o_motivo(con, campos):
+    documento(con, 1, situacao="escaneado")
+    with pytest.raises(EventoInvalido):
+        compras_banco.executar(con, "leitura_de_imagem.anotar_recusa", {"chave_compra": chave(1), "sequencial_documento": 1, "motivo": "HTTP 500", **campos})
+    assert linha_da_fila(con, 1)["resultado"] is None
+
+
+@pytest.mark.parametrize("conta, saida", [({"parou_por": "recusa", "foram_para_a_lista_dos_recusados": 1}, 1),
+                                          ({"parou_por": "fila_vazia", "foram_para_a_lista_dos_recusados": 1}, 3),
+                                          ({"parou_por": "fila_vazia", "foram_para_a_lista_dos_recusados": 0}, 0)])
+def test_o_arquivo_que_foi_para_a_lista_sai_com_o_aviso(monkeypatch, conta, saida):
+    monkeypatch.setattr(li.shutil, "which", lambda programa: programa)
+    monkeypatch.setattr(li, "rodar", lambda pedir, **k: conta)
+    assert li.main([], {li.CHAVE_LIGADA: "1"}) == saida
+
+
 def test_sem_tempo_o_arquivo_fica_na_fila_e_com_a_trava_presa_nada_roda(con, pedir):
     documento(con, 1, situacao="escaneado")
     r = li.rodar(pedir, buscar=portal_de_pdfs(1, 1), roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), tempo_s=10, dono="teste")

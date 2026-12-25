@@ -8,7 +8,8 @@ imagem mandou. Aqui ficam:
    leitura do redator (contato/base_de_leitura.py) usam a mesma função. fora_dos_trechos leva à base os números das páginas que não viram
    trecho (parte duvidosa, de outro tipo, repetida ou além do limite), com o tipo e a separação da parte.
 3- A retomada: pendentes diz os arquivos com página que ficou sem a segunda leitura, paginas_pendentes devolve o texto delas, e completar
-   junta o resultado à conferência guardada. A página de antes da migração tem a coluna nula e nunca entra (Decisão 186, "Não reler").
+   junta o resultado à conferência guardada. A página de antes da migração tem a coluna nula e nunca entra (Decisão 186, "Não reler"). O
+   arquivo que o portal recusou vem por último, e o que está na lista dos recusados espera como na fila da leitura (25/12/2026).
 Nada aqui escolhe uma das leituras, e a forma de mostrar a divergência ao servidor ainda não foi decidida.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from contato import db
+from contato import fila_da_leitura_de_imagem as fila
 from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas, ponta_com_bolinhas, sem_cpf, tem_a_palavra_cpf
 
 MAXIMO_DE_NUMEROS = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
@@ -233,11 +235,14 @@ def fora_dos_trechos(con: db.Conexao, conferidos: dict[tuple[str, int], dict], n
 # ---------- a retomada das páginas que ficaram sem a segunda leitura
 
 def pendentes(con: db.Conexao) -> dict:
-    """Só lê: os arquivos com página pendente, do texto mais antigo para o mais novo. A coluna nula (a página antiga) não passa no filtro."""
+    """Só lê: os arquivos com página pendente, do texto mais antigo para o mais novo, e por último os que o portal já recusou. A coluna nula (a
+    página antiga) não passa no filtro."""
     linhas = con.execute(
         "SELECT t.chave_compra, t.sequencial_documento, jsonb_array_length(t.conferencia_dos_numeros -> 'paginas_pendentes') AS paginas "
-        "FROM texto_do_documento_da_compra t WHERE " + _TEM_PENDENTE + " ORDER BY t.gravado_em, t.chave_compra, t.sequencial_documento "
-        "LIMIT %s", (MAXIMO_DE_DOCUMENTOS,)).fetchall()
+        "FROM texto_do_documento_da_compra t LEFT JOIN leitura_de_imagem_do_documento f ON f.chave_compra = t.chave_compra "
+        f"AND f.sequencial_documento = t.sequencial_documento WHERE {_TEM_PENDENTE} AND NOT COALESCE({fila.NA_ESPERA_DA_RECUSA}, FALSE) "
+        f"ORDER BY {fila.RECUSADO}, t.gravado_em, t.chave_compra, t.sequencial_documento LIMIT %s",
+        (fila.corte_dos_recusados(), MAXIMO_DE_DOCUMENTOS)).fetchall()
     return {"documentos": [{"chave_compra": l["chave_compra"], "sequencial_documento": int(l["sequencial_documento"]),
                             "paginas": int(l["paginas"])} for l in linhas]}
 
@@ -276,6 +281,7 @@ def completar(con: db.Conexao, *, chave_compra: str, sequencial_documento: int, 
     with db.escrever(con):
         linha = _linha(con, chave_compra, sequencial_documento, " FOR UPDATE")
         guardada = linha["conferencia"]
+        fila.esquecer_recusa(con, chave_compra, sequencial_documento)
         if linha["md5"] != md5_do_texto:   # outra leitura trocou o texto: a conferência dela é outra
             return {"gravado": False, "paginas_pendentes": len(guardada["paginas_pendentes"])}
         esperadas = {p["pagina"] for p in guardada["paginas_pendentes"]}
