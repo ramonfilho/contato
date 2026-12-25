@@ -666,7 +666,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                     return tela._redireciona(base, pg.endereco())      # ele não mexeu na que veio marcada: vale a escolha gravada, também na página velha
                 chaves = [c[0] for c in lista["c"]]
                 sugerida = campos["sugerida"] if campos.get("sugerida") in chaves else lista["s"]
-                vistas = [k for k in campos.get("vistas", "").split() if k in chaves][:QUANTAS] or chaves[:lista.get("n")]
+                vistas = [k for k in re.findall(r"\S+", campos.get("vistas", "")) if k in chaves][:QUANTAS] or chaves[:lista.get("n")]
                 mostradas = list(dict.fromkeys([*vistas, *([sugerida] if sugerida else []), compra[0]]))
                 fonte.gravar_escolha(usuario_id, pg.processo, {
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,

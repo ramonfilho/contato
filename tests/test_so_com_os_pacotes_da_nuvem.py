@@ -33,7 +33,8 @@ donos = {{topo: {{nome_dele(d) for d in de}} for topo, de in importlib.metadata.
 class SoOsDoZip(importlib.abc.MetaPathFinder):
     def find_spec(self, nome, caminho, alvo=None):
         partes = nome.split(".")
-        falta = partes[1] not in DO_CARGA_MAPA if partes[0] == "carga_mapa" and len(partes) > 1 else \\
+        # o repositório não é pacote de fora, mesmo quando o pip o instala, como na CI. Do carga_mapa só entram os módulos da lista
+        falta = partes[1] not in DO_CARGA_MAPA if partes[0] == "carga_mapa" and len(partes) > 1 else partes[0] not in ("contato", "carga_mapa") and \\
             partes[0] not in sys.stdlib_module_names and partes[0] in donos and not donos[partes[0]].intersection(PACOTES)
         if falta:
             raise ModuleNotFoundError(f"No module named {{nome!r}} no zip da funcao", name=nome)
