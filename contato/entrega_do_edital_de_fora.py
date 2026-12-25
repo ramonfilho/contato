@@ -716,7 +716,8 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             chaves = [evento.get("chave")]
             resultado = texto(chaves[0], documento, evento.get("objeto"), deposito=_deposito())
         elif op == OP_CONFERIDAS:
-            return {"ok": True, "op": op, "resultado": conferidas(evento.get("chaves"), documento, deposito=_deposito())}   # a página pergunta a cada 3 s: sem linha no registro
+            # a página pergunta a cada 3 s, e por isso esta operação não deixa linha no registro
+            return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, deposito=_deposito()))}
         else:
             chaves = evento.get("chaves")
             resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), deposito=_deposito())

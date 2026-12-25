@@ -72,7 +72,7 @@ from contato import formas_do_documento, nuvem
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
-from contato.porta_do_cpf import para_o_log, ponta_do_corte, texto_sem_cpf
+from contato.porta_do_cpf import corta_sem_cpf, para_o_log, ponta_do_corte, texto_sem_cpf
 
 ROTA = "/compras-parecidas"
 VARIAVEL_FUNCAO_DE_FORA = "CONTATO_TELA_FUNCAO_EDITAL_DE_FORA"   # vazia: a busca em outros órgãos ainda não está ligada, e a página não a oferece
@@ -97,7 +97,7 @@ FRASES_DA_ESPERA = (
     (10, "Ainda procurando as compras mais parecidas com o seu pedido."),
     (15, "Só mais alguns segundos."),
 )
-LETRAS_DO_OBJETO = 300                   # do objeto de cada compra de fora, na conferência do documento dela
+TAMANHO_DO_OBJETO = 300                  # do objeto de cada compra de fora, na conferência do documento dela
 TAMANHO_DO_NOME = 120                    # o de contato/juiz_da_base_de_leitura.py, que escreve o nome da coisa
 TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
@@ -198,7 +198,7 @@ def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
             "relacao": c.get("relacao"), "tem_o_documento": c.get("tem_o_documento")}
 
 
-def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, nome: str | None = None, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
+def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None, nome: str | None = None) -> dict[str, Any]:
     """As até 3 compras de outros órgãos, de uma busca só, e as de "reserva", que a página só mostra quando nenhuma das 3 tem o documento. `nome` é o da coisa,
     como o modelo o leu na busca de Contagem. Interface: {"op": "edital_de_fora.sugerir", "objeto", "nome", "documento", "forma"} devolve
     {"ok", "resultado": {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras" e "reserva": [{chave, objeto, orgao, municipio, uf, forma,
@@ -483,7 +483,7 @@ def _aviso(titulo: str, texto: str = "", classe: str = "info") -> str:
 
 
 def _para_conferir(compras: list[dict[str, Any]]) -> list[list[str]]:
-    return [[c["chave_compra"], str(c.get("objeto") or "")[:LETRAS_DO_OBJETO]] for c in compras]
+    return [[c["chave_compra"], corta_sem_cpf(str(c.get("objeto") or ""), TAMANHO_DO_OBJETO)] for c in compras]
 
 
 def _objeto(c: dict[str, Any]) -> str:
@@ -669,7 +669,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
-        achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, campos.get("nome", "")[:TAMANHO_DO_NOME] or None)
+        achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, nome=corta_sem_cpf(campos.get("nome", ""), TAMANHO_DO_NOME) or None)
         adiantar_os_textos(funcao_de_fora, _para_conferir([c for c in achadas["compras"] if c["tem_o_documento"] is not False]), pg.tipo, _para_conferir(achadas["reserva"]))
         pedaco = pg.pedaco_de_fora(motivo, achadas)
         # o tela.js pede só o pedaço. Sem JavaScript, a página inteira volta com ele.

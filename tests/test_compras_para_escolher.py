@@ -1235,7 +1235,7 @@ def test_o_formulario_da_lista_mais_comprida_cabe_no_limite_da_tela(site):
                                   "n": 3, "c": [[f"20669834000100-1-00004{n}/2026", [f"20669834000100-1-00004{n}/2026"], texto(200), texto(80)] for n in range(6)]})
     assert len(urlencode({"token": "x" * 64, "processo": "999999999", "tipo": TR, "acao": "escolher", "forma": "credenciamento", "lista": selo,
                           "sugerida": "x" * 28, "escolha": "x" * 28, "seguir_com": "x" * 28})) <= tela.TAMANHO_MAXIMO_DO_CORPO
-    compras = [[f"20669834000100-1-00004{n}/2026", texto(pagina.LETRAS_DO_OBJETO)] for n in range(6)]
+    compras = [[f"20669834000100-1-00004{n}/2026", texto(pagina.TAMANHO_DO_OBJETO)] for n in range(6)]
     selo = pagina.selar(SEGREDO, {"u": 1, "t": TR, "k": compras[:3], "r": compras[3:]})
     assert len(urlencode({"token": "x" * 64, "processo": "999999999", "tipo": TR, "acao": "conferir", "forma": "credenciamento", "lista": selo, "vez": "25"})) <= tela.TAMANHO_MAXIMO_DO_CORPO
 
