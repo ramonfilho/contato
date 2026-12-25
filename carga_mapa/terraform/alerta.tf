@@ -159,7 +159,7 @@ resource "aws_cloudwatch_event_target" "tarefa_parou_com_erro" {
       "Tarefa: <tarefa>"
       "Definição: <versao>"
       "Registro do contêiner fontes: grupo ${aws_cloudwatch_log_group.fontes.name}, no fluxo fontes/fontes/ seguido do id que fecha o ARN da tarefa. A linha de JSON varredura diz cada comando que falhou."
-      "Registro do contêiner leitura-de-imagem: grupo ${aws_cloudwatch_log_group.leitura_de_imagem.name}, no fluxo leitura/leitura-de-imagem/ seguido do mesmo id. A linha de JSON leitor_da_noite traz o motivo: em fontes, no campo aviso, o da atualização das fontes. Em arquivos, no campo compras_recusadas, a compra que o portal recusou. Em imagem, no campo arquivos_recusados, o arquivo escaneado que ele recusou."
+      "Registro do contêiner leitura-de-imagem: grupo ${aws_cloudwatch_log_group.leitura_de_imagem.name}, no fluxo leitura/leitura-de-imagem/ seguido do mesmo id. A linha de JSON leitor_da_noite traz o motivo: em fontes, no campo aviso, o da atualização das fontes. Em arquivos e em imagem, no campo entraram_na_lista, a compra e o arquivo que o portal recusou de novo. A lista inteira sai pela operação recusas_do_portal.lista da ${local.nome_compras_banco}."
     EOT
   }
 }

@@ -14,6 +14,7 @@ import pytest
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitor_da_noite as noite
 from contato import leitura_de_imagem as li
+from tests.test_recusas_no_banco import BancoDasMarcas
 
 RAIZ = Path(__file__).resolve().parent.parent
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -36,6 +37,7 @@ class Mundo:
         self.trava_livre = True
         self.da_carga = 0
         self.argumentos: list[dict] = []
+        self.marcas = BancoDasMarcas()
         self.por_refazer: list[dict] = [{"documentos": 0, "mudaram": 0, "faltam": 0}]   # uma resposta por pedido de refazer as partes, e a última se repete
 
     def relogio(self) -> float:
@@ -52,6 +54,8 @@ class Mundo:
         if op == leitor.OP_PENDENTES:
             self.argumentos.append(argumentos)
             return {"total_pendentes": len(self.compras), "da_carga": self.da_carga, "compras": [{"chave_compra": c, "arquivos_lidos": []} for c in self.compras]}
+        if op.startswith("recusas_do_portal."):
+            return self.marcas(op, argumentos)
         if op == leitor.OP_MEDIR_TEXTOS:
             return {"medidos": 0, "ruins": 0, "faltam": 0}
         if op == leitor.OP_REFAZER_PARTES:
@@ -72,17 +76,23 @@ def liga(monkeypatch, mundo: Mundo, *, segundos_por_compra: float = 1.0, falha_e
          recusa_em: str | None = None, na_lista: bool = False) -> dict:
     visto: dict = {"ordem": [], "lidas": [], "imagem": []}
 
-    def ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r):
+    if na_lista:      # outra noite já teve a recusa desta compra
+        noite.recusas_no_banco.NoBanco(mundo.pedir, noite.recusas_no_banco.DOCUMENTOS).recusou(recusa_em, "HTTP 500")
+        mundo.marcas.passam_os_dias()
+
+    def ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r, recusas):
         visto["ordem"].append("texto")
         visto["lidas"].append(chave)
         mundo.agora += segundos_por_compra
         if chave == recusa_em:
-            erro = leitor.FonteRecusou("HTTP 500")
-            erro.na_lista = na_lista
-            raise erro
+            if not recusas.recusou(chave, "HTTP 500"):
+                raise leitor.FonteRecusou("HTTP 500")
+            return False
+        recusas.entregou(chave)
         if chave in (falha_em or set()):
             raise RuntimeError("o banco recusou a compra")
         r["compras_gravadas"] += 1
+        return True
 
     def imagem(pedir, **kwargs):
         visto["ordem"].append("imagem")
@@ -132,36 +142,37 @@ def test_a_recusa_do_portal_para_a_leitura_de_imagem(monkeypatch, mundo):
     assert mundo.trava_livre
 
 
-def test_a_compra_que_foi_para_a_lista_das_recusadas_nao_tira_a_leitura_de_imagem_da_noite(monkeypatch, mundo):
+def test_a_compra_que_foi_para_a_lista_dos_recusados_nao_tira_a_leitura_de_imagem_da_noite(monkeypatch, mundo):
     visto = liga(monkeypatch, mundo, recusa_em=chaves(4)[1], na_lista=True)
     r = roda(mundo)
     assert visto["lidas"] == chaves(4) and r["recusa"] is False and len(visto["imagem"]) == 1
-    assert (r["arquivos"]["parou_por"], r["arquivos"]["compras_lidas"], r["arquivos"]["foram_para_a_lista_das_recusadas"]) == ("fila_vazia", 3, 1)
+    assert (r["arquivos"]["parou_por"], r["arquivos"]["compras_lidas"], list(r["arquivos"]["entraram_na_lista"])) == ("fila_vazia", 3, [chaves(4)[1]])
 
 
 def test_a_compra_recusada_no_fim_da_etapa_conta_como_a_anterior_do_primeiro_arquivo_escaneado(monkeypatch, mundo):
     """O portal é o mesmo: duas recusas seguidas param a noite, também quando elas caem uma em cada etapa."""
-    for qual, seguiu in ((3, True), (1, False)):
+    for qual, seguida in ((3, True), (1, False)):
+        mundo.marcas = BancoDasMarcas()
         visto = liga(monkeypatch, mundo, recusa_em=chaves(4)[qual], na_lista=True)
         roda(mundo)
-        assert [i["recusou_o_anterior"] for i in visto["imagem"]] == [seguiu]
+        assert [i["recusou_o_anterior"] for i in visto["imagem"]] == [seguida]
 
 
 @pytest.mark.parametrize("arquivos, imagem, saida", [
-    ({"foram_para_a_lista_das_recusadas": 1}, {}, 3), ({"foram_para_a_lista_das_recusadas": 0}, {"foram_para_a_lista_dos_recusados": 1}, 3),
-    ({"foram_para_a_lista_das_recusadas": 0}, {"foram_para_a_lista_dos_recusados": 0}, 0), (None, None, 0)])
+    ({"entraram_na_lista": {"a": "marca"}}, {}, 3), ({"entraram_na_lista": {}}, {"entraram_na_lista": {"a#1": "marca"}}, 3),
+    ({"entraram_na_lista": {}}, {"entraram_na_lista": {}}, 0), (None, None, 0)])
 def test_a_compra_ou_o_arquivo_que_foi_para_a_lista_dos_recusados_sai_com_o_aviso(monkeypatch, arquivos, imagem, saida):
     monkeypatch.setattr(noite, "rodar", lambda pedir, cliente, **k: {"recusa": False, "arquivos": arquivos, "imagem": imagem})
     assert noite.main([], {noite.CHAVE_LIGADO: "1"}) == saida
 
 
 def test_o_email_do_alarme_diz_em_que_campo_esta_cada_aviso():
-    """O alarme mandava procurar só no aviso das fontes, e a compra recusada está em outro campo (conferência de 24/12/2026)."""
+    """O alarme mandava procurar só no aviso das fontes, e o item recusado está em outro campo (conferência de 24/12/2026)."""
     texto = (Path(__file__).resolve().parents[1] / "carga_mapa" / "terraform" / "alerta.tf").read_text(encoding="utf-8")
     linha = next(l for l in texto.splitlines() if "A linha de JSON leitor_da_noite" in l).lower()
-    for etapa, campo in (("fontes", "aviso"), ("arquivos", "compras_recusadas"), ("imagem", "arquivos_recusados")):
+    for etapa, campo in (("fontes", "aviso"), ("arquivos e em imagem", "entraram_na_lista")):
         assert f"em {etapa}, no campo {campo}" in linha
-    assert "compras_recusadas" in noite._resultado_dos_arquivos()
+    assert "recusas_do_portal.lista" in linha and "entraram_na_lista" in noite._resultado_dos_arquivos()
 
 
 def test_nenhuma_compra_e_lida_duas_vezes_na_mesma_noite(monkeypatch, mundo):

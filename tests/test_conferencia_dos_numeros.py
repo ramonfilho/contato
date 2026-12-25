@@ -294,16 +294,17 @@ def test_o_primeiro_da_retomada_recusado_em_tres_rodadas_vai_para_a_lista_e_os_d
 
     r = noite()
     assert r["parou_por"] == "recusa" and portal.urls == [endereco(1)] and recusados(pedir) == []
-    assert (linha_da_fila(con, 1)["situacao"], linha_da_fila(con, 1)["resultado"]) == (
-        "lido", "o portal recusou 1 vez: HTTP 500 ao pedir o arquivo 1 da compra, na segunda leitura dos números | antes: texto gravado")
+    assert (linha_da_fila(con, 1)["situacao"], linha_da_fila(con, 1)["resultado"]) == ("lido", "texto gravado")
+    passa_o_tempo(con)
     r = noite()
     assert portal.urls == [endereco(2), endereco(3), endereco(1)] and (r["parou_por"], r["retomadas"]) == ("fila_vazia", 2)
-    assert r["foram_para_a_lista_dos_recusados"] == 1 and [guardada_de(con, n)["paginas_pendentes"] for n in (2, 3)] == [[], []]
-    assert recusados(pedir) == [(chave(1), 1, "lido", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra, na segunda leitura dos números")]
+    assert list(r["entraram_na_lista"]) == [f"{chave(1)}#1"] and [guardada_de(con, n)["paginas_pendentes"] for n in (2, 3)] == [[], []]
+    assert recusados(pedir) == [(f"{chave(1)}#1", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra, na segunda leitura dos números")]
     assert guardada_de(con, 1)["paginas_pendentes"][0]["tentativas"] == 0      # a recusa não gasta as três tentativas da página
-    assert noite()["pedidos"] == 0 and portal.urls == []                       # a terceira rodada não o pede antes da espera
-    # passada a espera, o portal entrega: a página é conferida, a conta sai, e o resultado da leitura volta
     passa_o_tempo(con)
+    assert noite()["pedidos"] == 0 and portal.urls == []                       # na terceira noite ele descansa
+    # com 7 dias ele volta, e o portal entrega: a página é conferida e a marca sai
+    passa_o_tempo(con, 7)
     portal.corpo(1, 1, b"%PDF-1.4 escaneado")
     r = noite()
     assert portal.urls == [endereco(1)] and r["retomadas"] == 1 and guardada_de(con, 1)["paginas_pendentes"] == []
@@ -318,9 +319,24 @@ def test_a_recusa_no_fim_da_fila_e_outra_no_comeco_da_retomada_param_a_rodada(co
     for n in (2, 3):
         portal.corpo(n, 1, b"", 500)
     assert noite.rodar(pedir, portal)["parou_por"] == "recusa" and portal.urls == [endereco(4)]
+    passa_o_tempo(con)
     portal.urls.clear()
     assert noite.rodar(pedir, portal)["parou_por"] == "recusa"                 # o 4 está na lista, e o seguinte do mesmo portal também recusou
     assert portal.urls == [endereco(4), endereco(1)]
+
+
+def test_a_queda_da_rede_por_tres_noites_nao_gasta_as_tentativas_da_pagina(con, pedir):  # noqa: F811
+    portal = tres_com_pagina_pendente(con, pedir)
+    portal.corpo(1, 1, b"%PDF-1.4 escaneado")
+
+    def sem_rede(url, maximo):
+        raise OSError("sem rede")
+
+    for _ in range(4):
+        r = Noite(DuasLeituras([DOIS, UM], [DOIS, CERTO])).rodar(pedir, sem_rede)
+        assert (r["pedidos"], r["falhas_na_retomada"], r["parou_por"]) == (3, 3, "fila_vazia")
+    assert guardada_de(con, 1)["paginas_pendentes"][0]["tentativas"] == 0
+    assert Noite(DuasLeituras([DOIS, UM], [DOIS, CERTO])).rodar(pedir, portal)["retomadas"] == 3
 
 
 def test_completar_so_aceita_pagina_pendente_do_mesmo_texto(con, pedir):  # noqa: F811

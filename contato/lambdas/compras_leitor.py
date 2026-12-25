@@ -12,7 +12,7 @@ orgao_do_cliente) no começo de cada chamada. Lê o portal (contato/compras_leit
 Desde 23/12/2026 a rodada diária dos pagamentos que termina pela metade também levanta erro, depois de gravar os meses que leu: é o que
 acende o alarme de erro desta função. A leitura do passado (com "desde") volta incompleta sem erro, porque quem chamou lê a resposta, a não ser que o arquivo de
 um mês tenha vindo misturado do portal (o mês não é gravado) ou com linha recusada (o mês é gravado sem ela): aí ela também levanta erro.
-Desde 25/12/2026 a leitura do plano anual que falha num órgão lê os outros antes de levantar o erro, que diz quais falharam.
+Desde 25/12/2026 a leitura do plano anual que falha num órgão ou num PDF levanta o erro no fim, depois de gravar o que leu, e o erro diz quais falharam.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
 """
@@ -88,8 +88,8 @@ def handler(evento: object, contexto: object = None) -> dict:
                 if "desde" not in argumentos or resultado.get("com_alarme"):
                     raise rodada.com_contagens(RuntimeError(f"a leitura dos pagamentos ficou pela metade ou recusou linha: {motivo}"), resultado)
             if resultado.get("falharam"):
-                raise rodada.com_contagens(RuntimeError(f"a leitura do plano anual falhou em {len(resultado['falharam'])} orgao(s) e ano(s), e os outros "
-                                                        f"foram lidos: {' | '.join(resultado['falharam'])}"), resultado)
+                raise rodada.com_contagens(RuntimeError(f"a leitura do plano anual falhou em {len(resultado['falharam'])}: {' | '.join(resultado['falharam'])}. "
+                                                        f"Ficaram pendentes {len(resultado['pendentes'])}, com os que falharam"), resultado)
         return ok(op, resposta_sem_cpf(resultado))
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)

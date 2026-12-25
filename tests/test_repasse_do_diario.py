@@ -307,33 +307,44 @@ def test_a_recusa_no_meio_dos_pdfs_guarda_as_que_faltaram_e_o_dia_nao_anda(semen
     s3, banco = S3Falso(), Banco()
     r = noite(site, monkeypatch, s3, banco)
     assert len(r["aviso"]) == 1 and "HTTP 403" in r["aviso"][0]
-    guardado = {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}, an.EDICOES_RECUSADAS: {"28011": 1}}
-    assert estado_do_diario(s3) == guardado
-    # a recusa já na busca não apaga a lista nem a conta
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}} and list(banco.marcas.filas["diario_do_tce_mg"]) == ["28011"]
+    # a recusa já na busca não apaga a lista nem a marca
     site.recusa = "/"
     noite(site, monkeypatch, s3, banco)
-    assert estado_do_diario(s3) == guardado
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}} and list(banco.marcas.filas["diario_do_tce_mg"]) == ["28011"]
 
 
-def test_a_primeira_edicao_recusada_em_tres_noites_nao_segura_as_mais_novas(semente, site, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("sem_alarme", [False, True])
+def test_a_primeira_edicao_recusada_em_tres_noites_nao_segura_as_mais_novas(semente, site, monkeypatch, sem_alarme):  # noqa: F811
     """25/12/2026: a mesma edição parava o diário toda noite, o dia lido não andava, e as mais novas nunca eram lidas."""
+    monkeypatch.setitem(AMBIENTE, an.CHAVE_DIARIO_SEM_ALARME, "1" if sem_alarme else "")
     del site.pdfs["28010"]
     site.pdfs.update({"28009": b"%PDF recusado", "28012": b"%PDF novo"})
     site.recusa = "/Busca/ViewDiario/28009"
     s3, banco = S3Falso(), Banco()
-    r = noite(site, monkeypatch, s3, banco)
-    assert pdfs_pedidos(site) == ["28009"] and r["decisoes"]["tce_mg"]["bloqueio"] and "tce_mg" not in estado_do_diario(s3)
-    for vezes in (2, 3):
+
+    def rodada(dias: float = 1) -> tuple[list[str], dict]:
+        banco.marcas.passam_os_dias(dias)
         site.pedidos.clear()
         r = noite(site, monkeypatch, s3, banco)
-        assert pdfs_pedidos(site) == ["28012", "28009"] and r["decisoes"]["tce_mg"]["bloqueio"] is None
-        assert estado_do_diario(s3) == {"tce_mg": HOJE.isoformat(), an.EDICOES_QUE_FALTARAM: {"28009": "21/12/2026"}, an.EDICOES_RECUSADAS: {"28009": vezes}}
-        assert len(r["aviso"]) == 1 and f"edição 28009, de 21/12/2026: o portal recusou {vezes} vezes: HTTP 403" in r["aviso"][0]
+        return pdfs_pedidos(site), r
+
+    pedidas, r = rodada()
+    assert pedidas == ["28009"] and r["decisoes"]["tce_mg"]["bloqueio"] and "tce_mg" not in estado_do_diario(s3)
+    guardado = {"tce_mg": HOJE.isoformat(), an.EDICOES_QUE_FALTARAM: {"28009": "21/12/2026"}}
+    pedidas, r = rodada()
+    assert pedidas == ["28012", "28009"] and r["decisoes"]["tce_mg"]["bloqueio"] is None and estado_do_diario(s3) == guardado
+    da_recusa, outro = (r["nota"], r["aviso"]) if sem_alarme else (r["aviso"], r["nota"])     # a chave da Decisão 113 tira a recusa do e-mail
+    assert outro == [] and len(da_recusa) == 1 and "foram para a lista dos recusados 1 itens da fila" in da_recusa[0] and "28009 (o portal recusou 2 vezes" in da_recusa[0]
     assert any("28012" in x["link"] for x in banco.decisoes) and not any("28009" in x["link"] for x in banco.decisoes)
-    # a noite em que o diário entrega a edição tira a conta e o aviso
+    # na terceira noite ela descansa: fica na nota, sem alarme e sem pedido
+    pedidas, r = rodada()
+    assert pedidas == ["28012"] and r["aviso"] == [] and "esperam a vez" in r["nota"][0] and "28009" in r["nota"][0] and estado_do_diario(s3) == guardado
+    # com 7 dias ela volta. Entregue, a marca e a nota saem
     site.recusa = None
-    r = noite(site, monkeypatch, s3, banco)
-    assert r["aviso"] == [] and estado_do_diario(s3) == {"tce_mg": HOJE.isoformat()}
+    pedidas, r = rodada(7)
+    assert pedidas[-1] == "28009" and r["aviso"] == r["nota"] == [] and estado_do_diario(s3) == {"tce_mg": HOJE.isoformat()}
+    assert banco.marcas.filas["diario_do_tce_mg"] == {}
 
 
 def test_a_edicao_que_o_tempo_nao_alcancou_tambem_avisa_e_fica_na_lista():

@@ -23,6 +23,7 @@ from contato import normas_por_artigo
 from tests.test_decisoes_atualizacao import AMOSTRA, DiarioFalso
 from tests.test_decisoes_tcu import AMOSTRA as CSV_TCU
 from tests.test_normas_atualizacao import cliente, paginas_do_portal, portfolio
+from tests.test_recusas_no_banco import BancoDasMarcas
 
 HOJE = dt.date(2026, 12, 22)
 BALDE = "carga-mapa-111122223333"
@@ -60,8 +61,11 @@ class Banco:
         self.releituras: list[dict] = []
         self.pedidos: list[str] = []
         self.falha_em = falha_em
+        self.marcas = BancoDasMarcas()
 
     def __call__(self, op, argumentos):
+        if op.startswith("recusas_do_portal."):
+            return self.marcas(op, argumentos)
         self.pedidos.append(op)
         if op == self.falha_em:
             raise RuntimeError(f"{op} falhou")
@@ -123,7 +127,7 @@ def semente(tmp_path, monkeypatch):
     monkeypatch.setattr(an, "SEMENTE_DOS_DECRETOS", decretos)
     monkeypatch.setattr(an, "SEMENTE_DAS_DECISOES", decisoes)
 
-    def textos(cliente_do_diario, edicoes, pasta, limite_s=0, recusadas=None):
+    def textos(cliente_do_diario, edicoes, pasta, limite_s=0, recusas=None):
         (pasta / "txt").mkdir(parents=True, exist_ok=True)
         (pasta / "pdf").mkdir(parents=True, exist_ok=True)
         (pasta / "pdf" / "28010.pdf").write_bytes(b"%PDF")

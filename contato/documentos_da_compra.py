@@ -13,12 +13,11 @@ O que acontece:
    pessoa incluir o órgão, a compra volta sozinha para a fila. Desde 24/12/2026 aceita sem_termo_lidas_antes_de: a compra sem termo de
    referência seguro cuja lista foi lida antes desse instante volta uma vez, no fim da fila, porque o leitor passou a achar pelo título o
    termo que o órgão publicou como "Outros Documentos". Só o disparo à mão manda o campo, e a rodada da noite não o tem.
+   A compra em que o portal recusou a lista ou um arquivo (25/12/2026, contato/recusas_no_banco.py) vem depois das outras do grupo dela: as novas, as da carga ou as que
+   voltam sem termo. Ela não vem enquanto descansa, a não ser que o portal a atualize, e volta assim que o descanso acaba.
 2- gravar: uma compra por chamada, repetir não duplica. Nada é apagado (o papel da função só tem SELECT, INSERT e UPDATE). Lista que falhou
    (404, por exemplo) grava a compra em 'erro' com o motivo, e ela só volta depois da espera da configuração. A lista que nem
    respondeu (motivo começando por MOTIVO_SEM_RESPOSTA) também fica em 'erro', mas volta na rodada seguinte, sem a espera (19/12/2026).
-   anotar_recusa (25/12/2026) conta as vezes que o portal recusou a compra (401, 403, 429, 451, 5xx ou página de verificação). Com uma ela
-   volta na rodada seguinte, no fim da fila. Com duas entra na lista das recusadas, que contar mostra em recusadas_pelo_portal, e só volta
-   depois da espera ou quando o portal atualiza a compra. A leitura completa da compra zera a conta.
    Grava a lista, o estado de cada arquivo e as citações dele, e calcula a
    situação da compra pelos arquivos que o banco tem.
 2.1- gravar_texto (migração 0013, 18/12/2026): uma chamada por arquivo, logo depois do gravar da compra, com o texto inteiro que o
@@ -50,10 +49,10 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from carga_mapa import recusa_do_portal as regra
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
-from contato import recusa_do_portal
 from contato.cpf_no_texto import sem_cpf
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
 from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
@@ -106,14 +105,21 @@ def _corte_da_espera(dias: int) -> str:
     return (dt.datetime.now(db.FUSO) - dt.timedelta(days=dias)).isoformat(timespec="seconds")
 
 
-# A compra que o portal recusa. A recusa não deixava nada no banco, e toda rodada parava outra vez na mesma compra (25/12/2026). A conta mora no motivo da lista:
-# "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 3 da compra" (contato/recusa_do_portal.py).
-_JA_RECUSADA = recusa_do_portal.recusado("l.lista_motivo")
-_RECUSADA_UMA_VEZ = recusa_do_portal.recusado_uma_vez("l.lista_motivo")
-_NA_LISTA_DAS_RECUSADAS = f"(l.situacao = 'erro' AND {_JA_RECUSADA} AND NOT {_RECUSADA_UMA_VEZ})"
-# a que volta na rodada seguinte: a que ficou pela metade, a que o portal não respondeu e a recusada uma vez só
+def _com_as_recusas(agora: str) -> str:
+    """O que o portal recusou de cada compra (contato/recusas_no_banco.py): a lista de arquivos dela, com o nome da própria chave, e cada arquivo, com "#" e o número dele.
+    descansa quando nenhum desses itens pode ser pedido ainda, e de_volta quando o descanso de algum acabou."""
+    descansa = regra.descansa_no_banco("marca", agora)
+    return (f"LEFT JOIN (SELECT split_part(item, '#', 1) AS chave, bool_and({descansa}) AS descansa, bool_or(NOT {descansa}) AS de_volta, "
+            f"max({regra.quando_no_banco('marca')}) AS quando FROM item_recusado_pelo_portal WHERE fila = 'documentos_da_compra' AND marca IS NOT NULL GROUP BY 1) x "
+            "ON x.chave = c.chave_origem ")
+
+
+# a compra que ficou pela metade não descansa: o que falta dela pode ser o arquivo que o tempo não alcançou
+_DESCANSA = ("(COALESCE(x.descansa, FALSE) AND COALESCE(l.situacao = 'erro', FALSE) "
+             "AND l.atualizada_no_portal_em IS NOT DISTINCT FROM c.atualizada_no_portal_em)")
+# a que volta na rodada seguinte: a que ficou pela metade e a que o portal não respondeu
 _VOLTA_SEM_ESPERA = ("(l.situacao = 'pendente' OR (l.situacao = 'erro' AND (l.lista_motivo IS NULL "
-                     f"OR starts_with(l.lista_motivo, '{MOTIVO_SEM_RESPOSTA}') OR {_RECUSADA_UMA_VEZ})))")
+                     f"OR starts_with(l.lista_motivo, '{MOTIVO_SEM_RESPOSTA}'))))")
 _PRECISA_DE_LEITURA = (
     "(l.chave_compra IS NULL OR l.atualizada_no_portal_em IS DISTINCT FROM c.atualizada_no_portal_em "
     f"OR {_VOLTA_SEM_ESPERA} OR (l.situacao = 'erro' AND l.lista_lida_em <= %s) "
@@ -134,8 +140,8 @@ _DE_ANTES_DO_PILOTO = f"COALESCE(c.publicada_em < '{INICIO_DO_PILOTO}', FALSE)"
 _NAO_VALE = "COALESCE(c.situacao IN (" + ", ".join(f"'{s}'" for s in SITUACOES_FORA_DA_CARGA) + "), FALSE)"
 _FORA_PELA_SITUACAO = f"({_DE_ANTES_DO_PILOTO} AND {_NAO_VALE})"
 # A compra da carga que ainda não foi lida até o fim: a que nunca foi tentada, a que ficou pela metade e a que o portal não respondeu.
-# Quando não sobra nenhuma, a carga acabou. A lista com erro de verdade (404) e a recusada duas vezes não seguram a carga: elas têm a espera delas.
-_DA_CARGA = f"({_DE_ANTES_DO_PILOTO} AND (l.chave_compra IS NULL OR {_VOLTA_SEM_ESPERA}))"
+# Quando não sobra nenhuma, a carga acabou. A lista com erro de verdade (404) e a recusada que descansa não seguram a carga.
+_DA_CARGA = f"({_DE_ANTES_DO_PILOTO} AND (l.chave_compra IS NULL OR {_VOLTA_SEM_ESPERA} OR COALESCE(x.de_volta, FALSE)) AND NOT {_DESCANSA})"
 
 
 # A compra já lida que volta para a lista ser pedida de novo (24/12/2026): a lida antes do instante pedido, sem termo de referência seguro. Gravada a
@@ -165,20 +171,19 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
               com_carga: bool = True, sem_termo_lidas_antes_de: str | None = None) -> dict:
     """A fila da leitura. As compras da carga vêm depois das outras, para a compra nova do dia não esperar por elas, e `da_carga` conta
     quantas ainda não foram lidas até o fim. Com com_carga falso elas não vêm na lista nem no total, mas `da_carga` conta do mesmo jeito.
-    As que voltam só para a lista ser pedida de novo (sem_termo_lidas_antes_de) vêm depois de todas, e a que o portal já recusou é a última: se ela
-    parar a rodada outra vez, as outras já foram lidas. A da lista das recusadas não vem enquanto a espera não passa."""
+    As que voltam só para a lista ser pedida de novo (sem_termo_lidas_antes_de) vêm depois de todas. A que o portal já recusou é a última do grupo dela: se ela
+    parar a rodada outra vez, as outras já foram lidas, e a compra nova recusada uma vez não espera a carga inteira."""
     corte = _corte_da_espera(espera_dias)
     antes_de = _instante(sem_termo_lidas_antes_de)
+    recusas = _com_as_recusas(db.agora_iso())
     vem = f" AND NOT {_FORA_PELA_SITUACAO}" + ("" if com_carga else f" AND NOT {_DA_CARGA}")
-    na_espera = (f"COALESCE({_NA_LISTA_DAS_RECUSADAS} AND l.lista_lida_em > %s "
-                 "AND l.atualizada_no_portal_em IS NOT DISTINCT FROM c.atualizada_no_portal_em, FALSE)")
-    precisa = f"(({_PRECISA_DE_LEITURA} OR {_VOLTA_SEM_TERMO}) AND NOT {na_espera})"
+    precisa = f"((({_PRECISA_DE_LEITURA} OR {_VOLTA_SEM_TERMO}) AND NOT {_DESCANSA}) OR COALESCE(x.de_volta, FALSE))"
     linhas = con.execute(
         "SELECT c.chave_origem, c.cnpj_orgao, c.atualizada_no_portal_em FROM compra_publicada_do_orgao c "
-        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
+        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem " + recusas +
         "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND " + precisa + vem + " "
-        f"ORDER BY {_JA_RECUSADA}, NOT COALESCE({_PRECISA_DE_LEITURA}, FALSE), {_DA_CARGA}, c.chave_origem LIMIT %s",
-        (cnpj, cnpj, corte, antes_de, corte, corte, limite)).fetchall()
+        f"ORDER BY NOT (COALESCE({_PRECISA_DE_LEITURA}, FALSE) OR COALESCE(x.de_volta, FALSE)), {_DA_CARGA}, x.quando NULLS FIRST, c.chave_origem LIMIT %s",
+        (cnpj, cnpj, corte, antes_de, corte, limite)).fetchall()
     chaves = [l["chave_origem"] for l in linhas]
     lidos: dict[str, list[dict]] = {k: [] for k in chaves}
     for d in con.execute(
@@ -188,11 +193,11 @@ def pendentes(con: db.Conexao, limite: int, cnpj: str | None = None, espera_dias
         lidos[d["chave_compra"]].append({"sequencial_documento": int(d["sequencial_documento"]), "situacao": d["situacao"]})
     total = con.execute(
         "SELECT COUNT(*) AS n FROM compra_publicada_do_orgao c LEFT JOIN leitura_de_documentos_da_compra l "
-        "ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND " + _DO_ORGAO_INCLUIDO + " AND "
-        + precisa + vem, (cnpj, cnpj, corte, antes_de, corte)).fetchone()["n"]
+        "ON l.chave_compra = c.chave_origem " + recusas + "WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND "
+        + _DO_ORGAO_INCLUIDO + " AND " + precisa + vem, (cnpj, cnpj, corte, antes_de)).fetchone()["n"]
     carga = con.execute(
         f"SELECT COUNT(*) FILTER (WHERE NOT {_NAO_VALE}) AS faltam, COUNT(*) FILTER (WHERE {_NAO_VALE}) AS fora FROM compra_publicada_do_orgao c "
-        "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem "
+        f"LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem {recusas}"
         f"WHERE c.origem = 'contagem' AND (%s::text IS NULL OR c.cnpj_orgao = %s) AND {_DO_ORGAO_INCLUIDO} AND {_DA_CARGA}", (cnpj, cnpj)).fetchone()
     puladas = con.execute(
         "SELECT COALESCE(o.situacao, 'fora_da_tabela') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
@@ -280,11 +285,8 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
             "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, "
             "lista_motivo, situacao) VALUES (%s, %s, %s, %s, %s, 'pendente') ON CONFLICT (chave_compra) DO UPDATE SET "
             "atualizada_no_portal_em = EXCLUDED.atualizada_no_portal_em, arquivos_na_lista = EXCLUDED.arquivos_na_lista, "
-            # a leitura que parou no meio guarda a conta das recusas, que só a leitura completa apaga
-            "lista_lida_em = EXCLUDED.lista_lida_em, lista_motivo = CASE WHEN NOT %s "
-            f"AND {recusa_do_portal.recusado('leitura_de_documentos_da_compra.lista_motivo')} "
-            "THEN leitura_de_documentos_da_compra.lista_motivo ELSE EXCLUDED.lista_motivo END",
-            (chave_compra, atualizada_no_portal_em, arquivos_na_lista, agora, _texto(lista_falhou, MAXIMO_DO_MOTIVO), completa))
+            "lista_lida_em = EXCLUDED.lista_lida_em, lista_motivo = EXCLUDED.lista_motivo",
+            (chave_compra, atualizada_no_portal_em, arquivos_na_lista, agora, _texto(lista_falhou, MAXIMO_DO_MOTIVO)))
         for a in limpos:
             con.execute(
                 "INSERT INTO documento_da_compra (chave_compra, sequencial_documento, tipo_id, tipo_nome, titulo, tamanho_bytes, "
@@ -317,26 +319,6 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa, lista_falhou is not None)
         con.execute("UPDATE leitura_de_documentos_da_compra SET situacao = %s WHERE chave_compra = %s", (situacao, chave_compra))
     return {"chave_compra": chave_compra, "situacao": situacao, "arquivos_gravados": len(limpos)}
-
-
-def anotar_recusa(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str | None, motivo: str) -> dict:
-    """Conta mais uma recusa do portal nesta compra e guarda o motivo. Os documentos já lidos ficam como estão. Devolve quantas foram e se a compra está na
-    lista das recusadas."""
-    if not isinstance(chave_compra, str) or not chave_compra:
-        raise EntradaInvalida("chave_compra tem de ser um texto")
-    if not isinstance(motivo, str) or not 1 <= len(motivo) <= recusa_do_portal.MAXIMO_DO_MOTIVO:
-        raise EntradaInvalida(f"motivo tem de ser um texto de 1 a {recusa_do_portal.MAXIMO_DO_MOTIVO} caracteres")
-    with db.escrever(con):
-        if con.execute("SELECT 1 FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone() is None:
-            raise EntradaInvalida("a compra nao esta em compra_publicada_do_orgao")
-        guardada = con.execute("SELECT lista_motivo FROM leitura_de_documentos_da_compra WHERE chave_compra = %s FOR UPDATE", (chave_compra,)).fetchone()
-        vezes = 1 + recusa_do_portal.quantas(guardada and guardada["lista_motivo"])
-        con.execute(
-            "INSERT INTO leitura_de_documentos_da_compra (chave_compra, atualizada_no_portal_em, arquivos_na_lista, lista_lida_em, lista_motivo, situacao) "
-            "VALUES (%s, %s, 0, %s, %s, 'erro') ON CONFLICT (chave_compra) DO UPDATE SET atualizada_no_portal_em = EXCLUDED.atualizada_no_portal_em, "
-            "lista_lida_em = EXCLUDED.lista_lida_em, lista_motivo = EXCLUDED.lista_motivo, situacao = EXCLUDED.situacao",
-            (chave_compra, atualizada_no_portal_em, db.agora_iso(), recusa_do_portal.com_a_conta(vezes, motivo)))
-    return {"chave_compra": chave_compra, "recusas": vezes, "na_lista": vezes >= recusa_do_portal.PARA_A_LISTA}
 
 
 COLUNAS_DA_MEDIDA = ("legibilidade", "lixo", "paginas", "paginas_ruins", "ilegivel", "fonte_quebrada")
@@ -553,8 +535,7 @@ def contar(con: db.Conexao) -> dict:
     parte vigente e quantos deles têm as partes do texto que está gravado hoje (o md5 confere), as linhas guardadas nas substituídas
     e os textos guardados sem nenhuma parte vigente. É o que a conferência sem o CloudWatch usa para provar que o passo da leitura
     diária grava o md5 e para achar o texto que ficou sem partes. textos_truncados conta os textos que não têm tudo o que o arquivo tem: os
-    cortados no teto e os de ZIP ou RAR com documento que a leitura não abriu (truncado). recusadas_pelo_portal é a lista das compras que o portal recusou
-    duas vezes ou mais, com o motivo e a hora da última (até 50, com o total)."""
+    cortados no teto e os de ZIP ou RAR com documento que a leitura não abriu (truncado)."""
     compras = con.execute(
         "SELECT COALESCE(l.situacao, 'sem_leitura') AS situacao, COUNT(*) AS n FROM compra_publicada_do_orgao c "
         "LEFT JOIN leitura_de_documentos_da_compra l ON l.chave_compra = c.chave_origem WHERE c.origem = 'contagem' GROUP BY 1 ORDER BY 1").fetchall()
@@ -572,10 +553,6 @@ def contar(con: db.Conexao) -> dict:
         "LEFT JOIN texto_do_documento_da_compra t ON t.chave_compra = p.chave_compra AND t.sequencial_documento = p.sequencial_documento"
     ).fetchone()
     substituidas = con.execute("SELECT COUNT(*) AS n FROM parte_do_documento_da_compra_substituida").fetchone()["n"]
-    recusadas = con.execute(
-        "SELECT l.chave_compra, l.lista_motivo, l.lista_lida_em, COUNT(*) OVER () AS total FROM leitura_de_documentos_da_compra l "
-        "JOIN compra_publicada_do_orgao c ON c.chave_origem = l.chave_compra WHERE c.origem = 'contagem' AND " + _NA_LISTA_DAS_RECUSADAS + " "
-        "ORDER BY l.lista_lida_em DESC, l.chave_compra LIMIT %s", (recusa_do_portal.LIMITE_DA_LISTA,)).fetchall()
     sem_partes = con.execute(
         "SELECT COUNT(*) AS n FROM texto_do_documento_da_compra t WHERE NOT EXISTS (SELECT 1 FROM parte_do_documento_da_compra p "
         "WHERE p.chave_compra = t.chave_compra AND p.sequencial_documento = t.sequencial_documento AND p.vigente)").fetchone()["n"]
@@ -586,9 +563,7 @@ def contar(con: db.Conexao) -> dict:
             "textos_sem_partes": int(sem_partes),
             "partes_vigentes": int(p["vigentes"]), "partes_vigentes_sem_md5": int(p["sem_md5"]),
             "documentos_com_partes": int(d["documentos"]), "documentos_com_partes_do_texto_gravado": int(d["do_texto_gravado"]),
-            "partes_substituidas": int(substituidas),
-            "recusadas_pelo_portal": {"total": int(recusadas[0]["total"]) if recusadas else 0, "compras": [
-                {"chave_compra": l["chave_compra"], "motivo": l["lista_motivo"], "recusada_em": l["lista_lida_em"]} for l in recusadas]}}
+            "partes_substituidas": int(substituidas)}
 
 
 LIMITE_DOS_TEXTOS_SEM_PARTES = 500

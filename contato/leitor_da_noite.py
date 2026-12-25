@@ -12,13 +12,12 @@ O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 
    Antes da fila, quando a regra da separação em partes mudou, ela pede ao banco que separe de novo os textos já guardados (24/12/2026), um
    lote por pedido. Pede ao banco as compras sem leitura, lê uma por uma e, no fim, mede os textos antigos com o tempo que sobra. Uma compra que falha
    (erro do banco, resposta estranha do portal) é anotada e a fila segue na próxima. Só a recusa do portal (401, 403, 429, 451, 5xx ou
-   página de verificação) para tudo, e nenhuma etapa seguinte baixa nada, porque o robô é honesto. A exceção é a compra que o portal já tinha
-   recusado noutra rodada (25/12/2026): na segunda recusa ela vai para a lista das recusadas, que documentos_da_compra.contar mostra, a rodada segue
-   e sai com o aviso. Até ali toda rodada parava outra vez na mesma compra. Duas compras recusadas uma depois da outra param a rodada, porque aí o
-   bloqueio é do portal, e o 429 e a página de verificação param sempre, porque falam do robô (contato/recusa_do_portal.py).
-2- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA). O arquivo que o portal recusa
-   segue a mesma regra da compra recusada, com a lista dele em leitura_de_imagem.contar. A compra recusada no fim da etapa 1 conta como a
-   anterior do primeiro arquivo daqui, porque o portal é o mesmo.
+   página de verificação) para tudo, e nenhuma etapa seguinte baixa nada, porque o robô é honesto. A exceção é a compra, ou o arquivo dela, que o portal já
+   tinha recusado noutra noite (25/12/2026, carga_mapa/recusa_do_portal.py): na segunda recusa o item vai para a lista visível (recusas_do_portal.lista), a
+   rodada segue e sai com o aviso. Até ali toda rodada parava outra vez no mesmo item. Duas recusas seguidas param a rodada, porque aí o problema é do portal, e o
+   429 e a página de verificação param sempre, porque falam do robô.
+2- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA). O arquivo que o portal recusa segue a mesma
+   regra. A recusa no fim da etapa 1 conta como a anterior do primeiro arquivo daqui, porque o portal é o mesmo.
 A carga das compras de 2024 e 2025 (Decisões 134 e 166, 23/12/2026): enquanto o banco diz que falta ler alguma compra de antes de 2026
 (`da_carga`), a rodada que começa à meia-noite dá 3 horas à etapa 1, e o total cresce o mesmo tanto. Quando a contagem chega a zero, a
 rodada seguinte volta sozinha aos 45 minutos, sem publicação e sem variável para desfazer. Passado CARGA_ATE os 45 minutos valem de
@@ -35,7 +34,7 @@ Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai
 vez: a etapa 1 usa a trava "leitor" do banco (a mesma da função dos leitores) e a etapa 2 usa a dela.
 Saída: um JSON no log com a contagem de cada etapa. O código de saída é 1 quando o portal recusou o robô, 2 quando falta programa da
 leitura de imagem (a etapa 1 já rodou), 3 quando a atualização das fontes deixou aviso (decreto novo de compras que entrou,
-decreto de Contagem citado e fora da base, bloqueio ou falha de gravação) ou quando uma compra ou um arquivo escaneado foi para a lista dos recusados, e 0 no resto. O alarme da tarefa parada com código diferente
+decreto de Contagem citado e fora da base, bloqueio ou falha de gravação) ou quando um item entrou na lista dos recusados, e 0 no resto. O alarme da tarefa parada com código diferente
 de 0 (carga_mapa/terraform/alerta.tf) é o que leva o aviso por e-mail.
 
 Rodar à mão (no contêiner): python -m contato.leitor_da_noite, com LEITOR_DA_NOITE_LIGADO=1
@@ -54,7 +53,7 @@ from zoneinfo import ZoneInfo
 
 from carga_mapa import rodada
 from contato import documentos_da_compra_leitor as leitor
-from contato import leitura_de_imagem, recusa_do_portal
+from contato import leitura_de_imagem, recusas_no_banco
 from contato.compras_leitor import Prazo
 from contato.nova_tentativa import registro_na_captacao
 from contato.porta_do_cpf import para_o_log
@@ -109,7 +108,7 @@ def _resultado_dos_arquivos() -> dict[str, Any]:
             "completo": True, "pendentes": [], "pedidos": 0, "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0,
             "textos_recusados": 0, "para_a_leitura_de_imagem": 0, "falhas_depois_do_texto": 0, "textos_medidos": 0, "textos_ruins": 0,
             "textos_sem_medida": None, "por_situacao": {}, "listas_que_falharam": 0, "chaves_fora_do_formato": 0, "compras_gravadas": 0,
-            "partes_conferidas": 0, "partes_refeitas": 0, "partes_por_refazer": None, "compras_recusadas": [], "foram_para_a_lista_das_recusadas": 0,
+            "partes_conferidas": 0, "partes_refeitas": 0, "partes_por_refazer": None, "entraram_na_lista": {},
             "recusou_a_ultima": False}
 
 
@@ -126,7 +125,7 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
     except Exception as erro:  # noqa: BLE001 - refazer é extra: a separação antiga continua valendo, e a noite segue
         r["erro_nas_partes"] = f"{type(erro).__name__}: {para_o_log(erro)[:160]}"
     seguidas = 0
-    recusas = recusa_do_portal.Recusas()
+    recusas = recusas_no_banco.NoBanco(pedir, recusas_no_banco.DOCUMENTOS)
     while r["parou_por"] is None:
         # as compras já vistas na noite voltam do banco (falha sem resposta volta sem espera) e ocupam lugar no lote: o pedido cresce com elas
         lote = pedir(leitor.OP_PENDENTES, {"limite": min(MAXIMO_DO_LOTE, LOTE_DE_COMPRAS + len(vistas)), "espera_dias": espera,
@@ -150,15 +149,9 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
                 break
             vistas.add(chave)
             try:
-                leitor._ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r)
-                r["compras_lidas"] += 1
+                r["compras_lidas"] += bool(leitor._ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r, recusas))
                 seguidas = 0
-                recusas.leu()
             except leitor.FonteRecusou as erro:
-                r["compras_recusadas"].append({"chave_compra": chave, "recusas": erro.recusas, "motivo": para_o_log(erro.motivo)[:160]})
-                r["foram_para_a_lista_das_recusadas"] += erro.na_lista
-                if recusas.segue(erro.na_lista, erro.do_robo):   # o problema é desta compra
-                    continue
                 r["parou_por"] = "recusa"
                 r["recusa"] = para_o_log(erro)[:300]
                 break
@@ -169,7 +162,7 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
                 if seguidas >= FALHAS_SEGUIDAS_PARA_PARAR:
                     r["parou_por"] = "falhas_seguidas"
                     break
-    r["recusou_a_ultima"] = recusas.recusou_o_anterior
+    r["entraram_na_lista"], r["recusou_a_ultima"] = recusas.entraram_na_lista, recusas.recusou_o_anterior
     if r["parou_por"] != "recusa":
         try:
             leitor.medir_textos_antigos(pedir, prazo, r)
@@ -334,8 +327,7 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
         return 1
     if faltam:
         return 2
-    avisa = ((r.get("fontes") or {}).get("aviso") or (r.get("arquivos") or {}).get("foram_para_a_lista_das_recusadas")
-             or (r.get("imagem") or {}).get("foram_para_a_lista_dos_recusados"))
+    avisa = (r.get("fontes") or {}).get("aviso") or any((r.get(etapa) or {}).get("entraram_na_lista") for etapa in ("arquivos", "imagem"))
     return SAIDA_COM_AVISO if avisa else 0
 
 

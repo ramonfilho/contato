@@ -8,7 +8,8 @@ Fonte: o portal Contas Públicas da prefeitura, relatório "Pagamento de despesa
 atualiza todo dia e que o robô lê uma vez por dia. O portal é um formulário Livewire (o mesmo que uma pessoa preenche): o robô abre a página,
 preenche ano, datas e grupo de unidade gestora, pesquisa e pede "Exportar para CSV", com 3 s entre pedidos e a identificação honesta
 `carga-mapa/1.0`. O robots.txt do portal não proíbe nada. Se o portal recusar (403, 429, captcha, página de desafio), a leitura para na
-hora e não tenta outro caminho. Se ele não responder (erro 5xx, tempo esgotado ou conexão caída), o mês é pedido de novo até
+hora e não tenta outro caminho. O mês recusado segue a regra comum (25/12/2026, carga_mapa/recusa_do_portal.py): no dia seguinte ele é o
+último, e na segunda recusa vai para a lista visível e o outro mês é lido. Se ele não responder (erro 5xx, tempo esgotado ou conexão caída), o mês é pedido de novo até
 TENTATIVAS vezes, com ESPERAS_S de pausa, e o mês que não veio não impede a leitura do seguinte (23/12/2026: das 05:00 de 19 a 23/12
 cada rodada parou no primeiro mês que falhou, sem dizer o motivo). O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
 Entrada: o mês (ano e mês), o grupo de unidade gestora (GRUPO_UG, o do Poder Executivo mais a Câmara: 1, "MUNICIPIO") e, na ligação, o banco do piloto.
@@ -48,7 +49,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from contato import db, orgaos_do_cliente
+from contato import db, orgaos_do_cliente, recusas_no_banco
 from contato.cpf_no_texto import sem_cpf
 
 AGENTE = "carga-mapa/1.0"
@@ -86,7 +87,11 @@ class PagamentosInvalidos(ValueError):
 
 
 class PortalRecusou(RuntimeError):
-    """O portal respondeu com recusa, desafio ou erro. A leitura para na hora e não tenta outro caminho."""
+    """O portal respondeu com recusa, desafio ou erro. A leitura para na hora e não tenta outro caminho. do_robo diz que ele falou do robô (429 ou desafio)."""
+
+    def __init__(self, mensagem: str, do_robo: bool = False) -> None:
+        super().__init__(mensagem)
+        self.do_robo = do_robo
 
 
 class PortalForaDoAr(PortalRecusou):
@@ -252,7 +257,7 @@ class Portal:
             return self._opener.open(pedido, timeout=TEMPO_DO_PEDIDO_S).read()
         except urllib.error.HTTPError as erro:
             falha = PortalForaDoAr if erro.code >= 500 else PortalRecusou
-            raise falha(f"o portal respondeu {erro.code} a {pedido.full_url.rsplit('/', 1)[-1]}") from None
+            raise falha(f"o portal respondeu {erro.code} a {pedido.full_url.rsplit('/', 1)[-1]}", erro.code == 429) from None
         except (urllib.error.URLError, TimeoutError, OSError) as erro:
             raise PortalForaDoAr(f"o portal nao respondeu ({type(erro).__name__})") from None
 
@@ -271,7 +276,7 @@ class Portal:
         snapshots = [html.unescape(s) for s in re.findall(r'wire:snapshot="([^"]+)"', pagina) if MARCA_DO_COMPONENTE in html.unescape(s)]
         if not achou or not snapshots:
             if "Just a moment" in pagina or "captcha" in pagina.lower():
-                raise PortalRecusou("o portal pediu teste de robo: a leitura para e nao tenta outro caminho")
+                raise PortalRecusou("o portal pediu teste de robo: a leitura para e nao tenta outro caminho", True)
             raise PortalRecusou("a pagina do relatorio mudou: sem token ou sem o formulario de pagamentos")
         return achou.group(1), snapshots[0]
 
@@ -300,11 +305,13 @@ class Portal:
 
 
 def meses_da_rodada(hoje: dt.date) -> list[tuple[int, int]]:
-    """O mês corrente e o anterior: o pagamento de fim de mês aparece no portal nos primeiros dias do mês seguinte. A ordem troca a cada dia
-    (25/12/2026): a recusa de um mês para a leitura, e na ordem fixa o outro ficava sem leitura até a virada do mês."""
+    """O mês corrente e o anterior: o pagamento de fim de mês aparece no portal nos primeiros dias do mês seguinte."""
     anterior = hoje.replace(day=1) - dt.timedelta(days=1)
-    meses = [(anterior.year, anterior.month), (hoje.year, hoje.month)]
-    return meses[::-1] if hoje.day % 2 else meses
+    return [(anterior.year, anterior.month), (hoje.year, hoje.month)]
+
+
+def _nome_do_mes(mes: tuple[int, int]) -> str:
+    return f"{mes[0]}-{mes[1]:02d}"
 
 
 def meses_desde(ano: int, mes: int, hoje: dt.date) -> list[tuple[int, int]]:
@@ -335,39 +342,50 @@ def _ler_mes_com_repeticao(portal: Portal, ano: int, mes: int, prazo: Any) -> di
 
 def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.date, meses: Sequence[tuple[int, int]] | None = None, *,
                  prazo: Any = None) -> dict:
-    """A rodada diária: lê os meses, grava o que é de órgão público e pede a ligação. Recusa do portal para tudo. O mês em que o
-    portal não respondeu fica em `pendentes`, com o motivo, e a leitura segue para o mês seguinte. O mês que continuou misturado também, e
-    nada dele é gravado. O mês com linha recusada pela Decisão 170 é gravado sem ela. Os dois entram em `com_alarme`."""
+    """A rodada diária: lê os meses, grava o que é de órgão público e pede a ligação. A primeira recusa de um mês para tudo. Na segunda, noutro dia, ele vai
+    para a lista dos recusados e o outro mês é lido (carga_mapa/recusa_do_portal.py). O mês em que o portal não respondeu fica em `pendentes`, com o
+    motivo, e a leitura segue para o mês seguinte. O mês que continuou misturado ou que não se lê também, e nada dele é gravado. O mês com linha recusada
+    pela Decisão 170 é gravado sem ela. Os dois entram em `com_alarme`. A leitura do passado, com `meses`, não lê nem deixa marca de recusa."""
     r: dict[str, Any] = {"meses": [], "credores_publicos": 0, "linhas_lidas": 0, "recusa": None, "com_alarme": []}
     pendentes: list[str] = []
-    for ano, mes in (meses or meses_da_rodada(hoje)):
+    recusas = recusas_no_banco.NoBanco(pedir, recusas_no_banco.PAGAMENTOS) if meses is None else recusas_no_banco.Fila()
+    fila = recusas.por_ultimo(meses or meses_da_rodada(hoje), _nome_do_mes)
+    vao = recusas.na_ordem(fila, _nome_do_mes) or fila[:1]      # com todos descansando, um pedido por dia mostra se o portal voltou a entregar
+    r["descansam"] = [_nome_do_mes(m) for m in fila if m not in vao]
+    for ano, mes in vao:
+        item = _nome_do_mes((ano, mes))
         if prazo is not None and not prazo.cabe(MARGEM_DO_MES_S):
-            pendentes.append(f"{ano}-{mes:02d}: o prazo da funcao acabou, a proxima rodada continua daqui (passe desde={ano}-{mes:02d})")
+            pendentes.append(f"{item}: o prazo da funcao acabou, a proxima rodada continua daqui (passe desde={item})")
             break
         try:
             lido = _ler_mes_com_repeticao(portal, ano, mes, prazo)
         except PortalForaDoAr as erro:
-            pendentes.append(f"{ano}-{mes:02d}: {erro}")
+            pendentes.append(f"{item}: {erro}")
             continue
-        except MesMisturado as erro:
-            pendentes.append(f"{ano}-{mes:02d}: {erro}, e o mes nao foi gravado")
-            r["com_alarme"].append(f"{ano}-{mes:02d}")
+        except (MesMisturado, PagamentosInvalidos) as erro:
+            recusas.entregou(item)
+            pendentes.append(f"{item}: {erro}, e o mes nao foi gravado")
+            r["com_alarme"].append(item)
             continue
         except PortalRecusou as erro:
-            pendentes.append(f"{ano}-{mes:02d}: {erro}, e os meses seguintes nao foram pedidos")
+            if recusas.recusou(item, str(erro), erro.do_robo):
+                pendentes.append(f"{item}: {erro}, e o mes foi para a lista dos recusados")
+                continue
+            pendentes.append(f"{item}: {erro}, e os meses seguintes nao foram pedidos")
             break
+        recusas.entregou(item)
         linhas = lido["linhas"]
         agregados = agregar(linhas, ano, mes)
         gravado = pedir("pagamentos_do_municipio.gravar", {"ano": ano, "mes": mes, "hoje": hoje.isoformat(), "credores": agregados,
                                                           "linhas_lidas": len(linhas)})
-        r["meses"].append({"mes": f"{ano}-{mes:02d}", "linhas": len(linhas), "repetidas": lido["repetidas"],
+        r["meses"].append({"mes": item, "linhas": len(linhas), "repetidas": lido["repetidas"],
                            "recusadas": len(lido["recusadas"]), "credores_publicos": len(agregados), **gravado})
         r["linhas_lidas"] += len(linhas)
         r["credores_publicos"] += len(agregados)
         if lido["recusadas"]:
             naps = ", ".join(f"{l['nap']} de {l['data']}" for l in lido["recusadas"][:MAXIMO_DE_RECUSADAS_NO_ALARME])
-            pendentes.append(f"{ano}-{mes:02d}: gravado sem {len(lido['recusadas'])} linha(s) sem data de liberacao e com mais de um mes de atraso, NAP {naps}")
-            r["com_alarme"].append(f"{ano}-{mes:02d}")
+            pendentes.append(f"{item}: gravado sem {len(lido['recusadas'])} linha(s) sem data de liberacao e com mais de um mes de atraso, NAP {naps}")
+            r["com_alarme"].append(item)
     r["ligacao"] = pedir("pagamentos_do_municipio.ligar", {"dia": hoje.isoformat()})
     r["recusa"] = " | ".join(pendentes) or None
     r["completo"] = not pendentes

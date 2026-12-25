@@ -18,6 +18,7 @@ from test_compras_leitor import CLIENTE, SEM_LIMITE
 from contato import compras_da_copia, compras_leitor, db, orgaos_do_cliente
 from contato import pagamentos_do_municipio as pm
 from contato.lambdas import EventoInvalido, compras_banco
+from tests.test_recusas_no_banco import passam_os_dias
 
 CSV = (Path(__file__).parent / "fixtures" / "pagamentos_2025-01.csv.txt").read_text(encoding="utf-8")
 HOJE = dt.date(2026, 12, 18)
@@ -148,7 +149,7 @@ def test_erro_de_rede_vira_recusa_sem_o_endereco_do_pedido():
 
 
 def test_os_meses_da_rodada_sao_o_anterior_e_o_corrente():
-    assert pm.meses_da_rodada(dt.date(2026, 1, 4)) == [(2025, 12), (2026, 1)] and pm.meses_da_rodada(dt.date(2026, 1, 3)) == [(2026, 1), (2025, 12)]
+    assert pm.meses_da_rodada(dt.date(2026, 1, 3)) == [(2025, 12), (2026, 1)]
 
 
 # ---------- o banco ----------
@@ -329,15 +330,48 @@ def test_a_recusa_nao_e_tentada_de_novo_nem_pede_o_mes_seguinte(pedir):
     assert p.pedidos == [(2026, 11)] and p.pausas == [] and len(r["pendentes"]) == 1
 
 
-def test_o_mes_recusado_todo_dia_nao_deixa_o_outro_sem_leitura(pedir):
+def test_o_mes_recusado_em_tres_dias_nao_deixa_o_outro_sem_leitura(con, pedir):
     """25/12/2026: a leitura começava sempre pelo mês anterior, parava na recusa dele, e o mês corrente só era lido na virada do mês."""
-    lidos = []
-    for dia in ("2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"):
+    def dia(dias: float = 1, **quedas) -> tuple[dict, list]:
+        passam_os_dias(con, dias)
+        p = PortalQueCai({(2026, 11): 99} if quedas.get("recusa", True) else {}, erro=pm.PortalRecusou)
+        return _rodar(p, pedir), p.pedidos
+
+    r, pedidos = dia()
+    assert pedidos == [(2026, 11)] and "os meses seguintes nao foram pedidos" in r["recusa"]
+    r, pedidos = dia()
+    assert pedidos == [(2026, 12), (2026, 11)] and [m["mes"] for m in r["meses"]] == ["2026-12"] and "o mes foi para a lista dos recusados" in r["recusa"]
+    assert [(i["fila"], i["chave_do_item"]) for i in pedir("recusas_do_portal.lista", {})["itens"]] == [("pagamentos_do_municipio", "2026-11")]
+    r, pedidos = dia()
+    assert pedidos == [(2026, 12)] and r["completo"] and r["descansam"] == ["2026-11"]                     # na lista, ele descansa sem alarme
+    r, pedidos = dia(dias=7, recusa=False)
+    assert pedidos == [(2026, 12), (2026, 11)] and r["completo"] and r["descansam"] == [] and pedir("recusas_do_portal.lista", {})["total"] == 0
+
+
+def test_com_os_dois_meses_recusados_um_pedido_por_dia_mostra_se_o_portal_voltou(con, pedir):
+    """Com a fila inteira descansando, a rodada não fica muda: ela pede um mês, e o alarme toca todo dia até o portal voltar."""
+    for _ in range(8):
+        passam_os_dias(con)
+        p = PortalQueCai({(2026, 11): 99, (2026, 12): 99}, erro=pm.PortalRecusou)
+        assert _rodar(p, pedir)["recusa"] and 1 <= len(p.pedidos) <= 2
+    passam_os_dias(con)
+    r = _rodar(PortalQueCai({}), pedir)
+    assert r["meses"] and r["recusa"] is None
+
+
+def test_a_leitura_do_passado_nao_le_nem_deixa_marca_de_recusa(con, pedir):
+    for _ in range(2):
         p = PortalQueCai({(2026, 11): 99}, erro=pm.PortalRecusou)
-        r = _rodar(p, pedir, hoje=dia)
-        assert p.pedidos.count((2026, 11)) == 1 and p.pedidos[-1] == (2026, 11) and r["recusa"]      # a recusa continua parando na hora, e avisa
-        lidos.append([m["mes"] for m in r["meses"]])
-    assert lidos == [[], ["2026-12"], [], ["2026-12"]]
+        assert "nao foram pedidos" in _rodar(p, pedir, desde="2026-11")["recusa"] and p.pedidos == [(2026, 11)]
+        passam_os_dias(con)
+    assert pedir("recusas_do_portal.ler", {"fila": "pagamentos_do_municipio"})["marcas"] == {}
+
+
+def test_o_mes_que_nao_se_le_nao_esconde_o_seguinte(pedir):
+    p = PortalQueCai({})
+    p.ler_mes = lambda ano, mes: "outra coluna\nx\n" if mes == 11 else csv_do(CSV, f"{mes:02d}/{ano}")
+    r = _rodar(p, pedir)
+    assert [m["mes"] for m in r["meses"]] == ["2026-12"] and r["com_alarme"] == ["2026-11"] and "faltam as colunas" in r["recusa"]
 
 
 def test_sem_tempo_para_a_espera_o_mes_fica_pendente_sem_dormir(pedir):
@@ -352,7 +386,7 @@ def test_so_o_erro_do_servidor_conta_como_portal_fora_do_ar(codigo, classe):
     p._opener.open = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("u", codigo, "x", {}, None))  # type: ignore[method-assign]
     with pytest.raises(pm.PortalRecusou) as erro:
         p.ler_mes(2025, 1)
-    assert isinstance(erro.value, pm.PortalForaDoAr) is classe
+    assert isinstance(erro.value, pm.PortalForaDoAr) is classe and erro.value.do_robo is (codigo == 429)
 
 
 def test_a_lambda_termina_com_erro_quando_a_rodada_diaria_fica_pela_metade(monkeypatch, capsys):

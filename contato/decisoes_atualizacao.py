@@ -50,7 +50,7 @@ import urllib.request
 from pathlib import Path
 
 from contato import decisoes_doc_tce_mg as doc
-from contato import decisoes_tcu
+from contato import decisoes_tcu, recusas_no_banco
 from contato import decisoes_tribunais as dtr
 from contato.decisoes_no_banco import CAMPOS_DO_ARQUIVO
 
@@ -153,7 +153,7 @@ def texto_do_pdf(caminho: Path, na_ordem_do_pdf: bool = False) -> str:
 
 
 def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, limite_s: float = LIMITE_S,
-                       recusadas: dict[int, int] | None = None) -> dict:
+                       recusas: recusas_no_banco.Fila | None = None) -> dict:
     """Baixa o PDF de cada edição que falta (contato.decisoes_doc_tce_mg.baixa_edicoes) e grava o N.txt ao lado, pelo pdftotext, com o
     N.raw (o mesmo PDF na ordem em que foi escrito, para contato.decisoes_tribunais.completa_ementas). O N.raw nasce antes do N.txt."""
     if not shutil.which("pdftotext"):
@@ -161,7 +161,7 @@ def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, li
     pdfs = pasta / "pdf"
     txts = pasta / "txt"
     txts.mkdir(parents=True, exist_ok=True)
-    baixa = doc.baixa_edicoes(cliente, sorted(edicoes), str(pdfs), limite_s, recusadas=recusadas)
+    baixa = doc.baixa_edicoes(cliente, sorted(edicoes), str(pdfs), limite_s, recusas)
     convertidas = 0
     for e in edicoes:
         pdf, txt = pdfs / f"{e}.pdf", txts / f"{e}.txt"
@@ -231,11 +231,11 @@ def linhas_da_pasta(pasta_txt: Path, datas: dict[int, str], leituras: list[dict]
 
 def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[dict], trabalho: str | Path, hoje: dt.date,
                     folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S, so_novas: bool = False, lido_ate: str = "",
-                    que_faltaram: dict[int, str] | None = None, recusadas: dict[int, int] | None = None) -> dict:
+                    que_faltaram: dict[int, str] | None = None, recusas: recusas_no_banco.Fila | None = None) -> dict:
     """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar. Com
     so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado. que_faltaram
     (edição -> data) são as edições que noites anteriores não conseguiram ler: elas são pedidas de novo mesmo fora da janela, e sem_leitura,
-    no relatório, traz as que continuam faltando. recusadas (edição -> noites em que o diário a recusou) sai com a conta desta noite."""
+    no relatório, traz as que continuam faltando. recusas tem a marca de cada edição que o diário recusou."""
     trabalho = Path(trabalho)
     inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate)
     edicoes, busca = edicoes_da_janela(cliente, inicio, fim)
@@ -243,7 +243,7 @@ def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[
     if busca["bloqueio"]:
         return {**rel, "a_gravar": []}
     edicoes = {**(que_faltaram or {}), **edicoes}
-    textos = textos_das_edicoes(cliente, list(edicoes), trabalho, limite_s, recusadas=recusadas)
+    textos = textos_das_edicoes(cliente, list(edicoes), trabalho, limite_s, recusas)
     rel["textos"] = textos
     rel["sem_leitura"] = {e: data for e, data in sorted(edicoes.items()) if not (trabalho / "txt" / f"{e}.txt").exists()}
     if textos.get("bloqueio"):

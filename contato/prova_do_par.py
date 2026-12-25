@@ -253,6 +253,8 @@ def _csv_sem_mudanca(req: urllib.request.Request, timeout: float = 0) -> None:
 def simula_recusa(pedir: Callable[[str, dict], Any], ambiente: Mapping[str, str]) -> int:
     """Roda a parte das decisões da noite com o diário recusando e com ele mudo, e sai com o código que a noite sairia."""
     def so_le(op: str, argumentos: dict) -> Any:
+        if op.startswith("recusas_do_portal."):
+            return {}      # a recusa de mentira não lê nem deixa marca em edição nenhuma
         if op != "decisoes.chaves":
             raise RuntimeError(f"a simulação não chama {op}")
         return pedir(op, argumentos)
