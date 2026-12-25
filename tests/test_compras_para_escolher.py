@@ -85,7 +85,8 @@ def _juiz(escolha):
 
 @pytest.fixture
 def site(con, usuarios, monkeypatch):
-    """A tela sobre o banco de teste. `site.juiz` troca o que o modelo diz, e `site.pedidos` guarda o que foi à função dos outros órgãos."""
+    """A tela sobre o banco de teste. `site.juiz` troca o que o modelo diz, e `site.pedidos` guarda o que foi à função dos outros órgãos. Com `site.documentos`
+    ({chave: tem ou não tem}), ela responde por ele quais compras de fora têm o documento, e `site.resposta` fica só com a busca."""
     def chamar(op, argumentos, leitura_s=None):
         try:
             return compras_banco.executar(con, op, argumentos)
@@ -93,7 +94,7 @@ def site(con, usuarios, monkeypatch):
             raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
 
     class Site:
-        fonte, pedidos, resposta, adiantados = tela.Fonte(chamar), [], DE_FORA, []
+        fonte, pedidos, resposta, adiantados, documentos = tela.Fonte(chamar), [], DE_FORA, [], None
 
         def juiz(self, escolha, **mais):
             """`mais` traz o que o modelo de verdade também diz: a parecida, a relacao de cada compra e o nome da coisa."""
@@ -104,6 +105,8 @@ def site(con, usuarios, monkeypatch):
 
             def invocar(funcao, evento, leitura_s):
                 self.pedidos.append((funcao, evento))
+                if evento["op"] == pagina.OP_CONFERIDAS and self.documentos is not None:
+                    return {"ok": True, "resultado": {"tem": {k: v for k, v in self.documentos.items() if k in evento["chaves"]}}}
                 if isinstance(self.resposta, Exception):
                     raise self.resposta
                 return self.resposta
