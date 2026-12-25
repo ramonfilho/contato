@@ -149,18 +149,25 @@ def test_o_documento_que_vem_num_zip_dentro_de_outro_zip_e_lido():
         assert (lido.situacao, "EDITAL" in lido.texto) == ((None, True) if nivel <= regra.NIVEIS_DE_ZIP else (regra.FORMATO_NAO_LIDO, False)), nivel
 
 
-def test_os_limites_do_zip_valem_para_a_soma_dos_zips(monkeypatch):
-    monkeypatch.setattr(regra._DoZip, "__init__", lambda self, arquivos=4, bytes=10_000, nivel=1: self.__dict__.update(arquivos=arquivos, bytes=bytes, nivel=nivel))
-    # 4 arquivos ao todo: o ZIP de dentro conta 1, e os 2 dele contam 2. Sobra lugar para um dos dois de fora
+def test_os_limites_valem_para_a_soma_e_o_que_esta_solto_e_lido_primeiro(monkeypatch):
+    monkeypatch.setattr(regra.LimiteDoZip, "__init__", lambda self, arquivos=4, bytes=10_000, nivel=1: self.__dict__.update(arquivos=arquivos, bytes=bytes, nivel=nivel))
+    # 4 arquivos ao todo: os 2 soltos primeiro, o ZIP de dentro conta 1, e sobra lugar para um dos dois dele
     lido = _le(_zip(**{"a.zip": _zip(**{"a1.pdf": _pdf("PRIMEIRO"), "a2.pdf": _pdf("SEGUNDO")}), "b.pdf": _pdf("TERCEIRO"), "c.pdf": _pdf("QUARTO")}))
-    assert [nome in lido.texto for nome in ("PRIMEIRO", "SEGUNDO", "TERCEIRO", "QUARTO")] == [True, True, True, False]
+    assert [nome in lido.texto for nome in ("PRIMEIRO", "SEGUNDO", "TERCEIRO", "QUARTO")] == [True, False, True, True] and lido.documentos_de_fora == 1
+    assert lido.texto.index("PRIMEIRO") < lido.texto.index("TERCEIRO")                   # o texto sai na ordem dos nomes
     # o ZIP de dentro comprime a quase nada e declara mais do que sobrou: ele não é aberto, e o que está ao lado dele é
     pesado = io.BytesIO()
     with zipfile.ZipFile(pesado, "w", zipfile.ZIP_DEFLATED) as z:
         for nome in ("a1.pdf", "a2.pdf"):
-            z.writestr(nome, _pdf("PRIMEIRO", 6_000))
+            z.writestr(nome, _pdf("PRIMEIRO", 12_000))
     lido = _le(_zip(**{"a.zip": pesado.getvalue(), "b.pdf": _pdf("TERCEIRO")}))
-    assert "PRIMEIRO" not in lido.texto and "TERCEIRO" in lido.texto
+    assert "PRIMEIRO" not in lido.texto and "TERCEIRO" in lido.texto and lido.documentos_de_fora == 1
+
+
+def test_o_zip_grande_de_dentro_nao_impede_a_leitura_do_que_esta_solto():
+    """O ZIP publicado com mais de 60 MB de documentos soltos não é aberto. O de dentro não entra nessa conta, senão um arquivo lido hoje deixaria de ser."""
+    lido = _le(_zip(**{"edital.pdf": _pdf("EDITAL"), "fotos.zip": bytes(61 * 1024 * 1024)}))
+    assert lido.situacao is None and "EDITAL" in lido.texto and lido.documentos_de_fora == 1
 
 
 def test_o_que_ficou_sem_ler_num_zip_de_dentro_e_contado():
@@ -168,14 +175,21 @@ def test_o_que_ficou_sem_ler_num_zip_de_dentro_e_contado():
     sem_ler = lambda **dentro: _le(_zip(**{"termo.pdf": _pdf("TERMO"), "a.zip": _zip(**dentro)})).documentos_de_fora  # noqa: E731
     assert sem_ler(**{"a1.pdf": _pdf("LIDO")}) == 0
     assert sem_ler(**{"a1.pdf": _pdf("LIDO"), "a2.rar": b"x", "a3.doc": b"x"}) == 2
-    assert sem_ler(**{"a1.pdf": b"%PDF"}) == 1                                # só imagem: a leitura de imagem não alcança o ZIP de dentro
     assert sem_ler(**{"foto.png": b"x"}) == 1 and sem_ler(**{"a1.pdf": _pdf("LIDO") + b"\f"}) == 0
 
 
 def test_o_zip_de_dentro_que_nao_abre_nao_derruba_o_documento_do_lado():
     lido = _le(_zip(**{"a.zip": b"PK quebrado", "b.zip": b"nem zip e", "termo.pdf": _pdf("TERMO")}))
-    assert lido.situacao is None and "TERMO" in lido.texto
+    assert lido.situacao is None and "TERMO" in lido.texto and lido.documentos_de_fora == 2
     assert _le(_zip(**{"a.zip": b"PK quebrado"})).situacao == regra.FORMATO_NAO_LIDO
+
+
+def test_o_zip_que_se_diz_pdf_nao_abre_sem_fim():
+    """O nome é dado de terceiro: um ZIP chamado de .pdf conta como mais um nível."""
+    fundo = _pdf("EDITAL")
+    for nivel in range(1, 8):
+        fundo = _zip(**{"edital.pdf": fundo})
+        assert ("EDITAL" in _le(fundo).texto) == (nivel <= regra.NIVEIS_DE_ZIP), nivel
 
 
 def test_zip_com_dois_pdfs_nao_cria_pagina_vazia_entre_eles_nem_no_fim(tmp_path):
@@ -292,7 +306,10 @@ def test_o_zip_segue_a_mesma_regra_e_aponta_a_pagina_do_pdf_de_dentro():
     corpo = _zip(**{"a.pdf": pdf_de_paginas("imagem", "imagem"), "b.pdf": pdf_de_paginas("texto", "imagem"), "c.pdf": pdf_de_paginas("texto")})
     lido = regra.texto_do_arquivo(corpo)
     assert lido.situacao is None and len(regra.paginas_do_texto(lido.texto)) == 5
-    assert paginas_a_ler(corpo) == [(1, "a.pdf", 1), (2, "a.pdf", 2), (4, "b.pdf", 2)]
+    assert paginas_a_ler(corpo) == [(1, ("a.pdf",), 1), (2, ("a.pdf",), 2), (4, ("b.pdf",), 2)]
+    # num ZIP de dentro a página escaneada também vai para a leitura de imagem, com o caminho de nomes até o PDF
+    aninhado = _zip(**{"a.zip": _zip(**{"x.pdf": pdf_de_paginas("texto", "imagem"), "y.zip": _zip(**{"z.pdf": pdf_de_paginas("imagem")})}), "b.pdf": pdf_de_paginas("texto")})
+    assert paginas_a_ler(aninhado) == [(2, ("a.zip", "x.pdf"), 2), (3, ("a.zip", "y.zip", "z.pdf"), 1)] and regra.texto_do_arquivo(aninhado).documentos_de_fora == 0
     assert [regra.pagina_tem_texto(p) for p in regra.paginas_do_texto(lido.texto)] == [False, False, True, False, True]
     assert regra.texto_do_arquivo(_zip(**{"a.pdf": pdf_de_paginas("imagem")})).situacao == regra.ESCANEADO
 

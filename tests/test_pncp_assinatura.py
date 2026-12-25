@@ -668,6 +668,19 @@ def test_texto_de_pdf_docx_e_zip():
     assert p.texto_do_arquivo(b"PK quebrado") == "" and p.texto_do_arquivo(b"<html>") == ""
 
 
+def test_o_zip_que_esta_dentro_de_outro_zip_e_aberto_com_limite():
+    """25/12/2026, com os mesmos limites dos leitores das compras (Decisão 236): 3 ZIPs, um dentro do outro, 20 arquivos e 60 MB."""
+    le = lambda corpo: p.texto_do_arquivo(corpo, pdf=lambda c: c.decode()[4:])  # noqa: E731
+    assert le(_zip({"b.zip": _zip({"x.pdf": b"%PDFdois"}), "a.pdf": b"%PDFum", "c.pdf": b"%PDFtres"})) == "um\fdois\ftres"      # na ordem dos nomes
+    fundo = b"%PDFedital"
+    for nivel in range(1, 6):
+        fundo = _zip({"edital.pdf" if nivel == 1 else "dentro.zip": fundo})
+        assert le(fundo) == ("edital" if nivel <= 3 else ""), nivel
+    muitos = _zip({f"p{n:02d}.pdf": f"%PDF{n}".encode() for n in range(30)})
+    assert le(muitos).count("\f") == 29 and le(_zip({"a.zip": muitos})).count("\f") == 18      # solto como sempre, e dentro 20 ao todo, com o próprio ZIP
+    assert le(_zip({"a.pdf": b"%PDFum", "z.zip": b"PK quebrado"})) == "um"
+
+
 def test_pdftotext_falso_e_ausente(tmp_path, caplog):
     programa = tmp_path / "pdftotext"
     programa.write_text("#!/bin/sh\necho 'Abaeté, 1 de outubro de 2026'\n")

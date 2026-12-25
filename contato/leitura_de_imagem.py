@@ -43,6 +43,7 @@ Rodar à mão (no contêiner): python -m contato.leitura_de_imagem
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -388,7 +389,7 @@ def _formato_bate(nome: str, corpo: bytes) -> bool:
     """O arquivo de dentro só é lido quando o começo dele confirma a extensão. O arquivo de trava do Word ("~$nome.docx", de 162
     bytes, que veio no RAR da compra 117/2026) fica de fora em vez de derrubar o arquivo inteiro."""
     nome = nome.lower()
-    return ((nome.endswith(".pdf") and corpo[:4] == b"%PDF") or (nome.endswith(".docx") and corpo[:4] == b"PK\x03\x04")
+    return ((nome.endswith(".pdf") and corpo[:4] == b"%PDF") or (nome.endswith((".docx", ".zip")) and corpo[:4] == b"PK\x03\x04")
             or (nome.endswith(".doc") and corpo[:4] == OLE2))
 
 
@@ -401,34 +402,43 @@ def _escolhidos(nomes: list[str]) -> list[str]:
 
 
 def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Roda, teto_de_paginas: int,
-                         vigia: Callable[[], None], teto_do_texto: int | None = None) -> Leitura:
+                         vigia: Callable[[], None], teto_do_texto: int | None, limite: regra.LimiteDoZip) -> Leitura:
     """Junta o texto dos PDFs, DOCX e DOC de dentro do ZIP ou do RAR. O nome de dentro nunca vira caminho no disco. Desde 20/12/2026
-    o arquivo de dentro só é lido enquanto o texto juntado não chega no teto do texto, e cada um recebe o que sobra do teto."""
+    o arquivo de dentro só é lido enquanto o texto juntado não chega no teto do texto, e cada um recebe o que sobra do teto.
+    Desde 25/12/2026 o ZIP que está dentro também é aberto, depois de tudo o que está solto. O que vem dos ZIPs de dentro gasta o `limite`, o mesmo do leitor do
+    dia, e o de dentro que não abre conta como não lido, sem derrubar o que está ao lado."""
     teto = _teto(teto_do_texto)
     por_nome = {nome: (tamanho, ler) for nome, tamanho, ler in membros}
-    nomes = _escolhidos(list(por_nome))
-    if not nomes:
+    soltos = _escolhidos(list(por_nome))
+    zips = sorted(n for n in por_nome if n.lower().endswith(".zip")) if limite.abre_outro() else []
+    if not soltos and not zips:
         raise SemLeitor(f"o {tipo} nao tem PDF, DOCX nem DOC")
-    if sum(por_nome[n][0] for n in nomes) > 3 * MAXIMO_DO_ARQUIVO_BYTES:
+    if sum(por_nome[n][0] for n in soltos) > 3 * MAXIMO_DO_ARQUIVO_BYTES:
         raise SemLeitor(f"o {tipo} aberto passa do teto")
     partes: list[Leitura] = []
     lidos: list[str] = []
     sobra = teto_de_paginas
     juntado, cortado = 0, False   # juntado: o tamanho do texto dos de dentro já lidos, com o separador de página entre eles
-    for numero, nome in enumerate(nomes):
+    for numero, nome in enumerate([*soltos, *zips]):
         resta = teto - (juntado + 1 if juntado else 0)
         if resta <= 0:
             cortado = True
             break
         tamanho, ler = por_nome[nome]
-        if tamanho > MAXIMO_DO_ARQUIVO_BYTES:
+        if tamanho > MAXIMO_DO_ARQUIVO_BYTES or (nome in zips or limite.nivel > 1) and not limite.cabe(tamanho):
             continue
         dentro = ler()
         if not _formato_bate(nome, dentro):
             continue
         pasta_de_dentro = pasta / f"z{numero}"
         pasta_de_dentro.mkdir()
-        parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia, resta)
+        try:
+            with limite.um_nivel_abaixo() if nome in zips else contextlib.nullcontext():
+                parte = texto_do_arquivo(dentro, pasta_de_dentro, roda, sobra, vigia, resta, limite)
+        except SemLeitor:
+            if nome not in zips:
+                raise
+            continue
         parte.de_imagem = [replace(x, dentro=(nome, *x.dentro)) for x in parte.de_imagem]
         sobra -= parte.paginas_com_ocr
         partes.append(parte)
@@ -436,7 +446,9 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         cortado = cortado or parte.cortado
         if parte.texto.strip():
             juntado += len(parte.texto) + (1 if juntado else 0)
-    com_texto = [p for p in partes if p.texto.strip()]
+    if not partes and not soltos:
+        raise SemLeitor(f"o {tipo} so tem ZIP que nao abre")
+    com_texto = [p for _, p in sorted(zip(lidos, partes, strict=True), key=lambda par: par[0]) if p.texto.strip()]      # na ordem dos nomes, com o ZIP de dentro no lugar dele
     de_imagem, antes = [], 0   # antes: as páginas dos arquivos de dentro que vêm antes no texto juntado
     for parte in com_texto:
         de_imagem += [replace(x, pagina=x.pagina + antes) for x in parte.de_imagem]
@@ -461,7 +473,7 @@ def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
 
 
 def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
-                 teto_do_texto: int | None = None) -> Leitura:
+                 teto_do_texto: int | None = None, limite: regra.LimiteDoZip | None = None) -> Leitura:
     """O .rar pelo bsdtar: ele copia o RAR inteiro para um .tar (nada é extraído com o nome de dentro), o Python lê o .tar e os
     arquivos de dentro seguem como os do ZIP. O teto de escrita da roda_de_verdade para o RAR que abre demais."""
     rar, tar = pasta / "arquivo.rar", pasta / "arquivo.tar"
@@ -476,7 +488,7 @@ def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vi
         try:
             with tarfile.open(tar) as arquivo:
                 membros = [(m.name, m.size, lambda m=m: arquivo.extractfile(m).read()) for m in arquivo.getmembers() if m.isfile()]
-                return _texto_dos_de_dentro("RAR", membros, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
+                return _texto_dos_de_dentro("RAR", membros, pasta, roda, teto_de_paginas, vigia, teto_do_texto, limite or regra.LimiteDoZip())
         except tarfile.TarError:
             raise SemLeitor("o RAR nao abre") from None
     finally:
@@ -485,9 +497,10 @@ def texto_do_rar(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vi
 
 
 def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, vigia: Callable[[], None],
-                     teto_do_texto: int | None = None) -> Leitura:
+                     teto_do_texto: int | None = None, limite: regra.LimiteDoZip | None = None) -> Leitura:
     """PDF, DOCX, DOC antigo, e ZIP ou RAR com PDF, DOCX ou DOC dentro. O arquivo é dado de terceiro: só é lido, nunca executado,
-    e o nome de dentro do ZIP e do RAR nunca vira caminho no disco. O OCR para no teto do texto (MAXIMO_DO_TEXTO, se nulo)."""
+    e o nome de dentro do ZIP e do RAR nunca vira caminho no disco. O OCR para no teto do texto (MAXIMO_DO_TEXTO, se nulo). O `limite` é o que ainda se pode
+    abrir, quando o arquivo veio de um ZIP que está dentro de outro."""
     if corpo[:4] == b"%PDF":
         pdf = pasta / "arquivo.pdf"
         pdf.write_bytes(corpo)
@@ -511,11 +524,11 @@ def texto_do_arquivo(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int
                     raise SemLeitor(str(erro)) from None
                 return Leitura(lido.texto, "docx", 1, 0)
             membros = [(i.filename, i.file_size, lambda i=i: arquivo.read(i)) for i in arquivo.infolist() if not i.is_dir()]
-            return _texto_dos_de_dentro("ZIP", membros, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
+            return _texto_dos_de_dentro("ZIP", membros, pasta, roda, teto_de_paginas, vigia, teto_do_texto, limite or regra.LimiteDoZip())
     if corpo[:4] == OLE2:
         return texto_do_doc(corpo, pasta, roda)
     if corpo[:4] == b"Rar!":
-        return texto_do_rar(corpo, pasta, roda, teto_de_paginas, vigia, teto_do_texto)
+        return texto_do_rar(corpo, pasta, roda, teto_de_paginas, vigia, teto_do_texto, limite)
     raise SemLeitor("formato que a nuvem nao le")
 
 
@@ -544,11 +557,7 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
                 if not any(x.pdf == pdf for x in de_imagem):   # o PDF com página de imagem fica para a segunda leitura
                     pdf.unlink(missing_ok=True)
                 pdf = pasta / f"misto_{feitas}.pdf"
-                if p.de_dentro is None:
-                    pdf.write_bytes(corpo)
-                else:
-                    with zipfile.ZipFile(io.BytesIO(corpo)) as arquivo:
-                        pdf.write_bytes(arquivo.read(p.de_dentro))
+                pdf.write_bytes(corpo if p.de_dentro is None else _pdf_de_dentro(corpo, list(p.de_dentro), pasta, roda) or b"")
                 aberto = p.de_dentro
             giro_do_texto: dict[str, int] = {}
             nova, g = ocr_da_pagina(pdf, p.pagina_de_dentro or p.pagina, pasta, roda, giro_do_texto)
@@ -557,7 +566,7 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
             if len(re.sub(r"\s", "", nova)) > len(re.sub(r"\s", "", paginas[p.pagina - 1])) and qualidade.lixo(nova) <= qualidade.LIXO_MAXIMO:
                 paginas[p.pagina - 1] = nova
                 de_imagem.append(PaginaDeImagem(p.pagina, pdf, p.pagina_de_dentro or p.pagina, giro_do_texto.get(nova, 0),
-                                                () if p.de_dentro is None else (p.de_dentro,)))
+                                                p.de_dentro or ()))
     finally:
         if not any(x.pdf == pdf for x in de_imagem):
             pdf.unlink(missing_ok=True)

@@ -18,17 +18,18 @@ texto das páginas que o têm vale, e as páginas sem texto que mostram conteúd
 imagem ler só elas. Mostra conteúdo a página com imagem em pelo menos 10% da área que não seja folha em branco escaneada, ou com letras
 desenhadas em curvas. No ZIP vale o mesmo: o PDF escaneado ao lado de um PDF de texto entra com as páginas vazias, no lugar delas.
 O ZIP com mais documentos do que a leitura abre (24/12/2026): TextoLido.documentos_de_fora conta os que ficaram sem ler (os que passam de
-MAXIMO_NO_ZIP, os grandes demais, os de Word antigo, os RAR de dentro e os ZIP de dentro que não abrem ou só têm imagem), para quem grava marcar o texto como
-cortado. Antes eles sumiam sem aviso.
+MAXIMO_NO_ZIP, os grandes demais, os de Word antigo, os RAR de dentro e os ZIP de dentro que não abrem), para quem grava marcar o texto como cortado. Antes eles
+sumiam sem aviso.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import re
 import unicodedata
 import zipfile
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 # As situações de um arquivo lido. As quatro primeiras são finais (o arquivo não é baixado de novo), e "falhou" tenta na rodada seguinte.
 CITOU = "citou"
@@ -53,6 +54,7 @@ BYTES_POR_PONTO_DO_FUNDO = 0.01
 BYTES_POR_PONTO_DA_MASCARA = 0.0001
 CURVAS_DE_LETRA = 100   # a página de texto convertido em curvas tem 1.474 e 2.447 curvas, e as outras páginas sem texto têm até 8
 MAXIMO_NO_ZIP = 20  # arquivos de dentro de um ZIP que a leitura abre
+DO_DOCX = "word/document.xml"   # o que faz de um ZIP um DOCX
 DOCUMENTOS_DE_DENTRO = (".pdf", ".docx", ".doc", ".odt", ".rtf", ".zip", ".rar", ".7z")   # o que tem texto a ler: planilha, desenho e foto não contam
 MAXIMO_DENTRO_DO_ZIP_BYTES = 20 * 1024 * 1024
 MAXIMO_DO_ZIP_ABERTO_BYTES = 60 * 1024 * 1024
@@ -94,7 +96,7 @@ class ArquivoIlegivel(RuntimeError):
 @dataclass(frozen=True)
 class PaginaSemTexto:
     pagina: int                  # a página no texto juntado, a partir de 1
-    de_dentro: str | None = None   # o nome do PDF de dentro do ZIP, ou None quando o arquivo é o próprio PDF
+    de_dentro: tuple[str, ...] | None = None   # os nomes de dentro do ZIP até o PDF, um por ZIP aberto, ou None quando o arquivo é o próprio PDF
     pagina_de_dentro: int = 0    # a página nesse PDF, a partir de 1 (0 quando o arquivo é o próprio PDF)
 
 
@@ -295,18 +297,37 @@ def _texto_do_docx(corpo: bytes) -> str:
 
 
 @dataclass
-class _DoZip:
-    """O que ainda se pode abrir de um arquivo publicado. É uma conta só para todos os ZIPs, um dentro do outro."""
+class LimiteDoZip:
+    """O que ainda se pode abrir de um arquivo publicado. É uma conta só para todos os ZIPs, um dentro do outro (25/12/2026). O leitor do dia, o de imagem da
+    noite (contato/leitura_de_imagem.py) e o da captação (contato/fontes/pncp_assinatura.py) usam a mesma para o que está nos ZIPs de dentro."""
     arquivos: int = MAXIMO_NO_ZIP
     bytes: int = MAXIMO_DO_ZIP_ABERTO_BYTES
     nivel: int = 1
 
+    def abre_outro(self) -> bool:
+        return self.nivel < NIVEIS_DE_ZIP
 
-def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf, _resta: _DoZip | None = None) -> TextoLido:
+    def cabe(self, tamanho: int) -> bool:
+        """Gasta um lugar da conta com um arquivo de dentro, e diz se ele pode ser aberto."""
+        self.arquivos -= 1
+        if self.arquivos < 0 or tamanho > min(MAXIMO_DENTRO_DO_ZIP_BYTES, self.bytes):
+            return False
+        self.bytes -= tamanho
+        return True
+
+    @contextlib.contextmanager
+    def um_nivel_abaixo(self) -> Iterator[None]:
+        self.nivel += 1
+        try:
+            yield
+        finally:
+            self.nivel -= 1
+
+
+def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> TextoLido:
     """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP, também quando estão num ZIP dentro dele (24/12/2026), até NIVEIS_DE_ZIP e com
     os mesmos limites de quantidade e de tamanho somados. Imagem escaneada e formato desconhecido vêm sem texto. O arquivo misto vem com o texto que tem e
-    com a lista das páginas que a leitura de imagem precisa ler. A leitura de imagem não alcança o ZIP de dentro: a página sem texto dele fica vazia no lugar
-    dela, não entra na lista e conta como documento que ficou sem ler."""
+    com a lista das páginas que a leitura de imagem precisa ler."""
     if corpo[:4] == b"%PDF":
         texto = pdf(corpo)
         paginas = paginas_do_texto(texto)
@@ -321,53 +342,66 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
     except zipfile.BadZipFile:
         raise ArquivoIlegivel("o ZIP nao abriu") from None
     with arquivo:
-        nomes = arquivo.namelist()
-        if "word/document.xml" in nomes:
+        if DO_DOCX in arquivo.namelist():
             return TextoLido(None, _texto_do_docx(corpo))
-        resta = _resta or _DoZip()
-        abre = (".pdf", ".docx", ".zip") if resta.nivel < NIVEIS_DE_ZIP else (".pdf", ".docx")
-        infos = [i for i in arquivo.infolist() if i.filename.lower().endswith(abre) and not i.is_dir()]
-        if not infos or sum(i.file_size for i in infos[:resta.arquivos]) > resta.bytes:
+        soltos = sorted((i.filename, i.file_size) for i in arquivo.infolist() if i.filename.lower().endswith((".pdf", ".docx")) and not i.is_dir())
+        if sum(tamanho for _, tamanho in soltos[:MAXIMO_NO_ZIP]) > MAXIMO_DO_ZIP_ABERTO_BYTES:
             return TextoLido(FORMATO_NAO_LIDO, "")
-        partes: list[tuple[str, TextoLido]] = []
-        for info in sorted(infos, key=lambda i: i.filename):
-            if resta.arquivos <= 0:
-                break
-            resta.arquivos -= 1
-            if info.file_size > min(MAXIMO_DENTRO_DO_ZIP_BYTES, resta.bytes):
-                continue
-            resta.bytes -= info.file_size
-            if not info.filename.lower().endswith(".zip"):
-                partes.append((info.filename, texto_do_arquivo(arquivo.read(info), pdf=pdf)))
-                continue
-            resta.nivel += 1
-            try:
-                de_dentro = texto_do_arquivo(arquivo.read(info), pdf=pdf, _resta=resta)
-                if de_dentro.situacao is None:
-                    partes.append((info.filename, replace(de_dentro, paginas_sem_texto=(), documentos_de_fora=de_dentro.documentos_de_fora + bool(de_dentro.paginas_sem_texto))))
-            except ArquivoIlegivel:   # o ZIP de dentro que não abre não derruba os documentos que estão ao lado dele
-                pass
-            finally:
-                resta.nivel -= 1
-    de_fora = documentos_sem_ler(nomes, [nome for nome, _ in partes]) + sum(p.documentos_de_fora for _, p in partes)
+        partes, de_fora = _os_de_dentro(arquivo, pdf, LimiteDoZip())
     if any(p.situacao is None and p.texto.strip() for _, p in partes):
         # O pdfminer termina cada PDF com \f. Os textos entram crus e o \f de página só entra onde falta, para não nascer uma página
         # vazia entre dois PDFs (35 páginas em vez de 34, 20/12/2026) nem sumir a página vazia de verdade que um PDF tenha no fim.
         # O PDF escaneado de dentro entra com as páginas vazias dele, para a leitura de imagem pôr o texto no lugar.
         junto = ""
         sem_texto: list[PaginaSemTexto] = []
-        for nome, p in partes:
+        for caminho, p in sorted(partes, key=lambda parte: parte[0]):
             if p.situacao == ESCANEADO:
                 dele = range(1, len(paginas_do_texto(p.texto)) + 1) if p.texto else range(0)
             elif p.situacao is None and p.texto.strip():
-                dele = [s.pagina for s in p.paginas_sem_texto if s.de_dentro is None]
+                dele = [s.pagina for s in p.paginas_sem_texto]
             else:
                 continue
             junto += ("\f" if junto and not junto.endswith("\f") else "") + p.texto
             antes = junto.count("\f") - p.texto.count("\f")
-            sem_texto.extend(PaginaSemTexto(antes + n, nome, n) for n in dele)
+            sem_texto.extend(PaginaSemTexto(antes + n, caminho, n) for n in dele)
         return TextoLido(None, junto, tuple(sem_texto), de_fora)
     return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for _, p in partes) else FORMATO_NAO_LIDO, "")
+
+
+def _os_de_dentro(arquivo: zipfile.ZipFile, pdf: Callable[[bytes], str], limite: LimiteDoZip,
+                  antes: tuple[str, ...] = ()) -> tuple[list[tuple[tuple[str, ...], TextoLido]], int]:
+    """Os PDF e DOCX do ZIP e dos ZIPs de dentro dele, cada um com o caminho de nomes até ele, e quantos documentos ficaram sem ler. Os ZIPs de dentro são os
+    últimos a gastar o limite, e assim nada do que está solto deixa de ser lido por causa deles. O de dentro que não abre conta como não lido, sem derrubar o
+    que está ao lado."""
+    infos = sorted((i for i in arquivo.infolist() if not i.is_dir()), key=lambda i: (i.filename.lower().endswith(".zip"), i.filename))
+    partes: list[tuple[tuple[str, ...], TextoLido]] = []
+    lidos, sem_ler = [], 0
+    for info in infos:
+        e_zip = info.filename.lower().endswith(".zip")
+        if not (info.filename.lower().endswith((".pdf", ".docx")) or e_zip and limite.abre_outro()) or not limite.cabe(info.file_size):
+            continue
+        corpo, caminho, faltou = arquivo.read(info), (*antes, info.filename), 0
+        try:
+            if corpo[:2] != b"PK":
+                dele = [] if e_zip else [(caminho, texto_do_arquivo(corpo, pdf=pdf))]
+            else:
+                with zipfile.ZipFile(io.BytesIO(corpo)) as outro:
+                    if DO_DOCX in outro.namelist():
+                        dele = [(caminho, TextoLido(None, _texto_do_docx(corpo)))]
+                    elif limite.abre_outro():
+                        with limite.um_nivel_abaixo():
+                            dele, faltou = _os_de_dentro(outro, pdf, limite, caminho)
+                    else:
+                        dele = []
+        except (zipfile.BadZipFile, ArquivoIlegivel) as erro:
+            if e_zip:
+                continue
+            raise ArquivoIlegivel(str(erro)) from None
+        if dele:
+            partes += dele
+            sem_ler += faltou
+            lidos.append(info.filename)
+    return partes, sem_ler + documentos_sem_ler([i.filename for i in infos], lidos)
 
 
 def situacao_e_referencias(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> tuple[str, list[Referencia]]:
