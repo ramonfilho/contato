@@ -22,6 +22,10 @@ from urllib.parse import quote, urlencode
 from contato import tela_exemplo as ex
 
 VERSAO_ESTATICA = "1"
+# A regra do e-mail é a de acesso_do_piloto.PADRAO_EMAIL, e tests/test_campos_limpos.py exige que as duas sejam iguais. Ela é escrita aqui porque a
+# tela não carrega o acesso_do_piloto, que traz o cliente do banco. O tela.js confere por ela antes de enviar.
+REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
+AVISO_DO_EMAIL = "Confira o e-mail. Ele precisa do @ e do endereço completo, como nome@contagem.mg.gov.br."
 PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 # O Plano anual saiu do menu e da página inicial em 20/12/2026 (Ramon: "o plano anual não foi uma feature que conversamos nem ser
 # importante?"). O código dele continua inteiro. Para voltar, troque o dicionário abaixo por {"plano-anual": "Plano anual"}: o cartão
@@ -56,6 +60,9 @@ _ICONES = {
 
 def _e(texto: Any) -> str:
     return html.escape(str(texto if texto is not None else ""), quote=True)
+
+
+CONFERE_EMAIL = f'data-email="{_e(REGRA_DO_EMAIL)}" data-email-aviso="{_e(AVISO_DO_EMAIL)}"'
 
 
 def icone(nome: str, classe: str = "ic") -> str:
@@ -193,7 +200,8 @@ def pagina_de_entrada(base: str, aviso: str | None = None) -> str:
             f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
             f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar">\n'
             '<div class="br-input"><label for="email">E-mail</label>'
-            '<input id="email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" required></div>\n'
+            '<input id="email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" '
+            f'{CONFERE_EMAIL} required></div>\n'
             '<div class="br-input"><label for="senha">Senha</label>'
             '<input id="senha" name="senha" type="password" autocomplete="current-password" required></div>\n'
             '<button class="br-button primary block" type="submit">Entrar</button>\n</form>\n'
@@ -672,7 +680,7 @@ def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict |
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
-            f'value="{_e(v.get("email", ""))}" required></div>'
+            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} required></div>'
             + _campo_select("u-papel", "papel", "Perfil", perfis, v.get("papel", "secretaria"))
             + _campo_select("u-secretaria", "secretaria", "Secretaria (só para o perfil Secretaria)", secretarias, v.get("secretaria", ""))
             + '<div class="br-input"><label for="u-senha">Senha inicial (mínimo 10 caracteres)</label>'
