@@ -1977,3 +1977,133 @@ def test_nenhuma_tarefa_do_fluxo_diario_espera_o_leitor_das_assinaturas():
     # a regra que manda o e-mail pega qualquer código diferente de 0 de qualquer contêiner do cluster
     alerta = (PASTA / "terraform" / "alerta.tf").read_text(encoding="utf-8")
     assert "{ containers = { exitCode = [{ anything-but = 0 }] } }," in alerta
+
+
+# ---------- a leitura cortada no meio do pedaço não joga fora o que o Portal disse do total (25/12/2026) ----------
+
+ENTROU = {"numeroControlePNCP": "9001-1-000001/2026", "objetoCompra": "ENTROU"}
+
+
+@pytest.mark.parametrize("antes_do_corte", ["entra", "sai"])
+def test_a_subida_que_uma_resposta_jogada_fora_mostrou_nao_se_perde(antes_do_corte):
+    # Na parte já lida entra uma compra e sai outra, uma antes e a outra depois do corte, e o total volta ao de antes. A resposta do meio
+    # mostra a mudança, e o tempo acaba antes de o pedaço ser guardado.
+    fonte, hoje, corte = FonteFalsa([compra(n) for n in range(1000)]), date(2026, 11, 20), {"em": None}
+    passos = [lambda: fonte.itens.insert(0, {**fonte.itens[0], **ENTROU}), lambda: fonte.itens.pop(10)][::1 if antes_do_corte == "entra" else -1]
+
+    def busca(url: str) -> tuple[int, bytes]:
+        if len(fonte.urls) == corte["em"]:
+            passos[0]()
+        return fonte(url)
+
+    def le(cursor: dict | None, tem_tempo=lambda: True) -> dict:
+        return laco.ler_novos(cliente_de(busca), "publicacao", DIA, 8, cursor, paginas_max=10, tem_tempo=tem_tempo, fecha=hoje)
+
+    lido = le(None)
+    corte["em"] = len(fonte.urls) + 1  # depois da página do ponto, e antes da de cima do pedaço
+    lido = le(lido["cursor"], lambda: len(fonte.urls) <= corte["em"])
+    assert not lido["fim"] and len(fonte.itens) != 1000
+    passos[1]()
+    while not lido["fim"]:
+        lido = le(lido["cursor"])
+    assert len(fonte.itens) == 1000 and lido["faltam"]  # e quem chama não dá o dia por lido
+
+
+class Corte:
+    """No pedido `em` entra uma compra na parte já lida, o Portal responde com o total maior, e a rodada termina ali sem guardar a página.
+    "queda" é o Portal que cai dali em diante, "banco" é o banco que recusa o lote, e "morte" é a nuvem que mata a função: nem o que roda
+    no fim dela acontece, e o armazém não recebe mais nada."""
+
+    def __init__(self, fonte: FonteFalsa, modo: str) -> None:
+        self.fonte, self.modo, self.em, self.caiu, self.morto = fonte, modo, None, False, False
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        if self.caiu and self.modo == "morte":
+            self.morto = True
+            raise KeyboardInterrupt
+        if self.caiu and self.modo == "queda":
+            self.fonte.urls.append(url)
+            return 500, b""
+        if len(self.fonte.urls) + 1 == self.em:
+            self.fonte.itens.insert(0, {**self.fonte.itens[0], **ENTROU})
+            self.caiu = True
+        return self.fonte(url)
+
+    def armazem(self, pasta: Path):
+        corte = self
+
+        class Armazem(arm.ArmazemPasta):
+            def gravar(self, nome: str, corpo: bytes) -> None:
+                if not corte.morto:
+                    super().gravar(nome, corpo)
+
+        return Armazem(str(pasta))
+
+    def recusa_no(self, banco):
+        grava = banco.gravar_publicacoes
+
+        def gravar(lista: list[dict]) -> int:
+            if self.caiu and self.modo == "banco":
+                raise laco.publicacao.PublicacaoNaoGravada("o banco recusou")
+            return grava(lista)
+
+        banco.gravar_publicacoes = gravar
+        return banco
+
+    def roda(self, rodada) -> None:
+        """Uma rodada com o corte no segundo pedido dela, e a volta do que caiu. Antes da rodada seguinte sai uma compra já lida."""
+        self.em = len(self.fonte.urls) + 2
+        try:
+            rodada()
+        except (KeyboardInterrupt, laco.publicacao.PublicacaoNaoGravada):
+            pass
+        assert self.caiu
+        self.modo = self.em = None
+        self.caiu = self.morto = False
+        self.fonte.itens.pop(10)
+
+
+@pytest.mark.parametrize("modo", ["queda", "banco", "morte"])
+def test_a_releitura_das_6h_as_11h_cortada_guarda_a_subida_e_a_compra_que_entrou_e_lida(modo, tmp_path):
+    fonte = FonteFalsa([compra(n) for n in range(1000)])
+    corte = Corte(fonte, modo)
+    armazem, banco = corte.armazem(tmp_path), corte.recusa_no(laco.publicacao.BancoMemoria())
+
+    def chamada(quando: str, tem_tempo=lambda: True) -> dict:
+        return laco.reconciliar(laco.Config(paginas_max=250), cliente_de(corte), armazem, evento.PublicadorMemoria(),
+                                datetime.fromisoformat(quando), tem_tempo=tem_tempo, registrar=lambda s: None, banco=banco)["modalidades"][0]
+
+    def passada() -> dict:
+        return arm.ler_json(armazem, arm.chave_reserva(laco.ROTA_RESERVA, 8))["passadas"]["2026-11-13"]
+
+    chamada("2026-11-14T06:00:00", lambda: len(fonte.urls) < 12)  # para no meio da lista
+    assert not passada()["subiu"] and passada()["total"] == 1000
+    corte.roda(lambda: chamada("2026-11-14T06:20:00"))
+    assert passada()["subiu"] and passada()["total"] == 1001
+    for quando in ("06:40", "07:20", "07:40"):
+        if chamada(f"2026-11-14T{quando}:00")["fim"]:
+            break
+    else:
+        raise AssertionError("o dia nao fechou")
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+@pytest.mark.parametrize("depois", ["08:20", "08:40"])
+def test_a_lista_vazia_so_fecha_quando_nada_foi_visto_entre_as_duas_leituras_nem_mesmo_num_lote_recusado(depois, tmp_path):
+    # Às 06:20 a lista vem vazia sem prova. Às 06:40 ela mostra a compra, e o banco recusa o lote. A espera de quase 2 horas recomeça.
+    fonte, armazem = FonteFalsa([]), arm.ArmazemPasta(str(tmp_path))
+    corte = Corte(fonte, "banco")
+    banco = corte.recusa_no(laco.publicacao.BancoMemoria())
+
+    def chamada(quando: str) -> dict:
+        return laco.reconciliar(laco.Config(paginas_max=250), cliente_de(corte), armazem, evento.PublicadorMemoria(),
+                                datetime.fromisoformat(f"2026-11-14T{quando}:00"), registrar=lambda s: None, banco=banco)["modalidades"][0]
+
+    assert not chamada("06:20")["fim"]
+    fonte.itens = [compra(1)]
+    corte.caiu = True
+    assert chamada("06:40")["erro_de_gravacao"]
+    corte.caiu, fonte.itens = False, []
+    assert not chamada(depois)["fim"]
+    fonte.itens = [compra(1)]
+    assert chamada("09:20")["fim"] and _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
