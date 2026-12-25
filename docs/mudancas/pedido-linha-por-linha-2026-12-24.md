@@ -12,7 +12,8 @@
 - (d) A prova fecha com 3 pessoas preenchendo 16 linhas ao mesmo tempo no ar, e nenhuma linha acima de 3 segundos, contados de sair do campo até o item aparecer.
 - O teto de linhas é um número só, LINHAS_DO_PEDIDO em contato/tela_visual.py. Ele continua 5, e o tamanho do envio sai dele. Os testes rodam com 16 e com 50.
 - Banco: migrações 0048 (código repetido) e 0049 (resumo do catálogo). Nenhum recurso novo na nuvem.
-- O que conta como espaço no texto é igual na página e no servidor (`ESPACOS`), e o caractere invisível colado no texto não impede o pedido.
+- Todo campo de toda tela é limpo num lugar só, na entrada (`_campos` em `contato/tela_do_piloto.py`): o caractere que não aparece some, e o que vale por
+  espaço vira um espaço só. Nenhuma tela limpa campo por conta própria. A senha é a exceção. A página do pedido usa a mesma regra no `tela.js`.
 - O segundo clique em Abrir pedido na mesma página abre o processo que o primeiro gravou: a referência sai da página e do pedido, e não de sorteio.
 - Sem o resumo do catálogo, ou com ele vazio, a busca lê o catálogo inteiro, como antes. A ordem das linhas da busca fica escrita na consulta.
 - A linha que espera para refazer a consulta solta a vaga, e volta a tentar quando a internet volta. O banco para a consulta aos 7,5 segundos.
