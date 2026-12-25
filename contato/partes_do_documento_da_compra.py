@@ -47,6 +47,11 @@ CARACTERES_DE_PAGINA_SEM_TEXTO = 40
 MINIMO_DE_LETRAS = 2_500
 MINIMO_DE_ASSUNTOS = {EDITAL: 6, TERMO_DE_REFERENCIA: 3, ESTUDO_TECNICO: 4, MINUTA_DE_CONTRATO: 4, ATA_DE_REGISTRO_DE_PRECOS: 4}
 SEMELHANCA_DA_COPIA = 0.8        # a fração das palavras que duas partes do mesmo tipo têm em comum para uma ser a cópia da outra
+# Quanto do objeto da compra o arquivo tem de trazer para ser dela: mais que esta fração das palavras próprias do objeto. Quem chama diz a fração.
+FRACAO_DO_OBJETO = 1 / 3         # as compras de Contagem, que têm a lista de correções para o que a regra errar
+# As compras de outros órgãos não têm a lista, e o arquivo trocado é raro (1 em 99 no grupo de 25/12/2026). A exigência menor barra menos documento certo: 4 de 149 em vez de 8 na
+# medida da entrega ao redator (contato/entrega_do_edital_de_fora.py), e 4 de 270 em vez de 6 no gabarito. De cada 100 trocados ela pega 91 ou 92, em vez de 94 a 96.
+FRACAO_DO_OBJETO_DE_FORA = 1 / 4
 
 
 @dataclass(frozen=True)
@@ -108,6 +113,7 @@ PESO_DA_BORDA_SEM_NOME = 0.6
 PESO_ENTRE_ANEXOS = 0.35
 PESO_DA_CAPA_DO_EDITAL = 0.3               # o título do edital abaixo da capa dele
 ASSUNTOS_DE_UM_DOCUMENTO_INTEIRO = {EDITAL: 6, TERMO_DE_REFERENCIA: 5, ESTUDO_TECNICO: 5, MINUTA_DE_CONTRATO: 5, ATA_DE_REGISTRO_DE_PRECOS: 4, ANEXO: 0, NAO_IDENTIFICADA: 0}
+FORCA_DO_TITULO = 5.0                      # a do título em maiúsculas no alto da página
 LETRAS_POR_ASSUNTO = 1_500                 # do documento curto se espera um assunto próprio a cada tantas letras
 MAXIMO_QUE_FALTA_COM_TITULO = 2.0          # quando o título diz o tipo, a falta de assunto próprio pesa no máximo isto
 
@@ -206,7 +212,7 @@ def _corta(leitura: Leitura, bordas: list[Borda]) -> tuple[list[_Trecho], list[i
         i, q, achados, soma_de_letras = veio_de[j][t]
         trechos.append(_Trecho(TIPOS_DO_CORTE[t], i, j, achados, soma_de_letras))
         j, t = i, q
-    return _separa_as_copias(leitura, bordas, trechos[::-1]), letras
+    return _separa_os_dois_do_mesmo_tipo(leitura, bordas, trechos[::-1]), letras
 
 
 _PALAVRA = re.compile(r"[a-z]{4,}")
@@ -216,17 +222,26 @@ def _sao_copias(umas: set[str], outras: set[str]) -> bool:
     return bool(umas) and len(umas.intersection(outras)) >= SEMELHANCA_DA_COPIA * len(umas.union(outras))
 
 
-def _separa_as_copias(leitura: Leitura, bordas: list[Borda], trechos: list[_Trecho]) -> list[_Trecho]:
-    """O mesmo documento duas vezes em seguida sai do corte como um só, porque os assuntos são os mesmos. Ele é partido onde a numeração volta ao 1 e o texto se repete."""
+def _separa_os_dois_do_mesmo_tipo(leitura: Leitura, bordas: list[Borda], trechos: list[_Trecho]) -> list[_Trecho]:
+    """Dois documentos do mesmo tipo em seguida saem do corte como um só, porque os assuntos são os mesmos. Eles são partidos onde a numeração volta ao 1, quando o texto se repete
+    (é a segunda cópia) ou quando há ali o título do tipo e os dois lados são documentos inteiros (o estudo de cada órgão que participa da compra). O edital fica de fora da segunda
+    conta: o de obras de Contagem abre com um quadro-resumo de quatro páginas, que fala de todos os assuntos e traz o título outra vez no fim."""
     linhas = [borda.linha for borda in bordas] + [len(leitura.linhas)]
 
     def texto(de: int, ate: int) -> str:
         return " ".join(leitura.dobradas[linhas[de]:linhas[ate]])
 
+    def sao_dois(trecho: _Trecho, q: int) -> bool:
+        antes, depois = texto(trecho.de, q), texto(q, trecho.ate)
+        if _sao_copias(set(_PALAVRA.findall(antes)), set(_PALAVRA.findall(depois))):
+            return True
+        inteiro = ASSUNTOS_DE_UM_DOCUMENTO_INTEIRO[trecho.tipo]
+        return (trecho.tipo != "edital" and bordas[q].tipo == trecho.tipo and bordas[q].forca >= FORCA_DO_TITULO and bordas[q].no_alto and bordas[q].dono is None
+                and all(quantos_proprios(assuntos_de(lado), trecho.tipo) >= inteiro for lado in (antes, depois)))
+
     prontos: list[_Trecho] = []
     for trecho in trechos:
-        onde = next((q for q in range(trecho.de + 1, trecho.ate) if trecho.tipo in PRINCIPAIS and bordas[q].na_secao_1 and _sao_copias(
-            set(_PALAVRA.findall(texto(trecho.de, q))), set(_PALAVRA.findall(texto(q, trecho.ate))))), None)
+        onde = next((q for q in range(trecho.de + 1, trecho.ate) if trecho.tipo in PRINCIPAIS and bordas[q].na_secao_1 and sao_dois(trecho, q)), None)
         if onde is None:
             prontos.append(trecho)
         else:
@@ -366,18 +381,18 @@ def esta_inteiro(tipo: str, texto: str) -> bool:
     return quantos_proprios(assuntos_de(" ".join(leitura.dobradas)), tipo) >= ASSUNTOS_DE_UM_DOCUMENTO_INTEIRO[tipo] and (primeira is None or primeira[0] == 1)
 
 
-def de_outra_compra(objeto: str | None, texto: str) -> str | None:
-    """O motivo da dúvida quando o arquivo não fala do objeto da compra, ou None. Ele fala quando um trecho curto traz mais de um terço das palavras raras do objeto. Sem
-    objeto, ou com um objeto só de palavras comuns, não há o que conferir."""
+def de_outra_compra(objeto: str | None, texto: str, fracao: float = FRACAO_DO_OBJETO) -> str | None:
+    """O motivo da dúvida quando o arquivo não fala do objeto da compra, ou None. Ele fala quando um trecho curto traz mais que a `fracao` das palavras raras do objeto: um terço em
+    Contagem, e FRACAO_DO_OBJETO_DE_FORA na compra de outro órgão. Sem objeto, ou com um objeto só de palavras comuns, não há o que conferir."""
     juntas, raras = objeto_no_arquivo(objeto, texto) if len(texto) >= MINIMO_DE_LETRAS else (0, 0)      # o arquivo curto pode não dizer o objeto
-    if not raras or juntas * 3 > raras:
+    if not raras or juntas > raras * fracao:
         return None
     return f"o arquivo parece ser de outra compra: traz {juntas} das {raras} palavras próprias do objeto desta"
 
 
-def confere_com_o_objeto(partes: list[Parte], objeto: str | None, texto: str) -> list[Parte]:
+def confere_com_o_objeto(partes: list[Parte], objeto: str | None, texto: str, fracao: float = FRACAO_DO_OBJETO) -> list[Parte]:
     """Nenhuma parte do arquivo de outra compra é segura."""
-    motivo = de_outra_compra(objeto, texto) if any(p.separacao == SEGURA for p in partes) else None
+    motivo = de_outra_compra(objeto, texto, fracao) if any(p.separacao == SEGURA for p in partes) else None
     return partes if motivo is None else [replace(p, separacao=DUVIDOSA, motivo=motivo) if p.separacao == SEGURA else p for p in partes]
 
 

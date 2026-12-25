@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from contato.assuntos_do_documento import dobra_sem_guardar
-from contato.partes_do_documento_da_compra import DUVIDOSA, SEGURA, Parte, confere_com_o_objeto, paginas_do_texto, separar_em_partes
+from contato.partes_do_documento_da_compra import (DUVIDOSA, FRACAO_DO_OBJETO, SEGURA, Parte, confere_com_o_objeto, paginas_do_texto,
+                                                   separar_em_partes)
 
 ARQUIVO = Path(__file__).resolve().parent / "partes_corrigidas_a_mao.json"
 _PALAVRA = re.compile(r"[a-z]{4,}")
@@ -64,12 +65,13 @@ def _partes_da_lista(partes: list[dict[str, Any]], paginas: list[str]) -> list[P
     return prontas
 
 
-def separar_documento(chave_compra: str, sequencial_documento: int, texto: str, *, cortado: bool = False, objeto: str | None = None) -> list[Parte]:
+def separar_documento(chave_compra: str, sequencial_documento: int, texto: str, *, cortado: bool = False, objeto: str | None = None,
+                      fracao: float = FRACAO_DO_OBJETO) -> list[Parte]:
     """As partes do texto de um arquivo da compra: as da lista, quando ele está nela e é o mesmo que foi conferido, e as da regra em todo o resto. Com o `objeto` da compra, as
-    partes do arquivo que não fala dele saem duvidosas."""
+    partes do arquivo que não fala dele saem duvidosas. `fracao` é quanto do objeto se exige, e a compra de outro órgão manda FRACAO_DO_OBJETO_DE_FORA."""
     correcao = None if cortado else _lista().get((chave_compra, sequencial_documento))
     if correcao is not None and impressao_do_texto(texto) == correcao["impressao"]:
         da_lista = _partes_da_lista(correcao["partes"], paginas_do_texto(texto))
         if da_lista:
             return da_lista
-    return confere_com_o_objeto(separar_em_partes(texto, cortado=cortado), objeto, texto)
+    return confere_com_o_objeto(separar_em_partes(texto, cortado=cortado), objeto, texto, fracao)

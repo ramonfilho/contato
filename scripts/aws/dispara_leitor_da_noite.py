@@ -16,7 +16,7 @@ O que acontece, nesta ordem:
 3- Recusa se já há tarefa dessa definição rodando (a rodada agendada, ou uma à mão que escapou da trava do workflow).
 4- Sobe UMA tarefa (ecs run-task) e acompanha até ela parar. Com --decretos, a tarefa sobe com a variável
    LEITOR_DA_NOITE_DECRETOS_AGORA=1 (containerOverrides, só essa variável: o resto vem da definição). Falha o workflow quando o
-   contêiner sai com código diferente de 0 e de 3. O 3 é o aviso da atualização das fontes ou de uma compra que foi para a lista das recusadas
+   contêiner sai com código diferente de 0 e de 3. O 3 é o aviso da atualização das fontes ou de uma compra ou arquivo escaneado que o portal recusou duas vezes
    (contato/leitor_da_noite.py), que o alarme da tarefa parada já manda por e-mail: a rodada terminou e o workflow passa.
    Com --sem-termo-antes-de INSTANTE (o campo "sem_termo_antes_de" do workflow, 24/12/2026), a tarefa sobe com a variável
    LEITOR_DA_NOITE_SEM_TERMO_ANTES_DE e pede de novo a lista de arquivos das compras sem termo de referência cuja lista foi lida antes desse
@@ -164,8 +164,9 @@ def disparar(aws: Aws, agora: dt.datetime, quem: str, dormir: Callable[[float], 
             if codigos and all(c == 0 for c in codigos):
                 return 0
             if codigos and all(c in SAIDAS_BOAS for c in codigos):
-                print("a rodada terminou com aviso (código 3), da atualização das fontes ou de compra que o portal recusou duas vezes: o texto está no log da "
-                      "tarefa, e a lista das compras em recusadas_pelo_portal de documentos_da_compra.contar", flush=True)
+                print("a rodada terminou com aviso (código 3), da atualização das fontes ou de compra ou arquivo que o portal recusou duas vezes: o texto está no log "
+                      "da tarefa, a lista das compras em recusadas_pelo_portal de documentos_da_compra.contar, e a dos arquivos escaneados em "
+                      "recusados_pelo_portal de leitura_de_imagem.contar", flush=True)
                 return 0
             return 1
     print("o acompanhamento passou do tempo: a tarefa segue na nuvem, confira o log do grupo /ecs/" + FAMILIA, flush=True)

@@ -127,7 +127,8 @@ def test_a_citacao_e_o_fim_de_uma_frase_nao_cortam_o_documento(linhas, no_alto):
 @pytest.mark.parametrize("lista", [
     "10. ANEXOS\nANEXO I – TERMO DE REFERÊNCIA;\nANEXO II – MODELO DE PROPOSTA;\nANEXO III – MINUTA DO CONTRATO;",
     "Integram este Edital os seguintes anexos:\nANEXO I – TERMO DE REFERÊNCIA",
-    "19.1. ANEXO I – TERMO DE REFERÊNCIA; 19.2. ANEXO II – MINUTA DO CONTRATO; 19.3. ANEXO III – DECLARAÇÃO"])
+    "19.1. ANEXO I – TERMO DE REFERÊNCIA; 19.2. ANEXO II – MINUTA DO CONTRATO; 19.3. ANEXO III – DECLARAÇÃO",
+    "ANEXOS\n1\nANEXO I – TERMO DE REFERÊNCIA\n2\nANEXO II – MODELO DE DECLARAÇÃO DE CIÊNCIA DA VEDAÇÃO DO ART. 3º\nda resolução do conselho;\n3\nANEXO III – MINUTA DE CONTRATO"])
 def test_a_lista_de_anexos_no_fim_do_edital_nao_abre_parte_e_o_anexo_de_verdade_abre(lista):
     edital = d.edital(fim=f"{lista}\n{d.ASSINADO}")
     assert _seguras(p.separar_em_partes(arquivo(edital, d.termo()))) == [(E, 1, 3), (T, 4, 7)]
@@ -140,6 +141,26 @@ def test_a_pagina_que_abre_com_o_numeral_solto_e_o_titulo_de_outro_anexo_nao_e_l
     proposta = d.proposta("ANEXO I\nANEXO II – MODELO DE PROPOSTA COMERCIAL")
     partes = p.separar_em_partes(arquivo(d.edital(), d.termo(), proposta, d.declaracao("ANEXO III – DECLARAÇÃO DE PORTE")))
     assert _seguras(partes)[:3] == [(E, 1, 3), (T, 4, 7), (A, 8, 8)] and partes[2].titulo == "ANEXO II – MODELO DE PROPOSTA COMERCIAL"
+
+
+def test_o_ultimo_item_da_lista_acaba_em_ponto_mesmo_com_uma_numeracao_logo_abaixo():
+    lista = ("Integram este Edital os seguintes anexos:\nANEXO I – TERMO DE REFERÊNCIA; 25894484\nANEXO II – UNIFORMES\nANEXO III – MINUTA DE CONTRATO E SEUS ANEXOS.\n"
+             "ORIENTAÇÕES PARA BAIXAR OS ANEXOS\n1. Em Contratações;\n2. Em Pesquisa;")
+    # e a página que abre com dois títulos de anexo, cada um com o nome embaixo, não é a lista que continua
+    folha = [f"{CAB}\nANEXO I\nTERMO DE REFERÊNCIA DA CONTRATAÇÃO, NA PASTA AO LADO\nANEXO II\nUNIFORMES (Individual)\n{enche(6)}"]
+    partes = p.separar_em_partes(arquivo(d.edital(fim=f"{lista}\n{d.ASSINADO}"), folha, d.minuta()))
+    assert _seguras(partes) == [(E, 1, 3), (A, 4, 4), (M, 5, 6)] and partes[0].acaba_em is None
+
+
+@pytest.mark.parametrize("nome", ["MODELO DE ARCADA DENTÁRIA", "PLANILHA MAGNÉTICA DE PAREDE", "DECLARAÇÃO DE NASCIDO VIVO"])
+def test_o_nome_de_um_item_da_tabela_nao_e_o_titulo_de_um_anexo(nome):
+    folhas = [f"{CAB}\nItem\nDescrição do objeto\nUnidade\nQuantidade\n{primeira}\n{enche(6)}" for primeira in ("CANECA DE LOUÇA ESMALTADA", nome)]
+    assert _seguras(p.separar_em_partes(arquivo(d.edital(), folhas, d.termo()))) == [(E, 1, 5), (T, 6, 9)]
+
+
+def test_a_quantidade_de_um_item_nao_e_a_secao_1():
+    quadro = [f"{CAB}\nANEXO A – ÓRGÃOS PARTICIPANTES\n{enche(3)}", f"{CAB}\n14087\n1.0 QUILOGRAMAS\n2.0 LITROS\n3.0 PACOTES\n1.0 QUILOGRAMAS\n2.1 LITROS\n3.1 CAIXAS\n{enche(3)}"]
+    assert _seguras(p.separar_em_partes(arquivo(d.edital(), d.termo(), quadro, d.proposta())))[1] == (T, 4, 9)
 
 
 def test_o_contrato_e_a_ata_de_outros_orgaos_na_pesquisa_de_preco_nao_abrem_parte():
@@ -190,14 +211,59 @@ def test_o_timbre_e_o_cabecalho_do_formulario_acima_do_titulo_ficam_com_a_parte_
     assert _seguras(partes) == [(E, 1, 3), (T, 4, 7)] and partes[1].comeca_em is None
 
 
+@pytest.mark.parametrize("linhas", [
+    ("________________________",),
+    ("UNIDADE SOLICITANTE: Superintendência de Redes", "ETP n° 003/2026/SEMED", "IDENTIFICAÇÃO DO TERMO DE REFERÊNCIA: TR nº 12/2026", enche(3))])
+def test_o_traco_do_timbre_e_o_numero_do_estudo_no_formulario_nao_cortam_a_primeira_pagina_do_termo(linhas):
+    edital, termo = p.separar_em_partes(arquivo(d.edital(), _com_linhas(d.termo(), 0, *linhas)))
+    assert (edital.pagina_final, edital.acaba_em, termo.pagina_inicial, termo.comeca_em, termo.pagina_final, termo.separacao) == (3, None, 4, None, 7, p.SEGURA)
+
+
 def test_o_titulo_no_pe_da_pagina_abre_o_termo_e_o_texto_vem_da_seguinte():
     texto = arquivo(d.edital(fim=f"{d.ASSINADO}\nANEXO I – TERMO DE REFERÊNCIA"), d.termo(None))
     edital, termo = p.separar_em_partes(texto)
     assert (edital.pagina_final, termo.pagina_inicial, termo.pagina_final, termo.separacao) == (3, 3, 7, p.SEGURA)
     assert p.texto_da_parte(texto, termo).startswith("ANEXO I – TERMO DE REFERÊNCIA\f")
-    # quando a página seguinte traz o mesmo título, o termo começa nela
-    edital, termo = p.separar_em_partes(arquivo(d.edital(fim=f"{d.ASSINADO}\nANEXO I – TERMO DE REFERÊNCIA"), d.termo("TERMO DE REFERÊNCIA")))
-    assert (edital.pagina_final, termo.pagina_inicial, termo.pagina_final, termo.separacao) == (3, 4, 7, p.SEGURA)
+    # e também quando a página seguinte traz o título de novo: o do pé já é do termo, e não o fim do edital
+    texto = arquivo(d.edital(fim=f"{d.ASSINADO}\nANEXO I – TERMO DE REFERÊNCIA"), d.termo("TERMO DE REFERÊNCIA"))
+    edital, termo = p.separar_em_partes(texto)
+    assert (edital.pagina_final, termo.pagina_inicial, termo.pagina_final, termo.separacao) == (3, 3, 7, p.SEGURA)
+    assert p.texto_da_parte(texto, edital).rstrip().endswith("Matrícula 1234")
+    # e quando a página do título só tem, acima dele, a última assinatura do documento de antes
+    texto = arquivo(d.termo("TERMO DE REFERÊNCIA"), [f"{CAB}\nMarcos Fernandes\nSecretário Municipal de Urbanismo\nESTUDO TÉCNICO PRELIMINAR - ETP\nAnexo V"], d.estudo(None))
+    termo, estudo = p.separar_em_partes(texto)
+    assert (termo.pagina_final, estudo.pagina_inicial, estudo.pagina_final) == (5, 5, 10) and p.texto_da_parte(texto, estudo).startswith("ESTUDO TÉCNICO PRELIMINAR - ETP")
+
+
+@pytest.mark.parametrize("de_antes,titulo,novo", [
+    ("termo", "À Prefeitura do Município de Exemplo\nANEXO II – MODELO DE PROPOSTA COMERCIAL", "proposta"),
+    ("edital", "OBJETO DE ESTUDO:\nANEXO I – ESTUDO TÉCNICO PRELIMINAR", "estudo"),
+    ("edital", "1. OBJETO\nANEXO II - TERMO DE REFERÊNCIA", "termo"),
+    ("edital", "Habilitação jurídica:\nANEXO I – DOCUMENTAÇÃO EXIGIDA PARA HABILITAÇÃO", "proposta")])
+def test_a_linha_do_documento_novo_que_o_pdf_devolve_antes_do_titulo_vai_com_ele(de_antes, titulo, novo):
+    antes, depois = getattr(d, de_antes)(), getattr(d, novo)(titulo) if novo == "proposta" else getattr(d, novo)(None)
+    alto = depois[0].removeprefix(CAB).strip()
+    if novo == "termo":
+        alto = alto.removeprefix("1. OBJETO").strip()      # a seção 1 do termo veio antes do título
+    texto = arquivo(antes[:-1], [f"{antes[-1]}\n{alto if novo == 'proposta' else f'{titulo}{chr(10)}{alto}'}"], depois[1:])
+    primeira, segunda = p.separar_em_partes(texto)[:2]
+    assert primeira.separacao == p.SEGURA and p.texto_da_parte(texto, primeira).rstrip().endswith("Matrícula 1234")
+    assert p.texto_da_parte(texto, segunda).startswith(titulo.split("\n")[0])
+
+
+def test_o_titulo_repetido_nas_paginas_seguintes_e_o_cabecalho_do_anexo_que_comecou_no_meio_da_pagina():
+    """Sem isso o termo acabava no pé da página do meio, com o título e a primeira folha do anexo dentro dele."""
+    titulo, termo = "Anexo I – Manutenção dos Bebedouros – 2026", d.termo()
+    folha = lambda: f"{titulo}\nRazão social da empresa, validade da proposta e assinatura do representante legal, com carimbo.\n{enche(8)}"
+    texto = arquivo(d.edital(), termo[:-1], [f"{termo[-1]}\n{folha()}"], [f"{CAB}\n{folha()}" for _ in range(2)], d.minuta())
+    parte = _da(p.separar_em_partes(texto), T)
+    assert (parte.pagina_inicial, parte.pagina_final, parte.separacao) == (4, 7, p.SEGURA) and p.texto_da_parte(texto, parte).rstrip().endswith("Matrícula 1234")
+
+
+def test_a_cabeca_da_tabela_que_o_pdf_devolve_antes_do_titulo_do_anexo_nao_fica_com_o_termo():
+    quadro = [f"{CAB}\nValor\nUnitário\nR$\nTotal R$\nANEXO I\nItem\nDescrição\n{enche(8)}"]
+    parte = _da(p.separar_em_partes(arquivo(d.edital(), d.termo(), quadro, d.proposta())), T)
+    assert (parte.pagina_final, parte.acaba_em) == (7, None)
 
 
 def _numa_linha(paginas: list[str]) -> list[str]:
@@ -209,6 +275,13 @@ def test_na_pagina_de_uma_linha_so_o_titulo_abre_o_termo_e_a_lista_de_anexos_nao
     lista = "10. ANEXOS 10.1. ANEXO I – TERMO DE REFERÊNCIA; 10.2. ANEXO II – MODELO DE PROPOSTA; 10.3. ANEXO III – DECLARAÇÃO"
     partes = p.separar_em_partes("\f".join(_numa_linha(d.edital(fim=lista) + d.termo() + d.proposta())))
     assert _seguras(partes)[:2] == [(E, 1, 3), (T, 4, 7)] and partes[1].titulo.startswith("ANEXO I – TERMO DE REFERÊNCIA")
+
+
+def test_o_titulo_colado_na_palavra_de_antes_abre_o_termo_na_pagina_de_uma_linha_so():
+    paginas = _numa_linha(d.edital() + d.termo(None))
+    paginas[3] = paginas[3].replace("1. OBJETO", "SETOR ADMINISTRATIVOTERMO DE REFERÊNCIACONTRATAÇÃO DE FORNECEDOR 1. OBJETO", 1)
+    partes = p.separar_em_partes("\f".join(paginas))
+    assert [x[0] for x in _seguras(partes)] == [E, T] and _da(partes, T).pagina_inicial == 4 and _da(partes, T).titulo == "TERMO DE REFERÊNCIA"
 
 
 def test_no_word_sem_paginas_os_documentos_dividem_a_pagina_unica():
@@ -227,6 +300,23 @@ def test_o_anexo_do_termo_nao_fica_com_o_edital_nem_toma_o_lugar_do_estudo():
     partes = p.separar_em_partes(arquivo(d.edital(), d.termo(), planilha, d.estudo("ANEXO II – ESTUDO TÉCNICO PRELIMINAR"), d.proposta("ANEXO III – MODELO DE PROPOSTA COMERCIAL")))
     termo, estudo = _da(partes, T), _da(partes, S)
     assert termo.pagina_final in (7, 8) and (estudo.pagina_inicial, estudo.pagina_final) == (9, 13) and {termo.separacao, estudo.separacao} == {p.SEGURA}
+
+
+@pytest.mark.parametrize("titulo", ["COTAÇÃO DE PREÇOS", "MAPA COMPARATIVO DE PREÇOS", "ORÇAMENTO DE VENDA", "PREÇO MÉDIO", "NOTA TÉCNICA", "MATRIZ DE GERENCIAMENTO DE RISCOS"])
+def test_o_papel_de_preco_e_a_nota_tecnica_depois_do_termo_nao_ficam_com_ele(titulo):
+    folha = [f"{CAB}\n{titulo}\n{enche(9)}"]
+    assert _seguras(p.separar_em_partes(arquivo(d.edital(), d.termo(), folha)))[1] == (T, 4, 7)
+
+
+def test_o_anexo_com_o_numero_da_compra_no_titulo_tem_o_nome_na_linha_de_baixo():
+    titulo = "ANEXO VI - CONCORRÊNCIA ELETRÔNICA Nº 00001/2026\nESTUDO TÉCNICO PRELIMINAR - ETP [divulgação conjunta com o edital]\nOBSERVAÇÃO: este anexo é o estudo que o órgão fez.\n" + enche(4)
+    partes = p.separar_em_partes(arquivo(d.edital(), d.termo(), d.estudo(titulo)))
+    assert _seguras(partes) == [(E, 1, 3), (T, 4, 7), (S, 8, 12)] and partes[2].comeca_em is None
+
+
+def test_a_minuta_da_ata_com_o_titulo_em_minusculas_nao_fica_com_o_edital():
+    partes = p.separar_em_partes(arquivo(d.edital(), d.ata("Minuta da Ata de Registro de Preços nº XXX/XXXX")))
+    assert _seguras(partes) == [(E, 1, 3), (R, 4, 5)]
 
 
 def test_a_proposta_do_edital_nao_fica_no_fim_do_termo():
@@ -307,6 +397,24 @@ def test_a_segunda_copia_do_termo_no_mesmo_arquivo_e_duvidosa():
     assert "outra cópia da parte que começa na página 4" in partes[2].motivo
 
 
+def test_no_word_sem_paginas_a_segunda_copia_comeca_no_titulo_dela():
+    estudo = "\n".join(pagina.removeprefix(CAB) for pagina in d.estudo("ESTUDO TÉCNICO PRELIMINAR\nVERSÃO: VS.01", por_pagina=5))
+    estudo += "\n" + enche(60)
+    texto = f"{estudo}\n{estudo}"
+    primeira, segunda = p.separar_em_partes(texto)
+    assert (primeira.separacao, segunda.separacao) == (p.SEGURA, p.DUVIDOSA) and p.texto_da_parte(texto, segunda).lstrip().startswith("ESTUDO TÉCNICO PRELIMINAR\nVERSÃO")
+
+
+def test_os_estudos_de_dois_orgaos_em_seguida_sao_duas_partes_e_o_edital_com_quadro_resumo_e_uma():
+    so_dele = lambda n: "Só aqui: " + " ".join(f"motivo{chr(97 + n)}{chr(97 + i)}{chr(97 + k)}raro" for k in range(9) for i in range(26))      # duas cópias teriam as mesmas palavras
+    outro = [f"{pagina.replace('louça', 'aço')}\n{so_dele(n)}" for n, pagina in enumerate(d.estudo())]
+    partes = p.separar_em_partes(arquivo(d.termo("TERMO DE REFERÊNCIA"), d.estudo(), outro))
+    assert _seguras(partes) == [(T, 1, 4), (S, 5, 9), (S, 10, 14)]
+    # o edital de obras de Contagem abre com um quadro que resume todas as seções dele: as duas numerações são do mesmo documento
+    resumo = d.documento(d.DO_EDITAL, 9, titulo="EDITAL NÚMERO 1/2026", fim=so_dele(7))
+    assert _seguras(p.separar_em_partes(arquivo(resumo, d.edital("CONCORRÊNCIA ELETRÔNICA NÚMERO 1/2026")))) == [(E, 1, 4)]
+
+
 def test_no_texto_cortado_a_ultima_parte_e_duvidosa_e_as_outras_nao():
     texto = arquivo(d.edital(), d.termo(), d.proposta())
     assert [x.separacao for x in p.separar_em_partes(texto)] == [p.SEGURA] * 3
@@ -322,6 +430,17 @@ def test_o_arquivo_que_nao_fala_do_objeto_e_de_outra_compra():
     assert p.confere_com_o_objeto(partes, "REGISTRO DE PREÇOS PARAAQUISIÇÃO DE CANECASDE LOUÇA", texto) == partes                                   # as palavras que a digitação colou
     outra = p.confere_com_o_objeto(partes, "Serviços de dedetização e desratização das unidades de saúde", texto)
     assert _resumo(outra) == _resumo(partes) and {x.separacao for x in outra} == {p.DUVIDOSA} and "parece ser de outra compra" in outra[0].motivo
+
+
+def test_quem_chama_diz_quanto_do_objeto_o_arquivo_tem_de_trazer():
+    """Um terço das palavras próprias em Contagem, e um quarto na compra de outro órgão. O objeto deste teste tem 10 palavras próprias, e o arquivo traz 3."""
+    texto, objeto = arquivo(d.edital(), d.termo()), d.OBJETO_QUASE_DE_OUTRA_COMPRA
+    partes = p.separar_em_partes(texto)
+    assert p.de_outra_compra(objeto, texto) == p.de_outra_compra(objeto, texto, p.FRACAO_DO_OBJETO) == "o arquivo parece ser de outra compra: traz 3 das 10 palavras próprias do objeto desta"
+    assert p.de_outra_compra(objeto, texto, p.FRACAO_DO_OBJETO_DE_FORA) is None and (p.FRACAO_DO_OBJETO, p.FRACAO_DO_OBJETO_DE_FORA) == (1 / 3, 1 / 4)
+    assert {x.separacao for x in p.confere_com_o_objeto(partes, objeto, texto)} == {p.DUVIDOSA} and p.confere_com_o_objeto(partes, objeto, texto, p.FRACAO_DO_OBJETO_DE_FORA) == partes
+    trocado = "Serviços de dedetização, desratização, descupinização e controle de pombos nas unidades de saúde"
+    assert "traz 0 das" in p.de_outra_compra(trocado, texto, p.FRACAO_DO_OBJETO_DE_FORA)
 
 
 # ---------- a forma do que sai

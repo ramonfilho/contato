@@ -178,6 +178,27 @@ def test_a_recusa_da_camara_avisa_e_nao_desfaz_a_varredura_de_contagem(tmp_path)
     assert {x["esfera"] for x in rel["lidas_no_portal"]} == {"municipal"}
 
 
+def test_a_lei_federal_que_a_camara_recusa_em_tres_varreduras_nao_segura_as_outras(tmp_path):
+    raiz = pasta_com_as_federais(tmp_path)
+    paginas = {**paginas_do_portal(), **paginas_da_camara()}
+    primeira = sorted(p.name for p in normas_corte.arquivos_federais(raiz))[0]
+    m = normas_corte.ARQUIVO_DA_NORMA.match(primeira)
+    endereco = normas_da_camara.PAGINAS[(m.group(1), int(m.group(2)), int(m.group(3)))][0]
+
+    def varre(hoje, erro_em=endereco):
+        rel = na.varrer(raiz, cliente(paginas, erro_em=erro_em, codigo=403), hoje=hoje)
+        return rel, sum(x["esfera"] == "federal" for x in rel["lidas_no_portal"])
+
+    nome = f"{normas_corte.PASTA_FEDERAL}/{primeira}"
+    rel, lidas = varre("2026-12-23")
+    assert rel["bloqueio_da_camara"] and lidas == 0 and na.le_ultima_varredura(raiz)[na.PAGINAS_RECUSADAS] == {nome: 1}
+    for hoje, vezes in (("2027-01-22", 2), ("2027-02-21", 3)):
+        rel, lidas = varre(hoje)
+        assert rel["bloqueio_da_camara"] is None and lidas == 2 and rel["paginas_recusadas"][0].startswith(f"{nome} (o portal recusou {vezes} vezes: HTTP 403")
+    rel, lidas = varre("2027-03-23", erro_em=None)
+    assert lidas == 3 and na.PAGINAS_RECUSADAS not in na.le_ultima_varredura(raiz)
+
+
 def test_a_pagina_que_nao_e_da_norma_vira_falha_e_o_texto_guardado_fica(tmp_path):
     raiz = pasta_com_as_federais(tmp_path)
     antes = (raiz / normas_corte.LEI_NA_CAMARA).read_text(encoding="utf-8")

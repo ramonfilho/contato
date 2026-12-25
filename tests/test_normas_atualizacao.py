@@ -294,8 +294,53 @@ def test_bloqueio_para_a_varredura_e_nao_grava_a_ultima_varredura(tmp_path):
     raiz = portfolio(tmp_path)
     rel = na.varrer(raiz, cliente(paginas_do_portal(), erro_em="/view/100", codigo=429), hoje="2026-12-22")
     assert rel["bloqueio"] and "429" in rel["bloqueio"] and rel["ultima_nova"] is None
-    assert not (raiz / na.PASTA_DOS_DECRETOS / na.ARQUIVO_DA_ULTIMA_VARREDURA).exists()
+    assert na.le_ultima_varredura(raiz) == {na.PAGINAS_RECUSADAS: {"decreto_10_2026.md": 1}}      # só a conta da recusa: a varredura não terminou
     assert rel["aviso"][0].startswith("varredura dos decretos parou")
+
+
+def test_a_primeira_norma_recusada_em_tres_varreduras_nao_segura_as_outras(tmp_path):
+    """25/12/2026: a varredura parava sempre na mesma norma, não terminava, e as de trás nunca eram relidas."""
+    raiz = portfolio(tmp_path)
+    paginas = paginas_do_portal()
+    paginas[na.NORMA.format(id=206)] = pagina_da_norma(12, 206, INTEGRA_12)
+    na.varrer(raiz, cliente(paginas), hoje="2026-12-22")      # a base fica com os decretos 10, 11 e 12
+    pasta = raiz / na.PASTA_DOS_DECRETOS
+
+    def varre(hoje, **kw):
+        c = cliente(paginas, **kw)
+        rel = na.varrer(raiz, c, hoje=hoje)
+        return rel, [u.rsplit("/", 1)[1] for u in c._abre.pedidos if "/view/" in u]
+
+    rel, pedidas = varre("2027-01-21", erro_em="/view/100", codigo=403)
+    assert rel["bloqueio"] and pedidas == ["100"] and na.le_ultima_varredura(raiz)["varrida_em"] == "2026-12-22"
+    rel, pedidas = varre("2027-01-22", erro_em="/view/100", codigo=403)
+    assert pedidas == ["205", "206", "100"] and rel["bloqueio"] is None and rel["relidos"] == 2
+    assert rel["paginas_recusadas"] == ["decreto_10_2026.md (o portal recusou 2 vezes: HTTP 403 em https://legislacao.contagem.mg.gov.br/legislacao/view/100)"]
+    assert rel["aviso"] == ["páginas de norma que o portal recusou de novo, com as outras lidas: " + rel["paginas_recusadas"][0]]
+    assert na.le_ultima_varredura(raiz) == {"maior_id_da_lista": 206, "varrida_em": "2027-01-22", na.PAGINAS_RECUSADAS: {"decreto_10_2026.md": 2}}
+    rel, pedidas = varre("2027-02-21", erro_em="/view/100", codigo=403)
+    assert pedidas == ["205", "206", "100"] and rel["bloqueio"] is None and rel["ultima_nova"]["varrida_em"] == "2027-02-21"
+    rel, pedidas = varre("2027-03-23")
+    assert rel["relidos"] == 3 and rel["aviso"] == [] and na.PAGINAS_RECUSADAS not in json.loads((pasta / na.ARQUIVO_DA_ULTIMA_VARREDURA).read_text(encoding="utf-8"))
+    # duas páginas recusadas uma depois da outra param a varredura: aí o bloqueio é do portal
+    for hoje in ("2027-04-22", "2027-04-23", "2027-04-24"):
+        rel, pedidas = varre(hoje, erro_em="/view/", codigo=403)
+        assert rel["bloqueio"]
+    assert len(pedidas) == 1 and na.le_ultima_varredura(raiz)["varrida_em"] == "2027-03-23"
+    rel, pedidas = varre("2027-04-25", erro_em="/view/", codigo=403)
+    assert rel["bloqueio"] and len(pedidas) == 2
+
+
+def test_a_norma_nova_que_o_portal_recusa_nao_se_perde_quando_a_varredura_termina(tmp_path):
+    """A norma nova só aparece uma vez na lista. Recusada na segunda varredura, ela é pedida de novo na seguinte, até entrar."""
+    raiz = portfolio(tmp_path)
+    paginas = paginas_do_portal(obs_10="")
+    assert na.varrer(raiz, cliente(paginas, erro_em="/view/205", codigo=403), hoje="2026-12-22")["bloqueio"]
+    rel = na.varrer(raiz, cliente(paginas, erro_em="/view/205", codigo=403), hoje="2026-12-23")
+    assert rel["bloqueio"] is None and rel["ultima_nova"]["maior_id_da_lista"] == 206 and rel["paginas_recusadas"][0].startswith("205 (o portal recusou 2 vezes")
+    rel = na.varrer(raiz, cliente(paginas), hoje="2027-01-22")
+    assert rel["lista"]["normas_novas"] == 0 and [b["norma"] for b in rel["baixados"]] == ["decreto 11/2026"]
+    assert na.PAGINAS_RECUSADAS not in na.le_ultima_varredura(raiz)
 
 
 def test_norma_que_pede_login_fica_de_fora_e_o_resto_segue(tmp_path):

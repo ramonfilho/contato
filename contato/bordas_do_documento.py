@@ -35,6 +35,7 @@ LETRAS_DO_ALTO = 60               # o que pode haver acima do título para ele e
 LETRAS_DO_ALTO_DA_PRIMEIRA = 600  # na primeira página do arquivo o título vem depois do nome do órgão, do processo e do objeto
 LETRAS_DA_FOLHA_DE_ROSTO = 300
 LETRAS_DO_TIMBRE = 160
+LETRAS_DE_UMA_PAGINA_CHEIA = 8_000  # o arquivo que não é PDF vem todo numa página, e o título repetido lá embaixo é de outro documento
 FRACAO_DO_TIMBRE = 0.25
 MAXIMO_DO_TITULO = 160
 FRACAO_DE_MAIUSCULAS = 0.7
@@ -63,8 +64,9 @@ _NOME_DO_EDITAL = (r"(?:minuta (?:d[eo]s? )?)?(?:edital\b|aviso (?:de |da )?(?:d
                    r"(?:pregao|concorrencia|dispensa)(?: eletronic[oa])?$|preambulo\b|processo (?:licitatorio|administrativo|de (?:dispensa|compra|contratacao))\b.{0,30}\d")
 # Os papéis do processo que vêm soltos no arquivo, e os modelos que vêm como anexo
 _PAPEL_SOLTO = (r"minuta d[aeo]s? (?!edital)|mapa de (?:gerenciamento de )?risco|relacao de itens|recibo de|parecer\b|despacho$|documento de (?:formalizacao|oficializacao)|"
-                r"termo de (?:ciencia|recebimento|compromisso|vistoria|designacao|ratificacao|homologacao|adesao)|autorizacao d|errata\b")
-_PAPEL = _PAPEL_SOLTO + r"|modelo d|declarac|proposta (?:comercial|de prec)|procuracao|carta de|planilha|matriz de|cronograma|memorial descritivo"
+                r"termo de (?:ciencia|recebimento|compromisso|vistoria|designacao|ratificacao|homologacao|adesao)|autorizacao d|errata\b|nota tecnica\b|preco medio|"
+                r"(?:mapa|quadro) comparativo|orcamento de venda|cotacao de precos?\b")
+_PAPEL = _PAPEL_SOLTO + r"|modelo d|declarac|proposta (?:comercial|de prec)|procuracao|carta de|planilha|matriz de (?:gerenciamento de )?(?:risco|aloca|responsab)|cronograma|memorial descritivo"
 _NOMES = tuple((tipo, re.compile(f"^(?:{padrao})")) for tipo, padrao in (
     (ESTUDO_TECNICO, _NOME_DO_ESTUDO), (TERMO_DE_REFERENCIA, _NOME_DO_TERMO), (ATA_DE_REGISTRO_DE_PRECOS, _NOME_DA_ATA), (MINUTA_DE_CONTRATO, _NOME_DO_CONTRATO),
     (ANEXO, _PAPEL), (EDITAL, _NOME_DO_EDITAL)))
@@ -84,7 +86,10 @@ _TITULO_DE_TIPO = re.compile(r"^(?:anexo|apendice|apenso)\b|^(?:termo de referen
 # ---------- as linhas
 
 _QUEBRA_DA_LINHA_COMPRIDA = re.compile(r"\s(?=(?:ANEXO\s+[IVXL\d]+\b|AP[EÊ]NDICE\b|APENSO\b|MINUTA D|TERMO DE REFER[EÊ]NCIA\b|ESTUDO T[EÉ]CNICO PRELIMINAR\b|EDITAL D|AVISO D|"
-                                       r"PREG[AÃ]O ELETR|\d{1,2}(?:\.\d{1,3}){0,3}\s*[.)–-]?\s+[A-ZÀ-Ý]))")
+                                       r"PREG[AÃ]O ELETR|\d{1,2}(?:\.\d{1,3}){0,3}\s*[.)–-]?\s+[A-ZÀ-Ý]))|"
+                                       # as palavras vêm coladas: "SETOR ADMINISTRATIVOTERMO DE REFERÊNCIACONTRATAÇÃO DE EMPRESA"
+                                       r"(?<=[A-ZÀ-Ý])(?=(?:TERMO DE REFER[EÊ]NCIA|ESTUDO T[EÉ]CNICO PRELIMINAR)(?:[A-ZÀ-Ý]|\s*$))|(?<=TERMO DE REFER[EÊ]NCIA)(?=[A-ZÀ-Ý]{3})|"
+                                       r"(?<=ESTUDO T[EÉ]CNICO PRELIMINAR)(?=[A-ZÀ-Ý]{3})")
 _PREFIXO_DE_PAGINA = re.compile(r"^p[aá]gina\s*\d+\s*(?:de\s*\d+)?\s*", re.IGNORECASE)
 _DIGITOS = re.compile(r"\d+")
 # O que o alto da página traz antes do título: o órgão, a secretaria, o endereço e as marcas do formulário
@@ -92,12 +97,15 @@ _TIMBRE = re.compile(r"^\W*(?:(?:prefeitura|municipio|camara|governo|estado|secr
                      r"gabinete|fundo|fundacao|autarquia|ministerio|universidade|instituto|unidade|folha|pagina|pag\b|fls?\b|completo|simplificado|www|https?|rua|avenida|praca|fone|"
                      r"telefone|tel|cep|e-?mail|cnpj|servico publico|poder|republica|tribunal|processo n|proc\b|uasg)\b|av\.|\d+\s*(?:/|de)\s*\d+$)")
 _FORMULARIO = re.compile(r"\bunidade (?:solicitante|requisitante)\b|\bidentificacao d[oa] (?:termo|estudo|area)\b|^(?:tr|etp|dfd) n")
+_NUMERO_DO_FORMULARIO = re.compile(r"^(?:tr|etp|dfd) n")
 LINHAS_DO_FORMULARIO = 12
 _ASSINATURA = re.compile(r"matr[ií]?cula|\bmat\b\.?:?|secretari[oa]\b|ordenador|assinad[oa]|assinatura|prefeit[oa] municipal|presidente|diretor|superintendente|pregoeir|"
                          r"agente de contratacao|__/__|_{8,}|\bde 20\d\d\.?$|^data\b|autoridade competente|gestor|fiscal|engenheir|crea\b|servidor|equipe de")
 # As últimas linhas de um documento, quando sobram no alto da página seguinte: a aprovação, a assinatura, a data e o resto de uma tabela
 _ULTIMAS_LINHAS = re.compile(r"^(?:[2-9]|[1-9]\d)\s*[.–-]\s*(?!anexo)[a-z]|\bmatricula\b|\bordenador|^data\s*:|^\W*(?:sub)?secretari[oa] (?:municipal|d[eoa])\b|procurador|"
-                             r"\bcomissao de\b|\blote \d|\bquantidade\b|\bunitario\b|_{8,}|__/__")
+                             r"\bcomissao de\b|\blote \d|_{8,}|__/__")
+_CABECA_DA_TABELA = re.compile(r"\b(?:item|itens|descricao|quant\w*|qtd\w*|unidade|unid|medida|valor|codigo|catmat|especificacao|marca)\b")
+_RISCO = re.compile(r"[_\-\s]{8,}")
 _DEIXAM_A_FRASE_ABERTA = frozenset(
     "de do da dos das o a os as com ao aos no na nos nas pelo pela conforme segundo neste nesse deste desse este esse e ou em por para seu sua um uma que se nesta nessa desta dessa "
     "esta essa constante constantes presente referido item itens".split())
@@ -112,12 +120,14 @@ _PALAVRA = re.compile(r"[a-z]{4,}")
 _SECAO = re.compile(r"^\W{0,2}(\d{1,2})((?:\s?[.,]\s?\d{1,3}){0,4})\s*[.)°º–\u2014:-]*\s*[-–]?\s*(?=[A-ZÀ-Ý“\"(])")
 _SECAO_SIMPLES = re.compile(r"^\W{0,2}\d{1,2}\s*[.)–\u2014:-]|^\W{0,2}\d{1,2}\s+[A-ZÀ-Ý]{3}")
 _SEM_PONTO = re.compile(r"^\W{0,2}\d{1,2}\s+[A-ZÀ-Ý]")                                           # pode ser o número da página colado ao texto
-_LINHA_DE_TABELA = re.compile(r"^\W{0,2}\d{1,2}\s*[-–.]?\s*(?:cota|lote|item|un|und|unid|unidades?|pc|pct|cx|kg|m2|m3|m|hora|horas|h|mes|meses|diaria|litros?|serv|sv|par|jogo|kit|rolo|"
-                              r"frasco|sim|nao|r\$)\b")
+_LINHA_DE_TABELA = re.compile(r"^\W{0,2}\d{1,2}(?:[.,]\d{1,3})?\s*[-–.]?\s*(?:cota|lote|item|un|und|unid|unidades?|pc|pct|pacotes?|cx|caixas?|kg|quilo(?:grama)?s?|gramas?|ml|mililitros?|"
+                              r"m2|m3|m|metros?|hora|horas|h|mes|meses|diaria|litros?|serv|sv|par|jogo|kit|rolo|frascos?|sim|nao|r\$)\b")
 # Por onde um termo, um estudo ou um edital começa. A planilha e a lista de especificações também começam do 1, mas não por aí
 _ABERTURA = re.compile(r"^\W{0,2}\d{1,2}(?:\s?[.,]\s?\d{1,2})?\s*[.)°º–\u2014:-]*\s*[-–]?\s*(?:d[aeo]s? )?(?:objet|condicoes gerais|introducao|identificacao|informacoes|definic|"
                        r"descricao d[aeo] (?:necessidade|objeto|problema|solucao)|descricao sucinta|justificativa|disposicoes|preambulo|necessidade|apresentacao|finalidade|area requisitante|"
                        r"unidade (?:requisitante|solicitante)|orgao|setor requisitante|dados|fundamentacao|especificac|clausula primeira|generalidades)")
+
+_HABILITACAO_JURIDICA = re.compile(r"^(?:1\s*[.)–-]?\s*)?habilitacao juridica\s*:?$")
 
 
 @dataclass(slots=True)
@@ -269,26 +279,31 @@ class Leitura:
         self._fora_do_logotipo = [False] * len(self.linhas)
         self.letras_da_pagina: dict[int, int] = {}
         for pagina, inicio in self.inicio.items():
-            letras, no_total, formulario, ultimas, ha_texto = 0, 0, -1, False, False
+            letras, no_total, formulario, ultimas, ha_texto, risco = 0, 0, -1, False, False, False
             for k in range(inicio, self.fim[pagina]):
                 self.letras_acima[k], self._formulario_acima[k], self._ultimas_acima[k], self._ha_texto_acima[k] = letras, formulario, ultimas, ha_texto
                 dobrada = self.dobradas[k]
                 if _FORMULARIO.search(dobrada):
                     formulario = k
-                if not self.do_timbre[k]:
+                if _RISCO.fullmatch(dobrada):
+                    risco = True               # sozinho ele enfeita o timbre, e com um nome embaixo é assinatura
+                elif not self.do_timbre[k]:
                     ha_texto = True
                     no_total += len(self.linhas[k])
-                    ultimas = ultimas or bool(_ULTIMAS_LINHAS.search(dobrada))
+                    ultimas = ultimas or risco or bool(_ULTIMAS_LINHAS.search(dobrada))
                     self._fora_do_logotipo[k] = bool(self.secoes[k]) or len(dobrada) > 100 or not all(palavra in self._do_logotipo for palavra in _PALAVRA.findall(dobrada))
                     if self._fora_do_logotipo[k]:
                         letras += len(self.linhas[k])
             self.letras_da_pagina[pagina] = no_total
 
+    def se_repete(self, k: int) -> bool:
+        """A linha está em muitas páginas, mas não em tantas que o arquivo inteiro a tenha como cabeçalho: é o timbre ou o rodapé de um dos documentos."""
+        return self._paginas_da_linha[_sem_numeros(self.dobradas[k])] >= max(2, FRACAO_DO_TIMBRE * self.numero_de_paginas)
+
     def esta_assinado(self, de: int, ate: int) -> bool:
         """Entre as linhas de `de` até antes de `ate` há duas ou mais com cara de assinatura: a matrícula, o cargo, a data, o traço. O nome da secretaria no timbre de um arquivo
         curto, em que a linha repetida ainda não é cabeçalho, não é assinatura."""
-        do_timbre = max(2, FRACAO_DO_TIMBRE * self.numero_de_paginas)
-        return sum(bool(_ASSINATURA.search(self.dobradas[k])) and self._paginas_da_linha[_sem_numeros(self.dobradas[k])] < do_timbre for k in range(de, ate)) >= 2
+        return sum(bool(_ASSINATURA.search(self.dobradas[k])) and not self.se_repete(k) for k in range(de, ate)) >= 2
 
     def letras_entre(self, de: int, ate: int) -> int:
         """As letras das linhas de `de` até antes de `ate`, sem o timbre."""
@@ -323,11 +338,19 @@ class Leitura:
             q -= 1
         return (self.linhas[q], self.pagina_de[q] == self.pagina_de[k]) if q >= 0 else ("", False)
 
+    def tem_formulario_acima(self, k: int) -> bool:
+        return self._formulario_acima[k] >= 0
+
     def no_alto(self, k: int) -> bool:
         """A linha está no alto da página: acima dela só há o timbre, ou o cabeçalho do formulário do próprio documento."""
         if 0 <= k - self._formulario_acima[k] <= LINHAS_DO_FORMULARIO and self._formulario_acima[k] >= 0:
             return True
         return self.letras_acima[k] <= (LETRAS_DO_ALTO if self.pagina_de[k] else LETRAS_DO_ALTO_DA_PRIMEIRA)
+
+    def na_tabela_de_itens(self, k: int) -> bool:
+        """Acima da linha, na mesma página, está a cabeça de uma tabela de itens ("Item", "Descrição", "Quantidade"): o nome de papel ali é o nome do item."""
+        palavras = {palavra for q in range(self.inicio[self.pagina_de[k]], k) for palavra in _CABECA_DA_TABELA.findall(self.dobradas[q])}
+        return len(palavras) >= 3 and not palavras.isdisjoint(("item", "itens"))
 
     def abre_na_secao_1(self, k: int, linhas: int = 4) -> bool:
         """Logo abaixo da linha vem a seção 1 de um documento."""
@@ -347,7 +370,8 @@ class Leitura:
         if self.letras_da_pagina[pagina] <= LETRAS_DA_FOLHA_DE_ROSTO and k >= self.fim[pagina] - 3 and all(
                 not self.secoes[q] and fracao_de_maiusculas(self.linhas[q]) >= 0.8 for q in range(inicio, k) if self._fora_do_logotipo[q]):
             return False           # a folha de rosto com o nome do anexo acima do numeral
-        ultima = self.linhas[inicio - 1].rstrip(" ,") if inicio else ""
+        antes = next((q for q in range(inicio - 1, -1, -1) if not self.se_repete(q)), None)       # a última linha da página anterior, fora o rodapé
+        ultima = self.linhas[antes].rstrip(" ,") if antes is not None else ""
         return (self.letras_acima[k] > LETRAS_DO_ALTO or self._ultimas_acima[k]
                 or _deixa_a_frase_aberta(ultima) and len(ultima.split()[-1]) > 1)       # "Secretária de" / "Defesa Social"
 
@@ -384,7 +408,7 @@ def _linhas_de_anexo(leitura: Leitura) -> dict[int, tuple[re.Match[str], int]]:
     """As linhas que começam por anexo, apêndice ou apenso, com quantas linhas o título usa ("ANEXO I DO" e, embaixo, "TERMO DE REFERÊNCIA - DESIGNAÇÃO")."""
     achadas = {}
     for k, dobrada in enumerate(leitura.dobradas):
-        if not dobrada.startswith(_COMECO_DE_ANEXO):
+        if not dobrada.startswith(_COMECO_DE_ANEXO) or _CABECALHO_DE_LISTA.match(dobrada):
             continue
         usa = 1
         if _ANEXO_PARTIDO.match(dobrada) and k + 1 < leitura.fim[leitura.pagina_de[k]]:
@@ -396,8 +420,9 @@ def _linhas_de_anexo(leitura: Leitura) -> dict[int, tuple[re.Match[str], int]]:
 
 
 def _listas_de_anexos(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], int]]) -> tuple[set[int], dict[int, int]]:
-    """As linhas que são item da lista de anexos do edital, e não título. A lista tem dois numerais em linhas vizinhas, ou vem depois de "ANEXOS:", ou continua a da
-    página anterior. O último anexo da fila é título quando tem a seção 1 ou o corpo dele logo abaixo: a borda dele fica no alto da fila, e `muda` diz qual é."""
+    """As linhas que são da lista de anexos do edital, e não título. A lista tem dois numerais em linhas vizinhas, ou vem depois de "ANEXOS:", ou continua a da
+    página anterior. O último anexo da fila é título quando tem a seção 1 ou o corpo dele logo abaixo: a borda dele fica no alto da fila, e `muda` diz qual é.
+    Na lista que continua a da página anterior, a seção 1 logo abaixo é do próprio edital."""
     na_lista: set[int] = set()
     muda: dict[int, int] = {}
     parou_em: dict[int, int] = {}          # página -> o último numeral da lista que chega ao pé dela
@@ -409,7 +434,7 @@ def _listas_de_anexos(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], 
         fim = leitura.fim[pagina]
         filas: list[list[int]] = []
         for k in por_pagina.get(pagina, []):
-            if filas and sum(not leitura.do_timbre[q] for q in range(filas[-1][-1] + 1, k)) <= 2:
+            if filas and sum(not leitura.do_timbre[q] and bool(_PALAVRA.search(leitura.dobradas[q])) for q in range(filas[-1][-1] + 1, k)) <= 2:
                 filas[-1].append(k)
             else:
                 filas.append([k])
@@ -423,14 +448,16 @@ def _listas_de_anexos(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], 
             if not (varios or anunciada or continua):
                 continue
             abre = leitura.abre_na_secao_1(ultima)
-            tem_corpo = (len(achadas[ultima][0]["nome"]) >= 4 and sum(len(l) for l in leitura.linhas[ultima + 1:fim]) > LETRAS_DA_FOLHA_DE_ROSTO
+            tem_corpo = (any(len(nome) >= 4 for nome in (achadas[ultima][0]["nome"], *leitura.linhas[ultima + 1:min(fim, ultima + 2)])) and sum(len(l) for l in leitura.linhas[ultima + 1:fim]) > LETRAS_DA_FOLHA_DE_ROSTO
                          and not leitura.numeracao_continua(ultima))
-            if abre or tem_corpo and leitura.no_alto(primeira) and not anunciada and not continua:
-                na_lista.update(fila[:-1])
-                if not abre and len(fila) > 1 and leitura.no_alto(primeira):
+            fecha_a_lista = varios and leitura.linhas[ultima].endswith((".", ";"))      # "ANEXO X – MINUTA DE CONTRATO E SEUS ANEXOS." é o último item, mesmo com um "1." logo abaixo
+            dirigido = any(_DESTINATARIO.match(linha) for linha in leitura.linhas[ultima + 1:min(fim, ultima + 4)])      # o modelo de proposta começa por "À Prefeitura"
+            if abre and not continua and not fecha_a_lista or dirigido or tem_corpo and leitura.no_alto(primeira) and not anunciada and not continua:
+                na_lista.update(range(primeira, ultima))
+                if not abre and not dirigido and len(fila) > 1 and leitura.no_alto(primeira):
                     muda[ultima] = primeira
             else:
-                na_lista.update(fila)
+                na_lista.update(range(primeira, ultima + 1 + (2 if len(achadas[ultima][0]["nome"].strip()) < 4 else 0)))
         ultima_linha = leitura.dobradas[fim - 1]
         if filas and filas[-1][-1] in na_lista and sum(not leitura.do_timbre[q] for q in range(filas[-1][-1] + 1, fim)) <= 3:
             parou_em[pagina] = _valor_do_numeral(achadas[filas[-1][-1]][0]["num"])
@@ -454,9 +481,8 @@ def _nome_nas_linhas_de_baixo(leitura: Leitura, k: int, usa: int) -> tuple[str |
     return None, titulo
 
 
-def _titulos_de_anexo(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], int]]) -> dict[int, Borda]:
+def _titulos_de_anexo(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], int]], na_lista: set[int], muda: dict[int, int]) -> dict[int, Borda]:
     """As linhas de anexo que são título, já como borda. Ficam de fora o item da lista, a citação e o fim de uma frase."""
-    na_lista, muda = _listas_de_anexos(leitura, achadas)
     titulos: dict[int, Borda] = {}
     for k, (casou, usa) in achadas.items():
         linha, nome = leitura.linhas[k], casou["nome"].strip()
@@ -464,9 +490,9 @@ def _titulos_de_anexo(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], 
             continue
         titulo = linha if usa == 1 else f"{linha} {leitura.linhas[k + 1]}"
         dono, tipo = _tipo_do_dono(casou["dono"]), None
-        if len(nome) >= 4:
+        if len(nome) >= 4 and _tipo_do_nome(nome) != EDITAL:
             tipo = _tipo_do_nome(nome)
-        else:
+        else:                      # "ANEXO VI" ou "ANEXO VI - CONCORRÊNCIA ELETRÔNICA Nº 1/2025", e o nome do documento embaixo
             tipo, resto = _nome_nas_linhas_de_baixo(leitura, k, usa)
             titulo += resto
             if tipo is None and dono and usa == 1 and _ANEXO_DO_PROPRIO.search(leitura.dobradas[k][:casou.start("dono")]):
@@ -502,6 +528,8 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
     """A borda que o nome de um documento sozinho na linha abre ("TERMO DE REFERÊNCIA", "MINUTA DO CONTRATO", "PREGÃO ELETRÔNICO Nº 8/2026"), ou o nome do arquivo que o
     juntador de PDF deixou, ou a quem o modelo de proposta é dirigido."""
     linha, dobrada, pagina = leitura.linhas[k], leitura.dobradas[k], leitura.pagina_de[k]
+    if _NUMERO_DO_FORMULARIO.match(dobrada) and leitura.tem_formulario_acima(k):
+        return None
     na_pagina = k - leitura.inicio[pagina]
     no_alto = na_pagina <= 40 and leitura.no_alto(k)
     if na_pagina < 2 and _NOME_DE_ARQUIVO.match(linha):
@@ -519,7 +547,7 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
             depois_do_timbre = bool(_TIMBRE.match(dobra(casou["antes"])))      # "Estado de Minas Gerais TERMO DE REFERÊNCIA"
     if tipo is None and no_alto and len(linha) <= 90 and _DESTINATARIO.match(linha):
         return Borda(pagina, k, 3.0, ANEXO, linha, "destinatário", True)
-    if tipo is None or linha.endswith((",", ";")):
+    if tipo is None or linha.endswith((",", ";")) or tipo == ANEXO and leitura.na_tabela_de_itens(k):
         return None
     maiusculas = fracao_de_maiusculas(linha)
     if not (maiusculas >= 0.75 or colado or len(linha.split()) <= 12 and linha[:1].isupper() and not linha.endswith(".")):
@@ -534,7 +562,7 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
     elif colado:
         forca = 5.0 if depois_do_timbre else 3.0
     elif maiusculas < 0.75:
-        forca = 2.0
+        forca = 4.0 if dobrada.startswith("minuta") else 2.0      # "Termo de Referência" em minúsculas pode ser o cabeçalho, e "Minuta da Ata de Registro de Preços" é o título
     else:
         forca = 4.0 if tipo == ANEXO and not _E_PAPEL_SOLTO.match(dobrada) else 5.0
     if tipo == EDITAL and any(q in titulos_de_anexo for q in range(max(leitura.inicio[pagina], k - 4), k)):
@@ -610,7 +638,14 @@ def _junta_as_vizinhas(leitura: Leitura, bordas: dict[int, Borda]) -> list[int]:
     for k in sorted(k for k, borda in bordas.items() if borda.forca > 0):
         borda = bordas[k]
         acima = bordas[ficaram[-1]] if ficaram and bordas[ficaram[-1]].pagina == borda.pagina else None
-        if acima and acima.no_alto and acima.tipo in COM_ASSUNTOS and borda.tipo == acima.tipo and not (borda.sinal == "anexo" and borda.forca > acima.forca):
+        if (acima and acima.sinal == borda.sinal == "anexo" and acima.numeral and borda.numeral and _valor_do_numeral(acima.numeral) != _valor_do_numeral(borda.numeral) and acima.dono is None and borda.dono is None
+                and acima.linha == ficaram[-1] and leitura.letras_entre(acima.linha + 1, k) <= 260):
+            acima.tipo, acima.titulo, acima.numeral = borda.tipo, borda.titulo, borda.numeral      # "ANEXO III - ESTUDO TÉCNICO (documento nº tal)", e em seguida o anexo IV: o III só foi citado
+            acima.na_secao_1, acima.forca = acima.na_secao_1 or borda.na_secao_1, max(acima.forca, borda.forca)
+            del bordas[k]
+            continue
+        if (acima and acima.no_alto and acima.tipo in COM_ASSUNTOS and borda.tipo == acima.tipo and not (borda.sinal == "anexo" and borda.forca > acima.forca)
+                and leitura.letras_entre(acima.linha + 1, k) <= LETRAS_DE_UMA_PAGINA_CHEIA):
             del bordas[k]          # o mesmo título repetido no corpo da página
             acima.na_secao_1 = acima.na_secao_1 or borda.na_secao_1
             acima.forca = max(acima.forca, borda.forca)
@@ -646,6 +681,20 @@ def _junta_o_formulario(leitura: Leitura, bordas: dict[int, Borda], ficaram: lis
             titulo.na_secao_1, titulo.forca = True, max(titulo.forca, secao_1.forca)
 
 
+def _sobe_ao_rotulo(leitura: Leitura, k: int) -> int:
+    """A primeira linha do documento, quando o PDF devolve antes do título uma linha que já é dele: a quem o modelo é dirigido, o rótulo que acaba em dois-pontos ou a seção 1 (no anexo
+    da documentação ela é a "Habilitação jurídica", às vezes sem o número)."""
+    inicio = leitura.inicio[leitura.pagina_de[k]]
+    while k > inicio:
+        acima = leitura.linhas[k - 1]
+        rotulo = acima.endswith(":") and len(acima) <= 40 and fracao_de_maiusculas(acima) >= FRACAO_DE_MAIUSCULAS
+        if not (rotulo or _DESTINATARIO.match(acima) or _HABILITACAO_JURIDICA.match(leitura.dobradas[k - 1])
+                or leitura.secoes[k - 1] == (1,) and _ABERTURA.match(leitura.dobradas[k - 1])):
+            break
+        k -= 1
+    return k
+
+
 def _leva_ao_alto_da_pagina(leitura: Leitura, bordas: dict[int, Borda]) -> None:
     """A borda do título que está no alto da primeira página do arquivo, ou numa folha de rosto, é o alto da página. A que tem texto do documento anterior acima
     corta a página."""
@@ -653,7 +702,12 @@ def _leva_ao_alto_da_pagina(leitura: Leitura, bordas: dict[int, Borda]) -> None:
         borda = bordas[k]
         inicio = leitura.inicio[borda.pagina]
         borda.corta = leitura.sobra_do_anterior(k)
-        if k != inicio and (borda.no_alto if borda.pagina == 0 else not borda.corta and not borda.no_alto):
+        comeco = _sobe_ao_rotulo(leitura, k) if borda.corta else k
+        if comeco != k and comeco not in bordas:
+            del bordas[k]
+            borda.linha = comeco
+            bordas[comeco] = borda
+        elif k != inicio and (borda.no_alto if borda.pagina == 0 else not borda.corta and not borda.no_alto):
             del bordas[k]
             borda.linha, borda.no_alto, borda.corta = inicio, True, False
             if inicio not in bordas or bordas[inicio].forca < borda.forca:
@@ -661,24 +715,32 @@ def _leva_ao_alto_da_pagina(leitura: Leitura, bordas: dict[int, Borda]) -> None:
 
 
 def _titulo_no_pe_da_pagina(leitura: Leitura, bordas: dict[int, Borda]) -> None:
-    """O título que ficou no pé da página, sem o texto do documento depois dele. Quando a página seguinte abre com o mesmo título, o documento começa nela. Quando ela abre
-    na seção 1, as duas bordas são uma só, e fica a do título."""
-    for k in sorted(k for k, borda in bordas.items() if borda.forca > 0 and not borda.no_alto):
+    """O título que ficou no pé da página, sem o texto do documento depois dele. Quando a página seguinte abre na seção 1 ou num título do mesmo tipo, as duas bordas são uma
+    só, e fica a do pé: o título já é do documento novo."""
+    for k in sorted(k for k, borda in bordas.items() if borda.forca > 0 and (borda.corta or not borda.no_alto)):
         borda = bordas[k]
         seguinte = leitura.inicio.get(borda.pagina + 1)
         if seguinte is None or seguinte not in bordas or leitura.letras_entre(k + 1, leitura.fim[borda.pagina]) > LETRAS_DO_ALTO or (
-                leitura.letras_da_pagina[borda.pagina] <= LETRAS_DA_FOLHA_DE_ROSTO):
+                not borda.corta and leitura.letras_da_pagina[borda.pagina] <= LETRAS_DA_FOLHA_DE_ROSTO):
             continue
         outra = bordas[seguinte]
-        if outra.tipo is None and outra.na_secao_1:
-            borda.na_secao_1 = True
-            borda.forca += 1.5
+        if outra.tipo is None and outra.na_secao_1 or outra.tipo is not None and outra.tipo == borda.tipo and (borda.tipo != ANEXO or outra.numeral == borda.numeral):
+            borda.na_secao_1 = borda.na_secao_1 or outra.na_secao_1
+            borda.forca = max(borda.forca, outra.forca) + 1.5
             bordas[seguinte] = Borda(outra.pagina, seguinte)
-        elif outra.tipo is not None and outra.tipo == borda.tipo:
-            del bordas[k]
-            if outra.forca < borda.forca:
-                borda.pagina, borda.linha, borda.no_alto, borda.corta = outra.pagina, seguinte, True, False
-                bordas[seguinte] = borda
+
+
+def _so_o_primeiro_dos_repetidos(bordas: dict[int, Borda]) -> None:
+    """O mesmo título de anexo no alto das páginas seguintes é o cabeçalho dele: o anexo começa na primeira vez, mesmo que ela esteja no meio da página ("Anexo I - Manutenção dos
+    Extintores", com a tabela logo abaixo e em mais quatorze páginas)."""
+    do_alto = {borda.pagina: borda for borda in bordas.values() if borda.no_alto and borda.forca > 0 and borda.titulo}
+    for k in sorted(bordas):
+        borda, pagina = bordas[k], bordas[k].pagina + 1
+        while (borda.forca > 0 and borda.sinal == "anexo" and pagina in do_alto and do_alto[pagina].tipo == borda.tipo
+               and dobra(do_alto[pagina].titulo or "") == dobra(borda.titulo or "")):
+            borda.forca = max(borda.forca, do_alto[pagina].forca)
+            do_alto[pagina].forca = 0.0
+            pagina += 1
 
 
 def bordas_de(leitura: Leitura) -> list[Borda]:
@@ -686,10 +748,11 @@ def bordas_de(leitura: Leitura) -> list[Borda]:
     if not leitura.linhas:
         return []
     achadas = _linhas_de_anexo(leitura)
-    de_anexo = _titulos_de_anexo(leitura, achadas)
+    na_lista, muda = _listas_de_anexos(leitura, achadas)
+    de_anexo = _titulos_de_anexo(leitura, achadas, na_lista, muda)
     bordas = dict(de_anexo)
     for k in range(len(leitura.linhas)):
-        if k in achadas:
+        if k in achadas or k in na_lista:
             continue
         for borda in (_titulo_de_nome(leitura, k, de_anexo), _volta_ao_1(leitura, k)):
             if borda and (k not in bordas or borda.forca > bordas[k].forca):
@@ -698,5 +761,6 @@ def bordas_de(leitura: Leitura) -> list[Borda]:
     _junta_o_formulario(leitura, bordas, _junta_as_vizinhas(leitura, bordas))
     _leva_ao_alto_da_pagina(leitura, bordas)
     _titulo_no_pe_da_pagina(leitura, bordas)
+    _so_o_primeiro_dos_repetidos(bordas)
     bordas.setdefault(0, Borda(leitura.pagina_de[0], 0))
     return [bordas[k] for k in sorted(bordas)]
