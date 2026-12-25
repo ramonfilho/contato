@@ -19,7 +19,6 @@ from __future__ import annotations
 import bisect
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from contato.assuntos_do_documento import (ANEXO, ATA_DE_REGISTRO_DE_PRECOS, COM_ASSUNTOS, EDITAL, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, TERMO_DE_REFERENCIA,
@@ -34,6 +33,7 @@ LETRAS_DO_ALTO = 60               # o que pode haver acima do título para ele e
 LETRAS_DO_ALTO_DA_PRIMEIRA = 600  # na primeira página do arquivo o título vem depois do nome do órgão, do processo e do objeto
 LETRAS_DA_FOLHA_DE_ROSTO = 300
 LETRAS_DO_TIMBRE = 160
+FRACAO_DO_TIMBRE = 0.25
 LETRAS_DO_TITULO = 160
 FRACAO_DE_MAIUSCULAS = 0.7
 MAIOR_SECAO = 40                  # "44 PROCESSO DE DISPENSA" não é a seção 44
@@ -205,11 +205,6 @@ def _deixa_a_frase_aberta(linha: str) -> bool:
     return bool(palavras) and palavras[-1] in _DEIXAM_A_FRASE_ABERTA
 
 
-def assinaturas(linhas: Iterable[str]) -> int:
-    """Quantas das linhas têm cara de assinatura: a matrícula, o cargo, a data, o traço."""
-    return sum(bool(_ASSINATURA.search(dobra(linha))) for linha in linhas)
-
-
 class Leitura:
     """As linhas do arquivo em ordem de leitura, sem cabeçalho e rodapé, com o que as bordas e o corte perguntam delas."""
 
@@ -245,6 +240,7 @@ class Leitura:
         vezes = Counter(palavra for pagina, k in self.inicio.items()
                         for palavra in {w for d in self.dobradas[k:min(k + 6, self.fim[pagina])] for w in _PALAVRA.findall(d)})
         self._do_logotipo = {palavra for palavra, n in vezes.items() if n >= 3}
+        self._paginas_da_linha = Counter(chave for _, chave in {(pagina, _DIGITOS.sub("#", d)) for pagina, d in zip(self.pagina_de, self.dobradas, strict=True)})
 
     def _le_as_secoes(self) -> None:
         self.secoes = [_secao(linha, dobrada) for linha, dobrada in zip(self.linhas, self.dobradas, strict=True)]
@@ -284,6 +280,12 @@ class Leitura:
                         letras += len(self.linhas[k])
             self.letras_da_pagina[pagina] = no_total
 
+    def esta_assinado(self, de: int, ate: int) -> bool:
+        """Entre as linhas de `de` até antes de `ate` há duas ou mais com cara de assinatura: a matrícula, o cargo, a data, o traço. O nome da secretaria no timbre de um arquivo
+        curto, em que a linha repetida ainda não é cabeçalho, não é assinatura."""
+        do_timbre = max(2, FRACAO_DO_TIMBRE * self.numero_de_paginas)
+        return sum(bool(_ASSINATURA.search(self.dobradas[k])) and self._paginas_da_linha[_DIGITOS.sub("#", self.dobradas[k])] < do_timbre for k in range(de, ate)) >= 2
+
     def letras_entre(self, de: int, ate: int) -> int:
         """As letras das linhas de `de` até antes de `ate`, sem o timbre."""
         return sum(len(self.linhas[k]) for k in range(de, ate) if not self.do_timbre[k])
@@ -304,8 +306,10 @@ class Leitura:
         ultima, seguinte = antes[-1], depois[0]
         if len(antes) > 1 and ultima[0] == 1 and antes[-2][0] > 3:
             ultima = antes[-2]     # um "1." perdido no meio
-        if ultima[0] < 2 or seguinte <= ultima or seguinte[0] - ultima[0] > 2:
+        if ultima == (1,) or seguinte <= ultima or seguinte[0] - ultima[0] > 2:
             return False
+        if ultima[0] == 1:         # do 1.3 para o 1.4 ou para o 2
+            return not any(secao in ((1,), (1, 1)) for secao in depois[:4])
         return not any(secao[0] == 1 and len(secao) <= 2 for secao in depois[:4])
 
     def linha_anterior(self, k: int) -> tuple[str, bool]:
@@ -501,13 +505,14 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
         tipo = ESTUDO_TECNICO if re.search(r"\betp\b|estudo tecnico", nome) else TERMO_DE_REFERENCIA if re.search(r"\btr\b|termo de referencia|projeto basico", nome) else ANEXO
         return Borda(pagina, k, 6.0, tipo, linha[:LETRAS_DO_TITULO], "arquivo", leitura.no_alto(k))
     tipo = _tipo_do_nome(dobrada) if len(linha) <= LETRAS_DO_TITULO or linha.isupper() else None
-    colado = False
+    colado = depois_do_timbre = False
     if tipo is None and na_pagina < 6 and len(linha) <= 200:
         casou = next((c for c in (padrao.match(linha) for padrao in _TITULO_COLADO) if c), None)
         ultima = casou["antes"].split()[-1:] if casou else []
         if casou and not _ITEM_DE_LISTA.match(casou["antes"]) and not (ultima and (len(ultima[0]) > 1 or ultima[0].islower()) and dobra(ultima[0]) in _DEIXAM_A_FRASE_ABERTA):
             tipo = _tipo_do_nome(dobra(re.sub(r"^ANEXO\s+\S+\s*[-–\u2014:]\s*", "", casou["titulo"]))) or (ANEXO if casou["titulo"].startswith("ANEXO") else None)
             colado = True
+            depois_do_timbre = bool(_TIMBRE.match(dobra(casou["antes"])))      # "Estado de Minas Gerais TERMO DE REFERÊNCIA"
     if tipo is None and no_alto and len(linha) <= 90 and _DESTINATARIO.match(linha):
         return Borda(pagina, k, 3.0, ANEXO, linha, "destinatário", True)
     if tipo is None or linha.endswith((",", ";")):
@@ -523,7 +528,7 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
     elif not no_alto and (tipo in (ANEXO, EDITAL) or maiusculas < 0.75):
         forca = 0.0                # no meio da página, "DECLARAÇÃO" é nome de seção e "PREGÃO Nº" é citação
     elif colado:
-        forca = 3.0
+        forca = 5.0 if depois_do_timbre else 3.0
     elif maiusculas < 0.75:
         forca = 2.0
     else:
@@ -584,7 +589,7 @@ def _altos_de_pagina(leitura: Leitura, bordas: dict[int, Borda]) -> None:
         if not leitura.numeracao_continua(primeira):
             if conta and conta[0] == 1 and not (conta_antes and conta_antes[0] == 1):
                 forca, recontagem = 4.0, True
-            elif (titulo or ja_ha is not None and ja_ha.na_secao_1) and assinaturas(leitura.linhas[max(0, inicio - 8):inicio]) >= 2:
+            elif (titulo or ja_ha is not None and ja_ha.na_secao_1) and leitura.esta_assinado(max(0, inicio - 8), inicio):
                 forca = 2.5
         if ja_ha is not None:
             ja_ha.forca += forca

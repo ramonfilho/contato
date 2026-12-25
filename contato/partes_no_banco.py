@@ -10,7 +10,8 @@ separação antiga e a busca só vê a vigente. Cada linha guarda o md5 do texto
 diária (contato/depois_do_texto_novo.py) o pedido traz o md5 do texto novo: o documento sem partes ganha as partes, o documento
 cujas partes vieram de outro texto tem as partes refeitas e o documento cujas partes já vieram deste texto fica intacto. A
 separação que sai do lugar vai antes, inteira, para parte_do_documento_da_compra_substituida, na mesma transação. A busca
-recusa o usuário que não está no cadastro.
+recusa o usuário que não está no cadastro. O arquivo que não fala do objeto da compra é de outra compra, e as partes dele são guardadas como duvidosas: quem separa na nuvem
+não sabe o objeto, e o banco sabe (25/12/2026).
 A leitura diária não mexe no documento cujo texto não mudou, nem quando a regra muda. Quem leva a regra nova ao que já estava separado é
 `refazer` (24/12/2026): ela separa de novo, a partir do texto que o banco guarda, os documentos cujas partes vieram de uma versão mais velha,
 um lote por chamada, sem ir ao portal nem repetir a leitura de imagem.
@@ -121,6 +122,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any
         raise EntradaInvalida("o mesmo documento aparece duas vezes no lote")
     agora = db.agora_iso()
     total, gravados, intactos, refeitos = 0, 0, [], []
+    objeto = _objeto_da_compra(con, chave_compra)
     with db.escrever(con):
         for d in limpos:
             chave_do_documento = (chave_compra, d["sequencial"])
@@ -143,8 +145,22 @@ def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any
                     refeitos.append(d["sequencial"])
                 _guardar_a_antiga(con, chave_do_documento, agora, md5_gravado)
             gravados += 1
-            total += _por_no_lugar(con, chave_do_documento, d["partes"], d["versao"], agora, md5_gravado)
+            total += _por_no_lugar(con, chave_do_documento, _conferidas_com_o_objeto(con, chave_do_documento, d["partes"], objeto), d["versao"], agora, md5_gravado)
     return {"chave_compra": chave_compra, "documentos": gravados, "partes": total, "intactos": intactos, "refeitos": refeitos}
+
+
+def _objeto_da_compra(con: db.Conexao, chave_compra: str) -> str | None:
+    linha = con.execute("SELECT objeto FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone()
+    return linha["objeto"] if linha else None
+
+
+def _conferidas_com_o_objeto(con: db.Conexao, documento: tuple[str, int], partes: list[dict[str, Any]], objeto: str | None) -> list[dict[str, Any]]:
+    """As partes seguras de um arquivo que não fala do objeto da compra passam a duvidosas. O contrato assinado de fora (a busca em outros órgãos) fica como veio."""
+    if not objeto or not any(p["separacao"] == SEGURA and p["tipo"] != regra.CONTRATO for p in partes):
+        return partes
+    linha = con.execute("SELECT texto FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s", documento).fetchone()
+    motivo = regra.de_outra_compra(objeto, linha["texto"]) if linha and linha["texto"] else None
+    return partes if motivo is None else [{**p, "separacao": DUVIDOSA, "motivo": motivo} if p["separacao"] == SEGURA and p["tipo"] != regra.CONTRATO else p for p in partes]
 
 
 def _guardar_a_antiga(con: db.Conexao, documento: tuple[str, int], agora: str, md5_novo: str | None) -> None:
@@ -207,7 +223,7 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
         r["letras"] += int(k["letras"])
         try:
             novas = [_parte({**p.como_dicionario(), "texto": regra.texto_da_parte(linha["texto"], p)})
-                     for p in correcao_das_partes.separar_documento(*chave, linha["texto"], cortado=cortado)]
+                     for p in correcao_das_partes.separar_documento(*chave, linha["texto"], cortado=cortado, objeto=_objeto_da_compra(con, chave[0]))]
         except Exception as erro:  # noqa: BLE001 - um documento que falha não para os outros, e o nome dele vai para o log
             print(para_o_log(f"[partes] {chave[0]}/{chave[1]} ficou com a separacao antiga: {type(erro).__name__}"), file=sys.stderr, flush=True)
             novas = None
@@ -267,4 +283,4 @@ def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | N
     valem = parte_que_vale.as_que_valem(con, chave_compra)
     return {"chave_compra": chave_compra, "partes": [{
         **dict(l), "situacao": situacao_escrita(l["separacao"], l["motivo"]),
-        "vale": (l["sequencial_documento"], l["ordem"]) in valem if l["tipo"] in regra.ASSUNTOS else l["separacao"] == SEGURA} for l in linhas]}
+        "vale": (l["sequencial_documento"], l["ordem"]) in valem if l["tipo"] in regra.PRINCIPAIS else l["separacao"] == SEGURA} for l in linhas]}

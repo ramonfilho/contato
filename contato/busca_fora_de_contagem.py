@@ -232,7 +232,8 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
         texto = lido.texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]   # as partes saem do texto como o banco o guarda
         # o contrato é uma parte só, do arquivo inteiro: o portal já disse que o arquivo é o contrato, e a separação não procura contrato
         separadas = ([partes.Parte(partes.CONTRATO, 1, len(partes.paginas_do_texto(texto)), arquivo.get("titulo"), partes.SEGURA, None)]
-                     if contrato else correcao_das_partes.separar_documento(compra["chave_origem"], sequencial, texto, cortado=partes.parou_no_teto(texto, MAXIMO_DO_TEXTO)))
+                     if contrato else correcao_das_partes.separar_documento(compra["chave_origem"], sequencial, texto, cortado=partes.parou_no_teto(texto, MAXIMO_DO_TEXTO),
+                                                                               objeto=compra.get("objeto")))
         documentos.append({"sequencial_documento": sequencial, "versao_da_regra": partes.VERSAO_DA_REGRA, "partes": [
             {**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in separadas]})
     ctx.banco("partes_do_documento_da_compra.gravar", {"chave_compra": compra["chave_origem"], "documentos": documentos})

@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, replace
 from contato.assuntos_do_documento import (ANEXO, ATA_DE_REGISTRO_DE_PRECOS, COM_ASSUNTOS, EDITAL, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, NAO_IDENTIFICADA,
                                            TERMO_DE_REFERENCIA, TIPO_DO_ASSUNTO, TIPOS_DO_CORTE, assuntos_de, custos, dobra, fala_de_si_como_edital,
                                            objeto_no_arquivo, quantos_proprios)
-from contato.bordas_do_documento import LETRAS_DA_FOLHA_DE_ROSTO, Borda, Leitura, assinaturas, bordas_de, contadores_de_pagina
+from contato.bordas_do_documento import LETRAS_DA_FOLHA_DE_ROSTO, Borda, Leitura, bordas_de
 
 CONTRATO = "contrato"   # o contrato assinado de um órgão (a busca fora de Contagem, 19/12/2026). A separação nunca produz este tipo.
 TIPOS = (EDITAL, TERMO_DE_REFERENCIA, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, ATA_DE_REGISTRO_DE_PRECOS, CONTRATO, ANEXO, NAO_IDENTIFICADA)
@@ -206,58 +206,82 @@ def _corta(leitura: Leitura, bordas: list[Borda]) -> tuple[list[_Trecho], list[i
         i, q, achados, soma_de_letras = veio_de[j][t]
         trechos.append(_Trecho(TIPOS_DO_CORTE[t], i, j, achados, soma_de_letras))
         j, t = i, q
-    return trechos[::-1], letras
+    return _separa_as_copias(leitura, bordas, trechos[::-1]), letras
+
+
+_PALAVRA = re.compile(r"[a-z]{4,}")
+
+
+def _sao_copias(umas: set[str], outras: set[str]) -> bool:
+    return bool(umas) and len(umas.intersection(outras)) >= SEMELHANCA_DA_COPIA * len(umas.union(outras))
+
+
+def _separa_as_copias(leitura: Leitura, bordas: list[Borda], trechos: list[_Trecho]) -> list[_Trecho]:
+    """O mesmo documento duas vezes em seguida sai do corte como um só, porque os assuntos são os mesmos. Ele é partido onde a numeração volta ao 1 e o texto se repete."""
+    linhas = [borda.linha for borda in bordas] + [len(leitura.linhas)]
+
+    def texto(de: int, ate: int) -> str:
+        return " ".join(leitura.dobradas[linhas[de]:linhas[ate]])
+
+    prontos: list[_Trecho] = []
+    for trecho in trechos:
+        onde = next((q for q in range(trecho.de + 1, trecho.ate) if trecho.tipo in PRINCIPAIS and bordas[q].na_secao_1 and _sao_copias(
+            set(_PALAVRA.findall(texto(trecho.de, q))), set(_PALAVRA.findall(texto(q, trecho.ate))))), None)
+        if onde is None:
+            prontos.append(trecho)
+        else:
+            prontos.extend(_Trecho(trecho.tipo, de, ate, assuntos_de(texto(de, ate)), len(texto(de, ate))) for de, ate in ((trecho.de, onde), (onde, trecho.ate)))
+    return prontos
 
 
 # ---------- o que faz a parte duvidosa
 
-def _paginas_que_faltam_no_corpo(paginas: list[str], parte: Parte) -> list[int]:
-    """As páginas sem texto legível que tiram um pedaço do documento. A folha de rosto só com o título, a folha em branco do fim e a página de um anexo, depois das
-    assinaturas, não tiram."""
+def _paginas_que_faltam_no_corpo(paginas: list[str], leitura: Leitura, parte: Parte) -> list[int]:
+    """As páginas sem texto legível que tiram um pedaço do documento: depois delas a numeração das seções segue a de antes. A folha de rosto só com o título, a folha em branco do
+    fim e a página de um anexo, depois das assinaturas, não tiram."""
     primeira, ultima = parte.pagina_inicial, parte.pagina_final
     faltam = [n for n in range(primeira, ultima + 1) if _pagina_sem_texto(paginas[n - 1])]
     if ultima > primeira and faltam and faltam[0] == primeira and parte.titulo and parte.comeca_em is None:
         faltam = faltam[1:]
     if not faltam or faltam[0] == ultima > primeira:
         return []
-    leitura, onde = Leitura(paginas[primeira - 1:ultima]), faltam[0] - primeira
-    antes = [s for k, s in enumerate(leitura.secoes) if s and leitura.pagina_de[k] < onde]
-    depois = [s for k, s in enumerate(leitura.secoes) if s and leitura.pagina_de[k] > onde]
-    if antes and not depois and _tem_assinaturas(paginas[max(primeira, faltam[0] - 3) - 1:faltam[0] - 1]):
+    da_parte = [(leitura.pagina_de[k] + 1, secao) for k, secao in enumerate(leitura.secoes) if secao and primeira <= leitura.pagina_de[k] + 1 <= ultima]
+    antes, depois = [s for pagina, s in da_parte if pagina < faltam[0]], [s for pagina, s in da_parte if pagina > faltam[0]]
+    if antes and not depois and _esta_assinada(leitura, max(primeira, faltam[0] - 3), faltam[0] - 1):
         return []
     if not antes or not depois:
         return faltam
-    ate_ali = max(antes[-12:])
-    segue = sum(1 for a, b in zip(depois[:12], depois[1:12]) if ate_ali < a < b and b[0] - ate_ali[0] <= 3 and a[0] >= 2)
+    ate_ali, salto = max(antes[-12:]), 3 + 3 * len(faltam)       # em cada página que falta podem caber umas três seções
+    segue = sum(1 for a, b in zip(depois[:12], depois[1:12]) if ate_ali < a < b and b[0] - ate_ali[0] <= salto and a[0] >= 2)
     return faltam if segue >= 2 else []
 
 
-def _tem_assinaturas(paginas: list[str]) -> bool:
-    return assinaturas(linha for pagina in paginas for linha in pagina.split("\n")) >= 2
+def _esta_assinada(leitura: Leitura, de: int, ate: int) -> bool:
+    """As páginas de `de` a `ate`, contadas de 1, trazem as assinaturas."""
+    linhas = [k for pagina in range(de - 1, ate) if pagina in leitura.inicio for k in (leitura.inicio[pagina], leitura.fim[pagina])]
+    return bool(linhas) and leitura.esta_assinado(linhas[0], linhas[-1])
 
 
-def _acaba_antes(paginas: list[str], parte: Parte) -> str | None:
+def _acaba_antes(leitura: Leitura, parte: Parte) -> str | None:
     """O arquivo foi publicado pela metade: o contador da última página diz que faltam duas ou mais, e as assinaturas não chegaram."""
-    if parte.pagina_final != len(paginas):
+    if parte.pagina_final != leitura.numero_de_paginas:
         return None
-    contadores = contadores_de_pagina(paginas)
-    onde = next((i for i in range(parte.pagina_final - 1, parte.pagina_inicial - 2, -1) if contadores[i]), None)
+    onde = next((i for i in range(parte.pagina_final - 1, parte.pagina_inicial - 2, -1) if leitura.contadores[i]), None)
     if onde is None:
         return None
-    numero, total = contadores[onde][0] + parte.pagina_final - 1 - onde, contadores[onde][1]
-    if total - numero < 2 or _tem_assinaturas(paginas[max(parte.pagina_inicial, parte.pagina_final - 1) - 1:parte.pagina_final]):
+    numero, total = leitura.contadores[onde][0] + parte.pagina_final - 1 - onde, leitura.contadores[onde][1]
+    if total - numero < 2 or _esta_assinada(leitura, max(parte.pagina_inicial, parte.pagina_final - 1), parte.pagina_final):
         return None
     return f"o arquivo publicado acaba na página {numero} de {total}"
 
 
-def _duvida(paginas: list[str], bordas: list[Borda], trecho: _Trecho, parte: Parte, letras: list[int]) -> str | None:
+def _duvida(paginas: list[str], leitura: Leitura, bordas: list[Borda], trecho: _Trecho, parte: Parte, letras: list[int]) -> str | None:
     """Por que a parte não pode ser dada como segura, ou None."""
     borda, tipo = bordas[trecho.de], trecho.tipo
     if tipo == NAO_IDENTIFICADA:
-        return "nem o título nem os assuntos dizem que documento é"
+        ilegiveis = [n for n in range(parte.pagina_inicial, parte.pagina_final + 1) if _pagina_sem_texto(paginas[n - 1])]
+        return _sem_texto(ilegiveis) if ilegiveis else "nem o título nem os assuntos dizem que documento é"
     titulo_diz = borda.tipo == tipo
-    if tipo == ANEXO and not titulo_diz:
-        return "o trecho não tem título de anexo"
     if tipo in PRINCIPAIS:
         # as letras do documento até o primeiro anexo dele
         anexo = next((q for q in range(trecho.de + 1, trecho.ate) if bordas[q].sinal == "anexo" and bordas[q].forca >= 5 and bordas[q].tipo != tipo), trecho.ate)
@@ -272,13 +296,14 @@ def _duvida(paginas: list[str], bordas: list[Borda], trecho: _Trecho, parte: Par
         proprios = quantos_proprios(trecho.assuntos, tipo)
         if proprios < MINIMO_DE_ASSUNTOS[tipo] - (1 if titulo_diz else 0):
             return f"o texto trata de {proprios} dos assuntos de um documento deste tipo ({_NOMES[tipo]}), e isso é pouco"
-    faltam = _paginas_que_faltam_no_corpo(paginas, parte)
+    faltam = _paginas_que_faltam_no_corpo(paginas, leitura, parte)
     if faltam:
-        return f"{len(faltam)} página(s) sem texto legível (escaneada sem leitura ou fonte sem mapa de caracteres), a primeira é a {faltam[0]}"
-    return _acaba_antes(paginas, parte) if tipo in PRINCIPAIS else None
+        return _sem_texto(faltam)
+    return _acaba_antes(leitura, parte) if tipo in PRINCIPAIS else None
 
 
-_PALAVRA = re.compile(r"[a-z]{4,}")
+def _sem_texto(paginas: list[int]) -> str:
+    return f"{len(paginas)} página(s) sem texto legível (escaneada sem leitura ou fonte sem mapa de caracteres), a primeira é a {paginas[0]}"
 
 
 def _marca_as_copias(partes: list[Parte], texto: str) -> list[Parte]:
@@ -288,7 +313,7 @@ def _marca_as_copias(partes: list[Parte], texto: str) -> list[Parte]:
     for parte in partes:
         if parte.tipo in PRINCIPAIS and parte.separacao == SEGURA and sum(p.tipo == parte.tipo for p in partes) > 1:
             palavras = set(_PALAVRA.findall(dobra(texto_da_parte(texto, parte))))
-            igual = next((outra for outra, dela in vistas if outra.tipo == parte.tipo and len(palavras & dela) >= SEMELHANCA_DA_COPIA * len(palavras | dela)), None)
+            igual = next((outra for outra, dela in vistas if outra.tipo == parte.tipo and _sao_copias(palavras, dela)), None)
             vistas.append((parte, palavras))
             if igual:
                 parte = replace(parte, separacao=DUVIDOSA, motivo=f"é outra cópia da parte que começa na página {igual.pagina_inicial}")
@@ -321,9 +346,11 @@ def separar_em_partes(texto: str, *, cortado: bool = False) -> list[Parte]:
         inicial = borda.pagina + 1 if ordem else 1
         comeca_em, seguinte = partes[-1].acaba_em if partes else None, bordas[trecho.ate] if trecho.ate < len(bordas) else None
         divide = seguinte is not None and (seguinte.corta or seguinte.pagina + 1 == inicial)
+        if trecho.tipo == ANEXO and borda.tipo != ANEXO:
+            trecho.tipo = NAO_IDENTIFICADA     # sem título, o que não é edital, termo, estudo, contrato nem ata pode ser qualquer papel do processo
         parte = Parte(trecho.tipo, inicial, len(paginas) if seguinte is None else seguinte.pagina + 1 if divide else max(inicial, seguinte.pagina), borda.titulo, SEGURA, None,
                       comeca_em, leitura.lugares[seguinte.linha] if divide else None)
-        motivo = _duvida(paginas, bordas, trecho, parte, letras)
+        motivo = _duvida(paginas, leitura, bordas, trecho, parte, letras)
         if motivo is None and cortado and seguinte is None:
             motivo = "o texto do arquivo foi cortado no teto do banco, e o fim desta parte ficou de fora"
         partes.append(parte if motivo is None else replace(parte, separacao=DUVIDOSA, motivo=motivo))
@@ -338,16 +365,19 @@ def esta_inteiro(tipo: str, texto: str) -> bool:
     return quantos_proprios(assuntos_de(" ".join(leitura.dobradas)), tipo) >= ASSUNTOS_DE_UM_DOCUMENTO_INTEIRO[tipo] and (primeira is None or primeira[0] == 1)
 
 
-def confere_com_o_objeto(partes: list[Parte], objeto: str | None, texto: str) -> list[Parte]:
-    """O arquivo que não fala do objeto da compra é de outra compra, e nenhuma parte dele é segura. Ele fala quando um trecho curto traz mais de um terço das palavras raras do
-    objeto. Sem objeto, ou com um objeto só de palavras comuns, não há o que conferir."""
-    if not any(p.separacao == SEGURA for p in partes):
-        return partes
+def de_outra_compra(objeto: str | None, texto: str) -> str | None:
+    """O motivo da dúvida quando o arquivo não fala do objeto da compra, ou None. Ele fala quando um trecho curto traz mais de um terço das palavras raras do objeto. Sem
+    objeto, ou com um objeto só de palavras comuns, não há o que conferir."""
     juntas, raras = objeto_no_arquivo(objeto, texto)
-    if juntas * 3 > raras or not raras:
-        return partes
-    motivo = f"o arquivo parece ser de outra compra: traz {juntas} das {raras} palavras próprias do objeto desta"
-    return [replace(p, separacao=DUVIDOSA, motivo=motivo) if p.separacao == SEGURA else p for p in partes]
+    if not raras or juntas * 3 > raras:
+        return None
+    return f"o arquivo parece ser de outra compra: traz {juntas} das {raras} palavras próprias do objeto desta"
+
+
+def confere_com_o_objeto(partes: list[Parte], objeto: str | None, texto: str) -> list[Parte]:
+    """Nenhuma parte do arquivo de outra compra é segura."""
+    motivo = de_outra_compra(objeto, texto) if any(p.separacao == SEGURA for p in partes) else None
+    return partes if motivo is None else [replace(p, separacao=DUVIDOSA, motivo=motivo) if p.separacao == SEGURA else p for p in partes]
 
 
 def texto_da_parte(texto: str, parte: Parte) -> str:

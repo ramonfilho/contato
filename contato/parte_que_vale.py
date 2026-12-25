@@ -17,7 +17,7 @@ def as_que_valem(con: db.Conexao, chave_compra: str) -> set[tuple[int, int]]:
     o documento está inteiro. Quando nenhum está, vale a última. O texto só é lido quando há mais de uma."""
     por_tipo: dict[str, list[tuple[int, int]]] = {}
     for l in con.execute("SELECT tipo, sequencial_documento, ordem FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente AND separacao = %s "
-                         "AND tipo = ANY(%s) ORDER BY sequencial_documento, ordem", (chave_compra, regra.SEGURA, list(regra.ASSUNTOS))).fetchall():
+                         "AND tipo = ANY(%s) ORDER BY sequencial_documento, ordem", (chave_compra, regra.SEGURA, list(regra.PRINCIPAIS))).fetchall():
         por_tipo.setdefault(l["tipo"], []).append((int(l["sequencial_documento"]), int(l["ordem"])))
     valem = set()
     for tipo, lugares in por_tipo.items():

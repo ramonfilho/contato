@@ -8,8 +8,8 @@ volta na resposta e no log da rodada, e o texto continua guardado.
 Saída: {"passos": quantos rodaram, "falhas": [nome do passo e o tipo do erro]}.
 
 O passo de hoje (19/12/2026) é a separação do texto em partes, a mesma do PR 190 (contato/partes_do_documento_da_compra.py, a regra
-de VERSAO_DA_REGRA), com a correção conferida a olho dos documentos que têm uma (contato/correcao_das_partes.py, 24/12/2026). Ele separa o
-texto, monta o texto de cada parte e grava pela operação partes_do_documento_da_compra.gravar com
+de VERSAO_DA_REGRA), com a correção conferida a olho dos documentos que têm uma (contato/correcao_das_partes.py, 24/12/2026). O objeto da compra não chega
+aqui, e quem confere o arquivo com ele é o banco, na gravação. O passo separa o texto, monta o texto de cada parte e grava pela operação partes_do_documento_da_compra.gravar com
 o md5 do texto de que as partes saíram. O banco (contato/partes_no_banco.py, migração 0028) confere que esse md5 é o do texto
 gravado e decide: o documento sem partes ganha as partes, o documento cujas partes vieram de outro texto (por exemplo, a leitura de
 imagem trocou o texto por um melhor) tem as partes refeitas, com a separação antiga guardada inteira em
