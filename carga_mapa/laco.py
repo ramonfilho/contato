@@ -222,9 +222,11 @@ def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, curso
             subiu, ultimo = subiu or 0 < ultimo < registros, registros
             if fecha:
                 declarado = {"maior": maior, "ultimo": ultimo, "subiu": subiu}
-                ponto.update(declarado)
                 if anota:
                     anota(declarado)
+                ponto.update(declarado)
+                if mesmo_dia:  # e no ponto recebido, para quem tenta de novo com ele depois de uma queda
+                    cursor.update(declarado)
         elif numero <= na_lista:
             raise vazia(numero)
         return pagina
