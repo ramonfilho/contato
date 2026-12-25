@@ -10,7 +10,9 @@
   4. **Depois da publicação:** ela dá o toque assim que o terraform termina, e as conexões das cópias antigas saem na hora, em vez de ocupar metade do teto por
      minutos. Quem clicar entre a troca da função e o toque (uns 2 minutos no lote 18) ainda paga uma cópia nova.
   5. **Outras funções:** a busca nos outros órgãos tem o mesmo problema (4 s com cópia nova) e entra. Entrar, Início, Processos, Novo pedido e Fornecedores usam
-     a da página e a do banco.
+     a da página e a do banco. A aba Fornecedores espera também a do banco da captação, que entra com 4 cópias: 3 pessoas usam 3, e a quarta é a folga dos
+     leitores. Com cópia nova, a página levou 2,2 e 2,4 s nos 2 casos do registro, contra 0,1 a 0,2 s. O toque dela não abre conexão e fecha a que a cópia não
+     usa há 4 minutos, porque o teto daquele usuário é de 10 e os leitores e as cargas o dividem. A publicação toca de novo depois de trocar essa função, no fim.
   6. **Um pedido só:** o clique pede a página já com a lista (`lista=1`), e a espera com frase aparece na hora. Se a busca falha ou passa de 5 s, a página abre
      como antes, e o tela.js desconta o que a pessoa já esperou.
   7. **Índice das palavras:** a migração 0050 tira a fila do índice dos documentos, que era lida inteira a cada palavra do pedido.
@@ -20,8 +22,8 @@
      cópia acordada. Na cópia que nasce, abrir a conexão e ler as compras caiu de 60 para 22 ms.
   10. **Aviso:** nenhum agendamento novo. O relógio do toque já está na conferência das 12:10, e os 5 toques recusados pela AWS terminam em erro e acendem o
      alarme que a função já tem.
-- Custo a mais, por mês: US$ 0,65 pelas cópias e por quem as toca e uns US$ 0,17 pela memória maior no uso de rotina, menos US$ 0,29 porque o toque do
-  vetor segura a metade do tempo. Dá perto de US$ 0,53. A conta das cópias está em `custo_por_mes`, com teste.
+- Custo a mais, por mês: US$ 0,70 pelas cópias e por quem as toca e uns US$ 0,17 pela memória maior no uso de rotina, menos US$ 0,29 porque o toque do
+  vetor segura a metade do tempo. Dá perto de US$ 0,58. A conta das cópias está em `custo_por_mes`, com teste.
 - O que só acontece de vez em quando: perto de 1 página em cada 450 cai no 0,08 s em que as 5 cópias estão ocupadas com o toque e espera uma cópia nascer.
 - Está por cima do 403 (1a5e1c1), porque a numeração das migrações não aceita salto. `git diff 1a5e1c1` mostra só o que é deste pacote.
 - Nos arquivos que os dois pacotes mudam, são deste: em `contato/tela_do_piloto.py`, o toque, `_compras_parecidas`, o `molde` em `_processos` e o `lista=1` em

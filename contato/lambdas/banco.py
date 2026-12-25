@@ -239,6 +239,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 import uuid
 
 from contato import (
@@ -266,6 +267,7 @@ from contato import (
     registro,
     situacao,
     tce_mg,
+    toque,
 )
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 
@@ -297,7 +299,10 @@ _PADRAO_APAGA_VISAO = re.compile(r"^\s*DROP\s+VIEW\s+(?:IF\s+EXISTS\s+)?(\w+)", 
 _PADRAO_APAGA = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+)", re.IGNORECASE | re.MULTILINE)
 _PADRAO_RENOMEIA = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+RENAME\s+TO\s+(\w+)", re.IGNORECASE | re.MULTILINE)
 
+TOQUE = {"op": "toque"}      # o das cópias acordadas, de 5 em 5 minutos (contato/copias_do_sentido.py): a aba Fornecedores espera por esta função
+CONEXAO_PARADA_S = 240
 _conexao: db.Conexao | None = None
+_usada_em = 0.0
 
 
 def esperado() -> tuple[list[str], list[str]]:
@@ -634,7 +639,20 @@ def _descartar_se_quebrada() -> None:
         _conexao = None
 
 
+def _devolver_a_conexao_parada() -> dict:
+    """O toque só mantém a cópia acordada. Ele não abre conexão, e fecha a que esta cópia não usa há mais de CONEXAO_PARADA_S: o usuário deste banco tem teto de
+    10 (carga_mapa/permissoes.py), que os leitores e as cargas dividem. Sem toque, ela saía quando a AWS descartava a cópia, uns 8 minutos depois."""
+    global _conexao
+    if _conexao is not None and time.time() - _usada_em > CONEXAO_PARADA_S:
+        _conexao.close()
+        _conexao = None
+    return {}
+
+
 def handler(evento: object, contexto: object = None) -> dict:
+    global _usada_em
+    if toque.e_toque(evento, TOQUE):
+        return ok("toque", toque.segurar(evento, _devolver_a_conexao_parada))
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
         instancia = instancia_do_ambiente()
@@ -645,3 +663,5 @@ def handler(evento: object, contexto: object = None) -> dict:
         resposta = falha(op, erro)
         print(f"[contato-banco] {resposta['op']}: {resposta['erro']}", file=sys.stderr, flush=True)
         return resposta
+    finally:
+        _usada_em = time.time()
