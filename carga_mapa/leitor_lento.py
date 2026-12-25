@@ -251,6 +251,10 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
             resumo["parou_por"] = f"hora parada, das {opcoes.horas_paradas[0]} às {opcoes.horas_paradas[1]} de Brasília"
         return resumo["parou_por"] is None
 
+    def anota(declarado: dict) -> None:
+        if laco._anotar(estado, "cursor", declarado):
+            arm.gravar_json(armazem, CHAVE_DO_ESTADO, estado)
+
     if pode_seguir():
         cliente.pausa_s = float(estado.get("pausa_s") or PAUSA_S)
     while resumo["parou_por"] is None and proximo <= ate:
@@ -265,7 +269,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
         dia = proximo.strftime("%Y%m%d")
         try:
             lido = laco.ler_novos(cliente, pncp.ROTA_CONTRATOS, dia, 0, estado.get("cursor"), uf=cfg.uf,
-                                  paginas_max=falta, tem_tempo=tem_tempo, parcial=True, fecha=inicio.date())
+                                  paginas_max=falta, tem_tempo=tem_tempo, parcial=True, fecha=inicio.date(), anota=anota)
         except pncp.FonteFora as erro:  # a página falhou sem a leitura andar
             resumo["parou_por"] = str(erro)
             break

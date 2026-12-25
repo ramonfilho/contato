@@ -21,7 +21,7 @@ from carga_mapa import leitor_lento as lento  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import classificacao_do_contrato as classificacao  # noqa: E402
 from contato import db  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa, FonteQueAnda  # noqa: E402
+from tests.test_carga_mapa import Corte, FonteFalsa, FonteQueAnda  # noqa: E402
 from tests.test_contratos_pncp import contrato  # noqa: E402
 from tests.test_duvidas_da_classificacao import CHAVES, HORA, _linha, con, linha_do_modelo, pedir_ao_banco  # noqa: E402, F401
 
@@ -490,3 +490,22 @@ def test_a_duvida_do_contrato_antigo_fica_fora_do_modelo_forte_e_a_da_leitura_di
     assert (abertas["total"], abertas["esperam_o_modelo_forte"], abertas["antigas_fora_do_modelo_forte"]) == (0, 1, 1)
     assert abertas["duvidas"] == []  # o e-mail das dúvidas só leva o que o modelo forte leu
     assert _linha(con, CHAVES[0])["em_duvida"] == 1  # o contrato antigo continua em dúvida
+
+
+@pytest.mark.parametrize("modo", ["queda", "banco", "morte"])
+def test_a_rodada_cortada_guarda_a_subida_e_o_dia_e_relido(modo, tmp_path):
+    fonte = FonteFalsa([contrato(n, DIA_1) for n in range(2600)])  # 6 páginas de 500
+    corte = Corte(fonte, modo)
+    armazem, banco = corte.armazem(tmp_path), corte.recusa_no(BancoDoTeste())
+    periodo_curto(armazem, DIA_1)
+
+    def rodada(paginas: int = 20) -> dict:
+        return rodar(corte, armazem, banco, lento.Opcoes(ligado=True, paginas=paginas))[0]
+
+    rodada(2)  # para no meio da lista
+    assert not estado_de(armazem)["cursor"]["subiu"]
+    corte.roda(rodada)
+    assert estado_de(armazem)["cursor"]["subiu"] and estado_de(armazem)["cursor"]["maior"] == 2601
+    rodada()
+    assert estado_de(armazem)["abaixo"] == [] and estado_de(armazem)["terminou_em"]
+    assert len(banco.publicacoes) == 2601  # o dia foi relido do começo, com o contrato que entrou
