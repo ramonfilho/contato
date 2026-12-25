@@ -4,10 +4,11 @@ Entrada: a tela sobre o banco de teste e o Chromium do Playwright. Nada sai para
 própria tela, e o relógio da página é adiantado, para o teste não esperar 20 segundos.
 O que acontece: o teste segura ou derruba o pedido completo, o pedido só pelas palavras, ou os dois, e lê o que a página mostra.
 Saída: as 3 compras pelas palavras aos 20 s, a lista antiga com a frase do pedido dela, e nenhum aviso de erro.
-Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pulado."""
+Sem o Playwright ou sem o navegador instalado (é o caso da CI), o arquivo é pulado. Com CONTATO_TESTE_NAVEGADOR=webkit, roda no motor do Safari."""
 from __future__ import annotations
 
 import base64
+import os
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -20,15 +21,16 @@ from tests.test_tela_do_piloto import BASE, SEGREDO
 
 playwright = pytest.importorskip("playwright.sync_api")
 RAIZ = "https://tela.invalid"
+VARIAVEL_DO_NAVEGADOR = "CONTATO_TESTE_NAVEGADOR"      # chromium, webkit ou firefox
 
 
 @pytest.fixture
 def navegador():
     with playwright.sync_playwright() as p:
         try:
-            aberto = p.chromium.launch(headless=True)
+            aberto = getattr(p, os.environ.get(VARIAVEL_DO_NAVEGADOR, "chromium")).launch(headless=True)
         except playwright.Error as erro:
-            pytest.skip(f"sem o Chromium do Playwright: {str(erro)[:80]}")
+            pytest.skip(f"sem o navegador do Playwright: {str(erro)[:80]}")
         yield aberto
         aberto.close()
 
@@ -253,6 +255,7 @@ def test_o_enter_manda_a_marcada_e_nao_a_do_primeiro_cartao(com_escolha, compras
         com_escolha.pg.locator("#lista input:checked").focus()
     else:
         cartoes.nth(2 if caso == "clica_na_marcada" else 1).locator("label").click()
+        com_escolha.pg.locator("#lista input:checked").focus()      # no Safari o clique marca a opção sem pôr o foco nela
     com_escolha.pg.keyboard.press("Enter")
     playwright.expect(com_escolha.pg.locator("text=vai para")).to_be_visible()
     assert _ultima(com_escolha) == compras["cafe" if caso == "clica_em_outra" else "cha"]
@@ -519,6 +522,18 @@ def test_quando_nenhuma_tem_o_documento_a_pagina_diz(de_fora):
     de_fora.site.documentos = dict.fromkeys((A, B, C, D, E), False)
     de_fora.passar(3.5)
     assert [m for _, m, _ in _na_tela(de_fora)] == [False] * 3 and _aviso_da_lista(de_fora) == "Nenhuma destas compras tem termo de referência que sirva de modelo."
+
+
+@pytest.mark.parametrize("largura", [1366, 390, 320])
+def test_as_etiquetas_cabem_no_cartao_em_qualquer_largura(de_fora, largura):
+    """No celular, "Sem termo de referência que sirva de modelo" passava da borda do cartão e empurrava a página para o lado."""
+    de_fora.pg.set_viewport_size({"width": largura, "height": 800})
+    for documentos in ({}, {A: False, B: True}):
+        de_fora.site.documentos = documentos
+        de_fora.passar(3.5)
+        fora = de_fora.pg.evaluate("""() => [...document.querySelectorAll('.compra .br-tag')].filter(e => e.offsetParent).filter(e => {
+            const cartao = e.closest('.compra').getBoundingClientRect(), dela = e.getBoundingClientRect(); return dela.right > cartao.right || dela.left < cartao.left; }).map(e => e.innerText)""")
+        assert fora == [] and de_fora.pg.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 
 
 def test_sem_saber_a_etiqueta_de_espera_some_e_a_marca_fica(de_fora):
