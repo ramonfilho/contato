@@ -90,6 +90,7 @@ FRASES_DA_ESPERA = (
     (10, "Ainda procurando as compras mais parecidas com o seu pedido."),
     (15, "Só mais alguns segundos."),
 )
+LETRAS_DO_OBJETO = 300                   # do objeto de cada compra de fora, na conferência do documento dela
 TAMANHO_DO_NOME = 120                    # o de contato/juiz_da_base_de_leitura.py, que escreve o nome da coisa
 TAMANHO_DO_TEXTO = 500                   # cabe no formulário de 4.096 bytes mesmo todo acentuado
 TIPOS = {"estudo_tecnico": "Estudo técnico", "termo_de_referencia": "Termo de referência", "edital": "Edital"}
@@ -218,13 +219,15 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, nome:
         return {"situacao": "falhou", "compras": [], "reserva": [], "sugerida": None, "so_proximas": False}
 
 
-def adiantar_os_textos(funcao: str, chaves: list[str], tipo: str, reserva: list[str]) -> None:
+def adiantar_os_textos(funcao: str, compras: list[list[str]], tipo: str, reserva: list[list[str]]) -> None:
     """Pede à função dos outros órgãos que comece a baixar o documento das compras mostradas, na ordem dos cartões, enquanto a pessoa os lê
-    (Decisão 149, forma A), e o das de reserva só se nenhuma delas o tiver. A página não espera: se o pedido falhar, o texto da escolhida é baixado na hora."""
-    if not chaves:
+    (Decisão 149, forma A), e o das de reserva só se nenhuma delas o tiver. Cada compra vem como [chave, objeto], e o objeto barra o arquivo de outra compra
+    publicado por engano. A página não espera: se o pedido falhar, o texto da escolhida é baixado na hora."""
+    if not compras:
         return
     try:
-        nuvem.disparar(funcao, {"op": OP_ADIANTAR, "chaves": chaves, "reserva": reserva, "documento": tipo})
+        nuvem.disparar(funcao, {"op": OP_ADIANTAR, "chaves": [c[0] for c in compras], "reserva": [c[0] for c in reserva], "documento": tipo,
+                                "objetos": {c[0]: c[1] for c in [*compras, *reserva]}})
     except nuvem.NuvemErro as erro:
         print(para_o_log(f"[tela-do-piloto] adiantar os textos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
@@ -345,10 +348,10 @@ class _Pagina:
                 f'{_cartoes(lista, self.tipo, origem, self.marcada(lista))}<div class="acoes"><button class="br-button primary" type="submit">Continuar com a selecionada'
                 "</button></div></form>")
 
-    def conferencia(self, chaves: list[str], reserva: list[str], arruma: bool) -> str:
+    def conferencia(self, compras: list[list[str]], reserva: list[list[str]], arruma: bool) -> str:
         """O formulário escondido com que o tela.js pergunta, de tempos em tempos, quais das compras de fora têm o documento. `arruma` deixa a página pôr na
         frente e marcar a que tem, e só vale quando a marca é a sugestão do sistema, e nunca a escolha da pessoa."""
-        selo = selar(self.segredo, {"u": self.usuario_id, "t": self.tipo, "k": chaves, "r": reserva})
+        selo = selar(self.segredo, {"u": self.usuario_id, "t": self.tipo, "k": compras, "r": reserva})
         return (f'<form method="post" action="{_e(self.base)}{ROTA}" data-conferir{" data-arruma" if arruma else ""} hidden>'
                 f'{self.escondidos("conferir", lista=selo)}</form>')
 
@@ -377,11 +380,10 @@ class _Pagina:
         aviso, titulo = "", "Compras parecidas de outros órgãos"
         if achadas["so_proximas"]:
             aviso, titulo = _aviso("Também não encontramos compras parecidas em outros órgãos.", "As compras abaixo são só as mais próximas."), "As mais próximas em outros órgãos"
-        chaves, reserva = ([c["chave_compra"] for c in achadas[campo]] for campo in ("compras", "reserva"))
         return (f'<section id="de-fora" class="de-fora" aria-labelledby="h-fora">{aviso}<h2 id="h-fora" class="h-mini">{titulo}</h2>'
                 f'<p class="ajuda" role="status" data-aviso-da-lista data-subiu="{_e(SUBIU.format(self.documento))}" data-nenhuma="{_e(NENHUMA_TEM.format(self.documento))}" hidden></p>'
                 + self.formulario_da_lista(achadas, "outro_orgao", self.so_o_documento or motivo == "falta_o_documento")
-                + self.conferencia(chaves, reserva, self.a_marca_e_a_sugerida) + "</section>")
+                + self.conferencia(_para_conferir(achadas["compras"]), _para_conferir(achadas["reserva"]), self.a_marca_e_a_sugerida) + "</section>")
 
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         """A frase escondida diz a que pedido a lista responde. O tela.js a mostra quando uma busca nova não volta e esta lista continua na tela."""
@@ -424,7 +426,7 @@ class _Pagina:
         falta = "" if estado["tem_o_documento"] else f'<p class="ajuda">Ela não tem {_e(self.documento)}.</p>'
         fora = self.procura_de_fora("falta_o_documento", False) if falta and tem_de_fora else ""
         if e["origem"] == "outro_orgao" and tem_de_fora:      # quem escolheu antes de o sistema abrir o documento dela fica sabendo aqui
-            falta = f'<p class="documentos" data-documento="{_e(e["chave_compra"])}">{_do_documento(None, self.tipo)}</p>{self.conferencia([e["chave_compra"]], [], False)}'
+            falta = f'<p class="documentos" data-documento="{_e(e["chave_compra"])}">{_do_documento(None, self.tipo)}</p>{self.conferencia(_para_conferir([e]), [], False)}'
         return (f'{_aviso("Compra escolhida como modelo.")}<section class="bloco"><h2>{_e(_objeto(e))}</h2><p>{_e(e["orgao"])}</p>{falta}</section>'
                 f"{trocar}{fora}")
 
@@ -471,6 +473,10 @@ def _aviso(titulo: str, texto: str = "", classe: str = "info") -> str:
     ruim = classe == "danger"
     return (f'<div class="br-message {classe}" role="{"alert" if ruim else "status"}"><div class="icon">{icone("x" if ruim else "info")}</div>'
             f'<div class="content"><span class="message-title">{_e(titulo)}</span>{f"<span>{_e(texto)}</span>" if texto else ""}</div></div>')
+
+
+def _para_conferir(compras: list[dict[str, Any]]) -> list[list[str]]:
+    return [[c["chave_compra"], str(c.get("objeto") or "")[:LETRAS_DO_OBJETO]] for c in compras]
 
 
 def _objeto(c: dict[str, Any]) -> str:
@@ -581,8 +587,8 @@ def _conferir(tela: Any, campos: dict[str, str], usuario_id: int, segredo: str) 
     selo, funcao = abrir_selo(segredo, campos.get("lista", "")), os.environ.get(VARIAVEL_FUNCAO_DE_FORA, "")
     if not funcao or selo is None or selo.get("u") != usuario_id or not selo.get("k"):
         return tela._resposta(400, "{}", extra={"content-type": "application/json"})
-    tem = conferidas(funcao, [*selo["k"], *selo["r"]], selo["t"])
-    falta = any(k not in tem for k in selo["k"]) or (not any(tem.get(k) for k in selo["k"]) and any(k not in tem for k in selo["r"]))
+    tem = conferidas(funcao, [c[0] for c in [*selo["k"], *selo["r"]]], selo["t"])
+    falta = any(c[0] not in tem for c in selo["k"]) or (not any(tem.get(c[0]) for c in selo["k"]) and any(c[0] not in tem for c in selo["r"]))
     if falta and re.fullmatch(r"\d{1,3}", campos.get("vez", "")) and int(campos["vez"]) % 4 == 3:
         adiantar_os_textos(funcao, selo["k"], selo["t"], selo["r"])
     return tela._resposta(200, json.dumps(tem), extra={"content-type": "application/json"})
@@ -657,8 +663,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
         achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, campos.get("nome", "")[:TAMANHO_DO_NOME] or None)
-        adiantar_os_textos(funcao_de_fora, [c["chave_compra"] for c in achadas["compras"] if c["tem_o_documento"] is not False], pg.tipo,
-                           [c["chave_compra"] for c in achadas["reserva"]])
+        adiantar_os_textos(funcao_de_fora, _para_conferir([c for c in achadas["compras"] if c["tem_o_documento"] is not False]), pg.tipo, _para_conferir(achadas["reserva"]))
         pedaco = pg.pedaco_de_fora(motivo, achadas)
         # o tela.js pede só o pedaço. Sem JavaScript, a página inteira volta com ele.
         return tela._resposta(200, pedaco if campos.get("pedaco") == "1" else pg.inteira(pedaco))

@@ -563,7 +563,8 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     r = site.enviar(corpo, acao="de_fora", pedaco="1")
     assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
     pedaco = r["body"]
-    assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": _mostradas(pedaco), "reserva": [], "documento": EDITAL})]
+    assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": _mostradas(pedaco), "reserva": [], "documento": EDITAL,
+                                                   "objetos": {k: f"Aquisição de café de fora {n}" for n, k in enumerate(_mostradas(pedaco), 1)}})]
     assert pedaco.startswith('<section id="de-fora"') and len(_mostradas(pedaco)) == 3 and _marcada(pedaco) == [_mostradas(pedaco)[0]]
     assert "MUNICIPIO DE ITUIUTABA - Ituiutaba - MG" in pedaco and "Pregão eletrônico, registro de preços" in pedaco
     assert "https://pncp.gov.br/app/editais/20669834000100/2026/41" in pedaco
@@ -650,7 +651,8 @@ def test_o_cartao_de_fora_diz_a_relacao_e_se_tem_o_documento(compras, site, proc
                                 (d, False, ["Parecida com o pedido"])] and _marcada(pedaco) == [a]             # a de reserva sai escondida
     assert pedaco.count("Vendo se tem termo de referência") == 4 and [x for x in re.findall(r'data-tem="(\w*)"', pedaco)] == ["sim", "", "nao", ""]
     # só se baixa o que ainda pode ter o documento, e a de reserva vai separada
-    assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [d], "documento": TR})]
+    objeto = DE_FORA["resultado"]["compras"][0]["objeto"]      # vai junto, para barrar o arquivo de outra compra publicado por engano
+    assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [d], "documento": TR, "objetos": dict.fromkeys((a, b, d), objeto)})]
     assert site.enviar(pedaco, acao="escolher", escolha=c)["statusCode"] == 303
 
 
@@ -673,7 +675,8 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert pergunta({b: True, "outra": True}) == (200, {b: True}, "application/json")
     assert site.pedidos == [("funcao-de-fora", {"op": pagina.OP_CONFERIDAS, "chaves": [a, b, c], "documento": TR})] and site.adiantados == []
     # uma em cada 4 manda preparar de novo, enquanto falta saber de alguma: a preparação de outra pessoa podia estar na frente
-    de_novo = [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [c], "documento": TR})]
+    de_novo = [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [c], "documento": TR,
+                                   "objetos": dict.fromkeys((a, b, c), DE_FORA["resultado"]["compras"][0]["objeto"])})]
     assert pergunta({b: True}, "3")[1] == {b: True} and site.adiantados == de_novo
     assert pergunta({a: False, b: False}, "7")[0] == 200 and site.adiantados == de_novo            # nenhuma das duas tem, e falta a de reserva
     for tem in ({a: False, b: True}, {a: False, b: False, c: False}):                              # nada mais falta saber
@@ -687,7 +690,7 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert site.enviar(corpo, acao="escolher", lista=selo, escolha=a)["statusCode"] == 400
     da_escolha = re.search(r'name="lista" value="([^"]+)"', pedaco)[1]
     assert pergunta({}, lista=da_escolha)[0] == 400
-    outra = pagina.selar(SEGREDO, {"u": 999, "t": TR, "k": [a], "r": []})
+    outra = pagina.selar(SEGREDO, {"u": 999, "t": TR, "k": [[a, "café"]], "r": []})
     assert pergunta({}, lista=outra)[0] == 400 and con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 0
 
 
@@ -1232,6 +1235,9 @@ def test_o_formulario_da_lista_mais_comprida_cabe_no_limite_da_tela(site):
                                   "n": 3, "c": [[f"20669834000100-1-00004{n}/2026", [f"20669834000100-1-00004{n}/2026"], texto(200), texto(80)] for n in range(6)]})
     assert len(urlencode({"token": "x" * 64, "processo": "999999999", "tipo": TR, "acao": "escolher", "forma": "credenciamento", "lista": selo,
                           "sugerida": "x" * 28, "escolha": "x" * 28, "seguir_com": "x" * 28})) <= tela.TAMANHO_MAXIMO_DO_CORPO
+    compras = [[f"20669834000100-1-00004{n}/2026", texto(pagina.LETRAS_DO_OBJETO)] for n in range(6)]
+    selo = pagina.selar(SEGREDO, {"u": 1, "t": TR, "k": compras[:3], "r": compras[3:]})
+    assert len(urlencode({"token": "x" * 64, "processo": "999999999", "tipo": TR, "acao": "conferir", "forma": "credenciamento", "lista": selo, "vez": "25"})) <= tela.TAMANHO_MAXIMO_DO_CORPO
 
 
 def test_a_operacao_direta_devolve_as_3_e_recusa_campo_estranho(con, compras, usuarios, site, monkeypatch):
