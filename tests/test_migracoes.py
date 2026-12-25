@@ -691,7 +691,7 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     assert db.colunas(con, TABELA_DA_0016) == ["cnpj_do_consorcio", "ibge_da_cidade", "de_onde_veio",
                                                "contrato_mais_recente_em", "lido_em"]
     assert con.execute(f"SELECT COUNT(*) FROM {TABELA_DA_0016}").fetchone()[0] == 0           # nasce vazia
-    assert con.execute("SELECT 1 FROM pg_indexes WHERE tablename = %s AND indexname = %s",
+    assert con.execute("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND tablename = %s AND indexname = %s",
                        (TABELA_DA_0016, TABELA_DA_0016 + "_por_cidade")).fetchone() is not None
     with db.escrever(con):
         con.execute(f"INSERT INTO {TABELA_DA_0016} VALUES ('44444444000144', '3106200', 'contrato_de_rateio_no_tce_mg', "

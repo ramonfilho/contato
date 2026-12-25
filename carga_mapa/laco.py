@@ -756,6 +756,12 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     return resumo
 
 
+def _com_declarados(resumo: dict, cliente: pncp.Cliente, rota: str, modalidade: int) -> dict:
+    """O resumo de uma lista com o menor e o maior total que o Portal declarou para cada dia dela na rodada (pncp.Declarados)."""
+    declarados = cliente.declarados.da_lista(rota, modalidade)
+    return {**resumo, "declarados": declarados} if declarados else resumo
+
+
 def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
           tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print,
           banco=None, cliente_contratos: pncp.Cliente | None = None,
@@ -775,7 +781,8 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
             resumo = rodar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, tem_tempo, banco)
         except (pncp.FonteFora, compra.CompraNaoGravada) as erro:
             erros.append(str(erro))
-            registrar(json.dumps({"laco": "pncp", "modalidade": modalidade, "erro": str(erro)}, ensure_ascii=False))
+            registrar(json.dumps(_com_declarados({"laco": "pncp", "modalidade": modalidade, "erro": str(erro)}, cliente, cfg.rota, modalidade),
+                                 ensure_ascii=False))
             continue
         falhas = resumo["falhas"]
         if banco is not None and resumo["fim"] and tem_tempo():
@@ -789,14 +796,14 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
         if falhas:
             erros.append(f"modalidade {modalidade}: o barramento recusou {falhas} eventos")
         resumos.append(resumo)
-        registrar(json.dumps({"laco": "pncp", **resumo}, ensure_ascii=False))
+        registrar(json.dumps(_com_declarados({"laco": "pncp", **resumo}, cliente, cfg.rota, modalidade), ensure_ascii=False))
     resultado = {"modalidades": resumos, "erros": erros, "pedidos": cliente.pedidos}
     if banco is not None and cfg.grava_contratos:
         leitor = cliente_contratos or cliente
         resultado["contratos"] = rodar_contratos(cfg, leitor, armazem, publicador, agora,
                                                  tem_tempo_contratos or tem_tempo, banco, erros)
-        registrar(json.dumps({"laco": "pncp", "lista": publicacao.LISTA_CONTRATOS, **resultado["contratos"]},
-                             ensure_ascii=False))
+        registrar(json.dumps(_com_declarados({"laco": "pncp", "lista": publicacao.LISTA_CONTRATOS, **resultado["contratos"]}, leitor,
+                                             pncp.ROTA_CONTRATOS, 0), ensure_ascii=False))
         if leitor is not cliente:
             resultado["pedidos"] += leitor.pedidos
     resumo_da_marca = getattr(banco, "resumo_da_marca", None)
@@ -928,7 +935,7 @@ def rodar_historico(cfg: Config, cliente: pncp.Cliente, armazem, publicador, ago
     resumo_da_marca = getattr(banco, "resumo_da_marca", None)
     if resumo_da_marca is not None:
         saida["marca"] = resumo_da_marca()  # o contrato potencial: a conta dos lotes marcados e dos que falharam
-    registrar(json.dumps(saida, ensure_ascii=False))
+    registrar(json.dumps(_com_declarados(saida, cliente, pncp.ROTA_CONTRATOS, 0), ensure_ascii=False))
     return saida
 
 
@@ -1025,11 +1032,11 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
                                       tem_tempo, banco, parcial=True)
         except (pncp.FonteFora, compra.CompraNaoGravada) as erro:
             erros.append(f"modalidade {modalidade}: {erro}")
-            registrar(json.dumps({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "erro": str(erro)},
-                                 ensure_ascii=False))
+            registrar(json.dumps(_com_declarados({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "erro": str(erro)}, cliente, cfg.rota,
+                                                 modalidade), ensure_ascii=False))
             continue
         resumos[modalidade] = resumo
-        registrar(json.dumps({"leitor": LEITOR_OUTRAS, **resumo}, ensure_ascii=False))
+        registrar(json.dumps(_com_declarados({"leitor": LEITOR_OUTRAS, **resumo}, cliente, cfg.rota, modalidade), ensure_ascii=False))
 
     for modalidade in ordem:  # a segunda volta: a conferência dos 30 dias, só de quem leu os dias abertos até o fim
         resumo = resumos.get(modalidade)
@@ -1046,8 +1053,8 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
         resumo["releitura"] = releitura
         if releitura.get("falhas"):
             erros.append(f"modalidade {modalidade}: o barramento recusou {releitura['falhas']} eventos")
-        registrar(json.dumps({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "releitura": releitura},
-                             ensure_ascii=False))
+        registrar(json.dumps(_com_declarados({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "releitura": releitura}, cliente, cfg.rota,
+                                             modalidade), ensure_ascii=False))
 
     publicacoes = sum(r["publicacoes"] + int((r.get("releitura") or {}).get("publicacoes") or 0)
                       for r in resumos.values())
@@ -1157,8 +1164,12 @@ def _ocupada(guardado: dict, agora: datetime) -> bool:
 # segunda passada em diante, quando o total não subiu nela, também fecha o dia se não trouxe compra nova nenhuma e a falta cabe
 # no que saiu da lista enquanto ela lia. O motivo fica escrito na conta. As que saíram foram atualizadas de novo, e a lista do dia
 # novo as traz.
-# O que a conta não vê: a compra que entra e a que sai entre os mesmos dois pedidos, porque o total não muda. Dentro de uma chamada
-# são de 3 a 30 segundos. Quando a passada continua na chamada seguinte, são até 27 minutos (medido nas listas de 09 e 10/12/2026).
+# O que a conta não vê, em nenhum leitor:
+# 1- a compra que entra e a que sai entre os mesmos dois pedidos, porque o total não muda. Dentro de uma chamada são de 3 a 30
+#    segundos. Quando a passada continua na chamada seguinte, são até 27 minutos (medido nas listas de 09 e 10/12/2026).
+# 2- a compra que entra na lista depois do último pedido da leitura que fechou o dia.
+# 3- a compra que a lista ganhou quando o Portal declara um total errado para menos na resposta que a mostraria, com página vazia
+#    no meio ou sem. O registro da rodada leva o menor e o maior total de cada lista (pncp.Declarados), para dar para ver se acontece.
 # As chamadas da noite só adiantam a leitura (ler_novos, com o ponto guardado) e não fecham dia nenhum.
 PASSADAS_ATE_CONFIRMAR = 2  # a partir desta passada completa, a que não traz compra nova pode fechar o dia sem a conta exata
 VOLTAS_POR_PASSADA = 20  # quantas vezes a passada volta para cima quando o total cresce, antes de deixar a conta decidir
@@ -1507,7 +1518,7 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
 
     def fecha(**extra: object) -> dict:
         resumo.update(extra)
-        registrar(json.dumps(resumo, ensure_ascii=False))
+        registrar(json.dumps(_com_declarados(resumo, cliente, ROTA_RESERVA, modalidade), ensure_ascii=False))
         return resumo
 
     def esperam(dias: list[date]) -> list[dict]:
@@ -1618,7 +1629,7 @@ def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: 
             falha = {"reconciliacao": "pncp", "modalidade": modalidade, "dias": [], "lotes": 0, "paginas": 0, "itens": 0,
                      "abertas": 0, "eventos": 0, "falhas": 0, "publicacoes": 0, "faltam": [], "sem_avanco": [], "abandonados": [],
                      "fim": False, "erro_de_gravacao": str(erro)[:300]}
-            registrar(json.dumps(falha, ensure_ascii=False))
+            registrar(json.dumps(_com_declarados(falha, cliente, ROTA_RESERVA, modalidade), ensure_ascii=False))
             resumos.append(falha)
     return {"modalidades": resumos, "pedidos": cliente.pedidos}
 

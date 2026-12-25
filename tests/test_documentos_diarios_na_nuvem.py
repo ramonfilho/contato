@@ -11,6 +11,7 @@ O banco é o Postgres de teste e a função do banco é a de verdade (compras_ba
 from __future__ import annotations
 
 import collections
+import datetime as dt
 import hashlib
 import importlib.util
 import io
@@ -21,6 +22,7 @@ import signal
 import subprocess
 import tarfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -33,11 +35,14 @@ from contato import leitura_de_imagem as li
 from contato import partes_do_documento_da_compra as partes
 from contato import partes_no_banco
 from contato import qualidade_do_texto as q
+from contato import recusas_no_banco
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, SEM_LIMITE
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, arquivo, chave, compra, sem_espera
+from tests import documentos_de_mentira as mentira
 from tests.test_qualidade_do_texto import CID, DE_PONTA_CABECA, TYPE3
+from tests.test_recusas_no_banco import passam_os_dias
 from tests.test_referencia_ao_plano import _zip, pdf_de_paginas
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -490,6 +495,20 @@ def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, ped
     r = pedir("partes_do_documento_da_compra.gravar", {"chave_compra": chave(1), "documentos": [{
         "sequencial_documento": 1, "versao_da_regra": partes.VERSAO_DA_REGRA, "md5_do_texto": md5_de(EDITAL_E_TERMO), "partes": []}]})
     assert (r["documentos"], r["intactos"], r["refeitos"]) == (0, [1], [])
+
+
+def test_o_texto_que_parou_no_teto_deixa_a_ultima_parte_duvidosa_e_as_outras_seguras(con, pedir, monkeypatch):
+    # 24/12/2026: o edital federal que parou no teto do banco entrava com a última parte segura, como se o fim estivesse ali
+    cabe = mentira.arquivo(mentira.edital("EDITAL DE PREGAO ELETRONICO N 10/2026"), mentira.termo("ANEXO I - TERMO DE REFERENCIA")).replace("canecas", "café")      # o objeto da compra de teste
+    for modulo in (documentos_da_compra, depois_do_texto_novo, partes_no_banco):
+        monkeypatch.setattr(modulo, "MAXIMO_DO_TEXTO", len(cabe))
+    documento(con, 1, 1, 2)
+    for seq, texto in ((1, cabe + "\n" + BOM), (2, cabe[:-partes.FOLGA_DO_TETO])):
+        assert gravar(con, 1, texto, "pdfminer", seq)["gravado"] is True
+        assert depois_do_texto_novo.rodar(pedir, chave(1), seq, texto) == {"passos": 1, "falhas": []}
+    assert [(p["tipo"], p["separacao"]) for p in partes_vigentes(con, 1, 1)] == [("edital", "segura"), ("termo_de_referencia", "duvidosa")]
+    assert "cortado no teto" in linhas_das_partes(con, 1, 1)[1]["motivo"] and linha_do_texto(con, 1, 1)["truncado"] is True
+    assert [(p["tipo"], p["separacao"]) for p in partes_vigentes(con, 1, 2)] == [("edital", "segura"), ("termo_de_referencia", "segura")]
 
 
 def test_a_contagem_mostra_as_partes_com_e_sem_md5_as_substituidas_e_os_textos_sem_partes(con, pedir):
@@ -984,7 +1003,7 @@ def test_o_arquivo_sem_resposta_na_leitura_de_imagem_guarda_a_razao_da_falha(con
     assert (r["falhas"], r["parou_por"]) == (1, "fila_vazia")
     f = linha_da_fila(con, 1, 1)
     assert (f["situacao"], f["tentativas"], f["resultado"]) == (
-        "falhou", 1, "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)")
+        "falhou", 0, "o pedido falhou (URLError/gaierror: [Errno -3] Temporary failure in name resolution)")
 
 
 def _foto(con) -> tuple:
@@ -1056,6 +1075,198 @@ def test_a_recusa_do_portal_para_a_rodada_e_deixa_o_arquivo_na_fila(con, pedir):
     assert r["parou_por"] == "recusa" and r["pedidos"] == 1 and len(portal.urls) == 1
     assert linha_da_fila(con, 1, 1)["situacao"] == "esperando" and linha_da_fila(con, 1, 1)["tentativas"] == 0
     assert pedir("trava_do_leitor.pegar", {"nome": li.NOME_DA_TRAVA, "dono": "outro", "segundos": 60})["pegou"] is True
+
+
+# ---------- o arquivo escaneado que o portal recusa sempre não segura a fila (25/12/2026) ----------
+
+def endereco(n: int, seq: int = 1) -> str:
+    return li.url_arquivo(CNPJ, 2026, n, seq)
+
+
+def tres_escaneados(con, primeiro: tuple[int, bytes] = (500, b"")) -> PortalDeDocumentos:
+    """Três arquivos na fila de imagem, e o portal que recusa sempre o primeiro."""
+    portal = PortalDeDocumentos()
+    for n in (1, 2, 3):
+        documento(con, n, situacao="escaneado")
+        portal.corpo(n, 1, b"%PDF-1.4 escaneado")
+    portal.respostas[endereco(1)] = primeiro
+    return portal
+
+
+def rodada_da_imagem(pedir, portal, **extra) -> tuple[dict, list[str]]:
+    """Uma rodada. Devolve o que ela contou e os endereços que ela pediu ao portal."""
+    antes = len(portal.urls)
+    r = li.rodar(pedir, buscar=portal, roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste", **extra)
+    return r, portal.urls[antes:]
+
+
+def recusados(pedir) -> list[tuple[str, str]]:
+    """A lista visível: o arquivo e a marca sem a hora."""
+    return [(i["chave_do_item"], re.sub(r", a última em \S+: ", ": ", i["marca"])) for i in pedir("recusas_do_portal.lista", {})["itens"]]
+
+
+def na_fila_de_imagem(pedir, limite: int = 20) -> list[str]:
+    return [d["chave_compra"] for d in pedir("leitura_de_imagem.pendentes", {"limite": limite})["documentos"]]
+
+
+def passa_o_tempo(con, dias: float = 1) -> None:
+    """A noite seguinte: as tentativas e as recusas ficam `dias` mais velhas."""
+    passam_os_dias(con, dias)
+    with db.escrever(con):
+        for l in con.execute("SELECT chave_compra, sequencial_documento, tentada_em FROM leitura_de_imagem_do_documento WHERE tentada_em IS NOT NULL").fetchall():
+            antes = (dt.datetime.fromisoformat(l["tentada_em"]) - dt.timedelta(days=dias)).isoformat(timespec="seconds")
+            con.execute("UPDATE leitura_de_imagem_do_documento SET tentada_em = %s WHERE chave_compra = %s AND sequencial_documento = %s",
+                        (antes, l["chave_compra"], l["sequencial_documento"]))
+
+
+def test_o_primeiro_da_fila_recusado_em_tres_rodadas_vai_para_a_lista_e_os_de_tras_sao_lidos(con, pedir):
+    """A conferência de 24/12/2026: a leitura de imagem parava toda noite no mesmo arquivo, e os escaneados de trás nunca eram lidos."""
+    portal = tres_escaneados(con)
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert r["parou_por"] == "recusa" and pedidos == [endereco(1)] and recusados(pedir) == []
+    assert na_fila_de_imagem(pedir) == [chave(2), chave(3)]
+    passa_o_tempo(con)
+    assert na_fila_de_imagem(pedir) == [chave(2), chave(3), chave(1)]      # o recusado volta na noite seguinte, no fim da fila
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert pedidos == [endereco(2), endereco(3), endereco(1)] and (r["parou_por"], r["lidos"], r["documentos"]) == ("fila_vazia", 2, 2)
+    assert list(r["entraram_na_lista"]) == [f"{chave(1)}#1"]
+    assert recusados(pedir) == [(f"{chave(1)}#1", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra")]
+    assert [linha_da_fila(con, n)["situacao"] for n in (2, 3)] == ["lido", "lido"] and linha_do_texto(con, 1) is None
+    # na terceira noite ele descansa, e com 7 dias volta sem parar ninguém
+    passa_o_tempo(con)
+    assert rodada_da_imagem(pedir, portal)[1] == []
+    passa_o_tempo(con, 7)
+    documento(con, 4, situacao="escaneado")
+    portal.corpo(4, 1, b"%PDF-1.4 escaneado")
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert pedidos == [endereco(4), endereco(1)] and (r["parou_por"], r["lidos"]) == ("fila_vazia", 1)
+    assert recusados(pedir)[0][1].startswith("o portal recusou 3 vezes: ") and linha_da_fila(con, 1)["tentativas"] == 0
+
+
+def test_o_arquivo_que_o_portal_volta_a_entregar_sai_da_lista_com_as_tres_tentativas_inteiras(con, pedir):
+    portal = tres_escaneados(con, (403, b""))
+    rodada_da_imagem(pedir, portal)
+    passa_o_tempo(con)
+    rodada_da_imagem(pedir, portal)
+    assert len(recusados(pedir)) == 1 and chave(1) not in [d["chave_compra"] for d in pedir("leitura_de_imagem.saidas", {})["documentos"]]
+    passa_o_tempo(con, 7)
+    portal.corpo(1, 1, b"%PDF-1.4 escaneado")
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert pedidos == [endereco(1)] and r["lidos"] == 1 and recusados(pedir) == []
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["resultado"], f["tentativas"]) == ("lido", "texto gravado", 1)
+
+
+def test_o_arquivo_que_ja_tinha_falhado_e_foi_recusado_volta_na_noite_seguinte(con, pedir):
+    portal = tres_escaneados(con, (404, b""))
+    rodada_da_imagem(pedir, portal)
+    assert (linha_da_fila(con, 1)["situacao"], linha_da_fila(con, 1)["tentativas"]) == ("falhou", 1)
+    passa_o_tempo(con)
+    portal.respostas[endereco(1)] = (503, b"")
+    assert rodada_da_imagem(pedir, portal)[0]["parou_por"] == "recusa"
+    passa_o_tempo(con)
+    assert na_fila_de_imagem(pedir) == [chave(1)] and linha_da_fila(con, 1)["tentativas"] == 1
+
+
+def test_com_a_fila_cheia_o_recusado_que_volta_tambem_tem_a_vez(con, pedir):
+    """Um lugar em cada seis é dos que voltam: sem isso, a fila que nunca esvazia os deixaria para sempre."""
+    portal = tres_escaneados(con)
+    rodada_da_imagem(pedir, portal)
+    passa_o_tempo(con)
+    for n in range(4, 9):
+        documento(con, n, situacao="escaneado")
+    assert na_fila_de_imagem(pedir, limite=6) == [chave(n) for n in (2, 3, 4, 5, 6, 1)]
+    assert pedir("leitura_de_imagem.pendentes", {"limite": 6})["total_pendentes"] == 8
+
+
+@pytest.mark.parametrize("resposta", [(429, b""), (200, b"<!DOCTYPE html><html><script src='https://exemplo/g-recaptcha'></script></html>")])
+def test_a_recusa_que_fala_do_robo_para_sempre_a_leitura_de_imagem_mas_nao_segura_as_seguintes(con, pedir, resposta):
+    portal = tres_escaneados(con, resposta)
+    assert rodada_da_imagem(pedir, portal)[1] == [endereco(1)]
+    passa_o_tempo(con)
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert r["parou_por"] == "recusa" and pedidos == [endereco(2), endereco(3), endereco(1)] and len(recusados(pedir)) == 1
+    passa_o_tempo(con)
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert (r["parou_por"], pedidos) == ("fila_vazia", [])
+
+
+def test_o_portal_fora_do_ar_por_tres_noites_nao_tira_nenhum_arquivo_da_fila(con, pedir):
+    portal = tres_escaneados(con)
+    for n in (2, 3):
+        portal.corpo(n, 1, b"", 502)
+    for n in (1, 2, 3):
+        assert rodada_da_imagem(pedir, portal)[1] == [endereco(n)]          # cada noite para numa recusa nova
+        passa_o_tempo(con)
+    r, pedidos = rodada_da_imagem(pedir, portal)
+    assert r["parou_por"] == "recusa" and pedidos == [endereco(1), endereco(2)] and list(r["entraram_na_lista"]) == [f"{chave(1)}#1"]
+    for n in (1, 2, 3):
+        portal.corpo(n, 1, b"%PDF-1.4 escaneado")
+    passa_o_tempo(con, 7)
+    assert rodada_da_imagem(pedir, portal)[0]["lidos"] == 3 and recusados(pedir) == []
+
+
+def test_a_queda_da_rede_por_tres_noites_nao_gasta_as_tentativas_do_arquivo(con, pedir):
+    """Três noites sem resposta tiravam da fila, para sempre, o arquivo que nunca chegou a ser lido."""
+    portal = tres_escaneados(con, (200, b"%PDF-1.4 escaneado"))
+
+    def sem_rede(url, maximo):
+        raise urllib.error.URLError("sem rede")
+
+    for _ in range(4):
+        r = li.rodar(pedir, buscar=sem_rede, roda=Programas([BOM]), dormir=sem_espera, relogio=Relogio(), dono="teste")
+        assert (r["pedidos"], r["falhas"], r["parou_por"]) == (3, 3, "fila_vazia") and linha_da_fila(con, 1)["situacao"] == "falhou"
+        passa_o_tempo(con)
+    assert rodada_da_imagem(pedir, portal)[0]["lidos"] == 3 and linha_da_fila(con, 1)["tentativas"] == 1
+
+
+def test_o_texto_que_o_banco_nao_aceita_nao_esconde_os_de_tras(con, pedir):
+    """A gravação que falhava derrubava a etapa inteira, toda noite no mesmo arquivo."""
+    portal = tres_escaneados(con, (200, b"%PDF-1.4 escaneado"))
+
+    def banco(op, argumentos):
+        if op == li.OP_GRAVAR_TEXTO and argumentos["chave_compra"] == chave(1):
+            raise RuntimeError("o banco nao aceita este texto")
+        return pedir(op, argumentos)
+
+    r, _ = rodada_da_imagem(banco, portal)
+    assert (r["parou_por"], r["lidos"], r["falhas"]) == ("fila_vazia", 2, 1)
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["tentativas"]) == ("falhou", 1) and "o banco nao aceita este texto" in f["resultado"]
+
+    def fora_do_ar(op, argumentos):
+        if op in (li.OP_GRAVAR_TEXTO, li.OP_CONCLUIR):
+            raise RuntimeError("o banco caiu")
+        return pedir(op, argumentos)
+
+    passa_o_tempo(con)
+    with pytest.raises(RuntimeError, match="o banco caiu"):      # com o banco fora do ar a etapa cai, e nenhum arquivo gasta tentativa
+        rodada_da_imagem(fora_do_ar, portal)
+    assert linha_da_fila(con, 1)["tentativas"] == 1
+
+
+def test_a_recusa_no_fim_da_etapa_dos_arquivos_conta_como_a_anterior_da_leitura_de_imagem(con, pedir):
+    portal = tres_escaneados(con)
+    rodada_da_imagem(pedir, portal)
+    passa_o_tempo(con)
+    for n in (2, 3):
+        portal.corpo(n, 1, b"", 404)
+    r, pedidos = rodada_da_imagem(pedir, portal, recusou_o_anterior=True)
+    assert pedidos == [endereco(2), endereco(3), endereco(1)] and r["parou_por"] == "fila_vazia"      # os dois do meio responderam
+    passa_o_tempo(con, 7)
+    with db.escrever(con):
+        con.execute("DELETE FROM leitura_de_imagem_do_documento WHERE chave_compra <> %s", (chave(1),))
+    r, pedidos = rodada_da_imagem(pedir, portal, recusou_o_anterior=True)
+    assert pedidos == [endereco(1)] and r["parou_por"] == "recusa"
+
+
+@pytest.mark.parametrize("conta, saida", [({"parou_por": "recusa", "entraram_na_lista": {"a": "marca"}}, 1),
+                                          ({"parou_por": "fila_vazia", "entraram_na_lista": {"a": "marca"}}, 3),
+                                          ({"parou_por": "fila_vazia", "entraram_na_lista": {}}, 0)])
+def test_o_arquivo_que_foi_para_a_lista_sai_com_o_aviso(monkeypatch, conta, saida):
+    monkeypatch.setattr(li.shutil, "which", lambda programa: programa)
+    monkeypatch.setattr(li, "rodar", lambda pedir, **k: conta)
+    assert li.main([], {li.CHAVE_LIGADA: "1"}) == saida
 
 
 def test_sem_tempo_o_arquivo_fica_na_fila_e_com_a_trava_presa_nada_roda(con, pedir):
@@ -1166,6 +1377,48 @@ def test_o_zip_misto_le_so_as_paginas_escaneadas_dos_pdfs_de_dentro(con, pedir):
     assert not any("a.pdf" in x or "b.pdf" in x for c in programas.comandos for x in c)
 
 
+# O ZIP ou o RAR com mais documentos do que a leitura abre (24/12/2026): o texto entra marcado como cortado, e o motivo diz quantos ficaram de fora
+
+DE_FORA = "2 documento(s) de dentro do arquivo compactado ficaram sem ler"
+
+
+def test_o_leitor_marca_como_cortado_o_zip_com_documentos_que_nao_abriu(con, pedir):
+    texto = pdf_de_paginas("texto")
+    portal = portal_com(con, 1, _zip(**{f"p{n:02d}.pdf": texto for n in range(li.MAXIMO_NO_ZIP + 2)}))
+    compra(con, 2)
+    portal.lista(2, arquivo(1))
+    portal.corpo(2, 1, _zip(**{"a.pdf": texto, "b.pdf": texto, "orcamento.xlsx": b"x"}))
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert (r["textos_gravados"], r["falhas_depois_do_texto"]) == (2, 0)
+    motivos = {l["chave_compra"]: l["motivo"] for l in con.execute("SELECT chave_compra, motivo FROM documento_da_compra").fetchall()}
+    assert (linha_do_texto(con, 1)["truncado"], motivos[chave(1)]) == (True, DE_FORA)
+    assert (linha_do_texto(con, 2)["truncado"], motivos[chave(2)]) == (False, None)
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 1
+
+
+@pytest.mark.parametrize("compactar", [lambda dentro: _zip(**dentro), lambda dentro: rar_de_mentira(dentro)])
+def test_a_leitura_de_imagem_marca_como_cortado_o_compactado_com_documentos_que_nao_abriu(con, pedir, compactar):
+    corpo = compactar({f"p{n:02d}.pdf": b"%PDF-1.4 " + str(n).encode() for n in range(li.MAXIMO_NO_ZIP + 2)})
+    documento(con, 1, situacao="escaneado")
+    r = li.rodar(pedir, buscar=portal_com(con, 1, corpo), roda=Programas([BOM], pdftotext=[BOM]), dormir=sem_espera, dono="prova")
+    assert (r["lidos"], linha_do_texto(con, 1)["truncado"]) == (1, True)
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["resultado"]) == ("lido", f"texto gravado, {DE_FORA}")
+
+
+def test_a_leitura_de_imagem_conta_tambem_o_compactado_de_dentro(tmp_path):
+    dentro = {"a.pdf": b"%PDF-1.4 um", "a.docx": b"PK\x03\x04 o mesmo em Word", "b.zip": b"PK\x03\x04 outro ZIP", "c.odt": b"x", "planilha.xlsx": b"x"}
+    lida = li.texto_do_arquivo(_zip(**dentro), tmp_path, Programas([BOM], pdftotext=[BOM]), 100, nada)
+    assert lida.documentos_de_fora == 2 and lida.cortado is False     # o b.zip e o c.odt
+
+
+def test_o_misto_dentro_do_zip_guarda_a_conta_dos_que_ficaram_de_fora(con, pedir):
+    corpo = _zip(**{"a.pdf": pdf_de_paginas("texto", "imagem"), "b.doc": li.OLE2 + b"x", "c.rtf": b"{\\rtf1 x}"})
+    lida, r = noite(pedir, portal_com(con, 1, corpo), Programas([BOM, BOM]))
+    assert lida["para_a_leitura_de_imagem"] == 1 and r["lidos"] == 1 and linha_do_texto(con, 1)["metodo"] == li.METODO_MISTO
+    assert linha_do_texto(con, 1)["truncado"] is True and linha_da_fila(con, 1)["resultado"] == f"texto gravado, {DE_FORA}"
+
+
 def test_o_misto_de_fonte_quebrada_segue_pelo_caminho_do_pdftotext(tmp_path, monkeypatch):
     monkeypatch.setattr(li.regra, "texto_do_arquivo", lambda _: li.regra.TextoLido(None, CID + "\f\f", (li.regra.PaginaSemTexto(2),)))
     assert li.texto_do_misto(b"%PDF-1.4", tmp_path, Programas([BOM, BOM]), 100, nada) is None
@@ -1191,7 +1444,7 @@ def test_a_compra_ja_gravada_com_a_pagina_vazia_entra_na_fila_quando_e_relida(co
     assert lote["total_pendentes"] == 0 and linha_da_fila(con, 1) is None
     r = collections.defaultdict(int, por_situacao={}, pendentes=[])
     leitor._ler_compra(chave(1), {"atualizada_no_portal_em": "2026-12-01T10:00:00", "arquivos_lidos": []}, pedir, portal,
-                       leitor.Ritmo(sem_espera, lambda: 0.0), SEM_LIMITE, r)
+                       leitor.Ritmo(sem_espera, lambda: 0.0), SEM_LIMITE, r, recusas_no_banco.Fila())
     assert r["para_a_leitura_de_imagem"] == 1 and linha_da_fila(con, 1)["situacao"] == "esperando"
     # com a página já lida no texto guardado, a releitura não põe nada na fila
     documento(con, 2)

@@ -668,7 +668,7 @@ def _envio_recusado(base: str, cascata: dict | None) -> dict:
 
 
 TEXTOS_DO_CADASTRO = {
-    "email_repetido": "Já existe um usuário com este e-mail. Nada foi trocado.",
+    "email_repetido": visual.EMAIL_REPETIDO,
 }
 
 
@@ -696,11 +696,11 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                         valores=valores, erro=texto, token=token))
 
     if not campos.get("senha") or campos.get("senha") != campos.get("senha2"):
-        return de_novo(400, "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos.")
+        return de_novo(400, visual.SENHAS_DIFERENTES)
     if valores["papel"] not in ("central", "secretaria"):
         return de_novo(400, "Escolha o perfil do usuário.")
     if valores["papel"] == "secretaria" and not valores["secretaria"]:
-        return de_novo(400, "Usuário de perfil Secretaria precisa de uma secretaria.")
+        return de_novo(400, visual.FALTA_A_SECRETARIA)
     retorno = fonte.criar_usuario(usuario_id, {"nome": valores["nome"], "email": valores["email"], "papel": valores["papel"],
                                                "secretaria": valores["secretaria"] if valores["papel"] == "secretaria" else "",
                                                "senha": campos["senha"]})

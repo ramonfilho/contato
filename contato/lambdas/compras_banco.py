@@ -100,7 +100,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    (opcional) e espera_dias (0 a 365, dias até tentar de novo uma lista que falhou, fora a que nem respondeu, que volta sem espera) e devolve as compras que ainda precisam de leitura, com os arquivos que já foram lidos. Desde 19/12/2026 só vem compra de órgão
    'incluido' na lista do cliente, e puladas_fora_da_lista conta, por situação do órgão, as que ficaram de fora sem nada escrito. Desde 23/12/2026
    da_carga conta as compras de antes de 2026 que faltam ler, da_carga_fora_pela_situacao as revogadas, anuladas e suspensas delas, que não
-   são lidas, e com_carga falso (opcional) tira as da carga da lista. documentos_da_compra.gravar
+   são lidas, e com_carga falso (opcional) tira as da carga da lista. sem_termo_lidas_antes_de (opcional, data e hora ISO com o fuso, 24/12/2026)
+   traz de novo, no fim da fila, as compras cuja lista foi lida antes desse instante e que não têm termo de referência seguro, para o leitor
+   achar o termo publicado com outro tipo. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
@@ -112,6 +114,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes, contratos e pagamentos_a_credor (23/12/2026). Roda numa transação SET TRANSACTION READ ONLY, com
    colunas escritas à mão e sem tabela de usuário, senha ou sessão. Serve para o Mac medir a ligação do plano sem ler o portal nem abrir o banco.
+13.1- recusas_do_portal (25/12/2026, migração 0052, contato/recusas_no_banco.py): a marca do item que o portal recusou, nas filas dos leitores. recusas_do_portal.ler recebe
+   fila e devolve a marca de cada item dela. recusas_do_portal.guardar recebe fila, item e marca (nula quando o portal entregou o item), e repetir dá no mesmo.
+   recusas_do_portal.lista não recebe campo e devolve a lista visível: os itens de todas as filas recusados duas vezes ou mais, cada um com a marca (quantas vezes, quando e por quê).
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
@@ -144,7 +149,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    a medida e o motivo) e grava a medida do texto cujo md5 confere (a carga do arquivo do Mac, scripts/carga_das_medidas_do_texto.py).
    leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
    chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
-   paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
+   paginas, paginas_com_ocr, segundos e conta (falso quando o portal nem respondeu, para a tentativa não contar). leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
    leitura_de_imagem.numeros_pendentes não recebe campo e lista os arquivos com página escaneada que ficou sem a segunda leitura dos
    números. leitura_de_imagem.paginas_pendentes recebe chave_compra e sequencial_documento e devolve essas páginas com o texto.
    leitura_de_imagem.completar_numeros grava o resultado delas (contato/numeros_em_duvida.py).
@@ -156,22 +161,26 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    devolver recebe também motivo. assinar recebe processo_id. ligar_compra recebe processo_id e chave_compra, e só vale para o setor central. ler recebe
    processo_id, só lê, e devolve o processo com a etapa, o histórico e as compras publicadas, ou nulo quando ele está fora do alcance do usuário.
    ligar_compra só aceita compra de órgão da prefeitura do processo (migração 0018).
-16- as duas das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
+16- as três das partes do documento da compra (19/12/2026, migração 0022, contato/partes_no_banco.py). partes_do_documento_da_compra.gravar recebe
    chave_compra e documentos (até 50, cada um com sequencial_documento, versao_da_regra e partes), grava o lote numa transação e a regra nova
    substitui a separação antiga do documento. Na leitura diária (contato/depois_do_texto_novo.py) cada documento traz também md5_do_texto,
    o md5 do texto gravado de que as partes saíram (migração 0028): o documento sem partes ganha as partes, o que tem partes de outro texto
    tem as partes refeitas (volta em refeitos, e a separação antiga vai inteira para parte_do_documento_da_compra_substituida na mesma
-   transação) e o que tem partes deste texto fica intacto (volta em intactos). partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
-   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
+   transação) e o que tem partes deste texto fica intacto (volta em intactos). partes_do_documento_da_compra.refazer (24/12/2026)
+   não recebe campo e separa de novo, do texto guardado, um lote dos documentos separados por uma regra mais velha. Devolve documentos, mudaram,
+   iguais, recusados, marcados_como_cortados, letras e faltam. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
+   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita e com vale,
+   que diz qual usar quando o órgão publicou o mesmo documento mais de uma vez (24/12/2026: o último que está inteiro).
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
 17.1- prova.isolamento_pelo_plano (24/12/2026, item 0.4): recebe usuario_id (um usuário central), secretaria e outra (dois slugs). Liga uma compra
    inventada a uma linha do plano da primeira, confere que só ela e o central a acham, numa transação que termina sempre desfeita, e devolve
    cada passo com o esperado, o visto e se bateu (contato/isolamento_pelo_plano.py). Não liga compra real.
 21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
-20- dado_de_teste.apagar (22/12/2026, migração 0037, Decisão 84): não recebe campo e apaga só o dado com o marcador de teste (usuario.email terminado em
-   @teste.invalid, processo.referencia e compra_publicada_do_orgao.chave_origem começando com TESTE-), devolvendo as linhas apagadas por tabela. Recusa, sem apagar,
-   o teste ligado a dado real. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
+20- dado_de_teste.apagar (22/12/2026, migrações 0037 e 0051, Decisão 84): não recebe campo e apaga só o dado de teste: o usuário de e-mail @teste.invalid, o
+   processo que ele abriu, com qualquer referência e com tudo o que pende dele, e a compra de chave TESTE-. Devolve as linhas apagadas por tabela. O processo
+   aberto por usuário de verdade nunca sai, nem o que usuário de verdade gravou em processo de teste: com os dois no mesmo processo, a operação recusa, sem
+   apagar nada, e diz qual é o processo, em que tabela e o número do usuário que mexeu. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
 19- a da base de leitura do redator (19/12/2026, migração 0024, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
    (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
    o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
@@ -220,6 +229,7 @@ from contato import (
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
+    recusas_no_banco,
     processo_da_compra,
     secretaria_do_plano,
     toque,
@@ -244,8 +254,9 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
@@ -526,8 +537,8 @@ def _limite(argumentos: dict, maximo: int, padrao: int) -> int:
 
 
 def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
-    if not set(argumentos) <= {"limite", "cnpj", "espera_dias", "com_carga"}:
-        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj, espera_dias e com_carga")
+    if not set(argumentos) <= {"limite", "cnpj", "espera_dias", "com_carga", "sem_termo_lidas_antes_de"}:
+        raise EventoInvalido("documentos_da_compra.pendentes recebe so limite, cnpj, espera_dias, com_carga e sem_termo_lidas_antes_de")
     com_carga = argumentos.get("com_carga", True)
     if not isinstance(com_carga, bool):
         raise EventoInvalido("com_carga tem de ser verdadeiro ou falso")
@@ -537,7 +548,11 @@ def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
     espera = argumentos.get("espera_dias", documentos_da_compra.ESPERA_PADRAO_DA_LISTA_DIAS)
     if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
         raise EventoInvalido("espera_dias tem de ser um inteiro de 0 a 365")
-    return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera, com_carga)
+    try:
+        return documentos_da_compra.pendentes(con, _limite(argumentos, documentos_da_compra.LIMITE_DE_PENDENTES, 50), cnpj, espera, com_carga,
+                                              argumentos.get("sem_termo_lidas_antes_de"))
+    except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
 
 
 def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
@@ -551,6 +566,20 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
                                            arquivos_na_lista=argumentos["arquivos_na_lista"], completa=argumentos["completa"],
                                            arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"))
     except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def recusas_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A marca do item que o portal recusou, nas filas dos leitores (contato/recusas_no_banco.py)."""
+    campos = {"recusas_do_portal.ler": {"fila"}, "recusas_do_portal.guardar": {"fila", "item", "marca"}, "recusas_do_portal.lista": set()}[op]
+    if set(argumentos) != campos:
+        raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos)) or 'o nome da operacao'}")
+    try:
+        if op == "recusas_do_portal.guardar":
+            return recusas_no_banco.guardar(con, **argumentos)
+        with leitura_do_piloto.transacao_so_leitura(con):
+            return recusas_no_banco.lista(con) if op == "recusas_do_portal.lista" else recusas_no_banco.ler(con, argumentos["fila"])
+    except recusas_no_banco.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
 
@@ -571,7 +600,7 @@ def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
 
 
 CAMPOS_DA_CONCLUSAO = {"chave_compra", "sequencial_documento", "situacao", "resultado", "metodo", "legibilidade", "paginas",
-                       "paginas_com_ocr", "segundos"}
+                       "paginas_com_ocr", "segundos", "conta"}
 
 
 def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
@@ -711,6 +740,9 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
             if set(argumentos) != {"chave_compra", "documentos"}:
                 raise EventoInvalido("partes_do_documento_da_compra.gravar recebe so chave_compra e documentos")
             return partes_no_banco.gravar(con, chave_compra=argumentos["chave_compra"], documentos=argumentos["documentos"])
+        if op == "partes_do_documento_da_compra.refazer":
+            _sem_argumentos(op, argumentos)
+            return partes_no_banco.refazer(con)
         if not {"usuario_id", "chave_compra"} <= set(argumentos) or set(argumentos) - {"usuario_id", "chave_compra", "tipo", "sequencial_documento", "com_texto"}:
             raise EventoInvalido("partes_do_documento_da_compra.buscar recebe usuario_id, chave_compra e, se quiser, tipo, sequencial_documento e com_texto")
         if not isinstance(argumentos.get("com_texto", True), bool):
@@ -1032,6 +1064,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_pendentes(con, argumentos)
     if op == "documentos_da_compra.gravar":
         return documentos_gravar(con, argumentos)
+    if op.startswith("recusas_do_portal."):
+        return recusas_executar(con, op, argumentos)
     if op == "documentos_da_compra.gravar_texto":
         return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":
@@ -1069,7 +1103,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "dado_de_teste.apagar":
         _sem_argumentos(op, argumentos)
         try:  # apaga só o que traz o marcador de teste (migração 0037) e conta o que apagou
-            return con.execute("SELECT apagar_dado_de_teste() AS apagou").fetchone()["apagou"]
+            with db.escrever(con):  # a trava das gravações: o que alguém grava agora é visto pela conferência, ou espera a limpeza terminar
+                return con.execute("SELECT apagar_dado_de_teste() AS apagou").fetchone()["apagou"]
         except psycopg.errors.RaiseException as erro:
             raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":

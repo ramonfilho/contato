@@ -271,6 +271,96 @@ def test_o_email_com_marca_invisivel_passa_do_navegador_na_entrada_e_no_cadastro
     assert con.execute("SELECT count(*) AS n FROM usuario WHERE email = 'novo@teste.invalid'").fetchone()["n"] == 1
 
 
+def test_o_email_sem_arroba_nao_sai_da_pagina_e_a_senha_continua_no_campo(navegador, con):  # noqa: F811
+    t = Telas(navegador, con, "central", (1366, 768))
+    cookie, t.cookie = t.cookie, ""
+    enviados = []
+    t.pg.on("request", lambda r: enviados.append(r.url) if r.method == "POST" else None)
+    for rota, campo, botao, senhas in (("/entrar", "#email", "button[type=submit]", ["#senha"]), ("/usuarios", "#u-email", "text=Cadastrar usuário", ["#u-senha", "#u-senha2"])):
+        t.abrir(rota)
+        if rota == "/usuarios":
+            t.pg.fill("#u-nome", "Novo")
+            t.pg.select_option("#u-secretaria", "saude")
+        for senha in senhas:
+            t.pg.fill(senha, CHAVE)
+        for errado in ("central.teste.invalid", "central@", "@teste.invalid", "central@teste", "central @teste.invalid", "cen@tral@teste.invalid"):
+            t.pg.fill(campo, errado)
+            t.pg.click(botao)
+            assert t.pg.evaluate("s => document.querySelector(s).validationMessage", campo) == visual.AVISO_DO_EMAIL, errado
+            assert t.pg.evaluate("s => document.activeElement === document.querySelector(s)", campo)
+            assert [t.pg.input_value(s) for s in senhas] == [CHAVE] * len(senhas) and enviados == []
+        t.pg.fill(campo, " Central@Teste.invalid " if rota == "/entrar" else "Outro.Novo+1@teste.invalid")     # corrigido, sai no primeiro clique
+        t.pg.click(botao)
+        playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+        assert len(enviados) == 1
+        enviados.clear()
+        t.cookie = cookie
+    assert con.execute("SELECT count(*) AS n FROM usuario WHERE email = 'outro.novo+1@teste.invalid'").fetchone()["n"] == 1
+
+
+def test_o_cadastro_com_campo_faltando_nao_sai_da_pagina_e_as_senhas_continuam(navegador, con):  # noqa: F811
+    """Os outros motivos de recusa que a página pode ver: sem secretaria, senhas diferentes, e-mail que já está na lista e nome só com espaço."""
+    t = Telas(navegador, con, "central", (1366, 768))
+    enviados = []
+    t.pg.on("request", lambda r: enviados.append(r.url) if r.method == "POST" else None)
+    t.abrir("/usuarios")
+    for campo, valor in (("nome", " \u200b "), ("email", "outro@teste.invalid"), ("senha", CHAVE), ("senha2", CHAVE + "x")):
+        t.pg.fill(f"#u-{campo}", valor)
+
+    def recusa(campo, aviso, repetida):
+        t.pg.click("text=Cadastrar usuário")
+        lido = t.pg.evaluate("c => [document.activeElement.id, document.getElementById(c).validationMessage]", campo)
+        assert lido[0] == campo and (lido[1] == aviso if aviso else lido[1]), lido
+        assert (t.pg.input_value("#u-senha"), t.pg.input_value("#u-senha2"), enviados) == (CHAVE, repetida, [])
+    recusa("u-nome", None, CHAVE + "x")                                                # a frase é a do navegador, a de campo obrigatório vazio
+    t.pg.fill("#u-nome", "Novo")
+    recusa("u-secretaria", visual.FALTA_A_SECRETARIA, CHAVE + "x")
+    t.pg.select_option("#u-secretaria", "saude")
+    recusa("u-senha2", visual.CORRIJA_A_SENHA, CHAVE + "x")
+    t.pg.fill("#u-senha2", CHAVE)
+    t.pg.select_option("#u-secretaria", "")
+    recusa("u-secretaria", visual.FALTA_A_SECRETARIA, CHAVE)
+    for repetido in ("saude@teste.invalid", " Central@Teste.invalid\u200b"):             # estão na lista da própria página
+        t.pg.fill("#u-email", repetido)
+        recusa("u-email", visual.EMAIL_REPETIDO, CHAVE)
+    t.pg.fill("#u-email", "outro@teste.invalid")
+    t.pg.select_option("#u-papel", "central")                                          # o perfil Central não pede secretaria, e sai no primeiro clique
+    t.pg.click("text=Cadastrar usuário")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert len(enviados) == 1 and con.execute("SELECT papel FROM usuario WHERE email = 'outro@teste.invalid'").fetchone()["papel"] == "central"
+
+
+def test_clicar_num_campo_nao_mostra_aviso_nenhum_e_o_exportar_mostra_o_dele(navegador, con):  # noqa: F811
+    con.execute("UPDATE usuario SET ve_custo = true WHERE email = 'central@teste.invalid'")
+    t = Telas(navegador, con, "central", (1366, 768))
+    cookie, vistos = t.cookie, set()
+    for rota in ("/entrar", "/usuarios", "/pedido", "/processos", "/custo-ia"):
+        t.cookie = "" if rota == "/entrar" else cookie
+        t.abrir(rota)
+        for campo in t.pg.locator("form input:visible, form select:visible, form textarea:visible").all():
+            campo.click()
+            vistos.add(campo.get_attribute("id"))
+            assert t.pg.locator(".avisos .aviso").count() == 0, (rota, campo.get_attribute("id"))
+            assert campo.evaluate("c => c.validity.customError") is False
+    assert vistos >= {"email", "senha", "u-nome", "u-email", "u-secretaria", "u-senha", "u-senha2"}
+    t.pg.click("a.exportar")
+    [recado] = t.pg.locator(".avisos .aviso").all_inner_texts()
+    assert recado.startswith("Planilha gerada com ")
+
+
+def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
+    """O data-aviso já era o recado do Exportar quando o cadastro o usou para a frase de recusa, e clicar no campo mostrava erro. O atributo procurado em
+    mais de um lugar do tela.js precisa ser o mesmo uso nos dois, e entra nesta lista com o motivo."""
+    codigo = re.sub(r"(?m)//.*$", "", (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8"))
+    procuras = [a for texto in re.findall(r"(?:\$|todos|matches)\('([^']*)'", codigo) for a in re.findall(r"\[(data-[a-z-]+)", texto)]
+    assert len(set(procuras)) > 10
+    assert {a for a in procuras if procuras.count(a) > 1} == {
+        "data-inteiro",      # mostrarInteiro, na página que abre e na linha que chega depois
+        "data-item",         # o lugar do item na linha do pedido, em desenhar e em consultar
+        "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
+        "data-lista"}        # o formulário da lista que ainda não veio, na página aberta e na resposta
+
+
 @pytest.mark.parametrize("largura", [390, 320])
 def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, largura):
     t = tela_do_pedido

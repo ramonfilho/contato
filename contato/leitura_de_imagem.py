@@ -5,7 +5,10 @@ leitura_de_imagem.pendentes da carga-mapa-compras-banco. Na fila está o arquivo
 o maior que 20 MiB, o que a pdfminer recusa, o de texto com fonte quebrada ou ilegível, o Word antigo (.doc) e o .rar.
 O que acontece, um arquivo por vez, do mais antigo para o mais novo:
 1- Baixa o arquivo inteiro do portal federal (até 100 MiB), com o mesmo robô honesto da função dos leitores: User-Agent
-   carga-mapa/1.0, 3 s entre pedidos e parada no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação.
+   carga-mapa/1.0, 3 s entre pedidos e parada no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação. O arquivo
+   recusado ganha a marca da regra comum (25/12/2026, carga_mapa/recusa_do_portal.py): na noite seguinte ele é o último da fila, e na segunda
+   recusa ele vai para a lista visível (recusas_do_portal.lista), e a rodada segue nos outros. Até ali toda noite parava no mesmo arquivo, e os
+   escaneados de trás não eram lidos. A regra vale também para a retomada do passo 2.2. O pedido que nem teve resposta não gasta tentativa.
 2- Tira o texto do PDF pelo mesmo caminho do Mac (scripts/texto_do_portal.py): o pdftotext, quando o arquivo tem texto de verdade,
    com OCR só nas páginas ruins, e o OCR do arquivo inteiro quando não tem. O OCR é o tesseract com o idioma por, em 150 dpi e cinza,
    uma página por vez. A página que sai com menos de 0,25 de legibilidade é lida de novo girada em 180, 90 e 270 graus, e fica a
@@ -33,7 +36,8 @@ A compra de teste (23/12/2026): a chave TESTE-<cnpj>-1-<sequencial>-<ano> aponta
 baixado é o dela, no mesmo endereço do portal. O texto fica na compra de teste, que a operação dado_de_teste.apagar leva inteira. É a
 prova no ar com um arquivo escaneado de verdade. A chave de compra real segue o caminho de sempre.
 A chave: sem LEITURA_DE_IMAGEM_LIGADA=1 no ambiente, o programa sai sem baixar nada e sem chamar o banco.
-Saída: um JSON no log com as contagens da rodada. O código de saída é 1 quando o portal recusou o robô.
+Saída: um JSON no log com as contagens da rodada. O código de saída é 1 quando o portal recusou o robô e a rodada parou, e 3 quando um arquivo
+entrou na lista dos recusados e a rodada seguiu.
 
 Rodar à mão (no contêiner): python -m contato.leitura_de_imagem
 """
@@ -63,6 +67,7 @@ from contato import conferencia_dos_numeros as conferencia
 from contato import depois_do_texto_novo
 from contato import documentos_da_compra_leitor as leitor
 from contato import qualidade_do_texto as qualidade
+from contato import recusas_no_banco
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import url_arquivo
 from contato.porta_do_cpf import para_o_log
@@ -71,6 +76,7 @@ CHAVE_LIGADA = "LEITURA_DE_IMAGEM_LIGADA"
 CHAVE_TEMPO = "LEITURA_DE_IMAGEM_TEMPO_S"
 CHAVE_TETO = "LEITURA_DE_IMAGEM_TETO_PAGINAS"
 NOME_DA_TRAVA = "leitura_de_imagem"
+SAIDA_COM_AVISO = 3               # a rodada terminou, e o alarme da tarefa parada leva o aviso por e-mail (carga_mapa/terraform/alerta.tf)
 CHAVE_DE_TESTE = re.compile(r"^TESTE-(\d{14})-1-(\d+)-(\d{4})$")   # a chave de dado_de_teste não aceita barra: o ano vem depois de hífen
 SEGUNDOS_DA_TRAVA = 1200          # o máximo que a trava do banco aceita
 RESERVA_DA_TRAVA_S = 240.0        # renova a trava quando sobra menos que isso
@@ -180,6 +186,7 @@ class Leitura:
     giros: int = 0   # leituras a mais por causa do giro
     cortado: bool = False   # a leitura parou no teto do texto (MAXIMO_DO_TEXTO), e o resto do arquivo ficou sem ler
     de_imagem: list[PaginaDeImagem] = field(default_factory=list)   # as páginas em que o texto é o do OCR
+    documentos_de_fora: int = 0   # os de dentro do ZIP ou do RAR que a leitura não abriu (24/12/2026): passam de MAXIMO_NO_ZIP ou do tamanho
 
 
 def _teto(teto_do_texto: int | None) -> int:
@@ -404,6 +411,7 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
     if sum(por_nome[n][0] for n in nomes) > 3 * MAXIMO_DO_ARQUIVO_BYTES:
         raise SemLeitor(f"o {tipo} aberto passa do teto")
     partes: list[Leitura] = []
+    lidos: list[str] = []
     sobra = teto_de_paginas
     juntado, cortado = 0, False   # juntado: o tamanho do texto dos de dentro já lidos, com o separador de página entre eles
     for numero, nome in enumerate(nomes):
@@ -423,6 +431,7 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         parte.de_imagem = [replace(x, dentro=(nome, *x.dentro)) for x in parte.de_imagem]
         sobra -= parte.paginas_com_ocr
         partes.append(parte)
+        lidos.append(nome)
         cortado = cortado or parte.cortado
         if parte.texto.strip():
             juntado += len(parte.texto) + (1 if juntado else 0)
@@ -432,7 +441,8 @@ def _texto_dos_de_dentro(tipo: str, membros: list[Membro], pasta: Path, roda: Ro
         de_imagem += [replace(x, pagina=x.pagina + antes) for x in parte.de_imagem]
         antes += parte.texto.count("\f") + 1
     return Leitura("\f".join(p.texto for p in com_texto), METODO_ZIP,
-                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado, de_imagem)
+                   sum(p.paginas for p in partes), sum(p.paginas_com_ocr for p in partes), sum(p.giros for p in partes), cortado, de_imagem,
+                   regra.documentos_sem_ler(list(por_nome), lidos) + sum(p.documentos_de_fora for p in partes))
 
 
 def texto_do_doc(corpo: bytes, pasta: Path, roda: Roda) -> Leitura:
@@ -550,7 +560,7 @@ def texto_do_misto(corpo: bytes, pasta: Path, roda: Roda, teto_de_paginas: int, 
     finally:
         if not any(x.pdf == pdf for x in de_imagem):
             pdf.unlink(missing_ok=True)
-    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado, de_imagem)
+    return Leitura("\f".join(paginas), METODO_MISTO, len(regra.paginas_do_texto(lido.texto)), feitas, giros, cortado, de_imagem, lido.documentos_de_fora)
 
 
 # ---------- a rodada ----------
@@ -585,6 +595,11 @@ def _concluir(pedir: Pedir, doc: Mapping[str, Any], situacao: str, resultado: st
                         "resultado": para_o_log(resultado)[:300], **{k: v for k, v in medidas.items() if v is not None}})
 
 
+def _item(doc: Mapping[str, Any]) -> str:
+    """O nome do arquivo entre os recusados."""
+    return leitor.item_do_arquivo(doc["chave_compra"], doc["sequencial_documento"])
+
+
 def compra_no_portal(chave: str) -> tuple[str, int, int] | None:
     """O CNPJ, o sequencial e o ano da compra no portal: a própria compra, ou a real que a compra de teste aponta. None fora dos dois."""
     achou = leitor.CHAVE_DA_COMPRA.match(chave) or CHAVE_DE_TESTE.match(chave)
@@ -592,7 +607,8 @@ def compra_no_portal(chave: str) -> tuple[str, int, int] | None:
 
 
 def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Roda, teto_de_paginas: int,
-            vigia: Callable[[], None], relogio: Callable[[], float], r: dict) -> None:
+            vigia: Callable[[], None], relogio: Callable[[], float], recusas: recusas_no_banco.Fila, r: dict) -> None:
+    """Lê um arquivo da fila. A recusa do portal sobe como FonteRecusou, e quem chama decide se a rodada segue."""
     no_portal = compra_no_portal(doc["chave_compra"])
     if no_portal is None:
         _concluir(pedir, doc, "sem_leitor", "a chave da compra esta fora do formato do portal")
@@ -605,11 +621,12 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, doc["sequencial_documento"]), MAXIMO_DO_ARQUIVO_BYTES)
     except (urllib.error.URLError, TimeoutError, OSError) as erro:
         ritmo.respondeu()
-        _concluir(pedir, doc, "falhou", leitor.motivo_sem_resposta(erro))
+        _concluir(pedir, doc, "falhou", leitor.motivo_sem_resposta(erro), conta=False)   # a queda da rede não gasta a tentativa do arquivo
         r["falhas"] += 1
         return
     ritmo.respondeu()
-    leitor._conferir("um arquivo da compra", codigo, corpo)   # recusa e captcha param a rodada inteira
+    leitor._conferir(f"o arquivo {doc['sequencial_documento']} da compra", codigo, corpo)
+    recusas.entregou(_item(doc))
     if codigo != 200:
         _concluir(pedir, doc, "falhou", f"HTTP {codigo}")
         r["falhas"] += 1
@@ -663,13 +680,14 @@ def _ler_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: 
         return
     # as chaves cortado_na_leitura e conferencia_dos_numeros só vão quando existem, e o pedido sem elas fica igual ao de antes
     g = pedir(OP_GRAVAR_TEXTO, {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"],
-                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado else {}),
+                                "texto": texto, "metodo": lida.metodo, **({"cortado_na_leitura": True} if cortado or lida.documentos_de_fora else {}),
                                 **({} if numeros is None else {"conferencia_dos_numeros": numeros})})
     medidas["legibilidade"] = g.get("legibilidade")
     if g.get("gravado"):
         falhas = depois_do_texto_novo.rodar(pedir, doc["chave_compra"], doc["sequencial_documento"], texto)["falhas"]
         r["falhas_depois_do_texto"] += len(falhas)
-        resultado = "texto gravado" + (f", cortado no teto de {MAXIMO_DO_TEXTO} caracteres" if cortado else "")
+        resultado = ", ".join(["texto gravado", *([f"cortado no teto de {MAXIMO_DO_TEXTO} caracteres"] if cortado else []),
+                               *([regra.aviso_dos_de_fora(lida.documentos_de_fora)] if lida.documentos_de_fora else [])])
         _concluir(pedir, doc, "lido", resultado, **medidas)
         r["lidos"] += 1
     elif g.get("bom"):
@@ -708,8 +726,9 @@ def _pdf_de_dentro(corpo: bytes, dentro: list[str], pasta: Path, roda: Roda) -> 
 
 
 def _retomar_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Roda, vigia: Callable[[], None],
-                r: dict) -> bool:
-    """A segunda leitura das páginas pendentes de um arquivo já lido. O texto guardado não muda. Devolve False quando o tempo acabou."""
+                recusas: recusas_no_banco.Fila, r: dict) -> bool:
+    """A segunda leitura das páginas pendentes de um arquivo já lido. O texto guardado não muda. Devolve False quando o tempo acabou. A recusa do
+    portal sobe como FonteRecusou, e quem chama decide se a rodada segue."""
     quem = {"chave_compra": doc["chave_compra"], "sequencial_documento": doc["sequencial_documento"]}
     falta = pedir(OP_PAGINAS_PENDENTES, quem)
     paginas = falta["paginas"]
@@ -733,10 +752,11 @@ def _retomar_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, rit
         codigo, corpo, grande = buscar(url_arquivo(cnpj, ano, sequencial, doc["sequencial_documento"]), MAXIMO_DO_ARQUIVO_BYTES)
     except (urllib.error.URLError, TimeoutError, OSError):
         ritmo.respondeu()
-        gravar(Conferidas(falharam=todas))
+        r["falhas_na_retomada"] += len(todas)   # a queda da rede não gasta a tentativa das páginas
         return True
     ritmo.respondeu()
-    leitor._conferir("um arquivo da compra", codigo, corpo)   # recusa e captcha param a rodada inteira
+    leitor._conferir(f"o arquivo {doc['sequencial_documento']} da compra, na segunda leitura dos números", codigo, corpo)
+    recusas.entregou(_item(doc))
     if codigo != 200 or grande:
         gravar(Conferidas(falharam=todas))
         return True
@@ -771,7 +791,7 @@ def _retomar_um(doc: Mapping[str, Any], pedir: Pedir, buscar: leitor.Buscar, rit
 
 
 def _retomar(pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Roda, vigia: Callable[[], None], cabe: Callable[[], bool],
-             lidos_hoje: set[tuple[str, int]], r: dict) -> None:
+             lidos_hoje: set[tuple[str, int]], recusas: recusas_no_banco.Fila, r: dict) -> None:
     """Depois da fila do dia, com o tempo que sobra: as páginas que ficaram sem a segunda leitura noutra noite, do texto mais antigo ao mais
     novo. A página de antes da migração 0046 não está nessa lista (Decisão 186). A que falhou hoje espera a noite seguinte."""
     for doc in pedir(OP_NUMEROS_PENDENTES, {})["documentos"]:
@@ -781,12 +801,13 @@ def _retomar(pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Rod
             break
         try:
             vigia()
-            if not _retomar_um(doc, pedir, buscar, ritmo, roda, vigia, r):
+            if not _retomar_um(doc, pedir, buscar, ritmo, roda, vigia, recusas, r):
                 break
         except TempoAcabou:
             break
-        except leitor.FonteRecusou:
-            raise
+        except leitor.FonteRecusou as erro:
+            if not recusas.recusou(_item(doc), erro.motivo, erro.do_robo):
+                raise
         except Exception as erro:  # noqa: BLE001 - a retomada de um arquivo não para a dos outros
             r["falhas_na_retomada"] += 1
             print(para_o_log(f"[leitura-de-imagem] a retomada falhou ({type(erro).__name__}: {para_o_log(erro)[:120]})"), file=sys.stderr, flush=True)
@@ -794,8 +815,9 @@ def _retomar(pedir: Pedir, buscar: leitor.Buscar, ritmo: leitor.Ritmo, roda: Rod
 
 def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = roda_de_verdade, dormir: Callable[[float], None] = time.sleep,
           relogio: Callable[[], float] = time.monotonic, tempo_s: float = TEMPO_MAXIMO_S, teto_de_paginas: int = TETO_DE_PAGINAS_COM_OCR,
-          dono: str | None = None) -> dict:
-    """Uma rodada: pega a trava, lê a fila em lotes até acabar, até o tempo ou até o teto de páginas, e solta a trava."""
+          dono: str | None = None, recusou_o_anterior: bool = False) -> dict:
+    """Uma rodada: pega a trava, lê a fila em lotes até acabar, até o tempo ou até o teto de páginas, e solta a trava. recusou_o_anterior diz que o
+    último pedido da etapa de antes foi recusado pelo mesmo portal."""
     buscar = buscar or leitor.buscar_do_portal
     ritmo = leitor.Ritmo(dormir, relogio)
     fim = relogio() + tempo_s
@@ -803,7 +825,7 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
                          "pedidos": 0, "bytes_baixados": 0, "paginas": 0, "paginas_com_ocr": 0, "giros": 0, "segundos_de_leitura": 0.0,
                          "paginas_conferidas": 0, "paginas_sem_conferencia": 0, "numeros_em_duvida": 0, "paginas_pendentes": 0,
                          "retomadas": 0, "falhas_na_retomada": 0,
-                         "falhas_depois_do_texto": 0, "parou_por": None}
+                         "falhas_depois_do_texto": 0, "entraram_na_lista": {}, "parou_por": None}
     trava = Trava(pedir, dono or f"leitura-de-imagem-{os.getpid()}-{time.time_ns()}", relogio)
     if not trava.pegar():
         r["parou_por"] = "trava"
@@ -815,6 +837,8 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
         trava.renovar_se_preciso()
 
     vistos: set[tuple[str, int]] = set()
+    recusas = recusas_no_banco.NoBanco(pedir, recusas_no_banco.IMAGEM, recusou_o_anterior)
+    r["entraram_na_lista"] = recusas.entraram_na_lista
     try:
         while r["parou_por"] is None:
             lote = pedir(OP_PENDENTES, {"limite": LOTE})
@@ -836,7 +860,11 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
                 trava.renovar_se_preciso()
                 r["documentos"] += 1
                 try:
-                    _ler_um(doc, pedir, buscar, ritmo, roda, sobra, vigia, relogio, r)
+                    _ler_um(doc, pedir, buscar, ritmo, roda, sobra, vigia, relogio, recusas, r)
+                except leitor.FonteRecusou as erro:
+                    r["documentos"] -= 1   # o portal não o entregou: ele não foi lido
+                    if not recusas.recusou(_item(doc), erro.motivo, erro.do_robo):
+                        raise
                 except TempoAcabou:
                     r["documentos"] -= 1   # o arquivo fica na fila, para a rodada seguinte
                     r["parou_por"] = "tempo"
@@ -850,8 +878,11 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
                         continue
                     r["parou_por"] = "teto_de_paginas"
                     break
+                except Exception as erro:  # noqa: BLE001 - a gravação que o banco não aceita vira falha deste arquivo. Com o banco fora do ar, esta também falha
+                    _concluir(pedir, doc, "falhou", f"a gravacao falhou ({type(erro).__name__}: {para_o_log(erro)[:200]})")
+                    r["falhas"] += 1
         if r["parou_por"] != "tempo":
-            _retomar(pedir, buscar, ritmo, roda, vigia, lambda: relogio() + MARGEM_DO_ARQUIVO_S < fim, vistos, r)
+            _retomar(pedir, buscar, ritmo, roda, vigia, lambda: relogio() + MARGEM_DO_ARQUIVO_S < fim, vistos, recusas, r)
     except leitor.FonteRecusou as erro:
         r["parou_por"] = "recusa"
         r["recusa"] = para_o_log(erro)[:300]
@@ -882,7 +913,9 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
     r = rodar(pedir, tempo_s=float(ambiente.get(CHAVE_TEMPO) or TEMPO_MAXIMO_S),
               teto_de_paginas=int(ambiente.get(CHAVE_TETO) or TETO_DE_PAGINAS_COM_OCR))
     print(para_o_log(json.dumps({"leitura_de_imagem": r}, ensure_ascii=False)), flush=True)
-    return 1 if r["parou_por"] == "recusa" else 0
+    if r["parou_por"] == "recusa":
+        return 1
+    return SAIDA_COM_AVISO if r["entraram_na_lista"] else 0
 
 
 if __name__ == "__main__":

@@ -89,6 +89,19 @@ observacao = "Na mesma porta há 10 bases de provas avulsas de dezembro de 2026,
 antes_do_mapa = true
 
 [[banco]]
+nome = "bancada_da_busca"
+sistema = "testes"
+para_que = "Cópia do compras-piloto do dia, para medir no Mac uma versão da busca das compras parecidas antes de publicar. É um banco por dia, com o nome bancada_AAAA_MM_DD."
+onde = "Mac, porta 5499"
+grava = ["testes"]
+le = ["testes"]
+compartilhado = false
+criado_por = "scripts/bancada_da_busca/copia.py"
+observacao = "É cópia, só com leitura no ar. A fonte é o compras-piloto. Quatro tabelas são só dela, com o nome começado em bancada_: a ficha, as compras lidas, o resumo das partes e a junção das publicações da mesma compra. A versão com migração nova roda num clone, com o começo do commit no nome, que é apagado no fim."
+por_que_novo = "A medida lê a base inteira do dia e não pode rodar no banco do ar. O contato_teste apaga o esquema de cada teste no fim, e a cópia precisa durar o dia."
+bancos_conferidos = ["compras-piloto", "contato_teste"]
+
+[[banco]]
 nome = "copia_local_de_contratos"
 sistema = "pesquisa"
 para_que = "Cópia parcial de contratos do contato-venda, feita em 23/12/2026 para uma pesquisa de mercado sem consultar a nuvem."
@@ -528,10 +541,10 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "texto_do_documento_da_compra"
-para_que = "O texto de cada arquivo, com a medida da qualidade e os números em que as duas leituras da página escaneada discordam."
+para_que = "O texto de cada arquivo, com a medida da qualidade, a marca de que ficou texto de fora e os números em que as duas leituras da página escaneada discordam."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/documentos_da_compra.py"]
+codigo = ["contato/documentos_da_compra.py", "contato/partes_no_banco.py"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
@@ -548,11 +561,21 @@ antes_do_mapa = true
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "item_recusado_pelo_portal"
+para_que = "A marca de cada item das filas dos leitores que o portal recusou: quantas vezes, quando e por quê. É a lista visível dos recusados."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/recusas_no_banco.py"]
+por_que_nova = "Oito filas precisam da mesma marca, e cada tabela de leitura só serve à fila dela. Os meses dos pagamentos, os órgãos do plano e as edições do diário não têm linha em tabela nenhuma enquanto não são lidos."
+tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras-piloto.leitura_de_imagem_do_documento", "compras-piloto.plano_anual_de_contratacoes", "compras-piloto.pagamento_a_credor"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "leitura_de_imagem_do_documento"
 para_que = "A fila dos arquivos escaneados que precisam de leitura por imagem."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/documentos_da_compra.py", "contato/fila_da_leitura_de_imagem.py"]
+codigo = ["contato/documentos_da_compra.py", "contato/fila_da_leitura_de_imagem.py", "contato/numeros_em_duvida.py"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
@@ -569,7 +592,7 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "parte_do_documento_da_compra_substituida"
-para_que = "As partes antigas, guardadas quando o texto muda."
+para_que = "As partes antigas, guardadas quando o texto ou a regra da separação muda."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/partes_no_banco.py"]

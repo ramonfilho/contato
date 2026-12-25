@@ -8,7 +8,8 @@ imagem mandou. Aqui ficam:
    leitura do redator (contato/base_de_leitura.py) usam a mesma função. fora_dos_trechos leva à base os números das páginas que não viram
    trecho (parte duvidosa, de outro tipo, repetida ou além do limite), com o tipo e a separação da parte.
 3- A retomada: pendentes diz os arquivos com página que ficou sem a segunda leitura, paginas_pendentes devolve o texto delas, e completar
-   junta o resultado à conferência guardada. A página de antes da migração tem a coluna nula e nunca entra (Decisão 186, "Não reler").
+   junta o resultado à conferência guardada. A página de antes da migração tem a coluna nula e nunca entra (Decisão 186, "Não reler"). O
+   arquivo que o portal já recusou vem por último, e o que descansa não vem (25/12/2026, contato/recusas_no_banco.py).
 Nada aqui escolhe uma das leituras, e a forma de mostrar a divergência ao servidor ainda não foi decidida.
 """
 from __future__ import annotations
@@ -18,7 +19,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from carga_mapa import recusa_do_portal as regra
 from contato import db
+from contato import fila_da_leitura_de_imagem as fila
 from contato.cpf_no_texto import OCULTO, cpf_mal_lido_com_bolinhas, ponta_com_bolinhas, sem_cpf, tem_a_palavra_cpf
 
 MAXIMO_DE_NUMEROS = 3000   # o mesmo de contato/conferencia_dos_numeros.py (o teste confere), que não entra aqui por causa do numpy
@@ -233,11 +236,13 @@ def fora_dos_trechos(con: db.Conexao, conferidos: dict[tuple[str, int], dict], n
 # ---------- a retomada das páginas que ficaram sem a segunda leitura
 
 def pendentes(con: db.Conexao) -> dict:
-    """Só lê: os arquivos com página pendente, do texto mais antigo para o mais novo. A coluna nula (a página antiga) não passa no filtro."""
+    """Só lê: os arquivos com página pendente, do texto mais antigo para o mais novo, e por último os que o portal já recusou. A coluna nula (a
+    página antiga) não passa no filtro."""
     linhas = con.execute(
         "SELECT t.chave_compra, t.sequencial_documento, jsonb_array_length(t.conferencia_dos_numeros -> 'paginas_pendentes') AS paginas "
-        "FROM texto_do_documento_da_compra t WHERE " + _TEM_PENDENTE + " ORDER BY t.gravado_em, t.chave_compra, t.sequencial_documento "
-        "LIMIT %s", (MAXIMO_DE_DOCUMENTOS,)).fetchall()
+        f"FROM texto_do_documento_da_compra t {fila.COM_A_MARCA.replace('f.', 't.')} "
+        f"WHERE {_TEM_PENDENTE} AND NOT {regra.descansa_no_banco('x.marca', db.agora_iso())} "
+        "ORDER BY x.item IS NOT NULL, t.gravado_em, t.chave_compra, t.sequencial_documento LIMIT %s", (MAXIMO_DE_DOCUMENTOS,)).fetchall()
     return {"documentos": [{"chave_compra": l["chave_compra"], "sequencial_documento": int(l["sequencial_documento"]),
                             "paginas": int(l["paginas"])} for l in linhas]}
 

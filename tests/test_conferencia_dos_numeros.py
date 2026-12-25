@@ -5,6 +5,7 @@ programas de mentira: a primeira leitura não muda, o giro é o mesmo, a página
 busca e a base de leitura. A prova com as páginas reais das compras 9, 107 e 175 de 2026 é pulada na máquina que não tem os PDFs."""
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 
@@ -17,9 +18,9 @@ from contato import leitura_de_imagem as li
 from contato import numeros_em_duvida as no_banco
 from contato.lambdas import EventoInvalido
 from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
-from tests.test_documentos_da_compra import CNPJ, chave, sem_espera
-from tests.test_documentos_diarios_na_nuvem import (BOM, TEM_PROGRAMAS, Programas, Relogio, _real, _zip, con, documento, linha_do_texto,  # noqa: F401
-                                                    nada, pedir, portal_de_pdfs)
+from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, chave, sem_espera
+from tests.test_documentos_diarios_na_nuvem import (BOM, TEM_PROGRAMAS, Programas, Relogio, _real, _zip, con, documento, endereco,  # noqa: F401
+                                                    linha_da_fila, linha_do_texto, nada, passa_o_tempo, pedir, portal_de_pdfs, recusados)
 
 
 def pares(primeira: str, segunda: str) -> list[tuple]:
@@ -264,6 +265,78 @@ def test_tres_falhas_encerram_a_retomada_da_pagina(con, pedir):  # noqa: F811
         assert guardada_de(con)["paginas_pendentes"][0]["tentativas"] == tentativas
     Noite(Quebrado([UM, DOIS], [CERTO, DOIS])).rodar(pedir, portal)
     assert (guardada_de(con)["paginas_pendentes"], guardada_de(con)["paginas_sem_conferencia"]) == ([], [2])
+
+
+def tres_com_pagina_pendente(con, pedir) -> PortalDeDocumentos:  # noqa: F811
+    """Três arquivos já lidos, cada um com a página 2 sem a segunda leitura, e o portal que recusa o primeiro."""
+    portal = PortalDeDocumentos()
+    for n in (1, 2, 3):
+        corpo = b"%PDF-1.4 escaneado"
+        portal.corpo(n, 1, corpo)
+        documento(con, n, 1, situacao="escaneado")
+        conferencia = {"arquivo_sha256": hashlib.sha256(corpo).hexdigest(), "paginas_conferidas": [{"pagina": 1, "inicio": 0, "fim": len(DOIS)}], "numeros": [],
+                       "paginas_pendentes": [{"pagina": 2, "no_pdf": 2, "giro": 0, "dentro": [], "tentativas": 0}], "paginas_sem_conferencia": []}
+        quem = {"chave_compra": chave(n), "sequencial_documento": 1}
+        assert pedir("documentos_da_compra.gravar_texto", {**quem, "texto": DOIS + "\f" + UM, "metodo": li.METODO_OCR,
+                                                           "conferencia_dos_numeros": conferencia})["gravado"]
+        pedir("leitura_de_imagem.concluir", {**quem, "situacao": "lido", "resultado": "texto gravado"})
+    portal.corpo(1, 1, b"", 500)
+    return portal
+
+
+def test_o_primeiro_da_retomada_recusado_em_tres_rodadas_vai_para_a_lista_e_os_de_tras_sao_conferidos(con, pedir):  # noqa: F811
+    """A retomada tinha o mesmo jeito da fila (conferência de 24/12/2026): parava toda noite no mesmo arquivo."""
+    portal = tres_com_pagina_pendente(con, pedir)
+
+    def noite():
+        portal.urls.clear()
+        return Noite(DuasLeituras([DOIS, UM], [DOIS, CERTO])).rodar(pedir, portal)
+
+    r = noite()
+    assert r["parou_por"] == "recusa" and portal.urls == [endereco(1)] and recusados(pedir) == []
+    assert (linha_da_fila(con, 1)["situacao"], linha_da_fila(con, 1)["resultado"]) == ("lido", "texto gravado")
+    passa_o_tempo(con)
+    r = noite()
+    assert portal.urls == [endereco(2), endereco(3), endereco(1)] and (r["parou_por"], r["retomadas"]) == ("fila_vazia", 2)
+    assert list(r["entraram_na_lista"]) == [f"{chave(1)}#1"] and [guardada_de(con, n)["paginas_pendentes"] for n in (2, 3)] == [[], []]
+    assert recusados(pedir) == [(f"{chave(1)}#1", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra, na segunda leitura dos números")]
+    assert guardada_de(con, 1)["paginas_pendentes"][0]["tentativas"] == 0      # a recusa não gasta as três tentativas da página
+    passa_o_tempo(con)
+    assert noite()["pedidos"] == 0 and portal.urls == []                       # na terceira noite ele descansa
+    # com 7 dias ele volta, e o portal entrega: a página é conferida e a marca sai
+    passa_o_tempo(con, 7)
+    portal.corpo(1, 1, b"%PDF-1.4 escaneado")
+    r = noite()
+    assert portal.urls == [endereco(1)] and r["retomadas"] == 1 and guardada_de(con, 1)["paginas_pendentes"] == []
+    assert linha_da_fila(con, 1)["resultado"] == "texto gravado" and recusados(pedir) == []
+
+
+def test_a_recusa_no_fim_da_fila_e_outra_no_comeco_da_retomada_param_a_rodada(con, pedir):  # noqa: F811
+    portal = tres_com_pagina_pendente(con, pedir)
+    documento(con, 4, situacao="escaneado")
+    portal.corpo(4, 1, b"", 502)
+    noite = Noite(DuasLeituras([DOIS, UM], [DOIS, CERTO]))
+    for n in (2, 3):
+        portal.corpo(n, 1, b"", 500)
+    assert noite.rodar(pedir, portal)["parou_por"] == "recusa" and portal.urls == [endereco(4)]
+    passa_o_tempo(con)
+    portal.urls.clear()
+    assert noite.rodar(pedir, portal)["parou_por"] == "recusa"                 # o 4 está na lista, e o seguinte do mesmo portal também recusou
+    assert portal.urls == [endereco(4), endereco(1)]
+
+
+def test_a_queda_da_rede_por_tres_noites_nao_gasta_as_tentativas_da_pagina(con, pedir):  # noqa: F811
+    portal = tres_com_pagina_pendente(con, pedir)
+    portal.corpo(1, 1, b"%PDF-1.4 escaneado")
+
+    def sem_rede(url, maximo):
+        raise OSError("sem rede")
+
+    for _ in range(4):
+        r = Noite(DuasLeituras([DOIS, UM], [DOIS, CERTO])).rodar(pedir, sem_rede)
+        assert (r["pedidos"], r["falhas_na_retomada"], r["parou_por"]) == (3, 3, "fila_vazia")
+    assert guardada_de(con, 1)["paginas_pendentes"][0]["tentativas"] == 0
+    assert Noite(DuasLeituras([DOIS, UM], [DOIS, CERTO])).rodar(pedir, portal)["retomadas"] == 3
 
 
 def test_completar_so_aceita_pagina_pendente_do_mesmo_texto(con, pedir):  # noqa: F811

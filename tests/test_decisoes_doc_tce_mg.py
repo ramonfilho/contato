@@ -7,7 +7,10 @@ import urllib.error
 
 import pytest
 
+from carga_mapa import recusa_do_portal as regra
 from contato import decisoes_doc_tce_mg as doc
+from contato import recusas_no_banco
+from tests.test_recusas_no_banco import dias_antes
 
 HOME = '<form action="/Busca"><input name="__RequestVerificationToken" type="hidden" value="TOK1" /></form>'
 RESULTADO = '<form id="formBuscaIndex"><input name="__RequestVerificationToken" type="hidden" value="TOK2" /></form>'
@@ -45,7 +48,7 @@ class Falso:
         if url.endswith("/Busca"):
             return Resposta(RESULTADO.encode())
         if "/ViewDiario/" in url:
-            return Resposta(b"%PDF-1.4 conteudo" if "28001" in url or "28002" in url else b"<html>nao e pdf</html>")
+            return Resposta(b"<html>nao e pdf</html>" if "28003" in url else b"%PDF-1.4 conteudo")
         return Resposta(HOME.encode())
 
 
@@ -125,6 +128,41 @@ def test_baixa_edicoes_so_pdf_pula_o_que_ja_tem_e_conta_o_que_falta(tmp_path):
 def test_baixa_edicoes_para_no_429(tmp_path):
     r = doc.baixa_edicoes(cliente(Falso(bloquear_em="ViewDiario")), [28001, 28002], str(tmp_path))
     assert r["bloqueio"] and r["baixadas"] == 0 and r["faltam"] == 2
+
+
+def test_a_primeira_edicao_recusada_em_tres_noites_nao_segura_as_outras(tmp_path):
+    """25/12/2026: o bloqueio numa edicao so parava toda noite nela, e as mais novas nunca eram lidas."""
+    marcas: dict[str, str] = {}
+
+    def noite(n: int, dias: float = 1, **recusa) -> tuple[dict, list[str], recusas_no_banco.Fila]:
+        marcas.update({e: dias_antes(marca, dias) for e, marca in marcas.items()})
+        falso, recusas = Falso(**recusa), recusas_no_banco.Fila(marcas)
+        r = doc.baixa_edicoes(cliente(falso), [28001, 28002, 28004], str(tmp_path / str(n)), recusas=recusas)
+        return r, [u.rsplit("/", 1)[1] for u, _ in falso.chamadas], recusas
+
+    r, pedidas, _ = noite(1, bloquear_em="ViewDiario/28001", codigo=403)
+    assert r["bloqueio"] and pedidas == ["28001"] and regra.quantas(marcas["28001"]) == 1
+    r, pedidas, recusas = noite(2, bloquear_em="ViewDiario/28001", codigo=403)
+    assert pedidas == ["28002", "28004", "28001"] and r["bloqueio"] is None and (r["baixadas"], r["faltam"]) == (2, 1)
+    assert list(recusas.entraram_na_lista) == ["28001"] and "HTTP 403 em https://doc.tce.mg.gov.br/" in marcas["28001"]
+    r, pedidas, recusas = noite(3, bloquear_em="ViewDiario/28001", codigo=403)
+    assert pedidas == ["28002", "28004"] and r["bloqueio"] is None and recusas.descansa("28001")
+    r, pedidas, _ = noite(4, dias=7)
+    assert pedidas[-1] == "28001" and r["baixadas"] == 3 and marcas == {}           # voltou sozinha, veio, e a marca sai
+
+
+def test_a_recusa_que_fala_do_robo_e_a_de_duas_edicoes_seguidas_param_o_diario(tmp_path):
+    def velhas(*edicoes: int) -> recusas_no_banco.Fila:
+        return recusas_no_banco.Fila({str(e): regra.marcar(None, "HTTP 403", "2026-12-01T00:31:00-03:00") for e in edicoes})
+
+    r = doc.baixa_edicoes(cliente(Falso(bloquear_em="ViewDiario/28002")), [28001, 28002], str(tmp_path / "a"), recusas=velhas(28002))
+    assert "429" in r["bloqueio"] and r["baixadas"] == 1
+    falso, recusas = Falso(bloquear_em="ViewDiario", codigo=403), velhas(28001, 28002, 28004)
+    r = doc.baixa_edicoes(cliente(falso), [28001, 28002, 28004], str(tmp_path / "b"), recusas=recusas)
+    assert r["bloqueio"] and len(falso.chamadas) == 2 and list(recusas.entraram_na_lista) == ["28001"]
+    # sem as marcas (a carga à mão), a primeira recusa para, como sempre foi
+    falso = Falso(bloquear_em="ViewDiario/28001", codigo=403)
+    assert doc.baixa_edicoes(cliente(falso), [28001, 28002], str(tmp_path / "c"))["bloqueio"] and len(falso.chamadas) == 1
 
 
 def test_edicoes_dos_registros_filtra_por_secao(tmp_path):

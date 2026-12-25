@@ -14,9 +14,10 @@ import pytest
 
 from contato import atualizacao_da_noite as an
 from contato import normas_atualizacao as na
-from contato import normas_corte, normas_da_camara
+from contato import normas_corte, normas_da_camara, recusas_no_banco
 from contato import normas_por_artigo as npa
 from tests.test_normas_atualizacao import Aberto, cliente, paginas_do_portal, portfolio
+from tests.test_recusas_no_banco import dias_antes
 
 SEMENTE = an.SEMENTE_DOS_DECRETOS
 FEDERAIS = {("lei", 8666, 1993): 128, ("lei", 10520, 2002): 13, ("lei", 12462, 2011): 75, ("lei", 13303, 2016): 98,
@@ -176,6 +177,30 @@ def test_a_recusa_da_camara_avisa_e_nao_desfaz_a_varredura_de_contagem(tmp_path)
     assert rel["bloqueio"] is None and rel["ultima_nova"]["varrida_em"] == "2026-12-23"
     assert any("releitura das normas federais parou" in a for a in rel["aviso"])
     assert {x["esfera"] for x in rel["lidas_no_portal"]} == {"municipal"}
+
+
+def test_a_lei_federal_que_a_camara_recusa_em_tres_varreduras_nao_segura_as_outras(tmp_path):
+    raiz = pasta_com_as_federais(tmp_path)
+    paginas = {**paginas_do_portal(), **paginas_da_camara()}
+    primeira = sorted(p.name for p in normas_corte.arquivos_federais(raiz))[0]
+    m = normas_corte.ARQUIVO_DA_NORMA.match(primeira)
+    endereco = normas_da_camara.PAGINAS[(m.group(1), int(m.group(2)), int(m.group(3)))][0]
+
+    marcas: dict[str, str] = {}
+
+    def varre(hoje, erro_em=endereco):
+        marcas.update({item: dias_antes(marca, 30) for item, marca in marcas.items()})
+        rel = na.varrer(raiz, cliente(paginas, erro_em=erro_em, codigo=403), hoje=hoje, recusas_da_camara=recusas_no_banco.Fila(marcas))
+        return rel, sum(x["esfera"] == "federal" for x in rel["lidas_no_portal"])
+
+    rel, lidas = varre("2026-12-23")
+    assert rel["bloqueio_da_camara"] and lidas == 0 and list(marcas) == [primeira]
+    for hoje, vezes in (("2027-01-22", 2), ("2027-02-21", 3)):
+        rel, lidas = varre(hoje)
+        assert rel["bloqueio_da_camara"] is None and lidas == 2 and rel["entraram_na_lista"][primeira].startswith(f"o portal recusou {vezes} vezes, ")
+        assert "páginas de norma na lista dos recusados" in rel["aviso"][0] and primeira in rel["aviso"][0]
+    rel, lidas = varre("2027-03-23", erro_em=None)
+    assert lidas == 3 and marcas == {}
 
 
 def test_a_pagina_que_nao_e_da_norma_vira_falha_e_o_texto_guardado_fica(tmp_path):

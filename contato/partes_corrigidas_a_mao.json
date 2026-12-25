@@ -1,0 +1,49 @@
+{
+  "o_que_e": "Documentos antigos em que a regra da separação em partes erra e o erro é só daquele arquivo: a página em que cada parte começa e acaba, conferida a olho. Quem lê é contato/correcao_das_partes.py, que explica os campos. Lista mudada pede VERSAO_DA_REGRA nova em contato/partes_do_documento_da_compra.py.",
+  "conferido_em": "2026-12-25",
+  "documentos": [
+    {"compra": "18715508000131-1-000209/2024", "documento": 1, "impressao": "ce3610d6a6a3e6d38b4f176e1bcbfa75",
+     "motivo": "O arquivo é a retificação do edital, que traz o termo inteiro de novo, sem o título dele, entre o item 1.1 e o item 1.2.2.",
+     "partes": [
+       {"tipo": "nao_identificada", "de": 1, "ate": 1, "titulo": "RETIFICAÇÃO EDITAL DE LICITAÇÃO NÚMERO 088/2024", "duvida": "é a retificação do edital, e não o edital"},
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 38, "titulo": "1. CONDIÇÕES GERAIS DA CONTRATAÇÃO", "comeca_em": "1. CONDIÇÕES GERAIS DA CONTRATAÇÃO"},
+       {"tipo": "nao_identificada", "de": 38, "ate": 38, "titulo": "1.2.2. FICAM AS DATAS DO PROCESSO ALTERADAS", "comeca_em": "1.2.2. FICAM AS DATAS DO PROCESSO ALTERADAS", "duvida": "é a retificação do edital, e não o edital"}]},
+    {"compra": "18715508000131-1-000250/2024", "documento": 1, "impressao": "d0d3a5ac572e02a9d56ff0ba0e6a4989",
+     "motivo": "É o termo da locação de um imóvel, sem título e escrito quase como um contrato.",
+     "partes": [
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 8, "titulo": "1. OBJETO"}]},
+    {"compra": "18715508000131-1-000124/2025", "documento": 1, "impressao": "d142e190dc15287df3cb8e2b283cc23c",
+     "motivo": "O modelo de declaração começa no pé da página 46, logo abaixo das assinaturas do termo, e continua na página 47.",
+     "partes": [
+       {"tipo": "edital", "de": 1, "ate": 28, "titulo": "EDITAL"},
+       {"tipo": "termo_de_referencia", "de": 29, "ate": 46, "titulo": "ANEXO I – TERMO DE REFERENCIA"},
+       {"tipo": "anexo", "de": 46, "ate": 47, "titulo": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO ÀS CONDIÇÕES ESTABELECIDAS NO EDITAL", "comeca_em": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO"},
+       {"tipo": "anexo", "de": 47, "ate": 50, "titulo": "ANEXO IV - MODELO DE DECLARAÇÃO NOS TERMOS DO INCISO XXXIII DO ARTIGO 7º DA CONSTITUIÇÃO", "comeca_em": "ANEXO IV - MODELO DE DECLARAÇÃO NOS TERMOS DO INCISO XXXIII DO ARTIGO 7º DA CONS"},
+       {"tipo": "anexo", "de": 51, "ate": 51, "titulo": "ANEXO VIII – DECLARAÇÃO DE CUMPRIMENTO DOS REQUISITOS DE HABILITAÇÃO"},
+       {"tipo": "minuta_de_contrato", "de": 51, "ate": 64, "titulo": "ANEXO IX – MINUTA DO CONTRATO", "comeca_em": "ANEXO IX – MINUTA DO CONTRATO"},
+       {"tipo": "ata_de_registro_de_precos", "de": 65, "ate": 75, "titulo": "MINUTA ATA DE REGISTRO DE PREÇOS N.º XXX/2025"}]},
+    {"compra": "18715508000131-1-000142/2025", "documento": 3, "impressao": "894d22668a6624167052c6dccfbaecdc",
+     "motivo": "A última página é o orçamento de um fornecedor.",
+     "partes": [
+       {"tipo": "estudo_tecnico", "de": 1, "ate": 11, "titulo": "ESTUDO TÉCNICO PRELIMINAR"},
+       {"tipo": "anexo", "de": 12, "ate": 12, "titulo": "ORÇAMENTO DE VENDA"}]},
+    {"compra": "18715508000131-1-000261/2025", "documento": 1, "impressao": "8ed3ead0cf7e7512939a2e527d06cbe6",
+     "motivo": "O termo tem duas páginas. Da terceira em diante é a justificativa técnica da adesão.",
+     "partes": [
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 2, "titulo": "TERMO DE REFERÊNCIA SIMPLIFICADO"},
+       {"tipo": "nao_identificada", "de": 3, "ate": 7, "titulo": "JUSTIFICATIVA TÉCNICA DE ADESÃO À ATA DE REGISTRO DE PREÇOS", "duvida": "é a justificativa da adesão à ata, e não uma parte do termo"}]},
+    {"compra": "18715508000131-1-000262/2025", "documento": 2, "impressao": "7851d234645981299de1ea0daba02482",
+     "motivo": "É o termo da locação de um imóvel, sem título e escrito quase como um contrato.",
+     "partes": [
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 9, "titulo": "1. OBJETO"}]},
+    {"compra": "18715508000131-1-000129/2026", "documento": 1, "impressao": "924326ae888df272260e2c347a80f1d7",
+     "motivo": "Depois das assinaturas do termo, na página 9, vem a justificativa da contratação, que é outro papel do processo.",
+     "partes": [
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 8, "titulo": "TERMO DE REFERÊNCIA"},
+       {"tipo": "nao_identificada", "de": 9, "ate": 10, "titulo": "JUSTIFICATIVA", "duvida": "é a justificativa da contratação, e não uma parte do termo"}]},
+    {"compra": "18715508000131-1-000138/2026", "documento": 2, "impressao": "5d42bddd8f12ed3a53f50b73f4836c60",
+     "motivo": "O termo não tem título e traz as regras de julgamento da proposta técnica, como um edital. O texto dele diz que é o termo de referência.",
+     "partes": [
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 44, "titulo": "PRESTAÇÃO DE SERVIÇOS DE CONSULTORIA PARA ANÁLISE E ADEQUAÇÃO DE PROJETOS DE ENGENHARIA"}]}
+  ]
+}
