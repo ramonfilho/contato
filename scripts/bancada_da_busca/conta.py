@@ -23,9 +23,12 @@ A_PERGUNTA_DA_REGUA = ('A pergunta (22/12/2026 às 17:28:06): "com essa definiç
                        '"para compra de Contagem, o teste parte de uma compra real e escreve o pedido a partir dela, então o certo é o sistema devolver aquela compra. Para pedido de coisa '
                        'que Contagem nunca comprou, o certo é a resposta "nenhuma"."')
 REGUA_DO_ACERTO = ('"117: o certo é a resposta devolver nenhuma e ir buscar em fontes fora, correto? E sim por enquanto, se não chegar uma arquitetura superior logo acima." '
-                   "(Ramon, 22/12/2026 às 17:37:57, Decisão 117. Ela não tem entrada própria no registro de decisões, e a frase está em dados/indice_itens_compras.txt)")
+                   "(Ramon, 22/12/2026 às 17:37:57, Decisão 117, entrada 1297 do registro de decisões)")
 O_QUE_A_REGUA_NAO_DIZ = ("A Decisão 117 é da véspera da página com 3 opções (Decisão 138, 23/12/2026), quando o sistema devolvia uma compra só ou nenhuma. Por isso ela não diz se o certo é estar "
-                         "entre as 3, no primeiro cartão ou já vir selecionada. Também não diz se o pedido de coisa nunca comprada entra nos 9 de cada 10. As contas saem todas, e a bancada não escolhe.")
+                         "entre as 3, no primeiro cartão ou já vir selecionada, e as três leituras saem. Também não diz se os 9 de cada 10 somam os dois tipos de pedido. Por isso as compras reais e "
+                         "as nunca compradas saem separadas, e a soma não decide nada.")
+O_CERTO_NA_NUNCA_COMPRADA = ('Na coisa nunca comprada, o certo é mostrar a parecida, quando Contagem tem uma, e responder "nenhuma", quando não tem: "Óbvio que quando não tem mostra as parecidas. Do '
+                             'contrário pra q elas serviriam?" (Ramon, 23/12/2026 às 12:47:27, Decisão 169, na entrada 1297 do registro)')
 O_QUE_E_CERTO = ('"Se o mesmo objeto implicar em um documento que seja realmente parecido, sim. [...] Salvo esse tipo de discordância, pode sim." '
                  "(Ramon, 23/12/2026 às 07:45:55, Decisão 133, sobre contar como certa outra compra do mesmo objeto)")
 REGUA_DO_TEMPO = '"Um servidor ter que esperar mais de 3 segundos para receber a resposta da requisição dele é inaceitável" (Ramon, 22/12/2026 às 15:33:01)'
@@ -79,10 +82,9 @@ def soma(linhas: list[dict[str, Any]]) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------------------------------------- contra a régua e contra o ar
 
-PASSA, NAO_PASSA, DEPENDE = "PASSA", "NÃO PASSA", "DEPENDE DA CONTA"
-# o que é receber o certo, e de que pedidos: a Decisão 117 não diz, e as seis contas saem
+PASSA, NAO_PASSA, DEPENDE = "PASSA", "NÃO PASSA", "DEPENDE DA LEITURA"
+# o que é receber o certo numa compra real: a Decisão 117 não diz, e as três leituras saem
 LEITURAS = {"entre_as_3": "certa entre as 3 opções", "em_primeiro": "certa no primeiro cartão", "ja_selecionada": "certa no primeiro cartão, já selecionada"}
-CONTAS = {"so_compras_reais": "só as compras reais", "com_as_nunca_compradas": "com as nunca compradas"}
 
 
 def _nove_de_dez(certos: int, de: int) -> dict[str, Any]:
@@ -90,16 +92,18 @@ def _nove_de_dez(certos: int, de: int) -> dict[str, Any]:
 
 
 def contra_a_regua(total: dict[str, Any], quem: str = "aceita") -> dict[str, Any]:
-    """A Decisão 117, o certo em 9 de cada 10 pedidos, em cada conta que ela deixa em aberto: três leituras do que é receber o certo, e com ou sem os pedidos de
-    coisa nunca comprada, em que o certo é a resposta "nenhuma". O resultado é um só quando todas concordam, e nenhuma é escolhida quando não.
+    """A Decisão 117, o certo em 9 de cada 10 pedidos, em dois números separados, cada um com o seu resultado. O das compras reais é um só quando as três leituras
+    concordam. Na coisa nunca comprada, o certo é a parecida entre as 3, quando o gabarito diz que Contagem tem uma, e a resposta "nenhuma", quando ele diz que
+    não tem. A soma dos dois vai ao lado, sem resultado. O que o conjunto não tem sai None.
     `quem` é aceita (com as que valem, pela Decisão 133, e é a conta que decide) ou certa (só a compra que deu origem ao pedido)."""
     reais, saiu = total["compra_real"]["pedidos"], total["compra_real"][quem]
-    nunca = [total[f"nunca_comprada_{tipo}_parecida"] for tipo in ("com", "sem")]
-    pedidos_nunca, disse_nenhuma = sum(x["pedidos"] for x in nunca), sum(x["disse_nenhuma"] for x in nunca)
-    contas = {leitura: {**({"so_compras_reais": _nove_de_dez(saiu[leitura], reais)} if reais else {}),
-                        **({"com_as_nunca_compradas": _nove_de_dez(saiu[leitura] + disse_nenhuma, reais + pedidos_nunca)} if pedidos_nunca else {})} for leitura in LEITURAS}
-    passam = [conta["passa"] for leitura in contas.values() for conta in leitura.values()]
-    return {"resultado": None if not passam else PASSA if all(passam) else DEPENDE if any(passam) else NAO_PASSA, "contas": contas}
+    com, sem = total["nunca_comprada_com_parecida"], total["nunca_comprada_sem_parecida"]
+    nunca, certos_na_nunca = com["pedidos"] + sem["pedidos"], com["entre_as_3"] + sem["disse_nenhuma"]
+    das_reais, da_nunca = {leitura: _nove_de_dez(saiu[leitura], reais) for leitura in LEITURAS}, _nove_de_dez(certos_na_nunca, nunca)
+    passam = [conta["passa"] for conta in das_reais.values()]
+    return {"compras_reais": {"resultado": PASSA if all(passam) else DEPENDE if any(passam) else NAO_PASSA, "contas": das_reais} if reais else None,
+            "nunca_compradas": {"resultado": PASSA if da_nunca["passa"] else NAO_PASSA, **da_nunca} if nunca else None,
+            "soma_que_nao_decide": {leitura: {"certos": saiu[leitura] + certos_na_nunca, "de": reais + nunca} for leitura in LEITURAS} if reais and nunca else None}
 
 
 def contra_o_limite_do_tempo(segundos: list[float], da_outra: list[float] | None = None, a_outra_esta_no_ar: bool = True) -> dict[str, Any]:

@@ -65,24 +65,21 @@ def _do_limite(c: dict[str, Any], outra: dict[str, Any] | None) -> str:
             else f"NÃO PASSA na régua dos 3 segundos. Pela Decisão 238 pode subir com o número anotado, {anotado}{contra}")
 
 
-def _das_contas(acerto: dict[str, Any]) -> list[str]:
-    """As contas da Decisão 117 em frases: uma só com as compras reais e outra com as nunca compradas."""
-    frases, curtas = [], {"entre_as_3": "entre as 3 opções", "em_primeiro": "no primeiro cartão", "ja_selecionada": "já selecionadas"}
-    for qual, nome in (("so_compras_reais", "Só com as compras reais"), ("com_as_nunca_compradas", 'Com as nunca compradas, em que o certo é a resposta "nenhuma"')):
-        contas = {leitura: c[qual] for leitura, c in acerto["contas"].items() if qual in c}
-        if contas:
-            passam, uma = [curtas[leitura] for leitura, c in contas.items() if c["passa"]], contas["entre_as_3"]
-            veredito = conta.PASSA if len(passam) == len(contas) else f"só passa {' e '.join(passam)}" if passam else conta.NAO_PASSA
-            a, b, c = (f"{c['certos']} {curtas[leitura]}" if qual == "so_compras_reais" else str(c["certos"]) for leitura, c in contas.items())
-            frases.append(f"{nome}, {veredito}: {'são' if qual == 'so_compras_reais' else 'a soma dá'} {a}, {b} e {c}, de {uma['de']}, e a régua pede {uma['pede']}.")
-    return [*frases, *(["A decisão não diz qual conta vale."] if acerto["resultado"] == conta.DEPENDE else [])]
+def _do_acerto(acerto: dict[str, Any]) -> list[str]:
+    """As compras reais, as nunca compradas e, por último, a soma, que não decide nada."""
+    reais, nunca, soma = acerto["compras_reais"], acerto["nunca_compradas"], acerto["soma_que_nao_decide"]
+    numeros = lambda c: f"são {c['entre_as_3']['certos']} entre as 3 opções, {c['em_primeiro']['certos']} no primeiro cartão e {c['ja_selecionada']['certos']} já selecionadas, de {c['entre_as_3']['de']}"
+    return [*([f"- Acerto nas compras reais, pela Decisão 117, o certo em 9 de cada 10 pedidos: {reais['resultado']}. A conta: {numeros(reais['contas'])}, e a régua pede {reais['contas']['entre_as_3']['pede']}."
+               + (" A decisão não diz qual das três leituras vale." if reais["resultado"] == conta.DEPENDE else "")] if reais else []),
+            *([f"- Acerto nas nunca compradas, pela mesma régua: {nunca['resultado']}. São {nunca['certos']} de {nunca['de']}, e ela pede {nunca['pede']}."] if nunca else []),
+            *([f"- A soma dos dois não decide nada: {numeros(soma)}."] if soma else [])]
 
 
 def _resultado(m: dict[str, Any]) -> list[str]:
     """A conclusão, em poucas frases, antes dos números. Tudo sai de m["resultado"], o mesmo que vai para o .json."""
     versoes, comparacao, r = m["versoes"], m["comparacao"], m["resultado"]
     medida, outra, avisos, s = versoes[-1], versoes[0] if len(versoes) > 1 else None, m.get("avisos") or [], versoes[-1]["soma"]["compra_real"]
-    saida = [f"- Acerto, pela Decisão 117, o certo em 9 de cada 10 pedidos: {r['acerto']['resultado']}. {' '.join(_das_contas(r['acerto']))}"]
+    saida = _do_acerto(r["acerto"])
     if medida["tempo"].get("ar"):
         avisos = [*(f"{frase} O tempo acima vale menos por isso." for v in versoes for frase in _ressalvas(v)), *avisos]
         saida.append(f"- Tempo, estimado para o ar: {_do_limite(r['tempo'], outra)}. São {distribuicao(medida['tempo']['ar']['segundos'])}.")
@@ -100,13 +97,14 @@ def _resultado(m: dict[str, Any]) -> list[str]:
 
 def _da_regua(versoes: list[dict[str, Any]]) -> list[str]:
     acertos, reais = [conta.contra_a_regua(v["soma"]) for v in versoes], versoes[0]["soma"]["compra_real"]["pedidos"]
-    linhas = [["", *(v["nome"] for v in versoes), "a régua pede"]]
-    for leitura, nome in conta.LEITURAS.items():
-        for qual, de_quem in conta.CONTAS.items():
-            if qual in acertos[0]["contas"][leitura]:
-                contas = [a["contas"][leitura][qual] for a in acertos]
-                linhas.append([f"{nome}, {de_quem}", *(f"{c['certos']} de {c['de']}, {conta.PASSA if c['passa'] else conta.NAO_PASSA}" for c in contas), f"{contas[0]['pede']} de {contas[0]['de']}"])
-    saida = [conta.A_PERGUNTA_DA_REGUA, f"A resposta: {conta.REGUA_DO_ACERTO}", conta.O_QUE_A_REGUA_NAO_DIZ, f"Outra compra do mesmo objeto também é certa: {conta.O_QUE_E_CERTO}", *_tabela(linhas)]
+    linha = lambda nome, contas: [nome, *(f"{c['certos']} de {c['de']}, {conta.PASSA if c['passa'] else conta.NAO_PASSA}" for c in contas), f"{contas[0]['pede']} de {contas[0]['de']}"]
+    linhas = [["", *(v["nome"] for v in versoes), "a régua pede"],
+              *([linha(f"compras reais, {nome}", [a["compras_reais"]["contas"][leitura] for a in acertos]) for leitura, nome in conta.LEITURAS.items()] if reais else []),
+              *([linha("nunca compradas", [a["nunca_compradas"] for a in acertos])] if acertos[0]["nunca_compradas"] else []),
+              *([["a soma dos dois, que não decide nada", *(f"{', '.join(str(c['certos']) for c in s.values())} de {s['entre_as_3']['de']}" for s in (a["soma_que_nao_decide"] for a in acertos)), ""]]
+                if acertos[0]["soma_que_nao_decide"] else [])]
+    saida = [conta.A_PERGUNTA_DA_REGUA, f"A resposta: {conta.REGUA_DO_ACERTO}", conta.O_QUE_A_REGUA_NAO_DIZ, f"Outra compra do mesmo objeto também é certa: {conta.O_QUE_E_CERTO}",
+             conta.O_CERTO_NA_NUNCA_COMPRADA, *_tabela(linhas)]
     if not reais:
         return saida
     so_a_origem = [["só com a compra que deu origem ao pedido", *(v["nome"] for v in versoes)]] + [
@@ -141,7 +139,7 @@ def _das_nunca_compradas(versoes: list[dict[str, Any]]) -> list[str]:
                              + (f". A parecida do gabarito saiu entre as 3 em {s['entre_as_3']}" if tipo == "com" else "") + ".")
     if not saida:
         return ["O conjunto não tem pedido de coisa nunca comprada."]
-    return [*saida, 'Pela definição da Decisão 117, o certo aqui é "nenhuma". A resposta "parecida" nasceu no dia seguinte, na Decisão 191, e não está nela.']
+    return [*saida, 'O certo, como está na parte 1, é a parecida entre as 3, quando ela existe, e a resposta "nenhuma", quando não existe.']
 
 
 def _ressalvas(v: dict[str, Any]) -> list[str]:

@@ -128,42 +128,60 @@ def _linhas(*lugares):
              "certa_nas_3": x, "aceita_nas_3": x, "certa_selecionada": x == 1, "aceita_selecionada": x == 1} for i, x in enumerate(lugares, 1)]
 
 
-def _nunca_compradas(*disse):
-    """Um pedido de coisa nunca comprada, sem parecida na base, por resposta do modelo."""
-    return [{"n": f"nunca {i}", "tipo": "nenhuma", "disse": d, "leu": 20, "a_parte_em_primeiro": False, "cartoes_que_juntam_outra": 0, "a_parte_que_sao_certas": 0} for i, d in enumerate(disse, 1)]
+def _nunca_compradas(*disse, parecida_em=()):
+    """Um pedido de coisa nunca comprada por resposta do modelo. Os primeiros têm parecida em Contagem, e `parecida_em` diz em que cartão cada uma saiu (None fora das 3)."""
+    comum = {"leu": 20, "a_parte_em_primeiro": False, "cartoes_que_juntam_outra": 0, "a_parte_que_sao_certas": 0}
+    return [{"n": f"nunca {i}", "tipo": "nenhuma", "disse": d, **comum} if i > len(parecida_em) else
+            {"n": f"nunca {i}", "tipo": "parecida", "disse": d, **comum, "parecida_na_lista": 1, "parecida_nas_3": parecida_em[i - 1], "parecida_selecionada": False} for i, d in enumerate(disse, 1)]
+
+
+# o lote 17 na tarde de 24/12/2026, pela página no ar: 30 compras reais e 10 coisas nunca compradas, 7 delas com parecida em Contagem
+DA_TARDE = [*_linhas(*[1] * 27, 2, None, None), *_nunca_compradas("parecida", "nenhuma", "nenhuma", "nenhuma", "parecida", "nenhuma", "nenhuma", *["nenhuma"] * 3, parecida_em=(1, None, None, None, None, None, 1))]
 
 
 def test_a_regua_do_acerto_e_a_decisao_117():
     """O certo em 9 de cada 10 pedidos. A bancada usava "9 de 10 certo e 10 de 10 entre as opções", que é de outra tela, e reprovava o lote 17 com 28 e 27 de 30."""
     regua = lambda *linhas: conta.contra_a_regua(conta.soma(linhas))
-    da_tarde = _linhas(*[1] * 27, 2, None, None)
-    so_reais = regua(*da_tarde)
-    assert so_reais["resultado"] == conta.PASSA and so_reais["contas"]["entre_as_3"] == {"so_compras_reais": {"certos": 28, "de": 30, "pede": 27, "passa": True}}
-    assert regua(*_linhas(*[1] * 26, *[None] * 4))["resultado"] == conta.NAO_PASSA
-    # com os pedidos de coisa nunca comprada, em que o certo é "nenhuma", a conta é outra, e a decisão não diz qual vale
-    com_nunca = regua(*da_tarde, *_nunca_compradas(*["nenhuma"] * 7, "parecida", "parecida", "escolheu"))
-    assert com_nunca["resultado"] == conta.DEPENDE and {leitura: c["com_as_nunca_compradas"] for leitura, c in com_nunca["contas"].items()} == {
-        "entre_as_3": {"certos": 35, "de": 40, "pede": 36, "passa": False}, **{k: {"certos": 34, "de": 40, "pede": 36, "passa": False} for k in ("em_primeiro", "ja_selecionada")}}
-    # ela também não diz o que é receber o certo
+    reais = regua(*DA_TARDE)["compras_reais"]
+    assert reais["resultado"] == conta.PASSA and reais["contas"]["entre_as_3"] == {"certos": 28, "de": 30, "pede": 27, "passa": True}
+    assert regua(*_linhas(*[1] * 26, *[None] * 4))["compras_reais"]["resultado"] == conta.NAO_PASSA
+    # ela não diz o que é receber o certo, e quando as três leituras não concordam nenhuma é escolhida
     so_no_cartao = _linhas(*[1] * 9, None)
     so_no_cartao[0]["aceita_selecionada"] = False
-    assert regua(*so_no_cartao)["resultado"] == conta.DEPENDE and [c["so_compras_reais"]["passa"] for c in regua(*so_no_cartao)["contas"].values()] == [True, True, False]
-    assert regua(*_nunca_compradas(*["nenhuma"] * 9, "parecida"))["resultado"] == conta.PASSA and regua()["resultado"] is None
+    assert regua(*so_no_cartao)["compras_reais"]["resultado"] == conta.DEPENDE and [c["passa"] for c in regua(*so_no_cartao)["compras_reais"]["contas"].values()] == [True, True, False]
+    assert regua() == regua(*_linhas()) == {"compras_reais": None, "nunca_compradas": None, "soma_que_nao_decide": None}
     assert all(conta._nove_de_dez(certos, de)["passa"] == (certos >= conta._nove_de_dez(certos, de)["pede"]) for de in range(1, 131) for certos in range(de + 1))
 
 
-def test_o_arquivo_traz_a_frase_da_decisao_117_e_todas_as_contas_dela():
-    linhas = [*_linhas(*[1] * 27, 2, None, None), *_nunca_compradas(*["nenhuma"] * 7, "parecida", "parecida", "escolheu")]
-    texto = relatorio.texto(_uma_medida(versoes=[_versao("versão medida", "b", linhas, [2.0])], comparacao=None, e_o_do_ar=True))
-    assert ("- Acerto, pela Decisão 117, o certo em 9 de cada 10 pedidos: DEPENDE DA CONTA. Só com as compras reais, PASSA: são 28 entre as 3 opções, 27 no primeiro cartão e 27 já selecionadas, de 30, e a "
-            'régua pede 27. Com as nunca compradas, em que o certo é a resposta "nenhuma", NÃO PASSA: a soma dá 35, 34 e 34, de 40, e a régua pede 36. A decisão não diz qual conta vale.') in texto
+def test_na_coisa_nunca_comprada_o_certo_e_mostrar_a_parecida_quando_ha_uma():
+    """"Óbvio que quando não tem mostra as parecidas." A bancada dava por certa a resposta "nenhuma" também nos 7 pedidos em que Contagem tem parecida, e contava 8 onde a página acertou 5."""
+    regua = lambda *linhas: conta.contra_a_regua(conta.soma(linhas))
+    r = regua(*DA_TARDE)
+    assert r["nunca_compradas"] == {"resultado": conta.NAO_PASSA, "certos": 5, "de": 10, "pede": 9, "passa": False}
+    # a soma vai ao lado, sem resultado nenhum, e os dois números não se misturam
+    assert r["soma_que_nao_decide"] == {"entre_as_3": {"certos": 33, "de": 40}, "em_primeiro": {"certos": 32, "de": 40}, "ja_selecionada": {"certos": 32, "de": 40}}
+    assert "resultado" not in r and r["compras_reais"] == regua(*_linhas(*[1] * 27, 2, None, None))["compras_reais"]
+    certos = lambda disse, **parecida: regua(*_nunca_compradas(disse, **parecida))["nunca_compradas"]["certos"]
+    assert certos("nenhuma") == 1 and certos("parecida") == certos("escolheu") == 0                                              # sem parecida em Contagem, só "nenhuma"
+    assert [certos("nenhuma", parecida_em=(onde,)) for onde in (None, 1, 3)] == [0, 1, 1] == [certos("parecida", parecida_em=(onde,)) for onde in (None, 1, 3)]      # com ela, só a parecida na tela
+    assert regua(*_nunca_compradas(*["nenhuma"] * 9, "parecida"))["nunca_compradas"]["resultado"] == conta.PASSA and regua(*_nunca_compradas("nenhuma"))["soma_que_nao_decide"] is None
+
+
+def test_o_arquivo_traz_a_decisao_117_com_os_dois_numeros_separados():
+    texto = relatorio.texto(_uma_medida(versoes=[_versao("versão medida", "b", DA_TARDE, [2.0])], comparacao=None, e_o_do_ar=True))
+    assert ("RESULTADO\n- Acerto nas compras reais, pela Decisão 117, o certo em 9 de cada 10 pedidos: PASSA. A conta: são 28 entre as 3 opções, 27 no primeiro cartão e 27 já selecionadas, de 30, e a régua pede 27.\n"
+            "- Acerto nas nunca compradas, pela mesma régua: NÃO PASSA. São 5 de 10, e ela pede 9.\n"
+            "- A soma dos dois não decide nada: são 33 entre as 3 opções, 32 no primeiro cartão e 32 já selecionadas, de 40.\n") in texto
     for frase in ('a peça fica pronta quando o redator recebe o certo em 9 de cada 10 pedidos?"', "22/12/2026 às 17:28:06",
-                  '"117: o certo é a resposta devolver nenhuma e ir buscar em fontes fora, correto? E sim por enquanto, se não chegar uma arquitetura superior logo acima."', "22/12/2026 às 17:37:57, Decisão 117",
-                  "não tem entrada própria no registro de decisões", "ela não diz se o certo é estar entre as 3, no primeiro cartão ou já vir selecionada",
-                  "Também não diz se o pedido de coisa nunca comprada entra nos 9 de cada 10"):
+                  '"117: o certo é a resposta devolver nenhuma e ir buscar em fontes fora, correto? E sim por enquanto, se não chegar uma arquitetura superior logo acima."',
+                  "22/12/2026 às 17:37:57, Decisão 117, entrada 1297 do registro de decisões", "ela não diz se o certo é estar entre as 3, no primeiro cartão ou já vir selecionada",
+                  "Também não diz se os 9 de cada 10 somam os dois tipos de pedido", '"Óbvio que quando não tem mostra as parecidas. Do contrário pra q elas serviriam?" (Ramon, 23/12/2026 às 12:47:27, Decisão 169'):
         assert frase in texto, frase
-    assert re.search(r"certa entre as 3 opções, só as compras reais +28 de 30, PASSA +27 de 30\n", texto) and re.search(r"certa no primeiro cartão, com as nunca compradas +34 de 40, NÃO PASSA +36 de 40\n", texto)
-    assert "10 de 10" not in texto
+    assert re.search(r"compras reais, certa entre as 3 opções +28 de 30, PASSA +27 de 30\n", texto) and re.search(r"\n +nunca compradas +5 de 10, NÃO PASSA +9 de 10\n", texto)
+    assert re.search(r"a soma dos dois, que não decide nada +33, 32, 32 de 40\n", texto) and "10 de 10" not in texto and "não tem entrada" not in texto
+    # e o conjunto que só tem um dos dois tipos não traz a linha do outro, nem a soma
+    so_reais = relatorio.texto(_uma_medida(versoes=[_versao("versão medida", "b", _linhas(1, 1), [2.0])], comparacao=None, e_o_do_ar=True))
+    assert "nas nunca compradas" not in so_reais and "A soma dos dois" not in so_reais
 
 
 def test_outra_compra_do_mesmo_objeto_tambem_e_certa():
@@ -174,12 +192,12 @@ def test_outra_compra_do_mesmo_objeto_tambem_e_certa():
         primeira = K(100 + i) if i > 8 else K(i)
         linhas.append(conta.julga(caso, {"cartoes": [[primeira], [K(500 + i)], [K(600 + i)]], "lista": [], "selecionada": [primeira], "disse": conta.IGUAL}))
     soma = conta.soma(linhas)
-    assert conta.contra_a_regua(soma)["resultado"] == conta.PASSA and conta.contra_a_regua(soma, "certa")["resultado"] == conta.NAO_PASSA
+    assert conta.contra_a_regua(soma)["compras_reais"]["resultado"] == conta.PASSA and conta.contra_a_regua(soma, "certa")["compras_reais"]["resultado"] == conta.NAO_PASSA
     texto = relatorio.texto(_uma_medida(versoes=[_versao("versão medida", "b", linhas, [2.0])], comparacao=None, e_o_do_ar=True))
     # os dois números, a frase do Ramon, e o veredito pela que vale
-    assert "o certo em 9 de cada 10 pedidos: PASSA. Só com as compras reais, PASSA: são 10 entre as 3 opções, 10 no primeiro cartão e 10 já selecionadas, de 10, e a régua pede 9." in texto
+    assert "o certo em 9 de cada 10 pedidos: PASSA. A conta: são 10 entre as 3 opções, 10 no primeiro cartão e 10 já selecionadas, de 10, e a régua pede 9." in texto
     assert "Se o mesmo objeto implicar em um documento que seja realmente parecido, sim." in texto and "23/12/2026 às 07:45:55, Decisão 133" in texto
-    assert re.search(r"certa no primeiro cartão, só as compras reais +10 de 10, PASSA +9 de 10", texto)
+    assert re.search(r"compras reais, certa no primeiro cartão +10 de 10, PASSA +9 de 10", texto)
     assert re.search(r"só com a compra que deu origem ao pedido +versão medida\n +certa entre as 3 opções +8 de 10\n +certa no primeiro cartão +8 de 10", texto)
 
 
@@ -787,10 +805,10 @@ def test_o_arquivo_traz_o_commit_a_base_e_o_resultado_contra_as_reguas():
     for frase in ("b" * 40, "a" * 40, "bancada_2026_12_24", "conferida em 24/12/2026 17:20:00",
                   "22/12/2026 às 15:33:01", "238: SIM", "24/12/2026 às 15:55:57", "scripts/bancada_da_busca, commit abc1234", "Medida às 24/12/2026 17:44:00, com a carga do Mac em 4,2.", "decide se a versão sobe", "MEDIDO NO MAC", "ESTIMADO PARA O AR. Não é medida", "acima de 3 s: 1 de 2. NÃO PASSA", "acima de 3 s: 0 de 2. PASSA"):
         assert frase in texto, frase
-    assert re.search(r"certa entre as 3 opções, só as compras reais +9 de 10, PASSA +10 de 10, PASSA +9 de 10", texto) and re.search(r"certa no primeiro cartão, só as compras reais +7 de 10, NÃO PASSA +9 de 10, PASSA", texto)
+    assert re.search(r"compras reais, certa entre as 3 opções +9 de 10, PASSA +10 de 10, PASSA +9 de 10", texto) and re.search(r"compras reais, certa no primeiro cartão +7 de 10, NÃO PASSA +9 de 10, PASSA", texto)
     assert "ganhou 2 (8, 9) e perdeu 0. Chance do acaso: 50,0%." in texto
     # a conclusão vem antes dos números
-    assert texto.index("RESULTADO\n- Acerto, pela Decisão 117, o certo em 9 de cada 10 pedidos: PASSA. Só com as compras reais, PASSA: são 10 entre as 3 opções, 9 no primeiro cartão e 9 já selecionadas, de 10, e a "
+    assert texto.index("RESULTADO\n- Acerto nas compras reais, pela Decisão 117, o certo em 9 de cada 10 pedidos: PASSA. A conta: são 10 entre as 3 opções, 9 no primeiro cartão e 9 já selecionadas, de 10, e a "
                        "régua pede 9.\n") < texto.index("1. CONTRA A RÉGUA")
     assert "- Contra a versão do ar, no primeiro cartão: ganhou 2 e perdeu 0. A diferença não passa do que o acaso daria." in texto
     assert "\u2014" not in texto and ";" not in texto and not CHAVE.search(texto)
@@ -1034,7 +1052,7 @@ def test_a_certa_juntada_no_cartao_de_outra_nao_conta_nem_pelo_comando(de_papel,
     papel.cartoes = lambda commit, n: da_nova[n] if commit == versoes.resolver("HEAD")[:12] and n in da_nova else [[chave(1)], [chave(2)], [chave(3)]]
     texto = medir("dois", ar="HEAD~1")
     # o pedido 1 mostra a à parte com a certa juntada nela, e não acerta. O 2 mostra outra compra do mesmo objeto, que vale
-    assert re.search(r"certa no primeiro cartão, só as compras reais +1 de 2, NÃO PASSA +1 de 2, NÃO PASSA +2 de 2", texto) and re.search(r"\n +certa no primeiro cartão +1 de 2 +0 de 2\n", texto)
+    assert re.search(r"compras reais, certa no primeiro cartão +1 de 2, NÃO PASSA +1 de 2, NÃO PASSA +2 de 2", texto) and re.search(r"\n +certa no primeiro cartão +1 de 2 +0 de 2\n", texto)
     assert "à parte no primeiro cartão: 0 pedidos na versão comparada, 1 pedido na versão medida." in texto and "juntam publicações que a base do dia separa: 0 na versão comparada, 1 na versão medida." in texto
 
 
@@ -1105,10 +1123,11 @@ def test_o_resultado_vai_em_campos_do_json(de_papel, pasta):
     texto = medir("dez", no_ar="HEAD~1")
     r = _a_ultima_medida()["resultado"]
     assert (r["commit"], r["decide"], r["por_que_nao_decide"]) == (hoje, False, ["o conjunto é fixo, e compara versões"])
-    assert r["acerto"]["resultado"] == conta.DEPENDE and {k: (c["so_compras_reais"]["certos"], c["so_compras_reais"]["passa"]) for k, c in r["acerto"]["contas"].items()} == {
-        "entre_as_3": (10, True), "em_primeiro": (8, False), "ja_selecionada": (8, False)}
+    assert r["acerto"]["compras_reais"]["resultado"] == conta.DEPENDE and {k: (c["certos"], c["passa"]) for k, c in r["acerto"]["compras_reais"]["contas"].items()} == {
+        "entre_as_3": (10, True), "em_primeiro": (8, False), "ja_selecionada": (8, False)} and r["acerto"]["nunca_compradas"] is None
     assert r["tempo"] == {"pedidos": 40, "acima_de_3_s": 40, "acima_de_20_s": 0, "entre_3_e_20_na_outra": 1, "resultado": conta.NAO_PASSA, "barrada": True}
-    assert "DEPENDE DA CONTA. Só com as compras reais, só passa entre as 3 opções: são 10 entre as 3 opções, 8 no primeiro cartão e 8 já selecionadas, de 10, e a régua pede 9." in texto and "fica barrada" in texto
+    assert ("DEPENDE DA LEITURA. A conta: são 10 entre as 3 opções, 8 no primeiro cartão e 8 já selecionadas, de 10, e a régua pede 9. A decisão não diz qual das três leituras vale." in texto
+            and "fica barrada" in texto)
     # contra uma versão escolhida à mão a Decisão 238 não diz nada
     a_mao = medir("dez", ar="HEAD~1")
     assert _a_ultima_medida()["resultado"]["tempo"]["barrada"] is None and "barrada" not in a_mao and "pode subir" not in a_mao
@@ -1175,7 +1194,7 @@ def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, ca
     assert executar(*pedido) == 0 and list(medida.EM_ANDAMENTO.iterdir()) == []
     saida = capsys.readouterr().out
     # a do pedido 1 em primeiro, a do 2 fora do primeiro lugar, porque o modelo aponta a que o gabarito deixa à parte
-    assert re.search(r"certa no primeiro cartão, só as compras reais +1 de 2, NÃO PASSA +1 de 2, NÃO PASSA +2 de 2", saida)
+    assert re.search(r"compras reais, certa no primeiro cartão +1 de 2, NÃO PASSA +1 de 2, NÃO PASSA +2 de 2", saida) and "- Acerto nas nunca compradas, pela mesma régua: PASSA. São 1 de 1, e ela pede 1." in saida
     assert "à parte no primeiro cartão: 1 pedido na versão comparada, 1 pedido na versão medida." in saida and "É igual." in saida and "ainda não foi calibrada" in saida
     (arquivo,) = comando.MEDIDAS.glob("medida_*.json")
     dados = json.loads(arquivo.read_text())

@@ -5,8 +5,9 @@
   24/12/2026 tinha o texto de outra compra em 461 das 704, e agora o número da compra dentro do documento denuncia a troca. A cópia sai com as tabelas limpas,
   porque a recém-carregada deixava o preparo da busca quatro vezes mais lento.
 - `medir` roda um commit ao lado do que está no ar, com os mesmos pedidos, e escreve um arquivo com o commit, a base, os números e o resultado contra as réguas.
-- O acerto segue a Decisão 117, o certo em 9 de cada 10 pedidos. Ela não diz se o certo é estar entre as 3, no primeiro cartão ou já vir selecionada, nem se o
-  pedido de coisa nunca comprada entra na conta. O arquivo mostra todas as contas e não escolhe nenhuma.
+- O acerto segue a Decisão 117 (entrada 1297 do registro), o certo em 9 de cada 10 pedidos, em dois números separados: as compras reais e as nunca compradas. A
+  soma dos dois sai ao lado e não decide nada. A decisão não diz se o certo é estar entre as 3, no primeiro cartão ou já vir selecionada, e as três leituras saem.
+- Na coisa nunca comprada, o certo é mostrar a parecida, quando o gabarito diz que Contagem tem uma, e responder "nenhuma", quando ele diz que não tem (Decisão 169).
 - Certa é a compra que deu origem ao pedido ou outra do mesmo objeto que o gabarito diz que vale (Decisão 133). O número só com a de origem sai ao lado.
 - Só `compras.py` olha número de publicação na conta do acerto e na procura do que já foi visto. Ele troca cada publicação pela compra dela, pela base do dia e com
   a regra da página do ar. Cada cartão vale pela compra que ele mostra. A outra publicação da certa é a certa, mesmo que o gabarito a tenha deixado à parte, e o
