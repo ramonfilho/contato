@@ -1201,7 +1201,7 @@ def ler_passada(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, pas
         passada.update(total=pagina.total_registros, maior=max(passada["maior"], pagina.total_registros),
                        menor=min(passada["menor"], pagina.total_registros), paginas=pagina.total_paginas)
         if anota:
-            anota({campo: passada[campo] for campo in ("total", "maior", "menor", "subiu")})
+            anota({nome: passada[nome] for nome in ("total", "maior", "menor", "subiu")})
 
     def lista_vazia() -> dict:
         if not tem_tempo():
