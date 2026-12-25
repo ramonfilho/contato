@@ -8,8 +8,9 @@ O que acontece:
    50 compras (medido em 18/12/2026), e por isso o cliente é o da lista de contratos: espera de 55 s e duas tentativas.
 2- cada compra vira uma linha pela mesma função que a captação usa (carga_mapa/publicacao.py, linha), mais o ano e o
    número da compra e o endereço da compra no portal.
-3- a leitura de cada modalidade confere o total: a soma das compras recebidas tem de ser o totalRegistros que o portal
-   disse ter. Diferença recusa a leitura (LeituraIncompleta).
+3- a leitura de cada modalidade passa pela função que conta (laco.ler_novos, 24/12/2026): as compras diferentes têm de ser
+   tantas quantas o totalRegistros do portal. Diferença recusa a leitura (LeituraIncompleta). Antes a conta era a soma das
+   páginas, e uma compra repetida escondia uma pulada. A modalidade que vem vazia é pedida de novo antes de valer.
 Saída: a lista de CompraLida com as linhas e o total que o portal informou por modalidade. Modalidade sem compra vem com
 total 0.
 
@@ -31,6 +32,7 @@ MODALIDADES = {
     9: "Inexigibilidade", 10: "Manifestação de Interesse", 11: "Pré-qualificação", 12: "Credenciamento",
     13: "Leilão - Presencial",
 }
+PAGINAS_DA_MODALIDADE = 10_000  # sem teto: um órgão tem poucas páginas de 50 compras por ano
 PAGINA_DA_COMPRA = "https://pncp.gov.br/app/editais/{cnpj}/{ano}/{sequencial}"
 
 
@@ -100,24 +102,28 @@ def ler_pagina_do_municipio(cliente: pncp.Cliente, ibge: str, inicio: str, fim: 
     return pagina, [linha_da_compra(i) for i in pagina.itens if i.get("numeroControlePNCP")]
 
 
+class _ComprasDoOrgao:
+    """As compras de um órgão num período, com a cara do cliente que laco.ler_novos usa. O período já pode ter 365 dias, que é o
+    máximo da consulta, então a outra pergunta da lista vazia (ate) é o mesmo período, pedido de novo."""
+
+    def __init__(self, cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str) -> None:
+        self.cliente, self.cnpj, self.inicio, self.fim = cliente, cnpj, inicio, fim
+
+    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None, ate: str | None = None) -> pncp.Pagina:
+        return ler_pagina(self.cliente, self.cnpj, self.inicio, self.fim, modalidade, numero)[0]
+
+
 def ler_modalidade(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, modalidade: int) -> CompraLida:
     """Todas as páginas de uma modalidade, sem repetir número de controle."""
-    por_chave: dict[str, dict] = {}
-    recebidos = 0
-    total = 0
-    numero = 1
-    while True:
-        pagina, linhas = ler_pagina(cliente, cnpj, inicio, fim, modalidade, numero)
-        total = total or pagina.total_registros
-        recebidos += len(pagina.itens)
-        for nova in linhas:
-            por_chave[nova["chave_origem"]] = nova
-        if numero >= pagina.total_paginas:
-            break
-        numero += 1
-    if recebidos != total:
-        raise LeituraIncompleta(f"o portal disse ter {total} compras de {cnpj} na modalidade {modalidade} entre {inicio} e {fim}, e vieram {recebidos}")
-    return CompraLida(modalidade, total, list(por_chave.values()))
+    from carga_mapa import laco
+
+    lido = laco.ler_novos(_ComprasDoOrgao(cliente, cnpj, inicio, fim), "publicacao", fim, modalidade, None,
+                          paginas_max=PAGINAS_DA_MODALIDADE, fecha=dt.datetime.strptime(fim, "%Y%m%d").date())
+    if lido["faltam"]:
+        raise LeituraIncompleta(f"o portal disse ter {lido['total']} compras de {cnpj} na modalidade {modalidade} entre {inicio} e {fim}, "
+                                f"e vieram {len(lido['novos'])} diferentes")
+    por_chave = {i["numeroControlePNCP"]: linha_da_compra(i) for i in lido["novos"] if i.get("numeroControlePNCP")}
+    return CompraLida(modalidade, int(lido["total"] or 0), list(por_chave.values()))
 
 
 def ler_compras(cliente: pncp.Cliente, cnpj: str, inicio: dt.date, fim: dt.date,

@@ -100,8 +100,8 @@ shutil.copytree(raiz / "contato", pacote, ignore=shutil.ignore_patterns("__pycac
 # (contato/lambdas/migracao.py). O resto do carga_mapa roda na imagem do leitor e na da varredura.
 (montagem / "carga_mapa").mkdir()
 # No pacote do piloto de compras entram também o cliente do portal federal e os campos de compra que a função dos leitores
-# (contato/lambdas/compras_leitor.py) usa.
-leitores = ("pncp.py", "compra.py", "publicacao.py") if instancia in ("compras", "edital") else ()
+# (contato/lambdas/compras_leitor.py) usa, e a leitura de lista que conta os itens (laco.py, 24/12/2026) com o que ela importa.
+leitores = ("pncp.py", "compra.py", "publicacao.py", "laco.py", "armazem.py", "evento.py", "vez.py") if instancia in ("compras", "edital") else ()
 for nome in ("__init__.py", "permissoes.py", "rodada.py", *leitores):
     shutil.copy2(raiz / "carga_mapa" / nome, montagem / "carga_mapa" / nome)
 sem_toml = instancia in ("tela", "edital")

@@ -102,8 +102,40 @@ def test_plano_de_2026_de_contagem_tem_580_itens_e_o_valor_medido():
     assert len(plano.itens) == 580
     assert plano.valor_total == 1_643_502_889.79
     assert [i["numero_item"] for i in plano.itens] == sorted({i["numero_item"] for i in plano.itens})
-    # 2 janelas, e a de 2026 tem 2 páginas de 500 itens (o plano de 2026 começa na página 1 e termina na 2)
-    assert len(portal.urls) == 3
+    # 2 janelas. A de 2025 vem vazia e é pedida de novo. A de 2026 tem 2 páginas de 500 itens (o plano de 2026 começa na página 1 e
+    # termina na 2), e a página 1 é relida no fim
+    assert len(portal.urls) == 5
+
+
+def _com_a_pagina_2_repetindo_a_1(url: str):
+    """O portal que abre a página 2 com o último item da 1 no lugar do que devia estar ali. O total é o mesmo."""
+    status, corpo = PortalGravado()(url)
+    if "pca/atualizacao" not in url or "&pagina=2&" not in url or not corpo:
+        return status, corpo
+    pagina = json.loads(corpo)
+    pagina["data"][0]["itens"][0] = gravado("pca_pagina1")["data"][-1]["itens"][-1]
+    return status, json.dumps(pagina).encode()
+
+
+def test_o_item_repetido_nao_esconde_o_pulado_e_o_plano_nao_e_lido_pela_metade():
+    # A soma das páginas dava os 915 que o portal declara, e o item pulado saía do plano como se o órgão o tivesse retirado.
+    with pytest.raises(plano_anual.LeituraIncompleta, match="915 itens .* vieram 914 diferentes"):
+        plano_anual.ler_plano(cliente(_com_a_pagina_2_repetindo_a_1), CNPJ, 2026, HOJE)
+
+
+@pytest.mark.parametrize("le", [lambda c: plano_anual.ler_plano(c, CNPJ, 2026, HOJE),
+                                lambda c: compras_do_orgao.ler_modalidade(c, CNPJ, "20260101", "20261218", 6)])
+def test_uma_resposta_vazia_por_engano_nao_vira_orgao_sem_plano_nem_modalidade_sem_compra(le):
+    portal, vazias = PortalGravado(), []
+
+    def falha_uma_vez(url: str):
+        if ("dataInicio=20260101" in url or "publicacao?" in url) and not vazias:
+            vazias.append(url)
+            return 204, b""
+        return portal(url)
+
+    with pytest.raises(pncp.FonteFora, match="vazia no meio da lista"):
+        le(cliente(falha_uma_vez))
 
 
 def test_o_plano_de_2025_da_mesma_resposta_fica_de_fora_do_de_2026_e_vem_inteiro_no_de_2025():
@@ -233,8 +265,13 @@ def test_periodo_maior_que_um_ano_e_recusado():
 
 def test_leitura_com_menos_compras_que_o_portal_disse_ter_recusa():
     # a página 2 (as 20 compras restantes) não foi gravada e o portal simulado responde 204 nela
-    with pytest.raises(compras_do_orgao.LeituraIncompleta, match="70"):
+    with pytest.raises(pncp.FonteFora, match="pagina 2: vazia no meio da lista"):
         compras_do_orgao.ler_modalidade(cliente(PortalGravado(compras_de_uma_pagina=False)), CNPJ, "20260101", "20261218", 6)
+    # e a que declara 70 numa página só, com 50 compras, também não passa
+    portal = PortalGravado()
+    portal.compras["totalRegistros"] = 70
+    with pytest.raises(compras_do_orgao.LeituraIncompleta, match="70 compras .* vieram 50 diferentes"):
+        compras_do_orgao.ler_modalidade(cliente(portal), CNPJ, "20260101", "20261218", 6)
 
 
 def test_link_de_numero_de_controle_estranho_e_nulo():
