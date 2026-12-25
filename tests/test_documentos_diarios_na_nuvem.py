@@ -1216,40 +1216,6 @@ def test_a_leitura_de_imagem_conta_tambem_o_compactado_de_dentro(tmp_path):
     assert lida.documentos_de_fora == 2 and lida.cortado is False     # o b.zip e o c.odt
 
 
-def test_a_leitura_de_imagem_abre_o_zip_que_esta_dentro_de_outro(tmp_path):
-    """25/12/2026 (Decisão 236): o mesmo conserto do leitor do dia, com os mesmos limites: 3 ZIPs, um dentro do outro, 20 arquivos e 60 MB."""
-    le = lambda corpo, pasta: li.texto_do_arquivo(corpo, (tmp_path / pasta).mkdir() or tmp_path / pasta, Programas([BOM]), 100, nada)  # noqa: E731
-    dentro = _zip(**{"x.pdf": b"%PDF-1.4 x", "y.zip": _zip(**{"z.pdf": b"%PDF-1.4 z"})})
-    lida = le(_zip(**{"c.pdf": b"%PDF-1.4 c", "b.zip": dentro, "a.pdf": b"%PDF-1.4 a"}), "um")
-    # na ordem dos nomes, e com o caminho até cada PDF, para a segunda leitura achar a imagem
-    assert [(x.pagina, x.dentro) for x in lida.de_imagem] == [(1, ("a.pdf",)), (2, ("b.zip", "x.pdf")), (3, ("b.zip", "y.zip", "z.pdf")), (4, ("c.pdf",))]
-    assert (lida.metodo, lida.paginas, lida.documentos_de_fora, lida.texto.split("\f")) == (li.METODO_ZIP, 4, 0, [BOM.strip()] * 4)
-    assert li._pdf_de_dentro(_zip(**{"b.zip": dentro}), ["b.zip", "y.zip", "z.pdf"], tmp_path, Programas([BOM])) == b"%PDF-1.4 z"
-    # o ZIP dentro do RAR também, e o quarto nível não
-    assert le(rar_de_mentira({"b.zip": dentro}), "dois").paginas == 2
-    with pytest.raises(li.SemLeitor):
-        le(_zip(**{"a.zip": _zip(**{"b.zip": _zip(**{"c.zip": dentro})})}), "tres")
-
-
-def test_o_zip_de_dentro_gasta_so_o_que_sobra_e_nao_derruba_os_outros(tmp_path):
-    trinta = {f"p{n:02d}.pdf": f"%PDF-1.4 {n}".encode() for n in range(30)}
-    lida = li.texto_do_arquivo(_zip(**{"a.zip": _zip(**trinta), "z.pdf": b"%PDF-1.4 z"}), tmp_path, Programas([BOM], pdftotext=[BOM]), 100, nada)
-    assert (lida.paginas, lida.documentos_de_fora) == (1 + 19, 11)                       # o solto, e 20 ao todo no de dentro, contando o próprio ZIP
-    lida = li.texto_do_arquivo(_zip(**{"a.zip": b"PK\x03\x04 quebrado", "b.zip": _zip(**{"foto.png": b"x"}), "z.pdf": b"%PDF-1.4 z"}), tmp_path / "b", Programas([BOM], pdftotext=[BOM]), 100, nada) \
-        if (tmp_path / "b").mkdir() is None else None
-    assert (lida.paginas, lida.documentos_de_fora) == (1, 2)
-
-
-def test_a_pagina_escaneada_de_um_zip_de_dentro_vai_para_a_leitura_de_imagem(con, pedir):
-    corpo = _zip(**{"a.zip": _zip(**{"x.pdf": pdf_de_paginas("texto", "imagem")}), "b.pdf": pdf_de_paginas("texto")})
-    lida, r = noite(pedir, portal_com(con, 1, corpo), Programas([BOM + " um", BOM + " dois"]))
-    assert lida["para_a_leitura_de_imagem"] == 1 and (r["lidos"], r["paginas"], r["paginas_com_ocr"]) == (1, 3, 1)
-    linha = linha_do_texto(con, 1)
-    paginas = linha["texto"].split("\f")
-    assert linha["metodo"] == li.METODO_MISTO and linha["truncado"] is False
-    assert "palavra7" in paginas[0] and paginas[1].split()[-1] == "dois" and "palavra7" in paginas[2]
-
-
 def test_o_misto_dentro_do_zip_guarda_a_conta_dos_que_ficaram_de_fora(con, pedir):
     corpo = _zip(**{"a.pdf": pdf_de_paginas("texto", "imagem"), "b.doc": li.OLE2 + b"x", "c.rtf": b"{\\rtf1 x}"})
     lida, r = noite(pedir, portal_com(con, 1, corpo), Programas([BOM, BOM]))

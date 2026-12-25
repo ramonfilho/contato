@@ -175,6 +175,7 @@ def test_o_que_ficou_sem_ler_num_zip_de_dentro_e_contado():
     sem_ler = lambda **dentro: _le(_zip(**{"termo.pdf": _pdf("TERMO"), "a.zip": _zip(**dentro)})).documentos_de_fora  # noqa: E731
     assert sem_ler(**{"a1.pdf": _pdf("LIDO")}) == 0
     assert sem_ler(**{"a1.pdf": _pdf("LIDO"), "a2.rar": b"x", "a3.doc": b"x"}) == 2
+    assert sem_ler(**{"a1.pdf": b"%PDF"}) == 1                                # só imagem: a leitura de imagem não alcança o ZIP de dentro
     assert sem_ler(**{"foto.png": b"x"}) == 1 and sem_ler(**{"a1.pdf": _pdf("LIDO") + b"\f"}) == 0
 
 
@@ -306,10 +307,12 @@ def test_o_zip_segue_a_mesma_regra_e_aponta_a_pagina_do_pdf_de_dentro():
     corpo = _zip(**{"a.pdf": pdf_de_paginas("imagem", "imagem"), "b.pdf": pdf_de_paginas("texto", "imagem"), "c.pdf": pdf_de_paginas("texto")})
     lido = regra.texto_do_arquivo(corpo)
     assert lido.situacao is None and len(regra.paginas_do_texto(lido.texto)) == 5
-    assert paginas_a_ler(corpo) == [(1, ("a.pdf",), 1), (2, ("a.pdf",), 2), (4, ("b.pdf",), 2)]
-    # num ZIP de dentro a página escaneada também vai para a leitura de imagem, com o caminho de nomes até o PDF
-    aninhado = _zip(**{"a.zip": _zip(**{"x.pdf": pdf_de_paginas("texto", "imagem"), "y.zip": _zip(**{"z.pdf": pdf_de_paginas("imagem")})}), "b.pdf": pdf_de_paginas("texto")})
-    assert paginas_a_ler(aninhado) == [(2, ("a.zip", "x.pdf"), 2), (3, ("a.zip", "y.zip", "z.pdf"), 1)] and regra.texto_do_arquivo(aninhado).documentos_de_fora == 0
+    assert paginas_a_ler(corpo) == [(1, "a.pdf", 1), (2, "a.pdf", 2), (4, "b.pdf", 2)]
+    # a leitura de imagem não alcança o ZIP de dentro: a página escaneada dele fica vazia no lugar dela, e os dois documentos contam como sem ler
+    aninhado = _zip(**{"a.zip": _zip(**{"x.pdf": pdf_de_paginas("texto", "imagem"), "y.zip": _zip(**{"z.pdf": pdf_de_paginas("imagem")})}), "b.pdf": pdf_de_paginas("texto", "imagem")})
+    lido_aninhado = regra.texto_do_arquivo(aninhado)
+    assert paginas_a_ler(aninhado) == [(4, "b.pdf", 2)] and lido_aninhado.documentos_de_fora == 2 and len(regra.paginas_do_texto(lido_aninhado.texto)) == 4
+    assert regra.texto_do_arquivo(_zip(**{"a.zip": _zip(**{"z.pdf": pdf_de_paginas("imagem")})})).situacao == regra.FORMATO_NAO_LIDO
     assert [regra.pagina_tem_texto(p) for p in regra.paginas_do_texto(lido.texto)] == [False, False, True, False, True]
     assert regra.texto_do_arquivo(_zip(**{"a.pdf": pdf_de_paginas("imagem")})).situacao == regra.ESCANEADO
 

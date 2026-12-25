@@ -5,9 +5,9 @@
   (pacote 405, que este ramo traz por baixo), e só vale o que ela dá por certo. O objeto da compra vai junto, para barrar o arquivo de outra compra publicado por engano.
 - O arquivo que traz um quarto ou menos das palavras raras do objeto da compra não chega (`FRACAO_DO_OBJETO_DE_FORA`, do 405). Em Contagem o limite é um terço, com a lista de correções à mão
   que as compras de fora não têm.
-- O ZIP que está dentro de outro ZIP é aberto, até o terceiro nível e com os limites de sempre somados: 20 arquivos e 60 MB. Vale nos três leitores que abrem ZIP: `contato/referencia_ao_plano.py`,
-  o de imagem da noite (`contato/leitura_de_imagem.py`) e o da captação (`contato/fontes/pncp_assinatura.py`). O que fica sem ler num ZIP de dentro entra na conta que marca o texto como
-  cortado, e o que está solto é lido antes, para nada do que se lê hoje ficar de fora.
+- O ZIP que está dentro de outro ZIP é aberto (`contato/referencia_ao_plano.py`), até o terceiro nível e com os limites de sempre somados: 20 arquivos e 60 MB. O que está solto é lido antes, para
+  nada do que se lê hoje ficar de fora, e o que fica sem ler num ZIP de dentro entra na conta que marca o texto como cortado. O leitor de imagem da noite (`contato/leitura_de_imagem.py`) e o da
+  captação (`contato/fontes/pncp_assinatura.py`) continuam sem abrir.
 - Uma compra de fora não depende da outra. A fila que prepara os textos parava na primeira recusa do portal, e a volta seguinte começava pela mesma compra. Agora a que o portal recusa, não
   responde em 12 segundos ou leva mais de 40 fica anotada por 2 minutos na pasta `textos_de_fora/falhas/` do balde, e a fila segue. Só pedidos demais (429) e a página de verificação param tudo
   na hora. A compra que saiu do portal (404 na lista de arquivos) conta como sem o documento.
@@ -22,14 +22,13 @@
   `edital_de_fora.conferidas`). A que tem passa para a frente e fica marcada, se for a mesma coisa. Quando nenhuma das 3 tem, uma de reserva entra no lugar de uma delas. Depois que a pessoa mexe na
   lista, e para quem já tinha escolhido, nada muda de lugar nem de marca. A página da escolha feita também diz quando o documento não chegou. A que o portal não deixou abrir diz "Não deu para
   ver se tem termo de referência".
-- O Trocar mostra a etiqueta que a página mostrou na hora da escolha. A tabela `escolha_da_compra_parecida` ganha a coluna `relacoes`, com o que o modelo disse de cada compra mostrada (migração
-  0052). A escolha de antes dela sai sem a etiqueta, como hoje.
-- Mudam a função da tela, a do banco do piloto, a `carga-mapa-compras-edital-de-fora`, a imagem do leitor da noite e a da captação, além do que o 405 já muda. A função de fora sobe antes da
-  tela, porque a de antes recusa o campo `nome`. Nenhuma tabela, variável ou recurso novo na nuvem.
+- No Trocar os cartões saem sem a etiqueta, porque o banco guarda só as chaves do que foi mostrado.
+- Nenhuma migração, tabela, variável ou recurso novo na nuvem. Mudam a função da tela, a função `carga-mapa-compras-edital-de-fora` e o que o 405 já muda. A função de fora sobe antes da
+  tela, porque a de antes recusa o campo `nome`.
 - Medida em 52 pedidos sorteados de coisa que Contagem nunca comprou, sem que ninguém lesse os textos: entre as 3 aparece uma compra da mesma coisa em 50 (eram 21), e o documento pedido de uma
   delas chega inteiro em 38 ou 39, conforme a vez (eram 7). Termo em 19 de 20, edital em 12 de 15 e estudo técnico em 7 ou 8 de 17, porque a maioria dos órgãos não publica o estudo.
 - Com a primeira das três recusada pelo portal, a segunda e a terceira ficam prontas em 10,3 segundos na mediana e 23,8 no pior caso. Antes nunca ficavam, e quem escolhia uma delas esperava 3,6
   segundos na mediana e 10,3 no pior.
 - Testes: `tests/test_entrega_do_edital_de_fora.py`, `tests/test_deposito_de_um_dia.py`, `tests/test_juiz_da_base_de_leitura.py`, `tests/test_referencia_ao_plano.py`,
-  `tests/test_compras_para_escolher.py`, `tests/test_pncp_assinatura.py`, `tests/test_documentos_diarios_na_nuvem.py`, `tests/test_porta_do_cpf.py` e `tests/test_espera_no_navegador.py`, que só
-  roda no Mac, no Chromium e no motor do Safari (`CONTATO_TESTE_NAVEGADOR=webkit`).
+  `tests/test_compras_para_escolher.py`, `tests/test_porta_do_cpf.py` e `tests/test_espera_no_navegador.py`, que só roda no Mac, no Chromium e no motor do Safari
+  (`CONTATO_TESTE_NAVEGADOR=webkit`).

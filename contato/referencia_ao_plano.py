@@ -18,8 +18,8 @@ texto das páginas que o têm vale, e as páginas sem texto que mostram conteúd
 imagem ler só elas. Mostra conteúdo a página com imagem em pelo menos 10% da área que não seja folha em branco escaneada, ou com letras
 desenhadas em curvas. No ZIP vale o mesmo: o PDF escaneado ao lado de um PDF de texto entra com as páginas vazias, no lugar delas.
 O ZIP com mais documentos do que a leitura abre (24/12/2026): TextoLido.documentos_de_fora conta os que ficaram sem ler (os que passam de
-MAXIMO_NO_ZIP, os grandes demais, os de Word antigo, os RAR de dentro e os ZIP de dentro que não abrem), para quem grava marcar o texto como cortado. Antes eles
-sumiam sem aviso.
+MAXIMO_NO_ZIP, os grandes demais, os de Word antigo, os RAR de dentro e o que um ZIP de dentro tem de escaneado ou não abre), para quem grava marcar o texto
+como cortado. Antes eles sumiam sem aviso.
 """
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ class ArquivoIlegivel(RuntimeError):
 @dataclass(frozen=True)
 class PaginaSemTexto:
     pagina: int                  # a página no texto juntado, a partir de 1
-    de_dentro: tuple[str, ...] | None = None   # os nomes de dentro do ZIP até o PDF, um por ZIP aberto, ou None quando o arquivo é o próprio PDF
+    de_dentro: str | None = None   # o nome do PDF de dentro do ZIP, ou None quando o arquivo é o próprio PDF
     pagina_de_dentro: int = 0    # a página nesse PDF, a partir de 1 (0 quando o arquivo é o próprio PDF)
 
 
@@ -298,8 +298,7 @@ def _texto_do_docx(corpo: bytes) -> str:
 
 @dataclass
 class LimiteDoZip:
-    """O que ainda se pode abrir de um arquivo publicado. É uma conta só para todos os ZIPs, um dentro do outro (25/12/2026). O leitor do dia, o de imagem da
-    noite (contato/leitura_de_imagem.py) e o da captação (contato/fontes/pncp_assinatura.py) usam a mesma para o que está nos ZIPs de dentro."""
+    """O que ainda se pode abrir de um arquivo publicado. É uma conta só para todos os ZIPs, um dentro do outro (25/12/2026)."""
     arquivos: int = MAXIMO_NO_ZIP
     bytes: int = MAXIMO_DO_ZIP_ABERTO_BYTES
     nivel: int = 1
@@ -327,7 +326,8 @@ class LimiteDoZip:
 def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> TextoLido:
     """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP, também quando estão num ZIP dentro dele (24/12/2026), até NIVEIS_DE_ZIP e com
     os mesmos limites de quantidade e de tamanho somados. Imagem escaneada e formato desconhecido vêm sem texto. O arquivo misto vem com o texto que tem e
-    com a lista das páginas que a leitura de imagem precisa ler."""
+    com a lista das páginas que a leitura de imagem precisa ler. Ela não alcança o ZIP de dentro: a página sem texto dele fica vazia no lugar dela, não entra
+    na lista, e o documento conta como um que ficou sem ler."""
     if corpo[:4] == b"%PDF":
         texto = pdf(corpo)
         paginas = paginas_do_texto(texto)
@@ -363,7 +363,7 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
                 continue
             junto += ("\f" if junto and not junto.endswith("\f") else "") + p.texto
             antes = junto.count("\f") - p.texto.count("\f")
-            sem_texto.extend(PaginaSemTexto(antes + n, caminho, n) for n in dele)
+            sem_texto.extend(PaginaSemTexto(antes + n, caminho[0], n) for n in dele if len(caminho) == 1)
         return TextoLido(None, junto, tuple(sem_texto), de_fora)
     return TextoLido(ESCANEADO if any(p.situacao == ESCANEADO for _, p in partes) else FORMATO_NAO_LIDO, "")
 
@@ -383,7 +383,9 @@ def _os_de_dentro(arquivo: zipfile.ZipFile, pdf: Callable[[bytes], str], limite:
         corpo, caminho, faltou = arquivo.read(info), (*antes, info.filename), 0
         try:
             if corpo[:2] != b"PK":
-                dele = [] if e_zip else [(caminho, texto_do_arquivo(corpo, pdf=pdf))]
+                lido = None if e_zip else texto_do_arquivo(corpo, pdf=pdf)
+                dele = [] if lido is None or antes and lido.situacao == ESCANEADO else [(caminho, lido)]
+                faltou = int(bool(antes and dele and dele[0][1].paginas_sem_texto))
             else:
                 with zipfile.ZipFile(io.BytesIO(corpo)) as outro:
                     if DO_DOCX in outro.namelist():

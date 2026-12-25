@@ -30,7 +30,6 @@ nunca ficaram sem pessoa (comum.fila).
 """
 from __future__ import annotations
 
-import contextlib
 import html
 import http.client
 import io
@@ -59,7 +58,6 @@ from contato import db, limite, segredos
 from contato.fontes import comum
 from contato.fontes.receita import email_da_porta
 from contato.fontes.tse import BASE_LEGAL_VENDA
-from contato.referencia_ao_plano import LimiteDoZip
 
 LOG = logging.getLogger("contato.fontes.pncp_assinatura")
 
@@ -625,9 +623,8 @@ def texto_docx(arquivo_zip: zipfile.ZipFile) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", xml))
 
 
-def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_pdf, _limite: LimiteDoZip | None = None) -> str:
-    """O texto de um PDF, de um DOCX ou dos PDFs e DOCX de dentro de um ZIP (como o de Itapagipe em 17/10). Desde 25/12/2026 o ZIP que está dentro dele também é
-    aberto, por último e com o limite dos leitores das compras (contato/referencia_ao_plano.py). O que está solto continua com o limite de sempre."""
+def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_pdf) -> str:
+    """O texto de um PDF, de um DOCX ou dos PDFs e DOCX de dentro de um ZIP (como o de Itapagipe em 17/10)."""
     if corpo[:4] == b"%PDF":
         return pdf(corpo)
     if corpo[:2] != b"PK":
@@ -639,16 +636,11 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_pdf, _
             return ""
         if "word/document.xml" in arquivo_zip.namelist():
             return texto_docx(arquivo_zip)
-        limite, solto = _limite or LimiteDoZip(), _limite is None
-        if not solto and not limite.abre_outro():
-            return ""
         partes = []
-        with contextlib.nullcontext() if solto else limite.um_nivel_abaixo():
-            for info in sorted(arquivo_zip.infolist(), key=lambda i: (i.filename.lower().endswith(".zip"), i.filename)):
-                nome = info.filename.lower()
-                if nome.endswith((".pdf", ".docx", ".zip")) and (solto and not nome.endswith(".zip") or limite.cabe(info.file_size)):
-                    partes.append((info.filename, texto_do_arquivo(arquivo_zip.read(info), pdf=pdf, _limite=limite)))
-        return "\f".join(p for _, p in sorted(partes) if p)
+        for nome in sorted(arquivo_zip.namelist()):
+            if nome.lower().endswith((".pdf", ".docx")):
+                partes.append(texto_do_arquivo(arquivo_zip.read(nome), pdf=pdf))
+        return "\f".join(p for p in partes if p)
     except (zipfile.BadZipFile, KeyError, OSError) as erro:
         LOG.warning("arquivo compactado ilegivel: %s", erro)
         return ""
