@@ -96,7 +96,7 @@ def test_a_chave_que_nao_foi_lida_nao_derruba_o_toque(monkeypatch, capsys):
 
 def test_o_toque_dos_outros_orgaos_abre_o_indice_e_diz_o_nome_da_copia(monkeypatch):
     abertos = []
-    monkeypatch.setattr(de_fora, "BUSCA_PADRAO", de_fora.busca_no_arquivo)
+    monkeypatch.setattr(de_fora, "PROCURA_PADRAO", de_fora.procura_no_arquivo)
     monkeypatch.setattr(de_fora, "_indice_do_arquivo", lambda: abertos.append(1))
     r = de_fora.handler({"toque": "edital_de_fora", "segura_ms": 1})
     assert abertos == [1] and r["toque"] == "ok" and r["copia"] == toque.COPIA

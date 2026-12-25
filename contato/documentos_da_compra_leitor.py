@@ -110,11 +110,12 @@ def endereco_seguro(url: str) -> str:
                                     urllib.parse.quote(partes.query, safe=seguro + "?"), ""))
 
 
-def buscar_do_portal(url: str, maximo: int) -> tuple[int, bytes, bool]:
-    """Um GET com o robô identificado. Erro HTTP vira código. Arquivo maior que o máximo volta sem corpo e com o aviso."""
+def buscar_do_portal(url: str, maximo: int, espera: float = LIMITE_DO_PEDIDO_S) -> tuple[int, bytes, bool]:
+    """Um GET com o robô identificado. Erro HTTP vira código. Arquivo maior que o máximo volta sem corpo e com o aviso. `espera` é quanto se aguarda o
+    portal responder."""
     pedido = urllib.request.Request(endereco_seguro(url), headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/pdf, */*"})
     try:
-        with urllib.request.urlopen(pedido, timeout=LIMITE_DO_PEDIDO_S) as resposta:
+        with urllib.request.urlopen(pedido, timeout=espera) as resposta:
             declarado = resposta.headers.get("Content-Length")
             if declarado and declarado.isdigit() and int(declarado) > maximo:
                 return resposta.status, b"", True

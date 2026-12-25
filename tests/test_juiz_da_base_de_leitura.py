@@ -15,9 +15,11 @@ O que se prova aqui, sem rede (a Anthropic e o Titan são sempre falsos):
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 from pathlib import Path
 
@@ -137,7 +139,7 @@ def test_so_a_pagina_das_3_faz_a_pergunta_de_tres_respostas():
     # a comparação vem antes do resultado, porque o pensamento está desligado
     assert pedidos[0].index("ELA COMPRA") < pedidos[0].index("DIFERENÇA") < pedidos[0].index("RESULTADO")
     juiz.julgar("mel", CANDIDATAS, CHAVE_FALSA, chamada=chamada)
-    assert pedidos[1] == juiz.SISTEMA and "parecida" not in juiz.SISTEMA      # o redator e a busca em outros órgãos seguem como estavam
+    assert pedidos[1] == juiz.SISTEMA and "parecida" not in juiz.SISTEMA      # o redator segue como estava
 
 
 FORA = juiz.ErroDoJuiz("fora")
@@ -170,40 +172,131 @@ def test_no_empate_vale_o_igual_e_depois_a_ordem_da_busca(votos, compra, monkeyp
         assert (r["veredito"], r["parecida"]) == ("parecida", compra)
 
 
-@pytest.mark.parametrize(("votos", "numero"), [
-    (("1", "nenhuma", "1"), 1), (("nenhuma", "2", "nenhuma"), None), (("3", "1", "nenhuma"), 1), (("3", "2", "3"), 3), (("3", "2", "1"), 1),
-    (("2", FORA, "2"), 2), (("2", FORA, FORA), 2), (("nenhuma", FORA, "2"), None)])
-def test_por_maioria_com_a_pergunta_de_duas_respostas(votos, numero, monkeypatch):
-    """A busca em outros órgãos (Decisão 218, 23/12/2026). Cada resposta citar uma compra não vira "nenhuma": no empate vale a primeira da lista."""
+@pytest.fixture
+def em_ordem(monkeypatch):
+    """As respostas chegam uma de cada vez, na ordem em que o teste as escreveu."""
     monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
-    pedidos, respostas = [], _vota(*[v if isinstance(v, Exception) else "Motivo.\n" + v for v in votos])
-    r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b["system"]) or respostas(c, b), com_parecida=False)
-    assert (r["numero"], r["escolha"]) == (numero, numero and CANDIDATAS[numero - 1]["chave_compra"]) and set(pedidos) == {juiz.SISTEMA}
+    monkeypatch.setattr(juiz, "ThreadPoolExecutor", lambda quantas: ThreadPoolExecutor(1))
+
+
+def test_a_pergunta_de_contagem_e_a_que_foi_medida():
+    """25/12/2026: uma linha a mais nesta pergunta tirou a compra certa do primeiro cartão em 4 de 101 pedidos. Mudar uma letra pede medida nova, e aí esta
+    impressão muda junto."""
+    import hashlib
+    assert hashlib.sha256((juiz.SISTEMA + juiz.SISTEMA_COM_PARECIDA).encode()).hexdigest()[:16] == "e905a602ac9f8407"
+
+
+# ------------------------------------------------------------------------------------------------------ a pergunta dos outros órgãos
+
+@pytest.mark.parametrize(("texto", "nomes"), [
+    ("EDITAL: Aquisição de quimioterápicos.\nPOPULAR: **remédio de câncer**\nOUTRO: antineoplásicos", ["aquisição de quimioterápicos", "remédio de câncer", "antineoplásicos"]),
+    ("Claro:\nedital: café\nPOPULAR: Café\nOUTRO: -\nCOMUM: chá", ["café"]), ("EDITAL: 12\nPOPULAR:\nOUTRO: ar-condicionado 12.000 BTU", ["ar-condicionado 12 000 btu"]),
+    ("EDITAL: " + "x" * 300, ["x" * juiz.TAMANHO_DO_NOME]), ("Não sei.", [])])
+def test_os_nomes_da_coisa_saem_limpos_e_sem_repetir(texto, nomes):
+    pedidos = []
+    r = juiz.nomes_da_coisa("café para o 529.982." + "247-25", CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b) or _resposta_do_modelo(texto))
+    assert r["nomes"] == nomes and r["custo_usd"] > 0 and "529" not in json.dumps(pedidos) and pedidos[0]["system"] == juiz.SISTEMA_DOS_NOMES
+    assert pedidos[0]["thinking"] == {"type": "disabled"} and r["comum"] == ("chá" if "COMUM" in texto else None)
+
+
+def test_os_nomes_que_mais_respostas_deram_ficam(monkeypatch):
+    """25/12/2026: com uma resposta só, o nome mudava de uma vez para a outra, e as compras certas podiam nem entrar na lista que o modelo lê."""
+    monkeypatch.setattr(juiz, "VOTOS_DOS_NOMES", 3)
+    um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"  # noqa: E731
+    r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(um("robô de limpeza", "robô", "limpador", "limpeza de fachadas"), um("robô limpador", "robô", "limpador", "faxina"),
+                                                                  um("robô de limpeza", "aspirador", "robô", "limpeza de fachadas")))
+    assert r["nomes"] == ["robô", "robô de limpeza", "limpador"] and r["comum"] == "limpeza de fachadas"      # três vezes, depois duas, e no empate a que veio mais na frente
     assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)
+    assert juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, "EDITAL: robô", FORA))["nomes"] == ["robô"]      # a que falha não conta
+    with pytest.raises(juiz.ErroDoJuiz, match="fora"):
+        juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, FORA, FORA))
 
 
-def test_a_resposta_cortada_nao_derruba_as_outras_duas(monkeypatch):
+def test_a_busca_que_espera_os_nomes_segue_com_as_tres_primeiras_respostas():
+    """São 5 perguntas ao mesmo tempo. As duas que não voltam não seguram a busca, e o custo conta todas."""
+    vez, solta = itertools.count(), threading.Event()
+
+    def chamada(chave, corpo):
+        if next(vez) in (1, 3):
+            solta.wait(5)
+        return _resposta_do_modelo("EDITAL: robô")
+    try:
+        r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=chamada)
+        assert not solta.is_set() and r["nomes"] == ["robô"] and r["custo_usd"] == pytest.approx(5 * (2750 * 0.10 + 50 * 0.50) / 1e6)
+    finally:
+        solta.set()
+
+
+def test_a_pergunta_dos_nomes_tem_prazo_curto_e_a_falha_dela_e_erro_do_juiz(monkeypatch):
+    vistos = []
+    monkeypatch.setattr(juiz, "chamar", lambda chave, pedido, tempo: vistos.append(tempo) or _resposta_do_modelo("cortada", parada="max_tokens"))
+    with pytest.raises(juiz.ErroDoJuiz, match="max_tokens"):
+        juiz.nomes_da_coisa("café", CHAVE_FALSA)
+    assert vistos == [juiz.TEMPO_DOS_NOMES_S] and juiz.TEMPO_DOS_NOMES_S <= 4
+
+
+def test_a_pergunta_de_fora_separa_o_servico_do_material():
+    """25/12/2026: num pedido de serviço, as compras só do material tomaram as 3 da tela."""
+    assert juiz.SISTEMA_DE_FORA.index("O PEDIDO QUER: serviço, aluguel ou material") < juiz.SISTEMA_DE_FORA.index("IGUAIS: ")
+    assert "a compra só do material não é igual ao pedido do serviço, nem o contrário" in juiz.SISTEMA_DE_FORA
+
+
+def _fora(iguais="nenhuma", parecidas="nenhuma"):
+    return f"O PEDIDO QUER: material, 3 cafés e a palavra nenhuma\nIGUAIS: {iguais}\nPARECIDAS: {parecidas}"
+
+
+@pytest.mark.parametrize(("texto", "iguais", "parecidas"), [
+    (_fora("3, 1", "2"), [3, 1], [2]), (_fora("1", "1, 3"), [1], [3]), (_fora("nenhuma", "2"), [], [2]), (_fora(), [], []),
+    (_fora("9, 2, 2", "0, 40"), [2], []), ("**IGUAIS:** 1 e 2.\n\n**PARECIDAS:** nenhuma", [1, 2], []), ("IGUAIS: 2", [2], []),
+    (_fora("Nenhuma. Nenhuma candidata trata só disso", "2"), [], [2])])
+def test_a_pergunta_de_fora_traz_todas_as_iguais_e_as_parecidas(texto, iguais, parecidas):
+    assert juiz.escolhas(texto, CANDIDATAS) == (iguais, parecidas)
+
+
+@pytest.mark.parametrize("texto", ["nenhuma", "É café.\n1", "PARECIDAS: 1", "O pedido não veio.", "IGUAIS:\nPARECIDAS: 1",
+                                   _fora("os números de todas as candidatas que compram a mesma coisa do pedido, na ordem da lista, ou nenhuma", "2")])      # 11 de 3.892 (25/12/2026)
+def test_a_resposta_de_fora_sem_a_linha_das_iguais_nao_conta_como_nenhuma(texto):
+    with pytest.raises(juiz.ErroDoJuiz, match="formato"):
+        juiz.escolhas(texto, CANDIDATAS)
+
+
+@pytest.mark.parametrize(("votos", "iguais", "parecidas", "duvidosas"), [
+    # a mais votada vem antes: a igual vale 2 e a parecida 1, e no empate vale a ordem das candidatas
+    ((("3, 1", "2"), ("3", "1"), ("3, 1", "nenhuma")), [3, 1], [], [2]), ((("1, 3", "nenhuma"),) * 3, [1, 3], [], []),
+    ((("1", "2"), ("2", "1"), ("1", "2")), [1], [2], []), ((("1", "2"), ("2", "1"), ("nenhuma", "1, 2")), [], [1, 2], []),
+    ((("nenhuma", "3"),) * 3, [], [3], []), ((("nenhuma", "3"), ("nenhuma", "nenhuma"), ("nenhuma", "nenhuma")), [], [], [3]),
+    # a que falha não vota, e a seguinte entra no lugar dela. Com menos de 3 respostas, decide a maioria das que vieram
+    ((("2", "nenhuma"), FORA, ("2", "nenhuma"), ("1", "nenhuma"), ("1", "nenhuma")), [2], [], [1]), ((("2, 1", "3"), FORA, FORA, FORA, FORA), [1, 2], [3], [])])
+def test_de_fora_decidem_as_tres_primeiras_que_chegam(votos, iguais, parecidas, duvidosas, em_ordem):
+    """Decisão 218 (23/12/2026), com a pergunta que traz todas as iguais, para a tela ter 3 e a reserva. São 5 perguntas desde 25/12/2026."""
+    votos = [*votos, *[("nenhuma", "1, 2, 3")] * (juiz.VOTOS_DE_FORA - len(votos))]      # as que chegam depois das 3 não mudam nada
+    pedidos, respostas = [], _vota(*[v if isinstance(v, Exception) else _fora(*v) for v in votos])
+    r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b["system"]) or respostas(c, b))
+    assert (r["iguais"], r["parecidas"], r["duvidosas"]) == (iguais, parecidas, duvidosas) and r["escolha"] == (CANDIDATAS[iguais[0] - 1]["chave_compra"] if iguais else None)
+    assert set(pedidos) == {juiz.SISTEMA_DE_FORA} and r["custo_usd"] == pytest.approx(5 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 5 são cobradas
+
+
+def test_a_resposta_cortada_nao_derruba_as_outras(monkeypatch):
     """No ar, em 23/12/2026, uma resposta cortada em 123 fez a página perder a escolha do modelo."""
     monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
-    fila = iter([_resposta_do_modelo("Parágrafo sem fim", parada="max_tokens"), _resposta_do_modelo("Café.\n1"), _resposta_do_modelo("Café.\n1")])
-    r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: next(fila), com_parecida=False)
-    assert r["numero"] == 1 and "max_tokens" in r["falhas"]
+    fila = iter([_resposta_do_modelo("Parágrafo sem fim", parada="max_tokens"), *[_resposta_do_modelo(_fora("1"))] * 4])
+    r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: next(fila))
+    assert r["iguais"] == [1] and "max_tokens" in r["falhas"]
 
 
-@pytest.mark.parametrize("com_parecida", [True, False])
-def test_por_maioria_com_prazo_a_resposta_que_nao_chegou_nao_vota(com_parecida):
-    solta, vez = threading.Event(), iter(range(6))
-    texto = _ficha("igual 2") if com_parecida else "Café.\n2"
+@pytest.mark.parametrize(("vota", "texto"), [(juiz.julgar_por_maioria, _ficha("igual 2")), (juiz.julgar_todas_as_iguais, _fora("2"))])
+def test_com_prazo_a_resposta_que_nao_chegou_nao_vota(vota, texto):
+    solta, vez = threading.Event(), iter(range(12))
 
     def chamada(chave, corpo):
         if next(vez) != 0:
             solta.wait(5)
         return _resposta_do_modelo(texto)
     try:
-        r = juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=com_parecida, prazo_s=0.2)
+        r = vota("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada, prazo_s=0.2)
         assert r["escolha"] == "b" and len(r["votos"]) == 1
         with pytest.raises(juiz.ErroDoJuiz, match="prazo"):
-            juiz.julgar_por_maioria("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=com_parecida, prazo_s=0.1)
+            vota("café", CANDIDATAS, CHAVE_FALSA, chamada=chamada, prazo_s=0.1)
         assert not solta.is_set()
     finally:
         solta.set()

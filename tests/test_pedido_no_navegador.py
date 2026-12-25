@@ -359,7 +359,10 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
         "data-inteiro",      # mostrarInteiro, na página que abre e na linha que chega depois
         "data-item",         # o lugar do item na linha do pedido, em desenhar e em consultar
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
-        "data-lista"}        # o formulário da lista que ainda não veio, na página aberta e na resposta
+        "data-lista",        # o formulário da lista que ainda não veio, na página aberta e na resposta
+        "data-conferir",     # a pergunta pelo documento das compras de fora, na página que abre e no pedaço que chega depois
+        "data-documento",    # a etiqueta do documento, na lista inteira e em cada cartão
+        "data-quando"}       # qual das frases empilhadas aparece, na etiqueta do cartão e no alto da lista de fora
 
 
 @pytest.mark.parametrize("largura", [390, 320])

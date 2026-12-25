@@ -408,7 +408,7 @@ def test_o_toque_da_busca_de_fora_so_le_o_arquivo_dela_no_deposito(monkeypatch):
     monkeypatch.setattr(indice_de_fora.http.client, "HTTPSConnection", Conexao)
     monkeypatch.setattr(socket, "socket", proibido)
     monkeypatch.setattr(socket, "create_connection", proibido)
-    monkeypatch.setattr(entrega, "BUSCA_PADRAO", entrega.busca_no_arquivo)
+    monkeypatch.setattr(entrega, "PROCURA_PADRAO", entrega.procura_no_arquivo)
     monkeypatch.setattr(entrega, "_indice_aberto", None)
     assert entrega.handler({"toque": "edital_de_fora"}) == {"toque": "sem indice", "erro": "IndiceAusente"}
     assert set(pedidos) == {("GET", "balde-de-teste.s3.us-east-1.amazonaws.com", indice_de_fora.PASTA_NO_BALDE, None)}

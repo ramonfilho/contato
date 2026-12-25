@@ -12,14 +12,19 @@ O que acontece:
 - vistos: o que as consultas anteriores descobriram, por 30 dias (Decisão 203, 23/12/2026): se a compra tem o documento que o sistema abre.
   Cada guardar deixa uma linha na pasta editais_vistos/, sem o texto. É cópia do que o portal respondeu, e por isso não vai para banco: o
   mapa dos bancos (contato/bancos.toml) não tem tabela de compra de outro órgão no SISC, e o SISC não grava no banco da captação.
+  O "não tem" leva JEITO_DE_PROCURAR e só vale enquanto a procura for a mesma: até 24/12/2026 a leitura não via o termo de dentro do edital.
+- anotar_falha, que_falharam e robo_recusado (25/12/2026): a compra que o sistema acabou de tentar abrir e não conseguiu, por VALIDADE_DA_FALHA_S. A página
+  pede o preparo de novo a cada poucos segundos, e sem isto a compra que falha passava na frente das outras em toda volta. A recusa que fala do robô (pedidos
+  demais ou página de verificação) vale para todas as compras.
 - pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
-  trás por queda vence em VALIDADE_DA_VEZ_S.
+  trás por queda vence em VALIDADE_DA_VEZ_S. Quem não a consegue deixa um recado, e quem está com ela pergunta por outra_espera antes de abrir as de reserva.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any
 
@@ -27,9 +32,15 @@ from contato.porta_do_cpf import para_o_log
 
 PASTA = "textos_de_fora/"
 VEZ = PASTA + "vez.json"
+RECADO = PASTA + "espera.json"
+VALIDADE_DO_RECADO_S = 15              # a página que espera pede de novo a cada 6 a 8 s, e o recado se renova
 VALIDADE_S = 24 * 3600
+FALHAS = PASTA + "falhas/"
+DO_ROBO = FALHAS + "do_robo.json"
+VALIDADE_DA_FALHA_S = 120              # a página pergunta por até 150 s: nesse tempo o que falhou é pedido de novo uma vez, no máximo
 VISTOS = "editais_vistos/"
 VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
+JEITO_DE_PROCURAR = 2                  # sobe quando a procura do documento muda: o "não tem" de um jeito antigo não vale mais, e o "tem" continua valendo
 ESPERA_DOS_VISTOS_S = 0.4              # a busca não espera mais que isto: o que não chegou conta como não sabido
 VALIDADE_DA_VEZ_S = 90   # o tempo máximo da função: depois disso quem pegou a vez não existe mais
 
@@ -56,7 +67,9 @@ class Deposito:
     def ler(self, chave: str, documento: str) -> dict[str, Any] | None:
         try:
             objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento))
-            return json.loads(objeto["Body"].read()) if self._idade_s(objeto) < VALIDADE_S else None
+            guardado = json.loads(objeto["Body"].read())
+            vale = self._idade_s(objeto) < VALIDADE_S and (guardado.get("situacao", "entregue") == "entregue" or guardado.get("jeito") == JEITO_DE_PROCURAR)
+            return guardado if vale else None
         except Exception as erro:  # noqa: BLE001 - sem o guardado, quem chama baixa do portal
             if _codigo(erro) not in ("NoSuchKey", "404"):
                 _aviso("nao li", erro)
@@ -65,35 +78,87 @@ class Deposito:
     def guardar(self, chave: str, documento: str, resposta: dict[str, Any]) -> bool:
         try:
             self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento), ContentType="application/json",
-                                Body=json.dumps(resposta, ensure_ascii=False).encode("utf-8"))
+                                Body=json.dumps({**resposta, "jeito": JEITO_DE_PROCURAR}, ensure_ascii=False).encode("utf-8"))
             if "situacao" in resposta:
                 self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS), ContentType="application/json",
-                                    Body=json.dumps({"tem_o_documento": resposta["situacao"] == "entregue"}).encode("utf-8"))
+                                    Body=json.dumps({"tem_o_documento": resposta["situacao"] == "entregue", "jeito": JEITO_DE_PROCURAR,
+                                                     "forma": (resposta.get("documento") or {}).get("forma")}).encode("utf-8"))
             return True
         except Exception as erro:  # noqa: BLE001 - o texto já está na mão de quem chama
             _aviso("nao guardei", erro)
             return False
 
-    def _visto(self, chave: str, documento: str) -> bool | None:
+    def _visto(self, chave: str, documento: str, serve: Callable[[str, str | None], bool]) -> bool | None:
         try:
             objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS))
-            return json.loads(objeto["Body"].read())["tem_o_documento"] is True if self._idade_s(objeto) < VALIDADE_DO_VISTO_S else None
+            visto = json.loads(objeto["Body"].read())
+            tem = visto["tem_o_documento"] is True and serve(chave, visto.get("forma"))
+            return tem if self._idade_s(objeto) < VALIDADE_DO_VISTO_S and (tem or visto.get("jeito") == JEITO_DE_PROCURAR) else None
         except Exception as erro:  # noqa: BLE001 - sem saber, a busca segue pela forma da compra
             if _codigo(erro) not in ("NoSuchKey", "404"):
                 _aviso("nao li o que ja foi visto", erro)
             return None
 
-    def vistos(self, chaves: list[str], documento: str) -> dict[str, bool]:
-        """Das compras dadas, as que uma consulta anterior já abriu (True) ou não achou o documento (False). As outras não aparecem."""
+    def vistos(self, chaves: list[str], documento: str, serve: Callable[[str, str | None], bool] = lambda chave, forma: True) -> dict[str, bool]:
+        """Das compras dadas, as que uma consulta anterior já abriu (True) ou não achou o documento (False). As outras não aparecem. `serve` recebe a chave e a
+        forma que o documento disse, e o que não serve ao pedido sai como False."""
         if not chaves:
             return {}
         fila = ThreadPoolExecutor(len(chaves))
-        pedidos = {fila.submit(self._visto, chave, documento): chave for chave in chaves}
+        pedidos = {fila.submit(self._visto, chave, documento, serve): chave for chave in chaves}
         prontos, _ = wait(pedidos, timeout=ESPERA_DOS_VISTOS_S)
         fila.shutdown(wait=False)
         return {pedidos[p]: p.result() for p in prontos if p.result() is not None}
 
-    def pegar_a_vez(self) -> bool:
+    def anotar_falha(self, chave: str, documento: str, do_robo: bool = False) -> None:
+        try:
+            self._s3.put_object(Bucket=self._balde, Key=DO_ROBO if do_robo else self._nome(chave, documento, FALHAS), Body=b"{}")
+        except Exception as erro:  # noqa: BLE001 - sem a anotação, a próxima volta tenta de novo
+            _aviso("nao anotei a falha", erro)
+
+    def _falhou(self, nome: str) -> bool:
+        try:
+            return self._idade_s(self._s3.head_object(Bucket=self._balde, Key=nome)) < VALIDADE_DA_FALHA_S
+        except Exception as erro:  # noqa: BLE001 - sem saber, vale tentar
+            if _codigo(erro) not in ("NoSuchKey", "404"):
+                _aviso("nao li a falha", erro)
+            return False
+
+    def robo_recusado(self) -> bool:
+        """O portal disse há pouco que o robô pede demais, ou pediu a verificação de que é gente."""
+        return self._falhou(DO_ROBO)
+
+    def que_falharam(self, chaves: list[str], documento: str) -> set[str]:
+        """Das compras dadas, as que não abriram há pouco. São todas, quando o portal recusou o robô."""
+        if not chaves:
+            return set()
+        fila = ThreadPoolExecutor(len(chaves) + 1)
+        pedidos = {fila.submit(self._falhou, nome): quais for nome, quais in
+                   [(DO_ROBO, chaves), *((self._nome(c, documento, FALHAS), [c]) for c in chaves)]}
+        prontos, _ = wait(pedidos, timeout=ESPERA_DOS_VISTOS_S)
+        fila.shutdown(wait=False)
+        return {c for p in prontos if p.result() for c in pedidos[p]}
+
+    def outra_espera(self, de_quem: str) -> bool:
+        """Outra página, com outras compras, pediu a vez há pouco e não a conseguiu?"""
+        try:
+            objeto = self._s3.get_object(Bucket=self._balde, Key=RECADO)
+            return self._idade_s(objeto) < VALIDADE_DO_RECADO_S and json.loads(objeto["Body"].read()).get("de") != de_quem
+        except Exception as erro:  # noqa: BLE001 - sem saber, a preparação segue
+            if _codigo(erro) not in ("NoSuchKey", "404"):
+                _aviso("nao li o recado", erro)
+            return False
+
+    def pegar_a_vez(self, de_quem: str = "") -> bool:
+        pegou = self._pegar_a_vez()
+        if not pegou:
+            try:
+                self._s3.put_object(Bucket=self._balde, Key=RECADO, Body=json.dumps({"de": de_quem}).encode("utf-8"))
+            except Exception as erro:  # noqa: BLE001 - sem o recado, espera-se a volta inteira da outra
+                _aviso("nao deixei o recado", erro)
+        return pegou
+
+    def _pegar_a_vez(self) -> bool:
         for _ in range(2):
             try:
                 self._s3.put_object(Bucket=self._balde, Key=VEZ, Body=b"{}", IfNoneMatch="*")

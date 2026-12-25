@@ -11,7 +11,8 @@ O que consome: as candidatas que a função do banco devolve com candidatas_do_j
 da Anthropic, num parâmetro cifrado do SSM cujo nome vem do ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ). O Terraform só passa o nome.
 Quem usa: a tela do piloto, na operação direta base_de_leitura.buscar (contato/tela_do_piloto.py, buscar_com_sentido).
 A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria, e a busca em outros órgãos
-(contato/entrega_do_edital_de_fora.py) também, com a pergunta de duas respostas.
+(contato/entrega_do_edital_de_fora.py) usa julgar_todas_as_iguais, que diz quais são a mesma coisa e quais são parecidas. Os nomes com que ela procura saem de
+nomes_da_coisa, que a página pergunta enquanto a busca de Contagem corre.
 Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sempre um falso), e a prova cega no ar, feita por um
 agente que não construiu a peça.
 
@@ -59,8 +60,33 @@ TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 3
 SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "
            "uma frase curta com o motivo e, na última linha, só o número da candidata que compra a mesma coisa do pedido (o mesmo assunto, "
            "mesmo com outras palavras), ou só a palavra nenhuma quando nenhuma candidata compra a mesma coisa.")
-# A pergunta da página das 3 compras, com a terceira resposta (Decisão 191, 23/12/2026: "191 sim"). O redator e a busca em outros órgãos seguem
-# com SISTEMA, de duas respostas.
+# A pergunta da busca em outros órgãos: todas as que compram a mesma coisa, e não uma só, para o sistema abrir o documento de várias, e as que são só parecidas,
+# para o cartão dizer o que cada uma é. Ela separa o serviço do material: num pedido de serviço, as compras só do material tomavam o lugar das do serviço.
+# Em 25/12/2026 perdeu a frase solta com o motivo e passou a pedir todas, na ordem da lista. Em 64 pedidos, nas mesmas listas e pela mesma assinatura, a segunda de 3
+# respostas chega 0,04 s depois da pergunta que estava no ar, e com a frase chegava 0,63 s depois. O acerto das iguais é o mesmo (96%).
+SISTEMA_DE_FORA = (
+    "Você compara o pedido de compra de um servidor da prefeitura com compras que outros órgãos já fizeram. Responda só com estas três linhas:\n"
+    "O PEDIDO QUER: serviço, aluguel ou material, e qual\n"
+    "IGUAIS: os números de todas as candidatas que compram a mesma coisa do pedido, na ordem da lista, ou nenhuma\n"
+    "PARECIDAS: os números das que compram outra coisa do mesmo tipo, com um documento que serviria de ponto de partida, no máximo 6, ou nenhuma\n"
+    "É a mesma coisa quando o produto ou o serviço principal da compra é o do pedido, mesmo com outras palavras, outra quantidade, outro lugar ou outro público. "
+    "Não é quando só o assunto, a secretaria ou o lugar é o mesmo. O serviço e o material dele são coisas diferentes: a compra só do material não é igual ao pedido do serviço, nem o contrário.")
+# Com a mesma lista, as 3 da tela mudavam de uma vez para a outra mais do que com outros nomes: metade delas era outra. Por isso são 5 perguntas ao mesmo tempo, e decidem as 3
+# primeiras que chegam, no mesmo tempo da segunda de 3. Em 49 pedidos, a compra que as 3 chamaram de igual é a mesma coisa em 97 de cada 100, a de 2 iguais e 1 parecida em
+# 88, a de 1 igual e 2 parecidas em 69 e a que só uma citou em 24.
+VOTOS_DE_FORA, BASTAM = 5, 3
+# Os nomes com que a busca em outros órgãos procura, além do pedido inteiro (25/12/2026). O servidor escreve com as palavras dele, e o edital com outras. A linha
+# COMUM é para o pedido que ninguém comprou: ela traz a compra que serve de ponto de partida, como "limpeza de fachadas" para o robô que limpa janelas.
+SISTEMA_DOS_NOMES = (
+    "Você ajuda a achar compras públicas parecidas com o pedido de um servidor de prefeitura. Diga só o nome da coisa que ele quer comprar ou contratar, sem o motivo, o lugar nem quem vai usar, "
+    "em quatro linhas curtas, de 1 a 6 palavras cada:\nEDITAL: como ela sai no título de um edital\nPOPULAR: o nome popular dela\nOUTRO: outro nome que um edital usa para ela\n"
+    "COMUM: a compra mais comum nas prefeituras que faz o mesmo papel dela, em 2 a 4 palavras")
+# Com uma resposta só, 2 de 64 pedidos ficavam sem nenhuma compra certa na lista que o modelo lê, e com três nenhum. Com cinco as certas são as mesmas, e a lista muda menos
+# de uma vez para a outra: em 81 pedidos, 59 de cada 100 compras dela se repetem, contra 52 com três. Mais nomes na busca, em vez de mais respostas, faziam a lista mudar mais.
+VOTOS_DOS_NOMES, QUANTOS_NOMES = 5, 3
+TEMPO_DOS_NOMES_S = 4.0
+TAMANHO_DO_NOME = 120
+# A pergunta da página das 3 compras, com a terceira resposta (Decisão 191, 23/12/2026: "191 sim"). O redator segue com SISTEMA, de duas respostas.
 IGUAL, PARECIDA = "igual", "parecida"
 # Com o pensamento desligado, o modelo começava pela resposta e quase nunca dizia parecida (0 de 4 no ar em 23/12/2026). Por isso ele preenche a
 # comparação linha a linha, e o resultado é a última. Medida no Mac em 23/12/2026, com o pensamento desligado: parecida em 11 de 12 pedidos novos, e
@@ -91,6 +117,46 @@ def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
     return f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
 
 
+def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
+    """Uma resposta com os nomes da coisa que o pedido quer: {"nomes" (até 3), "comum" (o da compra mais comum que faz o mesmo papel, ou None), "custo_usd"}. Levanta
+    ErroDoJuiz quando o modelo não respondeu."""
+    dado = (chamada or (lambda chave, pedido: chamar(chave, pedido, tempo=TEMPO_DOS_NOMES_S)))(chave, {
+        "model": MODELO, "max_tokens": 200, "system": SISTEMA_DOS_NOMES, "thinking": {"type": "disabled"},
+        "messages": [{"role": "user", "content": f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}"}]})
+    ditos = {qual.upper(): " ".join(re.sub(r"[^\w\s-]", " ", nome.lower()).split())[:TAMANHO_DO_NOME].strip()
+             for qual, nome in re.findall(r"^\W*(EDITAL|POPULAR|OUTRO|COMUM)[^\w\n]+(.*)$", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)}
+    ditos = {qual: nome for qual, nome in ditos.items() if len(re.sub(r"[\W\d_]", "", nome)) >= 3}
+    return {"nomes": list(dict.fromkeys(ditos[q] for q in ("EDITAL", "POPULAR", "OUTRO") if q in ditos)), "comum": ditos.get("COMUM"),
+            "custo_usd": round(custo_em_dolar(dado.get("usage") or {}), 8)}
+
+
+def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Os nomes que mais respostas deram, até QUANTOS_NOMES, e o comum mais citado: {"nomes", "comum", "custo_usd"}. No empate vale o que elas puseram mais na frente."""
+    citados = Counter(n for r in respostas for n in r["nomes"])
+    lugar = {n: min(r["nomes"].index(n) for r in respostas if n in r["nomes"]) for n in citados}
+    comuns = Counter(r["comum"] for r in respostas if r["comum"])
+    return {"nomes": sorted(citados, key=lambda n: (-citados[n], lugar[n], n))[:QUANTOS_NOMES], "comum": min(comuns, key=lambda n: (-comuns[n], n), default=None),
+            "custo_usd": _custo_de_todos(respostas, VOTOS_DOS_NOMES)}
+
+
+def nomes_por_maioria(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
+    """VOTOS_DOS_NOMES respostas ao mesmo tempo, juntas (juntar_os_nomes) assim que BASTAM delas chegam, porque quem chama espera por elas. A que falha não conta, e sem
+    nenhuma levanta ErroDoJuiz: a busca sai só com o pedido."""
+    respostas, erro = [], None
+    fila = ThreadPoolExecutor(VOTOS_DOS_NOMES)
+    for pronta in as_completed([fila.submit(nomes_da_coisa, objeto, chave, chamada) for _ in range(VOTOS_DOS_NOMES)]):
+        try:
+            respostas.append(pronta.result())
+        except ErroDoJuiz as falha:
+            erro = falha
+        if len(respostas) == BASTAM:
+            break
+    fila.shutdown(wait=False)
+    if not respostas:
+        raise erro or ErroDoJuiz("nenhuma resposta")
+    return juntar_os_nomes(respostas)
+
+
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
     return {"model": MODELO, "max_tokens": MAX_TOKENS_COM_PARECIDA if sistema == SISTEMA_COM_PARECIDA else MAX_TOKENS, "system": sistema, "thinking": {"type": "disabled"},
             "messages": [{"role": "user", "content": pergunta(objeto, candidatas)}]}
@@ -108,6 +174,18 @@ def escolha(resposta: str, candidatas: list[dict[str, Any]]) -> dict[str, Any] |
 def _linha(resposta: str, nome: str) -> str:
     achado = re.search(rf"^\W*{nome}\W+(.*)$", resposta, re.IGNORECASE | re.MULTILINE)
     return achado[1].strip().lower() if achado else ""
+
+
+def escolhas(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[list[int], list[int]]:
+    """(as iguais, as parecidas) da pergunta dos outros órgãos: os números de cada linha que são de alguma candidata, na ordem em que o modelo os escreveu. A
+    que está nas duas conta como igual. Sem número na linha das iguais, ela tem de começar por "nenhuma". Senão levanta ErroDoJuiz: resposta fora do formato não conta como
+    "nenhuma". Em 11 de 3.892 respostas o modelo repetiu ali o texto da pergunta (25/12/2026)."""
+    linhas = {nome.upper(): numeros for nome, numeros in re.findall(r"^\W*(IGUAIS|PARECIDAS)[^\w\n]+(.*)$", resposta, re.IGNORECASE | re.MULTILINE)}
+    if not NUMERO.search(linhas.get("IGUAIS", "")) and not linhas.get("IGUAIS", "").strip().lower().startswith("nenhum"):
+        raise ErroDoJuiz("a resposta veio fora do formato")
+    da_lista = {c["numero"] for c in candidatas}
+    iguais, parecidas = ([n for n in dict.fromkeys(map(int, NUMERO.findall(linhas.get(nome, "")))) if n in da_lista] for nome in ("IGUAIS", "PARECIDAS"))
+    return iguais, [n for n in parecidas if n not in iguais]
 
 
 def veredito(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[str, dict[str, Any] | None]:
@@ -194,6 +272,16 @@ def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
     return _chave[nome]
 
 
+def _texto_da_resposta(dado: dict[str, Any]) -> str:
+    """O texto inteiro que o modelo escreveu. A resposta cortada e a vazia levantam ErroDoJuiz."""
+    if dado.get("stop_reason") != "end_turn":
+        raise ErroDoJuiz(f"o modelo parou por {dado.get('stop_reason')!r}")
+    texto = "".join(b.get("text", "") for b in dado.get("content") or [] if isinstance(b, dict) and b.get("type") == "text").strip()
+    if not texto:
+        raise ErroDoJuiz("o modelo respondeu sem texto")
+    return texto
+
+
 def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
            com_parecida: bool = False) -> dict[str, Any]:
     """A escolha do juiz para um pedido. Levanta ErroDoJuiz quando o modelo não deu uma resposta inteira. Com `com_parecida`, a pergunta é a de três
@@ -203,11 +291,7 @@ def julgar(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: C
     inicio = time.perf_counter()
     dado = (chamada or chamar)(chave, corpo(objeto, candidatas, SISTEMA_COM_PARECIDA if com_parecida else SISTEMA))
     ms = round((time.perf_counter() - inicio) * 1000, 1)
-    if dado.get("stop_reason") != "end_turn":
-        raise ErroDoJuiz(f"o modelo parou por {dado.get('stop_reason')!r}")
-    texto = "".join(b.get("text", "") for b in dado.get("content") or [] if isinstance(b, dict) and b.get("type") == "text").strip()
-    if not texto:
-        raise ErroDoJuiz("o modelo respondeu sem texto")
+    texto = _texto_da_resposta(dado)
     uso = dado.get("usage") or {}
     qual, achada = veredito(texto, candidatas) if com_parecida else (IGUAL, escolha(texto, candidatas))
     escolhida = achada if qual == IGUAL else None
@@ -233,38 +317,55 @@ def _maioria(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> t
     return NENHUMA, None
 
 
-def _maioria_de_duas(votos: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Na pergunta de duas respostas: a compra mais citada, quando mais da metade das respostas escolheu alguma, ou None. No empate vale a que
-    vem primeiro na lista. Duas compras podem servir ao mesmo pedido, e por isso cada resposta citar uma não vira "nenhuma"."""
-    escolheram = [v for v in votos if v["escolha"]]
-    if len(escolheram) * 2 <= len(votos):
-        return None
-    citadas = Counter(v["numero"] for v in escolheram)
-    numero = min(citadas, key=lambda n: (-citadas[n], n))
-    return next(v for v in escolheram if v["numero"] == numero)
+def _uma_de_fora(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict]) -> dict[str, Any]:
+    dado = chamada(chave, corpo(objeto, candidatas, SISTEMA_DE_FORA))
+    texto = _texto_da_resposta(dado)
+    uso = dado.get("usage") or {}
+    iguais, parecidas = escolhas(texto, candidatas)
+    return {"modelo": dado.get("model", MODELO), "iguais": iguais, "parecidas": parecidas, "resposta": para_o_log(texto)[:300],
+            "tokens_de_saida": uso.get("output_tokens", 0), "custo_usd": round(custo_em_dolar(uso), 8)}
 
 
-def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str,
-                       chamada: Callable[[str, dict], dict] | None = None, *, com_parecida: bool = True, prazo_s: float | None = None) -> dict[str, Any]:
-    """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
-    lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
-    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
-    Sem `com_parecida` a pergunta é a de duas respostas (busca em outros órgãos), e saem "escolha", "numero", "resposta" e "votos".
-    Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
+def julgar_todas_as_iguais(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
+                           prazo_s: float | None = None) -> dict[str, Any]:
+    """A pergunta da busca em outros órgãos, VOTOS_DE_FORA vezes ao mesmo tempo (Decisão 218), decidida pelas BASTAM primeiras que chegam. Saída: os números das "iguais", que
+    mais da metade delas chamou de igual, das "parecidas", que mais da metade citou numa das duas linhas, e das "duvidosas", que só a minoria citou. Em cada lista a mais
+    bem votada vem antes, com a igual valendo 2 e a parecida 1, e no empate vale a ordem das candidatas. "escolha" é a chave da primeira igual. A resposta que falha ou passa de
+    `prazo_s` não vota, e sem nenhuma levanta ErroDoJuiz."""
+    votos, erro, ms = _votar(lambda: _uma_de_fora(objeto, candidatas, chave, chamada or chamar), candidatas, prazo_s, lambda votos: len(votos) >= BASTAM, VOTOS_DE_FORA)
+    de_igual = Counter(n for v in votos for n in v["iguais"])
+    citadas = de_igual + Counter(n for v in votos for n in v["parecidas"])
+    na_ordem = sorted(citadas, key=lambda n: (-citadas[n] - de_igual[n], n))
+    iguais = [n for n in na_ordem if de_igual[n] * 2 > len(votos)]
+    parecidas = [n for n in na_ordem if n not in iguais and citadas[n] * 2 > len(votos)]
+    return {"modelo": votos[0]["modelo"], "iguais": iguais, "parecidas": parecidas, "duvidosas": [n for n in na_ordem if n not in iguais and n not in parecidas],
+            "escolha": next((c["chave_compra"] for c in candidatas if iguais and c["numero"] == iguais[0]), None), "resposta": votos[0]["resposta"], "votos": [v["iguais"] for v in votos],
+            "tokens_de_saida": max(v["tokens_de_saida"] for v in votos), **({"falhas": para_o_log(erro)[:200]} if erro else {}),
+            "ms": ms, "custo_usd": _custo_de_todos(votos, VOTOS_DE_FORA)}
+
+
+def _custo_de_todos(votos: list[dict[str, Any]], quantas: int = VOTOS) -> float:
+    """O que as `quantas` respostas custam: a que não foi esperada também é cobrada, e conta pela média das que chegaram."""
+    return round(sum(v["custo_usd"] for v in votos) / len(votos) * quantas, 8)
+
+
+def _votar(uma: Callable[[], dict[str, Any]], candidatas: list[dict[str, Any]], prazo_s: float | None,
+           basta: Callable[[list[dict[str, Any]]], bool], quantas: int = VOTOS) -> tuple[list[dict[str, Any]], ErroDoJuiz | None, float]:
+    """`quantas` respostas ao mesmo tempo, até `basta` ou até o prazo: (as que chegaram, o último erro, quanto levou). Sem nenhuma, levanta ErroDoJuiz."""
     if not candidatas:
         raise ErroDoJuiz("sem candidatas")
     inicio = time.perf_counter()
     votos: list[dict[str, Any]] = []
     erro: ErroDoJuiz | None = None
-    fila = ThreadPoolExecutor(VOTOS)
+    fila = ThreadPoolExecutor(quantas)
     try:
-        for pronta in as_completed([fila.submit(julgar, objeto, candidatas, chave, chamada, com_parecida=com_parecida) for _ in range(VOTOS)], timeout=prazo_s):
+        for pronta in as_completed([fila.submit(uma) for _ in range(quantas)], timeout=prazo_s):
             try:
                 votos.append(pronta.result())
             except ErroDoJuiz as falha:
                 erro = falha
                 continue
-            if Counter((v.get("veredito"), v["escolha"] or v.get("parecida")) for v in votos).most_common(1)[0][1] * 2 > VOTOS:
+            if basta(votos):
                 break
     except TimeoutError:
         erro = ErroDoJuiz("o modelo passou do prazo")
@@ -272,13 +373,18 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
         fila.shutdown(wait=False)
     if not votos:
         raise erro or ErroDoJuiz("nenhuma resposta")
-    conta = {"ms": round((time.perf_counter() - inicio) * 1000, 1), "custo_usd": round(sum(v["custo_usd"] for v in votos) / len(votos) * VOTOS, 8)}
-    if not com_parecida:
-        eleita = _maioria_de_duas(votos)
-        return {"modelo": votos[0]["modelo"], "escolha": eleita and eleita["escolha"], "numero": eleita and eleita["numero"],
-                "resposta": (eleita or next((v for v in votos if not v["escolha"]), votos[0]))["resposta"],
-                "votos": [v["escolha"] or NENHUMA for v in votos], "tokens_de_saida": max(v["tokens_de_saida"] for v in votos),
-                **({"falhas": para_o_log(erro)[:200]} if erro else {}), **conta}
+    return votos, erro, round((time.perf_counter() - inicio) * 1000, 1)
+
+
+def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
+                       prazo_s: float | None = None) -> dict[str, Any]:
+    """A pergunta de três respostas (igual, parecida ou nenhuma), VOTOS vezes ao mesmo tempo, porque o modelo às vezes muda de resposta com a mesma
+    lista. Volta assim que duas dizem o mesmo, sem esperar a que falta. A resposta que falha não vota. O custo soma as que chegaram e conta a
+    que falta pela média delas, porque ela também é cobrada. Saída: "veredito", "escolha" (só na igual), "parecida" e "votos".
+    Com `prazo_s`, a resposta que não chegou até lá não vota, e sem nenhuma levanta ErroDoJuiz. Sem ele a espera é a de cada chamada."""
+    votos, _, ms = _votar(lambda: julgar(objeto, candidatas, chave, chamada, com_parecida=True), candidatas, prazo_s,
+                          lambda votos: Counter((v["veredito"], v["escolha"] or v["parecida"]) for v in votos).most_common(1)[0][1] * 2 > VOTOS)
     qual, compra = _maioria(votos, candidatas)
     return {"modelo": votos[0]["modelo"], "veredito": qual, "escolha": compra if qual == IGUAL else None, "parecida": compra if qual == PARECIDA else None,
-            "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], **conta}
+            "votos": [" ".join(filter(None, (v["veredito"], v["escolha"] or v["parecida"]))) for v in votos], "ms": ms,
+            "custo_usd": _custo_de_todos(votos)}

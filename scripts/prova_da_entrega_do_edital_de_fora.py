@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None, chamada=chamar, dormir=time.sleep) -> in
         for c in ((linha["resposta"].get("resultado") or {}).get("compras") or [])[:a.textos]:
             if linha["textos"]:
                 dormir(a.pausa)
-            linha["textos"].append(chamada({"op": "edital_de_fora.texto", "chave": c["chave"],
+            linha["textos"].append(chamada({"op": "edital_de_fora.texto", "chave": c["chave"], **({"objeto": c["objeto"]} if c.get("objeto") else {}),
                                            **({"documento": p["documento"]} if p.get("documento") else {})}, a.perfil))
         linha["segundos_vistos_daqui"] = round(time.monotonic() - t, 2)
         with a.saida.open("a", encoding="utf-8") as f:
