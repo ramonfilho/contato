@@ -91,7 +91,7 @@ def test_os_tres_alarmes_do_banco_olham_o_rds_e_tem_os_limites_das_metricas_de_1
     achados = alarmes()
     esperado = {
         "banco_cpu_alta": ("CPUUtilization", 300, 25, 4, 3),
-        "banco_conexoes_altas": ("DatabaseConnections", 300, 12, 3, 2),
+        "banco_conexoes_altas": ("DatabaseConnections", 300, 9, 3, 2),
         "banco_credito_de_cpu_baixo": ("CPUCreditBalance", 300, 100, 1, None),
     }
     for nome, (metrica, periodo, limite, janela, pontos) in esperado.items():
@@ -104,16 +104,16 @@ def test_os_tres_alarmes_do_banco_olham_o_rds_e_tem_os_limites_das_metricas_de_1
         assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
 
 
-def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
-    """13/12/2026: 50 MB livres por 10 minutos. O banco tem 1 GB e reiniciou em 12/12/2026 com 58 MB livres."""
+def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_65_mb_por_5_minutos():
+    """24/12/2026: 65 MB livres por 5 minutos. Com os 50 MB por 10 minutos de 13/12 ele não teria ligado na queda de 12/12."""
     achados = alarmes()
     corpo = achados["banco_memoria_baixa"]
     assert 'metric_name         = "FreeableMemory"' in corpo and 'namespace           = "AWS/RDS"' in corpo
-    assert numero(corpo, "threshold") == 50 * 1024 * 1024  # a métrica vem em bytes
-    assert numero(corpo, "period") * numero(corpo, "evaluation_periods") == 600  # 10 minutos
-    assert numero(corpo, "datapoints_to_alarm") == numero(corpo, "evaluation_periods") == 2
+    assert numero(corpo, "threshold") == 65 * 1024 * 1024  # a métrica vem em bytes
+    assert numero(corpo, "period") * numero(corpo, "evaluation_periods") == 300  # 5 minutos
+    assert "datapoints_to_alarm" not in corpo  # 1 período basta
     assert 'comparison_operator = "LessThanThreshold"' in corpo
-    assert 'statistic           = "Maximum"' in corpo  # os 10 minutos inteiros abaixo do limite
+    assert 'statistic           = "Maximum"' in corpo  # os 5 minutos inteiros abaixo do limite
     assert "DBInstanceIdentifier = var.banco_rds" in corpo
     assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
     # A faixa gratuita do CloudWatch cobre 10 alarmes, e até 13/12/2026 a pasta tinha exatamente 10. Nesse dia entrou
@@ -130,12 +130,13 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
     # No mesmo dia (item 0.1.18, Decisão 212) entraram os 10 do programa que não rodou, em dois blocos (programa_que_nao_rodou.tf): 33
     # alarmes, 23 acima da faixa gratuita, cerca de US$ 2,30 por mês, e 4 métricas próprias.
     # Em 24/12/2026 (Decisão 231) entraram os 2 da conferência diária dos programas agendados (confere_agendados.tf), o de erro e o de não ter
-    # rodado: 35 alarmes, 25 acima da faixa gratuita, cerca de US$ 2,50 por mês.
-    assert len(achados) == 18 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # rodado. No mesmo dia entraram os 5 do banco do piloto de compras (banco_compras_alarmes.tf) e o do crédito de disco da captação: 41 alarmes, 31
+    # acima da faixa gratuita, cerca de US$ 3,10 por mês.
+    assert len(achados) == 24 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
     nao_rodou = (TERRAFORM / "programa_que_nao_rodou.tf").read_text(encoding="utf-8")
-    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 35
+    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 41
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():

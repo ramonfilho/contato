@@ -1,5 +1,5 @@
 # Os alarmes de carga do banco contato-venda (12/12/2026). Entrada: as métricas que o RDS já publica no CloudWatch sem
-# custo (CPUUtilization, DatabaseConnections, CPUCreditBalance e, desde 13/12/2026, FreeableMemory). O que acontece: quatro alarmes comparam cada métrica com
+# custo (CPUUtilization, DatabaseConnections, CPUCreditBalance, FreeableMemory desde 13/12/2026 e EBSByteBalance% desde 24/12/2026). O que acontece: cinco alarmes comparam cada métrica com
 # o limite abaixo. Saída: e-mail pelo tópico do alerta (alerta.tf) quando um liga, e outro quando volta ao normal.
 #
 # O motivo: em 12/12/2026, das 14:47 às 15:01, o banco ficou sobrecarregado e às 14:58 fechou conexões, e nenhum aviso
@@ -8,12 +8,11 @@
 # | Métrica                | Dia normal              | Carga legítima da carga mensal | Incidente de 12/12             |
 # | CPU média              | 4 a 5% (máxima até 9%)  | 20 a 26% por 10 a 15 minutos   | 20 a 33% por mais de 1 hora    |
 # | Conexões (máximo)      | 0 a 2                   | até 10                         | 13 a 16                        |
-# | Crédito de CPU (saldo) | 264 a 288               | 280 a 288                      | 0 às 14:43, e 2 às 15:43       |
+# | Crédito de CPU (saldo) | 264 a 288               | 280 a 288                      | 261 às 14:50, e 0 às 15:00     |
 #
-# A causa do incidente foi o saldo de crédito de CPU do db.t4g.micro (a instância só roda acima de 10% de CPU gastando
-# crédito, e o saldo foi de 264 às 14:13 para 0 às 14:43, quando a CPU caiu para o piso de 10%). Por isso o terceiro
-# alarme: ele liga com o saldo abaixo de 100, uns 30 minutos antes de a instância ficar sem fôlego, e a CPU sozinha
-# não mostraria isso, porque a média de 5 minutos do incidente nunca passou de 33%.
+# Corrigido em 24/12/2026, com a métrica relida: até a queda das 14:56 o saldo de crédito não passou de 261 para baixo. Ele foi a zero depois do
+# reinício, então a falta de crédito não foi a causa, e o alarme de crédito não teria avisado. O evento do RDS das 14:59 daquele dia diz que a
+# carga deixou a máquina quase sem memória. O alarme de crédito liga quando o banco reinicia em outra máquina ou depois de horas de uso pesado.
 #
 # Custo: 4 alarmes padrão do CloudWatch (de resolução de 5 minutos). A faixa gratuita cobre 10 alarmes, e esta pasta
 # já tem 5 dos leitores mais 4 destes, 9 ao todo. Os alarmes mandam para o mesmo tópico (aws_sns_topic.alerta), cuja
@@ -47,18 +46,20 @@ resource "aws_cloudwatch_metric_alarm" "banco_cpu_alta" {
   }
 }
 
-# As conexões abertas em 12 ou mais (o máximo do período) em 2 de 3 períodos. A carga normal chega a 10, e o
-# incidente passou por 13, 14 e 16 entre 14:13 e 14:43.
+# As conexões abertas em 9 ou mais (o máximo do período) em 2 de 3 períodos. De 12 a 24/12/2026 o limite foi 12, medido antes de o usuário das
+# funções e das cargas (contato_lambda) ganhar o teto de 10, em 13/12. Depois do teto só o dono, sem teto, passa disso, e o banco nunca foi além
+# de 11: o alarme não tinha como ligar, e ficou calado na queda de 23/12 às 09:42. Com 9 ele ligaria naquele dia às 08:01 e às 09:19, e mais nenhuma
+# vez de 12/12 às 15:00 a 24/12 às 21:15. Fora do dia 23 as cargas chegaram a 8, em 17 e 22/12 à tarde, e a madrugada e a carga das 06:00 a 7.
 resource "aws_cloudwatch_metric_alarm" "banco_conexoes_altas" {
   alarm_name          = "${var.prefixo}-banco-conexoes-altas"
-  alarm_description   = "O banco contato-venda teve 12 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. Dia normal: ate 2, carga pesada: ate 10."
+  alarm_description   = "O banco contato-venda teve 9 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. Dia normal: ate 2, cargas: ate 8. O teto do usuario das funcoes e 10."
   namespace           = "AWS/RDS"
   metric_name         = "DatabaseConnections"
   statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 3
   datapoints_to_alarm = 2
-  threshold           = 12
+  threshold           = 9
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]
@@ -69,8 +70,8 @@ resource "aws_cloudwatch_metric_alarm" "banco_conexoes_altas" {
   }
 }
 
-# O saldo de crédito de CPU abaixo de 100 (o máximo do db.t4g.micro é 288). O saldo é estável em 264 a 288 e só caiu
-# abaixo disso na carga de 12/12, de 268 às 13:43 para 0 às 14:43.
+# O saldo de crédito de CPU abaixo de 100 (o máximo do db.t4g.micro é 288). O saldo é estável em 264 a 288, e só ficou abaixo disso depois de o banco
+# reiniciar com o saldo em zero, em 12 e em 22/12/2026.
 resource "aws_cloudwatch_metric_alarm" "banco_credito_de_cpu_baixo" {
   alarm_name          = "${var.prefixo}-banco-credito-de-cpu-baixo"
   alarm_description   = "O saldo de credito de CPU do banco contato-venda caiu abaixo de 100 (maximo 288). Sem credito a CPU fica limitada a 10% e as chamadas passam do teto."
@@ -90,24 +91,44 @@ resource "aws_cloudwatch_metric_alarm" "banco_credito_de_cpu_baixo" {
   }
 }
 
-# A memória livre abaixo de 50 MB por 10 minutos (13/12/2026). O banco tem 1 GB, e em 12/12/2026 a carga em oito
-# cadeias o levou a 58 MB livres e ao reinício das 14:56, sem aviso, porque nenhum dos três alarmes acima olha
-# memória. Depois do reinício a memória livre fica entre 119 e 153 MB (mínimo de cada período de 5 minutos, até
-# 13/12 às 10:30). O alarme usa o máximo de cada período: os dois períodos seguidos precisam ficar inteiros abaixo
-# do limite, que é 50 x 1024 x 1024 = 52.428.800 bytes, porque a métrica vem em bytes. Antes do reinício o banco já
-# vivia abaixo disso: 216 dos 288 períodos de 09/12, 273 de 10/12 (mínimo de 39 MB às 13:35), 138 de 11/12 e 98 de
-# 12/12 tiveram mínimo abaixo de 80 MB. O limite começou em 80 MB e subiu a 50 MB depois da medição, porque 80 MB
-# tocaria quase todo dia no nível anterior ao reinício. Em 50 MB o alarme liga só com a memória mais baixa que os 58 MB do incidente.
+# A memória livre abaixo de 65 MB por um período inteiro de 5 minutos (65 x 1024 x 1024 = 68.157.440 bytes, porque a métrica vem em bytes, e pelo
+# máximo do período). O banco tem 1 GB. De 13 a 24/12/2026 o limite foi 50 MB por 10 minutos, e a medida de cada minuto mostrou que ele não teria
+# ligado na queda de 12/12 às 14:56, que o motivou: naquele dia a memória livre nunca ficou abaixo de 53 MB. Com 65 MB e 1 período ele ligaria às
+# 13:57, 59 minutos antes, e nenhuma vez de 12/12 às 15:00 a 24/12/2026 às 21:15. Na queda de 23/12 às 09:42 a memória livre não baixou de 92 MB,
+# então este alarme não a pega. O ensaio está em tests/test_alarmes_do_banco_de_compras.py.
 resource "aws_cloudwatch_metric_alarm" "banco_memoria_baixa" {
   alarm_name          = "${var.prefixo}-banco-memoria-baixa"
-  alarm_description   = "A memoria livre do banco contato-venda ficou abaixo de 50 MB por 10 minutos seguidos. Depois do reinicio de 12/12/2026: 119 a 153 MB. No incidente: 58 MB e reinicio."
+  alarm_description   = "A memoria livre do banco contato-venda ficou abaixo de 65 MB por 5 minutos. De 13 a 24/12/2026 ela ficou acima de 90 MB. Antes da queda de 12/12: 53 a 80 MB."
   namespace           = "AWS/RDS"
   metric_name         = "FreeableMemory"
   statistic           = "Maximum"
   period              = 300
-  evaluation_periods  = 2
-  datapoints_to_alarm = 2
-  threshold           = 52428800
+  evaluation_periods  = 1
+  threshold           = 68157440
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+  ok_actions          = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = var.banco_rds
+  }
+}
+
+# O crédito de leitura do disco abaixo de 70% (24/12/2026). A máquina lê o disco acima do ritmo normal gastando este saldo, e com ele em zero cada
+# consulta demora muito mais. Ele zerou antes das duas quedas: em 12/12 às 14:45 (queda às 14:56) e em 23/12 às 09:10 (queda às 09:42). Nos outros dias, de
+# 13 a 24/12, não baixou de 86%. Com 70% o alarme ligaria às 12:36 e às 08:11, 2 horas e 1 hora antes de zerar, e nenhuma outra vez.
+# Quando toca: pare a consulta pesada que alguém roda à mão. Para achar qual é, o registro /aws/rds/instance/contato-venda/postgresql traz cada consulta
+# demorada na linha "duration:", com o usuário: contato_admin é a publicação (contagem ou migração), que se deixa terminar, e contato_lambda é o resto.
+resource "aws_cloudwatch_metric_alarm" "banco_credito_de_disco_baixo" {
+  alarm_name          = "${var.prefixo}-banco-credito-de-disco-baixo"
+  alarm_description   = "O credito de leitura do disco do banco contato-venda caiu abaixo de 70% (dia normal: 86% ou mais). Pare a consulta pesada a mao. O registro /aws/rds/instance/contato-venda/postgresql mostra as consultas demoradas, com o usuario."
+  namespace           = "AWS/RDS"
+  metric_name         = "EBSByteBalance%"
+  statistic           = "Minimum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 70
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]
