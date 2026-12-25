@@ -253,7 +253,9 @@
       }
       if (parado) {
         var ordem = aVista(), marcada = $('input:checked', lista);
-        ordem.map(function (c, n) { return [lugar(c), n, c]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).forEach(function (x) { lista.appendChild(x[2]); });
+        var certa = ordem.map(function (c, n) { return [lugar(c), n, c]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).map(function (x) { return x[2]; });
+        // só mexe na página quando a ordem muda, e as escondidas ficam no fim
+        if (certa.some(function (c, n) { return c !== ordem[n]; })) certa.concat(todos('.compra[hidden]', lista)).forEach(function (c) { lista.appendChild(c); });
         var melhor = aVista().filter(function (c) { return serve(c) && c.getAttribute('data-relacao') === 'igual'; })[0];
         if (melhor) {
           $('input', melhor).checked = true;
