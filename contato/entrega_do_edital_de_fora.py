@@ -349,7 +349,7 @@ def documento_da_lista(lista: Any, documento: str = EDITAL) -> dict[str, Any] | 
     return achados[-1] if achados else None
 
 
-_DO_FIM_DA_COMPRA = re.compile(r"\b(?:atas?|homologac\w*|adjudicac\w*|ratificac\w*|extratos?|pareceres?|parecer|impugnac\w*|esclareciment\w*|recursos?|contrarraz\w*|"
+_DO_FIM_DA_COMPRA = re.compile(r"\b(?:atas?|homologac\w*|adjudicac\w*|ratificac\w*|extratos?|parecer(?:es)?|impugnac\w*|esclareciment\w*|recursos?|contrarraz\w*|"
                               r"propostas?|catalogos?|certid\w*|resultados?|vencedor\w*|julgamento|empenhos?|contratos?|despachos?|mapa|publicac\w*)\b")
 
 
