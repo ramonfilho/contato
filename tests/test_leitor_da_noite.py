@@ -69,7 +69,7 @@ def mundo():
 
 
 def liga(monkeypatch, mundo: Mundo, *, segundos_por_compra: float = 1.0, falha_em: set[str] | None = None,
-         recusa_em: str | None = None) -> dict:
+         recusa_em: str | None = None, na_lista: bool = False) -> dict:
     visto: dict = {"ordem": [], "lidas": [], "imagem": []}
 
     def ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r):
@@ -77,7 +77,9 @@ def liga(monkeypatch, mundo: Mundo, *, segundos_por_compra: float = 1.0, falha_e
         visto["lidas"].append(chave)
         mundo.agora += segundos_por_compra
         if chave == recusa_em:
-            raise leitor.FonteRecusou("HTTP 429")
+            erro = leitor.FonteRecusou("HTTP 500")
+            erro.na_lista = na_lista
+            raise erro
         if chave in (falha_em or set()):
             raise RuntimeError("o banco recusou a compra")
         r["compras_gravadas"] += 1
@@ -128,6 +130,19 @@ def test_a_recusa_do_portal_para_a_leitura_de_imagem(monkeypatch, mundo):
     assert visto["lidas"] == chaves(4)[:2] and r["recusa"] is True and visto["imagem"] == []
     assert r["arquivos"]["parou_por"] == "recusa" and r["imagem"]["motivo"] == "recusa"
     assert mundo.trava_livre
+
+
+def test_a_compra_que_foi_para_a_lista_das_recusadas_nao_tira_a_leitura_de_imagem_da_noite(monkeypatch, mundo):
+    visto = liga(monkeypatch, mundo, recusa_em=chaves(4)[1], na_lista=True)
+    r = roda(mundo)
+    assert visto["lidas"] == chaves(4) and r["recusa"] is False and len(visto["imagem"]) == 1
+    assert (r["arquivos"]["parou_por"], r["arquivos"]["compras_lidas"], r["arquivos"]["foram_para_a_lista_das_recusadas"]) == ("fila_vazia", 3, 1)
+
+
+@pytest.mark.parametrize("arquivos, saida", [({"foram_para_a_lista_das_recusadas": 1}, noite.SAIDA_COM_AVISO), ({"foram_para_a_lista_das_recusadas": 0}, 0), (None, 0)])
+def test_a_compra_que_foi_para_a_lista_das_recusadas_sai_com_o_aviso(monkeypatch, arquivos, saida):
+    monkeypatch.setattr(noite, "rodar", lambda pedir, cliente, **k: {"recusa": False, "arquivos": arquivos})
+    assert noite.main([], {noite.CHAVE_LIGADO: "1"}) == saida
 
 
 def test_nenhuma_compra_e_lida_duas_vezes_na_mesma_noite(monkeypatch, mundo):

@@ -105,7 +105,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    traz de novo, no fim da fila, as compras cuja lista foi lida antes desse instante e que não têm termo de referência seguro, para o leitor
    achar o termo publicado com outro tipo. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
-   situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
+   situação dela (contato/documentos_da_compra.py). documentos_da_compra.anotar_recusa (25/12/2026) recebe chave_compra, atualizada_no_portal_em e motivo,
+   conta mais uma recusa do portal nessa compra e devolve {recusas, na_lista}: com duas ela sai da fila por espera_dias e entra na lista
+   recusadas_pelo_portal de documentos_da_compra.contar. documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. Desde
@@ -243,7 +245,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
              "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
-             "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "documentos_da_compra.gravar", "documentos_da_compra.anotar_recusa", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
@@ -597,6 +599,15 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
         return documentos_da_compra.gravar(con, chave_compra=argumentos["chave_compra"], atualizada_no_portal_em=argumentos["atualizada_no_portal_em"],
                                            arquivos_na_lista=argumentos["arquivos_na_lista"], completa=argumentos["completa"],
                                            arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"))
+    except documentos_da_compra.EntradaInvalida as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
+def documentos_anotar_recusa(con: db.Conexao, argumentos: dict) -> dict:
+    if set(argumentos) != {"chave_compra", "atualizada_no_portal_em", "motivo"}:
+        raise EventoInvalido("documentos_da_compra.anotar_recusa recebe so chave_compra, atualizada_no_portal_em e motivo")
+    try:
+        return documentos_da_compra.anotar_recusa(con, **argumentos)
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
@@ -1086,6 +1097,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_pendentes(con, argumentos)
     if op == "documentos_da_compra.gravar":
         return documentos_gravar(con, argumentos)
+    if op == "documentos_da_compra.anotar_recusa":
+        return documentos_anotar_recusa(con, argumentos)
     if op == "documentos_da_compra.gravar_texto":
         return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":
