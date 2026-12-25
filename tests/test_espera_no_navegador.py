@@ -609,6 +609,21 @@ def test_a_parecida_que_tem_o_documento_espera_as_iguais(de_fora, processo):  # 
     assert _na_tela(de_fora) == [[B, False, TEM], [A, False, NAO_TEM], [C, False, TEM]] and _sinal(de_fora) == ""
 
 
+def test_as_que_nao_tem_relacao_aparecem_logo(de_fora, processo):  # noqa: F811
+    """Quando o modelo também recusa as de fora, elas só ilustram o aviso, e o documento delas não muda a ordem."""
+    de_fora.site.resposta["resultado"] = {"situacao": "nenhuma", "compras": [], "recusadas_pelo_juiz": _de_fora(*((n, "nenhuma", None, {}) for n in (1, 2, 3)))}
+    de_fora.abrir(processo)
+    de_fora.passar(1)
+    assert _na_tela(de_fora) == [[A, False, VENDO], [B, False, VENDO], [C, False, VENDO]] and "só as mais próximas" in de_fora.pg.inner_text("#de-fora")
+
+
+def test_a_que_uma_consulta_anterior_ja_abriu_aparece_sem_espera(de_fora, processo):  # noqa: F811
+    de_fora.site.resposta["resultado"].update(compras=_de_fora((1, "igual", True, {"escolhida_pelo_juiz": True}), (2, "igual", None, {}), (3, "igual", False, {})), reserva=[])
+    de_fora.abrir(processo)
+    de_fora.passar(1)
+    assert _na_tela(de_fora) == [[A, True, TEM], [B, False, VENDO], [C, False, NAO_TEM]]
+
+
 def test_a_que_o_portal_recusou_nao_segura_as_outras(de_fora):
     """25/12/2026: a recusada diz que não deu para ver, sem dizer que não tem o documento."""
     de_fora.site.documentos, de_fora.site.falharam = {B: True}, [A]

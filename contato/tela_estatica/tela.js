@@ -280,9 +280,10 @@
       var saem = cartoes.filter(function (c) { return !c.hidden && !serve(c) && !(daPessoa && $('input', c).checked); });
       return Math.min(saem.length, cartoes.filter(function (c) { return c.hidden && serve(c); }).length);
     }
-    // nada do que falta saber tira a primeira do lugar: já há uma igual que tem o documento, ou uma parecida e nenhuma igual por conferir
+    // nada do que falta saber tira a primeira do lugar: já há uma igual que tem o documento, ou uma parecida e nenhuma igual por conferir. A que não tem relação
+    // com o pedido fica sempre no fim, e por isso não segura ninguém
     function decidida() {
-      var servem = cartoes.filter(serve), faltam = cartoes.filter(semSaber);
+      var servem = cartoes.filter(serve), faltam = cartoes.filter(function (c) { return semSaber(c) && relacao(c) !== 'nenhuma'; });
       return !faltam.length || servem.some(function (c) { return relacao(c) !== 'parecida'; }) || (servem.length > 0 && !faltam.some(function (c) { return relacao(c) === 'igual'; }));
     }
     function arrumar() {
