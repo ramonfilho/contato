@@ -253,8 +253,9 @@ def _conferir_resposta(rotulo: str, codigo: int, corpo: bytes) -> None:
 
 
 def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[Mapping[str, Any]], prazo: Prazo, *,
-                    buscar: Buscar | None = None, dormir: Callable[[float], None] = time.sleep) -> dict:
-    """Para cada plano gravado (id_pca e ano), lê a secretaria de cada linha no PDF mais recente do mesmo ano e grava."""
+                    buscar: Buscar | None = None, dormir: Callable[[float], None] = time.sleep, ano_novo_primeiro: bool = False) -> dict:
+    """Para cada plano gravado (id_pca e ano), lê a secretaria de cada linha no PDF mais recente do mesmo ano e grava. A recusa num PDF para a
+    leitura, e a rotina troca a ordem dos anos a cada dia (ano_novo_primeiro) para o PDF recusado não deixar o do outro ano sem leitura."""
     buscar = buscar or buscar_do_portal_da_prefeitura
     r: dict[str, Any] = {"completo": True, "pendentes": [], "pedidos": 0, "pdfs": []}
     # O PDF da página de transparência é o plano de UM órgão (o Município): os planos dos outros órgãos não se casam com ele, e o
@@ -282,7 +283,7 @@ def ler_secretarias(pedir: Pedir, cliente: Mapping[str, Any], planos: Sequence[M
     for a in achados:
         por_ano.setdefault(a["ano"], a)  # a lista vem do mais recente ao mais antigo: fica a atualizacao mais nova do ano
     lidos_do_ano: dict[int, tuple[dict, list]] = {}
-    for plano in sorted(gravados, key=lambda p: p["ano"]):
+    for plano in sorted(gravados, key=lambda p: p["ano"], reverse=ano_novo_primeiro):
         pdf = por_ano.get(plano["ano"])
         if pdf is None:
             r["pdfs"].append({"id_pca": plano["id_pca"], "ano": plano["ano"], "situacao": "a pagina nao tem PDF deste ano"})
@@ -319,7 +320,7 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
     portal = ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=plano_anual.anos_da_rotina(hoje),
                        cnpj=cnpj or (cliente.get("cnpj_do_pdf") if so_o_do_pdf else None),
                        pular_conferidos_no_mes=pular_conferidos_no_mes)
-    pdf = ler_secretarias(pedir, cliente, portal["planos"], prazo, buscar=buscar, dormir=dormir)
+    pdf = ler_secretarias(pedir, cliente, portal["planos"], prazo, buscar=buscar, dormir=dormir, ano_novo_primeiro=hoje.day % 2 == 0)
     return {**portal, "secretarias": pdf, "completo": portal["completo"] and pdf["completo"],
             "pendentes": portal["pendentes"] + pdf["pendentes"]}
 

@@ -367,6 +367,23 @@ def test_a_leitura_para_quando_o_endereco_do_pdf_recusa_ou_devolve_pagina_em_vez
         assert len(prefeitura.urls) == 2 and secretarias(con) == []
 
 
+def test_o_pdf_de_um_ano_recusado_nos_tres_dias_da_rotina_nao_deixa_o_do_outro_sem_leitura(monkeypatch, tmp_path):
+    """25/12/2026: a leitura começava sempre pelo ano mais velho, e o PDF recusado dele deixava o do ano novo sem leitura no mês inteiro."""
+    ano_novo = """<div class="ptrans_titulo_nivel_transparencia sw_lato_black">Plano de Contratações Anual - 2027</div>
+      <a href="https://portal.contagem.mg.gov.br/imgeditor/PCA 2027.pdf"></a>"""
+    recusado = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)[0]["endereco"]
+    monkeypatch.setattr(compras_leitor, "ler_plano", lambda *a, **k: {
+        "completo": True, "pendentes": [], "planos": [{"id_pca": f"{CNPJ}-0-1/{ano}", "ano": ano, "cnpj": CNPJ} for ano in (2026, 2027)]})
+    gravados = []
+    for dia in ("2026-12-01", "2026-12-02", "2026-12-03"):
+        prefeitura = Prefeitura(tmp_path, pagina=PAGINA_DA_PREFEITURA + ano_novo, respostas={recusado: (403, b"")})
+        with pytest.raises(compras_leitor.FonteRecusou, match="HTTP 403"):
+            compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": dia}, CLIENTE, lambda op, a: gravados.append((dia, a["id_pca"])) or {},
+                                 prazo=SEM_LIMITE, buscar_pdf=prefeitura, dormir=lambda s: None)
+        assert prefeitura.urls[-1] == recusado                 # a recusa continua parando na hora
+    assert gravados == [("2026-12-02", f"{CNPJ}-0-1/2027")]
+
+
 def test_plano_de_um_ano_sem_pdf_na_pagina_e_dito_sem_erro_e_sem_tempo_fica_pendente(con, pedir, plano_de_teste, tmp_path):
     r = compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [{**plano_de_teste, "ano": 2030}], SEM_LIMITE,
                                        buscar=Prefeitura(tmp_path), dormir=lambda s: None)
