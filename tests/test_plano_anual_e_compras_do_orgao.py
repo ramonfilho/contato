@@ -1,8 +1,8 @@
-"""O leitor do plano anual e das compras de um órgão, e a gravação no banco do piloto (18/12/2026).
+"""O leitor do plano anual, a gravação dele no banco do piloto e o endereço da compra no Portal (18/12/2026).
 
 O portal é simulado com respostas GRAVADAS de verdade em 18/12/2026 (tests/fixtures/portal_orgao/, em gzip): o plano de 2026
-da Prefeitura de Contagem (580 itens, R$ 1.643.502.889,79, em duas páginas de 500 itens) e 50 compras de pregão eletrônico
-dela. O banco é o Postgres de teste, com as migrações de contato/migracoes_compras/ aplicadas.
+da Prefeitura de Contagem (580 itens, R$ 1.643.502.889,79, em duas páginas de 500 itens). O banco é o Postgres de teste, com as
+migrações de contato/migracoes_compras/ aplicadas.
 """
 from __future__ import annotations
 
@@ -29,13 +29,10 @@ def gravado(nome: str) -> dict:
 
 
 class PortalGravado:
-    """Serve as respostas gravadas. Quem não foi gravado (outra janela, outra modalidade, outra página) volta 204."""
+    """Serve as páginas gravadas do plano. O que não foi gravado (outra janela, outra página) volta 204."""
 
-    def __init__(self, compras_de_uma_pagina: bool = True) -> None:
+    def __init__(self) -> None:
         self.urls: list[str] = []
-        self.compras = gravado("compras_pregao_eletronico_pagina1")
-        if compras_de_uma_pagina:  # a página 2 dessa modalidade não foi gravada, então o teste diz que são 50 numa página só
-            self.compras = {**self.compras, "totalRegistros": 50, "totalPaginas": 1, "paginasRestantes": 0}
 
     def __call__(self, url: str) -> tuple[int, bytes]:
         self.urls.append(url)
@@ -43,9 +40,6 @@ class PortalGravado:
         q = {k: v[0] for k, v in urllib.parse.parse_qs(partes.query).items()}
         if partes.path.endswith("/pca/atualizacao") and q["cnpj"] == CNPJ and q["dataInicio"] == "20260101":
             return 200, json.dumps(gravado(f"pca_pagina{q['pagina']}")).encode()
-        if partes.path.endswith("/contratacoes/publicacao") and q["cnpj"] == CNPJ and q["codigoModalidadeContratacao"] == "6" \
-                and q["pagina"] == "1":
-            return 200, json.dumps(self.compras).encode()
         return 204, b""
 
 
@@ -67,11 +61,6 @@ def test_endereco_do_plano_leva_cnpj_janela_e_pagina():
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
     assert url.startswith("https://www.pncp.gov.br/api/consulta/v1/pca/atualizacao?")
     assert q == {"dataInicio": ["20260101"], "dataFim": ["20261231"], "cnpj": [CNPJ], "pagina": ["2"], "tamanhoPagina": ["500"]}
-
-
-def test_endereco_das_compras_do_orgao_leva_a_modalidade():
-    q = urllib.parse.parse_qs(urllib.parse.urlsplit(pncp.montar_url_compras_do_orgao(CNPJ, "20260101", "20261218", 6, 1)).query)
-    assert q["codigoModalidadeContratacao"] == ["6"] and q["cnpj"] == [CNPJ] and q["tamanhoPagina"] == ["50"]
 
 
 def test_o_pedido_de_uma_pagina_pelo_endereco_novo_mantem_o_intervalo_e_a_mensagem_de_erro():
@@ -123,19 +112,17 @@ def test_o_item_repetido_nao_esconde_o_pulado_e_o_plano_nao_e_lido_pela_metade()
         plano_anual.ler_plano(cliente(_com_a_pagina_2_repetindo_a_1), CNPJ, 2026, HOJE)
 
 
-@pytest.mark.parametrize("le", [lambda c: plano_anual.ler_plano(c, CNPJ, 2026, HOJE),
-                                lambda c: compras_do_orgao.ler_modalidade(c, CNPJ, "20260101", "20261218", 6)])
-def test_uma_resposta_vazia_por_engano_nao_vira_orgao_sem_plano_nem_modalidade_sem_compra(le):
+def test_uma_resposta_vazia_por_engano_nao_vira_orgao_sem_plano():
     portal, vazias = PortalGravado(), []
 
     def falha_uma_vez(url: str):
-        if ("dataInicio=20260101" in url or "publicacao?" in url) and not vazias:
+        if "dataInicio=20260101" in url and not vazias:
             vazias.append(url)
             return 204, b""
         return portal(url)
 
     with pytest.raises(pncp.FonteFora, match="vazia no meio da lista"):
-        le(cliente(falha_uma_vez))
+        plano_anual.ler_plano(cliente(falha_uma_vez), CNPJ, 2026, HOJE)
 
 
 def test_o_plano_de_2025_da_mesma_resposta_fica_de_fora_do_de_2026_e_vem_inteiro_no_de_2025():
@@ -233,64 +220,11 @@ def test_so_a_hora_de_atualizacao_do_portal_mudar_nao_vira_mudanca(con):
     assert r.sem_mudanca
 
 
-# ---------- as compras ----------
-
-def test_cinquenta_compras_de_pregao_eletronico_viram_linhas_com_unidade_e_endereco():
-    lidas = compras_do_orgao.ler_compras(cliente(PortalGravado()), CNPJ, dt.date(2026, 1, 1), HOJE)
-    assert [c.modalidade for c in lidas] == list(range(1, 14))
-    pregao = lidas[5]
-    assert pregao.total_na_fonte == 50 and len(pregao.linhas) == 50
-    assert sum(len(c.linhas) for c in lidas) == 50
-    primeira = pregao.linhas[0]
-    assert primeira["chave_origem"] == "18715508000131-1-000002/2026"
-    assert primeira["unidade"] == "Secretaria Municipal de Saúde"
-    assert primeira["ano_da_compra"] == 2026 and primeira["numero_da_compra"] == "59"
-    assert primeira["link_do_portal"] == "https://pncp.gov.br/app/editais/18715508000131/2026/2"
-    assert primeira["valor_estimado"] == 6586750.98 and primeira["valor_final"] == 4114781.79
-    assert primeira["registro_preco"] == 1 and primeira["cancelada"] == 0
-    assert primeira["publicada_em"] == "2026-01-07T09:06:51-03:00"
-
-
-def test_compra_publicada_antes_de_janeiro_nao_foi_pedida():
-    portal = PortalGravado()
-    compras_do_orgao.ler_compras(cliente(portal), CNPJ, dt.date(2026, 1, 1), HOJE, modalidades=(6,))
-    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(portal.urls[0]).query))
-    assert (q["dataInicial"], q["dataFinal"]) == ("20260101", "20261218")
-
-
-def test_periodo_maior_que_um_ano_e_recusado():
-    with pytest.raises(ValueError, match="365"):
-        compras_do_orgao.ler_compras(cliente(PortalGravado()), CNPJ, dt.date(2025, 1, 1), HOJE)
-
-
-def test_leitura_com_menos_compras_que_o_portal_disse_ter_recusa():
-    # a página 2 (as 20 compras restantes) não foi gravada e o portal simulado responde 204 nela
-    with pytest.raises(pncp.FonteFora, match="pagina 2: vazia no meio da lista"):
-        compras_do_orgao.ler_modalidade(cliente(PortalGravado(compras_de_uma_pagina=False)), CNPJ, "20260101", "20261218", 6)
-    # e a que declara 70 numa página só, com 50 compras, também não passa
-    portal = PortalGravado()
-    portal.compras["totalRegistros"] = 70
-    with pytest.raises(compras_do_orgao.LeituraIncompleta, match="70 compras .* vieram 50 diferentes"):
-        compras_do_orgao.ler_modalidade(cliente(portal), CNPJ, "20260101", "20261218", 6)
-
+# ---------- o endereço da compra ----------
 
 def test_link_de_numero_de_controle_estranho_e_nulo():
     assert compras_do_orgao.link_da_compra("sem-formato") is None
     assert compras_do_orgao.link_da_compra(None) is None
-
-
-def test_grava_as_compras_sem_duplicar_e_confere_o_total_por_modalidade(con):
-    lidas = compras_do_orgao.ler_compras(cliente(PortalGravado()), CNPJ, dt.date(2026, 1, 1), HOJE)
-    r = banco.gravar_compras(con, CNPJ, dt.date(2026, 1, 1), HOJE, lidas, AGORA)
-    assert r.por_modalidade[6] == (50, 50) and r.por_modalidade[8] == (0, 0) and r.total_no_banco == 50
-    assert con.execute("SELECT count(*) FROM compra_publicada_do_orgao").fetchone()[0] == 50
-    r2 = banco.gravar_compras(con, CNPJ, dt.date(2026, 1, 1), HOJE, lidas, "2026-12-19T14:00:00Z")
-    assert r2.total_no_banco == 50
-    assert con.execute("SELECT count(*) FROM compra_publicada_do_orgao").fetchone()[0] == 50
-    assert con.execute("SELECT min(lido_em) FROM compra_publicada_do_orgao").fetchone()[0] == AGORA  # a primeira leitura fica
-    assert con.execute("SELECT min(atualizado_em) FROM compra_publicada_do_orgao").fetchone()[0] == "2026-12-19T14:00:00Z"
-    por_secretaria = dict(con.execute("SELECT unidade, count(*) FROM compra_publicada_do_orgao GROUP BY unidade").fetchall())
-    assert sum(por_secretaria.values()) == 50 and "Secretaria Municipal de Saúde" in por_secretaria
 
 
 # ---------- a rotina ----------
@@ -306,11 +240,6 @@ def test_rotina_le_o_ano_corrente_e_o_seguinte_e_diz_sem_mudanca_na_segunda_roda
 
 def test_rotina_de_plano_sem_plano_algum_diz_isso():
     assert rotina_do_piloto.resumo_do_plano([]) == "nenhum plano publicado"
-
-
-def test_rotina_das_compras_le_de_janeiro_ate_hoje(con):
-    r = rotina_do_piloto.rodar_compras(con, cliente(PortalGravado()), [CNPJ], HOJE, AGORA)
-    assert len(r) == 1 and r[0].total_no_banco == 50
 
 
 def test_falha_do_portal_sobe_como_excecao_para_o_alarme(con):

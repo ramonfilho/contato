@@ -1,15 +1,14 @@
 """A Lambda carga-mapa-compras-leitor: os leitores do portal federal de compras, FORA da rede privada (18/12/2026).
 
-Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "compras.ler"} todo dia, {"op": "plano.rotina", "modo":
-"mensal"} no dia 1 de cada mês e {"op": "plano.rotina", "modo": "anual"} em 2 de janeiro. O disparo simulado é o mesmo evento
+Entrada: um evento {"op": ..., ...}. O relógio da nuvem manda {"op": "pagamentos.ler"} todo dia, {"op": "plano.rotina", "modo":
+"mensal"} nos dias 1 a 3 de cada mês e {"op": "plano.rotina", "modo": "anual"} de 2 a 4 de janeiro. O disparo simulado é o mesmo evento
 mandado à mão (`aws lambda invoke`), e ele aceita "hoje" (AAAA-MM-DD) para simular outro dia. A rotina do plano (`plano.rotina`)
 lê, depois do portal federal, o PDF do plano no site da prefeitura e grava a secretaria de cada linha. A mesma leitura sozinha é
-{"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. Os arquivos das compras são
-lidos pelo leitor único das 00:30 (contato/leitor_da_noite.py), e não por esta função.
+{"op": "plano.secretarias", "hoje": "AAAA-MM-DD"}. As compras vêm da cópia das 23:50 (contato/compras_da_copia.py), e os arquivos
+delas são lidos pelo leitor único das 00:30 (contato/leitor_da_noite.py), e não por esta função.
 O que acontece: esta função não tem rede privada, banco nem segredo. Pede ao banco do piloto a lista de órgãos do cliente (tabela
-orgao_do_cliente) no começo de cada chamada, e na leitura do município grava também as compras de órgão fora da lista e, no
-fim, pede a classificação (inclui sozinha o órgão municipal do Poder Executivo, manda o resto à lista de dúvida). Lê o portal (contato/compras_leitor.py) e grava
-chamando a carga-mapa-compras-banco, a única que abre o banco do piloto. O papel dela só pode chamar essa função.
+orgao_do_cliente) no começo de cada chamada. Lê o portal (contato/compras_leitor.py) e grava chamando a carga-mapa-compras-banco, a
+única que abre o banco do piloto. O papel dela só pode chamar essa função.
 Desde 23/12/2026 a rodada diária dos pagamentos que termina pela metade também levanta erro, depois de gravar os meses que leu: é o que
 acende o alarme de erro desta função. A leitura do passado (com "desde") volta incompleta sem erro, porque quem chamou lê a resposta, a não ser que o arquivo de
 um mês tenha vindo misturado do portal (o mês não é gravado) ou com linha recusada (o mês é gravado sem ela): aí ela também levanta erro.

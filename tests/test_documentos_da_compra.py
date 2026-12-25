@@ -351,7 +351,7 @@ def test_as_operacoes_novas_do_banco_estao_na_lista_fechada():
 
 def test_a_funcao_dos_leitores_nao_le_mais_os_documentos_e_continua_com_os_pagamentos_e_os_planos(monkeypatch):
     """Item 0.1.15: quem lê os arquivos das compras é o leitor único das 00:30 (contato/leitor_da_noite.py)."""
-    assert compras_leitor.OPERACOES == ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
+    assert compras_leitor.OPERACOES == ("plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
     assert set(compras_leitor.CAMPOS) == set(compras_leitor.OPERACOES)
 
     def nao_chama(*_a, **_k):

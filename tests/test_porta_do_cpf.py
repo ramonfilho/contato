@@ -451,7 +451,7 @@ GRAVAM_CORTADO = {
     ("documentos_da_compra", "120"): LIMPO, ("compras_para_escolher", "400"): LIMPO, ("compras_para_escolher", "200"): LIMPO,
     ("compras_para_escolher", "TAMANHO_DO_COMECO"): LIMPO, ("orgaos_do_cliente", "160"): LIMPO, ("fila_da_leitura_de_imagem", "MAXIMO_DO_RESULTADO"): LIMPO,
     ("tela_compras_parecidas", "200"): LIMPO, ("tela_compras_parecidas", "80"): LIMPO, ("tela_compras_parecidas", "160"): LIMPO,
-    ("orgaos_do_cliente", "TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
+    ("compras_da_copia", "orgaos_do_cliente.TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
     ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",
     ("processo_da_compra", "TAMANHO_DO_TITULO"): "o fim do título é a medida ou o código do produto do catálogo",
     ("processo_da_compra", "TAMANHO_DO_TITULO - 20"): "o mesmo título",
@@ -472,7 +472,7 @@ def _cortes_do_codigo() -> set[tuple[str, str]]:
                 corte = n.slice.upper
             elif isinstance(n, ast.Call) and getattr(n.func, "id", "") in ("_texto", "_texto_ou_nulo", "corta_sem_cpf") and len(n.args) > 1:
                 corte = n.args[-1]
-            if isinstance(corte, ast.Constant) and isinstance(corte.value, int) and corte.value >= 60 or corte is not None and re.match("MAXIMO|TAMANHO|CORTE", ast.unparse(corte)):
+            if isinstance(corte, ast.Constant) and isinstance(corte.value, int) and corte.value >= 60 or corte is not None and re.match(r"(\w+\.)?(MAXIMO|TAMANHO|CORTE)", ast.unparse(corte)):
                 achados.add((nome, ast.unparse(corte)))
     return achados
 

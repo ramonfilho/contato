@@ -486,11 +486,11 @@ antes_do_mapa = true
 [[tabela]]
 banco = "compras-piloto"
 nome = "progresso_da_leitura_de_compras"
-para_que = "A página em que a leitura das compras parou."
-grava = ["sisc"]
-le = ["sisc"]
-codigo = ["contato/banco_do_piloto.py"]
-observacao = "Só serve à operação compras.ler, que ficou sem relógio e roda à mão."
+para_que = "A página em que a leitura das compras pelo Portal parou, até 23/12/2026."
+grava = []
+le = []
+codigo = []
+observacao = "Sem uso desde 24/12/2026, quando a operação compras.ler saiu do código. Falta a migração que apaga a tabela."
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 

@@ -44,10 +44,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 8.1- copia.conferir (item 0.1.19, 22/12/2026): recebe pelo menos uma entre contratos ([fonte, chave_origem] de cada contrato), compras
    e de_fora (chave_origem de cada compra), as chaves que a cópia noturna acabou de mandar gravar, e devolve, para cada lista, quantas
    foram enviadas, quantas estão no piloto e até 50 das que faltam (contato/conferencia_da_copia.py). Só leitura.
-9- as três da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
+9- a da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
    rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
-   (contato/banco_do_piloto.py, gravar_plano). compras_do_orgao.estado recebe cnpj, ano e ciclo e devolve onde a leitura parou em
-   cada modalidade. compras_do_orgao.gravar_pagina grava as compras de uma página, só as que mudaram, e anota a página seguinte.
+   (contato/banco_do_piloto.py, gravar_plano).
 9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q, e devolve o que bate com o texto no plano anual, nas compras
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
 9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0016, contato/normas_por_artigo.py).
@@ -117,17 +116,16 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
    ROTINAS está vazia: a cópia dos contratos mudou para a carga-mapa-compras-copia (a rede privada não alcança a captação), e
-   o leitor do plano anual e o das compras entram aqui quando suas PRs chegarem.
+   o leitor do plano anual roda na carga-mapa-compras-leitor.
 13- os cinco dos órgãos do cliente (18/12/2026, migração 0010, contato/orgaos_do_cliente.py). orgaos_do_cliente.listar (sem argumento)
-   devolve os CNPJs que a leitura das compras, a dos planos e a cópia dos contratos usam. classificar recebe ciclo (AAAA-MM-DD) e, se quiser, cidade, olha
-   as compras de órgão fora da lista que a leitura guardou e põe todo órgão novo em dúvida, sem incluir ninguém (Ramon, 19/12/2026: "órgão novo fica em dúvida e o vetor
+   devolve os CNPJs que a leitura dos planos e a cópia das compras e dos contratos usam. classificar recebe ciclo (AAAA-MM-DD) e, se quiser, cidade, olha
+   as compras de órgão fora da lista que a cópia guardou e põe todo órgão novo em dúvida, sem incluir ninguém (Ramon, 19/12/2026: "órgão novo fica em dúvida e o vetor
    fica pra depois"), com a pista de dinheiro da prefeitura na prova quando o banco tem uma. duvidas
    (limite opcional) só lê e devolve cada órgão em dúvida com nome, quantidade de compras e o texto delas. decidir recebe cnpj,
    situacao (incluido ou excecao), motivo e dia (nome e prova opcionais), e é como uma pessoa tira um órgão da dúvida.
    pendentes_de_confirmacao (sem argumento, 20/12/2026, migração 0031) só lê e devolve cada órgão cuja classificação espera a confirmação
    do setor no dia da implantação (Decisão 29 do Ramon: "sai, e fica em lista pendente."), com a situação de hoje, o motivo, a pendência
-   e quantas compras o banco guarda dele. compras_do_orgao.gravar_pagina aceita
-   também de_fora: as compras da página que são de órgão fora da lista.
+   e quantas compras o banco guarda dele.
 16- as quatro da carga do catálogo federal em lotes (19/12/2026, migração 0017, contato/catalogo_federal_em_lotes.py), que a função carga-mapa-compras-catalogo
    chama toda semana. catalogo.abrir recebe tipo, arquivo, dia e, se quiser, fonte_etag e fonte_modificada_em: devolve carga_id, lotes_gravados (a retomada) e
    ja_carregada quando a última carga fechada é da mesma versão da fonte. catalogo.gravar recebe carga_id, lote e itens (até 20.000, cada um uma lista na
@@ -235,8 +233,8 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
-             "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos", "compras_do_orgao.estado",
-             "compras_do_orgao.gravar_pagina", "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
+             "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
+             "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
@@ -506,42 +504,6 @@ def plano_anual_conferidos(con: db.Conexao, argumentos: dict) -> dict:
     if set(argumentos) != {"ano"}:
         raise EventoInvalido("plano_anual.conferidos recebe so o campo ano")
     return {"conferidos": banco_do_piloto.plano_conferido_por_orgao(con, _inteiro(argumentos, "ano", 2000))}
-
-
-def compras_do_orgao_estado(con: db.Conexao, argumentos: dict) -> dict:
-    if set(argumentos) != {"cnpj", "ano", "ciclo"}:
-        raise EventoInvalido("compras_do_orgao.estado recebe so cnpj, ano e ciclo")
-    ciclo = _dia(argumentos, "ciclo").isoformat()
-    estado = banco_do_piloto.estado_das_compras(con, _texto(argumentos, "cnpj"), _inteiro(argumentos, "ano", 2000), ciclo)
-    return {"modalidades": {str(m): e for m, e in estado.items()}}
-
-
-def compras_do_orgao_gravar_pagina(con: db.Conexao, argumentos: dict) -> dict:
-    campos = {"cnpj", "inicio", "fim", "ciclo", "modalidade", "pagina", "total_paginas", "total_na_fonte", "recebidos_ate_aqui", "linhas"}
-    # cnpjs e opcional: na leitura do municipio inteiro, cnpj e a chave "ibge:<codigo>" e cnpjs sao os orgaos do cliente.
-    # de_fora tambem: as compras da pagina que sao de orgao fora da lista, para a rotina da noite achar o orgao que faltava.
-    if not campos <= set(argumentos) <= campos | {"cnpjs", "de_fora"}:
-        raise EventoInvalido("compras_do_orgao.gravar_pagina recebe so " + ", ".join(sorted(campos)) + " e, se quiser, cnpjs e de_fora")
-    de_fora = argumentos.get("de_fora")
-    if de_fora is not None and (not isinstance(de_fora, list) or not all(
-            isinstance(c, dict) and set(c) == set(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA) and isinstance(c["chave_origem"], str)
-            and isinstance(c["cnpj_orgao"], str) and re.fullmatch(r"[0-9]{14}", c["cnpj_orgao"]) for c in de_fora)):
-        raise EventoInvalido("de_fora tem de ser uma lista de compras com " + ", ".join(orgaos_do_cliente.CAMPOS_DA_COMPRA_DE_FORA))
-    cnpjs = argumentos.get("cnpjs")
-    if cnpjs is not None and (not isinstance(cnpjs, list) or not cnpjs or not all(isinstance(c, str) and c for c in cnpjs)):
-        raise EventoInvalido("cnpjs tem de ser uma lista de textos")
-    linhas = argumentos["linhas"]
-    if not isinstance(linhas, list) or not all(
-            isinstance(l, dict) and set(banco_do_piloto.COLUNAS_COMPRA) <= set(l) and isinstance(l["chave_origem"], str) for l in linhas):
-        raise EventoInvalido("linhas tem de ser uma lista de compras com " + ", ".join(banco_do_piloto.COLUNAS_COMPRA))
-    if cnpjs is not None and not all(l.get("cnpj_orgao") in cnpjs for l in linhas):
-        raise EventoInvalido("toda linha tem de ser de um dos cnpjs da lista")
-    return banco_do_piloto.gravar_pagina_de_compras(
-        con, cnpjs=cnpjs, cnpj=_texto(argumentos, "cnpj"), inicio=_dia(argumentos, "inicio"), fim=_dia(argumentos, "fim"),
-        ciclo=_dia(argumentos, "ciclo").isoformat(), modalidade=_inteiro(argumentos, "modalidade", 1),
-        pagina=_inteiro(argumentos, "pagina", 1), total_paginas=_inteiro(argumentos, "total_paginas"),
-        total_na_fonte=_inteiro(argumentos, "total_na_fonte"), recebidos_ate_aqui=_inteiro(argumentos, "recebidos_ate_aqui"),
-        linhas=linhas, de_fora=de_fora)
 
 
 def secretaria_do_plano_gravar(con: db.Conexao, argumentos: dict) -> dict:
@@ -1064,10 +1026,6 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return plano_anual_gravar(con, argumentos)
     if op == "plano_anual.conferidos":
         return plano_anual_conferidos(con, argumentos)
-    if op == "compras_do_orgao.estado":
-        return compras_do_orgao_estado(con, argumentos)
-    if op == "compras_do_orgao.gravar_pagina":
-        return compras_do_orgao_gravar_pagina(con, argumentos)
     if op == "documentos_da_compra.pendentes":
         return documentos_pendentes(con, argumentos)
     if op == "documentos_da_compra.gravar":

@@ -301,7 +301,7 @@ class Coleta:
     janelas_lidas: int = 0
     janelas_partidas: int = 0
     janelas_relidas: int = 0  # a conta não bateu na primeira leitura
-    vazias_sem_prova: int = 0  # a janela veio vazia, e a pergunta até o fim do período também
+    vazias_sem_prova: int = 0  # veio vazia, e a pergunta até o fim do período também: não vale como lida, e a rodada seguinte pergunta de novo
     sem_conta: dict[Janela, int] = field(default_factory=dict)  # relida, e ainda assim com menos compras que o total: quantas
     perdas: list[Janela] = field(default_factory=list)  # a janela de 1 dia que caiu em todas as tentativas
     pendentes: list[Janela] = field(default_factory=list)  # tudo que a rodada seguinte pede primeiro, perdas incluídas
@@ -383,7 +383,8 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
     a de 1 dia que cai entra em `perdas` e em `pendentes`. A consulta para de pedir em dois casos, e em nenhum deles
     insiste: quando o Portal recusa um pedido (Recusa) e quando o prazo da rede vence (TetoDeTempo). A janela em que
     parou e as que faltavam entram em `pendentes`, e as compras já lidas continuam valendo. A janela em que vieram menos
-    compras que o total do Portal é lida de novo, e a que continua assim também entra em `pendentes`."""
+    compras que o total do Portal é lida de novo, e a que continua assim também entra em `pendentes`. Vale a regra dos outros
+    leitores para a lista vazia: a que o Portal não prova não é dada por lida, e não apaga a falta que a primeira leitura contou."""
     resto = list(reversed(fila))
     ate_o_fim = max((ate for _, ate, _ in fila), default=None)
 
@@ -400,8 +401,9 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
             _guardar(coleta, lida["novos"])
             if lida["faltam"]:
                 coleta.janelas_relidas += 1
-                lida = _ler_janela(rede, de, ate, modalidade, uf, ate_o_fim)
-                _guardar(coleta, lida["novos"])
+                outra = _ler_janela(rede, de, ate, modalidade, uf, ate_o_fim)
+                _guardar(coleta, outra["novos"])
+                lida = lida if outra["vazia"] else outra  # esta janela tem compra: a releitura vazia não apaga a falta
         except TetoDeTempo:
             coleta.parou_no_teto = True
             coleta.pendentes += ficam()
@@ -427,8 +429,11 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
             resto += [(meio + timedelta(days=1), ate, modalidade), (de, meio, modalidade)]
             continue
         resto.pop()
+        if lida["vazia"] == "sem prova":
+            coleta.vazias_sem_prova += 1
+            LOG.warning("PNCP: a janela %s a %s da modalidade %s veio vazia sem prova, e a proxima rodada pergunta de novo", de, ate, modalidade)
+            continue
         coleta.janelas_lidas += 1
-        coleta.vazias_sem_prova += lida["vazia"] == "sem prova"
         if lida["faltam"]:
             janela = (de.isoformat(), ate.isoformat(), modalidade)
             coleta.sem_conta[janela] = lida["faltam"]
@@ -1408,7 +1413,9 @@ def levantar(
 
     Nenhuma janela some calada. A que cai em todas as tentativas, a que o Portal recusa, a que o teto não deixa pedir e a
     que vem duas vezes com menos compras que o total do Portal (janelas_sem_conta, compras_que_faltaram) ficam gravadas em
-    pncp_assinatura.consulta, e a rodada seguinte começa por elas (janelas_para_a_proxima).
+    pncp_assinatura.consulta, e a rodada seguinte começa por elas (janelas_para_a_proxima). A janela vazia que o Portal não prova
+    também não é dada por lida (janelas_vazias_sem_prova), e a rodada seguinte pergunta de novo. Ela não pede o e-mail da sobra,
+    porque os últimos dias sem pregão presencial, num fim de semana, também saem assim.
     Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) a rodada para de pedir ao Portal, sem
     nova tentativa: o resumo sai com portal_recusou, e a recusa na consulta dobra a pausa entre os pedidos da consulta
     da rodada seguinte (pausa_da_proxima_consulta_s), até PAUSA_DA_CONSULTA_TETO_S."""

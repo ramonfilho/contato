@@ -5,7 +5,6 @@ A função do banco do piloto é a de verdade (compras_banco.executar) sobre o P
 caminho da nuvem: leitor, pedido em JSON, validação da operação e gravação."""
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import gzip
 import json
@@ -16,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from carga_mapa import pncp
-from contato import compras_do_orgao, compras_leitor, config, db
+from contato import compras_leitor, config, db
 from contato.lambdas import compras_banco, compras_leitor as lambda_leitor
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -24,9 +23,8 @@ PASTA = RAIZ / "tests" / "fixtures" / "portal_orgao"
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
 CNPJ = "18715508000131"
 HOJE = dt.date(2026, 12, 18)
-IBGE = "3118601"
-OUTRO_CNPJ = "11111111000191"  # um órgão estadual fictício com unidade na cidade
-CLIENTE = {"cnpjs": [CNPJ], "ibge": IBGE, "compras_desde": dt.date(2026, 1, 1), "funcao_do_banco": "carga-mapa-compras-banco"}
+OUTRO_CNPJ = "11111111000191"  # um órgão fictício, sem plano publicado
+CLIENTE = {"cnpjs": [CNPJ], "funcao_do_banco": "carga-mapa-compras-banco"}
 
 
 def gravado(nome: str) -> dict:
@@ -34,42 +32,11 @@ def gravado(nome: str) -> dict:
 
 
 class Portal:
-    """O portal de mentira. Plano: as duas páginas gravadas. Compras: o pregão eletrônico em `paginas` páginas de 50 (as 50
-    compras gravadas repetidas com número de controle diferente). Qualquer outra consulta devolve 204."""
+    """O portal de mentira: as duas páginas gravadas do plano de 2026. Qualquer outra consulta devolve 204."""
 
-    def __init__(self, paginas: int = 1, total: int | None = None) -> None:
+    def __init__(self) -> None:
         self.urls: list[str] = []
-        self.outros = 0
-        self.recusa_o_municipio = False
-        base = gravado("compras_pregao_eletronico_pagina1")["data"]
-        self.paginas = []
-        for n in range(paginas):
-            itens = copy.deepcopy(base)
-            for i, item in enumerate(itens):
-                if n or paginas > 1:
-                    item["numeroControlePNCP"] = f"{CNPJ}-1-{n * 100 + i + 900:06d}/2026"
-            self.paginas.append(itens)
-        self.total = total if total is not None else 50 * paginas
         self.plano = {n: gravado(f"pca_pagina{n}") for n in (1, 2)}
-
-    def do_municipio(self, q: dict) -> tuple[int, bytes]:
-        """A consulta por municipio: o pregao eletronico do Municipio mais as `outros` compras de um orgao estadual (CNPJ fictício)."""
-        outros = getattr(self, "outros", 0)
-        if self.recusa_o_municipio:
-            return 400, b""
-        if q["codigoModalidadeContratacao"] != "6":
-            return 204, b""
-        tudo = [i for pagina in self.paginas for i in pagina]
-        for k in range(outros):
-            extra = copy.deepcopy(tudo[0])
-            extra["orgaoEntidade"] = {**extra.get("orgaoEntidade", {}), "cnpj": OUTRO_CNPJ}
-            extra["numeroControlePNCP"] = f"{OUTRO_CNPJ}-1-{k + 1:06d}/2026"
-            tudo.append(extra)
-        n = int(q["pagina"])
-        fatia = tudo[(n - 1) * 50: n * 50]
-        if not fatia:
-            return 204, b""
-        return 200, json.dumps({"data": fatia, "totalPaginas": -(-len(tudo) // 50), "totalRegistros": self.total + outros, "numeroPagina": n}).encode()
 
     def __call__(self, url: str) -> tuple[int, bytes]:
         self.urls.append(url)
@@ -77,13 +44,6 @@ class Portal:
         q = {k: v[0] for k, v in urllib.parse.parse_qs(partes.query).items()}
         if partes.path.endswith("/pca/atualizacao") and q["cnpj"] == CNPJ and q["dataInicio"] == "20260101":
             return 200, json.dumps(self.plano[int(q["pagina"])]).encode()
-        if partes.path.endswith("/contratacoes/publicacao") and q.get("codigoMunicipioIbge") == IBGE:
-            return self.do_municipio(q)
-        if partes.path.endswith("/contratacoes/publicacao") and q.get("cnpj") == CNPJ and q["codigoModalidadeContratacao"] == "6" \
-                and int(q["pagina"]) <= len(self.paginas):
-            n = int(q["pagina"])
-            return 200, json.dumps({"data": self.paginas[n - 1], "totalPaginas": len(self.paginas),
-                                    "totalRegistros": self.total, "numeroPagina": n}).encode()
         return 204, b""
 
 
@@ -126,163 +86,6 @@ def pedir(con):
 
 def contar(con, tabela: str) -> int:
     return con.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0]
-
-
-def so_a_modalidade_6(**extra):
-    return {"modalidades": [6], **extra}
-
-
-# ---------- as compras ----------
-
-def test_as_compras_entram_e_a_segunda_rodada_nao_muda_linha_nenhuma(con, pedir):
-    portal = Portal()
-    primeira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert primeira["completo"] and primeira["compras_novas"] == 50 and primeira["paginas_lidas"] == 1
-    assert primeira["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 50, "no_banco": 50}
-    antes = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
-    segunda = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
-    assert segunda["completo"] and segunda["compras_novas"] == 0 and segunda["compras_mudadas"] == 0 and segunda["compras_iguais"] == 50
-    depois = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
-    assert [tuple(l) for l in antes] == [tuple(l) for l in depois] and len(depois) == 50
-
-
-def test_compra_que_mudou_no_portal_vira_uma_linha_mudada_e_nenhuma_duplicada(con, pedir):
-    portal = Portal()
-    compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    portal.paginas[0][0]["situacaoCompraNome"] = "Revogada"
-    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
-    assert (r["compras_novas"], r["compras_mudadas"], r["compras_iguais"]) == (0, 1, 49)
-    assert contar(con, "compra_publicada_do_orgao") == 50
-
-
-def test_modalidade_concluida_no_ciclo_e_pulada_sem_ir_ao_portal(con, pedir):
-    portal = Portal()
-    compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    pedidos = len(portal.urls)
-    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert r["modalidades_puladas"] == 1 and r["paginas_lidas"] == 0 and len(portal.urls) == pedidos
-
-
-def test_sem_tempo_a_leitura_para_antes_da_pagina_e_a_chamada_seguinte_continua_de_onde_parou(con, pedir):
-    portal = Portal(paginas=3, total=150)
-    primeira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, PrazoDe(2), modalidades=[6])
-    assert primeira["completo"] is False and primeira["paginas_lidas"] == 2 and contar(con, "compra_publicada_do_orgao") == 100
-    assert primeira["pendentes"] == [f"ibge:{IBGE}/2026/modalidade 6/pagina 3"]
-    antes = len(portal.urls)
-    segunda = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert segunda["completo"] and segunda["paginas_lidas"] == 1 and segunda["compras_novas"] == 50
-    assert len(portal.urls) == antes + 1  # só a página 3 foi ao portal
-    assert segunda["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 150, "no_banco": 150}
-    assert contar(con, "compra_publicada_do_orgao") == 150
-
-
-def test_no_dia_seguinte_o_ciclo_novo_recomeca_da_primeira_pagina(con, pedir):
-    portal = Portal(paginas=2, total=100)
-    compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, PrazoDe(1), modalidades=[6])
-    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE + dt.timedelta(days=1), SEM_LIMITE, modalidades=[6])
-    assert r["completo"] and r["paginas_lidas"] == 2 and r["compras_iguais"] == 50 and r["compras_novas"] == 50
-
-
-def test_portal_com_total_diferente_do_recebido_falha_e_a_modalidade_recomeca(con, pedir):
-    portal = Portal(paginas=2, total=130)
-    with pytest.raises(compras_do_orgao.LeituraIncompleta):
-        compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    estado = pedir("compras_do_orgao.estado", {"cnpj": f"ibge:{IBGE}", "ano": 2026, "ciclo": HOJE.isoformat()})["modalidades"]["6"]
-    assert estado["proxima_pagina"] == 1 and estado["recebidos"] == 0 and estado["concluida"] is False
-
-
-def test_modalidade_sem_compra_conclui_com_total_zero(con, pedir):
-    r = compras_leitor.ler_compras(pedir, cliente(Portal()), CLIENTE, HOJE, SEM_LIMITE, modalidades=[8])
-    assert r["completo"] and r["modalidades_concluidas"] == 1 and r["por_modalidade"][f"ibge:{IBGE}/2026/8"] == {"total_na_fonte": 0, "no_banco": 0}
-
-
-def test_as_janelas_de_compras_sao_de_um_ano_e_nao_passam_de_hoje():
-    assert compras_leitor.janelas_de_compras(dt.date(2026, 1, 1), HOJE) == [(dt.date(2026, 1, 1), HOJE)]
-    assert compras_leitor.janelas_de_compras(dt.date(2026, 1, 1), dt.date(2027, 2, 3)) == [
-        (dt.date(2026, 1, 1), dt.date(2026, 12, 31)), (dt.date(2027, 1, 1), dt.date(2027, 2, 3))]
-
-
-# ---------- as compras do município inteiro (19/12/2026) ----------
-
-def test_a_consulta_por_municipio_leva_o_ibge_da_configuracao_e_nenhum_cnpj():
-    url = pncp.montar_url_compras_do_municipio(IBGE, "20260101", "20261218", 6, 2)
-    q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
-    assert q == {"dataInicial": "20260101", "dataFinal": "20261218", "codigoModalidadeContratacao": "6",
-                 "codigoMunicipioIbge": IBGE, "pagina": "2", "tamanhoPagina": "50"}
-
-
-def test_a_leitura_do_municipio_faz_uma_consulta_por_modalidade_e_nenhuma_por_cnpj(con, pedir):
-    portal = Portal()
-    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE)
-    pedidos = [{k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(u).query).items()} for u in portal.urls]
-    assert len(pedidos) == 13 and sorted(int(p["codigoModalidadeContratacao"]) for p in pedidos) == list(range(1, 14))
-    assert all(p["codigoMunicipioIbge"] == IBGE and "cnpj" not in p for p in pedidos)
-    assert r["completo"] and r["modalidades_concluidas"] == 13 and r["compras_novas"] == 50
-
-
-def test_so_entram_as_compras_dos_cnpjs_da_lista_e_a_conferencia_usa_o_total_do_municipio(con, pedir):
-    portal = Portal()
-    portal.outros = 7
-    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert r["compras_novas"] == 50 and r["compras_de_outros_orgaos"] == 7 and r["paginas_lidas"] == 2
-    assert r["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 57, "no_banco": 50}
-    assert contar(con, "compra_publicada_do_orgao") == 50
-    assert con.execute("SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = %s", (OUTRO_CNPJ,)).fetchone()[0] == 0
-
-
-def test_a_lista_pode_crescer_so_pela_configuracao_com_cnpjs_ficticios(con, pedir):
-    portal = Portal()
-    portal.outros = 7
-    cliente_de_dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ]}
-    r = compras_leitor.ler_compras(pedir, cliente(portal), cliente_de_dois, HOJE, SEM_LIMITE, modalidades=[6])
-    assert r["compras_novas"] == 57 and r["compras_de_outros_orgaos"] == 0
-    assert r["por_modalidade"][f"ibge:{IBGE}/2026/6"] == {"total_na_fonte": 57, "no_banco": 57}
-
-
-def test_compras_ja_gravadas_pelo_cnpj_continuam_com_a_mesma_chave_e_o_municipio_nao_duplica(con, pedir):
-    portal = Portal()
-    compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, cnpj=CNPJ, modalidades=[6])
-    antes = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
-    r = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert r["compras_novas"] == 0 and r["compras_mudadas"] == 0 and r["compras_iguais"] == 50
-    depois = con.execute("SELECT chave_origem, lido_em, atualizado_em FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall()
-    assert [tuple(l) for l in antes] == [tuple(l) for l in depois]
-
-
-def test_municipio_concluido_e_pulado_e_o_que_parou_continua_da_pagina_seguinte(con, pedir):
-    portal = Portal(paginas=3, total=150)
-    primeira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, PrazoDe(2), modalidades=[6])
-    assert primeira["completo"] is False and primeira["pendentes"] == [f"ibge:{IBGE}/2026/modalidade 6/pagina 3"]
-    segunda = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert segunda["completo"] and segunda["paginas_lidas"] == 1
-    pedidos = len(portal.urls)
-    terceira = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6])
-    assert terceira["modalidades_puladas"] == 1 and len(portal.urls) == pedidos
-    refeita = compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE, modalidades=[6], refazer=True)
-    assert refeita["paginas_lidas"] == 3 and refeita["compras_novas"] == 0
-
-
-def test_parametro_recusado_para_com_erro_claro_e_sem_tentar_de_novo(con, pedir):
-    portal = Portal()
-    portal.recusa_o_municipio = True
-    with pytest.raises(compras_leitor.LeitorFalhou, match="recusou a consulta por municipio"):
-        compras_leitor.ler_compras(pedir, cliente(portal), CLIENTE, HOJE, SEM_LIMITE)
-    assert len(portal.urls) == 1
-
-
-def test_sem_ibge_na_configuracao_a_leitura_do_municipio_nao_roda():
-    sem = {k: v for k, v in CLIENTE.items() if k != "ibge"}
-    with pytest.raises(compras_leitor.LeitorFalhou, match="ibge"):
-        compras_leitor.ler_compras(lambda *a: None, cliente(Portal()), sem, HOJE, SEM_LIMITE)
-
-
-def test_o_banco_recusa_linha_fora_da_lista_de_cnpjs(con):
-    base = {"cnpj": f"ibge:{IBGE}", "inicio": "2026-01-01", "fim": "2026-12-18", "ciclo": "2026-12-18", "modalidade": 6, "pagina": 1,
-            "total_paginas": 1, "total_na_fonte": 1, "recebidos_ate_aqui": 1}
-    linha = {c: None for c in compras_banco.banco_do_piloto.COLUNAS_COMPRA}
-    linha.update(chave_origem="x", cnpj_orgao=OUTRO_CNPJ)
-    with pytest.raises(compras_banco.EventoInvalido):
-        compras_banco.executar(con, "compras_do_orgao.gravar_pagina", {**base, "cnpjs": [CNPJ], "linhas": [linha]})
 
 
 # ---------- o plano anual ----------
@@ -332,7 +135,7 @@ def prefeitura_sem_pdf_dos_anos_lidos(url):
 
 def chamar_porta(op, argumentos, pedir, portal=None, prazo=SEM_LIMITE):
     portal = portal or Portal()
-    return compras_leitor.rodar(op, argumentos, CLIENTE, pedir, prazo=prazo, cliente_de_compras=cliente(portal), cliente_do_plano=cliente(portal),
+    return compras_leitor.rodar(op, argumentos, CLIENTE, pedir, prazo=prazo, cliente_do_plano=cliente(portal),
                                 buscar_pdf=prefeitura_sem_pdf_dos_anos_lidos, dormir=lambda s: None)
 
 
@@ -343,15 +146,9 @@ def test_a_rotina_do_plano_le_o_ano_corrente_e_o_seguinte_e_aceita_hoje_simulado
     assert de_novo["modo"] == "anual" and de_novo["resumo"] == "sem mudança"
 
 
-def test_o_evento_das_compras_do_relogio_roda_so_com_a_operacao(con, pedir):
-    r = chamar_porta("compras.ler", {"hoje": "2026-12-18", "modalidades": [6]}, pedir)
-    assert r["completo"] and r["compras_novas"] == 50
-
-
 @pytest.mark.parametrize("op, argumentos", [
-    ("compras.ler", {"sql": "x"}), ("compras.ler", {"cnpj": "00000000000000"}), ("compras.ler", {"modalidades": [99]}),
-    ("compras.ler", {"refazer": "sim"}), ("compras.ler", {"hoje": "18/12/2026"}), ("plano.ler", {"ano": "2026"}),
-    ("plano.rotina", {"modo": "diario"}), ("apaga", {})])
+    ("plano.ler", {"sql": "x"}), ("plano.ler", {"cnpj": "00000000000000"}), ("plano.ler", {"hoje": "18/12/2026"}),
+    ("plano.ler", {"ano": "2026"}), ("plano.rotina", {"modo": "diario"}), ("compras.ler", {}), ("apaga", {})])
 def test_evento_fora_da_lista_e_recusado_antes_de_ir_ao_portal(con, pedir, op, argumentos):
     portal = Portal()
     with pytest.raises(ValueError):
@@ -362,7 +159,6 @@ def test_evento_fora_da_lista_e_recusado_antes_de_ir_ao_portal(con, pedir, op, a
 def test_a_funcao_levanta_erro_em_evento_ruim_e_devolve_ok_em_evento_bom(con, pedir, monkeypatch):
     portal = Portal()
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
-    monkeypatch.setattr(pncp, "cliente_contratos", lambda: cliente(portal))
     monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
     monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", prefeitura_sem_pdf_dos_anos_lidos)
 
@@ -372,16 +168,18 @@ def test_a_funcao_levanta_erro_em_evento_ruim_e_devolve_ok_em_evento_bom(con, pe
 
     resposta = lambda_leitor.handler({"op": "plano.rotina", "modo": "mensal", "hoje": "2026-12-18"}, Contexto())
     assert resposta["ok"] is True and resposta["op"] == "plano.rotina" and resposta["resultado"]["completo"] is True
-    resposta = lambda_leitor.handler({"op": "compras.ler", "hoje": "2026-12-18", "modalidades": [6]})
-    assert resposta["resultado"]["compras_novas"] == 50
-    for evento in ({"op": "outra"}, {"op": "compras.ler", "sql": "x"}, "texto"):
+    resposta = lambda_leitor.handler({"op": "plano.ler", "hoje": "2026-12-18", "ano": 2026, "cnpj": CNPJ})
+    assert resposta["resultado"]["planos"][0]["sem_mudanca"] is True
+    for evento in ({"op": "outra"}, {"op": "compras.ler"}, {"op": "plano.ler", "sql": "x"}, "texto"):
         with pytest.raises(RuntimeError):
             lambda_leitor.handler(evento)
 
 
-def test_o_cadastro_da_instancia_traz_data_inicial_e_funcao_do_banco_e_a_lista_vem_do_banco(pedir):
-    cliente_cfg = compras_leitor.cliente_da_config(config.carregar("compras"))
-    assert cliente_cfg["compras_desde"] == dt.date(2024, 1, 1) and cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
+def test_o_cadastro_da_instancia_traz_a_funcao_do_banco_e_a_lista_vem_do_banco(pedir):
+    cfg = config.carregar("compras")
+    cliente_cfg = compras_leitor.cliente_da_config(cfg)
+    assert cliente_cfg["funcao_do_banco"] == "carga-mapa-compras-banco"
+    assert dt.date.fromisoformat(cfg.dados["leitor"]["compras_desde"]) == dt.date(2024, 1, 1)  # a cópia das 23:50 usa esta data
     assert cliente_cfg["cnpjs"] == []  # a lista dos órgãos não mora mais no cadastro
     com_lista = compras_leitor.com_orgaos_do_banco(cliente_cfg, pedir)
     # 31 da semente e 7 com prova de dinheiro (migracao 0012), menos a TransCon, a FUNEC e a Câmara (migracao 0026) e os 7 do Estado e da União (migracao 0033)
@@ -390,20 +188,21 @@ def test_o_cadastro_da_instancia_traz_data_inicial_e_funcao_do_banco_e_a_lista_v
 
 # ---------- a função do banco recusa o que não é da lista ----------
 
-def test_as_tres_operacoes_novas_recusam_campo_a_mais_e_dado_incompleto(con):
-    for op in ("plano_anual.gravar", "compras_do_orgao.estado", "compras_do_orgao.gravar_pagina"):
-        assert op in compras_banco.OPERACOES
+def test_gravar_o_plano_recusa_campo_a_mais_e_dado_incompleto(con):
+    assert "plano_anual.gravar" in compras_banco.OPERACOES
+    for argumentos in ({"sql": "DROP TABLE x"}, {"plano": {"id_pca": "1", "cnpj_orgao": CNPJ, "ano": 2026, "cabecalho": {},
+                                                           "itens": [{"numero_item": 1}]}}):
         with pytest.raises(compras_banco.EventoInvalido):
-            compras_banco.executar(con, op, {"sql": "DROP TABLE x"})
-    with pytest.raises(compras_banco.EventoInvalido):
-        compras_banco.executar(con, "plano_anual.gravar", {"plano": {"id_pca": "1", "cnpj_orgao": CNPJ, "ano": 2026,
-                                                                      "cabecalho": {}, "itens": [{"numero_item": 1}]}})
-    with pytest.raises(compras_banco.EventoInvalido):
-        compras_banco.executar(con, "compras_do_orgao.estado", {"cnpj": CNPJ, "ano": 2026, "ciclo": "hoje"})
-    base = {"cnpj": CNPJ, "inicio": "2026-01-01", "fim": "2026-12-18", "ciclo": "2026-12-18", "modalidade": 6, "pagina": 1,
-            "total_paginas": 1, "total_na_fonte": 1, "recebidos_ate_aqui": 1}
-    with pytest.raises(compras_banco.EventoInvalido):
-        compras_banco.executar(con, "compras_do_orgao.gravar_pagina", {**base, "linhas": [{"chave_origem": "x"}]})
+            compras_banco.executar(con, "plano_anual.gravar", argumentos)
+
+
+def test_a_leitura_das_compras_pelo_portal_saiu_inteira(con):
+    """24/12/2026: as compras vêm da cópia das 23:50, e a leitura própria do piloto, que somava páginas, não tem mais nenhuma porta."""
+    assert not [op for op in compras_leitor.OPERACOES if op.startswith("compras.")]
+    for op in ("compras_do_orgao.estado", "compras_do_orgao.gravar_pagina"):
+        assert op not in compras_banco.OPERACOES
+        with pytest.raises(compras_banco.EventoInvalido):
+            compras_banco.executar(con, op, {})
 
 
 # ---------- o Terraform: função fora da rede, sem segredo, papel que chama só o banco do piloto ----------

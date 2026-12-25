@@ -932,7 +932,7 @@ def handler_historico(evento_aws: object = None, contexto: object = None) -> dic
 # 22 páginas de 50), 7 é "Pregão - Presencial" (25, 1 página), 4 é "Concorrência - Eletrônica" (203, 5), 5 é
 # "Concorrência - Presencial" (16, 1) e 9 é "Inexigibilidade" (676, 14). A soma é 2.012 avisos em 43 páginas.
 # Desde 20/12/2026 (item 0.1.16 do sistema de compras, Decisão 37) o leitor lê também o credenciamento (12) e o concurso
-# (3), códigos de contato/compras_do_orgao.py. Medido no Portal em 16 e 17/12/2026: 53 e 135 avisos de credenciamento
+# (3), códigos da tabela de modalidades do manual do PNCP. Medido no Portal em 16 e 17/12/2026: 53 e 135 avisos de credenciamento
 # por dia e 1 de concurso por dia. Eles só gravam a tabela publicacao: este leitor nunca manda o evento compra.aberta
 # (avisa_compra_aberta desligado), e a consulta de situação (contato/situacao.py) deixa as duas fora de "comprando_agora".
 MODALIDADES_OUTRAS = (6, 7, 4, 5, 9, 12, 3)

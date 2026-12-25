@@ -39,7 +39,7 @@ LE_A_COMPRA_EM_ANDAMENTO = True
 # sistema de compras, Decisão 37, para o piloto de Contagem ter essas compras pela lista da captação), mas a venda da
 # Bring Data não as trata como oportunidade: elas não viram "comprando agora" (contato/situacao.py), não entram na
 # evidência do órgão e não vão ao modelo da nuvem (contato/classificacao_do_contrato.py). Os códigos são os do Portal
-# (contato/compras_do_orgao.py, MODALIDADES). Para a venda passar a ler uma delas, tira-se o código desta lista, e o
+# (a tabela de modalidades do manual do PNCP). Para a venda passar a ler uma delas, tira-se o código desta lista, e o
 # leitor de hora em hora (carga_mapa/laco.py, MODALIDADES_OUTRAS) já grava as duas.
 MODALIDADES_FORA_DA_VENDA = (12, 3)
 SQL_MODALIDADE_FORA_DA_VENDA = f"COALESCE(p.modalidade, 0) IN ({', '.join(str(m) for m in MODALIDADES_FORA_DA_VENDA)})"

@@ -513,6 +513,13 @@ def _uma_semana(api, ate=7):
     return p.consultar(_rede(api)[0], date(2026, 10, 1), date(2026, 10, ate), 6, "MG", fatia_dias=7)
 
 
+def _leitura_calma():
+    """Uma leitura da semana sem nada mudar, para contar os pedidos dela."""
+    api = ConsultaQueAnda(7)
+    _uma_semana(api)
+    return api
+
+
 @pytest.mark.parametrize("no_ultimo_dia", [1, 2])  # com 7 compras a saída de uma tira uma página da lista, e com 8 não
 def test_a_compra_que_sai_da_lista_durante_a_leitura_nao_faz_outra_ser_pulada(no_ultimo_dia):
     # A primeira compra sai da lista depois da página 1. A primeira da página 2 passava para a 1, e nenhuma resposta a trazia.
@@ -541,13 +548,25 @@ def test_a_janela_com_menos_compras_que_o_total_e_relida_e_fica_pendente_com_o_q
     assert (len(coleta.compras), coleta.janelas_relidas, coleta.pendentes) == (7, 1, [])
 
 
-def test_a_janela_vazia_e_perguntada_de_outro_jeito_e_a_que_o_portal_nao_prova_e_contada():
+def test_a_janela_vazia_e_perguntada_de_outro_jeito_e_a_que_o_portal_nao_prova_nao_vale_como_lida():
     # A segunda semana não tem compra, e a terceira tem: a pergunta que vai até a terceira prova a segunda. Depois dela, nada prova.
     api = ConsultaQueAnda(7)
     api.compras[date(2026, 10, 15)] = [_compra("18000001000101", date(2026, 10, 15), 15)]
     coleta = p.consultar(_rede(api)[0], date(2026, 10, 1), date(2026, 10, 28), 6, "MG", fatia_dias=7)
-    assert (len(coleta.compras), coleta.janelas_lidas, coleta.vazias_sem_prova, coleta.pendentes) == (8, 4, 1, [])
+    assert (len(coleta.compras), coleta.janelas_lidas, coleta.vazias_sem_prova, coleta.pendentes) == (8, 3, 1, [])
     assert "dataInicial=20261008&dataFinal=20261021" in "".join(api.pedidos)
+
+
+@pytest.mark.parametrize("a_mais, pendente", [(1, True), (0, False)])
+def test_a_releitura_vazia_nao_apaga_a_falta_que_a_primeira_leitura_contou(a_mais, pendente):
+    # Depois da primeira leitura o Portal só responde vazio, na janela e na outra pergunta. Com a conta certa não há segunda leitura.
+    pedidos = len(_leitura_calma().pedidos)
+    api = ConsultaQueAnda(7, a_mais=a_mais, mexe=lambda api: api.compras.clear() if len(api.pedidos) == pedidos else None)
+    coleta = _uma_semana(api)
+    janela = ("2026-10-01", "2026-10-07", 6)
+    assert len(coleta.compras) == 7 and coleta.janelas_relidas == int(pendente)
+    assert coleta.sem_conta == ({janela: 1} if pendente else {}) and coleta.pendentes == ([janela] if pendente else [])
+    assert (coleta.janelas_lidas, coleta.vazias_sem_prova) == (1, 0)
 
 
 def test_levantar_diz_no_resumo_a_janela_que_nao_bateu_e_a_rodada_seguinte_comeca_por_ela(abrir_banco):

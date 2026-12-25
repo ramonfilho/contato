@@ -93,25 +93,6 @@ def montar_url_pca(cnpj: str, inicio: str, fim: str, pagina: int, tamanho: int =
         {"dataInicio": inicio, "dataFim": fim, "cnpj": cnpj, "pagina": pagina, "tamanhoPagina": tamanho})
 
 
-def montar_url_compras_do_orgao(cnpj: str, inicio: str, fim: str, modalidade: int, pagina: int,
-                                tamanho: int = TAMANHO_PAGINA) -> str:
-    """O endereço das compras que um órgão publicou entre duas datas (AAAAMMDD), de uma modalidade."""
-    return BASE + "publicacao?" + urllib.parse.urlencode(
-        {"dataInicial": inicio, "dataFinal": fim, "codigoModalidadeContratacao": modalidade, "cnpj": cnpj,
-         "pagina": pagina, "tamanhoPagina": tamanho})
-
-
-def montar_url_compras_do_municipio(ibge: str, inicio: str, fim: str, modalidade: int, pagina: int,
-                                    tamanho: int = TAMANHO_PAGINA) -> str:
-    """O endereço das compras que todos os órgãos de um município publicaram entre duas datas (AAAAMMDD), de uma modalidade.
-
-    O parâmetro codigoMunicipioIbge é opcional e filtra pelo município da unidade administrativa do órgão (Manual das APIs de
-    Consultas do PNCP, versão 1.0, seção 6.3, serviço Consultar Contratações por Data de Publicação)."""
-    return BASE + "publicacao?" + urllib.parse.urlencode(
-        {"dataInicial": inicio, "dataFinal": fim, "codigoModalidadeContratacao": modalidade, "codigoMunicipioIbge": ibge,
-         "pagina": pagina, "tamanhoPagina": tamanho})
-
-
 def buscar_http(url: str, limite_s: float = LIMITE_S) -> tuple[int, bytes]:
     """Um GET. Devolve o código HTTP e o corpo, e o erro HTTP vira código em vez de exceção."""
     pedido = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})

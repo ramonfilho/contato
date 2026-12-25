@@ -20,7 +20,6 @@ CHAMA_A_CONTA = re.compile(r"\bler_novos\(|\bler_passada\(")
 O_CLIENTE = "o cliente do Portal: monta o endereço e devolve uma página por vez, sem ler lista"
 CONTA = "a lista inteira, pela conta de laco.ler_novos ou laco.ler_passada"
 AMOSTRA = "só as primeiras páginas, e o programa nunca diz que leu tudo"
-SEM_RELOGIO = "a lista inteira, com conta própria e página guardada no banco. Nenhum relógio chama, só alguém à mão"
 
 QUEM_PAGINA = {
     "carga_mapa/pncp.py": O_CLIENTE,
@@ -28,8 +27,6 @@ QUEM_PAGINA = {
     "carga_mapa/leitor_lento.py": CONTA,
     "contato/fontes/pncp_assinatura.py": CONTA,
     "contato/plano_anual.py": CONTA,
-    "contato/compras_do_orgao.py": CONTA,
-    "contato/compras_leitor.py": SEM_RELOGIO,
     "contato/busca_fora_de_contagem.py": AMOSTRA,
     "contato/precos/praticados.py": AMOSTRA,
 }
@@ -54,14 +51,6 @@ def test_quem_precisa_da_lista_inteira_passa_pela_conta():
         assert (CHAMA_A_CONTA.search(codigo[nome]) is not None) is (jeito == CONTA), f"{nome}: {jeito}"
 
 
-def test_o_leitor_sem_relogio_continua_sem_relogio():
-    # contato/compras_leitor.ler_compras guarda no banco a página em que parou, e a conta dele é a soma das páginas. Ele só pode
-    # ganhar relógio depois de passar pela conta de laco.ler_novos.
-    for arquivo in sorted((RAIZ / "carga_mapa").rglob("*.tf")) + sorted((RAIZ / "carga_mapa" / "fluxos").glob("*")):
-        for linha in arquivo.read_text(encoding="utf-8").splitlines():
-            assert linha.lstrip().startswith("#") or not re.search(r"compras\.ler\b", linha), f"{arquivo.name}: {linha.strip()}"
-
-
 def _conferir_o_que_vai_junto(leva: set[str], onde: str) -> None:
     assert "laco" in leva, f"{onde} não leva o laco.py"
     for nome in sorted(leva):
@@ -72,7 +61,7 @@ def _conferir_o_que_vai_junto(leva: set[str], onde: str) -> None:
 
 
 def test_o_pacote_do_piloto_e_a_imagem_das_fontes_levam_o_laco_e_tudo_o_que_ele_importa():
-    # O plano anual e as compras do órgão rodam no pacote do piloto, e o leitor das assinaturas na imagem das fontes.
+    # O plano anual roda no pacote do piloto, e o leitor das assinaturas na imagem das fontes.
     script = (RAIZ / "scripts" / "aws" / "montar_pacote_lambda.sh").read_text(encoding="utf-8")
     do_piloto = set(re.findall(r'"(\w+)\.py"', re.search(r"leitores = \((.+?)\) if instancia", script).group(1)))
     _conferir_o_que_vai_junto(do_piloto | {"rodada", "permissoes"}, "o pacote do piloto")
