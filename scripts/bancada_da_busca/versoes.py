@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,6 +37,7 @@ PYTHON_DO_MODELO = os.environ.get("CONTATO_BANCADA_PYTHON_DO_MODELO") or str(Pat
 PASTAS_DA_VERSAO = ("contato", "carga_mapa", "instancias")
 PROCESSOS = 2                                                        # cada um faz 3 perguntas ao modelo ao mesmo tempo
 ESPERAS_JUNTAS = 8                                                   # na repetição com espera quase tudo é sono, e cada processo faz um pedido de cada vez
+ESPERA_A_COPIA_S = 12                                                # cada tentativa de clonar já espera 5 segundos dentro do Postgres
 NOME_DA_COPIA = re.compile(r"bancada_\d{4}_\d{2}_\d{2}(_[0-9a-f]{7})?")
 
 
@@ -236,6 +238,19 @@ def precisa_de_clone(ficha: dict[str, Any]) -> bool:
     return migracoes_novas(ficha) > 0 or ficha["modelo_do_codigo"] != ficha["modelo_do_banco"]
 
 
+def _clonar(con: Any, copia: str, clone: str) -> None:
+    """O Postgres não clona um banco em que outro programa está ligado. Em 24/12/2026 outro agente lia a cópia nessa hora, e a medida caiu sem dizer o motivo."""
+    import psycopg
+    ate = time.monotonic() + ESPERA_A_COPIA_S
+    while True:
+        try:
+            con.execute(f'CREATE DATABASE "{clone}" TEMPLATE "{copia}"')
+            return
+        except psycopg.errors.ObjectInUse:
+            if time.monotonic() >= ate:
+                raise Parou(f"outro programa está ligado à cópia {copia}, e o clone que a versão medida pede não nasce enquanto isso. Chame de novo o mesmo comando quando ele acabar") from None
+
+
 def montar_clone(copia: str, codigo: Path, commit: str, sem_vetor_no_ar: list[str]) -> dict[str, Any]:
     """Um clone da cópia só para a versão, migrado e com os vetores que ela pede, menos os das compras que no ar ainda não têm. Quem mede apaga no fim."""
     import psycopg
@@ -244,7 +259,7 @@ def montar_clone(copia: str, codigo: Path, commit: str, sem_vetor_no_ar: list[st
     clone = f"{copia}_{commit[:7]}"
     apagar(clone)
     with administrador() as con:
-        con.execute(f'CREATE DATABASE "{clone}" TEMPLATE "{copia}"')
+        _clonar(con, copia, clone)
     processo(sys.executable, "roda.py", {"codigo": str(codigo), "modo": "migrar", "banco": url_de(clone), "pedidos": [], "respostas": "", "claude": ""}, codigo)
     feitos = vetores_de(codigo, {"compras": url_de(clone), "segundos": 3600, "menos": sem_vetor_no_ar})[0]["gravados"]
     with psycopg.connect(url_de(clone), autocommit=True) as con:

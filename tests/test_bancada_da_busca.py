@@ -13,6 +13,7 @@ import shutil
 import stat
 import struct
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -1264,6 +1265,30 @@ def test_a_conferencia_do_inedito_so_comeca_se_couber_na_chamada(de_papel, banca
     assert "no passo que confere se o conjunto ainda é inédito. Chame de novo o mesmo comando" in capsys.readouterr().out and len(list(comando.MEDIDAS.glob("*.json"))) == 1
     respondidas = papel.respostas
     assert medir("novo", 150) == 0 and papel.respostas == respondidas and _a_ultima_medida()["resultado"]["pode_fechar_a_busca"] is True
+
+
+def test_o_clone_da_versao_espera_quem_esta_ligado_a_copia(bancada_montada, monkeypatch):
+    """O Postgres não clona um banco em que outra sessão está ligada, e a medida do lote 19 caiu com um erro sem explicação enquanto outro agente lia a cópia."""
+    _, nome = bancada_montada
+    monkeypatch.setattr(versoes, "vetores_de", lambda codigo, t: [{"gravados": 0}])
+    clonar = lambda: versoes.montar_clone(nome, versoes.RAIZ, "ab12cd3" + "0" * 33, [])
+    publicacoes = lambda con: con.execute("SELECT count(*) FROM bancada_mesma_compra").fetchone()[0]
+    with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
+        na_copia = publicacoes(con)
+        monkeypatch.setattr(versoes, "ESPERA_A_COPIA_S", 0)
+        with pytest.raises(versoes.Parou, match=f"outro programa está ligado à cópia {nome}.* Chame de novo o mesmo comando"):
+            clonar()
+        # quem estava ligado acaba no meio da espera
+        monkeypatch.setattr(versoes, "ESPERA_A_COPIA_S", 12)
+        acaba = threading.Timer(6, con.close)
+        acaba.start()
+        feito = clonar()
+        acaba.join()
+    try:
+        with psycopg.connect(versoes.url_de(feito["banco"]), autocommit=True) as con:
+            assert feito == {"banco": f"{nome}_ab12cd3", "vetores_refeitos": 0} and publicacoes(con) == na_copia > 0
+    finally:
+        versoes.apagar(feito["banco"])
 
 
 def test_a_parecida_ja_usada_nao_entra_em_conjunto_inedito(bancada_montada, pasta, monkeypatch, capsys):
