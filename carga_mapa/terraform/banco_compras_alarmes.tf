@@ -10,10 +10,11 @@
 # | CPU média               | até 4,4%        | 87%, com 2 períodos seguidos acima de 30%    | 30% em 3 de 4 períodos     |
 # | Conexões (máximo)       | até 1           | 10 com recusa em 21/12, e 12 em 23/12        | 9 em 2 de 3 períodos       |
 # | Crédito de CPU (saldo)  | 288, o teto     | 280, depois de encher em 20/12               | abaixo de 200              |
-# | Memória livre (máximo)  | 116 MB          | 75 MB                                        | abaixo de 65 MB, 10 min    |
+# | Memória livre (máximo)  | 116 MB          | 75 MB                                        | abaixo de 65 MB, 5 min     |
 #
 # Passando a semana inteira por estes limites, a CPU e a memória não ligariam nenhuma vez. O crédito ligaria só no nascimento do banco, quando o
-# saldo começa em zero. As conexões ligariam 4 vezes, em 21, 22 e 23/12.
+# saldo começa em zero. As conexões ligariam 5 vezes, em 21, 22 e 23/12. O ensaio com as medidas de cada minuto, as desta semana e as das duas quedas
+# do contato-venda (12 e 23/12/2026), está em tests/test_alarmes_do_banco_de_compras.py.
 #
 # Custo: 4 alarmes padrão a US$ 0,10 por mês cada, US$ 0,40 por mês, porque a faixa gratuita de 10 alarmes já está usada.
 # O nome começa por var.prefixo porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
@@ -42,7 +43,7 @@ resource "aws_cloudwatch_metric_alarm" "banco_compras_cpu_alta" {
 
 # As conexões em 9 ou mais (o máximo do período) em 2 de 3 períodos. O usuário das funções (compras_app) tem teto de 10, e o alarme liga com 1 de
 # folga. O pacote 404 deixa 5 abertas o tempo todo e prevê 6 ou 7 com 3 pessoas no Novo pedido, o que não liga. A métrica conta também o dono, na
-# migração, e por isso já chegou a 12. A recusa de conexão tem alarme próprio (alerta.tf, compras_banco_conexao_recusada), e este avisa antes.
+# migração, e por isso já chegou a 12. A recusa de conexão tem alarme próprio (alerta.tf, compras_banco_conexao_recusada), que avisa na hora. Este mostra o banco perto do teto.
 resource "aws_cloudwatch_metric_alarm" "banco_compras_conexoes_altas" {
   alarm_name          = "${var.prefixo}-banco-compras-conexoes-altas"
   alarm_description   = "O banco compras-piloto teve 9 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. O teto do usuario das funcoes e 10."
@@ -85,18 +86,18 @@ resource "aws_cloudwatch_metric_alarm" "banco_compras_credito_de_cpu_baixo" {
   }
 }
 
-# A memória livre abaixo de 65 MB por 10 minutos (65 x 1024 x 1024 = 68.157.440 bytes, pelo máximo de cada período, como em banco_alarmes.tf). O
-# menor máximo da semana foi 75 MB. O contato-venda, da mesma classe, reiniciou em 12/12/2026 com 58 MB livres, e 65 avisa antes disso. As
-# 5 conexões fixas do pacote 404 ainda não foram medidas: com 4 ou mais abertas, a memória livre foi de 79 MB no pior período.
+# A memória livre abaixo de 65 MB por um período inteiro de 5 minutos (65 x 1024 x 1024 = 68.157.440 bytes, pelo máximo do período). O menor máximo
+# da semana foi 75 MB, e a semana inteira não liga. Na queda do contato-venda de 12/12/2026, às 14:56, da mesma classe, ele ligaria às 13:57. Com 2
+# períodos seguidos ele não ligaria naquele dia. O limite tem de ser refeito em 26/12/2026, depois de um dia inteiro com as 5 conexões fixas do
+# pacote 404 no ar: cada conexão custou uns 3,4 MB, e com 5 fixas a conta dá alarme à toa.
 resource "aws_cloudwatch_metric_alarm" "banco_compras_memoria_baixa" {
   alarm_name          = "${var.prefixo}-banco-compras-memoria-baixa"
-  alarm_description   = "A memoria livre do banco compras-piloto ficou abaixo de 65 MB por 10 minutos seguidos. Na semana de 18 a 24/12/2026 o pior foi 75 MB."
+  alarm_description   = "A memoria livre do banco compras-piloto ficou abaixo de 65 MB por 5 minutos. Na semana de 18 a 24/12/2026 o pior foi 75 MB."
   namespace           = "AWS/RDS"
   metric_name         = "FreeableMemory"
   statistic           = "Maximum"
   period              = 300
-  evaluation_periods  = 2
-  datapoints_to_alarm = 2
+  evaluation_periods  = 1
   threshold           = 68157440
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"

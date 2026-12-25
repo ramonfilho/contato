@@ -104,16 +104,16 @@ def test_os_tres_alarmes_do_banco_olham_o_rds_e_tem_os_limites_das_metricas_de_1
         assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
 
 
-def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_50_mb_por_10_minutos():
-    """13/12/2026: 50 MB livres por 10 minutos. O banco tem 1 GB e reiniciou em 12/12/2026 com 58 MB livres."""
+def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_65_mb_por_5_minutos():
+    """24/12/2026: 65 MB livres por 5 minutos. Com os 50 MB por 10 minutos de 13/12 ele não teria ligado na queda de 12/12."""
     achados = alarmes()
     corpo = achados["banco_memoria_baixa"]
     assert 'metric_name         = "FreeableMemory"' in corpo and 'namespace           = "AWS/RDS"' in corpo
-    assert numero(corpo, "threshold") == 50 * 1024 * 1024  # a métrica vem em bytes
-    assert numero(corpo, "period") * numero(corpo, "evaluation_periods") == 600  # 10 minutos
-    assert numero(corpo, "datapoints_to_alarm") == numero(corpo, "evaluation_periods") == 2
+    assert numero(corpo, "threshold") == 65 * 1024 * 1024  # a métrica vem em bytes
+    assert numero(corpo, "period") * numero(corpo, "evaluation_periods") == 300  # 5 minutos
+    assert "datapoints_to_alarm" not in corpo  # 1 período basta
     assert 'comparison_operator = "LessThanThreshold"' in corpo
-    assert 'statistic           = "Maximum"' in corpo  # os 10 minutos inteiros abaixo do limite
+    assert 'statistic           = "Maximum"' in corpo  # os 5 minutos inteiros abaixo do limite
     assert "DBInstanceIdentifier = var.banco_rds" in corpo
     assert "ok_actions          = [aws_sns_topic.alerta.arn]" in corpo
     # A faixa gratuita do CloudWatch cobre 10 alarmes, e até 13/12/2026 a pasta tinha exatamente 10. Nesse dia entrou
