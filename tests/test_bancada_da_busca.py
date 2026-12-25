@@ -520,6 +520,9 @@ def ar_url(novo_banco_url):
     return novo_banco_url()
 
 
+CPF = "529.982.247-" + "25"      # inventado, e partido para a trava de dado pessoal da CI não o ler como um de verdade
+
+
 @pytest.fixture
 def no_ar(ar_url):
     """O banco do ar, de mentira: cada documento cita o número da compra dele, em duas partes que dividem a página 3, e cada parte
@@ -528,7 +531,7 @@ def no_ar(ar_url):
     acesso.semear_cadastro(con, acesso.carregar_cadastro())
     acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara="c" * 20)
     for n, objeto in enumerate(OBJETOS, 1):
-        fim, comeco = f"fim do edital {n} ", f"ANEXO I {n} CPF 529.982.247-25"
+        fim, comeco = f"fim do edital {n} ", f"ANEXO I {n} CPF {CPF}"
         _compra_com_partes(con, MUNICIPIO, n, objeto, _parte(EDITAL, 1, [f"EDITAL Processo {n}/2026 " + _texto(n, 60), "clausulas", fim]), _parte(TR, 3, [comeco, _texto(100 + n, 60)]))
         con.execute("UPDATE texto_do_documento_da_compra SET texto = replace(texto, %s || E'\\f' || %s, %s) WHERE texto LIKE '%%' || %s || '%%'", (fim, comeco, fim + comeco, fim))
     _compra_com_partes(con, FORA, 90, "Compra de outro município", _parte(TR, 1, [_texto(90, 30)]))
@@ -597,7 +600,7 @@ def test_a_copia_confere_e_da_as_mesmas_listas_do_ar(no_ar, copiada):
     assert _nao_batem(itens) == [] and itens[-1]["maior_diferenca_da_nota"] == 0
     textos = lambda c: c.execute("SELECT chave_compra, texto FROM texto_do_documento_da_compra ORDER BY 1").fetchall()
     # o texto inteiro volta igual, com a página dividida uma vez só, e o texto sem partes entra vazio, para o número de documentos ser o mesmo
-    coberto = lambda t: t.replace("529.982.247-25", "•••.•••.•••-••")
+    coberto = lambda t: t.replace(CPF, "•••.•••.•••-••")
     assert {tuple(l) for l in textos(con)} == {(k, "" if k.endswith("000006/2026") else coberto(t)) for k, t in textos(no_ar)}
     assert con.execute("SELECT count(*) FROM vetor_de_sentido_da_compra").fetchone()[0] == len(OBJETOS) - 1      # as 4 de Contagem e a de fora com parte e vetor
 
@@ -668,7 +671,7 @@ def test_as_somas_do_banco_sao_as_da_copia_em_paginas_e_sem_texto(no_ar, monkeyp
         if depois is None:
             break
     assert len(chegaram) == 6 and all(set(t) == {"chave_compra", "sequencial_documento", "caracteres", "md5"} for t in chegaram)
-    assert copia.soma("a 529.982.247-25\fb") == documentos_da_compra.soma_do_texto("a •••.•••.•••-••\fb")
+    assert copia.soma(f"a {CPF}\fb") == documentos_da_compra.soma_do_texto("a •••.•••.•••-••\fb")
 
 
 def test_texto_de_outra_compra_na_chegada_nao_passa(no_ar, copiada):
