@@ -19,7 +19,8 @@ O que acontece:
 2- Quando o modelo diz "nenhuma", a página avisa que não encontrou compra parecida em Contagem. Com "nenhuma" ou só parecida, ela diz que está procurando em outros órgãos e faz
    essa busca sem segurar a página (Decisão 142). As mais próximas de Contagem ficam embaixo, para quem discordar do modelo. Se o modelo
    também recusa as de fora, elas aparecem com o aviso de que são só as mais próximas (Decisão 147). Ao mostrar os cartões de fora, a página
-   manda baixar o texto das 3, para o redator não esperar a escolha (Decisão 149, forma A).
+   manda baixar o texto das 3, para o redator não esperar a escolha (Decisão 149, forma A). A busca de fora leva também o nome da coisa, que saiu da resposta do
+   modelo sobre Contagem.
 3- Quando Contagem tem compra parecida mas nenhuma das 3 tem o documento da vez, ou a selecionada ou a escolhida não tem, a página avisa e
    oferece a mesma busca logo abaixo do aviso, antes dos cartões (Decisão 16, 19/12/2026: "Decisão 16: busca fora."). A escolha de fora vale então só para esse documento, e a de Contagem segue valendo.
 4- Na etapa do edital, a página pergunta a forma da compra nova, porque o aviso de dispensa não serve para licitação (Decisão 143,
@@ -44,7 +45,13 @@ O que acontece:
    pede esta página com lista=1, que já volta com a lista, num pedido só. Antes eram dois, um para a página abrir e outro para a lista, e o primeiro
    custava de 0,3 a 0,7 s a cada pessoa. A busca que falha, ou que passa de PRAZO_DO_CLIQUE_S, não segura a página: ela abre com a espera, como quando o
    endereço chega sem lista=1, e o tela.js pede a lista descontando os segundos que já passaram.
-Saída: a página, o pedaço dela com as 3 de Contagem ou o pedaço com as 3 de outros órgãos.
+10- Cada cartão diz em palavras o que a compra é: a mesma coisa que o pedido, parecida ou sem relação com ele (25/12/2026, DA_RELACAO). É o que o modelo
+   disse dela, na mesma resposta de sempre. As 3 continuam na tela, na mesma ordem. No Trocar os cartões saem sem isso, porque o banco guarda só as chaves.
+11- O cartão de fora diz também se a compra tem o documento da vez. O sistema só sabe depois de abrir os arquivos dela, alguns segundos depois de os cartões
+   aparecerem, e por isso o tela.js pergunta a cada 3 s (acao=conferir). A que tem o documento passa para a frente e fica marcada, se for a mesma coisa. Quando
+   nenhuma das 3 tem, uma de reserva entra no lugar de uma delas. Depois que a pessoa mexe na lista, e para quem já tinha escolhido, nada muda de lugar nem de
+   marca, só as etiquetas. A página da escolha feita também diz se o documento da compra de fora não chegou.
+Saída: a página, o pedaço dela com as 3 de Contagem, o pedaço com as 3 de outros órgãos ou, no acao=conferir, um JSON.
 """
 from __future__ import annotations
 

@@ -12,35 +12,43 @@ Quem usa: a página das 3 compras, só quando Contagem não tem compra parecida,
 Como se prova: tests/test_entrega_do_edital_de_fora.py (sem rede) e scripts/prova_da_entrega_do_edital_de_fora.py (no ar, com o modo de
 prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para outro modelo julgar).
 
-São três operações:
-edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos"
-quando for registro de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "prova" (opcional, verdadeiro devolve
-também as 10 primeiras)}.
-1- Uma busca só devolve as compras parecidas em ordem, só com o registro que tem o documento pedido: a compra (também a que a captação só
-   conhece pelo contrato, com a chave da compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as
-   que a regra da forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a
-   resposta diz isso em regra_da_forma. Ficam as primeiras (30 no ar, ver as_que_o_modelo_le), com as que têm o documento na frente (Decisão 203, ver _posto). A compra que
-   uma consulta anterior já olhou leva tem_o_documento, verdadeiro ou falso, e a página avisa no cartão quando é falso.
-2- O juiz escolhe a primeira das 3 entre as que leu, em 3 perguntas ao mesmo tempo, e vale a maioria (Decisão 218), ou "nenhuma". Aí compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz,
-   para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026 o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também
-   vem vazia, porque a primeira da busca erra 5 em cada 16 (22/12/2026), e as 3 primeiras vão em primeiras_da_busca. A página as mostra sem
-   nenhuma selecionada, em vez de uma tela vazia, como na Decisão 193 (23/12/2026, "193 Sim.").
-3- A busca completa com as 2 seguintes, na ordem dela. O juiz não conferiu essas 2, e escolhida_pelo_juiz diz qual é qual.
-Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", "compras" (de 0 a 3), "juiz", "custo_do_modelo_usd",
+São quatro operações:
+edital_de_fora.sugerir. Entrada: {"objeto", "nome" (opcional, o nome curto da coisa, que sai da primeira busca, a de Contagem), "forma" (opcional, a forma do
+pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos" quando for registro de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale
+"edital"), "prova" (opcional, verdadeiro devolve também as compras que o modelo leu)}.
+1- A busca sai com o pedido inteiro e, ao mesmo tempo, com o nome da coisa, porque o motivo e o lugar que o servidor também escreve pesam na nota
+   (pelo_pedido_e_pelo_nome). Ela só traz o registro que tem o documento pedido: a compra (também a que a captação só conhece pelo contrato, com a chave da
+   compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as que a regra da
+   forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a resposta diz isso em regra_da_forma.
+   Ficam as primeiras (30 no ar, ver as_que_o_modelo_le), com as que costumam ter o documento na frente (Decisão 203, ver _posto).
+2- O juiz diz quais são a mesma coisa do pedido e quais são só parecidas, em 3 perguntas ao mesmo tempo, e vale a maioria (Decisão 218). Se ele não acha
+   nenhuma das duas, compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz, para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026
+   o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também vem vazia, porque a primeira da busca erra 5 em cada 16 (22/12/2026), e as 3
+   primeiras vão em primeiras_da_busca. A página as mostra sem nenhuma selecionada, em vez de uma tela vazia, como na Decisão 193 (23/12/2026, "193 Sim.").
+3- As 3 da tela são as iguais, depois as parecidas e, se faltar, as seguintes da busca (as_da_tela). Cada uma diz a "relacao" dela com o pedido, e a que uma
+   consulta anterior já abriu diz se tem_o_documento. As outras iguais e parecidas vão na "reserva", até 3.
+Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", "compras" (de 0 a 3), "reserva", "juiz", "custo_do_modelo_usd",
 "tempos_ms", "regra_da_forma"}. Não vai ao portal.
 
-edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu e "documento" (opcional, como acima).
-1- Pede ao portal a lista de arquivos da compra, pega o documento pedido (documento_da_lista) e baixa o arquivo. O robô é o de sempre: identificado, 3 s
-   entre dois pedidos e parada na recusa.
-2- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro. O escaneado e o texto ilegível não são entregues.
+edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu, "documento" (opcional, como acima) e "objeto" (opcional, o da compra).
+1- Pede ao portal a lista de arquivos da compra e abre os que podem trazer o documento, até MAXIMO_DE_ARQUIVOS (arquivos_a_abrir): o que o órgão marcou como
+   ele e, se não há ou se ele não está inteiro, o que costuma trazê-lo dentro. Desde 25/12/2026 o termo e o estudo que estão dentro do arquivo do edital, do aviso
+   ou de um ZIP também chegam. Antes só valia o publicado à parte, e na maioria das compras ele não existe. O robô é o de sempre: identificado, 3 s entre
+   dois pedidos e parada na recusa.
+2- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro, também de um ZIP dentro de outro. Onde o documento começa e acaba quem
+   diz é a separação das compras de Contagem (contato/partes_do_documento_da_compra.py), e só vale o que ela dá por certo. O escaneado, o texto ilegível e, com o
+   objeto, o arquivo de outra compra não são entregues.
 Saída: {"situacao": uma de SITUACOES_DO_TEXTO, "chave", "documento", "texto", "tempos_ms"}. Só a "entregue" traz texto.
 Antes do portal ela olha o depósito de 1 dia (contato/deposito_de_um_dia.py), e "de_onde" diz se o texto veio do "deposito" ou do "portal".
 
-edital_de_fora.adiantar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3, na ordem dos cartões) e "documento"}. A página das 3 compras a
-dispara ao mostrar os cartões, sem esperar a resposta (InvocationType Event).
-Ela baixa o texto de cada compra, na ordem dos cartões, e o deixa no depósito para o clique. Os 3 s entre pedidos valem para todos eles.
-A conta tem 10 vagas de execução, e por isso só uma preparação roda por vez: a que acha outra rodando sai na hora, e aquele servidor
-espera o download no clique, como antes. Ela não começa download novo depois de TEMPO_DA_PREPARACAO_S.
+edital_de_fora.adiantar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3, na ordem dos cartões), "reserva" (até 3), "documento" e "objetos"
+({chave: objeto})}. A página das 3 compras a dispara ao mostrar os cartões, sem esperar a resposta (InvocationType Event).
+Ela baixa o texto de cada compra, na ordem dos cartões, e o deixa no depósito para o clique. Quando nenhuma das 3 tem o documento, segue pela reserva até a
+primeira que tem. Os 3 s entre pedidos valem para todos eles. A conta tem 10 vagas de execução, e por isso só uma preparação roda por vez: a que acha outra
+rodando sai na hora, e a página pede de novo. Ela não começa compra nova depois de TEMPO_DA_PREPARACAO_S.
+
+edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 6) e "documento"}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas. Só lê
+o depósito. A página pergunta a cada 3 s enquanto o adiantar roda, e o cartão passa a dizer se a compra tem o documento.
 """
 from __future__ import annotations
 

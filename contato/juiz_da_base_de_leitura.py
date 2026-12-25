@@ -10,8 +10,8 @@ falsas (pedido de algo que Contagem nunca comprou que sai com compra parecida) f
 O que consome: as candidatas que a função do banco devolve com candidatas_do_juiz (regra 10 de contato/base_de_leitura.py) e a chave
 da Anthropic, num parâmetro cifrado do SSM cujo nome vem do ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ). O Terraform só passa o nome.
 Quem usa: a tela do piloto, na operação direta base_de_leitura.buscar (contato/tela_do_piloto.py, buscar_com_sentido).
-A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria, e a busca em outros órgãos
-(contato/entrega_do_edital_de_fora.py) também, com a pergunta de duas respostas.
+A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria, que também diz o que cada uma das 3 é e o nome da coisa. A busca em outros
+órgãos (contato/entrega_do_edital_de_fora.py) usa julgar_todas_as_iguais, que diz quais são a mesma coisa e quais são parecidas.
 Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sempre um falso), e a prova cega no ar, feita por um
 agente que não construiu a peça.
 

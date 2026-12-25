@@ -12,6 +12,7 @@ O que acontece:
 - vistos: o que as consultas anteriores descobriram, por 30 dias (Decisão 203, 23/12/2026): se a compra tem o documento que o sistema abre.
   Cada guardar deixa uma linha na pasta editais_vistos/, sem o texto. É cópia do que o portal respondeu, e por isso não vai para banco: o
   mapa dos bancos (contato/bancos.toml) não tem tabela de compra de outro órgão no SISC, e o SISC não grava no banco da captação.
+  O "não tem" leva JEITO_DE_PROCURAR e só vale enquanto a procura for a mesma: até 24/12/2026 a leitura não via o termo de dentro do edital.
 - pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
   trás por queda vence em VALIDADE_DA_VEZ_S.
 """
