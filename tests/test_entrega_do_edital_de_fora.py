@@ -142,9 +142,13 @@ def test_a_que_tem_o_documento_vem_antes_da_que_nao_tem():
     assert cartoes(com({}, escolhe(5, 1, 4))) == [(1, "igual", True), (3, "igual", False), (2, "igual", False)]
     # a que se sabe que tem passa na frente da primeira do modelo, e a que se sabe que não tem vai para o fim, sem marca
     assert [(numero_de(c), c.get("tem_o_documento"), c["escolhida_pelo_juiz"]) for c in com({2: True, 1: False}, escolhe(2, 1, 5))["compras"]] == [(2, True, True), (4, None, False), (1, False, False)]
-    r = com({1: False}, escolhe(5))      # a única igual não tem o documento: nenhuma sai marcada
+    # sem o modelo, e com ele recusando todas, a ordem é a mesma
+    def quebra(*_):
+        raise juiz.ErroDoJuiz("HTTP 529")
+    assert [numero_de(c) for c in com({2: True, 1: False}, quebra)["primeiras_da_busca"]] == [numero_de(c) for c in com({2: True, 1: False}, escolhe())["recusadas_pelo_juiz"]] == [2, 4, 5]
+    r = com({1: False}, escolhe(1))      # a única igual não tem o documento: nenhuma sai marcada
     assert cartoes(r) == [(1, "igual", False), (4, "nenhuma", False), (5, "nenhuma", False)]
-    r = com({1: False, 4: False}, escolhe(4, 5, parecidas=(1,)))      # a parecida que pode ter o documento passa na frente das iguais que não têm
+    r = com({1: False, 4: False}, escolhe(1, 2, parecidas=(3,)))      # a parecida que pode ter o documento passa na frente das iguais que não têm
     assert cartoes(r) == [(5, "parecida", False), (1, "igual", False), (4, "igual", False)] and r["reserva"] == []
 
 
@@ -263,10 +267,19 @@ def test_no_edital_a_licitacao_vem_na_frente_e_a_dispensa_fica_na_dela():
     assert 11 not in [numero_de(c) for c in pedir(compras=onze, prova=True)["prova"]["primeiras"]]   # a ordem muda dentro das 10, e não quem entra nelas
 
 
+def test_o_que_ja_se_sabe_e_lido_enquanto_o_modelo_responde():
+    """A leitura do depósito leva até 0,4 s, e a pessoa não espera por ela: as duas correm juntas."""
+    juntos = threading.Barrier(2, timeout=5)
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: [compra(1), compra(2)], ja_vistos=lambda chaves, documento: juntos.wait() * 0 or {chaves[1]: True},
+                        julgar=lambda objeto, numeradas: juntos.wait() * 0 or escolhe(1, 2)(objeto, numeradas))
+    assert [(numero_de(c), c["escolhida_pelo_juiz"]) for c in r["compras"]] == [(2, True), (1, False)] and "ja_vistos" not in r["tempos_ms"]
+
+
 def test_o_que_uma_consulta_descobriu_vale_na_seguinte():
     lista = [compra(1), compra(2), compra(3, forma=None), compra(4)]
     vistos = {lista[0]["chave"]: False, lista[2]["chave"]: True}
-    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista, julgar=escolhe(1), ja_vistos=lambda chaves, documento: vistos)
+    # o modelo lê pela forma da compra (1, 2, 4 e 3), e a tela já sai com o que se sabe
+    r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista, julgar=escolhe(4), ja_vistos=lambda chaves, documento: vistos)
     assert [(numero_de(c), c.get("tem_o_documento")) for c in r["compras"]] == [(3, True), (2, None), (4, None)]
     r = entrega.sugerir(OBJETO, buscar=lambda o, reg: lista[:2], julgar=escolhe(None), ja_vistos=lambda chaves, documento: vistos)
     assert [(numero_de(c), c.get("tem_o_documento")) for c in r["recusadas_pelo_juiz"]] == [(2, None), (1, False)]

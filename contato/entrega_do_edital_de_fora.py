@@ -286,8 +286,11 @@ def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: di
 
 def com_o_documento_na_frente(primeiras: list[dict[str, Any]], documento: str, forma: str | None, vistos: dict[str, bool]) -> list[dict[str, Any]]:
     """As mesmas compras, com as que têm o documento na frente. Quem entra na lista não muda, e entre iguais vale a ordem da busca."""
-    marcadas = [{**c, "tem_o_documento": vistos[c["chave"]]} if c["chave"] in vistos else c for c in primeiras]
-    return sorted(marcadas, key=lambda c: _posto(c, documento, forma, vistos))
+    return sorted(_com_o_que_se_sabe(primeiras, vistos), key=lambda c: _posto(c, documento, forma, vistos))
+
+
+def _com_o_que_se_sabe(compras: list[dict[str, Any]], vistos: dict[str, bool]) -> list[dict[str, Any]]:
+    return [{**c, "tem_o_documento": vistos[c["chave"]]} if c["chave"] in vistos else c for c in compras]
 
 
 # ---------- o portal e o texto ----------
@@ -481,7 +484,7 @@ def as_da_tela(primeiras: list[dict[str, Any]], decisao: dict[str, Any], posto: 
     em_ordem = sorted(numeradas, key=lambda c: (posto(c), c["numero"] != primeira, c["numero"]))
     ligadas = [c for sem_o_documento in (False, True) for qual in (juiz.IGUAL, juiz.PARECIDA)
                for c in _um_por_orgao([c for c in em_ordem if c["relacao"] == qual and (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
-    ordem = [{k: v for k, v in c.items() if k != "numero"} for c in ligadas + [c for c in numeradas if c["relacao"] == juiz.NENHUMA]]
+    ordem = [{k: v for k, v in c.items() if k != "numero"} for c in ligadas + [c for c in em_ordem if c["relacao"] == juiz.NENHUMA]]
     marca = bool(ordem) and ordem[0]["relacao"] == juiz.IGUAL and posto(ordem[0]) != VISTA_SEM_O_DOCUMENTO
     reserva = [c for c in ordem[QUANTAS_DEVOLVE:] if c["relacao"] != juiz.NENHUMA and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
     return [{**c, "escolhida_pelo_juiz": marca and n == 0} for n, c in enumerate(ordem[:QUANTAS_DEVOLVE])], [{**c, "escolhida_pelo_juiz": False} for c in reserva]
@@ -529,27 +532,28 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         return fecha("busca_falhou", motivo=str(erro))
     tempos["busca"] = (relogio() - inicio) * 1000
     primeiras, r["regra_da_forma"] = as_primeiras(achadas, documento, forma, regra())
-    vistos: dict[str, bool] = {}
-    if ja_vistos and primeiras:
-        t = relogio()
-        vistos = ja_vistos([c["chave"] for c in primeiras], documento)
-        tempos["ja_vistos"] = (relogio() - t) * 1000
-    primeiras = com_o_documento_na_frente(primeiras, documento, forma, vistos)
+    primeiras = com_o_documento_na_frente(primeiras, documento, forma, {})
     if prova:
         r["prova"] = {"achadas_pela_busca": len(achadas), "primeiras": [{"numero": i, **c} for i, c in enumerate(primeiras, 1)]}
     if not primeiras:
         return fecha("nenhuma", motivo="a busca nao trouxe compra de outro orgao que possa servir")
     numeradas = [{"numero": i, "chave_compra": c["chave"], "objeto": corta_sem_cpf(c["objeto"], LETRAS_PARA_O_MODELO)} for i, c in enumerate(primeiras, 1)]
     t = relogio()
+    # o que as consultas anteriores descobriram é lido enquanto o modelo responde, e só muda a ordem da tela
+    fila = ThreadPoolExecutor(1)
+    lendo = fila.submit(ja_vistos, [c["chave"] for c in primeiras], documento) if ja_vistos else None
+    fila.shutdown(wait=False)
     try:
         decisao = julgar(objeto, numeradas) if julgar else _voto_no_prazo(objeto, numeradas, lambda: PRAZO_DO_PEDIDO_S - (relogio() - inicio))
     except juiz.ErroDoJuiz as erro:
         tempos["juiz"] = (relogio() - t) * 1000
-        return fecha("juiz_falhou", motivo=para_o_log(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
+        na_ordem = com_o_documento_na_frente(primeiras, documento, forma, lendo.result() if lendo else {})
+        return fecha("juiz_falhou", motivo=para_o_log(erro)[:200], primeiras_da_busca=[{**c, "escolhida_pelo_juiz": False} for c in na_ordem[:QUANTAS_DEVOLVE]])
     tempos["juiz"] = (relogio() - t) * 1000
+    vistos = lendo.result() if lendo else {}
     r["juiz"] = decisao
     r["custo_do_modelo_usd"] = decisao.get("custo_usd", 0.0)
-    compras, reserva = as_da_tela(primeiras, decisao, lambda c: _posto(c, documento, forma, vistos))
+    compras, reserva = as_da_tela(_com_o_que_se_sabe(primeiras, vistos), decisao, lambda c: _posto(c, documento, forma, vistos))
     if not decisao["iguais"] and not decisao["parecidas"]:
         return fecha("nenhuma", motivo="o juiz nao achou, nas primeiras, compra da mesma coisa nem parecida", recusadas_pelo_juiz=compras)
     return fecha("encontradas", compras=compras, reserva=reserva)
