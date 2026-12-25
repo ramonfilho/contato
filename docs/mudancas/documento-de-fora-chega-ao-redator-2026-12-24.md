@@ -3,13 +3,16 @@
 - A busca em outros órgãos achava a compra, e o documento dela quase nunca chegava ao redator. A leitura (`contato/entrega_do_edital_de_fora.py`) passa a procurar o termo de referência e o
   estudo técnico também dentro do arquivo do edital, do aviso ou de um ZIP, até 2 arquivos por compra. Quem diz onde o documento começa e acaba é a separação das compras de Contagem
   (pacote 405, que este ramo traz por baixo), e só vale o que ela dá por certo.
-- O sistema abre o documento das 3 compras da tela, uma de cada vez, e só quando nenhuma o tem abre as de reserva, até 12, e para quando 3 delas o têm. Uma compra não depende da outra: a que o portal
+- O sistema abre o documento das 3 compras da tela, uma de cada vez. Só quando nenhuma da mesma coisa que o pedido o tem ele abre as de reserva, até 12, e para quando 3 delas o têm. A só parecida que
+  o tem não segura a reserva: num pedido da medida, a compra certa ficava ali sem ser aberta. Uma compra não depende da outra: a que o portal
   recusa, não responde em 12 segundos ou leva mais de 40 fica anotada por 2 minutos na pasta `textos_de_fora/falhas/` do balde, e a fila segue. Só pedidos demais (429) e a página de verificação
   param tudo na hora. A compra que saiu do portal (404 na lista de arquivos) conta como sem o documento. Quem espera a vez deixa um recado, e a fila de reserva de outra pessoa cede.
-- Os cartões de outros órgãos aparecem assim que a busca responde, na ordem final, no lugar que a espera já guardava para eles. Dali em diante nada da página anda, a seleção só muda com o
-  clique da pessoa, e o que o sistema descobre só troca a etiqueta do próprio cartão: tem o documento, não tem ou ainda está vendo. Se nenhum dos 3 tem e outra compra da mesma coisa tem, a frase
-  logo abaixo deles diz, com o botão "Pôr na lista". A só parecida é oferecida depois de se saber que nenhuma da mesma coisa tem, e a frase diz que ela é parecida. O clique na compra que já vem
-  selecionada conta como escolha, também na segunda aba do mesmo processo. A versão que segurava os cartões até achar o documento ficou de fora: ela passava de 3 segundos em todos os pedidos
+- Os cartões de outros órgãos aparecem assim que a busca responde, na ordem final, no lugar que a espera já guardava para eles. Dali em diante nada da página anda, e o que o
+  sistema descobre só troca a etiqueta do próprio cartão: tem o documento, não tem ou ainda está vendo. Nenhuma de fora vem selecionada enquanto a conferência corre, porque a que vinha terminava sem
+  o documento em 13 de 29 pedidos. Quando ela acaba, e a pessoa ainda não escolheu, a primeira que tem o documento fica selecionada. Se nenhuma tem, nenhuma fica, e a página diz. Sem compra
+  selecionada, o botão de continuar diz "Escolha uma compra". Se nenhum dos 3 tem e outra compra da mesma coisa tem, a frase
+  logo abaixo deles diz, com o botão "Pôr na lista". A só parecida é oferecida depois de se saber que nenhuma da mesma coisa tem, e a frase diz que ela é parecida. O clique na compra que a página
+  selecionou conta como escolha, também na segunda aba do mesmo processo, e quem não clica não troca a escolha que já fez. A versão que segurava os cartões até achar o documento ficou de fora: ela passava de 3 segundos em todos os pedidos
   (Decisão 238).
 - Cada cartão de fora diz o que a compra é ("Mesma coisa que o pedido", "Parecida com o pedido" ou "Sem relação com o pedido") e se tem o documento da vez.
 - A função dos outros órgãos caía ao ler um PDF com uma página sem texto, porque a leitura importava a pdfminer, que não vai no pacote dela. O import passou para dentro do `try`, e

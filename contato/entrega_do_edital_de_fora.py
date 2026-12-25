@@ -45,10 +45,11 @@ Saída: {"situacao": uma de SITUACOES_DO_TEXTO, "chave", "documento", "texto", "
 Antes do portal ela olha o depósito de 1 dia (contato/deposito_de_um_dia.py), e "de_onde" diz se o texto veio do "deposito" ou do "portal".
 
 edital_de_fora.adiantar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3, na ordem dos cartões), "reserva" (até 12), "documento", "forma" (opcional, a do
-pedido), "objetos" ({chave: objeto}) e "com_a_forma" (opcional, as chaves das compras de que o portal informa a modalidade)}. A página das 3 compras a dispara quando a
-busca volta, sem esperar a resposta (InvocationType Event).
-Ela baixa o texto das 3 compras da tela e o deixa no depósito para o clique. Só quando nenhuma delas tem um documento que serve ela abre as de reserva, até 3 terem ou elas
-acabarem. Os 3 s entre pedidos valem para todos eles, e só uma preparação roda por vez: a que acha outra rodando deixa um recado e sai na hora, e a página pede de novo.
+pedido), "objetos" ({chave: objeto}), "com_a_forma" (opcional, as chaves das compras de que o portal informa a modalidade) e "iguais" (opcional, quais das "chaves" são a mesma
+coisa que o pedido)}. A página das 3 compras a dispara quando a busca volta, sem esperar a resposta (InvocationType Event).
+Ela baixa o texto das 3 compras da tela e o deixa no depósito para o clique. Se uma da mesma coisa que o pedido tem um documento que serve, ela para ali. Se não, abre as de
+reserva, até 3 terem ou elas acabarem. A só parecida que tem o documento não segura a reserva: no pedido 3 da medida de 25/12/2026, à tarde, a compra certa ficou ali sem ser
+aberta, porque um cartão de outra coisa já tinha edital. Os 3 s entre pedidos valem para todos eles, e só uma preparação roda por vez: a que acha outra rodando deixa um recado e sai na hora, e a página pede de novo.
 Ela não começa compra nova depois de TEMPO_DA_PREPARACAO_S, nem de reserva quando outra página espera a vez.
 O edital diz a forma da compra (forma_do_edital), e a que não serve ao pedido pela regra da forma conta como sem o documento. Isso é para a compra que só aparece pelo
 contrato, que a busca traz sem a forma. Nas de "com_a_forma" a regra já valeu na busca, e o que o texto diz não muda nada.
@@ -89,7 +90,7 @@ OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum"}, OP_TEXTO: {"chave", "documento", "objeto"},
-          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma"},
+          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma"},
           OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
 TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
@@ -117,7 +118,7 @@ VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
 MAIS_PELA_FORMA, MAIS_COMUNS = 10, 6
 PROPRIAS_LIDAS, COMUNS_LIDAS = 24, 8      # quantas a busca lê para achar essas: só o texto da publicação diz a forma, e a leitura vai na mesma leva das outras
 QUANTAS_DEVOLVE = 3
-QUANTAS_DE_RESERVA = 12           # as iguais, e depois as parecidas, que não couberam na tela. O sistema só as abre quando nenhuma das 3 tem o documento
+QUANTAS_DE_RESERVA = 12           # as iguais, e depois as parecidas, que não couberam na tela. O sistema só as abre quando nenhuma das 3 que são a mesma coisa tem o documento
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 GRUPOS = ("minas", "brasil", "federal")   # os da busca (contato/compra_parecida_na_captacao.py), nesta ordem
 TEMPO_DA_BUSCA_S = 20.0
@@ -543,14 +544,17 @@ def as_da_tela(primeiras: list[dict[str, Any]], decisao: dict[str, Any], posto: 
     a muda. As iguais vêm antes das parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois as que mais respostas do modelo
     citaram, com um órgão de cada vez (_um_por_orgao). As que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as
     seguintes da busca. A reserva são as outras iguais e parecidas que podem ter o documento, e fecham a lista as duvidosas, que só uma das respostas do modelo
-    citou: elas também dizem "parecida". A primeira da tela sai como escolhida só quando é igual e pode ter o documento."""
+    citou: elas também dizem "parecida". Nela vale só a ordem do modelo, sem a forma: ali o sistema abre uma por uma e para em 3, e a que mais respostas citaram tem de ser
+    aberta antes. No pedido 3 da medida de 25/12/2026, à tarde, a certa foi citada pelas 3 e estava atrás das que diziam ser licitação. A primeira da tela sai como escolhida
+    só quando é igual e pode ter o documento."""
     grupos = ((decisao["iguais"], juiz.IGUAL), (decisao["parecidas"], juiz.PARECIDA), (decisao.get("duvidosas", []), juiz.PARECIDA))
-    ditas = [sorted(({**primeiras[n - 1], "relacao": relacao} for n in quais), key=posto) for quais, relacao in grupos]
-    ordem = [c for sem_o_documento in (False, True) for quais in ditas for c in _um_por_orgao([c for c in quais if (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
+    ditas = [[{**primeiras[n - 1], "relacao": relacao} for n in quais] for quais, relacao in grupos]
+    ordem = [c for sem_o_documento in (False, True) for quais in ditas for c in _um_por_orgao([c for c in sorted(quais, key=posto) if (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
     ja = {c["chave"] for c in ordem}
     ordem += sorted(({**c, "relacao": juiz.NENHUMA} for c in primeiras if c["chave"] not in ja), key=posto)
     marca = bool(ordem) and ordem[0]["relacao"] == juiz.IGUAL and posto(ordem[0]) != VISTA_SEM_O_DOCUMENTO
-    reserva = [c for c in ordem[QUANTAS_DEVOLVE:] if c["relacao"] != juiz.NENHUMA and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
+    na_tela = {c["chave"] for c in ordem[:QUANTAS_DEVOLVE]}
+    reserva = [c for quais in ditas for c in _um_por_orgao(quais) if c["chave"] not in na_tela and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
     return [{**c, "escolhida_pelo_juiz": marca and n == 0} for n, c in enumerate(ordem[:QUANTAS_DEVOLVE])], [{**c, "escolhida_pelo_juiz": False} for c in reserva]
 
 
@@ -710,10 +714,10 @@ def _as_chaves(nome: str, chaves: Any, documento: str, minimo: int, maximo: int)
     return chaves
 
 
-def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos: Any = None, forma: Any = None, com_a_forma: Any = None, *, deposito: Any,
+def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos: Any = None, forma: Any = None, com_a_forma: Any = None, iguais: Any = None, *, deposito: Any,
              baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
-    """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos. Só quando nenhuma delas tem um
-    documento que serve ele segue pelas de reserva, até QUANTAS_DEVOLVE delas terem. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
+    """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos. Quando nenhuma das `iguais`, as que são a
+    mesma coisa que o pedido, tem um documento que serve, ele segue pelas de reserva, até QUANTAS_DEVOLVE delas terem. Sem saber quais são, vale qualquer uma da tela. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
     dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra, e `com_a_forma` são as chaves das que o portal diz a modalidade.
     Cada compra é pedida sem depender da anterior (25/12/2026): a que falha fica anotada, a fila segue na próxima, e a volta seguinte não começa por ela. Só param
     a fila a recusa que fala do robô, na hora, e duas falhas seguidas do portal, antes da reserva, porque aí o bloqueio é dele."""
@@ -724,15 +728,16 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     objetos = _objetos(objetos if objetos is not None else {})
     _confere_a_forma(forma)
     serve = quem_serve(ler_regra(), documento, forma, _as_chaves("com_a_forma", com_a_forma or [], documento, 0, QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA))
+    seguram = chaves if iguais is None else _as_chaves("iguais", iguais, documento, 0, QUANTAS_DEVOLVE)      # a que tem o documento e segura a reserva
     tem = lambda chave, r: r["situacao"] == "entregue" and serve(chave, (r.get("documento") or {}).get("forma"))  # noqa: E731
     de_quem = "|".join([documento, *chaves])
     if deposito is None or not deposito.pegar_a_vez(de_quem):
         return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}
-    inicio, ritmo, feitas, nas_da_tela, na_reserva, seguidas = relogio(), Ritmo(dormir, relogio), {}, 0, 0, 0
+    inicio, ritmo, feitas, iguais_com, na_reserva, seguidas = relogio(), Ritmo(dormir, relogio), {}, 0, 0, 0
     try:
         falharam = deposito.que_falharam([*chaves, *reserva], documento)
         for chave in [*chaves, *reserva]:
-            if chave in reserva and (nas_da_tela or na_reserva >= QUANTAS_DEVOLVE or seguidas > 1):
+            if chave in reserva and (iguais_com or na_reserva >= QUANTAS_DEVOLVE or seguidas > 1):
                 break
             if relogio() - inicio > TEMPO_DA_PREPARACAO_S:
                 return {"situacao": "tempo", "feitas": feitas}
@@ -751,7 +756,7 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
                 seguidas = seguidas + 1 if recusa else 0
             else:
                 feita, feitas[chave] = guardado, "ja_estava"
-            nas_da_tela, na_reserva = nas_da_tela + (chave in chaves and tem(chave, feita)), na_reserva + (chave in reserva and tem(chave, feita))
+            iguais_com, na_reserva = iguais_com + (chave in seguram and tem(chave, feita)), na_reserva + (chave in reserva and tem(chave, feita))
         return {"situacao": "preparadas", "feitas": feitas}
     finally:
         deposito.soltar_a_vez()
@@ -830,7 +835,7 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), evento.get("com_a_forma"), deposito=_deposito()))}
         else:
             chaves = evento.get("chaves")
-            resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), evento.get("com_a_forma"), deposito=_deposito())
+            resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), evento.get("com_a_forma"), evento.get("iguais"), deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
     resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF

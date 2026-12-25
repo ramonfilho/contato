@@ -568,8 +568,9 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
     pedaco = r["body"]
     assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": _mostradas(pedaco), "reserva": [], "documento": EDITAL,
-                                                   "objetos": {k: f"Aquisição de café de fora {n}" for n, k in enumerate(_mostradas(pedaco), 1)}, "com_a_forma": _mostradas(pedaco)})]
-    assert pedaco.startswith('<section id="de-fora"') and len(_mostradas(pedaco)) == 3 and _marcada(pedaco) == [_mostradas(pedaco)[0]]
+                                                   "objetos": {k: f"Aquisição de café de fora {n}" for n, k in enumerate(_mostradas(pedaco), 1)}, "iguais": [],
+                                                   "com_a_forma": _mostradas(pedaco)})]
+    assert pedaco.startswith('<section id="de-fora"') and len(_mostradas(pedaco)) == 3 and _marcada(pedaco) == []      # a de fora espera se saber dos documentos
     assert "MUNICIPIO DE ITUIUTABA - Ituiutaba - MG" in pedaco and "Pregão eletrônico, registro de preços" in pedaco
     assert "https://pncp.gov.br/app/editais/20669834000100/2026/41" in pedaco
     assert "<html" in site.enviar(corpo, acao="de_fora")["body"]                                      # sem JavaScript volta a página inteira
@@ -619,12 +620,12 @@ def test_o_cartao_de_fora_diz_a_relacao_e_se_tem_o_documento(compras, site, proc
     assert _cartoes(pedaco) == [(a, True, ["Mesma coisa que o pedido", "Com termo de referência que serve de modelo"]),
                                 (b, True, ["Parecida com o pedido"]),                                          # ainda não se sabe: sem o tela.js, não se diz nada
                                 (c, True, ["Sem relação com o pedido", "Sem termo de referência que sirva de modelo"]),
-                                (d, False, ["Parecida com o pedido"])] and _marcada(pedaco) == [a]             # a de reserva sai escondida
+                                (d, False, ["Parecida com o pedido"])] and _marcada(pedaco) == []              # a de reserva sai escondida
     assert pedaco.count("Vendo se tem termo de referência") == 4 and [x for x in re.findall(r'data-tem="(\w*)"', pedaco)] == ["sim", "", "nao", ""]
     # só se baixa o que ainda pode ter o documento, e a de reserva vai separada
     objeto = DE_FORA["resultado"]["compras"][0]["objeto"]      # vai junto, para barrar o arquivo de outra compra publicado por engano
     assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [d], "documento": TR, "objetos": dict.fromkeys((a, b, d), objeto),
-                                                   "com_a_forma": [a, d]})]      # a b só aparece pelo contrato, e a forma dela quem diz é o edital
+                                                   "iguais": [a], "com_a_forma": [a, d]})]      # a b só aparece pelo contrato, e a forma dela quem diz é o edital
     assert site.enviar(pedaco, acao="escolher", escolha=c)["statusCode"] == 303
 
 
@@ -649,7 +650,7 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert site.pedidos == [("funcao-de-fora", {"op": pagina.OP_CONFERIDAS, "chaves": [a, b, c], "documento": TR, "com_a_forma": [a, c]})] and site.adiantados == []
     # uma em cada 2 manda preparar de novo, enquanto falta saber de alguma: a preparação de outra pessoa podia estar na frente
     de_novo = [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [c], "documento": TR,
-                                   "objetos": dict.fromkeys((a, b, c), DE_FORA["resultado"]["compras"][0]["objeto"]), "com_a_forma": [a, c]})]
+                                   "objetos": dict.fromkeys((a, b, c), DE_FORA["resultado"]["compras"][0]["objeto"]), "iguais": [a, b], "com_a_forma": [a, c]})]
     assert pergunta({b: True}, "3")[1] == {b: True} and site.adiantados == de_novo
     assert pergunta({b: True}, "2")[1] == {b: True} and site.adiantados == []
     assert pergunta({a: False, b: False}, "7")[0] == 200 and site.adiantados == de_novo             # nenhuma das que estão à vista tem, e falta a de reserva
@@ -667,8 +668,24 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert site.enviar(corpo, acao="escolher", lista=selo, escolha=a)["statusCode"] == 400
     da_escolha = re.search(r'name="lista" value="([^"]+)"', pedaco)[1]
     assert pergunta({}, lista=da_escolha)[0] == 400
-    outra = pagina.selar(SEGREDO, {"u": 999, "t": TR, "k": [[a, "café"]], "r": []})
+    outra = pagina.selar(SEGREDO, {"u": 999, "t": TR, "k": [[a, "café", 1, 1]], "r": []})
     assert pergunta({}, lista=outra)[0] == 400 and con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize(("relacao", "falta_a_reserva"), [("igual", False), ("parecida", True)])
+def test_so_a_da_mesma_coisa_que_tem_o_documento_dispensa_as_de_reserva(compras, site, processo, relacao, falta_a_reserva):
+    """O pedido 3 da medida de 25/12/2026, à tarde: um cartão de outra coisa tinha edital, e a compra certa ficou na reserva sem ser aberta."""
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    achadas, reserva = _de_fora((1, relacao, None, {}), (2, "parecida", None, {}), (3, "parecida", None, {})), _de_fora((4, "parecida", None, {}))
+    site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": achadas, "reserva": reserva}}
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    a, b, c, d = (x["chave"] for x in achadas + reserva)
+    assert site.adiantados[0][1]["iguais"] == ([a] if relacao == "igual" else [])
+    site.adiantados.clear()
+    site.resposta = {"ok": True, "resultado": {"tem": {a: True, b: False, c: False}, "falharam": []}}
+    site.enviar(pedaco, acao="conferir", vez="1")
+    assert bool(site.adiantados) is falta_a_reserva
 
 
 def test_a_lista_cheia_de_objetos_compridos_cabe_no_formulario(con, compras, site, processo):
@@ -690,8 +707,9 @@ def test_a_lista_cheia_de_objetos_compridos_cabe_no_formulario(con, compras, sit
     assert linha["chave_compra"] == dez[9]["chave"] and linha["mostradas"] == [dez[9]["chave"], dez[0]["chave"]]      # só as que a pessoa viu, e só da lista assinada
 
 
-def test_a_escolha_de_fora_guarda_o_que_a_pessoa_viu_e_a_que_o_sistema_marcou(con, compras, site, processo):
-    """A de reserva só aparece quando a pessoa a põe na lista, e aí o tela.js escreve no campo `vistas` as que ficaram à vista."""
+def test_a_escolha_de_fora_guarda_o_que_a_pessoa_viu_e_a_que_a_pagina_selecionou(con, compras, site, processo):
+    """A de reserva só aparece quando a pessoa a põe na lista, e aí o tela.js escreve no campo `vistas` as que ficaram à vista. No `sozinha` ele escreve a que a página
+    selecionou depois de conferir os documentos."""
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     achadas = _de_fora((1, "igual", None, {"escolhida_pelo_juiz": True}), (2, "igual", None, {}), (3, "parecida", None, {}))
@@ -704,21 +722,23 @@ def test_a_escolha_de_fora_guarda_o_que_a_pessoa_viu_e_a_que_o_sistema_marcou(co
         assert site.enviar(pedaco, acao="escolher", **campos)["statusCode"] == 303
         linha = con.execute("SELECT chave_compra, mostradas, sugerida FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()
         return linha["chave_compra"], linha["mostradas"], linha["sugerida"]
-    assert gravou(escolha=b) == (b, [a, b, c], a)
-    assert gravou(seguir_com=d, vistas=f"{a} {b} {d}") == (d, [a, b, d], a)
-    assert gravou(escolha=c, clicou="1", vistas="inventada") == (c, [a, b, c], a)
+    assert _marcada(pedaco) == [] and gravou(escolha=b, sozinha=b) == (b, [a, b, c], b)      # quem confia segue com um clique, e já com o documento
+    assert gravou(escolha=a, sozinha=b, clicou="1") == (a, [a, b, c], b)
+    assert gravou(seguir_com=d, vistas=f"{a} {b} {d}") == (d, [a, b, d], None)
+    assert gravou(escolha=c, clicou="1", vistas="inventada", sozinha="inventada") == (c, [a, b, c], None)
 
 
-def test_o_clique_na_que_ja_vem_marcada_e_escolha_mesmo_na_pagina_velha(con, compras, site, usuarios, processo):
+def test_o_clique_na_que_a_pagina_selecionou_e_escolha_mesmo_na_pagina_velha(con, compras, site, usuarios, processo):
     """A conferência de 25/12/2026: com o processo aberto em duas abas, a escolha da primeira valia, e o clique na sugerida da segunda se perdia."""
     site.ligar_a_busca_de_fora()
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
     a, b, _ = _mostradas(pedaco)
-    assert _marcada(pedaco) == [a] and site.enviar(pedaco, acao="escolher", escolha=b, clicou="1")["statusCode"] == 303      # a primeira aba
+    assert _marcada(pedaco) == [] and site.enviar(pedaco, acao="escolher", escolha=b, clicou="1")["statusCode"] == 303       # a primeira aba
     agora = lambda: con.execute("SELECT chave_compra FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["chave_compra"]  # noqa: E731
-    assert site.enviar(pedaco, acao="escolher", escolha=a)["statusCode"] == 303 and agora() == b                 # na segunda, sem mexer: vale a que está gravada
-    assert site.enviar(pedaco, acao="escolher", escolha=a, clicou="1")["statusCode"] == 303 and agora() == a     # e com o clique nela, vale o clique
+    assert site.enviar(pedaco, acao="escolher", escolha=a, sozinha=a)["statusCode"] == 303 and agora() == b      # na segunda, sem mexer: vale a que está gravada
+    assert site.enviar(pedaco, acao="escolher", escolha=a, sozinha=a, clicou="1")["statusCode"] == 303 and agora() == a      # e com o clique nela, vale o clique
+    assert site.enviar(pedaco, acao="escolher", escolha=b)["statusCode"] == 303 and agora() == b                 # sem o tela.js nada vem selecionado, e a marcada é da pessoa
 
 
 @pytest.fixture
@@ -1180,14 +1200,15 @@ def test_na_pagina_velha_a_sugerida_para_o_documento_que_falta_nao_muda_a_escolh
     assert ficou == {ETP: compras["obra"], TR: compras["leite"], EDITAL: compras["obra"]}
 
 
-def test_a_escolhida_sem_o_documento_traz_a_sugerida_marcada_em_contagem_e_de_fora(con, compras, site, usuarios, processo):
-    """Decisão 138: a primeira já vem selecionada, para quem confia seguir com um clique."""
+def test_a_escolhida_sem_o_documento_traz_a_sugerida_marcada_em_contagem_e_a_de_fora_espera(con, compras, site, usuarios, processo):
+    """Decisão 138: a primeira já vem selecionada, para quem confia seguir com um clique. A de fora só é selecionada depois de se saber que tem o documento (25/12/2026)."""
     u = usuarios["saude"]
     site.ligar_a_busca_de_fora()
     _gravar(con, u, processo, ETP, compras["obra"])
     site.juiz(None)
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
-    assert _marcada(corpo) == [] and _marcada(site.enviar(corpo, acao="de_fora", pedaco="1")["body"]) == CHAVES_DE_FORA[:1]
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert _marcada(corpo) == _marcada(pedaco) == [] and "data-sinal data-seleciona " in pedaco and "Escolha uma compra</span>" in pedaco
     site.juiz(compras["leite"])
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     assert "A escolhida continua valendo para os outros: Reforma de praça" in corpo

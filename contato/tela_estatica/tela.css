@@ -268,6 +268,9 @@ div.pilha{display:grid;margin:0 0 12px}div.pilha>*{margin:0}div.pilha>[hidden]{d
 @media(prefers-reduced-motion:no-preference){.cartoes-por-vir i{animation:brilho 1.4s linear infinite}}
 .br-message.info{display:flex;gap:12px;align-items:flex-start;background:#E8F0FD;color:#0B3C8C;border-left:6px solid var(--info);border-radius:10px;padding:12px 16px;margin-bottom:16px}
 .br-message.info .icon,.br-message.info .content{margin:0;padding:0;min-width:0}.br-message.info .icon{width:auto}
+/* o botão das compras de fora diz para escolher uma enquanto nenhuma está selecionada. Sem o :has, ele fica com o texto de sempre */
+.sem-escolha{display:none}
+@supports selector(:has(a)){form:not(:has(input[name="escolha"]:checked))>.acoes .sem-escolha{display:inline}form:not(:has(input[name="escolha"]:checked))>.acoes .com-escolha{display:none}}
 .acoes.rodape-da-escolha{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px}.rodape-da-escolha form{margin:0}
 @media(max-width:640px){.aberta dl{grid-template-columns:1fr}.de-fora :is(.compra,.vazia) label span{-webkit-line-clamp:2}}
 

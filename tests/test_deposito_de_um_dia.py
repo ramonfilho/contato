@@ -235,6 +235,15 @@ def test_a_reserva_so_e_aberta_quando_nenhuma_das_tres_tem_o_documento(deposito,
     assert entrega.conferidas([*CHAVES, *SETE], deposito=deposito) == {"tem": {k: v == "entregue" for k, v in r["feitas"].items()}, "falharam": []}
 
 
+@pytest.mark.parametrize(("iguais", "abertas"), [((1,), 3), ((1, 2, 3), 3), ((2, 3), 7), ((), 7)])
+def test_a_que_tem_o_documento_so_segura_a_reserva_quando_e_da_mesma_coisa(deposito, iguais, abertas):
+    """O pedido 3 da medida de 25/12/2026, à tarde. A 1 tem o documento. Se ela é de outra coisa, a reserva é aberta até 3 terem: a 4, a 5 e a 7."""
+    r = adiantar(deposito, PortalPorCompra(1, 4, 5, 7), reserva=SETE, iguais=[CHAVES[n - 1] for n in iguais])
+    assert r["situacao"] == "preparadas" and len(r["feitas"]) == abertas
+    with pytest.raises(entrega.EntradaInvalida, match="iguais"):
+        adiantar(deposito, PortalPorCompra(1), iguais="1")
+
+
 def test_a_volta_seguinte_continua_de_onde_a_outra_parou(deposito):
     """Dez compras não cabem no tempo de uma volta. A página pede outra, e o que já se sabe não é pedido de novo."""
     portal, agora = PortalPorCompra(9), [0.0]

@@ -130,6 +130,14 @@ def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     assert cartoes(r) == [(5, "igual", True), (1, "nenhuma", False), (2, "nenhuma", False)] and r["reserva"] == []
 
 
+def test_na_reserva_a_mais_citada_vem_antes_mesmo_sem_dizer_a_forma():
+    """O pedido 3 da medida de 25/12/2026, à tarde: a certa, citada pelas 3 respostas, só aparecia pelo contrato, e ficou atrás das que diziam ser licitação."""
+    lista = [compra(4, forma=None), *(compra(n) for n in (1, 2, 3, 5))]
+    r = pedir(compras=lista, documento="termo_de_referencia", julgar=lambda objeto, numeradas: escolhe(parecidas=[n for certa in (4, 1, 2, 3, 5) for n, c in enumerate(numeradas, 1)
+                                                                                                               if c["chave_compra"] == compra(certa)["chave"]])(objeto, numeradas))
+    assert [numero_de(c) for c in r["compras"]] == [1, 2, 3] and [numero_de(c) for c in r["reserva"]] == [4, 5]
+
+
 def test_as_que_so_uma_resposta_citou_fecham_a_lista():
     """Elas são a mesma coisa menos vezes que as outras, e só valem quando faltam iguais e parecidas."""
     dez = [compra(n) for n in range(1, 11)]
