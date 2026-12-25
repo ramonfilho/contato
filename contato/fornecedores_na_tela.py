@@ -33,7 +33,7 @@ def parametros(consulta: dict[str, str]) -> dict:
     """q, ordem e página da URL, já limpos. O que não é uma ordem conhecida volta ao nome, e a página inválida volta à primeira."""
     ordem = consulta.get("ordem", "")
     pagina = consulta.get("pagina", "")
-    return {"q": " ".join(consulta.get("q", "").split())[:80], "ordem": ordem if ordem in ORDENS else "nome",
+    return {"q": consulta.get("q", "")[:80], "ordem": ordem if ordem in ORDENS else "nome",
             "pagina": int(pagina) if pagina.isdigit() and 1 <= int(pagina) <= 100_000 else 1}
 
 

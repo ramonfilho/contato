@@ -168,20 +168,24 @@ def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con
 
 
 def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_caracteres(tela_do_pedido, con):  # noqa: F811
-    """Todos os 65.536 códigos de uma posição, pela expressão que está no tela.js e pela do servidor. Depois, a marca colada no texto, com clique de verdade."""
+    """Todos os códigos do Unicode, pelas duas expressões que estão no tela.js e pelas do servidor. Depois, a marca colada, com clique de verdade."""
     t = tela_do_pedido
-    js = re.search(r"var ESPACOS = (/.+?/)g;", (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8"))[1]
-    da_pagina = set(t.pg.evaluate(f"() => Array.from({{length: 65536}}, (_, i) => i).filter(i => {js}.test(String.fromCharCode(i)))"))
-    assert da_pagina == {i for i in range(65536) if tela.ESPACOS.fullmatch(chr(i))} and 0xFEFF in da_pagina and 0x85 in da_pagina
+    codigo = (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8")
+    for nome, do_servidor in (("INVISIVEIS", tela.INVISIVEIS), ("ESPACOS", tela.ESPACOS)):
+        js, marcas = re.search(rf"var {nome} = (/.+/)g(u?);", codigo).groups()
+        da_pagina = set(t.pg.evaluate(f"""() => {{ const r = {js}{marcas}, a = []; for (let i = 0; i < 0x110000; i++)
+            if ((i < 0xD800 || i > 0xDFFF) && r.test(String.fromCodePoint(i))) a.push(i); return a; }}"""))
+        assert da_pagina == {i for i in range(0x110000) if do_servidor.fullmatch(chr(i))} and da_pagina
     for n, (letra, texto) in enumerate([("t", "\ufeffbola futsal"), ("t", "bola\ufefffutsal"), ("b", "bola futsal\ufeff"), ("b", "bola\x85futsal")], 1):
         if letra == "b":
             t.pg.fill(f"#t_{n}", "bola")
         t.pg.evaluate("([id, texto]) => { const c = document.getElementById(id); c.focus(); c.value = texto; c.dispatchEvent(new Event('change', {bubbles: true})); }",
                       [f"{letra}_{n}", texto])
-        t.pg.fill(f"#n_{n}", "1")
+        t.pg.evaluate("([id, texto]) => { document.getElementById(id).value = texto; }", [f"n_{n}", ("\ufeff16", "16\u200b", "1\u00a0000", "\u202a16\u200e")[n - 1]])
         playwright.expect(t.item(n)).to_be_visible()
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido ORDER BY id").fetchall()] == [16, 16, 1000, 16]
     assert len(_gravados(con)) == 4 and set(t.consultas) == {"bola futsal", "bola"}
 
 
@@ -217,6 +221,27 @@ def test_o_primeiro_clique_depois_da_troca_vale_e_o_texto_novo_larga_a_troca_vel
     t.pg.press("#t_1", "Tab")
     playwright.expect(t.item(1)).to_have_value("material:2")
     assert t.pg.input_value("#b_1") == "" and t.consultas[-1] == "filtro novo"
+
+
+@pytest.mark.parametrize("largura", [390, 320])
+def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, largura):
+    t = tela_do_pedido
+    t.pg.set_viewport_size({"width": largura, "height": 844})
+    sobra = """() => { const c = document.querySelector("tr[data-linha='1'] [data-item]"), p = c.querySelector('p'), d = document.createRange();
+        d.selectNodeContents(p); return d.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom; }"""
+    botao = "() => document.querySelector('button.primary[value=abrir]').getBoundingClientRect().top + scrollY"
+    t.regra = lambda q: "segura"
+    t.escrever(1, "filtro desidratador")
+    assert t.pg.evaluate(sobra) <= 0
+    t.soltar()
+    playwright.expect(t.item(1)).to_be_visible()
+    antes = t.pg.evaluate(botao)
+    t.regra = lambda q: "cai"
+    t.pg.fill("#b_1", "bola 4")
+    t.pg.press("#b_1", "Tab")
+    assert t.pg.evaluate(botao) == antes and t.pg.evaluate(sobra) <= 0
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
+    assert t.pg.evaluate(sobra) <= 0
 
 
 def test_o_enter_na_lista_do_item_nao_envia_a_pagina(tela_do_pedido):

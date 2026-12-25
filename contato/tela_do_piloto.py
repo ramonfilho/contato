@@ -90,9 +90,14 @@ VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
 # três textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
-# O que conta como espaço no texto do pedido, igual em ESPACOS do tela.js: a página e o servidor comparam o texto que gerou o item. O \s do Python e o do
-# navegador discordam em U+FEFF, U+001C a U+001F e U+0085, e o U+0000 não cabe no banco
-ESPACOS = re.compile(r"[\s\x00\x1c-\x1f\x85\ufeff]+")
+# A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
+# não aparece some, e o que vale por espaço (controle, quebra de linha, U+00A0, U+FEFF) vira um espaço só, fora das pontas. As duas classes são as mesmas
+# em INVISIVEIS e ESPACOS do tela.js, porque a página e o servidor comparam o texto do pedido.
+INVISIVEIS = re.compile("[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
+                        "\u2060-\u206f\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffb\U000110bd\U000110cd\U00013430-\U0001345f\U0001bca0-\U0001bcaf"
+                        "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+ESPACOS = re.compile("[\\s\\x00-\\x1f\\x7f-\\x9f\ufeff]+")
+CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
@@ -330,25 +335,34 @@ def _cookie_do_pedido(evento: dict) -> str | None:
     return None
 
 
+def limpo(texto: str) -> str:
+    return ESPACOS.sub(" ", INVISIVEIS.sub("", texto)).strip()
+
+
+def _campos(bruto: str) -> dict[str, str]:
+    """Todo campo que chega do navegador, de formulário ou de endereço, passa por aqui e sai limpo. Só os de CAMPOS_CRUS saem como vieram."""
+    return {k: v[0] if k in CAMPOS_CRUS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
+
+
 def _formulario(evento: dict, maximo: int = TAMANHO_MAXIMO_DO_CORPO) -> dict[str, str]:
     corpo = evento.get("body") or ""
     if evento.get("isBase64Encoded"):
         corpo = base64.b64decode(corpo).decode("utf-8", errors="replace")
     if len(corpo) > maximo:
         return {}
-    return {k: v[0] for k, v in parse_qs(corpo, keep_blank_values=True).items() if v}
+    return _campos(corpo)
 
 
 def _consulta(evento: dict) -> dict[str, str]:
     bruto = evento.get("rawQueryString")
     if bruto is None:
         bruto = "&".join(f"{k}={v}" for k, v in (evento.get("queryStringParameters") or {}).items())
-    return {k: v[0] for k, v in parse_qs(str(bruto)[:600], keep_blank_values=False).items() if v}
+    return {k: v for k, v in _campos(str(bruto)[:600]).items() if v}
 
 
 def _valor(texto: str) -> Decimal | None:
     """Valor em reais digitado como 1.234,56 ou 1234.56. Vazio ou inválido vira None (o filtro some, a tela não quebra)."""
-    t = (texto or "").strip().replace("R$", "").replace(" ", "")
+    t = (texto or "").replace("R$", "").replace(" ", "")
     if not t:
         return None
     t = t.replace(".", "").replace(",", ".") if "," in t else t
@@ -373,7 +387,7 @@ def parametros_do_painel(consulta: dict[str, str], cascata: dict) -> dict:
     if not central and ordem == "secretaria":
         ordem = ""
     return {"ano": _inteiro(consulta.get("ano", ""), exemplo.ANO_INICIAL, 1900, 2200), "secretaria": secretaria, "situacao": situacao,
-            "vmin": consulta.get("vmin", "")[:20], "vmax": consulta.get("vmax", "")[:20], "q": consulta.get("q", "").strip()[:80],
+            "vmin": consulta.get("vmin", "")[:20], "vmax": consulta.get("vmax", "")[:20], "q": consulta.get("q", "")[:80],
             "ordem": ordem, "dir": "desc" if consulta.get("dir") == "desc" else ("asc" if ordem else ""),
             "pagina": _inteiro(consulta.get("pagina", ""), 1)}
 
@@ -487,8 +501,8 @@ def _estatico(nome: str, versionado: bool = False) -> dict:
 
 def _volta(consulta: dict[str, str]) -> str:
     """O `?v=` do detalhe: a string de filtros do painel de onde a pessoa veio, refeita só com os nomes conhecidos."""
-    bruto = parse_qs(unquote(consulta.get("v", "")).lstrip("?")[:600])
-    return visual.consulta({k: v[0] for k, v in bruto.items() if v and k in ("ano", "secretaria", "situacao", "vmin", "vmax", "q", "ordem", "dir", "pagina")})
+    bruto = _campos(unquote(consulta.get("v", "")).lstrip("?")[:600])
+    return visual.consulta({k: v for k, v in bruto.items() if v and k in ("ano", "secretaria", "situacao", "vmin", "vmax", "q", "ordem", "dir", "pagina")})
 
 
 class _Plano:
@@ -565,7 +579,7 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     if rota == "/":
         return _resposta(200, visual.pagina_inicial(cascata, base, fonte.lista_de_processos(usuario_id)))
     if rota == "/busca":
-        q = " ".join(consulta.get("q", "").split())[:80]
+        q = consulta.get("q", "")[:80]
         if len(q) < 2:
             return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=None, limite=LIMITE_DA_BUSCA, curto=bool(q)))
         return _resposta(200, visual.pagina_de_busca(base=base, cascata=cascata, q=q, resultado=fonte.busca(usuario_id, q), limite=LIMITE_DA_BUSCA))
@@ -675,7 +689,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
-    valores = {k: campos.get(k, "").strip()[:200] for k in ("nome", "email", "papel", "secretaria")}
+    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria")}
 
     def de_novo(codigo: int, texto: str) -> dict:
         return _resposta(codigo, visual.pagina_usuarios(base=base, cascata=cascata, usuarios=fonte.usuarios(usuario_id).get("usuarios", []),
@@ -719,26 +733,25 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
-    limpo = lambda nome: ESPACOS.sub(" ", campos.get(nome, "")).strip()[:500]  # noqa: E731
+    escrito = lambda nome: campos.get(nome, "")[:500]  # noqa: E731
     if campos.get("acao") == "linha":
-        n, texto = campos.get("n", ""), limpo("q")
+        n, texto = campos.get("n", ""), escrito("q")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
         linha = {"texto": texto, "busca": "", "item": campos.get("item", ""), "aplicada": texto}
         _encaixar(fonte, [linha])
         return _resposta(200, visual.item_da_linha(int(n), linha))
-    valores = {"secretaria": campos.get("secretaria", "").strip() if central else ""}
+    valores = {"secretaria": campos.get("secretaria", "") if central else ""}
     linhas, erro = [], ""
     for n in range(1, visual.LINHAS_DO_PEDIDO + 1):
-        texto = limpo(f"t_{n}")
-        quantidade_digitada = campos.get(f"n_{n}", "").strip()
-        if not texto and not quantidade_digitada and not limpo(f"b_{n}"):
+        texto, quantidade_digitada = escrito(f"t_{n}"), escrito(f"n_{n}")
+        if not texto and not quantidade_digitada and not escrito(f"b_{n}"):
             continue
         quantidade = _valor(quantidade_digitada)
         if not texto or quantidade is None or quantidade <= 0:
             erro = erro or "Cada linha precisa do texto do que você quer e de uma quantidade maior que zero."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade,
-                       "item": campos.get(f"i_{n}", ""), "busca": limpo(f"b_{n}"), "aplicada": limpo(f"a_{n}")})
+                       "item": campos.get(f"i_{n}", ""), "busca": escrito(f"b_{n}"), "aplicada": escrito(f"a_{n}")})
     secretaria = valores["secretaria"] if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     if not linhas:
         erro = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
@@ -811,9 +824,9 @@ def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str |
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
-    secretaria = campos.get("secretaria", "").strip() if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
-    valores = {"sistema": campos.get("sistema", "").strip(), "secretaria": secretaria,
-               "referencia": campos.get("referencia", "").strip()[:200], "titulo": campos.get("titulo", "").strip()[:600]}
+    secretaria = campos.get("secretaria", "") if central else (cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
+    valores = {"sistema": campos.get("sistema", ""), "secretaria": secretaria,
+               "referencia": campos.get("referencia", "")[:200], "titulo": campos.get("titulo", "")[:600]}
 
     def de_novo(codigo: int, texto: str) -> dict:
         return _resposta(codigo, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),

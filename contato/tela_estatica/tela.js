@@ -59,12 +59,19 @@
   // o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a pessoa confere o item e clica de novo.
   var pedido = $('form[data-pedido]');
   if (pedido) {
-    var ESPACOS = /[\s\x00\x1c-\x1f\x85]+/g;      // os mesmos de ESPACOS em contato/tela_do_piloto.py
+    // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
+    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+    var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
     var fila = [], correndo = 0, voltando = 0, querAbrir = false, liberado = 0, esperada = null, estado = $('[data-estado]', pedido);
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
-    var procurado = function (linha) { var limpo = function (letra) { return campo(linha, letra).value.replace(ESPACOS, ' ').trim(); }; return limpo('b') || limpo('t'); };
+    var procurado = function (linha) { var limpo = function (letra) { return campo(linha, letra).value.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); }; return limpo('b') || limpo('t'); };
     var dizer = function (linha, atributo) {      // a frase leva o número da linha para quem ouve a tela
       return '<p class="ajuda"><span class="sr-only">Linha ' + linha.getAttribute('data-linha') + ': </span>' + pedido.getAttribute(atributo) + '</p>';
+    };
+    var segurar = function (lugar, altura) {
+      var celula = getComputedStyle(lugar).display === 'table-cell';
+      lugar.style.height = celula ? altura : '';
+      lugar.style.minHeight = celula ? '' : altura;
     };
     var andar = function () {
       while (fila.length && correndo < Number(pedido.getAttribute('data-pedido'))) consultar(fila.shift());
@@ -95,7 +102,7 @@
             todos('select[data-inteiro]', lugar).forEach(mostrarInteiro);
             linha.item = '';
             linha.semResposta = false;
-            lugar.style.height = '';
+            segurar(lugar, '');
           }
           acabar();
         }).catch(function () {
@@ -116,7 +123,9 @@
     var pedirItem = function (linha) {
       var q = procurado(linha), lugar = $('[data-item]', linha), gerou = campo(linha, 'a');
       if (gerou && gerou.value === q && !linha.pedindo) return;       // o item na tela já é o deste texto
-      lugar.style.height = q ? lugar.offsetHeight + 'px' : '';      // a linha não encolhe na espera: o botão não foge do clique que tirou o foco do campo
+      // A linha não encolhe na espera: o botão não foge do clique que tirou o foco do campo. A altura da célula de tabela já é a mínima. No celular a
+      // célula é um bloco, e com altura fixa a frase ficaria por cima do campo seguinte.
+      segurar(lugar, q ? lugar.offsetHeight + 'px' : '');
       lugar.innerHTML = q ? dizer(linha, 'data-espera') : '';
       if (linha.pedindo || !q) return;      // a consulta que corre pede de novo ao acabar
       linha.pedindo = q;

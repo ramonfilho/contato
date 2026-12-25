@@ -1,0 +1,221 @@
+"""Todo campo de todo formulário das telas chega limpo às regras, e a senha chega como foi escrita (24/12/2026).
+
+Para que serve: o caractere que não aparece na tela, colado junto do texto, não faz a página recusar o que a pessoa vê certo. A limpeza mora num lugar só
+(tela_do_piloto._campos), e campo novo já nasce coberto: este teste não tem lista de campos.
+Entrada: as telas sobre o banco de teste, nos dois perfis. O teste anda por elas como quem clica: segue os links e envia os formulários que encontra.
+O que acontece: cada formulário é enviado duas vezes, com os valores limpos e com a marca no começo, no meio e no fim de cada campo.
+Saída: as mesmas chamadas ao banco nas duas vezes, e nenhum campo escrito no código das telas que o teste não tenha encontrado numa página."""
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+import pytest
+
+from contato import acesso_do_piloto as acesso
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, processo_da_compra
+from contato import tela_compras_parecidas as parecidas
+from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
+from contato.lambdas import compras_banco
+from tests.test_compras_para_escolher import DE_FORA, _compra
+from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
+from tests.test_pedido_pelo_catalogo import BASE, SEGREDO, semear_catalogo
+
+CHAVE = "chave-de-teste-0001"
+PASTA = Path(tela.__file__).parent
+FONTES = [*sorted(PASTA.glob("tela_*.py")), PASTA / "fornecedores_na_tela.py"]
+
+
+def SUJO(valor):  # noqa: N802 - o valor com marca no começo, no meio e no fim
+    return f"\ufeff\u200b{valor[:1]}\u200e{valor[1:]}\u202a\u00a0\x1f\ufeff"
+
+
+@pytest.fixture
+def con(novo_banco_url, monkeypatch):
+    conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
+    acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
+    for email, papel, secretaria, custo in (("central@teste.invalid", "central", None, {"ve_custo": True}), ("saude@teste.invalid", "secretaria", "saude", {})):
+        acesso.criar_usuario(conexao, prefeitura="contagem", email=email, nome="Teste", papel=papel, secretaria=secretaria, senha_clara=CHAVE, **custo)
+    semear_catalogo(conexao)
+    with db.escrever(conexao):
+        _contrato(conexao, "CT-1", SAUDE, "Farmácia Alfa Ltda", ALFA, 100.0)
+    for n in (1, 2, 3):
+        _compra(conexao, n, f"Aquisição de papel sulfite {n}")
+    chamadas_de_ia.gravar(conexao, dict(tarefa="ler_plano", modelo="modelo-x", uso={"entrada": 1, "saida": 1, "cache_lidos": 0, "cache_escritos": 0}, custo=0.01,
+                                        lote=False, itens=1, inicio=db.agora_iso(), passo="ler_plano", documento="plano", tipo="leitura"))
+    quem = conexao.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    processo_da_compra.abrir(conexao, quem, sistema="edital-com-ia", secretaria="saude", referencia="2026/1", titulo="papel sulfite")
+    monkeypatch.setitem(visual.SISTEMAS_NA_NAVEGACAO, "plano-anual", "Plano anual")          # fora do menu, e com formulário no código
+    monkeypatch.setenv(fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
+    monkeypatch.setenv(parecidas.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
+    monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: {"escolha": None, "custo_usd": 0.0})
+    monkeypatch.setattr(nuvem, "disparar", lambda *a: None)
+    yield conexao
+    conexao.close()
+
+
+def _atributos(marca):
+    return {k: html.unescape(v) for k, v in re.findall(r'([\w-]+)="([^"]*)"', marca)}
+
+
+def _formularios(corpo):
+    """Cada formulário da página, com um envio por botão: (método, endereço, {campo: valor}, os campos de senha)."""
+    for abre, dentro in re.findall(r"<form\b([^>]*)>(.*?)</form>", corpo, re.S):
+        campos, senhas = {}, set()
+        for marca in re.findall(r"<input\b[^>]*>", dentro):
+            a = _atributos(marca)
+            if "name" not in a or (a.get("type") == "radio" and a["name"] in campos):
+                continue
+            if a.get("type") == "password":
+                senhas.add(a["name"])
+            exemplo = {"email": "novo@teste.invalid", "password": CHAVE, "date": "2026-12-24", "hidden": "", "radio": ""}.get(
+                a.get("type"), "16" if "inputmode" in a else "papel sulfite")
+            campos[a["name"]] = a.get("value") or exemplo
+        for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.S):
+            campos[nome] = html.unescape(texto)
+        for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
+            valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
+            campos[_atributos(marca)["name"]] = next((v for v in valores if v), "")
+        a = _atributos(abre)
+        botoes = [_atributos(b) for b in re.findall(r"<button\b([^>]*)>", dentro)]
+        for nome, valor in sorted({(b.get("name", ""), b.get("value", "")) for b in botoes} or {("", "")}):
+            yield a.get("method", "get").upper(), a.get("action", ""), {**campos, **({nome: valor} if nome else {})}, senhas
+
+
+class Visita:
+    """Uma pessoa andando pelas telas. `chamadas` guarda o que cada pedido mandou ao banco e às outras funções."""
+
+    def __init__(self, con, monkeypatch, email=None):
+        self.chamadas, self.vistos = [], {}
+
+        def chamar(op, argumentos, leitura_s=None):
+            self.chamadas.append((op, argumentos))
+            return compras_banco.executar(con, op, argumentos)
+
+        def invocar(funcao, evento, **k):
+            self.chamadas.append((funcao, evento))
+            return DE_FORA if evento["op"] == parecidas.OP_DE_FORA else {"ok": True, "resultado": _de_fora()}
+        monkeypatch.setattr(nuvem, "invocar", invocar)
+        self.fonte, self.cookies = tela.Fonte(chamar), []
+        if email:
+            r = self.pedir("POST", f"{BASE}/entrar", {"email": email, "senha": CHAVE})
+            self.cookies = [next(c for c in r["cookies"] if c.startswith(tela.COOKIE + "=")).split(";")[0]]
+
+    def pedir(self, metodo, endereco, campos=None):
+        partes, corpo = urlsplit(endereco), urlencode(campos or {})
+        self.chamadas.clear()
+        return tela.tratar({"rawPath": partes.path, "rawQueryString": corpo if metodo == "GET" and campos is not None else partes.query,
+                            "body": corpo if metodo == "POST" else "", "requestContext": {"http": {"method": metodo}}, "cookies": self.cookies},
+                           self.fonte, SEGREDO, BASE)
+
+    def andar(self, inicio):
+        fila, abertos = [("GET", inicio, None)], set()
+        while fila:
+            r = self.pedir(*fila.pop(0))
+            if r["statusCode"] == 303:
+                if self._novo(abertos, r["headers"]["location"]):
+                    fila.append(("GET", r["headers"]["location"], None))
+                continue
+            if not r["headers"]["content-type"].startswith("text/html"):
+                continue
+            for destino in map(html.unescape, re.findall(r'(?:href|data-outros)="([^"]+)"', r["body"])):
+                if destino.startswith(BASE) and "/static/" not in destino and self._novo(abertos, destino):
+                    fila.append(("GET", destino, None))
+            for metodo, acao, valores, senhas in _formularios(r["body"]):
+                quem = (metodo, urlsplit(acao).path, frozenset(valores), valores.get("acao"))
+                if quem not in self.vistos:
+                    self.vistos[quem] = (metodo, acao, valores, senhas)
+                    if not acao.endswith("/sair"):
+                        fila.append((metodo, acao, valores))
+
+    @staticmethod
+    def _novo(abertos, endereco):
+        partes = urlsplit(endereco)
+        molde = (re.sub(r"\d+", "9", partes.path), tuple(sorted(p.split("=")[0] for p in partes.query.split("&"))))
+        if molde in abertos:
+            return False
+        abertos.add(molde)
+        return True
+
+
+def _todos(con, monkeypatch):
+    visitas = [Visita(con, monkeypatch)]
+    visitas[0].andar(f"{BASE}/entrar")
+    for email in ("central@teste.invalid", "saude@teste.invalid"):
+        visitas.append(Visita(con, monkeypatch, email))
+        visitas[-1].andar(f"{BASE}/")
+        for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
+            visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
+    return visitas
+
+
+def _sem_numero(campo):
+    return re.sub(r"\d+$", "n", campo) if "_" in campo else campo
+
+
+def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_que_vai_ao_banco(con, monkeypatch):
+    percorridos, com_chamada, operacoes = set(), set(), set()
+    for v in _todos(con, monkeypatch):
+        for metodo, acao, valores, _senhas in list(v.vistos.values()):
+            percorridos |= {(urlsplit(acao).path, valores.get("acao", ""), _sem_numero(campo)) for campo in valores}
+            if acao.endswith("/sair"):
+                continue
+            v.pedir(metodo, acao, valores)
+            limpas = repr(v.chamadas)
+            v.pedir(metodo, acao, {k: x if k in tela.CAMPOS_CRUS or not x else SUJO(x) for k, x in valores.items()})
+            assert repr(v.chamadas) == limpas, (metodo, acao, valores.get("acao"))
+            operacoes |= {op for op, _ in v.chamadas}
+            if v.chamadas:
+                com_chamada.add(urlsplit(acao).path)
+    print(f"\ncampos percorridos: {len(percorridos)}, nomes diferentes: {len({c for _, _, c in percorridos})}, formulários: {len({(p, a) for p, a, _ in percorridos})}")
+    assert com_chamada >= {f"{BASE}/{r}" for r in ("entrar", "pedido", "processos", "usuarios", "busca", "fornecedores", "custo-ia", "compras-parecidas")}
+    assert operacoes >= {"pedido.encaixar", "pedido.abrir", "processo.abrir_pela_tela", "acesso.criar_usuario", "compras_para_escolher.escolher"}
+
+
+def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, monkeypatch):
+    achados = {_sem_numero(campo) for v in _todos(con, monkeypatch) for _, _, valores, _ in v.vistos.values() for campo in valores}
+    no_codigo = set()
+    for arquivo in FONTES:
+        texto = arquivo.read_text(encoding="utf-8")
+        no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
+        no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}"} == set()                # os três são moldes, e os nomes que eles recebem estão no percurso
+
+
+def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
+    for v in _todos(con, monkeypatch):
+        for _metodo, _acao, valores, senhas in v.vistos.values():
+            sujos = {k: SUJO(x or "x") for k, x in valores.items()}
+            lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
+            assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
+            assert all(lidos[k] == tela.limpo(x or "x") for k, x in valores.items() if k not in senhas)
+    chave = "chave\ufeffde teste\u200b "                                              # quem criou a senha assim entra com ela, e só com ela
+    acesso.criar_usuario(con, prefeitura="contagem", email="marca@teste.invalid", nome="M", papel="central", senha_clara=chave)
+    v = Visita(con, monkeypatch)
+    assert v.pedir("POST", f"{BASE}/entrar", {"email": "marca@teste.invalid\ufeff", "senha": chave})["statusCode"] == 303
+    assert v.pedir("POST", f"{BASE}/entrar", {"email": "marca@teste.invalid", "senha": "chavede teste"})["statusCode"] != 303
+
+
+def test_as_telas_so_leem_campo_pela_entrada_e_nenhuma_limpa_por_conta_propria():
+    """parse_qs só existe dentro de _campos, e nenhum campo lido de `campos`, `consulta` ou `escrito` é limpo depois."""
+    fontes = {a.name: a.read_text(encoding="utf-8") for a in FONTES}
+    assert sum(len(re.findall(r"\bparse_qsl?\(", t)) for t in fontes.values()) == 1 and "parse_qs(bruto" in fontes["tela_do_piloto.py"]
+    propria = re.compile(r"\b(?:campos|consulta|entrada|escrito)(?:\.get)?[(\[][^()]*[)\]]\)*\.(?:strip|split|replace)\(")
+    assert [(nome, achado[0]) for nome, t in fontes.items() for achado in propria.finditer(t)] == []
+
+
+def test_o_invisivel_some_e_o_que_vale_por_espaco_vira_um_espaco_so():
+    por_categoria = {}
+    for i in range(0x110000):
+        por_categoria.setdefault(unicodedata.category(chr(i)), []).append(i)
+    assert [hex(i) for i in por_categoria["Cf"] if i != 0xFEFF and not tela.INVISIVEIS.fullmatch(chr(i))] == []
+    assert [hex(i) for c in ("Cc", "Zs", "Zl", "Zp") for i in por_categoria[c] if not tela.ESPACOS.fullmatch(chr(i))] == [] and tela.ESPACOS.fullmatch("\ufeff")
+    em_branco = {0x115F, 0x1160, 0x3164, 0xFFA0}                                      # as quatro letras em branco do coreano
+    ficam = [i for c, codigos in por_categoria.items() if c[0] in "LNPS" for i in codigos if i not in em_branco]
+    assert [hex(i) for i in ficam if tela.limpo(chr(i)) != chr(i)] == []                # letra, número, pontuação e símbolo não mudam
+    assert tela.limpo(" a \u200b b\ufeffc\r\n1\u00a0000 ") == "a b c 1 000" and tela.limpo("ação - 15\u00a0% (R$ 2,50)") == "ação - 15 % (R$ 2,50)"

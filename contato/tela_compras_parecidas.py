@@ -534,7 +534,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     inicio, entrada = time.monotonic(), campos if metodo == "POST" else consulta
     numero, tipo, forma = entrada.get("processo", ""), entrada.get("tipo") or None, entrada.get("forma") or None
     # o vetor do pedido não depende do processo: ele começa a ser calculado antes de o banco dizer se o processo existe e se a pessoa o vê
-    digitado, adiantada = " ".join(campos.get("texto", "").split())[:TAMANHO_DO_TEXTO], None
+    digitado, adiantada = campos.get("texto", "")[:TAMANHO_DO_TEXTO], None
     if campos.get("acao") == "buscar" and campos.get("so_palavras") != "1" and len(digitado) >= 3:
         adiantada = tela.adiantar_a_busca(_para_fora(digitado, digitado))
     p = None
