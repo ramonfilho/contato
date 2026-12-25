@@ -30,6 +30,8 @@
   segunda leitura dos números deles, as edições do diário do TCE-MG e a releitura das normas de Contagem e da Câmara. A operação nova é `leitura_de_imagem.anotar_recusa`, e a lista fica em
   `recusados_pelo_portal` de `leitura_de_imagem.contar`. A edição e a norma recusadas saem no aviso da noite.
 - Nos pagamentos do município (dois meses por dia) e nos PDFs do plano anual (um por ano) a ordem da leitura troca a cada dia, para a recusa de um não deixar o outro sem leitura.
+- Na leitura do plano anual (`contato/compras_leitor.py`), o órgão que falha não deixa mais os outros sem leitura. Eles são lidos, e a rodada levanta o erro no fim, com os órgãos que falharam. Antes o
+  órgão que falhava era sempre o primeiro da fila, porque quem nunca foi lido vai primeiro, e a rodada parava nele.
 - As operações que contam recusa ou tentativa não se repetem quando a resposta do banco se perde (`contato/nova_tentativa.py`), porque a repetição contaria duas vezes.
 - A marca de cortado (`truncado`) passa a valer também para o ZIP e o RAR com documentos que a leitura não abriu, e chega ao texto que parou no teto antes de a marca existir. A última parte do
   texto cortado fica duvidosa.

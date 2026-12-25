@@ -469,6 +469,58 @@ def test_a_leitura_do_plano_comeca_por_quem_nunca_foi_lido_e_a_chamada_seguinte_
     assert segunda["completo"] and f"cnpj={OUTRO_CNPJ}" in portal.urls[0]  # o que ficou para trás vai primeiro
 
 
+class PortalQueFalha(Portal):
+    """O mesmo portal, com a resposta dada para os órgãos escolhidos."""
+
+    def __init__(self, resposta: tuple[int, bytes], *cnpjs: str) -> None:
+        super().__init__()
+        self.resposta, self.cnpjs = resposta, cnpjs
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        if any(f"cnpj={c}&" in url for c in self.cnpjs):
+            self.urls.append(url)
+            return self.resposta
+        return super().__call__(url)
+
+    def orgaos(self) -> list[str]:
+        """Os órgãos pedidos, na ordem, uma vez cada."""
+        return list(dict.fromkeys(re.search(r"cnpj=(\d+)", u).group(1) for u in self.urls))
+
+
+def test_o_orgao_que_falha_em_tres_rodadas_nao_deixa_os_outros_sem_leitura(con, pedir):
+    """25/12/2026: quem nunca foi lido vai primeiro, então o órgão que falhava era o primeiro de toda rodada, e nenhum outro era lido."""
+    dois = {**CLIENTE, "cnpjs": [OUTRO_CNPJ, CNPJ]}
+    for _ in range(3):
+        portal = PortalQueFalha((404, b""), OUTRO_CNPJ)
+        r = compras_leitor.ler_plano(pedir, cliente(portal), dois, HOJE, SEM_LIMITE, anos=[2026])
+        assert portal.orgaos()[0] == OUTRO_CNPJ and [p["itens_lidos"] for p in r["planos"]] == [580]
+        assert r["completo"] is False and r["pendentes"] == [f"{OUTRO_CNPJ}/2026"] and len(r["falharam"]) == 1 and "HTTP 404" in r["falharam"][0]
+    assert contar(con, "item_do_plano_anual") == 580
+
+
+@pytest.mark.parametrize("codigo, pedidos", [(403, 1), (503, 2), (404, 3)])
+def test_a_recusa_do_robo_e_o_portal_fora_do_ar_param_a_leitura_do_plano_e_o_erro_do_orgao_nao(pedir, codigo, pedidos):
+    """Dois órgãos com o mesmo erro, um depois do outro. O 403 fala do robô, o 503 é o portal, e o 404 é de cada órgão."""
+    portal = PortalQueFalha((codigo, b""), OUTRO_CNPJ, "22222222000191")
+    tres = {**CLIENTE, "cnpjs": [OUTRO_CNPJ, "22222222000191", CNPJ]}
+    r = compras_leitor.ler_plano(pedir, cliente(portal), tres, HOJE, SEM_LIMITE, anos=[2026, 2027])
+    assert portal.orgaos() == tres["cnpjs"][:pedidos]
+    lidos = [CNPJ] if pedidos == 3 else []
+    assert list(dict.fromkeys(p["cnpj"] for p in r["planos"])) == lidos
+    assert r["pendentes"] == [f"{c}/{ano}" for c in tres["cnpjs"] if c not in lidos for ano in (2026, 2027)]
+
+
+def test_a_funcao_levanta_o_erro_do_plano_depois_de_ler_os_outros_orgaos(con, pedir, monkeypatch):
+    portal = PortalQueFalha((404, b""), OUTRO_CNPJ)
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
+    monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente_cfg, pedir: {**cliente_cfg, "cnpjs": [OUTRO_CNPJ, CNPJ]})
+    monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
+    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", prefeitura_sem_pdf_dos_anos_lidos)
+    with pytest.raises(RuntimeError, match=rf"falhou em 2 orgao\(s\) e ano\(s\), e os outros foram lidos: {OUTRO_CNPJ}/2026") as erro:
+        lambda_leitor.handler({"op": "plano.rotina", "modo": "mensal", "hoje": "2026-12-01"})
+    assert contar(con, "item_do_plano_anual") == 580 and lambda_leitor._linhas(erro.value.resultado_da_rodada)[0] == 580
+
+
 def test_a_funcao_do_banco_diz_quando_cada_orgao_foi_conferido(con, pedir):
     assert pedir("plano_anual.conferidos", {"ano": 2026}) == {"conferidos": {}}
     compras_leitor.ler_plano(pedir, cliente(Portal()), CLIENTE, HOJE, SEM_LIMITE, anos=[2026])

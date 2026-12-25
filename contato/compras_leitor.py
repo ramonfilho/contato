@@ -131,12 +131,19 @@ def _plano_como_json(plano: plano_anual.PlanoLido) -> dict:
     return {"id_pca": plano.id_pca, "cnpj_orgao": plano.cnpj_orgao, "ano": plano.ano, "cabecalho": plano.cabecalho, "itens": plano.itens}
 
 
+_RECUSOU_O_ROBO = re.compile(r"HTTP (?:401|403|429|451)\b")
+
+
 def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
               anos: Sequence[int], cnpj: str | None = None, pular_conferidos_no_mes: bool = False) -> dict:
     """`pular_conferidos_no_mes` é a rodada dos dias 2 e 3 (e 2 a 4 de janeiro) da rotina: o órgão que já tem plano conferido no mês
     de `hoje` não vai ao portal de novo (a rodada do dia 1 leu tudo o que coube), e o que ficou pendente é lido agora. O órgão do PDF
-    nunca é pulado, porque a secretaria é gravada na mesma rodada. Órgão sem plano publicado não deixa registro e é lido de novo."""
-    r: dict[str, Any] = {"anos": list(anos), "completo": True, "pendentes": [], "planos": [], "ja_conferidos_no_mes": 0}
+    nunca é pulado, porque a secretaria é gravada na mesma rodada. Órgão sem plano publicado não deixa registro e é lido de novo.
+
+    O órgão cuja leitura falha entra em `falharam`, com o motivo, e os outros são lidos (25/12/2026). Quem nunca foi lido vai primeiro, então o que
+    falhava sempre era o primeiro de toda rodada e deixava todos sem leitura. A recusa do robô para o resto, que fica pendente, e dois órgãos
+    seguidos sem resposta do portal também param, porque aí quem caiu foi ele."""
+    r: dict[str, Any] = {"anos": list(anos), "completo": True, "pendentes": [], "falharam": [], "planos": [], "ja_conferidos_no_mes": 0}
     orgaos = [cnpj] if cnpj else list(cliente["cnpjs"])
     # Quem nunca foi lido ou foi lido há mais tempo vai primeiro: se o tempo acabar, a chamada seguinte (o relógio seguinte ou o
     # mesmo evento mandado à mão) começa por quem ficou para trás, sem guardar estado novo.
@@ -144,15 +151,26 @@ def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, An
     fila = sorted(((o, a) for o in orgaos for a in anos),
                   key=lambda oa: (conferidos[oa[1]].get(oa[0], ""), orgaos.index(oa[0]), oa[1]))
     do_pdf = cliente.get("cnpj_do_pdf")
+    sem_resposta, parou = None, False      # o órgão da leitura anterior, quando o portal não a respondeu
     for orgao, ano in fila:
         if pular_conferidos_no_mes and orgao != do_pdf and conferidos[ano].get(orgao, "").startswith(hoje.strftime("%Y-%m")):
             r["ja_conferidos_no_mes"] += 1
             continue
-        if not prazo.cabe(MARGEM_DO_PLANO_S):
+        if parou or not prazo.cabe(MARGEM_DO_PLANO_S):
             r["completo"] = False
             r["pendentes"].append(f"{orgao}/{ano}")
             continue
-        lidos = plano_anual.ler_plano(cliente_pncp, orgao, ano, hoje)
+        try:
+            lidos = plano_anual.ler_plano(cliente_pncp, orgao, ano, hoje)
+        except (pncp.FonteFora, plano_anual.LeituraIncompleta) as erro:
+            r["completo"] = False
+            r["pendentes"].append(f"{orgao}/{ano}")
+            r["falharam"].append(f"{orgao}/{ano}: {para_o_log(erro)[:200]}")
+            respondeu = isinstance(erro, plano_anual.LeituraIncompleta) or "HTTP 4" in str(erro)      # o problema é deste órgão
+            parou = bool(_RECUSOU_O_ROBO.search(str(erro))) or (not respondeu and sem_resposta not in (None, orgao))
+            sem_resposta = None if respondeu else orgao
+            continue
+        sem_resposta = None
         if not lidos:
             r["planos"].append({"cnpj": orgao, "ano": ano, "id_pca": None, "situacao": "nenhum plano publicado"})
         for plano in lidos:
