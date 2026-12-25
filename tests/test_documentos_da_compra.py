@@ -15,6 +15,7 @@ from carga_mapa import pncp
 from contato import compras_leitor, db, documentos_da_compra, documentos_da_compra_leitor as leitor, plano_anual
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
+from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe, cliente as cliente_do_portal
 
@@ -843,13 +844,9 @@ def test_a_leitura_a_mao_acha_o_termo_que_faltava_sem_baixar_de_novo_o_que_ja_fo
     from contato import leitor_da_noite
     ja_lida(con, 1, ("edital", "segura"))
     ja_lida(con, 2, ("edital", "segura"), ("termo_de_referencia", "segura"))
-    linhas = ["TERMO DE REFERENCIA", "1. DO OBJETO", "Contratacao de auditoria externa para a prefeitura, com relatorio final em portugues.",
-              "2. DA JUSTIFICATIVA", "A prefeitura precisa do parecer de auditor independente sobre as contas do programa.",
-              "3. DO PAGAMENTO", "A prefeitura paga em trinta dias, contados da nota que o fiscal do contrato conferiu.",
-              "4. DA VIGENCIA", "O contrato vale por doze meses, contados da assinatura, e pode ser prorrogado na forma da lei."]
     portal = PortalDeDocumentos()
     portal.lista(1, arquivo(1), com_titulo(2, 16, "TERMO_DE_REFER_NCIA_Aud._CAF_VS.03.pdf"), com_titulo(3, 16, "MOP.rar"))
-    portal.corpo(1, 2, pdf_de_teste("\n".join(linhas), tmp_path / "termo.pdf").read_bytes())
+    portal.corpo(1, 2, pdf_de_teste(mentira.arquivo(mentira.termo("TERMO DE REFERÊNCIA")).replace("canecas", "café"), tmp_path / "termo.pdf").read_bytes())
 
     def noite():
         r = leitor_da_noite.rodar(pedir, CLIENTE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0, com_imagem=False, sem_termo_antes_de=ANTES_DE)

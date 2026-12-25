@@ -37,7 +37,7 @@ from contato.lambdas import EventoInvalido, compras_banco
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, SEM_LIMITE
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, arquivo, chave, compra, sem_espera
-from tests.test_partes_do_documento_da_compra import DO_EDITAL
+from tests import documentos_de_mentira as mentira
 from tests.test_qualidade_do_texto import CID, DE_PONTA_CABECA, TYPE3
 from tests.test_referencia_ao_plano import _zip, pdf_de_paginas
 
@@ -495,7 +495,7 @@ def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, ped
 
 def test_o_texto_que_parou_no_teto_deixa_a_ultima_parte_duvidosa_e_as_outras_seguras(con, pedir, monkeypatch):
     # 24/12/2026: o edital federal que parou no teto do banco entrava com a última parte segura, como se o fim estivesse ali
-    cabe = "EDITAL DE PREGAO ELETRONICO N 10/2026\n" + DO_EDITAL + BOM + "\fANEXO I - TERMO DE REFERENCIA\n" + BOM * 2
+    cabe = mentira.arquivo(mentira.edital("EDITAL DE PREGAO ELETRONICO N 10/2026"), mentira.termo("ANEXO I - TERMO DE REFERENCIA")).replace("canecas", "café")      # o objeto da compra de teste
     for modulo in (documentos_da_compra, depois_do_texto_novo, partes_no_banco):
         monkeypatch.setattr(modulo, "MAXIMO_DO_TEXTO", len(cabe))
     documento(con, 1, 1, 2)

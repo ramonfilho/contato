@@ -159,8 +159,8 @@ def test_zip_guarda_a_pagina_vazia_de_verdade_de_um_pdf_no_meio_e_no_fim(tmp_pat
     no_fim = regra.texto_do_arquivo(_zip(**{"a.pdf": normal, "b.pdf": com_folha_vazia})).texto
     for texto in (no_meio, no_fim):
         assert len(partes.paginas_do_texto(texto)) == n_vazio + n_normal
-        achadas = partes.separar_em_partes(texto)
-        assert any("sem texto legível" in (x.motivo or "") for x in achadas)
+    # no meio, a separação avisa que falta uma página. No fim, a folha em branco não tira texto de ninguém
+    assert any("sem texto legível" in (x.motivo or "") for x in partes.separar_em_partes(no_meio))
 
 
 # ---------- o arquivo misto: páginas de texto e páginas escaneadas no mesmo arquivo (23/12/2026) ----------

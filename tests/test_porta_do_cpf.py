@@ -443,7 +443,7 @@ GRAVAM_CORTADO = {
     ("referencia_ao_plano", "MAXIMO_DA_LINHA"): [("documentos_da_compra.citacoes", "linha"), (PAGINA, "linha")],
     ("documentos_da_compra", "MAXIMO_DO_TEXTO"): "o texto inteiro só sai na segunda leitura da imagem, que está em FORA. A busca mostra um pedaço dele",
     ("leitura_de_imagem", "MAXIMO_DO_TEXTO"): "é o mesmo texto de documentos_da_compra",
-    ("partes_no_banco", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE, ("partes_do_documento_da_compra", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE,
+    ("partes_no_banco", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE, ("bordas_do_documento", "MAXIMO_DO_TITULO"): TITULO_DA_PARTE,
     ("partes_no_banco", "MAXIMO_DO_MOTIVO"): [(PARTES, "motivo")], ("partes_no_banco", "MAXIMO_DO_TEXTO_DA_PARTE"): [(MODELO, "texto"), (PARTES, "texto")],
     ("compra_de_fora", "MAXIMO_DO_OBJETO"): [(BASE, "objeto"), (PAGINA, "objeto")],
     ("compra_de_fora", "200"): [(op, campo) for op in (BASE, PAGINA) for campo in ("orgao", "unidade")],
@@ -458,7 +458,7 @@ GRAVAM_CORTADO = {
     ("documentos_da_compra", "80"): NADA, ("documentos_da_compra", "64"): NADA, ("documentos_da_compra", "60"): NADA, ("partes_no_banco", "MAXIMO_DA_VERSAO"): NADA,
     ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): NADA, ("compra_de_fora", "80"): NADA, ("compra_de_fora", "120"): NADA, ("compra_de_fora", "300"): NADA,
     ("fila_da_leitura_de_imagem", "60"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA,
-    ("partes_do_documento_da_compra", "60"): LIMPO, ("leitura_de_imagem", "300"): LIMPO, ("leitura_de_imagem", "120"): LIMPO,
+    ("leitura_de_imagem", "300"): LIMPO, ("leitura_de_imagem", "120"): LIMPO,
 }
 
 

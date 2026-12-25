@@ -13,7 +13,7 @@ from contato import acesso_do_piloto as acesso
 from contato import correcao_das_partes, db, documentos_da_compra, partes_no_banco
 from contato import partes_do_documento_da_compra as regra
 from contato.lambdas import EventoInvalido, compras_banco
-from tests.test_partes_do_documento_da_compra import DO_TERMO, _edital, _pagina, _texto
+from tests import documentos_de_mentira as d
 
 AGORA = "2026-12-19T10:00:00-03:00"
 CHAVE = "00000000000191-1-000010/2026"
@@ -291,8 +291,8 @@ def test_a_operacao_de_gravar_recusa_o_md5_e_os_campos_fora_do_formato(con, argu
 # A regra nova no que já estava separado (24/12/2026): a leitura diária não mexe no documento cujo texto não mudou, então quem leva a regra
 # nova a ele é a operação refazer, a partir do texto guardado.
 
-COM_CAPA = _texto(_edital("EDITAL 1/2026"), "ANEXO I\nTERMO DE REFERÊNCIA\n(em arquivo separado)", _pagina("ANEXO II – MODELO DE PROPOSTA COMERCIAL"))
-COM_TERMO = _texto(_edital("EDITAL 2/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO))
+COM_CAPA = d.arquivo(d.edital("EDITAL 1/2026"), d.capa("ANEXO I", "TERMO DE REFERÊNCIA", "(em arquivo separado)"), d.proposta())
+COM_TERMO = d.arquivo(d.edital("EDITAL 2/2026"), d.termo())
 
 
 def _pela_regra(texto, versao, **troca):
@@ -419,17 +419,50 @@ def test_refazer_segue_quando_um_documento_da_erro_na_separacao(con, monkeypatch
 
 def test_refazer_leva_a_correcao_conferida_a_olho_ao_documento_da_lista(con, usuario, monkeypatch):
     _como_a_regra_3(con, monkeypatch, (1, COM_TERMO), (2, COM_TERMO))
-    monkeypatch.setattr(correcao_das_partes, "_lista", lambda: {(CHAVE, 1): {"paginas": 2, "motivo": "o texto é de outro objeto", "outro_objeto": "Aquisição de canecas"}})
+    monkeypatch.setattr(correcao_das_partes, "_lista", lambda: {(CHAVE, 1): {"impressao": correcao_das_partes.impressao_do_texto(COM_TERMO), "motivo": "caso inventado", "partes": [
+        {"tipo": "edital", "de": 1, "ate": 6, "titulo": "EDITAL 2/2026"}, {"tipo": "anexo", "de": 7, "ate": 7, "titulo": None, "duvida": "é outro papel"}]}})
     assert partes_no_banco.refazer(con)["mudaram"] == 1
-    assert {(p["sequencial_documento"], p["situacao"]) for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]} == {
-        (1, "separacao duvidosa: o texto é de outro objeto"), (2, "separacao segura")}
+    assert [(p["sequencial_documento"], p["tipo"], p["pagina_final"], p["situacao"]) for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]] == [
+        (1, "edital", 6, "separacao segura"), (1, "anexo", 7, "separacao duvidosa: é outro papel"), (2, "edital", 3, "separacao segura"),
+        (2, "termo_de_referencia", 7, "separacao segura")]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O arquivo que o órgão publicou na compra errada (25/12/2026): quem separa na nuvem não sabe o objeto da compra, e o banco sabe.
+
+def _com_objeto(con, objeto):
+    con.execute("UPDATE compra_publicada_do_orgao SET objeto = %s WHERE chave_origem = %s", (objeto, CHAVE))
+
+
+@pytest.mark.parametrize("objeto, da_compra", [(d.OBJETO, True), ("Serviços de dedetização e desratização das unidades de saúde", False), ("Contratação de empresa especializada", True), (None, True)])
+def test_o_arquivo_que_nao_fala_do_objeto_da_compra_fica_duvidoso_na_leitura_diaria_e_no_refazer(con, monkeypatch, objeto, da_compra):
+    _com_objeto(con, objeto)
+    _com_texto(con, 1, COM_TERMO)
+    documento = {**_pela_regra(COM_TERMO, regra.VERSAO_DA_REGRA), "md5_do_texto": hashlib.md5(COM_TERMO.encode()).hexdigest()}
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[documento])
+    esperado = {("segura", None)} if da_compra else {("duvidosa", "o arquivo parece ser de outra compra: traz 0 das 2 palavras próprias do objeto desta")}
+    assert {(l["separacao"], l["motivo"]) for l in _linhas(con, 1)} == esperado
+    # a regra velha não conferia o objeto, e o refazer confere
+    _com_objeto(con, None)
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO))
+    assert {l["separacao"] for l in _linhas(con, 1)} == {"segura"}
+    _com_objeto(con, objeto)
+    partes_no_banco.refazer(con)
+    assert {(l["separacao"], l["motivo"]) for l in _linhas(con, 1)} == esperado
+
+
+def test_o_contrato_de_fora_nao_e_comparado_com_o_objeto(con):
+    _com_objeto(con, "Serviços de dedetização e desratização das unidades de saúde")
+    _com_texto(con, 1, COM_TERMO)
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1, partes=[_parte("contrato", 1, 7, titulo="CONTRATO 5/2026")])])
+    assert [l["separacao"] for l in _linhas(con, 1)] == ["segura"]
 
 
 # ---------------------------------------------------------------------------------------------------------
 # A compra com o mesmo documento publicado mais de uma vez (24/12/2026): 17 compras da base têm mais de um termo seguro.
 
-INTEIRO = _pagina("TERMO DE REFERÊNCIA", DO_TERMO)
-SO_UM_PEDACO = _pagina("TERMO DE REFERÊNCIA", "9. HABILITAÇÃO", "Leia-se: o prazo passa a ser de dez dias.")
+INTEIRO = d.arquivo(d.termo())
+SO_UM_PEDACO = f"{d.CAB}\nTERMO DE REFERÊNCIA\n9. HABILITAÇÃO\nLeia-se: o prazo passa a ser de dez dias.\n{d.enche()}"
 
 
 @pytest.mark.parametrize("primeiro, segundo, vale", [(INTEIRO, INTEIRO, 2), (INTEIRO, SO_UM_PEDACO, 1), (SO_UM_PEDACO, INTEIRO, 2), (SO_UM_PEDACO, SO_UM_PEDACO, 2)])

@@ -18,6 +18,7 @@ from contato import base_de_leitura, db
 from contato import busca_fora_de_contagem as busca
 from contato import documentos_da_compra_leitor as leitor
 from contato.lambdas import EventoInvalido, compras_banco
+from tests import documentos_de_mentira as mentira
 from tests.test_base_de_leitura import MUNICIPIO, PM, TR, ETP, _compra_com_partes, _parte, _texto
 
 OUTRO = "18602011000107"          # Patos de Minas, fora da lista do cliente
@@ -84,19 +85,16 @@ class Portal:
         return 200, self.corpos[chave], False
 
 
-# A folha com menos de 300 letras é folha de rosto para a separação das partes, e o termo de verdade nunca é tão curto.
-RESTO_DO_DOCUMENTO = ("\n3. DA EXECUCAO\nO contratado comeca em dez dias depois da ordem de servico e entrega o relatorio de cada mes ao fiscal."
-                      "\n4. DO PAGAMENTO\nO orgao paga em trinta dias, contados da nota conferida pelo fiscal do contrato.")
+# A separação reconhece o termo e o estudo pelos assuntos, e por isso o texto de mentira tem de tratar deles
+O_TERMO, O_ESTUDO, O_EDITAL = mentira.arquivo(mentira.termo("TERMO DE REFERÊNCIA")), mentira.arquivo(mentira.estudo()), mentira.arquivo(mentira.edital())
 
 
 def texto_tr(assunto: str) -> str:
-    return (f"TERMO DE REFERÊNCIA\n1. DO OBJETO\nContratação de {assunto} para o municipio.\f2. DA JUSTIFICATIVA\n{assunto} com justificativa de "
-            f"necessidade e prazo.{RESTO_DO_DOCUMENTO}")
+    return O_TERMO.replace("canecas de louça esmaltada", assunto)
 
 
 def texto_etp(assunto: str) -> str:
-    return (f"ESTUDO TÉCNICO PRELIMINAR\n1. NECESSIDADE\nContratação de {assunto} para o orgao.\f2. LEVANTAMENTO\n{assunto} com levantamento de "
-            f"mercado.{RESTO_DO_DOCUMENTO}")
+    return O_ESTUDO.replace("canecas de louça esmaltada", assunto)
 
 
 def montar(con, portal: Portal, **extra) -> busca.Contexto:

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 from contato.assuntos_do_documento import (ANEXO, ATA_DE_REGISTRO_DE_PRECOS, COM_ASSUNTOS, EDITAL, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, TERMO_DE_REFERENCIA,
                                            dobra)
+from contato.porta_do_cpf import corta_sem_cpf
 
 Secao = tuple[int, ...]           # "4.1.2" vira (4, 1, 2)
 
@@ -34,7 +35,7 @@ LETRAS_DO_ALTO_DA_PRIMEIRA = 600  # na primeira página do arquivo o título vem
 LETRAS_DA_FOLHA_DE_ROSTO = 300
 LETRAS_DO_TIMBRE = 160
 FRACAO_DO_TIMBRE = 0.25
-LETRAS_DO_TITULO = 160
+MAXIMO_DO_TITULO = 160
 FRACAO_DE_MAIUSCULAS = 0.7
 MAIOR_SECAO = 40                  # "44 PROCESSO DE DISPENSA" não é a seção 44
 
@@ -385,7 +386,7 @@ def _linhas_de_anexo(leitura: Leitura) -> dict[int, tuple[re.Match[str], int]]:
         usa = 1
         if _ANEXO_PARTIDO.match(dobrada) and k + 1 < leitura.fim[leitura.pagina_de[k]]:
             dobrada, usa = f"{dobrada} {leitura.dobradas[k + 1]}", 2
-        casou = _ANEXO.match(dobrada[:220])
+        casou = _ANEXO.match(dobrada)
         if casou:
             achadas[k] = (casou, usa)
     return achadas
@@ -443,7 +444,7 @@ def _nome_nas_linhas_de_baixo(leitura: Leitura, k: int, usa: int) -> tuple[str |
     for i, q in enumerate(perto):
         if leitura.secoes[q]:
             break
-        titulo += " " + leitura.linhas[q][:120]
+        titulo += " " + leitura.linhas[q]
         tipo = _tipo_do_nome(leitura.dobradas[q]) or (_tipo_do_nome(" ".join(leitura.dobradas[z] for z in perto[i:i + 2])) if i + 1 < len(perto) else None)
         if tipo:
             return tipo, titulo
@@ -490,7 +491,7 @@ def _titulos_de_anexo(leitura: Leitura, achadas: dict[int, tuple[re.Match[str], 
         if leitura.numeracao_continua(onde):
             forca = forca - 2 if forca >= 5 and leitura.no_alto(onde) else 0.0
         if forca > 0:
-            titulos[onde] = Borda(leitura.pagina_de[onde], onde, forca, tipo or ANEXO, titulo[:LETRAS_DO_TITULO], "anexo", leitura.no_alto(onde), numeral=casou["num"], dono=dono)
+            titulos[onde] = Borda(leitura.pagina_de[onde], onde, forca, tipo or ANEXO, corta_sem_cpf(titulo, MAXIMO_DO_TITULO), "anexo", leitura.no_alto(onde), numeral=casou["num"], dono=dono)
     return titulos
 
 
@@ -503,8 +504,8 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
     if na_pagina < 2 and _NOME_DE_ARQUIVO.match(linha):
         nome = re.sub(r"[\W_]+", " ", dobrada)
         tipo = ESTUDO_TECNICO if re.search(r"\betp\b|estudo tecnico", nome) else TERMO_DE_REFERENCIA if re.search(r"\btr\b|termo de referencia|projeto basico", nome) else ANEXO
-        return Borda(pagina, k, 6.0, tipo, linha[:LETRAS_DO_TITULO], "arquivo", leitura.no_alto(k))
-    tipo = _tipo_do_nome(dobrada) if len(linha) <= LETRAS_DO_TITULO or linha.isupper() else None
+        return Borda(pagina, k, 6.0, tipo, corta_sem_cpf(linha, MAXIMO_DO_TITULO), "arquivo", leitura.no_alto(k))
+    tipo = _tipo_do_nome(dobrada) if len(linha) <= MAXIMO_DO_TITULO or linha.isupper() else None
     colado = depois_do_timbre = False
     if tipo is None and na_pagina < 6 and len(linha) <= 200:
         casou = next((c for c in (padrao.match(linha) for padrao in _TITULO_COLADO) if c), None)
@@ -517,7 +518,7 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
         return Borda(pagina, k, 3.0, ANEXO, linha, "destinatário", True)
     if tipo is None or linha.endswith((",", ";")):
         return None
-    maiusculas = fracao_de_maiusculas(linha[:100])
+    maiusculas = fracao_de_maiusculas(linha)
     if not (maiusculas >= 0.75 or colado or len(linha.split()) <= 12 and linha[:1].isupper() and not linha.endswith(".")):
         return None
     anterior, na_mesma_pagina = leitura.linha_anterior(k)
@@ -541,7 +542,7 @@ def _titulo_de_nome(leitura: Leitura, k: int, titulos_de_anexo: dict[int, Borda]
     antes = leitura.inicio.get(pagina - 1)
     if forca and no_alto and antes is not None and any(_sem_numeros(l) == _sem_numeros(linha) for l in leitura.linhas[antes:min(leitura.fim[pagina - 1], antes + 9)]):
         forca = 0.0 if continua else min(forca, 2.0)       # o mesmo título está no alto da página anterior: é o cabeçalho do documento aberto
-    return Borda(pagina, k, forca, tipo, linha[:LETRAS_DO_TITULO], "logotipo" if colado else "nome", leitura.no_alto(k)) if forca > 0 else None
+    return Borda(pagina, k, forca, tipo, corta_sem_cpf(linha, MAXIMO_DO_TITULO), "logotipo" if colado else "nome", leitura.no_alto(k)) if forca > 0 else None
 
 
 def _volta_ao_1(leitura: Leitura, k: int) -> Borda | None:
@@ -566,7 +567,7 @@ def _volta_ao_1(leitura: Leitura, k: int) -> Borda | None:
     else:
         return None
     no_alto = leitura.no_alto(k)
-    return Borda(leitura.pagina_de[k], k, forca + (1.0 if no_alto else 0.0), None, linha[:LETRAS_DO_TITULO], "numeração", no_alto, na_secao_1=True)
+    return Borda(leitura.pagina_de[k], k, forca + (1.0 if no_alto else 0.0), None, corta_sem_cpf(linha, MAXIMO_DO_TITULO), "numeração", no_alto, na_secao_1=True)
 
 
 # ---------- as bordas do arquivo
@@ -595,7 +596,7 @@ def _altos_de_pagina(leitura: Leitura, bordas: dict[int, Borda]) -> None:
             ja_ha.forca += forca
             ja_ha.recontagem = ja_ha.recontagem or recontagem
         elif inicio not in bordas or forca > bordas[inicio].forca:
-            bordas[inicio] = Borda(pagina, inicio, forca, None, linha[:LETRAS_DO_TITULO] if titulo else None, recontagem=recontagem)
+            bordas[inicio] = Borda(pagina, inicio, forca, None, corta_sem_cpf(linha, MAXIMO_DO_TITULO) if titulo else None, recontagem=recontagem)
         else:
             bordas[inicio].no_alto = True
 

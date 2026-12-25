@@ -275,31 +275,32 @@ def _acaba_antes(leitura: Leitura, parte: Parte) -> str | None:
     return f"o arquivo publicado acaba na página {numero} de {total}"
 
 
-def _duvida(paginas: list[str], leitura: Leitura, bordas: list[Borda], trecho: _Trecho, parte: Parte, letras: list[int]) -> str | None:
-    """Por que a parte não pode ser dada como segura, ou None."""
+def _duvidas(paginas: list[str], leitura: Leitura, bordas: list[Borda], trecho: _Trecho, parte: Parte, letras: list[int]) -> list[str]:
+    """Por que a parte não pode ser dada como segura. Lista vazia é a parte segura."""
     borda, tipo = bordas[trecho.de], trecho.tipo
     if tipo == NAO_IDENTIFICADA:
         ilegiveis = [n for n in range(parte.pagina_inicial, parte.pagina_final + 1) if _pagina_sem_texto(paginas[n - 1])]
-        return _sem_texto(ilegiveis) if ilegiveis else "nem o título nem os assuntos dizem que documento é"
-    titulo_diz = borda.tipo == tipo
+        return ["nem o título nem os assuntos dizem que documento é", *([_sem_texto(ilegiveis)] if ilegiveis else [])]
+    titulo_diz, duvidas = borda.tipo == tipo, []
     if tipo in PRINCIPAIS:
         # as letras do documento até o primeiro anexo dele
         anexo = next((q for q in range(trecho.de + 1, trecho.ate) if bordas[q].sinal == "anexo" and bordas[q].forca >= 5 and bordas[q].tipo != tipo), trecho.ate)
         corpo = sum(letras[trecho.de:anexo])
         if corpo < MINIMO_DE_LETRAS:
-            return f"a parte é só a folha de rosto ou um texto curto demais: tem {corpo} letras"
+            duvidas.append(f"a parte é só a folha de rosto ou um texto curto demais: tem {corpo} letras")
         if tipo == EDITAL and not fala_de_si_como_edital(trecho.assuntos):
-            return "o texto não fala de si como edital: pode ser errata, ratificação, ata da sessão ou outro documento que cita o número da compra"
+            duvidas.append("o texto não fala de si como edital: pode ser errata, ratificação, ata da sessão ou outro documento que cita o número da compra")
     elif tipo != ANEXO and trecho.letras <= LETRAS_DA_FOLHA_DE_ROSTO:
-        return f"a parte é só a folha de rosto: tem {trecho.letras} letras"
+        duvidas.append(f"a parte é só a folha de rosto: tem {trecho.letras} letras")
     if tipo in MINIMO_DE_ASSUNTOS and not (titulo_diz and tipo != EDITAL and borda.forca >= 3):
         proprios = quantos_proprios(trecho.assuntos, tipo)
         if proprios < MINIMO_DE_ASSUNTOS[tipo] - (1 if titulo_diz else 0):
-            return f"o texto trata de {proprios} dos assuntos de um documento deste tipo ({_NOMES[tipo]}), e isso é pouco"
+            duvidas.append(f"o texto trata de {proprios} dos assuntos de um documento deste tipo ({_NOMES[tipo]}), e isso é pouco")
     faltam = _paginas_que_faltam_no_corpo(paginas, leitura, parte)
     if faltam:
-        return _sem_texto(faltam)
-    return _acaba_antes(leitura, parte) if tipo in PRINCIPAIS else None
+        duvidas.append(_sem_texto(faltam))
+    pela_metade = _acaba_antes(leitura, parte) if tipo in PRINCIPAIS else None
+    return duvidas + ([pela_metade] if pela_metade else [])
 
 
 def _sem_texto(paginas: list[int]) -> str:
@@ -350,10 +351,10 @@ def separar_em_partes(texto: str, *, cortado: bool = False) -> list[Parte]:
             trecho.tipo = NAO_IDENTIFICADA     # sem título, o que não é edital, termo, estudo, contrato nem ata pode ser qualquer papel do processo
         parte = Parte(trecho.tipo, inicial, len(paginas) if seguinte is None else seguinte.pagina + 1 if divide else max(inicial, seguinte.pagina), borda.titulo, SEGURA, None,
                       comeca_em, leitura.lugares[seguinte.linha] if divide else None)
-        motivo = _duvida(paginas, leitura, bordas, trecho, parte, letras)
-        if motivo is None and cortado and seguinte is None:
-            motivo = "o texto do arquivo foi cortado no teto do banco, e o fim desta parte ficou de fora"
-        partes.append(parte if motivo is None else replace(parte, separacao=DUVIDOSA, motivo=motivo))
+        duvidas = _duvidas(paginas, leitura, bordas, trecho, parte, letras)
+        if cortado and seguinte is None:
+            duvidas.append("o texto do arquivo foi cortado no teto do banco, e o fim desta parte ficou de fora")
+        partes.append(replace(parte, separacao=DUVIDOSA, motivo="; ".join(duvidas)) if duvidas else parte)
     return _marca_as_copias(partes, texto)
 
 
@@ -368,7 +369,7 @@ def esta_inteiro(tipo: str, texto: str) -> bool:
 def de_outra_compra(objeto: str | None, texto: str) -> str | None:
     """O motivo da dúvida quando o arquivo não fala do objeto da compra, ou None. Ele fala quando um trecho curto traz mais de um terço das palavras raras do objeto. Sem
     objeto, ou com um objeto só de palavras comuns, não há o que conferir."""
-    juntas, raras = objeto_no_arquivo(objeto, texto)
+    juntas, raras = objeto_no_arquivo(objeto, texto) if len(texto) >= MINIMO_DE_LETRAS else (0, 0)      # o arquivo curto pode não dizer o objeto
     if not raras or juntas * 3 > raras:
         return None
     return f"o arquivo parece ser de outra compra: traz {juntas} das {raras} palavras próprias do objeto desta"
