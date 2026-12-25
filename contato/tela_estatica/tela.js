@@ -60,7 +60,7 @@
   var pedido = $('form[data-pedido]');
   if (pedido) {
     // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
-    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffb\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
     var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
     var fila = [], correndo = 0, voltando = 0, querAbrir = false, liberado = 0, esperada = null, estado = $('[data-estado]', pedido);
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };

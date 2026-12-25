@@ -7,6 +7,7 @@ Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pul
 from __future__ import annotations
 
 import re
+import unicodedata
 from urllib.parse import parse_qs
 
 import pytest
@@ -14,7 +15,7 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
-from tests.test_telas_sem_corte_no_navegador import Telas, con  # noqa: F401 - as fixtures das telas
+from tests.test_telas_sem_corte_no_navegador import CHAVE, Telas, con  # noqa: F401 - as fixtures das telas
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -221,6 +222,53 @@ def test_o_primeiro_clique_depois_da_troca_vale_e_o_texto_novo_larga_a_troca_vel
     t.pg.press("#t_1", "Tab")
     playwright.expect(t.item(1)).to_have_value("material:2")
     assert t.pg.input_value("#b_1") == "" and t.consultas[-1] == "filtro novo"
+
+
+SEM_TINTA = """(codigos) => {
+  const lado = 40, colunas = 100, c = document.createElement('canvas');
+  c.width = lado * colunas; c.height = lado * Math.ceil(codigos.length / colunas);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.font = '20px sans-serif'; x.textBaseline = 'middle';
+  codigos.forEach((k, i) => { const a = (i % colunas) * lado, b = Math.floor(i / colunas) * lado;
+    x.save(); x.beginPath(); x.rect(a, b, lado, lado); x.clip(); x.fillText(String.fromCodePoint(k), a + 12, b + lado / 2); x.restore(); });
+  const pontos = x.getImageData(0, 0, c.width, c.height).data, tinta = new Uint8Array(codigos.length);
+  for (let p = 3; p < pontos.length; p += 4) if (pontos[p]) { const q = (p - 3) / 4;
+    tinta[Math.floor(Math.floor(q / c.width) / lado) * colunas + Math.floor((q % c.width) / lado)] = 1; }
+  return codigos.filter((_, i) => !tinta[i]); }"""
+
+
+def test_todo_caractere_que_nao_deixa_tinta_na_tela_e_limpo(tela_do_pedido, con):  # noqa: F811
+    """O navegador desenha cada caractere que existe, um por um. O que não pinta nenhum ponto tem de sair na limpeza, sem lista escrita à mão."""
+    t = tela_do_pedido
+    codigos = [i for i in range(0x110000) if unicodedata.category(chr(i)) not in ("Cs", "Co", "Cn")]
+    sem_tinta = [k for i in range(0, len(codigos), 5000) for k in t.pg.evaluate(SEM_TINTA, codigos[i:i + 5000])]
+    assert len(sem_tinta) > 300 and {0x2800, 0xFFFC, 0x200B, 0xFEFF, 0xA0} <= set(sem_tinta) and ord("1") not in sem_tinta
+    assert [hex(k) for k in sem_tinta if tela.limpo(f"16{chr(k)}") != "16"] == []
+    for n, marca in enumerate("\u2800\ufffc", 1):
+        t.escrever(n, "bola futsal", f"16{marca}")
+        playwright.expect(t.item(n)).to_be_visible()
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido").fetchall()] == [16, 16]
+
+
+def test_o_email_com_marca_invisivel_passa_do_navegador_na_entrada_e_no_cadastro(navegador, con):  # noqa: F811
+    t = Telas(navegador, con, "central", (1366, 768))
+    cookie, t.cookie = t.cookie, ""
+    for marca in "\ufeff\u200b\u00a0\u202a\u2800\ufffc":
+        t.abrir("/entrar")
+        t.pg.fill("#email", f"{marca}central@teste.invalid{marca}")
+        t.pg.fill("#senha", CHAVE)
+        t.pg.click("button[type=submit]")
+        playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    t.cookie = cookie
+    t.abrir("/usuarios")
+    for campo, valor in (("u-nome", "Novo"), ("u-email", "\ufeffnovo@teste.invalid\ufffc"), ("u-senha", CHAVE), ("u-senha2", CHAVE)):
+        t.pg.fill(f"#{campo}", valor)
+    t.pg.select_option("#u-secretaria", "saude")
+    t.pg.click("text=Cadastrar usuário")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert con.execute("SELECT count(*) AS n FROM usuario WHERE email = 'novo@teste.invalid'").fetchone()["n"] == 1
 
 
 @pytest.mark.parametrize("largura", [390, 320])
