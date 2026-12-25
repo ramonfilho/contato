@@ -1,18 +1,18 @@
 """A gravação do plano anual e das compras de um órgão no banco do piloto de compras, 18/12/2026.
 
 Entrada: uma conexão aberta no banco do piloto (db.Conexao) com a migração 0003 de contato/migracoes_compras/ aplicada, e os
-resultados dos leitores (contato/plano_anual.py e contato/compras_do_orgao.py).
+resultados do leitor do plano anual (contato/plano_anual.py) e da cópia das compras (contato/compras_da_copia.py).
 O que acontece:
 1- plano: cada plano lido é comparado com os itens que o banco já tem para o mesmo idPcaPncp. Item que não existia
    entra e vira uma linha "novo" em mudanca_do_plano_anual. Item cujo conteúdo mudou (descrição, quantidade, valores,
    unidade requisitante, data desejada, classe) é atualizado e vira "alterado", com o antes e o depois em JSON. Item que
    o portal não traz mais ganha retirado_em e vira "retirado". Quando só a hora de atualização do portal mudou, a linha
    é atualizada sem histórico. A leitura repetida sem mudança grava 0 linhas e devolve sem_mudanca.
-2- compras: cada compra entra pela chave número de controle, e repetir a leitura troca os campos pelos novos sem duplicar.
-3- toda leitura grava uma linha em leitura_do_portal_por_orgao com o total que o portal disse ter e o total que o banco
-   tem depois (o plano conta itens do plano, a compra conta compras da modalidade no período).
-Tudo roda dentro de db.escrever, uma transação por plano e por modalidade.
-Saída: ResultadoDoPlano e ResultadoDasCompras, com as contagens.
+2- compras: cada compra entra pela chave número de controle, e só a linha nova ou mudada é escrita.
+3- toda leitura do plano grava uma linha em leitura_do_portal_por_orgao com o total de itens que o portal disse ter e o total
+   que o banco tem depois.
+Tudo roda dentro de db.escrever, uma transação por plano e por pedido da cópia.
+Saída: ResultadoDoPlano e, nas compras, um dicionário com as contagens.
 
 Esta peça não abre o banco. As tabelas nascem na migração 0003 do banco do piloto, e a função do banco do piloto
 (contato/lambdas/compras_banco.py) abre a conexão que estas funções recebem.
@@ -21,10 +21,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from contato import db, orgaos_do_cliente
-from contato.compras_do_orgao import CompraLida
 from contato.plano_anual import PlanoLido
 
 # O que, num item, conta como mudança. A hora de atualização do portal e a de inclusão ficam de fora.
@@ -53,16 +52,6 @@ class ResultadoDoPlano:
     @property
     def sem_mudanca(self) -> bool:
         return not (self.novos or self.alterados or self.retirados or self.completados)
-
-
-@dataclass
-class ResultadoDasCompras:
-    cnpj_orgao: str
-    por_modalidade: dict[int, tuple[int, int]] = field(default_factory=dict)  # modalidade: (total na fonte, no banco)
-
-    @property
-    def total_no_banco(self) -> int:
-        return sum(banco for _, banco in self.por_modalidade.values())
 
 
 def agora_iso() -> str:
@@ -145,34 +134,7 @@ def _gravar_item(con, plano: PlanoLido, item: dict, agora: str) -> None:
         f"ON CONFLICT (id_pca, numero_item) DO UPDATE SET {atualiza}", valores)
 
 
-def gravar_compras(con: db.Conexao, cnpj: str, inicio: dt.date, fim: dt.date, lidas: list[CompraLida],
-                   agora: str | None = None) -> ResultadoDasCompras:
-    """Grava as compras de um órgão e a conferência de cada modalidade contra o total que o portal informou."""
-    agora = agora or agora_iso()
-    resultado = ResultadoDasCompras(cnpj)
-    colunas = (*COLUNAS_COMPRA, "lido_em", "atualizado_em")
-    atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_COMPRA[1:], "atualizado_em"))
-    for lida in lidas:
-        with db.escrever(con):
-            for linha in lida.linhas:
-                con.execute(
-                    f"INSERT INTO compra_publicada_do_orgao ({', '.join(colunas)}) VALUES ({', '.join(['%s'] * len(colunas))}) "
-                    f"ON CONFLICT (chave_origem) DO UPDATE SET {atualiza}",
-                    (*(linha[c] for c in COLUNAS_COMPRA), agora, agora))
-            no_banco = con.execute(
-                "SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = %s AND modalidade = %s "
-                "AND substr(publicada_em, 1, 10) BETWEEN %s AND %s",
-                (cnpj, lida.modalidade, inicio.isoformat(), fim.isoformat())).fetchone()[0]
-            con.execute(
-                "INSERT INTO leitura_do_portal_por_orgao (tipo, cnpj_orgao, ano, recorte, total_na_fonte, total_gravado, lido_em) "
-                "VALUES ('compra', %s, %s, %s, %s, %s, %s) ON CONFLICT (tipo, cnpj_orgao, ano, recorte) DO UPDATE SET "
-                "total_na_fonte = EXCLUDED.total_na_fonte, total_gravado = EXCLUDED.total_gravado, lido_em = EXCLUDED.lido_em",
-                (cnpj, inicio.year, str(lida.modalidade), lida.total_na_fonte, no_banco, agora))
-        resultado.por_modalidade[lida.modalidade] = (lida.total_na_fonte, no_banco)
-    return resultado
-
-
-# ---------- a leitura por páginas, que a função dos leitores (fora da rede privada) manda pela função do banco ----------
+# ---------- o que a função dos leitores (fora da rede privada) manda pela função do banco ----------
 
 def plano_de_dicionario(dados: dict) -> PlanoLido:
     """O PlanoLido que a função dos leitores mandou como JSON (id_pca, cnpj_orgao, ano, cabecalho e itens). Campo que falta é recusado."""
@@ -199,86 +161,6 @@ def plano_conferido_por_orgao(con: db.Conexao, ano: int) -> dict[str, str]:
         (ano,)).fetchall()}
 
 
-def estado_das_compras(con: db.Conexao, cnpj: str, ano: int, ciclo: str) -> dict[int, dict]:
-    """Onde a leitura das compras de um órgão e de um ano parou, por modalidade, só no ciclo pedido (o dia em que ela começou)."""
-    linhas = con.execute(
-        "SELECT modalidade, proxima_pagina, recebidos, total_na_fonte, concluida_em FROM progresso_da_leitura_de_compras "
-        "WHERE cnpj_orgao = %s AND ano = %s AND ciclo = %s", (cnpj, ano, ciclo)).fetchall()
-    return {int(l["modalidade"]): {"proxima_pagina": int(l["proxima_pagina"]), "recebidos": int(l["recebidos"]),
-                                    "total_na_fonte": int(l["total_na_fonte"]), "concluida": l["concluida_em"] is not None}
-            for l in linhas}
-
-
-def gravar_pagina_de_compras(con: db.Conexao, *, cnpj: str, inicio: dt.date, fim: dt.date, ciclo: str, modalidade: int,
-                             pagina: int, total_paginas: int, total_na_fonte: int, recebidos_ate_aqui: int,
-                             linhas: list[dict], agora: str | None = None, cnpjs: list[str] | None = None,
-                             de_fora: list[dict] | None = None) -> dict:
-    """Grava as compras de uma página e anota a página seguinte. Só escreve a linha que é nova ou mudou, então repetir a
-    página não muda nada. Na última página confere o total que o portal disse ter e fecha a modalidade.
-
-    `cnpj` é o escopo da leitura: o CNPJ de um órgão ou, na leitura do município inteiro (18/12/2026), a chave "ibge:<código>".
-    Nesse segundo caso `cnpjs` traz os órgãos do cliente: o no_banco conta só as compras deles, e o total_na_fonte, que é o do
-    município inteiro (inclui órgão estadual e federal com unidade na cidade), fica maior que o gravado por construção.
-
-    `de_fora` (18/12/2026) são as compras da mesma página que são de órgão fora da lista do cliente. Elas vão para
-    compra_de_orgao_fora_da_lista na mesma transação do progresso, e é daí que a rotina da noite acha o órgão que faltava
-    (contato/orgaos_do_cliente.py)."""
-    agora = agora or agora_iso()
-    ano = inicio.year
-    with db.escrever(con):
-        if de_fora:
-            orgaos_do_cliente.registrar_compras_de_fora(con, de_fora, ciclo)
-        existentes = {
-            l["chave_origem"]: {c: l[c] for c in COLUNAS_COMPRA}
-            for l in con.execute(
-                f"SELECT {', '.join(COLUNAS_COMPRA)} FROM compra_publicada_do_orgao WHERE chave_origem = ANY(%s)",
-                ([l["chave_origem"] for l in linhas],)).fetchall()
-        }
-        novas = mudadas = 0
-        colunas = (*COLUNAS_COMPRA, "lido_em", "atualizado_em")
-        atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_COMPRA[1:], "atualizado_em"))
-        for linha in linhas:
-            antes = existentes.get(linha["chave_origem"])
-            if antes is not None and all(antes[c] == linha[c] for c in COLUNAS_COMPRA):
-                continue
-            novas += antes is None
-            mudadas += antes is not None
-            con.execute(
-                f"INSERT INTO compra_publicada_do_orgao ({', '.join(colunas)}) VALUES ({', '.join(['%s'] * len(colunas))}) "
-                f"ON CONFLICT (chave_origem) DO UPDATE SET {atualiza}", (*(linha[c] for c in COLUNAS_COMPRA), agora, agora))
-        ultima = pagina >= total_paginas
-        conferiu = recebidos_ate_aqui == total_na_fonte
-        resposta = {"modalidade": modalidade, "pagina": pagina, "novas": novas, "mudadas": mudadas,
-                    "iguais": len(linhas) - novas - mudadas, "concluida": False, "conferiu": True}
-        if not ultima:
-            proxima, recebidos, concluida_em = pagina + 1, recebidos_ate_aqui, None
-        elif conferiu:
-            proxima, recebidos, concluida_em = pagina + 1, recebidos_ate_aqui, agora
-            no_banco = con.execute(
-                "SELECT count(*) FROM compra_publicada_do_orgao WHERE cnpj_orgao = ANY(%s) AND modalidade = %s "
-                "AND substr(publicada_em, 1, 10) BETWEEN %s AND %s",
-                (cnpjs if cnpjs is not None else [cnpj], modalidade, inicio.isoformat(), fim.isoformat())).fetchone()[0]
-            con.execute(
-                "INSERT INTO leitura_do_portal_por_orgao (tipo, cnpj_orgao, ano, recorte, total_na_fonte, total_gravado, lido_em) "
-                "VALUES ('compra', %s, %s, %s, %s, %s, %s) ON CONFLICT (tipo, cnpj_orgao, ano, recorte) DO UPDATE SET "
-                "total_na_fonte = EXCLUDED.total_na_fonte, total_gravado = EXCLUDED.total_gravado, lido_em = EXCLUDED.lido_em "
-                "WHERE (leitura_do_portal_por_orgao.total_na_fonte, leitura_do_portal_por_orgao.total_gravado) "
-                "IS DISTINCT FROM (EXCLUDED.total_na_fonte, EXCLUDED.total_gravado)",
-                (cnpj, ano, str(modalidade), total_na_fonte, no_banco, agora))
-            resposta.update(concluida=True, total_na_fonte=total_na_fonte, no_banco=int(no_banco))
-        else:  # o portal disse ter outro número: a modalidade recomeça da página 1 na próxima chamada
-            proxima, recebidos, concluida_em = 1, 0, None
-            resposta.update(conferiu=False, total_na_fonte=total_na_fonte, recebidos=recebidos_ate_aqui)
-        con.execute(
-            "INSERT INTO progresso_da_leitura_de_compras (cnpj_orgao, ano, modalidade, ciclo, proxima_pagina, recebidos, "
-            "total_na_fonte, concluida_em, atualizada_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-            "ON CONFLICT (cnpj_orgao, ano, modalidade) DO UPDATE SET ciclo = EXCLUDED.ciclo, proxima_pagina = EXCLUDED.proxima_pagina, "
-            "recebidos = EXCLUDED.recebidos, total_na_fonte = EXCLUDED.total_na_fonte, concluida_em = EXCLUDED.concluida_em, "
-            "atualizada_em = EXCLUDED.atualizada_em",
-            (cnpj, ano, modalidade, ciclo, proxima, recebidos, total_na_fonte, concluida_em, agora))
-    return resposta
-
-
 # O número que o órgão deu à compra e a hora de atualização no portal: a lista da captação só os guarda desde a migração 0030 dela.
 # Quando a captação manda um dos dois vazio, a gravação mantém o que o piloto já tinha (a cópia nunca apaga dado).
 CAMPOS_QUE_A_CAPTACAO_PODE_NAO_TER = ("numero_da_compra", "atualizada_no_portal_em")
@@ -288,8 +170,7 @@ def gravar_compras_da_lista(con: db.Conexao, linhas: list[dict], *, de_fora: lis
                             agora: str | None = None) -> dict:
     """Grava as compras que a cópia noturna trouxe da lista da captação (item 0.1.14), numa transação só, e as compras de órgão
     fora da lista (compra_de_orgao_fora_da_lista). Só escreve a linha que é nova ou mudou, então repetir o pedido grava 0, e nada é
-    apagado. Escreve as mesmas colunas que gravar_pagina_de_compras (COLUNAS_COMPRA). Não mexe em progresso_da_leitura_de_compras
-    nem em leitura_do_portal_por_orgao, que são o estado do leitor do portal e não existem para a cópia."""
+    apagado. Escreve as colunas de COLUNAS_COMPRA. Não mexe em leitura_do_portal_por_orgao, que é a conta do leitor do plano."""
     agora = agora or agora_iso()
     with db.escrever(con):
         fora = orgaos_do_cliente.registrar_compras_de_fora(con, de_fora, ciclo) if de_fora else 0

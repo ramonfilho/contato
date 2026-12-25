@@ -58,19 +58,20 @@ class Pagina:
 
 
 def montar_url(rota: str, dia: str, modalidade: int, pagina: int, uf: str | None = None,
-               tamanho: int | None = None) -> str:
-    """O endereço da consulta. O dia entra como início e fim, e a UF só entra quando a carga não é o Brasil inteiro.
+               tamanho: int | None = None, ate: str | None = None) -> str:
+    """O endereço da consulta. O dia entra como início e fim, e a UF só entra quando a carga não é o Brasil inteiro. Com ate, o
+    fim é outro dia, e a lista dos dias vem junta, em ordem de hora.
 
     Na rota contratos a modalidade e a UF não entram, porque a lista de contratos do PNCP não tem esses dois filtros."""
     if rota not in CAMPO_HORA:
         raise ValueError(f"rota desconhecida: {rota}")
     if rota == ROTA_CONTRATOS:
         return BASE_CONTRATOS + "?" + urllib.parse.urlencode(
-            {"dataInicial": dia, "dataFinal": dia, "pagina": pagina, "tamanhoPagina": tamanho or TAMANHO_PAGINA_CONTRATOS})
+            {"dataInicial": dia, "dataFinal": ate or dia, "pagina": pagina, "tamanhoPagina": tamanho or TAMANHO_PAGINA_CONTRATOS})
     tamanho = tamanho or TAMANHO_PAGINA
     parametros: dict[str, str | int] = {
         "dataInicial": dia,
-        "dataFinal": dia,
+        "dataFinal": ate or dia,
         "codigoModalidadeContratacao": modalidade,
         "pagina": pagina,
         "tamanhoPagina": tamanho,
@@ -90,25 +91,6 @@ def montar_url_pca(cnpj: str, inicio: str, fim: str, pagina: int, tamanho: int =
     """O endereço do plano anual de um órgão pela data de atualização (AAAAMMDD), em itens por página."""
     return BASE_PCA + "?" + urllib.parse.urlencode(
         {"dataInicio": inicio, "dataFim": fim, "cnpj": cnpj, "pagina": pagina, "tamanhoPagina": tamanho})
-
-
-def montar_url_compras_do_orgao(cnpj: str, inicio: str, fim: str, modalidade: int, pagina: int,
-                                tamanho: int = TAMANHO_PAGINA) -> str:
-    """O endereço das compras que um órgão publicou entre duas datas (AAAAMMDD), de uma modalidade."""
-    return BASE + "publicacao?" + urllib.parse.urlencode(
-        {"dataInicial": inicio, "dataFinal": fim, "codigoModalidadeContratacao": modalidade, "cnpj": cnpj,
-         "pagina": pagina, "tamanhoPagina": tamanho})
-
-
-def montar_url_compras_do_municipio(ibge: str, inicio: str, fim: str, modalidade: int, pagina: int,
-                                    tamanho: int = TAMANHO_PAGINA) -> str:
-    """O endereço das compras que todos os órgãos de um município publicaram entre duas datas (AAAAMMDD), de uma modalidade.
-
-    O parâmetro codigoMunicipioIbge é opcional e filtra pelo município da unidade administrativa do órgão (Manual das APIs de
-    Consultas do PNCP, versão 1.0, seção 6.3, serviço Consultar Contratações por Data de Publicação)."""
-    return BASE + "publicacao?" + urllib.parse.urlencode(
-        {"dataInicial": inicio, "dataFinal": fim, "codigoModalidadeContratacao": modalidade, "codigoMunicipioIbge": ibge,
-         "pagina": pagina, "tamanhoPagina": tamanho})
 
 
 def buscar_http(url: str, limite_s: float = LIMITE_S) -> tuple[int, bytes]:
@@ -159,8 +141,8 @@ class Cliente:
         """A pausa de quem chama o cliente antes de tentar de novo a página que falhou (a reserva e o robô usam)."""
         self._dormir(segundos)
 
-    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None) -> Pagina:
-        url = montar_url(rota, dia, modalidade, numero, uf)
+    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None, ate: str | None = None) -> Pagina:
+        url = montar_url(rota, dia, modalidade, numero, uf, ate=ate)
         return self.ler_url(url, numero, f"{rota} dia {dia} modalidade {modalidade} pagina {numero}")
 
     def ler_url(self, url: str, numero: int, rotulo: str) -> Pagina:

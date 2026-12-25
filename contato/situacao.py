@@ -30,8 +30,9 @@ evidência traz em situacao_na_fonte o nome que a fonte deu à situação da com
 
 Órgão lido. A fonte é lida por data, e não órgão por órgão, então a resposta vale para todos de uma vez: o período
 conta como lido quando todo dia fechado dos últimos 365 dias da lista de contratos do Portal Nacional tem, no registro
-de leitura, pelo menos 98% do total que o Portal disse ter. São os mesmos números do leitor (carga_mapa/laco.py), e o
-teste tests/test_situacao.py confere que os dois lados continuam iguais. A resposta traz em fontes cada lista lida,
+de leitura, pelo menos 98% do total que o Portal disse ter. Os dias são os do leitor (carga_mapa/laco.py), e o teste
+tests/test_situacao.py confere que os dois lados continuam iguais. Os 98% são só desta conta: desde 24/12/2026 o leitor
+relê o dia até ter o total inteiro. A resposta traz em fontes cada lista lida,
 quantos dias do período ela tem inteiros e se ela entra na regra. São nove listas: a dos contratos, a da dispensa e as
 sete do leitor de hora em hora. Só a dos contratos entra na regra.
 
@@ -223,8 +224,9 @@ SITUACOES_DE_COMPRA_PARADA = ("suspensa", "revogada", "anulada")
 TIPOS_DE_ORGAO = ("prefeitura", "camara", "fundo_saude", "fundo_assistencia", "saae", "rpps", "consorcio",
                   "associacao_de_municipios", "autarquia", "outro")
 
-# O período do órgão lido. Os três números são os do leitor: DIAS_CONFERIDOS_CONTRATOS, DIAS_ABERTOS e
-# MINIMO_GRAVADO_PCT de carga_mapa/laco.py. Eles ficam repetidos aqui porque a Lambda banco não leva o pacote do leitor.
+# O período do órgão lido. Os dias são os do leitor: DIAS_CONFERIDOS_CONTRATOS, DIAS_ABERTOS e DIAS_CONFERIDOS de
+# carga_mapa/laco.py. Eles ficam repetidos aqui porque a Lambda banco não leva o pacote do leitor. O mínimo de 98% é só
+# desta conta, porque o leitor exige o total inteiro desde 24/12/2026.
 # A fonte das listas diárias em que o período lido é medido. Ela vale só para a regra do órgão lido (fontes_lidas): o
 # contrato entra na consulta com qualquer fonte, pela marca de produto.
 FONTE_DO_PERIODO_LIDO = "pncp"

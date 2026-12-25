@@ -171,7 +171,7 @@ A v0.5.3 muda três coisas desta pasta, e as três esperam o "pode criar" do Ram
 
 - **O que muda.** O laço grava cada compra lida também na tabela única `publicacao` e grava no registro `progresso_da_leitura_por_data_e_fonte`
   quantas compras o PNCP disse ter em cada dia e quantas o banco tem. Depois dos três dias abertos, ele confere os dias
-  fechados dos últimos 30 dias e relê o dia sem linha no registro ou com menos de 98% do total no banco, em lotes de 10
+  fechados dos últimos 30 dias e relê o dia sem linha no registro ou com menos que o total no banco, em lotes de 10
   páginas e até 30 páginas por rodada. O dia que continua abaixo dois dias depois vira e-mail pelo tópico de alerta,
   uma vez por dia.
 - **A chave.** Tudo isso fica atrás da variável `grava_publicacao` do Terraform (`CARGA_GRAVA_PUBLICACAO` na função),

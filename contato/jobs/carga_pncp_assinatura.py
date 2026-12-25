@@ -15,10 +15,11 @@ A rodada tem teto de 50 minutos (--teto-minutos): a tarefa do fluxo diário é d
 hora, sem fechar, como em 13/12/2026. No teto o job para de pedir ao Portal, grava o que leu e o resumo diz quantas
 janelas da consulta e quantas prefeituras ficaram para a rodada seguinte (parou_no_teto, janelas_para_a_proxima,
 prefeituras_para_a_proxima). A prefeitura já gravada não é baixada de novo.
-Nenhuma janela da consulta some calada: a que cai em todas as tentativas, a que o Portal recusa e a que o teto não
-deixa pedir ficam gravadas em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.consulta), e a rodada
+Nenhuma janela da consulta some calada: a que cai em todas as tentativas, a que o Portal recusa, a que o teto não deixa
+pedir e a que vem duas vezes com menos compras que o total do Portal (janelas_sem_conta) ficam gravadas em identidade_do_banco_e_ponto_de_parada_de_cada_fonte (pncp_assinatura.consulta), e a rodada
 seguinte começa por elas. Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) o job para de pedir,
-sem nova tentativa, grava o que leu e o resumo sai com portal_recusou, recusas e janelas_para_a_proxima. A recusa na
+sem nova tentativa, grava o que leu e o resumo sai com portal_recusou, recusas e janelas_para_a_proxima. A janela que vem
+vazia sem prova (janelas_vazias_sem_prova) não é dada por lida, e a rodada seguinte pergunta de novo. A recusa na
 consulta dobra a pausa entre os pedidos da consulta da rodada seguinte, de 1 s até 8 s (pausa_da_proxima_consulta_s).
 O código de saída avisa da sobra (14/12/2026, decisão 1014 do registro do Escritório). Quando o resumo sai com
 portal_recusou verdadeiro ou com janelas_para_a_proxima acima de 0, o job grava tudo, escreve o resumo, fecha a linha

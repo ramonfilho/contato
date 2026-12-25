@@ -13,7 +13,7 @@
 # 3- fluxo_falhou: a execução de um dos dois fluxos que falhou ou passou do tempo, e a tarefa do fluxo que passou do
 #    tempo. Pega também a falha que nem chega a subir contêiner, como uma permissão que falta no RunTask.
 # 4- leitura_incompleta (08/12/2026): a quarta regra, e a única que não vem de serviço da AWS. O laço do PNCP publica
-#    o evento leitura.incompleta no barramento da captação quando um dia fechado continua com menos de 98% das
+#    o evento leitura.incompleta no barramento da captação quando um dia fechado continua com menos que o total das
 #    compras no banco dois dias depois de entrar na releitura (carga_mapa/laco.py, reler_incompletos), e a regra
 #    fica nesse barramento. O evento de barramento próprio cobra 1 dólar por milhão, e este sai no máximo uma vez
 #    por dia para cada dia incompleto.
@@ -60,7 +60,8 @@ resource "aws_sns_topic_subscription" "alerta_email" {
   endpoint  = var.email_alerta
 }
 
-# Só as cinco regras deste arquivo e os alarmes dos leitores publicam no tópico.
+# Só as cinco regras deste arquivo e os alarmes publicam no tópico por aqui. A conferência diária dos programas agendados publica pela
+# permissão do papel dela (confere_agendados.tf).
 data "aws_iam_policy_document" "alerta" {
   # Os cinco alarmes dos programas agendados de leitura (10/12/2026): o laço de 15 minutos e a reserva (laco.tf), o
   # leitor de pregão, concorrência e inexigibilidade (outras_modalidades.tf), a conferência de prorrogação

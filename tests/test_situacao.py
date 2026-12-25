@@ -274,9 +274,9 @@ def test_os_numeros_do_periodo_sao_os_do_leitor():
     assert [lista for lista, _ in situacao.LISTAS_DO_LEITOR_DE_HORA_EM_HORA] == [
         leitor.lista_de(modalidade) for modalidade in laco.MODALIDADES_OUTRAS]
     assert leitor.SITUACOES_CANCELADAS == (2, 3)  # revogada e anulada, as duas que o leitor marca como cancelada
-    assert (situacao.DIAS_DO_PERIODO, situacao.DIAS_ABERTOS_NA_FONTE, situacao.MINIMO_GRAVADO_PCT,
-            situacao.DIAS_DAS_COMPRAS) == (laco.DIAS_CONFERIDOS_CONTRATOS, laco.DIAS_ABERTOS, laco.MINIMO_GRAVADO_PCT,
-                                           laco.DIAS_CONFERIDOS)
+    assert (situacao.DIAS_DO_PERIODO, situacao.DIAS_ABERTOS_NA_FONTE, situacao.DIAS_DAS_COMPRAS) == (
+        laco.DIAS_CONFERIDOS_CONTRATOS, laco.DIAS_ABERTOS, laco.DIAS_CONFERIDOS)
+    assert situacao.MINIMO_GRAVADO_PCT == 98  # só desta conta: o leitor relê o dia até ter o total inteiro
     assert (situacao.FONTE_DO_PERIODO_LIDO, situacao.LISTA_DOS_CONTRATOS, situacao.LISTA_DAS_COMPRAS) == (
         leitor.FONTE, leitor.LISTA_CONTRATOS, leitor.lista_de(8))
     fechados = laco.dias_fechados(datetime(2026, 12, 9, 10), laco.DIAS_CONFERIDOS_CONTRATOS)

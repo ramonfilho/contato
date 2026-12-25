@@ -16,8 +16,9 @@ _VEZ = itertools.count()
 
 
 def enche(linhas: int = 5) -> str:
-    """Linhas de corpo que não se repetem entre as páginas: a linha que se repete vira cabeçalho."""
-    return "\n".join("o quadro mostra " + " e ".join(PALAVRAS[(n * k + k) % len(PALAVRAS)] for k in (1, 7, 11, 13, 17, 19, 23)) + f" na ordem {chr(97 + n % 26)}{chr(97 + n // 26 % 26)}"
+    """Linhas de corpo que não se repetem entre as páginas: a linha que se repete vira cabeçalho. O z do fim impede a linha de acabar em "de" ou "da", que deixaria a frase aberta
+    e tiraria o valor de título da linha de baixo."""
+    return "\n".join("o quadro mostra " + " e ".join(PALAVRAS[(n * k + k) % len(PALAVRAS)] for k in (1, 7, 11, 13, 17, 19, 23)) + f" na ordem z{chr(97 + n % 26)}{chr(97 + n // 26 % 26)}"
                      for n in itertools.islice(_VEZ, linhas))
 
 

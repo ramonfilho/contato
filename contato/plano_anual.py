@@ -7,8 +7,10 @@ O que acontece:
    seguinte ao do plano (as que já começaram), porque o plano aparece só na janela do ano em que foi atualizado pela
    última vez: o de 2025 de Contagem foi atualizado em 10/01/2026. Só ficam os planos com anoPca igual ao ano pedido.
 2- a página tem até 500 ITENS (não planos), e o item de um mesmo plano pode cair em duas páginas seguidas. O leitor
-   junta pelo par (idPcaPncp, numeroItem) e confere que a soma dos itens lidos de cada janela é o totalRegistros que o
-   portal disse ter. Diferença recusa a leitura (LeituraIncompleta), e nada é gravado.
+   junta pelo par (idPcaPncp, numeroItem) e lê a janela pela função que conta (laco.ler_novos, 24/12/2026): os itens
+   diferentes têm de ser tantos quantos o totalRegistros do portal. Diferença recusa a leitura (LeituraIncompleta), e nada
+   é gravado. Antes a conta era a soma das páginas, e um item repetido escondia um pulado, que o banco marcava como
+   retirado do plano. A janela que vem vazia é pedida de novo antes de valer como "sem plano".
 3- cada item vira uma linha com os campos de COLUNAS_ITEM. A unidade requisitante (a secretaria que pediu) vem do
    portal e pode vir vazia: em 18/12/2026, 427 dos 580 itens do plano de 2026 de Contagem vieram sem ela. Quem precisa da
    secretaria desses itens é o passo 12 (secretaria de cada linha), que o leitor não faz.
@@ -22,11 +24,12 @@ cada chamada de IA (passo 3) e não está aqui: o leitor devolve a lista vazia e
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from carga_mapa import pncp
 
 PADRAO_CNPJ_TAMANHO = 14
+PAGINAS_DA_JANELA = 10_000  # sem teto: um plano tem poucas páginas de 500 itens
 
 
 class LeituraIncompleta(RuntimeError):
@@ -101,29 +104,39 @@ def cabecalho_do_plano(plano: dict) -> dict:
     }
 
 
+class _ItensDaJanela:
+    """Uma janela da consulta do plano com a cara do cliente que laco.ler_novos usa. O total do portal conta itens, e cada
+    página traz planos com itens dentro: aqui cada item é um registro, com o plano dele junto. A consulta recusa janela de mais
+    de 365 dias, então a outra pergunta da janela vazia (ate) é a mesma janela, pedida de novo."""
+
+    TAMANHO = pncp.TAMANHO_PAGINA_PCA  # os itens da página cheia
+
+    def __init__(self, cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str) -> None:
+        self.cliente, self.cnpj, self.inicio, self.fim = cliente, cnpj, inicio, fim
+
+    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None, ate: str | None = None) -> pncp.Pagina:
+        pagina = self.cliente.ler_url(pncp.montar_url_pca(self.cnpj, self.inicio, self.fim, numero), numero,
+                                      f"pca {self.cnpj} {self.inicio}-{self.fim} pagina {numero}")
+        return replace(pagina, itens=[
+            {"numeroControlePNCP": f"{plano['idPcaPncp']} item {item['numeroItem']}", "dataPublicacaoPncp": self.inicio, "plano": plano,
+             "item": item} for plano in pagina.itens for item in plano.get("itens") or []])
+
+
 def _ler_janela(cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str, ano: int) -> dict[str, PlanoLido]:
+    from carga_mapa import laco
+
+    lido = laco.ler_novos(_ItensDaJanela(cliente, cnpj, inicio, fim), "publicacao", fim, 0, None, paginas_max=PAGINAS_DA_JANELA,
+                          fecha=dt.datetime.strptime(fim, "%Y%m%d").date())
+    if lido["faltam"]:
+        raise LeituraIncompleta(f"o portal disse ter {lido['total']} itens do plano de {cnpj} entre {inicio} e {fim}, e vieram "
+                                f"{len(lido['novos'])} diferentes")
     planos: dict[str, PlanoLido] = {}
-    recebidos = 0
-    total = 0
-    numero = 1
-    while True:
-        url = pncp.montar_url_pca(cnpj, inicio, fim, numero)
-        pagina = cliente.ler_url(url, numero, f"pca {cnpj} {inicio}-{fim} pagina {numero}")
-        total = total or pagina.total_registros
-        for plano in pagina.itens:
-            itens = plano.get("itens") or []
-            recebidos += len(itens)
-            if int(plano["anoPca"]) != ano:
-                continue
-            cab = cabecalho_do_plano(plano)
-            lido = planos.setdefault(cab["id_pca"], PlanoLido(cab["id_pca"], cab["cnpj_orgao"] or cnpj, ano, cab))
-            for item in itens:
-                lido.itens.append(linha_do_item(item))
-        if numero >= pagina.total_paginas:
-            break
-        numero += 1
-    if recebidos != total:
-        raise LeituraIncompleta(f"o portal disse ter {total} itens do plano de {cnpj} entre {inicio} e {fim}, e vieram {recebidos}")
+    for registro in lido["novos"]:
+        if int(registro["plano"]["anoPca"]) != ano:
+            continue
+        cab = cabecalho_do_plano(registro["plano"])
+        plano = planos.setdefault(cab["id_pca"], PlanoLido(cab["id_pca"], cab["cnpj_orgao"] or cnpj, ano, cab))
+        plano.itens.append(linha_do_item(registro["item"]))
     return planos
 
 

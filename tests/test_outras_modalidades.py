@@ -148,8 +148,8 @@ def test_o_teto_de_pedidos_para_a_rodada_sem_erro_e_a_rodada_seguinte_continua_d
     itens = [aviso(n, primeira) for n in range(240)]  # 5 páginas de 50 na modalidade que abre a rodada
     fonte, memoria = FontePorModalidade(itens), BancoQueAnota()
     marcar_completos(memoria)
-    resultado, _, _ = rodada(fonte, tmp_path, memoria, pedidos_rodada=4)
-    assert resultado["erros"] == [] and resultado["pedidos"] == 4 and resultado["teto_de_pedidos"] == 4
+    resultado, _, _ = rodada(fonte, tmp_path, memoria, pedidos_rodada=5)
+    assert resultado["erros"] == [] and resultado["pedidos"] == 5 and resultado["teto_de_pedidos"] == 5
     assert len(resultado["sem_vez"]) == len(laco.MODALIDADES_OUTRAS) - 1 and primeira not in resultado["sem_vez"]
     assert len(memoria.linhas) == 200  # as quatro primeiras páginas de hoje entraram antes de o teto chegar
     assert resultado["modalidades"][0]["fim"] is False and "releitura" not in resultado["modalidades"][0]
@@ -290,7 +290,7 @@ def test_o_portal_que_cai_no_meio_do_dia_deixa_as_paginas_lidas_gravadas_e_a_rod
     resultado, _, log = rodada(fonte, tmp_path, memoria)
     (resumo,) = [r for r in resultado["modalidades"] if r["modalidade"] == primeira]
     # as páginas 1 e 2 foram para o banco e para o cursor, em vez de se perderem com a queda na página 3
-    assert (resumo["paginas"], resumo["novos"], resumo["publicacoes"], resumo["fim"]) == (2, 100, 100, False)
+    assert (resumo["novos"], resumo["publicacoes"], resumo["fim"]) == (100, 100, False)
     assert "pagina 3" in resumo["erro"] and "releitura" not in resumo
     assert cursor_de(tmp_path, primeira)["pagina"] == 2
     assert len([linha for linha in memoria.linhas if linha["modalidade"] == primeira]) == 100
@@ -305,7 +305,7 @@ def test_o_portal_que_cai_no_meio_do_dia_deixa_as_paginas_lidas_gravadas_e_a_rod
     resultado, _, _ = rodada(fonte, tmp_path, memoria)
     assert resultado["erros"] == [] and all(r["fim"] for r in resultado["modalidades"])
     pedidas = paginas_pedidas(fonte, primeira, HOJE.replace("-", ""), pedidas_antes)
-    assert pedidas == [2, 3, 4, 5]
+    assert pedidas == [2, 5, 4, 3, 2]
     assert cursor_de(tmp_path, primeira)["pagina"] == 5
     assert len(memoria.linhas) == 240 and len({linha["chave_origem"] for linha in memoria.linhas}) == 240
 
@@ -344,7 +344,7 @@ def test_a_conferencia_dos_30_dias_guarda_o_lote_parcial_quando_o_portal_cai_e_c
     resultado, _, _ = rodada(fonte, tmp_path, memoria)
     (do_pregao,) = [r for r in resultado["modalidades"] if r["modalidade"] == 6]
     assert do_pregao["releitura"]["erro"] is None and do_pregao["releitura"]["dias"] == [fechado]
-    assert paginas_pedidas(fonte, 6, fechado.replace("-", ""), pedidas_antes) == list(range(3, 13))
+    assert sorted(set(paginas_pedidas(fonte, 6, fechado.replace("-", ""), pedidas_antes))) == list(range(3, 14))  # a 12, a última, vem cheia, e a 13 diz que a lista acabou
     guardado = arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_releitura("publicacao", 6))
     assert fechado not in guardado["cursores"] and fechado in guardado["relidos"]
     (linha,) = [linha for linha in memoria.ler_leituras("pncp", "compra/6", fechado) if linha["dia"] == fechado]

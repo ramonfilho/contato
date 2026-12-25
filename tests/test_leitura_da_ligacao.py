@@ -139,7 +139,7 @@ def test_custo_com_numeros_conferidos_a_mao_e_modelo_fora_da_tabela_e_dito():
 
 def test_as_580_linhas_de_contagem_viram_pedidos_e_o_custo_do_volume_inteiro_cabe_em_centavos():
     linhas = linhas_de_2026()
-    alvos = [*[lig.alvo_da_compra(c) for c in compras_gravadas().linhas], *contratos_gravados(), *contratos_do_portal()]
+    alvos = [*[lig.alvo_da_compra(c) for c in compras_gravadas()], *contratos_gravados(), *contratos_do_portal()]
     pedidos = []
     com_candidato = 0
     for l in linhas:
