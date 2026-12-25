@@ -1,13 +1,13 @@
-# Os leitores do portal federal de compras (PNCP) do piloto de Contagem (terceiro pacote, 18/12/2026): as compras do órgão
-# desde 1º de janeiro e o plano anual de contratações.
+# O leitor do portal federal de compras (PNCP) do piloto de Contagem (terceiro pacote, 18/12/2026): o plano anual de contratações.
+# Desde então a função também lê os pagamentos da prefeitura.
 # Entrada: o zip do piloto (o mesmo das outras funções, scripts/aws/montar_pacote_lambda.sh compras) e o nome da função do banco
 # do piloto. O que acontece: a função do banco do piloto vive na rede privada e não alcança a internet, e endpoint de VPC e NAT
 # são recurso pago e não entram. Por isso esta função fica FORA da rede privada, sem banco e sem segredo: lê o portal e grava
 # chamando a carga-mapa-compras-banco, como a cópia noturna (compras_copia.tf). O papel dela só tem InvokeFunction nessa função,
 # mais o log. Desde 20/12/2026 (item 0.1.14) as compras dos órgãos NÃO têm mais relógio aqui: a cópia noturna das 23:50
-# (compras_copia.tf) traz as compras que a captação já lê do Brasil inteiro, filtradas pelos órgãos da lista do cliente. A
-# operação compras.ler continua na função, para disparo à mão (refazer um ciclo), mas nenhum relógio a chama. Três relógios
-# chamam esta função (a entrada de cada um é a mesma do disparo simulado, no comentário de cada um):
+# (compras_copia.tf) traz as compras que a captação já lê do Brasil inteiro, filtradas pelos órgãos da lista do cliente, e a
+# operação que as lia aqui saiu do código em 24/12/2026. Três relógios chamam esta função (a entrada de cada um é a mesma do
+# disparo simulado, no comentário de cada um):
 #   pagamentos todo dia às 05:00 de Brasília
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
@@ -114,7 +114,7 @@ resource "aws_lambda_function" "compras_leitor" {
 #    e o anterior.
 # 2- plano.rotina repete o pedido ao portal federal que falhou por erro passageiro (carga_mapa/rodada.py), e os relógios dela rodam em 3
 #    dias seguidos. O dia seguinte lê o órgão que ficou sem plano conferido no mês, e o PDF das secretarias é lido nos 3 dias.
-# 3- compras.ler, plano.ler e plano.secretarias não têm relógio. Quem chama à mão recebe o erro e chama de novo.
+# 3- plano.ler e plano.secretarias não têm relógio. Quem chama à mão recebe o erro e chama de novo.
 # O alarme de erro (alerta.tf) avisa na primeira falha.
 resource "aws_lambda_function_event_invoke_config" "compras_leitor_repeticao" {
   function_name          = aws_lambda_function.compras_leitor.function_name

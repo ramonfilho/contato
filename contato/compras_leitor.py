@@ -1,35 +1,27 @@
 """Os leitores do portal federal de compras (PNCP) que rodam FORA da rede privada, sem banco e sem segredo (18/12/2026).
 
-Entrada: o evento de uma das três operações da função carga-mapa-compras-leitor (contato/lambdas/compras_leitor.py), a
-configuração da instância (instancias/compras.toml: [cliente] com os CNPJs, [leitor] com a data inicial das compras e
-[piloto] com o nome da função do banco do piloto) e o dia de hoje. A mesma entrada vale para o relógio da nuvem e para o
-disparo simulado: o relógio só manda um evento, e quem quiser provar a rotina manda o mesmo evento à mão.
+Entrada: o evento de uma das quatro operações da função carga-mapa-compras-leitor (contato/lambdas/compras_leitor.py), a
+configuração da instância (instancias/compras.toml: [piloto], com o nome da função do banco do piloto e o órgão do PDF) e o dia
+de hoje. A mesma entrada vale para o relógio da nuvem e para o disparo simulado: o relógio só manda um evento, e quem
+quiser provar a rotina manda o mesmo evento à mão.
 O que acontece: a função do banco do piloto vive na rede privada e não alcança a internet, e a internet não alcança o
-banco. Esta peça lê o portal com os leitores de contato/plano_anual.py e contato/compras_do_orgao.py e grava pela função do
-banco do piloto (operações plano_anual.gravar, compras_do_orgao.estado e compras_do_orgao.gravar_pagina), igual à cópia
-noturna (contato/compras_contratos.py).
-1- compras.ler: para o MUNICÍPIO do cliente (código IBGE em [cliente].ibge), cada ano-calendário desde a data inicial e cada
-   uma das 13 modalidades, lê o portal de 50 em 50 compras (uma consulta por modalidade para a cidade inteira, com o filtro
-   codigoMunicipioIbge) e grava página por página SÓ as compras cujo CNPJ de órgão está em [cliente].cnpjs. Com o campo `cnpj`
-   no evento, lê só aquele órgão pela consulta por CNPJ (o caminho de antes). O progresso da leitura do município fica sob a
-   chave "ibge:<código>" no lugar do CNPJ. O portal que recusar o parâmetro (HTTP 400 ou 422) para a leitura com erro claro. Pergunta antes à função do banco onde cada modalidade parou no ciclo de
-   hoje: modalidade concluída é pulada, a que parou no meio continua da página seguinte, e `refazer` lê tudo de novo (a segunda
-   leitura grava 0 linhas, porque só a compra nova ou mudada é escrita). Quando o tempo da função está acabando, ela para antes
-   de abrir a página seguinte e devolve completo = false com a lista do que falta. A chamada seguinte continua dali.
-2- plano.ler: lê o plano anual de cada CNPJ (quem nunca foi lido, ou foi há mais tempo, vai primeiro, e o que não coube no tempo
+banco. Esta peça lê o portal com o leitor de contato/plano_anual.py e grava pela função do banco do piloto (operação
+plano_anual.gravar), igual à cópia noturna (contato/compras_contratos.py).
+1- plano.ler: lê o plano anual de cada CNPJ (quem nunca foi lido, ou foi há mais tempo, vai primeiro, e o que não coube no tempo
    fica em `pendentes`: a chamada seguinte começa por ele) para um ano (ou o ano corrente e o seguinte) e grava cada plano inteiro. Plano
    é gravado de uma vez, porque o item que o portal deixou de trazer só se sabe olhando o plano todo.
-3- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
+2- plano.rotina: o que o relógio chama. Lê o ano corrente (a conferência mensal) e o seguinte (o plano novo, que aparece
    sozinho na primeira rodada depois de publicado) e, depois da leitura do portal, lê a secretaria de cada linha no PDF da
-   prefeitura (a operação 4). O campo modo (anual ou mensal) só diz qual relógio chamou.
-4- plano.secretarias (item 8 do cartão do sistema 1): lê o plano do portal federal e, depois, a página de transparência da
+   prefeitura (a operação 3). O campo modo (anual ou mensal) só diz qual relógio chamou.
+3- plano.secretarias (item 8 do cartão do sistema 1): lê o plano do portal federal e, depois, a página de transparência da
    prefeitura (portal.contagem.mg.gov.br/portal/transparencia/822/plano-de-contratacoes-anual/), acha o PDF mais recente de cada
    plano, baixa, tira o texto em Python puro (contato/plano_pdf.py, pdfminer.six) e manda as linhas à operação
    secretaria_do_plano.gravar da função do banco. Só 2 pedidos por PDF, com 3 s entre eles, o robô se identifica no User-Agent,
    e a leitura PARA no primeiro HTTP 401, 403, 429 ou 5xx, na primeira resposta que não seja um PDF e na primeira página de
    verificação (captcha): nada é tentado de novo e a invocação fica marcada como falha. Rodar duas vezes não muda nenhuma linha.
-Os arquivos das compras não são lidos aqui: quem lê é o leitor único das 00:30 (contato/leitor_da_noite.py), e a operação
-compras.documentos saiu desta função em 23/12/2026 (item 0.1.15).
+4- pagamentos.ler: os pagamentos da prefeitura a cada credor, lidos por contato/pagamentos_do_municipio.py.
+As compras não são lidas aqui: quem as traz é a cópia das 23:50 (contato/compras_da_copia.py), da lista que a captação lê do Brasil
+inteiro. Os arquivos delas são do leitor único das 00:30 (contato/leitor_da_noite.py).
 Saída: um dicionário com `completo` (false quando ficou pela metade), `pendentes`, as contagens e o resumo. Falha do portal
 ou leitura que não bate com o total do portal sobe como exceção, para a invocação ficar marcada como falha.
 """
@@ -51,11 +43,9 @@ from typing import Any
 from carga_mapa import pncp
 from contato.nova_tentativa import com_nova_tentativa
 from contato import (
-    compras_do_orgao,
     config,
     documentos_da_compra_leitor,
     nuvem,
-    orgaos_do_cliente,
     pagamentos_do_municipio,
     plano_anual,
     plano_pdf,
@@ -65,13 +55,9 @@ from contato.porta_do_cpf import para_o_log
 
 OP_PLANO = "plano_anual.gravar"
 OP_CONFERIDOS = "plano_anual.conferidos"
-OP_ESTADO = "compras_do_orgao.estado"
-OP_PAGINA = "compras_do_orgao.gravar_pagina"
 OP_SECRETARIAS = "secretaria_do_plano.gravar"
 OP_ORGAOS = "orgaos_do_cliente.listar"
-OP_CLASSIFICAR = "orgaos_do_cliente.classificar"
 LIMITE_DO_PEDIDO_BYTES = 5 * 1024 * 1024  # o limite de uma Lambda é 6 MB
-MARGEM_DA_COMPRA_S = 150.0  # uma página de compras pode levar duas tentativas de 55 s mais as esperas
 MARGEM_DO_PLANO_S = 120.0  # as três janelas do plano de um órgão, de 3 s entre pedidos, cabem com folga
 TEMPO_PADRAO_S = 840.0
 FUSO_DE_BRASILIA = dt.timezone(dt.timedelta(hours=-3))
@@ -99,31 +85,18 @@ def hoje_em_brasilia() -> dt.date:
 
 
 def cliente_da_config(cfg: config.Config) -> dict:
-    """Os CNPJs, a data inicial das compras e o nome da função do banco do piloto, todos lidos da configuração."""
-    cliente = cfg.dados.get("cliente")
-    if not isinstance(cliente, dict):
-        raise LeitorFalhou(f"a configuracao da instancia {cfg.instancia} nao tem [cliente] com o codigo IBGE")
-    desde = (cfg.dados.get("leitor") or {}).get("compras_desde")
-    funcao = (cfg.dados.get("piloto") or {}).get("funcao_do_banco")
-    if not desde or not funcao:
-        raise LeitorFalhou(f"a configuracao da instancia {cfg.instancia} precisa de [leitor].compras_desde e [piloto].funcao_do_banco")
-    try:
-        data = dt.date.fromisoformat(desde)
-    except ValueError:
-        raise LeitorFalhou(f"[leitor].compras_desde tem de ser AAAA-MM-DD: {desde!r}") from None
+    """O nome da função do banco do piloto, o órgão do PDF do plano e a espera da lista de documentos, todos lidos da configuração."""
+    piloto = cfg.dados.get("piloto") or {}
+    if not piloto.get("funcao_do_banco"):
+        raise LeitorFalhou(f"a configuracao da instancia {cfg.instancia} precisa de [piloto].funcao_do_banco")
     espera = (cfg.dados.get("leitor") or {}).get(documentos_da_compra_leitor.CHAVE_DA_ESPERA, documentos_da_compra_leitor.ESPERA_PADRAO_DA_LISTA_DIAS)
     if isinstance(espera, bool) or not isinstance(espera, int) or not 0 <= espera <= 365:
         raise LeitorFalhou(f"[leitor].{documentos_da_compra_leitor.CHAVE_DA_ESPERA} tem de ser um inteiro de 0 a 365 dias")
-    ibge = str(cliente.get("ibge") or "")
-    if not (ibge.isdigit() and len(ibge) == 7):
-        raise LeitorFalhou(f"[cliente].ibge tem de ser o codigo IBGE de 7 digitos: {ibge!r}")
-    cnpj_do_pdf = (cfg.dados.get("piloto") or {}).get("cnpj_do_pdf")
-    if not cnpj_do_pdf:
+    if not piloto.get("cnpj_do_pdf"):
         raise LeitorFalhou("[piloto].cnpj_do_pdf e obrigatorio (o orgao cujo PDF de plano anual a prefeitura publica)")
     # Os CNPJs do cliente moram no banco do piloto (tabela orgao_do_cliente, migracao 0010) e entram em com_orgaos_do_banco.
-    return {"cnpjs": [], "nome": cliente.get("nome"), "ibge": ibge, "cnpj_do_pdf": cnpj_do_pdf, "compras_desde": data, "funcao_do_banco": funcao,
-            documentos_da_compra_leitor.CHAVE_DA_ESPERA: espera,
-            "prefeitura": (cfg.dados.get("piloto") or {}).get("prefeitura", PREFEITURA_PADRAO)}
+    return {"cnpjs": [], "cnpj_do_pdf": piloto["cnpj_do_pdf"], "funcao_do_banco": piloto["funcao_do_banco"],
+            documentos_da_compra_leitor.CHAVE_DA_ESPERA: espera, "prefeitura": piloto.get("prefeitura", PREFEITURA_PADRAO)}
 
 
 def com_orgaos_do_banco(cliente: Mapping[str, Any], pedir: Pedir) -> dict:
@@ -150,90 +123,6 @@ def pedir_ao_piloto(funcao: str, api: Any = None) -> Pedir:
 
 def _tamanho(argumentos: dict) -> int:
     return len(json.dumps(argumentos, ensure_ascii=False).encode("utf-8"))
-
-
-def janelas_de_compras(desde: dt.date, hoje: dt.date) -> list[tuple[dt.date, dt.date]]:
-    """Uma janela por ano-calendário, da data inicial (ou 1º de janeiro) até 31 de dezembro (ou hoje). O portal recusa mais de 365 dias."""
-    return [(max(desde, dt.date(ano, 1, 1)), min(hoje, dt.date(ano, 12, 31))) for ano in range(desde.year, hoje.year + 1)]
-
-
-# ---------- as compras ----------
-
-def chave_do_municipio(ibge: str) -> str:
-    """O que ocupa o lugar do CNPJ no progresso da leitura quando o escopo é o município inteiro."""
-    return f"ibge:{ibge}"
-
-
-def _recusa_do_filtro(erro: pncp.FonteFora) -> bool:
-    return any(f"HTTP {codigo}" in str(erro) for codigo in (400, 422))
-
-def ler_compras(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, Any], hoje: dt.date, prazo: Prazo, *,
-                cnpj: str | None = None, modalidades: Sequence[int] | None = None, refazer: bool = False) -> dict:
-    ciclo = hoje.isoformat()
-    todas = tuple(modalidades or compras_do_orgao.MODALIDADES)
-    r: dict[str, Any] = {"ciclo": ciclo, "completo": True, "pendentes": [], "modalidades_concluidas": 0, "modalidades_puladas": 0,
-                         "paginas_lidas": 0, "compras_novas": 0, "compras_mudadas": 0, "compras_iguais": 0, "compras_de_outros_orgaos": 0, "por_modalidade": {}}
-    ibge = None if cnpj else cliente.get("ibge")
-    if not cnpj and not ibge:
-        raise LeitorFalhou("a leitura do municipio precisa de [cliente].ibge")
-    do_cliente = list(cliente["cnpjs"])
-    for orgao in ([cnpj] if cnpj else [chave_do_municipio(ibge)]):
-        for inicio, fim in janelas_de_compras(cliente["compras_desde"], hoje):
-            estado = pedir(OP_ESTADO, {"cnpj": orgao, "ano": inicio.year, "ciclo": ciclo})["modalidades"]
-            for modalidade in todas:
-                antes = estado.get(str(modalidade))
-                if antes and antes["concluida"] and not refazer:
-                    r["modalidades_puladas"] += 1
-                    continue
-                numero = antes["proxima_pagina"] if antes and not refazer else 1
-                recebidos = antes["recebidos"] if antes and not refazer else 0
-                while True:
-                    if not prazo.cabe(MARGEM_DA_COMPRA_S):
-                        r["completo"] = False
-                        r["pendentes"].append(f"{orgao}/{inicio.year}/modalidade {modalidade}/pagina {numero}")
-                        break
-                    de, ate = inicio.strftime("%Y%m%d"), fim.strftime("%Y%m%d")
-                    if ibge:
-                        try:
-                            pagina, linhas = compras_do_orgao.ler_pagina_do_municipio(cliente_pncp, ibge, de, ate, modalidade, numero)
-                        except pncp.FonteFora as erro:
-                            if _recusa_do_filtro(erro):
-                                raise LeitorFalhou(f"o portal recusou a consulta por municipio ({erro}): a leitura parou, sem tentar de novo") from None
-                            raise
-                        total_lido = len(linhas)
-                        linhas = [l for l in linhas if l["cnpj_orgao"] in do_cliente]
-                        r["compras_de_outros_orgaos"] += total_lido - len(linhas)
-                        # as compras de órgão fora da lista vão junto, para a rotina da noite achar o órgão que faltava
-                        de_fora = [c for c in map(orgaos_do_cliente.compra_de_fora, pagina.itens) if c and c["cnpj_orgao"] not in do_cliente]
-                    else:
-                        pagina, linhas = compras_do_orgao.ler_pagina(cliente_pncp, orgao, de, ate, modalidade, numero)
-                    recebidos += len(pagina.itens)
-                    pedido = {"cnpj": orgao, "inicio": inicio.isoformat(), "fim": fim.isoformat(), "ciclo": ciclo,
-                              "modalidade": modalidade, "pagina": numero, "total_paginas": pagina.total_paginas,
-                              "total_na_fonte": pagina.total_registros, "recebidos_ate_aqui": recebidos, "linhas": linhas}
-                    if ibge:
-                        pedido["cnpjs"] = do_cliente
-                        pedido["de_fora"] = de_fora
-                    if _tamanho(pedido) > LIMITE_DO_PEDIDO_BYTES:
-                        raise LeitorFalhou(f"a pagina {numero} da modalidade {modalidade} nao cabe num pedido so a funcao do banco do piloto")
-                    gravado = pedir(OP_PAGINA, pedido)
-                    r["paginas_lidas"] += 1
-                    for chave, soma in (("novas", "compras_novas"), ("mudadas", "compras_mudadas"), ("iguais", "compras_iguais")):
-                        r[soma] += gravado[chave]
-                    if not gravado["conferiu"]:
-                        raise compras_do_orgao.LeituraIncompleta(
-                            f"o portal disse ter {gravado['total_na_fonte']} compras de {orgao} na modalidade {modalidade} "
-                            f"entre {inicio} e {fim}, e vieram {gravado['recebidos']}: a modalidade recomeca na proxima chamada")
-                    if gravado["concluida"]:
-                        r["modalidades_concluidas"] += 1
-                        r["por_modalidade"][f"{orgao}/{inicio.year}/{modalidade}"] = {
-                            "total_na_fonte": gravado["total_na_fonte"], "no_banco": gravado["no_banco"]}
-                        break
-                    numero += 1
-    if ibge:
-        # O registro da rodada: quem entrou sozinho e quem ficou em dúvida. A rodada seguinte já lê o órgão novo.
-        r["orgaos"] = pedir(OP_CLASSIFICAR, {"ciclo": ciclo, **({"cidade": cliente["nome"]} if cliente.get("nome") else {})})
-    return r
 
 
 # ---------- o plano anual ----------
@@ -437,16 +326,15 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
 
 # ---------- a porta das quatro operações ----------
 
-OPERACOES = ("compras.ler", "plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
-CAMPOS = {"compras.ler": {"hoje", "cnpj", "modalidades", "refazer"}, "plano.ler": {"hoje", "cnpj", "ano"},
-          "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
+OPERACOES = ("plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
+CAMPOS = {"plano.ler": {"hoje", "cnpj", "ano"}, "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
           "pagamentos.ler": {"hoje", "desde"}}
 MODOS = ("anual", "mensal")
 
 
 def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pedir: Pedir, *, prazo: Prazo,
-          cliente_de_compras: pncp.Cliente | None = None, cliente_do_plano: pncp.Cliente | None = None,
-          buscar_pdf: Buscar | None = None, dormir: Callable[[float], None] = time.sleep,
+          cliente_do_plano: pncp.Cliente | None = None, buscar_pdf: Buscar | None = None,
+          dormir: Callable[[float], None] = time.sleep,
           portal_de_pagamentos: pagamentos_do_municipio.Portal | None = None) -> dict:
     """Valida o evento e roda a operação. Evento com campo fora da lista, CNPJ que não é do cliente ou data mal escrita é recusado."""
     if op not in OPERACOES:
@@ -460,16 +348,6 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
     cnpj = argumentos.get("cnpj")
     if cnpj is not None and cnpj not in cliente["cnpjs"]:
         raise ValueError("cnpj fora da lista do cliente em instancias/compras.toml")
-    if op == "compras.ler":
-        modalidades = argumentos.get("modalidades")
-        if modalidades is not None and (not isinstance(modalidades, list) or not modalidades or any(
-                isinstance(m, bool) or m not in compras_do_orgao.MODALIDADES for m in modalidades)):
-            raise ValueError("modalidades tem de ser uma lista de codigos de 1 a 13")
-        refazer = argumentos.get("refazer", False)
-        if not isinstance(refazer, bool):
-            raise ValueError("refazer tem de ser verdadeiro ou falso")
-        return ler_compras(pedir, cliente_de_compras or pncp.cliente_contratos(), cliente, hoje, prazo,
-                           cnpj=cnpj, modalidades=modalidades, refazer=refazer)
     if op == "plano.ler":
         ano = argumentos.get("ano")
         if ano is not None and (isinstance(ano, bool) or not isinstance(ano, int) or not 2000 <= ano <= hoje.year + 1):

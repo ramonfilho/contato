@@ -14,11 +14,13 @@ import pytest
 
 from contato import copias_do_sentido as copias
 from contato import entrega_do_edital_de_fora, nuvem, tela_do_piloto, toque
+from contato.lambdas import banco as banco_da_captacao
 from contato.lambdas import compras_banco, compras_copia
 from tests.test_tela_velocidade import na_lambda  # noqa: F401 - a fixture do ambiente da Lambda
 
 RAIZ = Path(__file__).resolve().parent.parent
 TF = RAIZ / "carga_mapa" / "terraform"
+QUATRO = {"acordadas": 4, "subindo": 0, "levas": 1}
 FOLGA_DA_CI = 4       # o servidor local segura a cópia 4 vezes mais: na máquina cheia da CI, os 5 pedidos chegam mais espalhados que na AWS
 CINCO = {"acordadas": 5, "subindo": 0, "levas": 1}
 BANCO = {**CINCO, "conexoes": 5}
@@ -51,10 +53,10 @@ def lambda_local(na_lambda, monkeypatch):  # noqa: F811
             toque_dela = {"toque": "ok", "copia": nome}
             with estado.trava:
                 dela[nome] = False
-                if "op" in evento:
+                if funcao == "carga-mapa-compras-banco":
                     tem = nome in estado.conexoes
                     toque_dela.update({"conexao": tem, **({"abertas": len(estado.conexoes) + estado.de_pessoas} if tem else {})})
-            corpo = json.dumps({"ok": True, "op": "toque", "resultado": toque_dela} if "op" in evento else toque_dela).encode()
+            corpo = json.dumps({"ok": True, "op": "toque", "resultado": toque_dela} if "op" in evento else toque_dela).encode()      # as duas do banco embrulham
             try:
                 self.send_response(codigo)
                 if erro_da_funcao:
@@ -79,18 +81,20 @@ def _so(monkeypatch, *nomes):
     monkeypatch.setattr(copias, "FUNCOES", {n: copias.FUNCOES[n] for n in nomes})
 
 
-def test_cada_funcao_fica_com_cinco_copias_diferentes(lambda_local, capsys):
+def test_cada_funcao_fica_com_as_copias_dela_diferentes(lambda_local, capsys):
     """A primeira vez, como depois de uma publicação: na do banco, uma cópia abre a conexão e conta, e as outras 4 abrem na leva seguinte."""
-    assert copias.acordar() == {"banco": {**BANCO, "levas": 3}, "tela": CINCO, "outros_orgaos": CINCO, "sentido": CINCO}
+    assert copias.acordar() == {"banco": {**BANCO, "levas": 3}, "tela": CINCO, "outros_orgaos": CINCO, "captacao": QUATRO, "sentido": CINCO}
     assert {funcao: len(dela) for funcao, dela in lambda_local.copias.items()} == {
-        "carga-mapa-compras-banco": 5, "carga-mapa-compras-tela": 5, "carga-mapa-compras-edital-de-fora": 5, "carga-mapa-compras-sentido": 5}
+        "carga-mapa-compras-banco": 5, "carga-mapa-compras-tela": 5, "carga-mapa-compras-edital-de-fora": 5, "contato-venda-banco": 4,
+        "carga-mapa-compras-sentido": 5}
     assert '[copias-acordadas] {"banco": {"acordadas": 5' in capsys.readouterr().out
     lambda_local.eventos.clear()
-    assert copias.acordar() == {"banco": BANCO, "tela": CINCO, "outros_orgaos": CINCO, "sentido": CINCO}      # o toque de 5 em 5 minutos: uma leva só
-    assert all(len(dela) == 5 for dela in lambda_local.copias.values()) and lambda_local.mais_abertas == 5      # as mesmas 5, sem subir outra
+    assert copias.acordar() == {"banco": BANCO, "tela": CINCO, "outros_orgaos": CINCO, "captacao": QUATRO, "sentido": CINCO}      # o de 5 em 5 minutos
+    assert sorted(map(len, lambda_local.copias.values())) == [4, 5, 5, 5, 5] and lambda_local.mais_abertas == 5      # as mesmas, sem subir outra
     por_funcao = {funcao: evento for funcao, evento, _ in lambda_local.eventos}
     assert por_funcao == {"carga-mapa-compras-banco": {"op": "toque", "segura_ms": 80}, "carga-mapa-compras-tela": {"toque": "compras", "segura_ms": 80},
                           "carga-mapa-compras-edital-de-fora": {"toque": "edital_de_fora", "segura_ms": 80},
+                          "contato-venda-banco": {"op": "toque", "segura_ms": 80},
                           "carga-mapa-compras-sentido": {"toque": "sentido", "segura_ms": 200}}
     assert {tipo for _, _, tipo in lambda_local.eventos} == {"RequestResponse"}
 
@@ -177,11 +181,12 @@ def test_o_toque_nao_copia_nada(monkeypatch):
 
 
 def test_cada_funcao_entende_o_toque_que_recebe_e_diz_o_nome_da_copia(monkeypatch):
-    """O contrato entre quem toca e as três funções deste pacote. O da função do modelo está em tests/test_sentido_da_imagem.py."""
+    """O contrato entre quem toca e as quatro funções deste pacote. O da função do modelo está em tests/test_sentido_da_imagem.py."""
     monkeypatch.setattr(compras_banco, "_guardada", None)
     monkeypatch.setattr(tela_do_piloto, "_aprontar_a_copia", dict)
     monkeypatch.setattr(entrega_do_edital_de_fora, "_aprontar_a_copia", dict)
-    atende = {"banco": compras_banco.handler, "tela": tela_do_piloto.handler, "outros_orgaos": entrega_do_edital_de_fora.handler}
+    atende = {"banco": compras_banco.handler, "tela": tela_do_piloto.handler, "outros_orgaos": entrega_do_edital_de_fora.handler,
+              "captacao": banco_da_captacao.handler}
     assert set(atende) | {"sentido"} == set(copias.FUNCOES)
     for nome, handler in atende.items():
         funcao, inicio = copias.FUNCOES[nome], time.monotonic()
@@ -198,6 +203,9 @@ def test_o_agendador_e_a_publicacao_chamam_a_funcao_que_toca():
     assert fluxo.index("terraform apply (o mesmo plano que a trava leu)") < passo < fluxo.index("name: migração do banco (função na rede privada")
     chama = re.search(r'Sid\s*=\s*"ChamaAsFuncoesDoBancoDoPiloto"(.*?)\n\s*\}', (RAIZ / "infra/github/main.tf").read_text(encoding="utf-8"), re.DOTALL)[1]
     assert "-compras-copia" in chama
+    # a função da captação é trocada no fim da publicação, e as cópias dela nascem de novo ali
+    troca = fluxo.index('aws lambda wait function-updated --function-name "${FUNCAO_BANCO}"')
+    assert fluxo.index('"op": "copias_do_sentido.acordar"', troca) < fluxo.index("- name:", troca) and fluxo.count("copias_do_sentido.acordar\"}") == 2
 
 
 def test_o_nome_a_memoria_e_a_permissao_sao_os_do_terraform():
@@ -213,12 +221,14 @@ def test_o_nome_a_memoria_e_a_permissao_sao_os_do_terraform():
         bloco = re.search(rf'resource "aws_lambda_function" "{local}" \{{(.*?)\n\}}\n', textos[arquivo], re.DOTALL)[1]
         assert int(re.search(r"memory_size\s*=\s*(\d+)", bloco)[1]) == round(funcao.memoria_gb * 1024), nome
         assert f"local.nome_{local}}}" in papel or f"local.arn_{local}" in papel, nome
+    assert set(recurso) | {"captacao"} == set(copias.FUNCOES)
+    assert re.search(rf'variable "funcao_banco" \{{.*?default\s*=\s*"{copias.FUNCOES["captacao"].nome}"', tudo, re.DOTALL) and "[var.funcao_banco]" in papel
 
 
 def test_o_custo_por_mes_e_o_que_o_pacote_diz():
-    """A conta de cada função: 5 cópias, cada uma com a memória dela a US$ 0,0000133334 por GB e segundo, em 8.640 toques e em 360 subidas. A do vetor é a
+    """A conta de cada função: 5 cópias (4 na da captação), cada uma com a memória dela a US$ 0,0000133334 por GB e segundo, em 8.640 toques e em 360 subidas. A do vetor é a
     das Decisões 202 e 241, com a subida de 60 s, que é o pior caso, e o toque dela segura a metade do tempo de antes."""
     conta = copias.custo_por_mes()
     assert copias.COPIAS == 5 and round(conta["sentido"], 2) == 3.97
-    assert {nome: round(conta[nome], 2) for nome in ("banco", "tela", "outros_orgaos", "quem_toca")} == {
-        "banco": 0.24, "tela": 0.1, "outros_orgaos": 0.24, "quem_toca": 0.11}
+    assert {nome: round(conta[nome], 2) for nome in ("banco", "tela", "outros_orgaos", "captacao", "quem_toca")} == {
+        "banco": 0.24, "tela": 0.1, "outros_orgaos": 0.24, "captacao": 0.03, "quem_toca": 0.12}

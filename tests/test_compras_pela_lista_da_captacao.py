@@ -2,12 +2,11 @@
 
 Dois bancos de teste: o da captação (instância venda, tabela comum publicacao, com a migração 0030) e o do piloto (instância compras,
 todas as migrações). As compras são as 50 pregões eletrônicos de Contagem gravados de verdade em 18/12/2026
-(tests/fixtures/portal_orgao/). A prova central é a igualdade: a mesma compra, lida pelo leitor do portal e gravada pela página dele,
-tem de ficar igual, coluna por coluna, à que a captação guardou e a cópia trouxe."""
+(tests/fixtures/portal_orgao/). A prova central é a igualdade: a compra que a captação guardou e a cópia trouxe tem de ficar igual,
+coluna por coluna, à que o Portal respondeu (tests/compras_apoio.py)."""
 from __future__ import annotations
 
 import datetime as dt
-import gzip
 import json
 import urllib.parse
 from datetime import datetime
@@ -18,21 +17,17 @@ import pytest
 from carga_mapa import armazem as arm
 from carga_mapa import evento, laco, pncp
 from carga_mapa import publicacao as publicacao_pncp
-from contato import banco_do_piloto, compras_contratos, compras_da_copia, compras_do_orgao, db, documentos_da_compra, orgaos_do_cliente
+from contato import banco_do_piloto, compras_contratos, compras_da_copia, db, documentos_da_compra, orgaos_do_cliente
 from contato import publicacao
 from contato.lambdas import EventoInvalido, banco, compras_banco
+from tests.compras_apoio import itens_do_portal, linha_do_item
 
 RAIZ = Path(__file__).resolve().parent.parent
-PASTA = Path(__file__).resolve().parent / "fixtures" / "portal_orgao"
 CNPJ = "18715508000131"   # o Município, incluído na lista de órgãos desde a semente
 OUTRO = "22222222000101"  # um órgão da mesma cidade que a lista não tem
 IBGE = "3118601"
 CIDADE = {"nome": "Contagem"}
 CICLO = dt.date(2026, 12, 20)
-
-
-def itens_do_portal() -> list[dict]:
-    return json.loads(gzip.open(PASTA / "compras_pregao_eletronico_pagina1.json.gz").read())["data"]
 
 
 @pytest.fixture()
@@ -44,14 +39,6 @@ def captacao(banco_url):
 
 @pytest.fixture()
 def piloto(novo_banco_url):
-    con = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
-    yield con
-    con.close()
-
-
-@pytest.fixture()
-def piloto_do_leitor(novo_banco_url):
-    """O segundo piloto: nele a compra entra pelo leitor do portal, para a comparação coluna por coluna."""
     con = db.conectar("compras", novo_banco_url(), pasta_migracoes=compras_banco.PASTA)
     yield con
     con.close()
@@ -80,33 +67,31 @@ def compras_do_piloto(con) -> dict[str, dict]:
     return {l["chave_origem"]: dict(l) for l in con.execute(f"SELECT {colunas} FROM compra_publicada_do_orgao").fetchall()}
 
 
-def pelo_leitor(con, itens: list[dict]) -> None:
-    """O caminho de antes: o leitor do portal lê a página e a função do banco do piloto grava (compras_do_orgao.gravar_pagina)."""
-    linhas = [compras_do_orgao.linha_da_compra(i) for i in itens]
-    banco_do_piloto.gravar_pagina_de_compras(
-        con, cnpj=CNPJ, inicio=dt.date(2026, 1, 1), fim=dt.date(2026, 12, 31), ciclo=CICLO.isoformat(), modalidade=6, pagina=1,
-        total_paginas=1, total_na_fonte=len(linhas), recebidos_ate_aqui=len(linhas), linhas=linhas)
+def ja_gravadas(con, itens: list[dict]) -> None:
+    """Compras que o piloto já tinha antes da cópia, com todos os campos do Portal (as que o leitor antigo gravou até 23/12/2026)."""
+    banco_do_piloto.gravar_compras_da_lista(con, [linha_do_item(i) for i in itens], ciclo=CICLO.isoformat())
 
 
-# ---------- a prova central: a compra copiada é igual à compra lida pelo leitor ----------
+# ---------- a prova central: a compra copiada é igual à compra do Portal ----------
 
-def test_a_compra_copiada_da_lista_fica_igual_a_compra_lida_pelo_leitor_coluna_por_coluna(captacao, piloto, piloto_do_leitor):
+def test_a_compra_copiada_da_lista_fica_igual_a_compra_do_portal_coluna_por_coluna(captacao, piloto):
     itens = itens_do_portal()
     assert CNPJ in orgaos_do_cliente.listar(piloto)["cnpjs"]
-    pelo_leitor(piloto_do_leitor, itens)
     guardar_na_captacao(captacao, itens)
     r = copiar(captacao, piloto)
-    copiadas, lidas = compras_do_piloto(piloto), compras_do_piloto(piloto_do_leitor)
-    assert len(lidas) == 50 and r["compras_lidas"] == 50 and r["novas"] == 50 and set(copiadas) == set(lidas)
+    copiadas, do_portal = compras_do_piloto(piloto), {i["numeroControlePNCP"]: linha_do_item(i) for i in itens}
+    assert len(do_portal) == 50 and r["compras_lidas"] == 50 and r["novas"] == 50 and set(copiadas) == set(do_portal)
     assert set(banco_do_piloto.COLUNAS_COMPRA) == set(next(iter(copiadas.values())))
     assert len(banco_do_piloto.COLUNAS_COMPRA) == 22
-    for chave, linha in lidas.items():
+    for chave, linha in do_portal.items():
         assert copiadas[chave] == linha, chave
     # os campos que a busca e a leitura dos documentos usam chegam preenchidos pela lista, sem nenhuma consulta ao portal
     um = copiadas["18715508000131-1-000002/2026"]
     assert um["numero_da_compra"] == "59" and um["ano_da_compra"] == 2026
     assert um["atualizada_no_portal_em"] == "2026-04-15T13:44:11-03:00"
     assert um["link_do_portal"] == "https://pncp.gov.br/app/editais/18715508000131/2026/2"
+    assert um["unidade"] == "Secretaria Municipal de Saúde" and um["publicada_em"] == "2026-01-07T09:06:51-03:00"
+    assert (um["valor_estimado"], um["valor_final"], um["registro_preco"], um["cancelada"]) == (6586750.98, 4114781.79, 1, 0)
 
 
 def test_a_segunda_rodada_seguida_sem_mudanca_na_captacao_grava_zero_compras(captacao, piloto):
@@ -190,7 +175,7 @@ def test_a_compra_que_a_captacao_atualizou_chega_mudada_com_a_situacao_e_a_hora_
 
 def test_compra_lida_antes_da_migracao_chega_sem_numero_e_a_copia_nao_apaga_o_que_o_piloto_tinha(captacao, piloto):
     itens = itens_do_portal()
-    pelo_leitor(piloto, itens)  # o leitor do portal já tinha gravado, com número e hora de atualização
+    ja_gravadas(piloto, itens)  # o piloto já tinha as compras, com número e hora de atualização
     antes = compras_do_piloto(piloto)
     guardar_na_captacao(captacao, itens)
     captacao.execute("UPDATE publicacao SET numero_da_compra = NULL, atualizada_no_portal_em = NULL")  # a captação ainda não os guardava
@@ -202,11 +187,11 @@ def test_compra_lida_antes_da_migracao_chega_sem_numero_e_a_copia_nao_apaga_o_qu
 
 def test_nada_e_apagado_no_piloto_nem_a_compra_que_a_captacao_nao_tem(captacao, piloto):
     itens = itens_do_portal()
-    pelo_leitor(piloto, itens[:10])  # dez compras do leitor antigo, e a captação só tem as outras quarenta
+    ja_gravadas(piloto, itens[:10])  # dez compras antigas, e a captação só tem as outras quarenta
     guardar_na_captacao(captacao, itens[10:])
     copiar(captacao, piloto)
     assert len(compras_do_piloto(piloto)) == 50
-    assert piloto.execute("SELECT count(*) FROM leitura_do_portal_por_orgao").fetchone()[0] == 1  # só a que o leitor deixou
+    assert piloto.execute("SELECT count(*) FROM leitura_do_portal_por_orgao").fetchone()[0] == 0  # a conta é só do leitor do plano
 
 
 def test_compra_de_orgao_que_nao_esta_incluido_na_lista_nao_entra_pelo_pedido_da_copia(captacao, piloto):
@@ -477,7 +462,7 @@ def test_a_reserva_diaria_cobre_as_treze_modalidades_e_so_a_dispensa_manda_o_eve
     """Decisão 50 (21/12/2026): a reserva lê 8, 6, 7, 4, 5, 9 e 12 e grava todas na publicacao, mas compra.aberta é só da dispensa."""
     variaveis = (RAIZ / "carga_mapa" / "terraform" / "variables.tf").read_text(encoding="utf-8")
     padrao = variaveis.split('variable "modalidades_reserva"')[1].split("}")[0]
-    assert 'default     = "8,6,7,4,5,9,12,3,1,2,10,11,13"' in padrao  # as 13 modalidades do leitor que saiu (compras_do_orgao.py:28)
+    assert 'default     = "8,6,7,4,5,9,12,3,1,2,10,11,13"' in padrao  # as 13 modalidades do Portal
     laco_tf = (RAIZ / "carga_mapa" / "terraform" / "laco.tf").read_text(encoding="utf-8")
     assert "CARGA_MODALIDADES     = var.modalidades_reserva" in laco_tf and "CARGA_MODALIDADES = var.modalidades_pncp" in laco_tf
     aberta = {**itens_do_portal()[0], "dataAtualizacaoGlobal": "2026-12-19T08:00:00", "dataEncerramentoProposta": "2027-01-10T10:00:00"}

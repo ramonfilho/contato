@@ -15,10 +15,11 @@ from pathlib import Path
 import pytest
 
 from contato import banco_do_piloto as banco
-from contato import compras_do_orgao, db, plano_anual
+from contato import db, plano_anual
 from contato import ligacao_do_plano as lig
 from contato.lambdas import compras_banco
 from contato.ligacao_do_plano import Alvo
+from tests.compras_apoio import itens_do_portal, linha_do_item
 
 PASTA = Path(__file__).resolve().parent / "fixtures" / "portal_orgao"
 CNPJ = "18715508000131"
@@ -42,9 +43,8 @@ def planos_gravados() -> list[plano_anual.PlanoLido]:
     return list(por_id.values())
 
 
-def compras_gravadas() -> compras_do_orgao.CompraLida:
-    linhas = [compras_do_orgao.linha_da_compra(x) for x in gravado("compras_pregao_eletronico_pagina1")["data"]]
-    return compras_do_orgao.CompraLida(6, 50, linhas)
+def compras_gravadas() -> list[dict]:
+    return [linha_do_item(x) for x in itens_do_portal()]
 
 
 def contratos_gravados() -> list[Alvo]:
@@ -62,7 +62,7 @@ def con(banco_url):
 def con_com_dados(con):
     for plano in planos_gravados():
         banco.gravar_plano(con, plano, AGORA)
-    banco.gravar_compras(con, CNPJ, dt.date(2026, 1, 1), HOJE, [compras_gravadas()], AGORA)
+    banco.gravar_compras_da_lista(con, compras_gravadas(), ciclo=HOJE.isoformat(), agora=AGORA)
     return con
 
 
@@ -173,7 +173,7 @@ def test_contrato_do_portal_traz_a_chave_da_compra_e_a_unidade():
 
 
 def test_o_identificador_do_portal_acha_13_pares_com_as_50_compras_gravadas():
-    compras = [lig.alvo_da_compra(x) for x in (compras_gravadas().linhas)]
+    compras = [lig.alvo_da_compra(x) for x in compras_gravadas()]
     pares = lig.contratos_por_identificador(compras, contratos_do_portal())
     assert len(pares) == 13 and len({c for c, _ in pares}) <= 13
 
@@ -192,7 +192,7 @@ def linhas_de_2026() -> list[dict]:
 
 def test_a_contagem_das_580_linhas_do_plano_de_contagem():
     linhas = linhas_de_2026()
-    compras = [lig.alvo_da_compra(c) for c in compras_gravadas().linhas]
+    compras = [lig.alvo_da_compra(c) for c in compras_gravadas()]
     resultado = lig.ligar(linhas, compras, contratos_gravados())
     c = resultado.contar()
     assert len(linhas) == 580 == sum(c[e] for e in lig.ESTADOS)
@@ -204,7 +204,7 @@ def test_a_contagem_das_580_linhas_do_plano_de_contagem():
 
 
 def test_nenhuma_ligacao_certa_sem_a_secretaria_igual_e_toda_duvida_tem_motivo():
-    resultado = lig.ligar(linhas_de_2026(), [lig.alvo_da_compra(c) for c in compras_gravadas().linhas], contratos_gravados())
+    resultado = lig.ligar(linhas_de_2026(), [lig.alvo_da_compra(c) for c in compras_gravadas()], contratos_gravados())
     for l in resultado.ligacoes:
         if l.situacao == "certa":
             assert l.motivo["secretaria"] == "mesma"

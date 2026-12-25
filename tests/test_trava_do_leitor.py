@@ -9,7 +9,7 @@ import pytest
 from carga_mapa import pncp
 from contato import compras_leitor, trava_do_leitor
 from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
-from test_compras_leitor import Portal, cliente, con, pedir, prefeitura_sem_pdf_dos_anos_lidos  # noqa: F401 - fixtures
+from test_compras_leitor import CNPJ, Portal, cliente, con, pedir, prefeitura_sem_pdf_dos_anos_lidos  # noqa: F401 - fixtures
 
 
 def test_a_trava_so_tem_uma_dona_ate_soltar_e_vence_sozinha(con):
@@ -31,7 +31,6 @@ def test_a_operacao_da_trava_recusa_pedido_fora_do_formato(con, argumentos):
 
 def _prepara(monkeypatch, pedir, portal):
     monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
-    monkeypatch.setattr(pncp, "cliente_contratos", lambda: cliente(portal))
     monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
     monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", prefeitura_sem_pdf_dos_anos_lidos)
 
@@ -39,7 +38,7 @@ def _prepara(monkeypatch, pedir, portal):
 def test_segunda_rodada_com_a_primeira_viva_e_recusada_sem_ler_nada_e_a_trava_solta_no_fim(con, pedir, monkeypatch):
     portal = Portal()
     _prepara(monkeypatch, pedir, portal)
-    evento = {"op": "compras.ler", "hoje": "2026-12-18", "modalidades": [6]}
+    evento = {"op": "plano.ler", "hoje": "2026-12-18", "ano": 2026, "cnpj": CNPJ}
 
     assert trava_do_leitor.pegar(con, "leitor", "rodada-viva", 600)["pegou"]  # a primeira rodada, ainda no ar
     with pytest.raises(RuntimeError, match="rodada do leitor em andamento"):
@@ -47,7 +46,7 @@ def test_segunda_rodada_com_a_primeira_viva_e_recusada_sem_ler_nada_e_a_trava_so
     assert portal.urls == []  # a recusada não pediu nada ao portal
 
     trava_do_leitor.soltar(con, "leitor", "rodada-viva")
-    assert lambda_leitor.handler(evento)["resultado"]["compras_novas"] == 50
+    assert lambda_leitor.handler(evento)["resultado"]["planos"][0]["novos"] == 580
     assert con.execute("SELECT ate < now() AS solta FROM trava_do_leitor WHERE nome = 'leitor'").fetchone()["solta"] is True
     assert lambda_leitor.handler(evento)["ok"] is True  # a rodada seguinte, já com a trava solta, roda
 
@@ -55,5 +54,5 @@ def test_segunda_rodada_com_a_primeira_viva_e_recusada_sem_ler_nada_e_a_trava_so
 def test_rodada_que_falha_solta_a_trava(con, pedir, monkeypatch):
     _prepara(monkeypatch, pedir, Portal())
     with pytest.raises(RuntimeError):
-        lambda_leitor.handler({"op": "compras.ler", "sql": "x"})
+        lambda_leitor.handler({"op": "plano.ler", "sql": "x"})
     assert trava_do_leitor.pegar(con, "leitor", "outra", 60)["pegou"] is True

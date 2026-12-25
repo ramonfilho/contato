@@ -450,7 +450,8 @@ class Consulta:
                      if c["modalidadeId"] == int(q["codigoModalidadeContratacao"])]
             pagina, tamanho = int(q["pagina"]), 2
             paginas = max(1, -(-len(itens) // tamanho))
-            corpo = {"data": itens[(pagina - 1) * tamanho:pagina * tamanho], "totalPaginas": paginas if itens else 0}
+            corpo = {"data": itens[(pagina - 1) * tamanho:pagina * tamanho], "totalPaginas": paginas if itens else 0,
+                     "totalRegistros": len(itens)}
             return 200, json.dumps(corpo).encode() if itens else b""
         if url.endswith("/arquivos"):
             return 200, json.dumps(self.arquivos.get(url, [])).encode()
@@ -484,6 +485,108 @@ def test_dia_que_cai_sempre_vira_perda_registrada():
     coleta = p.consultar(rede, date(2026, 10, 1), date(2026, 10, 4), 6, "MG", fatia_dias=4)
     assert coleta.perdas == [("2026-10-03", "2026-10-03", 6)]
     assert len(coleta.compras) == 3
+
+
+class ConsultaQueAnda(Consulta):
+    """O Portal em que a lista muda entre um pedido e outro: mexe roda depois de cada resposta da consulta. A página em `vazias`
+    vem vazia uma vez, e `a_mais` é quantas compras o total declara além das que ele entrega."""
+
+    def __init__(self, dias, mexe=lambda api: None, vazias=(), a_mais=0):
+        super().__init__()
+        self.compras = {date(2026, 10, n): [_compra("18000001000101", date(2026, 10, n), n)] for n in range(1, dias + 1)}
+        self.mexe, self.vazias, self.a_mais, self.pedidos = mexe, set(vazias), a_mais, []
+
+    def __call__(self, url, limite_s, maximo_bytes):
+        pagina = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["pagina"][0])
+        self.pedidos.append(url)
+        if pagina in self.vazias:
+            self.vazias.discard(pagina)
+            return 200, b""
+        status, corpo = super().__call__(url, limite_s, maximo_bytes)
+        if self.a_mais and corpo:
+            corpo = json.dumps({**json.loads(corpo), "totalRegistros": json.loads(corpo)["totalRegistros"] + self.a_mais}).encode()
+        self.mexe(self)
+        return status, corpo
+
+
+def _uma_semana(api, ate=7):
+    return p.consultar(_rede(api)[0], date(2026, 10, 1), date(2026, 10, ate), 6, "MG", fatia_dias=7)
+
+
+def _leitura_calma():
+    """Uma leitura da semana sem nada mudar, para contar os pedidos dela."""
+    api = ConsultaQueAnda(7)
+    _uma_semana(api)
+    return api
+
+
+@pytest.mark.parametrize("no_ultimo_dia", [1, 2])  # com 7 compras a saída de uma tira uma página da lista, e com 8 não
+def test_a_compra_que_sai_da_lista_durante_a_leitura_nao_faz_outra_ser_pulada(no_ultimo_dia):
+    # A primeira compra sai da lista depois da página 1. A primeira da página 2 passava para a 1, e nenhuma resposta a trazia.
+    api = ConsultaQueAnda(7, mexe=lambda api: api.compras.pop(date(2026, 10, 1), None))
+    api.compras[date(2026, 10, 7)] += [_compra("18000001000101", date(2026, 10, 7), 8)][:no_ultimo_dia - 1]
+    coleta = _uma_semana(api)
+    assert {c["sequencialCompra"] for c in coleta.compras.values()} >= {2, 3, 4, 5, 6, 7} | {6 + no_ultimo_dia}
+    assert coleta.pendentes == [] and coleta.sem_conta == {}
+
+
+@pytest.mark.parametrize("vazia", [1, 2, 4])  # a janela inteira vazia, uma página do meio e a última
+def test_uma_resposta_vazia_por_engano_nao_encerra_a_janela(vazia):
+    coleta = _uma_semana(ConsultaQueAnda(7, vazias=[vazia]))
+    assert len(coleta.compras) == 7 and coleta.pendentes == []
+
+
+def test_a_janela_com_menos_compras_que_o_total_e_relida_e_fica_pendente_com_o_que_veio():
+    api = ConsultaQueAnda(7, a_mais=1)  # o Portal declara 8 e entrega 7
+    coleta = _uma_semana(api)
+    janela = ("2026-10-01", "2026-10-07", 6)
+    assert len(coleta.compras) == 7 and coleta.janelas_relidas == 1
+    assert coleta.sem_conta == {janela: 1} and coleta.pendentes == [janela] and coleta.perdas == []
+    # o total que volta ao normal na segunda leitura fecha a janela, sem deixar nada pendente
+    api = ConsultaQueAnda(7, a_mais=1, mexe=lambda api: setattr(api, "a_mais", int(len(api.pedidos) < 5)))
+    coleta = _uma_semana(api)
+    assert (len(coleta.compras), coleta.janelas_relidas, coleta.pendentes) == (7, 1, [])
+
+
+def test_a_janela_vazia_e_perguntada_de_outro_jeito_e_a_que_o_portal_nao_prova_nao_vale_como_lida():
+    # A segunda semana não tem compra, e a terceira tem: a pergunta que vai até a terceira prova a segunda. Depois dela, nada prova.
+    api = ConsultaQueAnda(7)
+    api.compras[date(2026, 10, 15)] = [_compra("18000001000101", date(2026, 10, 15), 15)]
+    coleta = p.consultar(_rede(api)[0], date(2026, 10, 1), date(2026, 10, 28), 6, "MG", fatia_dias=7)
+    assert (len(coleta.compras), coleta.janelas_lidas, coleta.vazias_sem_prova, coleta.pendentes) == (8, 3, 1, [])
+    assert "dataInicial=20261008&dataFinal=20261021" in "".join(api.pedidos)
+
+
+@pytest.mark.parametrize("a_mais, pendente", [(1, True), (0, False)])
+def test_a_releitura_vazia_nao_apaga_a_falta_que_a_primeira_leitura_contou(a_mais, pendente):
+    # Depois da primeira leitura o Portal só responde vazio, na janela e na outra pergunta. Com a conta certa não há segunda leitura.
+    pedidos = len(_leitura_calma().pedidos)
+    api = ConsultaQueAnda(7, a_mais=a_mais, mexe=lambda api: api.compras.clear() if len(api.pedidos) == pedidos else None)
+    coleta = _uma_semana(api)
+    janela = ("2026-10-01", "2026-10-07", 6)
+    assert len(coleta.compras) == 7 and coleta.janelas_relidas == int(pendente)
+    assert coleta.sem_conta == ({janela: 1} if pendente else {}) and coleta.pendentes == ([janela] if pendente else [])
+    assert (coleta.janelas_lidas, coleta.vazias_sem_prova) == (1, 0)
+
+
+def test_levantar_diz_no_resumo_a_janela_que_nao_bateu_e_a_rodada_seguinte_comeca_por_ela(abrir_banco):
+    con = abrir_banco("venda")
+    api = _api_de_editais()
+    certo = api.__call__
+
+    def a_mais(url, limite_s, maximo_bytes):
+        status, corpo = certo(url, limite_s, maximo_bytes)
+        if url.startswith(p.URL_CONSULTA) and corpo:
+            corpo = json.dumps({**json.loads(corpo), "totalRegistros": json.loads(corpo)["totalRegistros"] + 2}).encode()
+        return status, corpo
+
+    resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,),
+                           rede=_rede(a_mais)[0], ler_texto=TEXTOS.get, usar_modelo=False)
+    assert {k: resultado[k] for k in ("janelas_relidas", "janelas_sem_conta", "compras_que_faltaram", "janelas_para_a_proxima",
+                                      "janelas_perdidas", "compras_lidas", "orgaos_lidos")} == {
+        "janelas_relidas": 1, "janelas_sem_conta": 1, "compras_que_faltaram": 2, "janelas_para_a_proxima": 1,
+        "janelas_perdidas": 0, "compras_lidas": 4, "orgaos_lidos": 2}  # as prefeituras com compra lida são lidas assim mesmo
+    assert _estado_da_consulta(con)["pendentes"] == [["2026-10-18", "2026-10-20", 6]]
 
 
 def test_janelas_e_mais_recentes():
@@ -1026,11 +1129,11 @@ def test_levantar_com_a_consulta_lenta_corta_a_consulta_em_70_por_cento_do_teto_
     con = abrir_banco("venda")
     relogio = _Relogio(_api_de_editais())
     rede, _ = _rede(relogio, tentativas=2, relogio=relogio.ler)
-    # 3 modalidades, 1 janela cada. A 6 gasta 200 s, a 4 gasta 100 s (vazia), e a 7 não é pedida: 70% de 420 s são 294 s
+    # 3 modalidades, 1 janela cada. A 6 gasta 300 s, a 4 gasta 200 s (vazia, com a prova), e a 7 não é pedida: 70% de 620 s são 434 s
     resultado = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6, 4, 7),
-                           rede=rede, ler_texto=TEXTOS.get, usar_modelo=False, teto_s=420.0)
+                           rede=rede, ler_texto=TEXTOS.get, usar_modelo=False, teto_s=620.0)
     assert resultado["janelas_para_a_proxima"] == 1 and resultado["parou_no_teto"] is True
-    # a primeira prefeitura vai de 300 a 500 s, e a segunda não começa, porque o teto de 420 s já passou
+    # a primeira prefeitura vai de 500 a 700 s, e a segunda não começa, porque o teto de 620 s já passou
     assert resultado["prefeituras_com_compra"] == 2 and resultado["orgaos_lidos"] == 1
     assert resultado["prefeituras_para_a_proxima"] == 1
     assert p.TETO_DA_RODADA_S == 50 * 60 and p.PARTE_DA_CONSULTA == 0.7  # 35 minutos da consulta, 50 da rodada, 60 do serviço
@@ -1073,8 +1176,9 @@ def test_recusa_429_para_a_consulta_no_primeiro_pedido_sem_nova_tentativa_e_sem_
     abrir, pedidos = _recusando(api, lambda url: "dataInicial=20261008" in url)
     rede, esperas = _rede(abrir)
     coleta = p.consultar(rede, date(2026, 10, 1), date(2026, 10, 21), 6, "MG", fatia_dias=7)
-    # a primeira janela vem inteira (4 páginas de 2), a segunda é recusada no primeiro pedido e a terceira nem é pedida
-    assert len(pedidos) == 5 and esperas == []  # um pedido só na janela recusada, e nenhuma espera de nova tentativa
+    # a primeira janela vem inteira (4 páginas de 2, com a 1 relida no fim), a segunda é recusada no primeiro pedido e a terceira
+    # nem é pedida
+    assert len(pedidos) == 6 and esperas == []  # um pedido só na janela recusada, e nenhuma espera de nova tentativa
     assert coleta.recusada is True and coleta.parou_no_teto is False
     assert coleta.janelas_lidas == 1 and len(coleta.compras) == 7 and coleta.janelas_partidas == 0 and coleta.perdas == []
     assert coleta.pendentes == [("2026-10-08", "2026-10-14", 6), ("2026-10-15", "2026-10-21", 6)]
@@ -1082,7 +1186,7 @@ def test_recusa_429_para_a_consulta_no_primeiro_pedido_sem_nova_tentativa_e_sem_
     assert rede.erros == {"recusa HTTP 429": 1}
     # a modalidade seguinte da mesma rodada não faz pedido nenhum, e as 3 janelas dela também ficam pendentes
     p.consultar(rede, date(2026, 10, 1), date(2026, 10, 21), 4, "MG", fatia_dias=7, coleta=coleta)
-    assert len(pedidos) == 5 and coleta.para_a_proxima == 5
+    assert len(pedidos) == 6 and coleta.para_a_proxima == 5
     assert 429 not in p.HTTP_DE_NOVO and p.HTTP_DE_RECUSA == {403, 429}
 
 
@@ -1130,9 +1234,9 @@ def test_levantar_com_recusa_na_consulta_para_de_pedir_grava_as_pendentes_e_a_ro
     abrir, pedidos = _recusando(_api_de_editais(), _da_modalidade(4))
     rede, esperas = _rede(abrir, tentativas=2)
     primeira = p.levantar(con, "venda", VARIAVEL, rede=rede, **argumentos)
-    # a modalidade 6 vem em 2 páginas, o primeiro pedido da 4 é recusado, e depois disso nenhum pedido sai: nem a
-    # modalidade 7, nem o edital das 2 prefeituras que já tinham compra lida
-    assert len(pedidos) == 3 and esperas == [1.0, 1.0]  # só a pausa de 1 s entre os pedidos da consulta
+    # a modalidade 6 vem em 2 páginas (a 1 é relida no fim), o primeiro pedido da 4 é recusado, e depois disso nenhum pedido sai:
+    # nem a modalidade 7, nem o edital das 2 prefeituras que já tinham compra lida
+    assert len(pedidos) == 4 and esperas == [1.0, 1.0, 1.0]  # só a pausa de 1 s entre os pedidos da consulta
     assert {k: primeira[k] for k in ("portal_recusou", "recusas", "portal_pediu_espera", "janelas_para_a_proxima",
                                      "janelas_perdidas", "janelas_partidas", "prefeituras_para_a_proxima", "orgaos_lidos",
                                      "parou_no_teto", "pedidos_perdidos", "tentativas_extra", "pausa_da_consulta_s",
@@ -1153,7 +1257,9 @@ def test_levantar_com_recusa_na_consulta_para_de_pedir_grava_as_pendentes_e_a_ro
     segunda = p.levantar(con, "venda", VARIAVEL, rede=rede2, **argumentos)
     modalidades = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["codigoModalidadeContratacao"][0]
                    for u in pedidos2 if u.startswith(p.URL_CONSULTA)]
-    assert modalidades == ["4", "7", "6", "6"] and esperas2 == [2.0, 2.0, 2.0]
+    # a 4 e a 7 vêm vazias, e cada uma é perguntada de novo antes de valer
+    assert modalidades == ["4", "4", "7", "7", "6", "6", "6"] and esperas2 == [2.0] * 6
+    assert segunda["janelas_vazias_sem_prova"] == 2
     assert {k: segunda[k] for k in ("portal_recusou", "janelas_para_a_proxima", "janelas_pendentes_da_rodada_anterior",
                                     "janelas_pendentes_fora_do_periodo", "prefeituras_para_a_proxima", "orgaos_lidos",
                                     "pausa_da_consulta_s", "pausa_da_proxima_consulta_s")} == {
