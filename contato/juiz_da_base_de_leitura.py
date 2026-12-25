@@ -81,7 +81,9 @@ SISTEMA_DOS_NOMES = (
     "Você ajuda a achar compras públicas parecidas com o pedido de um servidor de prefeitura. Diga só o nome da coisa que ele quer comprar ou contratar, sem o motivo, o lugar nem quem vai usar, "
     "em quatro linhas curtas, de 1 a 6 palavras cada:\nEDITAL: como ela sai no título de um edital\nPOPULAR: o nome popular dela\nOUTRO: outro nome que um edital usa para ela\n"
     "COMUM: a compra mais comum nas prefeituras que faz o mesmo papel dela, em 2 a 4 palavras")
-VOTOS_DOS_NOMES, QUANTOS_NOMES = 3, 3      # com uma resposta só, 2 de 64 pedidos ficavam sem nenhuma compra certa na lista que o modelo lê. Com três, nenhum
+# Com uma resposta só, 2 de 64 pedidos ficavam sem nenhuma compra certa na lista que o modelo lê, e com três nenhum. Com cinco as certas são as mesmas, e a lista muda menos
+# de uma vez para a outra: em 81 pedidos, 59 de cada 100 compras dela se repetem, contra 52 com três. Mais nomes na busca, em vez de mais respostas, faziam a lista mudar mais.
+VOTOS_DOS_NOMES, QUANTOS_NOMES = 5, 3
 TEMPO_DOS_NOMES_S = 4.0
 TAMANHO_DO_NOME = 120
 # A pergunta da página das 3 compras, com a terceira resposta (Decisão 191, 23/12/2026: "191 sim"). O redator segue com SISTEMA, de duas respostas.
@@ -134,18 +136,22 @@ def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
     lugar = {n: min(r["nomes"].index(n) for r in respostas if n in r["nomes"]) for n in citados}
     comuns = Counter(r["comum"] for r in respostas if r["comum"])
     return {"nomes": sorted(citados, key=lambda n: (-citados[n], lugar[n], n))[:QUANTOS_NOMES], "comum": min(comuns, key=lambda n: (-comuns[n], n), default=None),
-            "custo_usd": round(sum(r["custo_usd"] for r in respostas), 8)}
+            "custo_usd": _custo_de_todos(respostas, VOTOS_DOS_NOMES)}
 
 
 def nomes_por_maioria(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
-    """VOTOS_DOS_NOMES respostas ao mesmo tempo, juntas (juntar_os_nomes). A que falha não conta, e sem nenhuma levanta ErroDoJuiz: a busca sai só com o pedido."""
+    """VOTOS_DOS_NOMES respostas ao mesmo tempo, juntas (juntar_os_nomes) assim que BASTAM delas chegam, porque quem chama espera por elas. A que falha não conta, e sem
+    nenhuma levanta ErroDoJuiz: a busca sai só com o pedido."""
     respostas, erro = [], None
-    with ThreadPoolExecutor(VOTOS_DOS_NOMES) as fila:
-        for pronta in [fila.submit(nomes_da_coisa, objeto, chave, chamada) for _ in range(VOTOS_DOS_NOMES)]:
-            try:
-                respostas.append(pronta.result())
-            except ErroDoJuiz as falha:
-                erro = falha
+    fila = ThreadPoolExecutor(VOTOS_DOS_NOMES)
+    for pronta in as_completed([fila.submit(nomes_da_coisa, objeto, chave, chamada) for _ in range(VOTOS_DOS_NOMES)]):
+        try:
+            respostas.append(pronta.result())
+        except ErroDoJuiz as falha:
+            erro = falha
+        if len(respostas) == BASTAM:
+            break
+    fila.shutdown(wait=False)
     if not respostas:
         raise erro or ErroDoJuiz("nenhuma resposta")
     return juntar_os_nomes(respostas)

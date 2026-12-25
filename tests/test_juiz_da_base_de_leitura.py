@@ -15,6 +15,7 @@ O que se prova aqui, sem rede (a Anthropic e o Titan são sempre falsos):
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
 import threading
@@ -198,8 +199,9 @@ def test_os_nomes_da_coisa_saem_limpos_e_sem_repetir(texto, nomes):
     assert pedidos[0]["thinking"] == {"type": "disabled"} and r["comum"] == ("chá" if "COMUM" in texto else None)
 
 
-def test_os_nomes_que_mais_respostas_deram_ficam():
+def test_os_nomes_que_mais_respostas_deram_ficam(monkeypatch):
     """25/12/2026: com uma resposta só, o nome mudava de uma vez para a outra, e as compras certas podiam nem entrar na lista que o modelo lê."""
+    monkeypatch.setattr(juiz, "VOTOS_DOS_NOMES", 3)
     um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"  # noqa: E731
     r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(um("robô de limpeza", "robô", "limpador", "limpeza de fachadas"), um("robô limpador", "robô", "limpador", "faxina"),
                                                                   um("robô de limpeza", "aspirador", "robô", "limpeza de fachadas")))
@@ -208,6 +210,21 @@ def test_os_nomes_que_mais_respostas_deram_ficam():
     assert juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, "EDITAL: robô", FORA))["nomes"] == ["robô"]      # a que falha não conta
     with pytest.raises(juiz.ErroDoJuiz, match="fora"):
         juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, FORA, FORA))
+
+
+def test_a_busca_que_espera_os_nomes_segue_com_as_tres_primeiras_respostas():
+    """São 5 perguntas ao mesmo tempo. As duas que não voltam não seguram a busca, e o custo conta todas."""
+    vez, solta = itertools.count(), threading.Event()
+
+    def chamada(chave, corpo):
+        if next(vez) in (1, 3):
+            solta.wait(5)
+        return _resposta_do_modelo("EDITAL: robô")
+    try:
+        r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=chamada)
+        assert not solta.is_set() and r["nomes"] == ["robô"] and r["custo_usd"] == pytest.approx(5 * (2750 * 0.10 + 50 * 0.50) / 1e6)
+    finally:
+        solta.set()
 
 
 def test_a_pergunta_dos_nomes_tem_prazo_curto_e_a_falha_dela_e_erro_do_juiz(monkeypatch):

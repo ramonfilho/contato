@@ -20,7 +20,7 @@
 - O texto com menos de 1.500 letras e sem as seções do documento conta como sem o documento (`MENOR_DOCUMENTO`). Dos 5 assim entre as compras medidas, 4 eram só o anúncio da compra ou a
   assinatura de um PDF de imagem, e a página parava neles em vez de procurar outra.
 - O arquivo que traz um quarto ou menos das palavras raras do objeto da compra não chega (`FRACAO_DO_OBJETO_DE_FORA`, do 405), para barrar o de outra compra publicado por engano.
-- A busca de fora sai com o pedido inteiro e com até 3 nomes da coisa, que o modelo dá numa pergunta curta (`SISTEMA_DOS_NOMES`), feita 3 vezes ao mesmo tempo e junto da busca de Contagem: a página
+- A busca de fora sai com o pedido inteiro e com até 3 nomes da coisa, que o modelo dá numa pergunta curta (`SISTEMA_DOS_NOMES`), feita 5 vezes ao mesmo tempo e junto da busca de Contagem: a página
   já chega com os nomes, e a busca de fora não espera por eles. No Trocar e na página da escolha, onde não há busca de Contagem, o `tela.js` os pede assim que a página abre. A procura é uma só
   (`buscar_por_nomes`, em `contato/indice_de_fora.py`), com as mesmas leituras da busca com um texto. Uma busca para cada nome fazia quatro vezes as leituras e somava 0,3 segundo.
 - A pergunta que diz quais compras são a mesma coisa (`SISTEMA_DE_FORA`) perdeu a frase solta com o motivo e pede todas as iguais, na ordem da lista, e até 6 parecidas. Com o mesmo acerto, ela

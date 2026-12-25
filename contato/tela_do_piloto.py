@@ -957,7 +957,7 @@ def adiantar_os_nomes(objeto: str) -> Callable[..., dict[str, Any] | None] | Non
     if not parametro:
         return None
     fila = ThreadPoolExecutor(juiz.VOTOS_DOS_NOMES)
-    chave = fila.submit(juiz.chave_do_parametro, parametro)      # lida uma vez para as três: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
+    chave = fila.submit(juiz.chave_do_parametro, parametro)      # lida uma vez para todas: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
     pedidas = [fila.submit(lambda: juiz.nomes_da_coisa(objeto, chave.result())) for _ in range(juiz.VOTOS_DOS_NOMES)]
     fila.shutdown(wait=False)
 
