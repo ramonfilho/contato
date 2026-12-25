@@ -1,7 +1,8 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
-# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de quatro pedidos: edital_de_fora.sugerir (o objeto e o nome da coisa),
+# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de quatro pedidos: edital_de_fora.sugerir (o objeto e a forma),
 # edital_de_fora.adiantar (as 3 chaves e a reserva), edital_de_fora.conferidas (as chaves) e edital_de_fora.texto (a chave).
-# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku diz quais das 30
+# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), pelo pedido e por até 3 nomes que o
+# Haiku dá à coisa, e o Haiku diz quais das 30
 # primeiras são a mesma coisa e quais são parecidas, e ela devolve 3 e a reserva. O adiantar baixa do portal nacional o documento delas antes do clique e guarda por
 # 1 dia numa pasta do balde de dados. O conferidas diz quais têm o documento, só lendo a pasta. O texto devolve ao redator o da compra escolhida
 # (contato/entrega_do_edital_de_fora.py).

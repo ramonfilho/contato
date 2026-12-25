@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """O modo de prova da entrega do edital de outro órgão (contato/entrega_do_edital_de_fora.py): grava, para outro modelo julgar.
 
-Entrada: um arquivo JSONL com um pedido por linha: {"id", "objeto"} e, se quiser, "forma", "documento" e "nome" (o da coisa,
-que na página sai da busca de Contagem).
+Entrada: um arquivo JSONL com um pedido por linha: {"id", "objeto"} e, se quiser, "forma" e "documento".
 O que acontece: cada pedido vai à função carga-mapa-compras-edital-de-fora no ar (edital_de_fora.sugerir, com "prova": true), e depois sai o
 texto do edital da primeira das 3 compras (edital_de_fora.texto), ou das --textos primeiras. Um pedido por vez e com pausa, porque cada
 texto faz dois pedidos ao portal nacional. Nada é julgado aqui. O portal que recusa para a rodada inteira.
