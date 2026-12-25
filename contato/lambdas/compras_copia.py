@@ -12,7 +12,10 @@ seguinte tenta de novo.
 Desde 22/12/2026 (item 0.1.4, Decisão 91) a mesma noite calcula o vetor de sentido de cada compra nova ou mudada (contato/vetor_de_sentido.py,
 preencher), e manda gravar na função do banco. Desde a Decisão 118 o vetor sai do modelo aberto da função carga-mapa-compras-sentido, que
 o papel desta função pode chamar (compras_copia.tf), em vez do Titan V2 do Bedrock, que tinha cota 0. Essa parte roda mesmo quando a cópia
-falha, e o erro dela sobe junto no fim. Duas operações à mão, pela API da Lambda com a permissão do IAM (nenhuma tem endereço público):
+falha, e o erro dela sobe junto no fim.
+De 5 em 5 minutos o relógio a chama com {"op": "copias_do_sentido.acordar"}, e a publicação também: ela só manda os toques que mantêm 5 cópias acordadas
+das funções que o servidor espera (contato/copias_do_sentido.py), sem copiar nada.
+Duas operações à mão, pela API da Lambda com a permissão do IAM (nenhuma tem endereço público):
 - {"op": "vetor_de_sentido.preencher"}: só a parte dos vetores, para a primeira carga e para refazer depois de uma falha;
 - {"op": "vetor_de_sentido.calcular", "textos": [...], "tipo": "query" ou "passage"}: os vetores de até 64 textos, sem gravar nada, para
   a prova no Mac (scripts/prova_da_busca_por_sentido.py). O tipo é opcional: "query" (o padrão) para o pedido e "passage" para o objeto
@@ -63,12 +66,8 @@ def _linhas(resposta: dict) -> tuple[int, int]:
 def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     op = evento.get("op") if isinstance(evento, dict) else None
-    if op == OP_ACORDAR:
-        try:
-            return ok(op, copias_do_sentido.acordar())
-        except nuvem.NuvemErro as erro:      # o toque seguinte vem em 5 minutos, e a repetição da cópia noturna não vale para ele
-            print(para_o_log(f"[compras-copia] {op}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-            return falha(op, erro)
+    if op == OP_ACORDAR:                     # a recusa da AWS sobe como erro, para acender o alarme desta função. A AWS não repete a chamada (compras_copia.tf)
+        return ok(op, copias_do_sentido.acordar())
     if op == OP_CALCULAR:
         try:
             if not {"op", "textos"} <= set(evento) <= {"op", "textos", "tipo"}:

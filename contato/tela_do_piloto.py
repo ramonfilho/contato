@@ -22,7 +22,8 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
   GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1)
   GET  /processos         os processos que o usuário vê, com a secretaria de cada um, e o formulário Abrir processo (POST abre, 303 de volta com ?aberto=1)
-  GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
+  GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (com &lista=1, que o tela.js põe no
+                              clique, a página já vem com a lista. POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
   GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)
   GET  /fornecedores?empresa=<CNPJ>  os contratos dessa empresa em outros órgãos, buscados na hora no banco da captação (com pedaco=1, só o pedaço que a aba põe na empresa aberta)
   GET  /usuarios          os usuários da prefeitura e o formulário de cadastro, só do perfil central (POST cadastra, 303 de volta com ?criado=1)
@@ -67,6 +68,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+from contato import toque
 from contato.porta_do_cpf import para_o_log
 
 def __getattr__(nome: str) -> Any:
@@ -815,9 +817,10 @@ def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str |
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
     token = cascata["token"]
+    from contato.tela_compras_parecidas import MOLDE_DA_ESPERA  # o que entra no lugar da tabela assim que a pessoa clica em Compras parecidas
     if metodo == "GET":
         return _resposta(200, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),
-                                                      aberto=_consulta(evento).get("aberto") == "1", token=token))
+                                                      aberto=_consulta(evento).get("aberto") == "1", token=token, molde=MOLDE_DA_ESPERA))
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
@@ -827,7 +830,7 @@ def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str |
 
     def de_novo(codigo: int, texto: str) -> dict:
         return _resposta(codigo, visual.pagina_processos(base=base, cascata=cascata, processos=fonte.lista_de_processos(usuario_id),
-                                                         valores=valores, erro=texto, token=token))
+                                                         valores=valores, erro=texto, token=token, molde=MOLDE_DA_ESPERA))
 
     if not valores["secretaria"] or valores["secretaria"] not in {s["slug"] for s in cascata["secretarias"]}:
         return de_novo(400, "Escolha a secretaria do processo.")
@@ -869,17 +872,27 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     if usuario_id is None:
         return _redireciona(base, "/entrar", [_cookie("", base, 0)] if sessao else None)
     from contato import tela_compras_parecidas  # só aqui: o resto da tela não paga a importação
-    cascata = _cascata(fonte, usuario_id, segredo, sessao)
+    ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)  # noqa: E731
     campos = _formulario(evento) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, cascata)
-    return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, cascata, segredo, base)
+        return _envio_recusado(base, ler_cascata())
+    return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, ler_cascata, segredo, base)
 
 
-def e_toque(evento: object) -> bool:
-    """O toque do agendador (compras_toque.tf): o evento `{"toque": "compras"}` e mais nada. O endereço da função põe sempre `requestContext`
-    e `rawPath` no evento, e por isso quem chega pela internet nunca monta um evento assim."""
-    return isinstance(evento, dict) and evento == {"toque": "compras"}
+TOQUE = {"toque": "compras"}      # o endereço da função põe sempre requestContext e rawPath no evento, e quem chega pela internet nunca monta um assim
+
+
+def _aprontar_a_copia() -> dict:
+    """O que a primeira pessoa pagaria nesta cópia: os módulos que só entram quando a página pede e a chave do modelo que escolhe."""
+    from contato import fornecedores_na_tela, juiz_da_base_de_leitura as juiz, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    try:
+        if parametro:
+            juiz.chave_do_parametro(parametro)
+    except juiz.ErroDoJuiz as erro:              # a pergunta lê a chave na hora dela, e o motivo fica no registro
+        print(para_o_log(f"[tela-do-piloto] toque: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+        return {"sem_chave": True}
+    return {}
 
 
 OPERACOES_DIRETAS = ("base_de_leitura.buscar", "compras_para_escolher.listar")
@@ -1064,6 +1077,8 @@ def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
     rota = "/" + re.sub(r"[^!-~]", "", str(evento.get("rawPath") or "/")).removeprefix(base).strip("/")
     if metodo == "GET":
         consulta = re.sub(r"[^!-~]", "", str(evento.get("rawQueryString") or ""))      # vai a um cabeçalho: só caractere visível
+        # a página que volta pergunta por este endereço de 3 em 3 segundos, e com lista=1 cada pergunta seria uma busca inteira
+        consulta = "&".join(campo for campo in consulta.split("&") if campo != "lista=1")
         return f"{base}{rota}{'?' + consulta if consulta else ''}", None, False
     destino = VOLTA_DO_ENVIO.get(rota, rota)
     if rota == "/compras-parecidas":
@@ -1074,8 +1089,8 @@ def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
 
 
 def handler(evento: object, contexto: object = None) -> dict:
-    if e_toque(evento):  # só mantém a função acordada: nada de cookie, de repasse, de banco ou de gravação
-        return {"toque": "ok"}
+    if toque.e_toque(evento, TOQUE):  # nada de cookie, de repasse, de banco ou de gravação. O que segura (contato/copias_do_sentido.py) também apronta a cópia
+        return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else {"toque": "ok"}
     op = operacao_direta(evento)
     if op is not None:  # chamada da nuvem pela API da Lambda, com a permissão do IAM: nada de cookie nem de repasse
         funcao = os.environ.get(VARIAVEL_FUNCAO, "")

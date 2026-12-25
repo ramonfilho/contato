@@ -655,7 +655,7 @@ def test_a_leitura_que_falha_nao_esconde_os_outros_e_nao_e_tentada_em_cada_progr
     assert sem_conferir == {a["nome"] for a in LISTA if "funcao" in a and not agendados.programas(a)}
     assert aws.pedidos.count(("cloudwatch", "get_metric_data")) == 1
     assert aws.emails[0]["Subject"] == f"PROVA. Programas agendados: 1 não rodou e {len(sem_conferir)} ficaram sem conferir, em 18/01/2027"
-    assert re.search(r"FICARAM SEM CONFERIR\n\n.+\n\n2\. (.+\n)*\d+\. Toque da busca por sentido\n", resultado["corpo"])
+    assert re.search(r"FICARAM SEM CONFERIR\n\n.+\n\n2\. (.+\n)*\d+\. Toque das cinco cópias\n", resultado["corpo"])
     assert "carga-mapa-compras-toque-tela: RuntimeError: An error occurred (AccessDenied)" in capsys.readouterr().err
 
 

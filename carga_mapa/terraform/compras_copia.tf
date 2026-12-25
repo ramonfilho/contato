@@ -9,7 +9,8 @@
 # compras_do_cliente.gravar). O relógio das 23:50 de
 # Brasília (compras_funcoes.tf, aws_scheduler_schedule.compras_rotinas) chama esta função. Às 23:50 fica o corte: o que a captação lê depois dele entra na noite seguinte. Saída: a função carga-mapa-compras-copia,
 # o papel dela e o grupo de log. O papel só tem InvokeFunction nessas duas funções, mais o log e, desde 22/12/2026, a
-# chamada à função do modelo aberto da busca por sentido (compras_sentido.tf, Decisão 118), que a mesma noite chama para as compras novas. Nada muda no banco contato-venda
+# chamada à função do modelo aberto da busca por sentido (compras_sentido.tf, Decisão 118), que a mesma noite chama para as compras novas. Desde
+# 24/12/2026 ela também toca a tela, a busca em outros órgãos e a função da captação (compras_toque.tf). Nada muda no banco contato-venda
 # nem nos recursos de Terraform dele: a função da captação só é nomeada aqui.
 
 locals {
@@ -46,6 +47,17 @@ data "aws_iam_policy_document" "compras_copia" {
     sid       = "VetorDeSentidoDasCompras"
     actions   = ["lambda:InvokeFunction"]
     resources = [local.arn_compras_sentido]
+  }
+
+  # O toque que mantém cópias acordadas de cada função que o servidor espera (contato/copias_do_sentido.py, Decisão 266 de 24/12/2026). A do banco do
+  # piloto, a da captação e a do modelo já estão acima.
+  statement {
+    sid     = "AcordaATelaEOsOutrosOrgaos"
+    actions = ["lambda:InvokeFunction"]
+    resources = [
+      "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_tela}",
+      "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_edital_de_fora}",
+    ]
   }
 }
 

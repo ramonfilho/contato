@@ -352,8 +352,10 @@ def test_a_funcao_da_copia_fica_fora_da_rede_privada_e_sem_segredo():
 
 def test_o_papel_da_copia_so_chama_a_captacao_e_o_banco_do_piloto():
     politica = COPIA_TF.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
-    assert politica.count('"lambda:InvokeFunction"') == 3  # a terceira é o modelo da busca por sentido (22/12/2026, Decisão 118)
+    assert politica.count('"lambda:InvokeFunction"') == 4  # a terceira é o modelo da busca por sentido (22/12/2026, Decisão 118)
     assert "[local.arn_compras_sentido]" in politica
+    so_o_toque = politica.split('sid     = "AcordaATelaEOsOutrosOrgaos"')[1]       # a quarta, para as 5 cópias acordadas (contato/copias_do_sentido.py)
+    assert re.findall(r"function:\$\{local\.(\w+)\}", so_o_toque) == ["nome_compras_tela", "nome_compras_edital_de_fora"]
     assert "function:${local.nome_compras_banco}" in politica and "function:${statement.value}" in politica
     assert "lambda:*" not in politica and '"*"' not in politica.replace('"ec2:', "")
     assert "permissions_boundary = local.teto_dos_servicos" in COPIA_TF
