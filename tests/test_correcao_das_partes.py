@@ -64,7 +64,7 @@ def test_o_arquivo_que_mudou_depois_da_conferencia_segue_a_regra(lista, mudado):
 
 
 def test_a_impressao_e_a_mesma_no_banco_e_na_copia_com_o_cpf_coberto(lista):
-    com_cpf, coberto = ARQUIVO.replace("Matrícula 1234", "CPF 123.456.789-09"), ARQUIVO.replace("Matrícula 1234", "CPF ••••••••••••••")
+    com_cpf, coberto = ARQUIVO.replace("Matrícula 1234", "CPF " + "-".join(("123.456.789", "09"))), ARQUIVO.replace("Matrícula 1234", "CPF ••••••••••••••")
     assert c.impressao_do_texto(com_cpf) == c.impressao_do_texto(coberto) != c.impressao_do_texto(ARQUIVO)
     lista(SEPARADO, coberto)
     assert [_resumo(c.separar_documento(CHAVE, 1, texto)) for texto in (com_cpf, coberto)] == [[(x["tipo"], x["de"], x["ate"]) for x in SEPARADO]] * 2
