@@ -10,13 +10,14 @@ import json
 import re
 import sys
 import types
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from carga_mapa import prorrogacao as leitor
-from contato import db, marca, prorrogacao, publicacao
+from carga_mapa import recusa_do_portal
+from contato import db, fila_de_releitura, marca, prorrogacao, publicacao
 from contato.lambdas import banco
 from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest
 from tests.test_marca import termos
@@ -182,10 +183,13 @@ def fila_de_mentira(numeros: tuple[int, ...] = (1, 2, 3)):
     def pedir(pedido: dict) -> dict:
         if pedido["op"] == "prorrogacoes.a_conferir":
             return {"contratos": fila[: pedido["limite"]]}
+        if pedido["op"] == "publicacoes.anotar_recusa":
+            return {"antes": None, "recusa": recusa_do_portal.marcar(None, pedido["motivo"], AGORA)}
         gravadas.extend(pedido["conferencias"])
         return {"gravadas": len(pedido["conferencias"])}
 
     return pedir, gravadas
+
 
 URL_1 = "https://www.pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/1"
 URL_2 = "https://www.pncp.gov.br/api/pncp/v1/orgaos/11111111000111/contratos/2025/2"
@@ -231,6 +235,7 @@ def test_o_portal_que_nao_responde_deixa_o_contrato_para_depois_e_o_404_vira_con
     assert leitor.ler_contrato(PortalDeTeste({URL_1: (200, {})}).portal(), chave(1)) is None      # 500 nos termos
     assert leitor.ler_contrato(PortalDeTeste({URL_1: (200, [])}).portal(), chave(1)) is None      # página que não é contrato
     assert leitor.ler_contrato(PortalDeTeste({URL_1: (404, None)}).portal(), chave(1)) == leitor.VAZIA
+    assert leitor.ler_contrato(PortalDeTeste({URL_1: (410, None)}).portal(), chave(1)) == leitor.VAZIA  # tirado do Portal
     fora_do_formato = PortalDeTeste({})
     assert leitor.ler_contrato(fora_do_formato.portal(), "chave-de-outra-fonte") == leitor.VAZIA
     assert fora_do_formato.pedidos == []
@@ -294,11 +299,11 @@ def test_a_rodada_le_a_fila_grava_o_que_achou_e_para_quando_o_tempo_acaba(con, m
     assert leitor.conferir(pedir, fonte.portal(), agora, tem_tempo=lambda: False) == {
         "na_fila": 1, "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0, "rescindidos": 0,
         "com_termo": 0, "com_fim_nos_termos": 0, "parou_no_teto": False, "contratos_com_termo": [],
-        "falhas": [], "pedidos_ao_portal": 0, "segundas_tentativas": 0, "recusa_do_portal": None}
+        "falhas": [], "recusados": [], "foram_para_a_lista": {}, "pedidos_ao_portal": 0, "segundas_tentativas": 0, "recusa_do_portal": None}
     assert leitor.conferir(pedir, fonte.portal(), agora) == {
         "na_fila": 1, "conferidos": 1, "gravados": 1, "sem_resposta": 0, "prorrogados": 1, "rescindidos": 0,
         "com_termo": 1, "com_fim_nos_termos": 1, "parou_no_teto": False, "contratos_com_termo": [chave(2)],
-        "falhas": [], "pedidos_ao_portal": 2, "segundas_tentativas": 0, "recusa_do_portal": None}
+        "falhas": [], "recusados": [], "foram_para_a_lista": {}, "pedidos_ao_portal": 2, "segundas_tentativas": 0, "recusa_do_portal": None}
     linha = con.execute("SELECT * FROM publicacao WHERE conferida_em IS NOT NULL").fetchone()
     assert (linha["chave_origem"], linha["fim_da_vigencia_nos_aditivos"], linha["aditivos"]) == (chave(2), "2099-10-01", 1)
     assert leitor.conferir(pedir, fonte.portal(), agora)["na_fila"] == 0  # prorrogado, não volta à fila
@@ -421,8 +426,9 @@ def test_a_rodada_para_de_pedir_na_primeira_recusa_do_portal():
     assert gravadas == []
 
 
-def funcao_de_teste(monkeypatch, fonte: PortalDeTeste, compras: list[dict], contratos: list[dict]) -> None:
-    """Prepara a entrada da função com o banco de mentira e o Portal de teste no lugar do Portal de verdade."""
+def funcao_de_teste(monkeypatch, fonte: PortalDeTeste, compras: list[dict], contratos: list[dict], marcas: dict[str, str] | None = None) -> None:
+    """Prepara a entrada da função com o banco de mentira e o Portal de teste no lugar do Portal de verdade. marcas são as recusas já guardadas."""
+    marcas = marcas or {}
 
     class BancoDeTeste:
         def __init__(self, cliente: object, funcao: str) -> None:
@@ -433,6 +439,9 @@ def funcao_de_teste(monkeypatch, fonte: PortalDeTeste, compras: list[dict], cont
                 return {"compras": compras, "total": len(compras)}
             if pedido["op"] == "prorrogacoes.a_conferir":
                 return {"contratos": contratos}
+            if pedido["op"] == "publicacoes.anotar_recusa":
+                antes = marcas.get(pedido["chave_origem"])
+                return {"antes": antes, "recusa": recusa_do_portal.marcar(antes, pedido["motivo"], AGORA, pedido["seguida"])}
             return {"gravadas": len(pedido.get("conferencias", [])), "atualizadas": len(pedido.get("situacoes", []))}
 
     monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda nome: None))
@@ -465,6 +474,172 @@ def test_a_recusa_nas_compras_abertas_segura_tambem_os_pedidos_da_prorrogacao(mo
     assert linha["compras_abertas"]["falhas"] == [{"chave_origem": compra, "codigo": 403, "tentativas": 1}]
     assert linha["compras_abertas"]["recusa_do_portal"] == "HTTP 403"
     assert (linha["recusa_do_portal"], linha["conferidos"], linha["pedidos_ao_portal"]) == ("HTTP 403", 0, 0)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O contrato que o Portal recusa (25/12/2026): ele vai para o fim da fila, e na segunda vez para a lista dos recusados
+
+
+BOA = (200, {"dataVigenciaFim": "2026-10-01"})
+
+
+def contratos_do_portal(*numeros: int, ruins: dict[int, object] | None = None) -> dict:
+    """As respostas do Portal: cada contrato vem com a página e sem termo, menos os de ruins."""
+    respostas = {leitor.endereco(chave(n)): BOA for n in numeros} | {leitor.endereco(chave(n)) + "/termos": (204, None) for n in numeros}
+    return respostas | {leitor.endereco(chave(n)): resposta for n, resposta in (ruins or {}).items()}
+
+
+def rodada_do_dia(con, monkeypatch, dia: int, respostas: dict, **argumentos) -> tuple[dict, list[str]]:
+    """A rodada das 10:00, dia dias depois de 09/12/2026, com o banco de teste. Devolve o resumo e os contratos pedidos, na ordem."""
+    hora = datetime.fromisoformat(AGORA) + timedelta(days=dia)
+    monkeypatch.setattr(db, "agora_iso", lambda: hora.isoformat())
+    fonte = PortalDeTeste(respostas)
+
+    def pedir(pedido: dict) -> dict:
+        return banco.executar(con, pedido["op"], {campo: valor for campo, valor in pedido.items() if campo != "op"})
+
+    resumo = leitor.conferir(pedir, fonte.portal(), hora.replace(tzinfo=None), **argumentos)
+    pedidos = [int(url.removesuffix("/termos").rsplit("/", 1)[1]) for url in fonte.pedidos]
+    return resumo, list(dict.fromkeys(pedidos))
+
+
+@pytest.fixture
+def tres_contratos(con):
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao")
+    publicacao.gravar(con, [contrato(n, vigencia_fim=f"2026-10-0{4 - n}") for n in (1, 2, 3)])
+    return con
+
+
+@pytest.mark.parametrize("recusa", [(403, None), (429, None), (200, b"<html>captcha</html>")])
+def test_o_primeiro_contrato_recusado_em_tres_rodadas_nao_segura_os_de_tras(tres_contratos, monkeypatch, recusa):
+    con, respostas = tres_contratos, contratos_do_portal(1, 2, 3, ruins={1: recusa})
+    primeira, pedidos = rodada_do_dia(con, monkeypatch, 0, respostas)
+    assert (pedidos, primeira["conferidos"], primeira["foram_para_a_lista"]) == ([1], 0, {})  # a primeira recusa para a rodada
+    segunda, pedidos = rodada_do_dia(con, monkeypatch, 1, respostas)
+    assert (pedidos, segunda["conferidos"]) == ([2, 3, 1], 2)  # antes de 25/12/2026 a rodada parava outra vez no contrato 1
+    assert list(segunda["foram_para_a_lista"]) == [chave(1)] and segunda["recusados"] == []
+    terceira, pedidos = rodada_do_dia(con, monkeypatch, 2, respostas)
+    assert (pedidos, terceira["na_fila"], terceira["foram_para_a_lista"]) == ([], 0, {})  # ninguém é avisado de novo
+    assert [item["chave_origem"] for item in terceira["recusados"]] == [chave(1)]  # a lista sai no resumo de todo dia
+    assert terceira["recusados"][0]["recusa"].startswith("o portal recusou 2 vezes, a última em 2026-12-10T10:00:00-03:00: HTTP ")
+
+
+def test_o_contrato_da_lista_volta_sozinho_em_7_dias_e_a_leitura_boa_apaga_a_marca(tres_contratos, monkeypatch):
+    con, ruim = tres_contratos, contratos_do_portal(1, 2, 3, ruins={1: (403, None)})
+    for dia in (0, 1):
+        rodada_do_dia(con, monkeypatch, dia, ruim)
+    assert rodada_do_dia(con, monkeypatch, 7, ruim)[1] == []
+    volta, pedidos = rodada_do_dia(con, monkeypatch, 8, contratos_do_portal(1, 2, 3))
+    assert pedidos == [1] and volta["conferidos"] == 1  # os outros dois só completam 7 dias da conferência deles amanhã
+    linha = con.execute("SELECT recusa_do_portal, conferida_em FROM publicacao WHERE chave_origem = %s", (chave(1),)).fetchone()
+    assert (linha["recusa_do_portal"], linha["conferida_em"]) == (None, "2026-12-17T10:00:00-03:00")
+
+
+@pytest.mark.parametrize("queda", [(500, None), OSError])
+def test_o_erro_do_portal_nao_para_a_rodada_e_tambem_manda_o_contrato_para_o_fim_da_fila(tres_contratos, monkeypatch, queda):
+    con, respostas = tres_contratos, contratos_do_portal(1, 2, 3, ruins={1: queda})
+    primeira, pedidos = rodada_do_dia(con, monkeypatch, 0, respostas)
+    assert (pedidos, primeira["conferidos"], primeira["recusa_do_portal"]) == ([1, 2, 3], 2, None)
+    publicacao.gravar(con, [contrato(4, vigencia_fim="2026-10-01")])
+    segunda, pedidos = rodada_do_dia(con, monkeypatch, 1, respostas | contratos_do_portal(4))
+    assert pedidos == [4, 1] and list(segunda["foram_para_a_lista"]) == [chave(1)]
+
+
+def test_contratos_que_esgotam_o_tempo_da_rodada_nao_seguram_os_outros(con, monkeypatch):
+    """Um contrato sem resposta gasta até 69 s, e uns 10 deles gastam a rodada inteira. Na frente todo dia, eles eram a única coisa lida."""
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao")
+    publicacao.gravar(con, [contrato(n, vigencia_fim=f"2026-10-{20 - n:02d}") for n in range(1, 7)])
+    respostas, lidos = contratos_do_portal(*range(1, 7), ruins={n: OSError for n in (1, 2, 3)}), []
+    for dia in range(3):
+        tempo = iter([True] * 3)
+        lidos.append(rodada_do_dia(con, monkeypatch, dia, respostas, tem_tempo=lambda: next(tempo, False))[1])
+    assert lidos[:2] == [[1, 2, 3], [4, 5, 6]]
+
+
+def test_a_queda_de_dois_dias_nao_esvazia_a_fila(con, monkeypatch):
+    """Com o Portal fora em duas rodadas seguidas, só o primeiro de cada sequência de quedas conta. Os outros voltam no dia seguinte."""
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao")
+    publicacao.gravar(con, [contrato(n, vigencia_fim=f"2026-10-{20 - n:02d}") for n in range(1, 9)])
+    fora = contratos_do_portal(ruins={n: OSError for n in range(1, 9)})
+    na_lista = [len(rodada_do_dia(con, monkeypatch, dia, fora)[0]["foram_para_a_lista"]) for dia in (0, 1)]
+    assert na_lista == [0, 1]
+    assert rodada_do_dia(con, monkeypatch, 2, contratos_do_portal(*range(1, 9)))[0]["conferidos"] == 7
+
+
+def test_a_fila_cheia_guarda_lugar_para_o_contrato_recusado(con, monkeypatch):
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao")
+    publicacao.gravar(con, [contrato(n, vigencia_fim=f"2026-10-{30 - n:02d}") for n in range(1, 21)])
+    respostas = contratos_do_portal(*range(1, 21), ruins={1: (403, None)})
+    assert rodada_do_dia(con, monkeypatch, 0, respostas, limite=6)[1] == [1]
+    assert rodada_do_dia(con, monkeypatch, 1, respostas, limite=6)[1] == [2, 3, 4, 5, 6, 1]
+
+
+def test_o_banco_guarda_a_marca_uma_vez_por_queda_e_recusa_o_pedido_torto(na_banco, com_a_lista, monkeypatch):
+    """A função do banco usa o usuário restrito, e repetir a chamada cuja resposta se perdeu não conta de novo."""
+    monkeypatch.setattr(db, "agora_iso", lambda: AGORA)
+    dono = db.conectar("venda", na_banco)
+    publicacao.gravar(dono, [contrato(2, vigencia_fim="2026-10-01")])
+    dono.close()
+    pedido = {"op": "publicacoes.anotar_recusa", "fonte": "pncp", "chave_origem": chave(2), "motivo": "HTTP 403 ao pedir a página do contrato"}
+    marca_nova = "o portal recusou 1 vez, a última em 2026-12-09T10:00:00-03:00: HTTP 403 ao pedir a página do contrato"
+    assert banco.handler(pedido, None)["resultado"] == {"antes": None, "recusa": marca_nova}
+    assert banco.handler(pedido, None)["resultado"] == {"antes": marca_nova, "recusa": marca_nova}
+    monkeypatch.setattr(db, "agora_iso", lambda: "2026-12-10T10:00:00-03:00")
+    assert "recusou 1 vez" in banco.handler({**pedido, "seguida": True}, None)["resultado"]["recusa"]
+    for torto in ({"motivo": ""}, {"motivo": None}, {"chave_origem": chave(99)}, {"seguida": "sim"}, {"campo_a_mais": 1}):
+        assert banco.handler({**pedido, **torto}, None)["ok"] is False
+
+
+@pytest.mark.parametrize("compra_ruim", [True, False])
+def test_o_item_que_entra_na_lista_dos_recusados_termina_a_rodada_com_erro_depois_do_resumo(monkeypatch, capsys, compra_ruim):
+    compra = {"fonte": "pncp", "chave_origem": "11111111000111-1-000001/2025"}
+    ruim = compra["chave_origem"] if compra_ruim else chave(1)
+    respostas = contratos_do_portal(1, 2, ruins={} if compra_ruim else {1: (403, None)})
+    respostas[leitor.endereco_da_compra(compra["chave_origem"])] = (
+        (403, None) if compra_ruim else (200, {"situacaoCompraId": 1, "situacaoCompraNome": "Divulgada no PNCP"}))
+    fonte = PortalDeTeste(respostas)
+    funcao_de_teste(monkeypatch, fonte, compras=[compra],
+                    contratos=[{"fonte": "pncp", "chave_origem": chave(n), "vigencia_fim": "2026-10-01"} for n in (2, 1)],
+                    marcas={ruim: recusa_do_portal.marcar(None, "HTTP 403", "2026-12-08T10:00:00-03:00")})
+    with pytest.raises(RuntimeError, match=f"1 item da fila foi para a lista dos recusados, e a fila seguiu nos outros: {ruim} .o portal recusou 2 vezes") as erro:
+        leitor.handler({}, None)
+    linha = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert linha["conferidos"] == (2 if compra_ruim else 1) and linha["recusa_do_portal"] is None  # a fila seguiu até o fim
+    lista = linha["compras_abertas"]["foram_para_a_lista"] if compra_ruim else linha["foram_para_a_lista"]
+    assert list(lista) == [ruim] and erro.value.resultado_da_rodada["conferidos"] == linha["conferidos"]
+
+
+def test_o_banco_que_nao_guarda_a_marca_nao_joga_fora_o_que_a_rodada_leu(monkeypatch, capsys):
+    """Na publicação, a imagem do leitor entra uns minutos antes da função do banco, que ainda não conhece a operação nova."""
+    contratos = [{"fonte": "pncp", "chave_origem": chave(n), "vigencia_fim": "2026-10-01"} for n in (2, 1, 3)]
+    funcao_de_teste(monkeypatch, PortalDeTeste(contratos_do_portal(1, 2, 3, ruins={1: (403, None)})), compras=[], contratos=contratos)
+    com_a_operacao, gravados = leitor.publicacao.BancoLambda._pedir, []
+
+    def sem_a_operacao(self, pedido: dict) -> dict:
+        if pedido["op"] == "publicacoes.anotar_recusa":
+            raise leitor.publicacao.PublicacaoNaoGravada("a Lambda recusou publicacoes.anotar_recusa: operacao desconhecida")
+        gravados.extend(pedido.get("conferencias", []))
+        return com_a_operacao(self, pedido)
+
+    monkeypatch.setattr(leitor.publicacao.BancoLambda, "_pedir", sem_a_operacao)
+    with pytest.raises(RuntimeError, match="o banco não guardou a recusa"):
+        leitor.handler({}, None)
+    assert [item["chave_origem"] for item in gravados] == [chave(2)]
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["recusa_do_portal"] == "HTTP 403"
+
+
+def test_a_recusa_no_fim_das_compras_e_a_do_primeiro_contrato_sao_seguidas(tres_contratos, monkeypatch):
+    con, respostas = tres_contratos, contratos_do_portal(1, 2, 3, ruins={1: (403, None)})
+    fila_de_releitura.anotar_recusa(con, "pncp", chave(1), "HTTP 403")  # a hora do banco é a de agora, e o contrato volta em 20 horas
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao WHERE chave_origem <> %s", (chave(1),))
+        con.execute("UPDATE publicacao SET recusa_do_portal = %s", (recusa_do_portal.marcar(None, "HTTP 403", "2026-12-08T10:00:00-03:00"),))
+    resumo, pedidos = rodada_do_dia(con, monkeypatch, 0, respostas, recusou_o_anterior=True)
+    assert (pedidos, resumo["recusa_do_portal"], resumo["foram_para_a_lista"]) == ([1], "HTTP 403", {})
 
 
 def test_o_terraform_cria_a_conferencia_de_prorrogacao_com_relogio_diario_teto_e_chave_para_desligar():

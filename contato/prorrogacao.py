@@ -9,9 +9,10 @@ Entrada e saída das duas operações:
    lida, com o fim da vigência até 120 dias à frente (o prazo DIAS_PARA_VENCER, da consulta da situação) ou já passado há no máximo 12 meses, e nunca
    conferidos ou conferidos antes da hora pedida. O fim que conta é o mais distante entre o da publicação e os da
    última conferência, e assim o contrato prorrogado por um ano sai da fila até chegar perto do fim de novo.
+   O contrato que o Portal recusou vai para o fim, e a lista dos recusados sai junto (contato/fila_de_releitura.py).
 2- gravar guarda o que a releitura achou nas 5 colunas da conferência, na linha do contrato na tabela publicacao
-   (migração 0013, de 11/12/2026). A conferência de um contrato que a base não tem é contada em sem_publicacao e
-   não entra.
+   (migração 0013, de 11/12/2026), e apaga a marca da recusa. A conferência de um contrato que a base não tem é
+   contada em sem_publicacao e não entra.
 
 Quem lê a fonte é carga_mapa/prorrogacao.py, que não abre o banco e chama estas duas operações pela Lambda banco. A
 gravação do leitor (publicacoes.gravar) atualiza só as colunas que ela lista e não toca nestas 5, e a consulta da
@@ -23,7 +24,7 @@ import datetime as dt
 import re
 from typing import Any
 
-from contato import db
+from contato import db, fila_de_releitura
 from contato.contrato_potencial import conferir_limite
 from contato.publicacao import PedidoInvalido
 from contato.situacao import DIAS_PARA_VENCER
@@ -38,21 +39,20 @@ _PADRAO_HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-03:00$")
 
 # vigencia_fim aparece sozinha na primeira condição para o banco usar o índice dela. O contrato sem data de fim nunca
 # entra na fila, porque não tem fim para conferir.
-_A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p.conferida_em
+_A_CONFERIR = """SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.vigencia_fim, p.conferida_em, p.recusa_do_portal
   FROM publicacao p
   WHERE p.vigencia_fim <= %(vence_ate)s AND p.fonte = %(fonte)s AND p.etapa = 'contrato' AND p.cancelada = 0
     AND COALESCE(p.rescindido, 0) = 0
     AND GREATEST(p.vigencia_fim, p.fim_da_vigencia_no_contrato, p.fim_da_vigencia_nos_aditivos)
         BETWEEN %(vencido_desde)s AND %(vence_ate)s
     AND (p.conferida_em IS NULL OR p.conferida_em < %(conferidas_antes_de)s)
-    AND EXISTS (SELECT 1 FROM contrato_potencial m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)
-  ORDER BY p.conferida_em NULLS FIRST, p.vigencia_fim DESC, p.chave_origem
-  LIMIT %(limite)s"""
-# A conferência grava só as 5 colunas dela. O contrato que a base não tem não casa com nenhuma linha (rowcount 0).
+    AND EXISTS (SELECT 1 FROM contrato_potencial m WHERE m.fonte = p.fonte AND m.chave_origem = p.chave_origem)"""
+_ORDEM = "conferida_em NULLS FIRST, vigencia_fim DESC, chave_origem"
+# A conferência grava só as 5 colunas dela e apaga a marca da recusa. O contrato que a base não tem não casa com nenhuma linha (rowcount 0).
 _GRAVAR = """UPDATE publicacao
   SET conferida_em = %(agora)s::text, fim_da_vigencia_no_contrato = %(fim_da_vigencia_no_contrato)s::text,
       fim_da_vigencia_nos_aditivos = %(fim_da_vigencia_nos_aditivos)s::text, aditivos = %(aditivos)s::integer,
-      rescindido = %(rescindido)s::integer
+      rescindido = %(rescindido)s::integer, recusa_do_portal = NULL
   WHERE fonte = %(fonte)s::text AND chave_origem = %(chave_origem)s::text"""
 
 
@@ -75,11 +75,11 @@ def _data(valor: Any, nome: str) -> str | None:
 
 def a_conferir(con: db.Conexao, fonte: Any, conferidas_antes_de: Any = None, limite: Any = None, *,
                agora: str | None = None) -> dict:
-    """Os contratos da fonte que pedem releitura, dos nunca conferidos para os conferidos há mais tempo.
+    """Os contratos da fonte que pedem releitura, dos nunca conferidos para os conferidos há mais tempo, com os que o Portal recusou no fim.
 
     conferidas_antes_de é uma hora no fuso -03:00: o contrato conferido depois dela fica fora. Sem ela vale o começo
     do dia de hoje, e o contrato é relido no máximo uma vez por dia. limite é quantos contratos voltam (50 quando não
-    vem, 500 no máximo)."""
+    vem, 500 no máximo). recusados é a lista dos que o Portal recusou em dois dias, cada um com a marca."""
     fonte = _fonte(fonte)
     limite = conferir_limite(limite, LIMITE_PADRAO, LIMITE_MAXIMO)
     agora = agora or db.agora_iso()
@@ -90,9 +90,10 @@ def a_conferir(con: db.Conexao, fonte: Any, conferidas_antes_de: Any = None, lim
         raise PedidoInvalido("conferidas_antes_de tem de ser uma hora AAAA-MM-DDTHH:MM:SS-03:00")
     vence_ate = (hoje + dt.timedelta(days=DIAS_PARA_VENCER)).isoformat()
     vencido_desde = (hoje - dt.timedelta(days=DIAS_DEPOIS_DO_VENCIMENTO)).isoformat()
-    linhas = con.execute(_A_CONFERIR, {"fonte": fonte, "vence_ate": vence_ate, "vencido_desde": vencido_desde,
-                                       "limite": limite, "conferidas_antes_de": conferidas_antes_de}).fetchall()
-    return {"hoje": hoje.isoformat(), "vence_ate": vence_ate, "vencido_desde": vencido_desde,
+    linhas, recusados = fila_de_releitura.fila(
+        con, _A_CONFERIR, _ORDEM, {"fonte": fonte, "vence_ate": vence_ate, "vencido_desde": vencido_desde,
+                                   "conferidas_antes_de": conferidas_antes_de}, limite, agora)
+    return {"hoje": hoje.isoformat(), "vence_ate": vence_ate, "vencido_desde": vencido_desde, "recusados": recusados,
             "contratos": [{campo: linha[campo] for campo in ("fonte", "chave_origem", "cnpj_orgao", "vigencia_fim",
                                                              "conferida_em")} for linha in linhas]}
 
