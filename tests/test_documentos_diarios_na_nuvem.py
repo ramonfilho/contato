@@ -1120,7 +1120,7 @@ def test_o_primeiro_da_fila_recusado_em_tres_rodadas_vai_para_a_lista_e_os_de_tr
     assert r["parou_por"] == "recusa" and pedidos == [endereco(1)] and recusados(pedir) == []
     assert na_fila_de_imagem(pedir) == [chave(2), chave(3), chave(1)]      # o recusado volta na rodada seguinte, no fim da fila
     r, pedidos = rodada_da_imagem(pedir, portal)
-    assert pedidos == [endereco(2), endereco(3), endereco(1)] and (r["parou_por"], r["lidos"]) == ("fila_vazia", 2)
+    assert pedidos == [endereco(2), endereco(3), endereco(1)] and (r["parou_por"], r["lidos"], r["documentos"]) == ("fila_vazia", 2, 2)
     assert r["foram_para_a_lista_dos_recusados"] == 1
     assert r["arquivos_recusados"] == [{"chave_compra": chave(1), "sequencial_documento": 1, "recusas": 2, "motivo": "HTTP 500 ao pedir o arquivo 1 da compra"}]
     assert recusados(pedir) == [(chave(1), 1, "esperando", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra")]

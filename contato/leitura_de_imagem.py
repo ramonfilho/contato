@@ -864,6 +864,7 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
                 try:
                     _ler_um(doc, pedir, buscar, ritmo, roda, sobra, vigia, relogio, recusas, r)
                 except leitor.FonteRecusou as erro:
+                    r["documentos"] -= 1   # o portal não o entregou: ele não foi lido
                     if not _segue_depois_da_recusa(doc, erro, pedir, recusas, r):
                         raise
                 except TempoAcabou:
