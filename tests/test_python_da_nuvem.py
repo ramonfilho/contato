@@ -5,61 +5,62 @@ NameError. A nuvem roda Python 3.13, e os testes rodavam no 3.11. Do 3.12 em dia
 dentro da função que a contém. Quando a variável dela tem o nome de uma variável de fora que a função usa, a de fora se perde.
 
 Entrada: todo arquivo .py do repositório, o Terraform, os Dockerfiles e a CI.
-O que acontece: cada arquivo é lido pela gramática do Python (ast e symtable), e não por busca de texto. Em cada função, os nomes que vêm de
-fora dela não podem ser variável de uma compreensão dela. E a versão da nuvem é a mesma em todo lugar, com a suíte inteira nela na CI.
+O que acontece: cada arquivo é lido pela gramática do Python (ast), e não por busca de texto. Em cada função, o nome que ela pega de uma
+função de fora não pode ser variável de uma compreensão dela. E a versão da nuvem é a mesma em todo lugar, e a CI roda nela.
 Saída: os arquivos e as linhas com o padrão, e o lugar que ficou em outra versão."""
 from __future__ import annotations
 
 import ast
 import re
-import symtable
-from collections.abc import Iterator
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 FORA = {".git", ".terraform", "node_modules", ".venv", "venv"}
+FUNCOES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+LISTAS = (ast.ListComp, ast.SetComp, ast.DictComp)
 
 
-def _tabelas(tabela: symtable.SymbolTable) -> Iterator[symtable.SymbolTable]:
-    for filha in tabela.get_children():
-        if filha.get_type() == "function":
-            yield filha
-        yield from _tabelas(filha)
+def _proprio(no):
+    """Os nós do escopo, sem descer em outra função."""
+    for filho in ast.iter_child_nodes(no):
+        yield filho
+        if not isinstance(filho, FUNCOES + (ast.ClassDef,)):
+            yield from _proprio(filho)
 
 
-def _nomes_de_fora(texto: str, nome: str) -> dict[tuple[str, int], set[str]]:
-    """{(função, linha): os nomes que ela usa e que vêm da função de fora}. O def, o lambda e a compreensão entram, cada um com a linha dele."""
-    achados: dict[tuple[str, int], set[str]] = {}
-    for tabela in _tabelas(symtable.symtable(texto, nome, "exec")):
-        livres = {simbolo.get_name() for simbolo in tabela.get_symbols() if simbolo.is_free()}
-        achados.setdefault((tabela.get_name(), tabela.get_lineno()), set()).update(livres)
-    return achados
+def _nomes(no):
+    """Os nomes que aparecem em qualquer lugar de um nó."""
+    return {n.id for n in ast.walk(no) if isinstance(n, ast.Name)}
 
 
-def _compreensoes_da_funcao(funcao: ast.AST) -> Iterator[ast.expr]:
-    """As compreensões que rodam dentro da função, sem as das funções, dos lambdas e dos geradores que ela contém."""
-    pilha = list(ast.iter_child_nodes(funcao))
-    while pilha:
-        no = pilha.pop()
-        if isinstance(no, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.GeneratorExp)):
-            continue
-        if isinstance(no, (ast.ListComp, ast.SetComp, ast.DictComp)):
-            yield no
-        pilha.extend(ast.iter_child_nodes(no))
+def _liga(funcao):
+    """Os nomes que a própria função cria: os argumentos e o que ela atribui, sem as variáveis das compreensões."""
+    a = funcao.args
+    args = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg] if x}
+    de_compreensao = {id(n) for c in _proprio(funcao) if isinstance(c, LISTAS + (ast.GeneratorExp,)) for g in c.generators for n in ast.walk(g.target)}
+    return args | {n.id for n in _proprio(funcao) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and id(n) not in de_compreensao}
 
 
-def variaveis_que_se_perdem(texto: str, nome: str = "<texto>") -> list[tuple[int, str]]:
-    """(linha, variável) de cada compreensão que usa o nome de uma variável de fora da função."""
-    de_fora, achados = _nomes_de_fora(texto, nome), []
-    for funcao in ast.walk(ast.parse(texto)):
-        if not isinstance(funcao, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            continue
-        chama = "lambda" if isinstance(funcao, ast.Lambda) else funcao.name
-        linhas = {funcao.lineno, *(d.lineno for d in getattr(funcao, "decorator_list", []))}  # a tabela guarda a linha do primeiro decorador
-        livres = set().union(*(de_fora.get((chama, linha), set()) for linha in linhas))
-        for compreensao in _compreensoes_da_funcao(funcao):
-            alvos = {n.id for gerador in compreensao.generators for n in ast.walk(gerador.target) if isinstance(n, ast.Name)}
-            achados += [(compreensao.lineno, alvo) for alvo in sorted(alvos.intersection(livres))]
+def variaveis_que_se_perdem(texto: str) -> list[tuple[int, str]]:
+    """(linha, variável) de cada compreensão que usa o nome de uma variável que a função pega de uma função de fora. A conta é feita aqui, e
+    não pela tabela de símbolos do Python, porque do 3.12 em diante ela já junta a compreensão à função."""
+    achados = []
+
+    def anda(no, de_cima):
+        for filho in ast.iter_child_nodes(no):
+            if not isinstance(filho, FUNCOES):
+                anda(filho, de_cima)
+                continue
+            minhas = _liga(filho)
+            for c in [n for n in _proprio(filho) if isinstance(n, LISTAS)]:
+                alvos = set().union(*(_nomes(g.target) for g in c.generators))
+                ignora = {id(n) for o in ast.walk(filho) if isinstance(o, LISTAS + (ast.GeneratorExp,))
+                          for n in ast.walk(o) if isinstance(n, ast.Name) and n.id in set().union(*(_nomes(g.target) for g in o.generators))}
+                usados = {n.id for n in ast.walk(filho) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in ignora}
+                achados.extend((c.lineno, v) for v in alvos.intersection(usados, de_cima).difference(minhas))
+            anda(filho, de_cima | minhas)
+
+    anda(ast.parse(texto), set())
     return sorted(set(achados))
 
 
@@ -69,7 +70,7 @@ def _arquivos() -> list[Path]:
 
 def test_nenhuma_compreensao_apaga_a_variavel_de_fora():
     achados = [f"{p.relative_to(RAIZ)}:{linha} ({variavel})" for p in _arquivos()
-               for linha, variavel in variaveis_que_se_perdem(p.read_text(encoding="utf-8"), str(p))]
+               for linha, variavel in variaveis_que_se_perdem(p.read_text(encoding="utf-8"))]
     assert achados == [], "do Python 3.12 em diante estas compreensões apagam a variável de fora da função. Troque o nome da variável delas"
 
 
@@ -91,3 +92,7 @@ def test_a_nuvem_inteira_e_a_ci_rodam_a_mesma_versao_do_python():
     assert len(da_nuvem) == 1, {onde: v for onde, v in versoes.items() if v}
     ci = (RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert f'python: ["3.11", "{da_nuvem.pop()}"]' in ci  # a suíte inteira roda no Python do Mac e no da nuvem
+    assert "continue-on-error" not in ci
+    # a proteção da linha principal exige este nome, e ele só fica verde com as duas versões verdes
+    ultimo = ci[ci.index("\n  as-duas-versoes:"):]
+    assert "name: pytest (Python 3.11, cobertura mínima 60%)" in ultimo and "needs: test\n    if: always()" in ultimo and 'needs.test.result }}" = "success"' in ultimo
