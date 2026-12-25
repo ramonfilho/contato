@@ -94,7 +94,8 @@ TEXTOS = {
     "carga-mapa-compras-toque-banco": (
         "Toque do banco", "Mantém acordada a função que fala com o banco do sistema, para a primeira consulta não demorar."),
     "carga-mapa-compras-toque-sentido": (
-        "Toque da busca por sentido", "Mantém acordado o modelo que acha compras pelo sentido das palavras."),
+        "Toque das cinco cópias",
+        "Mantém prontas cinco cópias da tela, do banco, da busca em outros órgãos e do modelo que compara compras, para cinco pessoas ao mesmo tempo."),
     "carga-mapa-compras-toque-edital-de-fora": (
         "Toque da busca em outros órgãos", "Mantém acordada a busca de compras parecidas de outros órgãos."),
     "carga-mapa-confere-agendados": (
