@@ -219,6 +219,7 @@ def test_o_invisivel_some_e_o_que_vale_por_espaco_vira_um_espaco_so():
     # tests/test_pedido_no_navegador.py
     em_branco = {0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0xFFFC}
     ficam = [i for c, codigos in por_categoria.items() if c[0] in "LNPS" for i in codigos if i not in em_branco]
+    assert [hex(i) for i in em_branco if tela.limpo(chr(i))] == []
     assert [hex(i) for i in ficam if tela.limpo(chr(i)) != chr(i)] == []                # letra, número, pontuação e símbolo não mudam
     assert tela.limpo(" a \u200b b\ufeffc\r\n1\u00a0000 ") == "a b c 1 000" and tela.limpo("ação - 15\u00a0% (R$ 2,50)") == "ação - 15 % (R$ 2,50)"
 
@@ -230,6 +231,7 @@ def test_o_navegador_nao_confere_o_email_e_o_de_quem_ja_tem_usuario_nao_muda(con
     for rota, v in telas.items():                                                      # sem o type="email", o corretor do teclado poderia trocar o e-mail digitado
         [campo] = re.findall(r'<input\b[^>]*\bname="email"[^>]*>', v.pedir("GET", f"{BASE}/{rota}")["body"])
         assert 'type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false"' in campo, rota
+        assert _atributos(campo)["data-email"] == acesso.PADRAO_EMAIL.pattern and "@" in _atributos(campo)["data-aviso"]  # a página confere pela regra do servidor
     v = Visita(con, monkeypatch)
     for email in ("central@teste.invalid", "Maria.Silva_2+compras-01@contagem.mg.gov.br"):
         assert acesso.PADRAO_EMAIL.match(email.lower()) and tela.limpo(email) == email

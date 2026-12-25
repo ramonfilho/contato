@@ -26,6 +26,34 @@
     });
   }
 
+  // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
+  var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+  var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
+  var limpo = function (texto) { return texto.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); };
+
+  // Formulário com senha: a página confere antes de enviar o que o servidor recusaria, porque a senha digitada não volta na resposta dele. Cada campo com
+  // data-aviso diz a regra dele: o e-mail (data-email, a do servidor), a senha repetida (data-igual-a) e a secretaria do perfil Secretaria
+  // (data-exigida-por). O campo obrigatório só com espaço ou marca invisível conta como vazio.
+  todos('form').forEach(function (form) {
+    var campos = todos('[data-aviso]', form);
+    if (!campos.length) return;
+    var certo = function (c) {
+      if (c.hasAttribute('data-email')) return new RegExp(c.getAttribute('data-email')).test(limpo(c.value).toLowerCase());
+      if (c.hasAttribute('data-igual-a')) return c.value === form.elements[c.getAttribute('data-igual-a')].value;
+      return c.value !== '' || form.elements.papel.value !== c.getAttribute('data-exigida-por');
+    };
+    var solta = function () { campos.forEach(function (c) { c.setCustomValidity(''); }); };
+    form.addEventListener('input', solta);
+    form.addEventListener('change', solta);
+    form.addEventListener('submit', function (e) {
+      todos('input[required]:not([type=password])', form).forEach(function (c) { if (!limpo(c.value)) c.value = ''; });
+      campos.forEach(function (c) { c.setCustomValidity(certo(c) ? '' : c.getAttribute('data-aviso')); });
+      if (form.reportValidity()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  });
+
   // Carregando: ao filtrar, ordenar ou trocar de página, a tabela vira linhas-esqueleto até a nova página chegar.
   var area = $('#area');
   function carregando() { if (area) area.setAttribute('aria-busy', 'true'); }
@@ -59,12 +87,9 @@
   // o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a pessoa confere o item e clica de novo.
   var pedido = $('form[data-pedido]');
   if (pedido) {
-    // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
-    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
-    var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
     var fila = [], correndo = 0, voltando = 0, querAbrir = false, liberado = 0, esperada = null, estado = $('[data-estado]', pedido);
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
-    var procurado = function (linha) { var limpo = function (letra) { return campo(linha, letra).value.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); }; return limpo('b') || limpo('t'); };
+    var procurado = function (linha) { return limpo(campo(linha, 'b').value) || limpo(campo(linha, 't').value); };
     var dizer = function (linha, atributo) {      // a frase leva o número da linha para quem ouve a tela
       return '<p class="ajuda"><span class="sr-only">Linha ' + linha.getAttribute('data-linha') + ': </span>' + pedido.getAttribute(atributo) + '</p>';
     };

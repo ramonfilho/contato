@@ -244,7 +244,8 @@ def test_o_mesmo_codigo_em_duas_linhas_abre_o_pedido_e_quem_le_os_itens_ve_as_du
 
 
 def test_nenhuma_regra_do_banco_exige_codigo_sem_repeticao_no_pedido(con):
-    unicas = con.execute("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'item_do_pedido' AND indexdef LIKE '%UNIQUE%'").fetchall()
+    # pg_index pela tabela deste teste. O filtro por indexdef na visão pg_indexes lê o índice de todos os esquemas, e falha quando outro teste apaga o dele
+    unicas = con.execute("SELECT pg_get_indexdef(indexrelid) AS indexdef FROM pg_index WHERE indrelid = 'item_do_pedido'::regclass AND indisunique").fetchall()
     assert [u["indexdef"] for u in unicas if "codigo" in u["indexdef"]] == [] and len(unicas) == 1      # só a chave da linha
 
 

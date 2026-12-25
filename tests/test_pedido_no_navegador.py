@@ -271,6 +271,61 @@ def test_o_email_com_marca_invisivel_passa_do_navegador_na_entrada_e_no_cadastro
     assert con.execute("SELECT count(*) AS n FROM usuario WHERE email = 'novo@teste.invalid'").fetchone()["n"] == 1
 
 
+def test_o_email_sem_arroba_nao_sai_da_pagina_e_a_senha_continua_no_campo(navegador, con):  # noqa: F811
+    t = Telas(navegador, con, "central", (1366, 768))
+    cookie, t.cookie = t.cookie, ""
+    enviados = []
+    t.pg.on("request", lambda r: enviados.append(r.url) if r.method == "POST" else None)
+    for rota, campo, botao, senhas in (("/entrar", "#email", "button[type=submit]", ["#senha"]), ("/usuarios", "#u-email", "text=Cadastrar usuário", ["#u-senha", "#u-senha2"])):
+        t.abrir(rota)
+        if rota == "/usuarios":
+            t.pg.fill("#u-nome", "Novo")
+            t.pg.select_option("#u-secretaria", "saude")
+        for senha in senhas:
+            t.pg.fill(senha, CHAVE)
+        for errado in ("central.teste.invalid", "central@", "@teste.invalid", "central@teste", "central @teste.invalid", "cen@tral@teste.invalid"):
+            t.pg.fill(campo, errado)
+            t.pg.click(botao)
+            assert t.pg.evaluate("s => document.querySelector(s).validationMessage", campo) == visual.AVISO_DO_EMAIL, errado
+            assert t.pg.evaluate("s => document.activeElement === document.querySelector(s)", campo)
+            assert [t.pg.input_value(s) for s in senhas] == [CHAVE] * len(senhas) and enviados == []
+        t.pg.fill(campo, " Central@Teste.invalid " if rota == "/entrar" else "Outro.Novo+1@teste.invalid")     # corrigido, sai no primeiro clique
+        t.pg.click(botao)
+        playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+        assert len(enviados) == 1
+        enviados.clear()
+        t.cookie = cookie
+    assert con.execute("SELECT count(*) AS n FROM usuario WHERE email = 'outro.novo+1@teste.invalid'").fetchone()["n"] == 1
+
+
+def test_o_cadastro_com_campo_faltando_nao_sai_da_pagina_e_as_senhas_continuam(navegador, con):  # noqa: F811
+    """Os outros motivos de recusa que a página pode ver: sem secretaria, senhas diferentes e nome só com espaço."""
+    t = Telas(navegador, con, "central", (1366, 768))
+    enviados = []
+    t.pg.on("request", lambda r: enviados.append(r.url) if r.method == "POST" else None)
+    t.abrir("/usuarios")
+    for campo, valor in (("nome", " \u200b "), ("email", "outro@teste.invalid"), ("senha", CHAVE), ("senha2", CHAVE + "x")):
+        t.pg.fill(f"#u-{campo}", valor)
+
+    def recusa(campo, aviso, repetida):
+        t.pg.click("text=Cadastrar usuário")
+        lido = t.pg.evaluate("c => [document.activeElement.id, document.getElementById(c).validationMessage]", campo)
+        assert lido[0] == campo and (lido[1] == aviso if aviso else lido[1]), lido
+        assert (t.pg.input_value("#u-senha"), t.pg.input_value("#u-senha2"), enviados) == (CHAVE, repetida, [])
+    recusa("u-nome", None, CHAVE + "x")                                                # a frase é a do navegador, a de campo obrigatório vazio
+    t.pg.fill("#u-nome", "Novo")
+    recusa("u-secretaria", visual.FALTA_A_SECRETARIA, CHAVE + "x")
+    t.pg.select_option("#u-secretaria", "saude")
+    recusa("u-senha2", visual.SENHAS_DIFERENTES, CHAVE + "x")
+    t.pg.fill("#u-senha2", CHAVE)
+    t.pg.select_option("#u-secretaria", "")
+    recusa("u-secretaria", visual.FALTA_A_SECRETARIA, CHAVE)
+    t.pg.select_option("#u-papel", "central")                                          # o perfil Central não pede secretaria, e sai no primeiro clique
+    t.pg.click("text=Cadastrar usuário")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert len(enviados) == 1 and con.execute("SELECT papel FROM usuario WHERE email = 'outro@teste.invalid'").fetchone()["papel"] == "central"
+
+
 @pytest.mark.parametrize("largura", [390, 320])
 def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, largura):
     t = tela_do_pedido
