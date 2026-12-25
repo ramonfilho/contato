@@ -437,7 +437,7 @@ def test_a_regra_do_inedito_e_uma_so_para_toda_compra_do_gabarito(pasta, no_anti
     lambda texto: [{"rot": "A1", "forma": "curta", "texto": texto, "votos": []}], lambda texto: {"telas": [{"caixa": {"texto_na_caixa": texto}, "cartoes": []}]},
     lambda texto: {"digitados": ["outro texto", texto]}, lambda texto: {"rodada": {"1": texto}}, lambda texto: texto])
 def test_o_texto_do_pedido_e_procurado_em_todo_campo(pasta, registro):
-    """Cada rodada de dezembro de 2026 deu um nome ao campo do pedido. Dois arquivos da pasta de dados tinham pedidos guardados sem nenhum dos campos que a procura conhecia, e ela nem abria."""
+    """Cada rodada de dezembro de 2026 deu um nome ao campo do pedido. Cinco arquivos da pasta de dados tinham pedidos guardados sem nenhum dos campos que a procura conhecia, e ela nem os abria."""
     base, solto = {K(n): K(n) for n in range(1, 9)}, pasta / "rodada" / "saidas.json"
     solto.parent.mkdir()
     conjuntos.guardar("algum", "fixo", *_conjunto(pasta, 1))
