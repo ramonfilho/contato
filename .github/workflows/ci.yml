@@ -65,7 +65,7 @@ jobs:
       - run: ruff check --select E9,F63,F7,F82 contato tests
 
   test:
-    name: pytest (Python ${{ matrix.python }}, cobertura mínima 60%)
+    name: suíte no Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 30  # a rodada boa leva de 7 a 15. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
     strategy:
@@ -127,3 +127,14 @@ jobs:
           name: coverage-xml-${{ matrix.python }}
           path: coverage.xml
           retention-days: 14
+
+  # O nome é o que a proteção da linha principal exige, e por isso ele não muda. O trabalho só fica verde quando a suíte passa nas duas versões, e assim a
+  # falha só no Python da nuvem também barra. O always() é preciso: trabalho pulado conta como aprovado na proteção.
+  as-duas-versoes:
+    name: pytest (Python 3.11, cobertura mínima 60%)
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: a suíte passou no Python 3.11 e no 3.13
+        run: test "${{ needs.test.result }}" = "success"

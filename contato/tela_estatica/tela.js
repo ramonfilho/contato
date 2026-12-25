@@ -26,10 +26,15 @@
     });
   }
 
-  // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
-  var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
-  var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
-  var limpo = function (texto) { return texto.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); };
+  // A mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só. As duas listas vêm do
+  // servidor, na marca deste script (contato/caracteres_dos_campos.py), e nada aqui depende da tabela de caracteres do navegador.
+  var expressao = function (lista, depois) {
+    var faixas = (lista || '').split(' ').filter(Boolean).map(function (f) { return '\\u{' + f.split('-').join('}-\\u{') + '}'; });
+    return new RegExp(faixas.length ? '[' + faixas.join('') + ']' + depois : '(?!)', 'gu');
+  };
+  var marca = document.currentScript || document.createElement('script');
+  var INVISIVEIS = expressao(marca.getAttribute('data-somem'), ''), ESPACOS = expressao(marca.getAttribute('data-viram-espaco'), '+');
+  var limpo = function (texto) { return texto.replace(INVISIVEIS, '').replace(ESPACOS, ' ').replace(/^ | $/g, ''); };
 
   // Formulário com senha: a página confere antes de enviar o que o servidor recusaria, porque a senha digitada não volta na resposta dele. Cada campo com
   // data-erro (a frase da recusa) diz a regra dele: o e-mail (data-email, a do servidor), a senha repetida (data-igual-a) e a secretaria do perfil
