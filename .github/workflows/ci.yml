@@ -68,6 +68,7 @@ jobs:
   test:
     name: pytest (Python ${{ matrix.python }}, ${{ matrix.o_que }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a rodada boa leva de 7 a 15. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
     strategy:
       fail-fast: false  # a falha numa rodada não esconde o resultado das outras
       matrix:

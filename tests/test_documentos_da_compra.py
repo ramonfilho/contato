@@ -17,6 +17,7 @@ from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe, cliente as cliente_do_portal
+from tests.vizinhos import TempoDoModulo
 
 CNPJ = "18715508000131"
 PLANO = f"{CNPJ}-0-000001/2026"
@@ -50,7 +51,7 @@ def sem_internet(monkeypatch):
     def proibido(*a, **k):
         raise AssertionError("o teste tentou abrir a internet ou esperar relógio")
     monkeypatch.setattr(urllib.request, "urlopen", proibido)
-    monkeypatch.setattr(leitor.time, "sleep", proibido)
+    monkeypatch.setattr(leitor, "time", TempoDoModulo(sleep=proibido))
 
 
 def compra(con, n: int, atualizada="2026-12-01T10:00:00", numero=None, objeto="AQUISICAO DE CAFE"):

@@ -8,6 +8,7 @@ import urllib.error
 import pytest
 
 from contato import decisoes_doc_tce_mg as doc
+from tests.vizinhos import TempoDoModulo
 
 HOME = '<form action="/Busca"><input name="__RequestVerificationToken" type="hidden" value="TOK1" /></form>'
 RESULTADO = '<form id="formBuscaIndex"><input name="__RequestVerificationToken" type="hidden" value="TOK2" /></form>'
@@ -72,7 +73,7 @@ def test_busca_manda_o_token_de_cada_pagina_e_uma_requisicao_por_vez():
 def test_pausa_de_tres_segundos_entre_pedidos(monkeypatch):
     esperas: list[float] = []
     tempo = [100.0]
-    monkeypatch.setattr(doc.time, "monotonic", lambda: tempo[0])
+    monkeypatch.setattr(doc, "time", TempoDoModulo(monotonic=lambda: tempo[0]))
     c = cliente(Falso(), esperas)
     c._pede(doc.BASE + "/")
     c._pede(doc.BASE + "/")

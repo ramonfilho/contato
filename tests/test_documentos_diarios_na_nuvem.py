@@ -20,7 +20,6 @@ import shutil
 import signal
 import subprocess
 import tarfile
-import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,6 +38,7 @@ from tests.test_compras_leitor import CLIENTE, SEM_LIMITE
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, arquivo, chave, compra, sem_espera
 from tests.test_qualidade_do_texto import CID, DE_PONTA_CABECA, TYPE3
 from tests.test_referencia_ao_plano import _zip, pdf_de_paginas
+from tests.vizinhos import TempoDoModulo
 
 RAIZ = Path(__file__).resolve().parents[1]
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -59,24 +59,13 @@ def pedir(con):
     return _pedir
 
 
-class TempoSemEspera:
-    """O módulo time visto pelos dois leitores, sem o sleep. Trocar o time.sleep do próprio módulo time quebrava a prova com os
-    programas de verdade: o subprocess chama o time.sleep enquanto espera o programa que já fechou a saída terminar."""
-
-    def __init__(self, proibido) -> None:
-        self.sleep = proibido
-
-    def __getattr__(self, nome: str):
-        return getattr(time, nome)
-
-
 @pytest.fixture(autouse=True)
 def sem_internet(monkeypatch):
     def proibido(*a, **k):
         raise AssertionError("o teste tentou abrir a internet ou esperar relógio")
     monkeypatch.setattr(urllib.request, "urlopen", proibido)
-    monkeypatch.setattr(leitor, "time", TempoSemEspera(proibido))
-    monkeypatch.setattr(li, "time", TempoSemEspera(proibido))
+    monkeypatch.setattr(leitor, "time", TempoDoModulo(sleep=proibido))
+    monkeypatch.setattr(li, "time", TempoDoModulo(sleep=proibido))
 
 
 BOM = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. " * 5

@@ -11,7 +11,7 @@ import zipfile
 import pytest
 
 from contato.fontes import receita
-from tests import migracoes_reservadas
+from tests import migracoes_reservadas, vizinhos
 
 migracoes_reservadas.completar_nos_testes()  # antes de os módulos de teste lerem a pasta de migrações do piloto
 
@@ -41,6 +41,13 @@ def sem_rede_para_a_ptax(monkeypatch):
         raise OSError("sem rede nos testes")
 
     monkeypatch.setattr(cotacao_dolar, "buscar_ptax", falha)
+
+
+@pytest.fixture(autouse=True)
+def sem_linha_de_execucao_largada(monkeypatch):
+    """O que o programa largou sem esperar termina neste teste, com as trocas dele. Pedir o monkeypatch põe esta espera antes de as trocas saírem."""
+    yield
+    vizinhos.esperar_quem_ficou()
 
 
 @pytest.fixture
