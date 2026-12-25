@@ -15,5 +15,7 @@
   com espaço. Sem JavaScript, quem responde é o servidor, como antes. O e-mail já cadastrado só o servidor sabe, e ali as senhas ainda voltam vazias.
 - Os testes que liam o catálogo do Postgres sem dizer o esquema, e disputavam o banco com os vizinhos, agora dizem, e
   `tests/test_catalogo_do_postgres_nos_testes.py` barra o próximo que esquecer.
+- O teste das cinco cópias contava as conexões com o usuário da própria função, e a conta anterior, ainda fechando, às vezes entrava na soma. Agora
+  quem conta é o dono do banco (`tests/test_conexao_da_funcao.py`).
 - Testes da página: `tests/test_pedido_no_navegador.py` e `tests/test_campos_limpos.py`.
 - Refeito por cima do lote 19 (0ef7c3e), no lugar do pacote 410.
