@@ -1,40 +1,31 @@
-"""A conta da bancada: que compras o gabarito dá como certas, onde cada uma saiu e o que isso dá contra as réguas do Ramon.
+"""A conta da bancada: onde saiu a certa de cada pedido e o que isso dá contra as réguas do Ramon.
 
-Entrada: o gabarito de cada pedido, como as provas o escrevem, a resposta de uma versão (as compras dos 3 cartões, a selecionada e o que o modelo disse) e a
-junção da base do dia, que diz que publicações são a mesma compra.
+Entrada: o gabarito de cada pedido, a resposta de uma versão (as compras dos 3 cartões, a selecionada e o que o modelo disse) e as compras da base do dia.
 O que acontece:
-1- separa() põe cada compra do gabarito em um de quatro lugares: certas (a compra que deu origem ao pedido, com todas as publicações dela), aceitas (outra
-   compra que o gabarito diz que vale), a_parte (a que ele diz que não conta) e parecidas (para o pedido de coisa nunca comprada). A compra à parte sai da
-   conta quando o nome do campo diz isso e também quando o valor diz ({"situacao": "a_parte"}). Em 24/12/2026 um programa que só olhava o nome do campo
-   contou como certas 293 compras que o gabarito deixava fora. Campo que a conta não conhece para o programa, em vez de virar certa.
-2- julga() vê, em cada pedido, em que lugar saiu a certa. O que decide é a conta "aceita": a compra que deu origem ao pedido ou outra do mesmo objeto que o
-   gabarito diz que vale, porque a Decisão 133 do Ramon diz que ela também é certa. Ao lado fica a conta "certa", só com a compra que deu origem ao pedido.
-   Cada cartão vale pela compra que ele mostra. A versão medida também diz que publicações juntou nele, e isso não entra na conta, porque a versão que
-   juntasse compras diferentes acertaria mais só por juntar. O que é a mesma compra quem diz é a base do dia, igual para toda versão.
-3- soma(), contra_a_regua() e contra_o_limite_do_tempo() juntam os pedidos.
-Saída: números por pedido, sem o texto do pedido e sem a chave da compra.
+1- julga() troca o gabarito e a resposta por compras, com compras.py, e vê em que lugar saiu a certa. Dali em diante só se compara compra. O que decide é a conta
+   "aceita": a compra que deu origem ao pedido ou outra do mesmo objeto que o gabarito diz que vale, porque a Decisão 133 do Ramon diz que ela também é certa. Ao
+   lado fica a conta "certa", só com a compra que deu origem ao pedido.
+2- soma() junta os pedidos.
+3- resultado() é o veredito da medida, contra a Decisão 117, no acerto, e contra os 3 segundos e a Decisão 238, no tempo. O texto do arquivo e o .json saem dele.
+Saída: números por pedido, sem o texto do pedido e sem número de compra.
 confere_o_conhecido() roda a conta num conjunto inventado de resposta conhecida. Toda medida começa por ele, e para se um número não bater.
 """
 from __future__ import annotations
 
-import contextlib
 import math
-import re
-import unicodedata
 from collections import Counter
-from collections.abc import Iterator
 from typing import Any
 
-CHAVE = re.compile(r"\d{14}-1-\d{6}/\d{4}")
-A_PARTE = {"a_parte", "nao_vale"}
-CERTAS = {"chave_da_compra", "linhas_da_compra", "certas", "certa", "chave_certa"}
-ACEITAS = {"aceitas"}
-PARECIDAS = {"parecidas", "parecida"}
-COM_SITUACAO = {"outras_do_mesmo_objeto", "quase_iguais"}    # cada compra da lista diz se vale, se não vale ou se fica à parte
-SO_DOCUMENTO = {"titulos_dos_documentos"}                    # a lista de arquivos repete a chave da compra, e não é outra compra
-MAIOR_MARCA = 40                                             # letras: um valor mais comprido que isso é explicação, e não situação
+from scripts.bancada_da_busca.compras import Compras, Gabarito, GabaritoEstranho, Resposta, separa
 
-REGUA_DO_ACERTO = '"A régua é 9 de 10 certo e 10 de 10 entre as opções." (Ramon, 21/12/2026 às 18:28:01)'
+# A Decisão 117 é a régua do acerto desta página. "9 de 10 certo e 10 de 10 entre as opções" é de outra tela, a do item do Catálogo Federal.
+A_PERGUNTA_DA_REGUA = ('A pergunta (22/12/2026 às 17:28:06): "com essa definição, a peça fica pronta quando o redator recebe o certo em 9 de cada 10 pedidos?" A definição que ela trazia: '
+                       '"para compra de Contagem, o teste parte de uma compra real e escreve o pedido a partir dela, então o certo é o sistema devolver aquela compra. Para pedido de coisa '
+                       'que Contagem nunca comprou, o certo é a resposta "nenhuma"."')
+REGUA_DO_ACERTO = ('"117: o certo é a resposta devolver nenhuma e ir buscar em fontes fora, correto? E sim por enquanto, se não chegar uma arquitetura superior logo acima." '
+                   "(Ramon, 22/12/2026 às 17:37:57, Decisão 117. Ela não tem entrada própria no registro de decisões, e a frase está em dados/indice_itens_compras.txt)")
+O_QUE_A_REGUA_NAO_DIZ = ("A Decisão 117 é da véspera da página com 3 opções (Decisão 138, 23/12/2026), quando o sistema devolvia uma compra só ou nenhuma. Por isso ela não diz se o certo é estar "
+                         "entre as 3, no primeiro cartão ou já vir selecionada. Também não diz se o pedido de coisa nunca comprada entra nos 9 de cada 10. As contas saem todas, e a bancada não escolhe.")
 O_QUE_E_CERTO = ('"Se o mesmo objeto implicar em um documento que seja realmente parecido, sim. [...] Salvo esse tipo de discordância, pode sim." '
                  "(Ramon, 23/12/2026 às 07:45:55, Decisão 133, sobre contar como certa outra compra do mesmo objeto)")
 REGUA_DO_TEMPO = '"Um servidor ter que esperar mais de 3 segundos para receber a resposta da requisição dele é inaceitável" (Ramon, 22/12/2026 às 15:33:01)'
@@ -44,118 +35,33 @@ LIMITE_DO_TEMPO_S, LIMITE_MAIOR_S = 3.0, 20.0
 IGUAL, PARECIDA, NENHUMA, FALHOU = "escolheu", "parecida", "nenhuma", "falhou"      # o que a página diz que o modelo respondeu
 
 
-class GabaritoEstranho(ValueError):
-    """O gabarito tem uma compra que a conta não sabe pôr em nenhum dos quatro lugares, ou que está em dois que não combinam."""
-
-
-# ------------------------------------------------------------------------------------------------------------------ o gabarito
-
-def _nome(texto: Any) -> str:
-    """"À parte" e "a_parte" são o mesmo nome."""
-    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", str(texto)) if not unicodedata.combining(c))
-    return re.sub(r"[\s\-]+", "_", sem_acento.strip().lower())
-
-
-def _achadas(valor: Any, campos: tuple[str, ...] = (), marcas: tuple[str, ...] = ()) -> Iterator[tuple[str, tuple[str, ...], frozenset[str]]]:
-    """(a chave, os campos até ela, os valores curtos escritos ao lado dela e do que a envolve). A chave citada no meio de uma frase não conta."""
-    if isinstance(valor, str):
-        if CHAVE.fullmatch(valor.strip()):
-            yield valor.strip(), campos, frozenset(marcas)
-    elif isinstance(valor, dict):
-        ao_lado = marcas + tuple(_nome(v) for v in valor.values() if isinstance(v, str) and len(v) <= MAIOR_MARCA)
-        for campo, v in valor.items():
-            if CHAVE.fullmatch(str(campo).strip()):          # {chave: situação}, ou {chave: {"situacao": ...}}
-                dela = [v] if isinstance(v, str) else [x for x in v.values() if isinstance(x, str)] if isinstance(v, dict) else []
-                yield str(campo).strip(), campos, frozenset(marcas + tuple(_nome(x) for x in dela if len(x) <= MAIOR_MARCA))
-            else:
-                yield from _achadas(v, (*campos, _nome(campo)), ao_lado)
-    elif isinstance(valor, (list, tuple)):
-        for v in valor:
-            yield from _achadas(v, campos, marcas)
-
-
-def _lugar(campos: tuple[str, ...], marcas: frozenset[str]) -> str | None:
-    nomes = set(campos)
-    if A_PARTE & (nomes | marcas):
-        return "a_parte"
-    if SO_DOCUMENTO & nomes:
-        return None
-    if PARECIDAS & nomes:
-        return "parecidas"
-    if COM_SITUACAO & nomes:
-        if "vale" in marcas:
-            return "aceitas"
-        raise GabaritoEstranho(f"uma compra de {'.'.join(campos)} não diz se vale, se não vale ou se fica à parte")
-    if ACEITAS & nomes:
-        return "aceitas"
-    if CERTAS & nomes:
-        return "certas"
-    raise GabaritoEstranho(f"não sei o que é a compra que está no campo {'.'.join(campos) or '(sem nome)'}")
-
-
-def separa(gabarito: dict[str, Any]) -> dict[str, list[str]]:
-    """{"certas", "aceitas", "a_parte", "parecidas"}: as chaves de compra de cada lugar."""
-    lugares: dict[str, set[str]] = {"certas": set(), "aceitas": set(), "a_parte": set(), "parecidas": set()}
-    for chave, campos, marcas in _achadas(gabarito):
-        lugar = _lugar(campos, marcas)
-        if lugar is not None:
-            lugares[lugar].add(chave)
-    for nome in ("certas", "aceitas"):
-        if lugares[nome] & lugares["a_parte"]:
-            raise GabaritoEstranho(f"a mesma compra está nas {nome} e nas que ficam à parte")
-    lugares["aceitas"] -= lugares["certas"]
-    lugares["parecidas"] -= lugares["a_parte"]
-    esperado = {"compra_real": True, "nunca_comprada": False}.get(_nome(gabarito.get("conjunto", "")))
-    if esperado is not None and esperado != bool(lugares["certas"]):
-        raise GabaritoEstranho(f"o conjunto do pedido é {gabarito['conjunto']}, e ele tem {len(lugares['certas'])} compra certa")
-    return {nome: sorted(chaves) for nome, chaves in lugares.items()}
-
-
 # --------------------------------------------------------------------------------------------------------- a resposta de um pedido
 
-def mesma(a: list[str], b: list[str], compra_de: dict[str, str]) -> bool:
-    """Se dois cartões mostram a mesma compra, pela junção da base do dia. A primeira chave de cada um é a que a tela mostra."""
-    return bool(a) and bool(b) and compra_de.get(a[0], a[0]) == compra_de.get(b[0], b[0])
+def julga(caso: dict[str, Any], resposta: dict[str, Any], na_base: set[str] | None = None, compra_de: Compras | dict[str, str] | None = None) -> dict[str, Any]:
+    """Onde saiu a certa. O gabarito e a resposta viram compras aqui, e a conta só vê compras. `compra_de` são as compras da base do dia, ou a junção delas."""
+    compras = Compras.desta(compra_de)
+    return _conta(compras.gabarito(caso), compras.resposta(resposta), compras.com_documento if na_base is None else compras.de(na_base))
 
 
-def julga(caso: dict[str, Any], resposta: dict[str, Any], na_base: set[str] | None = None, compra_de: dict[str, str] | None = None) -> dict[str, Any]:
-    """Onde saiu a certa. Cada cartão é uma lista de chaves: a primeira é a da compra que a tela mostra, e só ela conta, e as outras são as que a versão juntou
-    nele. `compra_de` é a junção da base do dia ({publicação: compra}), e outra publicação da certa conta por ela. `na_base` são as publicações que a cópia
-    tem: o pedido sem nenhuma certa nela sai da conta, porque nenhuma versão poderia achar."""
-    compra_de = compra_de or {}
-    de = lambda chaves: {compra_de.get(k, k) for k in chaves}
-    # o que o gabarito escreveu da própria publicação vem antes do que ele escreveu de outra da mesma compra
-    em_ordem = ("parecidas", "a_parte", "aceitas", "certas")
-    da_chave = {k: lugar for lugar in em_ordem for k in caso[lugar]}
-    da_compra = {compra: lugar for lugar in em_ordem for compra in de(caso[lugar])}
-    lugar = lambda cartao: da_chave.get(cartao[0]) or da_compra.get(compra_de.get(cartao[0], cartao[0])) if cartao else None
-    posicao = lambda lugares, cartoes: next((i for i, cartao in enumerate(cartoes, 1) if lugar(cartao) in lugares), None)
-    tipo = "certa" if caso["certas"] else "parecida" if caso["parecidas"] else "nenhuma"
-    if na_base is not None and tipo != "nenhuma" and de(caso["certas"] + caso["aceitas"] if tipo == "certa" else caso["parecidas"]).isdisjoint(de(na_base)):
+def _conta(g: Gabarito, r: Resposta, com_documento: frozenset | None) -> dict[str, Any]:
+    """`com_documento` são as compras que a cópia tem: o pedido sem nenhuma certa entre elas sai da conta, porque nenhuma versão poderia achar."""
+    onde = lambda alvo, compras: next((i for i, compra in enumerate(compras, 1) if compra in alvo), None)
+    tipo = "certa" if g.origem else "parecida" if g.parecidas else "nenhuma"
+    if com_documento is not None and tipo != "nenhuma" and (g.certas if tipo == "certa" else g.parecidas).isdisjoint(com_documento):
         tipo = "fora_da_base"
-    cartoes, lista = resposta["cartoes"][:3], resposta.get("lista") or []
-    ja_vem = bool(cartoes) and mesma(cartoes[0], resposta.get("selecionada") or [], compra_de)
-    linha = {"n": caso["n"], "tipo": tipo, "disse": resposta["disse"], "leu": len(lista), "a_parte_em_primeiro": posicao({"a_parte"}, cartoes[:1]) == 1,
-             "cartoes_que_juntam_outra": sum(len(de(cartao)) > 1 for cartao in cartoes)}
-    for nome, alvo in (("certa", {"certas"}), ("aceita", {"certas", "aceitas"})) if tipo == "certa" else (("parecida", {"parecidas"}),) if tipo == "parecida" else ():
-        linha |= {f"{nome}_na_lista": posicao(alvo, lista), f"{nome}_nas_3": posicao(alvo, cartoes), f"{nome}_selecionada": ja_vem and posicao(alvo, cartoes) == 1}
+    ja_vem = bool(r.cartoes) and r.selecionada is not None and r.selecionada == r.cartoes[0]
+    linha = {"n": g.n, "tipo": tipo, "disse": r.disse, "leu": len(r.lista), "a_parte_em_primeiro": onde(g.a_parte, r.cartoes[:1]) == 1, "cartoes_que_juntam_outra": r.juntam_outra,
+             "a_parte_que_sao_certas": g.a_parte_que_sao_certas}
+    for nome, alvo in (("certa", g.origem), ("aceita", g.certas)) if tipo == "certa" else (("parecida", g.parecidas),) if tipo == "parecida" else ():
+        linha |= {f"{nome}_na_lista": onde(alvo, r.lista), f"{nome}_nas_3": onde(alvo, r.cartoes), f"{nome}_selecionada": ja_vem and onde(alvo, r.cartoes) == 1}
     return linha
-
-
-def alvos(registro: Any) -> set[str]:
-    """As compras que um registro qualquer dá como certas ou como as que valem. O campo que a conta não conhece não é gabarito, e não entra."""
-    achadas = set()
-    for chave, campos, marcas in _achadas(registro):
-        with contextlib.suppress(GabaritoEstranho):
-            if _lugar(campos, marcas) in ("certas", "aceitas"):
-                achadas.add(chave)
-    return achadas
 
 
 def soma(linhas: list[dict[str, Any]]) -> dict[str, Any]:
     """Os pedidos juntos: os de compra real, os de coisa nunca comprada com parecida e os sem parecida."""
     por_tipo = {tipo: [x for x in linhas if x["tipo"] == tipo] for tipo in ("certa", "parecida", "nenhuma", "fora_da_base")}
-    saida: dict[str, Any] = {"fora_da_base": len(por_tipo["fora_da_base"]), "cartoes_que_juntam_outra": sum(x["cartoes_que_juntam_outra"] for x in linhas)}
+    saida: dict[str, Any] = {"fora_da_base": len(por_tipo["fora_da_base"]), "cartoes_que_juntam_outra": sum(x["cartoes_que_juntam_outra"] for x in linhas),
+                             "pedidos_com_certa_a_parte": sum(x["a_parte_que_sao_certas"] > 0 for x in linhas)}
     reais = por_tipo["certa"]
     saida["compra_real"] = {"pedidos": len(reais), "a_parte_em_primeiro": sum(x["a_parte_em_primeiro"] for x in reais), **{
         nome: {"na_lista": sum(x[f"{nome}_na_lista"] is not None for x in reais), "entre_as_3": sum(x[f"{nome}_nas_3"] is not None for x in reais),
@@ -173,30 +79,46 @@ def soma(linhas: list[dict[str, Any]]) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------------------------------------- contra a régua e contra o ar
 
-PASSA, NAO_PASSA, DEPENDE = "PASSA", "NÃO PASSA", "DEPENDE DA LEITURA"
-# "Certo" foi contado dos dois jeitos nas provas de dezembro de 2026, e o Ramon ainda não disse qual vale. Os dois saem lado a lado.
-LEITURAS_DO_CERTO = {"em_primeiro": "a certa no primeiro cartão", "ja_selecionada": "a certa no primeiro cartão e já selecionada"}
+PASSA, NAO_PASSA, DEPENDE = "PASSA", "NÃO PASSA", "DEPENDE DA CONTA"
+# o que é receber o certo, e de que pedidos: a Decisão 117 não diz, e as seis contas saem
+LEITURAS = {"entre_as_3": "certa entre as 3 opções", "em_primeiro": "certa no primeiro cartão", "ja_selecionada": "certa no primeiro cartão, já selecionada"}
+CONTAS = {"so_compras_reais": "só as compras reais", "com_as_nunca_compradas": "com as nunca compradas"}
+
+
+def _nove_de_dez(certos: int, de: int) -> dict[str, Any]:
+    return {"certos": certos, "de": de, "pede": math.ceil(9 * de / 10), "passa": certos * 10 >= 9 * de}
 
 
 def contra_a_regua(total: dict[str, Any], quem: str = "aceita") -> dict[str, Any]:
-    """9 de 10 certo e 10 de 10 entre as opções, nos pedidos de compra real. `quem` é aceita (com as que valem, pela Decisão 133, e é a conta que decide) ou
-    certa (só a compra que deu origem ao pedido)."""
-    pedidos, n = total["compra_real"]["pedidos"], total["compra_real"][quem]
-    certo = {leitura: n[leitura] * 10 >= 9 * pedidos for leitura in LEITURAS_DO_CERTO}
-    entre = n["entre_as_3"] == pedidos
-    passa = [entre and c for c in certo.values()]
-    return {"certo": certo, "entre_as_opcoes": entre, "resultado": None if not pedidos else PASSA if all(passa) else NAO_PASSA if not any(passa) else DEPENDE}
+    """A Decisão 117, o certo em 9 de cada 10 pedidos, em cada conta que ela deixa em aberto: três leituras do que é receber o certo, e com ou sem os pedidos de
+    coisa nunca comprada, em que o certo é a resposta "nenhuma". O resultado é um só quando todas concordam, e nenhuma é escolhida quando não.
+    `quem` é aceita (com as que valem, pela Decisão 133, e é a conta que decide) ou certa (só a compra que deu origem ao pedido)."""
+    reais, saiu = total["compra_real"]["pedidos"], total["compra_real"][quem]
+    nunca = [total[f"nunca_comprada_{tipo}_parecida"] for tipo in ("com", "sem")]
+    pedidos_nunca, disse_nenhuma = sum(x["pedidos"] for x in nunca), sum(x["disse_nenhuma"] for x in nunca)
+    contas = {leitura: {**({"so_compras_reais": _nove_de_dez(saiu[leitura], reais)} if reais else {}),
+                        **({"com_as_nunca_compradas": _nove_de_dez(saiu[leitura] + disse_nenhuma, reais + pedidos_nunca)} if pedidos_nunca else {})} for leitura in LEITURAS}
+    passam = [conta["passa"] for leitura in contas.values() for conta in leitura.values()]
+    return {"resultado": None if not passam else PASSA if all(passam) else DEPENDE if any(passam) else NAO_PASSA, "contas": contas}
 
 
-def contra_o_limite_do_tempo(segundos: list[float], da_outra: list[float] | None = None) -> dict[str, Any]:
+def contra_o_limite_do_tempo(segundos: list[float], da_outra: list[float] | None = None, a_outra_esta_no_ar: bool = True) -> dict[str, Any]:
     """A régua dos 3 segundos e, para a versão que deixa pedidos acima dela, a Decisão 238: até 20 segundos ela pode subir com o número anotado, se não aumentar
-    o da versão com que é comparada (`da_outra`, estimada com as mesmas buscas do ar). `pode_subir` é None quando não há com o que comparar."""
+    o do ar. `da_outra` é a versão com que ela é comparada, estimada com as mesmas buscas. Sem a do ar para comparar, `barrada` é None, e só o número sai."""
     entre = lambda s: sum(LIMITE_DO_TEMPO_S < x <= LIMITE_MAIOR_S for x in s)
     acima, demais = entre(segundos), sum(x > LIMITE_MAIOR_S for x in segundos)
     antes = entre(da_outra) if da_outra else None
     return {"pedidos": len(segundos), "acima_de_3_s": acima + demais, "acima_de_20_s": demais, "entre_3_e_20_na_outra": antes,
             "resultado": None if not segundos else NAO_PASSA if acima + demais else PASSA,
-            "pode_subir": None if not segundos else False if demais else True if not acima else None if antes is None else acima <= antes}
+            "barrada": None if not segundos else True if demais else False if not acima else None if antes is None or not a_outra_esta_no_ar else acima > antes}
+
+
+def resultado(versoes: list[dict[str, Any]], a_outra_esta_no_ar: bool, por_que_nao_decide: list[str]) -> dict[str, Any]:
+    """O veredito da medida. É daqui que saem o texto e o campo "resultado" do .json, para a trava da publicação não depender da frase."""
+    medida, outra = versoes[-1], versoes[0] if len(versoes) > 1 else None
+    segundos = lambda v: (v["tempo"].get("ar") or {}).get("segundos") or []
+    return {"commit": medida["commit"], "decide": not por_que_nao_decide, "por_que_nao_decide": por_que_nao_decide, "acerto": contra_a_regua(medida["soma"]),
+            "tempo": contra_o_limite_do_tempo(segundos(medida), segundos(outra) if outra else None, a_outra_esta_no_ar)}
 
 
 def chance(ganhou: int, perdeu: int) -> float:
@@ -250,12 +172,14 @@ _CONHECIDOS: tuple[tuple[dict[str, Any], list[list[int]], int | None, str], ...]
     ({"conjunto": "compra_real", "chave_da_compra": _k(9), "linhas_da_compra": [_k(9)]}, [[9], [67], [68]], None, PARECIDA),
     # o cartão mostra a compra à parte, e a versão medida juntou a certa nele. A base do dia diz que são duas compras, e isso não é acerto
     ({"certas": [_k(10)], "a_parte": [_k(31)]}, [[31, 10], [69], [70]], 31, IGUAL),
+    # o cartão mostra uma publicação que o gabarito deixou à parte, e a base do dia diz que ela é a própria certa. É acerto
+    ({"certas": [_k(11)], "a_parte": [_k(32)]}, [[32], [71], [72]], 32, IGUAL),
 )
-_JUNCAO_CONHECIDA = {_k(41): _k(4), _k(40): _k(4)}
+_JUNCAO_CONHECIDA = {_k(41): _k(4), _k(40): _k(4), _k(32): _k(11)}
 CONTAGEM_CONHECIDA = {
-    "fora_da_base": 0, "modelo_falhou": 0, "cartoes_que_juntam_outra": 1,
-    "compra_real": {"pedidos": 8, "a_parte_em_primeiro": 4, "certa": {"na_lista": 5, "entre_as_3": 5, "em_primeiro": 3, "ja_selecionada": 2},
-                    "aceita": {"na_lista": 5, "entre_as_3": 5, "em_primeiro": 4, "ja_selecionada": 3}},
+    "fora_da_base": 0, "modelo_falhou": 0, "cartoes_que_juntam_outra": 1, "pedidos_com_certa_a_parte": 1,
+    "compra_real": {"pedidos": 9, "a_parte_em_primeiro": 4, "certa": {"na_lista": 6, "entre_as_3": 6, "em_primeiro": 4, "ja_selecionada": 3},
+                    "aceita": {"na_lista": 6, "entre_as_3": 6, "em_primeiro": 5, "ja_selecionada": 4}},
     "nunca_comprada_com_parecida": {"pedidos": 1, "disse_igual": 0, "disse_parecida": 1, "disse_nenhuma": 0, "entre_as_3": 1, "na_lista": 1},
     "nunca_comprada_sem_parecida": {"pedidos": 1, "disse_igual": 0, "disse_parecida": 0, "disse_nenhuma": 1}}
 

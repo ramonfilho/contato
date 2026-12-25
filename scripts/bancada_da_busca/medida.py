@@ -22,6 +22,7 @@ from typing import Any
 
 from scripts import gabarito_do_sinal_da_base_de_leitura as gabarito_publico
 from scripts.bancada_da_busca import conjuntos, conta, copia, roda, versoes
+from scripts.bancada_da_busca.compras import Compras
 
 RESPOSTAS = conjuntos.FECHADA / "respostas_do_modelo"
 EM_ANDAMENTO = conjuntos.FECHADA / "em_andamento"
@@ -50,13 +51,16 @@ def pedidos_conhecidos() -> list[dict[str, Any]]:
     return comprados + [{"n": f"nunca {i}", "pedido": texto, "tipo": "termo_de_referencia", "chave": None} for i, texto in enumerate(NUNCA_COMPRADAS, 1)]
 
 
-def erros_nos_conhecidos(conhecidos: list[dict[str, Any]], respostas: dict[str, dict[str, Any]], compra_de: dict[str, str]) -> list[str]:
-    """Os pedidos de resposta sabida que a versão errou. Vale a compra que o cartão mostra, pela junção da base do dia, como na conta."""
-    def certo(p: dict[str, Any], r: dict[str, Any]) -> bool:
+def erros_nos_conhecidos(conhecidos: list[dict[str, Any]], respostas: dict[str, dict[str, Any]], compra_de: Compras | dict[str, str] | None) -> list[str]:
+    """Os pedidos de resposta sabida que a versão errou. Vale a compra que o cartão mostra, como na conta."""
+    compras = Compras.desta(compra_de)
+
+    def certo(p: dict[str, Any]) -> bool:
+        r = compras.resposta(respostas[p["n"]])
         if p["chave"] is None:
-            return r["disse"] != conta.IGUAL
-        return r["disse"] == conta.IGUAL and conta.mesma([p["chave"]], r["cartoes"][0], compra_de) and conta.mesma([p["chave"]], r["selecionada"] or [], compra_de)
-    return [p["n"] for p in conhecidos if not certo(p, respostas[p["n"]])]
+            return r.disse != conta.IGUAL
+        return r.disse == conta.IGUAL and r.selecionada is not None and r.selecionada == compras.da(p["chave"]) and r.cartoes[:1] == (r.selecionada,)
+    return [p["n"] for p in conhecidos if not certo(p)]
 
 
 def espalhados(pedidos: list[Any], quantos: int) -> list[Any]:
@@ -106,9 +110,9 @@ class Medida:
         with psycopg.connect(versoes.url_de(banco), autocommit=True) as con:
             if copia.impressao(con) != self.base["impressao"]:
                 raise versoes.Parou(f"a cópia {banco} mudou depois de conferida. Rode de novo: python3 scripts/bancada_da_busca copiar --refazer")
-            self.na_base, self.compra_de = copia.com_documento(con), copia.juncao(con)
+            self.compras = Compras(copia.juncao(con), copia.com_documento(con))
         self.conhecidos = pedidos_conhecidos()
-        fora = [p["n"] for p in self.conhecidos if p["chave"] and p["chave"] not in self.na_base]
+        fora = [p["n"] for p in self.conhecidos if p["chave"] and self.compras.da(p["chave"]) not in self.compras.com_documento]
         if fora:
             raise versoes.Parou(f"a compra dos pedidos de resposta sabida não está na cópia ({', '.join(fora)}): troque em scripts/bancada_da_busca/medida.py")
         self.vetores, self.clones, self.refazer_tempo = versoes.Vetores(), [], refazer_tempo
@@ -178,13 +182,13 @@ class Medida:
         aberta = self._abrir(commit)
         tarefa, _ = self._tarefa(aberta, self.pedidos, "do_conjunto")
         conhecidas = self.passo(f"{commit[:12]}_conhecidos", lambda: self._respostas(aberta, {**tarefa, "pedidos": self.sabidos}, nome), 25)
-        errados = erros_nos_conhecidos(self.conhecidos, conhecidas, self.compra_de)
+        errados = erros_nos_conhecidos(self.conhecidos, conhecidas, self.compras)
         if errados:
             raise versoes.Parou(f"a {nome} ({commit[:7]}) errou pedidos de resposta sabida ({', '.join(errados)}). Nenhum número foi escrito")
         respostas = self.passo(f"{commit[:12]}_acerto", lambda: self._respostas(aberta, tarefa, nome), 15)
         print(f"{time.strftime('%H:%M:%S')} {nome}: {len(self.pedidos)} pedidos respondidos. Agora o tempo", flush=True)
         tempo = self._tempo(aberta, conhecidas, calibracao, anterior)
-        linhas = [conta.julga(caso, respostas[caso["n"]], self.na_base, self.compra_de) for caso in self.conjunto["casos"]]
+        linhas = [conta.julga(caso, respostas[caso["n"]], compra_de=self.compras) for caso in self.conjunto["casos"]]
         return {"nome": nome, "commit": commit, "assunto": versoes.assunto(commit), "banco": aberta.banco, "linhas": linhas, "soma": conta.soma(linhas), "respostas": respostas,
                 "custo_por_pedido": statistics.mean(r["custo_usd"] for r in respostas.values()), "tempo": tempo}
 

@@ -18,7 +18,6 @@ from typing import Any
 from scripts.bancada_da_busca import conta
 
 SEM_CONFERENCIA = "falta a conferência"
-_NOMES = {"entre_as_3": "certa entre as 3 opções", "em_primeiro": "certa no primeiro cartão", "ja_selecionada": "certa no primeiro cartão, já selecionada"}
 _CONTAS = {"aceita": "com as que valem", "certa": "só a que deu origem"}         # a primeira é a que decide, pela Decisão 133
 
 
@@ -52,32 +51,43 @@ def _palpite(quem: str, n: int) -> str:
             else f"{quem} tem 1 chamada ao banco nova ou que mudou mais de 2 vezes desde a calibração, e o tempo dela no ar é um palpite.")
 
 
-def _do_limite(v: dict[str, Any], outra: dict[str, Any] | None) -> str:
-    """O tempo estimado contra a régua dos 3 segundos e, quando ela não passa, contra a Decisão 238."""
-    c = conta.contra_o_limite_do_tempo(v["tempo"]["ar"]["segundos"], outra and outra["tempo"]["ar"]["segundos"])
+def _do_limite(c: dict[str, Any], outra: dict[str, Any] | None) -> str:
+    """O tempo estimado, `c`, contra a régua dos 3 segundos e, quando ela não passa, contra a Decisão 238."""
     if c["resultado"] == conta.PASSA:
         return "PASSA"
     if c["acima_de_20_s"]:
         return f"NÃO PASSA, e fica barrada, com {_pedidos(c['acima_de_20_s'])} acima de 20 segundos"
     anotado = f"{c['acima_de_3_s']} de {c['pedidos']} entre 3 e 20 segundos"
-    if c["pode_subir"] is None:
-        return f"NÃO PASSA na régua dos 3 segundos. O número a anotar, pela Decisão 238, é {anotado}"
-    return (f"NÃO PASSA na régua dos 3 segundos. Pela Decisão 238 pode subir com o número anotado, {anotado}, contra {c['entre_3_e_20_na_outra']} na {outra['nome']}" if c["pode_subir"]
-            else f"NÃO PASSA, e pela Decisão 238 fica barrada, porque são {anotado}, contra {c['entre_3_e_20_na_outra']} na {outra['nome']}")
+    contra = f", contra {c['entre_3_e_20_na_outra']} na {outra['nome']}" if outra else ""
+    if c["barrada"] is None:
+        return f"NÃO PASSA na régua dos 3 segundos. O número a anotar, pela Decisão 238, é {anotado}{contra}"
+    return (f"NÃO PASSA, e pela Decisão 238 fica barrada, porque são {anotado}{contra}" if c["barrada"]
+            else f"NÃO PASSA na régua dos 3 segundos. Pela Decisão 238 pode subir com o número anotado, {anotado}{contra}")
 
 
-def _resultado(versoes: list[dict[str, Any]], comparacao: dict[str, dict[str, Any]] | None, avisos: list[str]) -> list[str]:
-    """A conclusão, em poucas frases, antes dos números."""
-    medida, outra, saida = versoes[-1], versoes[0] if len(versoes) > 1 else None, []
-    s = medida["soma"]["compra_real"]
-    if s["pedidos"]:
-        so_a_origem = " e ".join(", ".join(str(s["certa"][leitura]) for leitura in _NOMES).rsplit(", ", 1))
-        saida.append(f"- Acerto: {conta.contra_a_regua(medida['soma'])['resultado']}. A certa saiu entre as 3 opções em {s['aceita']['entre_as_3']} de {s['pedidos']}, no primeiro cartão em "
-                     f"{s['aceita']['em_primeiro']} e já selecionada em {s['aceita']['ja_selecionada']}. Só com a compra que deu origem ao pedido seriam {so_a_origem}.")
+def _das_contas(acerto: dict[str, Any]) -> list[str]:
+    """As contas da Decisão 117 em frases: uma só com as compras reais e outra com as nunca compradas."""
+    frases, curtas = [], {"entre_as_3": "entre as 3 opções", "em_primeiro": "no primeiro cartão", "ja_selecionada": "já selecionadas"}
+    for qual, nome in (("so_compras_reais", "Só com as compras reais"), ("com_as_nunca_compradas", 'Com as nunca compradas, em que o certo é a resposta "nenhuma"')):
+        contas = {leitura: c[qual] for leitura, c in acerto["contas"].items() if qual in c}
+        if contas:
+            passam, uma = [curtas[leitura] for leitura, c in contas.items() if c["passa"]], contas["entre_as_3"]
+            veredito = conta.PASSA if len(passam) == len(contas) else f"só passa {' e '.join(passam)}" if passam else conta.NAO_PASSA
+            a, b, c = (f"{c['certos']} {curtas[leitura]}" if qual == "so_compras_reais" else str(c["certos"]) for leitura, c in contas.items())
+            frases.append(f"{nome}, {veredito}: {'são' if qual == 'so_compras_reais' else 'a soma dá'} {a}, {b} e {c}, de {uma['de']}, e a régua pede {uma['pede']}.")
+    return [*frases, *(["A decisão não diz qual conta vale."] if acerto["resultado"] == conta.DEPENDE else [])]
+
+
+def _resultado(m: dict[str, Any]) -> list[str]:
+    """A conclusão, em poucas frases, antes dos números. Tudo sai de m["resultado"], o mesmo que vai para o .json."""
+    versoes, comparacao, r = m["versoes"], m["comparacao"], m["resultado"]
+    medida, outra, avisos, s = versoes[-1], versoes[0] if len(versoes) > 1 else None, m.get("avisos") or [], versoes[-1]["soma"]["compra_real"]
+    saida = [f"- Acerto, pela Decisão 117, o certo em 9 de cada 10 pedidos: {r['acerto']['resultado']}. {' '.join(_das_contas(r['acerto']))}"]
     if medida["tempo"].get("ar"):
         avisos = [*(f"{frase} O tempo acima vale menos por isso." for v in versoes for frase in _ressalvas(v)), *avisos]
-    saida.append(f"- Tempo, estimado para o ar: {_do_limite(medida, outra)}. São {distribuicao(medida['tempo']['ar']['segundos'])}." if medida["tempo"].get("ar")
-                 else "- Tempo: sem estimativa para o ar, porque a bancada ainda não foi calibrada.")
+        saida.append(f"- Tempo, estimado para o ar: {_do_limite(r['tempo'], outra)}. São {distribuicao(medida['tempo']['ar']['segundos'])}.")
+    else:
+        saida.append("- Tempo: sem estimativa para o ar, porque a bancada ainda não foi calibrada.")
     if comparacao is not None and s["pedidos"]:
         c = comparacao["aceita_em_primeiro"]
         passa_do_acaso = c["chance_do_acaso"] < 0.05
@@ -89,25 +99,28 @@ def _resultado(versoes: list[dict[str, Any]], comparacao: dict[str, dict[str, An
 
 
 def _da_regua(versoes: list[dict[str, Any]]) -> list[str]:
-    pedidos = versoes[0]["soma"]["compra_real"]["pedidos"]
-    if not pedidos:
-        return ["Nenhum pedido deste conjunto é de compra real, e por isso a régua do acerto não se aplica a ele."]
-    nove = -(-9 * pedidos // 10)
-    linhas = [["", *(f"{v['nome']}, {texto}" for v in versoes for texto in _CONTAS.values()), "a régua pede"]]
-    for leitura, nome in _NOMES.items():
-        linhas.append([nome, *(str(v["soma"]["compra_real"][quem][leitura]) for v in versoes for quem in _CONTAS), f"{pedidos if leitura == 'entre_as_3' else nove} de {pedidos}"])
-    linhas.append(["resultado", *(conta.contra_a_regua(v["soma"])["resultado"] if quem == "aceita" else "não decide" for v in versoes for quem in _CONTAS), ""])
-    return [f"O que conta como certo: {conta.O_QUE_E_CERTO}",
-            f"São {pedidos} pedidos de compra real. A coluna que decide conta a compra que deu origem ao pedido e as outras do mesmo objeto que o gabarito diz que valem. A outra coluna "
-            "conta só a compra que deu origem ao pedido. As que o gabarito deixa à parte não contam em nenhuma.", *_tabela(linhas),
-            f'Falta o Ramon dizer se "certo", nos 9 de 10, é estar no primeiro cartão ou vir já selecionada. As duas leituras estão na tabela, e {conta.DEPENDE} quer dizer que uma passa e a outra não.',
+    acertos, reais = [conta.contra_a_regua(v["soma"]) for v in versoes], versoes[0]["soma"]["compra_real"]["pedidos"]
+    linhas = [["", *(v["nome"] for v in versoes), "a régua pede"]]
+    for leitura, nome in conta.LEITURAS.items():
+        for qual, de_quem in conta.CONTAS.items():
+            if qual in acertos[0]["contas"][leitura]:
+                contas = [a["contas"][leitura][qual] for a in acertos]
+                linhas.append([f"{nome}, {de_quem}", *(f"{c['certos']} de {c['de']}, {conta.PASSA if c['passa'] else conta.NAO_PASSA}" for c in contas), f"{contas[0]['pede']} de {contas[0]['de']}"])
+    saida = [conta.A_PERGUNTA_DA_REGUA, f"A resposta: {conta.REGUA_DO_ACERTO}", conta.O_QUE_A_REGUA_NAO_DIZ, f"Outra compra do mesmo objeto também é certa: {conta.O_QUE_E_CERTO}", *_tabela(linhas)]
+    if not reais:
+        return saida
+    so_a_origem = [["só com a compra que deu origem ao pedido", *(v["nome"] for v in versoes)]] + [
+        [nome, *(f"{v['soma']['compra_real']['certa'][leitura]} de {reais}" for v in versoes)] for leitura, nome in conta.LEITURAS.items()]
+    certa_a_parte = versoes[0]["soma"]["pedidos_com_certa_a_parte"]
+    return [*saida, "", *_tabela(so_a_origem),
             "Compra que o gabarito deixa à parte no primeiro cartão: " + ", ".join(f"{_pedidos(v['soma']['compra_real']['a_parte_em_primeiro'])} na {v['nome']}" for v in versoes) + ".",
+            *([f"Em {_pedidos(certa_a_parte)} o gabarito deixa à parte uma publicação que, pela base do dia, é a própria compra certa. Ela conta como certa."] if certa_a_parte else []),
             "Cartões que juntam publicações que a base do dia separa: " + ", ".join(f"{v['soma']['cartoes_que_juntam_outra']} na {v['nome']}" for v in versoes) + ". Cada cartão vale pela compra "
             "que ele mostra, e quem diz que duas publicações são a mesma compra é a base do dia, igual para todas as versões."]
 
 
 def _da_comparacao(comparacao: dict[str, dict[str, Any]]) -> list[str]:
-    nomes = {**{f"{quem}_{leitura}": f"{nome} ({_CONTAS[quem]})" for quem in _CONTAS for leitura, nome in _NOMES.items()},
+    nomes = {**{f"{quem}_{leitura}": f"{nome} ({_CONTAS[quem]})" for quem in _CONTAS for leitura, nome in conta.LEITURAS.items()},
              "parecida_entre_as_3": "coisa nunca comprada, com a parecida entre as 3", "sem_parecida_disse_nenhuma": "coisa nunca comprada e sem parecida, com a resposta nenhuma"}
     numeros = lambda lista: f"{len(lista)}{' (' + ', '.join(map(str, lista)) + ')' if lista else ''}"
     mudou = [f"- {nome}: ganhou {numeros(c['ganhou'])} e perdeu {numeros(c['perdeu'])}. Chance do acaso: {decimal(100 * c['chance_do_acaso'], 1)}%."
@@ -126,7 +139,9 @@ def _das_nunca_compradas(versoes: list[dict[str, Any]]) -> list[str]:
                 s = v["soma"][chave]
                 saida.append(f"- {v['nome']}: o modelo disse nenhuma em {s['disse_nenhuma']}, parecida em {s['disse_parecida']} e igual em {s['disse_igual']}"
                              + (f". A parecida do gabarito saiu entre as 3 em {s['entre_as_3']}" if tipo == "com" else "") + ".")
-    return saida or ["O conjunto não tem pedido de coisa nunca comprada."]
+    if not saida:
+        return ["O conjunto não tem pedido de coisa nunca comprada."]
+    return [*saida, 'Pela definição da Decisão 117, o certo aqui é "nenhuma". A resposta "parecida" nasceu no dia seguinte, na Decisão 191, e não está nela.']
 
 
 def _ressalvas(v: dict[str, Any]) -> list[str]:
@@ -137,7 +152,8 @@ def _ressalvas(v: dict[str, Any]) -> list[str]:
             *([f"{quem} faz outra pergunta ao modelo, e a estimativa soma ou tira 4,1 ms por pedaço de resposta de diferença."] if ar["pergunta_mudou"] else [])]
 
 
-def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) -> list[str]:
+def _do_tempo(m: dict[str, Any]) -> list[str]:
+    versoes, calibracao = m["versoes"], m["calibracao"]
     etapas = (("vetor do pedido", "vetor"), ("banco, somando as chamadas", "banco"), ("banco, na primeira busca, com a memória vazia", "primeira_busca"))
     linhas = [["mediana, em ms", *(v["nome"] for v in versoes)]] + [[nome, *(f"{v['tempo']['mac'][campo]:.0f}" for v in versoes)] for nome, campo in etapas]
     saida = ["MEDIDO NO MAC, com a cópia da base. O modelo fica de fora, porque pela assinatura ele às vezes segura a pergunta, e no ar isso não acontece.", *_tabela(linhas), ""]
@@ -148,8 +164,9 @@ def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) 
                  "que cada etapa teve lá, e o código da versão diz o que corre junto. Os pedidos deste conjunto não entram, e por isso a mesma versão tem o mesmo tempo em conjunto de qualquer "
                  "tamanho. O Mac entra só com o quanto cada chamada ao banco mudou de uma versão para a outra, e mudança de até 20% é ruído dele e não conta. Vale para uma pessoa por vez.")
     for v in versoes:
-        ar, outra = v["tempo"]["ar"], versoes[0] if v is not versoes[0] else None
-        saida += [f"- {v['nome']}: {distribuicao(ar['segundos'])}. {_do_limite(v, outra)}. Medida às {ar['medido_em']}, com a carga do Mac em {decimal(ar['carga_do_mac'], 1)}.",
+        ar, e_a_medida = v["tempo"]["ar"], v is versoes[-1]
+        limite = _do_limite(m["resultado"]["tempo"], versoes[0] if len(versoes) > 1 else None) if e_a_medida else _do_limite(conta.contra_o_limite_do_tempo(ar["segundos"]), None)
+        saida += [f"- {v['nome']}: {distribuicao(ar['segundos'])}. {limite}. Medida às {ar['medido_em']}, com a carga do Mac em {decimal(ar['carga_do_mac'], 1)}.",
                   *(f"  {frase}" for frase in _ressalvas(v))]
     return [*saida, f"O que vale para o pacote que não passa nos 3 segundos: {conta.ENTRE_3_E_20}"]
 
@@ -157,8 +174,8 @@ def _do_tempo(versoes: list[dict[str, Any]], calibracao: dict[str, Any] | None) 
 def texto(m: dict[str, Any]) -> str:
     versoes, c, base = m["versoes"], m["conjunto"], m["base"]
     medida = versoes[-1]
-    decide = ("É inédito, feito de compras nunca usadas, e esta é a rodada que decide se a versão sobe." if m["decide"]
-              else "É fixo: compara versões, e não decide sozinho se uma sobe.")
+    decide = ("É inédito, conferido agora: nenhuma compra certa e nenhum texto dele apareceu em outro lugar. Esta é a rodada que decide se a versão sobe." if m["resultado"]["decide"]
+              else f"Não decide se a versão sobe: {'. '.join(m['resultado']['por_que_nao_decide'])}.")
     comparado = "Commit do ar:  {} ({})" if not m.get("escolhido_a_mao") else "Comparado com: {} ({}). Foi escolhido à mão, e pode não ser o que está no ar."
     partes = [
         "MEDIDA DA BUSCA DAS COMPRAS PARECIDAS, FEITA NO MAC, ANTES DE PUBLICAR",
@@ -168,9 +185,9 @@ def texto(m: dict[str, Any]) -> str:
         *([comparado.format(versoes[0]["commit"], versoes[0]["assunto"])] if len(versoes) > 1 else ["É o commit que está no ar."] if m["e_o_do_ar"] else []),
         f"Base: cópia {base['banco']}, da base do ar, conferida em {base['quando']}, com {base['compras_da_prefeitura']} compras da prefeitura com documento lido.",
         f"Conjunto: {c['nome']}, com {c['pedidos']} pedidos. {decide}",
-        "", "RESULTADO", *_resultado(versoes, m["comparacao"], m.get("avisos") or []),
-        "", "1. CONTRA A RÉGUA DO ACERTO", conta.REGUA_DO_ACERTO, *_da_regua(versoes),
-        "", "2. CONTRA A RÉGUA DO TEMPO", conta.REGUA_DO_TEMPO, *_do_tempo(versoes, m["calibracao"])]
+        "", "RESULTADO", *_resultado(m),
+        "", "1. CONTRA A RÉGUA DO ACERTO, A DECISÃO 117", *_da_regua(versoes),
+        "", "2. CONTRA A RÉGUA DO TEMPO", conta.REGUA_DO_TEMPO, *_do_tempo(m)]
     if len(versoes) > 1:
         partes += ["", f"3. CONTRA A {versoes[0]['nome'].upper()}", "Os números entre parênteses são os dos pedidos. Abaixo de 5% a diferença passa do que o acaso daria.", *_da_comparacao(m["comparacao"])]
     partes += ["", "4. COISA QUE CONTAGEM NUNCA COMPROU", *_das_nunca_compradas(versoes),
@@ -191,7 +208,7 @@ def texto_da_prova(p: dict[str, Any], passou: bool) -> str:
     somas, total = p["somas"], p["conjunto"]["pedidos"]
     reais = somas["bancada"]["compra_real"]["pedidos"]
     acerto = [[f"de {reais} pedidos de compra real", *somas]] + [
-        [f"{nome}, {_CONTAS[quem]}", *(str(s["compra_real"][quem][leitura]) for s in somas.values())] for quem in _CONTAS for leitura, nome in _NOMES.items()]
+        [f"{nome}, {_CONTAS[quem]}", *(str(s["compra_real"][quem][leitura]) for s in somas.values())] for quem in _CONTAS for leitura, nome in conta.LEITURAS.items()]
     nunca = [["coisa nunca comprada", *somas]] + [
         [f"disse {nome}, nos {somas['bancada'][chave]['pedidos']} {texto}", *(str(s[chave][campo]) for s in somas.values())]
         for chave, texto in (("nunca_comprada_com_parecida", "com parecida"), ("nunca_comprada_sem_parecida", "sem parecida")) if somas["bancada"][chave]["pedidos"]

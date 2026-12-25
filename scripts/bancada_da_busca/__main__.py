@@ -23,6 +23,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.bancada_da_busca import conjuntos, conta, copia, medida, relatorio, roda, versoes  # noqa: E402
+from scripts.bancada_da_busca.compras import CHAVE, Compras, GabaritoEstranho  # noqa: E402
 
 MEDIDAS = conjuntos.PASTA / "medidas"
 CALIBRACAO = conjuntos.PASTA / "calibracao.json"
@@ -83,34 +84,30 @@ def copiar(a: argparse.Namespace) -> int:
 
 # ------------------------------------------------------------------------------------------------------------------------- os conjuntos
 
-def _base_do_dia(dia: str | None) -> tuple[dict[str, str], set[str]]:
-    """(a junção das publicações, as publicações com documento lido) da cópia conferida."""
+def _base_do_dia(dia: str | None) -> Compras:
+    """As compras da cópia conferida."""
     import psycopg
     nome = nome_da_copia(dia)
     if ((ficha_da_copia(nome) or {}).get("conferida") or {}).get("formato") != copia.FORMATO:
         raise versoes.Parou(f"não há cópia conferida da base com o nome {nome}. Rode antes: python3 scripts/bancada_da_busca copiar")
     with psycopg.connect(versoes.url_de(nome), autocommit=True) as con:
-        return copia.juncao(con), copia.com_documento(con)
+        return Compras(copia.juncao(con), copia.com_documento(con))
 
 
 def guardar(a: argparse.Namespace) -> int:
-    inedito = a.tipo == conjuntos.INEDITO
-    print(json.dumps(conjuntos.guardar(a.nome, a.tipo, a.pedidos, a.gabarito, a.secretaria, _base_do_dia(a.base)[0] if inedito else None, a.aviso), ensure_ascii=False, indent=1))
-    if inedito:
+    print(json.dumps(conjuntos.guardar(a.nome, a.tipo, a.pedidos, a.gabarito, a.secretaria, _base_do_dia(a.base), a.aviso), ensure_ascii=False, indent=1))
+    if a.tipo == conjuntos.INEDITO:
         print(f"ATENÇÃO: o pedido e o gabarito continuam em texto aberto, e uma procura de texto os mostra a quem constrói. Apague {a.pedidos.resolve()} e {a.gabarito.resolve()}, "
-              "e o que mais houver na pasta deles sobre este conjunto.")
+              "e o que mais houver na pasta deles sobre este conjunto. Enquanto eles existirem, a medida não deixa o conjunto decidir.")
     return 0
 
 
 def ineditas(a: argparse.Namespace) -> int:
     """Quantas compras com documento lido nunca foram a resposta certa de um pedido. Só mostra contagens, e a lista vai para a pasta fechada."""
-    compra_de, com_documento = _base_do_dia(a.base)
-    vistas = conjuntos.vistas(compra_de)
-    livres: dict[str, list[str]] = {}
-    for chave in sorted(com_documento):
-        if compra_de[chave] not in vistas:
-            livres.setdefault(compra_de[chave], []).append(chave)
-    print(f"Na cópia {nome_da_copia(a.base)}, das {len({compra_de[k] for k in com_documento})} compras com documento lido, {len(livres)} nunca foram a resposta certa de um pedido "
+    base = _base_do_dia(a.base)
+    visto = conjuntos.ja_visto(base)
+    livres = {compra: publicacoes for compra, publicacoes in base.publicacoes().items() if compra not in visto.compras}
+    print(f"Na cópia {nome_da_copia(a.base)}, das {len(base.com_documento)} compras com documento lido, {len(livres)} nunca foram a resposta certa de um pedido "
           f"({sum(map(len, livres.values()))} publicações).")
     print(f"Elas dão {len(livres) // a.tamanho} conjuntos inéditos de {a.tamanho} pedidos de compra real, e cada conjunto decide uma versão só.")
     if a.gravar:
@@ -122,7 +119,7 @@ def ineditas(a: argparse.Namespace) -> int:
 
 def usadas(a: argparse.Namespace) -> int:
     for arquivo in a.somar:
-        chaves = set(conta.CHAVE.findall(arquivo.read_text(encoding="utf-8")))
+        chaves = set(CHAVE.findall(arquivo.read_text(encoding="utf-8")))
         print(f"{arquivo.name}: {len(chaves)} compras, {conjuntos.somar_usadas(chaves, a.fonte or arquivo.name)} novas na lista")
     print(f"A lista das compras usadas tem {len(conjuntos.usadas())}.")
     return 0
@@ -166,7 +163,9 @@ def medir(a: argparse.Namespace) -> int:
             print(DE_NOVO.format(onde=f"no passo {passo}"))
             return FALTOU_TEMPO
     quando, gasto = time.strftime("%d/%m/%Y %H:%M:%S"), m.gasto()
-    feita = {"feita_em": quando, "bancada": versoes.da_bancada(), "conjunto": conjuntos.resumo(m.conjunto), "decide": conjuntos.decide(m.conjunto, nova), "base": {"banco": m.copia, **{
+    # o que já foi visto é olhado agora, no fim, e não quando o conjunto foi guardado nem quando a medida começou
+    veredito = conta.resultado(feitas, not a.ar, conjuntos.por_que_nao_decide(conjuntos.abrir(m.conjunto["nome"]), nova, m.compras))
+    feita = {"feita_em": quando, "resultado": veredito, "bancada": versoes.da_bancada(), "conjunto": conjuntos.resumo(m.conjunto), "base": {"banco": m.copia, **{
         k: m.base[k] for k in ("quando", "commit_do_ar", "compras_da_prefeitura")}}, "e_o_do_ar": nova == do_ar and not a.ar, "escolhido_a_mao": bool(a.ar), "avisos": _avisos(m, nova, do_ar),
         "conhecidos": len(m.conhecidos), "calibracao": calibracao,
         "comparacao": conta.compara(feitas[0]["linhas"], feitas[-1]["linhas"]) if len(feitas) > 1 else None, "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"], "versoes": [{k: v for k, v in f.items() if k != "respostas"} for f in feitas]}
@@ -219,12 +218,12 @@ def mais_nova_que_a_guardada(guardada: dict[str, Any] | None, rodada_em: str) ->
     return guardada is None or rodada_em >= guardada.get("rodada_em", "")
 
 
-def concordam(a: dict[str, dict[str, Any]], b: dict[str, dict[str, Any]], compra_de: dict[str, str]) -> dict[str, int]:
-    """Em quantos pedidos as duas rodadas mostraram a mesma primeira compra e as mesmas 3, pela junção da base do dia, e deram a mesma resposta do modelo."""
-    mesma = lambda x, y: conta.mesma(x, y, compra_de)
-    return {"primeiro_cartao": sum(mesma(a[n]["cartoes"][0], b[n]["cartoes"][0]) for n in a),
-            "as_3_compras": sum(all(any(mesma(x, y) for y in b[n]["cartoes"]) for x in a[n]["cartoes"]) for n in a),
-            "resposta_do_modelo": sum(a[n]["disse"] == b[n]["disse"] for n in a)}
+def concordam(a: dict[str, dict[str, Any]], b: dict[str, dict[str, Any]], compra_de: Compras | dict[str, str] | None) -> dict[str, int]:
+    """Em quantos pedidos as duas rodadas mostraram a mesma primeira compra e as mesmas 3, e deram a mesma resposta do modelo."""
+    compras = Compras.desta(compra_de)
+    pares = [(compras.resposta(a[n]), compras.resposta(b[n])) for n in a]
+    return {"primeiro_cartao": sum(x.cartoes[:1] == y.cartoes[:1] for x, y in pares), "as_3_compras": sum(set(x.cartoes) == set(y.cartoes) for x, y in pares),
+            "resposta_do_modelo": sum(x.disse == y.disse for x, y in pares)}
 
 
 def provar(a: argparse.Namespace) -> int:
@@ -246,8 +245,8 @@ def provar(a: argparse.Namespace) -> int:
     quando, gasto = time.strftime("%d/%m/%Y %H:%M:%S"), m.gasto()
     lados = {"bancada": feita["respostas"], "página no ar": {n: r["pagina"] for n, r in ar.items()}, "chamada direta no ar": {n: r["direta"] for n, r in ar.items()}}
     prova = {"feita_em": quando, "bancada": versoes.da_bancada(), "commit": commit, "assunto": feita["assunto"], "conjunto": conjuntos.resumo(m.conjunto), "saidas": str(a.saidas), "base": {"banco": m.copia, "quando": m.base["quando"]},
-             "somas": {nome: conta.soma([conta.julga(c, r[c["n"]], m.na_base, m.compra_de) for c in casos]) for nome, r in lados.items()},
-             "concordam": {f"{x} e {y}": concordam(lados[x], lados[y], m.compra_de) for x, y in (("bancada", "página no ar"), ("bancada", "chamada direta no ar"), ("página no ar", "chamada direta no ar"))},
+             "somas": {nome: conta.soma([conta.julga(c, r[c["n"]], compra_de=m.compras) for c in casos]) for nome, r in lados.items()},
+             "concordam": {f"{x} e {y}": concordam(lados[x], lados[y], m.compras) for x, y in (("bancada", "página no ar"), ("bancada", "chamada direta no ar"), ("página no ar", "chamada direta no ar"))},
              "tempo": {**feita["tempo"], "medidos_no_ar": [ar[c["n"]]["segundos"] for c in casos]}, "anterior": anterior and {k: anterior[k] for k in ("commit", "quando")},
              "duracao_s": gasto["segundos"], "perguntas": gasto["perguntas"], "custo_por_pedido": feita["custo_por_pedido"]}
     passou = prova["concordam"]["bancada e página no ar"]["primeiro_cartao"] >= CONCORDANCIA_MINIMA * len(casos)
@@ -312,7 +311,7 @@ def main() -> int:
     try:
         versoes.no_python_da_nuvem()
         return a.funcao(a)
-    except (versoes.Parou, conjuntos.ConjuntoRecusado, conta.GabaritoEstranho) as erro:
+    except (versoes.Parou, conjuntos.ConjuntoRecusado, GabaritoEstranho) as erro:
         print(f"PAREI: {erro}.", file=sys.stderr)
         return PARADO
 
