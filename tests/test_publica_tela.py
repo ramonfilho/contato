@@ -227,23 +227,33 @@ def test_a_duracao_da_contagem_boa_fica_para_a_proxima_e_a_que_falhou_nao(monkey
 # ---------------------------------------------------------------- o Ctrl+C
 
 
-@pytest.mark.parametrize("opcoes, comeco, vez, trechos", [
-    ({}, ("gh", "pr", "view"), 1, ["ainda não tinha pedido o merge da PR 60 e não publicou nada"]),
-    ({}, ("aws", "lambda", "invoke"), 1, ["não publicou nada", "a contagem das tabelas, que só lê, continua na nuvem"]),
-    ({}, ("espera_ci.py",), 1, ["os testes da PR 60 continuam no GitHub", "nada foi publicado"]),
-    ({}, ("gh", "pr", "merge"), 1, ["o pedido de merge da PR 60 já tinha saído"]),
-    ({}, ("--commit",), 1, ["a publicação dela continua rodando no GitHub"]),
-    ({"pr_estado": "MERGED"}, ("aws", "lambda", "invoke"), 1, ["ainda não tinha pedido o merge", "continua na nuvem"]),
-    ({}, ("aws", "lambda", "invoke"), 2, ["já está no ar e faltou só terminar a conferência", "continua na nuvem"]),
+PELA_FILA = "quem retoma é o mesmo comando do roteiro da fila, roda_lote_fila.sh"
+SO_CONFERE = r"este comando retoma só a conferência: python3 \S+/scripts/publica\.py 60 --sem-merge"
+
+
+@pytest.mark.parametrize("opcoes, comeco, vez, trechos, retoma", [
+    ({}, ("gh", "pr", "view"), 1, ["ainda não tinha pedido o merge da PR 60 e não publicou nada"], PELA_FILA),
+    ({}, ("aws", "lambda", "invoke"), 1, ["não publicou nada", "a contagem das tabelas, que só lê, continua na nuvem"], PELA_FILA),
+    ({}, ("espera_ci.py",), 1, ["os testes da PR 60 continuam no GitHub", "nada foi publicado"], PELA_FILA),
+    ({}, ("gh", "pr", "merge"), 1, ["o pedido de merge da PR 60 já tinha saído"], SO_CONFERE),
+    ({}, ("--commit",), 1, ["a publicação dela continua rodando no GitHub"], SO_CONFERE),
+    ({"pr_estado": "MERGED"}, ("aws", "lambda", "invoke"), 1, ["ainda não tinha pedido o merge", "continua na nuvem"], PELA_FILA),
+    ({}, ("aws", "lambda", "invoke"), 2, ["já está no ar e faltou só terminar a conferência", "continua na nuvem"], SO_CONFERE),
 ])
-def test_ctrl_c_diz_em_uma_frase_o_que_ficou_na_nuvem_e_como_retomar(opcoes, comeco, vez, trechos, capsys):
+def test_ctrl_c_diz_em_uma_frase_o_que_ficou_na_nuvem_e_como_retomar(opcoes, comeco, vez, trechos, retoma, capsys):
     mundo = MundoLento(comeco, ctrl_c=True, vez=vez, arquivos=["docs/x.md"], **opcoes)
     assert na_tela(mundo) == publica.INTERROMPIDO
     tela = capsys.readouterr().out.splitlines()
     assert tela[-1].startswith("O programa parou com o Ctrl+C: ") and all(t in tela[-1] for t in trechos)
-    assert re.search(r"e o mesmo comando retoma: python3 \S+/scripts/publica\.py 60$", tela[-1])
+    assert re.search(rf", e {retoma}$", tela[-1])
     assert ". " not in tela[-1] and not any("Traceback" in linha for linha in tela)
     assert "terminou com a saída 130" in arquivos()[0].read_text(encoding="utf-8")
+
+
+def test_a_conferencia_direta_interrompida_retoma_com_o_mesmo_comando():
+    andamento = {"fase": "publicacao"}
+    frase = publica.frase_da_interrupcao("60", andamento, False, "python3 scripts/publica.py 60 --sem-merge")
+    assert frase.endswith("e o mesmo comando retoma: python3 scripts/publica.py 60 --sem-merge") and frase.count("--sem-merge") == 1
 
 
 def test_o_mesmo_comando_retoma_a_publicacao_que_ficou_no_github(capsys):

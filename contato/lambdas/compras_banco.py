@@ -224,11 +224,12 @@ from contato import (
     partes_no_banco,
     processo_da_compra,
     secretaria_do_plano,
+    toque,
     trava_do_leitor,
     vetor_de_sentido,
 )
 from contato.compras_na_memoria import ComprasNaMemoria
-from contato.conexao_da_funcao import ConexaoDaFuncao
+from contato.conexao_da_funcao import ConexaoDaFuncao, teto_cheio
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
@@ -251,6 +252,7 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
+TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
 LIMITE_PADRAO_DA_PROVA = 5
 LIMITE_MAXIMO_DA_PROVA = 20
@@ -1127,13 +1129,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
                 isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
             raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
-        return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+        with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
+            con.execute("SET LOCAL statement_timeout = 7500")
+            return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
     if op == "pedido.abrir":
-        if set(argumentos) != {"usuario_id", "secretaria", "itens"}:
-            raise EventoInvalido("pedido.abrir recebe so usuario_id, secretaria e itens (lista de tipo, codigo e quantidade)")
+        pagina = argumentos.get("pagina", "")
+        if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:
+            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade e texto) e, se quiser, pagina")
         try:
             return {"aberto": True, **processo_da_compra.abrir_pedido(
-                con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"])}
+                con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"], pagina=pagina)}
         except processo_da_compra.ProcessoInvalido as erro:
             return {"aberto": False, "texto": str(erro)}
     if op == "processo.abrir_pela_tela":
@@ -1206,11 +1211,11 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     raise EventoInvalido(f"operacao sem executor: {op}")
 
 
-def _abrir(instancia: str) -> db.Conexao:
+def _abrir(instancia: str, espera_s: float | None = None) -> db.Conexao:
     global _guardada
     if _guardada is None:
         _guardada = ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia))))
-    return _guardada.abrir()
+    return _guardada.abrir(espera_s)
 
 
 def _soltar() -> None:
@@ -1219,14 +1224,40 @@ def _soltar() -> None:
         _guardada.soltar()
 
 
-def e_toque(evento: object) -> bool:
-    """O toque do agendador (compras_toque.tf): `{"op": "toque"}` e mais nada. Mantém a função acordada, sem abrir o banco."""
-    return isinstance(evento, dict) and evento == {"op": "toque"}
+def _aprontar_a_copia(pode_abrir: bool) -> dict:
+    """O que a primeira busca pagaria nesta cópia: a conexão e as compras na memória. Sem licença de quem toca, a cópia que não tem conexão viva não abre uma,
+    e com o teto cheio ela desiste na hora: a vaga é das pessoas. O toque nunca derruba a função, e o banco fora do ar deixa no registro a mesma linha das
+    outras falhas, que o alarme da conexão recusada conta (alerta.tf)."""
+    if not pode_abrir and (_guardada is None or not _guardada.viva()):
+        return {"conexao": False}
+    try:
+        _compras.atualizar(_abrir(INSTANCIA, espera_s=0.0), com_vetores=True)
+        return {"conexao": True, "compras": len(_compras.compras())}
+    except Exception as erro:  # noqa: BLE001 - toda falha vira a linha do registro e a resposta, sem senha
+        if teto_cheio(erro):
+            return {"conexao": False}
+        motivo = falha("toque", erro)["erro"]
+        print(para_o_log(f"[compras-banco] toque: {motivo}"), file=sys.stderr, flush=True)
+        return {"conexao": False, "sem_banco": motivo}
+
+
+def _toque(evento: dict) -> dict:
+    """O toque do agendador só mantém a função acordada. O que segura (contato/copias_do_sentido.py) também deixa a cópia pronta, e a conexão dela fica
+    aberta para a primeira pessoa: quem fecha a sua, quando passam de PODEM_FICAR, é a cópia que atendeu uma pessoa."""
+    if "segura_ms" not in evento:
+        return ok("toque", None)
+    pronta = toque.segurar(evento, lambda: _aprontar_a_copia(evento.get("abre") is True))
+    if pronta["conexao"]:
+        try:
+            pronta.update(_guardada.recolher())
+        except db.Error:                 # a conexão caiu enquanto a cópia ficava ocupada
+            pronta["conexao"] = False
+    return ok("toque", pronta)
 
 
 def handler(evento: object, contexto: object = None) -> dict:
-    if e_toque(evento):
-        return ok("toque", None)
+    if toque.e_toque(evento, TOQUE):
+        return _toque(evento)
     op = evento.get("op") if isinstance(evento, dict) else None
     try:
         instancia = instancia_do_ambiente()

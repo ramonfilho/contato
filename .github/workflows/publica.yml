@@ -305,6 +305,25 @@ jobs:
         working-directory: carga_mapa/terraform
         run: terraform apply -input=false -lock-timeout=120s -parallelism=20 plano.tfplan
 
+      # Toda cópia de uma função trocada acima nasce de novo no pedido seguinte, e a do banco do piloto leva mais de 1 s para ficar pronta. O toque é o
+      # mesmo do relógio de 5 em 5 minutos (contato/copias_do_sentido.py), para a primeira pessoa depois da publicação não esperar por isso. A falha dele
+      # vira aviso e não para a publicação: o relógio toca outra vez em até 5 minutos. O log só leva as contagens, e o motivo fica no registro da função.
+      - name: acorda as 5 cópias de cada função que o servidor espera
+        shell: bash
+        run: |
+          aws lambda invoke --function-name "${PREFIXO}-compras-copia" --cli-binary-format raw-in-base64-out \
+            --cli-read-timeout 90 --payload '{"op": "copias_do_sentido.acordar"}' resposta_copias.json \
+            --query '{status: StatusCode, erro_da_funcao: FunctionError}' --output json 2> /dev/null || true
+          python3 - <<'PY'
+          import json
+
+          try:
+              r = json.load(open("resposta_copias.json", encoding="utf-8"))["resultado"]
+              print(json.dumps({nome: {c: f[c] for c in ("acordadas", "subindo", "levas")} for nome, f in r.items()}, ensure_ascii=False))
+          except (OSError, ValueError, KeyError, TypeError):
+              print("::warning::as cópias não foram acordadas agora, e o motivo está no registro da função compras-copia")
+          PY
+
       # A definição de tarefa é imutável: a imagem nova registra uma revisão nova, e é ela que a carga das 06:00 usa.
       # Sem imagem nova o plano não mexe na definição, e ela tem de continuar na imagem da etiqueta do conteúdo.
       - name: a tarefa das fontes aponta para a imagem da etiqueta do conteúdo
@@ -438,8 +457,7 @@ jobs:
           rm -f corpo_tela.txt
 
       # A prova da cópia noturna só lê a configuração das duas peças (lambda:Get* e scheduler:Get*, que o papel já tem) e
-      # mostra o estado e o resumo do código. Ela NÃO chama a função da cópia: o papel desta publicação não tem
-      # lambda:InvokeFunction nela, e a primeira rodada é a das 03:00 de Brasília.
+      # mostra o estado e o resumo do código. Ela não roda a cópia: quem faz isso é o relógio da noite.
       - name: prova da cópia noturna dos contratos (só estado e versão)
         shell: bash
         run: |
