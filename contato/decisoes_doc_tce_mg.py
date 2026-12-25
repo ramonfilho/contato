@@ -14,15 +14,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from contato import recusa_do_portal
-
 BASE = "https://doc.tce.mg.gov.br"
 CLIENTE = "leitor-pesquisa-publica/1.0"
 PAUSA = 3.0
 PAGINA_DE_RECUSA = b"The requested URL was rejected"      # a borda do TCE-MG recusou assim o painel dele em 10/12/2026, com uma pagina no lugar do erro
 
 
-class Bloqueio(recusa_do_portal.Bloqueio):
+class Bloqueio(Exception):
     """429, 403, captcha ou a pagina de recusa da borda: o leitor para e nao tenta de novo."""
 
 
@@ -80,11 +78,11 @@ class Cliente:
         except urllib.error.HTTPError as e:
             self._ultimo = time.monotonic()
             if e.code in (429, 403, 401):
-                raise Bloqueio(f"HTTP {e.code} em {url}", do_robo=e.code == 429) from e
+                raise Bloqueio(f"HTTP {e.code} em {url}") from e
             raise
         self._ultimo = time.monotonic()
         if b"captcha" in bruto[:200000].lower() and b"g-recaptcha" in bruto.lower():
-            raise Bloqueio(f"captcha em {url}", do_robo=True)
+            raise Bloqueio(f"captcha em {url}")
         if PAGINA_DE_RECUSA in bruto[:5000]:
             raise Bloqueio(f"pagina de recusa da borda do tribunal em {url}")
         return bruto
@@ -217,20 +215,14 @@ def edicoes_dos_registros(arquivos: list[str], secoes: tuple[str, ...]) -> dict[
     return achadas
 
 
-def baixa_edicoes(cliente: Cliente, edicoes: list[int], pasta: str, limite_s: float = 540.0, recusadas: dict[int, int] | None = None) -> dict:
-    """Baixa o PDF de cada edicao que ainda nao esta na pasta. Para no limite de tempo ou no bloqueio.
-
-    recusadas (edicao -> em quantas noites o diario a recusou) entra com a conta das outras noites e sai com a desta (25/12/2026). A edicao recusada
-    e a ultima a ser pedida. Na segunda recusa, noutra noite, ela vira falha, e as outras sao lidas (contato/recusa_do_portal.py). Antes disso toda
-    noite parava na mesma edicao, e as mais novas nunca eram lidas."""
+def baixa_edicoes(cliente: Cliente, edicoes: list[int], pasta: str, limite_s: float = 540.0) -> dict:
+    """Baixa o PDF de cada edicao que ainda nao esta na pasta. Para no limite de tempo ou no bloqueio."""
     import os
     os.makedirs(pasta, exist_ok=True)
     inicio = time.monotonic()
     baixadas, ja_tinha, falhas = 0, 0, []
     bloqueio = None
-    recusadas = {} if recusadas is None else recusadas
-    recusas = recusa_do_portal.Recusas()
-    for e in sorted(edicoes, key=lambda e: e in recusadas):
+    for e in edicoes:
         destino = os.path.join(pasta, f"{e}.pdf")
         if os.path.exists(destino):
             ja_tinha += 1
@@ -240,16 +232,11 @@ def baixa_edicoes(cliente: Cliente, edicoes: list[int], pasta: str, limite_s: fl
         try:
             pdf = cliente.pdf_da_edicao(e)
         except Bloqueio as erro:
-            if recusas.segue_contando(recusadas, e, erro.do_robo):
-                falhas.append({"edicao": e, "erro": recusa_do_portal.com_a_conta(recusadas[e], erro)})
-                continue
             bloqueio = str(erro)
             break
         except (ValueError, urllib.error.URLError, TimeoutError) as erro:
             falhas.append({"edicao": e, "erro": str(erro)})
             continue
-        recusas.leu()
-        recusadas.pop(e, None)
         with open(destino + ".parcial", "wb") as f:
             f.write(pdf)
         os.replace(destino + ".parcial", destino)

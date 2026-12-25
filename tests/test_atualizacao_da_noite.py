@@ -123,7 +123,7 @@ def semente(tmp_path, monkeypatch):
     monkeypatch.setattr(an, "SEMENTE_DOS_DECRETOS", decretos)
     monkeypatch.setattr(an, "SEMENTE_DAS_DECISOES", decisoes)
 
-    def textos(cliente_do_diario, edicoes, pasta, limite_s=0, recusadas=None):
+    def textos(cliente_do_diario, edicoes, pasta, limite_s=0):
         (pasta / "txt").mkdir(parents=True, exist_ok=True)
         (pasta / "pdf").mkdir(parents=True, exist_ok=True)
         (pasta / "pdf" / "28010.pdf").write_bytes(b"%PDF")

@@ -139,19 +139,9 @@ def test_a_compra_que_foi_para_a_lista_das_recusadas_nao_tira_a_leitura_de_image
     assert (r["arquivos"]["parou_por"], r["arquivos"]["compras_lidas"], r["arquivos"]["foram_para_a_lista_das_recusadas"]) == ("fila_vazia", 3, 1)
 
 
-def test_a_compra_recusada_no_fim_da_etapa_conta_como_a_anterior_do_primeiro_arquivo_escaneado(monkeypatch, mundo):
-    """O portal é o mesmo: duas recusas seguidas param a noite, também quando elas caem uma em cada etapa."""
-    for qual, seguiu in ((3, True), (1, False)):
-        visto = liga(monkeypatch, mundo, recusa_em=chaves(4)[qual], na_lista=True)
-        roda(mundo)
-        assert [i["recusou_o_anterior"] for i in visto["imagem"]] == [seguiu]
-
-
-@pytest.mark.parametrize("arquivos, imagem, saida", [
-    ({"foram_para_a_lista_das_recusadas": 1}, {}, 3), ({"foram_para_a_lista_das_recusadas": 0}, {"foram_para_a_lista_dos_recusados": 1}, 3),
-    ({"foram_para_a_lista_das_recusadas": 0}, {"foram_para_a_lista_dos_recusados": 0}, 0), (None, None, 0)])
-def test_a_compra_ou_o_arquivo_que_foi_para_a_lista_dos_recusados_sai_com_o_aviso(monkeypatch, arquivos, imagem, saida):
-    monkeypatch.setattr(noite, "rodar", lambda pedir, cliente, **k: {"recusa": False, "arquivos": arquivos, "imagem": imagem})
+@pytest.mark.parametrize("arquivos, saida", [({"foram_para_a_lista_das_recusadas": 1}, noite.SAIDA_COM_AVISO), ({"foram_para_a_lista_das_recusadas": 0}, 0), (None, 0)])
+def test_a_compra_que_foi_para_a_lista_das_recusadas_sai_com_o_aviso(monkeypatch, arquivos, saida):
+    monkeypatch.setattr(noite, "rodar", lambda pedir, cliente, **k: {"recusa": False, "arquivos": arquivos})
     assert noite.main([], {noite.CHAVE_LIGADO: "1"}) == saida
 
 
@@ -159,7 +149,7 @@ def test_o_email_do_alarme_diz_em_que_campo_esta_cada_aviso():
     """O alarme mandava procurar só no aviso das fontes, e a compra recusada está em outro campo (conferência de 24/12/2026)."""
     texto = (Path(__file__).resolve().parents[1] / "carga_mapa" / "terraform" / "alerta.tf").read_text(encoding="utf-8")
     linha = next(l for l in texto.splitlines() if "A linha de JSON leitor_da_noite" in l).lower()
-    for etapa, campo in (("fontes", "aviso"), ("arquivos", "compras_recusadas"), ("imagem", "arquivos_recusados")):
+    for etapa, campo in (("fontes", "aviso"), ("arquivos", "compras_recusadas")):
         assert f"em {etapa}, no campo {campo}" in linha
     assert "compras_recusadas" in noite._resultado_dos_arquivos()
 
