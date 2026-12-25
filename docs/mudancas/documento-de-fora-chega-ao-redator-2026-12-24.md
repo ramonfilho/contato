@@ -28,7 +28,7 @@
   tela, porque a de antes recusa o campo `nome`. Nenhuma tabela, variável ou recurso novo na nuvem.
 - Medida em 52 pedidos sorteados de coisa que Contagem nunca comprou, sem que ninguém lesse os textos: entre as 3 aparece uma compra da mesma coisa em 50 (eram 21), e o documento pedido de uma
   delas chega inteiro em 38 ou 39, conforme a vez (eram 7). Termo em 19 de 20, edital em 12 de 15 e estudo técnico em 7 ou 8 de 17, porque a maioria dos órgãos não publica o estudo.
-- Com a primeira das três recusada pelo portal, a segunda e a terceira ficam prontas em 10,6 segundos na mediana e 20,1 no pior caso. Antes nunca ficavam, e quem escolhia uma delas esperava 3,6
+- Com a primeira das três recusada pelo portal, a segunda e a terceira ficam prontas em 10,3 segundos na mediana e 23,8 no pior caso. Antes nunca ficavam, e quem escolhia uma delas esperava 3,6
   segundos na mediana e 10,3 no pior.
 - Testes: `tests/test_entrega_do_edital_de_fora.py`, `tests/test_deposito_de_um_dia.py`, `tests/test_juiz_da_base_de_leitura.py`, `tests/test_referencia_ao_plano.py`,
   `tests/test_compras_para_escolher.py`, `tests/test_pncp_assinatura.py`, `tests/test_documentos_diarios_na_nuvem.py`, `tests/test_porta_do_cpf.py` e `tests/test_espera_no_navegador.py`, que só
