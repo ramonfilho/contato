@@ -645,7 +645,7 @@ def test_a_juncao_da_base_segue_a_regra_da_pagina(no_ar):
              (204, MUNICIPIO, 2025, "15", "081/2026", "Dispensa", "Aquisição de cadeiras escolares para o lote 1"),
              (205, FORA, 2026, "15", "081/2026", "Pregão - Eletrônico", "Aquisição de cadeiras escolares para o lote 1")]
     modelo = dict(no_ar.execute("SELECT * FROM compra_publicada_do_orgao ORDER BY chave_origem LIMIT 1").fetchone())
-    geradas = {l[0] for l in no_ar.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'compra_publicada_do_orgao' AND is_generated = 'ALWAYS'").fetchall()}
+    geradas = {l[0] for l in no_ar.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'compra_publicada_do_orgao' AND is_generated = 'ALWAYS'").fetchall()}
     for n, cnpj, ano, numero, processo, modalidade, objeto in novas:
         linha = {**{k: v for k, v in modelo.items() if k not in geradas}, "chave_origem": f"{cnpj}-1-{n:06d}/{ano}", "cnpj_orgao": cnpj, "ano_da_compra": ano, "numero_da_compra": numero,
                  "processo": processo, "modalidade_nome": modalidade, "objeto": objeto}
