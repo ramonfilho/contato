@@ -1,10 +1,13 @@
 """A regra do item que o Portal recusa (carga_mapa/recusa_do_portal.py), 25/12/2026.
 
 As filas que usam a regra têm os testes delas, cada uma com o primeiro item recusado em três rodadas: tests/test_prorrogacao.py (os contratos perto do
-fim), tests/test_compra_aberta.py (as compras abertas) e tests/test_leitor_lento.py (os dias dos contratos antigos).
+fim), tests/test_compra_aberta.py (as compras abertas), tests/test_leitor_lento.py (os dias dos contratos antigos), tests/test_contratos_pncp.py (a
+releitura dos dias fechados) e tests/test_pncp_assinatura.py (a consulta das assinaturas).
+O último teste daqui barra a próxima fila que esquecer: todo arquivo que trata a recusa de um portal diz o que faz com ela em QUEM_TRATA_A_RECUSA.
 """
 from __future__ import annotations
 
+import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -159,3 +162,43 @@ def test_a_consulta_do_banco_faz_a_mesma_conta_de_descansa(banco_url):
             assert [linha[1] for linha in linhas] == [None, None, None, DIA_1, depois(days=1), depois(days=9)]
     finally:
         con.close()
+
+
+# ---------- quem trata a recusa de um portal ----------
+
+RAIZ = Path(__file__).resolve().parent.parent
+# O que denuncia o arquivo: os códigos 403 e 429 juntos, a classe da recusa ou o except dela.
+SINAL = re.compile(r"\b403\b.{0,20}\b429\b|\b429\b.{0,20}\b403\b|^class (?:Bloqueio|Bloqueado|Recusa|FonteRecusou|FonteFora)\b"
+                   r"|except \(?[^\n]*(?:FonteFora|FonteRecusou|Bloqueio|Bloqueado|Recusa)\b", re.MULTILINE)
+REGRA = "a fila dele segue a regra comum: o recusado vai para o fim, entra na lista na segunda vez e volta sozinho"
+DE_COMPRAS = "do sistema de compras: a fila dele passa para a regra comum no pacote das filas de compras"
+QUEM_TRATA_A_RECUSA = {
+    "carga_mapa/laco.py": REGRA,
+    "carga_mapa/leitor_lento.py": REGRA,
+    "carga_mapa/prorrogacao.py": REGRA,
+    "contato/fontes/pncp_assinatura.py": REGRA,
+    "carga_mapa/pncp.py": "o cliente do Portal, sem fila: ele devolve o erro a quem chamou",
+    "carga_mapa/compra.py": "a recusa aqui é a da função do banco, e não a de um portal",
+    "contato/fontes/portal_prefeitura.py": "cada prefeitura é um site, e a recusa de um passa para o seguinte",
+    "contato/jobs/carga_pncp_assinatura.py": "só o texto do programa: a fila está em contato/fontes/pncp_assinatura.py",
+    "contato/jobs/tce_download.py": "a recusa para o programa de vez, e ele só volta com a liberação de uma pessoa",
+    "contato/precos/praticados.py": "chamado à mão, sem fila de uma rodada para a outra",
+    "contato/busca_fora_de_contagem.py": "um pedido de quem está na tela, sem fila",
+    "contato/entrega_do_edital_de_fora.py": "um pedido de quem está na tela, sem fila",
+    **dict.fromkeys(("contato/atualizacao_da_noite.py", "contato/compras_leitor.py", "contato/decisoes_atualizacao.py", "contato/decisoes_doc_tce_mg.py",
+                     "contato/documentos_da_compra_leitor.py", "contato/leitor_da_noite.py", "contato/leitura_de_imagem.py", "contato/normas_atualizacao.py",
+                     "contato/pagamentos_do_municipio.py", "contato/repasse_do_diario.py", "contato/valores_da_lei.py",
+                     "scripts/aws/dispara_leitor_da_noite.py", "scripts/texto_do_portal.py"), DE_COMPRAS),
+}
+
+
+def test_todo_arquivo_que_trata_a_recusa_de_um_portal_diz_o_que_faz_com_ela():
+    codigo = {arquivo.relative_to(RAIZ).as_posix(): arquivo.read_text(encoding="utf-8")
+              for pasta in ("carga_mapa", "contato", "scripts") for arquivo in sorted((RAIZ / pasta).rglob("*.py"))}
+    achados = {nome for nome, texto in codigo.items() if SINAL.search(texto)} - {"carga_mapa/recusa_do_portal.py"}
+    novos, sumiram = sorted(achados - set(QUEM_TRATA_A_RECUSA)), sorted(set(QUEM_TRATA_A_RECUSA) - achados)
+    assert novos == [], (f"{novos} trata a recusa de um portal e não está em QUEM_TRATA_A_RECUSA. Se ele lê uma fila que continua na rodada seguinte, use "
+                         "carga_mapa/recusa_do_portal.py (Recusas.recusou): sem ela, o primeiro item recusado trava os de trás toda vez")
+    assert sumiram == [], f"{sumiram} não trata mais a recusa de um portal: tire de QUEM_TRATA_A_RECUSA"
+    sem_a_regra = [nome for nome, o_que in QUEM_TRATA_A_RECUSA.items() if o_que == REGRA and "recusas.recusou(" not in codigo[nome]]
+    assert sem_a_regra == [], f"{sem_a_regra} diz que segue a regra comum e não chama Recusas.recusou"
