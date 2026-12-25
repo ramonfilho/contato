@@ -59,8 +59,8 @@ from contato import deposito_de_um_dia, nuvem
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
-from contato.nome_do_arquivo_da_compra import documento_do_titulo
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
+from contato.nome_do_arquivo_da_compra import documento_do_titulo
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
