@@ -301,13 +301,15 @@ def julgar_todas_as_iguais(objeto: str, candidatas: list[dict[str, Any]], chave:
                            prazo_s: float | None = None) -> dict[str, Any]:
     """A pergunta da busca em outros órgãos, VOTOS vezes ao mesmo tempo (Decisão 218). Volta assim que duas respostas concordam em alguma compra igual, ou
     que as duas dizem que não há nenhuma. Saída: os números das "iguais" e das "parecidas", da mais citada para a menos, vazios quando a maioria não sustenta
-    nenhuma. A que uma resposta chamou de igual e outra de parecida conta como parecida. "escolha" é a chave da primeira igual. A resposta que falha ou passa
-    de `prazo_s` não vota, e sem nenhuma levanta ErroDoJuiz."""
+    nenhuma. A que uma resposta chamou de igual e outra de parecida conta como parecida. As que só uma resposta citou saem à parte, em "duvidosas": em 93 pedidos de
+    acerto são a mesma coisa em 44 de cada 100, contra 96 das iguais e 72 das parecidas. "escolha" é a chave da primeira igual. A resposta que falha ou passa de
+    `prazo_s` não vota, e sem nenhuma levanta ErroDoJuiz."""
     votos, erro, ms = _votar(lambda: _uma_de_fora(objeto, candidatas, chave, chamada or chamar), candidatas, prazo_s,
                              lambda votos: len(votos) > 1 and (bool(_todas_por_maioria([v["iguais"] for v in votos])) or sum(not v["iguais"] for v in votos) * 2 > VOTOS))
     iguais = _todas_por_maioria([v["iguais"] for v in votos])
     parecidas = [n for n in _todas_por_maioria([v["iguais"] + v["parecidas"] for v in votos]) if n not in iguais]
-    return {"modelo": votos[0]["modelo"], "iguais": iguais, "parecidas": parecidas,
+    duvidosas = [n for n in dict.fromkeys(n for v in votos for n in [*v["iguais"], *v["parecidas"]]) if n not in iguais and n not in parecidas]
+    return {"modelo": votos[0]["modelo"], "iguais": iguais, "parecidas": parecidas, "duvidosas": duvidosas,
             "escolha": next((c["chave_compra"] for c in candidatas if iguais and c["numero"] == iguais[0]), None), "resposta": votos[0]["resposta"], "votos": [v["iguais"] for v in votos],
             "tokens_de_saida": max(v["tokens_de_saida"] for v in votos), **({"falhas": para_o_log(erro)[:200]} if erro else {}),
             "ms": ms, "custo_usd": _custo_de_todos(votos)}

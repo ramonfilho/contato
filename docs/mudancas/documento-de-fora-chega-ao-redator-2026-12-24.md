@@ -18,14 +18,14 @@
   nada do que se lê hoje ficar de fora. O de dentro que tem senha ou está estragado conta como não lido, sem derrubar a rodada da noite.
 - O arquivo que traz um quarto ou menos das palavras raras do objeto da compra não chega (`FRACAO_DO_OBJETO_DE_FORA`, do 405), para barrar o de outra compra publicado por engano.
 - A busca de fora sai com o pedido inteiro e com até 3 nomes da coisa, que o modelo dá numa pergunta curta (`SISTEMA_DOS_NOMES`). O modelo diz todas as que são a mesma coisa (até 12) e as que são
-  só parecidas (até 6), e separa o serviço do material (`SISTEMA_DE_FORA`). Ele lê as primeiras 1.000 letras de cada objeto.
+  só parecidas (até 6), e separa o serviço do material (`SISTEMA_DE_FORA`). As que só uma das respostas dele citou fecham a lista das 10. Ele lê as primeiras 1.000 letras de cada objeto.
 - O edital aberto diz a forma da compra (`forma_do_edital`), e a regra das Decisões 143 e 144 passa a valer também para a compra que só aparece pelo contrato, que vinha sem a forma. A regra não mudou.
 - A regra da Decisão 203 (primeiro as que costumam ter o documento, pela forma da compra) passa a valer também para o termo e o estudo. O que uma consulta descobriu antes de 25/12/2026 como "não
   tem" deixa de valer, porque a procura era outra (`JEITO_DE_PROCURAR` em `contato/deposito_de_um_dia.py`).
 - As compras de Contagem ficam como no ar: a mesma pergunta ao modelo, a mesma ordem e os mesmos cartões, letra por letra.
 - Nenhuma migração, tabela, variável ou recurso novo na nuvem. Mudam a função da tela, a função `carga-mapa-compras-edital-de-fora` e o que o 405 já muda.
 - Medida em 52 pedidos sorteados de coisa que Contagem nunca comprou, sem que ninguém lesse os textos, na conta da medida independente: 47 terminam com pelo menos uma compra que serve de modelo, com o
-  documento inteiro. Em 42 ela está entre as 3 que aparecem, e em 5 entre as que a página oferece depois. Os cartões aparecem em 9,7 segundos na mediana e 20 no pior caso.
+  documento inteiro. Em 43 ela está entre as 3 que aparecem, e em 4 entre as que a página oferece depois. Os cartões aparecem em 8,8 segundos na mediana e 20 no pior caso.
 - Testes: `tests/test_entrega_do_edital_de_fora.py`, `tests/test_deposito_de_um_dia.py`, `tests/test_juiz_da_base_de_leitura.py`, `tests/test_referencia_ao_plano.py`, `tests/test_texto_do_doc.py`,
   `tests/test_so_com_os_pacotes_da_nuvem.py`, `tests/test_compras_para_escolher.py`, `tests/test_porta_do_cpf.py` e `tests/test_espera_no_navegador.py`, que só roda no Mac, no motor do Chrome e no
   do Safari (`CONTATO_TESTE_NAVEGADOR=webkit`).

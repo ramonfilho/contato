@@ -240,6 +240,8 @@ def test_de_fora_vale_o_que_duas_das_tres_sustentam(votos, iguais, parecidas, em
     """Decisão 218 (23/12/2026), com a pergunta que traz todas as iguais, para a tela ter 3 e a reserva."""
     pedidos, respostas = [], _vota(*[v if isinstance(v, Exception) else _fora(*v) for v in votos])
     r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b["system"]) or respostas(c, b))
+    citadas = {int(n) for v in votos[:len(r["votos"])] if not isinstance(v, Exception) for linha in v for n in linha.split(", ") if n.isdigit()}
+    assert set(r["duvidosas"]) == citadas - {*iguais, *parecidas}                # as que só uma resposta citou
     assert (r["iguais"], r["parecidas"]) == (iguais, parecidas) and r["escolha"] == (CANDIDATAS[iguais[0] - 1]["chave_compra"] if iguais else None)
     assert set(pedidos) == {juiz.SISTEMA_DE_FORA} and r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 3 são cobradas
 

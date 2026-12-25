@@ -129,6 +129,17 @@ def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     assert cartoes(r) == [(5, "igual", True), (1, "nenhuma", False), (2, "nenhuma", False)] and r["reserva"] == []
 
 
+def test_as_que_so_uma_resposta_citou_fecham_a_lista():
+    """Elas são a mesma coisa menos vezes que as outras, e só valem quando faltam iguais e parecidas."""
+    dez = [compra(n) for n in range(1, 11)]
+    decide = lambda **decisao: lambda objeto, numeradas: {**escolhe(5, parecidas=(8,))(objeto, numeradas), **decisao}  # noqa: E731
+    r = pedir(compras=dez, julgar=decide(duvidosas=[2, 9]))
+    assert cartoes(r) == [(5, "igual", True), (8, "parecida", False), (2, "parecida", False)] and cartoes(r, "reserva") == [(9, "parecida", False)]
+    # sem nenhuma que a maioria sustente, elas não bastam: a página diz que não achou
+    r = pedir(compras=dez, julgar=lambda objeto, numeradas: {**escolhe()(objeto, numeradas), "duvidosas": [2]})
+    assert r["situacao"] == "nenhuma"
+
+
 def test_uma_compra_de_cada_orgao_antes_da_segunda_do_mesmo():
     """O órgão que não publicou o documento de uma compra quase nunca publicou o da outra, e abrir a segunda dele gasta a vez de outro órgão."""
     de = lambda n, orgao, **mais: compra(n, chave=f"{orgao:014d}-1-{n:06d}/2026", **mais)  # noqa: E731

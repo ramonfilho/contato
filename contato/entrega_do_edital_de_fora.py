@@ -513,14 +513,16 @@ def as_da_tela(primeiras: list[dict[str, Any]], decisao: dict[str, Any], posto: 
     """(as 3 da tela, as de reserva), cada uma com a "relacao" que o modelo disse que ela tem com o pedido: igual, parecida ou nenhuma. As iguais vêm antes das
     parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois a primeira do modelo, depois a ordem da busca,
     com um órgão de cada vez (_um_por_orgao). As que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as
-    seguintes da busca. A reserva são as outras iguais e parecidas que podem ter o documento. A primeira da tela sai como escolhida só quando é igual e pode ter
+    seguintes da busca. A reserva são as outras iguais e parecidas que podem ter o documento, e fecham a lista as duvidosas, que só uma das respostas do modelo
+    citou: elas também dizem "parecida", e vêm depois das que a maioria sustenta. A primeira da tela sai como escolhida só quando é igual e pode ter
     o documento."""
-    relacao = {**dict.fromkeys(decisao["parecidas"], juiz.PARECIDA), **dict.fromkeys(decisao["iguais"], juiz.IGUAL)}
+    duvidosas = decisao.get("duvidosas", [])
+    relacao = {**dict.fromkeys([*duvidosas, *decisao["parecidas"]], juiz.PARECIDA), **dict.fromkeys(decisao["iguais"], juiz.IGUAL)}
     primeira = decisao["iguais"][0] if decisao["iguais"] else 0
     numeradas = [{**c, "relacao": relacao.get(n, juiz.NENHUMA), "numero": n} for n, c in enumerate(primeiras, 1)]
     em_ordem = sorted(numeradas, key=lambda c: (posto(c), c["numero"] != primeira, c["numero"]))
-    ligadas = [c for sem_o_documento in (False, True) for qual in (juiz.IGUAL, juiz.PARECIDA)
-               for c in _um_por_orgao([c for c in em_ordem if c["relacao"] == qual and (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
+    ligadas = [c for sem_o_documento in (False, True) for quais in (decisao["iguais"], decisao["parecidas"], duvidosas)
+               for c in _um_por_orgao([c for c in em_ordem if c["numero"] in quais and (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
     ordem = [{k: v for k, v in c.items() if k != "numero"} for c in ligadas + [c for c in em_ordem if c["relacao"] == juiz.NENHUMA]]
     marca = bool(ordem) and ordem[0]["relacao"] == juiz.IGUAL and posto(ordem[0]) != VISTA_SEM_O_DOCUMENTO
     reserva = [c for c in ordem[QUANTAS_DEVOLVE:] if c["relacao"] != juiz.NENHUMA and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
