@@ -542,7 +542,8 @@ def _zip(**dentro) -> bytes:
     (Portal([arquivo(1)], _zip(edital=pdf(TEXTO))), "entregue"),
     (Portal([arquivo(1, tipo=4)]), "sem_documento"), (Portal([], codigo_da_lista=204), "sem_documento"),
     (Portal([arquivo(1)], codigo=429), "portal_recusou"), (Portal([arquivo(1)], codigo_da_lista=503), "portal_recusou"),
-    (Portal([arquivo(1)], codigo=404), "portal_falhou"), (Portal([arquivo(1)], codigo_da_lista=404), "portal_falhou"),
+    (Portal([arquivo(1)], codigo=404), "portal_falhou"), (Portal([arquivo(1)], codigo_da_lista=400), "portal_falhou"),
+    (Portal([arquivo(1)], codigo_da_lista=404), "sem_documento"),
     (Portal([arquivo(1)], grande=True), "grande_demais"),
     (Portal([arquivo(1)], b"\xd0\xcf\x11\xe0 doc antigo"), "sem_texto"), (Portal([arquivo(1)], b"%PDF-1.4 quebrado"), "sem_texto"),
     (Portal([arquivo(1)], pdf("")), "sem_texto")])

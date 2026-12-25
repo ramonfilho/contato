@@ -414,6 +414,8 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
     try:
         codigo, corpo, _ = pede("lista_de_arquivos", base + "/arquivos", leitor.MAXIMO_DA_LISTA_BYTES)
         leitor._conferir("a lista de arquivos", codigo, corpo)
+        if codigo == 404:   # "Compra não encontrada": o órgão a tirou do portal, e não adianta tentar de novo
+            return "sem_documento", {"motivo": "nao esta mais no portal"}, "", tempos
         if codigo not in (200, leitor.HTTP_SEM_CONTEUDO):
             return "portal_falhou", {"motivo": f"HTTP {codigo} na lista de arquivos"}, "", tempos
         for arquivo, proprio in arquivos_a_abrir(json.loads(corpo) if codigo == 200 else [], qual):

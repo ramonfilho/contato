@@ -280,7 +280,7 @@ def a_falha_de(chave):
 
 
 @pytest.mark.parametrize(("falha", "situacao"), [
-    (500, "portal_recusou"), (503, "portal_recusou"), (403, "portal_recusou"), (404, "portal_falhou"), ("sem resposta", "portal_falhou")])
+    (500, "portal_recusou"), (503, "portal_recusou"), (403, "portal_recusou"), (400, "portal_falhou"), ("sem resposta", "portal_falhou")])
 def test_a_primeira_compra_que_falha_nao_deixa_as_outras_sem_preparo(s3, deposito, falha, situacao):
     """25/12/2026: a fila parava na primeira recusa, e quem escolhia a segunda ou a terceira esperava o download na hora."""
     portal = PortalQueFalha({1: falha})
@@ -294,6 +294,16 @@ def test_a_primeira_compra_que_falha_nao_deixa_as_outras_sem_preparo(s3, deposit
     assert adiantar(deposito, outro)["feitas"] == {CHAVES[0]: "falhou_ha_pouco", CHAVES[1]: "ja_estava", CHAVES[2]: "ja_estava"} and outro.pedidos == []
     s3.envelhece(a_falha_de(CHAVES[0]), dep.VALIDADE_DA_FALHA_S + 1)
     assert adiantar(deposito, outro)["feitas"][CHAVES[0]] == "entregue" and outro.compras_pedidas == [1]
+
+
+def test_a_compra_que_saiu_do_portal_nao_tem_o_documento_e_nao_se_pede_de_novo(deposito):
+    """25/12/2026: 4 das 662 compras abertas nas medidas respondem 404, "Compra não encontrada". Ela contava como falha do portal, e voltava a cada pedido."""
+    portal = PortalQueFalha({1: 404})
+    assert adiantar(deposito, portal)["feitas"] == {CHAVES[0]: "sem_documento", CHAVES[1]: "entregue", CHAVES[2]: "entregue"}
+    assert entrega.conferidas(CHAVES, deposito=deposito) == {"tem": {CHAVES[0]: False, CHAVES[1]: True, CHAVES[2]: True}, "falharam": []}
+    antes = len(portal.pedidos)
+    clique = entrega.texto(CHAVES[0], deposito=deposito, baixar=portal)
+    assert (clique["situacao"], clique["documento"]["motivo"], len(portal.pedidos)) == ("sem_documento", "nao esta mais no portal", antes)
 
 
 def test_quem_escolhe_a_compra_que_falhou_faz_uma_tentativa_nova(deposito):
@@ -354,7 +364,7 @@ def test_a_pagina_de_verificacao_tambem_fala_do_robo(deposito):
 @pytest.mark.parametrize(("falha", "pedidas"), [
     ({1: 500, 2: 500, 3: 500}, [1, 2, 3]),                      # as três recusadas: o bloqueio é do portal, e a reserva não é pedida
     (dict.fromkeys((1, 2, 3), "sem resposta"), [1, 2, 3]),
-    ({1: 404, 2: 404, 3: 404}, [1, 2, 3, 4]),                   # a compra que saiu do portal não diz nada sobre ele
+    ({1: 400, 2: 400, 3: 400}, [1, 2, 3, 4]),                   # o pedido que o portal não entende fala da compra, e não dele
     ({2: 500, 3: 500}, [1, 2, 3]),                              # a primeira tem o documento: a reserva nem precisa
     ({1: 500, 3: 500, 4: 500}, [1, 2, 3])])
 def test_as_tres_sao_sempre_pedidas_e_a_reserva_nao_insiste_num_portal_fora_do_ar(deposito, falha, pedidas):
