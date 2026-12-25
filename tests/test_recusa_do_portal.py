@@ -84,6 +84,14 @@ def test_o_primeiro_da_fila_recusado_em_tres_rodadas_nao_segura_os_outros_e_algu
     assert volta == ["b", "c", "a"] and marcas == {}  # voltou sozinho, foi lido e perdeu a marca
 
 
+def test_o_marcado_recusado_de_novo_na_mesma_queda_nao_para_a_fila_nem_conta():
+    """Os leitores de 15 em 15 minutos e de hora em hora pedem o item recusado várias vezes no mesmo dia."""
+    marcas = {"a": regra.marcar(None, MOTIVO, DIA_1)}
+    recusas = regra.Recusas(regra.em_dicionario(marcas, depois(minutes=15)))
+    assert recusas.recusou("a", MOTIVO) is True and recusas.entraram_na_lista == {} and regra.quantas(marcas["a"]) == 1
+    assert recusas.recusou("b", MOTIVO) is False  # logo depois de outra, o problema é do Portal
+
+
 def test_dois_recusados_seguidos_param_a_rodada_e_o_segundo_so_vai_para_a_lista_quando_o_portal_entrega_o_de_antes():
     marcas, itens, ruins = {}, ["a", "b", "c", "d"], {"a": False, "b": False}
     pedidos = [rodada(marcas, itens, ruins, depois(days=dia))[0] for dia in range(5)]

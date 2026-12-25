@@ -46,13 +46,13 @@ As operações (a 56 é a mais nova):
 15- situacao_do_orgao.contar: sem campos. Só lê: quantos órgãos estão em cada situação, por produto e tipo de órgão.
 16- prorrogacoes.a_conferir: {"fonte": ..., "conferidas_antes_de": ..., "limite": n}, os dois últimos opcionais. Só lê:
    os contratos marcados com produto, perto do fim da vigência ou vencidos há no máximo 12 meses, que pedem releitura
-   (contato/prorrogacao.py). Quem relê é carga_mapa/prorrogacao.py.
+   (contato/prorrogacao.py), e em recusados os que o Portal recusou em dois dias. Quem relê é carga_mapa/prorrogacao.py.
 17- prorrogacoes.gravar: {"conferencias": [...]}, o que a releitura achou, até 500 por pedido, numa transação, na
    tabela publicacao, nas 5 colunas da conferência (migração 0013). O resultado é {"gravadas": n, "sem_publicacao": n}.
 18- compras_abertas.a_conferir: {"fonte": ..., "limite": n}, o limite opcional. Só lê: as compras com marca de produto
    que ainda aceitam proposta e não estão canceladas, para a conferência diária reler a situação delas no Portal
    (contato/compra_aberta.py). A fila sai da compra gravada há mais tempo, que é o rodízio da conferência. O
-   resultado é {"compras": [...], "total": n}.
+   resultado é {"compras": [...], "total": n, "recusados": [...]}, a última com as que o Portal recusou em dois dias.
 19- compras_abertas.gravar_situacao: {"situacoes": [...]}, a situação que o Portal mostrou na releitura, até 500 por
    pedido, numa transação curta. Troca só situacao, cancelada e atualizado_em da linha da compra, mudada ou não, e
    não apaga nem cria linha. O resultado é {"atualizadas": n, "sem_publicacao": n}.
@@ -233,6 +233,9 @@ As operações (a 56 é a mais nova):
    contato/registro.py) e, antes, fecha como falha a linha presa em rodando por mais do dobro do tempo máximo do programa dela.
 56- runs.fechar: {"run_id": ..., "estado": "ok" ou "falhou", "lidas": n, "gravadas": n, "tentativas": n, "erro": texto}, só os dois
    primeiros obrigatórios. Fecha a linha da rodada com as contagens. Quem chama as duas é carga_mapa/rodada.py.
+57- publicacoes.anotar_recusa: {"fonte": ..., "chave_origem": ..., "motivo": texto, "seguida": bool}, a última opcional. Marca mais uma
+   recusa do Portal na linha da publicação (contato/fila_de_releitura.py, migração 0036, 25/12/2026), e as filas das operações 16 e 18
+   põem o recusado no fim. Repetir a chamada não conta de novo. O resultado é {"antes": a marca que ela tinha, "recusa": a nova}.
 """
 from __future__ import annotations
 
@@ -259,6 +262,7 @@ from contato import (
     contrato_potencial,
     db,
     duvidas_da_classificacao,
+    fila_de_releitura,
     medicao,
     orgao_sem_publicacao,
     orgao_vindo_do_contrato,
@@ -289,7 +293,7 @@ OPERACOES = ("catalogo", "ping", "runs.gasto_hoje", "runs.gravar", "runs.ler", "
              "termos_do_contrato.gravar_contratos_sem_o_original",
              "contratos_do_tribunal.contar_termos", "contratos_do_tribunal.preencher_unidade", "contratos.ler_do_cliente",
              "contratos_do_tribunal.preencher_a_unidade", "compras_parecidas.buscar", "compras.ler_do_cliente",
-             "contratos.da_empresa_em_outros_orgaos", "runs.abrir", "runs.fechar")
+             "contratos.da_empresa_em_outros_orgaos", "runs.abrir", "runs.fechar", "publicacoes.anotar_recusa")
 _FILTROS_DA_SITUACAO = ("produto", "situacao", "tipo_de_orgao", "cnpj", "ibge", "uf", "prioridade_baixa", "depois_de",
                         "limite")
 JOB_BATIMENTO = "vazio"  # o mesmo job do launchd (contato/jobs/vazio.py), para a visão heartbeat seguir a mesma série
@@ -394,6 +398,10 @@ def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             print(f"[contato-banco] publicacoes.gravar: a marca de produto falhou: {resultado['erro_marca']}",
                   file=sys.stderr, flush=True)
         return resultado
+    if op == "publicacoes.anotar_recusa":
+        if not {"fonte", "chave_origem", "motivo"} <= set(argumentos) <= {"fonte", "chave_origem", "motivo", "seguida"}:
+            raise EventoInvalido("publicacoes.anotar_recusa recebe fonte, chave_origem e motivo, e seguida opcional")
+        return fila_de_releitura.anotar_recusa(con, **argumentos)
     if op == "leituras.gravar":
         if set(argumentos) != {"leituras"}:
             raise EventoInvalido("leituras.gravar recebe so o campo leituras")

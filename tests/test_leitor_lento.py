@@ -180,7 +180,7 @@ def test_para_na_primeira_recusa_sem_nova_tentativa_e_a_rodada_seguinte_continua
     assert (resumo["recusas"], resumo["contratos_gravados"], resumo["dias_lidos"]) == (1, 500, 0)
     assert f"recusa {motivo}" in resumo["parou_por"] and resumo["erros"] == []
     estado = estado_de(armazem)
-    assert (estado["cursor"]["pagina"], estado["recusas_seguidas"], estado["pausa_s"]) == (1, 1, 10.0)
+    assert (estado["cursores"][DIA_1]["pagina"], estado["recusas_seguidas"], estado["pausa_s"]) == (1, 1, 10.0)
     assert estado["descansa_ate"] is None  # a primeira recusa só dobra a pausa, e a rodada seguinte tenta
 
     depois, _ = rodar(fonte, armazem, banco, agora=INICIO + timedelta(hours=1))
@@ -235,6 +235,122 @@ def test_o_banco_que_recusa_a_gravacao_vira_erro_da_rodada(tmp_path):
     resumo, _ = rodar(FonteFalsa(tres_dias()), armazem, BancoQueRecusa())
     assert resumo["erros"] and resumo["parou_por"] == "o banco recusou a gravação"
     assert estado_de(armazem)["proximo"] == DIA_1 and estado_de(armazem)["cursor"] is None  # nada andou sem gravar
+
+
+# ---------- o dia que o Portal não entrega (25/12/2026) ----------
+
+class PortalComDiaRuim:
+    """A FonteFalsa que devolve a resposta ruim nos pedidos de certos dias. fora diz as horas em que ele não responde a nada."""
+
+    def __init__(self, itens: list[dict], ruins: dict[str, object], a_partir_da_pagina: int = 1) -> None:
+        self.fonte, self.ruins, self.a_partir_da_pagina, self.dias = FonteFalsa(itens), ruins, a_partir_da_pagina, []
+        self.fora = False
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        campos = dict(par.split("=") for par in url.split("?")[1].split("&"))
+        dia = f"{campos['dataInicial'][:4]}-{campos['dataInicial'][4:6]}-{campos['dataInicial'][6:]}"
+        self.dias.append(dia)
+        resposta = TimeoutError("tempo esgotado") if self.fora else (
+            self.ruins.get(dia) if int(campos["pagina"]) >= self.a_partir_da_pagina else None)
+        if isinstance(resposta, Exception):
+            raise resposta
+        return resposta or self.fonte(url)
+
+    def pedidos(self) -> list[str]:
+        """Os dias pedidos desde a última pergunta, sem repetir os seguidos."""
+        dias, self.dias = self.dias, []
+        return [dia for n, dia in enumerate(dias) if n == 0 or dias[n - 1] != dia]
+
+
+def dias_de(quantos: int, contratos: int = 3) -> list[dict]:
+    return [contrato(100 * dia + n, (date(2022, 1, 1) + timedelta(days=dia)).isoformat()) for dia in range(quantos) for n in range(contratos)]
+
+
+@pytest.mark.parametrize("ruim, motivo", [((403, b""), "recusa HTTP 403"), ((500, b""), "HTTP 500"), ((429, b""), "recusa HTTP 429"),
+                                          (TimeoutError("tempo esgotado"), "TimeoutError"), ((200, b"<html>bloqueio</html>"), "HTTP 200 sem JSON")])
+@pytest.mark.parametrize("horas_entre_rodadas", [1, 24])
+def test_o_primeiro_dia_recusado_em_toda_rodada_nao_segura_os_de_tras_e_volta_no_fim(tmp_path, ruim, motivo, horas_entre_rodadas):
+    armazem, banco, portal = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), PortalComDiaRuim(dias_de(3), {DIA_1: ruim})
+    periodo_curto(armazem)
+    sempre = lento.Opcoes(ligado=True, paginas=20, horas_paradas=None)
+
+    def rodada(numero: int) -> dict:
+        return rodar(portal, armazem, banco, sempre, agora=INICIO + timedelta(hours=horas_entre_rodadas * numero))[0]
+
+    primeira = rodada(0)
+    assert portal.pedidos() == [DIA_1] and motivo in primeira["parou_por"] and primeira["dias_lidos"] == 0
+    segunda = rodada(1)  # antes de 25/12/2026 toda rodada parava no dia 1, e os dias 2 e 3 nunca eram lidos
+    # O recusado volta 20 horas depois, logo que a rodada lê um dia. A recusa que fala do robô para a rodada até na segunda vez.
+    do_robo = horas_entre_rodadas == 24 and motivo in ("recusa HTTP 429", "HTTP 200 sem JSON")
+    assert portal.pedidos() == ([DIA_2, DIA_3, DIA_1] if horas_entre_rodadas == 1 else [DIA_2, DIA_1] if do_robo else [DIA_2, DIA_1, DIA_3])
+    depois = list(map(rodada, range(2, 6 * 24 // horas_entre_rodadas)))
+    assert len(banco.publicacoes) == 6 and estado_de(armazem)["proximo"] == "2022-01-04"
+    avisos = [resumo["aviso"] for resumo in (segunda, *depois) if resumo.get("aviso")]
+    assert len(avisos) == lento.RODADAS_DO_AVISO == 2 and "2022-01-01 (o portal recusou 2 vezes" in avisos[0]  # o alarme pede 2 em 3
+    assert set(depois[-1]["dias_recusados"]) == {DIA_1} and depois[-1]["dias_que_faltam"] == 1 and depois[-1]["terminou"] is False
+    portal.ruins = {}
+    volta = rodar(portal, armazem, banco, sempre, agora=INICIO + timedelta(days=30))[0]
+    assert volta["terminou"] is True and len(banco.publicacoes) == 9 and estado_de(armazem)["recusados"] == {}
+
+
+def test_o_dia_que_cai_no_meio_continua_da_pagina_em_que_parou(tmp_path):
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    portal = PortalComDiaRuim(tres_dias(), {DIA_1: (500, b"")}, a_partir_da_pagina=2)  # o dia 1 tem 3 páginas, e a 2 cai
+    periodo_curto(armazem)
+    primeira = rodar(portal, armazem, banco)[0]
+    assert (primeira["contratos_gravados"], estado_de(armazem)["cursores"][DIA_1]["pagina"]) == (500, 1)
+    portal.ruins = {}
+    segunda = rodar(portal, armazem, banco, agora=INICIO + timedelta(hours=1))[0]
+    assert segunda["terminou"] is True and len(banco.publicacoes) == 1210 and segunda["contratos_gravados"] == 710
+    assert (estado_de(armazem)["cursores"], estado_de(armazem)["abaixo"]) == ({}, [])
+
+
+def test_a_queda_de_17_horas_de_19_12_2026_nao_poe_dia_nenhum_na_lista_nem_avisa_ninguem(tmp_path):
+    """Cada rodada da queda parou num dia novo. Com o Portal de volta, todos são lidos, e o leitor termina com o período inteiro."""
+    armazem, banco, portal = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), PortalComDiaRuim(dias_de(60), {})
+    periodo_curto(armazem, ate="2022-03-01")
+    comeco, avisos = datetime(2026, 12, 19, 12, 44), []
+    for hora in range(72):
+        agora = comeco + timedelta(hours=hora)
+        portal.fora = hora < 17
+        avisos.append(rodar(portal, armazem, banco, lento.Opcoes(ligado=True, paginas=5), agora=agora)[0].get("aviso"))
+        if hora == 16:
+            assert len(estado_de(armazem)["recusados"]) == 17
+    assert avisos == [None] * 72 and estado_de(armazem)["terminou_em"]
+    assert len(banco.publicacoes) == 180 and estado_de(armazem)["recusados"] == {}
+
+
+def test_o_dia_que_ficou_sem_a_vez_do_portal_nao_conta_como_recusado(tmp_path):
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    periodo_curto(armazem)
+    resumo, cliente = rodar(FonteFalsa(tres_dias()), armazem, banco, pode_pedir=lambda: ("outro leitor está lendo", False))
+    assert (cliente.pedidos, resumo["parou_por"]) == (0, "outro leitor está lendo")
+    assert (estado_de(armazem)["recusados"], estado_de(armazem)["proximo"]) == ({}, DIA_1)
+
+
+def test_o_estado_guardado_antes_de_25_12_2026_continua_valendo(tmp_path):
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    antigo = {campo: valor for campo, valor in lento.estado_inicial(INICIO).items() if campo not in ("recusados", "cursores", "aviso")}
+    arm.gravar_json(armazem, lento.CHAVE_DO_ESTADO, {**antigo, "ate": DIA_3})
+    assert rodar(FonteFalsa(tres_dias()), armazem, banco)[0]["terminou"] is True
+
+
+def test_a_funcao_termina_com_erro_quando_um_dia_entra_na_lista_dos_recusados(monkeypatch):
+    class Contexto:
+        def get_remaining_time_in_millis(self) -> int:
+            return 900_000
+
+    monkeypatch.setitem(sys.modules, "boto3", type("Boto3", (), {"client": staticmethod(lambda nome: None)}))
+    monkeypatch.setenv("CARGA_BALDE", "balde-de-teste")
+    monkeypatch.setenv("CARGA_FUNCAO_BANCO", "banco-de-teste")
+    monkeypatch.setattr(lento.arm, "ArmazemS3", lambda balde: None)
+    resumo = {"erros": [], "contratos_lidos": 7, "contratos_gravados": 7}
+    monkeypatch.setattr(lento, "rodar", lambda *a, **k: resumo)
+    assert lento.handler.__wrapped__({}, Contexto()) == resumo
+    resumo["aviso"] = "1 item da fila foi para a lista dos recusados"
+    with pytest.raises(RuntimeError, match="lista dos recusados") as erro:
+        lento.handler.__wrapped__({}, Contexto())
+    assert erro.value.resultado_da_rodada is resumo
 
 
 # ---------- o robô: a identificação e a pausa ----------
@@ -505,7 +621,9 @@ def test_a_rodada_cortada_guarda_a_subida_e_o_dia_e_relido(modo, tmp_path):
     rodada(2)  # para no meio da lista
     assert not estado_de(armazem)["cursor"]["subiu"]
     corte.roda(rodada)
-    assert estado_de(armazem)["cursor"]["subiu"] and estado_de(armazem)["cursor"]["maior"] == 2601
+    # a queda do Portal tira o dia da frente com o cursor dele, e nos outros dois cortes ele continua na frente
+    ponto = estado_de(armazem)["cursores"][DIA_1] if modo == "queda" else estado_de(armazem)["cursor"]
+    assert ponto["subiu"] and ponto["maior"] == 2601
     rodada()
     assert estado_de(armazem)["abaixo"] == [] and estado_de(armazem)["terminou_em"]
     assert len(banco.publicacoes) == 2601  # o dia foi relido do começo, com o contrato que entrou

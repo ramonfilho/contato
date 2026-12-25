@@ -7,12 +7,13 @@ Só a biblioteca padrão: o arquivo vai na imagem dos leitores do Portal, na das
 
 Entrada: o item, o motivo da recusa e se ela fala do robô (HTTP 429 ou página de verificação).
 O que acontece, tudo em Recusas.recusou:
-1- a primeira recusa para a rodada. O item ganha uma marca, vai para o fim da fila e volta no dia seguinte.
-2- a segunda, noutro dia, põe o item na lista dos recusados. A rodada segue no próximo, e o programa avisa alguém (aviso).
-3- o item da lista volta sozinho a cada 7 dias, e a leitura boa apaga a marca. Nenhum item sai da fila para sempre.
-4- duas recusas uma depois da outra param a rodada. Aí o problema é do Portal, e a segunda não conta contra o item dela.
-5- a recusa que fala do robô para a rodada sempre.
-A recusa que vem menos de 20 horas depois da última é da mesma queda e não conta de novo. Repetir a gravação também não conta.
+1- a primeira recusa do item para a rodada. Ele ganha uma marca e vai para o fim da fila.
+2- o item já marcado e recusado de novo, noutra rodada, não para mais a fila: a rodada segue no próximo.
+3- a segunda recusa que conta põe o item na lista dos recusados, e o programa avisa alguém (aviso). A que vem menos de 20 horas depois da última é
+   da mesma queda e não conta. Repetir a gravação também não conta.
+4- o item da lista volta sozinho a cada 7 dias, e a leitura boa apaga a marca. Nenhum item sai da fila para sempre.
+5- duas recusas uma depois da outra param a rodada. Aí o problema é do Portal, e a segunda não conta contra o item dela.
+6- a recusa que fala do robô para a rodada sempre.
 Saída: seguir ou parar, a marca nova do item e os itens que entraram na lista nesta rodada.
 
 A marca é um texto, guardado ao lado do item: "o portal recusou 2 vezes, a última em 2026-12-25T08:45:10-03:00: HTTP 403 ao pedir a compra".
@@ -24,6 +25,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
+from typing import Any
 
 PARA_A_LISTA = 2
 HORAS_ATE_VOLTAR = 20
@@ -68,42 +70,45 @@ def marcar(marca: str | None, motivo: str, agora: str, seguida: bool = False) ->
     return f"{_COMECO} {vezes} {'vez' if vezes == 1 else 'vezes'}, a última em {agora}: {motivo[:MAXIMO_DO_MOTIVO]}"
 
 
-def em_dicionario(marcas: dict[str, str], agora: str) -> Callable[[str, str, bool], str]:
-    """O anotar da fila que guarda as marcas num dicionário {item: marca}. O último recusado fica no fim dele."""
-    def anotar(item: str, motivo: str, seguida: bool) -> str:
-        marcas[item] = marcar(marcas.pop(item, None), motivo, agora, seguida)
-        return marcas[item]
+Anotar = Callable[[Any, str, bool], tuple["str | None", str]]
+
+
+def em_dicionario(marcas: dict[str, str], agora: str) -> Anotar:
+    """O anotar da fila que guarda as marcas num dicionário {item: marca}."""
+    def anotar(item: str, motivo: str, seguida: bool) -> tuple[str | None, str]:
+        antes = marcas.get(item)
+        marcas[item] = marcar(antes, motivo, agora, seguida)
+        return antes, marcas[item]
     return anotar
 
 
 class Recusas:
-    """As recusas de uma rodada. anotar(item, motivo, seguida) guarda a recusa ao lado do item, com marcar, e devolve a marca nova.
+    """As recusas de uma rodada. anotar(item, motivo, seguida) guarda a recusa ao lado do item, com marcar, e devolve a marca que ele tinha e a nova.
     recusou_o_anterior vem da etapa de antes, quando ela falou com o mesmo Portal."""
 
-    def __init__(self, anotar: Callable[[str, str, bool], str], recusou_o_anterior: bool = False) -> None:
+    def __init__(self, anotar: Anotar, recusou_o_anterior: bool = False) -> None:
         self._anotar = anotar
         self.recusou_o_anterior = recusou_o_anterior
-        self.entraram_na_lista: dict[str, str] = {}
+        self.entraram_na_lista: dict[Any, str] = {}
 
     def leu(self) -> None:
         """O Portal entregou um item."""
         self.recusou_o_anterior = False
 
-    def recusou(self, item: str, motivo: str, do_robo: bool = False) -> bool:
+    def recusou(self, item: Any, motivo: str, do_robo: bool = False) -> bool:
         """Guarda a recusa do item e diz se a rodada segue no próximo."""
         seguida, self.recusou_o_anterior = self.recusou_o_anterior, True
-        marca = self._anotar(item, motivo, seguida)
-        if seguida or not na_lista(marca):
-            return False
-        self.entraram_na_lista[item] = marca
-        return not do_robo
+        antes, marca = self._anotar(item, motivo, seguida)
+        if na_lista(marca) and quantas(marca) > quantas(antes):
+            self.entraram_na_lista[item] = marca
+        return quantas(antes) > 0 and not seguida and not do_robo
 
 
-def aviso(entraram: Mapping[str, str]) -> str:
+def aviso(entraram: Mapping[Any, str]) -> str:
     """O texto para quem é avisado: os itens que entraram na lista nesta rodada, cada um com a marca."""
-    itens = [f"{item} ({marca})" for item, marca in list(entraram.items())[:LIMITE_DA_LISTA]]
-    return (f"foram para a lista dos recusados {len(entraram)} itens da fila, e o resto dela seguiu: {', '.join(itens)}. "
-            f"Cada um volta sozinho em {DIAS_NA_LISTA} dias")
+    itens = ", ".join(f"{item} ({marca})" for item, marca in list(entraram.items())[:LIMITE_DA_LISTA])
+    quantos = "1 item da fila foi" if len(entraram) == 1 else f"{len(entraram)} itens da fila foram"
+    return f"{quantos} para a lista dos recusados, e a fila seguiu nos outros: {itens}. O item da lista volta sozinho em {DIAS_NA_LISTA} dias"
 
 
 def com_os_que_voltam(novos: list, voltam: list, limite: int) -> list:

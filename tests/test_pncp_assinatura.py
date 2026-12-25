@@ -1250,15 +1250,15 @@ def test_levantar_com_recusa_na_consulta_para_de_pedir_grava_as_pendentes_e_a_ro
     assert (estado["pausa_s"], estado["recusada"], estado["dia"]) == (2.0, True, "2026-10-20")
     assert comum.tentativas_sem_pessoa(con, p.CHAVE_META) == {}  # nenhuma prefeitura ganhou motivo de falha
 
-    # a rodada seguinte, com o Portal respondendo: as 2 janelas pendentes são pedidas antes da modalidade 6, com a pausa
-    # dobrada, e as 2 prefeituras são lidas
+    # a rodada seguinte, com o Portal respondendo: a janela que nem foi pedida (a da 7) vem antes da modalidade 6, a recusada (a da 4)
+    # vem por último desde 25/12/2026, com a pausa dobrada, e as 2 prefeituras são lidas
     abrir2, pedidos2 = _recusando(_api_de_editais(), lambda url: False)
     rede2, esperas2 = _rede(abrir2, tentativas=2)
     segunda = p.levantar(con, "venda", VARIAVEL, rede=rede2, **argumentos)
     modalidades = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["codigoModalidadeContratacao"][0]
                    for u in pedidos2 if u.startswith(p.URL_CONSULTA)]
     # a 4 e a 7 vêm vazias, e cada uma é perguntada de novo antes de valer
-    assert modalidades == ["4", "4", "7", "7", "6", "6", "6"] and esperas2 == [2.0] * 6
+    assert modalidades == ["7", "7", "6", "6", "6", "4", "4"] and esperas2 == [2.0] * 6
     assert segunda["janelas_vazias_sem_prova"] == 2
     assert {k: segunda[k] for k in ("portal_recusou", "janelas_para_a_proxima", "janelas_pendentes_da_rodada_anterior",
                                     "janelas_pendentes_fora_do_periodo", "prefeituras_para_a_proxima", "orgaos_lidos",
@@ -1267,6 +1267,46 @@ def test_levantar_com_recusa_na_consulta_para_de_pedir_grava_as_pendentes_e_a_ro
         "janelas_pendentes_fora_do_periodo": 0, "prefeituras_para_a_proxima": 0, "orgaos_lidos": 2,
         "pausa_da_consulta_s": 2.0, "pausa_da_proxima_consulta_s": 2.0}
     assert _estado_da_consulta(con)["pendentes"] == [] and _estado_da_consulta(con)["pausa_s"] == 2.0
+    assert _estado_da_consulta(con)["recusados"] == {}
+
+
+@pytest.mark.parametrize("codigo", [403, 429])
+def test_a_janela_recusada_todo_dia_nao_segura_as_outras_nem_os_editais(abrir_banco, monkeypatch, codigo):
+    """Até 25/12/2026 a janela recusada era a primeira da consulta seguinte, porque também era pendente, e todo dia parava nela."""
+    con, dias = abrir_banco("venda"), []
+    for dia in range(3):
+        monkeypatch.setattr(p.db, "agora_iso", lambda dia=dia: f"2026-10-{20 + dia}T06:00:00-03:00")
+        abrir, pedidos = _recusando(_api_de_editais(), _da_modalidade(6), codigo=codigo)
+        resumo = p.levantar(con, "venda", VARIAVEL, inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6, 4, 7),
+                            rede=_rede(abrir, tentativas=2)[0], ler_texto=TEXTOS.get, usar_modelo=False)
+        modalidades = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["codigoModalidadeContratacao"][0]
+                       for u in pedidos if u.startswith(p.URL_CONSULTA)]
+        dias.append((modalidades, resumo["portal_recusou"]))
+        assert ["2026-10-18", "2026-10-20", 6] in _estado_da_consulta(con)["pendentes"] and resumo["janelas_para_a_proxima"]  # o job avisa da sobra
+    # na segunda recusa, noutro dia, a consulta segue sem a janela e a rodada chega aos editais. O 429 fala do robô, e para sempre.
+    assert dias == [(["6"], True), (["4", "4", "7", "7", "6"], codigo == 429), (["4", "4", "7", "7", "6"], codigo == 429)]
+    marcas = _estado_da_consulta(con)["recusados"]
+    assert set(marcas) == {f"2026-10-{n} 6" for n in (18, 19, 20)} and all(m.startswith("o portal recusou 3 vezes") for m in marcas.values())
+
+
+def test_a_recusa_fica_guardada_por_dia_porque_as_janelas_de_amanha_sao_outras():
+    recusados = {"2026-10-09 6": "o portal recusou 2 vezes, a última em 2026-10-21T06:00:00-03:00: HTTP 403",
+                 "2026-10-17 6": "o portal recusou 1 vez, a última em 2026-10-21T06:00:00-03:00: HTTP 403"}
+    ordem = p.ordem_da_consulta(date(2026, 10, 2), date(2026, 10, 22), (6, 4), 7, [("2026-10-08", "2026-10-21", 6)], recusados)
+    # a pendente que não foi recusada na frente, as outras, e no fim as que cobrem dia recusado, a mais recusada por último
+    assert [(de.day, m) for de, _, m in ordem] == [(2, 6), (2, 4), (9, 4), (16, 4), (16, 6), (9, 6)]
+
+
+def test_a_janela_que_cai_todo_dia_vem_por_ultimo_e_a_leitura_boa_apaga_a_marca(abrir_banco):
+    con, api = abrir_banco("venda"), _api_de_editais()
+    argumentos = dict(inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,), ler_texto=TEXTOS.get, usar_modelo=False)
+    api.dias_mortos = {date(2026, 10, 19)}
+    p.levantar(con, "venda", VARIAVEL, rede=_rede(api, tentativas=2)[0], **argumentos)
+    assert set(p.ler_recusados_da_consulta(con, date(2026, 10, 18))) == {"2026-10-19 6"}
+    assert p.ler_recusados_da_consulta(con, date(2026, 10, 20)) == {}  # o dia que saiu do período sai junto
+    api.dias_mortos = set()
+    p.levantar(con, "venda", VARIAVEL, rede=_rede(api, tentativas=2)[0], **argumentos)
+    assert p.ler_recusados_da_consulta(con, date(2026, 10, 18)) == {}
 
 
 def test_levantar_com_janela_perdida_por_queda_diz_no_resumo_e_grava_para_a_rodada_seguinte(abrir_banco):
