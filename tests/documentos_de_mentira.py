@@ -9,6 +9,7 @@ import itertools
 
 CAB = "PREFEITURA MUNICIPAL DE EXEMPLO\nSECRETARIA DE TESTE"
 OBJETO = "Aquisição de canecas de louça esmaltada para as cantinas das escolas do município"
+OBJETO_QUASE_DE_OUTRA_COMPRA = "Canecas, louça e cantinas, mais bebedouro, geladeira, liquidificador, espremedor, batedeira, fogareiro e panificadora"   # o termo daqui traz 3 das 10 palavras
 PALAVRAS = ["caderno", "mesa", "cadeira", "ponte", "praça", "escola", "lanterna", "janela", "parede", "telhado", "canteiro", "jardim", "martelo", "tinta",
             "pincel", "corda", "balde", "escada", "carrinho", "lona", "cimento", "areia", "brita", "tijolo", "porta", "fechadura", "lâmpada", "tomada", "fio"]
 ASSINADO = "Exemplo, 10 de outubro de 2026.\nMaria Aparecida Souza\nSecretária Municipal de Educação\nMatrícula 1234"

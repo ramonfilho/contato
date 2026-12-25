@@ -2,6 +2,12 @@
   "o_que_e": "Documentos antigos em que a regra da separação em partes erra e o erro é só daquele arquivo: a página em que cada parte começa e acaba, conferida a olho. Quem lê é contato/correcao_das_partes.py, que explica os campos. Lista mudada pede VERSAO_DA_REGRA nova em contato/partes_do_documento_da_compra.py.",
   "conferido_em": "2026-12-25",
   "documentos": [
+    {"compra": "18715508000131-1-000209/2024", "documento": 1, "impressao": "ce3610d6a6a3e6d38b4f176e1bcbfa75",
+     "motivo": "O arquivo é a retificação do edital, que traz o termo inteiro de novo, sem o título dele, entre o item 1.1 e o item 1.2.2.",
+     "partes": [
+       {"tipo": "nao_identificada", "de": 1, "ate": 1, "titulo": "RETIFICAÇÃO EDITAL DE LICITAÇÃO NÚMERO 088/2024", "duvida": "é a retificação do edital, e não o edital"},
+       {"tipo": "termo_de_referencia", "de": 1, "ate": 38, "titulo": "1. CONDIÇÕES GERAIS DA CONTRATAÇÃO", "comeca_em": "1. CONDIÇÕES GERAIS DA CONTRATAÇÃO"},
+       {"tipo": "nao_identificada", "de": 38, "ate": 38, "titulo": "1.2.2. FICAM AS DATAS DO PROCESSO ALTERADAS", "comeca_em": "1.2.2. FICAM AS DATAS DO PROCESSO ALTERADAS", "duvida": "é a retificação do edital, e não o edital"}]},
     {"compra": "18715508000131-1-000250/2024", "documento": 1, "impressao": "d0d3a5ac572e02a9d56ff0ba0e6a4989",
      "motivo": "É o termo da locação de um imóvel, sem título e escrito quase como um contrato.",
      "partes": [
@@ -11,7 +17,7 @@
      "partes": [
        {"tipo": "edital", "de": 1, "ate": 28, "titulo": "EDITAL"},
        {"tipo": "termo_de_referencia", "de": 29, "ate": 46, "titulo": "ANEXO I – TERMO DE REFERENCIA"},
-       {"tipo": "anexo", "de": 46, "ate": 47, "titulo": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO ÀS CONDIÇÕES ESTABELECIDAS NO EDITAL", "comeca_em": "ANEXO I ANEXO III – DECLARAÇÃO DE SUJEIÇÃO"},
+       {"tipo": "anexo", "de": 46, "ate": 47, "titulo": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO ÀS CONDIÇÕES ESTABELECIDAS NO EDITAL", "comeca_em": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO"},
        {"tipo": "anexo", "de": 47, "ate": 50, "titulo": "ANEXO IV - MODELO DE DECLARAÇÃO NOS TERMOS DO INCISO XXXIII DO ARTIGO 7º DA CONSTITUIÇÃO", "comeca_em": "ANEXO IV - MODELO DE DECLARAÇÃO NOS TERMOS DO INCISO XXXIII DO ARTIGO 7º DA CONS"},
        {"tipo": "anexo", "de": 51, "ate": 51, "titulo": "ANEXO VIII – DECLARAÇÃO DE CUMPRIMENTO DOS REQUISITOS DE HABILITAÇÃO"},
        {"tipo": "minuta_de_contrato", "de": 51, "ate": 64, "titulo": "ANEXO IX – MINUTA DO CONTRATO", "comeca_em": "ANEXO IX – MINUTA DO CONTRATO"},
@@ -21,34 +27,6 @@
      "partes": [
        {"tipo": "estudo_tecnico", "de": 1, "ate": 11, "titulo": "ESTUDO TÉCNICO PRELIMINAR"},
        {"tipo": "anexo", "de": 12, "ate": 12, "titulo": "ORÇAMENTO DE VENDA"}]},
-    {"compra": "18715508000131-1-000151/2025", "documento": 1, "impressao": "a3f5e7841ed5027d5b8c030a69936a6a",
-     "motivo": "O modelo de proposta da página 48 veio sem o título.",
-     "partes": [
-       {"tipo": "edital", "de": 1, "ate": 29, "titulo": "EDITAL"},
-       {"tipo": "termo_de_referencia", "de": 30, "ate": 47, "titulo": "ANEXO I – TERMO DE REFERENCIA"},
-       {"tipo": "anexo", "de": 48, "ate": 48, "titulo": null, "duvida": "é o modelo de proposta, que veio sem o título"},
-       {"tipo": "anexo", "de": 49, "ate": 49, "titulo": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO ÀS CONDIÇÕES ESTABELECIDAS NO EDITAL E DE INEXISTÊNCIA DE"},
-       {"tipo": "anexo", "de": 50, "ate": 50, "titulo": "ANEXO IV - MODELO DE DECLARAÇÃO NOS TERMOS DO INCISO XXXIII DO ARTIGO 7º DA CONSTITUIÇÃO"},
-       {"tipo": "anexo", "de": 51, "ate": 51, "titulo": "ANEXO V – DECLARAÇÃO DE ELABORAÇÃO INDEPENDENTE DE PROPOSTA"},
-       {"tipo": "anexo", "de": 52, "ate": 52, "titulo": "ANEXO VI – DECLARAÇÃO DO PORTE DA EMPRESA (MICROEMPRESA OU EMPRESA DE PEQUENO PORTE)"},
-       {"tipo": "anexo", "de": 53, "ate": 53, "titulo": "ANEXO VII – DECLARAÇÃO DE IDONIEDADE"},
-       {"tipo": "anexo", "de": 54, "ate": 54, "titulo": "ANEXO VIII – DECLARAÇÃO DE CUMPRIMENTO DOS REQUISITOS DE HABILITAÇÃO"},
-       {"tipo": "minuta_de_contrato", "de": 55, "ate": 66, "titulo": "ANEXO IX – MINUTA DE CONTRATO"},
-       {"tipo": "ata_de_registro_de_precos", "de": 67, "ate": 78, "titulo": "ANEXO X - MINUTA DA ATA DE REGISTRO DE PREÇO"}]},
-    {"compra": "18715508000131-1-000213/2025", "documento": 1, "impressao": "a3f5e7841ed5027d5b8c030a69936a6a",
-     "motivo": "O modelo de proposta da página 48 veio sem o título.",
-     "partes": [
-       {"tipo": "edital", "de": 1, "ate": 29, "titulo": "EDITAL"},
-       {"tipo": "termo_de_referencia", "de": 30, "ate": 47, "titulo": "ANEXO I – TERMO DE REFERENCIA"},
-       {"tipo": "anexo", "de": 48, "ate": 48, "titulo": null, "duvida": "é o modelo de proposta, que veio sem o título"},
-       {"tipo": "anexo", "de": 49, "ate": 49, "titulo": "ANEXO III – DECLARAÇÃO DE SUJEIÇÃO ÀS CONDIÇÕES ESTABELECIDAS NO EDITAL E DE INEXISTÊNCIA DE"},
-       {"tipo": "anexo", "de": 50, "ate": 50, "titulo": "ANEXO IV - MODELO DE DECLARAÇÃO NOS TERMOS DO INCISO XXXIII DO ARTIGO 7º DA CONSTITUIÇÃO"},
-       {"tipo": "anexo", "de": 51, "ate": 51, "titulo": "ANEXO V – DECLARAÇÃO DE ELABORAÇÃO INDEPENDENTE DE PROPOSTA"},
-       {"tipo": "anexo", "de": 52, "ate": 52, "titulo": "ANEXO VI – DECLARAÇÃO DO PORTE DA EMPRESA (MICROEMPRESA OU EMPRESA DE PEQUENO PORTE)"},
-       {"tipo": "anexo", "de": 53, "ate": 53, "titulo": "ANEXO VII – DECLARAÇÃO DE IDONIEDADE"},
-       {"tipo": "anexo", "de": 54, "ate": 54, "titulo": "ANEXO VIII – DECLARAÇÃO DE CUMPRIMENTO DOS REQUISITOS DE HABILITAÇÃO"},
-       {"tipo": "minuta_de_contrato", "de": 55, "ate": 66, "titulo": "ANEXO IX – MINUTA DE CONTRATO"},
-       {"tipo": "ata_de_registro_de_precos", "de": 67, "ate": 78, "titulo": "ANEXO X - MINUTA DA ATA DE REGISTRO DE PREÇO"}]},
     {"compra": "18715508000131-1-000261/2025", "documento": 1, "impressao": "8ed3ead0cf7e7512939a2e527d06cbe6",
      "motivo": "O termo tem duas páginas. Da terceira em diante é a justificativa técnica da adesão.",
      "partes": [

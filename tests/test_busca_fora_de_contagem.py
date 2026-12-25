@@ -249,6 +249,15 @@ def test_o_termo_publicado_como_outros_documentos_e_achado_pelo_titulo(con, usua
     assert [u.rsplit("/", 1)[1] for u in p.pedidos if "/arquivos/" in u] == ["2", "3"]
 
 
+def test_o_termo_que_traz_um_quarto_do_objeto_e_aceito_na_compra_de_outro_orgao(con, usuario):
+    # 25/12/2026: o objeto tem 10 palavras próprias e o termo traz 3. Com a exigência de Contagem, de um terço, ele ficaria duvidoso e não chegaria a quem escreve
+    p = Portal()
+    prepara(p, ("M", "MG"), item(OUTRO, 2025, 113, mentira.OBJETO_QUASE_DE_OUTRA_COMPRA), 4, "Termo de Referência", O_TERMO)
+    r = busca.buscar(montar(con, p), usuario, tipo=TR, objeto="Canecas", incluir_federal=False)
+    assert r["busca_fora"]["grupos"][0]["achou"] is True
+    assert [l["separacao"] for l in con.execute("SELECT separacao FROM parte_do_documento_da_compra WHERE vigente").fetchall()] == ["segura"]
+
+
 def test_o_texto_com_documentos_de_fora_e_o_que_parou_no_teto_ficam_marcados_como_cortados(con, usuario, monkeypatch):
     from contato import documentos_da_compra, referencia_ao_plano
     from contato import partes_do_documento_da_compra as partes

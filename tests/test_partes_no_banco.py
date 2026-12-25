@@ -451,6 +451,22 @@ def test_o_arquivo_que_nao_fala_do_objeto_da_compra_fica_duvidoso_na_leitura_dia
     assert {(l["separacao"], l["motivo"]) for l in _linhas(con, 1)} == esperado
 
 
+@pytest.mark.parametrize("origem, separacao", [("contagem", "duvidosa"), ("busca_fora", "segura")])
+def test_da_compra_de_outro_orgao_se_exige_menos_do_objeto(con, monkeypatch, origem, separacao):
+    """O arquivo traz 3 das 10 palavras próprias do objeto. Em Contagem é pouco, porque se exige mais de um terço, e na compra que veio da busca em outros órgãos basta mais de um quarto."""
+    con.execute("UPDATE compra_publicada_do_orgao SET origem = %s, esfera = 'municipal', uf = 'MG' WHERE chave_origem = %s", (origem, CHAVE))
+    _com_objeto(con, d.OBJETO_QUASE_DE_OUTRA_COMPRA)
+    _com_texto(con, 1, COM_TERMO)
+    documento = {**_pela_regra(COM_TERMO, regra.VERSAO_DA_REGRA), "md5_do_texto": hashlib.md5(COM_TERMO.encode()).hexdigest()}
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[documento])
+    assert {l["separacao"] for l in _linhas(con, 1)} == {separacao}
+    _com_objeto(con, None)
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO))
+    _com_objeto(con, d.OBJETO_QUASE_DE_OUTRA_COMPRA)
+    partes_no_banco.refazer(con)
+    assert {l["separacao"] for l in _linhas(con, 1)} == {separacao}
+
+
 def test_o_contrato_de_fora_nao_e_comparado_com_o_objeto(con):
     _com_objeto(con, "Serviços de dedetização e desratização das unidades de saúde")
     _com_texto(con, 1, COM_TERMO)

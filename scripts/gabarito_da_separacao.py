@@ -2,9 +2,10 @@
 
 Para que serve: toda mudança na separação do PDF em partes (contato/partes_do_documento_da_compra.py) é medida aqui, em todas as compras com arquivo guardado, antes de publicar.
 O que consome: um banco com a base (a cópia do Mac ou outra, só para leitura) e os dois arquivos de tests/fixtures/separacao_das_compras/, sem texto de documento:
-- gabarito.tsv: uma linha por edital, termo de referência ou estudo técnico que existe no arquivo de uma compra, com a página em que começa (de), se começa no meio dela (no_meio), a
-  página em que o corpo dele acaba (ate), a última que a parte pode levar, com os anexos do próprio documento (ate_no_maximo), e a primeira aceita, quando o título fica sozinho na
-  página de antes (de_no_minimo). A linha com situacao diz por que o documento, que existe no arquivo, não pode chegar ao redator. O documento que não existe em arquivo nenhum da
+- gabarito.tsv: uma linha por edital, termo de referência ou estudo técnico que existe no arquivo de uma compra, com os lugares em que a parte pode começar (comecos_aceitos: um só,
+  menos quando há uma capa só com o título) e em que ela pode acabar (fins_aceitos: o fim do corpo e o fim de cada anexo do próprio documento). O lugar é exato. "33" é a página 33 inteira, e "33+739" é o meio dela, depois das primeiras 739
+  letras, sem contar espaço. A parte que acaba noutro lugar está errada, mesmo que a página seja a certa. A linha com situacao diz por que o documento, que existe no arquivo, não pode
+  chegar ao redator. O documento que não existe em arquivo nenhum da
   compra tem uma linha que diz isso. O grupo diz de onde a compra veio: "prefeitura" e "outros órgãos" estão na base, e "ajuste" e "fechado" são compras de outros órgãos sorteadas no
   portal nacional em 24/12/2026, que não estão na base (o texto delas se baixa do portal pela chave e pelo número do arquivo).
   O grupo de ajuste ajudou a escrever a regra. O fechado foi medido uma vez só, em 25/12/2026, com a regra pronta e o gabarito dele já escrito: chegaram certos 116 dos 129
@@ -57,6 +58,9 @@ PESO_DA_ATA = 0.3             # o edital, o termo e o estudo de um registro de p
 FRACAO_DA_PALAVRA_COMUM = 0.30
 
 
+Lugar = tuple[int, int | None]          # a página e as letras dela antes do corte. Sem corte, None: a página inteira
+
+
 @dataclass(frozen=True)
 class Documento:
     grupo: str
@@ -64,11 +68,37 @@ class Documento:
     arquivo: int
     tipo: str
     situacao: str
-    de: int
-    no_meio: bool
-    ate: int
-    ate_no_maximo: int
-    de_no_minimo: int
+    comecos: tuple[Lugar, ...]
+    fins: tuple[Lugar, ...]               # em ordem: o primeiro é o fim do corpo, ou do primeiro pedaço em que a parte pode acabar
+
+
+def lugar_de(escrito: str) -> Lugar:
+    """"33" é a página 33 inteira, e "33+739" é o meio dela, depois de 739 letras."""
+    pagina, _, letras = escrito.partition("+")
+    return int(pagina), int(letras) if letras else None
+
+
+def escreve_lugar(lugar: Lugar) -> str:
+    return str(lugar[0]) if lugar[1] is None else f"{lugar[0]}+{lugar[1]}"
+
+
+def _letras(texto: str) -> int:
+    """As letras sem contar espaço nem quebra: a mesma conta se o texto for extraído de novo com outros espaços."""
+    return len("".join(texto.split()))
+
+
+def comeco_da_parte(parte: regra.Parte, paginas: list[str]) -> Lugar:
+    antes = _letras(paginas[parte.pagina_inicial - 1][:parte.comeca_em]) if parte.comeca_em is not None else 0
+    return parte.pagina_inicial, antes or None
+
+
+def fim_da_parte(parte: regra.Parte, paginas: list[str]) -> Lugar:
+    """O corte depois da última letra da página é a página inteira, e o corte antes da primeira é a página anterior inteira."""
+    pagina = parte.pagina_final
+    if parte.acaba_em is None:
+        return pagina, None
+    antes, tudo = _letras(paginas[pagina - 1][:parte.acaba_em]), _letras(paginas[pagina - 1])
+    return (pagina - 1, None) if antes == 0 and pagina > 1 else (pagina, None if antes >= tudo else antes)
 
 
 def linhas_de(arquivo: Path) -> list[dict[str, str]]:
@@ -78,29 +108,36 @@ def linhas_de(arquivo: Path) -> list[dict[str, str]]:
 
 def gabarito() -> list[Documento]:
     """Os documentos que existem nos arquivos. As linhas do que não existe ficam só no arquivo."""
-    return [Documento(l["grupo"], l["compra"], int(l["arquivo"]), l["documento"], l["situacao"], int(l["de"]), l["no_meio"] == "sim", int(l["ate"]), int(l["ate_no_maximo"]),
-                      int(l["de_no_minimo"])) for l in linhas_de(GABARITO) if l["de"]]
+    return [Documento(l["grupo"], l["compra"], int(l["arquivo"]), l["documento"], l["situacao"], *(tuple(map(lugar_de, l[c].split())) for c in ("comecos_aceitos", "fins_aceitos")))
+            for l in linhas_de(GABARITO) if l["comecos_aceitos"]]
 
 
-def confere(documentos: list[Documento], partes: list[regra.Parte]) -> tuple[Counter, list[str]]:
-    """O que se esperava de um arquivo contra as partes seguras que a regra deu. Conta por tipo os certos, os que faltam, os que não deviam chegar e os que não existem."""
+def confere(documentos: list[Documento], partes: list[regra.Parte], paginas: list[str]) -> tuple[Counter, list[str]]:
+    """O que se esperava de um arquivo contra as partes seguras que a regra deu. Conta por tipo os certos, os que faltam, os que não deviam chegar e os que não existem. A parte só é
+    certa quando começa no lugar do documento e acaba num dos fins aceitos. A que não pode chegar conta como chegada mesmo com o corte errado."""
+    onde = {id(p): (comeco_da_parte(p, paginas), fim_da_parte(p, paginas)) for p in partes}
     sobram = [p for p in partes if p.separacao == regra.SEGURA and p.tipo in regra.PRINCIPAIS]
     conta, erros = Counter(), []
+
+    def escreve(p: regra.Parte) -> str:
+        return f"{p.tipo} {' a '.join(map(escreve_lugar, onde[id(p)]))}"
+
     for d in documentos:
-        achada = next((p for p in sobram if p.tipo == d.tipo and d.de_no_minimo <= p.pagina_inicial <= d.de and d.ate <= p.pagina_final <= d.ate_no_maximo
-                       and (not d.no_meio or p.comeca_em is not None)), None)
+        esperado = f"{d.tipo} {' ou '.join(map(escreve_lugar, d.comecos))} a {' ou '.join(map(escreve_lugar, d.fins))}"
+        achada = next((p for p in sobram if p.tipo == d.tipo and (
+            p.pagina_inicial <= d.fins[-1][0] and p.pagina_final >= d.comecos[0][0] if d.situacao else onde[id(p)][0] in d.comecos and onde[id(p)][1] in d.fins)), None)
         if achada:
             sobram.remove(achada)
         if d.situacao:
             conta[d.tipo, "não devia chegar e chegou" if achada else "não devia chegar e não chega"] += 1
-            erros += [f"chega, e não devia ({d.situacao}): {d.tipo} {d.de} a {d.ate}"] if achada else []
+            erros += [f"chega, e não devia ({d.situacao}): {esperado}"] if achada else []
         else:
             conta[d.tipo, "certo" if achada else "errado"] += 1
-            perto = [f"{p.tipo} {p.pagina_inicial} a {p.pagina_final} {p.motivo or p.separacao}" for p in partes if p.pagina_inicial <= d.ate and p.pagina_final >= d.de]
-            erros += [] if achada else [f"não chega certo: {d.tipo} {d.de} a {d.ate}. A regra deu: {'; '.join(perto)}"]
+            perto = [f"{escreve(p)} {p.motivo or p.separacao}" for p in partes if p.pagina_inicial <= d.fins[-1][0] and p.pagina_final >= d.comecos[0][0]]
+            erros += [] if achada else [f"não chega certo: {esperado}. A regra deu: {'; '.join(perto)}"]
     for p in sobram:
         conta[p.tipo, "chega e não existe"] += 1
-        erros.append(f"chega e não existe: {p.tipo} {p.pagina_inicial} a {p.pagina_final}")
+        erros.append(f"chega e não existe: {escreve(p)}")
     return conta, erros
 
 
@@ -118,16 +155,16 @@ def textos(endereco: str) -> dict[tuple[str, int], tuple[str, str | None]]:
 
 
 def sem_os_titulos(texto: str, documentos: list[Documento]) -> str:
-    """O texto com o título de cada documento trocado por uma linha que não diz nada."""
+    """O texto com o título de cada documento trocado por uma linha que não diz nada, com o mesmo número de letras, para os lugares do gabarito continuarem valendo."""
     paginas = texto.split("\f")
     for d in documentos:
-        linhas = paginas[d.de - 1].split("\n")
+        linhas = paginas[d.comecos[0][0] - 1].split("\n")
         for i, linha in enumerate(linhas):
             limpa = " ".join(linha.split())
             dobrada = assuntos.dobra(limpa)
             if len(limpa) <= bordas.MAXIMO_DO_TITULO and (bordas._tipo_do_nome(dobrada) in regra.PRINCIPAIS or dobrada.startswith(("anexo", "apendice", "apenso"))):
-                linhas[i] = "documento"
-        paginas[d.de - 1] = "\n".join(linhas)
+                linhas[i] = ("documento" * len(limpa))[:_letras(linha)]
+        paginas[d.comecos[0][0] - 1] = "\n".join(linhas)
     return "\f".join(paginas)
 
 
@@ -136,7 +173,7 @@ def _separa(pedido: tuple[tuple[str, int], str, str | None, list[Documento], boo
     cortado = regra.parou_no_teto(texto, MAXIMO_DO_TEXTO)
     partes = (correcao_das_partes.separar_documento(*chave, texto, cortado=cortado, objeto=objeto) if com_a_lista
               else regra.confere_com_o_objeto(regra.separar_em_partes(texto, cortado=cortado), objeto, texto))
-    return confere(documentos, partes)
+    return confere(documentos, partes, regra.paginas_do_texto(texto))
 
 
 def mede(endereco: str, *, com_a_lista: bool = True, com_os_titulos: bool = True) -> int:
@@ -196,7 +233,7 @@ def aprende(endereco: str) -> None:
     for d in documentos:
         paginas = regra.paginas_do_texto(da_base[d.compra, d.arquivo][0])
         if (len(paginas) > 1 or vezes[d.compra, d.arquivo] == 1) and (not d.situacao or "outra compra" in d.situacao):
-            pedidos.append((d.tipo, " ".join(paginas[d.de - 1:d.ate])))
+            pedidos.append((d.tipo, " ".join(paginas[d.comecos[0][0] - 1:d.fins[0][0]])))
     for l in linhas_de(OUTROS):
         paginas = regra.paginas_do_texto(da_base[l["compra"], int(l["arquivo"])][0])
         pedidos.append((l["documento"], " ".join(paginas[int(l["de"]) - 1:int(l["ate"])])))

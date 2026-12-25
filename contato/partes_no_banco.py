@@ -122,7 +122,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any
         raise EntradaInvalida("o mesmo documento aparece duas vezes no lote")
     agora = db.agora_iso()
     total, gravados, intactos, refeitos = 0, 0, [], []
-    objeto = _objeto_da_compra(con, chave_compra)
+    objeto, fracao = _objeto_da_compra(con, chave_compra)
     with db.escrever(con):
         for d in limpos:
             chave_do_documento = (chave_compra, d["sequencial"])
@@ -145,21 +145,24 @@ def gravar(con: db.Conexao, *, chave_compra: str, documentos: list[dict[str, Any
                     refeitos.append(d["sequencial"])
                 _guardar_a_antiga(con, chave_do_documento, agora, md5_gravado)
             gravados += 1
-            total += _por_no_lugar(con, chave_do_documento, _conferidas_com_o_objeto(con, chave_do_documento, d["partes"], objeto), d["versao"], agora, md5_gravado)
+            total += _por_no_lugar(con, chave_do_documento, _conferidas_com_o_objeto(con, chave_do_documento, d["partes"], objeto, fracao), d["versao"], agora, md5_gravado)
     return {"chave_compra": chave_compra, "documentos": gravados, "partes": total, "intactos": intactos, "refeitos": refeitos}
 
 
-def _objeto_da_compra(con: db.Conexao, chave_compra: str) -> str | None:
-    linha = con.execute("SELECT objeto FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone()
-    return linha["objeto"] if linha else None
+def _objeto_da_compra(con: db.Conexao, chave_compra: str) -> tuple[str | None, float]:
+    """O objeto da compra e quanto dele o arquivo tem de trazer: menos na compra que veio da busca em outros órgãos."""
+    linha = con.execute("SELECT objeto, origem FROM compra_publicada_do_orgao WHERE chave_origem = %s", (chave_compra,)).fetchone()
+    if linha is None:
+        return None, regra.FRACAO_DO_OBJETO
+    return linha["objeto"], regra.FRACAO_DO_OBJETO_DE_FORA if linha["origem"] == "busca_fora" else regra.FRACAO_DO_OBJETO
 
 
-def _conferidas_com_o_objeto(con: db.Conexao, documento: tuple[str, int], partes: list[dict[str, Any]], objeto: str | None) -> list[dict[str, Any]]:
+def _conferidas_com_o_objeto(con: db.Conexao, documento: tuple[str, int], partes: list[dict[str, Any]], objeto: str | None, fracao: float) -> list[dict[str, Any]]:
     """As partes seguras de um arquivo que não fala do objeto da compra passam a duvidosas. O contrato assinado de fora (a busca em outros órgãos) fica como veio."""
     if not objeto or not any(p["separacao"] == SEGURA and p["tipo"] != regra.CONTRATO for p in partes):
         return partes
     linha = con.execute("SELECT texto FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s", documento).fetchone()
-    motivo = regra.de_outra_compra(objeto, linha["texto"]) if linha and linha["texto"] else None
+    motivo = regra.de_outra_compra(objeto, linha["texto"], fracao) if linha and linha["texto"] else None
     return partes if motivo is None else [{**p, "separacao": DUVIDOSA, "motivo": motivo} if p["separacao"] == SEGURA and p["tipo"] != regra.CONTRATO else p for p in partes]
 
 
@@ -220,10 +223,11 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
         linha = con.execute("SELECT texto, md5(texto) AS md5 FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
                             chave).fetchone()
         cortado = regra.parou_no_teto(linha["texto"], MAXIMO_DO_TEXTO)
+        objeto, fracao = _objeto_da_compra(con, chave[0])
         r["letras"] += int(k["letras"])
         try:
             novas = [_parte({**p.como_dicionario(), "texto": regra.texto_da_parte(linha["texto"], p)})
-                     for p in correcao_das_partes.separar_documento(*chave, linha["texto"], cortado=cortado, objeto=_objeto_da_compra(con, chave[0]))]
+                     for p in correcao_das_partes.separar_documento(*chave, linha["texto"], cortado=cortado, objeto=objeto, fracao=fracao)]
         except Exception as erro:  # noqa: BLE001 - um documento que falha não para os outros, e o nome dele vai para o log
             print(para_o_log(f"[partes] {chave[0]}/{chave[1]} ficou com a separacao antiga: {type(erro).__name__}"), file=sys.stderr, flush=True)
             novas = None

@@ -22,7 +22,7 @@ SEPARADO = [{"tipo": p.EDITAL, "de": 1, "ate": 3, "titulo": "PREGÃO ELETRÔNICO
             {"tipo": p.TERMO_DE_REFERENCIA, "de": 8, "ate": 11, "titulo": "1. OBJETO", "comeca_em": "1. OBJETO O objeto deste Termo"},
             {"tipo": p.NAO_IDENTIFICADA, "de": 12, "ate": 12, "titulo": None, "duvida": "é o orçamento de um fornecedor"}]
 # A lista vale para o arquivo que foi conferido, e o banco só separa de novo quando o número da regra sobe. Lista mudada depois de publicada: suba VERSAO_DA_REGRA e ponha o md5 aqui.
-MD5_DA_LISTA_EM_CADA_VERSAO = {"4": "11f580d3acb15595c4c8508e6ba62151"}
+MD5_DA_LISTA_EM_CADA_VERSAO = {"4": "38c5467f8b6f599389a7eb7ce879e408"}
 
 
 def _resumo(partes):
@@ -109,6 +109,12 @@ def test_a_lista_de_verdade_fecha_as_paginas_do_comeco_ao_fim_de_cada_documento(
             assert len(x.get("duvida", "x")) <= partes_no_banco.MAXIMO_DO_MOTIVO and len(x["titulo"] or "") <= partes_no_banco.MAXIMO_DO_TITULO, onde
             assert (x["tipo"] == p.NAO_IDENTIFICADA) <= ("duvida" in x), onde
             anterior = x["ate"]
+
+
+def test_a_compra_de_outro_orgao_manda_a_fracao_dela():
+    texto, objeto = d.arquivo(d.edital(), d.termo()), d.OBJETO_QUASE_DE_OUTRA_COMPRA
+    assert {x.separacao for x in c.separar_documento(CHAVE, 1, texto, objeto=objeto)} == {p.DUVIDOSA}
+    assert {x.separacao for x in c.separar_documento(CHAVE, 1, texto, objeto=objeto, fracao=p.FRACAO_DO_OBJETO_DE_FORA)} == {p.SEGURA}
 
 
 def test_a_lista_mudada_pede_versao_nova_da_regra():
