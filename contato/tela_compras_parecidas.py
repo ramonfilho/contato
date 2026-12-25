@@ -46,7 +46,7 @@ O que acontece:
    custava de 0,3 a 0,7 s a cada pessoa. A busca que falha, ou que passa de PRAZO_DO_CLIQUE_S, não segura a página: ela abre com a espera, como quando o
    endereço chega sem lista=1, e o tela.js pede a lista descontando os segundos que já passaram.
 10- Cada cartão diz em palavras o que a compra é: a mesma coisa que o pedido, parecida ou sem relação com ele (25/12/2026, DA_RELACAO). É o que o modelo
-   disse dela, na mesma resposta de sempre. As 3 continuam na tela, na mesma ordem. No Trocar os cartões saem sem isso, porque o banco guarda só as chaves.
+   disse dela, na mesma resposta de sempre. As 3 continuam na tela, na mesma ordem. A escolha guarda isso (migração 0052), e o Trocar mostra o mesmo.
 11- O cartão de fora diz também se a compra tem o documento da vez. O sistema só sabe depois de abrir os arquivos dela, alguns segundos depois de os cartões
    aparecerem, e por isso o tela.js pergunta a cada 3 s (acao=conferir). A que tem o documento passa para a frente e fica marcada, se for a mesma coisa. Quando
    nenhuma das 3 tem, uma de reserva entra no lugar de uma delas. Depois que a pessoa mexe na lista, e para quem já tinha escolhido, nada muda de lugar nem de
@@ -343,7 +343,7 @@ class _Pagina:
     def formulario_da_lista(self, lista: dict[str, Any], origem: str, so_o_documento: bool) -> str:
         selo = selar(self.segredo, {
             "u": self.usuario_id, "p": self.processo, "t": self.tipo, "x": self.texto, "o": origem, "s": lista["sugerida"], "d": so_o_documento, "m": self.marcada(lista),
-            "n": len(lista["compras"]),
+            "n": len(lista["compras"]), "r": [c.get("relacao") or "" for c in [*lista["compras"], *lista.get("reserva", [])]],
             "c": [[c["chave_compra"], c["linhas_da_mesma_compra"], *([c["objeto"][:200], c["orgao"][:80]] if origem == "outro_orgao" else [])]
                   for c in [*lista["compras"], *lista.get("reserva", [])]]})
         # em outros órgãos o tela.js pode trocar a sugerida, quando se descobre qual delas tem o documento, e a escreve no campo
@@ -470,7 +470,7 @@ SEM_MODELO_ATUAL = "A sua escolha atual é seguir sem modelo. Ela continua valen
 # quando o documento das compras de outros órgãos é conferido, com o documento da vez no lugar das chaves
 SUBIU = "A compra com {} que serve de modelo passou para o primeiro lugar."
 NENHUMA_TEM = "Nenhuma destas compras tem {} que sirva de modelo."
-RELIDA = "relida"                        # a lista do Trocar: o que o modelo disse não fica gravado, só a sugerida
+RELIDA = "relida"                        # a lista do Trocar: do que o modelo disse ficam gravadas a sugerida e a relação de cada compra
 ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
 # a frase muda nos mesmos segundos da espera de Contagem
 FRASES_DA_ESPERA_DE_FORA = ((0, ESPERA_DE_FORA), FRASES_DA_ESPERA[1], (10, "Ainda procurando compras parecidas em outros órgãos."), FRASES_DA_ESPERA[3])
@@ -661,8 +661,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 sugerida = campos["sugerida"] if campos.get("sugerida") in chaves else lista["s"]
                 # a de reserva só conta como mostrada quando foi ela a sugerida ou a escolhida
                 mostradas = list(dict.fromkeys([*chaves[:lista.get("n")], *([sugerida] if sugerida else []), compra[0]]))
+                relacao = dict(zip(chaves, lista.get("r") or []))        # a página aberta antes desta versão não a traz
                 fonte.gravar_escolha(usuario_id, pg.processo, {
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
+                    **({"relacoes": [relacao[k] for k in mostradas]} if relacao else {}),
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
                 return tela._redireciona(base, pg.endereco())

@@ -887,6 +887,43 @@ def test_trocar_rele_as_mesmas_compras_sem_buscar_nem_perguntar_ao_modelo(con, c
     assert _mostradas(site.enviar(trocar, acao="buscar", texto="reforma de praça")["body"])[0] == compras["obra"]
 
 
+@pytest.mark.parametrize("papel", ["dono", "o papel da nuvem"])
+def test_o_trocar_diz_o_que_a_pagina_disse_na_hora_da_escolha(con, compras, site, usuarios, processo, request, papel):
+    """25/12/2026: o banco guardava só as chaves do que foi mostrado, e o Trocar, que não pergunta ao modelo de novo, saía sem a etiqueta."""
+    site.juiz(compras["leite"], relacao={compras["leite"]: "igual", compras["cafe"]: "nenhuma", compras["cha"]: "parecida"})
+    if papel != "dono":
+        request.getfixturevalue("como_compras_app")
+    antes = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    ditas = {k: e[0] for k, _, e in _cartoes(antes)}
+    assert sorted(ditas.values()) == sorted(e[2] for e in pagina.DA_RELACAO.values())
+    assert site.enviar(antes, acao="escolher", seguir_com=compras["cha"])["statusCode"] == 303
+    site.juiz("falha")      # o Trocar não pergunta ao modelo
+    depois = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _mostradas(depois) == _mostradas(antes) and {k: e[0] for k, _, e in _cartoes(depois)} == ditas
+    # quem troca de novo, a partir desta lista, continua levando o que o modelo disse
+    assert site.enviar(depois, acao="escolher", seguir_com=compras["cafe"])["statusCode"] == 303
+    assert {k: e[0] for k, _, e in _cartoes(site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"])} == ditas
+
+
+def test_a_escolha_de_antes_e_a_pagina_velha_continuam_valendo_sem_a_relacao(con, compras, site, usuarios, processo):
+    _gravar(con, usuarios["saude"], processo, TR, compras["cha"])                       # gravada antes da migração 0052
+    corpo = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _mostradas(corpo) and not any(e[2] in corpo for e in pagina.DA_RELACAO.values())
+    site.juiz(None)
+    corpo = site.abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    selo = pagina.abrir_selo(SEGREDO, re.search(r'name="lista" value="([^"]+)"', corpo)[1])
+    velho = pagina.selar(SEGREDO, {k: v for k, v in selo.items() if k not in ("r", "n")})      # a página que estava aberta quando a versão nova subiu
+    assert site.enviar(corpo, acao="escolher", lista=velho, seguir_com=_mostradas(corpo)[0])["statusCode"] == 303
+    assert con.execute("SELECT relacoes FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["relacoes"] == []
+
+
+@pytest.mark.parametrize("relacoes", ["igual", ["igual"], ["igual", "outra"], ["igual", None], [1, 2]])
+def test_a_relacao_fora_do_formato_e_recusada(con, compras, usuarios, processo, relacoes):
+    with pytest.raises(escolher.EntradaInvalida, match="relacoes"):
+        escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=compras["cha"], mostradas=[compras["cha"], compras["cafe"]],
+                          texto_buscado="café", relacoes=relacoes)
+
+
 def test_trocar_na_republicacao_junta_as_linhas_e_abre_a_que_tem_o_documento_da_vez(con, site, usuarios, processo, monkeypatch):
     objeto = "Registro de preços para aquisição de café torrado e moído"
     a, b = _compra(con, 1, objeto, tipos=(EDITAL,)), _compra(con, 2, objeto + ".", tipos=(ETP, TR))
