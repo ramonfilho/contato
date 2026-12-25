@@ -236,7 +236,8 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 .compra>input{width:20px;height:20px;margin-top:2px;accent-color:var(--bring-primary)}
 .compra label{display:grid;gap:4px;cursor:pointer}.compra label strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .compra label span{color:var(--bring-muted);font-size:14px}
-.compra .documentos,.compra details{grid-column:2;min-width:0}.compra .documentos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.compra .documentos,.compra details{grid-column:2;min-width:0}.compra .documentos,.bloco .documentos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.br-tag.sit[hidden],.compra[hidden]{display:none}
 .compra summary{cursor:pointer;color:var(--bring-primary);font-weight:600;width:max-content}
 .compra details[open] .abre,.compra details:not([open]) .fecha{display:none}
 .aberta{display:grid;gap:12px;justify-items:start;padding-top:12px}.aberta dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0}

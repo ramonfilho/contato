@@ -202,6 +202,7 @@
       parar();
       form.replaceWith(novo);
       ligarDeFora(novo);
+      conferirDocumentos(novo);
     }).catch(function () {
       parar();
       form.removeAttribute('aria-busy');
@@ -215,6 +216,81 @@
     if (form.getAttribute('data-de-fora') === 'ja') procurarDeFora(form);
   }
   ligarDeFora($('#de-fora'));
+
+  // Compras de outros órgãos: o sistema abre o documento de cada uma depois de mostrar os cartões. A página pergunta a cada 3 s o que já se sabe e diz em cada
+  // cartão se a compra tem o documento. Enquanto a pessoa não mexe na lista, a que tem passa para a frente e fica marcada, se for a mesma coisa que o pedido.
+  // Depois que ela mexe, nada muda de lugar nem de marca. A de reserva entra no lugar de uma que não tem, e só quando nenhuma das que estão à vista tem. Quem já
+  // tinha uma escolha gravada (a página sem data-arruma) vê só as etiquetas mudarem.
+  function conferirDocumentos(raiz) {
+    var form = $('form[data-conferir]', raiz);
+    if (!form) return;
+    var lista = $('.compras-parecidas', raiz), aviso = $('[data-aviso-da-lista]', raiz), etiquetas = todos('[data-documento]', raiz);
+    var inicio = Date.now(), vez = 0, mexeu = !form.hasAttribute('data-arruma');
+    function tem(cartao) { return $('[data-documento]', cartao).getAttribute('data-tem'); }
+    function serve(cartao) { return tem(cartao) === 'sim' && cartao.getAttribute('data-relacao') !== 'nenhuma'; }
+    function aVista() { return todos('.compra', lista).filter(function (c) { return !c.hidden; }); }
+    function lugar(cartao) { return cartao.getAttribute('data-relacao') === 'nenhuma' ? 3 : tem(cartao) === 'sim' ? 0 : tem(cartao) === 'nao' ? 2 : 1; }
+    // falta saber de uma que está à vista, ou, quando nenhuma dessas tem, de uma de reserva
+    function falta() {
+      if (!lista) return etiquetas.some(function (p) { return !p.getAttribute('data-tem'); });
+      var vistas = aVista(), semSaber = function (c) { return !tem(c); };
+      return vistas.some(semSaber) || (!vistas.some(serve) && todos('.compra[hidden]', lista).some(semSaber));
+    }
+    function pintar(acabou) {
+      etiquetas.forEach(function (p) {
+        var agora = p.getAttribute('data-tem') || (acabou ? '' : 'vendo');
+        todos('[data-quando]', p).forEach(function (e) { e.hidden = e.getAttribute('data-quando') !== agora; });
+      });
+    }
+    function dizerNaLista(texto) { aviso.textContent = texto; aviso.hidden = !texto; }
+    function arrumar(acabou) {
+      var parado = !mexeu && !lista.contains(document.activeElement), antes = aVista(), nova, sai;
+      if (!antes.some(serve)) {
+        nova = todos('.compra[hidden]', lista).filter(serve)[0];
+        sai = antes.filter(function (c) { return tem(c) === 'nao' && !$('input', c).checked && !$('details', c).open && !c.contains(document.activeElement); }).pop()
+          || (parado ? antes[antes.length - 1] : null);
+        if (nova && sai) { lista.insertBefore(nova, sai); nova.hidden = false; sai.hidden = true; }
+      }
+      if (parado) {
+        var ordem = aVista(), marcada = $('input:checked', lista);
+        ordem.map(function (c, n) { return [lugar(c), n, c]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).forEach(function (x) { lista.appendChild(x[2]); });
+        var melhor = aVista().filter(function (c) { return serve(c) && c.getAttribute('data-relacao') === 'igual'; })[0];
+        if (melhor) {
+          $('input', melhor).checked = true;
+          $('input[name="sugerida"]', raiz).value = $('input', melhor).value;
+        } else if (marcada && tem(marcada.closest('.compra')) === 'nao') marcada.checked = false;
+      }
+      var depois = aVista();
+      if (depois.some(serve)) { if (depois[0] !== antes[0] && serve(depois[0])) dizerNaLista(aviso.getAttribute('data-subiu')); }
+      else if (acabou && !falta()) dizerNaLista(aviso.getAttribute('data-nenhuma'));
+    }
+    function seguir() {
+      var acabou = Date.now() - inicio > 75000 || !falta();
+      if (lista) { arrumar(acabou); acabou = acabou || !falta(); }
+      pintar(acabou);
+      if (!acabou) setTimeout(perguntar, 3000);
+    }
+    function perguntar() {
+      if (!form.isConnected) return;
+      var dados = new URLSearchParams(new FormData(form)), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
+      dados.append('vez', String(vez++));
+      fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+        return r.json();
+      }).then(function (sabidas) {
+        etiquetas.forEach(function (p) {
+          var chave = p.getAttribute('data-documento');
+          if (Object.prototype.hasOwnProperty.call(sabidas, chave)) p.setAttribute('data-tem', sabidas[chave] ? 'sim' : 'nao');
+        });
+      }).catch(function () {}).then(function () { clearTimeout(corte); seguir(); });
+    }
+    if (lista) {
+      lista.addEventListener('change', function () { mexeu = true; });
+      lista.addEventListener('toggle', function () { mexeu = true; }, true);      // abrir um cartão não borbulha
+    }
+    seguir();
+  }
+  todos('form[data-conferir]').forEach(function (form) { conferirDocumentos(form.parentNode); });
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.

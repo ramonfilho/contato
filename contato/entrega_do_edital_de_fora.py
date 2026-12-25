@@ -460,17 +460,20 @@ def _confere_o_documento(documento: Any) -> None:
         raise EntradaInvalida(f"documento tem de ser um de {sorted(DOCUMENTOS)}")
 
 
-def as_da_tela(iguais: list[dict[str, Any]], primeiras: list[dict[str, Any]], posto: Callable[[dict[str, Any]], int]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(as 3 da tela, as de reserva). As que o modelo disse serem a mesma coisa vêm antes, e entre elas as que têm ou costumam ter o documento (_posto, a
-    Decisão 203). No empate a primeira do modelo vem na frente, e depois vale a ordem da busca. Quando elas não completam as 3, entram as seguintes da
-    busca, que ninguém conferiu. A reserva são as outras iguais que podem ter o documento. A primeira da tela sai como escolhida, menos quando já se sabe
-    que ela não tem o documento."""
-    ordem = sorted(iguais, key=lambda c: (posto(c), c is not iguais[0], primeiras.index(c)))
-    outras = [c for c in primeiras if c not in iguais]   # já vêm com as que têm o documento na frente
-    tela = [{**c, "mesma_coisa": True} for c in ordem[:QUANTAS_DEVOLVE]] + [{**c, "mesma_coisa": False} for c in outras[:max(0, QUANTAS_DEVOLVE - len(ordem))]]
-    marcada = ordem[0]["chave"] if ordem and posto(ordem[0]) < VISTA_SEM_O_DOCUMENTO else None
-    reserva = [{**c, "mesma_coisa": True, "escolhida_pelo_juiz": False} for c in ordem[QUANTAS_DEVOLVE:] if posto(c) < VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
-    return [{**c, "escolhida_pelo_juiz": c["chave"] == marcada} for c in tela], reserva
+def as_da_tela(primeiras: list[dict[str, Any]], decisao: dict[str, Any], posto: Callable[[dict[str, Any]], int]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(as 3 da tela, as de reserva), cada uma com a "relacao" que o modelo disse que ela tem com o pedido: igual, parecida ou nenhuma. As iguais vêm antes das
+    parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois a primeira do modelo, depois a ordem da busca. As
+    que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as seguintes da busca. A reserva são as outras
+    iguais e parecidas que podem ter o documento. A primeira da tela sai como escolhida só quando é igual e pode ter o documento."""
+    relacao = {**dict.fromkeys(decisao["parecidas"], juiz.PARECIDA), **dict.fromkeys(decisao["iguais"], juiz.IGUAL)}
+    primeira = decisao["iguais"][0] if decisao["iguais"] else 0
+    numeradas = [{**c, "relacao": relacao.get(n, juiz.NENHUMA), "numero": n} for n, c in enumerate(primeiras, 1)]
+    ligadas = sorted((c for c in numeradas if c["relacao"] != juiz.NENHUMA),
+                     key=lambda c: (posto(c) == VISTA_SEM_O_DOCUMENTO, c["relacao"] != juiz.IGUAL, posto(c), c["numero"] != primeira, c["numero"]))
+    ordem = [{k: v for k, v in c.items() if k != "numero"} for c in ligadas + [c for c in numeradas if c["relacao"] == juiz.NENHUMA]]
+    marca = bool(ordem) and ordem[0]["relacao"] == juiz.IGUAL and posto(ordem[0]) != VISTA_SEM_O_DOCUMENTO
+    reserva = [c for c in ordem[QUANTAS_DEVOLVE:] if c["relacao"] != juiz.NENHUMA and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
+    return [{**c, "escolhida_pelo_juiz": marca and n == 0} for n, c in enumerate(ordem[:QUANTAS_DEVOLVE])], [{**c, "escolhida_pelo_juiz": False} for c in reserva]
 
 
 def _voto_no_prazo(objeto: str, numeradas: list[dict[str, Any]], sobra: Callable[[], float]) -> dict[str, Any]:
@@ -487,7 +490,8 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
             julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None,
             regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter,
             ja_vistos: Callable[[list[str], str], dict[str, bool]] | None = None) -> dict[str, Any]:
-    """Até 3 compras de outros órgãos e até 3 de reserva: as que o juiz disse serem a mesma coisa do pedido e, se não completam as 3, as seguintes da busca."""
+    """Até 3 compras de outros órgãos e até 3 de reserva: as que o juiz disse serem a mesma coisa do pedido, depois as parecidas e, se elas não completam as 3,
+    as seguintes da busca."""
     if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
         raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
     if forma is not None and forma not in _formas_validas():
@@ -534,10 +538,9 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     tempos["juiz"] = (relogio() - t) * 1000
     r["juiz"] = decisao
     r["custo_do_modelo_usd"] = decisao.get("custo_usd", 0.0)
-    if not decisao["numeros"]:
-        return fecha("nenhuma", motivo="o juiz nao achou, nas primeiras, compra da mesma coisa",
-                     recusadas_pelo_juiz=[{**c, "escolhida_pelo_juiz": False} for c in primeiras[:QUANTAS_DEVOLVE]])
-    compras, reserva = as_da_tela([primeiras[n - 1] for n in decisao["numeros"]], primeiras, lambda c: _posto(c, documento, forma, vistos))
+    compras, reserva = as_da_tela(primeiras, decisao, lambda c: _posto(c, documento, forma, vistos))
+    if not decisao["iguais"] and not decisao["parecidas"]:
+        return fecha("nenhuma", motivo="o juiz nao achou, nas primeiras, compra da mesma coisa nem parecida", recusadas_pelo_juiz=compras)
     return fecha("encontradas", compras=compras, reserva=reserva)
 
 
