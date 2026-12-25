@@ -496,7 +496,7 @@ SELECT fonte, etapa, COUNT(*) FROM publicacao GROUP BY fonte, etapa ORDER BY fon
 
 - **Chave:** `fonte`, `lista` e `pedaco` (PK). Registrar o mesmo pedaço de novo troca os totais e o `lido_em`, e o `primeira_leitura_em` fica (`contato/publicacao.py`, `gravar_leituras`).
 - **Quem conta:** o laço manda o `total_fonte`, e o banco conta o `total_gravado` na hora de gravar a linha, pelas publicações da mesma fonte, etapa e modalidade com `publicada_em` naquele dia. A compra que a migração 0010 copiou da tabela antiga de compras fica fora da conta enquanto nenhum leitor a regrava (ela está sem `situacao`, `modalidade_nome`, `esfera` e `poder`), porque com ela na conta o dia copiado parecia inteiro e a conferência do laço não o relia.
-- **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos de 98% do total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
+- **Para que serve:** o laço lê as linhas dos últimos 30 dias e relê do PNCP o dia sem linha ou com menos que o total no banco (`carga_mapa/laco.py`, `reler_incompletos`).
 - **Escreve:** o laço do PNCP, pela operação `leituras.gravar` da Lambda banco. **Lê:** o laço do PNCP, pela operação `leituras.ler`.
 
 | Coluna | Tipo | O que é | Exemplo | Valores possíveis |
@@ -1137,12 +1137,13 @@ O banco da venda na nuvem é a instância `contato-venda` do RDS (PostgreSQL 16,
 
 Por que 8: de 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do contêiner do fluxo diário das 06:00 e 1 da função), e a conta chega a 7 se o leitor de 15 minutos, o robô de histórico, o leitor de pregão e o relógio da comparação do Tribunal se cruzarem com o fluxo diário. Em 12/12/2026, entre 13:25 e 14:55, a carga feita à mão em oito cadeias de 500 linhas abriu 16 conexões, a memória livre caiu a 58 MB e o banco reiniciou às 14:56. Cada chamada simultânea acorda uma cópia da função, cada cópia abre uma conexão, e a cópia parada segura a conexão por alguns minutos. Por isso a carga feita à mão roda um lote por vez (`contato/um_lote_por_vez.py`).
 
-Os quatro alarmes do banco ficam em `carga_mapa/terraform/banco_alarmes.tf` e mandam e-mail pelo tópico `carga-mapa-alerta`, ao ligar e ao voltar ao normal:
+Os cinco alarmes do banco ficam em `carga_mapa/terraform/banco_alarmes.tf` e mandam e-mail pelo tópico `carga-mapa-alerta`, ao ligar e ao voltar ao normal:
 
 1- `carga-mapa-banco-cpu-alta`: CPU média de 25% ou mais em 3 de 4 períodos de 5 minutos.
-2- `carga-mapa-banco-conexoes-altas`: 12 conexões ou mais em 2 de 3 períodos de 5 minutos.
+2- `carga-mapa-banco-conexoes-altas`: 9 conexões ou mais em 2 de 3 períodos de 5 minutos desde 24/12/2026 (escrito, ainda não publicado). Até lá eram 12, acima do teto de 10, e o alarme não ligou na queda de 23/12.
 3- `carga-mapa-banco-credito-de-cpu-baixo`: saldo de crédito de CPU abaixo de 100 (o máximo é 288).
-4- `carga-mapa-banco-memoria-baixa` (13/12/2026): memória livre abaixo de 50 MB por 10 minutos seguidos. Depois do reinício de 12/12/2026 a memória livre fica entre 119 e 153 MB. Antes dele o banco já vivia abaixo de 80 MB (273 dos 288 períodos de 5 minutos de 10/12/2026, com mínimo de 39 MB), e 80 MB tocaria quase todo dia nesse nível, por isso o limite ficou em 50 MB.
+4- `carga-mapa-banco-memoria-baixa` (13/12/2026): memória livre abaixo de 65 MB por 5 minutos desde 24/12/2026 (escrito, ainda não publicado). Até lá eram 50 MB por 10 minutos, que não teriam ligado na queda de 12/12. Depois do reinício de 12/12/2026 a memória livre fica entre 119 e 153 MB. Antes dele o banco já vivia abaixo de 80 MB (273 dos 288 períodos de 5 minutos de 10/12/2026, com mínimo de 39 MB), e 80 MB tocaria quase todo dia nesse nível, por isso o limite ficou em 50 MB.
+5- `carga-mapa-banco-credito-de-disco-baixo` (24/12/2026, escrito, ainda não publicado): crédito de leitura do disco abaixo de 70%. Quando toca, pare a consulta pesada à mão. O registro `/aws/rds/instance/contato-venda/postgresql` mostra as demoradas na linha `duration:`.
 
 ## 8. Como este documento se mantém certo
 

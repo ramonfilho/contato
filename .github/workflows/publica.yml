@@ -308,7 +308,7 @@ jobs:
       # Toda cópia de uma função trocada acima nasce de novo no pedido seguinte, e a do banco do piloto leva mais de 1 s para ficar pronta. O toque é o
       # mesmo do relógio de 5 em 5 minutos (contato/copias_do_sentido.py), para a primeira pessoa depois da publicação não esperar por isso. A falha dele
       # vira aviso e não para a publicação: o relógio toca outra vez em até 5 minutos. O log só leva as contagens, e o motivo fica no registro da função.
-      - name: acorda as 5 cópias de cada função que o servidor espera
+      - name: acorda as cópias de cada função que o servidor espera
         shell: bash
         run: |
           aws lambda invoke --function-name "${PREFIXO}-compras-copia" --cli-binary-format raw-in-base64-out \
@@ -474,6 +474,9 @@ jobs:
           aws lambda update-function-code --function-name "${FUNCAO_BANCO}" --zip-file "fileb://${ZIP_FUNCOES}" \
             --query '{funcao: FunctionName, codigo: CodeSha256, estado: LastUpdateStatus}' --output json
           aws lambda wait function-updated --function-name "${FUNCAO_BANCO}"
+          # As cópias dela nascem de novo aqui, depois do passo que acorda as outras. O toque é o mesmo, e a falha dele não para a publicação.
+          aws lambda invoke --function-name "${PREFIXO}-compras-copia" --cli-binary-format raw-in-base64-out --cli-read-timeout 90 \
+            --payload '{"op": "copias_do_sentido.acordar"}' /dev/null --query '{toque: StatusCode}' --output json 2> /dev/null || true
 
       # O papel só de leitura da consulta livre (contato_consulta: sem login, só com SELECT e sem a visão destino) é
       # criado e concedido pelo dono do banco. Até 11/12/2026 um administrador chamava esta operação à mão, do Mac.

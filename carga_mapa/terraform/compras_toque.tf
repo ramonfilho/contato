@@ -6,7 +6,8 @@
 # nos registros de 20/12/2026) deixa de cair na primeira página depois de um intervalo. Sem instância reservada, sem custo fixo.
 # O terceiro relógio mantém 5 cópias acordadas do modelo (compras_sentido.tf, Decisão 202, 23/12/2026) e, desde 24/12/2026 (Decisão 266), também da tela,
 # do banco e da busca em outros órgãos. O agendador chama a função da cópia noturna, que manda os 5 toques juntos a cada função, uma função depois da outra
-# (contato/copias_do_sentido.py): cinco relógios soltos não sairiam no mesmo instante e cairiam na mesma cópia. Esses toques deixam a cópia pronta, e o do
+# (contato/copias_do_sentido.py): cinco relógios soltos não sairiam no mesmo instante e cairiam na mesma cópia. A função do banco da captação, que a aba
+# Fornecedores espera, fica com 4. Esses toques deixam a cópia pronta, e o do
 # banco abre a conexão e lê as compras, sem gravar. Os relógios da tela e do banco continuam: se o terceiro parar, uma cópia de cada segue acordada.
 # A mesma política do relógio (compras_funcoes.tf) deixa o papel chamar as três funções.
 

@@ -4,7 +4,9 @@ Entrada: as prefeituras do banco da instância (orgao.tipo = 'prefeitura', da ca
 Processamento:
 1- a consulta lista as compras publicadas na UF, fatiada por janela de datas. Cada pedido tenta de novo com espera
    crescente quando a conexão cai (em 19/10/2026, 9 das 39 consultas de busca caíram com connection reset), e a janela
-   que cai mesmo assim é partida ao meio, até 1 dia.
+   que cai mesmo assim é partida ao meio, até 1 dia. A janela é lida pela mesma função dos leitores da captação
+   (laco.ler_novos, 24/12/2026): ela conta as compras que vieram, e a janela com menos que o total do Portal é lida de
+   novo. Se a conta não bater outra vez, a janela fica pendente para a rodada seguinte, e o que veio vale.
 2- para cada prefeitura, o leitor pega a compra mais recente que tem edital e baixa o arquivo do edital (o título
    com "edital" e sem "anexo"). Em 17/10/2026 o download levou 2,09 s e 2,71 MB por edital, na média de 12.
 3- o texto vem do pdftotext (PDF), do word/document.xml (DOCX) ou dos PDFs de dentro do ZIP.
@@ -94,6 +96,8 @@ PAUSA_DA_CONSULTA_TETO_S = 8.0
 ERROS_DE_REDE = (ConnectionError, TimeoutError, socket.timeout, urllib.error.URLError, http.client.HTTPException,
                  ssl.SSLError)
 TAMANHO_PAGINA = 50
+PAGINAS_DA_JANELA = 10_000  # sem teto: quem para a consulta é o prazo da rede (Rede.prazo)
+DIAS_DA_PROVA = 7  # a janela vazia é conferida até uma semana depois dela, e nesse tempo toda modalidade lida tem compra em Minas
 FATIAS_BUSCA = (50, 25, 5)  # a página de 50 que cai vira 2 de 25, e a de 25 vira 5 de 5
 MAXIMO_EDITAL_BYTES = 40 * 1024 * 1024
 MAXIMO_ZIP_BYTES = 120 * 1024 * 1024
@@ -290,11 +294,15 @@ Janela = tuple[str, str, int]  # (início, fim, modalidade), as datas em AAAA-MM
 @dataclass
 class Coleta:
     """O que a consulta trouxe: as compras por numeroControlePNCP, as janelas lidas, as perdidas e as pendentes, que
-    são todas as que ficam para a rodada seguinte (a perdida, a recusada e a que o teto de tempo não deixou pedir)."""
+    são todas as que ficam para a rodada seguinte (a perdida, a recusada, a que o teto de tempo não deixou pedir e a que
+    veio com menos compras que o total do Portal)."""
 
     compras: dict[str, dict] = field(default_factory=dict)
     janelas_lidas: int = 0
     janelas_partidas: int = 0
+    janelas_relidas: int = 0  # a conta não bateu na primeira leitura
+    vazias_sem_prova: int = 0  # veio vazia, e a pergunta até o fim do período também: não vale como lida, e a rodada seguinte pergunta de novo
+    sem_conta: dict[Janela, int] = field(default_factory=dict)  # relida, e ainda assim com menos compras que o total: quantas
     perdas: list[Janela] = field(default_factory=list)  # a janela de 1 dia que caiu em todas as tentativas
     pendentes: list[Janela] = field(default_factory=list)  # tudo que a rodada seguinte pede primeiro, perdas incluídas
     recusada: bool = False  # o Portal recusou um pedido, e a consulta parou ali
@@ -315,14 +323,44 @@ def janelas(inicio: date, fim: date, dias: int) -> list[tuple[date, date]]:
     return saida
 
 
-def _ler_janela(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str) -> list[dict]:
-    itens, pagina = [], 1
-    while True:
-        dado = rede.json(url_consulta(inicio, fim, modalidade, uf, pagina), tentativas=TENTATIVAS_DA_CONSULTA).dado or {}
-        itens += dado.get("data") or []
-        if pagina >= int(dado.get("totalPaginas") or 0):
-            return itens
-        pagina += 1
+class _ClienteDaJanela:
+    """Uma janela de datas com a cara do cliente que laco.ler_novos usa. Cada página sai pela Rede deste leitor, com as
+    tentativas, a pausa, o prazo e a recusa dela. Com ate, é a outra pergunta da janela vazia, do começo dela até essa data:
+    ela tem uma tentativa só, e a que cai não prova nada, então vale como vazia."""
+
+    def __init__(self, rede: Rede, inicio: date, fim: date, uf: str) -> None:
+        self.rede, self.inicio, self.fim, self.uf = rede, inicio, fim, uf
+
+    def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None, ate: str | None = None):
+        from carga_mapa import pncp
+
+        fim = date(int(ate[:4]), int(ate[4:6]), int(ate[6:])) if ate else self.fim
+        try:
+            dado = self.rede.json(url_consulta(self.inicio, fim, modalidade, self.uf, numero),
+                                  tentativas=1 if ate else TENTATIVAS_DA_CONSULTA).dado or {}
+        except FalhaDeRede:
+            if not ate:
+                raise
+            dado = {}
+        return pncp.Pagina(numero=numero, total_paginas=int(dado.get("totalPaginas") or 0),
+                           total_registros=int(dado.get("totalRegistros") or 0), itens=list(dado.get("data") or []))
+
+
+def _ler_janela(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str, ate_o_fim: date) -> dict:
+    """A janela inteira pela função que os leitores da captação usam para dar um dia por lido (laco.ler_novos com fecha).
+
+    A lista anda enquanto é lida, e uma página pode vir vazia por engano. A função conta as compras diferentes que vieram e
+    devolve em 'faltam' quantas o Portal declarou a mais. O dia que ela recebe é o último da janela, para a outra pergunta da
+    lista vazia ir do começo da janela até DIAS_DA_PROVA depois dela, sem passar do último dia da consulta (ate_o_fim). A
+    página vazia no meio da lista, ou a janela vazia de um período que tem compra, é queda do Portal, e sai como FalhaDeRede."""
+    # aqui dentro, porque o pacote das funções do piloto de compras usa este arquivo e não leva o laco.py
+    from carga_mapa import laco, pncp
+
+    try:
+        return laco.ler_novos(_ClienteDaJanela(rede, inicio, fim, uf), "publicacao", fim.strftime("%Y%m%d"), modalidade, None,
+                              paginas_max=PAGINAS_DA_JANELA, fecha=min(ate_o_fim, fim + timedelta(days=DIAS_DA_PROVA)))
+    except pncp.FonteFora as erro:
+        raise FalhaDeRede(url_consulta(inicio, fim, modalidade, uf, 1), 1, erro) from None
 
 
 def toca(janela: tuple[date, date, int], pendentes: Iterable[Janela]) -> bool:
@@ -344,8 +382,11 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
     """Lê as janelas na ordem da fila. A janela que cai depois de todas as tentativas é partida ao meio, até 1 dia, e
     a de 1 dia que cai entra em `perdas` e em `pendentes`. A consulta para de pedir em dois casos, e em nenhum deles
     insiste: quando o Portal recusa um pedido (Recusa) e quando o prazo da rede vence (TetoDeTempo). A janela em que
-    parou e as que faltavam entram em `pendentes`, e as compras já lidas continuam valendo."""
+    parou e as que faltavam entram em `pendentes`, e as compras já lidas continuam valendo. A janela em que vieram menos
+    compras que o total do Portal é lida de novo, e a que continua assim também entra em `pendentes`. Vale a regra dos outros
+    leitores para a lista vazia: a que o Portal não prova não é dada por lida, e não apaga a falta que a primeira leitura contou."""
     resto = list(reversed(fila))
+    ate_o_fim = max((ate for _, ate, _ in fila), default=None)
 
     def ficam() -> list[Janela]:
         return [(de.isoformat(), ate.isoformat(), m) for de, ate, m in reversed(resto)]
@@ -356,7 +397,13 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
     while resto:
         de, ate, modalidade = resto[-1]
         try:
-            itens = _ler_janela(rede, de, ate, modalidade, uf)
+            lida = _ler_janela(rede, de, ate, modalidade, uf, ate_o_fim)
+            _guardar(coleta, lida["novos"])
+            if lida["faltam"]:
+                coleta.janelas_relidas += 1
+                outra = _ler_janela(rede, de, ate, modalidade, uf, ate_o_fim)
+                _guardar(coleta, outra["novos"])
+                lida = lida if outra["vazia"] else outra  # esta janela tem compra: a releitura vazia não apaga a falta
         except TetoDeTempo:
             coleta.parou_no_teto = True
             coleta.pendentes += ficam()
@@ -382,11 +429,24 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
             resto += [(meio + timedelta(days=1), ate, modalidade), (de, meio, modalidade)]
             continue
         resto.pop()
+        if lida["vazia"] == "sem prova":
+            coleta.vazias_sem_prova += 1
+            LOG.warning("PNCP: a janela %s a %s da modalidade %s veio vazia sem prova, e a proxima rodada pergunta de novo", de, ate, modalidade)
+            continue
         coleta.janelas_lidas += 1
-        for item in itens:
-            chave = item.get("numeroControlePNCP") or f"{_cnpj(item)}-{item.get('anoCompra')}-{item.get('sequencialCompra')}"
-            coleta.compras[chave] = item
+        if lida["faltam"]:
+            janela = (de.isoformat(), ate.isoformat(), modalidade)
+            coleta.sem_conta[janela] = lida["faltam"]
+            coleta.pendentes.append(janela)
+            LOG.warning("PNCP: a janela %s a %s da modalidade %s veio 2 vezes com menos compras que o total do Portal (faltam %s), "
+                        "e fica para a proxima rodada", de, ate, modalidade, lida["faltam"])
     return coleta
+
+
+def _guardar(coleta: Coleta, itens: list[dict]) -> None:
+    for item in itens:
+        chave = item.get("numeroControlePNCP") or f"{_cnpj(item)}-{item.get('anoCompra')}-{item.get('sequencialCompra')}"
+        coleta.compras[chave] = item
 
 
 def consultar(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str, *, fatia_dias: int = 7,
@@ -1351,8 +1411,11 @@ def levantar(
     corte: cada prefeitura é gravada assim que é lida, a já lida não é baixada de novo (ja_lido), e a consulta das
     compras é refeita todo dia de qualquer jeito, porque é ela que traz as compras novas.
 
-    Nenhuma janela some calada. A que cai em todas as tentativas, a que o Portal recusa e a que o teto não deixa
-    pedir ficam gravadas em pncp_assinatura.consulta, e a rodada seguinte começa por elas (janelas_para_a_proxima).
+    Nenhuma janela some calada. A que cai em todas as tentativas, a que o Portal recusa, a que o teto não deixa pedir e a
+    que vem duas vezes com menos compras que o total do Portal (janelas_sem_conta, compras_que_faltaram) ficam gravadas em
+    pncp_assinatura.consulta, e a rodada seguinte começa por elas (janelas_para_a_proxima). A janela vazia que o Portal não prova
+    também não é dada por lida (janelas_vazias_sem_prova), e a rodada seguinte pergunta de novo. Ela não pede o e-mail da sobra,
+    porque os últimos dias sem pregão presencial, num fim de semana, também saem assim.
     Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) a rodada para de pedir ao Portal, sem
     nova tentativa: o resumo sai com portal_recusou, e a recusa na consulta dobra a pausa entre os pedidos da consulta
     da rodada seguinte (pausa_da_proxima_consulta_s), até PAUSA_DA_CONSULTA_TETO_S."""
@@ -1376,6 +1439,8 @@ def levantar(
     contagem: dict[str, Any] = {
         "prefeituras_no_banco": len(alvo), "compras_lidas": len(coleta.compras), "prefeituras_com_compra": len(por_orgao),
         "janelas_partidas": coleta.janelas_partidas, "janelas_perdidas": len(coleta.perdas), "orgaos_lidos": 0,
+        "janelas_relidas": coleta.janelas_relidas, "janelas_sem_conta": len(coleta.sem_conta),
+        "compras_que_faltaram": sum(coleta.sem_conta.values()), "janelas_vazias_sem_prova": coleta.vazias_sem_prova,
         "ja_lidos": 0, "sem_edital": 0, "falha_rede": 0, "por_regra": 0, "pelo_modelo": 0, "sem_assinatura": 0,
         "pessoas": 0, "portas_email": 0, "portas_de_outra_origem": 0, "emails_pulados": {}, "bytes_baixados": 0,
         "do_fim_da_fila": 0, "parou_no_teto": coleta.parou_no_teto,

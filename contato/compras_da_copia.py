@@ -1,9 +1,9 @@
 """As compras do piloto de compras vêm da lista da captação, na cópia noturna (item 0.1.14, 20/12/2026).
 
 Palavras do Ramon, 20/12/2026, 14:54:13: "Mas pq precisamos de algo separado por contagem? Se leu Brasil, contagem tá ali no
-meio e é só uma query diferente, não?" Até 19/12/2026 o piloto tinha um leitor próprio do portal federal (contato/compras_leitor.py,
-op compras.ler, com os relógios que ficaram depois dele). Agora a captação, que já lê as compras do Brasil inteiro, guarda a compra na tabela
-comum publicacao, e esta peça só traz para o piloto as dos órgãos que a lista de órgãos do cliente tem.
+meio e é só uma query diferente, não?" Até 19/12/2026 o piloto tinha um leitor próprio do portal federal, que saiu do código em
+24/12/2026. Agora a captação, que já lê as compras do Brasil inteiro, guarda a compra na tabela comum publicacao, e esta peça só traz
+para o piloto as dos órgãos que a lista de órgãos do cliente tem.
 
 Entrada: a configuração da instância (a cidade em [cliente], a data inicial das compras em [leitor].compras_desde), a lista de
 CNPJs dos órgãos com situação "incluido" (a mesma que a cópia dos contratos usa) e `pedir`, a função que faz um pedido à captação

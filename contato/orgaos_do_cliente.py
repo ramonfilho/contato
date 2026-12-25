@@ -4,12 +4,12 @@ Critério do Ramon, 18/12/2026, que substitui o "23- ok." e a frase sobre o IMA:
 órgão, seja qual for, ou seja, se o dinheiro sai da prefeitura para um órgão e existe qualquer arquivo, processo ou contrato que
 mencione isso, deve estar no sistema. Sem falta." E sobre a lista: "Tem que ter mecanismo que atualiza a lista automaticamente."
 
-Entrada: a conexão do banco do piloto e, na leitura do portal, as compras do município inteiro (a consulta por código IBGE) que
-não são de um órgão da lista. A leitura das compras (contato/compras_leitor.py) manda essas compras junto com cada página.
+Entrada: a conexão do banco do piloto e, na cópia noturna, as compras do município inteiro (pelo código IBGE) que não são de um
+órgão da lista. A cópia das 23:50 (contato/compras_da_copia.py) manda essas compras depois das do cliente.
 O que acontece:
 1- registrar_compras_de_fora: guarda, uma linha por compra, o órgão, a esfera e o poder que o portal declarou, a unidade e o
-   texto da compra (cortado em 600 caracteres). Repetir a página não muda nada.
-2- classificar: no fim da leitura, olha cada CNPJ de fora da lista que tem compra guardada. Desde 19/12/2026 a rotina não inclui
+   texto da compra (cortado em 600 caracteres). Repetir o pedido não muda nada.
+2- classificar: no fim da cópia, olha cada CNPJ de fora da lista que tem compra guardada. Desde 19/12/2026 a rotina não inclui
    ninguém sozinha. A pergunta foi "órgão municipal novo entra sozinho ou espera uma pessoa?", e a resposta do Ramon, de 19/12/2026,
    foi: "órgão novo fica em dúvida e o vetor fica pra depois". Todo órgão novo, de qualquer esfera e poder, entra em 'duvida', com
    nome, esfera, poder, quantidade de compras e o texto delas. Quando o banco já tem uma pista de dinheiro da prefeitura para o
@@ -18,7 +18,7 @@ O que acontece:
    um órgão de 'duvida' para 'incluido' ou 'excecao', e a rotina não muda a situação de nenhum órgão que já está na tabela. Cada
    rodada deixa uma linha em rodada_de_orgaos, com a lista dos órgãos que só existem no arquivo do Tribunal de Contas (contratos sem
    CNPJ), que a cópia dos contratos já lê pela cidade, com a fonte escrita em cada contrato.
-3- listar: os CNPJs com situação 'incluido'. A leitura das compras, a dos planos e a cópia noturna dos contratos pedem esta lista
+3- listar: os CNPJs com situação 'incluido'. A leitura dos planos e a cópia noturna das compras e dos contratos pedem esta lista
    no começo de cada rodada, e por isso o órgão incluído de noite já tem compras e contratos lidos na rodada seguinte.
 4- decidir: a pessoa muda a situação de um órgão com o motivo e, se tiver, a prova, e ele passa a valer na rodada seguinte.
 5- pendentes_de_confirmacao: só lê. Desde 20/12/2026 (migração 0033) a coluna confirmacao_pendente marca a classificação que espera a
@@ -37,7 +37,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from contato import compras_do_orgao, db
+from contato import db
 from contato.porta_do_cpf import corta_sem_cpf
 
 SITUACOES = ("incluido", "excecao", "duvida")
@@ -75,28 +75,12 @@ def _semacento(texto: str) -> str:
             .replace("ú", "u"))
 
 
-def compra_de_fora(item: Mapping[str, Any]) -> dict | None:
-    """A linha de uma compra do portal, do jeito que o banco guarda a de órgão fora da lista, ou None quando a compra não
-    traz número de controle nem CNPJ de órgão (nada a guardar). Os campos vêm do mesmo item que a leitura já recebeu."""
-    orgao = item.get("orgaoEntidade") or {}
-    unidade = item.get("unidadeOrgao") or {}
-    chave = _texto(item.get("numeroControlePNCP"))
-    cnpj = _texto(orgao.get("cnpj"))
-    if not chave or not cnpj:
-        return None
-    objeto = _texto(item.get("objetoCompra"))
-    return {"chave_origem": chave, "cnpj_orgao": cnpj, "orgao": _texto(orgao.get("razaoSocial")), "esfera": _texto(orgao.get("esferaId")),
-            "poder": _texto(orgao.get("poderId")), "unidade": _texto(unidade.get("nomeUnidade")),
-            "objeto": objeto[:TAMANHO_DO_TEXTO] if objeto else None, "modalidade_nome": _texto(item.get("modalidadeNome")),
-            "publicada_em": _texto(item.get("dataPublicacaoPncp")), "link_do_portal": compras_do_orgao.link_da_compra(chave)}
-
-
 CAMPOS_DA_COMPRA_DE_FORA = ("chave_origem", "cnpj_orgao", "orgao", "esfera", "poder", "unidade", "objeto", "modalidade_nome",
                             "publicada_em", "link_do_portal")
 
 
 def registrar_compras_de_fora(con: db.Conexao, compras: Sequence[Mapping[str, Any]], dia: str) -> int:
-    """Guarda as compras de órgão de fora da lista. Devolve quantas linhas mudaram (a mesma página de novo devolve 0)."""
+    """Guarda as compras de órgão de fora da lista. Devolve quantas linhas mudaram (o mesmo pedido de novo devolve 0)."""
     mudadas = 0
     colunas = (*CAMPOS_DA_COMPRA_DE_FORA, "visto_em")
     atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in colunas[1:])

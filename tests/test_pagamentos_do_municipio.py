@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from test_compras_leitor import CLIENTE, SEM_LIMITE
 
-from contato import compras_leitor, db, orgaos_do_cliente
+from contato import compras_da_copia, compras_leitor, db, orgaos_do_cliente
 from contato import pagamentos_do_municipio as pm
 from contato.lambdas import EventoInvalido, compras_banco
 
@@ -172,9 +172,8 @@ ESTADUAL = "33333333000102"  # o "INSTITUTO ESTADUAL DE TESTE" do CSV, que o ban
 
 
 def _compra_de_fora_do_instituto(con):
-    compra = orgaos_do_cliente.compra_de_fora({"numeroControlePNCP": f"{ESTADUAL}-1-000001/2026", "objetoCompra": "teste",
-                                               "orgaoEntidade": {"cnpj": ESTADUAL, "razaoSocial": "INSTITUTO ESTADUAL DE TESTE",
-                                                                 "esferaId": "E", "poderId": "E"}})
+    compra = compras_da_copia.de_fora_do_piloto({"chave_origem": f"{ESTADUAL}-1-000001/2026", "objeto": "teste", "cnpj_orgao": ESTADUAL,
+                                                 "orgao": "INSTITUTO ESTADUAL DE TESTE", "esfera": "E", "poder": "E"})
     orgaos_do_cliente.registrar_compras_de_fora(con, [compra], "2026-12-18")
 
 
@@ -355,7 +354,7 @@ def test_a_lambda_termina_com_erro_quando_a_rodada_diaria_fica_pela_metade(monke
         lambda_leitor.handler({"op": "pagamentos.ler"})
     assert "o que faltou: 2026-11" in capsys.readouterr().err
     assert lambda_leitor.handler({"op": "pagamentos.ler", "desde": "2025-01"})["ok"]  # a leitura do passado continua na chamada seguinte
-    assert lambda_leitor.handler({"op": "compras.ler"})["ok"]
+    assert lambda_leitor.handler({"op": "plano.ler"})["ok"]
 
 
 def test_o_que_o_banco_guardou_por_mes_sai_em_paginas_so_de_leitura(pedir):

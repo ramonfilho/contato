@@ -10,6 +10,7 @@ import pytest
 from contato import entrega_do_edital_de_fora as de_fora
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem, tela_do_piloto as tela, toque
+from contato.lambdas import banco as captacao
 from contato.lambdas import compras_banco as banco
 
 TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
@@ -105,6 +106,43 @@ def test_o_toque_dos_outros_orgaos_abre_o_indice_e_diz_o_nome_da_copia(monkeypat
     monkeypatch.setattr(de_fora, "_indice_do_arquivo", cai)
     r = de_fora.handler({"toque": "edital_de_fora", "segura_ms": 1})
     assert r["toque"] == "sem indice" and r["copia"] == toque.COPIA            # a cópia existe, e o pedido de verdade diz o motivo
+
+
+class _Conexao:
+    closed = broken = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("parada_s, fica", [(10, True), (captacao.CONEXAO_PARADA_S + 1, False)])
+def test_o_toque_da_captacao_nao_abre_conexao_e_devolve_a_que_esta_parada(monkeypatch, parada_s, fica):
+    """O usuário do banco da captação tem teto de 10 conexões, e os leitores e as cargas dividem com a tela."""
+    monkeypatch.setattr(captacao.db, "conectar_restrito", lambda *a: pytest.fail("o toque abriu o banco da captação"))
+    monkeypatch.setattr(captacao, "_conexao", None)
+    assert captacao.handler({"op": "toque", "segura_ms": 1})["resultado"]["copia"] == toque.COPIA and captacao._conexao is None
+    aberta = _Conexao()
+    monkeypatch.setattr(captacao, "_conexao", aberta)
+    monkeypatch.setattr(captacao, "_usada_em", time.time() - parada_s)
+    r = captacao.handler({"op": "toque", "segura_ms": 1})
+    assert r["ok"] is True and aberta.closed is not fica and (captacao._conexao is aberta) is fica
+
+
+def test_a_operacao_da_captacao_conta_como_uso_da_conexao(monkeypatch):
+    aberta = _Conexao()
+    monkeypatch.setenv("CONTATO_INSTANCIA", "venda")
+    monkeypatch.setattr(captacao, "_conexao", aberta)
+    monkeypatch.setattr(captacao, "_usada_em", 0.0)
+    monkeypatch.setattr(captacao, "executar", lambda con, op, argumentos: con is aberta)
+    assert captacao.handler({"op": "ping"}) == {"ok": True, "op": "ping", "resultado": True}
+    captacao.handler({"op": "toque", "segura_ms": 1})
+    assert captacao._conexao is aberta and not aberta.closed
+
+
+@pytest.mark.parametrize("evento", [{"op": "toque", "x": 1}, {"op": "outra"}, None])
+def test_evento_forjado_nao_e_toque_da_captacao(evento, monkeypatch):
+    monkeypatch.setenv("CONTATO_INSTANCIA", "venda")
+    assert captacao.handler(evento)["ok"] is False
 
 
 def test_terraform_do_toque_e_da_memoria():

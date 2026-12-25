@@ -15,8 +15,7 @@ palavras_barradas = []
 nome = "Contagem"
 ibge = "3118601"
 
-# Os leitores do portal federal (função carga-mapa-compras-leitor): as compras entram desde esta data, em janelas de um
-# ano-calendário. Era 2026-01-01 até 23/12/2026, quando as compras de 2024 e 2025 entraram na base de leitura (Decisão 134). O plano anual lê o ano corrente e o seguinte, e não precisa de data.
+# A cópia noturna das 23:50 (contato/compras_da_copia.py) traz as compras publicadas desde esta data. Era 2026-01-01 até 23/12/2026, quando as compras de 2024 e 2025 entraram na base de leitura (Decisão 134). O plano anual lê o ano corrente e o seguinte, e não precisa de data.
 [leitor]
 compras_desde = "2024-01-01"
 # Os documentos das compras (o leitor único das 00:30, contato/leitor_da_noite.py): a compra cuja lista de arquivos deu erro que não é recusa (404, por exemplo) só é
