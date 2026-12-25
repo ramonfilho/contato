@@ -73,7 +73,7 @@ def _formularios(corpo):
                 continue
             if a.get("type") == "password":
                 senhas.add(a["name"])
-            exemplo = {"email": "novo@teste.invalid", "password": CHAVE, "date": "2026-12-24", "hidden": "", "radio": ""}.get(
+            exemplo = "novo@teste.invalid" if a["name"] == "email" else {"password": CHAVE, "date": "2026-12-24", "hidden": "", "radio": ""}.get(
                 a.get("type"), "16" if "inputmode" in a else "papel sulfite")
             campos[a["name"]] = a.get("value") or exemplo
         for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.S):
@@ -215,7 +215,27 @@ def test_o_invisivel_some_e_o_que_vale_por_espaco_vira_um_espaco_so():
         por_categoria.setdefault(unicodedata.category(chr(i)), []).append(i)
     assert [hex(i) for i in por_categoria["Cf"] if i != 0xFEFF and not tela.INVISIVEIS.fullmatch(chr(i))] == []
     assert [hex(i) for c in ("Cc", "Zs", "Zl", "Zp") for i in por_categoria[c] if not tela.ESPACOS.fullmatch(chr(i))] == [] and tela.ESPACOS.fullmatch("\ufeff")
-    em_branco = {0x115F, 0x1160, 0x3164, 0xFFA0}                                      # as quatro letras em branco do coreano
+    # as quatro letras em branco do coreano, o espaço do braile e o que sobra da figura copiada. Quem acha os que faltam é o desenho de cada caractere, em
+    # tests/test_pedido_no_navegador.py
+    em_branco = {0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0xFFFC}
     ficam = [i for c, codigos in por_categoria.items() if c[0] in "LNPS" for i in codigos if i not in em_branco]
     assert [hex(i) for i in ficam if tela.limpo(chr(i)) != chr(i)] == []                # letra, número, pontuação e símbolo não mudam
     assert tela.limpo(" a \u200b b\ufeffc\r\n1\u00a0000 ") == "a b c 1 000" and tela.limpo("ação - 15\u00a0% (R$ 2,50)") == "ação - 15 % (R$ 2,50)"
+
+
+def test_o_navegador_nao_confere_o_email_e_o_de_quem_ja_tem_usuario_nao_muda(con, monkeypatch):
+    """Com type="email" o navegador recusa a marca invisível antes de enviar. Quem confere é o banco, e o e-mail que ele aceita passa igual pela limpeza."""
+    assert [a.name for a in FONTES if re.search(r'type="(?:email|url|number|tel)"', a.read_text(encoding="utf-8"))] == []
+    telas = {"entrar": Visita(con, monkeypatch), "usuarios": Visita(con, monkeypatch, "central@teste.invalid")}
+    for rota, v in telas.items():                                                      # sem o type="email", o corretor do teclado poderia trocar o e-mail digitado
+        [campo] = re.findall(r'<input\b[^>]*\bname="email"[^>]*>', v.pedir("GET", f"{BASE}/{rota}")["body"])
+        assert 'type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false"' in campo, rota
+    v = Visita(con, monkeypatch)
+    for email in ("central@teste.invalid", "Maria.Silva_2+compras-01@contagem.mg.gov.br"):
+        assert acesso.PADRAO_EMAIL.match(email.lower()) and tela.limpo(email) == email
+        if not email.startswith("central"):
+            acesso.criar_usuario(con, prefeitura="contagem", email=email, nome="M", papel="central", senha_clara=CHAVE)
+        for digitado in (email, f" {email} ", SUJO(email)):
+            assert v.pedir("POST", f"{BASE}/entrar", {"email": digitado, "senha": CHAVE})["statusCode"] == 303, digitado
+    aceitos = [chr(i) for i in range(0x3000) if acesso.PADRAO_EMAIL.match(f"a{chr(i)}b@teste.invalid")]
+    assert len(aceitos) > 36 and all(tela.limpo(f"a{c}b") == f"a{c}b" for c in aceitos)

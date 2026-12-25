@@ -92,7 +92,7 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
 # não aparece some, e o que vale por espaço (controle, quebra de linha, U+00A0, U+FEFF) vira um espaço só, fora das pontas. As duas classes são as mesmas
 # em INVISIVEIS e ESPACOS do tela.js, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS = re.compile("[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
-                        "\u2060-\u206f\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffb\U000110bd\U000110cd\U00013430-\U0001345f\U0001bca0-\U0001bcaf"
+                        "\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\U000110bd\U000110cd\U00013430-\U0001345f\U0001bca0-\U0001bcaf"
                         "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
 ESPACOS = re.compile("[\\s\\x00-\\x1f\\x7f-\\x9f\ufeff]+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
