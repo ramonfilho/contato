@@ -17,9 +17,10 @@ Processamento:
 Saída: o item encaixado (código, tipo, descrição), até quatro alternativas e as palavras usadas. Com confiança alta, as alternativas são
 duas variações do mesmo item (outra cor, outro tamanho) e dois itens de nome diferente. Com confiança baixa, são quatro itens de nomes
 diferentes. Texto só de dígitos é o código do item. Texto sem item possível devolve item vazio. Item inativo nunca é encaixado.
-Tempo: uma consulta para as raízes das palavras e de uma a três buscas no índice do catálogo por texto (medido na PR com os 350.539 itens:
-mediana entre 8 e 14 ms por texto conforme a carga da máquina, máximo de 64 ms, e a página do pedido com cinco linhas em uns
-90 ms). O gabarito de 57 textos está em tests/encaixe_gabarito_apoio.py, e analises/gabarito_do_encaixe_no_catalogo.py mede o
+Tempo: uma consulta para as raízes das palavras e de uma a três buscas por texto, no resumo do catálogo (migração 0049): 27 MB no lugar dos
+262 MB da tabela e do índice dela, porque no ar o tempo é o do disco. O nome do item é o PDM do material (ou o texto antes da primeira
+vírgula, quando não há PDM) e, no serviço, as duas primeiras partes da descrição ("AR CONDICIONADO - MANUTENCAO DE SISTEMAS / LIMPEZA"),
+porque o serviço não tem PDM e a classe dele é larga demais. Quem o monta é a migração. A tela pede uma linha por vez (contato/tela_do_piloto.py). O gabarito de 57 textos está em tests/encaixe_gabarito_apoio.py, e analises/gabarito_do_encaixe_no_catalogo.py mede o
 encaixe nele com o catálogo inteiro e regrava o recorte que tests/test_encaixe_gabarito.py usa.
 """
 from __future__ import annotations
@@ -96,7 +97,13 @@ def _raizes(con: db.Conexao, palavras: list[str]) -> list[str | None]:
     return [(linha["raizes"] or [None])[0] for linha in linhas]
 
 
-def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool) -> list[dict]:
+def tem_o_resumo(con: db.Conexao) -> bool:
+    """A publicação troca o código antes de a migração 0049 rodar. Sem o resumo, ou com ele vazio, a busca lê o catálogo inteiro, como antes."""
+    return (con.execute("SELECT to_regclass('item_ativo_do_catalogo') IS NOT NULL AS tem").fetchone()["tem"]
+            and con.execute("SELECT EXISTS (SELECT 1 FROM item_ativo_do_catalogo) AS tem").fetchone()["tem"])
+
+
+def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool, resumo: bool = True) -> list[dict]:
     """Os itens ativos que têm alguma das raízes do filtro, com os pontos do encaixe, até LINHAS_POR_NOME por nome e LINHAS_POR_BUSCA no total.
 
     termos: (palavra, raiz, peso) de cada palavra do texto, e principal é a posição da palavra principal nessa lista. O começo do nome
@@ -106,22 +113,26 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
     Os pontos de cada item dependem só do próprio item, e por isso a ordem não muda com o resto do catálogo (o recorte do teste do gabarito
     depende disso)."""
     palavra, raiz, _ = termos[principal]
-    cobertas = " + ".join(f"{1 << i} * (busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
-    no_nome = " + ".join(f"{1 << i} * (busca_do_nome @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
+    # cada palavra pergunta ao índice quais itens do filtro a têm: a linha da tabela não guarda as palavras, só o código, o nome e o tamanho
+    tem = " UNION ALL ".join(f"SELECT servico, codigo, nome, tamanho, {1 << i} FROM item_ativo_do_catalogo "
+                             f"WHERE palavras_do_item_do_catalogo(servico, codigo) @@ (%(filtro)s::tsquery && %(r{i})s::tsquery)" for i in range(len(termos)))
+    no_nome = " + ".join(f"{1 << i} * (n.busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
     cobertura = " + ".join(f"{peso} * ((cobertas >> {i}) %% 2)" for i, (_, _, peso) in enumerate(termos))
     nomes_cobertos = " + ".join(f"((no_nome >> {i}) %% 2)" for i in range(len(termos)))
-    sql = f"""
-        WITH achados AS (
-            SELECT tipo, codigo, {_NOME} AS nome, {cobertas} AS cobertas, {no_nome} AS no_nome, length(busca_do_nome) AS palavras_do_nome,
-                   CASE WHEN tipo = 'servico' THEN translate(lower(descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+    achados = f"""WITH tem (servico, codigo, nome, tamanho, palavra) AS ({tem}), itens AS (
+            SELECT servico, codigo, nome, tamanho, sum(palavra)::int AS cobertas FROM tem GROUP BY servico, codigo, nome, tamanho
+        ), achados AS MATERIALIZED (
+            SELECT CASE WHEN servico THEN 'servico' ELSE 'material' END AS tipo, codigo, n.nome, cobertas, {no_nome} AS no_nome,
+                   length(n.busca) AS palavras_do_nome, tamanho,
+                   CASE WHEN servico THEN (SELECT translate(lower(d.descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+                                           FROM item_do_catalogo_federal d WHERE d.tipo = 'servico' AND d.codigo = itens.codigo)
                         ELSE p.primeira IN (%(palavra)s, %(raiz)s) OR (p.primeira LIKE %(prefixo)s AND length(p.primeira) <= {len(palavra) + 2})
-                   END AS no_comeco,
-                   length(descricao) AS tamanho
-            FROM item_do_catalogo_federal
-            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(coalesce(pdm_nome, split_part(descricao, ',', 1))), '" '), ' ', 1),
-                                                 {_SEM_ACENTO_SQL}) AS primeira) AS p
-            WHERE busca @@ CAST(%(filtro)s AS tsquery) AND situacao = 'ativo' AND fora_do_arquivo_em IS NULL
-        ), pontuados AS (
+                   END AS no_comeco
+            FROM itens JOIN nome_do_item_no_catalogo n ON n.id = itens.nome
+            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(n.nome), '" '), ' ', 1), {_SEM_ACENTO_SQL}) AS primeira) AS p
+        )""" if resumo else _achados_no_catalogo_inteiro(termos, palavra, raiz)
+    sql = f"""
+        {achados}, pontuados AS (
             SELECT tipo, codigo, nome, cobertas, no_comeco, tamanho,
                    {cobertura} + {PESO_NO_NOME} * (tipo = 'servico' OR (no_nome >> {principal}) %% 2 = 1)::int
                    + {PESO_NO_COMECO_DO_NOME} * no_comeco::int + {PESO_DE_SERVICO if servico else 0} * (tipo = 'servico')::int AS pontos,
@@ -135,7 +146,8 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
             ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo LIMIT {LINHAS_POR_BUSCA}
         )
         SELECT e.tipo, e.codigo, i.descricao, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
-        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo)"""
+        FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo)
+        ORDER BY e.pontos DESC, e.nome_coberto DESC, e.tamanho, e.tipo, e.codigo"""
     sobra = max(0, len(palavra) + 2 - len(raiz))
     parametros = {f"r{i}": f"'{r}'" for i, (_, r, _) in enumerate(termos)} | {
         "palavra": palavra, "raiz": raiz, "prefixo": raiz + "%",
@@ -148,6 +160,23 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
              "cobertas": int(l["cobertas"]), "no_comeco": bool(l["no_comeco"]), "nome_coberto": float(l["nome_coberto"]),
              "tamanho": int(l["tamanho"])}
             for l in con.execute(sql, parametros).fetchall()]
+
+
+def _achados_no_catalogo_inteiro(termos: list[tuple[str, str, float]], palavra: str, raiz: str) -> str:
+    """O mesmo `achados`, lido da tabela do catálogo. Só vale enquanto o resumo não existe (tem_o_resumo)."""
+    cobertas = " + ".join(f"{1 << i} * (busca @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
+    no_nome = " + ".join(f"{1 << i} * (busca_do_nome @@ %(r{i})s::tsquery)::int" for i in range(len(termos)))
+    return f"""WITH achados AS (
+            SELECT tipo, codigo, {_NOME} AS nome, {cobertas} AS cobertas, {no_nome} AS no_nome, length(busca_do_nome) AS palavras_do_nome,
+                   CASE WHEN tipo = 'servico' THEN translate(lower(descricao), {_SEM_ACENTO_SQL}) ~ %(no_servico)s
+                        ELSE p.primeira IN (%(palavra)s, %(raiz)s) OR (p.primeira LIKE %(prefixo)s AND length(p.primeira) <= {len(palavra) + 2})
+                   END AS no_comeco,
+                   length(descricao) AS tamanho
+            FROM item_do_catalogo_federal
+            CROSS JOIN LATERAL (SELECT translate(split_part(btrim(lower(coalesce(pdm_nome, split_part(descricao, ',', 1))), '" '), ' ', 1),
+                                                 {_SEM_ACENTO_SQL}) AS primeira) AS p
+            WHERE busca @@ CAST(%(filtro)s AS tsquery) AND situacao = 'ativo' AND fora_do_arquivo_em IS NULL
+        )"""
 
 
 def _alternativas(ordem: list[dict], confianca_alta: bool) -> list[dict]:
@@ -183,9 +212,10 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
         return vazio
     termos = [(p, raiz, peso) for (p, peso), raiz in zip(palavras, _raizes(con, [p for p, _ in palavras])) if raiz]
     fortes = [i for i, (_, _, peso) in enumerate(termos) if peso == PESO_PALAVRA]
+    resumo = tem_o_resumo(con)
     for indice in fortes or range(len(termos)):
         pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
-        linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico)
+        linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo)
         if linhas:
             break
     else:
@@ -194,7 +224,7 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     confianca_alta = not faltam and linhas[0]["no_comeco"]
     if faltam:
         vistas = {(l["tipo"], l["codigo"]) for l in linhas}
-        linhas += [l for l in _buscar(con, faltam, pesados, indice, servico) if (l["tipo"], l["codigo"]) not in vistas]
+        linhas += [l for l in _buscar(con, faltam, pesados, indice, servico, resumo) if (l["tipo"], l["codigo"]) not in vistas]
     ordem = sorted(linhas, key=lambda l: (-l["pontos"], -l["nome_coberto"], l["tamanho"], l["tipo"], l["codigo"]))
     return {"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
             "palavras": vazio["palavras"], "confianca": "alta" if confianca_alta else "baixa"}

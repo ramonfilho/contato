@@ -35,6 +35,135 @@
     if (!e.ctrlKey && !e.metaKey && !e.shiftKey) carregando(); }); });
   window.addEventListener('pageshow', function () { if (area) area.setAttribute('aria-busy', 'false'); });
 
+  // Pedido: a lista fechada mostra só o começo do item do catálogo, e o texto inteiro do escolhido fica embaixo dela quando não cabe.
+  function mostrarInteiro(lista) {
+    var texto = document.createElement('p'), regua = document.createElement('canvas').getContext('2d');
+    texto.className = 'ajuda';
+    texto.setAttribute('data-item-de', lista.id);
+    lista.insertAdjacentElement('afterend', texto);
+    function mostrar() {
+      if (!lista.isConnected) { window.removeEventListener('resize', mostrar); return; }
+      texto.textContent = lista.options[lista.selectedIndex].text;
+      regua.font = getComputedStyle(lista).font;
+      texto.hidden = regua.measureText(texto.textContent).width + 32 <= lista.clientWidth;      // 32: a seta e a borda da lista
+    }
+    lista.addEventListener('change', mostrar);
+    window.addEventListener('resize', mostrar);
+    mostrar();
+  }
+  todos('select[data-inteiro]').forEach(mostrarInteiro);
+  window.addEventListener('pageshow', function () { window.dispatchEvent(new Event('resize')); });
+
+  // Pedido: quem sai do campo do texto, ou do campo Trocar por outro item, dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao
+  // mesmo tempo, e a linha lenta não segura a seguinte. A que falha é refeita 2 vezes. Se não volta, o Abrir pedido procura o item no servidor, que
+  // o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a pessoa confere o item e clica de novo.
+  var pedido = $('form[data-pedido]');
+  if (pedido) {
+    // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
+    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+    var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
+    var fila = [], correndo = 0, voltando = 0, querAbrir = false, liberado = 0, esperada = null, estado = $('[data-estado]', pedido);
+    var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
+    var procurado = function (linha) { var limpo = function (letra) { return campo(linha, letra).value.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); }; return limpo('b') || limpo('t'); };
+    var dizer = function (linha, atributo) {      // a frase leva o número da linha para quem ouve a tela
+      return '<p class="ajuda"><span class="sr-only">Linha ' + linha.getAttribute('data-linha') + ': </span>' + pedido.getAttribute(atributo) + '</p>';
+    };
+    var segurar = function (lugar, altura) {
+      var celula = getComputedStyle(lugar).display === 'table-cell';
+      lugar.style.height = celula ? altura : '';
+      lugar.style.minHeight = celula ? '' : altura;
+    };
+    var andar = function () {
+      while (fila.length && correndo < Number(pedido.getAttribute('data-pedido'))) consultar(fila.shift());
+      if (querAbrir && !fila.length && !correndo && !voltando) {
+        querAbrir = false;
+        liberado = Date.now() + 1000;      // o clique ou o Enter repetido não abre com o item que acabou de aparecer
+        if (esperada) esperada.scrollIntoView({ block: 'nearest' });
+        esperada = null;
+        estado.textContent = pedido.getAttribute('data-confira');
+      }
+    };
+    var consultar = function (linha) {
+      var q = procurado(linha), lugar = $('[data-item]', linha);
+      correndo += 1;
+      function acabar() { linha.pedindo = null; correndo -= 1; if (procurado(linha) !== q) pedirItem(linha); andar(); }
+      if (!q) { acabar(); return; }
+      if (linha.pedindo !== q) { linha.pedindo = q; linha.tentativas = 0; }
+      (function () {
+        var controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
+        var dados = new URLSearchParams({ token: $('[name="token"]', pedido).value, acao: 'linha', n: linha.getAttribute('data-linha'), q: q, item: linha.item || '' });
+        fetch(pedido.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+          if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);      // a sessão que venceu leva à página de entrada
+          return r.text();
+        }).then(function (html) {
+          clearTimeout(corte);
+          if (procurado(linha) === q) {
+            lugar.innerHTML = html;
+            todos('select[data-inteiro]', lugar).forEach(mostrarInteiro);
+            linha.item = '';
+            linha.semResposta = false;
+            segurar(lugar, '');
+          }
+          acabar();
+        }).catch(function () {
+          clearTimeout(corte);
+          linha.tentativas += 1;
+          if (linha.tentativas < 3 && procurado(linha) === q) {      // enquanto espera para refazer, a vaga é de outra linha
+            correndo -= 1;
+            voltando += 1;
+            setTimeout(function () { voltando -= 1; fila.push(linha); andar(); }, 1000);
+            andar();
+            return;
+          }
+          if (procurado(linha) === q) { lugar.innerHTML = dizer(linha, 'data-sem-resposta'); linha.semResposta = true; }
+          acabar();
+        });
+      })();
+    };
+    var pedirItem = function (linha) {
+      var q = procurado(linha), lugar = $('[data-item]', linha), gerou = campo(linha, 'a');
+      if (gerou && gerou.value === q && !linha.pedindo) return;       // o item na tela já é o deste texto
+      // A linha não encolhe na espera: o botão não foge do clique que tirou o foco do campo. A altura da célula de tabela já é a mínima. No celular a
+      // célula é um bloco, e com altura fixa a frase ficaria por cima do campo seguinte.
+      segurar(lugar, q ? lugar.offsetHeight + 'px' : '');
+      lugar.innerHTML = q ? dizer(linha, 'data-espera') : '';
+      if (linha.pedindo || !q) return;      // a consulta que corre pede de novo ao acabar
+      linha.pedindo = q;
+      linha.tentativas = 0;
+      fila.push(linha);
+      andar();
+    };
+    var linhas = todos('tr[data-linha]', pedido);
+    linhas.forEach(function (linha) {
+      ['t', 'b'].forEach(function (letra) {
+        campo(linha, letra).addEventListener('change', function () {
+          estado.textContent = '';
+          if (letra === 't') campo(linha, 'b').value = '';      // o texto novo não fica com o item da troca do texto velho
+          pedirItem(linha);
+        });
+      });
+      var guardado = $('input[name^="i_"]', linha);      // a página que voltou com erro: o item que a pessoa já tinha escolhido
+      linha.item = guardado ? guardado.value : '';
+      if (procurado(linha)) pedirItem(linha);
+    });
+    window.addEventListener('online', function () { linhas.forEach(function (l) { if (l.semResposta) { l.semResposta = false; pedirItem(l); } }); });
+    // Enter passa ao campo seguinte, e nunca abre o pedido sem a pessoa clicar.
+    pedido.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || !e.target.matches('input, select')) return;
+      e.preventDefault();
+      var campos = todos('input:not([type="hidden"]), select, .acoes button', pedido);
+      campos[campos.indexOf(e.target) + 1].focus();
+    });
+    pedido.addEventListener('submit', function (e) {
+      if (Date.now() < liberado) { e.preventDefault(); return; }
+      if (!fila.length && !correndo && !voltando) return;
+      e.preventDefault();
+      querAbrir = true;
+      esperada = esperada || linhas.filter(function (l) { return l.pedindo; })[0];
+      estado.textContent = pedido.getAttribute('data-terminando');
+    });
+  }
+
   // Retorno das ações: o aviso curto depois de exportar.
   function aviso(texto) {
     var lugar = $('.avisos'); if (!lugar) return;
@@ -43,12 +172,13 @@
   }
   todos('[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
 
-  // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases. Devolve a função que para a troca.
-  function contarFrases(frase, dono) {
+  // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases, e `ja` são os segundos que a pessoa já esperou.
+  // Devolve a função que para a troca.
+  function contarFrases(frase, dono, ja) {
     var relogios = [];
     JSON.parse(dono.getAttribute('data-frases') || '[]').forEach(function (f) {
-      if (f[0] === 0) frase.textContent = f[1];
-      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, f[0] * 1000));
+      if (f[0] <= (ja || 0)) frase.textContent = f[1];
+      else relogios.push(setTimeout(function () { frase.textContent = f[1]; }, (f[0] - (ja || 0)) * 1000));
     });
     return function () { relogios.forEach(clearTimeout); };
   }
@@ -89,21 +219,24 @@
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.
   var espera = $('#carregando'), pararFrases = null;
-  function esperando(sim) {
+  function esperando(sim, ja) {
     var lista = $('#lista'), frase = $('.espera span', espera);
     if (pararFrases) pararFrases();
     pararFrases = null;
     espera.hidden = !sim;
     frase.textContent = '';
-    if (sim) pararFrases = contarFrases(frase, $('[data-frases]', espera));
+    if (sim) pararFrases = contarFrases(frase, $('[data-frases]', espera), ja);
     if (lista) { lista.hidden = sim; lista.setAttribute('aria-busy', sim ? 'true' : 'false'); }
   }
   // Pede a busca por até 20 s. Aos 12 s sai um segundo pedido, só pelas palavras, sem largar o completo: a resposta dele fica guardada e entra aos
   // 20 s se a completa não vier. O pedido que cai é refeito a cada 2 s, e a cada meio segundo depois dos 17 s, até os 20 s. `pronto` recebe a
-  // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima.
+  // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima. A busca que
+  // começou no clique e não acabou conta o tempo desde o clique (data-ja-esperou).
   var encerrarBusca = null;
   function pedirBusca(form, marca, pronto, nada) {
-    var inicio = Date.now(), controle = new AbortController(), guardada = null, acabou = false;
+    var ja = Number(form.getAttribute('data-ja-esperou')) || 0;
+    var inicio = Date.now() - ja * 1000, controle = new AbortController(), guardada = null, acabou = false;
+    form.removeAttribute('data-ja-esperou');
     if (encerrarBusca) encerrarBusca();
     function encerrar() {
       acabou = true;
@@ -133,9 +266,9 @@
         if (soPalavras) guardada = pagina; else mostrar(pagina);
       }).catch(function () { if (!acabou) setTimeout(function () { pedir(soPalavras); }, Date.now() - inicio < 17000 ? 2000 : 500); });
     }
-    var segundo = setTimeout(function () { pedir(true); }, 12000), corte = setTimeout(function () { mostrar(guardada); }, 20000);
+    var segundo = setTimeout(function () { pedir(true); }, 12000 - ja * 1000), corte = setTimeout(function () { mostrar(guardada); }, 20000 - ja * 1000);
     encerrarBusca = encerrar;
-    esperando(true);
+    esperando(true, ja);
     pedir(false);
   }
   // O aviso de que a selecionada não tem o documento só vale enquanto ela é a marcada.
@@ -168,6 +301,47 @@
       });
     });
   }
+
+  // O clique em Compras parecidas, na página dos processos: a frase da espera entra no lugar da tabela na mesma hora, e o endereço pedido já traz a
+  // lista (lista=1), num pedido só. Abrir em outra aba segue pelo endereço comum. A tabela volta quando a pessoa volta para cá, ou se a página não vier.
+  var molde = $('#molde-compras-parecidas'), principal = $('#conteudo');
+  if (molde && principal) document.addEventListener('click', function (e) {
+    var link = e.target.closest('a[href*="/compras-parecidas?"]');
+    if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    var guardado = document.createDocumentFragment(), rolagem = window.scrollY;
+    while (principal.firstChild) guardado.appendChild(principal.firstChild);
+    principal.appendChild(molde.content.cloneNode(true));
+    var bloco = $('.carregando', principal), parar = contarFrases($('.espera span', bloco), $('[data-frases]', bloco));
+    bloco.hidden = false;
+    window.scrollTo(0, 0);
+    principal.focus({ preventScroll: true });
+    function voltar() {
+      parar();
+      clearTimeout(desiste);
+      window.removeEventListener('pageshow', voltar);
+      principal.textContent = '';
+      principal.appendChild(guardado);
+      window.scrollTo(0, rolagem);
+    }
+    var desiste = setTimeout(voltar, 30000);
+    window.addEventListener('pageshow', voltar);
+    // o navegador desenha a espera antes de o pedido sair
+    requestAnimationFrame(function () { setTimeout(function () { location.assign(link.href + '&lista=1'); }, 0); });
+  });
+  // O endereço da página fica sem o lista=1: recarregar, guardar ou mandar o endereço abre a página na hora, com a espera.
+  if (location.search.indexOf('&lista=1') > 0) history.replaceState(null, '', location.href.replace('&lista=1', ''));
+
+  // O caminho do site até o sistema fecha depois de uns 20 segundos sem pedido, e abrir outra vez custa 0,4 s ao pedido seguinte. Quem volta a mexer na
+  // página já o abre, com um pedido leve, antes de clicar.
+  var logo = $('a.logo'), ultimoPedido = Date.now();
+  if (logo) ['pointermove', 'pointerdown', 'keydown'].forEach(function (gesto) {
+    document.addEventListener(gesto, function () {
+      if (Date.now() - ultimoPedido < 20000) return;
+      ultimoPedido = Date.now();
+      fetch(logo.href + 'no-ar', { credentials: 'same-origin', cache: 'no-store' }).catch(function () {});
+    }, { passive: true });
+  });
 
   // Fornecedores: ao abrir uma empresa, os contratos dela em outros órgãos são buscados uma vez e entram abaixo dos da prefeitura. O pedido que
   // cai é refeito a cada 2 s, por até 20 s. Se nada volta, fica o botão, que leva à página da empresa.

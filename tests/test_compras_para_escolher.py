@@ -448,6 +448,61 @@ def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site
     assert recusa["statusCode"] == 200 and "e não só com números" in recusa["body"] and recusa["body"].startswith('<div id="lista">')
 
 
+def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, processo, monkeypatch, capsys):
+    """Com lista=1, que o tela.js põe no clique, a página é a mesma que sairia em dois pedidos."""
+    site.juiz(compras["leite"])
+    ordem, vetor, cascata = [], tela.vetor_do_pedido, site.fonte.cascata
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: ordem.append(f"vetor de {objeto}") or vetor(objeto))
+    monkeypatch.setattr(site.fonte, "cascata", lambda usuario: ordem.append("cascata") or cascata(usuario))
+    r = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")
+    assert ordem == ["vetor de aquisição de café", "cascata"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
+    assert r["statusCode"] == 200 and "data-lista" not in r["body"] and _marcada(r["body"]) == [compras["leite"]] and len(_mostradas(r["body"])) == 3
+    assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
+    assert r["body"] == site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "Seguir sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
+    escolhida = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")      # quem já respondeu vê a resposta, sem busca
+    assert "segue sem compra de modelo" in escolhida["body"] and _mostradas(escolhida["body"]) == []
+
+
+@pytest.mark.parametrize("como", ["cai", "demora", "erro_de_codigo", "so_numeros"])
+def test_no_clique_a_busca_que_falha_ou_demora_nao_segura_a_pagina(con, compras, site, processo, monkeypatch, capsys, como):
+    """A página abre com a espera, como a de sempre, e diz ao tela.js quanto a pessoa já esperou."""
+    site.juiz(compras["leite"])
+    solta, listar = threading.Event(), site.fonte.tres_compras
+
+    def busca(*a, **k):
+        if como == "demora":
+            solta.wait(20)
+        raise {"cai": tela.FonteIndisponivel("tempo esgotado"), "erro_de_codigo": KeyError("escolha")}.get(como, TimeoutError())
+    if como == "so_numeros":
+        with db.escrever(con):
+            con.execute("UPDATE processo SET titulo = '123 456' WHERE id = %s", (processo,))
+    else:
+        monkeypatch.setattr(site.fonte, "tres_compras", busca)
+    monkeypatch.setattr(pagina, "PRAZO_DO_CLIQUE_S", 0.3 if como == "demora" else 5.0)
+    inicio = time.monotonic()
+    try:
+        r = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")
+    finally:
+        levou = time.monotonic() - inicio
+        solta.set()
+    ja = re.search(r'data-lista data-ja-esperou="([\d.]+)"', r["body"])
+    assert r["statusCode"] == 200 and levou < 2 and ja and float(ja[1]) >= (0.3 if como == "demora" else 0) and _mostradas(r["body"]) == []
+    assert "compras parecidas no clique:" in capsys.readouterr().err and "br-message danger" not in r["body"] and "Seguir sem modelo" in r["body"]
+    monkeypatch.setattr(site.fonte, "tres_compras", listar)
+    pedaco = site.enviar(r["body"], acao="buscar", qual=-1, pedaco="1")["body"]      # o pedido que o tela.js faz a seguir
+    assert "e não só com números" in pedaco if como == "so_numeros" else _marcada(pedaco) == [compras["leite"]]
+
+
+def test_a_pagina_dos_processos_leva_a_espera_para_o_clique_e_o_endereco_comum(site, processo):
+    corpo = consultar(site.fonte, "/processos", "", site.sessao)["body"]
+    molde = re.search(r'<template id="molde-compras-parecidas">(.*?)</template>', corpo, re.S)[1]
+    assert "<h1>Compras parecidas</h1>" in molde and pagina.CARREGANDO in molde and corpo.count("<template") == 1
+    assert f'/compras-parecidas?processo={processo}"' in corpo and "lista=1" not in corpo      # sem JavaScript, ou em outra aba, a página abre com a espera
+    outra = site.entrar("educacao")
+    assert "<template" not in consultar(outra.fonte, "/processos", "", outra.sessao)["body"]      # sem processo não há onde clicar
+
+
 def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, processo, monkeypatch):
     solta = threading.Event()
     monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})

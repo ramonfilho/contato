@@ -20,6 +20,7 @@ ROLLBACK, e devolve o que viu em cada passo.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import secrets
 from decimal import Decimal, InvalidOperation
 from collections.abc import Callable
@@ -177,7 +178,7 @@ TAMANHO_DO_TEXTO_DO_PEDIDO = 500
 
 def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
     """Os itens do pedido já conferidos no formato: de 1 a 50, cada um com tipo, código, quantidade maior que zero e o texto livre que a
-    secretaria escreveu, sem repetir item. O tipo e o código são os do item em que o texto foi encaixado (ou que a pessoa trocou depois)."""
+    secretaria escreveu. O mesmo item pode vir em mais de uma linha (migração 0048). O tipo e o código são os do item em que o texto foi encaixado (ou que a pessoa trocou depois)."""
     if not isinstance(itens, list) or not 1 <= len(itens) <= MAXIMO_DE_ITENS_DO_PEDIDO:
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
     saida: list[tuple[str, int, Decimal, str]] = []
@@ -196,8 +197,6 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
             raise ProcessoInvalido("a quantidade tem de ser um numero") from None
         if not quantidade.is_finite() or not 0 < quantidade < QUANTIDADE_MAXIMA or quantidade != quantidade.quantize(Decimal("0.001")):
             raise ProcessoInvalido("a quantidade tem de ser maior que zero, com no maximo 3 casas decimais")
-        if any(t == tipo and c == codigo for t, c, _, _ in saida):
-            raise ProcessoInvalido("o mesmo item aparece duas vezes no pedido")
         saida.append((tipo, codigo, quantidade, texto.strip()))
     return saida
 
@@ -210,12 +209,14 @@ def _titulo_do_pedido(linhas: list[tuple[str, int, str, Decimal, str]]) -> str:
     return texto[:TAMANHO_DO_TITULO]
 
 
-def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: Any) -> dict[str, Any]:
+def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: Any, pagina: str = "") -> dict[str, Any]:
     """O pedido da secretaria pelo catálogo (item 2.1 do fluxo): abre o processo na etapa do pedido, no sistema SISTEMA_DO_PEDIDO, e
     guarda cada item com a quantidade, tudo numa transação só em nome do usuário. A secretaria abre o dela e o setor central abre por
     qualquer uma, pela mesma regra de processo.abrir (a do outro responde igual ao que não existe). Cada item traz o texto livre da
     secretaria, a quantidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
-    catálogo federal. A referência é gerada (PED, o ano e seis caracteres sorteados), porque o servidor não a digita."""
+    catálogo federal. A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
+    `pagina` é o número da página aberta no navegador. O segundo clique dela com o mesmo pedido devolve o processo que o primeiro gravou: os seis
+    caracteres saem da página e do pedido, e a trava de db.escrever faz o segundo esperar o primeiro. Outra página, ou outro pedido, abre outro."""
     conferidos = _itens_do_pedido(itens)
     achados = {(l["tipo"], l["codigo"]): l for l in con.execute(
         "SELECT tipo, codigo, descricao, situacao, fora_do_arquivo_em FROM item_do_catalogo_federal "
@@ -229,12 +230,25 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
         if achado["situacao"] != "ativo" or achado["fora_do_arquivo_em"] is not None:
             raise ProcessoInvalido(f"o item {codigo} ({tipo}) nao esta ativo no catalogo")
         linhas.append((tipo, codigo, achado["descricao"], quantidade, texto))
-    referencia = f"PED-{db.agora_iso()[:4]}-{secrets.token_hex(3).upper()}"
+    conteudo = [(tipo, codigo, texto, quantidade) for tipo, codigo, _, quantidade, texto in linhas]
+    assinatura = hashlib.sha256(repr((usuario_id, pagina, conteudo)).encode()).hexdigest() if pagina else secrets.token_hex(3)
+    referencia = f"PED-{db.agora_iso()[:4]}-{assinatura[:6].upper()}"
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        antes = a.execute("SELECT p.id FROM processo p JOIN sistema si ON si.id = p.sistema_id JOIN secretaria se ON se.id = p.secretaria_id "
+                          "WHERE si.slug = %s AND se.slug = %s AND p.referencia = %s", (SISTEMA_DO_PEDIDO, secretaria, referencia)).fetchone()
+        if antes is not None:
+            gravado = [(l["tipo"], l["codigo"], l["texto"], l["quantidade"]) for l in a.execute(
+                "SELECT tipo, codigo, texto, quantidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (antes["id"],)).fetchall()]
+            if gravado == conteudo:
+                return {"id": antes["id"], "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
+            referencia = f"PED-{db.agora_iso()[:4]}-{secrets.token_hex(3).upper()}"      # os seis caracteres coincidiram com os de outro pedido
         novo = _abrir_em(a, sistema=SISTEMA_DO_PEDIDO, secretaria=secretaria, referencia=referencia, titulo=_titulo_do_pedido(linhas))
-        for tipo, codigo, descricao, quantidade, texto in linhas:
-            a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade) VALUES (%s, %s, %s, %s, %s, %s)",
-                      (novo, tipo, codigo, texto, descricao, quantidade))
+        try:
+            for tipo, codigo, descricao, quantidade, texto in linhas:
+                a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade) VALUES (%s, %s, %s, %s, %s, %s)",
+                          (novo, tipo, codigo, texto, descricao, quantidade))
+        except psycopg.errors.UniqueViolation:      # só no minuto entre o código novo e a migração 0048
+            raise ProcessoInvalido("o mesmo item aparece duas vezes no pedido") from None
     return {"id": novo, "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
 
 

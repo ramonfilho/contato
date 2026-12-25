@@ -54,6 +54,11 @@ class LimiteDoModelo(NuvemErro):
     (contato/vetor_de_sentido.py, preencher): com a cota em zero, cada chamada seguinte também falharia."""
 
 
+class ChamadaRecusada(NuvemErro):
+    """A AWS respondeu que a chamada não vale (sem permissão, função que não existe) ou a função terminou com erro. Repetir dá no mesmo. O tempo esgotado e o
+    excesso de chamadas não são isto."""
+
+
 def na_lambda(ambiente: dict[str, str] | None = None) -> bool:
     """True quando o código roda dentro de uma Lambda."""
     return bool((os.environ if ambiente is None else ambiente).get(VARIAVEL_LAMBDA))
@@ -275,25 +280,25 @@ def invocar(funcao: str, evento: dict, *, api: Any = None, leitura_s: float = TE
     return dados
 
 
-def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = TEMPO_LEITURA_S) -> list[Any]:
-    """A mesma chamada `quantas` vezes ao mesmo tempo, cada uma na própria conexão. As conexões abrem antes, os pedidos saem um atrás do outro sem
+def invocar_juntas(funcao: str, eventos: list[dict], leitura_s: float = TEMPO_LEITURA_S) -> list[Any]:
+    """Uma chamada por evento, todas ao mesmo tempo, cada uma na própria conexão. As conexões abrem antes, os pedidos saem um atrás do outro sem
     esperar resposta, e só depois as respostas são lidas. Só dentro de uma Lambda. Cada item é a resposta, ou o NuvemErro daquela chamada."""
     env = os.environ
     regiao = env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION")
     if not na_lambda() or not regiao or not all(env.get(v) for v in VARIAVEIS_DA_CHAVE) or not PADRAO_FUNCAO.match(funcao):
         raise NuvemErro("as chamadas juntas so saem de dentro de uma Lambda")
-    corpo, host = json.dumps(evento).encode("utf-8"), f"lambda.{regiao}.amazonaws.com"
-    caminho = f"/2015-03-31/functions/{funcao}/invocations"
+    host, caminho = f"lambda.{regiao}.amazonaws.com", f"/2015-03-31/functions/{funcao}/invocations"
     conexoes: list[http.client.HTTPSConnection] = []
     respostas: list[Any] = []
     try:
-        for _ in range(quantas):
+        for _ in eventos:
             con = http.client.HTTPSConnection(host, timeout=TEMPO_CONEXAO_S, context=_contexto_tls())
             conexoes.append(con)
             con.connect()
-        cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
-                       dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"})
-        for con in conexoes:
+        pedidos = [(corpo, _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
+                                    dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"}))
+                   for corpo in (json.dumps(evento).encode("utf-8") for evento in eventos)]
+        for con, (corpo, cab) in zip(conexoes, pedidos, strict=True):
             con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
         fim = time.monotonic() + leitura_s          # o prazo é um só para todas
         for con in conexoes:
@@ -302,7 +307,9 @@ def invocar_juntas(funcao: str, evento: dict, quantas: int, leitura_s: float = T
                 resposta = con.getresponse()
                 dados = resposta.read()
                 if resposta.status != 200 or resposta.getheader("x-amz-function-error"):
-                    raise NuvemErro(f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
+                    passageira = resposta.status == 429 or resposta.status >= 500
+                    raise (NuvemErro if passageira else ChamadaRecusada)(
+                        f"invocacao de {funcao} falhou: HTTP {resposta.status}: {para_o_log(repr(dados[:2000]))[:200]}")
                 respostas.append(json.loads(dados))
             except NuvemErro as erro:
                 respostas.append(erro)

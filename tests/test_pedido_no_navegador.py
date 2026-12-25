@@ -1,0 +1,315 @@
+"""O Novo pedido num navegador de verdade, sem janela: cada linha é consultada sozinha enquanto a pessoa escreve a seguinte (24/12/2026).
+
+Entrada: a tela sobre o banco de teste e o Chromium do Playwright. Nada sai para a rede: cada pedido do navegador é respondido aqui, pela própria tela.
+O que acontece: o teste segura ou derruba a consulta de uma linha, e lê o que a página mostra e o que ficou gravado.
+Saída: a linha lenta não segura as outras, no máximo CONSULTAS_JUNTAS_DO_PEDIDO saem juntas, e nenhum pedido abre com item que a pessoa não viu.
+Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pulado."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from urllib.parse import parse_qs
+
+import pytest
+
+from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
+from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
+from tests.test_telas_sem_corte_no_navegador import CHAVE, Telas, con  # noqa: F401 - as fixtures das telas
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+
+class Pedido(Telas):
+    """`regra(q)` diz o que fazer com a consulta de cada linha: "responde", "segura" (fica em `presas`) ou "cai" (503)."""
+
+    def __init__(self, navegador, con):  # noqa: F811
+        super().__init__(navegador, con, "saude", (1366, 768))
+        self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+        self.abrir("/pedido")
+
+    def _responder(self, rota):
+        campos = {k: v[0] for k, v in parse_qs(rota.request.post_data or "").items()}
+        if campos.get("acao") != "linha":
+            if campos and rota.request.method == "POST":
+                self.enviado = campos
+            return super()._responder(rota)
+        self.consultas.append(campos["q"])
+        self.juntas += 1
+        self.mais_juntas = max(self.mais_juntas, self.juntas)
+        destino = self.regra(campos["q"])
+        if destino == "segura":
+            self.presas.append(rota)
+            return
+        self.juntas -= 1
+        if destino == "cai":
+            rota.fulfill(status=503, body="")
+        else:
+            super()._responder(rota)
+
+    def soltar(self):
+        self.juntas -= 1
+        super()._responder(self.presas.pop(0))
+
+    def escrever(self, n, texto, quantidade="2"):
+        self.pg.fill(f"#t_{n}", texto)
+        self.pg.fill(f"#n_{n}", quantidade)
+
+    def item(self, n):
+        return self.pg.locator(f"select#i_{n}")
+
+
+@pytest.fixture
+def tela_do_pedido(navegador, con):  # noqa: F811
+    t = Pedido(navegador, con)
+    yield t
+    assert t.erros == []
+
+
+def _gravados(con):  # noqa: F811
+    return [(l["codigo"], l["texto"]) for l in con.execute("SELECT codigo, texto FROM item_do_pedido ORDER BY id").fetchall()]
+
+
+def test_a_linha_lenta_nao_segura_as_outras_e_cada_uma_e_consultada_uma_vez(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.regra = lambda q: "segura" if "lenta" in q else "responde"
+    for n, texto in enumerate(("bola lenta", "bola futsal", "bola de futsal azul", "bola 4"), 1):
+        t.escrever(n, texto)
+    for n in (2, 3, 4):
+        playwright.expect(t.item(n)).to_have_value("material:1")
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.ESPERA_DA_LINHA}")
+    t.soltar()
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    assert sorted(t.consultas) == ["bola 4", "bola de futsal azul", "bola futsal", "bola lenta"]
+    t.pg.click("button.primary[value=abrir]")                                                  # quatro linhas com o mesmo código
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [c for c, _ in _gravados(con)] == [1] * 4
+
+
+def test_saem_no_maximo_duas_consultas_ao_mesmo_tempo(tela_do_pedido):
+    t = tela_do_pedido
+    t.regra = lambda q: "segura"
+    for n in range(1, 6):
+        t.escrever(n, f"bola {n}")
+    t.pg.wait_for_timeout(200)
+    assert len(t.presas) == visual.CONSULTAS_JUNTAS_DO_PEDIDO == 2
+    t.regra = lambda q: "responde"
+    t.soltar(), t.soltar()
+    for n in range(1, 6):
+        playwright.expect(t.item(n)).to_be_visible()
+    assert t.mais_juntas == 2
+
+
+def test_abrir_antes_de_a_ultima_linha_responder_espera_mostra_o_item_e_nao_grava(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "bola futsal")
+    t.regra = lambda q: "segura"
+    t.pg.fill("#n_2", "3")
+    t.pg.fill("#t_2", "filtro desidratador")
+    t.pg.click("button.primary[value=abrir]")                                                  # o clique tira o foco do campo, e a consulta acabou de sair
+    estado = t.pg.locator("[data-estado]")
+    playwright.expect(estado).to_have_text(visual.ESPERA_DO_PEDIDO)
+    t.soltar()
+    playwright.expect(t.item(2)).to_have_value("material:2")
+    playwright.expect(estado).to_have_text(visual.CONFIRA_O_PEDIDO)
+    t.pg.click("button.primary[value=abrir]")                                        # o clique repetido, com o item recém-chegado, não conta
+    assert _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "bola futsal"), (2, "filtro desidratador")]
+
+
+def test_a_linha_que_falha_e_refeita_e_o_servidor_mostra_o_item_dela_antes_de_gravar(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.regra = lambda q: "cai" if "filtro" in q else "responde"
+    t.escrever(1, "filtro desidratador")
+    t.escrever(2, "bola futsal")
+    playwright.expect(t.item(2)).to_be_visible()
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
+    assert t.consultas.count("filtro desidratador") == 3
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.get_by_text("A linha 1 mudou de item, e nada foi gravado ainda.")).to_be_visible()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    assert _gravados(con) == [] and t.pg.locator(".br-message.danger").count() == 0
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(2, "filtro desidratador"), (1, "bola futsal")]
+
+
+def test_o_texto_mudado_no_meio_da_consulta_vale_o_ultimo_e_a_troca_consulta_so_a_linha(tela_do_pedido):
+    t = tela_do_pedido
+    t.regra = lambda q: "segura" if q == "bola futsal" else "responde"
+    t.escrever(1, "bola futsal")
+    t.pg.fill("#t_1", "filtro desidratador")
+    t.pg.press("#t_1", "Tab")
+    t.soltar()
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.pg.fill("#b_1", "bola 4")
+    t.pg.press("#b_1", "Tab")
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    assert t.consultas == ["bola futsal", "filtro desidratador", "bola 4"]
+    t.pg.fill("#b_1", "")
+    t.pg.fill("#t_1", "")
+    t.pg.press("#t_1", "Tab")
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text("")
+
+
+def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.pg.fill("#t_1", "bola futsal")
+    t.pg.press("#t_1", "Enter")
+    assert t.pg.evaluate("document.activeElement.id") == "n_1"
+    t.pg.fill("#n_1", "2")
+    playwright.expect(t.item(1)).to_be_visible()
+    t.pg.press("#n_1", "Enter")
+    t.pg.press("#b_1", "Enter")
+    assert t.pg.evaluate("document.activeElement.id") == "t_2" and _gravados(con) == [] and not hasattr(t, "enviado")
+
+
+def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_caracteres(tela_do_pedido, con):  # noqa: F811
+    """Todos os códigos do Unicode, pelas duas expressões que estão no tela.js e pelas do servidor. Depois, a marca colada, com clique de verdade."""
+    t = tela_do_pedido
+    codigo = (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8")
+    for nome, do_servidor in (("INVISIVEIS", tela.INVISIVEIS), ("ESPACOS", tela.ESPACOS)):
+        js, marcas = re.search(rf"var {nome} = (/.+/)g(u?);", codigo).groups()
+        da_pagina = set(t.pg.evaluate(f"""() => {{ const r = {js}{marcas}, a = []; for (let i = 0; i < 0x110000; i++)
+            if ((i < 0xD800 || i > 0xDFFF) && r.test(String.fromCodePoint(i))) a.push(i); return a; }}"""))
+        assert da_pagina == {i for i in range(0x110000) if do_servidor.fullmatch(chr(i))} and da_pagina
+    for n, (letra, texto) in enumerate([("t", "\ufeffbola futsal"), ("t", "bola\ufefffutsal"), ("b", "bola futsal\ufeff"), ("b", "bola\x85futsal")], 1):
+        if letra == "b":
+            t.pg.fill(f"#t_{n}", "bola")
+        t.pg.evaluate("([id, texto]) => { const c = document.getElementById(id); c.focus(); c.value = texto; c.dispatchEvent(new Event('change', {bubbles: true})); }",
+                      [f"{letra}_{n}", texto])
+        t.pg.evaluate("([id, texto]) => { document.getElementById(id).value = texto; }", [f"n_{n}", ("\ufeff16", "16\u200b", "1\u00a0000", "\u202a16\u200e")[n - 1]])
+        playwright.expect(t.item(n)).to_be_visible()
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido ORDER BY id").fetchall()] == [16, 16, 1000, 16]
+    assert len(_gravados(con)) == 4 and set(t.consultas) == {"bola futsal", "bola"}
+
+
+def test_a_linha_que_espera_para_refazer_solta_a_vaga_e_volta_quando_a_internet_volta(tela_do_pedido):
+    t = tela_do_pedido
+    t.regra = lambda q: "cai" if "ruim" in q else "responde"
+    t.escrever(1, "bola ruim 1")
+    t.escrever(2, "bola ruim 2")
+    t.escrever(3, "bola futsal")
+    playwright.expect(t.item(3)).to_be_visible(timeout=900)                           # as duas ruins ainda estão no intervalo de 1 s
+    for n in (1, 2):
+        playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item]")).to_have_text(f"Linha {n}: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
+    t.regra = lambda q: "responde"
+    t.pg.evaluate("window.dispatchEvent(new Event('online'))")
+    for n in (1, 2):
+        playwright.expect(t.item(n)).to_be_visible()
+
+
+def test_o_primeiro_clique_depois_da_troca_vale_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "filtro desidratador")                                             # o item comprido, que faz a linha alta
+    playwright.expect(t.item(1)).to_be_visible()
+    t.pg.fill("#b_1", "bola 4")
+    lugar = "() => document.querySelector('button.primary[value=abrir]').getBoundingClientRect().top + scrollY"
+    antes = t.pg.evaluate(lugar)
+    t.regra = lambda q: "segura"
+    t.pg.press("#b_1", "Tab")
+    assert t.pg.evaluate(lugar) == antes          # o botão não foge do clique
+    t.soltar()
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.regra = lambda q: "responde"
+    t.pg.fill("#t_1", "filtro novo")
+    t.pg.press("#t_1", "Tab")
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    assert t.pg.input_value("#b_1") == "" and t.consultas[-1] == "filtro novo"
+
+
+SEM_TINTA = """(codigos) => {
+  const lado = 40, colunas = 100, c = document.createElement('canvas');
+  c.width = lado * colunas; c.height = lado * Math.ceil(codigos.length / colunas);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.font = '20px sans-serif'; x.textBaseline = 'middle';
+  codigos.forEach((k, i) => { const a = (i % colunas) * lado, b = Math.floor(i / colunas) * lado;
+    x.save(); x.beginPath(); x.rect(a, b, lado, lado); x.clip(); x.fillText(String.fromCodePoint(k), a + 12, b + lado / 2); x.restore(); });
+  const pontos = x.getImageData(0, 0, c.width, c.height).data, tinta = new Uint8Array(codigos.length);
+  for (let p = 3; p < pontos.length; p += 4) if (pontos[p]) { const q = (p - 3) / 4;
+    tinta[Math.floor(Math.floor(q / c.width) / lado) * colunas + Math.floor((q % c.width) / lado)] = 1; }
+  return codigos.filter((_, i) => !tinta[i]); }"""
+
+
+def test_todo_caractere_que_nao_deixa_tinta_na_tela_e_limpo(tela_do_pedido, con):  # noqa: F811
+    """O navegador desenha cada caractere que existe, um por um. O que não pinta nenhum ponto tem de sair na limpeza, sem lista escrita à mão."""
+    t = tela_do_pedido
+    codigos = [i for i in range(0x110000) if unicodedata.category(chr(i)) not in ("Cs", "Co", "Cn")]
+    sem_tinta = [k for i in range(0, len(codigos), 5000) for k in t.pg.evaluate(SEM_TINTA, codigos[i:i + 5000])]
+    assert len(sem_tinta) > 300 and {0x2800, 0xFFFC, 0x200B, 0xFEFF, 0xA0} <= set(sem_tinta) and ord("1") not in sem_tinta
+    assert [hex(k) for k in sem_tinta if tela.limpo(f"16{chr(k)}") != "16"] == []
+    for n, marca in enumerate("\u2800\ufffc", 1):
+        t.escrever(n, "bola futsal", f"16{marca}")
+        playwright.expect(t.item(n)).to_be_visible()
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido").fetchall()] == [16, 16]
+
+
+def test_o_email_com_marca_invisivel_passa_do_navegador_na_entrada_e_no_cadastro(navegador, con):  # noqa: F811
+    t = Telas(navegador, con, "central", (1366, 768))
+    cookie, t.cookie = t.cookie, ""
+    for marca in "\ufeff\u200b\u00a0\u202a\u2800\ufffc":
+        t.abrir("/entrar")
+        t.pg.fill("#email", f"{marca}central@teste.invalid{marca}")
+        t.pg.fill("#senha", CHAVE)
+        t.pg.click("button[type=submit]")
+        playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    t.cookie = cookie
+    t.abrir("/usuarios")
+    for campo, valor in (("u-nome", "Novo"), ("u-email", "\ufeffnovo@teste.invalid\ufffc"), ("u-senha", CHAVE), ("u-senha2", CHAVE)):
+        t.pg.fill(f"#{campo}", valor)
+    t.pg.select_option("#u-secretaria", "saude")
+    t.pg.click("text=Cadastrar usuário")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert con.execute("SELECT count(*) AS n FROM usuario WHERE email = 'novo@teste.invalid'").fetchone()["n"] == 1
+
+
+@pytest.mark.parametrize("largura", [390, 320])
+def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, largura):
+    t = tela_do_pedido
+    t.pg.set_viewport_size({"width": largura, "height": 844})
+    sobra = """() => { const c = document.querySelector("tr[data-linha='1'] [data-item]"), p = c.querySelector('p'), d = document.createRange();
+        d.selectNodeContents(p); return d.getBoundingClientRect().bottom - c.getBoundingClientRect().bottom; }"""
+    botao = "() => document.querySelector('button.primary[value=abrir]').getBoundingClientRect().top + scrollY"
+    t.regra = lambda q: "segura"
+    t.escrever(1, "filtro desidratador")
+    assert t.pg.evaluate(sobra) <= 0
+    t.soltar()
+    playwright.expect(t.item(1)).to_be_visible()
+    antes = t.pg.evaluate(botao)
+    t.regra = lambda q: "cai"
+    t.pg.fill("#b_1", "bola 4")
+    t.pg.press("#b_1", "Tab")
+    assert t.pg.evaluate(botao) == antes and t.pg.evaluate(sobra) <= 0
+    playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
+    assert t.pg.evaluate(sobra) <= 0
+
+
+def test_o_enter_na_lista_do_item_nao_envia_a_pagina(tela_do_pedido):
+    t = tela_do_pedido
+    t.escrever(1, "bola futsal")
+    playwright.expect(t.item(1)).to_be_visible()
+    t.item(1).focus()
+    t.pg.keyboard.press("Enter")
+    assert t.pg.evaluate("document.activeElement.id") == "b_1" and not hasattr(t, "enviado")
+
+
+@pytest.mark.parametrize("quantas", [16, 50])
+def test_com_o_teto_maior_todas_as_linhas_sao_consultadas_e_gravadas(navegador, con, monkeypatch, quantas):  # noqa: F811
+    monkeypatch.setattr(visual, "LINHAS_DO_PEDIDO", quantas)
+    t = Pedido(navegador, con)
+    for n in range(1, quantas + 1):
+        t.escrever(n, f"bola futsal {n}")
+    for n in range(1, quantas + 1):
+        playwright.expect(t.item(n)).to_be_visible()
+    assert (len(t.consultas), t.cortes()) == (quantas, []) and t.mais_juntas <= 2
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [texto for _, texto in _gravados(con)] == [f"bola futsal {n}" for n in range(1, quantas + 1)] and t.erros == []
