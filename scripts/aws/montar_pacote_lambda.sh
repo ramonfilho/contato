@@ -19,7 +19,8 @@
 #
 # O handler de cada Lambda: contato.lambdas.banco.handler e contato.lambdas.porta.handler. No pacote da instância compras
 # (o piloto de compras, 18/12/2026) as funções são contato.lambdas.compras_banco.handler e
-# contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/. No pacote "tela" (a tela do piloto
+# contato.lambdas.compras_migracao.handler, e o TOML dela é o único que entra em instancias/. Ele leva também contato/agendados.json, a lista dos
+# programas agendados que scripts/aws/lista_dos_agendados.py tira da declaração da nuvem nesta hora (24/12/2026). No pacote "tela" (a tela do piloto
 # de compras) a função é só uma, contato.tela_do_piloto.handler. Ele não tem TOML (a tela não abre o banco, só chama
 # a função do banco do piloto) e leva as folhas, o script, a fonte e os logos de contato/tela_estatica/ junto do pacote contato/.
 # No pacote "edital" (23/12/2026) a função é só uma, contato.entrega_do_edital_de_fora.handler, que entrega ao redator o edital de outro
@@ -82,6 +83,7 @@ echo "montagem em $MONTAGEM" >&2
 import json
 import os
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -113,6 +115,10 @@ if not sem_toml:
 da_venda = ["instancias/produtos.toml"] if instancia == "venda" else []
 for nome in da_venda:
     shutil.copy2(raiz / nome, montagem / nome)
+# A lista que a conferência diária dos programas agendados lê (contato/agendados.py). O relógio que ela não souber ler para a montagem.
+if instancia == "compras":
+    with (pacote / "agendados.json").open("wb") as lista:
+        subprocess.run([sys.executable, str(raiz / "scripts" / "aws" / "lista_dos_agendados.py")], stdout=lista, check=True)
 
 arquivos = sorted(
     p for p in montagem.rglob("*")
@@ -138,6 +144,7 @@ obrigatorios = [
     "contato/precos_modelo.json",
     f"instancias/{instancia}.toml",
     *da_venda,
+    *(["contato/agendados.json"] if instancia == "compras" else []),
     "contato/marca.py",
     "psycopg/__init__.py",
     "pdfminer/__init__.py",

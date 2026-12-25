@@ -212,6 +212,7 @@ def gravar(con: db.Conexao, campos: Mapping[str, Any]) -> str:
 TEMPO_MAXIMO_S = {
     "carga-mapa-laco-pncp": 600,
     "carga-mapa-reserva-pncp": 900,
+    "carga-mapa-reserva-pncp hoje": 900,  # as chamadas da tarde e da noite, que leem o dia de hoje
     "carga-mapa-historico-contratos": 900,
     "carga-mapa-leitor-pregao-concorrencia-inexigibilidade": 900,
     "carga-mapa-leitor-lento-contratos": 900,
@@ -220,7 +221,8 @@ TEMPO_MAXIMO_S = {
     "carga-mapa-compras-copia": 600,
     "carga-mapa-compras-catalogo": 900,
     "carga-mapa-compras-leitor pagamentos.ler": 900,
-    "carga-mapa-compras-leitor plano.rotina": 900,
+    "carga-mapa-compras-leitor plano.rotina mensal": 900,
+    "carga-mapa-compras-leitor plano.rotina anual": 900,
     "carga-mapa-compras-leitor plano.ler": 900,
     "carga-mapa-compras-leitor plano.secretarias": 900,
     "carga-mapa-compras-leitor compras.documentos": 900,
@@ -230,6 +232,8 @@ TEMPO_MAXIMO_S = {
     "carga_fonte_fechada": 3 * 3600,      # teto_fontes_fechadas_horas
     "carga_fontes": 6 * 3600,             # teto_receita_horas, o maior dos fluxos que a chamam
     "carga_cidades_dos_consorcios": 6 * 3600,  # roda dentro da carga da Receita
+    "varredura_receita": 6 * 3600,        # teto_receita_horas: a varredura inteira, do download à última carga (carga_mapa/fontes.py)
+    "varredura_tse": 3600,                # teto_tse_horas
 }
 PROGRAMAS = frozenset(TEMPO_MAXIMO_S)
 TAMANHO_MAXIMO_ERRO_DA_RODADA = 8000  # as até 50 chaves que faltaram em cada lista da cópia cabem inteiras

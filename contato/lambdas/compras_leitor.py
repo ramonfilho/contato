@@ -32,9 +32,12 @@ NOME_DA_TRAVA = "leitor"
 
 
 def _programa(evento: object) -> str | None:
-    """O nome da rodada leva a operação, porque três relógios chamam esta função. Operação que não existe não vira rodada."""
+    """O nome da rodada leva a operação, porque três relógios chamam esta função, e na rotina do plano leva também o modo, porque dois deles a
+    chamam. Operação que não existe não vira rodada."""
     op = evento.get("op") if isinstance(evento, dict) else None
-    return f"carga-mapa-compras-leitor {op}" if op in compras_leitor.OPERACOES else None
+    if op not in compras_leitor.OPERACOES:
+        return None
+    return f"carga-mapa-compras-leitor {op}" + (f" {evento.get('modo', 'mensal')}" if op == "plano.rotina" else "")
 
 
 def _linhas(resposta: dict) -> tuple[int | None, int | None]:
