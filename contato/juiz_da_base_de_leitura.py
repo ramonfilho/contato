@@ -117,7 +117,8 @@ def escolha(resposta: str, candidatas: list[dict[str, Any]]) -> dict[str, Any] |
 
 
 def _linha(resposta: str, nome: str) -> str:
-    achado = re.search(rf"^\W*{nome}\W+(.*)$", resposta, re.IGNORECASE | re.MULTILINE)
+    """O que o modelo escreveu na linha desse nome. A linha vazia sai vazia, e não com o texto da de baixo."""
+    achado = re.search(rf"^\W*{nome}[^\w\n]+(.*)$", resposta, re.IGNORECASE | re.MULTILINE)
     return achado[1].strip().lower() if achado else ""
 
 

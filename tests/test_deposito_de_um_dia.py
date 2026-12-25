@@ -72,7 +72,7 @@ def adiantar(deposito, portal, chaves=CHAVES, **mais):
 def test_guarda_le_e_nao_usa_o_que_passou_de_um_dia(s3, deposito):
     assert deposito.ler(CHAVES[0], "edital") is None
     assert deposito.guardar(CHAVES[0], "edital", {"texto": "çã"}) is True
-    assert deposito.ler(CHAVES[0], "edital") == {"texto": "çã"} and deposito.ler(CHAVES[0], "termo_de_referencia") is None
+    assert deposito.ler(CHAVES[0], "edital") == {"texto": "çã", "jeito": dep.JEITO_DE_PROCURAR} and deposito.ler(CHAVES[0], "termo_de_referencia") is None
     [nome] = s3.guardados
     assert nome == "textos_de_fora/edital/18457226000181-1-000001-2026.json"
     s3.envelhece(nome, dep.VALIDADE_S + 1)
@@ -187,3 +187,61 @@ def test_a_nuvem_apaga_a_pasta_em_um_dia_e_nao_repete_a_preparacao():
     funcao = (RAIZ / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
     assert "maximum_retry_attempts       = 0" in funcao and "maximum_event_age_in_seconds = 60" in funcao
     assert f"timeout       = {dep.VALIDADE_DA_VEZ_S} " in funcao
+
+
+def test_o_nao_tem_de_um_jeito_antigo_de_procurar_nao_vale_mais(s3, deposito):
+    """Até 24/12/2026 a leitura não via o termo de dentro do edital, e guardou "não tem" de compras que têm. O "tem" daquele jeito continua valendo."""
+    import json
+    agora = dt.datetime.now(dt.UTC)
+    for chave, situacao in ((CHAVES[0], "sem_documento"), (CHAVES[1], "entregue")):
+        nome = chave.replace("/", "-") + ".json"
+        s3.guardados[f"{dep.VISTOS}termo_de_referencia/{nome}"] = (json.dumps({"tem_o_documento": situacao == "entregue"}).encode(), agora)
+        s3.guardados[f"{dep.PASTA}termo_de_referencia/{nome}"] = (json.dumps({"situacao": situacao}).encode(), agora)
+    assert deposito.vistos(CHAVES, "termo_de_referencia") == {CHAVES[1]: True}
+    assert deposito.ler(CHAVES[0], "termo_de_referencia") is None and deposito.ler(CHAVES[1], "termo_de_referencia") == {"situacao": "entregue"}
+    deposito.guardar(CHAVES[0], "termo_de_referencia", {"situacao": "sem_documento"})
+    assert deposito.vistos(CHAVES, "termo_de_referencia") == {CHAVES[0]: False, CHAVES[1]: True} and deposito.ler(CHAVES[0], "termo_de_referencia")["situacao"] == "sem_documento"
+
+
+RESERVA = [f"18457226000181-1-{n:06d}/2026" for n in (4, 5)]
+
+
+class PortalPorCompra(Portal):
+    """Só as compras de `com` têm o edital."""
+
+    def __init__(self, *com):
+        super().__init__([arquivo(1)], pdf(TEXTO))
+        self.com = com
+
+    def __call__(self, url, maximo):
+        numero = int(url.split("/compras/2026/")[1].split("/")[0])
+        codigo, corpo, grande = super().__call__(url, maximo)
+        return (codigo, corpo if numero in self.com else b"[]", grande) if url.endswith("/arquivos") else (codigo, corpo, grande)
+
+
+@pytest.mark.parametrize(("com", "feitas"), [
+    ((2, 4), {1: "sem_documento", 2: "entregue", 3: "sem_documento"}),                                              # uma das 3 tem: a reserva nem é aberta
+    ((4, 5), {1: "sem_documento", 2: "sem_documento", 3: "sem_documento", 4: "entregue"}),                          # nenhuma tem: para na primeira da reserva que tem
+    ((), {1: "sem_documento", 2: "sem_documento", 3: "sem_documento", 4: "sem_documento", 5: "sem_documento"})])
+def test_a_reserva_so_e_aberta_quando_nenhuma_das_tres_tem_o_documento(deposito, com, feitas):
+    r = adiantar(deposito, PortalPorCompra(*com), reserva=RESERVA)
+    assert r["situacao"] == "preparadas" and {int(k[17:23]): v for k, v in r["feitas"].items()} == feitas
+    # a página lê do depósito o que se soube de cada uma, e a que não foi aberta não aparece
+    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {k: v == "entregue" for k, v in r["feitas"].items()}}
+
+
+def test_o_que_ja_se_sabe_das_tres_decide_a_reserva_sem_novo_download(deposito):
+    adiantar(deposito, PortalPorCompra(2))
+    portal = PortalPorCompra(4)
+    assert set(adiantar(deposito, portal, reserva=RESERVA)["feitas"].values()) == {"ja_estava"} and portal.pedidos == []
+
+
+def test_a_pergunta_da_pagina_so_le_o_deposito_e_nao_enche_o_registro(s3, deposito, monkeypatch, capsys):
+    monkeypatch.setattr(entrega, "_deposito", lambda: deposito)
+    adiantar(deposito, PortalPorCompra(2))
+    r = entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES, "documento": "edital"})
+    assert r == {"ok": True, "op": entrega.OP_CONFERIDAS, "resultado": {"tem": {CHAVES[0]: False, CHAVES[1]: True, CHAVES[2]: False}}} and capsys.readouterr().err == ""
+    s3.fora = True
+    assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}}
+    monkeypatch.setattr(entrega, "_deposito", lambda: None)
+    assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}}

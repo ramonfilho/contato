@@ -270,13 +270,13 @@ VISTA_SEM_O_DOCUMENTO = 4
 
 def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: dict[str, bool]) -> int:
     """O lugar da compra na ordem: 0 é a que uma consulta anterior abriu, e 4 a que se sabe que não tem (Decisão 203, 23/12/2026).
-    Sem consulta anterior, no edital vale a forma: a licitação publica o edital, e a contratação direta quase nunca. No estudo técnico também (24/12/2026):
-    das compras conferidas, o estudo chegou em 5 de 21 pregões e em 1 de 18 dispensas. Só muda a ordem de quem pede licitação ou não disse a forma. Quem
-    pede dispensa ou credenciamento fica com a ordem da busca, para não perder as dele."""
+    Sem consulta anterior vale a forma, nos três documentos que o redator escreve. Das compras abertas em 24 e 25/12/2026, o pregão entregou o edital em 39 de
+    42, o termo em 20 de 27 e o estudo em 12 de 44, e a dispensa em 14 de 24, 15 de 31 e 3 de 24. Só muda a ordem de quem pede licitação ou não disse a forma.
+    Quem pede dispensa ou credenciamento fica com a ordem da busca, para não perder as dele."""
     visto = vistos.get(compra["chave"])
     if visto is not None:
         return 0 if visto else VISTA_SEM_O_DOCUMENTO
-    if documento not in (EDITAL, "estudo_tecnico") or (forma is not None and forma.removesuffix(REGISTRO_DE_PRECOS) not in LICITACAO):
+    if documento == "contrato" or (forma is not None and forma.removesuffix(REGISTRO_DE_PRECOS) not in LICITACAO):
         return 2
     da_compra = compra.get("forma")
     return 2 if da_compra is None else 1 if da_compra.removesuffix(REGISTRO_DE_PRECOS) in LICITACAO else 3

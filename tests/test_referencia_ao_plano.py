@@ -126,6 +126,49 @@ def test_zip_com_mais_de_60_mib_declarados_nao_e_aberto():
     assert regra.situacao_e_referencias(_zip(**{f"p{n}.pdf": zeros for n in range(4)})) == (regra.FORMATO_NAO_LIDO, [])
 
 
+PAGINA = "documento de exemplo com texto suficiente para a pagina nao ser vazia " * 3
+
+
+def _pdf(nome: str, tamanho: int = 0) -> bytes:
+    return f"%PDF{nome} {PAGINA}".encode() + b" " * tamanho
+
+
+def _le(corpo: bytes) -> regra.TextoLido:
+    return regra.texto_do_arquivo(corpo, pdf=lambda c: c[4:].decode())
+
+
+def test_o_documento_que_vem_num_zip_dentro_de_outro_zip_e_lido():
+    """24/12/2026: há órgão que publica um ZIP com o ZIP do edital dentro. A leitura abre até 3 ZIPs, um dentro do outro."""
+    edital = _pdf("EDITAL")
+    dois = _zip(**{"anexos.ZIP": _zip(**{"edital.pdf": edital}), "termo.pdf": _pdf("TERMO")})
+    assert _le(dois).situacao is None and "EDITAL" in _le(dois).texto and "TERMO" in _le(dois).texto
+    fundo = edital
+    for nivel in range(1, regra.NIVEIS_DE_ZIP + 2):
+        fundo = _zip(**{"edital.pdf" if nivel == 1 else "dentro.zip": fundo})
+        lido = _le(fundo)
+        assert (lido.situacao, "EDITAL" in lido.texto) == ((None, True) if nivel <= regra.NIVEIS_DE_ZIP else (regra.FORMATO_NAO_LIDO, False)), nivel
+
+
+def test_os_limites_do_zip_valem_para_a_soma_dos_zips(monkeypatch):
+    monkeypatch.setattr(regra._DoZip, "__init__", lambda self, arquivos=4, bytes=10_000, nivel=1: self.__dict__.update(arquivos=arquivos, bytes=bytes, nivel=nivel))
+    # 4 arquivos ao todo: o ZIP de dentro conta 1, e os 2 dele contam 2. Sobra lugar para um dos dois de fora
+    lido = _le(_zip(**{"a.zip": _zip(**{"a1.pdf": _pdf("PRIMEIRO"), "a2.pdf": _pdf("SEGUNDO")}), "b.pdf": _pdf("TERCEIRO"), "c.pdf": _pdf("QUARTO")}))
+    assert [nome in lido.texto for nome in ("PRIMEIRO", "SEGUNDO", "TERCEIRO", "QUARTO")] == [True, True, True, False]
+    # o ZIP de dentro comprime a quase nada e declara mais do que sobrou: ele não é aberto, e o que está ao lado dele é
+    pesado = io.BytesIO()
+    with zipfile.ZipFile(pesado, "w", zipfile.ZIP_DEFLATED) as z:
+        for nome in ("a1.pdf", "a2.pdf"):
+            z.writestr(nome, _pdf("PRIMEIRO", 6_000))
+    lido = _le(_zip(**{"a.zip": pesado.getvalue(), "b.pdf": _pdf("TERCEIRO")}))
+    assert "PRIMEIRO" not in lido.texto and "TERCEIRO" in lido.texto
+
+
+def test_o_zip_de_dentro_que_nao_abre_nao_derruba_o_documento_do_lado():
+    lido = _le(_zip(**{"a.zip": b"PK quebrado", "b.zip": b"nem zip e", "termo.pdf": _pdf("TERMO")}))
+    assert lido.situacao is None and "TERMO" in lido.texto
+    assert _le(_zip(**{"a.zip": b"PK quebrado"})).situacao == regra.FORMATO_NAO_LIDO
+
+
 def test_zip_com_dois_pdfs_nao_cria_pagina_vazia_entre_eles_nem_no_fim(tmp_path):
     # 20/12/2026: o pdfminer termina cada PDF com \f, e juntar os PDFs de dentro do ZIP deixava uma página vazia entre eles (35 páginas em vez de 34)
     from contato import partes_do_documento_da_compra as partes
