@@ -458,7 +458,7 @@ GRAVAM_CORTADO = {
     ("processo_da_compra", "TAMANHO_DO_TITULO - 20"): "o mesmo título",
     ("documentos_da_compra", "80"): NADA, ("documentos_da_compra", "64"): NADA, ("documentos_da_compra", "60"): NADA, ("partes_no_banco", "MAXIMO_DA_VERSAO"): NADA,
     ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): NADA, ("compra_de_fora", "80"): NADA, ("compra_de_fora", "120"): NADA, ("compra_de_fora", "300"): NADA,
-    ("fila_da_leitura_de_imagem", "60"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA,
+    ("fila_da_leitura_de_imagem", "60"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA,
     ("leitura_de_imagem", "300"): LIMPO, ("leitura_de_imagem", "120"): LIMPO,
 }
 
