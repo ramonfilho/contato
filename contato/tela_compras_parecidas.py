@@ -130,7 +130,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     da base de leitura. `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
     Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "nome", "medida"}. A parecida vem
     primeiro nas "compras", e só a mesma coisa vem em "sugerida". Cada compra leva a "relacao" dela com o pedido (igual, parecida ou nenhuma), que é o que o
-    modelo disse dela, ou None quando ele não respondeu. "nome" é o nome da coisa que ele leu no pedido, para a busca em outros órgãos. Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
+    modelo disse dela, ou None sem a resposta dele. "nome" é o nome da coisa que ele leu no pedido, para a busca em outros órgãos. Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
     depois do vetor, e `ms_dos_cartoes` corre junto com `ms_do_modelo`."""
     from contato import juiz_da_base_de_leitura as juiz
     ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
