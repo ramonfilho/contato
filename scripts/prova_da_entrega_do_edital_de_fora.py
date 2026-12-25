@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """O modo de prova da entrega do edital de outro órgão (contato/entrega_do_edital_de_fora.py): grava, para outro modelo julgar.
 
-Entrada: um arquivo JSONL com um pedido por linha: {"id", "objeto"} e, se quiser, "forma" e "documento".
+Entrada: um arquivo JSONL com um pedido por linha: {"id", "objeto"} e, se quiser, "forma", "documento" e "nome" (o da coisa,
+que na página sai da busca de Contagem).
 O que acontece: cada pedido vai à função carga-mapa-compras-edital-de-fora no ar (edital_de_fora.sugerir, com "prova": true), e depois sai o
 texto do edital da primeira das 3 compras (edital_de_fora.texto), ou das --textos primeiras. Um pedido por vez e com pausa, porque cada
 texto faz dois pedidos ao portal nacional. Nada é julgado aqui. O portal que recusa para a rodada inteira.
@@ -65,13 +66,13 @@ def main(argv: list[str] | None = None, chamada=chamar, dormir=time.sleep) -> in
             dormir(a.pausa)
         primeiro = False
         t = time.monotonic()
-        pedido = {"op": "edital_de_fora.sugerir", "objeto": p["objeto"], "prova": True, **{k: p[k] for k in ("forma", "documento") if p.get(k)}}
+        pedido = {"op": "edital_de_fora.sugerir", "objeto": p["objeto"], "prova": True, **{k: p[k] for k in ("forma", "documento", "nome") if p.get(k)}}
         linha = {"id": p["id"], "pedido": p["objeto"], "forma": p.get("forma"), "documento": p.get("documento", "edital"), "resposta": chamada(pedido, a.perfil)}
         linha["textos"] = []
         for c in ((linha["resposta"].get("resultado") or {}).get("compras") or [])[:a.textos]:
             if linha["textos"]:
                 dormir(a.pausa)
-            linha["textos"].append(chamada({"op": "edital_de_fora.texto", "chave": c["chave"],
+            linha["textos"].append(chamada({"op": "edital_de_fora.texto", "chave": c["chave"], **({"objeto": c["objeto"]} if c.get("objeto") else {}),
                                            **({"documento": p["documento"]} if p.get("documento") else {})}, a.perfil))
         linha["segundos_vistos_daqui"] = round(time.monotonic() - t, 2)
         with a.saida.open("a", encoding="utf-8") as f:

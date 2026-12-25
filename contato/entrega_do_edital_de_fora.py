@@ -120,7 +120,7 @@ MAXIMO_DO_ARQUIVO_BYTES = 30 * 1024 * 1024
 MAXIMO_DE_PAGINAS = 1000
 MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra.py: a resposta cabe nos 6 MB da Lambda
 TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
-MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 157 de 160 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
+MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 149 de 152 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
 SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_documento", "grande_demais", "sem_texto")
 # A modalidade no portal (codigoModalidadeContratacao) e o nome que a regra da forma usa
