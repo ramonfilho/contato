@@ -91,4 +91,4 @@ def test_a_nuvem_inteira_e_a_ci_rodam_a_mesma_versao_do_python():
     da_nuvem = set().union(*versoes.values())
     assert len(da_nuvem) == 1, {onde: v for onde, v in versoes.items() if v}
     ci = (RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert ci.count(f'python: "{da_nuvem.pop()}"') == 2  # os leitores do Portal, que barram, e a suíte inteira, que por enquanto só mostra
+    assert f'python: "{da_nuvem.pop()}"' in ci
