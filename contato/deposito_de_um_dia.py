@@ -30,6 +30,7 @@ VEZ = PASTA + "vez.json"
 VALIDADE_S = 24 * 3600
 VISTOS = "editais_vistos/"
 VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
+JEITO_DE_PROCURAR = 2                  # sobe quando a procura do documento muda: o "não tem" de um jeito antigo não vale mais, e o "tem" continua valendo
 ESPERA_DOS_VISTOS_S = 0.4              # a busca não espera mais que isto: o que não chegou conta como não sabido
 VALIDADE_DA_VEZ_S = 90   # o tempo máximo da função: depois disso quem pegou a vez não existe mais
 
@@ -56,7 +57,9 @@ class Deposito:
     def ler(self, chave: str, documento: str) -> dict[str, Any] | None:
         try:
             objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento))
-            return json.loads(objeto["Body"].read()) if self._idade_s(objeto) < VALIDADE_S else None
+            guardado = json.loads(objeto["Body"].read())
+            vale = self._idade_s(objeto) < VALIDADE_S and (guardado.get("situacao", "entregue") == "entregue" or guardado.get("jeito") == JEITO_DE_PROCURAR)
+            return guardado if vale else None
         except Exception as erro:  # noqa: BLE001 - sem o guardado, quem chama baixa do portal
             if _codigo(erro) not in ("NoSuchKey", "404"):
                 _aviso("nao li", erro)
@@ -65,10 +68,10 @@ class Deposito:
     def guardar(self, chave: str, documento: str, resposta: dict[str, Any]) -> bool:
         try:
             self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento), ContentType="application/json",
-                                Body=json.dumps(resposta, ensure_ascii=False).encode("utf-8"))
+                                Body=json.dumps({**resposta, "jeito": JEITO_DE_PROCURAR}, ensure_ascii=False).encode("utf-8"))
             if "situacao" in resposta:
                 self._s3.put_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS), ContentType="application/json",
-                                    Body=json.dumps({"tem_o_documento": resposta["situacao"] == "entregue"}).encode("utf-8"))
+                                    Body=json.dumps({"tem_o_documento": resposta["situacao"] == "entregue", "jeito": JEITO_DE_PROCURAR}).encode("utf-8"))
             return True
         except Exception as erro:  # noqa: BLE001 - o texto já está na mão de quem chama
             _aviso("nao guardei", erro)
@@ -77,7 +80,9 @@ class Deposito:
     def _visto(self, chave: str, documento: str) -> bool | None:
         try:
             objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS))
-            return json.loads(objeto["Body"].read())["tem_o_documento"] is True if self._idade_s(objeto) < VALIDADE_DO_VISTO_S else None
+            visto = json.loads(objeto["Body"].read())
+            tem = visto["tem_o_documento"] is True
+            return tem if self._idade_s(objeto) < VALIDADE_DO_VISTO_S and (tem or visto.get("jeito") == JEITO_DE_PROCURAR) else None
         except Exception as erro:  # noqa: BLE001 - sem saber, a busca segue pela forma da compra
             if _codigo(erro) not in ("NoSuchKey", "404"):
                 _aviso("nao li o que ja foi visto", erro)

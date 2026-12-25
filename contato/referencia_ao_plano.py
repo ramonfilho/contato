@@ -25,7 +25,7 @@ import re
 import unicodedata
 import zipfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # As situações de um arquivo lido. As quatro primeiras são finais (o arquivo não é baixado de novo), e "falhou" tenta na rodada seguinte.
 CITOU = "citou"
@@ -50,6 +50,7 @@ BYTES_POR_PONTO_DO_FUNDO = 0.01
 BYTES_POR_PONTO_DA_MASCARA = 0.0001
 CURVAS_DE_LETRA = 100   # a página de texto convertido em curvas tem 1.474 e 2.447 curvas, e as outras páginas sem texto têm até 8
 MAXIMO_NO_ZIP = 20  # arquivos de dentro de um ZIP que a leitura abre
+NIVEIS_DE_ZIP = 3   # o ZIP publicado, o ZIP de dentro dele e mais um. O que está abaixo disso não é aberto
 MAXIMO_DENTRO_DO_ZIP_BYTES = 20 * 1024 * 1024
 MAXIMO_DO_ZIP_ABERTO_BYTES = 60 * 1024 * 1024
 
@@ -273,9 +274,18 @@ def _texto_do_docx(corpo: bytes) -> str:
         raise ArquivoIlegivel("o DOCX nao abriu") from None
 
 
-def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf) -> TextoLido:
-    """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP. Imagem escaneada e formato desconhecido vêm sem texto. O
-    arquivo misto vem com o texto que tem e com a lista das páginas que a leitura de imagem precisa ler."""
+@dataclass
+class _DoZip:
+    """O que ainda se pode abrir de um arquivo publicado. É uma conta só para todos os ZIPs, um dentro do outro."""
+    arquivos: int = MAXIMO_NO_ZIP
+    bytes: int = MAXIMO_DO_ZIP_ABERTO_BYTES
+    nivel: int = 1
+
+
+def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf, _resta: _DoZip | None = None) -> TextoLido:
+    """O texto de um PDF, de um DOCX ou dos PDF e DOCX de dentro de um ZIP, também quando estão num ZIP dentro dele (24/12/2026), até NIVEIS_DE_ZIP e com
+    os mesmos limites de quantidade e de tamanho somados. Imagem escaneada e formato desconhecido vêm sem texto. O arquivo misto vem com o texto que tem e
+    com a lista das páginas que a leitura de imagem precisa ler. A página sem texto de um ZIP de dentro fica vazia no lugar dela, e não entra na lista."""
     if corpo[:4] == b"%PDF":
         texto = pdf(corpo)
         paginas = paginas_do_texto(texto)
@@ -293,14 +303,30 @@ def texto_do_arquivo(corpo: bytes, *, pdf: Callable[[bytes], str] = texto_do_pdf
         nomes = arquivo.namelist()
         if "word/document.xml" in nomes:
             return TextoLido(None, _texto_do_docx(corpo))
-        infos = [i for i in arquivo.infolist() if i.filename.lower().endswith((".pdf", ".docx")) and not i.is_dir()]
-        if not infos or sum(i.file_size for i in infos[:MAXIMO_NO_ZIP]) > MAXIMO_DO_ZIP_ABERTO_BYTES:
+        resta = _resta or _DoZip()
+        abre = (".pdf", ".docx", ".zip") if resta.nivel < NIVEIS_DE_ZIP else (".pdf", ".docx")
+        infos = [i for i in arquivo.infolist() if i.filename.lower().endswith(abre) and not i.is_dir()]
+        if not infos or sum(i.file_size for i in infos[:resta.arquivos]) > resta.bytes:
             return TextoLido(FORMATO_NAO_LIDO, "")
         partes: list[tuple[str, TextoLido]] = []
-        for info in sorted(infos, key=lambda i: i.filename)[:MAXIMO_NO_ZIP]:
-            if info.file_size > MAXIMO_DENTRO_DO_ZIP_BYTES:
+        for info in sorted(infos, key=lambda i: i.filename):
+            if resta.arquivos <= 0:
+                break
+            resta.arquivos -= 1
+            if info.file_size > min(MAXIMO_DENTRO_DO_ZIP_BYTES, resta.bytes):
                 continue
-            partes.append((info.filename, texto_do_arquivo(arquivo.read(info), pdf=pdf)))
+            resta.bytes -= info.file_size
+            if not info.filename.lower().endswith(".zip"):
+                partes.append((info.filename, texto_do_arquivo(arquivo.read(info), pdf=pdf)))
+                continue
+            resta.nivel += 1
+            try:
+                de_dentro = texto_do_arquivo(arquivo.read(info), pdf=pdf, _resta=resta)
+                partes.append((info.filename, replace(de_dentro, paginas_sem_texto=())))
+            except ArquivoIlegivel:   # o ZIP de dentro que não abre não derruba os documentos que estão ao lado dele
+                pass
+            finally:
+                resta.nivel -= 1
     if any(p.situacao is None and p.texto.strip() for _, p in partes):
         # O pdfminer termina cada PDF com \f. Os textos entram crus e o \f de página só entra onde falta, para não nascer uma página
         # vazia entre dois PDFs (35 páginas em vez de 34, 20/12/2026) nem sumir a página vazia de verdade que um PDF tenha no fim.
