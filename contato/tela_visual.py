@@ -25,7 +25,9 @@ VERSAO_ESTATICA = "1"
 # A regra do e-mail é a de acesso_do_piloto.PADRAO_EMAIL, e tests/test_campos_limpos.py exige que as duas sejam iguais. Ela é escrita aqui porque a
 # tela não carrega o acesso_do_piloto, que traz o cliente do banco. O tela.js confere por ela antes de enviar.
 REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
-SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos."
+SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos."  # a do servidor: os campos voltam vazios
+CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
+EMAIL_REPETIDO = "Já existe um usuário com este e-mail. Nada foi trocado."
 FALTA_A_SECRETARIA = "Usuário de perfil Secretaria precisa de uma secretaria."
 AVISO_DO_EMAIL = "Confira o e-mail. Ele precisa do @ e do endereço completo, como nome@contagem.mg.gov.br."
 PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
@@ -64,7 +66,7 @@ def _e(texto: Any) -> str:
     return html.escape(str(texto if texto is not None else ""), quote=True)
 
 
-CONFERE_EMAIL = f'data-email="{_e(REGRA_DO_EMAIL)}" data-aviso="{_e(AVISO_DO_EMAIL)}"'
+CONFERE_EMAIL = f'data-email="{_e(REGRA_DO_EMAIL)}" data-erro="{_e(AVISO_DO_EMAIL)}"'
 
 
 def icone(nome: str, classe: str = "ic") -> str:
@@ -682,18 +684,18 @@ def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict |
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
-            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} required></div>'
+            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}" required></div>'
             + _campo_select("u-papel", "papel", "Perfil", perfis, v.get("papel", "secretaria"))
             + _campo_select("u-secretaria", "secretaria", "Secretaria (só para o perfil Secretaria)", secretarias, v.get("secretaria", ""),
-                            atributos=f' data-exigida-por="secretaria" data-aviso="{_e(FALTA_A_SECRETARIA)}"')
+                            atributos=f' data-exigida-por="secretaria" data-erro="{_e(FALTA_A_SECRETARIA)}"')
             + '<div class="br-input"><label for="u-senha">Senha inicial (mínimo 10 caracteres)</label>'
               '<input id="u-senha" name="senha" type="password" autocomplete="new-password" minlength="10" required></div>'
               '<div class="br-input"><label for="u-senha2">Repita a senha inicial</label>'
               '<input id="u-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" '
-              f'data-igual-a="senha" data-aviso="{_e(SENHAS_DIFERENTES)}" required></div>'
+              f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}" required></div>'
               '<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
     linhas = "".join(
-        f'<tr><td>{_e(u["nome"])}</td><td>{_e(u["email"])}</td><td>{_e(PERFIL_ROTULO.get(u["papel"], u["papel"]))}</td>'
+        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIL_ROTULO.get(u["papel"], u["papel"]))}</td>'
         f'<td>{_e(u["secretaria"] or "Todas")}</td></tr>' for u in usuarios)
     tabela = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Usuários da prefeitura">'
               '<table><caption>Usuários da prefeitura</caption><thead><tr><th scope="col">Nome</th><th scope="col">E-mail</th>'

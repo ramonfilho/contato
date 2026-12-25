@@ -668,7 +668,7 @@ def _envio_recusado(base: str, cascata: dict | None) -> dict:
 
 
 TEXTOS_DO_CADASTRO = {
-    "email_repetido": "Já existe um usuário com este e-mail. Nada foi trocado.",
+    "email_repetido": visual.EMAIL_REPETIDO,
 }
 
 

@@ -231,7 +231,7 @@ def test_o_navegador_nao_confere_o_email_e_o_de_quem_ja_tem_usuario_nao_muda(con
     for rota, v in telas.items():                                                      # sem o type="email", o corretor do teclado poderia trocar o e-mail digitado
         [campo] = re.findall(r'<input\b[^>]*\bname="email"[^>]*>', v.pedir("GET", f"{BASE}/{rota}")["body"])
         assert 'type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false"' in campo, rota
-        assert _atributos(campo)["data-email"] == acesso.PADRAO_EMAIL.pattern and "@" in _atributos(campo)["data-aviso"]  # a página confere pela regra do servidor
+        assert _atributos(campo)["data-email"] == acesso.PADRAO_EMAIL.pattern and "@" in _atributos(campo)["data-erro"]  # a página confere pela regra do servidor
     v = Visita(con, monkeypatch)
     for email in ("central@teste.invalid", "Maria.Silva_2+compras-01@contagem.mg.gov.br"):
         assert acesso.PADRAO_EMAIL.match(email.lower()) and tela.limpo(email) == email

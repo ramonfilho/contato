@@ -12,7 +12,8 @@
 - Testes: `tests/test_dado_de_teste.py`.
 - A página confere o formulário antes de enviar, e a senha digitada não se perde. Na entrada e no cadastro de usuário, o e-mail segue a regra do servidor
   (`REGRA_DO_EMAIL`, igual a `PADRAO_EMAIL` por teste). No cadastro, ela confere também a secretaria que falta, as duas senhas diferentes e o nome só
-  com espaço. Sem JavaScript, quem responde é o servidor, como antes. O e-mail já cadastrado só o servidor sabe, e ali as senhas ainda voltam vazias.
+  com espaço. Sem JavaScript, quem responde é o servidor, como antes. O e-mail que já está na lista de usuários
+  da página também para antes de sair. A frase da recusa fica em `data-erro`, porque `data-aviso` é o recado do Exportar.
 - Os testes que liam o catálogo do Postgres sem dizer o esquema, e disputavam o banco com os vizinhos, agora dizem, e
   `tests/test_catalogo_do_postgres_nos_testes.py` barra o próximo que esquecer.
 - O teste das cinco cópias contava as conexões com o usuário da própria função, e a conta anterior, ainda fechando, às vezes entrava na soma. Agora

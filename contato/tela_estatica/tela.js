@@ -32,22 +32,27 @@
   var limpo = function (texto) { return texto.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); };
 
   // Formulário com senha: a página confere antes de enviar o que o servidor recusaria, porque a senha digitada não volta na resposta dele. Cada campo com
-  // data-aviso diz a regra dele: o e-mail (data-email, a do servidor), a senha repetida (data-igual-a) e a secretaria do perfil Secretaria
-  // (data-exigida-por). O campo obrigatório só com espaço ou marca invisível conta como vazio.
+  // data-erro (a frase da recusa) diz a regra dele: o e-mail (data-email, a do servidor), a senha repetida (data-igual-a) e a secretaria do perfil
+  // Secretaria (data-exigida-por). O e-mail que já está na lista de usuários da página também para (data-email-repetido). O campo obrigatório só com espaço ou marca invisível conta como vazio.
   todos('form').forEach(function (form) {
-    var campos = todos('[data-aviso]', form);
+    var campos = todos('[data-erro]', form);
     if (!campos.length) return;
-    var certo = function (c) {
-      if (c.hasAttribute('data-email')) return new RegExp(c.getAttribute('data-email')).test(limpo(c.value).toLowerCase());
-      if (c.hasAttribute('data-igual-a')) return c.value === form.elements[c.getAttribute('data-igual-a')].value;
-      return c.value !== '' || form.elements.papel.value !== c.getAttribute('data-exigida-por');
+    var erro = function (c) {
+      var certo = c.value !== '' || form.elements.papel.value !== c.getAttribute('data-exigida-por');
+      if (c.hasAttribute('data-igual-a')) certo = c.value === form.elements[c.getAttribute('data-igual-a')].value;
+      if (c.hasAttribute('data-email')) {
+        var email = limpo(c.value).toLowerCase();
+        certo = new RegExp(c.getAttribute('data-email')).test(email);
+        if (todos('[data-email-cadastrado]').some(function (u) { return u.textContent === email; })) return c.getAttribute('data-email-repetido');
+      }
+      return certo ? '' : c.getAttribute('data-erro');
     };
     var solta = function () { campos.forEach(function (c) { c.setCustomValidity(''); }); };
     form.addEventListener('input', solta);
     form.addEventListener('change', solta);
     form.addEventListener('submit', function (e) {
       todos('input[required]:not([type=password])', form).forEach(function (c) { if (!limpo(c.value)) c.value = ''; });
-      campos.forEach(function (c) { c.setCustomValidity(certo(c) ? '' : c.getAttribute('data-aviso')); });
+      campos.forEach(function (c) { c.setCustomValidity(erro(c)); });
       if (form.reportValidity()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -189,13 +194,13 @@
     });
   }
 
-  // Retorno das ações: o aviso curto depois de exportar.
+  // Retorno das ações: o aviso curto depois de exportar. data-aviso é só deste uso, e a frase de recusa de um campo fica em data-erro.
   function aviso(texto) {
     var lugar = $('.avisos'); if (!lugar) return;
     var el = document.createElement('div'); el.className = 'aviso'; el.textContent = texto; lugar.appendChild(el);
     setTimeout(function () { el.classList.add('saindo'); setTimeout(function () { el.remove(); }, 300); }, 3500);
   }
-  todos('[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
+  todos('a[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
 
   // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases, e `ja` são os segundos que a pessoa já esperou.
   // Devolve a função que para a troca.
