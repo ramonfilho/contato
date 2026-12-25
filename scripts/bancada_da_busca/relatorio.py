@@ -65,21 +65,38 @@ def _do_limite(c: dict[str, Any], outra: dict[str, Any] | None) -> str:
             else f"NÃO PASSA na régua dos 3 segundos. Pela Decisão 238 pode subir com o número anotado, {anotado}{contra}")
 
 
-def _do_acerto(acerto: dict[str, Any]) -> list[str]:
-    """As compras reais, as nunca compradas e, por último, a soma, que não decide nada."""
+def _do_acerto(acerto: dict[str, Any], sem_gabarito: list[str]) -> list[str]:
+    """A linha do resultado, que é a que a trava da publicação lê, e embaixo os números dela: as compras reais, as nunca compradas, a soma, que não decide nada, e os
+    pedidos que ficaram fora porque o gabarito não diz o certo."""
     reais, nunca, soma = acerto["compras_reais"], acerto["nunca_compradas"], acerto["soma_que_nao_decide"]
     numeros = lambda c: f"são {c['entre_as_3']['certos']} entre as 3 opções, {c['em_primeiro']['certos']} no primeiro cartão e {c['ja_selecionada']['certos']} já selecionadas, de {c['entre_as_3']['de']}"
-    return [*([f"- Acerto nas compras reais, pela Decisão 117, o certo em 9 de cada 10 pedidos: {reais['resultado']}. A conta: {numeros(reais['contas'])}, e a régua pede {reais['contas']['entre_as_3']['pede']}."
-               + (" A decisão não diz qual das três leituras vale." if reais["resultado"] == conta.DEPENDE else "")] if reais else []),
-            *([f"- Acerto nas nunca compradas, pela mesma régua: {nunca['resultado']}. São {nunca['certos']} de {nunca['de']}, e ela pede {nunca['pede']}."] if nunca else []),
-            *([f"- A soma dos dois não decide nada: {numeros(soma)}."] if soma else [])]
+    curtas = {"entre_as_3": "entre as 3 opções", "em_primeiro": "no primeiro cartão", "ja_selecionada": "já selecionada"}
+    onde = [curtas[leitura] for leitura, c in (reais["contas"].items() if reais else ()) if c["passa"]]
+    como = "passa nas três leituras" if len(onde) == len(curtas) else f"só passa {' e '.join(onde)}" if onde else "não passa em nenhuma leitura"
+    return [f"- Acerto, pela Decisão 117, o certo em 9 de cada 10 pedidos: {acerto['resultado'] or 'SEM MEDIDA nas compras reais, porque nenhuma entrou na conta'}."
+            + (" Os números abaixo levam a vereditos diferentes, e o Ramon ainda não respondeu quais deles valem." if acerto["resultado"] == conta.DEPENDE else ""),
+            *([f"- Nas compras reais: {numeros(reais['contas'])}. A régua pede {reais['contas']['entre_as_3']['pede']}, e a versão {como}."] if reais else []),
+            *([f"- Nas nunca compradas: são {nunca['certos']} de {nunca['de']}. A régua pediria {nunca['pede']}, e a versão {'passa' if nunca['passa'] else 'não passa'}."] if nunca else []),
+            *([f"- A soma dos dois não decide nada: {numeros(soma)}."] if soma else []),
+            *([f"- Fora da conta, sem gabarito: {_pedidos(len(sem_gabarito))} ({', '.join(sem_gabarito)}). O gabarito não diz se Contagem tem compra parecida."] if sem_gabarito else [])]
+
+
+def _do_conjunto(m: dict[str, Any]) -> str:
+    """O que a medida neste conjunto pode decidir."""
+    r = m["resultado"]
+    if not r["decide"]:
+        return f"Não decide se a versão sobe: {'. '.join(r['por_que_nao_decide'])}."
+    if r["pode_fechar_a_busca"]:
+        return ("É inédito, conferido agora: nenhuma compra que o gabarito espera e nenhum texto dele apareceu em outro lugar. Esta é a rodada que decide se a versão sobe, e só de conjunto assim "
+                "sai o fecho da busca para o teste de janeiro.")
+    return "É fixo: decide se um pacote sobe, pela régua das compras reais, e compara versões. O fecho da busca para o teste de janeiro só sai de conjunto inédito."
 
 
 def _resultado(m: dict[str, Any]) -> list[str]:
     """A conclusão, em poucas frases, antes dos números. Tudo sai de m["resultado"], o mesmo que vai para o .json."""
     versoes, comparacao, r = m["versoes"], m["comparacao"], m["resultado"]
     medida, outra, avisos, s = versoes[-1], versoes[0] if len(versoes) > 1 else None, m.get("avisos") or [], versoes[-1]["soma"]["compra_real"]
-    saida = _do_acerto(r["acerto"])
+    saida = _do_acerto(r["acerto"], [x["n"] for x in medida["linhas"] if x["tipo"] == "sem_gabarito"])
     if medida["tempo"].get("ar"):
         avisos = [*(f"{frase} O tempo acima vale menos por isso." for v in versoes for frase in _ressalvas(v)), *avisos]
         saida.append(f"- Tempo, estimado para o ar: {_do_limite(r['tempo'], outra)}. São {distribuicao(medida['tempo']['ar']['segundos'])}.")
@@ -112,7 +129,7 @@ def _da_regua(versoes: list[dict[str, Any]]) -> list[str]:
     certa_a_parte = versoes[0]["soma"]["pedidos_com_certa_a_parte"]
     return [*saida, "", *_tabela(so_a_origem),
             "Compra que o gabarito deixa à parte no primeiro cartão: " + ", ".join(f"{_pedidos(v['soma']['compra_real']['a_parte_em_primeiro'])} na {v['nome']}" for v in versoes) + ".",
-            *([f"Em {_pedidos(certa_a_parte)} o gabarito deixa à parte uma publicação que, pela base do dia, é a própria compra certa. Ela conta como certa."] if certa_a_parte else []),
+            *([f"Em {_pedidos(certa_a_parte)} o gabarito deixa à parte uma publicação que, pela base do dia, é a própria compra certa, ou a parecida. Ela conta como certa."] if certa_a_parte else []),
             "Cartões que juntam publicações que a base do dia separa: " + ", ".join(f"{v['soma']['cartoes_que_juntam_outra']} na {v['nome']}" for v in versoes) + ". Cada cartão vale pela compra "
             "que ele mostra, e quem diz que duas publicações são a mesma compra é a base do dia, igual para todas as versões."]
 
@@ -172,8 +189,6 @@ def _do_tempo(m: dict[str, Any]) -> list[str]:
 def texto(m: dict[str, Any]) -> str:
     versoes, c, base = m["versoes"], m["conjunto"], m["base"]
     medida = versoes[-1]
-    decide = ("É inédito, conferido agora: nenhuma compra certa e nenhum texto dele apareceu em outro lugar. Esta é a rodada que decide se a versão sobe." if m["resultado"]["decide"]
-              else f"Não decide se a versão sobe: {'. '.join(m['resultado']['por_que_nao_decide'])}.")
     comparado = "Commit do ar:  {} ({})" if not m.get("escolhido_a_mao") else "Comparado com: {} ({}). Foi escolhido à mão, e pode não ser o que está no ar."
     partes = [
         "MEDIDA DA BUSCA DAS COMPRAS PARECIDAS, FEITA NO MAC, ANTES DE PUBLICAR",
@@ -182,7 +197,7 @@ def texto(m: dict[str, Any]) -> str:
         "", f"Commit medido: {medida['commit']} ({medida['assunto']})",
         *([comparado.format(versoes[0]["commit"], versoes[0]["assunto"])] if len(versoes) > 1 else ["É o commit que está no ar."] if m["e_o_do_ar"] else []),
         f"Base: cópia {base['banco']}, da base do ar, conferida em {base['quando']}, com {base['compras_da_prefeitura']} compras da prefeitura com documento lido.",
-        f"Conjunto: {c['nome']}, com {c['pedidos']} pedidos. {decide}",
+        f"Conjunto: {c['nome']}, com {c['pedidos']} pedidos. {_do_conjunto(m)}",
         "", "RESULTADO", *_resultado(m),
         "", "1. CONTRA A RÉGUA DO ACERTO, A DECISÃO 117", *_da_regua(versoes),
         "", "2. CONTRA A RÉGUA DO TEMPO", conta.REGUA_DO_TEMPO, *_do_tempo(m)]
@@ -193,7 +208,7 @@ def texto(m: dict[str, Any]) -> str:
                f"- Antes de medir, a conta acertou o conjunto inventado de resposta conhecida, e cada versão acertou {m['conhecidos']} pedidos de resposta certa sabida.",
                *(f"- {v['nome'].capitalize()}: banco usado: {v['banco']}. Custo estimado do modelo e do vetor no ar: US$ {decimal(v['custo_por_pedido'], 5)} por pedido." for v in versoes),
                "- As duas versões recebem as mesmas respostas do modelo quando fazem a mesma pergunta, e por isso só a mudança da lista ou da pergunta as separa.",
-               *([f"- {versoes[0]['soma']['fora_da_base']} pedidos saíram da conta, porque nenhuma das compras certas está na cópia."] if versoes[0]["soma"]["fora_da_base"] else []),
+               *([f"- Fora da conta: {_pedidos(versoes[0]['soma']['fora_da_base'])}, porque nenhuma das compras que o gabarito espera está na cópia."] if versoes[0]["soma"]["fora_da_base"] else []),
                *(f"- O modelo falhou em {v['soma']['modelo_falhou']} pedidos na {v['nome']}." for v in versoes if v["soma"]["modelo_falhou"]),
                f"- A medida levou {_minutos(m['duracao_s'])} e fez {m['perguntas']} perguntas novas ao modelo pela assinatura do Claude, sem gasto na conta da API.",
                "- A carga do Mac não entra na estimativa para o ar, porque a versão e o commit da calibração são medidos um depois do outro.",
@@ -249,16 +264,18 @@ def gravar(m: dict[str, Any], pasta: Path, nome: str, escrito: str) -> Path:
 
 
 def apontar(vereditos: Path, pacote: str, commit: str, medida: Path) -> str:
-    """A linha do pacote com esta medida. As outras linhas e a conferência que já estava escrita ficam como estão."""
+    """A linha do pacote com esta medida. As outras linhas e a conferência que já estava escrita ficam como estão. A linha pode dizer em cima de que o commit foi
+    feito ("84fd431 sobre 838fd64"), e isso também fica."""
     linhas = vereditos.read_text(encoding="utf-8").splitlines() if vereditos.exists() else []
-    conferencia, onde = SEM_CONFERENCIA, None
+    conferencia, onde, escrito = SEM_CONFERENCIA, None, commit
     for i, linha in enumerate(linhas):
         campos = [c.strip() for c in linha.split("|")]
         if len(campos) == 4 and campos[0] == pacote and not linha.lstrip().startswith("#"):
-            onde = i
-            # a conferência de outro commit não vale para este
-            conferencia = campos[2] if commit.startswith(campos[1]) or campos[1].startswith(commit) else SEM_CONFERENCIA
-    nova = f"{pacote} | {commit} | {conferencia} | {medida}"
+            onde, (velho, *em_cima_de) = i, re.split(r"\s+sobre\s+", campos[1])
+            # a conferência de outro commit não vale para este, nem a base dele
+            mesmo = commit.startswith(velho) or velho.startswith(commit)
+            conferencia, escrito = (campos[2], " sobre ".join([commit, *em_cima_de])) if mesmo else (SEM_CONFERENCIA, commit)
+    nova = f"{pacote} | {escrito} | {conferencia} | {medida}"
     linhas = [nova if i == onde else linha for i, linha in enumerate(linhas)] if onde is not None else [*linhas, nova]
     vereditos.write_text("\n".join(linhas) + "\n", encoding="utf-8")
     return nova

@@ -133,13 +133,17 @@ class Medida:
     def _guardar(self, passo: str, valor: Any) -> None:
         conjuntos.gravar_de_uma_vez(self.passos / f"{passo}.json.gz", gzip.compress(json.dumps(valor, ensure_ascii=False).encode()))
 
+    def cabe(self, passo: str, custa_s: float) -> None:
+        """Levanta FaltouTempo quando o passo não cabe mais nesta chamada."""
+        agora = time.time()
+        if agora + custa_s > self.ate and agora - self.comeco > PRIMEIRO_PASSO_S:
+            raise FaltouTempo(passo)
+
     def passo(self, nome: str, faz: Callable[[], Any], custa_s: float) -> Any:
         """O passo que outra chamada deste comando já fez, ou feito agora, se ainda cabe nesta."""
         pronto = self._ler(nome)
         if pronto is None:
-            agora = time.time()
-            if agora + custa_s > self.ate and agora - self.comeco > PRIMEIRO_PASSO_S:
-                raise FaltouTempo(nome)
+            self.cabe(nome, custa_s)
             pronto = faz()
             self._guardar(nome, pronto)
         return pronto

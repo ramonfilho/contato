@@ -29,6 +29,7 @@ MEDIDAS = conjuntos.PASTA / "medidas"
 CALIBRACAO = conjuntos.PASTA / "calibracao.json"
 CONCORDANCIA_MINIMA = 0.8         # do primeiro cartão contra o do ar. Abaixo disso a prova não calibra nada
 PARADO, FALTOU_TEMPO = 3, 4
+CONFERE_O_INEDITO_S = 45          # procurar os textos do conjunto em todos os JSON da pasta de dados. Em 24/12/2026 eram 829 MB
 DE_NOVO = "O tempo desta chamada acabou {onde}. Chame de novo o mesmo comando, e ele continua de onde parou."
 
 
@@ -103,13 +104,14 @@ def guardar(a: argparse.Namespace) -> int:
 
 
 def ineditas(a: argparse.Namespace) -> int:
-    """Quantas compras com documento lido nunca foram a resposta certa de um pedido. Só mostra contagens, e a lista vai para a pasta fechada."""
+    """Quantas compras com documento lido nunca foram a certa, a que vale nem a parecida de um pedido. Só mostra contagens, e a lista vai para a pasta fechada."""
     base = _base_do_dia(a.base)
     visto = conjuntos.ja_visto(base)
     livres = {compra: publicacoes for compra, publicacoes in base.publicacoes().items() if compra not in visto.compras}
-    print(f"Na cópia {nome_da_copia(a.base)}, das {len(base.com_documento)} compras com documento lido, {len(livres)} nunca foram a resposta certa de um pedido "
+    print(f"Na cópia {nome_da_copia(a.base)}, das {len(base.com_documento)} compras com documento lido, {len(livres)} nunca foram a resposta de um pedido "
           f"({sum(map(len, livres.values()))} publicações).")
-    print(f"Elas dão {len(livres) // a.tamanho} conjuntos inéditos de {a.tamanho} pedidos de compra real, e cada conjunto decide uma versão só.")
+    print(f"Elas dão {len(livres) // a.tamanho} conjuntos inéditos de {a.tamanho} pedidos de compra real, e cada conjunto decide uma versão só. As parecidas dos pedidos de coisa nunca comprada "
+          "também têm de sair delas.")
     if a.gravar:
         arquivo = conjuntos.FECHADA / "para_quem_escreve" / f"ineditas_{nome_da_copia(a.base).removeprefix('bancada_')}.json.gz"
         conjuntos.gravar_de_uma_vez(arquivo, gzip.compress(json.dumps(list(livres.values())).encode(), mtime=0))
@@ -155,16 +157,22 @@ def medir(a: argparse.Namespace) -> int:
     nova, do_ar, calibracao = versoes.resolver(a.commit), versoes.resolver(a.ar) if a.ar else versoes.no_ar(), calibracao_guardada()
     with tempfile.TemporaryDirectory(prefix="bancada_") as pasta:
         m = _comecar(a, pasta, [do_ar, nova, calibracao and calibracao["quando"]])
+        tipos, pedidos = conta.tipos(m.conjunto["casos"], m.compras), len(m.conjunto["casos"])
+        if tipos["fora_da_base"] + tipos["sem_gabarito"] == pedidos:
+            raise versoes.Parou(f"nenhum pedido do conjunto {m.conjunto['nome']} entra na conta: em {tipos['fora_da_base']} de {pedidos} a cópia não tem a compra que o gabarito espera, e em "
+                                f"{tipos['sem_gabarito']} o gabarito não diz se há parecida. A medida não tem resultado, e nada foi escrito")
         try:
             feitas = [m.versao("versão comparada" if a.ar else "versão do ar", do_ar, calibracao)] if nova != do_ar else []
             feitas.append(m.versao("versão medida", nova, calibracao))
+            if m.conjunto["tipo"] == conjuntos.INEDITO:
+                m.cabe("que confere se o conjunto ainda é inédito", CONFERE_O_INEDITO_S)
         except medida.FaltouTempo as passo:
             m.pausar()
             print(DE_NOVO.format(onde=f"no passo {passo}"))
             return FALTOU_TEMPO
     quando, gasto = time.strftime("%d/%m/%Y %H:%M:%S"), m.gasto()
     # o que já foi visto é olhado agora, no fim, e não quando o conjunto foi guardado nem quando a medida começou
-    veredito = conta.resultado(feitas, not a.ar, conjuntos.por_que_nao_decide(conjuntos.abrir(m.conjunto["nome"]), nova, m.compras))
+    veredito = conta.resultado(feitas, not a.ar, conjuntos.por_que_nao_decide(conjuntos.abrir(m.conjunto["nome"]), nova, m.compras), m.conjunto["tipo"] == conjuntos.INEDITO)
     feita = {"feita_em": quando, "resultado": veredito, "bancada": versoes.da_bancada(), "conjunto": conjuntos.resumo(m.conjunto), "base": {"banco": m.copia, **{
         k: m.base[k] for k in ("quando", "commit_do_ar", "compras_da_prefeitura")}}, "e_o_do_ar": nova == do_ar and not a.ar, "escolhido_a_mao": bool(a.ar), "avisos": _avisos(m, nova, do_ar),
         "conhecidos": len(m.conhecidos), "calibracao": calibracao,

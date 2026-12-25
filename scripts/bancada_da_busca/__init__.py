@@ -9,10 +9,13 @@ Como se prova: tests/test_bancada_da_busca.py, e o comando provar, que mede uma 
 
 O que decide, sempre com a frase do Ramon ao lado no arquivo da medida: o acerto é o certo em 9 de cada 10 pedidos (Decisão 117), com as
 compras reais e as nunca compradas em dois números separados. Certa é a compra que deu origem ao pedido ou outra do mesmo objeto que o gabarito diz que vale
-(Decisão 133). Na coisa nunca comprada, o certo é mostrar a parecida, quando há uma, e responder "nenhuma", quando não há (Decisão 169). Quem diz que duas
+(Decisão 133). Na coisa nunca comprada, o certo é mostrar a parecida, quando há uma, e responder "nenhuma", quando não há (Decisão 169). O pedido cujo gabarito
+não diz se há parecida é listado como sem gabarito e não conta. Quando os números levam a vereditos diferentes, o resultado DEPENDE DA DECISÃO 281, que está com
+o Ramon, e a trava da publicação para. A medida em que nenhum pedido entra na conta para com erro, e não escreve nada. Quem diz que duas
 publicações são a mesma compra é a base do dia, num lugar só (compras.py), e nunca a versão medida nem o gabarito. O tempo é o da versão, medido sempre com os
-pedidos da última rodada do ar, e não muda com o conjunto. O conjunto inédito é conferido de novo em toda medida, e deixa de decidir quando uma compra ou um texto
-dele aparece em outro lugar. O resultado sai na frase e no campo "resultado" do .json, que é o que a trava da publicação pode ler.
+pedidos da última rodada do ar, e não muda com o conjunto. O conjunto fixo decide se um pacote sobe, pela régua das compras reais, e compara versões. O fecho da
+busca para o teste de janeiro só sai de conjunto inédito, que é conferido de novo em toda medida e deixa de decidir quando uma compra ou um texto dele aparece em
+outro lugar. A trava da publicação lê o bloco RESULTADO do texto, e os mesmos valores saem no campo "resultado" do .json.
 
 Uso, da raiz do repositório, sempre em primeiro plano. Cada chamada para sozinha em até 170 segundos, porque o Claude Code passa para segundo plano o comando
 que chega a 180. Quando o trabalho não coube, ela diz isso e sai com o código 4: chame de novo o mesmo comando, e ele continua de onde parou.
