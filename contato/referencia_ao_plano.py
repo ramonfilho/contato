@@ -50,9 +50,9 @@ BYTES_POR_PONTO_DO_FUNDO = 0.01
 BYTES_POR_PONTO_DA_MASCARA = 0.0001
 CURVAS_DE_LETRA = 100   # a página de texto convertido em curvas tem 1.474 e 2.447 curvas, e as outras páginas sem texto têm até 8
 MAXIMO_NO_ZIP = 20  # arquivos de dentro de um ZIP que a leitura abre
-NIVEIS_DE_ZIP = 3   # o ZIP publicado, o ZIP de dentro dele e mais um. O que está abaixo disso não é aberto
 MAXIMO_DENTRO_DO_ZIP_BYTES = 20 * 1024 * 1024
 MAXIMO_DO_ZIP_ABERTO_BYTES = 60 * 1024 * 1024
+NIVEIS_DE_ZIP = 3   # o ZIP publicado, o ZIP de dentro dele e mais um. O que está abaixo disso não é aberto
 
 FRASE_DO_PLANO = re.compile(r"(?i:\bid\s+pca\b[^:0-9]{0,20}:?)\s*([0-9A-Z]{14}-\d-\d{6}/(\d{4}))")
 FRASE_DO_ITEM = re.compile(r"(?i:\bid\s+do\s+item\s+(?:no|do)\s+pca\b|\bitens?\s+(?:no|do)\s+pca\b)\s*:?\s*")

@@ -62,8 +62,8 @@ from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
 from contato import toque
 from contato import partes_do_documento_da_compra as partes
-from contato.nome_do_arquivo_da_compra import documento_do_titulo
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
+from contato.nome_do_arquivo_da_compra import documento_do_titulo
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
@@ -103,13 +103,13 @@ CIDADE_DO_CLIENTE = ("contagem", "MG")
 EDITAL = "edital"
 TIPO_EDITAL, TIPO_AVISO, TIPO_OUTROS = 2, 1, 16   # o tipoDocumentoId do portal: o edital, o aviso de contratação direta e os outros
 TIPO_PROJETO_BASICO = 6           # nas obras ele é o termo de referência, como no leitor das compras de Contagem
-TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 DOCUMENTOS = {EDITAL: TIPO_EDITAL, "termo_de_referencia": 4, "estudo_tecnico": 7, "contrato": 12}
 COMPRA, CONTRATO = "compra", "contrato"   # o registro do portal: o pedido de contrato quer o contrato, e os outros documentos a compra
 URL_CONTRATO = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{seq}"
 MAXIMO_DO_ARQUIVO_BYTES = 30 * 1024 * 1024
 MAXIMO_DE_PAGINAS = 1000
 MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra.py: a resposta cabe nos 6 MB da Lambda
+TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 157 de 160 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
 LETRAS_DO_MENOR_DOCUMENTO = 700   # a folha de rosto do anexo tem até 151 letras além do título, e o menor documento de verdade tem 728 (24/12/2026)
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
