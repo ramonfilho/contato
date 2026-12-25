@@ -46,18 +46,20 @@ resource "aws_cloudwatch_metric_alarm" "banco_cpu_alta" {
   }
 }
 
-# As conexões abertas em 12 ou mais (o máximo do período) em 2 de 3 períodos. A carga normal chega a 10, e o
-# incidente passou por 13, 14 e 16 entre 14:13 e 14:43.
+# As conexões abertas em 9 ou mais (o máximo do período) em 2 de 3 períodos. De 12 a 24/12/2026 o limite foi 12, medido antes de o usuário das
+# funções e das cargas (contato_lambda) ganhar o teto de 10, em 13/12. Depois do teto só o dono, sem teto, passa disso, e o banco nunca foi além
+# de 11: o alarme não tinha como ligar, e ficou calado na queda de 23/12 às 09:42. Com 9 ele ligaria naquele dia às 08:01 e às 09:19, e mais nenhuma
+# vez de 12/12 às 15:00 a 24/12 às 21:15. Fora do dia 23 as cargas chegaram a 8, em 17 e 22/12 à tarde, e a madrugada e a carga das 06:00 a 7.
 resource "aws_cloudwatch_metric_alarm" "banco_conexoes_altas" {
   alarm_name          = "${var.prefixo}-banco-conexoes-altas"
-  alarm_description   = "O banco contato-venda teve 12 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. Dia normal: ate 2, carga pesada: ate 10."
+  alarm_description   = "O banco contato-venda teve 9 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. Dia normal: ate 2, cargas: ate 8. O teto do usuario das funcoes e 10."
   namespace           = "AWS/RDS"
   metric_name         = "DatabaseConnections"
   statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 3
   datapoints_to_alarm = 2
-  threshold           = 12
+  threshold           = 9
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]

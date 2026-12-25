@@ -16,6 +16,8 @@ from functools import cache
 
 import pytest
 
+from carga_mapa import permissoes
+from contato.lambdas import compras_migracao
 from tests.test_alarmes import TERRAFORM, alarmes, numero
 
 RAIZ = TERRAFORM.parent.parent
@@ -125,10 +127,9 @@ SEMANA_DO_PILOTO = ("compras-piloto", "18 11:10", "24 21:15")
 
 def test_a_conta_do_ensaio_repete_o_que_a_aws_fez():
     """O histórico dos alarmes na AWS: CPU em 16/12 às 13:24, 21/12 às 19:18 e 23/12 às 08:09, e crédito em 22/12 às 16:42, um minuto depois da
-    conta. Conexões e memória não ligaram. O crédito de 12/12 às 15:01 só entrou no histórico às 16:26, quando o alarme foi criado."""
+    conta. O crédito de 12/12 às 15:01 só entrou no histórico às 16:26, quando o alarme foi criado."""
     assert liga("banco_cpu_alta", *CAPTACAO_DEPOIS) == ["16 13:23", "21 19:17", "23 08:08"]
     assert liga("banco_credito_de_cpu_baixo", *CAPTACAO_DEPOIS) == ["12 15:01", "22 16:41"]
-    assert liga("banco_conexoes_altas", *CAPTACAO_DEPOIS) == []
 
 
 @pytest.mark.parametrize(("alarme", "primeiro"), [
@@ -136,7 +137,7 @@ def test_a_conta_do_ensaio_repete_o_que_a_aws_fez():
     ("banco_compras_conexoes_altas", "12 13:43"),
     ("banco_compras_cpu_alta", "12 12:41"),
     ("banco_memoria_baixa", "12 13:57"),
-    ("banco_conexoes_altas", "12 14:23"),
+    ("banco_conexoes_altas", "12 13:43"),
     ("banco_cpu_alta", "12 12:41"),
 ])
 def test_o_alarme_liga_antes_da_queda_de_12_12(alarme, primeiro):
@@ -148,6 +149,14 @@ def test_na_queda_de_23_12_ligam_a_cpu_e_as_conexoes_e_a_memoria_nao():
     assert liga("banco_compras_cpu_alta", *QUEDA_DE_23) == ["23 08:09"]
     assert liga("banco_compras_conexoes_altas", *QUEDA_DE_23) == ["23 08:01", "23 09:19"]
     assert liga("banco_compras_memoria_baixa", *QUEDA_DE_23) == []
+
+
+def test_as_conexoes_da_captacao_ligam_antes_da_queda_de_23_12_e_em_nenhum_outro_dia():
+    """O limite era 12, e o usuário das funções tem teto de 10 desde 13/12: nas duas semanas o banco não passou de 11, e o alarme ficou calado."""
+    assert liga("banco_conexoes_altas", *QUEDA_DE_23) == ["23 08:01", "23 09:19"]
+    assert liga("banco_conexoes_altas", *CAPTACAO_DEPOIS) == ["23 08:01", "23 09:19"]
+    assert numero(alarmes()["banco_conexoes_altas"], "threshold") < permissoes.TETO_DE_CONEXOES  # limite acima do teto não liga
+    assert numero(alarmes()["banco_compras_conexoes_altas"], "threshold") < compras_migracao.TETO_DE_CONEXOES
 
 
 def test_o_credito_so_liga_quando_o_saldo_recomeca_do_zero():

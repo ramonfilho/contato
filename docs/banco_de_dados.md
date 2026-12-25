@@ -1140,7 +1140,7 @@ Por que 8: de 29/11 a 13/12/2026 a rotina agendada usou até 4 conexões (3 do c
 Os quatro alarmes do banco ficam em `carga_mapa/terraform/banco_alarmes.tf` e mandam e-mail pelo tópico `carga-mapa-alerta`, ao ligar e ao voltar ao normal:
 
 1- `carga-mapa-banco-cpu-alta`: CPU média de 25% ou mais em 3 de 4 períodos de 5 minutos.
-2- `carga-mapa-banco-conexoes-altas`: 12 conexões ou mais em 2 de 3 períodos de 5 minutos.
+2- `carga-mapa-banco-conexoes-altas`: 9 conexões ou mais em 2 de 3 períodos de 5 minutos desde 24/12/2026 (escrito, ainda não publicado). Até lá eram 12, acima do teto de 10, e o alarme não ligou na queda de 23/12.
 3- `carga-mapa-banco-credito-de-cpu-baixo`: saldo de crédito de CPU abaixo de 100 (o máximo é 288).
 4- `carga-mapa-banco-memoria-baixa` (13/12/2026): memória livre abaixo de 65 MB por 5 minutos desde 24/12/2026 (escrito, ainda não publicado). Até lá eram 50 MB por 10 minutos, que não teriam ligado na queda de 12/12. Depois do reinício de 12/12/2026 a memória livre fica entre 119 e 153 MB. Antes dele o banco já vivia abaixo de 80 MB (273 dos 288 períodos de 5 minutos de 10/12/2026, com mínimo de 39 MB), e 80 MB tocaria quase todo dia nesse nível, por isso o limite ficou em 50 MB.
 

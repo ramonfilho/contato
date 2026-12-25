@@ -91,7 +91,7 @@ def test_os_tres_alarmes_do_banco_olham_o_rds_e_tem_os_limites_das_metricas_de_1
     achados = alarmes()
     esperado = {
         "banco_cpu_alta": ("CPUUtilization", 300, 25, 4, 3),
-        "banco_conexoes_altas": ("DatabaseConnections", 300, 12, 3, 2),
+        "banco_conexoes_altas": ("DatabaseConnections", 300, 9, 3, 2),
         "banco_credito_de_cpu_baixo": ("CPUCreditBalance", 300, 100, 1, None),
     }
     for nome, (metrica, periodo, limite, janela, pontos) in esperado.items():
