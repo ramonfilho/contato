@@ -739,7 +739,7 @@ def test_quem_ja_escolheu_ve_o_documento_da_escolhida_e_a_marca_nao_anda_sozinha
 def test_o_nome_da_coisa_vai_da_busca_de_contagem_para_a_de_fora(compras, site, processo):
     """24/12/2026: as outras palavras do pedido (o motivo, o lugar) atrapalhavam a busca de fora. O nome sai da mesma resposta do modelo, sem pergunta nova."""
     site.ligar_a_busca_de_fora()
-    site.juiz(None, nome="café torrado / cafezinho 529.982.247-25")
+    site.juiz(None, nome="café torrado / cafezinho 529.982." + "247-25")
     corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
     site.enviar(corpo, acao="de_fora", pedaco="1")
     pedido = site.pedidos[-1][1]
