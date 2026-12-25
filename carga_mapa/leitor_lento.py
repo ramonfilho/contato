@@ -151,6 +151,7 @@ class ClienteLento:
         self.pausa_s = pausa_s
         self._ultimo: float | None = None
         self.pedidos = 0
+        self.declarados = pncp.Declarados()
         self.esperas = 0
         self.recusa: str | None = None
         self.sem_vez: str | None = None
@@ -202,9 +203,10 @@ class ClienteLento:
         except ValueError:
             self.recusa = "HTTP 200 sem JSON"
             raise Recusa(f"{onde}: recusa HTTP 200 sem JSON") from None
-        return pncp.Pagina(numero=numero, total_paginas=int(dados.get("totalPaginas") or 0),
-                           total_registros=int(dados.get("totalRegistros") or 0),
-                           itens=list(dados.get("data") or []), corpo=corpo)
+        pagina = pncp.Pagina(numero=numero, total_paginas=int(dados.get("totalPaginas") or 0),
+                             total_registros=int(dados.get("totalRegistros") or 0),
+                             itens=list(dados.get("data") or []), corpo=corpo)
+        return pagina if ate else self.declarados.anota(rota, modalidade, dia, pagina)
 
 
 def ultimo_dia(agora: datetime) -> date:
@@ -326,6 +328,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
     resumo.update({
         "contratos_gravados": resumo.pop("publicacoes"),
         "pedidos": cliente.pedidos,
+        "declarados": cliente.declarados.da_lista(pncp.ROTA_CONTRATOS, 0),
         "esperas_pela_vez": cliente.esperas,
         "dias_que_faltam": max(0, (ate - proximo).days + 1),
         "dias_do_periodo": (ate - de).days + 1,

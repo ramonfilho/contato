@@ -350,7 +350,7 @@ def test_so_a_citacao_fica_no_banco_sem_assinatura_nem_nome(con, pedir, tres_com
                        for l in con.execute(f"SELECT * FROM {t}").fetchall()])
     assert "Pessoa Exemplo" not in tudo and "Assinado" not in tudo and "EDITAL" not in tudo and "aquisicao de material" not in tudo
     assert "ID do item no PCA: 208" in tudo
-    colunas = {l[0] for l in con.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'documento_da_compra'").fetchall()}
+    colunas = {l[0] for l in con.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'documento_da_compra'").fetchall()}
     assert not {"texto", "corpo", "conteudo"} & colunas
 
 

@@ -113,6 +113,27 @@ def cliente_contratos() -> Cliente:
     return Cliente(buscar=buscar_contratos, limite_s=LIMITE_CONTRATOS_S, teto_da_pagina_s=TETO_DA_PAGINA_CONTRATOS_S)
 
 
+class Declarados:
+    """O menor e o maior total que o Portal declarou para cada lista nesta rodada, com toda resposta contada, até a que a leitura jogou fora.
+
+    Para que serve: ver no registro se o Portal já declarou um total errado para menos. A lista perde poucas compras por hora, então
+    um menor muito abaixo do maior, no mesmo dia, é uma resposta errada. A resposta sem item não traz total e não entra."""
+
+    def __init__(self) -> None:
+        self._listas: dict[tuple[str, int], dict[str, list[int]]] = {}
+
+    def anota(self, rota: str, modalidade: int, dia: str, pagina: Pagina) -> Pagina:
+        if pagina.itens:
+            dias, total = self._listas.setdefault((rota, modalidade), {}), pagina.total_registros
+            menor, maior = dias.get(dia, (total, total))
+            dias[dia] = [min(menor, total), max(maior, total)]
+        return pagina
+
+    def da_lista(self, rota: str, modalidade: int) -> dict[str, list[int]]:
+        """{dia: [menor, maior]} de uma lista."""
+        return self._listas.get((rota, modalidade), {})
+
+
 class Cliente:
     """Lê páginas do PNCP respeitando o intervalo entre pedidos. buscar, dormir e relogio são trocados no teste."""
 
@@ -129,6 +150,7 @@ class Cliente:
         self._teto_da_pagina_s = teto_da_pagina_s
         self._ultimo: float | None = None
         self.pedidos = 0
+        self.declarados = Declarados()
 
     def _respeitar_intervalo(self) -> None:
         if self._ultimo is not None:
@@ -143,7 +165,8 @@ class Cliente:
 
     def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None, ate: str | None = None) -> Pagina:
         url = montar_url(rota, dia, modalidade, numero, uf, ate=ate)
-        return self.ler_url(url, numero, f"{rota} dia {dia} modalidade {modalidade} pagina {numero}")
+        pagina = self.ler_url(url, numero, f"{rota} dia {dia} modalidade {modalidade} pagina {numero}")
+        return pagina if ate else self.declarados.anota(rota, modalidade, dia, pagina)  # de um dia até outro, a lista é outra
 
     def ler_url(self, url: str, numero: int, rotulo: str) -> Pagina:
         """O mesmo GET com intervalo, novas tentativas e página vazia em 204, para qualquer endereço de consulta do PNCP.

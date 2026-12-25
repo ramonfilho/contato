@@ -132,6 +132,8 @@ def test_a_rodada_le_as_sete_modalidades_grava_so_a_publicacao_e_nao_manda_event
     assert all(linha["leitor"] == "pregao_concorrencia_inexigibilidade" for linha in log)
     assert log[-1]["rodada"]["publicacoes"] == 14 and log[-1]["rodada"]["pedidos"] == resultado["pedidos"]
     assert log[-1]["rodada"]["teto_de_pedidos"] == 60
+    # em cada volta, o menor e o maior total que o Portal declarou para cada dia da modalidade
+    assert len(log) == 15 and all(linha["declarados"] == {"20261208": [2, 2]} for linha in log[:-1])
 
 
 def test_a_modalidade_que_abre_a_rodada_muda_a_cada_hora():

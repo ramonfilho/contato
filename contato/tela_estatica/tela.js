@@ -26,6 +26,39 @@
     });
   }
 
+  // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
+  var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+  var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
+  var limpo = function (texto) { return texto.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); };
+
+  // Formulário com senha: a página confere antes de enviar o que o servidor recusaria, porque a senha digitada não volta na resposta dele. Cada campo com
+  // data-erro (a frase da recusa) diz a regra dele: o e-mail (data-email, a do servidor), a senha repetida (data-igual-a) e a secretaria do perfil
+  // Secretaria (data-exigida-por). O e-mail que já está na lista de usuários da página também para (data-email-repetido). O campo obrigatório só com espaço ou marca invisível conta como vazio.
+  todos('form').forEach(function (form) {
+    var campos = todos('[data-erro]', form);
+    if (!campos.length) return;
+    var erro = function (c) {
+      var certo = c.value !== '' || form.elements.papel.value !== c.getAttribute('data-exigida-por');
+      if (c.hasAttribute('data-igual-a')) certo = c.value === form.elements[c.getAttribute('data-igual-a')].value;
+      if (c.hasAttribute('data-email')) {
+        var email = limpo(c.value).toLowerCase();
+        certo = new RegExp(c.getAttribute('data-email')).test(email);
+        if (todos('[data-email-cadastrado]').some(function (u) { return u.textContent === email; })) return c.getAttribute('data-email-repetido');
+      }
+      return certo ? '' : c.getAttribute('data-erro');
+    };
+    var solta = function () { campos.forEach(function (c) { c.setCustomValidity(''); }); };
+    form.addEventListener('input', solta);
+    form.addEventListener('change', solta);
+    form.addEventListener('submit', function (e) {
+      todos('input[required]:not([type=password])', form).forEach(function (c) { if (!limpo(c.value)) c.value = ''; });
+      campos.forEach(function (c) { c.setCustomValidity(erro(c)); });
+      if (form.reportValidity()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  });
+
   // Carregando: ao filtrar, ordenar ou trocar de página, a tabela vira linhas-esqueleto até a nova página chegar.
   var area = $('#area');
   function carregando() { if (area) area.setAttribute('aria-busy', 'true'); }
@@ -59,12 +92,9 @@
   // o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a pessoa confere o item e clica de novo.
   var pedido = $('form[data-pedido]');
   if (pedido) {
-    // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
-    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
-    var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
     var fila = [], correndo = 0, voltando = 0, querAbrir = false, liberado = 0, esperada = null, estado = $('[data-estado]', pedido);
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
-    var procurado = function (linha) { var limpo = function (letra) { return campo(linha, letra).value.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); }; return limpo('b') || limpo('t'); };
+    var procurado = function (linha) { return limpo(campo(linha, 'b').value) || limpo(campo(linha, 't').value); };
     var dizer = function (linha, atributo) {      // a frase leva o número da linha para quem ouve a tela
       return '<p class="ajuda"><span class="sr-only">Linha ' + linha.getAttribute('data-linha') + ': </span>' + pedido.getAttribute(atributo) + '</p>';
     };
@@ -164,13 +194,13 @@
     });
   }
 
-  // Retorno das ações: o aviso curto depois de exportar.
+  // Retorno das ações: o aviso curto depois de exportar. data-aviso é só deste uso, e a frase de recusa de um campo fica em data-erro.
   function aviso(texto) {
     var lugar = $('.avisos'); if (!lugar) return;
     var el = document.createElement('div'); el.className = 'aviso'; el.textContent = texto; lugar.appendChild(el);
     setTimeout(function () { el.classList.add('saindo'); setTimeout(function () { el.remove(); }, 300); }, 3500);
   }
-  todos('[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
+  todos('a[data-aviso]').forEach(function (a) { a.addEventListener('click', function () { aviso(a.getAttribute('data-aviso')); }); });
 
   // A frase da espera muda com o tempo. Os segundos e os textos vêm da página, em data-frases, e `ja` são os segundos que a pessoa já esperou.
   // Devolve a função que para a troca.

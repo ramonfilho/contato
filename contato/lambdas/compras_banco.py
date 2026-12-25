@@ -178,9 +178,10 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    inventada a uma linha do plano da primeira, confere que só ela e o central a acham, numa transação que termina sempre desfeita, e devolve
    cada passo com o esperado, o visto e se bateu (contato/isolamento_pelo_plano.py). Não liga compra real.
 21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
-20- dado_de_teste.apagar (22/12/2026, migração 0037, Decisão 84): não recebe campo e apaga só o dado com o marcador de teste (usuario.email terminado em
-   @teste.invalid, processo.referencia e compra_publicada_do_orgao.chave_origem começando com TESTE-), devolvendo as linhas apagadas por tabela. Recusa, sem apagar,
-   o teste ligado a dado real. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
+20- dado_de_teste.apagar (22/12/2026, migrações 0037 e 0051, Decisão 84): não recebe campo e apaga só o dado de teste: o usuário de e-mail @teste.invalid, o
+   processo que ele abriu, com qualquer referência e com tudo o que pende dele, e a compra de chave TESTE-. Devolve as linhas apagadas por tabela. O processo
+   aberto por usuário de verdade nunca sai, nem o que usuário de verdade gravou em processo de teste: com os dois no mesmo processo, a operação recusa, sem
+   apagar nada, e diz qual é o processo, em que tabela e o número do usuário que mexeu. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
 19- a da base de leitura do redator (19/12/2026, migração 0024, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
    (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
    o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
@@ -1100,7 +1101,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "dado_de_teste.apagar":
         _sem_argumentos(op, argumentos)
         try:  # apaga só o que traz o marcador de teste (migração 0037) e conta o que apagou
-            return con.execute("SELECT apagar_dado_de_teste() AS apagou").fetchone()["apagou"]
+            with db.escrever(con):  # a trava das gravações: o que alguém grava agora é visto pela conferência, ou espera a limpeza terminar
+                return con.execute("SELECT apagar_dado_de_teste() AS apagou").fetchone()["apagou"]
         except psycopg.errors.RaiseException as erro:
             raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":

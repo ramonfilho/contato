@@ -456,3 +456,49 @@ def test_o_dia_lido_pela_metade_continua_mesmo_com_o_banco_no_total(morre, tmp_p
     assert len(memoria.publicacoes) == 530 and len(feitas) == 2 * morre
     rodada(15)
     assert {i["numeroControlePNCP"] for i in fonte.itens} <= {chave for _, chave in memoria.publicacoes}
+
+
+@pytest.mark.parametrize("modo", ["banco", "morte no banco"])
+def test_a_espera_da_lista_vazia_recomeca_quando_ela_mostra_compra_nem_que_o_lote_se_perca(modo, tmp_path):
+    # A lista vem vazia sem prova, uma hora depois mostra uma compra que não chega ao banco, e outra hora depois vem vazia de novo. São 2
+    # horas entre as duas vazias, e o dia não fecha: o programa viu compra nele no meio.
+    dia, memoria, cfg = "2026-12-04", leitor.BancoMemoria(), laco.Config(grava_publicacao=True, paginas_releitura=60)
+    fonte = FonteFalsa([])
+    corte = Corte(fonte, modo)
+    armazem = corte.armazem(tmp_path)
+    marcar_completos(memoria, AGORA, dia)
+    corte.recusa_no(memoria)
+
+    def rodada(minutos: int) -> dict:
+        return laco.reler_incompletos(cfg, 8, cliente_de(corte), armazem, evento.PublicadorMemoria(), AGORA + timedelta(minutes=minutos),
+                                      lambda: True, memoria)
+
+    assert rodada(0)["abaixo"] == [dia]
+    fonte.itens, corte.caiu = [item(1, dia)], True
+    with pytest.raises((KeyboardInterrupt, leitor.PublicacaoNaoGravada)):
+        rodada(60)
+    fonte.itens, corte.caiu, corte.morto = [], False, False
+    assert rodada(120)["abaixo"] == [dia]
+    fonte.itens = [item(1, dia)]
+    assert rodada(135)["publicacoes"] == 1 and rodada(150)["abaixo"] == []
+
+
+def test_o_registro_da_rodada_traz_o_menor_e_o_maior_total_que_o_portal_declarou_em_cada_lista(tmp_path):
+    # O Portal responde uma vez que a lista de 120 tem 50 compras. A leitura não perde nada, e o registro mostra a resposta errada.
+    fonte, linhas, mente = FonteFalsa([item(n) for n in range(120)]), [], {"no_pedido": 2}
+
+    def busca(url: str) -> tuple[int, bytes]:
+        status, corpo = fonte(url)
+        if len(fonte.urls) == mente["no_pedido"]:
+            corpo = json.dumps({**json.loads(corpo), "totalRegistros": 50}).encode()
+        return status, corpo
+
+    memoria, armazem = leitor.BancoMemoria(), arm.ArmazemPasta(str(tmp_path))
+    marcar_completos(memoria, AGORA)
+    laco.rodar(laco.Config(grava_publicacao=True), cliente_de(busca), armazem, evento.PublicadorMemoria(), AGORA, registrar=linhas.append, banco=memoria)
+    assert len(memoria.publicacoes) == 120
+    assert json.loads(linhas[0])["declarados"] == {"20261208": [50, 120]}
+    # a rodada seguinte é outro cliente, e a conta recomeça
+    laco.rodar(laco.Config(grava_publicacao=True), cliente_de(busca), armazem, evento.PublicadorMemoria(), AGORA + timedelta(minutes=15),
+               registrar=linhas.append, banco=memoria)
+    assert json.loads(linhas[-1])["declarados"] == {"20261208": [120, 120]}
