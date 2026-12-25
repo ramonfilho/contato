@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
@@ -12,6 +13,7 @@ from contato import conexao_da_funcao as cf
 from contato import copias_do_sentido, db, toque
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.lambdas import compras_banco, compras_migracao
+from tests.conftest import url_admin_teste
 from tests.test_base_de_leitura import MUNICIPIO, TR, _compra_com_partes, _parte, _texto
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401 - a fixture do banco do piloto
 
@@ -138,8 +140,9 @@ def test_a_conexao_atravessa_o_intervalo_entre_um_toque_e_outro():
 
 
 def _abertas(url):
-    with psycopg.connect(url) as con:
-        return con.execute("SELECT count(*) FROM pg_stat_activity WHERE usename = session_user AND pid <> pg_backend_pid()").fetchone()[0]
+    """Quem conta é o dono do banco. Contada com o usuário da função, a conexão da própria conta ainda aparecia, fechando, na conta seguinte."""
+    with psycopg.connect(url_admin_teste()) as con:
+        return con.execute("SELECT count(*) FROM pg_stat_activity WHERE usename = %s", (urlsplit(url).username,)).fetchone()[0]
 
 
 def _toque(**mais):

@@ -14,6 +14,7 @@ from carga_mapa import fontes, laco, pncp, rodada
 from contato import compras_contratos, config, conferencia_da_copia, db, leitor_da_noite, nova_tentativa, nuvem, registro
 from contato.jobs import base
 from contato.lambdas import banco, compras_catalogo, compras_copia, compras_leitor
+from tests.vizinhos import TempoDoModulo
 
 RAIZ = Path(__file__).resolve().parents[1]
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -32,7 +33,7 @@ def con(banco_url):
 @pytest.fixture
 def pausas(monkeypatch):
     feitas: list[float] = []
-    monkeypatch.setattr(rodada.time, "sleep", feitas.append)
+    monkeypatch.setattr(rodada, "time", TempoDoModulo(sleep=feitas.append))
     return feitas
 
 
@@ -115,12 +116,15 @@ def test_os_pedidos_aos_dois_bancos_usam_a_mesma_regra(monkeypatch, pausas):
     assert pausas == [2.0] * 4
 
 
-def test_a_trava_so_repete_quando_o_banco_respondeu(pausas):
+@pytest.mark.parametrize("op", ["trava_do_leitor.pegar", "leitura_de_imagem.concluir", "documentos_da_compra.anotar_recusa"])
+def test_a_trava_e_as_operacoes_que_contam_so_repetem_quando_o_banco_respondeu(pausas, op):
+    """A resposta que se perde pode ter gravado, e a repetição contaria duas recusas ou duas tentativas numa só."""
     sem_resposta = nova_tentativa.com_nova_tentativa(lambda op, a: que_falha(nuvem.NuvemErro("invocacao falhou: TimeoutError"))())
     with pytest.raises(nuvem.NuvemErro):
-        sem_resposta("trava_do_leitor.pegar", {})
+        sem_resposta(op, {})
+    assert pausas == []
     chamar = que_falha(RuntimeError("recusou: " + TEMPO))
-    assert nova_tentativa.com_nova_tentativa(lambda op, a: chamar())("trava_do_leitor.pegar", {}) == "passou"
+    assert nova_tentativa.com_nova_tentativa(lambda op, a: chamar())(op, {}) == "passou"
 
 
 def test_o_portal_fora_do_ar_ganha_as_mesmas_pausas():

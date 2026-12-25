@@ -9,6 +9,8 @@
 # de modelos que classifica decisão nova (contato/prova_do_par.py), sem Portal, sem site de tribunal e sem gravar, e escreve no registro o
 # que cada modelo respondeu. Com "prova_com_gravacao" marcado, ela grava decisões de teste, lê e apaga. "simula_recusa_do_tribunal", sozinho,
 # simula a recusa do diário do TCE-MG para o alarme tocar. Com os três vazios, o disparo faz o de sempre. A prova recusa com qualquer tarefa no cluster carga-mapa.
+# Desde 24/12/2026 há o campo "sem_termo_antes_de": com uma data e hora (2026-12-26T10:00:00-03:00), a leitura pede de novo ao portal a lista de arquivos
+# das compras sem termo de referência cuja lista foi lida antes desse instante, e baixa só o que nunca foi lido. Repetir com o mesmo instante continua.
 # O que acontece: o papel github-publica-captacao (OIDC, só na main) lê o agendamento, copia dele a definição de tarefa e a rede
 # (as variáveis do leitor moram na definição, então são as mesmas das 00:30), sobe uma tarefa e acompanha até ela parar.
 # A permissão que isso exige (ecs:RunTask só nessa definição e nesse cluster, e iam:PassRole só nos dois papéis dela) está na política
@@ -25,6 +27,10 @@ on:
         description: "Varrer os decretos de Contagem nesta rodada, sem esperar os 30 dias (item 0.1.7)"
         type: boolean
         default: false
+      sem_termo_antes_de:
+        description: "Pedir de novo a lista das compras sem termo, lidas antes de (2026-12-26T10:00:00-03:00). Vazio: não pede"
+        type: string
+        default: ""
       prova_do_par:
         description: "Só a prova do par de modelos: até 10 chaves de decisões guardadas, separadas por vírgula. Vazio: a leitura de sempre"
         type: string
@@ -71,10 +77,15 @@ jobs:
       - name: sobe uma tarefa e acompanha até ela parar
         env:
           DECRETOS: ${{ inputs.decretos }}
+          SEM_TERMO_ANTES_DE: ${{ inputs.sem_termo_antes_de }}
           PROVA_DO_PAR: ${{ inputs.prova_do_par }}
           COM_GRAVACAO: ${{ inputs.prova_com_gravacao }}
           SIMULA_RECUSA: ${{ inputs.simula_recusa_do_tribunal }}
         run: |
+          if [ -n "$SEM_TERMO_ANTES_DE" ] && { [ "$SIMULA_RECUSA" = "true" ] || [ -n "$PROVA_DO_PAR" ] || [ "$COM_GRAVACAO" = "true" ]; }; then
+            echo "recusado: o pedido das listas sem termo vai na leitura de sempre, e não junto de uma prova"
+            exit 1
+          fi
           if [ "$SIMULA_RECUSA" = "true" ]; then
             if [ -n "$PROVA_DO_PAR" ] || [ "$COM_GRAVACAO" = "true" ] || [ "$DECRETOS" = "true" ]; then
               echo "recusado: a recusa simulada roda sozinha"
@@ -94,8 +105,9 @@ jobs:
             else
               python3 scripts/aws/dispara_leitor_da_noite.py "prova-do-par-${{ github.run_id }}" --prova-do-par "$PROVA_DO_PAR"
             fi
-          elif [ "$DECRETOS" = "true" ]; then
-            python3 scripts/aws/dispara_leitor_da_noite.py "manual-${{ github.run_id }}" --decretos
           else
-            python3 scripts/aws/dispara_leitor_da_noite.py "manual-${{ github.run_id }}"
+            opcoes=()
+            if [ "$DECRETOS" = "true" ]; then opcoes+=(--decretos); fi
+            if [ -n "$SEM_TERMO_ANTES_DE" ]; then opcoes+=(--sem-termo-antes-de "$SEM_TERMO_ANTES_DE"); fi
+            python3 scripts/aws/dispara_leitor_da_noite.py "manual-${{ github.run_id }}" "${opcoes[@]}"
           fi

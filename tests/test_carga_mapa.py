@@ -2032,8 +2032,8 @@ def test_quem_tenta_de_novo_com_o_mesmo_ponto_depois_da_queda_nao_perde_a_subida
 
 class Corte:
     """No pedido `em` entra uma compra na parte já lida, o Portal responde com o total maior, e a rodada termina ali sem guardar a página.
-    "queda" é o Portal que cai dali em diante, "banco" é o banco que recusa o lote, e "morte" é a nuvem que mata a função: nem o que roda
-    no fim dela acontece, e o armazém não recebe mais nada."""
+    "queda" é o Portal que cai dali em diante, "banco" é o banco que recusa o lote, e "morte" é a nuvem que mata a função no pedido seguinte
+    (ou na gravação do lote, em "morte no banco"): nem o que roda no fim dela acontece, e o armazém não recebe mais nada."""
 
     def __init__(self, fonte: FonteFalsa, modo: str) -> None:
         self.fonte, self.modo, self.em, self.caiu, self.morto = fonte, modo, None, False, False
@@ -2066,6 +2066,9 @@ class Corte:
         def gravar(lista: list[dict]) -> int:
             if self.caiu and self.modo == "banco":
                 raise laco.publicacao.PublicacaoNaoGravada("o banco recusou")
+            if self.caiu and self.modo == "morte no banco":
+                self.morto = True
+                raise KeyboardInterrupt
             return grava(lista)
 
         banco.gravar_publicacoes = gravar
@@ -2090,9 +2093,11 @@ def test_a_releitura_das_6h_as_11h_cortada_guarda_a_subida_e_a_compra_que_entrou
     corte = Corte(fonte, modo)
     armazem, banco = corte.armazem(tmp_path), corte.recusa_no(laco.publicacao.BancoMemoria())
 
+    linhas: list[str] = []
+
     def chamada(quando: str, tem_tempo=lambda: True) -> dict:
         return laco.reconciliar(laco.Config(paginas_max=250), cliente_de(corte), armazem, evento.PublicadorMemoria(),
-                                datetime.fromisoformat(quando), tem_tempo=tem_tempo, registrar=lambda s: None, banco=banco)["modalidades"][0]
+                                datetime.fromisoformat(quando), tem_tempo=tem_tempo, registrar=linhas.append, banco=banco)["modalidades"][0]
 
     def passada() -> dict:
         return arm.ler_json(armazem, arm.chave_reserva(laco.ROTA_RESERVA, 8))["passadas"]["2026-11-13"]
@@ -2101,6 +2106,8 @@ def test_a_releitura_das_6h_as_11h_cortada_guarda_a_subida_e_a_compra_que_entrou
     assert not passada()["subiu"] and passada()["total"] == 1000
     corte.roda(lambda: chamada("2026-11-14T06:20:00"))
     assert passada()["subiu"] and passada()["total"] == 1001
+    if modo != "morte":  # o registro da chamada cortada traz o menor e o maior total, com a resposta que ela jogou fora
+        assert json.loads(linhas[-1])["declarados"] == {"20261113": [1000, 1001]}
     for quando in ("06:40", "07:20", "07:40"):
         if chamada(f"2026-11-14T{quando}:00")["fim"]:
             break
@@ -2109,12 +2116,14 @@ def test_a_releitura_das_6h_as_11h_cortada_guarda_a_subida_e_a_compra_que_entrou
     assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
 
 
+@pytest.mark.parametrize("modo", ["banco", "morte no banco"])
 @pytest.mark.parametrize("depois", ["08:20", "08:40"])
-def test_a_lista_vazia_so_fecha_quando_nada_foi_visto_entre_as_duas_leituras_nem_mesmo_num_lote_recusado(depois, tmp_path):
-    # Às 06:20 a lista vem vazia sem prova. Às 06:40 ela mostra a compra, e o banco recusa o lote. A espera de quase 2 horas recomeça.
-    fonte, armazem = FonteFalsa([]), arm.ArmazemPasta(str(tmp_path))
-    corte = Corte(fonte, "banco")
-    banco = corte.recusa_no(laco.publicacao.BancoMemoria())
+def test_a_lista_vazia_so_fecha_quando_nada_foi_visto_entre_as_duas_leituras_nem_mesmo_num_lote_perdido(depois, modo, tmp_path):
+    # Às 06:20 a lista vem vazia sem prova. Às 06:40 ela mostra a compra, e o banco recusa o lote ou a função morre na gravação dele. A
+    # espera de quase 2 horas recomeça.
+    fonte = FonteFalsa([])
+    corte = Corte(fonte, modo)
+    armazem, banco = corte.armazem(tmp_path), corte.recusa_no(laco.publicacao.BancoMemoria())
 
     def chamada(quando: str) -> dict:
         return laco.reconciliar(laco.Config(paginas_max=250), cliente_de(corte), armazem, evento.PublicadorMemoria(),
@@ -2123,8 +2132,32 @@ def test_a_lista_vazia_so_fecha_quando_nada_foi_visto_entre_as_duas_leituras_nem
     assert not chamada("06:20")["fim"]
     fonte.itens = [compra(1)]
     corte.caiu = True
-    assert chamada("06:40")["erro_de_gravacao"]
-    corte.caiu, fonte.itens = False, []
+    if modo == "banco":
+        assert chamada("06:40")["erro_de_gravacao"]
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            chamada("06:40")
+    corte.caiu, corte.morto, fonte.itens = False, False, []
     assert not chamada(depois)["fim"]
     fonte.itens = [compra(1)]
     assert chamada("09:20")["fim"] and _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+@pytest.mark.parametrize("quantas, fecha", [(49, True), (50, False)])
+def test_o_dia_que_mostrou_uma_pagina_cheia_num_lote_perdido_nao_fecha_vazio_sem_prova(quantas, fecha, tmp_path):
+    # Às 06:00 a lista mostra as compras, e a função morre na gravação do lote. Depois ela vem vazia sem prova, com 2 horas entre uma vez e
+    # a outra. Quem já declarou uma página cheia não esvazia em poucas horas, e só o total anotado antes da morte diz isso.
+    fonte = FonteFalsa([compra(n) for n in range(quantas)])
+    corte = Corte(fonte, "morte no banco")
+    armazem, banco = corte.armazem(tmp_path), corte.recusa_no(laco.publicacao.BancoMemoria())
+
+    def chamada(quando: str) -> dict:
+        return laco.reconciliar(laco.Config(paginas_max=250), cliente_de(corte), armazem, evento.PublicadorMemoria(),
+                                datetime.fromisoformat(f"2026-11-14T{quando}:00"), registrar=lambda s: None, banco=banco)["modalidades"][0]
+
+    corte.caiu = True
+    with pytest.raises(KeyboardInterrupt):
+        chamada("06:00")
+    corte.caiu, corte.morto, fonte.itens = False, False, []
+    assert not chamada("06:20")["fim"]
+    assert chamada("08:20")["fim"] is fecha

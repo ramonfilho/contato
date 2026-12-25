@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from tests.vizinhos import TempoDoModulo
 
 _arq = Path(__file__).resolve().parent.parent / "carga_mapa" / "sentido" / "sentido.py"
 _spec = importlib.util.spec_from_file_location("sentido_da_imagem", _arq)
@@ -62,7 +63,7 @@ def test_o_toque_calcula_segura_a_copia_e_diz_o_nome_dela(monkeypatch):
     calculou, dormiu = [], []
     monkeypatch.setattr(sentido, "ler_os_pesos", lambda: None)
     monkeypatch.setattr(sentido, "vetores", lambda textos, tipo: calculou.append((textos, tipo)))
-    monkeypatch.setattr(sentido.time, "sleep", dormiu.append)
+    monkeypatch.setattr(sentido, "time", TempoDoModulo(sleep=dormiu.append))
     r = sentido.handler({"toque": "sentido", "segura_ms": 400}, None)
     assert r["toque"] == "ok" and r["copia"] == sentido._copia and len(r["copia"]) == 12 and calculou == [([sentido.TEXTO_DO_TOQUE], "query")]
     assert len(dormiu) == 1 and 0.3 < dormiu[0] <= 0.4

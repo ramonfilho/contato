@@ -250,7 +250,12 @@ def test_a_recusa_simulada_so_passa_com_o_codigo_do_aviso(codigo, fim):
     ({}, 'manual-1'), ({"DECRETOS": "true"}, 'manual-1 --decretos'), ({"PROVA_DO_PAR": "a-1"}, 'prova-do-par-1 --prova-do-par a-1'),
     ({"PROVA_DO_PAR": "a-1", "COM_GRAVACAO": "true"}, 'prova-do-par-1 --prova-do-par a-1 --grava'),
     ({"SIMULA_RECUSA": "true"}, 'simula-recusa-1 --simula-recusa'), ({"COM_GRAVACAO": "true"}, None),
-    ({"SIMULA_RECUSA": "true", "PROVA_DO_PAR": "a-1"}, None), ({"SIMULA_RECUSA": "true", "DECRETOS": "true"}, None)])
+    ({"SIMULA_RECUSA": "true", "PROVA_DO_PAR": "a-1"}, None), ({"SIMULA_RECUSA": "true", "DECRETOS": "true"}, None),
+    ({"SEM_TERMO_ANTES_DE": "2026-12-26T10:00:00-03:00"}, 'manual-1 --sem-termo-antes-de 2026-12-26T10:00:00-03:00'),
+    ({"SEM_TERMO_ANTES_DE": "2026-12-26T10:00:00-03:00", "DECRETOS": "true"}, 'manual-1 --decretos --sem-termo-antes-de 2026-12-26T10:00:00-03:00'),
+    ({"SEM_TERMO_ANTES_DE": "2026-12-26T10:00:00-03:00", "PROVA_DO_PAR": "a-1"}, None),
+    ({"SEM_TERMO_ANTES_DE": "2026-12-26T10:00:00-03:00", "SIMULA_RECUSA": "true"}, None),
+    ({"SEM_TERMO_ANTES_DE": "2026-12-26T10:00:00-03:00", "COM_GRAVACAO": "true"}, None)])
 def test_o_roteiro_do_workflow_chama_o_programa_certo(campos, chamada, tmp_path):
     import os
     import subprocess
@@ -258,8 +263,52 @@ def test_o_roteiro_do_workflow_chama_o_programa_certo(campos, chamada, tmp_path)
     roteiro = textwrap.dedent(FLUXO[FLUXO.index("        run: |") + len("        run: |\n"):]).replace("${{ github.run_id }}", "1")
     (tmp_path / "python3").write_text('#!/bin/sh\nshift\necho "CHAMOU $*"\n')
     (tmp_path / "python3").chmod(0o755)
-    vazios = {"DECRETOS": "false", "PROVA_DO_PAR": "", "COM_GRAVACAO": "false", "SIMULA_RECUSA": "false"}
+    vazios = {"DECRETOS": "false", "PROVA_DO_PAR": "", "COM_GRAVACAO": "false", "SIMULA_RECUSA": "false", "SEM_TERMO_ANTES_DE": ""}
     r = subprocess.run(["bash", "-e", "-c", roteiro], capture_output=True, text=True, check=False,
                        env={**vazios, **campos, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
     assert (r.returncode, "CHAMOU" in r.stdout) == ((0, True) if chamada else (1, False))
     assert chamada is None or r.stdout == f"CHAMOU {chamada}\n"
+
+
+# ---------- a lista de arquivos das compras sem termo, pedida de novo (24/12/2026) ----------
+
+INSTANTE = "2026-12-24T10:00:00-03:00"
+
+
+def test_o_campo_das_compras_sem_termo_troca_so_a_variavel_dele_e_ela_e_a_que_o_leitor_le():
+    from contato import leitor_da_noite
+    for decretos, antes in ((False, []), (True, [{"name": "LEITOR_DA_NOITE_DECRETOS_AGORA", "value": "1"}])):
+        aws = AwsDeMentira()
+        assert dispara.disparar(aws, hora(12, 0), "manual-1", dormir=lambda s: None, decretos=decretos, sem_termo=INSTANTE) == 0
+        (sobe,) = aws.subidas()
+        assert json.loads(sobe[sobe.index("--overrides") + 1]) == {"containerOverrides": [{"name": "leitura-de-imagem", "environment": [
+            *antes, {"name": leitor_da_noite.CHAVE_SEM_TERMO, "value": INSTANTE}]}]}
+    assert re.search(r'sem_termo_antes_de:\n(        .*\n)*        type: string\n        default: ""', FLUXO)
+    assert "SEM_TERMO_ANTES_DE: ${{ inputs.sem_termo_antes_de }}" in FLUXO
+
+
+def test_as_listas_sem_termo_nao_vao_junto_da_prova_nem_na_janela_da_noite():
+    aws = AwsDeMentira()
+    with pytest.raises(dispara.Recusa, match="sozinha"):
+        prova(aws, hora(12, 0), sem_termo=INSTANTE)
+    with pytest.raises(dispara.Recusa, match="22:30 a 01:30"):
+        dispara.disparar(aws, hora(23, 0), "manual-1", dormir=lambda s: None, sem_termo=INSTANTE)
+    assert aws.chamadas == []
+
+
+def test_a_linha_de_comando_leva_o_instante(monkeypatch):
+    visto = {}
+    monkeypatch.setattr(dispara, "disparar", lambda aws, agora, quem, **kw: visto.update(quem=quem, **kw) or 0)
+    assert dispara.main(["manual-9", "--sem-termo-antes-de", INSTANTE]) == 0
+    assert visto == {"quem": "manual-9", "decretos": False, "sem_termo": INSTANTE}
+
+
+@pytest.mark.parametrize("argumentos", [["--sem-termo-antes-de"], ["--sem-termo-antes-de", ""], ["--sem-termo-antes-de", "ontem"], ["--sem-termo-antes-de", "2026-12-26"],
+                                        ["--sem-termo-antes-de", "2026-12-24T10:00:00"], ["--sem-termo-antes-de", INSTANTE, "--prova-do-par", "a-1"],
+                                        ["--sem-termo-antes-de", "2999-01-01T00:00:00-03:00"],   # a hora que não chegou pediria as listas todas a cada disparo
+                                        ["--simula-recusa", "--sem-termo-antes-de", INSTANTE]])
+def test_o_instante_ruim_ou_mal_combinado_recusa_sem_subir_tarefa(argumentos, monkeypatch, capsys):
+    # sem o fuso, a hora seria lida como a de Londres, e a leitura pegaria 3 horas a mais ou a menos
+    aws = AwsDeMentira()
+    monkeypatch.setattr(dispara, "aws_de_verdade", aws)
+    assert dispara.main(["m", *argumentos]) == 1 and "recusado" in capsys.readouterr().err and aws.subidas() == []

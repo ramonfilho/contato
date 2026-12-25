@@ -8,14 +8,15 @@ volta na resposta e no log da rodada, e o texto continua guardado.
 Saída: {"passos": quantos rodaram, "falhas": [nome do passo e o tipo do erro]}.
 
 O passo de hoje (19/12/2026) é a separação do texto em partes, a mesma do PR 190 (contato/partes_do_documento_da_compra.py, a regra
-de VERSAO_DA_REGRA). Ele separa o texto, monta o texto de cada parte e grava pela operação partes_do_documento_da_compra.gravar com
+de VERSAO_DA_REGRA), com a correção conferida a olho dos documentos que têm uma (contato/correcao_das_partes.py, 24/12/2026). O objeto da compra não chega
+aqui, e quem confere o arquivo com ele é o banco, na gravação. O passo separa o texto, monta o texto de cada parte e grava pela operação partes_do_documento_da_compra.gravar com
 o md5 do texto de que as partes saíram. O banco (contato/partes_no_banco.py, migração 0028) confere que esse md5 é o do texto
 gravado e decide: o documento sem partes ganha as partes, o documento cujas partes vieram de outro texto (por exemplo, a leitura de
 imagem trocou o texto por um melhor) tem as partes refeitas, com a separação antiga guardada inteira em
 parte_do_documento_da_compra_substituida, e o documento cujas partes já vieram deste texto fica intacto. Assim o documento novo de
 cada dia ganha as partes no mesmo passo em que o texto entra, pela função dos leitores ou pela leitura de imagem, e o texto que a
-guarda recusou nunca chega a ser separado. A separação é texto entrando e lista saindo, sem rede: nos 355
-textos de Contagem do Mac ela leva 0,05 s na mediana e 0,4 s no maior (796 mil caracteres), medidos em 19/12/2026.
+guarda recusou nunca chega a ser separado. A separação é texto entrando e lista saindo, sem rede: nos 885
+textos da base ela leva 0,04 s na mediana e 0,3 s no maior (1,5 milhão de letras), medidos no Mac em 25/12/2026.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+from contato import correcao_das_partes
 from contato import partes_do_documento_da_compra as partes
 
 Pedir = Callable[[str, dict], Any]
@@ -37,7 +39,7 @@ def separar_em_partes(pedir: Pedir, chave_compra: str, sequencial_documento: int
     """Separa o texto que o banco acabou de guardar e manda as partes com o md5 desse texto. O banco grava, refaz ou deixa intacto.
     O texto em branco não tem parte e vai com a lista vazia: se o documento tinha partes de outro texto, elas deixam de valer."""
     guardado = texto.replace("\x00", "")[:MAXIMO_DO_TEXTO]
-    achadas = partes.separar_em_partes(guardado)
+    achadas = correcao_das_partes.separar_documento(chave_compra, sequencial_documento, guardado, cortado=partes.parou_no_teto(guardado, MAXIMO_DO_TEXTO))
     return pedir(OP_GRAVAR_PARTES, {"chave_compra": chave_compra, "documentos": [{
         "sequencial_documento": sequencial_documento, "versao_da_regra": partes.VERSAO_DA_REGRA,
         "md5_do_texto": hashlib.md5(guardado.encode("utf-8")).hexdigest(),

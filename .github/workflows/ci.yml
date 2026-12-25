@@ -10,11 +10,10 @@
 #   lint     - ruff com o conjunto mínimo (E9, F63, F7, F82): só o que quebra em execução
 #              (arquivo que não compila, comparação sempre falsa, return fora de lugar, nome
 #              nunca definido).
-#   test     - pytest, sem credencial nenhuma, em duas rodadas que barram: a suíte inteira no Python
-#              3.11 (a versão do pyenv do Mac), com cobertura mínima de 60%, e os leitores do Portal
-#              no 3.13 (a versão de toda função e contêiner da nuvem). Só com o 3.11, a releitura
-#              das 6h às 11h subiu em 25/12/2026 com um erro que só aparece do 3.12 em diante. O
-#              passo usa `shell: bash` para ligar o pipefail: sem ele
+#   test     - a suíte inteira duas vezes, no Python 3.11 (a versão do pyenv do Mac) e no 3.13 (a de
+#              toda função e contêiner da nuvem), sem credencial nenhuma, com cobertura mínima de
+#              60%. Só no 3.11, a releitura das 6h às 11h subiu em 25/12/2026 com um erro que só
+#              aparece do 3.12 em diante, e nenhum teste o viu. O passo usa `shell: bash` para ligar o pipefail: sem ele
 #              o exit do passo era o do `tee`, e o job da V2 ficou verde com teste falhando em
 #              17 e 18/09/2026 (anotação #287 no ci.yml da V2). Desde 08/12/2026 o job baixa o
 #              histórico inteiro, porque o teste do O_QUE_EXISTE.md compara o ramo com a main.
@@ -66,21 +65,13 @@ jobs:
       - run: ruff check --select E9,F63,F7,F82 contato tests
 
   test:
-    name: pytest (Python ${{ matrix.python }}, ${{ matrix.o_que }})
+    name: suíte no Python ${{ matrix.python }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a rodada boa leva de 7 a 15. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
     strategy:
-      fail-fast: false  # a falha numa rodada não esconde o resultado das outras
+      fail-fast: false  # a falha numa versão não esconde o resultado da outra
       matrix:
-        include:
-          - python: "3.11"
-            o_que: cobertura mínima 60%
-          - python: "3.13"
-            o_que: os leitores do Portal na versão da nuvem
-            arquivos: >-
-              tests/test_carga_mapa.py tests/test_publicacao.py tests/test_outras_modalidades.py tests/test_contratos_pncp.py
-              tests/test_leitor_lento.py tests/test_sorteio_dos_leitores.py tests/test_quem_le_lista_do_portal.py
-              tests/test_pncp_assinatura.py tests/test_plano_anual_e_compras_do_orgao.py tests/test_compras_leitor.py
-              tests/test_prorrogacao.py tests/test_registro_de_rodada.py tests/test_python_da_nuvem.py
+        python: ["3.11", "3.13"]  # a do Mac e a da nuvem (tests/test_python_da_nuvem.py)
     # O Postgres de teste (fase 1 do porte, 05/11/2026): o mesmo papel do scripts/postgres_teste.sh no Mac, sem
     # senha (trust) porque o container morre com o job. tests/conftest.py lê a URL em CONTATO_TESTE_BANCO_URL.
     services:
@@ -121,22 +112,29 @@ jobs:
       # primeira (--cov-append) e confere o piso na soma. Desde 19/12/2026 (PR 202) os trabalhadores pegam os arquivos na
       # ordem da coleta (--no-loadscope-reorder), e o tests/conftest.py põe os arquivos mais lentos no começo. O
       # --durations=15 deixa no log os testes mais demorados, para a próxima medição.
-      - name: pytest dos leitores do Portal
-        if: matrix.arquivos
-        run: python -m pytest -n auto --dist loadfile ${{ matrix.arquivos }}
       - name: pytest (em paralelo, com cobertura, piso 60%)
-        if: ${{ !matrix.arquivos }}
         shell: bash
         run: |
           python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= --durations=15 | tee pytest.out
           python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term --cov-report=xml --cov-fail-under=60 | tee -a pytest.out
       - name: cobertura no resumo do job
-        if: ${{ always() && matrix.python == '3.11' }}
+        if: always()
         run: |
           { echo '## Cobertura'; echo; echo '```'; grep -E '^(TOTAL|Name)' pytest.out || true; grep -E '^contato/' pytest.out | sort -k4 -n || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        if: ${{ always() && matrix.python == '3.11' }}
+        if: always()
         with:
-          name: coverage-xml
+          name: coverage-xml-${{ matrix.python }}
           path: coverage.xml
           retention-days: 14
+
+  # O nome é o que a proteção da linha principal exige, e por isso ele não muda. O trabalho só fica verde quando a suíte passa nas duas versões, e assim a
+  # falha só no Python da nuvem também barra. O always() é preciso: trabalho pulado conta como aprovado na proteção.
+  as-duas-versoes:
+    name: pytest (Python 3.11, cobertura mínima 60%)
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: a suíte passou no Python 3.11 e no 3.13
+        run: test "${{ needs.test.result }}" = "success"

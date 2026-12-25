@@ -20,7 +20,6 @@ import shutil
 import signal
 import subprocess
 import tarfile
-import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -37,8 +36,10 @@ from contato.lambdas import EventoInvalido, compras_banco
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, SEM_LIMITE
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, arquivo, chave, compra, sem_espera
+from tests import documentos_de_mentira as mentira
 from tests.test_qualidade_do_texto import CID, DE_PONTA_CABECA, TYPE3
 from tests.test_referencia_ao_plano import _zip, pdf_de_paginas
+from tests.vizinhos import TempoDoModulo
 
 RAIZ = Path(__file__).resolve().parents[1]
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -59,24 +60,13 @@ def pedir(con):
     return _pedir
 
 
-class TempoSemEspera:
-    """O módulo time visto pelos dois leitores, sem o sleep. Trocar o time.sleep do próprio módulo time quebrava a prova com os
-    programas de verdade: o subprocess chama o time.sleep enquanto espera o programa que já fechou a saída terminar."""
-
-    def __init__(self, proibido) -> None:
-        self.sleep = proibido
-
-    def __getattr__(self, nome: str):
-        return getattr(time, nome)
-
-
 @pytest.fixture(autouse=True)
 def sem_internet(monkeypatch):
     def proibido(*a, **k):
         raise AssertionError("o teste tentou abrir a internet ou esperar relógio")
     monkeypatch.setattr(urllib.request, "urlopen", proibido)
-    monkeypatch.setattr(leitor, "time", TempoSemEspera(proibido))
-    monkeypatch.setattr(li, "time", TempoSemEspera(proibido))
+    monkeypatch.setattr(leitor, "time", TempoDoModulo(sleep=proibido))
+    monkeypatch.setattr(li, "time", TempoDoModulo(sleep=proibido))
 
 
 BOM = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. " * 5
@@ -490,6 +480,20 @@ def test_o_passo_com_o_mesmo_texto_deixa_intacto_o_documento_com_partes(con, ped
     r = pedir("partes_do_documento_da_compra.gravar", {"chave_compra": chave(1), "documentos": [{
         "sequencial_documento": 1, "versao_da_regra": partes.VERSAO_DA_REGRA, "md5_do_texto": md5_de(EDITAL_E_TERMO), "partes": []}]})
     assert (r["documentos"], r["intactos"], r["refeitos"]) == (0, [1], [])
+
+
+def test_o_texto_que_parou_no_teto_deixa_a_ultima_parte_duvidosa_e_as_outras_seguras(con, pedir, monkeypatch):
+    # 24/12/2026: o edital federal que parou no teto do banco entrava com a última parte segura, como se o fim estivesse ali
+    cabe = mentira.arquivo(mentira.edital("EDITAL DE PREGAO ELETRONICO N 10/2026"), mentira.termo("ANEXO I - TERMO DE REFERENCIA")).replace("canecas", "café")      # o objeto da compra de teste
+    for modulo in (documentos_da_compra, depois_do_texto_novo, partes_no_banco):
+        monkeypatch.setattr(modulo, "MAXIMO_DO_TEXTO", len(cabe))
+    documento(con, 1, 1, 2)
+    for seq, texto in ((1, cabe + "\n" + BOM), (2, cabe[:-partes.FOLGA_DO_TETO])):
+        assert gravar(con, 1, texto, "pdfminer", seq)["gravado"] is True
+        assert depois_do_texto_novo.rodar(pedir, chave(1), seq, texto) == {"passos": 1, "falhas": []}
+    assert [(p["tipo"], p["separacao"]) for p in partes_vigentes(con, 1, 1)] == [("edital", "segura"), ("termo_de_referencia", "duvidosa")]
+    assert "cortado no teto" in linhas_das_partes(con, 1, 1)[1]["motivo"] and linha_do_texto(con, 1, 1)["truncado"] is True
+    assert [(p["tipo"], p["separacao"]) for p in partes_vigentes(con, 1, 2)] == [("edital", "segura"), ("termo_de_referencia", "segura")]
 
 
 def test_a_contagem_mostra_as_partes_com_e_sem_md5_as_substituidas_e_os_textos_sem_partes(con, pedir):
@@ -1164,6 +1168,48 @@ def test_o_zip_misto_le_so_as_paginas_escaneadas_dos_pdfs_de_dentro(con, pedir):
     paginas = linha_do_texto(con, 1)["texto"].split("\f")
     assert [p.split()[-1] for p in (paginas[0], paginas[1], paginas[3])] == ["um", "dois", "dois"] and "palavra7" in paginas[2]
     assert not any("a.pdf" in x or "b.pdf" in x for c in programas.comandos for x in c)
+
+
+# O ZIP ou o RAR com mais documentos do que a leitura abre (24/12/2026): o texto entra marcado como cortado, e o motivo diz quantos ficaram de fora
+
+DE_FORA = "2 documento(s) de dentro do arquivo compactado ficaram sem ler"
+
+
+def test_o_leitor_marca_como_cortado_o_zip_com_documentos_que_nao_abriu(con, pedir):
+    texto = pdf_de_paginas("texto")
+    portal = portal_com(con, 1, _zip(**{f"p{n:02d}.pdf": texto for n in range(li.MAXIMO_NO_ZIP + 2)}))
+    compra(con, 2)
+    portal.lista(2, arquivo(1))
+    portal.corpo(2, 1, _zip(**{"a.pdf": texto, "b.pdf": texto, "orcamento.xlsx": b"x"}))
+    r = leitor.ler_documentos(pedir, CLIENTE, SEM_LIMITE, buscar=portal, dormir=sem_espera, relogio=lambda: 0.0)
+    assert (r["textos_gravados"], r["falhas_depois_do_texto"]) == (2, 0)
+    motivos = {l["chave_compra"]: l["motivo"] for l in con.execute("SELECT chave_compra, motivo FROM documento_da_compra").fetchall()}
+    assert (linha_do_texto(con, 1)["truncado"], motivos[chave(1)]) == (True, DE_FORA)
+    assert (linha_do_texto(con, 2)["truncado"], motivos[chave(2)]) == (False, None)
+    assert pedir("documentos_da_compra.contar", {})["textos_truncados"] == 1
+
+
+@pytest.mark.parametrize("compactar", [lambda dentro: _zip(**dentro), lambda dentro: rar_de_mentira(dentro)])
+def test_a_leitura_de_imagem_marca_como_cortado_o_compactado_com_documentos_que_nao_abriu(con, pedir, compactar):
+    corpo = compactar({f"p{n:02d}.pdf": b"%PDF-1.4 " + str(n).encode() for n in range(li.MAXIMO_NO_ZIP + 2)})
+    documento(con, 1, situacao="escaneado")
+    r = li.rodar(pedir, buscar=portal_com(con, 1, corpo), roda=Programas([BOM], pdftotext=[BOM]), dormir=sem_espera, dono="prova")
+    assert (r["lidos"], linha_do_texto(con, 1)["truncado"]) == (1, True)
+    f = linha_da_fila(con, 1)
+    assert (f["situacao"], f["resultado"]) == ("lido", f"texto gravado, {DE_FORA}")
+
+
+def test_a_leitura_de_imagem_conta_tambem_o_compactado_de_dentro(tmp_path):
+    dentro = {"a.pdf": b"%PDF-1.4 um", "a.docx": b"PK\x03\x04 o mesmo em Word", "b.zip": b"PK\x03\x04 outro ZIP", "c.odt": b"x", "planilha.xlsx": b"x"}
+    lida = li.texto_do_arquivo(_zip(**dentro), tmp_path, Programas([BOM], pdftotext=[BOM]), 100, nada)
+    assert lida.documentos_de_fora == 2 and lida.cortado is False     # o b.zip e o c.odt
+
+
+def test_o_misto_dentro_do_zip_guarda_a_conta_dos_que_ficaram_de_fora(con, pedir):
+    corpo = _zip(**{"a.pdf": pdf_de_paginas("texto", "imagem"), "b.doc": li.OLE2 + b"x", "c.rtf": b"{\\rtf1 x}"})
+    lida, r = noite(pedir, portal_com(con, 1, corpo), Programas([BOM, BOM]))
+    assert lida["para_a_leitura_de_imagem"] == 1 and r["lidos"] == 1 and linha_do_texto(con, 1)["metodo"] == li.METODO_MISTO
+    assert linha_do_texto(con, 1)["truncado"] is True and linha_da_fila(con, 1)["resultado"] == f"texto gravado, {DE_FORA}"
 
 
 def test_o_misto_de_fonte_quebrada_segue_pelo_caminho_do_pdftotext(tmp_path, monkeypatch):

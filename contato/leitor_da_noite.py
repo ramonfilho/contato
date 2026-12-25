@@ -9,15 +9,23 @@ O que acontece, nesta ordem e com um tempo-limite só (LEITOR_DA_NOITE_TEMPO_S, 
    meia-noite e meia."). Ela fala com outros portais (a legislação de Contagem, o diário do TCE-MG e o CSV do TCU), então um bloqueio
    lá vira aviso e não para as etapas do portal federal.
 1- Os arquivos das compras de Contagem: a leitura de texto que a função dos leitores fazia às 05:30 (contato/documentos_da_compra_leitor.py).
-   Pede ao banco as compras sem leitura, lê uma por uma e, no fim, mede os textos antigos com o tempo que sobra. Uma compra que falha
+   Antes da fila, quando a regra da separação em partes mudou, ela pede ao banco que separe de novo os textos já guardados (24/12/2026), um
+   lote por pedido. Pede ao banco as compras sem leitura, lê uma por uma e, no fim, mede os textos antigos com o tempo que sobra. Uma compra que falha
    (erro do banco, resposta estranha do portal) é anotada e a fila segue na próxima. Só a recusa do portal (401, 403, 429, 451, 5xx ou
-   página de verificação) para tudo, e nenhuma etapa seguinte baixa nada, porque o robô é honesto.
+   página de verificação) para tudo, e nenhuma etapa seguinte baixa nada, porque o robô é honesto. A exceção é a compra que o portal já tinha
+   recusado noutra rodada (25/12/2026): na segunda recusa ela vai para a lista das recusadas, que documentos_da_compra.contar mostra, a rodada segue
+   e sai com o aviso. Até ali toda rodada parava outra vez na mesma compra. Duas compras recusadas uma depois da outra param a rodada, porque aí o
+   bloqueio é do portal, e o 429 e a página de verificação param sempre, porque falam do robô.
 2- A leitura de imagem do que veio escaneado (contato/leitura_de_imagem.py, com a chave LEITURA_DE_IMAGEM_LIGADA).
 A carga das compras de 2024 e 2025 (Decisões 134 e 166, 23/12/2026): enquanto o banco diz que falta ler alguma compra de antes de 2026
 (`da_carga`), a rodada que começa à meia-noite dá 3 horas à etapa 1, e o total cresce o mesmo tanto. Quando a contagem chega a zero, a
 rodada seguinte volta sozinha aos 45 minutos, sem publicação e sem variável para desfazer. Passado CARGA_ATE os 45 minutos valem de
 qualquer jeito. A rodada à mão, de dia, fica nos 45 minutos. De 1 a 4 de janeiro a carga não anda, porque os relógios do plano anual (04:00 e
 04:30) usam a mesma trava: as compras dela ficam na fila e as novas são lidas.
+Pedir de novo a lista das compras sem termo (24/12/2026): o leitor passou a baixar o termo que o órgão publicou como "Outros Documentos", e as
+compras já lidas não voltam sozinhas. O disparo à mão com LEITOR_DA_NOITE_SEM_TERMO_ANTES_DE (data e hora ISO com o fuso) traz, no fim da
+fila, as compras sem termo de referência seguro cuja lista foi lida antes desse instante. Cada uma é pedida uma vez, porque a leitura nova
+passa do instante, e um segundo disparo com o mesmo instante só faz o que faltou. A rodada das 00:30 não tem essa variável.
 A etapa da fila dos pedidos sem nada parecido (item 0.1.13), que estava desligada, saiu em 22/12/2026, porque o Ramon recusou a
 arquitetura ("Fila de pedidos: eu nunca aceitei essa arquitetura.", 15:33:01): o servidor não espera a noite pela resposta do pedido.
 Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai para a lista `vistas`, e o banco pode devolvê-la de novo
@@ -25,7 +33,7 @@ Ninguém é lido duas vezes na mesma noite: toda compra que entra na etapa 1 vai
 vez: a etapa 1 usa a trava "leitor" do banco (a mesma da função dos leitores) e a etapa 2 usa a dela.
 Saída: um JSON no log com a contagem de cada etapa. O código de saída é 1 quando o portal recusou o robô, 2 quando falta programa da
 leitura de imagem (a etapa 1 já rodou), 3 quando a atualização das fontes deixou aviso (decreto novo de compras que entrou,
-decreto de Contagem citado e fora da base, bloqueio ou falha de gravação), e 0 no resto. O alarme da tarefa parada com código diferente
+decreto de Contagem citado e fora da base, bloqueio ou falha de gravação) ou quando uma compra foi para a lista das recusadas, e 0 no resto. O alarme da tarefa parada com código diferente
 de 0 (carga_mapa/terraform/alerta.tf) é o que leva o aviso por e-mail.
 
 Rodar à mão (no contêiner): python -m contato.leitor_da_noite, com LEITOR_DA_NOITE_LIGADO=1
@@ -52,6 +60,7 @@ from contato.porta_do_cpf import para_o_log
 CHAVE_LIGADO = "LEITOR_DA_NOITE_LIGADO"
 CHAVE_TEMPO = "LEITOR_DA_NOITE_TEMPO_S"
 CHAVE_TEMPO_DOS_ARQUIVOS = "LEITOR_DA_NOITE_ARQUIVOS_S"
+CHAVE_SEM_TERMO = "LEITOR_DA_NOITE_SEM_TERMO_ANTES_DE"
 TEMPO_TOTAL_S = 6300.0            # 105 minutos, o default do Terraform: 45 dos arquivos, 55 da leitura de imagem e 5 de folga (eram da fila)
 TEMPO_DOS_ARQUIVOS_S = 2700.0     # o teto da etapa 1
 TEMPO_DOS_ARQUIVOS_NA_CARGA_S = 10800.0   # 3 horas: com os 15 minutos da etapa 0 a etapa 1 acaba até 03:45, antes dos relógios das 04:00
@@ -97,22 +106,29 @@ def _resultado_dos_arquivos() -> dict[str, Any]:
     return {"parou_por": None, "pendentes_no_inicio": None, "compras_lidas": 0, "compras_com_falha": [], "falhas": 0,
             "completo": True, "pendentes": [], "pedidos": 0, "arquivos_baixados": 0, "bytes_baixados": 0, "textos_gravados": 0,
             "textos_recusados": 0, "para_a_leitura_de_imagem": 0, "falhas_depois_do_texto": 0, "textos_medidos": 0, "textos_ruins": 0,
-            "textos_sem_medida": None, "por_situacao": {}, "listas_que_falharam": 0, "chaves_fora_do_formato": 0, "compras_gravadas": 0}
+            "textos_sem_medida": None, "por_situacao": {}, "listas_que_falharam": 0, "chaves_fora_do_formato": 0, "compras_gravadas": 0,
+            "partes_conferidas": 0, "partes_refeitas": 0, "partes_por_refazer": None, "compras_recusadas": [], "foram_para_a_lista_das_recusadas": 0}
 
 
 def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas: set[str], *, buscar: leitor.Buscar | None = None,
                  dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
-                 trava: _Trava | None = None, com_carga: bool = True) -> dict:
+                 trava: _Trava | None = None, com_carga: bool = True, sem_termo_antes_de: str | None = None) -> dict:
     """A etapa 1: lê as compras que o banco ainda não leu, uma a uma, até acabar a fila ou o prazo. `vistas` recebe cada compra tocada."""
     buscar = buscar or leitor.buscar_do_portal
     ritmo = leitor.Ritmo(dormir, relogio)
     espera = cliente.get(leitor.CHAVE_DA_ESPERA, leitor.ESPERA_PADRAO_DA_LISTA_DIAS)
     r = _resultado_dos_arquivos()
+    try:   # antes da fila, porque ela pergunta quais compras têm termo seguro
+        leitor.refazer_partes(pedir, prazo, r, continua=lambda: trava is None or trava.renovar_se_preciso())
+    except Exception as erro:  # noqa: BLE001 - refazer é extra: a separação antiga continua valendo, e a noite segue
+        r["erro_nas_partes"] = f"{type(erro).__name__}: {para_o_log(erro)[:160]}"
     seguidas = 0
+    recusou_a_anterior = False
     while r["parou_por"] is None:
         # as compras já vistas na noite voltam do banco (falha sem resposta volta sem espera) e ocupam lugar no lote: o pedido cresce com elas
         lote = pedir(leitor.OP_PENDENTES, {"limite": min(MAXIMO_DO_LOTE, LOTE_DE_COMPRAS + len(vistas)), "espera_dias": espera,
-                                           **({} if com_carga else {"com_carga": False})})
+                                           **({} if com_carga else {"com_carga": False}),
+                                           **({"sem_termo_lidas_antes_de": sem_termo_antes_de} if sem_termo_antes_de else {})})
         if r["pendentes_no_inicio"] is None:
             r["pendentes_no_inicio"] = lote["total_pendentes"]
         novas = [c for c in lote["compras"] if c["chave_compra"] not in vistas]
@@ -133,8 +149,13 @@ def ler_arquivos(pedir: Pedir, cliente: Mapping[str, Any], prazo: Prazo, vistas:
             try:
                 leitor._ler_compra(chave, compra, pedir, buscar, ritmo, prazo, r)
                 r["compras_lidas"] += 1
-                seguidas = 0
+                seguidas, recusou_a_anterior = 0, False
             except leitor.FonteRecusou as erro:
+                r["compras_recusadas"].append({"chave_compra": chave, "recusas": erro.recusas, "motivo": para_o_log(erro.motivo)[:160]})
+                r["foram_para_a_lista_das_recusadas"] += erro.na_lista
+                if erro.na_lista and not erro.do_robo and not recusou_a_anterior:   # o problema é desta compra: a rodada segue na próxima
+                    recusou_a_anterior = True
+                    continue
                 r["parou_por"] = "recusa"
                 r["recusa"] = para_o_log(erro)[:300]
                 break
@@ -173,7 +194,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
           tempo_da_imagem_s: float = leitura_de_imagem.TEMPO_MAXIMO_S, teto_de_paginas: int = leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR,
           com_imagem: bool = True, dono: str | None = None,
           atualizar_fontes: AtualizarFontes | None = None, tempo_das_fontes_s: float = TEMPO_DAS_FONTES_S,
-          agora: dt.datetime | None = None) -> dict:
+          agora: dt.datetime | None = None, sem_termo_antes_de: str | None = None) -> dict:
     """Uma noite: fontes, arquivos e leitura de imagem, dentro de um tempo só. Cada etapa devolve o que fez, e a falha de uma não
     apaga as outras. `atualizar_fontes` recebe os segundos que a etapa 0 pode usar."""
     inicio = relogio()
@@ -208,7 +229,7 @@ def rodar(pedir: Pedir, cliente: Mapping[str, Any], *, buscar: leitor.Buscar | N
         else:
             try:
                 r["arquivos"] = ler_arquivos(pedir, cliente, prazo_ate(tempo_dos_arquivos_s), vistas, buscar=buscar, dormir=dormir,
-                                             relogio=relogio, trava=trava, com_carga=not carga["pausada"])
+                                             relogio=relogio, trava=trava, com_carga=not carga["pausada"], sem_termo_antes_de=sem_termo_antes_de)
             except Exception as erro:  # noqa: BLE001 - a etapa caiu inteira (o banco não respondeu): as outras seguem
                 r["arquivos"] = {"parou_por": "erro", "erro": f"{type(erro).__name__}: {para_o_log(erro)[:200]}"}
             if (r["arquivos"] or {}).get("parou_por") == "recusa":
@@ -259,6 +280,8 @@ class _NoiteComErro(RuntimeError):
 
 def _erros_da_noite(r: Mapping[str, Any], faltam: list[str]) -> str | None:
     partes = [f"{etapa}: {(r.get(etapa) or {}).get('erro')}" for etapa in ("fontes", "arquivos", "imagem") if (r.get(etapa) or {}).get("erro")]
+    if (r.get("arquivos") or {}).get("erro_nas_partes"):
+        partes.append(f"a regra nova da separação não chegou a todos os textos: {r['arquivos']['erro_nas_partes']}")
     if r["recusa"]:
         partes.append("o portal recusou o pedido")
     if faltam:
@@ -288,7 +311,8 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
                        tempo_s=float(ambiente.get(CHAVE_TEMPO) or TEMPO_TOTAL_S),
                        tempo_dos_arquivos_s=float(ambiente.get(CHAVE_TEMPO_DOS_ARQUIVOS) or TEMPO_DOS_ARQUIVOS_S),
                        tempo_da_imagem_s=float(ambiente.get(leitura_de_imagem.CHAVE_TEMPO) or leitura_de_imagem.TEMPO_MAXIMO_S),
-                       teto_de_paginas=int(ambiente.get(leitura_de_imagem.CHAVE_TETO) or leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR)))
+                       teto_de_paginas=int(ambiente.get(leitura_de_imagem.CHAVE_TETO) or leitura_de_imagem.TETO_DE_PAGINAS_COM_OCR),
+                       sem_termo_antes_de=ambiente.get(CHAVE_SEM_TERMO) or None))
         erros = _erros_da_noite(r, faltam)
         if erros:
             raise rodada.com_contagens(_NoiteComErro(erros), r)
@@ -305,7 +329,7 @@ def main(argv: list[str] | None = None, ambiente: Mapping[str, str] | None = Non
         return 1
     if faltam:
         return 2
-    return SAIDA_COM_AVISO if (r.get("fontes") or {}).get("aviso") else 0
+    return SAIDA_COM_AVISO if (r.get("fontes") or {}).get("aviso") or (r.get("arquivos") or {}).get("foram_para_a_lista_das_recusadas") else 0
 
 
 if __name__ == "__main__":
