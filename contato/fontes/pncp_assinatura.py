@@ -215,6 +215,7 @@ class Rede:
     erros: dict[str, int] = field(default_factory=dict)
     relogio: Callable[[], float] = time.monotonic
     prazo: float | None = None  # o instante do relógio a partir do qual nenhuma tentativa nova sai (TetoDeTempo)
+    declarados: Any = None  # o menor e o maior total que o Portal declarou para cada janela (pncp.Declarados)
 
     def fora_do_prazo(self) -> bool:
         return self.prazo is not None and self.relogio() >= self.prazo
@@ -334,6 +335,7 @@ class _ClienteDaJanela:
     def pagina(self, rota: str, dia: str, modalidade: int, numero: int, uf: str | None = None, ate: str | None = None):
         from carga_mapa import pncp
 
+        self.rede.declarados = self.rede.declarados or pncp.Declarados()
         fim = date(int(ate[:4]), int(ate[4:6]), int(ate[6:])) if ate else self.fim
         try:
             dado = self.rede.json(url_consulta(self.inicio, fim, modalidade, self.uf, numero),
@@ -342,8 +344,9 @@ class _ClienteDaJanela:
             if not ate:
                 raise
             dado = {}
-        return pncp.Pagina(numero=numero, total_paginas=int(dado.get("totalPaginas") or 0),
-                           total_registros=int(dado.get("totalRegistros") or 0), itens=list(dado.get("data") or []))
+        pagina = pncp.Pagina(numero=numero, total_paginas=int(dado.get("totalPaginas") or 0),
+                             total_registros=int(dado.get("totalRegistros") or 0), itens=list(dado.get("data") or []))
+        return pagina if ate else self.rede.declarados.anota(rota, modalidade, f"{self.inicio} a {self.fim}", pagina)
 
 
 def _ler_janela(rede: Rede, inicio: date, fim: date, modalidade: int, uf: str, ate_o_fim: date) -> dict:
@@ -1446,6 +1449,7 @@ def levantar(
         "do_fim_da_fila": 0, "parou_no_teto": coleta.parou_no_teto,
         "janelas_para_a_proxima": coleta.para_a_proxima, "prefeituras_para_a_proxima": 0,
         "janelas_pendentes_da_rodada_anterior": len(pendentes_de_antes),
+        "declarados": {m: rede.declarados.da_lista("publicacao", m) for m in modalidades} if rede.declarados else {},
         "janelas_pendentes_fora_do_periodo": sum(1 for _, ate, _ in pendentes_de_antes if ate < inicio.isoformat()),
         "portal_recusou": coleta.recusada, "pausa_da_consulta_s": pausa_da_consulta,
         "pausa_da_proxima_consulta_s": pausa_da_proxima,
