@@ -15,7 +15,7 @@ São sete operações da função do banco:
    rede privada, na tela.
 3- escolher: grava a escolha. Uma linha por escolha, sem apagar.
 4- modelo: a compra que o redator lê para um documento, ou o motivo de não haver.
-5- mostradas: as compras que estavam na tela quando ele escolheu, relidas pela chave, com o que o modelo disse de cada uma, para o Trocar não buscar de novo.
+5- mostradas: as compras que estavam na tela quando ele escolheu, relidas pela chave, para o Trocar não buscar de novo.
 6- preparar e 7- cartoes: a mesma busca de `candidatas` partida em pedaços que correm ao mesmo tempo que outra coisa (24/12/2026). A tela pede `preparar`
    enquanto o vetor do pedido é calculado, depois `candidatas` com o preparo e sem o cartão, e pede `cartoes` enquanto o modelo escolhe. O resultado é o
    mesmo de `candidatas` sozinha.
@@ -48,7 +48,6 @@ PASSO_DO_TERMO, PASSO_DO_EDITAL = 4, 6    # o estudo é o passo 3, o termo o 5 e
 TAMANHO_DO_COMECO = 1200                  # caracteres do começo do documento na compra aberta
 TAMANHO_DO_TEXTO = (3, 2000)
 MAXIMO_DE_MOSTRADAS = 6
-RELACOES = ("igual", "parecida", "nenhuma", "")   # o que o modelo disse de cada mostrada, e o vazio é a de que ele não falou
 CANDIDATAS_DA_PAGINA = 20                 # Decisão 188 (23/12/2026: "Decisão 188, sim."). Com 10, a certa de 2 dos 25 pedidos reais nem chegava ao modelo
 OBJETO_IGUAL = 0.98                       # a mesma compra republicada muda uma letra ou um espaço do objeto, nunca mais que isso na base de 23/12/2026
 SECRETARIA_NAO_INFORMADA = "Secretaria não informada no portal"
@@ -294,7 +293,7 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
         vigente = _vigente(v, processo_id, tipo)      # a regra de acesso por linha: a escolha do processo de outra secretaria não aparece
         if vigente is None or vigente["origem"] != CONTAGEM:
             return vazia
-        vista = v.execute("SELECT mostradas, sugerida, relacoes FROM escolha_da_compra_parecida WHERE id = %s", (vigente["id"],)).fetchone()
+        vista = v.execute("SELECT mostradas, sugerida FROM escolha_da_compra_parecida WHERE id = %s", (vigente["id"],)).fetchone()
     # as linhas do mesmo órgão com documento lido, porque a escolha guarda uma chave por compra mostrada, e a republicação é outra linha
     base = {l["chave_origem"]: dict(l) for l in con.execute(
         "SELECT chave_origem, cnpj_orgao, objeto, processo, numero_da_compra, ano_da_compra, modalidade_nome, registro_preco FROM compra_publicada_do_orgao "
@@ -307,9 +306,7 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
               "linhas_da_mesma_compra": [k, *(o for o, linha in base.items() if o != k and igual(base[k], linha))]} for k in vista["mostradas"]]
     if any(not set(vista["mostradas"]).isdisjoint(c["linhas_da_mesma_compra"][1:]) for c in lista):
         return vazia
-    # a escolha de antes da migração 0052 não guardou o que o modelo disse
-    relacoes = vista["relacoes"] or [""] * len(lista)
-    compras = [{**c, "relacao": relacao or None} for c, relacao in zip(_com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria), relacoes, strict=True)]
+    compras = _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria)
     # o cartão pode ser o de outra publicação da mesma compra, quando o documento da vez mudou
     sugerida = next((c["chave_compra"] for c in compras if vista["sugerida"] in c["linhas_da_mesma_compra"]), None)
     return {"tipo": tipo, "compras": compras, "sugerida": sugerida}
@@ -317,9 +314,8 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
 
 def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, origem: str, mostradas: Any, texto_buscado: str,
              chave_compra: str | None = None, linhas: Any = None, objeto: str | None = None, orgao: str | None = None,
-             sugerida: str | None = None, so_o_documento: bool = False, relacoes: Any = None) -> dict[str, Any]:
-    """Grava a escolha em nome do usuário. A compra de Contagem tem de estar na base, e a escolhida tem de ser uma das mostradas. `relacoes` diz o que o modelo
-    disse de cada mostrada, na mesma ordem."""
+             sugerida: str | None = None, so_o_documento: bool = False) -> dict[str, Any]:
+    """Grava a escolha em nome do usuário. A compra de Contagem tem de estar na base, e a escolhida tem de ser uma das mostradas."""
     _tipo(tipo)
     texto_buscado = _texto("texto_buscado", texto_buscado, 1, TAMANHO_DO_TEXTO[1])
     if origem not in (CONTAGEM, OUTRO_ORGAO, SEM_MODELO):
@@ -328,9 +324,6 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         raise EntradaInvalida("so_o_documento tem de ser verdadeiro ou falso")
     if not isinstance(mostradas, list) or len(mostradas) > MAXIMO_DE_MOSTRADAS or not all(isinstance(m, str) and m for m in mostradas):
         raise EntradaInvalida(f"mostradas tem de ser uma lista de ate {MAXIMO_DE_MOSTRADAS} chaves")
-    relacoes = relacoes if relacoes is not None else []
-    if not isinstance(relacoes, list) or relacoes and len(relacoes) != len(mostradas) or not all(r in RELACOES for r in relacoes):
-        raise EntradaInvalida(f"relacoes tem de trazer um de {list(RELACOES)} para cada mostrada")
     if (origem == SEM_MODELO) != (chave_compra is None) or (chave_compra is not None and chave_compra not in mostradas):
         raise EntradaInvalida("a compra escolhida tem de ser uma das mostradas, e sem_modelo nao leva compra")
     if sugerida is not None and sugerida not in mostradas:
@@ -349,9 +342,9 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
             raise EntradaInvalida("processo fora do alcance do usuario")
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
-            "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em, relacoes) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (processo_id, usuario_id, tipo, "documento" if so_o_documento else "compra", origem, chave_compra, linhas,
-             cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso(), relacoes)).fetchone()
+             cpf_mal_lido_com_bolinhas(sem_cpf(objeto) or "")[:400] or None, corta_sem_cpf(orgao or "", 200) or None, mostradas, sugerida, texto_buscado, db.agora_iso())).fetchone()
     return {"id": novo["id"], "origem": origem, "chave_compra": chave_compra}
 
 

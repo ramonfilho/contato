@@ -751,7 +751,7 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
     "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao"}),
     "compras_para_escolher.cartoes": ({"usuario_id", "tipo", "candidatas"}, {"secretaria"}),
     "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
-                                       {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento", "relacoes"}),
+                                       {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
     "compras_para_escolher.modelo": ({"usuario_id", "processo_id", "tipo"}, {"com_texto", "forma"}),
     "compras_para_escolher.mostradas": ({"usuario_id", "processo_id", "tipo"}, {"secretaria", "forma"}),
 }
