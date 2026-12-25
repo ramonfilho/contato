@@ -16,9 +16,10 @@ from contato import config, nuvem
 
 Pedir = Callable[[str, dict], Any]
 VARIAVEL_DO_CONTEINER = "ECS_CONTAINER_METADATA_URI_V4"  # o ECS define esta variável em todo contêiner dele
-# A trava pegada no pedido sem resposta voltaria "ocupada" pelo próprio dono, e concluir soma 1 nas tentativas do documento. anotar_recusa soma 1 nas recusas
-# da compra, que com duas sai da fila por 7 dias (25/12/2026).
-SEM_REPETICAO_NO_ESCURO = frozenset({"trava_do_leitor.pegar", "leitura_de_imagem.concluir", "documentos_da_compra.anotar_recusa"})
+# A trava pegada no pedido sem resposta voltaria "ocupada" pelo próprio dono. As outras contam: concluir soma 1 nas tentativas do documento,
+# completar_numeros soma 1 nas da página que falhou, e as duas anotar_recusa somam 1 nas recusas do portal, que com duas põem o item na lista (25/12/2026).
+SEM_REPETICAO_NO_ESCURO = frozenset({"trava_do_leitor.pegar", "leitura_de_imagem.concluir", "leitura_de_imagem.completar_numeros",
+                                     "leitura_de_imagem.anotar_recusa", "documentos_da_compra.anotar_recusa"})
 
 
 def registro_na_captacao(instancia: str = "compras") -> Callable[[dict], Any] | None:

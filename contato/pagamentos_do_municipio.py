@@ -300,9 +300,11 @@ class Portal:
 
 
 def meses_da_rodada(hoje: dt.date) -> list[tuple[int, int]]:
-    """O mês corrente e o anterior: o pagamento de fim de mês aparece no portal nos primeiros dias do mês seguinte."""
+    """O mês corrente e o anterior: o pagamento de fim de mês aparece no portal nos primeiros dias do mês seguinte. A ordem troca a cada dia
+    (25/12/2026): a recusa de um mês para a leitura, e na ordem fixa o outro ficava sem leitura até a virada do mês."""
     anterior = hoje.replace(day=1) - dt.timedelta(days=1)
-    return [(anterior.year, anterior.month), (hoje.year, hoje.month)]
+    meses = [(anterior.year, anterior.month), (hoje.year, hoje.month)]
+    return meses[::-1] if hoje.day % 2 else meses
 
 
 def meses_desde(ano: int, mes: int, hoje: dt.date) -> list[tuple[int, int]]:

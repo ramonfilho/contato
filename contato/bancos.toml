@@ -565,7 +565,7 @@ nome = "leitura_de_imagem_do_documento"
 para_que = "A fila dos arquivos escaneados que precisam de leitura por imagem."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/documentos_da_compra.py", "contato/fila_da_leitura_de_imagem.py"]
+codigo = ["contato/documentos_da_compra.py", "contato/fila_da_leitura_de_imagem.py", "contato/numeros_em_duvida.py"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
 
