@@ -116,12 +116,15 @@ def test_os_pedidos_aos_dois_bancos_usam_a_mesma_regra(monkeypatch, pausas):
     assert pausas == [2.0] * 4
 
 
-def test_a_trava_so_repete_quando_o_banco_respondeu(pausas):
+@pytest.mark.parametrize("op", ["trava_do_leitor.pegar", "leitura_de_imagem.concluir", "documentos_da_compra.anotar_recusa"])
+def test_a_trava_e_as_operacoes_que_contam_so_repetem_quando_o_banco_respondeu(pausas, op):
+    """A resposta que se perde pode ter gravado, e a repetição contaria duas recusas ou duas tentativas numa só."""
     sem_resposta = nova_tentativa.com_nova_tentativa(lambda op, a: que_falha(nuvem.NuvemErro("invocacao falhou: TimeoutError"))())
     with pytest.raises(nuvem.NuvemErro):
-        sem_resposta("trava_do_leitor.pegar", {})
+        sem_resposta(op, {})
+    assert pausas == []
     chamar = que_falha(RuntimeError("recusou: " + TEMPO))
-    assert nova_tentativa.com_nova_tentativa(lambda op, a: chamar())("trava_do_leitor.pegar", {}) == "passou"
+    assert nova_tentativa.com_nova_tentativa(lambda op, a: chamar())(op, {}) == "passou"
 
 
 def test_o_portal_fora_do_ar_ganha_as_mesmas_pausas():

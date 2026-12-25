@@ -292,6 +292,19 @@ def test_a_escolha_vale_para_a_compra_inteira_e_so_pergunta_quando_falta_o_docum
     assert con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 3
 
 
+def test_o_modelo_diz_qual_vale_quando_a_compra_publicou_o_termo_duas_vezes(con, compras, usuarios, processo):
+    from contato import partes_no_banco
+    from tests.test_partes_no_banco import INTEIRO
+    con.execute("INSERT INTO documento_da_compra (chave_compra, sequencial_documento, situacao, lido_em) VALUES (%s, 2, 'nao_citou', '2026-12-24')", (compras["cha"],))
+    partes_no_banco.gravar(con, chave_compra=compras["cha"], documentos=[{"sequencial_documento": 2, "versao_da_regra": "4", "partes": [
+        {"tipo": TR, "pagina_inicial": 1, "pagina_final": 1, "separacao": "segura", "texto": INTEIRO}]}])
+    _gravar(con, usuarios["saude"], processo, ETP, compras["cha"])
+    for com_texto in (True, False):
+        partes = escolher.modelo(con, usuarios["saude"], processo, tipo=TR, com_texto=com_texto)["partes"]
+        assert [(p["sequencial_documento"], p["vale"]) for p in partes] == [(1, False), (2, True)]
+    assert [p["vale"] for p in escolher.modelo(con, usuarios["saude"], processo, tipo=EDITAL)["partes"]] == [True]
+
+
 def test_sem_modelo_vale_para_todos_os_documentos(con, usuarios, processo):
     _gravar(con, usuarios["saude"], processo, ETP)
     assert {escolher.modelo(con, usuarios["saude"], processo, tipo=t)["situacao"] for t in escolher.TIPOS} == {"sem_modelo"}
