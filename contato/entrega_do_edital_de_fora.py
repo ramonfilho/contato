@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import deposito_de_um_dia, nuvem
+from contato.porta_do_cpf import corta_sem_cpf
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
@@ -97,6 +98,7 @@ GRUPOS = ("minas", "brasil", "federal")   # os da busca (contato/compra_parecida
 TEMPO_DA_BUSCA_S = 20.0
 TEMPO_DO_MODELO_S = 15.0          # com 30 compras a resposta mais longa de 1.107 levou uns 8,4 s, e o limite geral é 8
 PRAZO_DO_PEDIDO_S = 16.0          # do começo do pedido ao fim do modelo. A página para aos 19,5 s desde o envio: a folga é da partida fria, e no estouro ela ainda recebe as 3 da busca
+LETRAS_PARA_O_MODELO = 1000       # de cada objeto. Há compra com mais de 5.000, e 30 delas custariam mais de 1 centavo de dólar por consulta, o teto do Ramon (22/12/2026)
 MAX_TOKENS_DE_FORA = 3000         # a resposta mais longa de 1.107, com 20 e 30 compras, teve 2.080 tokens. O limite geral é 1.000
 TAMANHO_DO_OBJETO = (3, 2000)
 CIDADE_DO_CLIENTE = ("contagem", "MG")
@@ -537,7 +539,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         r["prova"] = {"achadas_pela_busca": len(achadas), "primeiras": [{"numero": i, **c} for i, c in enumerate(primeiras, 1)]}
     if not primeiras:
         return fecha("nenhuma", motivo="a busca nao trouxe compra de outro orgao que possa servir")
-    numeradas = [{"numero": i, "chave_compra": c["chave"], "objeto": c["objeto"]} for i, c in enumerate(primeiras, 1)]
+    numeradas = [{"numero": i, "chave_compra": c["chave"], "objeto": corta_sem_cpf(c["objeto"], LETRAS_PARA_O_MODELO)} for i, c in enumerate(primeiras, 1)]
     t = relogio()
     try:
         decisao = julgar(objeto, numeradas) if julgar else _voto_no_prazo(objeto, numeradas, lambda: PRAZO_DO_PEDIDO_S - (relogio() - inicio))

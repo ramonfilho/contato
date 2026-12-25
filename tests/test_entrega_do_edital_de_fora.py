@@ -179,6 +179,16 @@ def test_a_falha_de_uma_das_duas_buscas_nao_derruba_a_outra():
     assert entrega.sugerir(OBJETO, nome="limpeza", buscar=buscar, julgar=escolhe(1))["situacao"] == "busca_falhou"
 
 
+def test_o_modelo_le_so_o_comeco_do_objeto_comprido_e_a_consulta_custa_menos_de_1_centavo():
+    """O teto é do Ramon (22/12/2026, 11:24:08). Em 24/12/2026 uma busca de fora custou US$ 0,0090, por causa de objetos de milhares de letras."""
+    julgar = escolhe(1)
+    r = pedir(compras=[compra(n, objeto="material de limpeza " * 300) for n in range(1, 31)], julgar=julgar)
+    assert len(r["compras"][0]["objeto"]) == 6000 and {len(c["objeto"]) for c in julgar.viu} == {entrega.LETRAS_PARA_O_MODELO}      # o cartão continua com ele inteiro
+    letras = len(juiz.pergunta(OBJETO, [{"numero": n, "objeto": "x" * entrega.LETRAS_PARA_O_MODELO} for n in range(1, 31)])) + len(juiz.SISTEMA_DE_FORA)
+    # 0,6 token por letra e a maior resposta (938 tokens), medidos em 25/12/2026. A de Contagem custou no máximo US$ 0,0021
+    assert juiz.VOTOS * juiz.custo_em_dolar({"input_tokens": 0.6 * letras, "output_tokens": 938}) + 0.0021 < 0.01
+
+
 def test_o_nome_da_coisa_vai_sem_cpf_para_a_busca():
     buscas = []
     entrega.sugerir(OBJETO, nome="limpeza 529.982.247-25", buscar=lambda objeto, registro: buscas.append(objeto) or [compra(1)], julgar=escolhe(1))
