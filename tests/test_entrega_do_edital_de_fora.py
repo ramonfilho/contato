@@ -386,10 +386,11 @@ def test_os_arquivos_em_que_o_documento_pode_estar(documento, lista, abre):
     assert [(a["sequencialDocumento"], proprio) for a, proprio in entrega.arquivos_a_abrir(lista, documento)] == abre and len(abre) <= entrega.MAXIMO_DE_ARQUIVOS
 
 
-CORPO = " ".join(["A contratada entrega o material de limpeza em cinco dias, no almoxarifado da prefeitura, com a nota fiscal."] * 9)
-TERMO = f"ANEXO I - TERMO DE REFERÊNCIA\n1. OBJETO\nTRECHO DO TERMO\n{CORPO}"
-EDITAL_COM_TERMO = "\f".join([f"EDITAL DE PREGÃO ELETRÔNICO 008/2026\n1. DO OBJETO\nTRECHO DO EDITAL\n{CORPO}", TERMO, f"2. JUSTIFICATIVA\n{CORPO}",
-                               f"ANEXO II - MINUTA DE CONTRATO\nCLÁUSULA PRIMEIRA\nTRECHO DA MINUTA\n{CORPO}"])
+# cada página com um texto dela: a linha que se repete em todas é lida como cabeçalho
+CORPO, *OUTROS = [" ".join(f"A contratada entrega o lote {n}.{i} de material de limpeza em cinco dias, no almoxarifado da prefeitura, com a nota fiscal." for i in range(9)) for n in range(4)]
+TERMO = f"ANEXO I - TERMO DE REFERÊNCIA\n1. OBJETO\nTRECHO DO TERMO\n{OUTROS[0]}"
+EDITAL_COM_TERMO = "\f".join([f"EDITAL DE PREGÃO ELETRÔNICO 008/2026\n1. DO OBJETO\nTRECHO DO EDITAL\n{CORPO}", TERMO, f"2. JUSTIFICATIVA\n{OUTROS[1]}",
+                               f"ANEXO II - MINUTA DE CONTRATO\nCLÁUSULA PRIMEIRA\nTRECHO DA MINUTA\n{OUTROS[2]}"])
 
 
 class Compra(Portal):
