@@ -223,11 +223,11 @@ class PortalPorCompra(Portal):
 
 
 @pytest.mark.parametrize(("com", "abertas"), [
-    ((1, 2, 3, 4, 5), 3),                    # as 3 da tela têm o documento: a reserva nem é aberta
-    ((2, 4, 5), 5), ((3, 4, 5, 6), 5),       # segue até 3 terem, que é o que cabe na tela
-    ((9,), 10), ((), 10)])                   # confere as 10, e para quando elas acabam
-def test_a_reserva_e_aberta_ate_tres_compras_terem_o_documento(deposito, com, abertas):
-    """25/12/2026: as 3 primeiras podem não ter publicado o documento, e a quarta em diante tem. Antes a fila parava na primeira que tinha."""
+    ((1, 2, 3, 4, 5), 3), ((2, 4, 5), 3),    # uma das 3 da tela tem o documento: a reserva nem é aberta
+    ((4, 5, 6, 7), 6), ((5, 7, 9, 10), 9),   # nenhuma delas tem: segue até 3 das outras terem
+    ((9,), 10), ((), 10)])                   # confere todas, e para quando elas acabam
+def test_a_reserva_so_e_aberta_quando_nenhuma_das_tres_tem_o_documento(deposito, com, abertas):
+    """25/12/2026: as 3 primeiras podem não ter publicado o documento, e a quarta em diante tem. A página só oferece outra quando nenhuma das 3 serve."""
     r = adiantar(deposito, PortalPorCompra(*com), reserva=SETE)
     esperado = {n: "entregue" if n in com else "sem_documento" for n in range(1, abertas + 1)}
     assert r["situacao"] == "preparadas" and {int(k[17:23]): v for k, v in r["feitas"].items()} == esperado
@@ -302,8 +302,8 @@ def test_a_primeira_compra_que_falha_nao_deixa_as_outras_sem_preparo(s3, deposit
     """25/12/2026: a fila parava na primeira recusa, e quem escolhia a segunda ou a terceira esperava o download na hora."""
     portal = PortalQueFalha({1: falha})
     r = adiantar(deposito, portal, reserva=RESERVA)
-    assert r == {"situacao": "preparadas", "feitas": {CHAVES[0]: situacao, CHAVES[1]: "entregue", CHAVES[2]: "entregue", RESERVA[0]: "entregue"}}     # uma de reserva entra no lugar dela
-    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {CHAVES[1]: True, CHAVES[2]: True, RESERVA[0]: True}, "falharam": [CHAVES[0]]}
+    assert r == {"situacao": "preparadas", "feitas": {CHAVES[0]: situacao, CHAVES[1]: "entregue", CHAVES[2]: "entregue"}}
+    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {CHAVES[1]: True, CHAVES[2]: True}, "falharam": [CHAVES[0]]}
     antes = len(portal.pedidos)
     assert entrega.texto(CHAVES[1], deposito=deposito, baixar=portal)["de_onde"] == "deposito" and len(portal.pedidos) == antes   # quem escolhe a segunda não espera
     # a página pede o preparo de novo a cada poucos segundos, e a que falhou não volta para a frente da fila antes de 2 minutos
@@ -382,8 +382,8 @@ def test_a_pagina_de_verificacao_tambem_fala_do_robo(deposito):
     ({1: 500, 2: 500, 3: 500}, [1, 2, 3]),                      # as três recusadas: o bloqueio é do portal, e a reserva não é pedida
     (dict.fromkeys((1, 2, 3), "sem resposta"), [1, 2, 3]),
     ({1: 400, 2: 400, 3: 400}, [1, 2, 3, 4, 5]),                # o pedido que o portal não entende fala da compra, e não dele
-    ({2: 500, 3: 500}, [1, 2, 3]),
-    ({1: 500, 3: 500}, [1, 2, 3, 4, 5])])                       # uma recusa, depois outra, com uma que abriu no meio: não é o portal
+    ({1: 404, 2: 500, 3: 500}, [1, 2, 3]),
+    ({1: 500, 2: 404, 3: 500}, [1, 2, 3, 4, 5])])               # uma recusa, depois outra, com uma resposta no meio: não é o portal
 def test_as_tres_sao_sempre_pedidas_e_a_reserva_nao_insiste_num_portal_fora_do_ar(deposito, falha, pedidas):
     portal = PortalQueFalha(falha)
     r = adiantar(deposito, portal, reserva=RESERVA)
@@ -404,13 +404,13 @@ def test_sem_o_s3_nada_consta_como_falha(s3, deposito):
     assert deposito.que_falharam(CHAVES, "edital") == {CHAVES[0]} and deposito.que_falharam(CHAVES, "termo_de_referencia") == set() and deposito.que_falharam([], "edital") == set()
 
 
-def test_o_edital_de_outra_forma_nao_conta_e_a_fila_segue(deposito):
+def test_o_edital_de_outra_forma_nao_conta_e_a_fila_segue(deposito, monkeypatch):
     """Decisões 143 e 144: o aviso de dispensa não serve de modelo para licitação. A compra que só aparece pelo contrato vem sem a forma, e quem a diz é o edital."""
     class PorForma(PortalPorCompra):
         def __call__(self, url, maximo):
-            codigo, corpo, grande = super().__call__(url, maximo)
             numero = int(url.split("/compras/2026/")[1].split("/")[0])
-            return codigo, corpo if url.endswith("/arquivos") else pdf(("AVISO DE DISPENSA. " if numero < 4 else "EDITAL DE PREGÃO ELETRÔNICO. ") + TEXTO), grande
+            monkeypatch.setattr(entrega, "texto_pelo_pdfium", lambda corpo, passou_do_tempo: ("AVISO DE DISPENSA. " if numero < 4 else "EDITAL DE PREGÃO ELETRÔNICO. ") + TEXTO)
+            return super().__call__(url, maximo)
     portal, todas = PorForma(*range(1, 11)), [*CHAVES, *SETE]
     r = adiantar(deposito, portal, reserva=SETE, forma="pregao_eletronico")
     assert [int(k[17:23]) for k in r["feitas"]] == [1, 2, 3, 4, 5, 6] and set(r["feitas"].values()) == {"entregue"}
@@ -421,6 +421,10 @@ def test_o_edital_de_outra_forma_nao_conta_e_a_fila_segue(deposito):
     antes = len(portal.pedidos)
     assert set(adiantar(deposito, portal, reserva=SETE, forma="dispensa")["feitas"].values()) == {"ja_estava"} and len(portal.pedidos) == antes
     assert entrega.texto(CHAVES[0], deposito=deposito)["documento"]["forma"] == "dispensa"
+    # a compra de que o portal informa a modalidade já passou na regra pela busca, e o que se lê no texto dela não a tira (25/12/2026)
+    sabida = entrega.conferidas(todas[:6], forma="pregao_eletronico", com_a_forma=CHAVES[:1], deposito=deposito)["tem"]
+    assert [sabida[k] for k in todas[:6]] == [True, False, False, True, True, True]
+    assert len(adiantar(deposito, portal, reserva=SETE, forma="pregao_eletronico", com_a_forma=CHAVES[:1])["feitas"]) == 3
 
 
 def test_quem_espera_a_vez_deixa_recado_e_a_reserva_cede(s3, deposito):

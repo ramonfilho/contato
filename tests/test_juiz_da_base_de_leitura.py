@@ -189,13 +189,25 @@ def test_a_pergunta_de_contagem_e_a_que_foi_medida():
 
 @pytest.mark.parametrize(("texto", "nomes"), [
     ("EDITAL: Aquisição de quimioterápicos.\nPOPULAR: **remédio de câncer**\nOUTRO: antineoplásicos", ["aquisição de quimioterápicos", "remédio de câncer", "antineoplásicos"]),
-    ("Claro:\nedital: café\nPOPULAR: Café\nOUTRO: -", ["café"]), ("EDITAL: 12\nPOPULAR:\nOUTRO: ar-condicionado 12.000 BTU", ["ar-condicionado 12 000 btu"]),
+    ("Claro:\nedital: café\nPOPULAR: Café\nOUTRO: -\nCOMUM: chá", ["café"]), ("EDITAL: 12\nPOPULAR:\nOUTRO: ar-condicionado 12.000 BTU", ["ar-condicionado 12 000 btu"]),
     ("EDITAL: " + "x" * 300, ["x" * juiz.TAMANHO_DO_NOME]), ("Não sei.", [])])
 def test_os_nomes_da_coisa_saem_limpos_e_sem_repetir(texto, nomes):
     pedidos = []
     r = juiz.nomes_da_coisa("café para o 529.982." + "247-25", CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b) or _resposta_do_modelo(texto))
     assert r["nomes"] == nomes and r["custo_usd"] > 0 and "529" not in json.dumps(pedidos) and pedidos[0]["system"] == juiz.SISTEMA_DOS_NOMES
-    assert pedidos[0]["thinking"] == {"type": "disabled"}
+    assert pedidos[0]["thinking"] == {"type": "disabled"} and r["comum"] == ("chá" if "COMUM" in texto else None)
+
+
+def test_os_nomes_que_mais_respostas_deram_ficam():
+    """25/12/2026: com uma resposta só, o nome mudava de uma vez para a outra, e as compras certas podiam nem entrar na lista que o modelo lê."""
+    um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"  # noqa: E731
+    r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(um("robô de limpeza", "robô", "limpador", "limpeza de fachadas"), um("robô limpador", "robô", "limpador", "faxina"),
+                                                                  um("robô de limpeza", "aspirador", "robô", "limpeza de fachadas")))
+    assert r["nomes"] == ["robô", "robô de limpeza", "limpador"] and r["comum"] == "limpeza de fachadas"      # três vezes, depois duas, e no empate a que veio mais na frente
+    assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)
+    assert juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, "EDITAL: robô", FORA))["nomes"] == ["robô"]      # a que falha não conta
+    with pytest.raises(juiz.ErroDoJuiz, match="fora"):
+        juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, FORA, FORA))
 
 
 def test_a_pergunta_dos_nomes_tem_prazo_curto_e_a_falha_dela_e_erro_do_juiz(monkeypatch):
@@ -213,7 +225,7 @@ def test_a_pergunta_de_fora_separa_o_servico_do_material():
 
 
 def _fora(iguais="nenhuma", parecidas="nenhuma"):
-    return f"Motivo, que cita a 3 e a palavra nenhuma.\nO PEDIDO QUER: material, café\nIGUAIS: {iguais}\nPARECIDAS: {parecidas}"
+    return f"O PEDIDO QUER: material, 3 cafés e a palavra nenhuma\nIGUAIS: {iguais}\nPARECIDAS: {parecidas}"
 
 
 @pytest.mark.parametrize(("texto", "iguais", "parecidas"), [
@@ -229,34 +241,33 @@ def test_a_resposta_de_fora_sem_a_linha_das_iguais_nao_conta_como_nenhuma(texto)
         juiz.escolhas(texto, CANDIDATAS)
 
 
-@pytest.mark.parametrize(("votos", "iguais", "parecidas"), [
-    ((("3, 1", "2"), ("3", "1")), [3], [1]),                                  # a 1 foi igual numa e parecida na outra: fica parecida. A 2 só uma citou
-    ((("1, 3", "nenhuma"), ("1, 3", "nenhuma")), [1, 3], []),
-    ((("1", "2"), ("2", "1"), ("1", "2")), [1], [2]),                         # duas respostas que não concordam esperam a terceira
-    ((("1", "2"), ("2", "1"), ("nenhuma", "1, 2")), [], [1, 2]),
-    ((("nenhuma", "3"), ("nenhuma", "3")), [], [3]), ((("nenhuma", "3"), ("nenhuma", "nenhuma")), [], []),
-    ((("2", "nenhuma"), FORA, ("2", "nenhuma")), [2], []), ((("2, 1", "3"), FORA, FORA), [2, 1], [3])])
-def test_de_fora_vale_o_que_duas_das_tres_sustentam(votos, iguais, parecidas, em_ordem):
-    """Decisão 218 (23/12/2026), com a pergunta que traz todas as iguais, para a tela ter 3 e a reserva."""
+@pytest.mark.parametrize(("votos", "iguais", "parecidas", "duvidosas"), [
+    # a mais votada vem antes: a igual vale 2 e a parecida 1, e no empate vale a ordem das candidatas
+    ((("3, 1", "2"), ("3", "1"), ("3, 1", "nenhuma")), [3, 1], [], [2]), ((("1, 3", "nenhuma"),) * 3, [1, 3], [], []),
+    ((("1", "2"), ("2", "1"), ("1", "2")), [1], [2], []), ((("1", "2"), ("2", "1"), ("nenhuma", "1, 2")), [], [1, 2], []),
+    ((("nenhuma", "3"),) * 3, [], [3], []), ((("nenhuma", "3"), ("nenhuma", "nenhuma"), ("nenhuma", "nenhuma")), [], [], [3]),
+    # a que falha não vota, e a seguinte entra no lugar dela. Com menos de 3 respostas, decide a maioria das que vieram
+    ((("2", "nenhuma"), FORA, ("2", "nenhuma"), ("1", "nenhuma"), ("1", "nenhuma")), [2], [], [1]), ((("2, 1", "3"), FORA, FORA, FORA, FORA), [1, 2], [3], [])])
+def test_de_fora_decidem_as_tres_primeiras_que_chegam(votos, iguais, parecidas, duvidosas, em_ordem):
+    """Decisão 218 (23/12/2026), com a pergunta que traz todas as iguais, para a tela ter 3 e a reserva. São 5 perguntas desde 25/12/2026."""
+    votos = [*votos, *[("nenhuma", "1, 2, 3")] * (juiz.VOTOS_DE_FORA - len(votos))]      # as que chegam depois das 3 não mudam nada
     pedidos, respostas = [], _vota(*[v if isinstance(v, Exception) else _fora(*v) for v in votos])
     r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: pedidos.append(b["system"]) or respostas(c, b))
-    citadas = {int(n) for v in votos[:len(r["votos"])] if not isinstance(v, Exception) for linha in v for n in linha.split(", ") if n.isdigit()}
-    assert set(r["duvidosas"]) == citadas - {*iguais, *parecidas}                # as que só uma resposta citou
-    assert (r["iguais"], r["parecidas"]) == (iguais, parecidas) and r["escolha"] == (CANDIDATAS[iguais[0] - 1]["chave_compra"] if iguais else None)
-    assert set(pedidos) == {juiz.SISTEMA_DE_FORA} and r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 3 são cobradas
+    assert (r["iguais"], r["parecidas"], r["duvidosas"]) == (iguais, parecidas, duvidosas) and r["escolha"] == (CANDIDATAS[iguais[0] - 1]["chave_compra"] if iguais else None)
+    assert set(pedidos) == {juiz.SISTEMA_DE_FORA} and r["custo_usd"] == pytest.approx(5 * (2750 * 0.10 + 50 * 0.50) / 1e6)      # as 5 são cobradas
 
 
-def test_a_resposta_cortada_nao_derruba_as_outras_duas(monkeypatch):
+def test_a_resposta_cortada_nao_derruba_as_outras(monkeypatch):
     """No ar, em 23/12/2026, uma resposta cortada em 123 fez a página perder a escolha do modelo."""
     monkeypatch.setattr(juiz, "as_completed", lambda tarefas, timeout=None: tarefas)
-    fila = iter([_resposta_do_modelo("Parágrafo sem fim", parada="max_tokens"), _resposta_do_modelo(_fora("1")), _resposta_do_modelo(_fora("1"))])
+    fila = iter([_resposta_do_modelo("Parágrafo sem fim", parada="max_tokens"), *[_resposta_do_modelo(_fora("1"))] * 4])
     r = juiz.julgar_todas_as_iguais("café", CANDIDATAS, CHAVE_FALSA, chamada=lambda c, b: next(fila))
     assert r["iguais"] == [1] and "max_tokens" in r["falhas"]
 
 
 @pytest.mark.parametrize(("vota", "texto"), [(juiz.julgar_por_maioria, _ficha("igual 2")), (juiz.julgar_todas_as_iguais, _fora("2"))])
 def test_com_prazo_a_resposta_que_nao_chegou_nao_vota(vota, texto):
-    solta, vez = threading.Event(), iter(range(6))
+    solta, vez = threading.Event(), iter(range(12))
 
     def chamada(chave, corpo):
         if next(vez) != 0:

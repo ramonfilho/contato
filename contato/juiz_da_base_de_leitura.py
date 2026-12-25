@@ -11,7 +11,8 @@ O que consome: as candidatas que a função do banco devolve com candidatas_do_j
 da Anthropic, num parâmetro cifrado do SSM cujo nome vem do ambiente (CONTATO_TELA_PARAMETRO_DO_JUIZ). O Terraform só passa o nome.
 Quem usa: a tela do piloto, na operação direta base_de_leitura.buscar (contato/tela_do_piloto.py, buscar_com_sentido).
 A página das 3 compras (contato/tela_compras_parecidas.py) usa julgar_por_maioria, e a busca em outros órgãos
-(contato/entrega_do_edital_de_fora.py) usa nomes_da_coisa, antes de procurar, e julgar_todas_as_iguais, que diz quais são a mesma coisa e quais são parecidas.
+(contato/entrega_do_edital_de_fora.py) usa julgar_todas_as_iguais, que diz quais são a mesma coisa e quais são parecidas. Os nomes com que ela procura saem de
+nomes_da_coisa, que a página pergunta enquanto a busca de Contagem corre.
 Como se prova: tests/test_juiz_da_base_de_leitura.py (sem rede: a chamada é sempre um falso), e a prova cega no ar, feita por um
 agente que não construiu a peça.
 
@@ -59,22 +60,28 @@ TEMPO_DA_CHAMADA_S = 8.0        # o pior caso da prova foi 4,4 s, e a tela tem 3
 SISTEMA = ("Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez. Escreva "
            "uma frase curta com o motivo e, na última linha, só o número da candidata que compra a mesma coisa do pedido (o mesmo assunto, "
            "mesmo com outras palavras), ou só a palavra nenhuma quando nenhuma candidata compra a mesma coisa.")
-# A pergunta da busca em outros órgãos (24/12/2026): todas as que compram a mesma coisa, e não uma só, para o sistema abrir o documento de várias e mostrar
-# as que o têm, e as que são só parecidas, para o cartão dizer o que cada uma é. Com o máximo de 6 iguais a votação aproveitava 131 das 438 que havia em 29
-# pedidos, e com 12 aproveitou 275, com o mesmo acerto (93% e 94%). Em 25/12/2026 ela passou a separar o serviço do material: num pedido de serviço, as compras
-# só do material tomavam o lugar das do serviço. Em 93 pedidos a primeira igual é certa em 85 (eram 81), e nos 20 escritos para isto, em 20 (eram 17).
+# A pergunta da busca em outros órgãos: todas as que compram a mesma coisa, e não uma só, para o sistema abrir o documento de várias, e as que são só parecidas,
+# para o cartão dizer o que cada uma é. Ela separa o serviço do material: num pedido de serviço, as compras só do material tomavam o lugar das do serviço.
+# Em 25/12/2026 perdeu a frase solta com o motivo e passou a pedir todas, na ordem da lista. Em 64 pedidos, nas mesmas listas e pela mesma assinatura, a segunda de 3
+# respostas chega 0,04 s depois da pergunta que estava no ar, e com a frase chegava 0,63 s depois. O acerto das iguais é o mesmo (96%).
 SISTEMA_DE_FORA = (
-    "Você compara o pedido de compra de um servidor da prefeitura com compras que outros órgãos já fizeram. Escreva uma frase curta com o motivo e termine com estas três linhas:\n"
+    "Você compara o pedido de compra de um servidor da prefeitura com compras que outros órgãos já fizeram. Responda só com estas três linhas:\n"
     "O PEDIDO QUER: serviço, aluguel ou material, e qual\n"
-    "IGUAIS: os números das candidatas que compram a mesma coisa do pedido (o mesmo assunto, mesmo com outras palavras), da mais parecida para a menos, no máximo 12, ou nenhuma\n"
+    "IGUAIS: os números de todas as candidatas que compram a mesma coisa do pedido, na ordem da lista, ou nenhuma\n"
     "PARECIDAS: os números das que compram outra coisa do mesmo tipo, com um documento que serviria de ponto de partida, no máximo 6, ou nenhuma\n"
-    "O serviço e o material dele são coisas diferentes: a compra só do material não é igual ao pedido do serviço, nem o contrário.")
-# Os nomes com que a busca em outros órgãos procura, além do pedido inteiro (25/12/2026). O servidor escreve com as palavras dele, e o edital com outras. Em 93
-# pedidos de acerto, das 30 compras que o modelo lê são a mesma coisa 10 só com o pedido, 15 com um nome e 16 com os três, e os pedidos com 3 ou mais certas
-# são 65, 80 e 85.
+    "É a mesma coisa quando o produto ou o serviço principal da compra é o do pedido, mesmo com outras palavras, outra quantidade, outro lugar ou outro público. "
+    "Não é quando só o assunto, a secretaria ou o lugar é o mesmo. O serviço e o material dele são coisas diferentes: a compra só do material não é igual ao pedido do serviço, nem o contrário.")
+# Com a mesma lista, as 3 da tela mudavam de uma vez para a outra mais do que com outros nomes: metade delas era outra. Por isso são 5 perguntas ao mesmo tempo, e decidem as 3
+# primeiras que chegam, no mesmo tempo da segunda de 3. Em 49 pedidos, a compra que as 3 chamaram de igual é a mesma coisa em 97 de cada 100, a de 2 iguais e 1 parecida em
+# 88, a de 1 igual e 2 parecidas em 69 e a que só uma citou em 24.
+VOTOS_DE_FORA, BASTAM = 5, 3
+# Os nomes com que a busca em outros órgãos procura, além do pedido inteiro (25/12/2026). O servidor escreve com as palavras dele, e o edital com outras. A linha
+# COMUM é para o pedido que ninguém comprou: ela traz a compra que serve de ponto de partida, como "limpeza de fachadas" para o robô que limpa janelas.
 SISTEMA_DOS_NOMES = (
     "Você ajuda a achar compras públicas parecidas com o pedido de um servidor de prefeitura. Diga só o nome da coisa que ele quer comprar ou contratar, sem o motivo, o lugar nem quem vai usar, "
-    "em três linhas curtas, de 1 a 6 palavras cada:\nEDITAL: como ela sai no título de um edital\nPOPULAR: o nome popular dela\nOUTRO: outro nome que um edital usa para ela")
+    "em quatro linhas curtas, de 1 a 6 palavras cada:\nEDITAL: como ela sai no título de um edital\nPOPULAR: o nome popular dela\nOUTRO: outro nome que um edital usa para ela\n"
+    "COMUM: a compra mais comum nas prefeituras que faz o mesmo papel dela, em 2 a 4 palavras")
+VOTOS_DOS_NOMES, QUANTOS_NOMES = 3, 3      # com uma resposta só, 2 de 64 pedidos ficavam sem nenhuma compra certa na lista que o modelo lê. Com três, nenhum
 TEMPO_DOS_NOMES_S = 4.0
 TAMANHO_DO_NOME = 120
 # A pergunta da página das 3 compras, com a terceira resposta (Decisão 191, 23/12/2026: "191 sim"). O redator segue com SISTEMA, de duas respostas.
@@ -109,16 +116,39 @@ def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
 
 
 def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
-    """Até 3 nomes curtos da coisa que o pedido quer, de uma resposta só: {"nomes", "custo_usd", "ms"}. Levanta ErroDoJuiz quando o modelo não respondeu, e a
-    busca sai só com o pedido."""
-    inicio = time.perf_counter()
+    """Uma resposta com os nomes da coisa que o pedido quer: {"nomes" (até 3), "comum" (o da compra mais comum que faz o mesmo papel, ou None), "custo_usd"}. Levanta
+    ErroDoJuiz quando o modelo não respondeu."""
     dado = (chamada or (lambda chave, pedido: chamar(chave, pedido, tempo=TEMPO_DOS_NOMES_S)))(chave, {
         "model": MODELO, "max_tokens": 200, "system": SISTEMA_DOS_NOMES, "thinking": {"type": "disabled"},
         "messages": [{"role": "user", "content": f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}"}]})
-    linhas = re.findall(r"^\W*(?:EDITAL|POPULAR|OUTRO)[^\w\n]+(.*)$", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)
-    limpas = [" ".join(re.sub(r"[^\w\s-]", " ", linha.lower()).split())[:TAMANHO_DO_NOME].strip() for linha in linhas]
-    return {"nomes": list(dict.fromkeys(n for n in limpas if len(re.sub(r"[\W\d_]", "", n)) >= 3))[:3],
-            "custo_usd": round(custo_em_dolar(dado.get("usage") or {}), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}
+    ditos = {qual.upper(): " ".join(re.sub(r"[^\w\s-]", " ", nome.lower()).split())[:TAMANHO_DO_NOME].strip()
+             for qual, nome in re.findall(r"^\W*(EDITAL|POPULAR|OUTRO|COMUM)[^\w\n]+(.*)$", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)}
+    ditos = {qual: nome for qual, nome in ditos.items() if len(re.sub(r"[\W\d_]", "", nome)) >= 3}
+    return {"nomes": list(dict.fromkeys(ditos[q] for q in ("EDITAL", "POPULAR", "OUTRO") if q in ditos)), "comum": ditos.get("COMUM"),
+            "custo_usd": round(custo_em_dolar(dado.get("usage") or {}), 8)}
+
+
+def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Os nomes que mais respostas deram, até QUANTOS_NOMES, e o comum mais citado: {"nomes", "comum", "custo_usd"}. No empate vale o que elas puseram mais na frente."""
+    citados = Counter(n for r in respostas for n in r["nomes"])
+    lugar = {n: min(r["nomes"].index(n) for r in respostas if n in r["nomes"]) for n in citados}
+    comuns = Counter(r["comum"] for r in respostas if r["comum"])
+    return {"nomes": sorted(citados, key=lambda n: (-citados[n], lugar[n], n))[:QUANTOS_NOMES], "comum": min(comuns, key=lambda n: (-comuns[n], n), default=None),
+            "custo_usd": round(sum(r["custo_usd"] for r in respostas), 8)}
+
+
+def nomes_por_maioria(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
+    """VOTOS_DOS_NOMES respostas ao mesmo tempo, juntas (juntar_os_nomes). A que falha não conta, e sem nenhuma levanta ErroDoJuiz: a busca sai só com o pedido."""
+    respostas, erro = [], None
+    with ThreadPoolExecutor(VOTOS_DOS_NOMES) as fila:
+        for pronta in [fila.submit(nomes_da_coisa, objeto, chave, chamada) for _ in range(VOTOS_DOS_NOMES)]:
+            try:
+                respostas.append(pronta.result())
+            except ErroDoJuiz as falha:
+                erro = falha
+    if not respostas:
+        raise erro or ErroDoJuiz("nenhuma resposta")
+    return juntar_os_nomes(respostas)
 
 
 def corpo(objeto: str, candidatas: list[dict[str, Any]], sistema: str = SISTEMA) -> dict[str, Any]:
@@ -280,14 +310,6 @@ def _maioria(votos: list[dict[str, Any]], candidatas: list[dict[str, Any]]) -> t
     return NENHUMA, None
 
 
-def _todas_por_maioria(listas: list[list[int]]) -> list[int]:
-    """Os números que mais da metade das VOTOS respostas citou, o mais citado antes, e no empate o que elas puseram mais na frente. Com uma resposta só, os
-    dela."""
-    citadas = Counter(n for lista in listas for n in lista)
-    lugar = lambda n: sum(lista.index(n) if n in lista else len(lista) for lista in listas)  # noqa: E731
-    return sorted((n for n in citadas if citadas[n] * 2 > (VOTOS if len(listas) > 1 else 1)), key=lambda n: (-citadas[n], lugar(n), n))
-
-
 def _uma_de_fora(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict]) -> dict[str, Any]:
     dado = chamada(chave, corpo(objeto, candidatas, SISTEMA_DE_FORA))
     texto = _texto_da_resposta(dado)
@@ -299,38 +321,38 @@ def _uma_de_fora(objeto: str, candidatas: list[dict[str, Any]], chave: str, cham
 
 def julgar_todas_as_iguais(objeto: str, candidatas: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
                            prazo_s: float | None = None) -> dict[str, Any]:
-    """A pergunta da busca em outros órgãos, VOTOS vezes ao mesmo tempo (Decisão 218). Volta assim que duas respostas concordam em alguma compra igual, ou
-    que as duas dizem que não há nenhuma. Saída: os números das "iguais" e das "parecidas", da mais citada para a menos, vazios quando a maioria não sustenta
-    nenhuma. A que uma resposta chamou de igual e outra de parecida conta como parecida. As que só uma resposta citou saem à parte, em "duvidosas": em 93 pedidos de
-    acerto são a mesma coisa em 44 de cada 100, contra 96 das iguais e 72 das parecidas. "escolha" é a chave da primeira igual. A resposta que falha ou passa de
+    """A pergunta da busca em outros órgãos, VOTOS_DE_FORA vezes ao mesmo tempo (Decisão 218), decidida pelas BASTAM primeiras que chegam. Saída: os números das "iguais", que
+    mais da metade delas chamou de igual, das "parecidas", que mais da metade citou numa das duas linhas, e das "duvidosas", que só a minoria citou. Em cada lista a mais
+    bem votada vem antes, com a igual valendo 2 e a parecida 1, e no empate vale a ordem das candidatas. "escolha" é a chave da primeira igual. A resposta que falha ou passa de
     `prazo_s` não vota, e sem nenhuma levanta ErroDoJuiz."""
-    votos, erro, ms = _votar(lambda: _uma_de_fora(objeto, candidatas, chave, chamada or chamar), candidatas, prazo_s,
-                             lambda votos: len(votos) > 1 and (bool(_todas_por_maioria([v["iguais"] for v in votos])) or sum(not v["iguais"] for v in votos) * 2 > VOTOS))
-    iguais = _todas_por_maioria([v["iguais"] for v in votos])
-    parecidas = [n for n in _todas_por_maioria([v["iguais"] + v["parecidas"] for v in votos]) if n not in iguais]
-    duvidosas = [n for n in dict.fromkeys(n for v in votos for n in [*v["iguais"], *v["parecidas"]]) if n not in iguais and n not in parecidas]
-    return {"modelo": votos[0]["modelo"], "iguais": iguais, "parecidas": parecidas, "duvidosas": duvidosas,
+    votos, erro, ms = _votar(lambda: _uma_de_fora(objeto, candidatas, chave, chamada or chamar), candidatas, prazo_s, lambda votos: len(votos) >= BASTAM, VOTOS_DE_FORA)
+    de_igual = Counter(n for v in votos for n in v["iguais"])
+    citadas = de_igual + Counter(n for v in votos for n in v["parecidas"])
+    na_ordem = sorted(citadas, key=lambda n: (-citadas[n] - de_igual[n], n))
+    iguais = [n for n in na_ordem if de_igual[n] * 2 > len(votos)]
+    parecidas = [n for n in na_ordem if n not in iguais and citadas[n] * 2 > len(votos)]
+    return {"modelo": votos[0]["modelo"], "iguais": iguais, "parecidas": parecidas, "duvidosas": [n for n in na_ordem if n not in iguais and n not in parecidas],
             "escolha": next((c["chave_compra"] for c in candidatas if iguais and c["numero"] == iguais[0]), None), "resposta": votos[0]["resposta"], "votos": [v["iguais"] for v in votos],
             "tokens_de_saida": max(v["tokens_de_saida"] for v in votos), **({"falhas": para_o_log(erro)[:200]} if erro else {}),
-            "ms": ms, "custo_usd": _custo_de_todos(votos)}
+            "ms": ms, "custo_usd": _custo_de_todos(votos, VOTOS_DE_FORA)}
 
 
-def _custo_de_todos(votos: list[dict[str, Any]]) -> float:
-    """O que as VOTOS respostas custam: a que não foi esperada também é cobrada, e conta pela média das que chegaram."""
-    return round(sum(v["custo_usd"] for v in votos) / len(votos) * VOTOS, 8)
+def _custo_de_todos(votos: list[dict[str, Any]], quantas: int = VOTOS) -> float:
+    """O que as `quantas` respostas custam: a que não foi esperada também é cobrada, e conta pela média das que chegaram."""
+    return round(sum(v["custo_usd"] for v in votos) / len(votos) * quantas, 8)
 
 
 def _votar(uma: Callable[[], dict[str, Any]], candidatas: list[dict[str, Any]], prazo_s: float | None,
-           basta: Callable[[list[dict[str, Any]]], bool]) -> tuple[list[dict[str, Any]], ErroDoJuiz | None, float]:
-    """VOTOS respostas ao mesmo tempo, até `basta` ou até o prazo: (as que chegaram, o último erro, quanto levou). Sem nenhuma, levanta ErroDoJuiz."""
+           basta: Callable[[list[dict[str, Any]]], bool], quantas: int = VOTOS) -> tuple[list[dict[str, Any]], ErroDoJuiz | None, float]:
+    """`quantas` respostas ao mesmo tempo, até `basta` ou até o prazo: (as que chegaram, o último erro, quanto levou). Sem nenhuma, levanta ErroDoJuiz."""
     if not candidatas:
         raise ErroDoJuiz("sem candidatas")
     inicio = time.perf_counter()
     votos: list[dict[str, Any]] = []
     erro: ErroDoJuiz | None = None
-    fila = ThreadPoolExecutor(VOTOS)
+    fila = ThreadPoolExecutor(quantas)
     try:
-        for pronta in as_completed([fila.submit(uma) for _ in range(VOTOS)], timeout=prazo_s):
+        for pronta in as_completed([fila.submit(uma) for _ in range(quantas)], timeout=prazo_s):
             try:
                 votos.append(pronta.result())
             except ErroDoJuiz as falha:

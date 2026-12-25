@@ -88,20 +88,20 @@ class Deposito:
             _aviso("nao guardei", erro)
             return False
 
-    def _visto(self, chave: str, documento: str, serve: Callable[[str | None], bool]) -> bool | None:
+    def _visto(self, chave: str, documento: str, serve: Callable[[str, str | None], bool]) -> bool | None:
         try:
             objeto = self._s3.get_object(Bucket=self._balde, Key=self._nome(chave, documento, VISTOS))
             visto = json.loads(objeto["Body"].read())
-            tem = visto["tem_o_documento"] is True and serve(visto.get("forma"))
+            tem = visto["tem_o_documento"] is True and serve(chave, visto.get("forma"))
             return tem if self._idade_s(objeto) < VALIDADE_DO_VISTO_S and (tem or visto.get("jeito") == JEITO_DE_PROCURAR) else None
         except Exception as erro:  # noqa: BLE001 - sem saber, a busca segue pela forma da compra
             if _codigo(erro) not in ("NoSuchKey", "404"):
                 _aviso("nao li o que ja foi visto", erro)
             return None
 
-    def vistos(self, chaves: list[str], documento: str, serve: Callable[[str | None], bool] = lambda forma: True) -> dict[str, bool]:
-        """Das compras dadas, as que uma consulta anterior já abriu (True) ou não achou o documento (False). As outras não aparecem. `serve` recebe a forma que
-        o documento disse, e o que não serve ao pedido sai como False."""
+    def vistos(self, chaves: list[str], documento: str, serve: Callable[[str, str | None], bool] = lambda chave, forma: True) -> dict[str, bool]:
+        """Das compras dadas, as que uma consulta anterior já abriu (True) ou não achou o documento (False). As outras não aparecem. `serve` recebe a chave e a
+        forma que o documento disse, e o que não serve ao pedido sai como False."""
         if not chaves:
             return {}
         fila = ThreadPoolExecutor(len(chaves))

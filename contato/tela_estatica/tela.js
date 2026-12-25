@@ -218,15 +218,18 @@
     return function () { relogios.forEach(clearTimeout); };
   }
 
-  // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera. Os cartões só aparecem quando a ordem
-  // deles está decidida (conferirDocumentos), e a mensagem fica até lá.
+  // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera quando responde. Enquanto ela corre, o
+  // lugar dos cartões fica guardado, e por isso nada do que está na página anda quando eles entram.
   function procurarDeFora(form) {
-    var espera = $('.espera', form), botao = $('button', form), aviso = $('.br-message', form), inicio = Date.now();
+    var lugar = $('.lugar-dos-cartoes', form), espera = $('.espera', lugar), botao = $('button[type="submit"]', form), aviso = $('.br-message', form);
     if (aviso) aviso.remove();
-    var parar = espera ? contarFrases($('span', espera), espera) : function () {};
-    if (espera) espera.hidden = false;
-    if (botao) botao.hidden = true;
-    form.setAttribute('aria-busy', 'true');
+    var parar = contarFrases($('span', espera), espera);
+    function esperando(sim) {
+      lugar.hidden = !sim;
+      if (botao) botao.hidden = sim;
+      form.setAttribute('aria-busy', sim ? 'true' : 'false');
+    }
+    esperando(true);
     var dados = new URLSearchParams(new FormData(form));
     dados.append('pedaco', '1');
     fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
@@ -235,73 +238,66 @@
     }).then(function (html) {
       var novo = new DOMParser().parseFromString(html, 'text/html').getElementById('de-fora');
       if (!novo) throw new Error('sem o pedaco');
-      conferirDocumentos(novo, inicio, function () {
-        parar();
-        trocarNoLugar(form, novo);
-        ligarDeFora(novo);
+      parar();
+      semEmpurrar(form, function () {
+        form.replaceWith(novo);
+        // o lugar continua embaixo dos cartões, sem aparecer: a altura é a mesma da espera, também quando a janela muda de largura
+        if ($('.compra', novo)) { lugar.setAttribute('aria-hidden', 'true'); novo.appendChild(lugar); }
       });
+      ligarDeFora(novo);
+      conferirDocumentos(novo);
     }).catch(function () {
       parar();
-      form.removeAttribute('aria-busy');
-      if (espera) espera.hidden = true;
-      if (botao) botao.hidden = false;
+      semEmpurrar(form, function () { esperando(false); });
     });
   }
-  // O pedaço que chega empurra o que está abaixo dele. Se o mouse ou o foco está ali, a página rola o mesmo tanto, e o que a pessoa ia clicar continua debaixo
-  // do mouse.
-  function trocarNoLugar(velho, novo) {
-    var abaixo = [], foco = document.activeElement;
-    for (var e = velho.nextElementSibling; e; e = e.nextElementSibling) abaixo.push(e);
-    var usado = abaixo.filter(function (e) { return e.matches(':hover') || e.contains(foco); })[0], antes = usado && usado.getBoundingClientRect().top;
-    velho.replaceWith(novo);
+  // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
+  // não trouxe os 3 cartões, porque o lugar deles já estava guardado.
+  function semEmpurrar(pedaco, mudar) {
+    var foco = document.activeElement, usado = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) {
+      return pedaco.compareDocumentPosition(e) === 4 && (e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)));
+    })[0], antes = usado && usado.getBoundingClientRect().top;
+    mudar();
     if (usado) window.scrollBy({ top: usado.getBoundingClientRect().top - antes, behavior: 'instant' });
   }
   function ligarDeFora(form) {
     if (!form || !form.matches('form[data-de-fora]')) return;
     form.addEventListener('submit', function (e) { e.preventDefault(); procurarDeFora(form); });
-    if (form.getAttribute('data-de-fora') === 'ja') procurarDeFora(form);
+    if (form.getAttribute('data-de-fora') === 'ja') { procurarDeFora(form); return; }
+    // o botão espera a pessoa. Se a página não veio de uma busca, os nomes da coisa são pedidos já, e a busca de fora não os espera depois do clique
+    var nomes = form.elements.nomes;
+    if (!nomes || nomes.value) return;
+    var dados = new URLSearchParams(new FormData(form));
+    dados.set('acao', 'nomes');
+    fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { nomes.value = d.nomes; }).catch(function () {});
   }
   ligarDeFora($('#de-fora'));
 
-  // Compras de outros órgãos: o sistema abre o documento de até 10 delas, uma de cada vez, e a página pergunta o que já se sabe. Quando `mostrar` vem, os cartões
-  // ainda não estão na tela: eles aparecem assim que se acha a primeira igual que tem o documento, ou aos 20 s, com as que têm na frente, depois as que ainda
-  // podem ter. Dali em diante só muda a etiqueta de cada cartão. O que se acha depois entre as escondidas é oferecido, e só entra na lista quando a pessoa pede.
-  // Nem aí sai a compra que ela marcou.
-  function conferirDocumentos(raiz, inicio, mostrar) {
+  // Compras de outros órgãos: os cartões já estão na tela, na ordem final. O sistema abre o documento de cada uma, e a página pergunta o que já se sabe e troca só a
+  // etiqueta de cada cartão. Se nenhum dos que estão à vista tem o documento e outra compra tem, a frase abaixo deles diz, e só o clique no botão a põe na lista.
+  function conferirDocumentos(raiz) {
     var form = $('form[data-conferir]', raiz);
-    if (!form) { if (mostrar) mostrar(); return; }
+    if (!form) return;
     var lista = $('.compras-parecidas', raiz), etiquetas = todos('[data-documento]', raiz), sinal = $('[data-sinal]', raiz), cartoes = lista ? todos('.compra', lista) : [];
-    var quantas = cartoes.filter(function (c) { return !c.hidden; }).length, vez = 0, daPessoa = !form.hasAttribute('data-arruma'), teto = null;
-    inicio = inicio || Date.now();
+    var inicio = Date.now(), vez = 0;
     function tem(cartao) { return $('[data-documento]', cartao).getAttribute('data-tem'); }
-    function semSaber(cartao) { return !tem(cartao); }
     function relacao(cartao) { return cartao.getAttribute('data-relacao'); }
     function serve(cartao) { return tem(cartao) === 'sim' && relacao(cartao) !== 'nenhuma'; }
-    function lugar(cartao) {
-      return relacao(cartao) === 'nenhuma' ? 9 : (tem(cartao) === 'sim' ? 0 : tem(cartao) === 'nao' ? 6 : tem(cartao) ? 4 : 2) + (relacao(cartao) === 'parecida' ? 1 : 0);
+    function aVista(cartao) { return !cartao.hidden; }
+    function escondida(cartao) { return cartao.hidden; }
+    function semSaber(cartao) { return !tem(cartao); }
+    // as que não apareceram e têm o documento, só quando nenhuma das que estão à vista tem. As parecidas esperam até se saber que nenhuma da mesma coisa tem
+    function paraOferecer(acabou) {
+      if (cartoes.filter(aVista).some(function (c) { return serve(c) || (semSaber(c) && !acabou); })) return [];
+      var servem = cartoes.filter(escondida).filter(serve), iguais = servem.filter(function (c) { return relacao(c) === 'igual'; });
+      var faltaIgual = !acabou && cartoes.some(function (c) { return c.hidden && semSaber(c) && relacao(c) === 'igual'; });
+      return (iguais.length ? iguais : faltaIgual ? [] : servem).slice(0, cartoes.filter(aVista).filter(function (c) { return !$('input', c).checked; }).length);
     }
-    // quantas das escondidas têm o documento e cabem no lugar de uma que não tem, sem tirar a que a pessoa marcou
-    function paraOferecer() {
-      var saem = cartoes.filter(function (c) { return !c.hidden && !serve(c) && !(daPessoa && $('input', c).checked); });
-      return Math.min(saem.length, cartoes.filter(function (c) { return c.hidden && serve(c); }).length);
-    }
-    // nada do que falta saber tira a primeira do lugar: já há uma igual que tem o documento, ou uma parecida e nenhuma igual por conferir. A que não tem relação
-    // com o pedido fica sempre no fim, e por isso não segura ninguém
-    function decidida() {
-      var servem = cartoes.filter(serve), faltam = cartoes.filter(function (c) { return semSaber(c) && relacao(c) !== 'nenhuma'; });
-      return !faltam.length || servem.some(function (c) { return relacao(c) !== 'parecida'; }) || (servem.length > 0 && !faltam.some(function (c) { return relacao(c) === 'igual'; }));
-    }
-    function arrumar() {
-      var marcada = $('input:checked', lista), dela = daPessoa && marcada ? marcada.closest('.compra') : null;
-      var ordem = cartoes.slice().sort(function (a, b) { return lugar(a) - lugar(b) || cartoes.indexOf(a) - cartoes.indexOf(b); }), vistas = ordem.slice(0, quantas);
-      if (dela && vistas.indexOf(dela) < 0) vistas[quantas - 1] = dela;
-      vistas.concat(ordem.filter(function (c) { return vistas.indexOf(c) < 0; })).forEach(function (c) { c.hidden = vistas.indexOf(c) < 0; lista.appendChild(c); });
-      $('input[name="vistas"]', raiz).value = vistas.map(function (c) { return $('input', c).value; }).join(' ');
-      if (daPessoa) return;
-      var melhor = vistas.filter(function (c) { return relacao(c) === 'igual' && tem(c) !== 'nao'; })[0];
-      if (melhor) $('input', melhor).checked = true;
-      else if (marcada) marcada.checked = false;
-      $('input[name="sugerida"]', raiz).value = melhor ? $('input', melhor).value : '';
+    // falta saber das que estão à vista e, enquanto nenhuma delas tem o documento, das outras
+    function falta() {
+      if (!lista) return etiquetas.some(function (p) { return !p.getAttribute('data-tem'); });
+      var vistas = cartoes.filter(aVista), outras = cartoes.filter(escondida);
+      return vistas.some(semSaber) || (!vistas.some(serve) && outras.some(semSaber) && outras.filter(serve).length < 3);
     }
     function pintar(acabou) {
       etiquetas.forEach(function (p) {
@@ -309,33 +305,14 @@
         todos('[data-quando]', p).forEach(function (e) { e.hidden = e.getAttribute('data-quando') !== agora; });
       });
       if (!sinal) return;
-      var achadas = paraOferecer(), vistas = cartoes.filter(function (c) { return !c.hidden; });
-      var qual = achadas ? 'achou' : !acabou ? 'conferindo' : vistas.every(function (c) { return tem(c) === 'nao'; }) ? 'nenhuma' : '';
+      var novas = paraOferecer(acabou), vistas = cartoes.filter(aVista), nenhuma = vistas.every(function (c) { return tem(c) === 'nao'; });
+      var qual = novas.length ? 'achou' : !nenhuma ? '' : acabou ? 'nenhuma' : 'conferindo';
       todos('[data-quando]', sinal).forEach(function (e) { e.hidden = e.getAttribute('data-quando') !== qual; });
-      if (achadas) $('[data-quantas]', sinal).textContent = sinal.getAttribute(achadas > 1 ? 'data-varias' : 'data-uma').replace('{n}', achadas);
+      if (novas.length) $('[data-quantas]', sinal).textContent = sinal.getAttribute('data-' + (nenhuma ? relacao(novas[0]) + (novas.length > 1 ? '-n' : '') : 'sem-saber')).replace('{n}', novas.length);
     }
-    // depois que os cartões aparecem, falta saber dos que estão à vista e, até haver uma para cada lugar, dos escondidos
-    function falta() {
-      if (!lista) return etiquetas.some(function (p) { return !p.getAttribute('data-tem'); });
-      return cartoes.some(function (c) { return !c.hidden && semSaber(c); }) || (cartoes.filter(serve).length < quantas && cartoes.some(semSaber));
-    }
-    function aparecer() {
-      if (!mostrar) return;
-      clearTimeout(teto);
-      if (lista) arrumar();
-      var entra = mostrar;
-      mostrar = null;
-      pintar(!falta());
-      entra();
-    }
-    function seguir() {
-      if (mostrar && (!lista || decidida())) aparecer();
-      var acabou = Date.now() - inicio > 150000 || !falta();
-      pintar(acabou);
-      if (!acabou) setTimeout(perguntar, mostrar ? 2000 : 3000);
-    }
+    function acabou() { return Date.now() - inicio > 150000 || !falta(); }
     function perguntar() {
-      if (!mostrar && !form.isConnected) return;
+      if (!form.isConnected) return;
       var dados = new URLSearchParams(new FormData(form)), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
       dados.append('vez', String(vez++));
       fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
@@ -349,17 +326,23 @@
         });
       }).catch(function () {}).then(function () { clearTimeout(corte); seguir(); });
     }
+    function seguir() {
+      pintar(acabou());
+      if (!acabou()) setTimeout(perguntar, 3000);
+    }
     if (lista) {
       // o clique na compra que já vem marcada não muda nada na opção, mas é escolha da pessoa como qualquer outro
-      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('.compra')) daPessoa = true; }); });
+      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('.compra')) $('input[name="clicou"]', raiz).value = '1'; }); });
       $('[data-mostrar]', sinal).addEventListener('click', function () {
-        var antes = cartoes.filter(function (c) { return !c.hidden; });
-        arrumar();
-        pintar(Date.now() - inicio > 150000 || !falta());
-        $('input', cartoes.filter(function (c) { return !c.hidden && antes.indexOf(c) < 0; })[0]).focus();
+        // cada uma entra no lugar de um dos últimos cartões à vista, e nunca no da compra marcada. Os outros ficam onde estão
+        var novas = paraOferecer(acabou()), saem = cartoes.filter(aVista).filter(function (c) { return !$('input', c).checked; }).slice(-novas.length);
+        novas.forEach(function (nova, n) { lista.insertBefore(nova, saem[n]); nova.hidden = false; saem[n].hidden = true; });
+        cartoes = todos('.compra', lista);
+        $('input[name="vistas"]', raiz).value = cartoes.filter(aVista).map(function (c) { return $('input', c).value; }).join(' ');
+        pintar(acabou());
+        if (novas.length) $('input', novas[0]).focus();
       });
     }
-    if (mostrar) teto = setTimeout(aparecer, Math.max(0, 20000 - (Date.now() - inicio)));
     seguir();
   }
   todos('form[data-conferir]').forEach(function (form) { conferirDocumentos(form.parentNode); });

@@ -949,6 +949,24 @@ def adiantar_a_busca(objeto: str) -> Future:
     return do_vetor
 
 
+def adiantar_os_nomes(objeto: str) -> Callable[..., dict[str, Any] | None] | None:
+    """Pergunta ao modelo os nomes da coisa enquanto a busca de Contagem corre, para a busca em outros órgãos sair já com eles (25/12/2026). Volta na hora com uma
+    função que diz o que já chegou, ou None, sem esperar. Com `espera`, ela aguarda as respostas. Sem o nome do parâmetro da chave no ambiente, volta None."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        return None
+    fila = ThreadPoolExecutor(juiz.VOTOS_DOS_NOMES)
+    pedidas = [fila.submit(lambda: juiz.nomes_da_coisa(objeto, juiz.chave_do_parametro(parametro))) for _ in range(juiz.VOTOS_DOS_NOMES)]
+    fila.shutdown(wait=False)
+
+    def chegaram(espera: bool = False) -> dict[str, Any] | None:
+        prontas = [f for f in pedidas if espera or f.done()]
+        respostas = [f.result() for f in prontas if f.exception() is None]
+        return juiz.juntar_os_nomes(respostas) if respostas else None
+    return chegaram
+
+
 def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     """O juiz da página das 3 compras: 3 respostas ao mesmo tempo, e vale a maioria (Decisão 182), com a chave do ambiente. Sem o nome do parâmetro, é como o modelo fora do ar."""
     from contato import juiz_da_base_de_leitura as juiz

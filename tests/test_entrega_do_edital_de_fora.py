@@ -32,7 +32,7 @@ def pdf(texto: str) -> bytes:
 
 def compra(n: int, **troca) -> dict:
     return {"chave": f"18457226000181-1-{n:06d}/2026", "objeto": f"material {n}",
-            "orgao": "Prefeitura", "municipio": "Betim", "uf": "MG", "semelhanca": 0.5, "forma": "pregao_eletronico", "grupo": "minas", **troca}
+            "orgao": "Prefeitura", "municipio": "Betim", "uf": "MG", "semelhanca": 0.5, "forma": "pregao_eletronico", "acima_da_dispensa": False, "grupo": "minas", **troca}
 
 
 def numero_de(c: dict) -> int:
@@ -71,11 +71,11 @@ CHAVE = "18457226000181-1-000002/2026"
 @pytest.fixture(autouse=True)
 def sem_os_nomes(monkeypatch):
     """A pergunta dos nomes da coisa só sai no teste que a pede."""
-    monkeypatch.setattr(entrega, "_nomes_no_prazo", lambda objeto: {"nomes": [], "custo_usd": 0.0, "ms": 0.0})
+    monkeypatch.setattr(entrega, "_nomes_no_prazo", diz())
 
 
-def diz(*nomes, custo=0.0):
-    return lambda objeto: {"nomes": list(nomes), "custo_usd": custo, "ms": 1.0}
+def diz(*nomes, comum=None, custo=0.0):
+    return lambda objeto: {"nomes": list(nomes), "comum": comum, "custo_usd": custo}
 
 
 def pedir(compras=None, numero=1, **mais):
@@ -118,13 +118,14 @@ def cartoes(r, campo="compras"):
 def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     dez = [compra(n) for n in range(1, 11)]
     r = pedir(compras=dez, julgar=escolhe(5, 9, 2, 7, 3, 6, parecidas=(1, 8)))
-    # a primeira do modelo na frente, e as outras iguais na ordem da busca
-    assert cartoes(r) == [(5, "igual", True), (2, "igual", False), (3, "igual", False)]
-    assert cartoes(r, "reserva") == [(6, "igual", False), (7, "igual", False), (9, "igual", False), (1, "parecida", False), (8, "parecida", False)]
-    r = pedir(compras=[compra(n) for n in range(1, 16)], julgar=escolhe(*range(1, 13), parecidas=(13, 14)))
-    assert [c[0] for c in cartoes(r) + cartoes(r, "reserva")] == list(range(1, 11))                    # com as 3 da tela são 10 a conferir
+    # na ordem em que o modelo as pôs, da mais votada para a menos
+    assert cartoes(r) == [(5, "igual", True), (9, "igual", False), (2, "igual", False)]
+    assert cartoes(r, "reserva") == [(7, "igual", False), (3, "igual", False), (6, "igual", False), (1, "parecida", False), (8, "parecida", False)]
+    com_vinte = lambda **mais: entrega.sugerir(OBJETO, procurar=lambda textos, comum, registro: [compra(n) for n in range(1, 11)] + [compra(n, a_mais="propria") for n in range(11, 21)], **mais)  # noqa: E731
+    r = com_vinte(julgar=escolhe(*range(1, 19), parecidas=(19, 20)))
+    assert [c[0] for c in cartoes(r) + cartoes(r, "reserva")] == list(range(1, 16))                    # com as 3 da tela são 15 a conferir
     r = pedir(compras=dez, julgar=escolhe(5, parecidas=(8, 1, 4, 2)))
-    assert cartoes(r) == [(5, "igual", True), (1, "parecida", False), (2, "parecida", False)] and cartoes(r, "reserva") == [(4, "parecida", False), (8, "parecida", False)]
+    assert cartoes(r) == [(5, "igual", True), (8, "parecida", False), (1, "parecida", False)] and cartoes(r, "reserva") == [(4, "parecida", False), (2, "parecida", False)]
     r = pedir(compras=dez, julgar=escolhe(5))      # as seguintes da busca completam as 3, e o cartão diz que elas não têm relação
     assert cartoes(r) == [(5, "igual", True), (1, "nenhuma", False), (2, "nenhuma", False)] and r["reserva"] == []
 
@@ -146,12 +147,12 @@ def test_uma_compra_de_cada_orgao_antes_da_segunda_do_mesmo():
     lista = [de(1, 10), de(2, 10), de(3, 20), de(4, 10), de(5, 30), de(6, 20)]
     r = pedir(compras=lista, julgar=escolhe(1, 2, 3, 4, 5, parecidas=(6,)))
     assert [numero_de(c) for c in r["compras"]] == [1, 3, 5] and [numero_de(c) for c in r["reserva"]] == [2, 4, 6]      # e a igual continua antes da parecida
-    assert [numero_de(c) for c in pedir(compras=lista, julgar=escolhe(2, 1, 3))["compras"]] == [2, 3, 1]
+    assert [numero_de(c) for c in pedir(compras=lista, julgar=escolhe(2, 1, 3))["compras"]] == [2, 3, 1]      # a mais votada do órgão é a que vem antes
 
 
 def test_so_com_parecidas_elas_aparecem_sem_nenhuma_marcada():
     r = pedir(julgar=escolhe(parecidas=(4, 2)))
-    assert r["situacao"] == "encontradas" and cartoes(r) == [(2, "parecida", False), (4, "parecida", False), (1, "nenhuma", False)] and r["reserva"] == []
+    assert r["situacao"] == "encontradas" and cartoes(r) == [(4, "parecida", False), (2, "parecida", False), (1, "nenhuma", False)] and r["reserva"] == []
     r = pedir(julgar=escolhe())
     assert (r["situacao"], r["compras"]) == ("nenhuma", []) and cartoes(r, "recusadas_pelo_juiz") == [(n, "nenhuma", False) for n in (1, 2, 3)]
 
@@ -164,7 +165,7 @@ def test_a_que_tem_o_documento_vem_antes_da_que_nao_tem():
         return entrega.sugerir(OBJETO, documento="termo_de_referencia", buscar=lambda o, reg: lista, julgar=julgar, ja_vistos=lambda chaves, documento, serve: por_chave)
     # a ordem que o modelo lê já vem com as que costumam ter: 1, 4, 5 (pregão), 3 (sem forma) e 2 (dispensa). A escolha 5 é a da compra 2
     assert cartoes(com({}, escolhe(5, 1, 4))) == [(1, "igual", True), (3, "igual", False), (2, "igual", False)]
-    # a que se sabe que tem passa na frente da primeira do modelo, e a que se sabe que não tem vai para o fim, sem marca
+    # a que se sabe que tem passa na frente da mais votada, e a que se sabe que não tem vai para o fim, sem marca
     assert [(numero_de(c), c.get("tem_o_documento"), c["escolhida_pelo_juiz"]) for c in com({2: True, 1: False}, escolhe(2, 1, 5))["compras"]] == [(2, True, True), (4, None, False), (1, False, False)]
     # sem o modelo, e com ele recusando todas, a ordem é a mesma
     def quebra(*_):
@@ -185,24 +186,44 @@ def test_a_busca_sai_com_o_pedido_e_com_cada_nome_da_coisa():
     def buscar(objeto, registro):
         buscas.append(objeto)
         return achadas[objeto]
-    juntas = entrega.pelo_pedido_e_pelos_nomes(buscar, OBJETO, lambda: ["limpeza", "faxina"], "compra")
+    juntas = entrega.procura_com(buscar)([OBJETO, "limpeza", "faxina"], None, "compra")
     # vale a maior das notas, no empate a soma, e Minas continua na frente (Decisão 17)
     assert [numero_de(c) for c in juntas] == [2, 1, 3, 4, 9] and sorted(buscas) == sorted(achadas)
     buscas.clear()
     for sem_nome in ([], [OBJETO.upper()]):
-        assert [numero_de(c) for c in entrega.pelo_pedido_e_pelos_nomes(buscar, OBJETO, lambda: sem_nome, "compra")] == [1, 2, 9]
+        assert [numero_de(c) for c in entrega.sugerir(OBJETO, nomes=sem_nome, buscar=buscar, julgar=escolhe(1, 2, 3))["compras"]] == [1, 2, 9]
     assert buscas == [OBJETO, OBJETO]      # sem o nome, ou com o nome igual ao pedido, a busca é uma só
     muitas = [compra(n) for n in range(1, 41)]
-    assert len(entrega.pelo_pedido_e_pelos_nomes(lambda o, r: muitas[:20] if o == OBJETO else muitas[20:], OBJETO, lambda: ["limpeza"], "compra")) == entrega.LIMITE_POR_GRUPO
+    assert len(entrega.procura_com(lambda o, r: muitas[:20] if o == OBJETO else muitas[20:])([OBJETO, "limpeza"], None, "compra")) == entrega.LIMITE_POR_GRUPO
 
 
-def test_a_primeira_busca_corre_enquanto_o_modelo_diz_os_nomes():
-    juntos = threading.Barrier(2, timeout=5)
+def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
+    """25/12/2026: a pergunta dos nomes corria antes da busca de fora e somava 1 segundo a ela (Decisão 238). A página já manda os que pediu junto da busca de Contagem."""
+    recebidos = []
 
-    def buscar(objeto, registro):
-        return juntos.wait() * 0 or [compra(1)] if objeto == OBJETO else [compra(2)]
-    r = entrega.sugerir(OBJETO, buscar=buscar, julgar=escolhe(1, 2), nomear=lambda objeto: juntos.wait() * 0 or diz("limpeza", custo=0.0001)(objeto))
-    assert r["nomes"] == ["limpeza"] and r["custo_do_modelo_usd"] == 0.0005 and set(r["tempos_ms"]) == {"nomes", "busca", "juiz", "total"}      # as duas perguntas entram no custo
+    def procurar(textos, comum, registro):
+        recebidos.append((textos, comum, registro))
+        return [compra(1)]
+    r = entrega.sugerir(OBJETO, nomes=["limpeza", "faxina"], comum="material de escritório", procurar=procurar, julgar=escolhe(1), nomear=lambda objeto: pytest.fail("não se pergunta"))
+    assert recebidos == [([OBJETO, "limpeza", "faxina"], "material de escritório", "compra")] and set(r["tempos_ms"]) == {"busca", "juiz", "total"}
+    assert (r["nomes"], r["comum"], r["custo_do_modelo_usd"]) == (["limpeza", "faxina"], "material de escritório", 0.0004)
+    r = entrega.sugerir(OBJETO, procurar=procurar, julgar=escolhe(1), nomear=diz("limpeza", comum="sabão", custo=0.0001))      # sem eles, a função os pergunta
+    assert recebidos[1] == ([OBJETO, "limpeza"], "sabão", "compra") and r["custo_do_modelo_usd"] == 0.0005 and "nomes" in r["tempos_ms"]
+    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 4}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
+        with pytest.raises(entrega.EntradaInvalida, match="nomes sao"):
+            entrega.sugerir(OBJETO, **ruins)
+
+
+def test_alem_das_primeiras_o_modelo_le_as_que_a_forma_diz_que_tem_o_documento_e_as_da_coisa_mais_comum():
+    """25/12/2026: o pregão entrega o edital em 82 de cada 100 compras abertas, e a dispensa em 18. O pregão da mesma coisa que ficava atrás das primeiras não era lido."""
+    primeiras = [compra(n, forma=None) for n in range(1, 13)]
+    a_mais = [compra(n, a_mais="propria", forma=forma) for n, forma in ((21, "dispensa"), (22, "pregao_eletronico"), (23, "concorrencia_eletronica"), (24, None))]
+    comuns = [compra(n, a_mais="comum", forma=None) for n in range(31, 41)] + [compra(3, a_mais="comum")]
+    lidas = lambda **mais: [numero_de(c) for c in entrega.sugerir(OBJETO, prova=True, procurar=lambda *_: [*primeiras, *a_mais, *comuns], julgar=escolhe(1), **mais)["prova"]["primeiras"]]  # noqa: E731
+    assert lidas() == [22, 23, *range(1, 11), *range(31, 37)]                    # as de forma que costuma ter o documento na frente (Decisão 203)
+    assert lidas(forma="dispensa") == [21, *range(1, 11), *range(31, 37)]        # quem pede dispensa recebe as dispensas, e a licitação sai pela regra da forma
+    muitos = [compra(n, a_mais="propria") for n in range(50, 70)]
+    assert len(entrega.as_primeiras([*primeiras, *muitos], "edital", None, entrega.ler_regra())[0]) == 10 + entrega.MAIS_PELA_FORMA
 
 
 def test_sem_os_nomes_a_busca_sai_so_com_o_pedido(capsys):
@@ -229,15 +250,18 @@ def test_o_modelo_le_so_o_comeco_do_objeto_comprido_e_a_consulta_custa_menos_de_
     julgar = escolhe(1)
     r = pedir(compras=[compra(n, objeto="material de limpeza " * 300) for n in range(1, 31)], julgar=julgar)
     assert len(r["compras"][0]["objeto"]) == 6000 and {len(c["objeto"]) for c in julgar.viu} == {entrega.LETRAS_PARA_O_MODELO}      # o cartão continua com ele inteiro
-    letras = len(juiz.pergunta(OBJETO, [{"numero": n, "objeto": "x" * entrega.LETRAS_PARA_O_MODELO} for n in range(1, 31)])) + len(juiz.SISTEMA_DE_FORA)
-    # 0,6 token por letra e a maior resposta (938 tokens), medidos em 25/12/2026. A de Contagem custou no máximo US$ 0,0021
-    assert juiz.VOTOS * juiz.custo_em_dolar({"input_tokens": 0.6 * letras, "output_tokens": 938}) + 0.0021 < 0.01
+    quantas = entrega.CANDIDATAS_COM_30 + entrega.MAIS_PELA_FORMA + entrega.MAIS_COMUNS
+    letras = len(juiz.pergunta(OBJETO, [{"numero": n, "objeto": "x" * entrega.LETRAS_PARA_O_MODELO} for n in range(1, quantas + 1)])) + len(juiz.SISTEMA_DE_FORA)
+    # todas as compras com o objeto no limite, 0,6 token por letra e uma resposta de 300 tokens, com 5 perguntas. A de Contagem custou no máximo US$ 0,0021, e os nomes, 0,0002
+    assert juiz.VOTOS_DE_FORA * juiz.custo_em_dolar({"input_tokens": 0.6 * letras, "output_tokens": 300}) + 0.0021 + 0.0002 < 0.01
 
 
 def test_o_nome_da_coisa_vai_sem_cpf_para_a_busca():
     buscas = []
-    entrega.sugerir(OBJETO, nomear=diz("limpeza 529.982." + "247-25"), buscar=lambda objeto, registro: buscas.append(objeto) or [compra(1)], julgar=escolhe(1))
-    assert len(buscas) == 2 and not any("529" in b for b in buscas)
+    com_cpf = "limpeza 529.982." + "247-25"
+    entrega.sugerir(OBJETO, nomear=diz(com_cpf), buscar=lambda objeto, registro: buscas.append(objeto) or [compra(1)], julgar=escolhe(1))
+    entrega.sugerir(OBJETO, nomes=[com_cpf], comum=com_cpf, procurar=lambda textos, comum, registro: buscas.extend([*textos, comum]) or [compra(1)], julgar=escolhe(1))
+    assert len(buscas) == 5 and not any("529" in b for b in buscas)
 
 
 def test_a_falha_do_juiz_ou_da_busca_nunca_devolve_compra():
@@ -300,6 +324,10 @@ def test_no_edital_a_licitacao_vem_na_frente_e_a_dispensa_fica_na_dela():
              compra(4, forma="inexigibilidade"), compra(5, forma="concorrencia_eletronica")]
     ordem = lambda **mais: [numero_de(c) for c in pedir(compras=lista, numero=1, prova=True, **mais)["prova"]["primeiras"]]  # noqa: E731
     assert ordem() == [3, 5, 2, 1, 4]                                   # sem a forma do pedido
+    # a que só aparece pelo contrato não diz a forma, e o valor dela separa a que foi licitada
+    lista.append(compra(6, forma=None, acima_da_dispensa=True))
+    assert ordem() == [3, 5, 6, 2, 1, 4] and ordem(forma="dispensa") == [1, 2, 4, 6]
+    lista.pop()
     assert ordem(forma="pregao_eletronico") == [3, 5, 2, 4]             # a dispensa já saía pela regra da forma
     assert ordem(forma="dispensa") == [1, 2, 4]                         # quem pede dispensa fica com a ordem da busca, e a licitação já saía
     assert ordem(documento="termo_de_referencia") == ordem(documento="estudo_tecnico") == [3, 5, 2, 1, 4]
@@ -350,24 +378,24 @@ def test_o_modelo_le_20_no_ar_e_10_com_a_chave_desligada(monkeypatch):
     assert re.search(entrega.VARIAVEL_LE_20 + r'\s*=\s*var\.busca_de_fora_le_20 \? "1" : "0"', tf)
 
 
-def test_no_ar_o_modelo_responde_3_vezes_e_vale_a_maioria(monkeypatch):
+def test_no_ar_o_modelo_responde_5_vezes_e_decidem_as_3_primeiras(monkeypatch):
     """Decisão 218 (23/12/2026). Sem um julgar de fora, a função usa o voto, com a pergunta que traz as iguais e as parecidas."""
     from contato import tela_compras_parecidas
     pedidos, tempos = [], set()
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave-falsa")
     monkeypatch.setattr(juiz, "chamar", lambda chave, corpo, tempo: pedidos.append(corpo["system"]) or tempos.add((tempo, corpo["max_tokens"])) or {
-        "stop_reason": "end_turn", "content": [{"type": "text", "text": "É a mesma coisa.\nIGUAIS: 2\nPARECIDAS: nenhuma"}], "usage": {"input_tokens": 1000, "output_tokens": 50}})
+        "stop_reason": "end_turn", "content": [{"type": "text", "text": "O PEDIDO QUER: material, limpeza\nIGUAIS: 2\nPARECIDAS: nenhuma"}], "usage": {"input_tokens": 1000, "output_tokens": 50}})
     r = entrega.sugerir(OBJETO, buscar=lambda o, registro: [compra(n) for n in range(1, 6)])
-    # a terceira pergunta não é esperada pela função. Aqui ela é, senão cai na conta do teste seguinte
+    # as duas últimas perguntas não são esperadas pela função. Aqui elas são, senão caem na conta do teste seguinte
     limite = time.monotonic() + 5
-    while len(pedidos) < 3 and time.monotonic() < limite:
+    while len(pedidos) < 5 and time.monotonic() < limite:
         time.sleep(0.01)
-    assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"][:2] == [[2], [2]] and set(pedidos) == {juiz.SISTEMA_DE_FORA}
+    assert numero_de(r["compras"][0]) == 2 and r["juiz"]["votos"] == [[2]] * 3 and pedidos == [juiz.SISTEMA_DE_FORA] * 5
     # a mais longa com 30 compras levou 8,4 s (estimado do Mac), e o prazo do pedido acaba antes de a página parar de esperar
     assert tempos == {(entrega.TEMPO_DO_MODELO_S, entrega.MAX_TOKENS_DE_FORA)} and 1.5 * 8.4 < entrega.TEMPO_DO_MODELO_S and 1.4 * 2080 <= entrega.MAX_TOKENS_DE_FORA
     assert entrega.TEMPO_DO_MODELO_S < entrega.PRAZO_DO_PEDIDO_S <= tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S - 3.5   # a folga da partida fria
     assert tela_compras_parecidas.TEMPO_DA_BUSCA_DE_FORA_S < 20      # o teto de espera (Ramon, 23/12/2026)
-    assert r["custo_do_modelo_usd"] == pytest.approx(3 * (1000 * 0.10 + 50 * 0.50) / 1e6)
+    assert r["custo_do_modelo_usd"] == pytest.approx(5 * (1000 * 0.10 + 50 * 0.50) / 1e6)
 
 
 def test_a_busca_e_o_modelo_lentos_juntos_cabem_no_prazo_e_mostram_as_3_da_busca(monkeypatch):
@@ -607,7 +635,7 @@ def test_o_portal_fora_do_ar_vira_situacao():
 
 
 def test_a_busca_de_hoje_segue_a_interface():
-    linha = {"objeto": "limpeza", "orgao": "P", "municipio": "Betim", "uf": "MG", "semelhanca": 0.4, "modalidade": 6, "registro_preco": 1,
+    linha = {"objeto": "limpeza", "orgao": "P", "municipio": "Betim", "uf": "MG", "semelhanca": 0.4, "modalidade": 6, "registro_preco": 1, "valor": 80_000.0,
              "baixar": {"compra": {"chave": "18457226000181-1-000007/2026"}, "contrato": {"chave": "18457226000181-2-000009/2026"}}}
     pedidos = []
 
@@ -616,7 +644,7 @@ def test_a_busca_de_hoje_segue_a_interface():
         return {"ok": True, "resultado": {"compras": [linha, {**linha, "baixar": None}, {**linha, "baixar": {"compra": None, "contrato": {}}}]}}
     achadas = entrega.busca_na_captacao(OBJETO, invocar=invocar, funcao="contato-venda-banco")
     assert pedidos == [("contato-venda-banco", {"op": "compras_parecidas.buscar", "objeto": OBJETO, "limite": 20, "registro": "compra"})]
-    assert len(achadas) == 1 and set(achadas[0]) == set(compra(1)) and achadas[0]["forma"] == "pregao_eletronico_registro_de_precos"
+    assert len(achadas) == 1 and set(achadas[0]) == set(compra(1)) and achadas[0]["forma"] == "pregao_eletronico_registro_de_precos" and achadas[0]["acima_da_dispensa"] is True
 
     assert [c["chave"] for c in entrega.busca_na_captacao(OBJETO, "contrato", invocar=invocar, funcao="x")] == ["18457226000181-2-000009/2026"] and pedidos[1][1]["registro"] == "contrato"
 
@@ -633,8 +661,9 @@ S, T, A, C = entrega.OP_SUGERIR, entrega.OP_TEXTO, entrega.OP_ADIANTAR, entrega.
 @pytest.mark.parametrize("evento", [None, {"op": "outra", "objeto": OBJETO}, {"op": S}, {"op": S, "objeto": "ab"}, {"op": S, "objeto": OBJETO, "forma": "pregao"},
                                     {"op": S, "objeto": OBJETO, "prova": 1}, {"op": S, "objeto": OBJETO, "documento": "ata"}, {"op": S, "objeto": OBJETO, "headers": {}}, {"op": T},
                                     {"op": T, "chave": "18457226000181-2-000002/2026"}, {"op": T, "chave": CHAVE, "documento": "contrato"}, {"op": T, "chave": CHAVE, "objeto": 5}, {"op": A, "chaves": [CHAVE], "objetos": [OBJETO]},
-                                    {"op": S, "objeto": OBJETO, "nome": "x"}, {"op": A, "chaves": [CHAVE], "forma": "pregao"}, {"op": C, "chaves": [CHAVE], "forma": 5}, {"op": A, "chaves": [CHAVE], "reserva": [CHAVE] * 8},
-                                    {"op": A, "chaves": [CHAVE], "reserva": "x"}, {"op": C}, {"op": C, "chaves": [CHAVE] * 11}, {"op": C, "chaves": ["x"]}])
+                                    {"op": S, "objeto": OBJETO, "nome": "x"}, {"op": A, "chaves": [CHAVE], "forma": "pregao"}, {"op": C, "chaves": [CHAVE], "forma": 5}, {"op": A, "chaves": [CHAVE], "reserva": [CHAVE] * 13},
+                                    {"op": A, "chaves": [CHAVE], "reserva": "x"}, {"op": C}, {"op": C, "chaves": [CHAVE] * 16}, {"op": C, "chaves": ["x"]},
+                                    {"op": S, "objeto": OBJETO, "nomes": "x"}, {"op": S, "objeto": OBJETO, "comum": 5}, {"op": C, "chaves": [CHAVE], "com_a_forma": ["x"]}])
 def test_o_pedido_fora_do_formato_e_recusado(evento):
     r = entrega.handler(evento)
     assert r["ok"] is False and r["erro"].startswith("EntradaInvalida")
@@ -693,15 +722,30 @@ def test_a_forma_sai_do_primeiro_nome_que_o_edital_traz(comeco, forma):
     assert entrega.forma_do_edital(comeco) == forma
 
 
-def test_a_forma_que_o_edital_diz_segue_na_resposta_e_so_no_edital():
-    aviso = pdf("AVISO DE DISPENSA ELETRÔNICA nº 3 de 2026. " + TEXTO)
-    r = entrega.texto(CHAVE, baixar=Portal([arquivo(1)], aviso), dormir=lambda s: None)
+def test_a_forma_que_o_edital_diz_segue_na_resposta_e_so_no_edital(monkeypatch):
+    aviso = "AVISO DE DISPENSA ELETRÔNICA nº 3 de 2026. " + TEXTO
+    monkeypatch.setattr(entrega, "texto_pelo_pdfium", lambda corpo, passou_do_tempo: aviso)
+    r = entrega.texto(CHAVE, baixar=Portal([arquivo(1)], pdf("x")), dormir=lambda s: None)
     assert (r["situacao"], r["documento"]["forma"]) == ("entregue", "dispensa")
-    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Portal([arquivo(1, tipo=4)], aviso), dormir=lambda s: None)
+    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Portal([arquivo(1, tipo=4)], pdf("x")), dormir=lambda s: None)
     assert "forma" not in r["documento"]
 
 
+@pytest.mark.parametrize(("comeco", "forma"), [
+    ("O estudo é indispensável à contratação. PREGÃO ELETRÔNICO Nº 12/2026", "pregao_eletronico"),                       # a conferência de 25/12/2026: "indispensável" contava como dispensa
+    ("SUMÁRIO. 5. DO CREDENCIAMENTO. 6. DA PROPOSTA. EDITAL DE PREGÃO ELETRÔNICO N. 4", "pregao_eletronico"),             # a seção do pregão que trata do credenciamento no sistema
+    ("Instrumento equivalente (dispensa de contrato). Modelo para pregão eletrônico.", "pregao_eletronico"),
+    ("INEXIGIBILIDADE Nº 35/2026. CREDENCIAMENTO ELETRÔNICO Nº 04/2026", "credenciamento"), ("Edital de credenciamento de médicos", "credenciamento"),
+    ("PROCESSO 9/2026. Tomada de preços nº 2", "pregao_eletronico"), ("Aviso de contratação direta", "dispensa"), ("Inexigibilidade para o show", "inexigibilidade"),
+    ("Este documento é indispensável.", None), ("Convite para a reunião", None), ("x" * 3000 + " PREGÃO ELETRÔNICO Nº 1", None)])
+def test_a_forma_do_edital_e_a_palavra_inteira_e_o_nome_do_processo(comeco, forma):
+    assert entrega.forma_do_edital(comeco) == forma
+
+
 def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
-    serve = lambda documento, forma: [entrega.quem_serve(entrega.ler_regra(), documento, forma)(f) for f in ("pregao_eletronico", "dispensa", "credenciamento", "inexigibilidade", None)]  # noqa: E731
+    formas = ("pregao_eletronico", "dispensa", "credenciamento", "inexigibilidade", None)
+    serve = lambda documento, forma, sabidas=(): [entrega.quem_serve(entrega.ler_regra(), documento, forma, sabidas)("a", f) for f in formas]  # noqa: E731
     assert serve("edital", "concorrencia_eletronica") == [True, False, False, True, True] and serve("edital", "dispensa") == [False, True, False, True, True]
+    # a modalidade que o portal informou já passou na regra, na busca: o que o texto diz não muda isso
+    assert serve("edital", "dispensa", ["b"]) == [False, True, False, True, True] and serve("edital", "dispensa", ["a"]) == [True] * 5
     assert serve("edital", None) == serve("termo_de_referencia", "dispensa") == [True] * 5

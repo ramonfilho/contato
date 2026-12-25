@@ -14,18 +14,22 @@ prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para ou
 
 São quatro operações:
 edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos" quando for registro
-de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "prova" (opcional, verdadeiro devolve também as compras que o modelo leu)}.
-1- A busca sai com o pedido inteiro e com até 3 nomes da coisa, que o modelo dá numa pergunta curta, porque o motivo e o lugar que o servidor também escreve
-   pesam na nota, e o edital usa outras palavras (pelo_pedido_e_pelos_nomes). Ela só traz o registro que tem o documento pedido: a compra (também a que a captação só conhece pelo contrato, com a chave da
+de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "nomes" e "comum" (opcionais, até 3 nomes da coisa e o da compra mais comum que faz o mesmo
+papel), "prova" (opcional, verdadeiro devolve também as compras que o modelo leu)}.
+1- A busca é uma só, com o pedido inteiro e com os nomes da coisa, porque o motivo e o lugar que o servidor também escreve pesam na nota, e o edital usa outras palavras
+   (procura_no_arquivo). Os nomes vêm da página, que os pergunta ao modelo enquanto a busca de Contagem corre. Sem eles a função pergunta antes de procurar, e isso soma perto
+   de 1 segundo. Ela só traz o registro que tem o documento pedido: a compra (também a que a captação só conhece pelo contrato, com a chave da
    compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as que a regra da
    forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a resposta diz isso em regra_da_forma.
-   Ficam as primeiras (30 no ar, ver as_que_o_modelo_le), com as que costumam ter o documento na frente (Decisão 203, ver _posto).
-2- O juiz diz quais são a mesma coisa do pedido e quais são só parecidas, em 3 perguntas ao mesmo tempo, e vale a maioria (Decisão 218). Se ele não acha
+   Ficam as primeiras (30 no ar, ver as_que_o_modelo_le) e, além delas, as da mesma busca que a forma diz que costumam ter o documento e as da coisa mais comum
+   (as_primeiras). As que costumam ter o documento vêm na frente (Decisão 203, ver _posto).
+2- O juiz diz quais são a mesma coisa do pedido e quais são só parecidas. São 5 perguntas ao mesmo tempo, e decidem as 3 primeiras que chegam (Decisão 218). Se ele não acha
    nenhuma das duas, compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz, para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026
    o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também vem vazia, porque a primeira da busca erra 5 em cada 16 (22/12/2026), e as 3
    primeiras vão em primeiras_da_busca. A página as mostra sem nenhuma selecionada, em vez de uma tela vazia, como na Decisão 193 (23/12/2026, "193 Sim.").
-3- As 3 da tela são as iguais, depois as parecidas e, se faltar, as seguintes da busca (as_da_tela). Cada uma diz a "relacao" dela com o pedido, e a que uma
-   consulta anterior já abriu diz se tem_o_documento. As outras iguais e parecidas vão na "reserva", até 7.
+3- As 3 da tela são as iguais, depois as parecidas e, se faltar, as seguintes da busca (as_da_tela). Elas já saem na ordem final: a página as mostra assim que esta resposta
+   chega e não muda mais nenhuma de lugar. Cada uma diz a "relacao" dela com o pedido, e a que uma consulta anterior já abriu diz se tem_o_documento. As outras iguais e
+   parecidas vão na "reserva", até 12.
 Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", "compras" (de 0 a 3), "reserva", "juiz", "custo_do_modelo_usd",
 "tempos_ms", "regra_da_forma"}. Não vai ao portal.
 
@@ -40,18 +44,19 @@ edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu, "doc
 Saída: {"situacao": uma de SITUACOES_DO_TEXTO, "chave", "documento", "texto", "tempos_ms"}. Só a "entregue" traz texto.
 Antes do portal ela olha o depósito de 1 dia (contato/deposito_de_um_dia.py), e "de_onde" diz se o texto veio do "deposito" ou do "portal".
 
-edital_de_fora.adiantar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3, na ordem do modelo), "reserva" (até 7), "documento", "forma" (opcional, a do
-pedido) e "objetos" ({chave: objeto})}. A página das 3 compras a dispara quando a busca volta, sem esperar a resposta (InvocationType Event).
-Ela baixa o texto de cada compra e o deixa no depósito para o clique, até 3 terem o documento ou as 10 acabarem. Os 3 s entre pedidos valem para todos eles, e só
-uma preparação roda por vez: a que acha outra rodando deixa um recado e sai na hora, e a página pede de novo. Ela não começa compra nova depois de
-TEMPO_DA_PREPARACAO_S, nem de reserva quando outra página espera a vez.
-O edital diz a forma da compra (forma_do_edital), e a que não serve ao pedido pela regra da forma conta como sem o documento. A busca não traz a forma da compra
-que só aparece pelo contrato, e a regra não tinha como valer para ela.
+edital_de_fora.adiantar (Decisão 149, 23/12/2026). Entrada: {"chaves" (de 1 a 3, na ordem dos cartões), "reserva" (até 12), "documento", "forma" (opcional, a do
+pedido), "objetos" ({chave: objeto}) e "com_a_forma" (opcional, as chaves das compras de que o portal informa a modalidade)}. A página das 3 compras a dispara quando a
+busca volta, sem esperar a resposta (InvocationType Event).
+Ela baixa o texto das 3 compras da tela e o deixa no depósito para o clique. Só quando nenhuma delas tem um documento que serve ela abre as de reserva, até 3 terem ou elas
+acabarem. Os 3 s entre pedidos valem para todos eles, e só uma preparação roda por vez: a que acha outra rodando deixa um recado e sai na hora, e a página pede de novo.
+Ela não começa compra nova depois de TEMPO_DA_PREPARACAO_S, nem de reserva quando outra página espera a vez.
+O edital diz a forma da compra (forma_do_edital), e a que não serve ao pedido pela regra da forma conta como sem o documento. Isso é para a compra que só aparece pelo
+contrato, que a busca traz sem a forma. Nas de "com_a_forma" a regra já valeu na busca, e o que o texto diz não muda nada.
 
 Uma compra não depende da outra (25/12/2026): a que o portal recusa, não responde ou demora demais para ler fica anotada por 2 minutos, e a fila segue na próxima.
 Quem escolhe a que falhou faz uma tentativa nova, e só a recusa que fala do robô vale também para o clique.
 
-edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 10), "documento" e "forma" (opcional, a do pedido)}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas, e
+edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 15), "documento", "forma" (opcional, a do pedido) e "com_a_forma" (opcional, como acima)}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas, e
 "falharam", as que não abriram há pouco. Só lê o depósito. A página pergunta a cada 3 s enquanto o adiantar roda, e o cartão passa a dizer se a compra tem o documento.
 """
 from __future__ import annotations
@@ -63,7 +68,7 @@ import re
 import sys
 import time
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -83,8 +88,9 @@ OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
-CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova"}, OP_TEXTO: {"chave", "documento", "objeto"},
-          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma"}, OP_CONFERIDAS: {"chaves", "documento", "forma"}, OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
+CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum"}, OP_TEXTO: {"chave", "documento", "objeto"},
+          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma"},
+          OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
 TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
 OP_DA_BUSCA = "compras_parecidas.buscar"
@@ -106,14 +112,18 @@ VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
 # Com 30, a compra de maior nota chega ao modelo mesmo sendo de fora de Minas. Ligada no Terraform (Decisão 219, 23/12/2026, depois do
 # julgamento cego). Minas continua na frente da lista (Decisão 17).
 VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
+# Além delas o modelo lê até 10 da mesma busca que a forma diz que costumam ter o documento, e até 6 da coisa mais comum que faz o mesmo papel (25/12/2026). Nas compras
+# abertas, o pregão entregou o edital em 82 de cada 100, o termo em 73 e o estudo em 31. A dispensa, em 18, 36 e 8, e a que só aparece pelo contrato, em 52, 57 e 23.
+MAIS_PELA_FORMA, MAIS_COMUNS = 10, 6
+PROPRIAS_LIDAS, COMUNS_LIDAS = 24, 8      # quantas a busca lê para achar essas: só o texto da publicação diz a forma, e a leitura vai na mesma leva das outras
 QUANTAS_DEVOLVE = 3
-QUANTAS_DE_RESERVA = 7            # as iguais, e depois as parecidas, que não couberam na tela: com as 3 são 10 conferidas, e as que têm o documento tomam o lugar das que não têm
+QUANTAS_DE_RESERVA = 12           # as iguais, e depois as parecidas, que não couberam na tela. O sistema só as abre quando nenhuma das 3 tem o documento
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
 GRUPOS = ("minas", "brasil", "federal")   # os da busca (contato/compra_parecida_na_captacao.py), nesta ordem
 TEMPO_DA_BUSCA_S = 20.0
 TEMPO_DO_MODELO_S = 15.0          # com 30 compras a resposta mais longa de 1.107 levou uns 8,4 s, e o limite geral é 8
 PRAZO_DO_PEDIDO_S = 16.0          # do começo do pedido ao fim do modelo. A página para aos 19,5 s desde o envio: a folga é da partida fria, e no estouro ela ainda recebe as 3 da busca
-LETRAS_PARA_O_MODELO = 1000       # de cada objeto. Há compra com mais de 5.000, e 30 delas custariam mais de 1 centavo de dólar por consulta, o teto do Ramon (22/12/2026)
+LETRAS_PARA_O_MODELO = 400        # de cada objeto. Há compra com mais de 5.000, e a lista cheia delas custaria mais de 1 centavo de dólar por consulta, o teto do Ramon (22/12/2026)
 MAX_TOKENS_DE_FORA = 3000         # a resposta mais longa de 1.107, com 20 e 30 compras, teve 2.080 tokens. O limite geral é 1.000
 TAMANHO_DO_OBJETO = (3, 2000)
 CIDADE_DO_CLIENTE = ("contagem", "MG")
@@ -136,13 +146,17 @@ FORMAS = {1: "leilao_eletronico", 2: "dialogo_competitivo", 3: "concurso", 4: "c
           11: "pre_qualificacao", 12: "credenciamento", 13: "leilao_presencial"}
 CHAVE = re.compile(r"^([0-9A-Z]{14})-([12])-(\d+)/(\d{4})$")   # 1 é a compra e 2 é o contrato
 REGISTRO_DE_PRECOS = "_registro_de_precos"
+LIMITE_DA_DISPENSA = 65_000       # em reais, perto do que a lei deixa comprar sem licitação em 2026. Só serve para a ordem das compras de forma desconhecida
 LICITACAO = {"pregao_eletronico", "pregao_presencial", "concorrencia_eletronica", "concorrencia_presencial"}
 ARQUIVO_DA_REGRA = Path(__file__).resolve().parent / "formas_que_servem.json"
 
 # A interface da busca: recebe o objeto e o registro do portal que serve (COMPRA ou CONTRATO) e devolve só esse registro, de outros órgãos, do
 # primeiro a ser tentado para o último. Cada um traz chave (a do registro), objeto, orgao, municipio, uf, semelhanca, forma (uma das formas
-# de FORMAS, ou None quando a busca não sabe) e grupo (um de GRUPOS, para juntar duas buscas sem perder a ordem). Trocar a arquitetura da busca é escrever outra função com esta assinatura e apontar BUSCA_PADRAO para ela.
+# de FORMAS, ou None quando a busca não sabe) e grupo (um de GRUPOS, para juntar duas buscas sem perder a ordem).
 Buscar = Callable[[str, str], list[dict[str, Any]]]
+# A procura inteira: recebe os textos (o pedido e os nomes da coisa), o nome da compra mais comum que faz o mesmo papel (ou None) e o registro, e devolve as compras na
+# mesma forma. As que vêm além do limite de cada grupo trazem "a_mais": "propria" ou "comum". Trocar a arquitetura da busca é escrever outra e apontar PROCURA_PADRAO para ela.
+Procurar = Callable[[list[str], str | None, str], list[dict[str, Any]]]
 Baixar = Callable[[str, int], tuple[int, bytes, bool]]
 
 
@@ -209,7 +223,7 @@ def _na_interface(compras: list[dict[str, Any]], registro: str) -> list[dict[str
         chave = (c.get("baixar") or {}).get(registro)
         if chave:   # sem a chave no portal não há arquivo para baixar
             saida.append({"chave": chave["chave"], "objeto": c["objeto"], "orgao": c.get("orgao"), "municipio": c.get("municipio"), "uf": c.get("uf"),
-                          "semelhanca": c.get("semelhanca"), "forma": forma_da_compra(c.get("modalidade"), c.get("registro_preco")), "grupo": c.get("grupo")})
+                          "semelhanca": c.get("semelhanca"), "forma": forma_da_compra(c.get("modalidade"), c.get("registro_preco")), "acima_da_dispensa": (c.get("valor") or 0) > LIMITE_DA_DISPENSA, "grupo": c.get("grupo")})
     return saida
 
 
@@ -224,78 +238,82 @@ def _indice_do_arquivo() -> Any:
     return _indice_aberto.indice()
 
 
-def busca_no_arquivo(objeto: str, registro: str = COMPRA, *, indice: Callable[[], Any] = _indice_do_arquivo) -> list[dict[str, Any]]:
-    """A mesma busca lida do arquivo que o programa das 06:00 monta (contato/indice_de_fora.py), dentro desta função e sem banco. Ela só vê o que
+def procura_no_arquivo(textos: list[str], comum: str | None = None, registro: str = COMPRA, *, indice: Callable[[], Any] = _indice_do_arquivo) -> list[dict[str, Any]]:
+    """A procura lida do arquivo que o programa das 06:00 monta (contato/indice_de_fora.py), dentro desta função e sem banco. Ela só vê o que
     estava no banco da captação quando o arquivo foi montado. No pedido de compra entra também a que só aparece pelo contrato. O edital mora na
     compra, e por isso a chave que sai é a dela. A forma sai desconhecida, porque a linha do contrato não a traz, e a regra da forma não a tira."""
     from contato import compra_parecida_na_captacao, indice_de_fora
     try:
-        r = indice_de_fora.buscar(indice(), objeto=objeto, limite=LIMITE_POR_GRUPO, registro=registro, compra_pelo_contrato=registro == COMPRA)
+        r = indice_de_fora.buscar_por_nomes(indice(), textos, limite=LIMITE_POR_GRUPO, registro=registro, compra_pelo_contrato=registro == COMPRA, comum=comum,
+                                            proprias=PROPRIAS_LIDAS, comuns=COMUNS_LIDAS)
     except compra_parecida_na_captacao.EntradaInvalida as erro:
         raise BuscaFalhou(para_o_log(erro)[:300]) from None
     except indice_de_fora.IndiceAusente as erro:
         raise BuscaFalhou(para_o_log(f"o indice nao foi lido: {erro}")[:300]) from None
-    return _na_interface(r["compras"], registro)
+    return [*_na_interface(r["compras"], registro), *({**c, "a_mais": qual} for qual, lista in (("propria", "proprias"), ("comum", "comuns")) for c in _na_interface(r[lista], registro))]
 
 
-BUSCA_PADRAO: Buscar = busca_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDICE) else busca_na_captacao
+def procura_com(buscar: Buscar) -> Procurar:
+    """A procura com uma busca que só recebe um texto, como a do banco: uma para cada texto, ao mesmo tempo, numa lista só. A compra vale pela maior das notas e, no
+    empate, pela soma. Os grupos seguem na ordem de sempre (Minas, o resto do país e os federais), com o mesmo limite cada um. A falha de uma das buscas não derruba as
+    outras."""
+    def procurar(textos: list[str], comum: str | None, registro: str) -> list[dict[str, Any]]:
+        listas: list[list[dict[str, Any]]] = []
+        erro: BuscaFalhou | None = None
+        with ThreadPoolExecutor(3) as fila:
+            for feita in [fila.submit(buscar, texto, registro) for texto in textos]:
+                try:
+                    listas.append(feita.result())
+                except BuscaFalhou as falha:
+                    erro = erro or falha
+        if not listas:
+            raise erro or BuscaFalhou("nenhuma das buscas respondeu")
+        juntas: dict[str, tuple[dict[str, Any], list[float]]] = {}
+        for c in (c for lista in listas for c in lista):
+            juntas.setdefault(c["chave"], (c, []))[1].append(c.get("semelhanca") or 0.0)
+        ordem = sorted(juntas.values(), key=lambda x: (-max(x[1]), -sum(x[1])))
+        grupos = dict.fromkeys(c.get("grupo") for lista in listas for c in lista)
+        return [c for g in sorted(grupos, key=lambda g: GRUPOS.index(g) if g in GRUPOS else len(GRUPOS)) for c in [c for c, _ in ordem if c.get("grupo") == g][:LIMITE_POR_GRUPO]]
+    return procurar
 
 
-def pelo_pedido_e_pelos_nomes(buscar: Buscar, objeto: str, nomear: Callable[[], list[str]], registro: str) -> list[dict[str, Any]]:
-    """A busca com o pedido inteiro, que corre enquanto o modelo diz os nomes da coisa, e depois uma com cada nome, numa lista só. O servidor também escreve
-    para quem é, onde fica e por que precisa, e essas palavras pesam na nota: a compra que só traz a coisa ficava abaixo da nota mínima. A compra vale pela
-    maior das notas, e no empate pela soma. Os grupos seguem na ordem de sempre (Minas, o resto do país e os federais), com o mesmo limite cada um. A falha de
-    uma das buscas não derruba as outras."""
-    listas: list[list[dict[str, Any]]] = []
-    erro: BuscaFalhou | None = None
-    with ThreadPoolExecutor(3) as fila:
-        do_pedido = fila.submit(buscar, objeto, registro)
-        for feita in [do_pedido, *[fila.submit(buscar, nome, registro) for nome in nomear() if nome.lower() != objeto.lower()]]:
-            try:
-                listas.append(feita.result())
-            except BuscaFalhou as falha:
-                erro = erro or falha
-    if not listas:
-        raise erro or BuscaFalhou("nenhuma das buscas respondeu")
-    juntas: dict[str, tuple[dict[str, Any], list[float]]] = {}
-    for c in (c for lista in listas for c in lista):
-        juntas.setdefault(c["chave"], (c, []))[1].append(c.get("semelhanca") or 0.0)
-    ordem = sorted(juntas.values(), key=lambda x: (-max(x[1]), -sum(x[1])))
-    grupos = dict.fromkeys(c.get("grupo") for lista in listas for c in lista)
-    return [c for g in sorted(grupos, key=lambda g: GRUPOS.index(g) if g in GRUPOS else len(GRUPOS)) for c in [c for c, _ in ordem if c.get("grupo") == g][:LIMITE_POR_GRUPO]]
+PROCURA_PADRAO: Procurar = procura_no_arquivo if os.environ.get(VARIAVEL_BALDE_DO_INDICE) else procura_com(busca_na_captacao)
 
 
 def as_que_o_modelo_le(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Quais compras vão ao modelo, na ordem da busca: as 10 primeiras, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30."""
+    """As primeiras da busca que vão ao modelo: 10, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30."""
     ligada = lambda nome: os.environ.get(nome) == "1"  # noqa: E731
     return compras[:CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ]
 
 
 def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | None, regra: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """As que podem servir de modelo e vão ao modelo (as_que_o_modelo_le), e o que a regra da forma fez."""
+    """As que podem servir e vão ao modelo, e o que a regra da forma fez. São as primeiras da busca (as_que_o_modelo_le) e, das que vieram a mais, as que a forma
+    diz que costumam ter o documento e as da coisa mais comum."""
     de_fora = [c for c in compras if ((c.get("municipio") or "").strip().lower(), c.get("uf")) != CIDADE_DO_CLIENTE]
     exclui = documento in regra["documentos"]
     aplicada = exclui and forma is not None
     ficam = [c for c in de_fora if not aplicada or serve_a_forma(regra, forma, c.get("forma"))]
-    return as_que_o_modelo_le(ficam), {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
+    a_mais = lambda qual: [c for c in ficam if c.get("a_mais") == qual]  # noqa: E731
+    vao = [*as_que_o_modelo_le(a_mais(None)), *[c for c in a_mais("propria") if _posto(c, documento, forma, {}) == 1][:MAIS_PELA_FORMA], *a_mais("comum")[:MAIS_COMUNS]]
+    return list({c["chave"]: c for c in reversed(vao)}.values())[::-1], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
 
 
-VISTA_SEM_O_DOCUMENTO = 4
+VISTA_SEM_O_DOCUMENTO = 5
 
 
 def _posto(compra: dict[str, Any], documento: str, forma: str | None, vistos: dict[str, bool]) -> int:
-    """O lugar da compra na ordem: 0 é a que uma consulta anterior abriu, e 4 a que se sabe que não tem (Decisão 203, 23/12/2026).
-    Sem consulta anterior vale a forma, nos três documentos que o redator escreve. Das compras abertas em 24 e 25/12/2026, o pregão entregou o edital em 39 de
-    42, o termo em 20 de 27 e o estudo em 12 de 44, e a dispensa em 14 de 24, 15 de 31 e 3 de 24. Só muda a ordem de quem pede licitação ou não disse a forma.
-    Quem pede dispensa ou credenciamento fica com a ordem da busca, para não perder as dele, e no edital a compra que se sabe da mesma forma vem antes da que
-    ainda não se sabe (25/12/2026)."""
+    """O lugar da compra na ordem: 0 é a que uma consulta anterior abriu, e 5 a que se sabe que não tem (Decisão 203, 23/12/2026).
+    Sem consulta anterior vale a forma, nos três documentos que o redator escreve: primeiro a licitação, depois a que só aparece pelo contrato, que não diz a forma, e por fim
+    a dispensa. Entre as que não dizem, o valor separa: acima de 80 mil reais elas entregaram o edital em 71 de cada 100 e o estudo em 31, e até 20 mil, em 42 e 18.
+    Só muda a ordem de quem pede licitação ou não disse a forma. Quem pede dispensa ou credenciamento fica com a ordem da busca, para não perder as dele, e no edital vem
+    antes a compra que se sabe da mesma forma, depois a que não a diz."""
     visto = vistos.get(compra["chave"])
     if visto is not None:
         return 0 if visto else VISTA_SEM_O_DOCUMENTO
-    da_compra = compra.get("forma")
+    da_compra, cara = (compra.get("forma") or "").removesuffix(REGISTRO_DE_PRECOS), compra.get("acima_da_dispensa", False)
     if documento == "contrato" or (forma is not None and forma.removesuffix(REGISTRO_DE_PRECOS) not in LICITACAO):
-        return 1 if documento == EDITAL and da_compra == forma else 2
-    return 2 if da_compra is None else 1 if da_compra.removesuffix(REGISTRO_DE_PRECOS) in LICITACAO else 3
+        return 2 if documento != EDITAL else 1 if da_compra == forma else 2 if not cara or da_compra else 3
+    return 1 if da_compra in LICITACAO else 4 if da_compra else 2 if cara else 3
 
 
 def com_o_documento_na_frente(primeiras: list[dict[str, Any]], documento: str, forma: str | None, vistos: dict[str, bool]) -> list[dict[str, Any]]:
@@ -444,14 +462,20 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
     return *fim, tempos
 
 
-_DIZ_A_FORMA = re.compile(r"(credenciamento)|(dispensa|contratacao direta)|(inexigibilidade)|(pregao|concorrencia|tomada de precos)")
+_FORMA_NO_TEXTO = re.compile(r"\b(?:(credenciamento)|(dispensa|contratacao direta)|(inexigibilidade)|(pregao|concorrencia|tomada de precos))\b")
+_NOME_DO_PROCESSO = re.compile(r"\s*(?:n[º°o.]|eletronic|presencial|srp\b|\d)")      # o que vem depois do nome da forma quando ele é o do processo: "pregão eletrônico nº 12"
 
 
 def forma_do_edital(texto: str) -> str | None:
-    """A forma da compra, pelo primeiro nome de forma que o começo do edital ou do aviso traz, ou None. Os nomes são os de FORMAS, e a licitação sai como
-    pregão, porque pela regra as licitações servem entre si."""
-    achado = _DIZ_A_FORMA.search(partes.dobra(texto[:3000]))
-    return ("credenciamento", "dispensa", "inexigibilidade", "pregao_eletronico")[achado.lastindex - 1] if achado else None
+    """A forma da compra que o começo do edital ou do aviso diz, ou None: a que é o nome do processo e, sem ela, a primeira que aparece. Só vale a palavra inteira, porque
+    "indispensável" não é dispensa, e a seção "do credenciamento" de um pregão não é o nome dele. O credenciamento é feito por inexigibilidade, e ganha dela. Os nomes
+    são os de FORMAS, e a licitação sai como pregão, porque pela regra as licitações servem entre si."""
+    comeco = partes.dobra(texto[:3000])
+    achadas = [(("credenciamento", "dispensa", "inexigibilidade", "pregao_eletronico")[a.lastindex - 1], a.end()) for a in _FORMA_NO_TEXTO.finditer(comeco)]
+    do_processo = [forma for forma, fim in achadas if _NOME_DO_PROCESSO.match(comeco, fim)]
+    if do_processo[:1] == ["inexigibilidade"] and "credenciamento" in do_processo:
+        return "credenciamento"
+    return next(iter([*do_processo, *(forma for forma, _ in achadas)]), None)
 
 
 def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: bool, documento: dict[str, Any], objeto: str | None = None,
@@ -510,27 +534,23 @@ def _um_por_orgao(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def as_da_tela(primeiras: list[dict[str, Any]], decisao: dict[str, Any], posto: Callable[[dict[str, Any]], int]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(as 3 da tela, as de reserva), cada uma com a "relacao" que o modelo disse que ela tem com o pedido: igual, parecida ou nenhuma. As iguais vêm antes das
-    parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois a primeira do modelo, depois a ordem da busca,
-    com um órgão de cada vez (_um_por_orgao). As que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as
+    """(as 3 da tela, as de reserva), cada uma com a "relacao" que o modelo disse que ela tem com o pedido: igual, parecida ou nenhuma. É a ordem final, e a página não
+    a muda. As iguais vêm antes das parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois as que mais respostas do modelo
+    citaram, com um órgão de cada vez (_um_por_orgao). As que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as
     seguintes da busca. A reserva são as outras iguais e parecidas que podem ter o documento, e fecham a lista as duvidosas, que só uma das respostas do modelo
-    citou: elas também dizem "parecida", e vêm depois das que a maioria sustenta. A primeira da tela sai como escolhida só quando é igual e pode ter
-    o documento."""
-    duvidosas = decisao.get("duvidosas", [])
-    relacao = {**dict.fromkeys([*duvidosas, *decisao["parecidas"]], juiz.PARECIDA), **dict.fromkeys(decisao["iguais"], juiz.IGUAL)}
-    primeira = decisao["iguais"][0] if decisao["iguais"] else 0
-    numeradas = [{**c, "relacao": relacao.get(n, juiz.NENHUMA), "numero": n} for n, c in enumerate(primeiras, 1)]
-    em_ordem = sorted(numeradas, key=lambda c: (posto(c), c["numero"] != primeira, c["numero"]))
-    ligadas = [c for sem_o_documento in (False, True) for quais in (decisao["iguais"], decisao["parecidas"], duvidosas)
-               for c in _um_por_orgao([c for c in em_ordem if c["numero"] in quais and (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
-    ordem = [{k: v for k, v in c.items() if k != "numero"} for c in ligadas + [c for c in em_ordem if c["relacao"] == juiz.NENHUMA]]
+    citou: elas também dizem "parecida". A primeira da tela sai como escolhida só quando é igual e pode ter o documento."""
+    grupos = ((decisao["iguais"], juiz.IGUAL), (decisao["parecidas"], juiz.PARECIDA), (decisao.get("duvidosas", []), juiz.PARECIDA))
+    ditas = [sorted(({**primeiras[n - 1], "relacao": relacao} for n in quais), key=posto) for quais, relacao in grupos]
+    ordem = [c for sem_o_documento in (False, True) for quais in ditas for c in _um_por_orgao([c for c in quais if (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
+    ja = {c["chave"] for c in ordem}
+    ordem += sorted(({**c, "relacao": juiz.NENHUMA} for c in primeiras if c["chave"] not in ja), key=posto)
     marca = bool(ordem) and ordem[0]["relacao"] == juiz.IGUAL and posto(ordem[0]) != VISTA_SEM_O_DOCUMENTO
     reserva = [c for c in ordem[QUANTAS_DEVOLVE:] if c["relacao"] != juiz.NENHUMA and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
     return [{**c, "escolhida_pelo_juiz": marca and n == 0} for n, c in enumerate(ordem[:QUANTAS_DEVOLVE])], [{**c, "escolhida_pelo_juiz": False} for c in reserva]
 
 
 def _voto_no_prazo(objeto: str, numeradas: list[dict[str, Any]], sobra: Callable[[], float]) -> dict[str, Any]:
-    """As 3 respostas do modelo, no menor tempo entre TEMPO_DO_MODELO_S e o que sobra do pedido depois da busca e da leitura da chave."""
+    """As respostas do modelo, no menor tempo entre TEMPO_DO_MODELO_S e o que sobra do pedido depois da busca e da leitura da chave."""
     chave = juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, ""))
     prazo = min(TEMPO_DO_MODELO_S, sobra())
     if prazo <= 0:
@@ -540,7 +560,7 @@ def _voto_no_prazo(objeto: str, numeradas: list[dict[str, Any]], sobra: Callable
 
 
 def _nomes_no_prazo(objeto: str) -> dict[str, Any]:
-    return juiz.nomes_da_coisa(objeto, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")))
+    return juiz.nomes_por_maioria(objeto, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")))
 
 
 def _confere_a_forma(forma: Any) -> None:
@@ -548,49 +568,57 @@ def _confere_a_forma(forma: Any) -> None:
         raise EntradaInvalida(f"forma tem de ser uma de {sorted(FORMAS.values())}, com o fim {REGISTRO_DE_PRECOS} no registro de precos")
 
 
-def quem_serve(regra: dict[str, Any], documento: str, forma: str | None) -> Callable[[str | None], bool]:
-    """A regra da forma para um pedido: recebe a forma de uma compra e diz se o documento dela serve de modelo."""
-    return lambda da_compra: forma is None or documento not in regra["documentos"] or serve_a_forma(regra, forma, da_compra)
+def quem_serve(regra: dict[str, Any], documento: str, forma: str | None, com_a_forma: Iterable[str]) -> Callable[[str, str | None], bool]:
+    """A regra da forma para um pedido: recebe a chave de uma compra e a forma que o documento dela diz, e responde se ele serve de modelo. As de `com_a_forma` já
+    passaram na regra pela modalidade que o portal informou, e o que o texto diz não muda isso."""
+    sabidas = frozenset(com_a_forma)
+    return lambda chave, dita: forma is None or documento not in regra["documentos"] or chave in sabidas or serve_a_forma(regra, forma, dita)
 
 
-def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any = False, *, buscar: Buscar | None = None,
-            julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None, nomear: Callable[[str], dict[str, Any]] | None = None,
+def _os_nomes(nomes: Any, comum: Any) -> list[str] | None:
+    if not (nomes is None or isinstance(nomes, list) and len(nomes) <= juiz.QUANTOS_NOMES) or not all(isinstance(n, str) and len(n) <= juiz.TAMANHO_DO_NOME for n in [*(nomes or []), comum or ""]):
+        raise EntradaInvalida(f"nomes sao ate {juiz.QUANTOS_NOMES} textos, e comum um so, de ate {juiz.TAMANHO_DO_NOME} caracteres")
+    return nomes
+
+
+def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any = False, nomes: Any = None, comum: Any = None, *, buscar: Buscar | None = None,
+            procurar: Procurar | None = None, julgar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None, nomear: Callable[[str], dict[str, Any]] | None = None,
             regra: Callable[[], dict[str, Any]] = ler_regra, relogio: Callable[[], float] = time.perf_counter,
-            ja_vistos: Callable[[list[str], str, Callable[[str | None], bool]], dict[str, bool]] | None = None) -> dict[str, Any]:
-    """Até 3 compras de outros órgãos e até 7 de reserva: as que o juiz disse serem a mesma coisa do pedido, depois as parecidas e, se elas não completam as 3,
-    as seguintes da busca."""
+            ja_vistos: Callable[[list[str], str, Callable[[str, str | None], bool]], dict[str, bool]] | None = None) -> dict[str, Any]:
+    """Até 3 compras de outros órgãos e até 12 de reserva: as que o juiz disse serem a mesma coisa do pedido, depois as parecidas e, se elas não completam as 3,
+    as seguintes da busca. Sem os `nomes`, a função os pergunta ao modelo antes de procurar, e isso soma perto de 1 segundo."""
     if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
         raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
     _confere_a_forma(forma)
     _confere_o_documento(documento)
     if not isinstance(prova, bool):
         raise EntradaInvalida("prova tem de ser verdadeiro ou falso")
+    ditos: dict[str, Any] = {"nomes": _os_nomes(nomes, comum), "comum": comum, "custo_usd": 0.0}
     objeto = texto_sem_cpf(objeto.strip())
     inicio = relogio()
     tempos: dict[str, float] = {}
-    r: dict[str, Any] = {"situacao": "nenhuma", "compras": [], "juiz": None, "custo_do_modelo_usd": 0.0, "nomes": []}
-
-    def nomes() -> list[str]:
+    if ditos["nomes"] is None:
         try:
             ditos = (nomear or _nomes_no_prazo)(objeto)
         except juiz.ErroDoJuiz as erro:      # sem os nomes, a busca é a do pedido
             print(para_o_log(f"[edital-de-fora] sem os nomes da coisa: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-            return []
-        r["nomes"], r["custo_do_modelo_usd"] = [texto_sem_cpf(n) for n in ditos["nomes"]], ditos["custo_usd"]
+            ditos = {"nomes": [], "comum": None, "custo_usd": 0.0}
         tempos["nomes"] = (relogio() - inicio) * 1000
-        return r["nomes"]
+    limpos, o_comum = [texto_sem_cpf(n) for n in ditos["nomes"]], texto_sem_cpf(ditos["comum"] or "") or None
+    r: dict[str, Any] = {"situacao": "nenhuma", "compras": [], "juiz": None, "custo_do_modelo_usd": ditos["custo_usd"], "nomes": limpos, "comum": o_comum}
 
     def fecha(situacao: str, **mais: Any) -> dict[str, Any]:
         tempos["total"] = (relogio() - inicio) * 1000
         r.update({"situacao": situacao, **mais, "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}})
         return r
 
+    t = relogio()
     try:
-        achadas = pelo_pedido_e_pelos_nomes(buscar or BUSCA_PADRAO, objeto, nomes, registro_do(documento))
+        achadas = (procurar or (procura_com(buscar) if buscar else PROCURA_PADRAO))([objeto, *(n for n in limpos if n.lower() != objeto.lower())], o_comum, registro_do(documento))
     except BuscaFalhou as erro:
-        tempos["busca"] = (relogio() - inicio) * 1000
+        tempos["busca"] = (relogio() - t) * 1000
         return fecha("busca_falhou", motivo=str(erro))
-    tempos["busca"] = (relogio() - inicio) * 1000
+    tempos["busca"] = (relogio() - t) * 1000
     da_forma = regra()
     primeiras, r["regra_da_forma"] = as_primeiras(achadas, documento, forma, da_forma)
     primeiras = com_o_documento_na_frente(primeiras, documento, forma, {})
@@ -602,7 +630,8 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     t = relogio()
     # o que as consultas anteriores descobriram é lido enquanto o modelo responde, e só muda a ordem da tela
     fila = ThreadPoolExecutor(1)
-    lendo = fila.submit(ja_vistos, [c["chave"] for c in primeiras], documento, quem_serve(da_forma, documento, forma)) if ja_vistos else None
+    serve = quem_serve(da_forma, documento, forma, [c["chave"] for c in primeiras if c.get("forma")])
+    lendo = fila.submit(ja_vistos, [c["chave"] for c in primeiras], documento, serve) if ja_vistos else None
     fila.shutdown(wait=False)
     try:
         decisao = julgar(objeto, numeradas) if julgar else _voto_no_prazo(objeto, numeradas, lambda: PRAZO_DO_PEDIDO_S - (relogio() - inicio))
@@ -673,11 +702,11 @@ def _as_chaves(nome: str, chaves: Any, documento: str, minimo: int, maximo: int)
     return chaves
 
 
-def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos: Any = None, forma: Any = None, *, deposito: Any, baixar: Baixar | None = None,
-             dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
-    """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos. Depois segue pelas de
-    reserva, até QUANTAS_DEVOLVE delas entregarem um documento que serve pela forma do pedido, que é o que cabe na tela. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
-    dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra.
+def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos: Any = None, forma: Any = None, com_a_forma: Any = None, *, deposito: Any,
+             baixar: Baixar | None = None, dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
+    """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos. Só quando nenhuma delas tem um
+    documento que serve ele segue pelas de reserva, até QUANTAS_DEVOLVE delas terem. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
+    dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra, e `com_a_forma` são as chaves das que o portal diz a modalidade.
     Cada compra é pedida sem depender da anterior (25/12/2026): a que falha fica anotada, a fila segue na próxima, e a volta seguinte não começa por ela. Só param
     a fila a recusa que fala do robô, na hora, e duas falhas seguidas do portal, antes da reserva, porque aí o bloqueio é dele."""
     from contato.documentos_da_compra_leitor import Ritmo
@@ -686,46 +715,49 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     reserva = _as_chaves("reserva", reserva if reserva is not None else [], documento, 0, QUANTAS_DE_RESERVA)
     objetos = _objetos(objetos if objetos is not None else {})
     _confere_a_forma(forma)
-    serve = quem_serve(ler_regra(), documento, forma)
-    tem = lambda r: r["situacao"] == "entregue" and serve((r.get("documento") or {}).get("forma"))  # noqa: E731
+    serve = quem_serve(ler_regra(), documento, forma, _as_chaves("com_a_forma", com_a_forma or [], documento, 0, QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA))
+    tem = lambda chave, r: r["situacao"] == "entregue" and serve(chave, (r.get("documento") or {}).get("forma"))  # noqa: E731
     de_quem = "|".join([documento, *chaves])
     if deposito is None or not deposito.pegar_a_vez(de_quem):
         return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}
-    inicio, ritmo, feitas, entregues, seguidas = relogio(), Ritmo(dormir, relogio), {}, 0, 0
+    inicio, ritmo, feitas, nas_da_tela, na_reserva, seguidas = relogio(), Ritmo(dormir, relogio), {}, 0, 0, 0
     try:
         falharam = deposito.que_falharam([*chaves, *reserva], documento)
         for chave in [*chaves, *reserva]:
-            if chave in reserva and (entregues >= QUANTAS_DEVOLVE or seguidas > 1):
+            if chave in reserva and (nas_da_tela or na_reserva >= QUANTAS_DEVOLVE or seguidas > 1):
                 break
             if relogio() - inicio > TEMPO_DA_PREPARACAO_S:
                 return {"situacao": "tempo", "feitas": feitas}
             if chave in reserva and deposito.outra_espera(de_quem):      # as 3 primeiras de outra pessoa vêm antes das de reserva desta
                 return {"situacao": "cedeu", "feitas": feitas}
             guardado = deposito.ler(chave, documento)
-            if guardado is not None:
-                feitas[chave], entregues = "ja_estava", entregues + tem(guardado)
-                continue
-            if chave in falharam:
+            if guardado is None and chave in falharam:
                 feitas[chave], seguidas = "falhou_ha_pouco", seguidas + 1
                 continue
-            feita = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio,
-                                    min(inicio + FIM_DO_PEDIDO_S, relogio() + UMA_COMPRA_S), objetos.get(chave))
-            feitas[chave], recusa = feita["situacao"], feita["documento"].get("recusa")
-            if recusa == DO_ROBO:
-                return {"situacao": "portal_recusou", "feitas": feitas}
-            entregues, seguidas = entregues + tem(feita), seguidas + 1 if recusa else 0
+            if guardado is None:
+                feita = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio,
+                                        min(inicio + FIM_DO_PEDIDO_S, relogio() + UMA_COMPRA_S), objetos.get(chave))
+                feitas[chave], recusa = feita["situacao"], feita["documento"].get("recusa")
+                if recusa == DO_ROBO:
+                    return {"situacao": "portal_recusou", "feitas": feitas}
+                seguidas = seguidas + 1 if recusa else 0
+            else:
+                feita, feitas[chave] = guardado, "ja_estava"
+            nas_da_tela, na_reserva = nas_da_tela + (chave in chaves and tem(chave, feita)), na_reserva + (chave in reserva and tem(chave, feita))
         return {"situacao": "preparadas", "feitas": feitas}
     finally:
         deposito.soltar_a_vez()
 
 
-def conferidas(chaves: Any, documento: Any = EDITAL, forma: Any = None, *, deposito: Any) -> dict[str, Any]:
+def conferidas(chaves: Any, documento: Any = EDITAL, forma: Any = None, com_a_forma: Any = None, *, deposito: Any) -> dict[str, Any]:
     """O que já se sabe de cada compra da tela: {"tem": {chave: verdadeiro ou falso}, "falharam": [as que não abriram há pouco]}. A que ainda não foi aberta
     não aparece. Só lê o depósito."""
     _confere_o_documento(documento)
-    chaves = _as_chaves("chaves", chaves, documento, 1, QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA)
+    todas = QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA
+    chaves = _as_chaves("chaves", chaves, documento, 1, todas)
     _confere_a_forma(forma)
-    tem = deposito.vistos(chaves, documento, quem_serve(ler_regra(), documento, forma)) if deposito is not None else {}
+    serve = quem_serve(ler_regra(), documento, forma, _as_chaves("com_a_forma", com_a_forma or [], documento, 0, todas))
+    tem = deposito.vistos(chaves, documento, serve) if deposito is not None else {}
     falharam = deposito.que_falharam([c for c in chaves if c not in tem], documento) if deposito is not None else set()
     return {"tem": tem, "falharam": sorted(falharam)}
 
@@ -749,7 +781,7 @@ def _deposito() -> Any:
 
 def _aprontar_a_copia() -> dict[str, str]:
     """O índice aberto, sem buscar nem gravar."""
-    if BUSCA_PADRAO is busca_no_arquivo:
+    if PROCURA_PADRAO is procura_no_arquivo:
         try:
             _indice_do_arquivo()
         except Exception as erro:  # noqa: BLE001 - o toque nunca vira erro da função: o pedido de verdade diz o motivo
@@ -779,17 +811,18 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:
             deposito = _deposito()
-            resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False), ja_vistos=deposito.vistos if deposito is not None else None)
+            resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"),
+                                ja_vistos=deposito.vistos if deposito is not None else None)
             chaves = [c["chave"] for c in resultado["compras"]]
         elif op == OP_TEXTO:
             chaves = [evento.get("chave")]
             resultado = texto(chaves[0], documento, evento.get("objeto"), deposito=_deposito())
         elif op == OP_CONFERIDAS:
             # a página pergunta a cada 3 s, e por isso esta operação não deixa linha no registro
-            return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), deposito=_deposito()))}
+            return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), evento.get("com_a_forma"), deposito=_deposito()))}
         else:
             chaves = evento.get("chaves")
-            resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), deposito=_deposito())
+            resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), evento.get("com_a_forma"), deposito=_deposito())
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
     resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF

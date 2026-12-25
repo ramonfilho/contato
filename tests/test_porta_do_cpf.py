@@ -450,7 +450,7 @@ GRAVAM_CORTADO = {
     ("tela_compras_parecidas", "TAMANHO_DO_TEXTO"): [(MODELO, "texto_buscado")],
     ("documentos_da_compra", "120"): LIMPO, ("compras_para_escolher", "400"): LIMPO, ("compras_para_escolher", "200"): LIMPO,
     ("compras_para_escolher", "TAMANHO_DO_COMECO"): LIMPO, ("orgaos_do_cliente", "160"): LIMPO, ("fila_da_leitura_de_imagem", "MAXIMO_DO_RESULTADO"): LIMPO,
-    ("tela_compras_parecidas", "TAMANHO_DO_OBJETO"): LIMPO,
+    ("tela_compras_parecidas", "TAMANHO_DO_OBJETO"): LIMPO, ("tela_compras_parecidas", "juiz.TAMANHO_DO_NOME"): LIMPO,
     ("tela_compras_parecidas", "200"): LIMPO, ("tela_compras_parecidas", "80"): LIMPO, ("tela_compras_parecidas", "160"): LIMPO,
     ("compras_da_copia", "orgaos_do_cliente.TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
     ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",

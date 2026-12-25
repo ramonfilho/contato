@@ -120,7 +120,7 @@ def test_a_funcao_dos_outros_orgaos_prepara_as_tres_e_busca_so_com_o_zip_dela():
     def chamada(chave, corpo):
         texto = "EDITAL: limpeza" if corpo["system"] == juiz.SISTEMA_DOS_NOMES else "IGUAIS: 1"
         return {"stop_reason": "end_turn", "content": [{"type": "text", "text": texto}], "usage": {}}
-    s = e.sugerir("material de limpeza", buscar=lambda objeto, registro: [compra], nomear=lambda o: juiz.nomes_da_coisa(o, "x", chamada),
+    s = e.sugerir("material de limpeza", buscar=lambda objeto, registro: [compra], nomear=lambda o: juiz.nomes_por_maioria(o, "x", chamada),
                   julgar=lambda o, n: juiz.julgar_todas_as_iguais(o, n, "x", chamada))
     print(json.dumps({"feitas": list(feitas["feitas"].values()), "situacao": s["situacao"], "radical": indice_de_fora.separador.formas_por_radical("limpeza") != {}}))
     ''', ENTREGA, pdf=pdf(TEXTO), branco=BRANCO)
