@@ -7,7 +7,8 @@ O que acontece:
 1- a leitura recomeça na página do cursor, porque a lista do dia vem em ordem crescente de hora (medido em 13/11/2026)
    e o que é novo aparece no fim. Quando o primeiro item dessa página é desconhecido e mais novo que o piso, a lista
    andou (na rota atualizacao, uma compra alterada vai para o fim) e a leitura recua página por página até achar item
-   conhecido ou mais velho que o piso.
+   conhecido ou mais velho que o piso. Dali para a frente ela sobe até 9 páginas e vem descendo, para a compra que muda
+   de lugar durante a leitura aparecer duas vezes em vez de fazer outra ser pulada (24/12/2026, ler_novos).
 2- item novo é o que está no piso ou depois dele e não está na lista de vistos. A chave é o número de controle mais a
    hora, então a mesma compra alterada conta como nova na rota atualizacao.
 3- os itens novos vão para o arquivo bruto com a data, as compras com proposta ainda aberta viram o evento
@@ -26,7 +27,7 @@ O que acontece:
    registro de leitura: quantas compras o PNCP disse ter no dia e quantas o banco tem. Sem a chave, nada vai para
    o banco.
 7- com a mesma chave, depois de ler os três dias abertos até o fim, a rodada confere no registro os dias fechados dos
-   últimos 30 dias (reler_incompletos). O dia sem linha no registro, ou com menos de 98% do total do PNCP no banco, é
+   últimos 30 dias (reler_incompletos). O dia sem linha no registro, ou com menos que o total do PNCP no banco, é
    relido do começo, do mais novo para o mais velho, em lotes de 10 páginas, até o teto de páginas da releitura ou o
    fim do tempo da rodada. Cada lote passa pelo mesmo caminho do item 3 e guarda o seu cursor, então a rodada seguinte
    continua de onde esta parou. O dia relido até o fim que continua abaixo espera 24 horas pela releitura seguinte, e
@@ -36,7 +37,7 @@ O que acontece:
    do PNCP, depois de todo o trabalho das compras e só com o tempo que sobrou. O contrato não tem proposta aberta,
    então ele não é lido nos dias abertos: o dia entra na conferência quando fecha, e a conferência dos contratos olha
    365 dias para trás, do mais novo para o mais velho (é assim que os 12 meses passados entram). O mecanismo é o do
-   item 7, com a mesma regra de 98%, a mesma espera de 24 horas e o mesmo alerta, e muda o que a Lista diz: a rota, o
+   item 7, com a mesma regra do total inteiro, a mesma espera de 24 horas e o mesmo alerta, e muda o que a Lista diz: a rota, o
    nome no registro (contrato), o teto de páginas por rodada (CARGA_PAGINAS_CONTRATOS) e o destino, que é só o arquivo
    bruto e a tabela publicacao, com a etapa contrato. A leitura de contratos só pede página com mais de 150 s de
    tempo na função, porque um pedido dessa lista leva até 119 s no pior caso.
@@ -67,6 +68,7 @@ laço não lê (medido em 08/12/2026, em O_QUE_EXISTE.md).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -143,102 +145,236 @@ def _chave(item: dict, campo: str) -> tuple[str, str]:
     return str(item.get("numeroControlePNCP")), str(item.get(campo) or "")
 
 
+def _marca(item: dict, campo: str) -> str:
+    """A compra ou o contrato com a hora dele, em 12 letras, para o estado guardar milhares sem pesar."""
+    return hashlib.sha1("|".join(_chave(item, campo)).encode("utf-8")).hexdigest()[:12]
+
+
+# Quantas páginas a leitura sobe de cada vez acima da última já lida, antes de descer lendo até ela (24/12/2026).
+PAGINAS_ACIMA = 9
+
+
 def ler_novos(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, cursor: dict | None, *,
               uf: str | None = None, paginas_max: int = 12, tem_tempo: Callable[[], bool] = lambda: True,
-              parcial: bool = False) -> dict:
-    """Lê o fim da lista do dia e devolve {'novos', 'cursor', 'fim', 'paginas', 'mais_nova', 'total', 'erro'}.
+              parcial: bool = False, fecha: date | None = None) -> dict:
+    """Lê o fim da lista do dia. Devolve {'novos', 'cursor', 'fim', 'paginas', 'mais_nova', 'total', 'erro', 'vazia', 'faltam'}.
+
+    A lista anda enquanto é lida: a compra que sai dela puxa as seguintes uma posição para trás. Quem lê a página 5 e depois
+    a 6 perde a primeira da 6, que nesse meio tempo passou para a 5 (aconteceu em 09/12 e em 23/12/2026). Por isso a leitura
+    sobe até PAGINAS_ACIMA páginas e vem descendo, com a de baixo relida no fim. Assim a compra que anda aparece duas vezes,
+    em vez de sumir, e a repetida é descartada. Só a lista de contratos segue página por página, porque cada página leva até
+    43 s. Nela, quando o total cai de uma página para a seguinte, um contrato saiu da lista, e a página anterior é relida.
 
     Com parcial ligado, o Portal que cai numa página do meio não joga fora as páginas já lidas: a leitura devolve o
     que leu, com o cursor na última página lida, 'fim' falso e o motivo em 'erro'. Isso só vale quando houve item
     novo ou página andada. Sem avanço nenhum, e sempre que parcial está desligado, o erro sobe como pncp.FonteFora.
+    A página vazia dentro do tamanho que a lista tem é queda do Portal, e não o fim da lista.
+    Em fecha, quem vai dar o dia por lido põe a data de hoje, e a leitura do começo ao fim é contada: o cursor leva a marca de
+    cada item lido e o maior total que o Portal declarou, e no fim 'faltam' diz quantos ele declarou e não vieram. Quando o total
+    subiu no meio da leitura a conta não prova nada, e 'faltam' é pelo menos 1. Quem chama não fecha o dia com falta.
+    A lista que vem vazia não traz total, e uma resposta vazia por engano fecharia um dia cheio. Por isso ela é perguntada de
+    outro jeito (_mostra_o_dia), e o dia que tem item é queda do Portal. 'vazia' sai como 'provada' ou 'sem prova', e quem chama
+    não fecha o dia na primeira vez que vem sem prova.
+
+    O teto de páginas (paginas_max) conta também a página relida, e só o primeiro pedaço pode passar dele, em um pedido, para a
+    leitura sempre andar. O recuo até o ponto já lido só para no fim do tempo, e a leitura seguinte continua da página em que
+    ele parou.
+
+    Na leitura que fecha o dia, a última página que vem cheia só vale como última quando a seguinte vem vazia: o total de uma
+    resposta pode estar errado para menos.
 
     O total é quantos registros o PNCP disse ter no dia. Ele vem nulo quando o dia já tinha itens vistos e o PNCP
     devolveu só página vazia, porque aí a resposta não diz nada sobre o tamanho da lista."""
     campo = pncp.CAMPO_HORA[rota]
     mesmo_dia = bool(cursor) and cursor.get("dia") == dia
-    vistos = {tuple(par) for par in cursor.get("vistos", [])} if mesmo_dia else set()
-    piso = cursor.get("piso") if mesmo_dia else None
-    lidas: dict[int, pncp.Pagina] = {}
+    ponto = dict(cursor) if mesmo_dia else {"dia": dia, "pagina": 1, "piso": None, "vistos": []}
+    pagina_do_cursor = int(ponto.get("pagina") or 1) if mesmo_dia else 0
+    vistos = {tuple(par) for par in ponto.get("vistos", [])}
+    so_sobe = rota == pncp.ROTA_CONTRATOS
+    acima = int(ponto.get("acima") or PAGINAS_ACIMA)
+    lido: dict = {"novos": [], "cursor": ponto, "fim": False, "paginas": 0, "mais_nova": None,
+                  "total": None if vistos else 0, "erro": None, "vazia": None, "faltam": None}
+    # Só na leitura que fecha o dia: o que ela já contou, o maior total declarado, o último, e se o total subiu no meio dela.
+    marcas, maior = set(ponto.get("marcas") or []), int(ponto.get("maior") or 0)
+    ultimo, subiu = int(ponto.get("ultimo") or 0), bool(ponto.get("subiu"))
+    desta_leitura: set[tuple[str, str]] = set()
+    # Quantos itens tem a página cheia. A lista que não é a das compras nem a dos contratos diz o dela (contato/plano_anual.py).
+    cheia = getattr(cliente, "TAMANHO", None) or (pncp.TAMANHO_PAGINA_CONTRATOS if so_sobe else pncp.TAMANHO_PAGINA)
+    conferir = False  # na leitura que fecha o dia, a última página veio cheia, e a seguinte tem de vir vazia
+    na_lista = registros = 0  # quantas páginas e quantos itens a lista tinha na última resposta com item
+    pedida = 0  # a última página pedida, para quem trata a queda e o fim do tempo saber onde a leitura parou
 
-    def pega(numero: int) -> pncp.Pagina:
-        if numero not in lidas:
-            lidas[numero] = cliente.pagina(rota, dia, modalidade, numero, uf)
-        return lidas[numero]
+    def vazia(numero: int) -> pncp.FonteFora:
+        return pncp.FonteFora(f"PNCP {rota} dia {dia} modalidade {modalidade} pagina {numero}: vazia no meio da lista")
 
-    def pode_mais() -> bool:
-        return len(lidas) < paginas_max and tem_tempo()
+    def pede(numero: int) -> pncp.Pagina:
+        nonlocal na_lista, registros, pedida, maior, ultimo, subiu
+        pedida = numero
+        pagina = cliente.pagina(rota, dia, modalidade, numero, uf)
+        lido["paginas"] += 1
+        if pagina.itens:
+            na_lista, registros = pagina.total_paginas, pagina.total_registros
+            lido["total"], maior = max(lido["total"] or 0, registros), max(maior, registros)
+            subiu, ultimo = subiu or 0 < ultimo < registros, registros
+        elif numero <= na_lista:
+            raise vazia(numero)
+        return pagina
 
-    def precisa_recuar(pagina: pncp.Pagina) -> bool:
-        if not pagina.itens:
-            return True  # a página do cursor ficou depois do fim da lista (o PNCP responde 204)
-        if piso is None:
-            return False
+    def comeca_no_lido(pagina: pncp.Pagina) -> bool:
+        """O primeiro item já foi visto ou é mais velho que o ponto, então nas páginas de baixo não falta nada."""
+        if not pagina.itens or ponto.get("piso") is None:
+            return bool(pagina.itens)
         primeiro = _chave(pagina.itens[0], campo)
-        return primeiro not in vistos and primeiro[1] >= piso
+        return primeiro in vistos or primeiro[1] < ponto["piso"]
 
-    inicio = int(cursor.get("pagina") or 1) if mesmo_dia else 1
-    pagina = pega(inicio)
-    ultima = pagina.total_paginas
-    if not pagina.itens and inicio > 1 and len(lidas) + 2 <= paginas_max and tem_tempo():
-        # O 204 não diz o tamanho da lista, e a página 1 diz. Em 23/12/2026 a lista de atualizações da dispensa de 22/12
-        # tinha encolhido de 105 para 86 páginas (a compra atualizada de novo passa para o dia novo), e o recuo página
-        # por página gastava o lote de 10 em páginas vazias a cada chamada, sem nunca chegar na 86.
-        ultima = pega(1).total_paginas
-    encolheu = bool(ultima) and inicio > ultima
-    if encolheu:
-        inicio = ultima
-        pagina = pega(inicio)
-    # Depois do salto para a última página, o recuo até o piso só para no fim do tempo: parar no teto de páginas
-    # pularia item que ainda não foi lido.
-    while inicio > 1 and precisa_recuar(pagina) and (tem_tempo() if encolheu else pode_mais()):
-        inicio -= 1
-        pagina = pega(inicio)
-    if encolheu and inicio > 1 and precisa_recuar(pagina):  # sem tempo de achar o piso: a chamada seguinte recomeça do cursor
-        return {"novos": [], "cursor": dict(cursor or {}), "fim": False, "paginas": len(lidas), "mais_nova": None,
-                "total": max(lida.total_registros for lida in lidas.values()), "erro": None}
+    def desce(topo: int, base: int) -> dict[int, pncp.Pagina] | None:
+        """Lê da página topo até a base, e segue para baixo enquanto a página começar em item não lido. None é sem tempo."""
+        nonlocal pedida
+        achadas: dict[int, pncp.Pagina] = {}
+        for numero in range(topo, 0, -1):
+            pedida = numero
+            if not tem_tempo():
+                return None
+            achadas[numero] = pede(numero)
+            if numero <= base and comeca_no_lido(achadas[numero]):
+                break
+        return achadas
 
-    novos: list[dict] = []
-    desta_rodada: set[tuple[str, str]] = set()
-    numero = inicio
-    pagina_do_cursor = int(cursor.get("pagina") or 1) if mesmo_dia else 0
-    erro: str | None = None
-    while True:
-        pagina = pega(numero)
-        for item in pagina.itens:
-            chave = _chave(item, campo)
-            if chave in vistos or chave in desta_rodada or (piso is not None and chave[1] < piso):
-                continue
-            desta_rodada.add(chave)
-            novos.append(item)
-        fim = numero >= pagina.total_paginas
-        if fim or not pode_mais():
-            break
+    def conta() -> None:
+        lido["faltam"] = max(0, maior - len(marcas)) or int(subiu)  # com o total subindo no meio, a conta não prova
+
+    def guarda(achadas: dict[int, pncp.Pagina], topo: int) -> None:
+        """Os itens novos das páginas lidas, da mais baixa para a mais alta, e o ponto novo na mais alta. A lista acaba nela
+        quando a própria resposta dela disse isso: a resposta de uma página lida depois não vale, porque a lista pode ter
+        encolhido e trazido para ela compra que estava na seguinte."""
+        nonlocal ponto, vistos, conferir
+        for numero in sorted(achadas):
+            for item in achadas[numero].itens:
+                chave = _chave(item, campo)
+                if fecha:
+                    ja_lido = _marca(item, campo) in marcas
+                    marcas.add(_marca(item, campo))
+                else:
+                    ja_lido = chave in vistos or chave in desta_leitura or chave[1] < (ponto.get("piso") or "")
+                if ja_lido:
+                    continue
+                desta_leitura.add(chave)
+                lido["novos"].append(item)
+        chaves = [_chave(item, campo) for item in achadas[topo].itens]
+        ponto = {"dia": dia, "pagina": topo, "piso": chaves[0][1], "vistos": [list(c) for c in chaves]}
+        if fecha:
+            ponto.update(marcas=sorted(marcas), maior=maior, ultimo=ultimo, subiu=subiu)
+        vistos = set(chaves)
+        acabou = topo >= achadas[topo].total_paginas
+        conferir = bool(fecha) and acabou and len(chaves) >= cheia
+        lido.update(cursor=ponto, mais_nova=chaves[-1][1], fim=acabou and not conferir)
+        if fecha and lido["fim"]:
+            conta()
+
+    def parou(fora: pncp.FonteFora) -> dict:
+        """A queda depois de algum avanço sai em 'erro', com o que já estava guardado. Sem avanço ela sobe."""
+        if not parcial or not (lido["novos"] or lido["cursor"]["pagina"] != pagina_do_cursor):
+            raise fora
+        lido["erro"] = str(fora)
+        return lido
+
+    # 1- A página do ponto. O 204 dela não diz o tamanho da lista, e a página 1 diz. Em 23/12/2026 a lista de atualizações da
+    # dispensa de 22/12 tinha encolhido de 105 para 86 páginas, porque a compra atualizada de novo passa para o dia novo.
+    numero = max(1, pagina_do_cursor)
+    pagina = pede(numero)
+    if not pagina.itens and numero > 1:
+        if not tem_tempo():
+            return lido
+        pagina = pede(1)
+        if pagina.total_paginas >= numero:
+            raise vazia(numero)
+        numero = max(1, pagina.total_paginas)
+        if numero > 1:
+            pagina = pede(numero)
+    if not pagina.itens:
+        if fecha:
+            if not tem_tempo():
+                return lido  # sem tempo para a outra pergunta, o dia fica como estava
+            lido["paginas"] += 1
+            mostra = _mostra_o_dia(cliente, rota, dia, modalidade, uf, fecha)
+            if mostra:
+                raise vazia(1)
+            lido["vazia"] = "sem prova" if mostra is None else "provada"
+        lido.update(fim=True, faltam=0)  # a lista inteira veio vazia
+        return lido
+
+    # 2- O recuo até o ponto já lido, quando a lista andou desde a última leitura. O teto de páginas não vale para ele, porque
+    # parar no meio pula item que ainda não foi lido: em 24/12/2026 a lista da dispensa de 23/12 tinha ido de 37 para 71
+    # páginas, o ponto estava perto da 16, o recuo parou na 28, e 564 compras ficaram sem leitura.
+    achadas: dict[int, pncp.Pagina] | None = {}
+    if numero > 1 and not comeca_no_lido(pagina):
+        queda = None
         try:
-            pega(numero + 1)
+            achadas = desce(numero - 1, numero - 1)
         except pncp.FonteFora as fora:
-            if not parcial or not (novos or numero > pagina_do_cursor):
-                raise
-            erro = str(fora)  # o que já foi lido sai deste lote, e a página que falhou fica para a tentativa seguinte
-            break
-        numero += 1
+            achadas, queda = None, fora
+        if achadas is None:
+            lido["cursor"] = {**ponto, "pagina": pedida + 1}  # a leitura seguinte continua o recuo daqui
+            return parou(queda) if queda else lido
+    guarda({**achadas, numero: pagina}, numero)
 
-    chaves_ultima = [_chave(item, campo) for item in pagina.itens]
-    if pagina.itens:
-        cursor_novo = {"dia": dia, "pagina": numero, "piso": chaves_ultima[0][1], "vistos": [list(c) for c in chaves_ultima]}
-    elif mesmo_dia:
-        cursor_novo = dict(cursor)  # página vazia no meio do dia: o cursor fica onde estava
-    else:
-        cursor_novo = {"dia": dia, "pagina": 1, "piso": None, "vistos": []}
-    totais = [lida.total_registros for lida in lidas.values() if lida.itens]
-    return {
-        "novos": novos,
-        "cursor": cursor_novo,
-        "fim": fim,
-        "paginas": len(lidas),
-        "mais_nova": chaves_ultima[-1][1] if chaves_ultima else None,
-        "total": max(totais) if totais else (None if vistos else 0),
-        "erro": erro,
-    }
+    # 3- Os pedaços, um de cada vez: sobe e vem descendo até a última página já lida, que é relida.
+    minimo = 1
+    while not lido["fim"] and paginas_max - lido["paginas"] >= minimo and tem_tempo():
+        minimo = 1 if so_sobe else 2
+        if conferir:
+            # O total da última página pode estar errado para menos. Se a seguinte tiver item, a resposta dela diz o tamanho certo.
+            conferir = False
+            depois = ponto["pagina"] + 1
+            try:
+                if pede(depois).itens and na_lista < depois:
+                    raise pncp.FonteFora(f"PNCP {rota} dia {dia} modalidade {modalidade} pagina {depois}: tem item depois da ultima")
+            except pncp.FonteFora as fora:
+                return parou(fora)
+            if na_lista < depois:
+                lido["fim"] = True
+                conta()
+            continue
+        cabem = 1 if so_sobe else min(acima, max(1, paginas_max - lido["paginas"] - 1))
+        topo = min(na_lista, ponto["pagina"] + cabem)
+        base = min(topo, ponto["pagina"])
+        try:
+            if so_sobe:
+                antes, achadas = registros, {topo: pede(topo)}
+                if registros < antes:  # sem tempo para a anterior, esta não vale, e a leitura seguinte recomeça da anterior
+                    achadas = {**achadas, topo - 1: pede(topo - 1)} if tem_tempo() else None
+            else:
+                achadas = desce(topo, base)
+        except pncp.FonteFora as fora:
+            # O que está abaixo da página que caiu sai num pedaço menor. Se ele cair também, fica o que já estava guardado.
+            if parcial and pedida - 1 > base:
+                topo = pedida - 1
+                try:
+                    achadas = desce(topo, base)
+                except pncp.FonteFora:
+                    achadas = None
+                if achadas:
+                    guarda(achadas, topo)
+            return parou(fora)
+        if achadas is None:
+            # Sem tempo para o pedaço inteiro: a leitura seguinte tenta um terço dele, para andar mesmo com o Portal lento.
+            lido["cursor"] = {**ponto, "acima": max(1, (topo - base) // 3)}
+            return lido
+        guarda(achadas, topo)
+    return lido
+
+
+# Até quantos dias depois do dia vazio a outra pergunta vai. Em 30 dias toda lista tem item, até a do concurso, com 2 na semana.
+DIAS_DA_PROVA = 30
+
+
+def _mostra_o_dia(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, uf: str | None, hoje: date) -> bool | None:
+    """A lista de um dia que veio vazia, perguntada de outro jeito: do dia até hoje, com no máximo DIAS_DA_PROVA dias. A lista
+    vem em ordem de hora, então o item do dia, se existir, é o primeiro. True é o dia com item, False é o dia provado vazio,
+    porque a resposta começa num dia depois dele, e None é a outra pergunta também vazia, que não prova nada."""
+    ate = min(hoje, datetime.strptime(dia, "%Y%m%d").date() + timedelta(days=DIAS_DA_PROVA))
+    itens = cliente.pagina(rota, dia, modalidade, 1, uf, ate=f"{ate:%Y%m%d}").itens
+    return None if not itens else str(itens[0].get(pncp.CAMPO_HORA[rota]) or "")[:10].replace("-", "") <= dia
 
 
 def _atraso_s(mais_nova: str | None, agora: datetime) -> int | None:
@@ -255,11 +391,10 @@ def _atraso_s(mais_nova: str | None, agora: datetime) -> int | None:
 DIAS_ABERTOS = 2
 
 # A conferência dos dias fechados (08/12/2026). A rodada olha o registro de leitura dos últimos 30 dias, e o dia conta
-# como completo quando o banco tem pelo menos 98% do total que o PNCP disse ter. O corte de 98% sai de duas medições de
-# 08/12/2026: o dia completo tem no banco o total do PNCP ou um pouco mais, e a compra que entra no meio da lista foi no
-# máximo 1% do dia (28 de 2.787 em 26/11). O dia que continua abaixo dois dias depois de entrar na releitura vira alerta.
+# como completo quando o banco tem o total que o PNCP disse ter, inteiro. Até 24/12/2026 bastavam 98%, e a falta de um
+# contrato ou de uma compra passava. Na medição de 24/12/2026, às 19:54, nenhum dos 1.390 dias de contrato já lidos estava
+# abaixo do total, e só 1 dia de compra estava. O dia que continua abaixo dois dias depois de entrar na releitura vira alerta.
 DIAS_CONFERIDOS = 30
-MINIMO_GRAVADO_PCT = 98
 DIAS_ATE_ALERTA = 2
 HORAS_ENTRE_RELEITURAS = 24  # o dia relido até o fim que continua abaixo espera isto pela releitura seguinte
 HORAS_ENTRE_ALERTAS = 24  # o mesmo dia não vira e-mail mais de uma vez neste intervalo
@@ -323,11 +458,21 @@ def _pausar(cliente: pncp.Cliente, resumo: dict) -> None:
 
 
 def completo(linha: dict | None) -> bool:
-    """O dia do registro com pelo menos 98% do total da fonte no banco. Dia sem linha no registro não é completo."""
+    """O dia do registro com o total da fonte inteiro no banco. Dia sem linha no registro não é completo."""
     if not linha:
         return False
     total = linha.get("total_fonte")
-    return total is None or int(linha.get("total_gravado") or 0) * 100 >= int(total) * MINIMO_GRAVADO_PCT
+    return total is None or int(linha.get("total_gravado") or 0) >= int(total)
+
+
+# Quanto tempo separa as duas leituras que acham a mesma lista vazia, quando o Portal não prova que ela é vazia. Uma falha dele
+# que dure duas chamadas seguidas não fecha o dia. São quase 2 horas, para a chamada das 08:20 confirmar a das 06:20.
+MINUTOS_ENTRE_VAZIAS = 110
+
+
+def _vazia_ha_horas(marca: object, agora: datetime) -> bool:
+    momento = _momento(marca) if marca else None
+    return momento is not None and agora - momento >= timedelta(minutes=MINUTOS_ENTRE_VAZIAS)
 
 
 def _momento(texto: object) -> datetime | None:
@@ -450,18 +595,21 @@ def _leitura(cfg: Config, lista: Lista, dia: str, total: int) -> dict:
 def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
                       tem_tempo: Callable[[], bool], banco, lista: Lista | None = None,
                       insistir: int = 0) -> dict:
-    """A conferência e o conserto dos dias fechados: compara o registro de leitura e relê o dia abaixo de 98%.
+    """A conferência e o conserto dos dias fechados: compara o registro de leitura e relê o dia abaixo do total.
 
     Sem a Lista, a conferência é a da lista de compras da modalidade, com 30 dias. Com a Lista dos contratos
     (lista_de_contratos), ela olha 365 dias e manda cada lote só para o bruto e para a tabela publicacao.
 
     Entra o registro dos dias fechados dos últimos 30 dias (leituras.ler) e o estado da releitura, guardado no armazém
     em estado/pncp_releitura_<rota>_<modalidade>.json: o cursor de cada dia em releitura, a hora em que cada dia foi
-    relido até o fim e a hora do último alerta de cada dia.
-    O dia sem linha no registro, ou abaixo de 98%, é relido do começo, do mais novo para o mais velho, em lotes de
+    relido até o fim, a hora do último alerta de cada dia, a do dia que veio vazio sem prova e quantos itens faltaram na conta
+    da última leitura de cada dia.
+    O dia sem linha no registro, ou abaixo do total, é relido do começo, do mais novo para o mais velho, em lotes de
     LOTE_RELEITURA páginas. Cada lote vai para o bruto, o evento e a tabela publicacao, atualiza a
     linha do dia no registro e guarda o cursor. O teto de páginas da releitura e o tempo da rodada param o trabalho, e
-    a rodada seguinte continua do cursor. O dia relido até o fim que continua abaixo espera 24 horas.
+    a rodada seguinte continua do cursor. O dia relido até o fim que continua abaixo, ou em que a leitura contou menos itens
+    que o maior total declarado, espera 24 horas pela seguinte. O que veio vazio sem prova só entra no registro quando outra
+    rodada, MINUTOS_ENTRE_VAZIAS depois, acha o mesmo, e o de contratos nunca, porque todo mês tem contrato.
     Sai o resumo da releitura, com os dias mexidos, os dias que continuam abaixo e os dias que viraram alerta."""
     lista = lista or lista_de_compras(cfg, modalidade)
     fechados = dias_fechados(agora, lista.dias)
@@ -470,7 +618,7 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     chave_r = arm.chave_releitura(lista.rota, lista.modalidade)
     guardado = arm.ler_json(armazem, chave_r) or {}
     estado = {parte: {dia: valor for dia, valor in (guardado.get(parte) or {}).items() if dia in isos}
-              for parte in ("cursores", "relidos", "alertados")}
+              for parte in ("cursores", "relidos", "alertados", "vazios", "faltam")}
     resumo = {"dias": [], "paginas": 0, "novos": 0, "abertas": 0, "eventos": 0, "falhas": 0,
               "publicacoes": 0, "abaixo": [], "alertas": [], "erro": None}
 
@@ -483,7 +631,7 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
             # na lista de contratos, o dia com cursor guardado ainda não foi lido até o fim, mesmo quando o registro o
             # dá por completo (com a UF na configuração o registro não tem o total do PNCP)
             no_meio = lista.contratos and iso in estado["cursores"]
-            if not no_meio and (completo(registro.get(iso))
+            if not no_meio and (completo(registro.get(iso)) and iso not in estado["faltam"]
                                 or _ha_menos_de(estado["relidos"].get(iso), agora, HORAS_ENTRE_RELEITURAS)):
                 continue
             dia = data.strftime("%Y%m%d")
@@ -494,7 +642,7 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                     # cai no meio (ler_novos com parcial)
                     lido = ler_novos(cliente, lista.rota, dia, lista.modalidade, estado["cursores"].get(iso), uf=cfg.uf,
                                      paginas_max=min(LOTE_RELEITURA, falta()), tem_tempo=tem_tempo,
-                                     parcial=lista.parcial)
+                                     parcial=lista.parcial, fecha=agora.date())
                 except pncp.FonteFora:
                     falhou += 1  # a página falhou sem a leitura andar
                     if falhou > insistir or not tem_tempo():
@@ -504,6 +652,13 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 resumo["paginas"] += lido["paginas"]
                 if lido["total"] is None:
                     break  # o PNCP devolveu página vazia para um dia que tinha itens: a rodada seguinte tenta de novo
+                if not lido["fim"] and not lido["novos"] and not lido["cursor"].get("vistos"):
+                    break  # o tempo acabou antes da prova da lista vazia
+                if lido["vazia"] == "sem prova":
+                    desde = estado["vazios"].setdefault(iso, agora.isoformat(timespec="seconds"))
+                    if lista.contratos or not _vazia_ha_horas(desde, agora):
+                        break  # outra rodada pergunta de novo, e o dia fica sem linha no registro até lá
+                estado["vazios"].pop(iso, None)
                 resumo["novos"] += len(lido["novos"])
                 if iso not in resumo["dias"]:
                     resumo["dias"].append(iso)
@@ -515,6 +670,9 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 if lido["fim"]:
                     estado["cursores"].pop(iso, None)
                     estado["relidos"][iso] = agora.isoformat(timespec="seconds")
+                    estado["faltam"].pop(iso, None)
+                    if lido["faltam"]:
+                        estado["faltam"][iso] = lido["faltam"]
                 else:
                     estado["cursores"][iso] = lido["cursor"]
                 arm.gravar_json(armazem, chave_r, estado)
@@ -538,8 +696,10 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     for data, iso in zip(fechados, isos):
         linha = registro.get(iso)
         if linha is None:
+            if iso in estado["vazios"]:
+                resumo["abaixo"].append(iso)  # veio vazio sem prova, e fica na lista do que falta
             continue  # o dia ainda não foi conferido
-        if completo(linha):
+        if completo(linha) and iso not in estado["faltam"]:
             estado["alertados"].pop(iso, None)
             continue
         resumo["abaixo"].append(iso)
@@ -550,9 +710,10 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 and not _ha_menos_de(estado["alertados"].get(iso), agora, HORAS_ENTRE_ALERTAS)):
             pendentes.append(linha)
     if pendentes:
-        detalhe = {"fonte": publicacao.FONTE, "lista": lista.nome, "minimo_pct": MINIMO_GRAVADO_PCT,
+        detalhe = {"fonte": publicacao.FONTE, "lista": lista.nome, "minimo_pct": 100,
                    "quantos": len(pendentes),
                    "dias": ". ".join(f"{linha['dia']}: {linha['total_gravado']} de {linha['total_fonte']}"
+                                     + (f", mas a ultima leitura contou {estado['faltam'][linha['dia']]} a menos" if completo(linha) else "")
                                      for linha in pendentes)}
         publicado = evento.publicar(publicador, [evento.entrada_leitura_incompleta(cfg.barramento, detalhe)])
         resumo["falhas"] += publicado["falhas"]
@@ -771,7 +932,7 @@ def handler_historico(evento_aws: object = None, contexto: object = None) -> dic
 # 22 páginas de 50), 7 é "Pregão - Presencial" (25, 1 página), 4 é "Concorrência - Eletrônica" (203, 5), 5 é
 # "Concorrência - Presencial" (16, 1) e 9 é "Inexigibilidade" (676, 14). A soma é 2.012 avisos em 43 páginas.
 # Desde 20/12/2026 (item 0.1.16 do sistema de compras, Decisão 37) o leitor lê também o credenciamento (12) e o concurso
-# (3), códigos de contato/compras_do_orgao.py. Medido no Portal em 16 e 17/12/2026: 53 e 135 avisos de credenciamento
+# (3), códigos da tabela de modalidades do manual do PNCP. Medido no Portal em 16 e 17/12/2026: 53 e 135 avisos de credenciamento
 # por dia e 1 de concurso por dia. Eles só gravam a tabela publicacao: este leitor nunca manda o evento compra.aberta
 # (avisa_compra_aberta desligado), e a consulta de situação (contato/situacao.py) deixa as duas fora de "comprando_agora".
 MODALIDADES_OUTRAS = (6, 7, 4, 5, 9, 12, 3)
@@ -899,10 +1060,11 @@ def handler_outras_modalidades(evento_aws: object = None, contexto: object = Non
     return resultado
 
 
-# A reserva diária (09/12/2026). O estado dela fica no armazém, em estado/pncp_reserva_atualizacao_<modalidade>.json: o
-# cursor de cada dia que ainda não fechou e a hora em que cada dia fechou, só dos últimos 7 dias. Antes a reserva relia o
-# dia desde a primeira página a cada chamada, e o dia 08/12/2026 tinha mais páginas do que cabem em 900 s (51 lidas às
-# 06:00 e 47 às 06:52, com o Portal a uns 16 s por página), então repetir a chamada nunca chegava ao fim da lista.
+# A reserva diária (09/12/2026). O estado dela fica no armazém, em estado/pncp_reserva_atualizacao_<modalidade>.json, só dos
+# últimos 7 dias: o ponto da leitura da noite (cursores), o ponto e o que já foi visto da leitura da manhã (passadas), a marca
+# do que já foi gravado (gravadas), a conta com o total do Portal (contas) e a hora em que cada dia fechou (fechados). A
+# leitura que não cabe numa chamada continua na seguinte: o dia 08/12/2026 tinha mais páginas do que cabem em 900 s (51 lidas
+# às 06:00 e 47 às 06:52, com o Portal a uns 16 s por página), e recomeçar da primeira nunca chegava ao fim.
 ROTA_RESERVA = "atualizacao"
 DIAS_RETOMADA = 7  # o dia que não fechou é retomado sozinho enquanto está nesta janela, que termina em ontem
 LOTE_RESERVA = 10  # páginas por lote: cada lote vai para o bruto e para o barramento e guarda o cursor antes do seguinte
@@ -919,8 +1081,8 @@ def pendentes_da_reserva(estado: dict, agora: datetime, pedido: str | None = Non
     """Os dias que esta chamada lê, do mais velho para o mais novo, para o dia que ficou para trás fechar antes de ontem.
 
     Sem pedido (a chamada do relógio), entram ontem e todo dia da janela a partir do primeiro que o estado conhece,
-    menos os que já fecharam. O dia anterior ao primeiro que o estado conhece não entra, para a primeira chamada desta
-    versão não reler a semana inteira. Com pedido, entra só o dia pedido, se ele ainda não fechou."""
+    menos os que já fecharam. O dia anterior ao primeiro que o estado conhece não entra. Com pedido, entra só o dia pedido, se
+    ele ainda não fechou com conta."""
     if hoje:  # a chamada da noite lê o dia de hoje até onde a lista está, e o dia só fecha na chamada da manhã seguinte
         return [agora.date()]
     janela = janela_da_reserva(agora)
@@ -928,9 +1090,20 @@ def pendentes_da_reserva(estado: dict, agora: datetime, pedido: str | None = Non
         data = datetime.strptime(pedido, "%Y%m%d").date()
         if data not in janela:
             raise ValueError(f"o dia {pedido} esta fora da janela da reserva, de {janela[0]:%Y%m%d} a {janela[-1]:%Y%m%d}")
-        return [] if data.isoformat() in estado["fechados"] else [data]
-    primeiro = min([*estado["cursores"], *estado["fechados"]], default=janela[-1].isoformat())
+        return [] if data.isoformat() in estado["fechados"] and data.isoformat() in estado["contas"] else [data]
+    primeiro = min((iso for parte in ("cursores", "fechados", "passadas", "contas") for iso in estado.get(parte) or {}),
+                   default=janela[-1].isoformat())
     return [data for data in janela if data.isoformat() >= primeiro and data.isoformat() not in estado["fechados"]]
+
+
+def fechados_sem_conta(estado: dict, agora: datetime) -> list[date]:
+    """Os dias da janela que a versão de antes de 24/12/2026 fechou sem contar, do mais velho, que sai dela primeiro, ao mais novo.
+
+    Ela podia pular compra e fechar o dia sem erro: 14 do pregão de 21/12/2026 nunca foram lidas. Dia fechado sem conta não é dia
+    fechado. Ele é lido inteiro uma vez, depois dos dias abertos de todas as modalidades, e fecha pela conta. Em 24/12/2026 eram
+    41 listas, de 18 a 23/12, com 622 páginas."""
+    return [data for data in janela_da_reserva(agora)
+            if data.isoformat() in estado["fechados"] and data.isoformat() not in estado["contas"]]
 
 
 def _ocupada(guardado: dict, agora: datetime) -> bool:
@@ -939,23 +1112,182 @@ def _ocupada(guardado: dict, agora: datetime) -> bool:
     return ate is not None and agora < ate
 
 
-def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, chave_e: str, cliente: pncp.Cliente,
-                     armazem, publicador, agora: datetime, tem_tempo: Callable[[], bool],
-                     registrar: Callable[[str], None], resumo: dict, banco=None, parcial_do_dia: bool = False) -> dict:
-    """Um dia da reserva: lê do cursor em diante, lote por lote, e devolve o resumo do dia.
+# ---------- o fechamento do dia (24/12/2026) ----------
+# A regra é uma só: o dia fecha quando a conta do Portal bate. De manhã, depois que o Portal passou da meia-noite, a rotina lê a
+# lista do dia inteira, da última página à primeira (a passada), e conta as compras diferentes que viu. O dia fecha quando elas
+# são tantas quantas o maior total que o Portal declarou naquela passada, o total não subiu durante ela, e todas estão no banco.
+# Sem isso ele fica aberto, com a falta e o motivo no estado e no registro, a chamada seguinte faz outra passada, e das 10h em
+# diante a chamada termina com erro.
+# Por que a conta prova: com a lista só perdendo compra, tudo o que a passada viu estava nela no momento do maior total, e se ela
+# viu tantas quantas esse total, viu todas. O total que sobe diz que a lista não estava só perdendo, e aí a conta não prova.
+# O caso que motivou é o pregão de 21/12/2026: 3.780 compras lidas de 3.795, o dia fechado sem erro, e 14 delas ainda na lista em
+# 24/12, sem leitura.
+# Isso vale em toda passada, e não só na primeira: a compra que entra na parte já lida fica sem ler, e só outra passada a acha.
+# Depois das 8h a lista perde de 65 a 100 compras por hora, e a conta exata quase não aparece nas listas grandes. Por isso a
+# segunda passada em diante, quando o total não subiu nela, também fecha o dia se não trouxe compra nova nenhuma e a falta cabe
+# no que saiu da lista enquanto ela lia. O motivo fica escrito na conta. As que saíram foram atualizadas de novo, e a lista do dia
+# novo as traz.
+# O que a conta não vê: a compra que entra e a que sai entre os mesmos dois pedidos, porque o total não muda. Dentro de uma chamada
+# são de 3 a 30 segundos. Quando a passada continua na chamada seguinte, são até 27 minutos (medido nas listas de 09 e 10/12/2026).
+# As chamadas da noite só adiantam a leitura (ler_novos, com o ponto guardado) e não fecham dia nenhum.
+PASSADAS_ATE_CONFIRMAR = 2  # a partir desta passada completa, a que não traz compra nova pode fechar o dia sem a conta exata
+VOLTAS_POR_PASSADA = 20  # quantas vezes a passada volta para cima quando o total cresce, antes de deixar a conta decidir
+HORA_DA_COBRANCA = 10  # a partir desta hora o dia aberto é erro da chamada, e a conferência dos agendados das 12:10 o mostra
+# No fim de semana e no feriado de data fixa a manhã pode passar sem compra nova nenhuma (no domingo 20/12/2026 a primeira dispensa
+# é das 09:40), e a falta dela não diz que o Portal está atrasado. O dia de ontem espera aberto, sem virar erro.
+FERIADOS = frozenset({"01-01", "04-21", "05-01", "09-07", "10-12", "11-02", "11-15", "11-20", "12-25"})
 
-    Quando o Portal cai no meio do lote, as páginas já lidas saem como lote parcial, e a página que falhou é tentada
-    de novo até TENTATIVAS_A_MAIS vezes, com pausa de PAUSA_TENTATIVA_S segundos.
-    Cada lote vai para o bruto, vira evento das compras ainda abertas e só depois guarda o cursor. A chamada que morre
-    entre o evento e o cursor faz a seguinte repetir no máximo esse lote, e quem ouve descarta o repetido pela chave.
-    Com banco (20/12/2026), o lote também vira linha da tabela publicacao, depois do evento e antes do cursor, pelo mesmo
-    caminho do laço (publicacao.linhas e banco.gravar_publicacoes): a compra antiga que o órgão atualizou chega à tabela
-    com a hora nova de atualização, e a cópia do piloto de compras leva essa hora ao leitor de documentos."""
+
+def dia_parado(data: date) -> bool:
+    return data.weekday() >= 5 or f"{data:%m-%d}" in FERIADOS
+
+
+def ler_passada(cliente: pncp.Cliente, rota: str, dia: str, modalidade: int, passada: dict | None, *, hoje: date,
+                uf: str | None = None, paginas_max: int = 10, tem_tempo: Callable[[], bool] = lambda: True) -> dict:
+    """Um trecho da passada que fecha o dia. Devolve {'itens', 'totais', 'passada', 'paginas', 'acabou', 'vazia', 'erro'}.
+
+    A passada nova pede a página 1, que diz o total, e desce da última até ela. O trecho seguinte continua da página em que o
+    anterior parou, na mesma chamada ou em outra. A compra que sai da lista puxa as de cima para baixo, e a leitura que desce
+    encontra essas de novo, em vez de pular uma. Quando o total cresce, a passada volta para cima e relê. Nenhum desses cuidados
+    decide nada: quem decide é a conta, em _fechar_dia.
+    A lista vazia não traz total. Ela é perguntada de outro jeito, do dia até hoje (_mostra_o_dia), e 'vazia' diz o que veio:
+    'provada', quando a resposta começa num dia depois dele, 'sem prova', quando a outra pergunta também vem vazia, ou 'sem
+    tempo', quando ela não coube nesta chamada."""
+    campo = pncp.CAMPO_HORA[rota]
+    trecho: dict = {"itens": [], "totais": [], "passada": passada, "paginas": 0, "acabou": False, "vazia": None, "erro": None}
+
+    def pede(numero: int) -> pncp.Pagina:
+        pagina = cliente.pagina(rota, dia, modalidade, numero, uf)
+        trecho["paginas"] += 1
+        return pagina
+
+    def junta(pagina: pncp.Pagina) -> None:
+        trecho["itens"].extend(pagina.itens)
+        trecho["totais"].append(pagina.total_registros)
+        passada["subiu"] = passada["subiu"] or pagina.total_registros > passada.get("total", pagina.total_registros)
+        vistas.update(_marca(item, campo) for item in pagina.itens)
+        passada.update(total=pagina.total_registros, maior=max(passada["maior"], pagina.total_registros),
+                       menor=min(passada["menor"], pagina.total_registros), paginas=pagina.total_paginas)
+
+    def lista_vazia() -> dict:
+        if not tem_tempo():
+            return {**trecho, "vazia": "sem tempo"}
+        trecho["paginas"] += 1
+        mostra = _mostra_o_dia(cliente, rota, dia, modalidade, uf, hoje)
+        if mostra:
+            raise pncp.FonteFora(f"PNCP {rota} dia {dia} modalidade {modalidade} pagina 1: vazia, e o dia tem compra")
+        return {**trecho, "vazia": "sem prova" if mostra is None else "provada"}
+
+    try:
+        if passada is None:
+            primeira = pede(1)
+            if not primeira.itens:
+                return lista_vazia()
+            # A página 1 cheia que diz ser a única pode estar com o total errado, e a página 2 tira a dúvida.
+            passada, vistas = {"proxima": max(primeira.total_paginas, 1 + (len(primeira.itens) >= pncp.TAMANHO_PAGINA)), "maior": 0,
+                               "menor": primeira.total_registros, "voltas": 0, "subiu": False, "novas": 0}, set()
+            junta(primeira)
+        else:
+            passada, vistas = dict(passada), set(passada["vistas"])
+        # A página 1 já foi lida no começo, e só é relida quando a conta ainda não bateu.
+        while (passada["proxima"] > 1 or (passada["proxima"] == 1 and len(vistas) < passada["maior"])) \
+                and trecho["paginas"] < paginas_max and tem_tempo():
+            numero, antes = passada["proxima"], passada["total"]
+            pagina = pede(numero)
+            if not pagina.itens and numero > passada["paginas"]:  # a página depois da última veio vazia, como devia
+                passada["proxima"] = numero - 1
+                continue
+            if not pagina.itens and tem_tempo():
+                pagina = pede(numero)
+            if not pagina.itens:
+                if not tem_tempo():
+                    break  # a chamada seguinte pede esta página de novo
+                # A página que insiste em vir vazia: ou a lista encolheu, e a página 1 diz o tamanho de agora, ou o Portal falhou.
+                # A passada segue sem ela, e a conta acusa o que ela tinha.
+                primeira = pede(1) if numero > 1 else pagina
+                if not primeira.itens:
+                    if not trecho["itens"]:
+                        return lista_vazia()
+                    raise pncp.FonteFora(f"PNCP {rota} dia {dia} modalidade {modalidade} pagina {numero}: vazia no meio da lista")
+                junta(primeira)
+                passada["proxima"] = min(numero - 1, primeira.total_paginas)
+                continue
+            passada["proxima"] = numero - 1
+            passada["subiu"] = passada["subiu"] or numero > passada["paginas"]  # tem compra depois da última página que o total diz
+            junta(pagina)
+            if pagina.total_registros > antes and numero < pagina.total_paginas and passada["voltas"] <= VOLTAS_POR_PASSADA:
+                passada["voltas"] += 1
+                passada["proxima"] = min(pagina.total_paginas, numero + -(-(pagina.total_registros - antes) // pncp.TAMANHO_PAGINA))
+    except pncp.FonteFora as fora:
+        if not trecho["itens"]:
+            raise
+        trecho["erro"] = str(fora)
+    passada["vistas"] = sorted(vistas)
+    trecho.update(passada=passada, acabou=passada["proxima"] < 1 or (passada["proxima"] == 1 and len(vistas) >= passada["maior"]))
+    return trecho
+
+
+def _guardar_lote(cfg: Config, modalidade: int, dia: str, estado: dict, itens: list[dict], pagina: int, armazem, publicador,
+                  agora: datetime, resumo: dict, r: dict, banco=None) -> dict:
+    """O que um lote trouxe de novo vai para o bruto, vira evento das compras ainda abertas e linha da tabela publicacao, nessa
+    ordem. Só depois a marca de cada compra entra no estado (gravadas), que quem chama guarda junto com o ponto da leitura.
+
+    A chamada que morre no meio faz a seguinte repetir no máximo esse lote, e quem ouve descarta o repetido pela chave. Com banco
+    (20/12/2026), a compra antiga que o órgão atualizou chega à tabela com a hora nova de atualização, e a cópia do piloto de
+    compras leva essa hora ao leitor de documentos."""
+    campo, iso = pncp.CAMPO_HORA[ROTA_RESERVA], f"{dia[:4]}-{dia[4:6]}-{dia[6:]}"
+    gravadas = set(estado["gravadas"].get(iso) or [])
+    novos: list[dict] = []
+    for item in itens:
+        marca = _marca(item, campo)
+        if marca not in gravadas:
+            gravadas.add(marca)
+            novos.append(item)
+    lote = {"itens": len(novos), "abertas": 0, "eventos": 0, "falhas": 0}
+    if novos:
+        pacote = {"lido_em": agora.isoformat(timespec="seconds"), "rota": "atualizacao_dia", "dia": dia,
+                  "modalidade": modalidade, "itens": novos}
+        # O nome do arquivo leva a hora da chamada e a página. Um segundo a mais por lote impede que dois lotes da mesma
+        # chamada que terminam na mesma página gravem um por cima do outro.
+        nome = arm.chave_bruta("atualizacao_dia", dia, modalidade, agora + timedelta(seconds=resumo["lotes"]), pagina)
+        armazem.gravar(nome, json.dumps(pacote, ensure_ascii=False).encode("utf-8"))
+        # Decisão 50 (21/12/2026): a reserva lê também as outras modalidades de Contagem, e elas só gravam a publicacao. O
+        # evento compra.aberta é só da dispensa, como no leitor das outras modalidades, e a compra que não vira evento também
+        # não entra na conta de abertas.
+        entradas = evento.entradas(novos, cfg.barramento, agora, campo) if modalidade == MODALIDADE_DO_LACO else []
+        if entradas:
+            publicado = evento.publicar(publicador, entradas)
+            lote.update(abertas=len(entradas), eventos=publicado["enviados"], falhas=publicado["falhas"])
+        if banco is not None:
+            lote["publicacoes"] = banco.gravar_publicacoes(publicacao.linhas(novos, campo))
+        estado["gravadas"][iso] = sorted(gravadas)
+    for conta in ("itens", "abertas", "eventos", "falhas"):
+        r[conta] += lote[conta]
+        resumo[conta] += lote[conta]
+    r["publicacoes"] += lote.get("publicacoes", 0)
+    resumo["publicacoes"] += lote.get("publicacoes", 0)
+    resumo["lotes"] += 1
+    return lote
+
+
+def _dia_da_reserva(dia: str, pagina: int) -> dict:
+    return {"dia": dia, "da_pagina": pagina, "pagina": pagina, "total_paginas": None, "paginas": 0, "itens": 0,
+            "abertas": 0, "eventos": 0, "falhas": 0, "publicacoes": 0, "fim": False, "erro": None, "motivo": None}
+
+
+def _adiantar_dia(cfg: Config, modalidade: int, data: date, estado: dict, chave_e: str, cliente: pncp.Cliente,
+                  armazem, publicador, agora: datetime, tem_tempo: Callable[[], bool],
+                  registrar: Callable[[str], None], resumo: dict, banco=None) -> dict:
+    """A leitura que não fecha o dia: a da noite, no dia de hoje, e a da manhã enquanto o Portal ainda não passou da meia-noite.
+
+    Ela lê do ponto guardado até onde a lista está, lote por lote, e guarda o ponto. O que ela pular a passada de fechamento acha.
+    Quando o Portal cai no meio do lote, as páginas já lidas saem como lote parcial, e a página que falhou é tentada de novo até
+    TENTATIVAS_A_MAIS vezes, com pausa de PAUSA_TENTATIVA_S segundos.
+    A lista de uma página que já tinha compra e veio vazia não é erro: a compra atualizada de novo passa para a lista do dia novo,
+    e a que muda de modalidade passa para a lista da outra. A de mais de uma página, ou com a página 1 cheia, é."""
     iso, dia = data.isoformat(), data.strftime("%Y%m%d")
-    campo = pncp.CAMPO_HORA[ROTA_RESERVA]
     comeco = int((estado["cursores"].get(iso) or {}).get("pagina") or 0)
-    r = {"dia": dia, "da_pagina": comeco, "pagina": comeco, "total_paginas": None, "paginas": 0, "itens": 0,
-         "abertas": 0, "eventos": 0, "falhas": 0, "publicacoes": 0, "fim": False, "erro": None}
+    r = _dia_da_reserva(dia, comeco)
     parou = None  # o motivo, quando quem parou a leitura foi o Portal, e não o tempo nem o teto de páginas
     falhou = 0  # quantas vezes seguidas a mesma página falhou
     try:
@@ -974,47 +1306,18 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
             resumo["paginas"] += lido["paginas"]
             r["paginas"] += lido["paginas"]
             if lido["total"] is None:
-                parou = "o PNCP devolveu pagina vazia para um dia que tinha itens"
+                cursor = estado["cursores"][iso]
+                if int(cursor.get("pagina") or 1) == 1 and len(cursor["vistos"]) < pncp.TAMANHO_PAGINA:
+                    r["fim"], r["total_paginas"] = True, 0
+                elif tem_tempo():
+                    # Mais de 50 compras não saem todas da lista de um dia em poucas horas: é o Portal que falhou.
+                    parou = "o PNCP devolveu pagina vazia para um dia que tinha itens"
                 break
-            lote = {"itens": len(lido["novos"]), "abertas": 0, "eventos": 0, "falhas": 0}
-            if lido["novos"]:
-                pacote = {"lido_em": agora.isoformat(timespec="seconds"), "rota": "atualizacao_dia", "dia": dia,
-                          "modalidade": modalidade, "itens": lido["novos"]}
-                # O nome do arquivo leva a hora da chamada e a página do cursor. Um segundo a mais por lote impede que
-                # dois lotes da mesma chamada que terminam na mesma página gravem um por cima do outro.
-                nome = arm.chave_bruta("atualizacao_dia", dia, modalidade, agora + timedelta(seconds=resumo["lotes"]),
-                                       lido["cursor"]["pagina"])
-                armazem.gravar(nome, json.dumps(pacote, ensure_ascii=False).encode("utf-8"))
-                entradas = evento.entradas(lido["novos"], cfg.barramento, agora, campo)
-                if entradas and modalidade != MODALIDADE_DO_LACO:
-                    # Decisão 50 (21/12/2026): a reserva lê também as outras modalidades de Contagem, e elas só gravam a
-                    # publicacao. O evento compra.aberta é só da dispensa, como no leitor das outras modalidades, e a
-                    # compra que não vira evento também não entra na conta de abertas.
-                    entradas = []
-                if entradas:
-                    publicado = evento.publicar(publicador, entradas)
-                    lote.update(abertas=len(entradas), eventos=publicado["enviados"], falhas=publicado["falhas"])
-                if banco is not None:
-                    lote["publicacoes"] = banco.gravar_publicacoes(publicacao.linhas(lido["novos"], campo))
-            for conta in ("itens", "abertas", "eventos", "falhas"):
-                r[conta] += lote[conta]
-                resumo[conta] += lote[conta]
-            r["publicacoes"] += lote.get("publicacoes", 0)
-            resumo["publicacoes"] += lote.get("publicacoes", 0)
-            anterior = r["pagina"]
-            r["pagina"] = int(lido["cursor"].get("pagina") or 0)
+            anterior, r["pagina"] = r["pagina"], int(lido["cursor"].get("pagina") or 0)
             r["total_paginas"] = -(-lido["total"] // pncp.TAMANHO_PAGINA)
-            if lido["fim"] and parcial_do_dia:
-                estado["cursores"][iso] = lido["cursor"]  # hoje: o dia não fecha, a chamada da manhã continua deste cursor
-                r["fim"] = True
-            elif lido["fim"]:
-                estado["cursores"].pop(iso, None)
-                estado["fechados"][iso] = agora.isoformat(timespec="seconds")
-                r["fim"] = True
-            else:
-                estado["cursores"][iso] = lido["cursor"]
+            lote = _guardar_lote(cfg, modalidade, dia, estado, lido["novos"], r["pagina"], armazem, publicador, agora, resumo, r, banco)
+            estado["cursores"][iso], r["fim"] = lido["cursor"], lido["fim"]
             arm.gravar_json(armazem, chave_e, estado)
-            resumo["lotes"] += 1
             registrar(json.dumps({"reconciliacao": "pncp", "lote": resumo["lotes"], "dia": dia, "modalidade": modalidade,
                                   "da_pagina": anterior, "pagina": r["pagina"], "total_paginas": r["total_paginas"],
                                   **lote, **({"erro": lido["erro"]} if lido["erro"] else {})}, ensure_ascii=False))
@@ -1036,35 +1339,149 @@ def _reconciliar_dia(cfg: Config, modalidade: int, data: date, estado: dict, cha
     except pncp.FonteFora as erro:
         parou = str(erro)  # o Portal não entregou a página depois das tentativas, e o que foi lido já tem cursor
     r["erro"] = parou
-    if not r["fim"]:
-        resumo["faltam"].append({"dia": dia, "pagina": r["pagina"], "total_paginas": r["total_paginas"]})
-        if parou and not r["itens"] and r["pagina"] <= comeco:
-            resumo["sem_avanco"].append(dia)
+    if parou and not r["itens"] and r["pagina"] <= comeco:
+        resumo["sem_avanco"].append(dia)
+    return r
+
+
+def _fechar_dia(cfg: Config, modalidade: int, data: date, estado: dict, chave_e: str, cliente: pncp.Cliente,
+                armazem, publicador, agora: datetime, tem_tempo: Callable[[], bool],
+                registrar: Callable[[str], None], resumo: dict, banco=None) -> dict:
+    """O único lugar que fecha um dia da reserva. Faz uma passada pela lista inteira, em lotes, e o dia fecha se a conta bate.
+
+    O que a passada acha e o estado ainda não tem como gravado vai para o bruto, para o evento e para o banco (_guardar_lote), e
+    só então o lote conta. Uma chamada faz no máximo uma passada por dia da lista, e a que não coube no tempo continua na
+    chamada seguinte. A conta de cada dia da janela fica em estado['contas']: o total do Portal, quantas a passada viu, quantas
+    faltam e por quê. É essa a lista do que falta, e ela sai também no registro e, das 10h em diante, no erro da chamada."""
+    iso, dia = data.isoformat(), data.strftime("%Y%m%d")
+    conta = {"passadas": 0, **(estado["contas"].get(iso) or {})}
+    r = _dia_da_reserva(dia, int((estado["passadas"].get(iso) or {}).get("proxima") or 0))
+    falhou, andou = 0, False
+
+    def era_grande() -> bool:
+        """O dia já tinha mostrado mais de uma página, ou uma cheia: ele não esvazia inteiro em poucas horas."""
+        ponto = estado["cursores"].get(iso) or {}
+        return max(len(estado["gravadas"].get(iso) or []), len(ponto.get("vistos") or []),
+                   pncp.TAMANHO_PAGINA * (int(ponto.get("pagina") or 1) - 1)) >= pncp.TAMANHO_PAGINA
+
+    def fecha() -> None:
+        for parte in ("cursores", "passadas", "gravadas"):
+            estado[parte].pop(iso, None)
+        estado["fechados"][iso] = agora.isoformat(timespec="seconds")
+        r["fim"] = True
+
+    while cfg.paginas_max > resumo["paginas"] and tem_tempo():
+        try:
+            trecho = ler_passada(cliente, ROTA_RESERVA, dia, modalidade, estado["passadas"].get(iso), hoje=agora.date(), uf=cfg.uf,
+                                 paginas_max=min(LOTE_RESERVA, cfg.paginas_max - resumo["paginas"]), tem_tempo=tem_tempo)
+        except pncp.FonteFora as erro:
+            falhou += 1
+            if falhou > TENTATIVAS_A_MAIS or not tem_tempo():
+                r["erro"] = str(erro)
+                break
+            _pausar(cliente, r)
+            continue
+        resumo["paginas"] += trecho["paginas"]
+        r["paginas"] += trecho["paginas"]
+        if trecho["vazia"] == "sem tempo":
+            break
+        if trecho["vazia"] == "sem prova" and era_grande():
+            r["erro"] = conta["motivo"] = "o PNCP devolveu pagina vazia para um dia que tinha itens"
+            break
+        if trecho["vazia"]:
+            r["total_paginas"] = 0
+            conta.update(no_portal=0, lidas=0, faltam=0)
+            conta.setdefault("vazia_em", agora.isoformat(timespec="seconds"))
+            conta["motivo"] = "a lista veio vazia sem prova, e uma chamada quase 2 horas depois tem de achar o mesmo"
+            if trecho["vazia"] == "provada" or _vazia_ha_horas(conta["vazia_em"], agora):
+                conta.pop("motivo")
+                fecha()
+            break
+        conta.pop("vazia_em", None)
+        passada, andou = trecho["passada"], True
+        r["pagina"], r["total_paginas"] = passada["proxima"], passada["paginas"]
+        lote = _guardar_lote(cfg, modalidade, dia, estado, trecho["itens"], passada["proxima"], armazem, publicador, agora,
+                             resumo, r, banco)
+        lidas = len(passada["vistas"])
+        conta.update(no_portal=passada["maior"], lidas=lidas, faltam=max(0, passada["maior"] - lidas),
+                     motivo=f"a passada parou na pagina {passada['proxima']} de {passada['paginas']}")
+        passada["novas"] += lote["itens"]
+        estado["passadas"][iso] = passada
+        if trecho["acabou"]:
+            estado["passadas"].pop(iso)
+            conta["passadas"] += 1
+            # Sem subida, o maior menos o menor total é o que saiu da lista enquanto a passada lia.
+            confirmada = (conta["passadas"] >= PASSADAS_ATE_CONFIRMAR and not passada["novas"]
+                          and conta["faltam"] <= passada["maior"] - passada["menor"])
+            if passada["subiu"]:  # entrou compra, talvez na parte já lida: esta passada não fecha o dia, seja ela qual for
+                conta["motivo"] = "o total do Portal subiu durante a leitura, e outra passada tem de confirmar"
+            elif conta["faltam"] and not confirmada:
+                conta["motivo"] = "a conta nao bateu com o total do Portal"
+            else:
+                conta.pop("motivo")
+                if conta["faltam"]:
+                    conta["motivo"] = "sairam da lista durante a leitura, porque o orgao as atualizou de novo"
+                fecha()
+        estado["contas"][iso] = conta
+        arm.gravar_json(armazem, chave_e, estado)
+        registrar(json.dumps({"reconciliacao": "pncp", "lote": resumo["lotes"], "dia": dia, "modalidade": modalidade,
+                              "pagina": r["pagina"], "total_paginas": r["total_paginas"], "totais": trecho["totais"],
+                              "subiu": passada["subiu"], **lote,
+                              **({"erro": trecho["erro"]} if trecho["erro"] else {})}, ensure_ascii=False))
+        if trecho["acabou"]:
+            break
+        falhou = 0
+        if trecho["erro"]:
+            falhou = 1
+            if not tem_tempo():
+                r["erro"] = trecho["erro"]
+                break
+            _pausar(cliente, r)
+    estado["contas"][iso] = conta
+    r.update({campo: conta.get(campo) for campo in ("no_portal", "lidas", "faltam", "motivo")})
+    if r["erro"] and not andou:
+        resumo["sem_avanco"].append(dia)
     return r
 
 
 def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armazem, publicador, agora: datetime,
                             pedido: str | None, tem_tempo: Callable[[], bool], registrar: Callable[[str], None],
-                            limite_s: int, banco=None, hoje: bool = False) -> dict:
+                            limite_s: int, banco=None, hoje: bool = False,
+                            mostra_hoje: Callable[[], bool] = lambda: True, sem_conta: bool = False) -> dict | None:
+    """Os dias abertos de uma modalidade. Com sem_conta, os que a versão anterior fechou sem contar, e None quando não há nenhum."""
     chave_e = arm.chave_reserva(ROTA_RESERVA, modalidade)
     guardado = arm.ler_json(armazem, chave_e) or {}
     # O dia de hoje fica na lista do que se guarda: a chamada da noite deixa nele o cursor que a da manhã continua.
     isos = {data.isoformat() for data in janela_da_reserva(agora)} | {agora.date().isoformat()}
     estado = {parte: {iso: valor for iso, valor in (guardado.get(parte) or {}).items() if iso in isos}
-              for parte in ("cursores", "fechados")}
+              for parte in ("cursores", "fechados", "gravadas", "passadas", "contas")}
+    abertos = {iso for parte in ("cursores", "gravadas", "passadas") for iso in guardado.get(parte) or {}}
+    abertos |= set(guardado.get("fechados") or {}) - set(guardado.get("contas") or {})  # fechado sem conta não é fechado
+    ultimo_da_janela = janela_da_reserva(agora)[0]  # amanhã ele sai, e a leitura dele não volta sozinha
     resumo = {"reconciliacao": "pncp", "modalidade": modalidade, "dias": [], "lotes": 0, "paginas": 0, "itens": 0,
               "abertas": 0, "eventos": 0, "falhas": 0, "publicacoes": 0, "faltam": [], "sem_avanco": [],
-              # o dia que saiu da janela sem fechar: o cursor dele é apagado e a leitura dele não volta sozinha
-              "abandonados": sorted(set(guardado.get("cursores") or {}) - isos), "fim": False}
+              # o dia que saiu da janela sem a conta fechar: a leitura dele não volta sozinha, e a chamada que o larga termina com erro
+              "abandonados": sorted(abertos - isos), "cobra": not hoje and agora.hour >= HORA_DA_COBRANCA, "fim": False}
 
     def fecha(**extra: object) -> dict:
         resumo.update(extra)
         registrar(json.dumps(resumo, ensure_ascii=False))
         return resumo
 
-    if _ocupada(guardado, agora):
-        return fecha(ocupada_ate=guardado["ocupada_ate"])
-    pendentes = pendentes_da_reserva(estado, agora, pedido, hoje)
+    def esperam(dias: list[date]) -> list[dict]:
+        """Os dias fechados sem conta que esta chamada não releu. Eles ficam na lista do que falta, e só viram erro no último dia."""
+        return [{"dia": f"{data:%Y%m%d}", "pagina": None, "total_paginas": None, "faltam": None, "espera": data > ultimo_da_janela,
+                 "motivo": "a versao anterior fechou este dia sem contar, e ele espera a releitura"} for data in dias]
+
+    pendentes = fechados_sem_conta(estado, agora) if sem_conta else pendentes_da_reserva(estado, agora, pedido, hoje)
+    if sem_conta and not pendentes:
+        return None
+    if sem_conta and (_ocupada(guardado, agora) or not mostra_hoje() or not tem_tempo()):
+        return fecha(abandonados=[], faltam=esperam(pendentes))
+    if _ocupada(guardado, agora):  # a que lê é a outra, e esta não pode sair como se o dia tivesse fechado
+        return fecha(ocupada_ate=guardado["ocupada_ate"], abandonados=[], faltam=[
+            {"dia": f"{data:%Y%m%d}", "pagina": None, "total_paginas": None, "faltam": None,
+             "motivo": "outra chamada ainda estava lendo"} for data in pendentes])
     if not pendentes:
         if estado != guardado:
             arm.gravar_json(armazem, chave_e, estado)
@@ -1072,34 +1489,87 @@ def _reconciliar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente,
     estado["ocupada_ate"] = (agora + timedelta(seconds=limite_s)).isoformat(timespec="seconds")
     arm.gravar_json(armazem, chave_e, estado)
     try:
-        for data in pendentes:
-            resumo["dias"].append(_reconciliar_dia(cfg, modalidade, data, estado, chave_e, cliente, armazem, publicador,
-                                                   agora, tem_tempo, registrar, resumo, banco, parcial_do_dia=hoje))
+        le = _adiantar_dia if hoje or not mostra_hoje() else _fechar_dia
+        for numero, data in enumerate(pendentes):
+            if sem_conta and not (tem_tempo() and cfg.paginas_max > resumo["paginas"]):
+                resumo["faltam"] += esperam(pendentes[numero:])  # o dia que nem começou continua fechado, e a chamada seguinte o lê
+                break
+            if fechou := estado["fechados"].pop(data.isoformat(), None):  # fechado sem conta: volta a ficar aberto e é contado
+                estado["contas"][data.isoformat()] = {"passadas": 0, "fechou_sem_conta": fechou}
+            r = le(cfg, modalidade, data, estado, chave_e, cliente, armazem, publicador, agora, tem_tempo, registrar, resumo, banco)
+            resumo["dias"].append(r)
+            caiu = getattr(mostra_hoje, "caiu", None)
+            if le is _adiantar_dia and not hoje:
+                r.update(fim=False, motivo=f"a pergunta sobre a compra de hoje caiu: {caiu}" if caiu else
+                         "o Portal ainda nao mostrou compra atualizada hoje")
+            if not r["fim"]:
+                resumo["faltam"].append({"dia": r["dia"], "pagina": r["pagina"], "total_paginas": r["total_paginas"],
+                                         "faltam": r.get("faltam"), "motivo": r["erro"] or r["motivo"] or "a leitura parou pelo tempo"})
+                conta = estado["contas"].get(data.isoformat()) or {}
+                # Três dias abertos podem esperar sem virar erro: o que veio vazio e aguarda a segunda olhada, porque nele nada se
+                # sabe que falte, o antigo, fechado sem conta, que ainda está na primeira passada, e o que aguarda a primeira
+                # compra de hoje num fim de semana ou feriado. No último dia da janela nenhum espera.
+                if not r["erro"] and data > ultimo_da_janela and (
+                        conta.get("vazia_em") or conta.get("fechou_sem_conta") and not conta["passadas"]
+                        or le is _adiantar_dia and dia_parado(agora.date()) and not caiu):
+                    resumo["faltam"][-1]["espera"] = True
     finally:
         estado.pop("ocupada_ate", None)
         arm.gravar_json(armazem, chave_e, estado)
     return fecha(fim=not resumo["faltam"])
 
 
+def portal_mostra_hoje(cliente: pncp.Cliente, agora: datetime) -> Callable[[], bool]:
+    """Diz se o Portal já mostra compra atualizada hoje, com um pedido por chamada, e a queda dele conta como não.
+
+    O Portal mostra as atualizações em ordem de hora e com atraso, o mesmo nas modalidades medidas. Em 23/12/2026, às 22:20,
+    todas iam só até as 10:20, e nas madrugadas de atraso grande o fim da véspera chegou perto das 05:08. Sem compra de hoje na
+    lista, a véspera pode não estar inteira. A pergunta é sobre a dispensa, e sobre o pregão quando não há dispensa.
+    A pergunta que caiu deixa o motivo em mostra.caiu, porque ela não diz que o Portal está sem compra de hoje."""
+    resposta: list[bool] = []
+
+    def mostra() -> bool:
+        if not resposta:
+            try:
+                resposta.append(any(cliente.pagina(ROTA_RESERVA, agora.strftime("%Y%m%d"), modalidade, 1).itens
+                                    for modalidade in (MODALIDADE_DO_LACO, 6)))
+            except pncp.FonteFora as fora:
+                resposta.append(False)
+                mostra.caiu = str(fora)
+        return resposta[0]
+
+    mostra.caiu = None
+    return mostra
+
+
 def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: datetime, dia: str | None = None,
                 tem_tempo: Callable[[], bool] = lambda: True, registrar: Callable[[str], None] = print,
-                limite_s: int = LIMITE_RESERVA_S, banco=None, hoje: bool = False) -> dict:
-    """A reserva diária: relê pela rota atualizacao os dias fechados que ainda não leu até o fim e guarda tudo no bruto.
+                limite_s: int = LIMITE_RESERVA_S, banco=None, hoje: bool = False,
+                mostra_hoje: Callable[[], bool] = lambda: True) -> dict:
+    """A reserva diária: relê pela rota atualizacao os dias que ainda não fecharam e guarda tudo no bruto.
 
-    Entra o estado da reserva (o cursor de cada dia que não fechou e os dias já fechados dos últimos 7 dias) e, quando
-    alguém chama à mão, o dia AAAAMMDD. Sem dia, a chamada lê os dias que ficaram para trás e depois o dia de ontem.
-    Cada dia é lido do cursor em diante, em lotes de LOTE_RESERVA páginas. O lote vai para o bruto, a compra que ainda
-    aceita proposta vira evento de novo (quem ouve descarta a repetida pela chave) e o cursor é guardado. O tempo da
-    função e o teto de páginas param a leitura, e a chamada seguinte continua da página do cursor, sem voltar à
-    primeira e sem repetir o evento do que já foi lido. O Portal fora num dia não impede a leitura do dia seguinte.
-    A chamada que chega enquanto outra ainda está no tempo dela (ocupada_ate) sai sem ler nada.
-    Sai uma linha de log por lote e o resumo por modalidade: os dias lidos, as páginas, os eventos, o que falta em cada
-    dia (faltam) e os dias em que o Portal não deixou a leitura andar nada (sem_avanco)."""
+    Entra o estado da reserva (o ponto de leitura, a conta e o que já foi gravado de cada dia aberto, e os dias já fechados dos
+    últimos 7 dias) e, quando alguém chama à mão, o dia AAAAMMDD. Sem dia, a chamada lê os dias que ficaram para trás e depois
+    o dia de ontem. A leitura vai em lotes de LOTE_RESERVA páginas. O lote vai para o bruto, a compra que ainda aceita proposta
+    vira evento de novo (quem ouve descarta a repetida pela chave) e o ponto é guardado. O tempo da função e o teto de páginas
+    param a leitura, e a chamada seguinte continua do ponto, sem repetir o evento do que já foi lido. O Portal fora num dia não
+    impede a leitura do dia seguinte. A chamada que chega enquanto outra ainda está no tempo dela (ocupada_ate) sai sem ler nada.
+    Com hoje, a chamada só adianta a leitura do dia de hoje (_adiantar_dia). Sem ele, e depois que mostra_hoje diz que o Portal
+    já passou do dia, ela lê a lista inteira e fecha o dia quando a conta bate (_fechar_dia). A entrada da nuvem passa
+    portal_mostra_hoje.
+    Sai uma linha de log por lote e o resumo por modalidade: os dias lidos, as páginas, os eventos, quantas compras faltam em
+    cada dia aberto e por quê (faltam) e os dias em que o Portal não deixou a leitura andar nada (sem_avanco)."""
     resumos = []
-    for modalidade in cfg.modalidades:
+    # Primeiro os dias abertos de todas as modalidades, e só depois os que a versão anterior fechou sem contar.
+    voltas = [(modalidade, False) for modalidade in cfg.modalidades]
+    if not (hoje or dia):
+        voltas += [(modalidade, True) for modalidade in cfg.modalidades]
+    for modalidade, sem_conta in voltas:
         try:
-            resumos.append(_reconciliar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, dia, tem_tempo, registrar,
-                                                   limite_s, banco, hoje))
+            resumo = _reconciliar_modalidade(cfg, modalidade, cliente, armazem, publicador, agora, dia, tem_tempo, registrar,
+                                             limite_s, banco, hoje, mostra_hoje, sem_conta)
+            if resumo is not None:
+                resumos.append(resumo)
         except compra.CompraNaoGravada as erro:
             # A gravação que a Lambda banco recusou (PublicacaoNaoGravada) derruba só esta modalidade (21/12/2026). O cursor
             # dela não andou, a chamada seguinte tenta o mesmo lote, e as modalidades seguintes seguem nesta chamada.
@@ -1114,13 +1584,21 @@ def reconciliar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: 
 def falha_da_reserva(resultado: dict) -> str | None:
     """O texto do erro da chamada, ou None. Avançar sem fechar o dia não é erro: a chamada seguinte do relógio continua.
 
-    Vira erro o dia em que a leitura tentou e não andou nada (o Portal fora ou sem página nova) e o evento que o
-    barramento recusou."""
+    Vira erro o dia em que a leitura tentou e não andou nada (o Portal fora ou sem página nova), o evento que o barramento
+    recusou, o dia que saiu da janela sem a conta fechar e, das HORA_DA_COBRANCA em diante, todo dia que segue aberto, com quantas
+    compras faltam e o motivo, menos o que pode esperar (_reconciliar_modalidade). É por esse erro que a conferência dos
+    agendados das 12:10 sabe que ficou coisa sem ler."""
     partes: list[str] = []
     for resumo in resultado["modalidades"]:
         if resumo.get("sem_avanco"):
             motivos = ". ".join(f"{d['dia']}: {d['erro']}" for d in resumo["dias"] if d["dia"] in resumo["sem_avanco"])
             partes.append(f"reserva sem avanco na modalidade {resumo['modalidade']}: {motivos}")
+        for aberto in resumo["faltam"] if resumo.get("cobra") else []:
+            if aberto["dia"] not in resumo["sem_avanco"] and not aberto.get("espera"):
+                quantas = f", com {aberto['faltam']} compras sem ler" if aberto["faltam"] else ""
+                partes.append(f"o dia {aberto['dia']} segue aberto na modalidade {resumo['modalidade']}{quantas}: {aberto['motivo']}")
+        if resumo.get("abandonados"):
+            partes.append(f"modalidade {resumo['modalidade']}: saiu da janela sem a conta fechar: {', '.join(resumo['abandonados'])}")
         if resumo.get("falhas"):
             partes.append(f"modalidade {resumo['modalidade']}: o barramento recusou {resumo['falhas']} eventos")
         if resumo.get("erro_de_gravacao"):
@@ -1139,9 +1617,9 @@ def handler_reconciliacao(evento_aws: object = None, contexto: object = None) ->
 
     Sem dia no pedido, lê os dias que ficaram para trás e o dia de ontem. Com {"dia": "AAAAMMDD"}, lê só esse dia, e
     {"paginas": n} troca o teto de páginas da chamada. Com {"hoje": true} (as chamadas da noite, 21/12/2026), lê o dia de hoje
-    até onde a lista está e guarda o cursor sem fechar o dia: a compra atualizada à tarde chega à publicacao antes da cópia
-    das 23:50, e a chamada da manhã seguinte continua do mesmo cursor e fecha o dia. A função nunca chama a si mesma: quem
-    repete é o relógio."""
+    até onde a lista está e guarda o ponto sem fechar o dia: a compra atualizada à tarde chega à publicacao antes da cópia
+    das 23:50. A chamada da manhã seguinte relê a lista inteira, grava só o que falta e fecha o dia quando a conta do Portal
+    bate. A função nunca chama a si mesma: quem repete é o relógio."""
     import boto3  # só existe na nuvem e na imagem
 
     pedido = evento_aws if isinstance(evento_aws, dict) else {}
@@ -1159,8 +1637,10 @@ def handler_reconciliacao(evento_aws: object = None, contexto: object = None) ->
     # Com CARGA_FUNCAO_BANCO e CARGA_GRAVA_PUBLICACAO, a reserva grava na publicacao o que lê (20/12/2026).
     banco = (publicacao.BancoLambda(boto3.client("lambda"), cfg.funcao_banco, marcar=cfg.grava_marca)
              if cfg.funcao_banco and cfg.grava_publicacao else None)
-    resultado = reconciliar(cfg, pncp.Cliente(), arm.ArmazemS3(cfg.balde), boto3.client("events"), agora, dia, tem_tempo,
-                            limite_s=limite_s, banco=banco, hoje=bool(pedido.get("hoje")))
+    cliente = pncp.Cliente()
+    resultado = reconciliar(cfg, cliente, arm.ArmazemS3(cfg.balde), boto3.client("events"), agora, dia, tem_tempo,
+                            limite_s=limite_s, banco=banco, hoje=bool(pedido.get("hoje")),
+                            mostra_hoje=portal_mostra_hoje(cliente, agora))
     falha = falha_da_reserva(resultado)
     if falha:
         raise rodada.com_contagens(RuntimeError(falha), resultado)

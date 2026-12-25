@@ -3,11 +3,13 @@
 O PNCP do teste é a classe FonteFalsa: uma lista de compras em ordem crescente de hora, servida em páginas de 50 pelo
 mesmo endereço que o cliente monta, com 204 depois do fim, como a API respondeu em 13/11/2026.
 """
+import inspect
 import json
+import random
 import re
 import sys
 import urllib.parse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -47,8 +49,9 @@ class FonteFalsa:
             return self.falhas.pop(0), b""
         consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
         pagina, tamanho = int(consulta["pagina"][0]), int(consulta["tamanhoPagina"][0])
-        dia = consulta["dataInicial"][0]
-        do_dia = [i for i in self.itens if i["dataPublicacaoPncp"][:10].replace("-", "") == dia]
+        de, ate = consulta["dataInicial"][0], consulta["dataFinal"][0]  # de mais de um dia, a lista vem junta, em ordem de hora
+        do_dia = [i for i in self.itens if de <= i["dataPublicacaoPncp"][:10].replace("-", "") <= ate]
+        do_dia = sorted(do_dia, key=lambda i: i["dataPublicacaoPncp"][:10])
         fatia = do_dia[(pagina - 1) * tamanho:pagina * tamanho]
         if not fatia:
             return 204, b""
@@ -114,7 +117,8 @@ def test_primeira_leitura_traz_tudo_e_a_segunda_custa_um_pedido():
     fonte = FonteFalsa([compra(n) for n in range(120)])
     cliente = cliente_de(fonte)
     primeira = laco.ler_novos(cliente, "publicacao", DIA, 8, None)
-    assert len(primeira["novos"]) == 120 and primeira["fim"] and primeira["paginas"] == 3
+    assert len(primeira["novos"]) == 120 and primeira["fim"]
+    assert paginas_pedidas(fonte) == [(DIA, 1), (DIA, 3), (DIA, 2), (DIA, 1)] and primeira["paginas"] == 4
     assert primeira["cursor"]["pagina"] == 3 and len(primeira["cursor"]["vistos"]) == 20
     segunda = laco.ler_novos(cliente, "publicacao", DIA, 8, primeira["cursor"])
     assert segunda["novos"] == [] and segunda["paginas"] == 1
@@ -128,7 +132,7 @@ def test_so_o_que_chegou_depois_e_novo_na_mesma_pagina_e_na_pagina_seguinte():
     fonte.itens += [compra(n) for n in range(120, 165)]  # 30 fecham a página 3 e 15 abrem a 4
     lido = laco.ler_novos(cliente, "publicacao", DIA, 8, cursor)
     assert [i["objetoCompra"] for i in lido["novos"]] == [f"objeto {n}" for n in range(120, 165)]
-    assert lido["paginas"] == 2 and lido["cursor"]["pagina"] == 4
+    assert lido["paginas"] == 3 and lido["cursor"]["pagina"] == 4  # a 3, a 4 e a 3 de novo
 
 
 def test_teto_de_paginas_para_a_leitura_e_a_rodada_seguinte_continua_sem_perder_nem_repetir():
@@ -221,11 +225,27 @@ def test_recuo_da_lista_que_encolheu_nao_pula_item_quando_passa_do_lote():
     assert lidas == esperadas and lido["fim"]
 
 
-def test_recuo_da_lista_que_encolheu_sem_tempo_deixa_o_cursor_onde_estava():
+def test_recuo_da_lista_que_encolheu_sem_tempo_guarda_a_pagina_em_que_parou():
     fonte, cursor, _ = _lista_que_encolheu(sobram=100, novas=700)
     lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA,
                           tem_tempo=lambda: len(fonte.urls) < 6, parcial=True)
-    assert (lido["novos"], lido["cursor"], lido["fim"], lido["total"]) == ([], cursor, False, 800)
+    assert (lido["novos"], lido["cursor"], lido["fim"], lido["total"]) == ([], {**cursor, "pagina": 13}, False, 800)
+
+
+def test_recuo_sem_tempo_continua_na_leitura_seguinte_tambem_na_lista_que_cresceu():
+    fonte = FonteFalsa([compra(n) for n in range(1230)])
+    cursor = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, None, paginas_max=30)["cursor"]
+    del fonte.itens[:700]
+    fonte.itens += [compra(n) for n in range(1230, 2730)]  # 41 páginas, com o ponto lido na 11 e o cursor na 25
+    fonte.urls.clear()
+    lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA,
+                          tem_tempo=lambda: len(fonte.urls) < 12, parcial=True)
+    assert (lido["novos"], lido["cursor"], lido["fim"], lido["total"]) == ([], {**cursor, "pagina": 14}, False, 2030)
+    segue = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, lido["cursor"], paginas_max=laco.LOTE_RESERVA)
+    assert segue["novos"][0]["objetoCompra"] == "objeto 1230" and paginas_pedidas(fonte)[12:15] == [(DIA, 14), (DIA, 13), (DIA, 12)]
+    fonte.itens.clear()
+    vazia = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, tem_tempo=lambda: False)
+    assert (vazia["cursor"], vazia["fim"], vazia["total"]) == (cursor, False, None)  # a página 25 vazia não diz o total
 
 
 def test_reserva_fecha_o_dia_que_encolheu_depois_da_chamada_da_noite(tmp_path):
@@ -238,7 +258,8 @@ def test_reserva_fecha_o_dia_que_encolheu_depois_da_chamada_da_noite(tmp_path):
     fonte.itens += [compra(n) for n in range(1230, 1240)]
     resultado = laco.reconciliar(cfg, cliente_de(fonte), armazem, publicador, manha, registrar=lambda linha: None)
     dia = resultado["modalidades"][0]["dias"][0]
-    assert (dia["dia"], dia["da_pagina"], dia["pagina"], dia["itens"], dia["fim"], dia["erro"]) == (DIA, 25, 7, 10, True, None)
+    assert (dia["dia"], dia["itens"], dia["fim"], dia["erro"]) == (DIA, 10, True, None)
+    assert (dia["no_portal"], dia["lidas"], dia["faltam"], dia["paginas"]) == (340, 340, 0, 7)  # a conta que fechou o dia
     assert laco.falha_da_reserva(resultado) is None
 
 
@@ -379,16 +400,16 @@ def test_teto_de_paginas_serve_hoje_primeiro_e_o_dia_aberto_continua_na_rodada_s
     hoje = [compra(1000 + n, hora=f"2026-11-13T08:{n:02d}:00") for n in range(60)]
     fonte = FonteFalsa(ontem + hoje)
     armazem = arm.ArmazemPasta(tmp_path)
-    cfg = laco.Config(paginas_max=3)
+    cfg = laco.Config(paginas_max=4)
 
     def roda() -> dict:
         return laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA,
                           registrar=lambda s: None)["modalidades"][0]
 
-    primeira = roda()  # 2 páginas de hoje e 1 de ontem, que não tinha cursor e começa da página 1
+    primeira = roda()  # 2 páginas de hoje, com a 1 relida, e 1 de ontem, que não tinha cursor e começa da página 1
     assert (primeira["dias"], primeira["paginas"], primeira["novos"], primeira["fim"]) == (
-        ["20261113", "20261112"], 3, 110, False)
-    segunda = roda()  # 1 página de hoje, sem nada novo, e mais 2 de ontem
+        ["20261113", "20261112"], 4, 110, False)
+    segunda = roda()  # 1 página de hoje, sem nada novo, e a 2 de ontem, com a 1 relida
     assert (segunda["novos"], segunda["fim"]) == (50, False)
     terceira = roda()  # ontem acaba e o teto chega antes de anteontem
     assert (terceira["dias"], terceira["novos"], terceira["fim"]) == (["20261113", "20261112"], 20, False)
@@ -445,27 +466,38 @@ def chaves_dos_eventos(publicador: evento.PublicadorMemoria) -> list[str]:
     return [json.loads(entrada["Detail"])["chave"] for entrada in publicador.entradas]
 
 
-def reserva(fonte, armazem, publicador, dia=None, paginas_max=250, tem_tempo=lambda: True):
-    resultado = laco.reconciliar(laco.Config(paginas_max=paginas_max), cliente_de(fonte), armazem, publicador, AGORA,
+MANHA = datetime(2026, 11, 13, 6, 0, 0)  # a primeira chamada do dia, antes da hora em que o dia aberto vira erro
+
+
+def reserva(fonte, armazem, publicador, dia=None, paginas_max=250, tem_tempo=lambda: True, agora=MANHA):
+    resultado = laco.reconciliar(laco.Config(paginas_max=paginas_max), cliente_de(fonte), armazem, publicador, agora,
                                  dia, tem_tempo=tem_tempo, registrar=lambda s: None)
     return resultado, resultado["modalidades"][0]
+
+
+def em_aberto(resumo: dict) -> list[tuple]:
+    """Os dias que a chamada deixou abertos: o dia, a página em que parou, o tamanho da lista e quantas compras faltam."""
+    return [(d["dia"], d["pagina"], d["total_paginas"], d["faltam"]) for d in resumo["faltam"]]
 
 
 def test_reserva_retoma_do_meio_sem_voltar_a_primeira_pagina_e_sem_repetir_evento(tmp_path):
     fonte = FonteFalsa(compras_do_dia("2026-11-12", 230, abertas=230))  # 5 páginas, e toda compra ainda aceita proposta
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
-    resultado, primeira = reserva(fonte, armazem, publicador, dia=ONTEM, paginas_max=3)
-    assert (primeira["dias"][0]["da_pagina"], primeira["dias"][0]["pagina"], primeira["fim"]) == (0, 3, False)
-    assert primeira["faltam"] == [{"dia": ONTEM, "pagina": 3, "total_paginas": 5}]
+    resultado, primeira = reserva(fonte, armazem, publicador, dia=ONTEM, paginas_max=4)
+    assert paginas_pedidas(fonte) == [(ONTEM, 1), (ONTEM, 5), (ONTEM, 4), (ONTEM, 3)]  # a 1 diz o total, e a leitura desce
+    assert em_aberto(primeira) == [(ONTEM, 2, 5, 50)] and primeira["fim"] is False
+    assert primeira["faltam"][0]["motivo"] == "a passada parou na pagina 2 de 5"
     assert laco.falha_da_reserva(resultado) is None  # avançou sem fechar o dia: a chamada termina sem erro
     antes = len(fonte.urls)
-    resultado, segunda = reserva(fonte, armazem, publicador, dia=ONTEM, paginas_max=3)
-    assert paginas_pedidas(fonte, antes) == [(ONTEM, 3), (ONTEM, 4), (ONTEM, 5)]  # continua da página do cursor
-    assert (segunda["dias"][0]["da_pagina"], segunda["dias"][0]["pagina"], segunda["fim"]) == (3, 5, True)
+    resultado, segunda = reserva(fonte, armazem, publicador, dia=ONTEM, paginas_max=4)
+    assert paginas_pedidas(fonte, antes) == [(ONTEM, 2)] and segunda["fim"] is True
     chaves = chaves_dos_eventos(publicador)
     assert len(chaves) == 230 and len(set(chaves)) == 230  # cada compra aberta virou evento uma vez só
-    assert (primeira["eventos"], segunda["eventos"]) == (150, 80)
-    assert arm.ler_json(armazem, CHAVE_RESERVA) == {"cursores": {}, "fechados": {"2026-11-12": "2026-11-13T12:30:00"}}
+    assert (primeira["eventos"], segunda["eventos"]) == (180, 50)
+    guardado = arm.ler_json(armazem, CHAVE_RESERVA)
+    assert guardado["fechados"] == {"2026-11-12": "2026-11-13T06:00:00"}
+    assert guardado["contas"] == {"2026-11-12": {"passadas": 1, "no_portal": 230, "lidas": 230, "faltam": 0}}
+    assert guardado["cursores"] == guardado["passadas"] == guardado["gravadas"] == {}
     assert len(list((tmp_path / "bruto/pncp/atualizacao_dia/dt=2026-11-12/modalidade=8").glob("*.json"))) == 2
     assert armazem.ler("estado/pncp_atualizacao_8.json") is None  # a reserva não mexe no cursor do laço
 
@@ -475,7 +507,7 @@ def test_reserva_do_relogio_fecha_o_dia_em_duas_chamadas_e_a_terceira_nao_tem_na
     fonte = FonteFalsa(compras_do_dia("2026-11-12", 180, abertas=7))  # 4 páginas
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
     resultado, primeira = reserva(fonte, armazem, publicador, tem_tempo=lambda: len(fonte.urls) < 3)  # o tempo acaba
-    assert primeira["faltam"] == [{"dia": ONTEM, "pagina": 2, "total_paginas": 4}] and primeira["sem_avanco"] == []
+    assert em_aberto(primeira) == [(ONTEM, 2, 4, 50)] and primeira["sem_avanco"] == []
     assert primeira["fim"] is False and laco.falha_da_reserva(resultado) is None
     resultado, segunda = reserva(fonte, armazem, publicador)
     assert (segunda["fim"], segunda["faltam"], segunda["dias"][0]["da_pagina"]) == (True, [], 2)
@@ -502,14 +534,14 @@ def test_reserva_guarda_o_que_leu_quando_o_portal_cai_no_meio_e_so_vira_erro_sem
     fonte = FonteQueCai(compras_do_dia("2026-11-12", 230, abertas=230), fora={4})
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
     resultado, primeira = reserva(fonte, armazem, publicador)
-    assert (primeira["dias"][0]["pagina"], primeira["itens"], primeira["sem_avanco"]) == (3, 150, [])
+    assert (em_aberto(primeira), primeira["itens"], primeira["sem_avanco"]) == ([(ONTEM, 4, 5, 150)], 80, [])
     assert "pagina 4" in primeira["dias"][0]["erro"] and laco.falha_da_reserva(resultado) is None
     resultado, segunda = reserva(fonte, armazem, publicador)  # o Portal continua fora: a chamada não anda nada
-    assert (segunda["sem_avanco"], segunda["itens"], segunda["faltam"][0]["pagina"]) == ([ONTEM], 0, 3)
+    assert (segunda["sem_avanco"], segunda["itens"], segunda["faltam"][0]["pagina"]) == ([ONTEM], 0, 4)
     assert "sem avanco" in laco.falha_da_reserva(resultado) and "pagina 4" in laco.falha_da_reserva(resultado)
     fonte.fora.clear()
     resultado, terceira = reserva(fonte, armazem, publicador)
-    assert (terceira["dias"][0]["da_pagina"], terceira["fim"], terceira["itens"]) == (3, True, 80)
+    assert (terceira["fim"], terceira["itens"]) == (True, 150)
     chaves = chaves_dos_eventos(publicador)
     assert len(chaves) == 230 and len(set(chaves)) == 230  # a retomada depois da queda não repetiu evento
 
@@ -519,10 +551,10 @@ def test_reserva_do_relogio_retoma_o_dia_que_ficou_para_tras_antes_de_ontem(tmp_
                        + compras_do_dia("2026-11-12", 60, abertas=2))
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
     _, pedida = reserva(fonte, armazem, publicador, dia="20261111", paginas_max=2)  # o dia 11 para na página 2 de 3
-    assert pedida["faltam"] == [{"dia": "20261111", "pagina": 2, "total_paginas": 3}]
+    assert em_aberto(pedida) == [("20261111", 2, 3, 50)]
     antes = len(fonte.urls)
     resultado, relogio = reserva(fonte, armazem, publicador)
-    assert paginas_pedidas(fonte, antes) == [("20261111", 2), ("20261111", 3), ("20261112", 1), ("20261112", 2)]
+    assert paginas_pedidas(fonte, antes) == [("20261111", 2), ("20261112", 1), ("20261112", 2)]
     assert [d["dia"] for d in relogio["dias"]] == ["20261111", "20261112"] and relogio["fim"] is True
     assert len(publicador.entradas) == 5  # o dia 10, anterior ao primeiro que o estado conhece, não entra sozinho
     assert laco.falha_da_reserva(resultado) is None
@@ -534,11 +566,11 @@ def test_reserva_recusa_dia_fora_da_janela_e_nao_le_junto_com_outra_chamada(tmp_
     for fora in ("20261113", "20261105"):  # hoje ainda não fechou, e o dia 5 saiu da janela de 7 dias
         with pytest.raises(ValueError):
             reserva(fonte, armazem, publicador, dia=fora)
-    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-13T12:40:00"})
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-13T06:10:00"})
     resultado, ocupada = reserva(fonte, armazem, publicador)
-    assert ocupada["ocupada_ate"] == "2026-11-13T12:40:00" and fonte.urls == []
+    assert ocupada["ocupada_ate"] == "2026-11-13T06:10:00" and fonte.urls == []
     assert laco.falha_da_reserva(resultado) is None
-    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-13T12:20:00"})
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-13T05:50:00"})
     _, livre = reserva(fonte, armazem, publicador)  # a vez venceu: a chamada que morreu não segura a seguinte
     assert livre["fim"] is True and "ocupada_ate" not in arm.ler_json(armazem, CHAVE_RESERVA)
 
@@ -546,6 +578,690 @@ def test_reserva_recusa_dia_fora_da_janela_e_nao_le_junto_com_outra_chamada(tmp_
 def test_falha_da_reserva_conta_o_evento_que_o_barramento_recusou():
     resultado = {"modalidades": [{"modalidade": 8, "sem_avanco": [], "falhas": 2, "dias": []}]}
     assert laco.falha_da_reserva(resultado) == "modalidade 8: o barramento recusou 2 eventos"
+
+
+def _chamada_da_reserva(fonte, armazem, publicador, quando: str, hoje: bool = False,
+                        tem_tempo=lambda: True) -> tuple[dict, dict]:
+    """Uma chamada da reserva na hora dada. Com hoje, é a da noite, que lê o próprio dia e não o fecha."""
+    resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_de(fonte), armazem, publicador,
+                                 datetime.fromisoformat(quando), tem_tempo=tem_tempo, registrar=lambda s: None, hoje=hoje)
+    return resultado, resultado["modalidades"][0]
+
+
+def test_reserva_fecha_o_dia_cuja_lista_esvaziou_e_nenhuma_chamada_vira_erro(tmp_path):
+    # O caso de 24/12/2026: o leilão presencial tinha uma compra na lista de 23/12, lida na chamada das 16:20. O órgão a
+    # atualizou de novo às 03:26 do dia seguinte, e ela passou para a lista do dia novo. A de 23/12 ficou vazia, e as 12
+    # chamadas da manhã terminaram com erro. A pergunta dos dois dias juntos começa no dia novo, e isso prova o dia vazio.
+    fonte = FonteFalsa([compra(1)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _, noite = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T22:20:00", hoje=True)
+    assert (noite["itens"], noite["fim"]) == (1, True)
+    fonte.itens = [compra(1, hora="2026-11-14T03:26:07")]
+    resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00")
+    assert laco.falha_da_reserva(resultado) is None
+    assert (manha["fim"], manha["faltam"], manha["dias"][0]["total_paginas"]) == (True, [], 0)
+    antes = len(fonte.urls)
+    _, depois = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:20:00")
+    assert depois["nada_a_fazer"] is True and len(fonte.urls) == antes
+
+
+def test_a_lista_vazia_que_o_portal_nao_prova_so_fecha_o_dia_com_duas_chamadas_separadas_por_horas(tmp_path):
+    # A compra mudou de modalidade e saiu das duas listas: a pergunta dos dois dias juntos também vem vazia.
+    fonte = FonteFalsa([compra(1)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T22:20:00", hoje=True)
+    fonte.itens.clear()
+    for hora in ("06:00", "06:20", "06:40", "07:20", "07:40"):  # uma falha do Portal pode durar várias chamadas seguidas
+        resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, f"2026-11-14T{hora}:00")
+        assert laco.falha_da_reserva(resultado) is None and (manha["fim"], manha["sem_avanco"]) == (False, [])
+        assert manha["faltam"][0]["motivo"].startswith("a lista veio vazia sem prova")
+    resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T08:20:00")
+    assert laco.falha_da_reserva(resultado) is None and manha["fim"] is True
+    assert arm.ler_json(armazem, CHAVE_RESERVA)["fechados"] == {"2026-11-13": "2026-11-14T08:20:00"}
+
+
+def test_a_lista_vazia_que_aguarda_a_segunda_olhada_nao_vira_erro_das_10h(tmp_path):
+    # Numa manhã com o Portal a 27 s por página, como a de 10/12/2026, a primeira olhada nas listas pequenas sai depois das 10h.
+    resultado, manha = _chamada_da_reserva(FonteFalsa([]), arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria(), "2026-11-14T10:40:00")
+    assert laco.falha_da_reserva(resultado) is None and manha["fim"] is False
+    assert manha["faltam"][0]["motivo"].startswith("a lista veio vazia sem prova")
+
+
+def test_chamada_da_noite_que_acha_a_lista_vazia_nao_vira_erro_e_a_da_manha_le_o_que_chegou_depois(tmp_path):
+    # O caso de 23/12/2026: a compra lida às 16:20 mudou de modalidade no mesmo dia e saiu da lista, que veio vazia às
+    # 18:20, às 20:20 e às 22:20. As quatro compras seguintes só apareceram de madrugada.
+    fonte = FonteFalsa([compra(1)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T16:20:00", hoje=True)
+    fonte.itens.clear()
+    for hora in ("18:20:00", "20:20:00", "22:20:00"):
+        resultado, noite = _chamada_da_reserva(fonte, armazem, publicador, f"2026-11-13T{hora}", hoje=True)
+        assert laco.falha_da_reserva(resultado) is None and (noite["fim"], noite["itens"]) == (True, 0)
+    fonte.itens += [compra(n) for n in range(2, 6)]
+    resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00")
+    assert laco.falha_da_reserva(resultado) is None and (manha["itens"], manha["fim"]) == (4, True)
+
+
+def test_lista_que_volta_a_ter_compra_depois_de_vir_vazia_uma_vez_e_lida_antes_de_o_dia_fechar(tmp_path):
+    fonte = FonteFalsa([compra(1)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T22:20:00", hoje=True)
+    guardadas, fonte.itens = fonte.itens, []
+    _, vazia = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00")
+    assert em_aberto(vazia) == [(DIA, 0, 0, 0)] and vazia["fim"] is False
+    fonte.itens = [*guardadas, compra(2)]
+    _, cheia = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:20:00")
+    assert (cheia["itens"], cheia["fim"]) == (1, True)  # só a compra nova, e o dia fecha
+
+
+def test_lista_de_mais_de_uma_pagina_que_volta_vazia_continua_sendo_erro(tmp_path):
+    # Mais de 50 compras atualizadas todas de novo em poucas horas é defeito do Portal, e o alarme tem de contar.
+    fonte = FonteFalsa([compra(n) for n in range(1230)])
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T22:20:00", hoje=True)
+    fonte.itens.clear()
+    fonte.urls.clear()
+    for hora in ("06:00:00", "06:20:00"):
+        resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, f"2026-11-14T{hora}")
+        assert manha["sem_avanco"] == [DIA] and "pagina vazia" in laco.falha_da_reserva(resultado)
+    assert paginas_pedidas(fonte) == [(DIA, 1), (DIA, 1)] * 2  # a página 1 e a pergunta dos dois dias juntos, também vazia
+
+
+@pytest.mark.parametrize("parou_por", ["queda", "tempo"])
+def test_leitura_parada_na_pagina_1_de_uma_lista_maior_nao_fecha_o_dia_com_a_lista_vindo_vazia(tmp_path, parou_por):
+    # A lista tem 120 compras em 3 páginas, e a chamada das 06:00 só leu a página 1. As respostas vazias das 06:20 e das 06:40
+    # são defeito do Portal, porque 50 compras lidas dizem que a lista pode ter mais de uma página.
+    fonte = FonteQueCai([compra(n) for n in range(120)], fora={2, 3} if parou_por == "queda" else set())
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    tem_tempo = (lambda: True) if parou_por == "queda" else (lambda: not fonte.urls)
+    _, primeira = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00", tem_tempo=tem_tempo)
+    assert (primeira["itens"], em_aberto(primeira)) == (50, [(DIA, 3, 3, 70)])
+    fonte.fora.clear()
+    guardadas, fonte.itens = fonte.itens, []
+    for hora in ("06:20:00", "06:40:00"):
+        resultado, vazia = _chamada_da_reserva(fonte, armazem, publicador, f"2026-11-14T{hora}")
+        assert vazia["sem_avanco"] == [DIA] and "pagina vazia" in laco.falha_da_reserva(resultado)
+    fonte.itens = guardadas
+    resultado, cheia = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T07:20:00")
+    assert laco.falha_da_reserva(resultado) is None and (cheia["itens"], cheia["fim"]) == (70, True)
+
+
+@pytest.mark.parametrize("da_noite", [1830, 1850])  # com 1850 a última compra lida fecha a página 16, que fica sem compra nova
+def test_reserva_nao_pula_compra_quando_a_lista_cresce_e_o_ponto_lido_recua_mais_que_o_lote(tmp_path, da_noite):
+    # O caso de 24/12/2026, na dispensa: a noite parou na página 37, com o Portal atrasado, e de manhã a lista tinha 71
+    # páginas. O ponto lido estava na 16, o recuo parou na 28, no teto do lote, e o dia fechou sem as compras das 10:20
+    # às 11:50.
+    def do_dia(de: int, ate: int) -> list[dict]:
+        return [compra(n, hora=f"2026-11-13T{n // 3600:02d}:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(de, ate)]
+
+    fonte = FonteFalsa(do_dia(0, da_noite))
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _, noite = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T22:20:00", hoje=True)
+    assert noite["dias"][0]["pagina"] == 37
+    del fonte.itens[:1050]  # atualizadas de novo depois da meia-noite
+    fonte.itens += do_dia(da_noite, 4600)
+    antes = len(fonte.urls)
+    resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00")
+    lidas = [item["objetoCompra"] for arquivo in sorted((tmp_path / "bruto").rglob("20261114T*.json"))
+             for item in json.loads(arquivo.read_text(encoding="utf-8"))["itens"]]
+    assert sorted(lidas) == sorted(f"objeto {n}" for n in range(da_noite, 4600))  # todas as novas, uma vez cada
+    assert (manha["itens"], manha["dias"][0]["lidas"], manha["fim"]) == (4600 - da_noite, 3550, True)
+    assert laco.falha_da_reserva(resultado) is None
+    # a manhã lê a lista inteira, da última página à primeira, com um pedido por página
+    assert [pagina for _, pagina in paginas_pedidas(fonte, antes)] == [1, *range(71, 1, -1)]
+
+
+# ---------- a lista que muda enquanto é lida, e a resposta vazia no meio dela (24/12/2026) ----------
+
+
+class FonteQueAnda(FonteFalsa):
+    """A lista que muda entre um pedido e outro: mexe roda depois de cada resposta. Uma página em `vazias` vem vazia uma vez."""
+
+    def __init__(self, itens: list[dict], mexe=lambda fonte: None, vazias: set[int] = frozenset()) -> None:
+        super().__init__(itens)
+        self.mexe, self.vazias = mexe, set(vazias)
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        pagina = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["pagina"][0])
+        if pagina in self.vazias:
+            self.vazias.discard(pagina)
+            self.urls.append(url)
+            return 204, b""
+        resposta = super().__call__(url)
+        self.mexe(self)
+        return resposta
+
+
+def _do_bruto(pasta: Path) -> list[dict]:
+    """Os itens de todos os arquivos brutos que a leitura guardou."""
+    return [item for arquivo in pasta.rglob("*_p*.json") for item in json.loads(arquivo.read_text(encoding="utf-8"))["itens"]]
+
+
+def _faltam(fonte: FonteFalsa, lidas: list[dict], campo: str) -> list[str]:
+    """As compras que estão na lista e não foram lidas com a hora de agora."""
+    tem = {(item["numeroControlePNCP"], item[campo]) for item in lidas}
+    return [item["objetoCompra"] for item in fonte.itens if (item["numeroControlePNCP"], item[campo]) not in tem]
+
+
+@pytest.mark.parametrize("rota", ["atualizacao", "publicacao"])
+def test_a_compra_que_sai_da_lista_durante_a_leitura_nao_faz_outra_ser_pulada(rota):
+    # O caso de 23/12/2026, às 20:20: uma compra já lida mudou de hora entre a página 24 e a 25, a primeira da 25 passou para
+    # a 24, e a rotina não a leu. A reserva lê por atualização, e os outros leitores de compra leem por publicação.
+    fonte = FonteQueAnda([compra(n) for n in range(1230)], mexe=lambda f: f.itens.pop(0))
+    lidas, cursor = [], None
+    for _ in range(20):
+        lido = laco.ler_novos(cliente_de(fonte), rota, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA)
+        lidas, cursor = lidas + lido["novos"], lido["cursor"]
+        if lido["fim"]:
+            break
+    assert lido["fim"] and _faltam(fonte, lidas, pncp.CAMPO_HORA[rota]) == []
+
+
+def test_noites_sorteadas_com_a_lista_mudando_durante_a_leitura_nao_deixam_compra_sem_ler(tmp_path):
+    # A mesma simulação que mediu o defeito: em 2.000 noites a leitura página por página deixava 15.175 compras sem ler.
+    def hora(n: int) -> str:
+        return f"2026-11-13T{n // 3600:02d}:{n // 60 % 60:02d}:{n % 60:02d}"
+
+    for noite in range(25):
+        sorteio, armazem = random.Random(noite), arm.ArmazemPasta(tmp_path / str(noite))
+        proxima, de_madrugada = [sorteio.randrange(60, 1500)], [False]
+
+        def mexe(fonte: FonteFalsa) -> None:
+            if fonte.itens and sorteio.random() < 0.6:
+                sai = fonte.itens.pop(sorteio.randrange(len(fonte.itens)))
+                if not de_madrugada[0]:  # no mesmo dia a compra atualizada volta no fim da lista, e depois da meia-noite não volta
+                    fonte.itens.append({**sai, "dataAtualizacaoGlobal": hora(proxima[0])})
+                    proxima[0] += 1
+
+        fonte = FonteQueAnda([compra(n, hora=hora(n)) for n in range(proxima[0])], mexe)
+        for quando in ("16:20", "18:20", "20:20", "22:20"):
+            _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), f"2026-11-13T{quando}:00", hoje=True)
+            chegaram = sorteio.randrange(300)
+            fonte.itens += [compra(n, hora=hora(n)) for n in range(proxima[0], proxima[0] + chegaram)]
+            proxima[0] += chegaram
+        de_madrugada[0] = True
+        fonte.itens = [item for item in fonte.itens if sorteio.random() > 0.5]
+        # com compra saindo da lista em 6 de cada 10 pedidos a conta quase nunca bate de primeira, e a segunda passada explica a falta
+        for quando in ("06:00", "06:20", "06:40"):
+            resultado, manha = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), f"2026-11-14T{quando}:00")
+            assert laco.falha_da_reserva(resultado) is None
+            if manha["fim"]:
+                break
+        lidas = _do_bruto(tmp_path / str(noite))
+        assert manha["fim"], f"noite {noite}"
+        assert _faltam(fonte, lidas, "dataAtualizacaoGlobal") == [], f"noite {noite}"
+
+
+@pytest.mark.parametrize("vazia", [1, 12, 16, 25, 37, 50, 71])  # a primeira, as do recuo, a do ponto guardado, uma do meio e a última
+def test_uma_resposta_vazia_no_meio_da_lista_nao_fecha_o_dia_nem_joga_pagina_fora(tmp_path, vazia):
+    def do_dia(de: int, ate: int) -> list[dict]:
+        return [compra(n, hora=f"2026-11-13T{n // 3600:02d}:{n // 60 % 60:02d}:{n % 60:02d}") for n in range(de, ate)]
+
+    fonte = FonteQueAnda(do_dia(0, 1830))
+    armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
+    _chamada_da_reserva(fonte, armazem, publicador, "2026-11-13T22:20:00", hoje=True)
+    fonte.itens = do_dia(1050, 4600)
+    fonte.vazias = {vazia}
+    resultado, manha = _chamada_da_reserva(fonte, armazem, publicador, "2026-11-14T06:00:00")
+    assert laco.falha_da_reserva(resultado) is None and manha["fim"]
+    lidas = [item for arquivo in (tmp_path / "bruto").rglob("*.json") for item in json.loads(arquivo.read_text(encoding="utf-8"))["itens"]]
+    assert _faltam(fonte, lidas, "dataAtualizacaoGlobal") == []
+
+
+def test_pagina_vazia_no_meio_da_lista_de_contratos_e_queda_do_portal_e_nao_o_fim_do_dia():
+    fonte = FonteQueAnda([compra(n) for n in range(2100)], vazias={3})  # 5 páginas de 500
+    lido = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True)
+    assert (len(lido["novos"]), lido["cursor"]["pagina"], lido["fim"]) == (1000, 2, False) and "vazia no meio" in lido["erro"]
+    resto = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, lido["cursor"], parcial=True)
+    assert (len(resto["novos"]), resto["fim"]) == (1100, True)
+    assert [pagina for _, pagina in paginas_pedidas(fonte)] == [1, 2, 3, 2, 3, 4, 5]  # a de contratos segue página por página
+
+
+def test_leitura_sem_tempo_para_o_pedaco_inteiro_encurta_o_seguinte_e_chega_ao_fim():
+    # Com o Portal lento cabem 5 pedidos por chamada, e o pedaço de 9 páginas nunca caberia.
+    fonte = FonteFalsa([compra(n) for n in range(600)])
+    lidas, cursor, chamadas = [], None, 0
+    while chamadas < 20:
+        limite, chamadas = len(fonte.urls) + 5, chamadas + 1
+        lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, DIA, 8, cursor, paginas_max=laco.LOTE_RESERVA,
+                              tem_tempo=lambda: len(fonte.urls) < limite)
+        lidas, cursor = lidas + lido["novos"], lido["cursor"]
+        if lido["fim"]:
+            break
+    assert lido["fim"] and len(lidas) == 600 and chamadas <= 12
+
+
+# ---------- o dia fecha quando a conta do Portal bate (24/12/2026) ----------
+# Um teste por achado da conferência independente. Em cada caso o dia fechava, sem erro, com compra ou contrato sem ler.
+
+
+class FonteDeDuasCopias(FonteQueAnda):
+    """O Portal que responde ora pela lista de agora, ora por uma cópia de dois pedidos atrás, que ainda tem a compra que saiu."""
+
+    def __init__(self, itens: list[dict], mexe, sorteio: random.Random) -> None:
+        super().__init__(itens, mexe)
+        self.sorteio, self.antes = sorteio, []
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        self.antes.append(self.itens)
+        agora, self.itens = self.itens, list(self.antes[max(0, len(self.antes) - 3)] if self.sorteio.random() < 0.5 else self.itens)
+        resposta = FonteFalsa.__call__(self, url)
+        self.itens = list(agora)
+        self.mexe(self)
+        return resposta
+
+
+class FonteQueRepete(FonteFalsa):
+    """O Portal que abre uma página com a última compra da anterior no lugar da que devia estar ali, e declara o mesmo total."""
+
+    def __init__(self, itens: list[dict], pagina: int, vezes: int = 1) -> None:
+        super().__init__(itens)
+        self.pagina, self.vezes = pagina, vezes
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        codigo, corpo = super().__call__(url)
+        if paginas_pedidas(self, -1)[0][1] != self.pagina or not self.vezes:
+            return codigo, corpo
+        self.vezes -= 1
+        resposta, tamanho = json.loads(corpo), int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["tamanhoPagina"][0])
+        resposta["data"][0] = self.itens[(self.pagina - 1) * tamanho - 1]
+        return codigo, json.dumps(resposta).encode()
+
+
+def _manhas_ate_fechar(fonte, armazem, horas=("06:00", "06:20", "06:40", "07:20", "07:40", "08:20", "08:40", "09:20", "09:40")) -> int:
+    """Chama a reserva nos horários do relógio, na manhã seguinte, até o dia fechar. Devolve quantas chamadas foram."""
+    for numero, hora in enumerate(horas, start=1):
+        resultado, manha = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), f"2026-11-14T{hora}:00")
+        assert laco.falha_da_reserva(resultado) is None
+        if manha["fim"]:
+            return numero
+    raise AssertionError(f"o dia nao fechou: {manha['faltam']}")
+
+
+def test_achado_a4_o_portal_que_responde_por_duas_copias_da_lista_nao_deixa_compra_sem_ler(tmp_path):
+    # Em 24/12/2026, às 13:39, a mesma compra veio no fim da página 24 e no começo da 25, e outra foi pulada na virada da 26.
+    # Enquanto as cópias discordam o total sobe e desce, e o dia fica aberto com o motivo. Quando a lista para, ele fecha.
+    for caso in range(20):
+        sorteio, armazem = random.Random(caso), arm.ArmazemPasta(tmp_path / str(caso))
+        fonte = FonteDeDuasCopias([compra(n) for n in range(1500)],
+                                  lambda f: f.itens.pop(sorteio.randrange(300)) if len(f.urls) < 90 and sorteio.random() < 0.3 else None, sorteio)
+        assert _manhas_ate_fechar(fonte, armazem) <= 5
+        assert _faltam(fonte, _do_bruto(tmp_path / str(caso)), "dataAtualizacaoGlobal") == [], f"caso {caso}"
+
+
+def test_achado_a4_a_compra_que_a_chamada_da_noite_pulou_e_lida_na_manha_seguinte(tmp_path):
+    # Durante a leitura da noite entra compra no meio da lista, e a que passa para uma página já lida escapa daquela chamada.
+    chegam = iter(range(2000, 2015))
+    fonte = FonteQueAnda([compra(n) for n in range(0, 2 * 650, 2)],
+                         lambda f: f.itens.insert(100, {**compra(1), "numeroControlePNCP": f"{next(chegam, 1):014d}-1-000009/2026"})
+                         if len(f.itens) < 665 else None)
+    armazem = arm.ArmazemPasta(tmp_path)
+    _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-13T22:20:00", hoje=True)
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") != []
+    assert _manhas_ate_fechar(fonte, armazem) == 1
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+@pytest.mark.parametrize("da_noite", [0, 200])  # o leilão com 3 compras e o ponto sem nenhuma, e o dia cheio que a noite não leu
+def test_achado_a5_uma_resposta_vazia_por_engano_nao_fecha_o_dia_que_a_noite_nao_leu(tmp_path, da_noite):
+    fonte = FonteQueAnda([compra(n) for n in range(da_noite or 3)], vazias={1})
+    assert _manhas_ate_fechar(fonte, arm.ArmazemPasta(tmp_path)) == 1  # a pergunta dos dois dias mostra a compra, e a página é pedida de novo
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+def test_achado_a6_a_lista_vazia_em_duas_chamadas_seguidas_nao_fecha_o_dia_que_tem_compra_nova(tmp_path):
+    # A noite leu 10 compras, e 12 chegaram de madrugada. A lista do dia vem vazia nas duas primeiras chamadas, por engano.
+    class FonteQueFalha(FonteFalsa):
+        falha = False
+
+        def __call__(self, url: str) -> tuple[int, bytes]:
+            consulta = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            if self.falha and consulta["dataInicial"] == consulta["dataFinal"]:
+                self.urls.append(url)
+                return 204, b""
+            return super().__call__(url)
+
+    fonte, armazem = FonteQueFalha([compra(n) for n in range(10)]), arm.ArmazemPasta(tmp_path)
+    _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-13T22:20:00", hoje=True)
+    fonte.itens += [compra(n) for n in range(10, 22)]
+    fonte.falha = True
+    chamadas = [_chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), f"2026-11-14T{hora}:00") for hora in ("06:00", "06:20")]
+    assert [manha["fim"] for _, manha in chamadas] == [False, False], "o dia fechou com as 12 sem ler"
+    assert all("vazia, e o dia tem compra" in laco.falha_da_reserva(resultado) for resultado, _ in chamadas)
+    fonte.falha = False
+    assert _manhas_ate_fechar(fonte, armazem, horas=("06:40",)) == 1
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+def test_a_conta_acusa_a_compra_que_nao_veio_e_a_passada_seguinte_a_le(tmp_path):
+    # O caso do pregão de 21/12/2026: 3.780 compras lidas de 3.795, o dia fechado sem erro, e 14 delas ainda na lista em 24/12.
+    fonte, armazem = FonteQueRepete([compra(n) for n in range(230)], pagina=3), arm.ArmazemPasta(tmp_path)
+    _, primeira = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T06:00:00")
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == ["objeto 100"]
+    assert primeira["fim"] is False, "o dia fechou com a compra sem ler"
+    assert (primeira["faltam"][0]["faltam"], primeira["faltam"][0]["motivo"]) == (1, "a conta nao bateu com o total do Portal")
+    assert _manhas_ate_fechar(fonte, armazem, horas=("06:20",)) == 1
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+def test_a_compra_que_entra_na_segunda_leitura_nao_fica_sem_ler(tmp_path):
+    def mexe(fonte: FonteFalsa) -> None:
+        fonte.pedidos = getattr(fonte, "pedidos", 0) + 1
+        if fonte.pedidos == 7:  # na leitura das 06:00 sai uma compra que ela ainda não leu
+            fonte.itens.pop(60)
+        if fonte.segunda == 7:  # na das 06:20 entra uma, na parte que ela já leu
+            fonte.itens.insert(775, {**fonte.itens[775], "numeroControlePNCP": "9001-1-000001/2026", "objetoCompra": "ENTROU"})
+        fonte.segunda += fonte.segunda > 0
+
+    fonte, armazem = FonteQueAnda([compra(n) for n in range(1000)], mexe), arm.ArmazemPasta(tmp_path)
+    fonte.segunda = 0
+    assert not _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T06:00:00")[1]["fim"]
+    fonte.segunda = 1
+    _manhas_ate_fechar(fonte, armazem, horas=("06:20", "06:40", "07:20"))
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+
+
+# O que a lista faz em cada leitura da manhã: a compra entra, sai, sai e volta ao lugar, entra e sai, ou nada disso.
+MOVIMENTOS = ("nada", "sobe", "desce", "volta", "sobe_e_desce")
+
+
+@pytest.mark.parametrize("semente", range(4))
+def test_a_regra_e_uma_so_em_toda_leitura_e_nenhuma_fecha_o_dia_com_compra_sem_ler(tmp_path, semente):
+    # Um sorteio só, com a lista mudando em qualquer das quatro primeiras leituras. Os três primeiros casos têm o lugar fixo: a compra
+    # sai da parte que falta ler e entra na que já foi lida. A que entra é contada como se fosse uma que saiu, e o dia fechava sem
+    # ela na segunda leitura ou, quando a segunda sobe e desce sem trazer compra nova, na terceira.
+    fixos = [("desce", "sobe_e_desce", "sobe", "nada"), ("desce", "volta", "sobe", "volta"), ("desce", "sobe", "sobe", "sobe")]
+    for caso in range(40):
+        sorteio, armazem = random.Random(9000 * semente + caso), arm.ArmazemPasta(tmp_path / str(caso))
+        plano = fixos[caso] if caso < len(fixos) else [sorteio.choice(MOVIMENTOS) for _ in range(4)]
+        paginas = 20 if caso < len(fixos) else sorteio.choice([5, 12, 20])
+        # depois de quais pedidos de cada leitura a lista muda
+        vezes = [(5, 8) if caso < len(fixos) else sorted(sorteio.sample(range(2, paginas), 2)) for _ in plano]
+        estado = {"leitura": 0, "comeco": 0, "saiu": None, "entrou": None}
+
+        def mexe(fonte: FonteFalsa) -> None:
+            if estado["leitura"] > 4 or len(fonte.urls) - estado["comeco"] not in vezes[estado["leitura"] - 1]:
+                return
+            primeira = len(fonte.urls) - estado["comeco"] == vezes[estado["leitura"] - 1][0]
+            movimento = plano[estado["leitura"] - 1]
+            lugar = sorteio.randrange(len(fonte.itens)) if caso >= len(fixos) else 900 if movimento.startswith("sobe") else 60
+            if movimento == "desce" or (movimento == "volta" and primeira):
+                estado["saiu"] = (lugar, fonte.itens.pop(lugar))
+            elif movimento == "volta":
+                fonte.itens.insert(*estado["saiu"])
+            elif movimento == "sobe" or (movimento == "sobe_e_desce" and primeira):
+                estado["entrou"] = {**fonte.itens[lugar], "numeroControlePNCP": f"{9000 + len(fonte.urls)}-1-000001/2026",
+                                    "objetoCompra": f"entrou no pedido {len(fonte.urls)}"}
+                fonte.itens.insert(lugar, estado["entrou"])
+            elif movimento == "sobe_e_desce":
+                fonte.itens.remove(estado["entrou"])
+
+        fonte = FonteQueAnda([compra(n) for n in range(50 * paginas)], mexe)
+        for hora in ("06:00", "06:20", "06:40", "07:20", "07:40", "08:20", "08:40"):
+            estado.update(leitura=estado["leitura"] + 1, comeco=len(fonte.urls))
+            _, manha = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), f"2026-11-14T{hora}:00")
+            if manha["fim"]:
+                break
+        assert manha["fim"], (caso, plano)
+        assert _faltam(fonte, _do_bruto(tmp_path / str(caso)), "dataAtualizacaoGlobal") == [], (caso, plano)
+
+
+class FonteDeTotalErrado(FonteFalsa):
+    """O Portal que, na primeira resposta de cada lista, entrega a página 1 cheia e declara um total menor que o de verdade."""
+
+    def __init__(self, itens: list[dict], total: int) -> None:
+        super().__init__(itens)
+        self.total, self.errou = total, False
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        codigo, corpo = super().__call__(url)
+        if self.errou or not corpo:
+            return codigo, corpo
+        self.errou = True
+        return codigo, json.dumps({**json.loads(corpo), "totalRegistros": self.total, "totalPaginas": min(1, self.total)}).encode()
+
+
+@pytest.mark.parametrize("total", [50, 0])
+def test_a_pagina_1_cheia_que_diz_ser_a_unica_nao_fecha_o_dia_com_o_resto_sem_ler(tmp_path, total):
+    fonte = FonteDeTotalErrado([compra(n) for n in range(1000)], total)
+    assert _manhas_ate_fechar(fonte, arm.ArmazemPasta(tmp_path)) <= 2
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+    # e a lista que tem mesmo 50 compras fecha na primeira chamada, com a página 2 vazia de prova
+    certa = FonteFalsa([compra(n) for n in range(50)])
+    assert _manhas_ate_fechar(certa, arm.ArmazemPasta(tmp_path / "certa")) == 1 and paginas_pedidas(certa) == [(DIA, 1), (DIA, 2)]
+
+
+def test_a_ultima_pagina_cheia_so_fecha_a_leitura_dos_outros_leitores_com_a_seguinte_vazia():
+    hoje = date(2026, 11, 20)
+    fonte = FonteDeTotalErrado([compra(n) for n in range(2100)], 500)  # 5 páginas de 500, e a primeira resposta diz que é 1
+    lido = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True, fecha=hoje)
+    assert lido["fim"] and len(lido["novos"]) == 2100
+    assert lido["faltam"] == 1  # o total subiu no meio, então quem chama não fecha o dia com esta leitura
+    certa = FonteFalsa([compra(n) for n in range(1000)])
+    lido = laco.ler_novos(cliente_de(certa), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True, fecha=hoje)
+    assert (lido["fim"], lido["faltam"], [pagina for _, pagina in paginas_pedidas(certa)]) == (True, 0, [1, 2, 3])
+
+
+def test_sem_tempo_para_os_pedidos_a_mais_a_passada_para_e_a_chamada_seguinte_continua(tmp_path):
+    # Depois da página vazia a passada pedia a mesma página e a 1 sem olhar o relógio, e a chamada passava dos 900 s dela.
+    fonte, armazem = FonteQueAnda([compra(n) for n in range(230)], vazias={4}), arm.ArmazemPasta(tmp_path)
+    _, manha = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T06:00:00", tem_tempo=lambda: len(fonte.urls) < 3)
+    assert [pagina for _, pagina in paginas_pedidas(fonte)] == [1, 5, 4] and em_aberto(manha) == [(DIA, 4, 5, 150)]
+    assert _manhas_ate_fechar(fonte, armazem, horas=("06:20",)) == 1
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+    vazia, outro = FonteFalsa([]), arm.ArmazemPasta(tmp_path / "vazia")  # nem a pergunta da lista vazia sai sem tempo
+    _, manha = _chamada_da_reserva(vazia, outro, evento.PublicadorMemoria(), "2026-11-14T06:00:00", tem_tempo=lambda: not vazia.urls)
+    assert len(vazia.urls) == 1 and manha["faltam"][0]["motivo"] == "a leitura parou pelo tempo"
+
+
+def test_o_dia_fechado_sem_conta_que_sai_da_janela_sem_ser_relido_e_erro(tmp_path):
+    # As dispensas de 18/12/2026 saem da janela em 26/12. Quem sai sem a conta fechar não é lido de novo, e alguém precisa saber.
+    armazem = arm.ArmazemPasta(tmp_path)
+    antigo = {"cursores": {}, "fechados": {f"2026-11-{n:02d}": "2026-11-13T06:01:00" for n in range(6, 13)},
+              "contas": {f"2026-11-{n:02d}": {"passadas": 1, "faltam": 0} for n in range(9, 13)}}
+    arm.gravar_json(armazem, CHAVE_RESERVA, antigo)
+    fonte = FonteQueCai([compra(n, hora=f"2026-11-{d:02d}T08:00:{n % 60:02d}") for d in (7, 8, 13, 14) for n in range(d, d + 3)], fora=set())
+
+    def chamada(quando: str, tem_tempo=lambda: True) -> tuple[str | None, list[dict]]:
+        resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_de(fonte), armazem, evento.PublicadorMemoria(),
+                                     datetime.fromisoformat(quando), tem_tempo=tem_tempo, registrar=lambda s: None)
+        return laco.falha_da_reserva(resultado), [d for m in resultado["modalidades"] for d in m["faltam"]]
+
+    def so_ontem(antes: int):
+        return lambda: len(fonte.urls) - antes < 1
+
+    falha, faltam = chamada("2026-11-14T06:00:00", so_ontem(0))
+    assert falha == "modalidade 8: saiu da janela sem a conta fechar: 2026-11-06"  # a janela vai de 07 a 13
+    assert [(d["dia"], d["espera"]) for d in faltam] == [("20261107", False), ("20261108", True)]
+    assert chamada("2026-11-14T06:20:00", lambda: False)[0] is None  # avisa uma vez, e antes das 10h ninguém é cobrado
+    # no último dia da janela ele é cobrado, enquanto ainda dá para ler
+    assert "o dia 20261107 segue aberto na modalidade 8: a versao anterior fechou este dia sem contar" in chamada(
+        "2026-11-14T10:20:00", lambda: False)[0]
+    assert chamada("2026-11-14T10:40:00") == (None, [])
+    assert set(arm.ler_json(armazem, CHAVE_RESERVA)["contas"]) >= {"2026-11-07", "2026-11-08", "2026-11-13"}
+
+
+@pytest.mark.parametrize("hoje", ["2026-12-26", "2026-12-28"])  # sábado e segunda
+def test_a_pergunta_da_compra_de_hoje_que_cai_nao_passa_por_portal_sem_compra(tmp_path, hoje):
+    ontem = (date.fromisoformat(hoje) - timedelta(days=1)).isoformat()
+
+    class FonteQueCaiHoje(FonteFalsa):
+        def __call__(self, url: str) -> tuple[int, bytes]:
+            if f"dataInicial={hoje.replace('-', '')}" in url:
+                self.urls.append(url)
+                return 503, b""
+            return super().__call__(url)
+
+    resultado, manha = _manha_com_portal_atrasado(FonteQueCaiHoje(compras_do_dia(ontem, 60)), arm.ArmazemPasta(tmp_path), f"{hoje}T10:20:00")
+    assert manha["fim"] is False and "a pergunta sobre a compra de hoje caiu: PNCP atualizacao" in laco.falha_da_reserva(resultado)
+
+
+def test_sem_tempo_para_a_segunda_pergunta_a_leitura_nao_fecha_nem_pula_nada():
+    # A página de contratos leva até 119 s, e o pedido a mais (a prova da lista vazia, a página anterior relida) só sai com tempo.
+    hoje = date(2026, 11, 20)
+    vazia = laco.ler_novos(cliente_de(FonteFalsa([])), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True, fecha=hoje, tem_tempo=lambda: False)
+    assert (vazia["fim"], vazia["novos"], vazia["paginas"]) == (False, [], 1)
+    fonte = FonteQueAnda([compra(n) for n in range(2100)], lambda f: f.itens.pop(3) if len(f.urls) == 2 else None)
+    lido = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True, fecha=hoje, tem_tempo=lambda: len(fonte.urls) < 3)
+    assert (lido["cursor"]["pagina"], len(lido["novos"]), lido["fim"]) == (2, 1000, False)
+    resto = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, lido["cursor"], parcial=True, fecha=hoje)
+    assert resto["fim"] and resto["faltam"] == 0 and _faltam(fonte, lido["novos"] + resto["novos"], "dataPublicacaoPncp") == []
+
+
+def test_das_10h_em_diante_o_dia_aberto_e_erro_com_a_falta_e_o_motivo_e_o_que_sai_da_janela_tambem(tmp_path):
+    fonte, armazem = FonteQueRepete([compra(n) for n in range(230)], pagina=3, vezes=99), arm.ArmazemPasta(tmp_path)
+
+    def chamada(quando: str) -> str | None:
+        return laco.falha_da_reserva(_chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), quando)[0])
+
+    assert chamada("2026-11-14T06:00:00") is None and chamada("2026-11-14T09:40:00") is None
+    for hora in ("10:20", "11:40"):
+        assert chamada(f"2026-11-14T{hora}:00") == ("o dia 20261113 segue aberto na modalidade 8, com 1 compras sem ler: "
+                                                   "a conta nao bateu com o total do Portal")
+    assert chamada("2026-11-20T06:00:00") is None  # o último dia da janela
+    assert "saiu da janela sem a conta fechar: 2026-11-13" in chamada("2026-11-21T06:00:00")
+    assert chamada("2026-11-22T06:00:00") is None  # a chamada que larga o dia avisa uma vez
+
+
+def test_o_dia_que_a_versao_anterior_fechou_sem_contar_volta_sozinho_depois_dos_dias_abertos(tmp_path):
+    # O pregão de 21/12/2026 fechou em 22/12 com 14 compras sem ler. O estado antigo só tem a hora em que cada dia fechou.
+    dias = {f"2026-11-{n}": compras_do_dia(f"2026-11-{n}", 120) for n in (11, 12, 13)}
+    fonte, armazem = FonteFalsa([item for lista in dias.values() for item in lista]), arm.ArmazemPasta(tmp_path)
+    for modalidade in (8, 6):
+        arm.gravar_json(armazem, arm.chave_reserva("atualizacao", modalidade), {
+            "cursores": {}, "fechados": {"2026-11-11": "2026-11-12T06:01:00", "2026-11-12": "2026-11-13T06:01:00"}})
+    cfg, linhas = laco.Config(paginas_max=250, modalidades=(8, 6)), []
+
+    def chamada(quando: str, tem_tempo=lambda: True) -> dict:
+        return laco.reconciliar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), datetime.fromisoformat(quando),
+                                tem_tempo=tem_tempo, registrar=linhas.append)
+
+    primeira = chamada("2026-11-14T06:00:00", tem_tempo=lambda: len(fonte.urls) < 8)  # o tempo acaba no meio do dia 11
+    lidos = [(m["modalidade"], d["dia"], d["fim"]) for m in primeira["modalidades"] for d in m["dias"]]
+    # ontem primeiro, nas duas listas, e depois o mais velho, que sai da janela antes
+    assert lidos == [(8, "20261113", True), (6, "20261113", True), (8, "20261111", False)]
+    esperam = [(m["modalidade"], d["dia"]) for m in primeira["modalidades"] for d in m["faltam"] if d["motivo"].startswith("a versao anterior")]
+    assert esperam == [(8, "20261112"), (6, "20261111"), (6, "20261112")]  # os que não couberam ficam na lista do que falta
+    segunda = chamada("2026-11-14T06:20:00")
+    assert laco.falha_da_reserva(primeira) is None and laco.falha_da_reserva(segunda) is None
+    assert _faltam(fonte, _do_bruto(tmp_path), "dataAtualizacaoGlobal") == []
+    for modalidade in (8, 6):
+        guardado = arm.ler_json(armazem, arm.chave_reserva("atualizacao", modalidade))
+        assert set(guardado["fechados"]) == set(guardado["contas"]) == set(dias)
+        assert all(conta["faltam"] == 0 and conta["no_portal"] == 120 for conta in guardado["contas"].values())
+    antes = len(fonte.urls)
+    assert all(m["nada_a_fazer"] for m in chamada("2026-11-14T06:40:00")["modalidades"]) and len(fonte.urls) == antes
+
+
+def test_o_dia_antigo_no_meio_da_primeira_passada_nao_vira_erro_das_10h_e_o_que_termina_com_falta_vira(tmp_path):
+    fonte, armazem = FonteQueRepete(compras_do_dia("2026-11-12", 230), pagina=3, vezes=99), arm.ArmazemPasta(tmp_path)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {"2026-11-12": "2026-11-13T06:01:00",
+                                                                        "2026-11-13": "2026-11-14T06:01:00"}})
+    guardado = arm.ler_json(armazem, CHAVE_RESERVA)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {**guardado, "contas": {"2026-11-13": {"passadas": 1, "faltam": 0}}})
+    resultado, _ = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T10:20:00",
+                                       tem_tempo=lambda: len(fonte.urls) < 3)
+    assert laco.falha_da_reserva(resultado) is None
+    assert [d["motivo"] for m in resultado["modalidades"] for d in m["faltam"]] == ["a passada parou na pagina 3 de 5"]
+    resultado, _ = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T10:40:00")
+    assert "o dia 20261112 segue aberto na modalidade 8, com 1 compras sem ler" in laco.falha_da_reserva(resultado)
+
+
+def test_o_dia_fechado_sem_conta_pedido_a_mao_e_lido_de_novo(tmp_path):
+    fonte, armazem = FonteFalsa(compras_do_dia("2026-11-12", 120)), arm.ArmazemPasta(tmp_path)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {"2026-11-12": "2026-11-13T06:01:00"}})
+    _, pedida = reserva(fonte, armazem, evento.PublicadorMemoria(), dia=ONTEM)
+    assert (pedida["itens"], pedida["fim"]) == (120, True)
+    assert reserva(fonte, armazem, evento.PublicadorMemoria(), dia=ONTEM)[1]["nada_a_fazer"] is True
+
+
+def test_a_chamada_que_acha_outra_lendo_nao_sai_certa_das_10h_em_diante_com_o_dia_aberto(tmp_path):
+    fonte, armazem = FonteFalsa([compra(n) for n in range(3)]), arm.ArmazemPasta(tmp_path)
+    arm.gravar_json(armazem, CHAVE_RESERVA, {"cursores": {}, "fechados": {}, "ocupada_ate": "2026-11-14T10:35:00"})
+    resultado, ocupada = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-14T10:21:00")
+    assert fonte.urls == [] and ocupada["fim"] is False
+    assert laco.falha_da_reserva(resultado) == "o dia 20261113 segue aberto na modalidade 8: outra chamada ainda estava lendo"
+
+
+@pytest.mark.parametrize("fecha", [True, False])
+def test_o_programa_das_12h10_diz_certo_so_quando_o_dia_fechou(tmp_path, fecha):
+    """A conferência dos programas agendados (contato/agendados.py) acredita no estado que cada chamada grava. A manhã inteira
+    roda aqui, e a que não fecha o dia tem de sair como falha. O programa veio em outro pacote, e sem ele o teste não roda."""
+    agendados = pytest.importorskip("contato.agendados")
+    fuso, nome = agendados.db.FUSO, "carga-mapa-reserva-pncp"
+    fonte, armazem = FonteQueRepete(compras_do_dia("2026-12-26", 230), pagina=3, vezes=1 if fecha else 999), arm.ArmazemPasta(tmp_path)
+    rodadas = []
+    for hora in ("06:00", *(f"{h:02d}:{m}" for h in range(6, 12) for m in (20, 40))):
+        resultado, _ = _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), f"2026-12-27T{hora}:00")
+        rodadas.append(agendados.Rodada(inicio=datetime.fromisoformat(f"2026-12-27T{hora}:20").replace(tzinfo=fuso), programa=nome,
+                                        estado="falhou" if laco.falha_da_reserva(resultado) else "ok"))
+    relogio = {"nome": nome, "ligado": True, "funcao": nome, "evento": {}, "horario": "cron(20/20 6-11 * * ? *)",
+               "fuso": "America/Sao_Paulo", "descricao": ""}
+    agora = datetime(2026, 12, 27, 12, 10, tzinfo=fuso)
+    veredito = agendados.julgar(relogio, rodadas, agendados.Relogio(nasceu=datetime(2026, 1, 1, tzinfo=fuso), ligado=True), agora)
+    assert veredito.situacao == ("certo" if fecha else "falhou")
+
+
+def test_achado_a7_o_contrato_excluido_durante_a_leitura_nao_faz_outro_ser_pulado():
+    def exclui(fonte: FonteFalsa) -> None:
+        if len(fonte.urls) == 2:
+            fonte.itens.pop(3)  # um contrato já lido sai da lista, e o primeiro da página 3 passa para a 2
+
+    fonte = FonteQueAnda([compra(n) for n in range(2100)], exclui)
+    lido = laco.ler_novos(cliente_de(fonte), pncp.ROTA_CONTRATOS, DIA, 0, None, parcial=True)
+    assert lido["fim"] and _faltam(fonte, lido["novos"], "dataPublicacaoPncp") == []
+    assert [pagina for _, pagina in paginas_pedidas(fonte)] == [1, 2, 3, 2, 4, 5]  # o total caiu, e a página 2 é relida
+
+
+# ---------- o dia só fecha quando o Portal já passou dele (24/12/2026) ----------
+
+
+def _manha_com_portal_atrasado(fonte, armazem, quando: str) -> tuple[dict, dict]:
+    """A chamada da manhã como a nuvem faz: a reserva pergunta ao Portal se ele já mostra compra do dia dela."""
+    agora, cliente = datetime.fromisoformat(quando), cliente_de(fonte)
+    resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente, armazem, evento.PublicadorMemoria(), agora,
+                                 registrar=lambda s: None, mostra_hoje=laco.portal_mostra_hoje(cliente, agora))
+    return resultado, resultado["modalidades"][0]
+
+
+@pytest.mark.parametrize("da_noite, chegam", [(range(120), range(120, 300)), (range(1), range(80, 84))])
+def test_o_dia_espera_aberto_e_sem_erro_ate_o_portal_mostrar_compra_de_hoje(tmp_path, da_noite, chegam):
+    # Em 23/12/2026, às 22:20, o Portal só mostrava as atualizações até as 10:20. Se ele amanhecer atrasado, o dia lido até o
+    # fim da lista ainda não está inteiro. O segundo caso é o da lista de uma compra que esvaziou.
+    fonte, armazem = FonteFalsa([compra(n) for n in da_noite]), arm.ArmazemPasta(tmp_path)
+    _chamada_da_reserva(fonte, armazem, evento.PublicadorMemoria(), "2026-11-13T22:20:00", hoje=True)
+    if len(da_noite) == 1:
+        fonte.itens.clear()
+    for hora in ("06:00", "06:20", "06:40"):
+        resultado, manha = _manha_com_portal_atrasado(fonte, armazem, f"2026-11-14T{hora}:00")
+        assert laco.falha_da_reserva(resultado) is None and manha["fim"] is False and manha["sem_avanco"] == []
+    fonte.itens += [compra(n) for n in chegam] + [compra(9000, hora="2026-11-14T00:00:05")]
+    antes = len(fonte.urls)
+    resultado, manha = _manha_com_portal_atrasado(fonte, armazem, "2026-11-14T07:20:00")
+    assert laco.falha_da_reserva(resultado) is None and (manha["itens"], manha["fim"]) == (len(chegam), True)
+    assert [dia for dia, _ in paginas_pedidas(fonte, antes)].count("20261114") == 1  # um pedido a mais por chamada
+    antes = len(fonte.urls)
+    _, depois = _manha_com_portal_atrasado(fonte, armazem, "2026-11-14T07:40:00")
+    assert depois["nada_a_fazer"] is True and len(fonte.urls) == antes  # sem dia aberto, nem esse pedido sai
+
+
+@pytest.mark.parametrize("hoje, cobra", [("2026-12-25", False), ("2026-12-27", False), ("2026-12-28", True)])  # Natal, domingo e segunda
+def test_sem_compra_de_hoje_ate_as_10h_o_dia_util_vira_erro_e_o_feriado_e_o_fim_de_semana_nao(tmp_path, hoje, cobra):
+    ontem = (date.fromisoformat(hoje) - timedelta(days=1)).isoformat()
+    fonte, armazem = FonteFalsa(compras_do_dia(ontem, 120)), arm.ArmazemPasta(tmp_path)
+    resultado, manha = _manha_com_portal_atrasado(fonte, armazem, f"{hoje}T10:20:00")
+    assert (manha["fim"], manha["itens"], manha["faltam"][0]["motivo"]) == (False, 120, "o Portal ainda nao mostrou compra atualizada hoje")
+    assert bool(laco.falha_da_reserva(resultado)) is cobra
+    fonte.itens += compras_do_dia(hoje, 1)
+    resultado, manha = _manha_com_portal_atrasado(fonte, armazem, f"{hoje}T10:40:00")
+    assert manha["fim"] is True and laco.falha_da_reserva(resultado) is None
+
+
+def test_a_queda_do_portal_na_pergunta_do_dia_deixa_o_dia_aberto_e_a_entrada_da_nuvem_faz_a_pergunta(tmp_path):
+    fonte = FonteFalsa([compra(n) for n in range(3)], falhas=[400])  # a pergunta é o primeiro pedido da chamada
+    resultado, manha = _manha_com_portal_atrasado(fonte, arm.ArmazemPasta(tmp_path), "2026-11-14T06:00:00")
+    assert (manha["itens"], manha["fim"]) == (3, False) and laco.falha_da_reserva(resultado) is None
+    assert "mostra_hoje=portal_mostra_hoje(cliente, agora)" in inspect.getsource(laco.handler_reconciliacao)
 
 
 def test_terraform_chama_a_reserva_em_mais_horarios_pelo_relogio():
@@ -1190,8 +1906,8 @@ def test_ler_novos_com_parcial_devolve_o_que_leu_antes_da_queda_e_sem_avanco_o_e
     with pytest.raises(pncp.FonteFora):  # sem parcial, a queda na página 4 joga fora as páginas 1 a 3
         laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, None)
     lido = laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, None, parcial=True)
-    assert (len(lido["novos"]), lido["cursor"]["pagina"], lido["fim"], lido["paginas"]) == (150, 3, False, 3)
-    assert "pagina 4" in lido["erro"]
+    assert (len(lido["novos"]), lido["cursor"]["pagina"], lido["fim"]) == (150, 3, False)
+    assert "pagina 4" in lido["erro"] and lido["paginas"] == 5  # a 1, a 5, e o pedaço abaixo da que caiu: a 3, a 2 e a 1
     with pytest.raises(pncp.FonteFora):  # do cursor em diante a leitura não anda, e o erro sobe
         laco.ler_novos(cliente_de(fonte), laco.ROTA_RESERVA, ONTEM, 8, lido["cursor"], parcial=True)
     fonte.fora.clear()
@@ -1204,12 +1920,12 @@ def test_reserva_guarda_as_paginas_lidas_quando_o_portal_cai_no_meio_do_lote(tmp
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
     pausas, linhas = [], []
     resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_que_volta(fonte, pausas, volta_na=99), armazem,
-                                 publicador, AGORA, None, registrar=linhas.append)
+                                 publicador, MANHA, None, registrar=linhas.append)
     resumo = resultado["modalidades"][0]
     dia = resumo["dias"][0]
-    # as páginas 1 a 4 do lote de 10 viraram evento e cursor, em vez de se perderem com a queda na página 5
-    assert (dia["pagina"], dia["itens"], dia["eventos"], dia["fim"]) == (4, 200, 200, False)
-    assert arm.ler_json(armazem, CHAVE_RESERVA)["cursores"]["2026-11-12"]["pagina"] == 4
+    # as páginas 1 e 9 a 6 do lote de 10 viraram evento e ponto guardado, em vez de se perderem com a queda na página 5
+    assert (dia["pagina"], dia["itens"], dia["eventos"], dia["fim"]) == (5, 230, 230, False)
+    assert arm.ler_json(armazem, CHAVE_RESERVA)["passadas"]["2026-11-12"]["proxima"] == 5
     assert "pagina 5" in dia["erro"] and "pagina 5" in json.loads(linhas[0])["erro"]
     # a página 5 ganhou 2 tentativas a mais, e a rodada que andou não termina como erro
     assert (pausas, dia["novas_tentativas"]) == ([laco.PAUSA_TENTATIVA_S] * 2, 2)
@@ -1217,7 +1933,7 @@ def test_reserva_guarda_as_paginas_lidas_quando_o_portal_cai_no_meio_do_lote(tmp
 
     fonte.fora.clear()
     resultado, segunda = reserva(fonte, armazem, publicador)
-    assert (segunda["dias"][0]["da_pagina"], segunda["fim"], segunda["itens"]) == (4, True, 230)
+    assert (segunda["dias"][0]["da_pagina"], segunda["fim"], segunda["itens"]) == (5, True, 200)
     chaves = chaves_dos_eventos(publicador)
     assert len(chaves) == 430 and len(set(chaves)) == 430  # o lote parcial e a retomada não repetiram evento
 
@@ -1227,7 +1943,7 @@ def test_reserva_tenta_de_novo_a_pagina_que_falhou_e_fecha_o_dia_na_mesma_chamad
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
     pausas = []
     resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_que_volta(fonte, pausas, volta_na=1), armazem,
-                                 publicador, AGORA, None, registrar=lambda s: None)
+                                 publicador, MANHA, None, registrar=lambda s: None)
     resumo = resultado["modalidades"][0]
     dia = resumo["dias"][0]
     assert (dia["fim"], dia["itens"], dia["erro"], resumo["faltam"]) == (True, 430, None, [])
@@ -1241,7 +1957,7 @@ def test_reserva_que_nao_anda_nenhuma_pagina_so_vira_erro_depois_das_duas_tentat
     armazem, publicador = arm.ArmazemPasta(tmp_path), evento.PublicadorMemoria()
     pausas = []
     resultado = laco.reconciliar(laco.Config(paginas_max=250), cliente_que_volta(fonte, pausas, volta_na=99), armazem,
-                                 publicador, AGORA, None, registrar=lambda s: None)
+                                 publicador, MANHA, None, registrar=lambda s: None)
     resumo = resultado["modalidades"][0]
     assert pausas == [laco.PAUSA_TENTATIVA_S] * laco.TENTATIVAS_A_MAIS == [20.0, 20.0]
     assert (resumo["sem_avanco"], resumo["itens"], publicador.entradas) == ([ONTEM], 0, [])

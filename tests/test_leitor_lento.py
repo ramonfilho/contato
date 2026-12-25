@@ -21,7 +21,7 @@ from carga_mapa import leitor_lento as lento  # noqa: E402
 from carga_mapa import publicacao as leitor  # noqa: E402
 from contato import classificacao_do_contrato as classificacao  # noqa: E402
 from contato import db  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa  # noqa: E402
+from tests.test_carga_mapa import FonteFalsa, FonteQueAnda  # noqa: E402
 from tests.test_contratos_pncp import contrato  # noqa: E402
 from tests.test_duvidas_da_classificacao import CHAVES, HORA, _linha, con, linha_do_modelo, pedir_ao_banco  # noqa: E402, F401
 
@@ -124,8 +124,11 @@ def test_le_um_dia_por_vez_pelo_caminho_dos_contratos_guarda_onde_parou_e_se_des
     assert (segunda["contratos_gravados"], segunda["dias_lidos"], segunda["dias_que_faltam"]) == (200, 1, 2)
     assert estado_de(armazem)["proximo"] == DIA_2 and estado_de(armazem)["cursor"] is None
 
-    terceira, cliente = rodar(fonte, armazem, banco, duas_paginas)  # o dia vazio e o dia de 10 contratos
-    assert (terceira["dias_lidos"], terceira["contratos_gravados"], cliente.pedidos) == (2, 10, 2)
+    vazio, cliente = rodar(fonte, armazem, banco, duas_paginas)  # o dia vazio custa 2 pedidos: a lista dele e a prova
+    assert (vazio["dias_lidos"], vazio["contratos_gravados"], cliente.pedidos) == (1, 0, 2)
+
+    terceira, cliente = rodar(fonte, armazem, banco, duas_paginas)  # o dia de 10 contratos
+    assert (terceira["dias_lidos"], terceira["contratos_gravados"], cliente.pedidos) == (1, 10, 1)
     assert terceira["dias_que_faltam"] == 0 and terceira["terminou"] is True
     assert terceira["contratos_gravados_no_total"] == 1210 and terceira["dias_abaixo_do_total_do_portal"] == 0
 
@@ -236,6 +239,40 @@ def test_o_banco_que_recusa_a_gravacao_vira_erro_da_rodada(tmp_path):
 
 # ---------- o robô: a identificação e a pausa ----------
 
+def _fora_do_banco(fonte: FonteFalsa, banco: BancoDoTeste) -> list[str]:
+    return [i["numeroControlePNCP"] for i in fonte.itens if ("pncp", i["numeroControlePNCP"]) not in banco.publicacoes]
+
+
+def test_achado_a5_uma_resposta_vazia_por_engano_nao_pula_o_dia_dos_contratos_antigos(tmp_path):
+    armazem, banco, fonte = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), FonteQueAnda(tres_dias(), vazias={1})
+    periodo_curto(armazem)
+    primeira, _ = rodar(fonte, armazem, banco)
+    assert primeira["dias_lidos"] == 0 and "vazia" in primeira["parou_por"]
+    segunda, _ = rodar(fonte, armazem, banco)
+    assert segunda["terminou"] is True and _fora_do_banco(fonte, banco) == []
+
+
+def test_achado_a5_o_mes_inteiro_vazio_e_falha_do_portal_e_o_leitor_nao_passa_do_dia(tmp_path):
+    armazem, banco, fonte = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste(), FonteFalsa([])
+    periodo_curto(armazem)
+    for _ in range(3):
+        resumo, cliente = rodar(fonte, armazem, banco)
+        assert (resumo["dias_lidos"], cliente.pedidos) == (0, 2) and "nos 30 dias seguintes" in resumo["parou_por"]
+    assert banco.leituras == {}
+
+
+@pytest.mark.parametrize("depois_da_pagina", [1, 2])  # o contrato 900, da página 2, sai antes ou depois de ser lido
+def test_achado_a7_o_contrato_antigo_excluido_durante_a_leitura_nao_deixa_outro_fora_do_banco(tmp_path, depois_da_pagina):
+    fonte = FonteQueAnda([contrato(n, DIA_1) for n in range(2100)],
+                         lambda f: f.itens.pop(900) if len(f.itens) == 2100 and len(f.urls) == depois_da_pagina else None)
+    armazem, banco = arm.ArmazemPasta(str(tmp_path)), BancoDoTeste()
+    periodo_curto(armazem, ate=DIA_1)
+    resumo, _ = rodar(fonte, armazem, banco)
+    assert len(fonte.itens) == 2099 and _fora_do_banco(fonte, banco) == []
+    # quando o excluído nunca foi lido a conta do dia não bate de primeira, e o dia é relido uma vez do começo
+    assert resumo["terminou"] is True and resumo["dias_abaixo_do_total_do_portal"] == 0
+
+
 def test_o_robo_usa_o_pedido_identificado_do_leitor_e_espera_5_segundos_entre_um_pedido_e_o_seguinte(tmp_path):
     assert lento.ClienteLento()._buscar is pncp.buscar_contratos  # o mesmo pedido, com o User-Agent do leitor
     assert "User-Agent" in inspect.getsource(pncp.buscar_http) and pncp.USER_AGENT.startswith("carga-mapa/")
@@ -243,7 +280,7 @@ def test_o_robo_usa_o_pedido_identificado_do_leitor_e_espera_5_segundos_entre_um
     armazem, dormidas = arm.ArmazemPasta(str(tmp_path)), []
     periodo_curto(armazem)
     _, cliente = rodar(FonteFalsa(tres_dias()), armazem, BancoDoTeste(), dormidas=dormidas)
-    assert cliente.pedidos == 5 and len(dormidas) == 4 and all(4.9 < pausa <= 5.0 for pausa in dormidas)
+    assert cliente.pedidos == 6 and len(dormidas) == 5 and all(4.9 < pausa <= 5.0 for pausa in dormidas)
 
 
 # ---------- a vez do Portal ----------
@@ -356,7 +393,7 @@ def test_a_rodada_nao_pede_com_outro_leitor_pedindo_nem_na_hora_parada(tmp_path)
     # 5- a linha "rodando" de mais de 3 horas é de uma leitura que morreu, e não segura
     banco.rodando = ["2026-12-14T10:00:00-03:00"]
     resumo, cliente = tenta()
-    assert cliente.pedidos == 5 and resumo["terminou"] is True and resumo["esperas_pela_vez"] == 0
+    assert cliente.pedidos == 6 and resumo["terminou"] is True and resumo["esperas_pela_vez"] == 0
     assert len(banco.consultas) >= 5  # a pergunta é feita antes de cada pedido
 
 
