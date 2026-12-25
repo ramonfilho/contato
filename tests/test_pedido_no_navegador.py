@@ -169,13 +169,14 @@ def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con
 
 
 def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_caracteres(tela_do_pedido, con):  # noqa: F811
-    """Todos os códigos do Unicode, pelas duas expressões que estão no tela.js e pelas do servidor. Depois, a marca colada, com clique de verdade."""
+    """Todos os códigos do Unicode, pelas duas expressões que o tela.js monta com as listas da página e pelas do servidor. Depois, a marca colada, com clique de verdade."""
     t = tela_do_pedido
     codigo = (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8")
-    for nome, do_servidor in (("INVISIVEIS", tela.INVISIVEIS), ("ESPACOS", tela.ESPACOS)):
-        js, marcas = re.search(rf"var {nome} = (/.+/)g(u?);", codigo).groups()
-        da_pagina = set(t.pg.evaluate(f"""() => {{ const r = {js}{marcas}, a = []; for (let i = 0; i < 0x110000; i++)
-            if ((i < 0xD800 || i > 0xDFFF) && r.test(String.fromCodePoint(i))) a.push(i); return a; }}"""))
+    monta = re.search(r"var expressao = (function .+?\n  \});", codigo, re.S)[1]
+    for atributo, do_servidor in (("data-somem", tela.INVISIVEIS), ("data-viram-espaco", tela.ESPACOS)):
+        da_pagina = set(t.pg.evaluate(f"""() => {{ const lista = document.querySelector('script[src*="tela.js"]').getAttribute('{atributo}');
+            const r = ({monta})(lista, ''), a = []; for (let i = 0; i < 0x110000; i++) {{ r.lastIndex = 0;
+            if ((i < 0xD800 || i > 0xDFFF) && r.test(String.fromCodePoint(i))) a.push(i); }} return a; }}"""))
         assert da_pagina == {i for i in range(0x110000) if do_servidor.fullmatch(chr(i))} and da_pagina
     for n, (letra, texto) in enumerate([("t", "\ufeffbola futsal"), ("t", "bola\ufefffutsal"), ("b", "bola futsal\ufeff"), ("b", "bola\x85futsal")], 1):
         if letra == "b":

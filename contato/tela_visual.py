@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from contato import tela_exemplo as ex
+from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
 
 VERSAO_ESTATICA = "1"
 # A regra do e-mail é a de acesso_do_piloto.PADRAO_EMAIL, e tests/test_campos_limpos.py exige que as duas sejam iguais. Ela é escrita aqui porque a
@@ -120,7 +121,7 @@ def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> st
             f'<link rel="stylesheet" href="{estatico(base, "govbr.css")}">\n'
             f'<link rel="stylesheet" href="{estatico(base, "tema-bring.css")}">\n'
             f'<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n'
-            f'<script src="{estatico(base, "tela.js")}" defer></script>\n</head>\n')
+            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n</head>\n')
 
 
 def com_rotulos(corpo: str) -> str:

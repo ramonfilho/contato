@@ -68,6 +68,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
+from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
 from contato import toque
 from contato.porta_do_cpf import para_o_log
 
@@ -91,12 +92,9 @@ TAMANHO_MAXIMO_DO_CORPO = 4096
 # três textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
-# não aparece some, e o que vale por espaço (controle, quebra de linha, U+00A0, U+FEFF) vira um espaço só, fora das pontas. As duas classes são as mesmas
-# em INVISIVEIS e ESPACOS do tela.js, porque a página e o servidor comparam o texto do pedido.
-INVISIVEIS = re.compile("[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
-                        "\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\U000110bd\U000110cd\U00013430-\U0001345f\U0001bca0-\U0001bcaf"
-                        "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
-ESPACOS = re.compile("[\\s\\x00-\\x1f\\x7f-\\x9f\ufeff]+")
+# não aparece some, e o que vale por espaço (controle, quebra de linha, U+00A0, U+FEFF) vira um espaço só, fora das pontas. A lista dos dois está em
+# contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
+INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
@@ -336,7 +334,7 @@ def _cookie_do_pedido(evento: dict) -> str | None:
 
 
 def limpo(texto: str) -> str:
-    return ESPACOS.sub(" ", INVISIVEIS.sub("", texto)).strip()
+    return ESPACOS.sub(" ", INVISIVEIS.sub("", texto)).strip(" ")
 
 
 def _campos(bruto: str) -> dict[str, str]:

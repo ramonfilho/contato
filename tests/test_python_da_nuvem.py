@@ -91,4 +91,8 @@ def test_a_nuvem_inteira_e_a_ci_rodam_a_mesma_versao_do_python():
     da_nuvem = set().union(*versoes.values())
     assert len(da_nuvem) == 1, {onde: v for onde, v in versoes.items() if v}
     ci = (RAIZ / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert f'python: "{da_nuvem.pop()}"' in ci
+    assert f'python: ["3.11", "{da_nuvem.pop()}"]' in ci  # a suíte inteira roda no Python do Mac e no da nuvem
+    assert "continue-on-error" not in ci
+    # a proteção da linha principal exige este nome, e ele só fica verde com as duas versões verdes
+    ultimo = ci[ci.index("\n  as-duas-versoes:"):]
+    assert "name: pytest (Python 3.11, cobertura mínima 60%)" in ultimo and "needs: test\n    if: always()" in ultimo and 'needs.test.result }}" = "success"' in ultimo
