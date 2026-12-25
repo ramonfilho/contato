@@ -64,7 +64,14 @@ def test_o_gabarito_tem_a_conta_conferida_em_25_12_2026():
     assert [chegam["prefeitura", tipo] for tipo in regra.PRINCIPAIS] == [481, 484, 85]
     assert [chegam["outros órgãos", tipo] for tipo in regra.PRINCIPAIS] == [40, 42, 13]
     assert [chegam["fechado", tipo] for tipo in regra.PRINCIPAIS] == [53, 55, 21]
-    assert Counter(d.grupo for d in programa.gabarito() if d.situacao) == {"prefeitura": 9, "outros órgãos": 2, "fechado": 2}
+    assert [chegam["fechado de 25/12", tipo] for tipo in regra.PRINCIPAIS] == [58, 56, 29]
+    assert Counter(d.grupo for d in programa.gabarito() if d.situacao) == {"prefeitura": 9, "outros órgãos": 2, "fechado": 2, "fechado de 25/12": 2}
+
+
+def test_o_grupo_fechado_de_25_12_nao_tem_orgao_de_nenhum_outro_grupo():
+    """O número dele só diz quanto a regra acerta em documento novo porque nenhum órgão dele ajudou a escrevê-la."""
+    orgaos = {novo: {linha["compra"].split("-")[0] for linha in LINHAS if (linha["grupo"] == "fechado de 25/12") is novo} for novo in (True, False)}
+    assert not orgaos[True].intersection(orgaos[False]) and len({linha["compra"] for linha in LINHAS if linha["grupo"] == "fechado de 25/12"}) == 80
 
 
 def test_o_dado_nao_tem_texto_de_documento_nem_cpf():

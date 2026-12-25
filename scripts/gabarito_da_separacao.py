@@ -5,12 +5,12 @@ O que consome: um banco com a base (a cópia do Mac ou outra, só para leitura) 
 - gabarito.tsv: uma linha por edital, termo de referência ou estudo técnico que existe no arquivo de uma compra, com os lugares em que a parte pode começar (comecos_aceitos: um só,
   menos quando há uma capa só com o título) e em que ela pode acabar (fins_aceitos: o fim do corpo e o fim de cada anexo do próprio documento). O lugar é exato. "33" é a página 33 inteira, e "33+739" é o meio dela, depois das primeiras 739
   letras, sem contar espaço. A parte que acaba noutro lugar está errada, mesmo que a página seja a certa. A linha com situacao diz por que o documento, que existe no arquivo, não pode
-  chegar ao redator. O documento que não existe em arquivo nenhum da
-  compra tem uma linha que diz isso. O grupo diz de onde a compra veio: "prefeitura" e "outros órgãos" estão na base, e "ajuste" e "fechado" são compras de outros órgãos sorteadas no
-  portal nacional em 24/12/2026, que não estão na base (o texto delas se baixa do portal pela chave e pelo número do arquivo).
-  O grupo de ajuste ajudou a escrever a regra. O fechado foi medido uma vez só, em 25/12/2026, com a regra pronta e o gabarito dele já escrito: chegaram certos 116 dos 129
-  documentos (46 de 53 editais, 51 de 55 termos e 19 de 21 estudos), e nenhum dos 2 que não podem chegar. A regra que estava no ar acertava 70. Agora ele está visto: a próxima
-  mudança da regra pede outro grupo fechado para dizer quanto ela acerta em documento novo.
+  chegar ao redator. O documento que não existe em arquivo nenhum da compra tem uma linha que diz isso. O grupo diz de onde a compra veio: "prefeitura" e "outros órgãos" estão na base,
+  e "ajuste", "fechado" e "fechado de 25/12" são compras de outros órgãos sorteadas no portal nacional, que não estão na base (o texto delas se baixa do portal pela chave e pelo número
+  do arquivo). Os dois primeiros ajudaram a escrever a regra e não dizem quanto ela acerta em documento novo.
+  O "fechado de 25/12" diz. São 80 compras de órgãos que nenhum outro grupo tem, sorteadas com a regra pronta, com o gabarito escrito antes da medida, e medidas uma vez só: chegaram
+  certos 118 dos 143 documentos (49 de 58 editais, 44 de 56 termos e 25 de 29 estudos), nenhum dos 2 que não podem chegar, e 15 partes chegaram com a página errada ou com o nome errado.
+  Agora ele também está visto: a próxima mudança da regra pede outro grupo fechado.
 - outros_documentos.tsv: onde estão as minutas de contrato, as atas, os anexos e os outros papéis dos mesmos arquivos, por uma leitura só, sem conferência a olho. Só servem para `aprende`.
 Como o gabarito foi feito, em 24/12/2026: um modelo leu o retrato de cada arquivo, página por página, e outro pedido leu o índice dos títulos de seção, os dois sem as regras do programa. Onde
 os dois e o programa diziam o mesmo, entrou a resposta deles. Onde divergiam, a página foi lida a olho.
