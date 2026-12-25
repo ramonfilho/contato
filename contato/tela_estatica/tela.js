@@ -26,6 +26,27 @@
     });
   }
 
+  // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
+  var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
+  var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
+  var limpo = function (texto) { return texto.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); };
+
+  // E-mail: a página confere a regra do servidor (data-email) antes de enviar, e quem esqueceu o @ não perde a senha digitada. Confere o texto já
+  // limpo, e por isso a marca invisível colada junto passa.
+  todos('input[data-email]').forEach(function (email) {
+    var regra = new RegExp(email.getAttribute('data-email'));
+    var solta = function () { email.setCustomValidity(''); };
+    email.addEventListener('input', solta);
+    email.addEventListener('change', solta);
+    email.form.addEventListener('submit', function (e) {
+      if (regra.test(limpo(email.value).toLowerCase())) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      email.setCustomValidity(email.getAttribute('data-email-aviso'));
+      email.reportValidity();
+    }, true);
+  });
+
   // Carregando: ao filtrar, ordenar ou trocar de página, a tabela vira linhas-esqueleto até a nova página chegar.
   var area = $('#area');
   function carregando() { if (area) area.setAttribute('aria-busy', 'true'); }
@@ -59,12 +80,9 @@
   // o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a pessoa confere o item e clica de novo.
   var pedido = $('form[data-pedido]');
   if (pedido) {
-    // a mesma limpeza de `limpo`, em contato/tela_do_piloto.py: o invisível some, e o que vale por espaço vira um espaço só
-    var INVISIVEIS = /[\u00ad\u034f\u0600-\u0605\u061c\u06dd\u070f\u0890\u0891\u08e2\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{110bd}\u{110cd}\u{13430}-\u{1345f}\u{1bca0}-\u{1bcaf}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
-    var ESPACOS = /[\s\x00-\x1f\x7f-\x9f]+/g;
     var fila = [], correndo = 0, voltando = 0, querAbrir = false, liberado = 0, esperada = null, estado = $('[data-estado]', pedido);
     var campo = function (linha, letra) { return $('[name="' + letra + '_' + linha.getAttribute('data-linha') + '"]', linha); };
-    var procurado = function (linha) { var limpo = function (letra) { return campo(linha, letra).value.replace(INVISIVEIS, '').replace(ESPACOS, ' ').trim(); }; return limpo('b') || limpo('t'); };
+    var procurado = function (linha) { return limpo(campo(linha, 'b').value) || limpo(campo(linha, 't').value); };
     var dizer = function (linha, atributo) {      // a frase leva o número da linha para quem ouve a tela
       return '<p class="ajuda"><span class="sr-only">Linha ' + linha.getAttribute('data-linha') + ': </span>' + pedido.getAttribute(atributo) + '</p>';
     };

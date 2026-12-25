@@ -1043,6 +1043,8 @@ Uma linha por PR, a mais nova em cima, com a data, o que mudou e os arquivos.
   compra atualizada de novo passa para a lista do dia novo, e a de 22/12 foi de 105 para 86 páginas entre a noite e a manhã.
   Com a página guardada vazia, a leitura pede a página 1, que diz o total, e pula para a última (testes em
   `tests/test_carga_mapa.py`).
+- 24/12/2026 (escrito, ainda não publicado): o processo guarda quem o abriu (`processo.aberto_por`, preenchido pelo banco), e `dado_de_teste.apagar` apaga o processo aberto por usuário de teste com tudo o que pende dele. O aberto por usuário de verdade nunca sai (migração `0051`, `tests/test_dado_de_teste.py`).
+- 24/12/2026 (escrito, ainda não publicado): na entrada e no cadastro de usuário, a página confere o e-mail pela regra do servidor antes de enviar (`REGRA_DO_EMAIL` em `tela_visual.py`, `tela.js`), e quem esquece o @ não perde a senha digitada (`tests/test_pedido_no_navegador.py`).
 - 24/12/2026 (escrito, ainda não publicado): a releitura diária (a reserva, `_reconciliar_dia` e `ler_novos` em `carga_mapa/laco.py`) tem dois
   consertos. (1) A lista de uma página que esvaziou deixa de ser erro. Em 23 e 24/12 ela derrubou 15 chamadas, 3 da noite e 12 da manhã,
   por causa de uma compra que mudou de modalidade e de outra que o órgão atualiza toda madrugada. (2) O recuo até o ponto já lido não para

@@ -1,4 +1,4 @@
-"""O caminho que apaga só dado gravado como teste no banco do piloto (migração 0037, Decisão 84 de 22/12/2026).
+"""O caminho que apaga só dado gravado como teste no banco do piloto (migrações 0037 e 0051, Decisão 84 de 22/12/2026).
 Tudo passa pela função do banco com o usuário restrito, como na nuvem, e o dado real tem de ficar igual."""
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from contato import acesso_do_piloto as acesso
 from contato import db, documentos_da_compra
 from contato.lambdas import compras_banco, compras_migracao
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401
+from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_processo_da_compra import gravar_compra
 
 SENHA = "senha-de-teste-123"
@@ -129,3 +130,111 @@ def test_a_gravacao_da_compra_de_teste_so_aceita_chave_de_teste_e_o_apagar_a_lev
     apagou = certo("dado_de_teste.apagar")
     assert apagou["compra_publicada_do_orgao"] >= 1
     assert con.execute("SELECT count(*) FROM texto_do_documento_da_compra WHERE chave_compra LIKE 'TESTE-%'").fetchone()[0] == 0
+
+
+COMPRA_REAL = "18715508000131-1-000001/2026"
+PENDEM = ("movimento_do_processo", "compra_publicada_do_processo", "item_do_pedido", "escolha_da_compra_parecida")
+
+
+def mexer(quem, processo, tabela):
+    """O usuário deixa uma linha dele na tabela que pende do processo."""
+    if tabela == "movimento_do_processo":
+        certo("processo.avancar", usuario_id=quem, processo_id=processo, para_etapa="conferencia")
+    elif tabela == "compra_publicada_do_processo":
+        certo("processo.ligar_compra", usuario_id=quem, processo_id=processo, chave_compra=COMPRA_REAL)
+    else:
+        certo("compras_para_escolher.escolher", usuario_id=quem, processo_id=processo, tipo="edital", origem="sem_modelo", mostradas=[], texto_buscado="papel")
+
+
+def pedir(con, quem, texto="papel"):
+    """Um pedido de verdade, pela operação da tela: a referência sai PED-, e ele nasce com dois itens."""
+    if con.execute("SELECT count(*) FROM item_do_catalogo_federal").fetchone()[0] == 0:
+        semear_catalogo(con)
+    return certo("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[
+        {"tipo": "material", "codigo": 1001, "quantidade": n, "texto": f"{texto} {n}"} for n in (1, 2)])
+
+
+def tudo(con):
+    """Cada linha das tabelas que a limpeza alcança."""
+    return {t: sorted(repr(tuple(l)) for l in con.execute(f"SELECT * FROM {t}").fetchall()) for t in ("usuario", "processo", *PENDEM, "compra_publicada_do_orgao")}
+
+
+def test_o_pedido_aberto_por_usuario_de_teste_sai_com_tudo_e_o_de_verdade_fica(banco):
+    con, _, _ = banco
+    real, teste = entrar("central@prefeitura.example"), entrar("central@teste.invalid")
+    fica = pedir(con, real)
+    for t in ("movimento_do_processo", "compra_publicada_do_processo", "escolha_da_compra_parecida"):
+        mexer(real, fica["id"], t)
+    antes = {t: [l for l in linhas if "@teste.invalid" not in l and "TESTE-" not in l] for t, linhas in tudo(con).items()}
+    sai = pedir(con, teste)
+    assert sai["referencia"].startswith("PED-")
+    for t in ("movimento_do_processo", "compra_publicada_do_processo", "escolha_da_compra_parecida"):
+        mexer(teste, sai["id"], t)
+    apagou = certo("dado_de_teste.apagar")
+    assert (apagou["processo"], apagou["item_do_pedido"], apagou["usuario"]) == (1, 2, 2) and all(apagou[t] == 1 for t in PENDEM if t != "item_do_pedido")
+    assert tudo(con) == antes
+
+
+@pytest.mark.parametrize("tabela", [t for t in PENDEM if t != "item_do_pedido"])
+def test_usuario_de_teste_em_processo_de_verdade_para_a_limpeza_e_ela_diz_qual_e(banco, tabela):
+    con, _, _ = banco
+    real, teste = entrar("central@prefeitura.example"), entrar("central@teste.invalid")
+    de_verdade, de_teste = pedir(con, real), pedir(con, teste, "caneta")
+    mexer(teste, de_verdade["id"], tabela)
+    antes = tudo(con)
+    r = chamar("dado_de_teste.apagar")
+    assert r["ok"] is False and "nada foi apagado" in r["erro"] and f"{de_verdade['referencia']} ({tabela})" in r["erro"], r
+    assert de_teste["referencia"] not in r["erro"] and tudo(con) == antes
+
+
+def test_usuario_de_verdade_em_processo_aberto_por_teste_nao_segura_a_limpeza(banco):
+    con, _, _ = banco
+    real, teste = entrar("central@prefeitura.example"), entrar("central@teste.invalid")
+    processo = pedir(con, teste)["id"]
+    for t in ("movimento_do_processo", "compra_publicada_do_processo", "escolha_da_compra_parecida"):
+        mexer(real, processo, t)
+    assert certo("dado_de_teste.apagar")["processo"] == 1
+    assert con.execute("SELECT count(*) FROM processo").fetchone()[0] == 0 and entrar("central@prefeitura.example") == real
+
+
+def test_o_processo_de_quem_e_de_verdade_fica_mesmo_com_referencia_de_teste(banco):
+    con, _, _ = banco
+    real, teste = entrar("central@prefeitura.example"), entrar("central@teste.invalid")
+    p = certo("processo.abrir", usuario_id=real, sistema=SISTEMA, secretaria="saude", referencia="TESTE-MATERIAL", titulo="material de teste escolar")["id"]
+    assert certo("dado_de_teste.apagar")["processo"] == 0 and con.execute("SELECT count(*) FROM processo").fetchone()[0] == 1
+    acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="T", papel="central", senha_clara=SENHA)
+    assert entrar("central@teste.invalid") != teste
+    mexer(entrar("central@teste.invalid"), p, "movimento_do_processo")
+    assert "TESTE-MATERIAL (movimento_do_processo)" in chamar("dado_de_teste.apagar")["erro"]
+
+
+def test_o_processo_de_antes_da_0051_so_sai_com_a_referencia_de_teste(banco):
+    con, _, _ = banco
+    teste = entrar("central@teste.invalid")
+    velho, antigo = pedir(con, teste), certo("processo.abrir", usuario_id=teste, sistema=SISTEMA, secretaria="saude", referencia="TESTE-2", titulo="t")["id"]
+    con.execute("UPDATE processo SET aberto_por = NULL")                               # como os que já estavam no banco
+    apagou = certo("dado_de_teste.apagar")
+    assert apagou["processo"] == 1 and [l["id"] for l in con.execute("SELECT id FROM processo").fetchall()] == [velho["id"]] and antigo != velho["id"]
+
+
+def test_o_banco_grava_quem_abriu_e_ninguem_diz_que_foi_outro(banco):
+    con, _, _ = banco
+    real, teste = entrar("central@prefeitura.example"), entrar("central@teste.invalid")
+    pedir(con, real), pedir(con, teste, "caneta")
+    certo("processo.abrir_pela_tela", usuario_id=real, sistema=SISTEMA, secretaria="saude", referencia="2026/9", titulo="t")
+    assert [l["aberto_por"] for l in con.execute("SELECT aberto_por FROM processo ORDER BY id").fetchall()] == [real, teste, real]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with acesso.acao_do_usuario(con, teste) as a:
+            a.execute("INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, criado_em, aberto_por) "
+                      "SELECT sistema_id, secretaria_id, 'X', 'X', criado_em, %s FROM processo LIMIT 1", (real,))
+
+
+def test_tabela_nova_que_aponta_para_processo_ja_nasce_na_limpeza(banco):
+    con, _, _ = banco
+    real, teste = entrar("central@prefeitura.example"), entrar("central@teste.invalid")
+    con.execute("CREATE TABLE anexo_novo (processo_id INTEGER NOT NULL REFERENCES processo (id), quem INTEGER NOT NULL REFERENCES usuario (id))")
+    p_real, p_teste = pedir(con, real), pedir(con, teste, "caneta")
+    con.execute("INSERT INTO anexo_novo VALUES (%s, %s), (%s, %s)", (p_teste["id"], teste, p_real["id"], teste))
+    assert f"{p_real['referencia']} (anexo_novo)" in chamar("dado_de_teste.apagar")["erro"]
+    con.execute("UPDATE anexo_novo SET quem = %s WHERE processo_id = %s", (real, p_real["id"]))
+    assert certo("dado_de_teste.apagar")["anexo_novo"] == 1 and con.execute("SELECT processo_id FROM anexo_novo").fetchone()[0] == p_real["id"]
