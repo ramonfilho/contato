@@ -448,7 +448,7 @@ def test_a_copia_noturna_ganhou_tempo_e_o_leitor_das_compras_perdeu_os_relogios(
     politica = copia.split('data "aws_iam_policy_document" "compras_copia"')[1].split('resource "aws_iam_role" "compras_copia"')[0]
     # e na do modelo aberto da busca por sentido (22/12/2026, Decisão 118)
     assert "[local.arn_compras_sentido]" in politica
-    assert politica.count('"lambda:InvokeFunction"') == 3 and "lambda:*" not in politica
+    assert politica.count('"lambda:InvokeFunction"') == 4 and "lambda:*" not in politica      # a quarta é o toque das 5 cópias (24/12/2026)
 
 
 def test_a_reserva_diaria_recebe_no_terraform_a_funcao_do_banco_e_as_chaves_que_ligam_a_gravacao():

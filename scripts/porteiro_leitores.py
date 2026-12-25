@@ -55,10 +55,10 @@ from etiqueta_fontes import ENTRADAS  # noqa: E402
 
 PREFIXO_DOS_RELOGIOS = "carga-mapa"
 # Os quatro toques do piloto de compras (compras_toque.tf e compras_edital_de_fora.tf, rate de 5 minutos) que o porteiro não conta como leitura. A lista é
-# explícita e fechada: cada nome responde {"toque": ...} antes de abrir o banco ou gravar (e_toque em contato/tela_do_piloto.py e
-# em contato/lambdas/compras_banco.py), e a janela de 60 a 350 s da troca do código sempre pegava um deles, o que fez a
-# publicação do PR 240 desistir depois de 904 s em 21/12/2026. O terceiro, desde 23/12/2026, chama a função da cópia noturna só para acordar as
-# cópias do modelo (contato/copias_do_sentido.py), que também não abre banco. Sem ele aqui, a cópia noturna pareceria rodar de 5 em 5 minutos.
+# explícita e fechada: nenhum deles lê fonte nem grava (e_toque em contato/toque.py), e a janela de 60 a 350 s da troca do código sempre pegava um deles,
+# o que fez a publicação do PR 240 desistir depois de 904 s em 21/12/2026. O terceiro, desde 23/12/2026, chama a função da cópia noturna só para acordar as
+# cópias das funções que o servidor espera (contato/copias_do_sentido.py). Desde 24/12/2026 esse toque também lê as compras do banco do piloto, por alguns
+# centésimos de segundo e sem gravar, como a página faz a cada pedido. Sem ele aqui, a cópia noturna pareceria rodar de 5 em 5 minutos.
 # O quarto toca a função das 3 compras de outros órgãos: ela só lê o arquivo da busca no depósito e responde (handler em
 # contato/entrega_do_edital_de_fora.py), sem abrir banco, sem chamar o Portal e sem gravar. Ele nasceu no PR 314 fora desta lista, e segurava em todo
 # instante a PR que muda o banco e a imagem das fontes, porque o trecho protegido (350 s) é mais comprido que o ritmo dele (Decisão 208, 23/12/2026).

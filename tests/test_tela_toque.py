@@ -1,9 +1,15 @@
-"""O toque do agendador (carga_mapa/terraform/compras_toque.tf) mantém as duas funções acordadas sem tocar no banco nem no login."""
+"""O toque do agendador (carga_mapa/terraform/compras_toque.tf) mantém as duas funções acordadas sem tocar no banco nem no login. O que segura a cópia
+(contato/toque.py, mandado por contato/copias_do_sentido.py) também a deixa pronta. O do banco, com o Postgres, está em tests/test_conexao_da_funcao.py."""
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from contato import nuvem, tela_do_piloto as tela
+from contato import entrega_do_edital_de_fora as de_fora
+from contato import juiz_da_base_de_leitura as juiz
+from contato import nuvem, tela_do_piloto as tela, toque
 from contato.lambdas import compras_banco as banco
 
 TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
@@ -31,7 +37,7 @@ def test_toque_da_tela_responde_sem_configuracao_sem_repasse_e_sem_banco(monkeyp
     None,
 ])
 def test_evento_forjado_nao_e_toque_da_tela(evento):
-    assert tela.e_toque(evento) is False
+    assert toque.e_toque(evento, tela.TOQUE) is False
 
 
 def test_toque_do_banco_nao_abre_o_banco(monkeypatch):
@@ -45,7 +51,60 @@ def test_toque_do_banco_nao_abre_o_banco(monkeypatch):
 
 @pytest.mark.parametrize("evento", [{"op": "toque", "x": 1}, {"op": "outra"}, {}, None, "toque"])
 def test_evento_forjado_nao_e_toque_do_banco(evento):
-    assert banco.e_toque(evento) is False
+    assert toque.e_toque(evento, banco.TOQUE) is False
+
+
+@pytest.mark.parametrize("segura", [100, 0, -1, 2001, "100", None])
+def test_o_toque_segura_a_copia_so_pelo_tempo_combinado(segura):
+    inicio = time.monotonic()
+    r = toque.segurar({"toque": "x", "segura_ms": segura}, lambda: {"a": 1})
+    assert (time.monotonic() - inicio >= 0.1) == (segura == 100) and r["copia"] == toque.COPIA and r["a"] == 1 and r["toque"] == "ok"
+
+
+def test_a_copia_ocupada_se_aprontando_nao_espera_mais_nada():
+    inicio = time.monotonic()
+    r = toque.segurar({"segura_ms": 100}, lambda: time.sleep(0.12) or {})
+    assert time.monotonic() - inicio < 0.2 and r["ms_para_aprontar"] >= 120
+
+
+def test_o_toque_que_segura_deixa_a_pagina_pronta(monkeypatch):
+    """A chave do modelo é lida uma vez, e a página das compras parecidas e a dos fornecedores já estão importadas. Nada de banco nem de sessão."""
+    lidas = []
+    monkeypatch.setattr(juiz, "_chave", {})
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/contato/teste/chave")
+    monkeypatch.setattr(nuvem, "ler_parametro", lambda nome, decifrar=False: lidas.append(nome) or "chave-de-teste")
+    monkeypatch.setattr(nuvem, "invocar", lambda *a, **k: pytest.fail("o toque chamou a nuvem"))
+    respostas = [tela.handler({"toque": "compras", "segura_ms": 1}) for _ in range(2)]
+    assert lidas == ["/contato/teste/chave"] and {r["copia"] for r in respostas} == {toque.COPIA} and "chave-de-teste" not in str(respostas)
+    novo = subprocess.run([sys.executable, "-c", "import sys; from contato import tela_do_piloto as t; t.handler({'toque': 'compras', 'segura_ms': 1}); "
+                           "print(all(m in sys.modules for m in ('contato.tela_compras_parecidas', 'contato.fornecedores_na_tela', 'contato.vetor_de_sentido')))"],
+                          capture_output=True, text=True, cwd=TF.parent.parent, check=True)
+    assert novo.stdout.strip() == "True"
+
+
+def test_a_chave_que_nao_foi_lida_nao_derruba_o_toque(monkeypatch, capsys):
+    monkeypatch.setattr(juiz, "_chave", {})
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/contato/teste/chave")
+
+    def cai(nome, decifrar=False):
+        raise nuvem.NuvemErro("parametro nao lido")
+    monkeypatch.setattr(nuvem, "ler_parametro", cai)
+    r = tela.handler({"toque": "compras", "segura_ms": 1})
+    assert r["copia"] == toque.COPIA and r["sem_chave"] is True and "parametro nao lido" in capsys.readouterr().err
+
+
+def test_o_toque_dos_outros_orgaos_abre_o_indice_e_diz_o_nome_da_copia(monkeypatch):
+    abertos = []
+    monkeypatch.setattr(de_fora, "BUSCA_PADRAO", de_fora.busca_no_arquivo)
+    monkeypatch.setattr(de_fora, "_indice_do_arquivo", lambda: abertos.append(1))
+    r = de_fora.handler({"toque": "edital_de_fora", "segura_ms": 1})
+    assert abertos == [1] and r["toque"] == "ok" and r["copia"] == toque.COPIA
+
+    def cai():
+        raise OSError("fora")
+    monkeypatch.setattr(de_fora, "_indice_do_arquivo", cai)
+    r = de_fora.handler({"toque": "edital_de_fora", "segura_ms": 1})
+    assert r["toque"] == "sem indice" and r["copia"] == toque.COPIA            # a cópia existe, e o pedido de verdade diz o motivo
 
 
 def test_terraform_do_toque_e_da_memoria():
@@ -58,4 +117,4 @@ def test_terraform_do_toque_e_da_memoria():
     funcoes = (TF / "compras_funcoes.tf").read_text()
     assert "reserved_concurrent_executions" not in tela_tf + funcoes + toque
     assert re.search(r"memory_size\s*=\s*1024", tela_tf)
-    assert len(re.findall(r"memory_size\s*=\s*1024", funcoes)) == 1
+    assert len(re.findall(r"memory_size\s*=\s*1769", funcoes)) == 1            # a função do banco, com um processador inteiro

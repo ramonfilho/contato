@@ -435,6 +435,61 @@ def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site
     assert recusa["statusCode"] == 200 and "e não só com números" in recusa["body"] and recusa["body"].startswith('<div id="lista">')
 
 
+def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, processo, monkeypatch, capsys):
+    """Com lista=1, que o tela.js põe no clique, a página é a mesma que sairia em dois pedidos."""
+    site.juiz(compras["leite"])
+    ordem, vetor, cascata = [], tela.vetor_do_pedido, site.fonte.cascata
+    monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: ordem.append(f"vetor de {objeto}") or vetor(objeto))
+    monkeypatch.setattr(site.fonte, "cascata", lambda usuario: ordem.append("cascata") or cascata(usuario))
+    r = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")
+    assert ordem == ["vetor de aquisição de café", "cascata"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
+    assert r["statusCode"] == 200 and "data-lista" not in r["body"] and _marcada(r["body"]) == [compras["leite"]] and len(_mostradas(r["body"])) == 3
+    assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
+    assert r["body"] == site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "Seguir sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
+    escolhida = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")      # quem já respondeu vê a resposta, sem busca
+    assert "segue sem compra de modelo" in escolhida["body"] and _mostradas(escolhida["body"]) == []
+
+
+@pytest.mark.parametrize("como", ["cai", "demora", "erro_de_codigo", "so_numeros"])
+def test_no_clique_a_busca_que_falha_ou_demora_nao_segura_a_pagina(con, compras, site, processo, monkeypatch, capsys, como):
+    """A página abre com a espera, como a de sempre, e diz ao tela.js quanto a pessoa já esperou."""
+    site.juiz(compras["leite"])
+    solta, listar = threading.Event(), site.fonte.tres_compras
+
+    def busca(*a, **k):
+        if como == "demora":
+            solta.wait(20)
+        raise {"cai": tela.FonteIndisponivel("tempo esgotado"), "erro_de_codigo": KeyError("escolha")}.get(como, TimeoutError())
+    if como == "so_numeros":
+        with db.escrever(con):
+            con.execute("UPDATE processo SET titulo = '123 456' WHERE id = %s", (processo,))
+    else:
+        monkeypatch.setattr(site.fonte, "tres_compras", busca)
+    monkeypatch.setattr(pagina, "PRAZO_DO_CLIQUE_S", 0.3 if como == "demora" else 5.0)
+    inicio = time.monotonic()
+    try:
+        r = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")
+    finally:
+        levou = time.monotonic() - inicio
+        solta.set()
+    ja = re.search(r'data-lista data-ja-esperou="([\d.]+)"', r["body"])
+    assert r["statusCode"] == 200 and levou < 2 and ja and float(ja[1]) >= (0.3 if como == "demora" else 0) and _mostradas(r["body"]) == []
+    assert "compras parecidas no clique:" in capsys.readouterr().err and "br-message danger" not in r["body"] and "Seguir sem modelo" in r["body"]
+    monkeypatch.setattr(site.fonte, "tres_compras", listar)
+    pedaco = site.enviar(r["body"], acao="buscar", qual=-1, pedaco="1")["body"]      # o pedido que o tela.js faz a seguir
+    assert "e não só com números" in pedaco if como == "so_numeros" else _marcada(pedaco) == [compras["leite"]]
+
+
+def test_a_pagina_dos_processos_leva_a_espera_para_o_clique_e_o_endereco_comum(site, processo):
+    corpo = consultar(site.fonte, "/processos", "", site.sessao)["body"]
+    molde = re.search(r'<template id="molde-compras-parecidas">(.*?)</template>', corpo, re.S)[1]
+    assert "<h1>Compras parecidas</h1>" in molde and pagina.CARREGANDO in molde and corpo.count("<template") == 1
+    assert f'/compras-parecidas?processo={processo}"' in corpo and "lista=1" not in corpo      # sem JavaScript, ou em outra aba, a página abre com a espera
+    outra = site.entrar("educacao")
+    assert "<template" not in consultar(outra.fonte, "/processos", "", outra.sessao)["body"]      # sem processo não há onde clicar
+
+
 def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, processo, monkeypatch):
     solta = threading.Event()
     monkeypatch.setattr(tela, "julgar_candidatas", lambda objeto, candidatas: solta.wait(20) and {"escolha": None})
@@ -753,9 +808,153 @@ def test_trocar_a_escolha_que_valia_so_para_um_documento_nao_muda_a_dos_outros(c
     else:
         r = site.enviar(trocar, acao="sem_modelo")
     assert r["statusCode"] == 303
-    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == ["compra", "documento", "documento"]
+    assert [l["vale_para"] for l in con.execute("SELECT vale_para FROM escolha_da_compra_parecida ORDER BY id")] == (
+        ["compra", "documento"] + ["documento"] * (como != "continuar"))                 # sem mexer, nada é gravado de novo
     for tipo in (ETP, EDITAL):
         assert escolher.modelo(con, u, processo, tipo=tipo)["escolha"]["chave_compra"] == compras["obra"]
+
+
+CHAVES_DE_FORA = [c["chave"] for c in DE_FORA["resultado"]["compras"]]
+
+
+def _continuar_sem_mexer(site, con, pedaco):
+    """O que o navegador manda quando a pessoa só aperta Continuar em cada formulário da lista. Volta a escolha que ficou valendo."""
+    for form in re.findall(r"<form.*?</form>", pedaco, re.S):
+        if 'value="escolher"' in form:
+            marcada = _marcada(form)
+            site.enviar(form, acao="escolher", **({"escolha": marcada[0]} if marcada else {}))
+    return con.execute("SELECT origem, chave_compra FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()
+
+
+@pytest.mark.parametrize("escolhida", [1, 2])
+def test_trocar_a_de_outro_orgao_volta_com_ela_marcada_na_lista_de_fora(con, compras, site, usuarios, processo, escolhida):
+    """O modelo não acha em Contagem e sugere a primeira de fora, e o servidor tinha escolhido outra."""
+    site.ligar_a_busca_de_fora()
+    chave = CHAVES_DE_FORA[escolhida]
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="outro_orgao", chave_compra=chave, mostradas=CHAVES_DE_FORA, texto_buscado="café",
+                      objeto="Café de fora", orgao="MUNICIPIO DE ITUIUTABA")
+    abriu = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    corpo = site.enviar(abriu, acao="buscar", pedaco="1")["body"]
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert _marcada(corpo) == [] and _marcada(pedaco) == [chave] and len(site.pedidos) == 1
+    assert _continuar_sem_mexer(site, con, corpo)["chave_compra"] == chave
+    assert _continuar_sem_mexer(site, con, pedaco)["chave_compra"] == chave
+    assert "A sua escolha atual é “Café de fora”, de MUNICIPIO DE ITUIUTABA. Ela continua valendo até você trocar." in abriu and "data-lista" in abriu
+
+
+@pytest.mark.parametrize("caminho", ["fora_da_lista_nova", "de_fora_com_sugerida_em_contagem", "sem_modelo", "lista_que_nao_se_repete", "releitura_que_falha",
+                                     "procurar_de_novo", "so_palavras", "sem_o_documento"])
+def test_continuar_sem_mexer_nunca_muda_a_escolha_do_servidor(con, compras, site, usuarios, processo, monkeypatch, caminho):
+    u, k = usuarios["saude"], {"tipo": TR, "texto_buscado": "café"}
+    site.ligar_a_busca_de_fora()
+    site.juiz(compras["leite"])                                                      # a sugerida, que ele não escolheu
+    texto, mais, esperada = {}, "&trocar=1", ("contagem", compras["cha"])
+    if caminho in ("fora_da_lista_nova", "de_fora_com_sugerida_em_contagem"):
+        esperada = ("outro_orgao", "83102756000179-1-000141/2026")                   # não está entre as de fora de agora
+        escolher.escolher(con, u, processo, origem=esperada[0], chave_compra=esperada[1], mostradas=[esperada[1]], objeto="Café", orgao="MUNICIPIO", **k)
+        if caminho == "fora_da_lista_nova":
+            site.juiz(None)
+    elif caminho == "sem_modelo":
+        esperada = ("sem_modelo", None)
+        escolher.escolher(con, u, processo, origem="sem_modelo", mostradas=[], **k)
+    elif caminho == "sem_o_documento":                                               # a tela da escolha feita oferece as de fora para o documento que falta
+        esperada, mais = ("contagem", compras["obra"]), ""
+        escolher.escolher(con, u, processo, origem="contagem", chave_compra=esperada[1], mostradas=[esperada[1]], **k)
+    else:
+        escolher.escolher(con, u, processo, origem="contagem", chave_compra=esperada[1], mostradas=[esperada[1], compras["leite"]], **k)
+    if caminho == "lista_que_nao_se_repete":
+        monkeypatch.setattr(site.fonte, "compras_mostradas", lambda *a: {"compras": [], "sugerida": None})
+    if caminho == "releitura_que_falha":
+        def caiu(*a):
+            raise tela.FonteIndisponivel("tempo esgotado")
+        monkeypatch.setattr(site.fonte, "compras_mostradas", caiu)
+    corpo = aberta = site.so_abrir(f"processo={processo}&tipo={TR}{mais}")["body"]
+    if caminho != "sem_o_documento":
+        if caminho in ("procurar_de_novo", "so_palavras"):
+            texto = {"texto": "reforma de praça com café", **({"so_palavras": "1"} if caminho == "so_palavras" else {})}
+        corpo = site.enviar(corpo, acao="buscar", **texto)["body"]
+    if 'id="de-fora"' in corpo:
+        corpo += site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert len(_mostradas(corpo)) >= 3
+    marcadas = _marcada(corpo)
+    ficou = _continuar_sem_mexer(site, con, corpo)
+    assert (ficou["origem"], ficou["chave_compra"]) == esperada
+    assert marcadas == ([esperada[1]] if esperada[1] in _mostradas(corpo) else [])
+    if mais:
+        assert (pagina.SEM_MODELO_ATUAL if caminho == "sem_modelo" else "A sua escolha atual é “") in aberta
+
+
+def test_dois_cartoes_que_dividem_uma_republicacao_e_a_marcada_e_a_escolhida(con, site, usuarios, processo):
+    objeto = "Aquisição de café torrado e moído para a rede municipal"
+    a, b, x = (_compra(con, n, objeto) for n in (1, 2, 3))
+    for chave, numero, ano in ((a, "189/2024", 2024), (b, "189/2025", 2025), (x, "189", 2026)):      # a sem ano conta como repetida das outras duas
+        _republicada(con, chave, processo=numero, ano_da_compra=ano)
+    outra = _compra(con, 4, "Café solúvel")
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=b, linhas=[b, x], mostradas=[a, b, outra], sugerida=a,
+                      texto_buscado="café")
+    corpo = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert _mostradas(corpo) == [a, b, outra] and _marcada(corpo) == [b]
+
+
+def test_no_edital_dizer_a_forma_e_procurar_de_novo_nao_marca_a_sugerida(con, compras, site, usuarios, processo):
+    """A escolhida é um pregão, e a compra nova vira dispensa: a página pergunta de novo só para o edital, sem marcar nenhuma no lugar dele."""
+    con.execute("UPDATE compra_publicada_do_orgao SET modalidade_nome = 'Pregão - Eletrônico' WHERE chave_origem = %s", (compras["cha"],))
+    u = usuarios["saude"]
+    escolher.escolher(con, u, processo, tipo=TR, origem="contagem", chave_compra=compras["cha"], mostradas=[compras["cha"]], texto_buscado="café")
+    site.juiz(compras["cafe"])
+    corpo = site.enviar(site.so_abrir(f"processo={processo}&tipo={EDITAL}&trocar=1")["body"], acao="buscar", texto="café", forma="dispensa", refaz="1")["body"]
+    assert "A compra escolhida não tem edital que sirva de modelo." in corpo and _mostradas(corpo)[0] == compras["cafe"]
+    assert _marcada(corpo) == [] and "A sua escolha atual" not in corpo              # o aviso da lista já diz o que vale
+    _continuar_sem_mexer(site, con, corpo)
+    assert escolher.modelo(con, u, processo, tipo=EDITAL)["escolha"]["chave_compra"] == compras["cha"]
+
+
+@pytest.mark.parametrize("como", ["sem_mexer", "clica_em_outra", "continuar_com_esta", "clica_na_que_vale"])
+def test_na_pagina_velha_o_clique_grava_e_continuar_sem_mexer_deixa_a_escolha_gravada(con, compras, site, usuarios, processo, como):
+    site.juiz(compras["leite"])
+    velha = site.abrir(f"processo={processo}&tipo={TR}")["body"]                       # aberta sem escolha, com a sugerida marcada
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=compras["cha"], mostradas=[compras["cha"]], texto_buscado="café")
+    campos, fica = {"sem_mexer": ({"escolha": compras["leite"]}, "cha"), "clica_em_outra": ({"escolha": compras["cafe"]}, "cafe"),
+                    "continuar_com_esta": ({"escolha": compras["leite"], "seguir_com": compras["leite"]}, "leite"),
+                    "clica_na_que_vale": ({"escolha": compras["cha"]}, "cha")}[como]
+    assert _marcada(velha) == [compras["leite"]] and site.enviar(velha, acao="escolher", **campos)["statusCode"] == 303
+    assert escolher.modelo(con, usuarios["saude"], processo, tipo=TR)["escolha"]["chave_compra"] == compras[fica]
+
+
+def test_na_pagina_velha_a_sugerida_para_o_documento_que_falta_nao_muda_a_escolha_dos_outros(con, compras, site, usuarios, processo):
+    u = usuarios["saude"]
+    site.juiz(compras["leite"])
+    velha = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    _gravar(con, u, processo, ETP, compras["obra"])                                  # em outra aba, para todos, e ela não tem termo de referência
+    site.enviar(velha, acao="escolher", escolha=_marcada(velha)[0])
+    ficou = {t: escolher.modelo(con, u, processo, tipo=t)["escolha"]["chave_compra"] for t in (ETP, TR, EDITAL)}
+    assert ficou == {ETP: compras["obra"], TR: compras["leite"], EDITAL: compras["obra"]}
+
+
+def test_a_escolhida_sem_o_documento_traz_a_sugerida_marcada_em_contagem_e_de_fora(con, compras, site, usuarios, processo):
+    """Decisão 138: a primeira já vem selecionada, para quem confia seguir com um clique."""
+    u = usuarios["saude"]
+    site.ligar_a_busca_de_fora()
+    _gravar(con, u, processo, ETP, compras["obra"])
+    site.juiz(None)
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert _marcada(corpo) == [] and _marcada(site.enviar(corpo, acao="de_fora", pedaco="1")["body"]) == CHAVES_DE_FORA[:1]
+    site.juiz(compras["leite"])
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert "A escolhida continua valendo para os outros: Reforma de praça" in corpo
+    assert _marcada(corpo) == [compras["leite"]] == _mostradas(corpo)[:1] and _continuar_sem_mexer(site, con, corpo)["chave_compra"] == compras["leite"]
+    assert escolher.modelo(con, u, processo, tipo=ETP)["escolha"]["chave_compra"] == compras["obra"]
+
+
+def test_a_escolha_atual_so_aparece_na_lista_de_quem_ja_escolheu(con, compras, site, usuarios, processo):
+    """Longa, ela é cortada com reticências. Sem CPF, porque é o texto que sai de _vigente."""
+    assert "A sua escolha atual" not in site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    cpf = "529.982." + "247-25"
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="outro_orgao", chave_compra="x", mostradas=["x"], texto_buscado="café",
+                      objeto=f"Café CPF {cpf} " + "a" * 200)
+    assert "A sua escolha atual" not in site.so_abrir(f"processo={processo}&tipo={TR}")["body"]      # a tela da escolha feita já a mostra
+    corpo = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
+    assert "aaa...”. Ela continua valendo" in corpo and cpf not in corpo and "de None" not in corpo
 
 
 def test_trocar_avisa_quando_a_escolhida_que_volta_marcada_nao_tem_o_documento(compras, site, processo):

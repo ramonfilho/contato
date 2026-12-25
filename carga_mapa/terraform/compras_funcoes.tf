@@ -136,7 +136,7 @@ resource "aws_lambda_function" "compras_banco" {
   runtime       = "python3.13"
   handler       = "contato.lambdas.compras_banco.handler"
   architectures = ["arm64"]
-  memory_size   = 1024 # era 256: o scrypt do login (cerca de 350 ms a 256 MB) e a partida pesam em CPU (20/12/2026)
+  memory_size   = 1769 # um processador inteiro (24/12/2026): com 1.024 MB a busca tinha 58% de um. Era 256 até 20/12/2026: o scrypt do login e a partida pesam em CPU
   timeout       = 30
 
   filename         = var.pacote_compras_zip
