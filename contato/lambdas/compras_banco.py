@@ -148,9 +148,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    a medida e o motivo) e grava a medida do texto cujo md5 confere (a carga do arquivo do Mac, scripts/carga_das_medidas_do_texto.py).
    leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
    chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
-   paginas, paginas_com_ocr e segundos. leitura_de_imagem.anotar_recusa (25/12/2026) recebe chave_compra, sequencial_documento e motivo, conta mais
-   uma recusa do portal nesse arquivo e devolve {recusas, na_lista}: com duas ele sai da fila por 7 dias e entra na lista recusados_pelo_portal de
-   leitura_de_imagem.contar. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
+   paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
    leitura_de_imagem.numeros_pendentes não recebe campo e lista os arquivos com página escaneada que ficou sem a segunda leitura dos
    números. leitura_de_imagem.paginas_pendentes recebe chave_compra e sequencial_documento e devolve essas páginas com o texto.
    leitura_de_imagem.completar_numeros grava o resultado delas (contato/numeros_em_duvida.py).
@@ -247,7 +245,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.anotar_recusa", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
-             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.anotar_recusa", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
+             "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
              "orgaos_do_cliente.pendentes_de_confirmacao",
@@ -619,10 +617,6 @@ def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> di
                 raise EventoInvalido("leitura_de_imagem.concluir recebe chave_compra, sequencial_documento e situacao e, se quiser, "
                                      + ", ".join(sorted(CAMPOS_DA_CONCLUSAO - {"chave_compra", "sequencial_documento", "situacao"})))
             return fila_da_leitura_de_imagem.concluir(con, **argumentos)
-        if op == "leitura_de_imagem.anotar_recusa":
-            if set(argumentos) != {"chave_compra", "sequencial_documento", "motivo"}:
-                raise EventoInvalido("leitura_de_imagem.anotar_recusa recebe so chave_compra, sequencial_documento e motivo")
-            return fila_da_leitura_de_imagem.anotar_recusa(con, **argumentos)
         if op == "leitura_de_imagem.numeros_pendentes":
             _sem_argumentos(op, argumentos)
             return numeros_em_duvida.pendentes(con)

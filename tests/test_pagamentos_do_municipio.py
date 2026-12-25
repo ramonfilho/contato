@@ -148,7 +148,7 @@ def test_erro_de_rede_vira_recusa_sem_o_endereco_do_pedido():
 
 
 def test_os_meses_da_rodada_sao_o_anterior_e_o_corrente():
-    assert pm.meses_da_rodada(dt.date(2026, 1, 4)) == [(2025, 12), (2026, 1)] and pm.meses_da_rodada(dt.date(2026, 1, 3)) == [(2026, 1), (2025, 12)]
+    assert pm.meses_da_rodada(dt.date(2026, 1, 3)) == [(2025, 12), (2026, 1)]
 
 
 # ---------- o banco ----------
@@ -327,17 +327,6 @@ def test_a_recusa_nao_e_tentada_de_novo_nem_pede_o_mes_seguinte(pedir):
     p = PortalQueCai({(2026, 11): 99}, erro=pm.PortalRecusou)
     r = _rodar(p, pedir)
     assert p.pedidos == [(2026, 11)] and p.pausas == [] and len(r["pendentes"]) == 1
-
-
-def test_o_mes_recusado_todo_dia_nao_deixa_o_outro_sem_leitura(pedir):
-    """25/12/2026: a leitura começava sempre pelo mês anterior, parava na recusa dele, e o mês corrente só era lido na virada do mês."""
-    lidos = []
-    for dia in ("2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"):
-        p = PortalQueCai({(2026, 11): 99}, erro=pm.PortalRecusou)
-        r = _rodar(p, pedir, hoje=dia)
-        assert p.pedidos.count((2026, 11)) == 1 and p.pedidos[-1] == (2026, 11) and r["recusa"]      # a recusa continua parando na hora, e avisa
-        lidos.append([m["mes"] for m in r["meses"]])
-    assert lidos == [[], ["2026-12"], [], ["2026-12"]]
 
 
 def test_sem_tempo_para_a_espera_o_mes_fica_pendente_sem_dormir(pedir):

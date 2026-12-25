@@ -250,7 +250,7 @@ def test_na_primeira_recusa_no_arquivo_a_leitura_para_sem_tentar_de_novo_e_guard
         rodar(pedir, tres_compras)
     assert tres_compras.urls.count(url_arquivo(CNPJ, 2026, 1, 2)) == 1
     assert not any(f"/{n}/arquivos" in u for u in tres_compras.urls for n in (2, 3))
-    assert situacoes(con) == {chave(1): "erro"} and lista_motivo(con, 1) == f"o portal recusou 1 vez: HTTP {codigo} ao pedir o arquivo 2 da compra"
+    assert situacoes(con) == {chave(1): "erro"} and lista_motivo(con, 1) == f"o portal recusou 1 vez: HTTP {codigo} em o arquivo 2 da compra"
     assert con.execute("SELECT situacao FROM documento_da_compra WHERE sequencial_documento = 1").fetchone()[0] == "citou"
 
 
@@ -738,7 +738,7 @@ def test_erro_de_verdade_na_lista_continua_erro_e_500_continua_parando_a_leitura
     with pytest.raises(leitor.FonteRecusou):
         rodar(pedir, tres_compras)
     assert situacoes(con) == {chave(1): "erro", chave(2): "erro"}
-    assert (lista_motivo(con, 1), lista_motivo(con, 2)) == ("HTTP 404", "o portal recusou 1 vez: HTTP 500 ao pedir a lista de arquivos")
+    assert (lista_motivo(con, 1), lista_motivo(con, 2)) == ("HTTP 404", "o portal recusou 1 vez: HTTP 500 em a lista de arquivos")
 
 
 def test_lista_com_200_que_nao_e_json_continua_erro(con, pedir, tres_compras):
@@ -895,10 +895,10 @@ def test_a_compra_recusada_duas_vezes_vai_para_a_lista_visivel_e_a_rodada_segue(
     assert pedidos == [endereco_da_lista(2), url_arquivo(CNPJ, 2026, 2, 1), endereco_da_lista(3), endereco_da_lista(1)]
     assert not r["recusa"] and (r["arquivos"]["parou_por"], r["arquivos"]["compras_lidas"]) == ("fila_vazia", 2)
     assert r["arquivos"]["foram_para_a_lista_das_recusadas"] == 1
-    assert r["arquivos"]["compras_recusadas"] == [{"chave_compra": chave(1), "recusas": 2, "motivo": "HTTP 500 ao pedir a lista de arquivos"}]
+    assert r["arquivos"]["compras_recusadas"] == [{"chave_compra": chave(1), "recusas": 2, "motivo": "HTTP 500 em a lista de arquivos"}]
     lista = pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"]
     assert lista["total"] == 1 and [(c["chave_compra"], c["motivo"]) for c in lista["compras"]] == [
-        (chave(1), "o portal recusou 2 vezes: HTTP 500 ao pedir a lista de arquivos")]
+        (chave(1), "o portal recusou 2 vezes: HTTP 500 em a lista de arquivos")]
     # e nenhuma rodada pede a compra de novo antes da espera
     assert noite(tres_compras)[1] == [] and na_fila(pedir) == []
     assert na_fila(pedir, espera_dias=0) == [chave(1)]
@@ -923,7 +923,7 @@ def test_o_arquivo_recusado_nao_apaga_o_que_a_compra_ja_tinha_e_a_leitura_pela_m
     tres_compras.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"), arquivo(5, 7, "ETP"))
     tres_compras.corpo(1, 5, b"", codigo=403)
     assert noite(tres_compras)[0]["recusa"]
-    assert not noite(tres_compras)[0]["recusa"] and lista_motivo(con, 1) == "o portal recusou 2 vezes: HTTP 403 ao pedir o arquivo 5 da compra"
+    assert not noite(tres_compras)[0]["recusa"] and lista_motivo(con, 1) == "o portal recusou 2 vezes: HTTP 403 em o arquivo 5 da compra"
     documentos = con.execute("SELECT sequencial_documento, situacao FROM documento_da_compra WHERE chave_compra = %s ORDER BY 1", (chave(1),)).fetchall()
     assert [tuple(d) for d in documentos] == [(1, "citou"), (2, "nao_citou")]
     assert [c["chave_compra"] for c in pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"]] == [chave(1)]

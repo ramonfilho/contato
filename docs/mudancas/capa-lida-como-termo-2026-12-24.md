@@ -26,18 +26,10 @@
 - A compra que o portal recusa duas vezes, em rodadas diferentes, vai para a lista `recusadas_pelo_portal` de `documentos_da_compra.contar`, e a rodada segue nas outras. Antes toda rodada parava na
   mesma compra. A operação nova é `documentos_da_compra.anotar_recusa`. A rodada sai com a saída 3, que manda o e-mail do alarme, e o texto do e-mail diz em que campo do registro está cada aviso
   (`carga_mapa/terraform/alerta.tf`).
-- A mesma regra passa a valer para as outras filas da noite que paravam sempre no mesmo item, e mora num lugar só (`contato/recusa_do_portal.py`). São os arquivos escaneados da leitura de imagem, a
-  segunda leitura dos números deles, as edições do diário do TCE-MG e a releitura das normas de Contagem e da Câmara. A operação nova é `leitura_de_imagem.anotar_recusa`, e a lista fica em
-  `recusados_pelo_portal` de `leitura_de_imagem.contar`. A edição e a norma recusadas saem no aviso da noite.
-- Nos pagamentos do município (dois meses por dia) e nos PDFs do plano anual (um por ano) a ordem da leitura troca a cada dia, para a recusa de um não deixar o outro sem leitura.
-- Na leitura do plano anual (`contato/compras_leitor.py`), o órgão que falha não deixa mais os outros sem leitura. Eles são lidos, e a rodada levanta o erro no fim, com os órgãos que falharam. Antes o
-  órgão que falhava era sempre o primeiro da fila, porque quem nunca foi lido vai primeiro, e a rodada parava nele.
-- As operações que contam recusa ou tentativa não se repetem quando a resposta do banco se perde (`contato/nova_tentativa.py`), porque a repetição contaria duas vezes.
+  Essa operação não se repete quando a resposta do banco se perde (`contato/nova_tentativa.py`), porque a repetição contaria duas recusas.
 - A marca de cortado (`truncado`) passa a valer também para o ZIP e o RAR com documentos que a leitura não abriu, e chega ao texto que parou no teto antes de a marca existir. A última parte do
   texto cortado fica duvidosa.
-- Nenhuma migração, tabela ou recurso novo na nuvem. Mudam a função do banco, a imagem do leitor da noite, as funções `carga-mapa-compras-edital-de-fora` e `carga-mapa-compras-leitor` e o texto do
-  e-mail do alarme.
+- Nenhuma migração, tabela ou recurso novo na nuvem. Mudam a função do banco, a imagem do leitor da noite, a função `carga-mapa-compras-edital-de-fora` e o texto do e-mail do alarme.
 - Testes: `tests/test_partes_do_documento_da_compra.py`, `tests/test_assuntos_do_documento.py`, `tests/test_gabarito_da_separacao.py`, `tests/test_correcao_das_partes.py`, `tests/test_partes_no_banco.py`,
   `tests/test_compras_para_escolher.py`, `tests/test_nome_do_arquivo_da_compra.py`, `tests/test_documentos_da_compra.py`, `tests/test_documentos_diarios_na_nuvem.py`, `tests/test_leitor_da_noite.py`,
-  `tests/test_disparo_manual_leitor_da_noite.py`, `tests/test_recusa_do_portal.py`, `tests/test_conferencia_dos_numeros.py`, `tests/test_repasse_do_diario.py`, `tests/test_normas_atualizacao.py`,
-  `tests/test_leis_federais_da_camara.py`, `tests/test_pagamentos_do_municipio.py` e `tests/test_compras_leitor.py`.
+  `tests/test_registro_de_rodada.py` e `tests/test_disparo_manual_leitor_da_noite.py`.

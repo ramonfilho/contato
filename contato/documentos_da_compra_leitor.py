@@ -92,8 +92,8 @@ Buscar = Callable[[str, int], tuple[int, bytes, bool]]   # (url, maximo_de_bytes
 
 class FonteRecusou(RuntimeError):
     """O portal recusou o robô ou pediu verificação. A leitura para, sem tentar de novo. `motivo` é a recusa em poucas palavras. `do_robo` diz que o portal falou do
-    robô (429 ou página de verificação), e aí a rodada para sempre. `recusas` é quantas vezes ele já recusou esta compra ou este arquivo, e `na_lista` diz que
-    ele foi para a lista dos recusados, as duas pela conta do banco. Quem decide se a rodada segue é contato/recusa_do_portal.py."""
+    robô (429 ou página de verificação), e aí a rodada para sempre. `recusas` é quantas vezes ele já recusou esta compra, e `na_lista` diz que ela foi para a
+    lista das recusadas, as duas pela conta do banco."""
 
     def __init__(self, mensagem: str, *, motivo: str = "", do_robo: bool = False) -> None:
         super().__init__(mensagem)
@@ -157,26 +157,21 @@ class Ritmo:
 
 def _conferir(rotulo: str, codigo: int, corpo: bytes) -> None:
     if codigo in CODIGOS_DE_RECUSA or codigo >= 500:
-        raise FonteRecusou(f"o portal respondeu HTTP {codigo} em {rotulo}: a leitura parou, sem tentar de novo", motivo=f"HTTP {codigo} ao pedir {rotulo}",
+        raise FonteRecusou(f"o portal respondeu HTTP {codigo} em {rotulo}: a leitura parou, sem tentar de novo", motivo=f"HTTP {codigo} em {rotulo}",
                            do_robo=codigo == PEDIDOS_DEMAIS)
     if codigo == 200 and corpo[:4000].lower().lstrip().startswith((b"<!doctype html", b"<html")) \
             and any(sinal in corpo[:20000].lower() for sinal in SINAIS_DE_VERIFICACAO):
         raise FonteRecusou(f"o portal pediu verificacao de robo (captcha) em {rotulo}: a leitura parou, sem tentar de novo",
-                           motivo=f"verificacao de robo ao pedir {rotulo}", do_robo=True)
+                           motivo=f"verificacao de robo em {rotulo}", do_robo=True)
 
 
-def anotar_recusa(pedir: Pedir, op: str, de_quem: Mapping[str, Any], recusa: FonteRecusou) -> None:
-    """Conta a recusa na compra ou no arquivo. Sem a conta (a função do banco de antes da publicação não conhece a operação), a rodada para na recusa,
-    como sempre parou."""
+def _anotar_recusa(pedir: Pedir, chave: str, compra: Mapping[str, Any], recusa: FonteRecusou) -> None:
+    """Conta a recusa na compra. Sem a conta (a função do banco de antes da publicação não conhece a operação), a rodada para na recusa, como sempre parou."""
     try:
-        conta = pedir(op, {**de_quem, "motivo": recusa.motivo})
+        conta = pedir(OP_ANOTAR_RECUSA, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"), "motivo": recusa.motivo})
         recusa.recusas, recusa.na_lista = int(conta["recusas"]), bool(conta["na_lista"])
     except Exception as erro:  # noqa: BLE001 - a recusa do portal é a notícia, e a falha em anotá-la não pode escondê-la
-        print(para_o_log(f"[{op}] a recusa nao foi anotada ({type(erro).__name__}: {para_o_log(erro)[:120]})"), file=sys.stderr, flush=True)
-
-
-def _anotar_na_compra(pedir: Pedir, chave: str, compra: Mapping[str, Any], recusa: FonteRecusou) -> None:
-    anotar_recusa(pedir, OP_ANOTAR_RECUSA, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em")}, recusa)
+        print(para_o_log(f"[documentos-da-compra] a recusa nao foi anotada ({type(erro).__name__}: {para_o_log(erro)[:120]})"), file=sys.stderr, flush=True)
 
 
 def arquivos_da_lista(lista: Any) -> list[dict]:
@@ -217,7 +212,7 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     try:
         _conferir("a lista de arquivos", codigo, corpo)
     except FonteRecusou as erro:
-        _anotar_na_compra(pedir, chave, compra, erro)
+        _anotar_recusa(pedir, chave, compra, erro)
         raise
     # HTTP 204 é a lista vazia: a compra ainda não tem arquivo publicado. Vira sem_arquivo, como a lista [] com 200, e não erro com espera de 7 dias.
     lista_vazia = codigo == HTTP_SEM_CONTEUDO and motivo_da_lista is None
@@ -295,7 +290,7 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         r["completo"] = False
         r["pendentes"].append(chave)
     if recusa is not None:
-        _anotar_na_compra(pedir, chave, compra, recusa)
+        _anotar_recusa(pedir, chave, compra, recusa)
         raise recusa
 
 

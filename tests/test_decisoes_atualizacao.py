@@ -90,7 +90,7 @@ def test_sem_pdftotext_nada_e_lido(tmp_path, monkeypatch):
 
 
 def test_cada_pdf_vira_o_txt_e_o_raw(tmp_path, monkeypatch):
-    def baixa(cliente, edicoes, pasta, limite_s, recusadas=None):
+    def baixa(cliente, edicoes, pasta, limite_s):
         Path(pasta).mkdir(parents=True, exist_ok=True)
         (Path(pasta) / "28000.pdf").write_bytes(b"%PDF")
         return {"baixadas": 1, "bloqueio": None}
@@ -153,7 +153,7 @@ def test_item_de_ata_de_processo_com_ementa_anterior_e_descartado(tmp_path):
 def test_rodada_inteira_com_edicao_ja_guardada_e_uma_nova(tmp_path, monkeypatch):
     guardadas = linhas_da_amostra(tmp_path / "carga")
 
-    def textos(cliente, edicoes, pasta, limite_s=0, recusadas=None):
+    def textos(cliente, edicoes, pasta, limite_s=0):
         (pasta / "txt").mkdir(parents=True, exist_ok=True)
         (pasta / "txt" / "28000.txt").write_text(AMOSTRA, encoding="utf-8")
         (pasta / "txt" / "28010.txt").write_text(AMOSTRA.replace("1000001", "1000901"), encoding="utf-8")
