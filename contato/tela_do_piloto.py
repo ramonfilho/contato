@@ -89,7 +89,7 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
-TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 10 delas
+TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 15 delas. A maior de 400 listas teve 4.177 (25/12/2026)
 # três textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 3 * 500 * 6 + 100
 # A limpeza de todo campo que a pessoa escreve, num lugar só: _campos a aplica na entrada, e nenhuma tela limpa campo por conta própria. O caractere que
@@ -957,7 +957,8 @@ def adiantar_os_nomes(objeto: str) -> Callable[..., dict[str, Any] | None] | Non
     if not parametro:
         return None
     fila = ThreadPoolExecutor(juiz.VOTOS_DOS_NOMES)
-    pedidas = [fila.submit(lambda: juiz.nomes_da_coisa(objeto, juiz.chave_do_parametro(parametro))) for _ in range(juiz.VOTOS_DOS_NOMES)]
+    chave = fila.submit(juiz.chave_do_parametro, parametro)      # lida uma vez para as três: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
+    pedidas = [fila.submit(lambda: juiz.nomes_da_coisa(objeto, chave.result())) for _ in range(juiz.VOTOS_DOS_NOMES)]
     fila.shutdown(wait=False)
 
     def chegaram(espera: bool = False) -> dict[str, Any] | None:

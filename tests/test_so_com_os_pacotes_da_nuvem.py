@@ -72,7 +72,7 @@ def rodar(qual: str, codigo: str, antes: str = "", **dados: bytes) -> dict:
     return json.loads(r.stdout.splitlines()[-1])
 
 
-BRANCO = pdf_de_paginas("texto", "vazia", "imagem", "texto")      # a folha em branco no meio, como os órgãos publicam, e uma página escaneada
+BRANCO = pdf_de_paginas("texto", "vazia", "imagem", *["texto"] * 9)      # a folha em branco no meio, como os órgãos publicam, e uma página escaneada
 
 
 ENTREGA = '''
@@ -93,7 +93,7 @@ def test_a_funcao_dos_outros_orgaos_le_todo_formato_so_com_o_zip_dela():
     print(json.dumps({"paginas": len(regra.paginas_do_texto(lido.texto)), "sem_texto": len(lido.paginas_sem_texto),
                       **{nome: le(corpo) for nome, corpo in D.items()}, "termo": le(D["branco"], "termo_de_referencia", 4), "de_dentro": le(D["branco"], "estudo_tecnico")[0]}))
     ''', ENTREGA, pdf=pdf(TEXTO), branco=BRANCO, zip=_zip(edital=BRANCO), word=AVISO, vazio=pdf(""), rar=b"Rar!\x1a\x07\x00lixo", quebrado=b"%PDF-1.4 lixo")
-    assert (r["paginas"], r["sem_texto"]) == (4, 2)                 # sem a pdfminer, as duas páginas sem texto contam como escaneadas
+    assert (r["paginas"], r["sem_texto"]) == (12, 2)                # sem a pdfminer, as duas páginas sem texto contam como escaneadas
     assert r["pdf"] == r["branco"] == r["zip"] == r["termo"] == ["entregue", True]
     assert [r[k][0] for k in ("vazio", "rar", "quebrado")] == ["sem_texto"] * 3 and r["word"][0] in ("entregue", "sem_documento") and r["de_dentro"] == "sem_documento"
 

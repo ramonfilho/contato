@@ -331,8 +331,8 @@
       if (!acabou()) setTimeout(perguntar, 3000);
     }
     if (lista) {
-      // o clique na compra que já vem marcada não muda nada na opção, mas é escolha da pessoa como qualquer outro
-      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('.compra')) $('input[name="clicou"]', raiz).value = '1'; }); });
+      // o clique na compra que já vem marcada não muda nada na opção, mas é escolha da pessoa como qualquer outro. Abrir uma compra para ler não é
+      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('label, input')) $('input[name="clicou"]', raiz).value = '1'; }); });
       $('[data-mostrar]', sinal).addEventListener('click', function () {
         // cada uma entra no lugar de um dos últimos cartões à vista, e nunca no da compra marcada. Os outros ficam onde estão
         var novas = paraOferecer(acabou()), saem = cartoes.filter(aVista).filter(function (c) { return !$('input', c).checked; }).slice(-novas.length);

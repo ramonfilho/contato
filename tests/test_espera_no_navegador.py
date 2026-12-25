@@ -574,12 +574,13 @@ def test_o_clique_na_compra_que_ja_vem_selecionada_e_escolha_da_pessoa(de_fora):
     assert _na_tela(de_fora) == [[A, True, NAO_TEM], [B, False, NAO_TEM], [C, False, NAO_TEM]] and _gravada(de_fora)["chave_compra"] == A
 
 
-def test_o_clique_na_que_ja_vem_selecionada_vale_tambem_na_segunda_aba(de_fora, processo, con):  # noqa: F811
-    """A conferência de 25/12/2026: a primeira aba escolhe a B, e na segunda, aberta antes, o clique na sugerida se perdia."""
-    con.execute("DELETE FROM escolha_da_compra_parecida")
+@pytest.mark.parametrize(("fez", "fica"), [("clicou nela", A), ("só abriu para ler", B), ("não mexeu", B)])
+def test_o_clique_na_que_ja_vem_selecionada_vale_tambem_na_segunda_aba(de_fora, processo, con, fez, fica):  # noqa: F811
+    """A conferência de 25/12/2026: a primeira aba escolhe a B, e na segunda, aberta antes, o clique na sugerida se perdia. Quem não clica não muda a escolha da primeira."""
     escolher.escolher(con, _quem(de_fora), processo, tipo=TR, origem="outro_orgao", chave_compra=B, mostradas=[A, B, C], texto_buscado="café", objeto="x", orgao="y")
-    de_fora.pg.locator("#de-fora li.compra label").first.click()
-    assert _gravada(de_fora)["chave_compra"] == A
+    if fez != "não mexeu":
+        de_fora.pg.locator(f"#de-fora li.compra {'label' if fez == 'clicou nela' else 'summary'}").first.click()
+    assert _gravada(de_fora)["chave_compra"] == fica
 
 
 def _quem(pagina):
@@ -588,7 +589,7 @@ def _quem(pagina):
 
 def _em_volta(pagina):
     """Onde está cada coisa da página que não é do pedaço de fora: o que a pessoa pode estar para clicar quando ele chega."""
-    pagina.pg.evaluate("() => document.getAnimations().filter(a => a.effect.getComputedTiming().endTime !== Infinity).forEach(a => a.finish())")
+    pagina.pg.evaluate("() => document.getAnimations().filter(a => a.animationName !== 'sem-o-tela-js' && a.effect.getComputedTiming().endTime !== Infinity).forEach(a => a.finish())")
     return pagina.pg.evaluate("() => [...document.querySelectorAll('li.compra, button, a, summary, h1, h2, textarea')].filter(e => e.offsetParent && !e.closest('#de-fora')).map(e => { const r = e.getBoundingClientRect(); "
                               "return [e.innerText.slice(0, 40), Math.round(r.top), Math.round(r.height)]; })")
 
@@ -609,6 +610,7 @@ def test_nada_da_pagina_anda_quando_os_cartoes_de_fora_entram(pagina, processo, 
         pagina.abrir(processo)
         pagina.passar(1)
         assert pagina.pg.locator("#de-fora .espera").is_visible() and pagina.pg.locator("#de-fora .lugar-dos-cartoes .vazia").count() == 3 and _na_tela(pagina) == []
+        assert not pagina.pg.locator("#de-fora button").first.is_visible()
         for alvo in (".rodape-da-escolha button", "section:has(#h-perto) li.compra:nth-child(2) label"):
             pagina.pg.locator(alvo).scroll_into_view_if_needed()
         rolagem, antes = pagina.pg.evaluate("() => scrollY"), _em_volta(pagina)
@@ -619,6 +621,23 @@ def test_nada_da_pagina_anda_quando_os_cartoes_de_fora_entram(pagina, processo, 
         pagina.site.documentos = {A: False, B: False, C: False}
         pagina.passar(3.5)
         assert _sinal(pagina) == NENHUMA and _mexeu(antes, _em_volta(pagina)) == []
+
+
+def test_antes_de_o_tela_js_rodar_o_lugar_ja_esta_guardado_e_sem_ele_o_botao_volta(pagina, processo):  # noqa: F811
+    """25/12/2026: a página do clique chega com a lista dentro. Até o tela.js rodar, no lugar dos cartões estava só o botão, e o que fica abaixo descia quando ele rodava."""
+    _de_fora_com(pagina.site, *TRES)
+    pagina.regra_de_fora = lambda campos: "segura"
+    pagina.abrir(processo, "&lista=1")
+    playwright.expect(pagina.pg.locator("#de-fora[aria-busy=true]")).to_have_count(1)
+    rodando = _em_volta(pagina)
+    pagina.pg.route("**/*.js*", lambda rota: rota.abort())
+    pagina.regra_de_fora = lambda campos: "responde"
+    pagina.abrir(processo, "&lista=1")
+    botao = pagina.pg.locator("#de-fora > button")
+    assert _mexeu(rodando, _em_volta(pagina)) == [] and pagina.pg.locator("#de-fora .vazia:visible").count() == 3 and not botao.is_visible()
+    pagina.pg.evaluate("() => document.getAnimations().find(a => a.animationName === 'sem-o-tela-js').finish()")      # os 8 segundos
+    botao.click()
+    playwright.expect(pagina.pg.locator("#de-fora li.compra")).to_have_count(3)
 
 
 @pytest.mark.parametrize("resposta", ["nenhuma_compra", "a_busca_caiu", "so_as_mais_proximas"])

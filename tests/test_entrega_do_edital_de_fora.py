@@ -19,7 +19,7 @@ from contato import nuvem
 from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
 
-TEXTO = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. "
+TEXTO = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. " * 16   # passa de MENOR_DOCUMENTO
 OBJETO = "Aquisição de material de limpeza"
 
 
@@ -212,6 +212,17 @@ def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
     for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 4}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
         with pytest.raises(entrega.EntradaInvalida, match="nomes sao"):
             entrega.sugerir(OBJETO, **ruins)
+
+
+def test_no_edital_de_dispensa_e_de_credenciamento_a_busca_leva_tambem_a_palavra_da_forma():
+    """25/12/2026: num pedido de credenciamento, a busca só pelo nome da coisa trazia pregões, e a regra das Decisões 143 e 144 os recusa."""
+    textos = []
+    procurar = lambda recebidos, comum, registro: textos.append(recebidos) or [compra(1)]  # noqa: E731
+    for mais in ({"forma": "credenciamento"}, {"forma": "dispensa"}, {"forma": "pregao_eletronico"}, {}, {"forma": "credenciamento", "documento": "termo_de_referencia"}):
+        entrega.sugerir(OBJETO, nomes=["limpeza", "faxina"], comum="sabão", procurar=procurar, julgar=escolhe(1), **mais)
+    entrega.sugerir(OBJETO, nomes=[], forma="credenciamento", procurar=procurar, julgar=escolhe(1))
+    sempre = [OBJETO, "limpeza", "faxina"]
+    assert textos == [[*sempre, "credenciamento limpeza", "credenciamento sabão"], [*sempre, "dispensa limpeza", "dispensa sabão"], *[sempre] * 3, [OBJETO]]
 
 
 def test_alem_das_primeiras_o_modelo_le_as_que_a_forma_diz_que_tem_o_documento_e_as_da_coisa_mais_comum():
@@ -543,12 +554,16 @@ def test_quando_o_primeiro_arquivo_nao_traz_o_documento_abre_mais_um_e_para(monk
 def test_o_documento_que_nao_esta_inteiro_nao_encerra_a_procura(monkeypatch):
     """O órgão publica como termo de referência uma folha que manda ler o anexo do edital."""
     lista = [arquivo(1), arquivo(2, tipo=4, titulo="TR")]
-    folha = f"{mentira.CAB}\nTERMO DE REFERÊNCIA\nVeja o Anexo I do edital.\n{mentira.enche(12)}"
+    curta = f"{mentira.CAB}\nTERMO DE REFERÊNCIA\nVeja o Anexo I do edital.\n"
+    folha = curta + mentira.enche(30)
     r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Compra(monkeypatch, lista, {1: EDITAL_COM_TERMO, 2: folha}), dormir=lambda s: None)
     assert (r["situacao"], r["documento"]["sequencial"], r["documento"]["inteiro"]) == ("entregue", 1, True)
     # sem outro melhor, vale o que há, e a resposta diz que não está inteiro
     r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Compra(monkeypatch, lista, {1: SO_O_EDITAL, 2: folha}), dormir=lambda s: None)
     assert (r["situacao"], r["documento"]["sequencial"], r["documento"]["inteiro"], r["texto"]) == ("entregue", 2, False, folha)
+    # menos o que nem uma página cheia tem: 4 dos 5 textos assim eram o anúncio da compra ou a assinatura de um PDF de imagem (25/12/2026)
+    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=Compra(monkeypatch, lista[1:], {2: curta + mentira.enche(8)}), dormir=lambda s: None)
+    assert (r["situacao"], r["texto"]) == ("sem_documento", None) and "letras" in r["documento"]["motivo"]
 
 
 def test_o_arquivo_com_o_nome_do_documento_sai_completo_mesmo_sem_a_separacao(monkeypatch):

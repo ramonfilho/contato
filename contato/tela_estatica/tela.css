@@ -241,17 +241,21 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 .de-fora :is(.compra,.vazia) label span{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .vazia{background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%;border-color:transparent}.vazia>*,.lugar-dos-cartoes>div>:not(ol){visibility:hidden}
 [data-texto]::before{content:attr(data-texto)}
+/* a busca que sai sozinha: o lugar já aparece no primeiro desenho da página, antes de o tela.js rodar, e o que está abaixo nasce onde vai ficar. Se em 8 segundos ele não rodou,
+   o botão aparece, e faz a busca sem ele */
+@media(scripting:enabled){form.de-fora[data-de-fora="ja"]:not([aria-busy])>.lugar-dos-cartoes{display:block}form.de-fora[data-de-fora="ja"]:not([aria-busy])>button{display:block;animation:sem-o-tela-js 8s step-end}}
+@keyframes sem-o-tela-js{from{visibility:hidden;min-height:0;max-height:0;margin:0;padding-block:0;border-width:0}}
 /* depois que os cartões entram, o lugar guardado fica na mesma célula, embaixo deles, e segura a altura */
 section.de-fora:has(>.lugar-dos-cartoes){display:grid}section.de-fora>*{grid-area:1/1;min-width:0}section.de-fora>.lugar-dos-cartoes{visibility:hidden;pointer-events:none}section.de-fora .vazia{animation:none}
 @media(prefers-reduced-motion:no-preference){.vazia{animation:brilho 1.4s linear infinite}}
-:is(.compra,.vazia)>:is(.documentos,details){grid-column:2;min-width:0}:is(.compra,.vazia,.bloco) .documentos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+:is(.compra,.vazia)>:is(.documentos,details,.abrir){grid-column:2;min-width:0}:is(.compra,.vazia,.bloco) .documentos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
 .br-tag.sit[hidden],.compra[hidden]{display:none}
 /* a etiqueta comprida quebra em duas linhas no celular, em vez de passar da borda do cartão */
 .documentos .br-tag.sit{white-space:normal;max-width:100%;min-width:0;margin:0;border-radius:14px}.documentos .br-tag.sit svg{flex:none}
 /* as frases e as etiquetas que trocam ficam uma sobre a outra, no lugar da maior: a troca não empurra o que está embaixo, que pode estar debaixo do mouse */
 .pilha{display:inline-grid;max-width:100%;min-width:0}.pilha>*{grid-area:1/1;justify-self:start}.pilha>[hidden],.documentos .pilha>.br-tag.sit[hidden]{display:inline-flex;visibility:hidden}
 div.pilha{display:grid;margin:0 0 12px}div.pilha>*{margin:0}div.pilha>[hidden]{display:block}
-:is(.compra,.vazia) summary{cursor:pointer;color:var(--bring-primary);font-weight:600;width:max-content}
+.compra summary{cursor:pointer;color:var(--bring-primary);font-weight:600;width:max-content}
 .compra details[open] .abre,.compra details:not([open]) .fecha{display:none}
 .aberta{display:grid;gap:12px;justify-items:start;padding-top:12px}.aberta dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0}
 .aberta dt{color:var(--bring-muted);font-size:14px}.aberta dd{margin:0}

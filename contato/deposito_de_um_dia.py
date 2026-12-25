@@ -33,11 +33,11 @@ from contato.porta_do_cpf import para_o_log
 PASTA = "textos_de_fora/"
 VEZ = PASTA + "vez.json"
 RECADO = PASTA + "espera.json"
-VALIDADE_DO_RECADO_S = 15              # a página que espera pede de novo a cada 4 a 6 s, e o recado se renova
+VALIDADE_DO_RECADO_S = 15              # a página que espera pede de novo a cada 6 a 8 s, e o recado se renova
 VALIDADE_S = 24 * 3600
 FALHAS = PASTA + "falhas/"
 DO_ROBO = FALHAS + "do_robo.json"
-VALIDADE_DA_FALHA_S = 120              # a página pergunta por 75 s: nesse tempo ela não pede de novo o que falhou
+VALIDADE_DA_FALHA_S = 120              # a página pergunta por até 150 s: nesse tempo o que falhou é pedido de novo uma vez, no máximo
 VISTOS = "editais_vistos/"
 VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
 JEITO_DE_PROCURAR = 2                  # sobe quando a procura do documento muda: o "não tem" de um jeito antigo não vale mais, e o "tem" continua valendo

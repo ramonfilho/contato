@@ -136,6 +136,7 @@ URL_CONTRATO = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano
 MAXIMO_DO_ARQUIVO_BYTES = 30 * 1024 * 1024
 MAXIMO_DE_PAGINAS = 1000
 MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra.py: a resposta cabe nos 6 MB da Lambda
+MENOR_DOCUMENTO = 1500            # em letras. O arquivo menor que isto e sem as seções do documento é só o anúncio da compra, ou um PDF de imagem com a assinatura em texto (4 de 5, 25/12/2026)
 TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 149 de 152 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
@@ -148,6 +149,7 @@ CHAVE = re.compile(r"^([0-9A-Z]{14})-([12])-(\d+)/(\d{4})$")   # 1 é a compra e
 REGISTRO_DE_PRECOS = "_registro_de_precos"
 LIMITE_DA_DISPENSA = 65_000       # em reais, perto do que a lei deixa comprar sem licitação em 2026. Só serve para a ordem das compras de forma desconhecida
 LICITACAO = {"pregao_eletronico", "pregao_presencial", "concorrencia_eletronica", "concorrencia_presencial"}
+DITAS_NO_OBJETO = ("dispensa", "credenciamento")
 ARQUIVO_DA_REGRA = Path(__file__).resolve().parent / "formas_que_servem.json"
 
 # A interface da busca: recebe o objeto e o registro do portal que serve (COMPRA ou CONTRATO) e devolve só esse registro, de outros órgãos, do
@@ -514,6 +516,9 @@ def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: b
     documento.update(paginas=guardado.count("\f") + 1, caracteres=len(guardado), cortado=len(texto) > len(guardado) or lido.documentos_de_fora > 0)
     if qual in partes.PRINCIPAIS:
         documento["inteiro"] = partes.esta_inteiro(qual, guardado)
+        if not documento["inteiro"] and len(guardado) < MENOR_DOCUMENTO:
+            documento["motivo"] = f"tem so {len(guardado)} letras, e nao as secoes do documento"
+            return "sem_documento", ""
     if qual == EDITAL:
         documento["forma"] = forma_do_edital(guardado)
     return "entregue", guardado
@@ -613,8 +618,11 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
         return r
 
     t = relogio()
+    # o aviso de dispensa e o edital de credenciamento só servem a quem pede a mesma forma, e quase sempre é a palavra dela, no objeto, que os separa do pregão da mesma coisa
+    com_a_palavra = [f"{forma} {n}" for n in (*limpos[:1], o_comum) if n] if documento == EDITAL and forma in DITAS_NO_OBJETO else []
     try:
-        achadas = (procurar or (procura_com(buscar) if buscar else PROCURA_PADRAO))([objeto, *(n for n in limpos if n.lower() != objeto.lower())], o_comum, registro_do(documento))
+        achadas = (procurar or (procura_com(buscar) if buscar else PROCURA_PADRAO))([objeto, *(n for n in limpos if n.lower() != objeto.lower()), *com_a_palavra], o_comum,
+                                                                                    registro_do(documento))
     except BuscaFalhou as erro:
         tempos["busca"] = (relogio() - t) * 1000
         return fecha("busca_falhou", motivo=str(erro))

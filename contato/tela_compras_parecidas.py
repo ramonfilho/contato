@@ -600,7 +600,7 @@ def _aberta(c: dict[str, Any], tipo: str) -> str:
 
 def _so_o_lugar(html: str) -> str:
     """O mesmo HTML com cada texto num atributo, que o tela.css desenha: ele ocupa o lugar de sempre, e ninguém o lê nem o acha na página."""
-    return re.sub(r"<(span|summary)([^>]*)>([^<>]+)</\1>", r'<\1\2 data-texto="\3"></\1>', html)
+    return re.sub(r"<span([^>]*)>([^<>]+)</span>", r'<span\1 data-texto="\2"></span>', html)
 
 
 def _cartoes_por_vir(tipo: str) -> str:
@@ -608,12 +608,12 @@ def _cartoes_por_vir(tipo: str) -> str:
     linhas = "<span>Prefeitura Municipal de Conceição do Mato Dentro - Conceição do Mato Dentro - MG</span><span>00000/2026 · Concorrência eletrônica, registro de preços · R$ 000.000.000,00 (estimado)</span>"
     etiquetas = _etiquetas({"chave_compra": "", "documentos": None, "relacao": "igual"}, tipo).replace("data-documento", "data-vazia")
     cartao = (f'<li class="vazia"><input type="radio" disabled><label><strong>&nbsp;<br>&nbsp;</strong>{linhas}</label>{etiquetas}'
-              "<details><summary>Abrir esta compra</summary></details></li>")
+              '<span class="abrir">Abrir esta compra</span></li>')
     return f'<ol class="compras-parecidas">{_so_o_lugar(cartao) * QUANTAS}</ol>'
 
 
 def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) -> str:
-    saida, reserva = "", lista.get("reserva", [])       # a de reserva sai escondida, e o tela.js decide quais das 10 aparecem
+    saida, reserva = "", lista.get("reserva", [])       # a de reserva sai escondida, e o tela.js decide quais delas aparecem
     for n, c in enumerate([*lista["compras"], *reserva], 1):
         id_ = f"{grupo}-{n}"
         numero = f'{c["numero_da_compra"]}/{c["ano_da_compra"]}' if c.get("numero_da_compra") else str(c["ano_da_compra"])
