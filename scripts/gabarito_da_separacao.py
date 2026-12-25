@@ -6,7 +6,10 @@ O que consome: um banco com a base (a cópia do Mac ou outra, só para leitura) 
   página em que o corpo dele acaba (ate), a última que a parte pode levar, com os anexos do próprio documento (ate_no_maximo), e a primeira aceita, quando o título fica sozinho na
   página de antes (de_no_minimo). A linha com situacao diz por que o documento, que existe no arquivo, não pode chegar ao redator. O documento que não existe em arquivo nenhum da
   compra tem uma linha que diz isso. O grupo diz de onde a compra veio: "prefeitura" e "outros órgãos" estão na base, e "ajuste" e "fechado" são compras de outros órgãos sorteadas no
-  portal nacional em 24/12/2026, que não estão na base (o texto delas se baixa do portal pela chave e pelo número do arquivo). O fechado foi medido uma vez só, com a regra pronta.
+  portal nacional em 24/12/2026, que não estão na base (o texto delas se baixa do portal pela chave e pelo número do arquivo).
+  O grupo de ajuste ajudou a escrever a regra. O fechado foi medido uma vez só, em 25/12/2026, com a regra pronta e o gabarito dele já escrito: chegaram certos 116 dos 129
+  documentos (46 de 53 editais, 51 de 55 termos e 19 de 21 estudos), e nenhum dos 2 que não podem chegar. A regra que estava no ar acertava 70. Agora ele está visto: a próxima
+  mudança da regra pede outro grupo fechado para dizer quanto ela acerta em documento novo.
 - outros_documentos.tsv: onde estão as minutas de contrato, as atas, os anexos e os outros papéis dos mesmos arquivos, por uma leitura só, sem conferência a olho. Só servem para `aprende`.
 Como o gabarito foi feito, em 24/12/2026: um modelo leu o retrato de cada arquivo, página por página, e outro pedido leu o índice dos títulos de seção, os dois sem as regras do programa. Onde
 os dois e o programa diziam o mesmo, entrou a resposta deles. Onde divergiam, a página foi lida a olho.

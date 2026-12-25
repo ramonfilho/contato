@@ -15,8 +15,8 @@ gravado e decide: o documento sem partes ganha as partes, o documento cujas part
 imagem trocou o texto por um melhor) tem as partes refeitas, com a separação antiga guardada inteira em
 parte_do_documento_da_compra_substituida, e o documento cujas partes já vieram deste texto fica intacto. Assim o documento novo de
 cada dia ganha as partes no mesmo passo em que o texto entra, pela função dos leitores ou pela leitura de imagem, e o texto que a
-guarda recusou nunca chega a ser separado. A separação é texto entrando e lista saindo, sem rede: nos 355
-textos de Contagem do Mac ela leva 0,05 s na mediana e 0,4 s no maior (796 mil caracteres), medidos em 19/12/2026.
+guarda recusou nunca chega a ser separado. A separação é texto entrando e lista saindo, sem rede: nos 885
+textos da base ela leva 0,04 s na mediana e 0,3 s no maior (1,5 milhão de letras), medidos no Mac em 25/12/2026.
 """
 from __future__ import annotations
 

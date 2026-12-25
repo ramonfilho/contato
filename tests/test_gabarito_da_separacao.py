@@ -43,11 +43,12 @@ def test_as_paginas_de_cada_documento_estao_em_ordem():
     assert len({(d.compra, d.arquivo, d.tipo, d.de, d.no_meio) for d in documentos}) == len(documentos)
 
 
-def test_o_gabarito_da_prefeitura_tem_a_conta_conferida_em_24_12_2026():
+def test_o_gabarito_tem_a_conta_conferida_em_25_12_2026():
     chegam = Counter((d.grupo, d.tipo) for d in programa.gabarito() if not d.situacao)
     assert [chegam["prefeitura", tipo] for tipo in regra.PRINCIPAIS] == [481, 484, 85]
     assert [chegam["outros órgãos", tipo] for tipo in regra.PRINCIPAIS] == [40, 42, 13]
-    assert Counter(d.grupo for d in programa.gabarito() if d.situacao) == {"prefeitura": 9, "outros órgãos": 2}
+    assert [chegam["fechado", tipo] for tipo in regra.PRINCIPAIS] == [53, 55, 21]
+    assert Counter(d.grupo for d in programa.gabarito() if d.situacao) == {"prefeitura": 9, "outros órgãos": 2, "fechado": 2}
 
 
 def test_o_dado_nao_tem_texto_de_documento_nem_cpf():

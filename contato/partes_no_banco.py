@@ -43,8 +43,8 @@ MAXIMO_DA_VERSAO = 40
 CAMPOS_DA_PARTE = {"tipo", "pagina_inicial", "pagina_final", "titulo", "separacao", "motivo", "texto"}
 CAMPOS_DO_DOCUMENTO = {"sequencial_documento", "versao_da_regra", "partes"}
 MD5 = re.compile(r"^[0-9a-f]{32}$")
-# 2 milhões de letras por chamada de `refazer`. No ensaio inteiro no Mac (24/12/2026: 871 textos, 140 milhões de letras) foram 76 chamadas em 26,8 s, e a
-# mais demorada levou 0,55 s. Mesmo com a função do banco 20 vezes mais lenta que o Mac, ela acaba em 11 s, dentro dos 30 s da função.
+# 2 milhões de letras por chamada de `refazer`. No ensaio inteiro no Mac (25/12/2026: 871 textos, 140 milhões de letras) foram 76 chamadas em 62 s, e a
+# mais demorada levou 0,94 s. Mesmo com a função do banco 20 vezes mais lenta que o Mac, ela acaba em 19 s, dentro dos 30 s da função.
 LETRAS_POR_CHAMADA = 2_000_000
 
 
