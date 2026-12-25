@@ -500,6 +500,14 @@ def test_o_documento_de_outra_compra_nao_chega_ao_redator(monkeypatch):
         assert "de outra compra" in pede(da_outra)["documento"]["motivo"]
 
 
+def test_o_confronto_com_o_objeto_usa_o_limite_das_compras_de_fora(monkeypatch):
+    """Nas de fora não há lista de correções à mão. Em 149 documentos certos de 25/12/2026, o limite de Contagem barrava 8, e o delas, 4."""
+    limites = []
+    monkeypatch.setattr(entrega.partes, "de_outra_compra", lambda objeto, texto, fracao=None: limites.append(fracao))
+    entrega.texto(CHAVE, "edital", mentira.OBJETO, baixar=Compra(monkeypatch, [arquivo(1)], {1: EDITAL_COM_TERMO}), dormir=lambda s: None)
+    assert limites == [entrega.partes.FRACAO_DO_OBJETO_DE_FORA] and entrega.partes.FRACAO_DO_OBJETO_DE_FORA < entrega.partes.FRACAO_DO_OBJETO
+
+
 def test_a_leitura_que_demora_para_antes_do_fim_da_funcao(monkeypatch):
     """Um PDF de 54 páginas levou 18 s para virar texto no Mac (24/12/2026). A função para aos 90 s, e antes disso ela tem de soltar a vez."""
     from contato import referencia_ao_plano

@@ -452,7 +452,7 @@ def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: b
         documento["motivo"] = para_o_log(erro)[:200]
         return "sem_tempo" if passou_do_tempo() else "sem_texto", ""
     texto = lido.texto.replace("\x00", "")
-    de_outra = partes.de_outra_compra(objeto, texto) if lido.situacao is None and qual in partes.PRINCIPAIS else None
+    de_outra = partes.de_outra_compra(objeto, texto, fracao=partes.FRACAO_DO_OBJETO_DE_FORA) if lido.situacao is None and qual in partes.PRINCIPAIS else None
     if de_outra:
         documento["motivo"] = de_outra
         return "sem_documento", ""
