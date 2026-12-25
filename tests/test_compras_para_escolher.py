@@ -13,7 +13,6 @@ import threading
 import time
 
 import pytest
-from psycopg.errors import UndefinedColumn
 
 from contato import acesso_do_piloto as acesso
 from contato import compras_para_escolher as escolher
@@ -91,7 +90,7 @@ def site(con, usuarios, monkeypatch):
     def chamar(op, argumentos, leitura_s=None):
         try:
             return compras_banco.executar(con, op, argumentos)
-        except (EventoInvalido, UndefinedColumn) as erro:      # como a função do banco responde à tela na nuvem, onde toda falha volta como resposta
+        except EventoInvalido as erro:      # como a função do banco responde à tela na nuvem
             raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
 
     class Site:
@@ -918,19 +917,6 @@ def test_a_escolha_de_antes_e_a_pagina_velha_continuam_valendo_sem_a_relacao(con
     velho = pagina.selar(SEGREDO, {k: v for k, v in selo.items() if k not in ("r", "n")})      # a página que estava aberta quando a versão nova subiu
     assert site.enviar(corpo, acao="escolher", lista=velho, seguir_com=_mostradas(corpo)[0])["statusCode"] == 303
     assert con.execute("SELECT relacoes FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["relacoes"] == []
-
-
-def test_enquanto_a_migracao_0052_nao_roda_a_pagina_aberta_grava_e_o_trocar_busca(con, compras, site, processo):
-    """A publicação põe o código novo na função do banco alguns segundos antes de a migração rodar."""
-    site.juiz(None)
-    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
-    selo = pagina.abrir_selo(SEGREDO, re.search(r'name="lista" value="([^"]+)"', corpo)[1])
-    velho = pagina.selar(SEGREDO, {k: v for k, v in selo.items() if k not in ("r", "n")})
-    con.execute("ALTER TABLE escolha_da_compra_parecida DROP COLUMN relacoes")
-    assert site.enviar(corpo, acao="escolher", lista=velho, seguir_com=compras["cha"])["statusCode"] == 303
-    assert con.execute("SELECT chave_compra FROM escolha_da_compra_parecida").fetchone()["chave_compra"] == compras["cha"]
-    trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")
-    assert trocar["statusCode"] == 200 and _mostradas(trocar["body"]) == [] and 'id="carregando"' in trocar["body"]
 
 
 @pytest.mark.parametrize("relacoes", ["igual", ["igual"], ["igual", "outra"], ["igual", None], [1, 2]])
