@@ -672,6 +672,7 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
         site.resposta = tem if isinstance(tem, Exception) else {"ok": True, "resultado": {"tem": tem}}
         r = site.enviar(pedaco, acao="conferir", vez=vez, **mais)
         return r["statusCode"], json.loads(r["body"]), r["headers"]["content-type"]
+    com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("a pergunta não vai ao banco"))
     assert pergunta({b: True, "outra": True}) == (200, {b: True}, "application/json")
     assert site.pedidos == [("funcao-de-fora", {"op": pagina.OP_CONFERIDAS, "chaves": [a, b, c], "documento": TR})] and site.adiantados == []
     # uma em cada 4 manda preparar de novo, enquanto falta saber de alguma: a preparação de outra pessoa podia estar na frente
@@ -684,6 +685,7 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert pergunta(nuvem.NuvemErro("tempo"))[:2] == (200, {})                                     # falhou: é como ainda não saber
     assert pergunta({}, "x")[0] == 200 and site.adiantados == []
     assert pergunta({}, lista="abc.def")[:2] == (400, {}) and site.pedidos == []
+    site.fonte = com_banco
     # o selo da pergunta não serve para escolher, e o da escolha não serve para perguntar
     assert site.enviar(pedaco, acao="conferir", token="x")["statusCode"] == 403
     selo = re.search(r'name="lista" value="([^"]+)"', pedaco.split("data-conferir")[1])[1]

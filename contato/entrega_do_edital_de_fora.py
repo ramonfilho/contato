@@ -92,7 +92,7 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 45.0      # depois disso não se começa outra compra. Cada uma leva uns 7 s, e as 6 (as 3 da tela e as 3 de reserva) uns 40
 FIM_DO_PEDIDO_S = 80.0            # a função para aos 90 s, e antes disso ela tem de guardar o que leu e soltar a vez
 ULTIMO_ARQUIVO_S = 20.0           # com menos do que isto até o fim do pedido, não se abre outro arquivo
-PASSAGEIRAS = ("portal_recusou", "portal_falhou")   # não se guardam: a próxima tentativa pode dar certo
+PASSAGEIRAS = ("portal_recusou", "portal_falhou", "sem_tempo")   # não se guardam: a próxima tentativa pode dar certo
 CANDIDATAS_DO_JUIZ = 10
 CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1", ligada no Terraform pela Decisão 206 (23/12/2026)
 VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
@@ -122,7 +122,7 @@ MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra
 TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 149 de 152 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
-SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_documento", "grande_demais", "sem_texto")
+SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_tempo", "sem_documento", "grande_demais", "sem_texto")
 # A modalidade no portal (codigoModalidadeContratacao) e o nome que a regra da forma usa
 FORMAS = {1: "leilao_eletronico", 2: "dialogo_competitivo", 3: "concurso", 4: "concorrencia_eletronica", 5: "concorrencia_presencial",
           6: "pregao_eletronico", 7: "pregao_presencial", 8: "dispensa", 9: "inexigibilidade", 10: "manifestacao_de_interesse",
@@ -386,8 +386,8 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
                fim_do_pedido: float, objeto: str | None = None) -> tuple[str, dict[str, Any], str, dict[str, float]]:
     """(situação, documento, texto, tempos) do registro que mora no endereço base: a lista de arquivos e, um de cada vez, os que podem trazer o documento,
     até um deles o entregar inteiro. Sem nenhum inteiro vale o primeiro que entregou alguma coisa. Sem nenhuma entrega, a situação é a do arquivo que era o
-    próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em que tudo tem de estar pronto, e `objeto`, o da compra, para barrar o
-    documento de outra."""
+    próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em que tudo tem de estar pronto, e o arquivo que ela não deixou abrir dá
+    "sem_tempo", porque não se sabe se o documento está nele. `objeto` é o da compra, para barrar o documento de outra."""
     from contato import documentos_da_compra_leitor as leitor
     baixar = baixar or leitor.buscar_do_portal
     tempos: dict[str, float] = {}
@@ -412,6 +412,7 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
             return "portal_falhou", {"motivo": f"HTTP {codigo} na lista de arquivos"}, "", tempos
         for arquivo, proprio in arquivos_a_abrir(json.loads(corpo) if codigo == 200 else [], qual):
             if relogio() > fim_do_pedido - ULTIMO_ARQUIVO_S:
+                fim = fim if fim[0] == "entregue" else ("sem_tempo", documento, "")
                 break
             numero = arquivo["sequencialDocumento"]
             documento = {"sequencial": numero, "titulo": arquivo.get("titulo"), "tipo": arquivo.get("tipoDocumentoNome"), "endereco": f"{base}/arquivos/{numero}"}
@@ -449,7 +450,7 @@ def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: b
         lido = arquivos.texto_do_arquivo(corpo, pdf=lambda pdf: texto_pelo_pdfium(pdf, passou_do_tempo))
     except arquivos.ArquivoIlegivel as erro:
         documento["motivo"] = para_o_log(erro)[:200]
-        return "sem_texto", ""
+        return "sem_tempo" if passou_do_tempo() else "sem_texto", ""
     texto = lido.texto.replace("\x00", "")
     de_outra = partes.de_outra_compra(objeto, texto) if lido.situacao is None and qual in partes.PRINCIPAIS else None
     if de_outra:

@@ -512,7 +512,12 @@ def test_a_leitura_que_demora_para_antes_do_fim_da_funcao(monkeypatch):
         return portal(url, maximo)
     portal = Portal([arquivo(1)], pdf(TEXTO))
     r = entrega.texto(CHAVE, baixar=baixar, dormir=lambda s: None, relogio=lambda: agora[0])
-    assert r["situacao"] == "sem_documento" and len(portal.pedidos) == 1
+    assert r["situacao"] == "sem_tempo" and len(portal.pedidos) == 1
+    agora[0] = 0.0
+    quebrado = Portal([arquivo(1)], pdf(TEXTO))
+    r = entrega.texto(CHAVE, baixar=lambda url, maximo: agora.__setitem__(0, agora[0] + 45.0) or quebrado(url, maximo), dormir=lambda s: None, relogio=lambda: agora[0])
+    assert r["situacao"] == "sem_tempo" and "passou do tempo" in r["documento"]["motivo"] and len(quebrado.pedidos) == 2      # o arquivo chegou, e a leitura parou
+    assert {"sem_tempo", "portal_falhou", "portal_recusou"} == set(entrega.PASSAGEIRAS)      # o que faltou por tempo não vira "não tem" por 30 dias
     tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
     assert entrega.TEMPO_DA_PREPARACAO_S + entrega.ULTIMO_ARQUIVO_S < entrega.FIM_DO_PEDIDO_S < int(re.search(r"timeout\s*=\s*(\d+)", tf)[1])
 
