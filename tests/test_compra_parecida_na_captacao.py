@@ -58,7 +58,7 @@ def _publicacao(con, chave, objeto, *, fonte="pncp", etapa="compra", esfera="M",
 
 def test_a_migracao_roda_sem_transacao_cria_o_indice_valido_e_roda_de_novo_sem_mudar_nada(con):
     indice = con.execute(
-        "SELECT i.indisvalid AS ok FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'idx_publicacao_palavras_do_objeto'"
+        "SELECT indisvalid AS ok FROM pg_index WHERE indexrelid = 'idx_publicacao_palavras_do_objeto'::regclass"
     ).fetchone()
     assert indice["ok"] is True
     assert con.execute("SELECT normaliza_busca('Pregões e Hospitais Municipais') AS t").fetchone()["t"] == "pregao e hospital municipal"

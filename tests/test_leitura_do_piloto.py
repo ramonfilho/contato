@@ -103,7 +103,7 @@ def test_pedido_fora_da_lista_fechada_e_recusado(com_dados, pedir):
 
 def test_nenhum_conjunto_toca_usuario_senha_sessao_ou_chamada_de_ia(con):
     proibidas = ("usuario", "processo", "prefeitura", "setor", "sistema", "chamada_de_ia", "registro_de_prova_da_ligacao", "secretaria")
-    colunas_do_usuario = {l[0] for l in con.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'usuario'").fetchall()}
+    colunas_do_usuario = {l[0] for l in con.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'usuario'").fetchall()}
     assert colunas_do_usuario, "o teste precisa achar as colunas de senha do usuario"
     for nome, c in leitura_do_piloto.CONJUNTOS.items():
         tabelas = set(re.findall(r"(?:from|join)\s+([a-z_]+)", c["de"].lower()))

@@ -587,6 +587,7 @@ def test_levantar_diz_no_resumo_a_janela_que_nao_bateu_e_a_rodada_seguinte_comec
         "janelas_relidas": 1, "janelas_sem_conta": 1, "compras_que_faltaram": 2, "janelas_para_a_proxima": 1,
         "janelas_perdidas": 0, "compras_lidas": 4, "orgaos_lidos": 2}  # as prefeituras com compra lida são lidas assim mesmo
     assert _estado_da_consulta(con)["pendentes"] == [["2026-10-18", "2026-10-20", 6]]
+    assert resultado["declarados"] == {6: {"2026-10-18 a 2026-10-20": [6, 6]}}  # o menor e o maior total de cada janela
 
 
 def test_janelas_e_mais_recentes():
