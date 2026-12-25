@@ -20,6 +20,7 @@ from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, processo_da
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
+from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
 from contato.lambdas import compras_banco
 from tests.test_compras_para_escolher import DE_FORA, _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
@@ -209,15 +210,27 @@ def test_as_telas_so_leem_campo_pela_entrada_e_nenhuma_limpa_por_conta_propria()
     assert [(nome, achado[0]) for nome, t in fontes.items() for achado in propria.finditer(t)] == []
 
 
+def test_a_limpeza_nao_pergunta_a_tabela_de_caracteres_de_ninguem():
+    """O Python 3.13 da nuvem e o 3.11 do Mac trazem tabelas diferentes, e o navegador traz a dele. A conta é fixa, igual em toda versão."""
+    achados = [{i for i in range(0x110000) if e.match(chr(i))} for e in (tela.INVISIVEIS, tela.ESPACOS)]
+    escritos = [{i for f in lista.split() for i in range(int(f.split("-")[0], 16), int(f.split("-")[-1], 16) + 1)} for lista in (SOMEM, VIRAM_ESPACO)]
+    assert achados == escritos and [len(a) for a in achados] == [4221, 85] and not achados[0].intersection(achados[1])
+    da_versao = re.compile(r"\\[sSwW]|\.trim\(|\.strip\(\)|\\p\{|unicodedata|isspace")
+    servidor, pagina = (PASTA / "tela_do_piloto.py").read_text(encoding="utf-8"), (PASTA / "tela_estatica" / "tela.js").read_text(encoding="utf-8")
+    for trecho in (re.search(r"def limpo\(.*?\n\n", servidor, re.S)[0], re.search(r"  var expressao = .*?var limpo = [^\n]+", pagina, re.S)[0],
+                   (PASTA / "caracteres_dos_campos.py").read_text(encoding="utf-8")):
+        assert da_versao.findall(trecho) == []
+
+
 def test_o_invisivel_some_e_o_que_vale_por_espaco_vira_um_espaco_so():
     por_categoria = {}
     for i in range(0x110000):
         por_categoria.setdefault(unicodedata.category(chr(i)), []).append(i)
     assert [hex(i) for i in por_categoria["Cf"] if i != 0xFEFF and not tela.INVISIVEIS.fullmatch(chr(i))] == []
     assert [hex(i) for c in ("Cc", "Zs", "Zl", "Zp") for i in por_categoria[c] if not tela.ESPACOS.fullmatch(chr(i))] == [] and tela.ESPACOS.fullmatch("\ufeff")
-    # as quatro letras em branco do coreano, o espaço do braile e o que sobra da figura copiada. Quem acha os que faltam é o desenho de cada caractere, em
+    # as quatro letras em branco do coreano, o espaço do braile, o que sobra da figura copiada e os dois hieróglifos em branco. Quem acha os que faltam é o desenho de cada caractere, em
     # tests/test_pedido_no_navegador.py
-    em_branco = {0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0xFFFC}
+    em_branco = {0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0xFFFC, 0x13441, 0x13442}
     ficam = [i for c, codigos in por_categoria.items() if c[0] in "LNPS" for i in codigos if i not in em_branco]
     assert [hex(i) for i in em_branco if tela.limpo(chr(i))] == []
     assert [hex(i) for i in ficam if tela.limpo(chr(i)) != chr(i)] == []                # letra, número, pontuação e símbolo não mudam
