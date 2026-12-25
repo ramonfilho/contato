@@ -441,6 +441,7 @@ def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
 
 A, B, C, D, E = (c["chave"] for c in _de_fora(*((n, "igual", None, {}) for n in range(1, 6))))
 VENDO, TEM, NAO_TEM = "Vendo se tem termo de referência", "Com termo de referência que serve de modelo", "Sem termo de referência que sirva de modelo"
+NAO_DEU = "Não deu para ver se tem termo de referência"
 
 
 @pytest.fixture
@@ -518,6 +519,26 @@ def test_com_a_lista_mexida_a_de_reserva_entra_sem_tirar_a_da_pessoa(de_fora):
     assert _na_tela(de_fora) == [[A, False, NAO_TEM], [D, False, TEM], [C, True, NAO_TEM]]
 
 
+def test_a_que_o_portal_recusou_nao_segura_as_outras(de_fora):
+    """25/12/2026: a recusada diz que não deu para ver, sem dizer que não tem o documento, e as outras duas seguem."""
+    assert all(etiqueta == VENDO for _, _, etiqueta in _na_tela(de_fora))                       # o aviso está na tela desde o começo
+    de_fora.site.documentos, de_fora.site.falharam = {}, [A]
+    de_fora.passar(3.5)
+    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, VENDO], [C, False, VENDO]]
+    de_fora.site.documentos = {B: True, C: False}
+    de_fora.passar(3.5)
+    assert _na_tela(de_fora) == [[B, True, TEM], [A, False, NAO_DEU], [C, False, NAO_TEM]]
+    antes = len(de_fora.site.pedidos)
+    de_fora.passar(10)
+    assert len(de_fora.site.pedidos) == antes
+
+
+def test_com_as_tres_recusadas_a_pagina_nao_diz_que_nenhuma_tem(de_fora):
+    de_fora.site.falharam = [A, B, C, D, E]
+    de_fora.passar(3.5)
+    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, NAO_DEU], [C, False, NAO_DEU]] and _aviso_da_lista(de_fora) == ""
+
+
 def test_quando_nenhuma_tem_o_documento_a_pagina_diz(de_fora):
     de_fora.site.documentos = dict.fromkeys((A, B, C, D, E), False)
     de_fora.passar(3.5)
@@ -539,7 +560,7 @@ def test_as_etiquetas_cabem_no_cartao_em_qualquer_largura(de_fora, largura):
 def test_sem_saber_a_etiqueta_de_espera_some_e_a_marca_fica(de_fora):
     """O portal não respondeu em pouco mais de 1 minuto: a página volta a ser a de antes, sem falar em erro."""
     de_fora.passar(80)
-    assert _na_tela(de_fora) == [[A, True, ""], [B, False, ""], [C, False, ""]] and _aviso_da_lista(de_fora) == ""
+    assert _na_tela(de_fora) == [[A, True, NAO_DEU], [B, False, NAO_DEU], [C, False, NAO_DEU]] and _aviso_da_lista(de_fora) == ""
 
 
 def test_quem_escolheu_antes_de_se_saber_ve_o_documento_na_pagina_da_escolha(de_fora, processo):  # noqa: F811

@@ -239,11 +239,12 @@ def adiantar_os_textos(funcao: str, compras: list[list[str]], tipo: str, reserva
         print(para_o_log(f"[tela-do-piloto] adiantar os textos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
 
-def conferidas(funcao: str, chaves: list[str], tipo: str, invocar: Callable[..., Any] | None = None) -> dict[str, bool]:
-    """{chave: a compra tem o documento?} das compras de fora que o sistema já abriu. Falha é o mesmo que ainda não saber."""
+def conferidas(funcao: str, chaves: list[str], tipo: str, invocar: Callable[..., Any] | None = None) -> dict[str, bool | None]:
+    """{chave: a compra tem o documento?} das compras de fora que o sistema já abriu, com None na que não abriu, de que não se vai saber agora. A pergunta que
+    falha é o mesmo que ainda não saber."""
     try:
         r = (invocar or nuvem.invocar)(funcao, {"op": OP_CONFERIDAS, "chaves": chaves, "documento": tipo}, leitura_s=TEMPO_DA_CONFERENCIA_S)
-        return {k: v is True for k, v in r["resultado"]["tem"].items() if k in chaves}
+        return {**{k: None for k in r["resultado"].get("falharam", []) if k in chaves}, **{k: v is True for k, v in r["resultado"]["tem"].items() if k in chaves}}
     except (nuvem.NuvemErro, KeyError, TypeError, AttributeError) as erro:
         print(para_o_log(f"[tela-do-piloto] documentos de fora: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         return {}
@@ -518,11 +519,11 @@ def _etiqueta(classe: str, ic: str, texto: str, atributos: str = "") -> str:
 
 def _do_documento(tem: bool | None, tipo: str) -> str:
     """As etiquetas do documento da compra de fora, com só a que vale à vista: tem, não tem (Decisão 203), ou nenhuma, quando o sistema ainda não a abriu. Aí o
-    tela.js mostra a de espera, pergunta de tempos em tempos e troca por uma das outras."""
+    tela.js mostra a de espera, pergunta de tempos em tempos e troca por uma das outras. A que o portal não deixou abrir diz que não deu para ver."""
     nome = TIPOS[tipo].lower()
     return "".join(_etiqueta(classe, ic, texto, f' data-quando="{quando}"{"" if vale is tem and tem is not None else " hidden"}') for quando, vale, classe, ic, texto in (
         ("sim", True, "ok", "check", f"Com {nome} que serve de modelo"), ("nao", False, "warn", "info", f"Sem {nome} que sirva de modelo"),
-        ("vendo", None, "mute", "search", f"Vendo se tem {nome}")))
+        ("vendo", None, "mute", "search", f"Vendo se tem {nome}"), ("falhou", None, "mute", "info", f"Não deu para ver se tem {nome}")))
 
 
 def _etiquetas(c: dict[str, Any], tipo: str) -> str:
@@ -588,7 +589,8 @@ def _lista_da_troca(tela: Any, pg: _Pagina, fonte: Any) -> dict[str, Any] | None
 
 
 def _conferir(tela: Any, campos: dict[str, str], usuario_id: int, segredo: str) -> dict:
-    """O que o sistema já sabe do documento das compras de fora que estão na tela, em JSON, para o tela.js: {chave: tem ou não tem}. A que falta não aparece.
+    """O que o sistema já sabe do documento das compras de fora que estão na tela, em JSON, para o tela.js: {chave: tem ou não tem}, com null na que não abriu.
+    A que falta não aparece.
     Enquanto falta saber de alguma, uma pergunta em cada 4 manda preparar de novo, porque só uma preparação roda por vez, e a de outra pessoa podia estar na
     frente. A lista vem assinada, e por isso a pergunta não passa pelo banco."""
     selo, funcao = abrir_selo(segredo, campos.get("lista", "")), os.environ.get(VARIAVEL_FUNCAO_DE_FORA, "")

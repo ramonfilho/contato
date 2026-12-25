@@ -114,9 +114,11 @@ def test_a_falha_do_deposito_nao_derruba_o_clique(s3, deposito):
     assert adiantar(deposito, portal)["situacao"] == "sem_vez" and portal.pedidos == []
 
 
-def test_a_falha_passageira_do_portal_nao_fica_guardada_e_a_recusa_para_tudo(deposito):
+def test_a_falha_passageira_do_portal_nao_fica_guardada_e_a_recusa_para_tudo(s3, deposito):
     portal = Portal([arquivo(1)], codigo=404)
     assert set(adiantar(deposito, portal)["feitas"].values()) == {"portal_falhou"} and len(portal.pedidos) == 6
+    for chave in CHAVES:
+        s3.envelhece(a_falha_de(chave), dep.VALIDADE_DA_FALHA_S + 1)
     portal = Portal([arquivo(1)], codigo=429)
     assert adiantar(deposito, portal) == {"situacao": "portal_recusou", "feitas": {CHAVES[0]: "portal_recusou"}} and len(portal.pedidos) == 2
     assert all(deposito.ler(c, "edital") is None for c in CHAVES) and deposito.pegar_a_vez() is True
@@ -227,7 +229,7 @@ def test_a_reserva_so_e_aberta_quando_nenhuma_das_tres_tem_o_documento(deposito,
     r = adiantar(deposito, PortalPorCompra(*com), reserva=RESERVA)
     assert r["situacao"] == "preparadas" and {int(k[17:23]): v for k, v in r["feitas"].items()} == feitas
     # a página lê do depósito o que se soube de cada uma, e a que não foi aberta não aparece
-    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {k: v == "entregue" for k, v in r["feitas"].items()}}
+    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {k: v == "entregue" for k, v in r["feitas"].items()}, "falharam": []}
 
 
 def test_o_que_ja_se_sabe_das_tres_decide_a_reserva_sem_novo_download(deposito):
@@ -240,11 +242,11 @@ def test_a_pergunta_da_pagina_so_le_o_deposito_e_nao_enche_o_registro(s3, deposi
     monkeypatch.setattr(entrega, "_deposito", lambda: deposito)
     adiantar(deposito, PortalPorCompra(2))
     r = entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES, "documento": "edital"})
-    assert r == {"ok": True, "op": entrega.OP_CONFERIDAS, "resultado": {"tem": {CHAVES[0]: False, CHAVES[1]: True, CHAVES[2]: False}}} and capsys.readouterr().err == ""
+    assert r == {"ok": True, "op": entrega.OP_CONFERIDAS, "resultado": {"tem": {CHAVES[0]: False, CHAVES[1]: True, CHAVES[2]: False}, "falharam": []}} and capsys.readouterr().err == ""
     s3.fora = True
-    assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}}
+    assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}, "falharam": []}
     monkeypatch.setattr(entrega, "_deposito", lambda: None)
-    assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}}
+    assert entrega.handler({"op": entrega.OP_CONFERIDAS, "chaves": CHAVES})["resultado"] == {"tem": {}, "falharam": []}
 
 
 def test_a_preparacao_leva_o_objeto_de_cada_compra_ate_a_leitura(deposito, monkeypatch):
@@ -252,3 +254,124 @@ def test_a_preparacao_leva_o_objeto_de_cada_compra_ate_a_leitura(deposito, monke
     monkeypatch.setattr(entrega, "_do_portal", lambda base, qual, baixar, ritmo, relogio, fim, objeto: lidos.append(objeto) or ("sem_documento", {}, "", {}))
     entrega.adiantar(CHAVES[:2], "edital", RESERVA[:1], {CHAVES[0]: "canecas", RESERVA[0]: "copos"}, deposito=deposito, dormir=lambda s: None)
     assert lidos == ["canecas", None, "copos"]
+
+
+class PortalQueFalha(PortalPorCompra):
+    """Todas têm o edital. As de `falha` ({número da compra: o que acontece}) falham já na lista de arquivos: um código HTTP, ou "sem resposta"."""
+
+    def __init__(self, falha):
+        super().__init__(1, 2, 3, 4, 5)
+        self.falha = falha
+
+    def __call__(self, url, maximo):
+        r = super().__call__(url, maximo)
+        falha = self.falha.get(int(url.split("/compras/2026/")[1].split("/")[0]))
+        if falha == "sem resposta":
+            raise TimeoutError("timed out")
+        return (falha, b"", False) if falha else r
+
+    @property
+    def compras_pedidas(self):
+        return sorted({int(u.split("/compras/2026/")[1].split("/")[0]) for u in self.pedidos})
+
+
+def a_falha_de(chave):
+    return f"{dep.FALHAS}edital/{chave.replace('/', '-')}.json"
+
+
+@pytest.mark.parametrize(("falha", "situacao"), [
+    (500, "portal_recusou"), (503, "portal_recusou"), (403, "portal_recusou"), (404, "portal_falhou"), ("sem resposta", "portal_falhou")])
+def test_a_primeira_compra_que_falha_nao_deixa_as_outras_sem_preparo(s3, deposito, falha, situacao):
+    """25/12/2026: a fila parava na primeira recusa, e quem escolhia a segunda ou a terceira esperava o download na hora."""
+    portal = PortalQueFalha({1: falha})
+    r = adiantar(deposito, portal, reserva=RESERVA)
+    assert r == {"situacao": "preparadas", "feitas": {CHAVES[0]: situacao, CHAVES[1]: "entregue", CHAVES[2]: "entregue"}}
+    assert entrega.conferidas([*CHAVES, *RESERVA], deposito=deposito) == {"tem": {CHAVES[1]: True, CHAVES[2]: True}, "falharam": [CHAVES[0]]}
+    antes = len(portal.pedidos)
+    assert entrega.texto(CHAVES[1], deposito=deposito, baixar=portal)["de_onde"] == "deposito" and len(portal.pedidos) == antes   # quem escolhe a segunda não espera
+    # a página pede o preparo de novo a cada poucos segundos, e a que falhou não volta para a frente da fila antes de 2 minutos
+    outro = PortalQueFalha({})
+    assert adiantar(deposito, outro)["feitas"] == {CHAVES[0]: "falhou_ha_pouco", CHAVES[1]: "ja_estava", CHAVES[2]: "ja_estava"} and outro.pedidos == []
+    s3.envelhece(a_falha_de(CHAVES[0]), dep.VALIDADE_DA_FALHA_S + 1)
+    assert adiantar(deposito, outro)["feitas"][CHAVES[0]] == "entregue" and outro.compras_pedidas == [1]
+
+
+def test_quem_escolhe_a_compra_que_falhou_faz_uma_tentativa_nova(deposito):
+    adiantar(deposito, PortalQueFalha({1: 500}))
+    r = entrega.texto(CHAVES[0], deposito=deposito, baixar=PortalQueFalha({}), dormir=lambda s: None)
+    assert (r["situacao"], r["de_onde"]) == ("entregue", "portal")
+    assert entrega.conferidas(CHAVES, deposito=deposito) == {"tem": dict.fromkeys(CHAVES, True), "falharam": []}      # o que se soube vale mais que a falha
+
+
+def test_a_compra_demorada_nao_gasta_o_tempo_das_outras(deposito, monkeypatch):
+    agora, limites = [0.0], []
+
+    def do_portal(base, qual, baixar, ritmo, relogio, fim, objeto):
+        limites.append(fim - agora[0])
+        demorada = base.endswith("/1")
+        agora[0] = fim if demorada else agora[0] + 6
+        return ("sem_tempo", {}, "", {}) if demorada else ("entregue", {}, "texto", {})
+    monkeypatch.setattr(entrega, "_do_portal", do_portal)
+    assert adiantar(deposito, None, relogio=lambda: agora[0]) == {"situacao": "tempo", "feitas": {CHAVES[0]: "sem_tempo", CHAVES[1]: "entregue"}}
+    assert limites == [entrega.UMA_COMPRA_S] * 2
+    assert adiantar(deposito, None, relogio=lambda: agora[0])["feitas"] == {CHAVES[0]: "falhou_ha_pouco", CHAVES[1]: "ja_estava", CHAVES[2]: "entregue"}
+
+
+def test_com_gente_esperando_o_portal_tem_menos_tempo_para_responder(deposito, monkeypatch):
+    from contato import documentos_da_compra_leitor as leitor
+    esperas = []
+
+    def sem_resposta(url, maximo, espera=leitor.LIMITE_DO_PEDIDO_S):
+        esperas.append(espera)
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(leitor, "buscar_do_portal", sem_resposta)
+    assert set(adiantar(deposito, None)["feitas"].values()) == {"portal_falhou"}
+    entrega.texto(CHAVES[0], deposito=deposito, dormir=lambda s: None)
+    assert esperas == [entrega.RESPOSTA_DO_PORTAL_S] * 4 and entrega.RESPOSTA_DO_PORTAL_S < leitor.LIMITE_DO_PEDIDO_S
+    assert 3 * (entrega.RESPOSTA_DO_PORTAL_S + leitor.ESPERA_ENTRE_PEDIDOS_S) <= entrega.TEMPO_DA_PREPARACAO_S     # as três sem resposta cabem numa volta
+
+
+def test_a_recusa_que_fala_do_robo_para_na_hora_e_vale_para_todas(s3, deposito):
+    """A etiqueta do robô: no primeiro "pedidos demais" ele para, e não pede mais nada por 2 minutos, nem para a pessoa seguinte nem no clique."""
+    portal = PortalQueFalha({1: 429})
+    assert adiantar(deposito, portal, reserva=RESERVA) == {"situacao": "portal_recusou", "feitas": {CHAVES[0]: "portal_recusou"}} and len(portal.pedidos) == 1
+    assert entrega.conferidas(CHAVES, deposito=deposito) == {"tem": {}, "falharam": CHAVES}
+    outra_pessoa = PortalQueFalha({})
+    assert set(adiantar(deposito, outra_pessoa, chaves=RESERVA)["feitas"].values()) == {"falhou_ha_pouco"}
+    clique = entrega.texto(RESERVA[0], deposito=deposito, baixar=outra_pessoa)
+    assert (clique["situacao"], clique["documento"]["recusa"], clique["de_onde"], clique["texto"]) == ("portal_recusou", "do_robo", "deposito", None)
+    assert outra_pessoa.pedidos == []
+    s3.envelhece(dep.DO_ROBO, dep.VALIDADE_DA_FALHA_S + 1)
+    assert adiantar(deposito, outra_pessoa, chaves=RESERVA)["feitas"] == dict.fromkeys(RESERVA, "entregue")
+
+
+def test_a_pagina_de_verificacao_tambem_fala_do_robo(deposito):
+    portal = Portal([arquivo(1)], b"<html><body><div class='g-recaptcha'></div></body></html>")
+    r = entrega.texto(CHAVES[0], deposito=deposito, baixar=portal, dormir=lambda s: None)
+    assert (r["situacao"], r["documento"]["recusa"]) == ("portal_recusou", "do_robo") and deposito.que_falharam(CHAVES, "edital") == set(CHAVES)
+
+
+@pytest.mark.parametrize(("falha", "pedidas"), [
+    ({1: 500, 2: 500, 3: 500}, [1, 2, 3]),                      # as três recusadas: o bloqueio é do portal, e a reserva não é pedida
+    (dict.fromkeys((1, 2, 3), "sem resposta"), [1, 2, 3]),
+    ({1: 404, 2: 404, 3: 404}, [1, 2, 3, 4]),                   # a compra que saiu do portal não diz nada sobre ele
+    ({2: 500, 3: 500}, [1, 2, 3]),                              # a primeira tem o documento: a reserva nem precisa
+    ({1: 500, 3: 500, 4: 500}, [1, 2, 3])])
+def test_as_tres_sao_sempre_pedidas_e_a_reserva_nao_insiste_num_portal_fora_do_ar(deposito, falha, pedidas):
+    portal = PortalQueFalha(falha)
+    r = adiantar(deposito, portal, reserva=RESERVA)
+    assert portal.compras_pedidas == pedidas and list(r["feitas"]) == [*CHAVES, *RESERVA][:len(pedidas)]
+    assert [k for k, v in r["feitas"].items() if v == "entregue"] == [c for n, c in enumerate([*CHAVES, *RESERVA], 1) if n in pedidas and n not in falha]
+    # a volta seguinte da página não pede nada de novo
+    quantos = len(portal.pedidos)
+    adiantar(deposito, portal, reserva=RESERVA)
+    assert len(portal.pedidos) == quantos
+
+
+def test_sem_o_s3_nada_consta_como_falha(s3, deposito):
+    deposito.anotar_falha(CHAVES[0], "edital")
+    s3.fora = True
+    deposito.anotar_falha(CHAVES[1], "edital", do_robo=True)
+    assert deposito.que_falharam(CHAVES, "edital") == set() and deposito.robo_recusado() is False
+    s3.fora = False
+    assert deposito.que_falharam(CHAVES, "edital") == {CHAVES[0]} and deposito.que_falharam(CHAVES, "termo_de_referencia") == set() and deposito.que_falharam([], "edital") == set()

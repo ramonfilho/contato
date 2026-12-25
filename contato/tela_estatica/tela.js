@@ -248,7 +248,8 @@
   ligarDeFora($('#de-fora'));
 
   // Compras de outros órgãos: o sistema abre o documento de cada uma depois de mostrar os cartões. A página pergunta a cada 3 s o que já se sabe e diz em cada
-  // cartão se a compra tem o documento. Enquanto a pessoa não mexe na lista, a que tem passa para a frente e fica marcada, se for a mesma coisa que o pedido.
+  // cartão se a compra tem o documento, ou que não deu para ver. Enquanto a pessoa não mexe na lista, a que tem passa para a frente e fica marcada, se for a
+  // mesma coisa que o pedido.
   // Depois que ela mexe, nada muda de lugar nem de marca. A de reserva entra no lugar de uma que não tem, e só quando nenhuma das que estão à vista tem. Quem já
   // tinha uma escolha gravada (a página sem data-arruma) vê só as etiquetas mudarem.
   function conferirDocumentos(raiz) {
@@ -268,7 +269,7 @@
     }
     function pintar(acabou) {
       etiquetas.forEach(function (p) {
-        var agora = p.getAttribute('data-tem') || (acabou ? '' : 'vendo');
+        var agora = p.getAttribute('data-tem') || (acabou ? 'falhou' : 'vendo');
         todos('[data-quando]', p).forEach(function (e) { e.hidden = e.getAttribute('data-quando') !== agora; });
       });
     }
@@ -294,7 +295,7 @@
       }
       var depois = aVista();
       if (depois.some(serve)) { if (depois[0] !== antes[0] && serve(depois[0])) dizerNaLista(aviso.getAttribute('data-subiu')); }
-      else if (acabou && !falta()) dizerNaLista(aviso.getAttribute('data-nenhuma'));
+      else if (acabou && depois.every(function (c) { return tem(c) === 'nao'; })) dizerNaLista(aviso.getAttribute('data-nenhuma'));
     }
     function seguir() {
       var acabou = Date.now() - inicio > 75000 || !falta();
@@ -312,7 +313,8 @@
       }).then(function (sabidas) {
         etiquetas.forEach(function (p) {
           var chave = p.getAttribute('data-documento');
-          if (Object.prototype.hasOwnProperty.call(sabidas, chave)) p.setAttribute('data-tem', sabidas[chave] ? 'sim' : 'nao');
+          // null: o portal não deixou abrir esta compra, e não se vai saber agora
+          if (Object.prototype.hasOwnProperty.call(sabidas, chave)) p.setAttribute('data-tem', sabidas[chave] === null ? 'falhou' : sabidas[chave] ? 'sim' : 'nao');
         });
       }).catch(function () {}).then(function () { clearTimeout(corte); seguir(); });
     }

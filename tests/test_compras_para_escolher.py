@@ -86,7 +86,7 @@ def _juiz(escolha):
 @pytest.fixture
 def site(con, usuarios, monkeypatch):
     """A tela sobre o banco de teste. `site.juiz` troca o que o modelo diz, e `site.pedidos` guarda o que foi à função dos outros órgãos. Com `site.documentos`
-    ({chave: tem ou não tem}), ela responde por ele quais compras de fora têm o documento, e `site.resposta` fica só com a busca."""
+    ({chave: tem ou não tem}) e `site.falharam`, ela responde por eles quais compras de fora têm o documento, e `site.resposta` fica só com a busca."""
     def chamar(op, argumentos, leitura_s=None):
         try:
             return compras_banco.executar(con, op, argumentos)
@@ -94,7 +94,7 @@ def site(con, usuarios, monkeypatch):
             raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
 
     class Site:
-        fonte, pedidos, resposta, adiantados, documentos = tela.Fonte(chamar), [], DE_FORA, [], None
+        fonte, pedidos, resposta, adiantados, documentos, falharam = tela.Fonte(chamar), [], DE_FORA, [], None, []
 
         def juiz(self, escolha, **mais):
             """`mais` traz o que o modelo de verdade também diz: a parecida, a relacao de cada compra e o nome da coisa."""
@@ -106,7 +106,7 @@ def site(con, usuarios, monkeypatch):
             def invocar(funcao, evento, leitura_s):
                 self.pedidos.append((funcao, evento))
                 if evento["op"] == pagina.OP_CONFERIDAS and self.documentos is not None:
-                    return {"ok": True, "resultado": {"tem": {k: v for k, v in self.documentos.items() if k in evento["chaves"]}}}
+                    return {"ok": True, "resultado": {"tem": {k: v for k, v in self.documentos.items() if k in evento["chaves"]}, "falharam": self.falharam}}
                 if isinstance(self.resposta, Exception):
                     raise self.resposta
                 return self.resposta
@@ -666,10 +666,10 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     a, b, c = (x["chave"] for x in achadas + reserva)
     assert "data-conferir data-arruma hidden" in pedaco
 
-    def pergunta(tem, vez="0", **mais):
+    def pergunta(tem, vez="0", falharam=(), **mais):
         site.pedidos.clear()
         site.adiantados.clear()
-        site.resposta = tem if isinstance(tem, Exception) else {"ok": True, "resultado": {"tem": tem}}
+        site.resposta = tem if isinstance(tem, Exception) else {"ok": True, "resultado": {"tem": tem, "falharam": list(falharam)}}
         r = site.enviar(pedaco, acao="conferir", vez=vez, **mais)
         return r["statusCode"], json.loads(r["body"]), r["headers"]["content-type"]
     com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("a pergunta não vai ao banco"))
@@ -682,6 +682,8 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert pergunta({a: False, b: False}, "7")[0] == 200 and site.adiantados == de_novo            # nenhuma das duas tem, e falta a de reserva
     for tem in ({a: False, b: True}, {a: False, b: False, c: False}):                              # nada mais falta saber
         assert pergunta(tem, "3")[1] == tem and site.adiantados == []
+    # a que não abriu vai como null, e não faz a página pedir o preparo de novo
+    assert pergunta({b: True}, "3", falharam=[a, "outra"])[1] == {a: None, b: True} and site.adiantados == []
     assert pergunta(nuvem.NuvemErro("tempo"))[:2] == (200, {})                                     # falhou: é como ainda não saber
     assert pergunta({}, "x")[0] == 200 and site.adiantados == []
     assert pergunta({}, lista="abc.def")[:2] == (400, {}) and site.pedidos == []

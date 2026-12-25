@@ -47,8 +47,11 @@ Ela baixa o texto de cada compra, na ordem dos cartões, e o deixa no depósito 
 primeira que tem. Os 3 s entre pedidos valem para todos eles. A conta tem 10 vagas de execução, e por isso só uma preparação roda por vez: a que acha outra
 rodando sai na hora, e a página pede de novo. Ela não começa compra nova depois de TEMPO_DA_PREPARACAO_S.
 
-edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 6) e "documento"}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas. Só lê
-o depósito. A página pergunta a cada 3 s enquanto o adiantar roda, e o cartão passa a dizer se a compra tem o documento.
+Uma compra não depende da outra (25/12/2026): a que o portal recusa, não responde ou demora demais para ler fica anotada por 2 minutos, e a fila segue na próxima.
+Quem escolhe a que falhou faz uma tentativa nova, e só a recusa que fala do robô vale também para o clique.
+
+edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 6) e "documento"}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas, e
+"falharam", as que não abriram há pouco. Só lê o depósito. A página pergunta a cada 3 s enquanto o adiantar roda, e o cartão passa a dizer se a compra tem o documento.
 """
 from __future__ import annotations
 
@@ -92,7 +95,10 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 45.0      # depois disso não se começa outra compra. Cada uma leva uns 7 s, e as 6 (as 3 da tela e as 3 de reserva) uns 40
 FIM_DO_PEDIDO_S = 80.0            # a função para aos 90 s, e antes disso ela tem de guardar o que leu e soltar a vez
 ULTIMO_ARQUIVO_S = 20.0           # com menos do que isto até o fim do pedido, não se abre outro arquivo
+UMA_COMPRA_S = 40.0               # na preparação, o máximo de cada compra: a mais demorada de 231 levou 35,5 s, e a mediana é 6
+RESPOSTA_DO_PORTAL_S = 12.0       # quanto se espera o portal começar a responder: o pedido mais demorado de 1.357 levou 8,8 s inteiro. O leitor da noite espera 40
 PASSAGEIRAS = ("portal_recusou", "portal_falhou", "sem_tempo")   # não se guardam: a próxima tentativa pode dar certo
+DO_ROBO, DA_COMPRA, SEM_RESPOSTA = "do_robo", "da_compra", "sem_resposta"   # de quem fala a recusa: pedidos demais e página de verificação falam do robô
 CANDIDATAS_DO_JUIZ = 10
 CANDIDATAS_COM_A_CHAVE = 20       # com VARIAVEL_LE_20 em "1", ligada no Terraform pela Decisão 206 (23/12/2026)
 VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
@@ -389,7 +395,7 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
     próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em que tudo tem de estar pronto, e o arquivo que ela não deixou abrir dá
     "sem_tempo", porque não se sabe se o documento está nele. `objeto` é o da compra, para barrar o documento de outra."""
     from contato import documentos_da_compra_leitor as leitor
-    baixar = baixar or leitor.buscar_do_portal
+    baixar = baixar or functools.partial(leitor.buscar_do_portal, espera=RESPOSTA_DO_PORTAL_S)
     tempos: dict[str, float] = {}
 
     def pede(nome: str, url: str, maximo: int) -> tuple[int, bytes, bool]:
@@ -426,9 +432,9 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
             if fim[0] != "entregue" and (situacao == "entregue" or fim[0] == "sem_documento"):
                 fim = (situacao, documento, texto)
     except leitor.FonteRecusou as erro:
-        return "portal_recusou", {**documento, "motivo": para_o_log(erro)[:200]}, "", tempos
+        return "portal_recusou", {**documento, "motivo": para_o_log(erro)[:200], "recusa": DO_ROBO if codigo in (200, 429) else DA_COMPRA}, "", tempos
     except (urllib.error.URLError, TimeoutError, OSError) as erro:
-        return "portal_falhou", {**documento, "motivo": leitor.motivo_sem_resposta(erro)}, "", tempos
+        return "portal_falhou", {**documento, "motivo": leitor.motivo_sem_resposta(erro), "recusa": SEM_RESPOSTA}, "", tempos
     except ValueError:
         return "portal_falhou", {"motivo": "a lista de arquivos nao e um JSON"}, "", tempos
     return *fim, tempos
@@ -588,7 +594,9 @@ def _baixa_e_guarda(chave: str, documento: str, deposito: Any, baixar: Baixar | 
     situacao, arquivo, lido, tempos = _do_portal(_endereco(chave, documento), documento, baixar, ritmo, relogio, fim_do_pedido, objeto)
     tempos["total"] = (relogio() - inicio) * 1000
     r = {"situacao": situacao, "chave": chave, "documento": arquivo, "texto": lido or None, "tempos_ms": {k: round(v, 1) for k, v in tempos.items()}}
-    if deposito is not None and situacao not in PASSAGEIRAS:
+    if deposito is not None and situacao in PASSAGEIRAS:
+        deposito.anotar_falha(chave, documento, do_robo=arquivo.get("recusa") == DO_ROBO)
+    elif deposito is not None:
         deposito.guardar(chave, documento, r)
     return r
 
@@ -611,6 +619,9 @@ def texto(chave: Any, documento: Any = EDITAL, objeto: Any = None, *, deposito: 
     guardado = deposito.ler(chave, documento) if deposito is not None else None
     if guardado is not None:
         return {**guardado, "de_onde": "deposito", "tempos_ms": {"total": round((relogio() - inicio) * 1000, 1)}}
+    if deposito is not None and deposito.robo_recusado():
+        return {"situacao": "portal_recusou", "chave": chave, "documento": {"motivo": "o portal recusou o robo ha pouco", "recusa": DO_ROBO}, "texto": None,
+                "de_onde": "deposito", "tempos_ms": {"total": round((relogio() - inicio) * 1000, 1)}}
     return {**_baixa_e_guarda(chave, documento, deposito, baixar, Ritmo(dormir, relogio), relogio, inicio + FIM_DO_PEDIDO_S, objeto), "de_onde": "portal"}
 
 
@@ -626,7 +637,9 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
              dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.perf_counter) -> dict[str, Any]:
     """Baixa para o depósito o texto das compras que a página está mostrando, uma de cada vez e com a mesma pausa entre todos os pedidos. Quando nenhuma
     delas entrega o documento, segue pelas de reserva, até a primeira que entrega. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
-    dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra."""
+    dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra.
+    Cada compra é pedida sem depender da anterior (25/12/2026): a que falha fica anotada, a fila segue na próxima, e a volta seguinte não começa por ela. Só param
+    a fila a recusa que fala do robô, na hora, e duas falhas seguidas do portal, antes da reserva, porque aí o bloqueio é dele."""
     from contato.documentos_da_compra_leitor import Ritmo
     _confere_o_documento(documento)
     chaves = _as_chaves("chaves", chaves, documento, 1, QUANTAS_DEVOLVE)
@@ -634,10 +647,11 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     objetos = _objetos(objetos if objetos is not None else {})
     if deposito is None or not deposito.pegar_a_vez():
         return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}
-    inicio, ritmo, feitas, entregou = relogio(), Ritmo(dormir, relogio), {}, False
+    inicio, ritmo, feitas, entregou, seguidas = relogio(), Ritmo(dormir, relogio), {}, False, 0
     try:
+        falharam = deposito.que_falharam([*chaves, *reserva], documento)
         for chave in [*chaves, *reserva]:
-            if chave in reserva and entregou:
+            if chave in reserva and (entregou or seguidas > 1):
                 break
             if relogio() - inicio > TEMPO_DA_PREPARACAO_S:
                 return {"situacao": "tempo", "feitas": feitas}
@@ -645,20 +659,28 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
             if guardado is not None:
                 feitas[chave], entregou = "ja_estava", entregou or guardado["situacao"] == "entregue"
                 continue
-            feitas[chave] = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio, inicio + FIM_DO_PEDIDO_S, objetos.get(chave))["situacao"]
-            entregou = entregou or feitas[chave] == "entregue"
-            if feitas[chave] == "portal_recusou":   # o robô para na primeira recusa
+            if chave in falharam:
+                feitas[chave], seguidas = "falhou_ha_pouco", seguidas + 1
+                continue
+            feita = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio,
+                                    min(inicio + FIM_DO_PEDIDO_S, relogio() + UMA_COMPRA_S), objetos.get(chave))
+            feitas[chave], recusa = feita["situacao"], feita["documento"].get("recusa")
+            if recusa == DO_ROBO:
                 return {"situacao": "portal_recusou", "feitas": feitas}
+            entregou, seguidas = entregou or feitas[chave] == "entregue", seguidas + 1 if recusa else 0
         return {"situacao": "preparadas", "feitas": feitas}
     finally:
         deposito.soltar_a_vez()
 
 
 def conferidas(chaves: Any, documento: Any = EDITAL, *, deposito: Any) -> dict[str, Any]:
-    """O que já se sabe de cada compra da tela: {"tem": {chave: verdadeiro ou falso}}. A que ainda não foi aberta não aparece. Só lê o depósito."""
+    """O que já se sabe de cada compra da tela: {"tem": {chave: verdadeiro ou falso}, "falharam": [as que não abriram há pouco]}. A que ainda não foi aberta
+    não aparece. Só lê o depósito."""
     _confere_o_documento(documento)
     chaves = _as_chaves("chaves", chaves, documento, 1, QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA)
-    return {"tem": deposito.vistos(chaves, documento) if deposito is not None else {}}
+    tem = deposito.vistos(chaves, documento) if deposito is not None else {}
+    falharam = deposito.que_falharam([c for c in chaves if c not in tem], documento) if deposito is not None else set()
+    return {"tem": tem, "falharam": sorted(falharam)}
 
 
 def contratos_da_empresa(pedido: dict[str, Any], *, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:

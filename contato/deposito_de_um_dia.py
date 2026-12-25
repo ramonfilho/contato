@@ -13,6 +13,9 @@ O que acontece:
   Cada guardar deixa uma linha na pasta editais_vistos/, sem o texto. É cópia do que o portal respondeu, e por isso não vai para banco: o
   mapa dos bancos (contato/bancos.toml) não tem tabela de compra de outro órgão no SISC, e o SISC não grava no banco da captação.
   O "não tem" leva JEITO_DE_PROCURAR e só vale enquanto a procura for a mesma: até 24/12/2026 a leitura não via o termo de dentro do edital.
+- anotar_falha, que_falharam e robo_recusado (25/12/2026): a compra que o sistema acabou de tentar abrir e não conseguiu, por VALIDADE_DA_FALHA_S. A página
+  pede o preparo de novo a cada poucos segundos, e sem isto a compra que falha passava na frente das outras em toda volta. A recusa que fala do robô (pedidos
+  demais ou página de verificação) vale para todas as compras.
 - pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
   trás por queda vence em VALIDADE_DA_VEZ_S.
 """
@@ -29,6 +32,9 @@ from contato.porta_do_cpf import para_o_log
 PASTA = "textos_de_fora/"
 VEZ = PASTA + "vez.json"
 VALIDADE_S = 24 * 3600
+FALHAS = PASTA + "falhas/"
+DO_ROBO = FALHAS + "do_robo.json"
+VALIDADE_DA_FALHA_S = 120              # a página pergunta por 75 s: nesse tempo ela não pede de novo o que falhou
 VISTOS = "editais_vistos/"
 VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
 JEITO_DE_PROCURAR = 2                  # sobe quando a procura do documento muda: o "não tem" de um jeito antigo não vale mais, e o "tem" continua valendo
@@ -98,6 +104,35 @@ class Deposito:
         prontos, _ = wait(pedidos, timeout=ESPERA_DOS_VISTOS_S)
         fila.shutdown(wait=False)
         return {pedidos[p]: p.result() for p in prontos if p.result() is not None}
+
+    def anotar_falha(self, chave: str, documento: str, do_robo: bool = False) -> None:
+        try:
+            self._s3.put_object(Bucket=self._balde, Key=DO_ROBO if do_robo else self._nome(chave, documento, FALHAS), Body=b"{}")
+        except Exception as erro:  # noqa: BLE001 - sem a anotação, a próxima volta tenta de novo
+            _aviso("nao anotei a falha", erro)
+
+    def _falhou(self, nome: str) -> bool:
+        try:
+            return self._idade_s(self._s3.head_object(Bucket=self._balde, Key=nome)) < VALIDADE_DA_FALHA_S
+        except Exception as erro:  # noqa: BLE001 - sem saber, vale tentar
+            if _codigo(erro) not in ("NoSuchKey", "404"):
+                _aviso("nao li a falha", erro)
+            return False
+
+    def robo_recusado(self) -> bool:
+        """O portal disse há pouco que o robô pede demais, ou pediu a verificação de que é gente."""
+        return self._falhou(DO_ROBO)
+
+    def que_falharam(self, chaves: list[str], documento: str) -> set[str]:
+        """Das compras dadas, as que não abriram há pouco. São todas, quando o portal recusou o robô."""
+        if not chaves:
+            return set()
+        fila = ThreadPoolExecutor(len(chaves) + 1)
+        pedidos = {fila.submit(self._falhou, nome): quais for nome, quais in
+                   [(DO_ROBO, chaves), *((self._nome(c, documento, FALHAS), [c]) for c in chaves)]}
+        prontos, _ = wait(pedidos, timeout=ESPERA_DOS_VISTOS_S)
+        fila.shutdown(wait=False)
+        return {c for p in prontos if p.result() for c in pedidos[p]}
 
     def pegar_a_vez(self) -> bool:
         for _ in range(2):
