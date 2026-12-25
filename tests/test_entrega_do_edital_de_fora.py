@@ -698,6 +698,15 @@ def test_a_resposta_da_funcao_cabe_nos_6_mb_e_o_log_nao_leva_o_texto(monkeypatch
     assert len(json.dumps(r, ensure_ascii=False).encode()) < 6_000_000 and "ã" not in capsys.readouterr().err
 
 
+def test_as_perguntas_ao_modelo_que_falharam_ficam_no_registro(monkeypatch, capsys):
+    """Com 2 das 5 recusadas nada muda na página, e sem isto ninguém saberia que o limite da conta está perto."""
+    monkeypatch.setattr(entrega, "_deposito", lambda: None)
+    for falhas in ({}, {"falhas": "HTTP 429 rate_limit_error"}):
+        monkeypatch.setattr(entrega, "sugerir", lambda *a, falhas=falhas, **k: {"situacao": "encontradas", "compras": [], "juiz": {"iguais": [1], **falhas}})
+        assert entrega.handler({"op": S, "objeto": OBJETO})["ok"] is True
+        assert ('"falhas_do_modelo": "HTTP 429 rate_limit_error"' in capsys.readouterr().err) is bool(falhas)
+
+
 def test_a_versao_do_pdfium_e_a_mesma_no_pacote_e_na_ci():
     raiz = Path(entrega.__file__).resolve().parents[1]
     versoes = {re.search(r"^pypdfium2==(\S+)$", (raiz / f).read_text(), re.MULTILINE)[1] for f in ("requirements.txt", "scripts/aws/requisitos_edital.txt")}
@@ -759,6 +768,7 @@ def test_a_forma_que_o_edital_diz_segue_na_resposta_e_so_no_edital(monkeypatch):
     ("SUMÁRIO. 5. DO CREDENCIAMENTO. 6. DA PROPOSTA. EDITAL DE PREGÃO ELETRÔNICO N. 4", "pregao_eletronico"),             # a seção do pregão que trata do credenciamento no sistema
     ("Instrumento equivalente (dispensa de contrato). Modelo para pregão eletrônico.", "pregao_eletronico"),
     ("INEXIGIBILIDADE Nº 35/2026. CREDENCIAMENTO ELETRÔNICO Nº 04/2026", "credenciamento"), ("Edital de credenciamento de médicos", "credenciamento"),
+    ("INEXIGIBILIDADE Nº 35/2026. Edital de chamamento para credenciamento de clínicas", "credenciamento"),               # o credenciamento que não traz o número dele
     ("PROCESSO 9/2026. Tomada de preços nº 2", "pregao_eletronico"), ("Aviso de contratação direta", "dispensa"), ("Inexigibilidade para o show", "inexigibilidade"),
     ("Este documento é indispensável.", None), ("Convite para a reunião", None), ("x" * 3000 + " PREGÃO ELETRÔNICO Nº 1", None)])
 def test_a_forma_do_edital_e_a_palavra_inteira_e_o_nome_do_processo(comeco, forma):

@@ -11,7 +11,7 @@
   sistema descobre só troca a etiqueta do próprio cartão: tem o documento, não tem ou ainda está vendo. Nenhuma de fora vem selecionada enquanto a conferência corre, porque a que vinha terminava sem
   o documento em 13 de 29 pedidos. Quando ela acaba, e a pessoa ainda não escolheu, a primeira que tem o documento fica selecionada. Se nenhuma tem, nenhuma fica, e a página diz. Sem compra
   selecionada, o botão de continuar diz "Escolha uma compra". Se nenhum dos 3 tem e outra compra da mesma coisa tem, a frase
-  logo abaixo deles diz, com o botão "Pôr na lista". A só parecida é oferecida depois de se saber que nenhuma da mesma coisa tem, e a frase diz que ela é parecida. O clique na compra que a página
+  logo abaixo deles diz, com o botão "Pôr na lista" numa linha só dele, para ele não sair do lugar quando a frase cresce. A só parecida é oferecida depois de se saber que nenhuma da mesma coisa tem, e a frase diz que ela é parecida. O clique na compra que a página
   selecionou conta como escolha, também na segunda aba do mesmo processo, e quem não clica não troca a escolha que já fez. A versão que segurava os cartões até achar o documento ficou de fora: ela passava de 3 segundos em todos os pedidos
   (Decisão 238).
 - Cada cartão de fora diz o que a compra é ("Mesma coisa que o pedido", "Parecida com o pedido" ou "Sem relação com o pedido") e se tem o documento da vez.
@@ -33,7 +33,10 @@
   Entre as compras que só aparecem pelo contrato, a de valor acima do limite da dispensa vem antes. No edital de dispensa e no de credenciamento, a busca leva também a palavra da forma, porque
   só pelo nome da coisa ela trazia os pregões, que a regra das Decisões 143 e 144 recusa.
 - O edital aberto diz a forma da compra (`forma_do_edital`), e a regra das Decisões 143 e 144 passa a valer também para a compra que só aparece pelo contrato, que vinha sem a forma. A regra não mudou.
-  A leitura exige a palavra inteira ("indispensável" não é dispensa) e procura o nome do processo ("pregão eletrônico nº"), e a modalidade que o portal informa vale antes dela.
+  A leitura exige a palavra inteira ("indispensável" não é dispensa) e procura o nome do processo ("pregão eletrônico nº"), e a modalidade que o portal informa vale antes dela. O credenciamento
+  ganha da inexigibilidade também quando não traz o número dele.
+- A resposta do modelo que repete o texto da pergunta no lugar dos números deixa de contar como "nenhuma igual" (11 de 3.892). As perguntas que falharam ficam no registro da função
+  (`falhas_do_modelo`), porque com 2 das 5 recusadas nada muda na página.
 - A regra da Decisão 203 (primeiro as que costumam ter o documento, pela forma da compra) passa a valer também para o termo e o estudo. O que uma consulta descobriu antes de 25/12/2026 como "não
   tem" deixa de valer, porque a procura era outra (`JEITO_DE_PROCURAR` em `contato/deposito_de_um_dia.py`).
 - As compras de Contagem ficam como no ar: a mesma pergunta ao modelo, a mesma ordem e os mesmos cartões, letra por letra.

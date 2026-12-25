@@ -178,9 +178,10 @@ def _linha(resposta: str, nome: str) -> str:
 
 def escolhas(resposta: str, candidatas: list[dict[str, Any]]) -> tuple[list[int], list[int]]:
     """(as iguais, as parecidas) da pergunta dos outros órgãos: os números de cada linha que são de alguma candidata, na ordem em que o modelo os escreveu. A
-    que está nas duas conta como igual. Sem a linha das iguais, ou com ela vazia, levanta ErroDoJuiz: resposta fora do formato não conta como "nenhuma"."""
+    que está nas duas conta como igual. Sem número na linha das iguais, ela tem de começar por "nenhuma". Senão levanta ErroDoJuiz: resposta fora do formato não conta como
+    "nenhuma". Em 11 de 3.892 respostas o modelo repetiu ali o texto da pergunta (25/12/2026)."""
     linhas = {nome.upper(): numeros for nome, numeros in re.findall(r"^\W*(IGUAIS|PARECIDAS)[^\w\n]+(.*)$", resposta, re.IGNORECASE | re.MULTILINE)}
-    if not linhas.get("IGUAIS", "").strip():
+    if not NUMERO.search(linhas.get("IGUAIS", "")) and not linhas.get("IGUAIS", "").strip().lower().startswith("nenhum"):
         raise ErroDoJuiz("a resposta veio fora do formato")
     da_lista = {c["numero"] for c in candidatas}
     iguais, parecidas = ([n for n in dict.fromkeys(map(int, NUMERO.findall(linhas.get(nome, "")))) if n in da_lista] for nome in ("IGUAIS", "PARECIDAS"))

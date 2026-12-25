@@ -355,6 +355,8 @@
     if (lista) {
       // o clique na compra que já está selecionada não muda nada na opção, mas é escolha da pessoa como qualquer outro. Abrir uma compra para ler não é
       ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('label, input')) { clicou.value = '1'; semRecusa(); } }); });
+      // a barra de espaço na que já está selecionada também é escolha, e o navegador não avisa de outro jeito
+      lista.addEventListener('keydown', function (e) { if (e.key === ' ' && e.target.matches('input')) clicou.value = '1'; });
       // quem aperta o botão sem compra selecionada lê a frase da página, e não a do navegador
       lista.addEventListener('invalid', function (e) { e.target.setCustomValidity(sinal.getAttribute('data-sem-escolha')); }, true);
       $('[data-mostrar]', sinal).addEventListener('click', function () {

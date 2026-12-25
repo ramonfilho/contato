@@ -477,8 +477,8 @@ def _na_tela(pagina):
 
 def _sinal(pagina):
     """A frase logo abaixo dos cartões de fora."""
-    return " ".join(pagina.pg.evaluate("""() => [...document.querySelectorAll('#de-fora [data-sinal] > *')].filter(e => getComputedStyle(e).visibility === 'visible')
-        .map(e => e.innerText.trim()).join(' | ')""").split())
+    return " ".join(pagina.pg.evaluate("""() => [...document.querySelectorAll('#de-fora [data-sinal] [data-quando]')].filter(e => getComputedStyle(e).visibility === 'visible')
+        .map(e => e.innerText.trim()).join(' ')""").split())
 
 
 def _mexeu(antes, depois):
@@ -643,14 +643,32 @@ def test_a_escolha_da_pessoa_durante_a_conferencia_vale_ate_o_fim(de_fora, docum
     assert (linha["chave_compra"], linha["sugerida"]) == (A, None)
 
 
-@pytest.mark.parametrize(("fez", "fica"), [("clicou nela", A), ("só abriu para ler", B), ("não mexeu", B)])
+@pytest.mark.parametrize("largura", [1366, 390, 320])
+def test_o_botao_nao_sai_do_lugar_quando_o_sistema_acha_a_segunda_compra(de_fora, largura):
+    """A terceira conferência de 25/12/2026: a frase crescia com ele já à vista, e o botão pulava de debaixo do mouse."""
+    de_fora.pg.set_viewport_size({"width": largura, "height": 800})
+    onde = lambda: [round(x) for x in de_fora.pg.locator("[data-mostrar]").bounding_box().values()]  # noqa: E731
+    antes = _lugares(de_fora)
+    de_fora.site.documentos = {A: False, B: False, C: False, D: True}
+    de_fora.passar(3.5)
+    com_uma = onde()
+    assert _sinal(de_fora) == ACHOU["igual"]
+    de_fora.site.documentos = {A: False, B: False, C: False, D: True, E: True}
+    de_fora.passar(3.5)
+    assert _sinal(de_fora) == ACHOU["igual-n"] and onde() == com_uma and _mexeu(antes, _lugares(de_fora)) == []
+
+
+@pytest.mark.parametrize(("fez", "fica"), [("clicou nela", A), ("apertou a barra de espaço nela", A), ("só abriu para ler", B), ("não mexeu", B)])
 def test_o_clique_na_que_a_pagina_selecionou_vale_tambem_na_segunda_aba(de_fora, processo, con, fez, fica):  # noqa: F811
     """A conferência de 25/12/2026: a primeira aba escolhe a B, e na segunda, aberta antes, o clique na sugerida se perdia. Quem não clica não muda a escolha da primeira."""
     de_fora.site.documentos = {A: True, B: False, C: False}
     de_fora.passar(3.5)
     assert [m for _, m, _ in _na_tela(de_fora)] == [True, False, False]                          # a segunda aba, com a A selecionada pela página
     escolher.escolher(con, _quem(de_fora), processo, tipo=TR, origem="outro_orgao", chave_compra=B, mostradas=[A, B, C], texto_buscado="café", objeto="x", orgao="y")
-    if fez != "não mexeu":
+    if "espaço" in fez:
+        de_fora.pg.locator("#de-fora li.compra input").first.focus()
+        de_fora.pg.keyboard.press("Space")
+    elif fez != "não mexeu":
         de_fora.pg.locator(f"#de-fora li.compra {'label' if fez == 'clicou nela' else 'summary'}").first.click()
     assert _gravada(de_fora)["chave_compra"] == fica
 
@@ -813,7 +831,7 @@ def test_as_etiquetas_cabem_no_cartao_em_qualquer_largura(de_fora, largura):
         de_fora.site.documentos = documentos
         de_fora.passar(3.5)
         assert len(_na_tela(de_fora)) == 3
-        fora = de_fora.pg.evaluate("""() => [...document.querySelectorAll('.compra .br-tag, [data-sinal] > *')].filter(e => e.offsetParent).filter(e => {
+        fora = de_fora.pg.evaluate("""() => [...document.querySelectorAll('.compra .br-tag, [data-sinal] [data-quando]')].filter(e => e.offsetParent).filter(e => {
             const dono = e.closest('.compra, [data-sinal]').getBoundingClientRect(), dela = e.getBoundingClientRect(); return dela.right > dono.right + 1 || dela.left < dono.left - 1; }).map(e => e.innerText)""")
         assert fora == [] and de_fora.pg.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
 

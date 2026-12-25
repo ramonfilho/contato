@@ -382,15 +382,17 @@ class _Pagina:
         """O que se soube depois dos cartões, logo abaixo deles, no lugar de uma frase só (tela.js): ainda conferindo as outras, achou outra que tem, ou nenhuma tem. O
         data-seleciona diz que a pessoa não tem escolha que valha, e que a página pode selecionar uma quando a conferência acabar."""
         frases = " ".join(f'data-{qual}="{_e(frase.format(self.documento, n="{n}"))}"' for qual, frase in ACHOU.items())
-        return (f'<div class="pilha" role="status" data-sinal{" data-seleciona" if self.a_marca_e_a_sugerida else ""} data-sem-escolha="{_e(SEM_ESCOLHA)}" {frases}>{self._lugar_da_frase()}'
+        return (f'<div data-sinal{" data-seleciona" if self.a_marca_e_a_sugerida else ""} data-sem-escolha="{_e(SEM_ESCOLHA)}" {frases}><div class="pilha" role="status">{self._lugar_da_frase()}'
                 f'<p class="ajuda" data-quando="conferindo" hidden>{_e(CONFERINDO.format(self.documento))}</p>'
                 f'<p class="ajuda" data-quando="conferindo-mais" hidden>{_e(CONFERINDO_MAIS)}</p>'
-                f'<p class="ajuda" data-quando="achou" hidden><span data-quantas></span> <button class="br-button secondary small" type="button" data-mostrar>{_e(MOSTRAR)}</button></p>'
-                f'<p class="ajuda" data-quando="nenhuma" hidden>{_e(NENHUMA_TEM.format(self.documento))}</p></div>')
+                '<p class="ajuda" data-quando="achou" data-quantas hidden></p>'
+                f'<p class="ajuda" data-quando="nenhuma" hidden>{_e(NENHUMA_TEM.format(self.documento))}</p></div>'
+                f'<button class="br-button secondary small mostrar" type="button" data-quando="achou" data-mostrar hidden>{_e(MOSTRAR)}</button></div>')
 
     def _lugar_da_frase(self) -> str:
-        """A mais comprida das frases, que nunca aparece: ela só guarda a altura, para o que está abaixo não andar quando uma delas entra ou troca."""
-        return _so_o_lugar(f'<p class="ajuda" aria-hidden="true" hidden><span>{_e(ACHOU["igual-n"].format(self.documento, n=2))}</span> <span class="br-button secondary small">{_e(MOSTRAR)}</span></p>')
+        """A mais comprida das frases, que nunca aparece: ela só guarda a altura, para o que está abaixo não andar quando uma delas entra ou troca. O botão fica numa linha só
+        dele, porque a frase cresce quando o sistema acha a segunda compra, e o botão pode estar debaixo do mouse."""
+        return _so_o_lugar(f'<p class="ajuda" aria-hidden="true" hidden><span>{_e(ACHOU["igual-n"].format(self.documento, n=2))}</span></p>')
 
     def conferencia(self, compras: list[list[Any]], reserva: list[list[Any]]) -> str:
         """O formulário escondido com que o tela.js pergunta, de tempos em tempos, quais das compras de fora têm o documento."""
@@ -404,7 +406,7 @@ class _Pagina:
         return (f'<form id="de-fora" class="de-fora" method="post" action="{_e(self.base)}{ROTA}" data-de-fora="{"ja" if sozinha else "clique"}">'
                 f'{self.escondidos("de_fora", texto=self.texto, motivo=motivo, nomes=_nomes_no_campo(self.nomes()))}'
                 f'<div class="lugar-dos-cartoes" hidden><p class="espera" role="status" data-frases="{_e(json.dumps(FRASES_DA_ESPERA_DE_FORA, ensure_ascii=False))}">{icone("search")}'
-                f'<span>{_e(ESPERA_DE_FORA)}</span></p><div aria-hidden="true">{_cartoes_por_vir(self.tipo)}<div class="pilha">{self._lugar_da_frase()}</div>'
+                f'<span>{_e(ESPERA_DE_FORA)}</span></p><div aria-hidden="true">{_cartoes_por_vir(self.tipo)}<div class="pilha">{self._lugar_da_frase()}</div><span class="br-button secondary small mostrar">&nbsp;</span>'
                 '<div class="acoes"><span class="br-button primary">&nbsp;</span></div></div></div>'
                 f'<button class="br-button secondary" type="submit">{_e(botao)}</button></form>')
 

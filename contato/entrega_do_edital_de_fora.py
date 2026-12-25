@@ -471,14 +471,13 @@ _NOME_DO_PROCESSO = re.compile(r"\s*(?:n[º°o.]|eletronic|presencial|srp\b|\d)"
 
 def forma_do_edital(texto: str) -> str | None:
     """A forma da compra que o começo do edital ou do aviso diz, ou None: a que é o nome do processo e, sem ela, a primeira que aparece. Só vale a palavra inteira, porque
-    "indispensável" não é dispensa, e a seção "do credenciamento" de um pregão não é o nome dele. O credenciamento é feito por inexigibilidade, e ganha dela. Os nomes
-    são os de FORMAS, e a licitação sai como pregão, porque pela regra as licitações servem entre si."""
+    "indispensável" não é dispensa, e a seção "do credenciamento" de um pregão não é o nome dele. O credenciamento é feito por inexigibilidade, e ganha dela também quando
+    não traz o número dele. Os nomes são os de FORMAS, e a licitação sai como pregão, porque pela regra as licitações servem entre si."""
     comeco = partes.dobra(texto[:3000])
     achadas = [(("credenciamento", "dispensa", "inexigibilidade", "pregao_eletronico")[a.lastindex - 1], a.end()) for a in _FORMA_NO_TEXTO.finditer(comeco)]
     do_processo = [forma for forma, fim in achadas if _NOME_DO_PROCESSO.match(comeco, fim)]
-    if do_processo[:1] == ["inexigibilidade"] and "credenciamento" in do_processo:
-        return "credenciamento"
-    return next(iter([*do_processo, *(forma for forma, _ in achadas)]), None)
+    dita = next(iter([*do_processo, *(forma for forma, _ in achadas)]), None)
+    return "credenciamento" if dita == "inexigibilidade" and any(forma == "credenciamento" for forma, _ in achadas) else dita
 
 
 def _le_o_arquivo(codigo: int, corpo: bytes, grande: bool, qual: str, proprio: bool, documento: dict[str, Any], objeto: str | None = None,
@@ -839,7 +838,9 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
     except EntradaInvalida as erro:
         return {"ok": False, "op": op, "erro": f"EntradaInvalida: {erro}"}
     resultado = resposta_sem_cpf(resultado)   # o texto do depósito fica cru, e o que sai daqui não leva CPF
-    print(para_o_log(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado}},
+    sem_resposta = (resultado.get("juiz") or {}).get("falhas")      # parte das 5 perguntas ao modelo pode falhar sem mudar a página, e só o registro mostra
+    print(para_o_log(json.dumps({"op": op, "chaves": chaves, **{k: resultado[k] for k in ("situacao", "motivo", "custo_do_modelo_usd", "de_onde", "feitas", "tempos_ms") if k in resultado},
+                                 **({"falhas_do_modelo": sem_resposta} if sem_resposta else {})},
                      ensure_ascii=False)), file=sys.stderr, flush=True)
     return {"ok": True, "op": op, "resultado": resultado}
 

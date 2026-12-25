@@ -247,12 +247,14 @@ def _fora(iguais="nenhuma", parecidas="nenhuma"):
 
 @pytest.mark.parametrize(("texto", "iguais", "parecidas"), [
     (_fora("3, 1", "2"), [3, 1], [2]), (_fora("1", "1, 3"), [1], [3]), (_fora("nenhuma", "2"), [], [2]), (_fora(), [], []),
-    (_fora("9, 2, 2", "0, 40"), [2], []), ("**IGUAIS:** 1 e 2.\n\n**PARECIDAS:** nenhuma", [1, 2], []), ("IGUAIS: 2", [2], [])])
+    (_fora("9, 2, 2", "0, 40"), [2], []), ("**IGUAIS:** 1 e 2.\n\n**PARECIDAS:** nenhuma", [1, 2], []), ("IGUAIS: 2", [2], []),
+    (_fora("Nenhuma. Nenhuma candidata trata só disso", "2"), [], [2])])
 def test_a_pergunta_de_fora_traz_todas_as_iguais_e_as_parecidas(texto, iguais, parecidas):
     assert juiz.escolhas(texto, CANDIDATAS) == (iguais, parecidas)
 
 
-@pytest.mark.parametrize("texto", ["nenhuma", "É café.\n1", "PARECIDAS: 1", "O pedido não veio.", "IGUAIS:\nPARECIDAS: 1"])
+@pytest.mark.parametrize("texto", ["nenhuma", "É café.\n1", "PARECIDAS: 1", "O pedido não veio.", "IGUAIS:\nPARECIDAS: 1",
+                                   _fora("os números de todas as candidatas que compram a mesma coisa do pedido, na ordem da lista, ou nenhuma", "2")])      # 11 de 3.892 (25/12/2026)
 def test_a_resposta_de_fora_sem_a_linha_das_iguais_nao_conta_como_nenhuma(texto):
     with pytest.raises(juiz.ErroDoJuiz, match="formato"):
         juiz.escolhas(texto, CANDIDATAS)
