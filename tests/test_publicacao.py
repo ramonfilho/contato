@@ -4,6 +4,7 @@ O banco é o Postgres de teste, pela Lambda banco chamada direto, e o PNCP é a 
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sys
@@ -421,3 +422,37 @@ def test_o_dia_que_ja_declarou_uma_pagina_cheia_nao_fecha_vazio_sem_prova(total,
         resumo = laco.reler_incompletos(cfg, 8, cliente_de(FonteFalsa([])), armazem, evento.PublicadorMemoria(),
                                         AGORA + timedelta(minutes=minutos), lambda: True, memoria)
     assert (resumo["abaixo"] == []) is fecha
+
+
+@pytest.mark.parametrize("morre", [False, True])
+def test_o_dia_lido_pela_metade_continua_mesmo_com_o_banco_no_total(morre, tmp_path):
+    # O banco nunca apaga a compra que saiu da lista. Com 80 delas guardadas, as 450 primeiras de 520 já passam do total, e o dia não foi
+    # lido até o fim. Com morre, a função cai entre as duas gravações do fim do lote, a do ponto e a da conta do dia.
+    dia, memoria, cfg, feitas = "2026-12-04", leitor.BancoMemoria(), laco.Config(grava_publicacao=True, paginas_releitura=60), []
+    fonte, armazem = FonteFalsa([item(n, dia) for n in range(520)]), arm.ArmazemPasta(str(tmp_path))
+    marcar_completos(memoria, AGORA, dia)
+    memoria.gravar_publicacoes(leitor.linhas([item(1000 + n, dia) for n in range(80)], CAMPO))
+
+    def cai_na_segunda(grava, do_fim_do_lote=lambda nome: True):
+        def gravar(primeiro, *resto):
+            if morre and do_fim_do_lote(primeiro):
+                feitas.append(primeiro)
+                if len(feitas) == 2:
+                    raise KeyboardInterrupt
+            return grava(primeiro, *resto)
+        return gravar
+
+    conta, guarda = memoria.gravar_leituras, armazem.gravar
+    memoria.gravar_leituras = cai_na_segunda(conta)
+    armazem.gravar = cai_na_segunda(guarda, lambda nome: nome == arm.chave_releitura("publicacao", 8))
+
+    def rodada(minutos: int, tem_tempo=lambda: True) -> dict:
+        return laco.reler_incompletos(cfg, 8, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA + timedelta(minutes=minutos),
+                                      tem_tempo, memoria)
+
+    with contextlib.suppress(KeyboardInterrupt):
+        rodada(0, lambda: len(fonte.urls) < 12)
+    memoria.gravar_leituras, armazem.gravar = conta, guarda
+    assert len(memoria.publicacoes) == 530 and len(feitas) == 2 * morre
+    rodada(15)
+    assert {i["numeroControlePNCP"] for i in fonte.itens} <= {chave for _, chave in memoria.publicacoes}

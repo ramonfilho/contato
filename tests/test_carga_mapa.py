@@ -2009,6 +2009,27 @@ def test_a_subida_que_uma_resposta_jogada_fora_mostrou_nao_se_perde(antes_do_cor
     assert len(fonte.itens) == 1000 and lido["faltam"]  # e quem chama não dá o dia por lido
 
 
+def test_quem_tenta_de_novo_com_o_mesmo_ponto_depois_da_queda_nao_perde_a_subida():
+    fonte, hoje = FonteFalsa([compra(n) for n in range(100)]), date(2026, 11, 20)
+    lido = laco.ler_novos(cliente_de(fonte), "publicacao", DIA, 8, None, paginas_max=1, fecha=hoje)
+    ponto, urls = lido["cursor"], len(fonte.urls)
+
+    def cai_na_segunda(url: str) -> tuple[int, bytes]:
+        if len(fonte.urls) > urls:
+            return 500, b""
+        fonte.itens.insert(0, {**fonte.itens[0], **ENTROU})
+        return fonte(url)
+
+    ultimo = ponto["ultimo"]
+    with pytest.raises(pncp.FonteFora):
+        laco.ler_novos(cliente_de(cai_na_segunda), "publicacao", DIA, 8, ponto, fecha=hoje)
+    assert ultimo == 100 and ponto["subiu"] and ponto["ultimo"] == 101
+    fonte.itens.pop(10)
+    while not lido["fim"]:
+        lido = laco.ler_novos(cliente_de(fonte), "publicacao", DIA, 8, lido["cursor"], fecha=hoje)
+    assert lido["faltam"]
+
+
 class Corte:
     """No pedido `em` entra uma compra na parte já lida, o Portal responde com o total maior, e a rodada termina ali sem guardar a página.
     "queda" é o Portal que cai dali em diante, "banco" é o banco que recusa o lote, e "morte" é a nuvem que mata a função: nem o que roda
