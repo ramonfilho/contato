@@ -1,6 +1,6 @@
-"""Os alarmes dos bancos na nuvem (24/12/2026): todo banco tem os quatro, e o ensaio usa as medidas reais dos dois bancos.
+"""Os alarmes dos bancos na nuvem (24/12/2026): todo banco tem os cinco, e o ensaio usa as medidas reais dos dois bancos.
 
-Entrada: os limites escritos no Terraform e tests/fixtures/metricas_dos_bancos_2026-12.json.gz, com as quatro métricas de cada banco, minuto a
+Entrada: os limites escritos no Terraform e tests/fixtures/metricas_dos_bancos_2026-12.json.gz, com as cinco métricas de cada banco, minuto a
 minuto: o contato-venda de 12 a 24/12/2026 e o compras-piloto de 18/12/2026, quando nasceu, a 24/12/2026. O que acontece: cada alarme passa por essas
 medidas com a conta da AWS. Saída: os minutos em que ele ligaria. Nada toca no banco nem na nuvem.
 
@@ -22,17 +22,18 @@ from tests.test_alarmes import TERRAFORM, alarmes, numero
 
 RAIZ = TERRAFORM.parent.parent
 MB = 1024 * 1024
-METRICAS = ("CPUUtilization", "DatabaseConnections", "CPUCreditBalance", "FreeableMemory")
+METRICAS = ("CPUUtilization", "DatabaseConnections", "CPUCreditBalance", "FreeableMemory", "EBSByteBalance%")
 # alarme: métrica, estatística, limite, períodos de 5 minutos, pontos ruins que bastam
 ESPERADO = {
     "banco_compras_cpu_alta": ("CPUUtilization", "Average", 30, 4, 3),
     "banco_compras_conexoes_altas": ("DatabaseConnections", "Maximum", 9, 3, 2),
     "banco_compras_credito_de_cpu_baixo": ("CPUCreditBalance", "Minimum", 200, 1, 1),
     "banco_compras_memoria_baixa": ("FreeableMemory", "Maximum", 65 * MB, 1, 1),
+    "banco_compras_credito_de_disco_baixo": ("EBSByteBalance%", "Minimum", 70, 1, 1),
 }
 
 
-# ---------- todo banco tem os quatro alarmes ----------
+# ---------- todo banco tem os cinco alarmes ----------
 
 def bancos_sem_alarme(terraform: str, mapa: dict) -> set[tuple[str, str]]:
     """Os pares (banco, métrica) sem alarme. Conta o banco do Terraform e o banco RDS que só está no mapa (contato/bancos.toml)."""
@@ -51,7 +52,7 @@ def bancos_sem_alarme(terraform: str, mapa: dict) -> set[tuple[str, str]]:
     for corpo in re.findall(r'^resource "aws_cloudwatch_metric_alarm" "\w+" \{(.+?)^\}', terraform, re.MULTILINE | re.DOTALL):
         alvo = re.search(r"DBInstanceIdentifier\s*=\s*(\S+)", corpo)
         if alvo and "alarm_actions       = [aws_sns_topic.alerta.arn]" in corpo:
-            tem.add((instancias.get(alvo.group(1)) or nome(alvo.group(1)), re.search(r'metric_name\s*=\s*"(\w+)"', corpo).group(1)))
+            tem.add((instancias.get(alvo.group(1)) or nome(alvo.group(1)), re.search(r'metric_name\s*=\s*"([^"]+)"', corpo).group(1)))
     return {(banco, metrica) for banco in bancos for metrica in METRICAS} - tem
 
 
@@ -60,10 +61,10 @@ def _repositorio() -> tuple[str, dict]:
             tomllib.loads((RAIZ / "contato" / "bancos.toml").read_text(encoding="utf-8")))
 
 
-def test_todo_banco_do_repositorio_tem_os_quatro_alarmes():
-    """Decisão 236 (24/12/2026): o compras-piloto nasceu sem alarme, e o próximo banco sem os quatro para aqui."""
+def test_todo_banco_do_repositorio_tem_os_cinco_alarmes():
+    """Decisão 236 (24/12/2026): o compras-piloto nasceu sem alarme, e o próximo banco sem os cinco para aqui."""
     faltam = bancos_sem_alarme(*_repositorio())
-    assert not faltam, f"banco sem alarme (copie os quatro de banco_compras_alarmes.tf, com limites medidos no banco novo): {sorted(faltam)}"
+    assert not faltam, f"banco sem alarme (copie os cinco de banco_compras_alarmes.tf, com limites medidos no banco novo): {sorted(faltam)}"
 
 
 def test_o_banco_novo_sem_alarme_e_apontado():
@@ -89,7 +90,7 @@ def liga(alarme: str, banco: str, desde: str, ate: str) -> list[str]:
     É a conta da AWS: avalia a cada minuto, com períodos de 5 minutos que deslizam. Ela busca 2 períodos a mais do que o alarme pede, usa os mais
     novos que têm medida, e só trata o que falta como normal quando não acha o bastante."""
     corpo = alarmes()[alarme]
-    metrica = re.search(r'metric_name\s*=\s*"(\w+)"', corpo).group(1)
+    metrica = re.search(r'metric_name\s*=\s*"([^"]+)"', corpo).group(1)
     serie = _medidas()[banco][metrica]
     junta = {"Average": lambda v: sum(v) / len(v), "Maximum": max, "Minimum": min}[re.search(r'statistic\s*=\s*"(\w+)"', corpo).group(1)]
     limite = numero(corpo, "threshold") / (MB if metrica == "FreeableMemory" else 1)
@@ -157,6 +158,15 @@ def test_as_conexoes_da_captacao_ligam_antes_da_queda_de_23_12_e_em_nenhum_outro
     assert liga("banco_conexoes_altas", *CAPTACAO_DEPOIS) == ["23 08:01", "23 09:19"]
     assert numero(alarmes()["banco_conexoes_altas"], "threshold") < permissoes.TETO_DE_CONEXOES  # limite acima do teto não liga
     assert numero(alarmes()["banco_compras_conexoes_altas"], "threshold") < compras_migracao.TETO_DE_CONEXOES
+
+
+def test_o_credito_de_disco_liga_uma_hora_antes_de_zerar_nas_duas_quedas_e_em_nenhum_outro_dia():
+    """Ele zerou em 12/12 às 14:45 e em 23/12 às 09:10. Uma hora é o tempo de alguém parar a consulta pesada."""
+    for alarme in ("banco_credito_de_disco_baixo", "banco_compras_credito_de_disco_baixo"):
+        assert liga(alarme, *QUEDA_DE_12) == ["12 12:36"]
+        assert liga(alarme, *QUEDA_DE_23) == ["23 08:11"]
+        assert liga(alarme, *CAPTACAO_DEPOIS) == ["23 08:11"]
+        assert liga(alarme, *SEMANA_DO_PILOTO) == []
 
 
 def test_o_credito_so_liga_quando_o_saldo_recomeca_do_zero():

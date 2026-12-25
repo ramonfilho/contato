@@ -129,13 +129,13 @@ def test_o_alarme_de_memoria_do_banco_toca_abaixo_de_65_mb_por_5_minutos():
     assert 'count               = var.toque_do_edital_de_fora_ligado ? 1 : 0' in achados["compras_edital_de_fora_com_erro"]
     # No mesmo dia (item 0.1.18, Decisão 212) entraram os 10 do programa que não rodou, em dois blocos (programa_que_nao_rodou.tf): 33
     # alarmes, 23 acima da faixa gratuita, cerca de US$ 2,30 por mês, e 4 métricas próprias.
-    # Em 24/12/2026 entraram os 4 do banco do piloto de compras (banco_compras_alarmes.tf): 37 alarmes, 27 acima da faixa gratuita, cerca de
-    # US$ 2,70 por mês.
-    assert len(achados) == 20 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
+    # Em 24/12/2026 entraram os 5 do banco do piloto de compras (banco_compras_alarmes.tf) e o do crédito de disco da captação: 39 alarmes, 29
+    # acima da faixa gratuita, cerca de US$ 2,90 por mês.
+    assert len(achados) == 22 and "for_each            = local.funcoes_com_alarme_de_erro" in achados["funcao_com_erro"]
     funcoes = re.search(r"funcoes_com_alarme_de_erro = \{(.+?)\n  \}", (TERRAFORM / "alerta.tf").read_text(encoding="utf-8"),
                         re.DOTALL).group(1)
     nao_rodou = (TERRAFORM / "programa_que_nao_rodou.tf").read_text(encoding="utf-8")
-    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 37
+    assert len(achados) - 3 + funcoes.count("funcao = ") + nao_rodou.count(", ligado = ") == 39
 
 
 def test_todo_relogio_chama_programa_que_tem_alarme():

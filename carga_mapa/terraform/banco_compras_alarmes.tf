@@ -1,5 +1,5 @@
 # Os alarmes de carga do banco compras-piloto (24/12/2026), o banco do piloto de compras de Contagem (banco_compras_piloto.tf), que os
-# servidores usam a partir de 04/01/2027. Os quatro de banco_alarmes.tf olham só o banco da captação (contato-venda).
+# servidores usam a partir de 04/01/2027. Os de banco_alarmes.tf olham só o banco da captação (contato-venda).
 # Entrada: as métricas que o RDS já publica no CloudWatch sem custo. O que acontece: cada alarme compara uma métrica com o limite abaixo.
 # Saída: e-mail pelo tópico do alerta (alerta.tf) quando liga e quando volta ao normal. Desde 24/12/2026 (Decisão 239) o Escritório também
 # lê os alarmes direto na nuvem, na primeira resposta do dia e depois de cada publicação.
@@ -11,12 +11,13 @@
 # | Conexões (máximo)       | até 1           | 10 com recusa em 21/12, e 12 em 23/12        | 9 em 2 de 3 períodos       |
 # | Crédito de CPU (saldo)  | 288, o teto     | 280, depois de encher em 20/12               | abaixo de 200              |
 # | Memória livre (máximo)  | 116 MB          | 75 MB                                        | abaixo de 65 MB, 5 min     |
+# | Crédito de disco        | 99%             | 94%                                          | abaixo de 70%              |
 #
-# Passando a semana inteira por estes limites, a CPU e a memória não ligariam nenhuma vez. O crédito ligaria só no nascimento do banco, quando o
+# Passando a semana inteira por estes limites, a CPU, a memória e o crédito de disco não ligariam nenhuma vez. O crédito ligaria só no nascimento do banco, quando o
 # saldo começa em zero. As conexões ligariam 5 vezes, em 21, 22 e 23/12. O ensaio com as medidas de cada minuto, as desta semana e as das duas quedas
 # do contato-venda (12 e 23/12/2026), está em tests/test_alarmes_do_banco_de_compras.py.
 #
-# Custo: 4 alarmes padrão a US$ 0,10 por mês cada, US$ 0,40 por mês, porque a faixa gratuita de 10 alarmes já está usada.
+# Custo: 5 alarmes padrão a US$ 0,10 por mês cada, US$ 0,50 por mês, porque a faixa gratuita de 10 alarmes já está usada.
 # O nome começa por var.prefixo porque a política do tópico e a permissão do papel da publicação só aceitam alarme com esse começo.
 
 # A CPU média de 30% em 3 de 4 períodos de 5 minutos. O db.t4g.micro ganha crédito para 10%, e 30% é o triplo disso. As publicações e as cargas da
@@ -99,6 +100,28 @@ resource "aws_cloudwatch_metric_alarm" "banco_compras_memoria_baixa" {
   period              = 300
   evaluation_periods  = 1
   threshold           = 68157440
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+  ok_actions          = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = aws_db_instance.compras_piloto.identifier
+  }
+}
+
+# O crédito de leitura do disco abaixo de 70%, a mesma regra do contato-venda (banco_alarmes.tf), da mesma classe, onde ele zerou antes das duas quedas.
+# Neste banco o menor da semana foi 94%, e a semana inteira não liga. Quando toca: pare a consulta pesada que alguém roda à mão. Este banco não manda o
+# registro das consultas à nuvem: o que há para ver é o registro da função, /aws/lambda/carga-mapa-compras-banco.
+resource "aws_cloudwatch_metric_alarm" "banco_compras_credito_de_disco_baixo" {
+  alarm_name          = "${var.prefixo}-banco-compras-credito-de-disco-baixo"
+  alarm_description   = "O credito de leitura do disco do banco compras-piloto caiu abaixo de 70% (dia normal: 86% ou mais). Pare a consulta pesada a mao. O registro /aws/lambda/carga-mapa-compras-banco mostra as operacoes que falharam ou estouraram o tempo."
+  namespace           = "AWS/RDS"
+  metric_name         = "EBSByteBalance%"
+  statistic           = "Minimum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 70
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]

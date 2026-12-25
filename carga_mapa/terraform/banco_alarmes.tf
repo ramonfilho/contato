@@ -1,5 +1,5 @@
 # Os alarmes de carga do banco contato-venda (12/12/2026). Entrada: as métricas que o RDS já publica no CloudWatch sem
-# custo (CPUUtilization, DatabaseConnections, CPUCreditBalance e, desde 13/12/2026, FreeableMemory). O que acontece: quatro alarmes comparam cada métrica com
+# custo (CPUUtilization, DatabaseConnections, CPUCreditBalance, FreeableMemory desde 13/12/2026 e EBSByteBalance% desde 24/12/2026). O que acontece: cinco alarmes comparam cada métrica com
 # o limite abaixo. Saída: e-mail pelo tópico do alerta (alerta.tf) quando um liga, e outro quando volta ao normal.
 #
 # O motivo: em 12/12/2026, das 14:47 às 15:01, o banco ficou sobrecarregado e às 14:58 fechou conexões, e nenhum aviso
@@ -105,6 +105,30 @@ resource "aws_cloudwatch_metric_alarm" "banco_memoria_baixa" {
   period              = 300
   evaluation_periods  = 1
   threshold           = 68157440
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerta.arn]
+  ok_actions          = [aws_sns_topic.alerta.arn]
+
+  dimensions = {
+    DBInstanceIdentifier = var.banco_rds
+  }
+}
+
+# O crédito de leitura do disco abaixo de 70% (24/12/2026). A máquina lê o disco acima do ritmo normal gastando este saldo, e com ele em zero cada
+# consulta demora muito mais. Ele zerou antes das duas quedas: em 12/12 às 14:45 (queda às 14:56) e em 23/12 às 09:10 (queda às 09:42). Nos outros dias, de
+# 13 a 24/12, não baixou de 86%. Com 70% o alarme ligaria às 12:36 e às 08:11, 2 horas e 1 hora antes de zerar, e nenhuma outra vez.
+# Quando toca: pare a consulta pesada que alguém roda à mão. Para achar qual é, o registro /aws/rds/instance/contato-venda/postgresql traz cada consulta
+# demorada na linha "duration:", com o usuário: contato_admin é a publicação (contagem ou migração), que se deixa terminar, e contato_lambda é o resto.
+resource "aws_cloudwatch_metric_alarm" "banco_credito_de_disco_baixo" {
+  alarm_name          = "${var.prefixo}-banco-credito-de-disco-baixo"
+  alarm_description   = "O credito de leitura do disco do banco contato-venda caiu abaixo de 70% (dia normal: 86% ou mais). Pare a consulta pesada a mao. O registro /aws/rds/instance/contato-venda/postgresql mostra as consultas demoradas, com o usuario."
+  namespace           = "AWS/RDS"
+  metric_name         = "EBSByteBalance%"
+  statistic           = "Minimum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 70
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]
