@@ -171,9 +171,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    inventada a uma linha do plano da primeira, confere que só ela e o central a acham, numa transação que termina sempre desfeita, e devolve
    cada passo com o esperado, o visto e se bateu (contato/isolamento_pelo_plano.py). Não liga compra real.
 21- dado_de_teste.gravar_compra (22/12/2026): recebe chave_origem, que começa com TESTE-, e opcionalmente objeto, e grava uma compra de teste (origem busca_fora, sem tocar o estado da leitura do portal). O documento e o texto dela saem pelas operações de sempre.
-20- dado_de_teste.apagar (22/12/2026, migração 0037, Decisão 84): não recebe campo e apaga só o dado com o marcador de teste (usuario.email terminado em
-   @teste.invalid, processo.referencia e compra_publicada_do_orgao.chave_origem começando com TESTE-), devolvendo as linhas apagadas por tabela. Recusa, sem apagar,
-   o teste ligado a dado real. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
+20- dado_de_teste.apagar (22/12/2026, migrações 0037 e 0051, Decisão 84): não recebe campo e apaga só o dado de teste: o usuário de e-mail @teste.invalid, o
+   processo que ele abriu, com qualquer referência e com tudo o que pende dele, e a compra de chave TESTE-. Devolve as linhas apagadas por tabela. O processo
+   aberto por usuário de verdade nunca sai: se um usuário de teste mexeu nele, a operação recusa, sem apagar nada, e diz qual é o processo e em que tabela. Nenhum DELETE é dado em tabela, e o histórico de compra real continua sem apagar.
 19- a da base de leitura do redator (19/12/2026, migração 0024, contato/base_de_leitura.py). base_de_leitura.buscar recebe usuario_id, tipo
    (estudo_tecnico, termo_de_referencia ou edital, o documento que a redação vai escrever) e objeto, e opcionalmente limite. Só lê, recusa
    o usuário fora do cadastro e devolve os trechos das compras de Contagem mais parecidas (compra, documento, parte, página, órgão e esfera),
