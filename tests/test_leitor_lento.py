@@ -506,6 +506,7 @@ def test_a_rodada_cortada_guarda_a_subida_e_o_dia_e_relido(modo, tmp_path):
     assert not estado_de(armazem)["cursor"]["subiu"]
     corte.roda(rodada)
     assert estado_de(armazem)["cursor"]["subiu"] and estado_de(armazem)["cursor"]["maior"] == 2601
-    rodada()
+    ultima = rodada()
     assert estado_de(armazem)["abaixo"] == [] and estado_de(armazem)["terminou_em"]
     assert len(banco.publicacoes) == 2601  # o dia foi relido do começo, com o contrato que entrou
+    assert ultima["declarados"] == {"20220101": [2600, 2600]}
