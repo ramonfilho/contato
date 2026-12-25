@@ -116,6 +116,15 @@ def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     assert cartoes(r) == [(5, "igual", True), (1, "nenhuma", False), (2, "nenhuma", False)] and r["reserva"] == []
 
 
+def test_uma_compra_de_cada_orgao_antes_da_segunda_do_mesmo():
+    """O órgão que não publicou o documento de uma compra quase nunca publicou o da outra, e abrir a segunda dele gasta a vez de outro órgão."""
+    de = lambda n, orgao, **mais: compra(n, chave=f"{orgao:014d}-1-{n:06d}/2026", **mais)  # noqa: E731
+    lista = [de(1, 10), de(2, 10), de(3, 20), de(4, 10), de(5, 30), de(6, 20)]
+    r = pedir(compras=lista, julgar=escolhe(1, 2, 3, 4, 5, parecidas=(6,)))
+    assert [numero_de(c) for c in r["compras"]] == [1, 3, 5] and [numero_de(c) for c in r["reserva"]] == [2, 4, 6]      # e a igual continua antes da parecida
+    assert [numero_de(c) for c in pedir(compras=lista, julgar=escolhe(2, 1, 3))["compras"]] == [2, 3, 1]
+
+
 def test_so_com_parecidas_elas_aparecem_sem_nenhuma_marcada():
     r = pedir(julgar=escolhe(parecidas=(4, 2)))
     assert r["situacao"] == "encontradas" and cartoes(r) == [(2, "parecida", False), (4, "parecida", False), (1, "nenhuma", False)] and r["reserva"] == []

@@ -460,16 +460,25 @@ def _confere_o_documento(documento: Any) -> None:
         raise EntradaInvalida(f"documento tem de ser um de {sorted(DOCUMENTOS)}")
 
 
+def _um_por_orgao(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """As mesmas compras, com a primeira de cada órgão antes das outras dele. O órgão repete o hábito de publicar: das compras abertas em 24 e 25/12/2026, a
+    segunda do órgão que não entregou o estudo técnico da primeira nunca o entregou (48 pares), e o termo de referência saiu em 5 de 23."""
+    dos_orgaos = [c["chave"].split("-")[0] for c in compras]
+    return [c for repetida in (False, True) for n, c in enumerate(compras) if (dos_orgaos[n] in dos_orgaos[:n]) is repetida]
+
+
 def as_da_tela(primeiras: list[dict[str, Any]], decisao: dict[str, Any], posto: Callable[[dict[str, Any]], int]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(as 3 da tela, as de reserva), cada uma com a "relacao" que o modelo disse que ela tem com o pedido: igual, parecida ou nenhuma. As iguais vêm antes das
-    parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois a primeira do modelo, depois a ordem da busca. As
-    que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as seguintes da busca. A reserva são as outras
-    iguais e parecidas que podem ter o documento. A primeira da tela sai como escolhida só quando é igual e pode ter o documento."""
+    parecidas, e dentro de cada grupo as que têm ou costumam ter o documento (_posto, a Decisão 203), depois a primeira do modelo, depois a ordem da busca,
+    com um órgão de cada vez (_um_por_orgao). As que já se sabe que não têm o documento ficam atrás das que podem ter. Quando elas não completam as 3, entram as
+    seguintes da busca. A reserva são as outras iguais e parecidas que podem ter o documento. A primeira da tela sai como escolhida só quando é igual e pode ter
+    o documento."""
     relacao = {**dict.fromkeys(decisao["parecidas"], juiz.PARECIDA), **dict.fromkeys(decisao["iguais"], juiz.IGUAL)}
     primeira = decisao["iguais"][0] if decisao["iguais"] else 0
     numeradas = [{**c, "relacao": relacao.get(n, juiz.NENHUMA), "numero": n} for n, c in enumerate(primeiras, 1)]
-    ligadas = sorted((c for c in numeradas if c["relacao"] != juiz.NENHUMA),
-                     key=lambda c: (posto(c) == VISTA_SEM_O_DOCUMENTO, c["relacao"] != juiz.IGUAL, posto(c), c["numero"] != primeira, c["numero"]))
+    em_ordem = sorted(numeradas, key=lambda c: (posto(c), c["numero"] != primeira, c["numero"]))
+    ligadas = [c for sem_o_documento in (False, True) for qual in (juiz.IGUAL, juiz.PARECIDA)
+               for c in _um_por_orgao([c for c in em_ordem if c["relacao"] == qual and (posto(c) == VISTA_SEM_O_DOCUMENTO) is sem_o_documento])]
     ordem = [{k: v for k, v in c.items() if k != "numero"} for c in ligadas + [c for c in numeradas if c["relacao"] == juiz.NENHUMA]]
     marca = bool(ordem) and ordem[0]["relacao"] == juiz.IGUAL and posto(ordem[0]) != VISTA_SEM_O_DOCUMENTO
     reserva = [c for c in ordem[QUANTAS_DEVOLVE:] if c["relacao"] != juiz.NENHUMA and posto(c) != VISTA_SEM_O_DOCUMENTO][:QUANTAS_DE_RESERVA]
