@@ -637,3 +637,131 @@ def test_v4_o_corte_da_pagina_nao_vai_ao_banco():
     texto = _texto(_edital("EDITAL 1/2026"), f"{CAB}\n{_enche()}\nANEXO I – TERMO DE REFERÊNCIA\n{DO_TERMO}\n{_enche()}")
     for parte in p.separar_em_partes(texto):
         assert set(parte.como_dicionario()) == {"tipo", "pagina_inicial", "pagina_final", "titulo", "separacao", "motivo"}
+
+
+# ---------- os casos da leitura de todas as compras com termo ou estudo seguro (24/12/2026)
+
+FIM_DO_TERMO = "10. ENTREGA E RECEBIMENTO\nO fiscal confere a quantidade e a marca de cada caneca, e o aceite sai em até dez dias depois da entrega no almoxarifado."
+
+
+@pytest.mark.parametrize("no_meio_da_pagina", [False, True])
+@pytest.mark.parametrize("titulo", [
+    "APENDICE DO ANEXO I - ESTUDO TÉCNICO PRELIMINAR", "ANEXO ÚNICO TERMO DE REFERÊNCIA - ETP ESTUDO TÉCNICO PRELIMINAR",
+    "APENSO DO TERMO DE REFERÊNCIA - ESTUDO TÉCNICO PRELIMINAR", "ANEXO ÚNICO DO TERMO DE REFERÊNCIA – ESTUDO TÉCNICO PRELIMINAR",
+    "ANEXO VII DO TERMO DE REFERÊNCIA - ESTUDO TÉCNICO PRELIMINAR", "ANEXO I DO TERMO DE REFERÊNCIA - ETP – ESTUDO TÉCNICO PRELIMINAR",
+    "ETP - ESTUDO TÉCNICO PRELIMINAR"])
+def test_v4_o_estudo_que_vem_como_apenso_apendice_ou_anexo_do_termo_nao_fica_dentro_dele(titulo, no_meio_da_pagina):
+    fim = f"{CAB}\n{FIM_DO_TERMO}"
+    paginas = [f"{CAB}\n{_enche(p.LINHAS_DO_TOPO)}\n{FIM_DO_TERMO}\n{titulo}\n{DO_ESTUDO}\n{_enche()}"] if no_meio_da_pagina else [f"{fim}\n{_enche()}", _pagina(titulo, DO_ESTUDO)]
+    texto = _texto(_edital("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO), *paginas, _pagina("ANEXO II – MODELO DE PROPOSTA COMERCIAL"),
+                   _pagina("ANEXO VII – DECLARAÇÃO DE PORTE"))
+    _, termo, estudo, proposta, declaracao = p.separar_em_partes(texto)
+    assert (termo.tipo, termo.pagina_final, estudo.tipo, estudo.separacao, termo.separacao) == (p.TERMO_DE_REFERENCIA, 3, p.ESTUDO_TECNICO, p.SEGURA, p.SEGURA)
+    assert p.texto_da_parte(texto, estudo).removeprefix(CAB + "\n").startswith(titulo) and "ESTUDO TÉCNICO" not in p.texto_da_parte(texto, termo)
+    assert "no almoxarifado." in p.texto_da_parte(texto, termo) and (proposta.tipo, declaracao.tipo) == (p.ANEXO, p.ANEXO)
+
+
+def test_v4_a_frase_que_fala_do_estudo_apenso_ao_termo_nao_abre_o_estudo():
+    for frase in ("Apenso do Termo de Referência, o Estudo Técnico Preliminar traz a memória de cálculo.", "Anexo ao Termo de Referência está o Estudo Técnico Preliminar."):
+        texto = _texto(_edital("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO), _pagina("10. ENTREGA", frase))
+        assert _resumo(p.separar_em_partes(texto)) == [(p.EDITAL, 1, 1), (p.TERMO_DE_REFERENCIA, 2, 3)]
+
+
+def test_v4_a_pagina_que_abre_com_o_numeral_solto_e_o_titulo_de_outro_anexo_nao_e_indice():
+    termo = _pagina("ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO)
+    proposta = _pagina("ANEXO I", "ANEXO II – MODELO DE PROPOSTA COMERCIAL", "À Prefeitura Municipal", "Apresentamos a nossa proposta para o fornecimento:", _enche(6))
+    partes = p.separar_em_partes(_texto(_edital("EDITAL 1/2026"), termo, proposta, _pagina("ANEXO III – DECLARAÇÃO DE PORTE")))
+    assert _resumo(partes) == [(p.EDITAL, 1, 1), (p.TERMO_DE_REFERENCIA, 2, 2), (p.ANEXO, 3, 3), (p.ANEXO, 4, 4)] and partes[1].separacao == p.SEGURA
+    assert partes[2].titulo == "ANEXO II – MODELO DE PROPOSTA COMERCIAL"
+    # sem corpo é a lista de anexos quebrada em duas linhas, e não abre parte
+    lista = f"{CAB}\nANEXO I\nANEXO II – MODELO DE PROPOSTA COMERCIAL"
+    assert _resumo(p.separar_em_partes(_texto(_edital("EDITAL 1/2026"), lista, termo))) == [(p.EDITAL, 1, 2), (p.TERMO_DE_REFERENCIA, 3, 3)]
+
+
+def test_v4_o_indice_de_avarias_do_termo_nao_e_o_indice_do_edital():
+    texto = _texto(_edital("EDITAL 1/2026"), _pagina("ÍNDICE DE AVARIAS POR LOTE", "ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO))
+    assert _resumo(p.separar_em_partes(texto))[1:] == [(p.TERMO_DE_REFERENCIA, 2, 2)]
+
+
+@pytest.mark.parametrize("fim_da_anterior,resto", [
+    ("as canecas do lote seguinte são de louça.", "LOTE 5 - 5º ANO, CADERNO DE DESENHO, 4.745"),
+    ("a comissão de planejamento conferiu a conta.", "15. APROVAÇÃO DO ORDENADOR DE DESPESAS\nData: 10/10/2026"),
+    ("Exemplo, 10 de outubro de 2026.\nMaria Aparecida Souza, Secretária de", "Defesa Social e Trânsito"),
+    ("o prazo começa na data em que o órgão", "assinar a ordem de fornecimento. Matrícula 1234"),
+])
+def test_v4_o_pouco_texto_do_termo_que_sobra_no_alto_da_pagina_do_estudo_fica_com_o_termo(fim_da_anterior, resto):
+    texto = _texto(_edital("EDITAL 1/2026"), f"{_pagina('ANEXO I – TERMO DE REFERÊNCIA', DO_TERMO)}\n{fim_da_anterior}",
+                   _solta(CAB, resto, "ANEXO II – ESTUDO TÉCNICO PRELIMINAR", DO_ESTUDO, _enche()))
+    _, termo, estudo = p.separar_em_partes(texto)
+    assert (termo.pagina_final, termo.separacao, estudo.pagina_inicial, estudo.separacao) == (3, p.SEGURA, 3, p.SEGURA)
+    assert p.texto_da_parte(texto, termo).rstrip().endswith(resto.split("\n")[-1]) and p.texto_da_parte(texto, estudo).startswith("ANEXO II – ESTUDO TÉCNICO PRELIMINAR")
+
+
+@pytest.mark.parametrize("timbre", ["Superintendência de Compras\nDiretoria de Suprimentos", "2090027\n6)", "TransCon Exemplo\nAutarquia Municipal de Trânsito"])
+def test_v4_o_timbre_acima_do_titulo_continua_com_a_parte_que_abre(timbre):
+    texto = _texto(_edital("EDITAL 1/2026"), *(_solta(timbre, linha, _enche()) for linha in ("2. DO PRAZO", "3. DA ENTREGA")),
+                   _solta(timbre, "ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO, _enche()), _solta(timbre, "10. ENTREGA", _enche()))
+    edital, termo = p.separar_em_partes(texto)
+    assert (edital.pagina_final, termo.pagina_inicial, termo.comeca_em, termo.separacao) == (3, 4, None, p.SEGURA)
+
+
+def test_v4_o_destinatario_da_proposta_acima_do_titulo_vai_com_ela_e_o_fim_da_frase_fica_com_o_termo():
+    def termo(linha):
+        assinaturas = "Exemplo, 10 de outubro de 2026.\nRESPONSÁVEL PELA ELABORAÇÃO DO TERMO\nMaria Aparecida Souza, matrícula 1234\nAPROVAÇÃO DO ORDENADOR DE DESPESAS"
+        texto = _texto(_edital("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO),
+                       f"{CAB}\n{FIM_DO_TERMO}\n{assinaturas}\n{linha}\nANEXO II – MODELO DE PROPOSTA COMERCIAL\n{_enche()}")
+        return p.texto_da_parte(texto, p.separar_em_partes(texto)[1]).rstrip()
+    assert termo("À Prefeitura do Município de Exemplo").endswith("ORDENADOR DE DESPESAS")
+    assert termo("ao município, na forma da lei").endswith("na forma da lei") and termo("Ao Município cabe pagar a nota.").endswith("a nota.")
+
+
+def test_v4_o_titulo_do_termo_com_ponto_e_virgula_abre_quando_a_secao_1_esta_ao_lado():
+    documentos = _pagina("ANEXO I – DOCUMENTAÇÃO EXIGIDA PARA HABILITAÇÃO")
+    for abertura in (("ANEXO II - TERMO DE REFERÊNCIA;", DO_TERMO), ("1. OBJETO", "ANEXO II - TERMO DE REFERÊNCIA;", DO_TERMO.partition("\n")[2])):
+        no_topo = _texto(_edital("EDITAL 1/2026"), documentos, _pagina(*abertura), _pagina("10. ENTREGA"))
+        assert _resumo(p.separar_em_partes(no_topo)) == [(p.EDITAL, 1, 1), (p.ANEXO, 2, 2), (p.TERMO_DE_REFERENCIA, 3, 4)]
+    no_meio = _texto(_edital("EDITAL 1/2026"), documentos, f"{_pagina('4. QUALIFICAÇÃO TÉCNICA')}\nANEXO II - TERMO DE REFERÊNCIA;\n{DO_TERMO}\n{_enche()}", _pagina("10. ENTREGA"))
+    anexo, termo = p.separar_em_partes(no_meio)[1:]
+    assert (anexo.pagina_final, termo.tipo, termo.pagina_inicial, termo.pagina_final, termo.separacao) == (3, p.TERMO_DE_REFERENCIA, 3, 4, p.SEGURA)
+    # na lista de anexos a linha termina igual, e a vizinha é outro anexo
+    lista = _pagina("Fazem parte deste edital:", "ANEXO I - DOCUMENTAÇÃO;", "ANEXO II - TERMO DE REFERÊNCIA;", "ANEXO III - PROPOSTA;", "1. OBJETO E PRAZO")
+    assert _resumo(p.separar_em_partes(_texto(_edital("EDITAL 1/2026"), lista))) == [(p.EDITAL, 1, 2)]
+
+
+def test_v4_o_item_c_da_lista_de_anexos_nao_abre_a_minuta_e_o_termo_abaixo_das_assinaturas_abre():
+    pagina = _solta(CAB, "C) ANEXO III - MINUTA DO TERMO DE CREDENCIAMENTO", "Os casos omissos serão decididos pela comissão, na forma da lei, e o foro é o da comarca.",
+                    _enche(p.LINHAS_DO_TOPO), "Exemplo, 10 de outubro de 2026.", "Presidente da Comissão", "TERMO DE REFERÊNCIA", "1- DEFINIÇÃO DO OBJETO", DO_TERMO.partition("\n")[2], _enche())
+    texto = _texto(_edital("EDITAL DE CREDENCIAMENTO 1/2026"), pagina, _pagina("10. ENTREGA"), _pagina("ANEXO III – MINUTA DO TERMO DE CREDENCIAMENTO", "CLÁUSULA PRIMEIRA"))
+    edital, termo, minuta = p.separar_em_partes(texto)
+    assert (edital.pagina_final, termo.tipo, termo.pagina_inicial, termo.pagina_final, termo.separacao, minuta.pagina_inicial) == (2, p.TERMO_DE_REFERENCIA, 2, 3, p.SEGURA, 4)
+    assert p.texto_da_parte(texto, termo).startswith("TERMO DE REFERÊNCIA\n1- DEFINIÇÃO DO OBJETO")
+
+
+@pytest.mark.parametrize("linha", [
+    "a contratada entrega os equipamentos (ANEXO II – RELAÇÃO DOS EQUIPAMENTOS) até o décimo dia",
+    "os equipamentos seguem o ANEXO II – RELAÇÃO DOS EQUIPAMENTOS e são entregues até o décimo dia",
+    "4. DA FACULDADE DE APRESENTAÇÃO D ESTUDO TÉCNICO PRELIMINAR"])   # a leitura por imagem perdeu uma letra
+def test_v4_o_anexo_citado_e_a_secao_que_fala_do_estudo_nao_cortam_o_termo(linha):
+    texto = _texto(_edital("EDITAL 1/2026"), _pagina("ANEXO I – TERMO DE REFERÊNCIA", DO_TERMO), _solta(linha, _enche()), _pagina("ANEXO II – RELAÇÃO DOS EQUIPAMENTOS"))
+    partes = p.separar_em_partes(texto)
+    assert _resumo(partes) == [(p.EDITAL, 1, 1), (p.TERMO_DE_REFERENCIA, 2, 3), (p.ANEXO, 4, 4)] and partes[1].separacao == p.SEGURA
+
+
+def test_v4_a_ata_de_outro_orgao_na_lista_de_precos_do_estudo_nao_abre_uma_ata():
+    precos = _pagina("4. LEVANTAMENTO DE MERCADO", "Contratos parecidos de outros órgãos:", "CONTRATO N° 023/2024 - PREFEITURA DE OUTRA CIDADE", "ATA DE REGISTRO DE PREÇO N°011/2025")
+    partes = p.separar_em_partes(_texto(_pagina("ESTUDO TÉCNICO PRELIMINAR", DO_ESTUDO), precos, _pagina("5. DESCRIÇÃO DA SOLUÇÃO")))
+    assert _resumo(partes) == [(p.ESTUDO_TECNICO, 1, 3)] and partes[0].separacao == p.SEGURA
+
+
+def test_v4_o_cabecalho_do_termo_nas_paginas_do_edital_nao_faz_da_pagina_do_meio_o_comeco_dele():
+    timbre = ("PREFEITURA DE", "EXEMPLO", "TERMO DE REFERÊNCIA", "COMPLETO")
+    texto = _texto(_edital("CREDENCIAMENTO NÚMERO 1/2026"), _solta(*timbre, "11.1.2. A Comissão submeterá a documentação à autoridade.", DO_TERMO.partition("2. ")[2], _enche()),
+                   _solta(*timbre, "12. DO DESCREDENCIAMENTO", _enche()))
+    termo = p.separar_em_partes(texto)[1]
+    assert (termo.tipo, termo.separacao) == (p.TERMO_DE_REFERENCIA, p.DUVIDOSA) and "meio da numeração" in termo.motivo
+
+
+def test_v4_a_parte_inteira_trata_dos_assuntos_e_comeca_na_secao_1():
+    assert p.esta_inteiro(p.TERMO_DE_REFERENCIA, _pagina("TERMO DE REFERÊNCIA", DO_TERMO)) and p.esta_inteiro(p.ESTUDO_TECNICO, _pagina(DO_ESTUDO))
+    assert not p.esta_inteiro(p.TERMO_DE_REFERENCIA, _pagina("TERMO DE REFERÊNCIA", "1. OBJETO", "2. PAGAMENTO"))
+    assert not p.esta_inteiro(p.TERMO_DE_REFERENCIA, _pagina("TERMO DE REFERÊNCIA", "4. FISCALIZAÇÃO DO CONTRATO", DO_TERMO))

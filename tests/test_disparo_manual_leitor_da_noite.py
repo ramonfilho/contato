@@ -272,7 +272,7 @@ def test_o_roteiro_do_workflow_chama_o_programa_certo(campos, chamada, tmp_path)
 
 # ---------- a lista de arquivos das compras sem termo, pedida de novo (24/12/2026) ----------
 
-INSTANTE = "2026-12-26T10:00:00-03:00"
+INSTANTE = "2026-12-24T10:00:00-03:00"
 
 
 def test_o_campo_das_compras_sem_termo_troca_so_a_variavel_dele_e_ela_e_a_que_o_leitor_le():
@@ -304,7 +304,8 @@ def test_a_linha_de_comando_leva_o_instante(monkeypatch):
 
 
 @pytest.mark.parametrize("argumentos", [["--sem-termo-antes-de"], ["--sem-termo-antes-de", ""], ["--sem-termo-antes-de", "ontem"], ["--sem-termo-antes-de", "2026-12-26"],
-                                        ["--sem-termo-antes-de", "2026-12-26T10:00:00"], ["--sem-termo-antes-de", INSTANTE, "--prova-do-par", "a-1"],
+                                        ["--sem-termo-antes-de", "2026-12-24T10:00:00"], ["--sem-termo-antes-de", INSTANTE, "--prova-do-par", "a-1"],
+                                        ["--sem-termo-antes-de", "2999-01-01T00:00:00-03:00"],   # a hora que não chegou pediria as listas todas a cada disparo
                                         ["--simula-recusa", "--sem-termo-antes-de", INSTANTE]])
 def test_o_instante_ruim_ou_mal_combinado_recusa_sem_subir_tarefa(argumentos, monkeypatch, capsys):
     # sem o fuso, a hora seria lida como a de Londres, e a leitura pegaria 3 horas a mais ou a menos

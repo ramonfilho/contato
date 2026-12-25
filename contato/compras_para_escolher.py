@@ -36,7 +36,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, plano_pdf
+from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, partes_no_banco, plano_pdf
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
@@ -350,8 +350,9 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
 
 def modelo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, com_texto: bool = True, forma: str | None = None) -> dict[str, Any]:
     """O que o redator lê para escrever um documento do processo: só a compra escolhida. Situação: escolhida, sem_modelo ou perguntar (a tela
-    pergunta antes de o redator escrever). Na de Contagem vêm as partes seguras do tipo. Na de outro órgão vem a chave, e o texto sai pela
-    operação edital_de_fora.texto da função carga-mapa-compras-edital-de-fora."""
+    pergunta antes de o redator escrever). Na de Contagem vêm as partes seguras do tipo, e `vale` diz qual o redator lê quando o órgão publicou o documento
+    mais de uma vez (partes_no_banco.as_que_valem). Na de outro órgão vem a chave, e o texto sai pela operação edital_de_fora.texto da função
+    carga-mapa-compras-edital-de-fora."""
     _tipo(tipo)
     if not isinstance(com_texto, bool):
         raise EntradaInvalida("com_texto tem de ser verdadeiro ou falso")
@@ -369,5 +370,6 @@ def modelo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, com
             "FROM parte_do_documento_da_compra WHERE chave_compra = ANY(%s) AND tipo = %s AND vigente AND separacao = %s "
             "ORDER BY array_position(%s::text[], chave_compra), sequencial_documento, ordem",
             (com_texto, vigente["linhas_da_mesma_compra"], tipo, SEGURA, vigente["linhas_da_mesma_compra"])).fetchall()]
-        partes = [p for p in todas if p["chave_compra"] == todas[0]["chave_compra"]]
+        valem = partes_no_banco.as_que_valem(con, todas[0]["chave_compra"])
+        partes = [{**p, "vale": (p["sequencial_documento"], p["ordem"]) in valem} for p in todas if p["chave_compra"] == todas[0]["chave_compra"]]
     return {"tipo": tipo, **estado, "partes": partes}

@@ -10,7 +10,7 @@ import hashlib
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, documentos_da_compra, partes_no_banco
+from contato import correcao_das_partes, db, documentos_da_compra, partes_no_banco
 from contato import partes_do_documento_da_compra as regra
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_partes_do_documento_da_compra import DO_TERMO, _edital, _pagina, _texto
@@ -377,7 +377,7 @@ def test_refazer_nao_mexe_no_documento_com_partes_demais_nem_no_que_mudou_de_tex
         m.setattr(partes_no_banco, "MAXIMO_DE_PARTES_POR_DOCUMENTO", 1)
         r = partes_no_banco.refazer(con)
         assert (r["documentos"], r["recusados"], r["faltam"]) == (0, 2, 2)
-    separa = regra.separar_em_partes
+    separa = correcao_das_partes.separar_em_partes
 
     def separa_e_o_texto_muda(texto, **mais):   # outra leitura troca o texto do documento 1 entre a conta e a gravação
         if texto == COM_CAPA:
@@ -385,7 +385,7 @@ def test_refazer_nao_mexe_no_documento_com_partes_demais_nem_no_que_mudou_de_tex
         return separa(texto, **mais)
 
     with monkeypatch.context() as m:
-        m.setattr(regra, "separar_em_partes", separa_e_o_texto_muda)
+        m.setattr(correcao_das_partes, "separar_em_partes", separa_e_o_texto_muda)
         r = partes_no_banco.refazer(con)
     assert (r["documentos"], r["recusados"], r["faltam"]) == (1, 1, 1) and _linhas(con, 1) == antes[0]
     r = partes_no_banco.refazer(con)            # a chamada seguinte separa o texto novo
@@ -397,3 +397,50 @@ def test_a_operacao_de_refazer_nao_recebe_campo(con, argumentos):
     assert "partes_do_documento_da_compra.refazer" in compras_banco.OPERACOES
     with pytest.raises(EventoInvalido):
         compras_banco.executar(con, "partes_do_documento_da_compra.refazer", argumentos)
+
+
+def test_refazer_segue_quando_um_documento_da_erro_na_separacao(con, monkeypatch, capsys):
+    _como_a_regra_3(con, monkeypatch, (1, COM_CAPA), (2, COM_CAPA + "x"))
+    antes, separa = _linhas(con, 1), correcao_das_partes.separar_documento
+
+    def o_1_quebra(chave, sequencial, texto, **mais):
+        if sequencial == 1:
+            raise RecursionError("texto estranho")
+        return separa(chave, sequencial, texto, **mais)
+
+    with monkeypatch.context() as m:
+        m.setattr(correcao_das_partes, "separar_documento", o_1_quebra)
+        r = partes_no_banco.refazer(con, letras_por_chamada=10)   # o 1 não ocupa o lugar do 2 no lote
+        assert (r["documentos"], r["mudaram"], r["recusados"], r["faltam"]) == (1, 1, 1, 1)
+        assert partes_no_banco.refazer(con)["documentos"] == 0    # quem chama para aqui, em vez de repetir a noite inteira
+    assert _linhas(con, 1) == antes and f"{CHAVE}/1 ficou com a separacao antiga: RecursionError" in capsys.readouterr().err
+    assert partes_no_banco.refazer(con)["faltam"] == 0
+
+
+def test_refazer_leva_a_correcao_conferida_a_olho_ao_documento_da_lista(con, usuario, monkeypatch):
+    _como_a_regra_3(con, monkeypatch, (1, COM_TERMO), (2, COM_TERMO))
+    monkeypatch.setattr(correcao_das_partes, "_lista", lambda: {(CHAVE, 1): {"paginas": 2, "motivo": "o texto é de outro objeto", "outro_objeto": "Aquisição de canecas"}})
+    assert partes_no_banco.refazer(con)["mudaram"] == 1
+    assert {(p["sequencial_documento"], p["situacao"]) for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]} == {
+        (1, "separacao duvidosa: o texto é de outro objeto"), (2, "separacao segura")}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A compra com o mesmo documento publicado mais de uma vez (24/12/2026): 17 compras da base têm mais de um termo seguro.
+
+INTEIRO = _pagina("TERMO DE REFERÊNCIA", DO_TERMO)
+SO_UM_PEDACO = _pagina("TERMO DE REFERÊNCIA", "9. HABILITAÇÃO", "Leia-se: o prazo passa a ser de dez dias.")
+
+
+@pytest.mark.parametrize("primeiro, segundo, vale", [(INTEIRO, INTEIRO, 2), (INTEIRO, SO_UM_PEDACO, 1), (SO_UM_PEDACO, INTEIRO, 2), (SO_UM_PEDACO, SO_UM_PEDACO, 2)])
+def test_do_documento_publicado_mais_de_uma_vez_vale_o_ultimo_que_esta_inteiro(con, usuario, primeiro, segundo, vale):
+    duvidosa = _parte("termo_de_referencia", 5, 6, "duvidosa", "folha de rosto", INTEIRO)
+    partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[
+        _doc(1, partes=[_parte(), _parte("termo_de_referencia", 3, 4, texto=primeiro), _parte("anexo", 5, 5)]),
+        _doc(2, partes=[_parte("termo_de_referencia", 1, 4, texto=segundo), duvidosa])])
+    achadas = partes_no_banco.buscar(con, usuario, chave_compra=CHAVE)["partes"]
+    assert {(p["sequencial_documento"], p["ordem"]) for p in achadas if p["vale"]} == {(1, 1), (1, 3), (vale, 2 if vale == 1 else 1)}
+    # a pergunta por um arquivo só, ou sem o texto, não muda qual vale
+    for filtro in ({"sequencial_documento": 1}, {"tipo": "termo_de_referencia"}, {"com_texto": False}):
+        for p in partes_no_banco.buscar(con, usuario, chave_compra=CHAVE, **filtro)["partes"]:
+            assert p["vale"] is next(x["vale"] for x in achadas if (x["sequencial_documento"], x["ordem"]) == (p["sequencial_documento"], p["ordem"]))

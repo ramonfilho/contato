@@ -5,7 +5,7 @@ Entrada: a pasta da cópia local da leitura (arquivos_baixados/ e carga_document
 O que acontece: cada PDF vira texto página a página, pelo pdftotext do Mac (a pdfminer do leitor, contato/referencia_ao_plano.py, devolve
 "(cid:12)" no lugar das letras em 7 dos 327 PDFs de Contagem e recusa outros 6, medido em 19/12/2026, e é só o plano B quando o pdftotext não existe). A página sem texto
 é lida por imagem com o tesseract e o pdftoppm do próprio Mac (--ocr), e o resultado fica na pasta --cache-ocr, para não ler de novo.
-Depois o texto passa por contato/partes_do_documento_da_compra.py. Arquivo que não é PDF (zip, rar, doc) sai sem partes, com o formato.
+Depois o texto passa por contato/partes_do_documento_da_compra.py, com a correção de contato/correcao_das_partes.py. Arquivo que não é PDF (zip, rar, doc) sai sem partes, com o formato.
 Saída: um JSON por linha em --saida (arquivo, compra, tipo no portal, páginas e as partes) e, no terminal, a contagem por tipo.
 
 Uso: ~/.venvs/contato/bin/python scripts/separa_partes_dos_pdfs.py --saida partes.jsonl [--ocr --cache-ocr DIR] [--so TEXTO]
@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from contato import correcao_das_partes
 from contato import partes_do_documento_da_compra as partes
 from contato import referencia_ao_plano as leitura
 
@@ -140,7 +141,7 @@ def main() -> int:
         if texto is None:
             linha.update(paginas=None, partes=[], formato="nao_e_pdf")
         else:
-            achadas = partes.separar_em_partes(texto)
+            achadas = correcao_das_partes.separar_documento(chave, int(sequencial), texto)
             linha.update(paginas=len(partes.paginas_do_texto(texto)), formato="pdf", partes=[p.como_dicionario() for p in achadas])
             lote.append({"chave_compra": chave, "sequencial_documento": int(sequencial), "versao_da_regra": partes.VERSAO_DA_REGRA,
                          "partes": [{**p.como_dicionario(), "texto": partes.texto_da_parte(texto, p)} for p in achadas],
@@ -150,7 +151,7 @@ def main() -> int:
         if (chave, sequencial) in vistos or args.so not in chave:
             continue
         portal = conhecidos.get((chave, sequencial), {})
-        achadas = partes.separar_em_partes(texto)
+        achadas = correcao_das_partes.separar_documento(chave, sequencial, texto)
         saida.append({"arquivo": None, "chave_compra": chave, "sequencial_documento": sequencial, "tipo_no_portal": portal.get("tipo_nome"),
                       "titulo_no_portal": portal.get("titulo"), "paginas": len(partes.paginas_do_texto(texto)), "formato": "pdf",
                       "partes": [p.como_dicionario() for p in achadas]})

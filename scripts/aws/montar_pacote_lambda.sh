@@ -124,6 +124,7 @@ obrigatorios = [
     "contato/lambdas/porta.py",
     "contato/lambdas/migracao.py",
     "contato/lambdas/compras_banco.py",
+    "contato/partes_corrigidas_a_mao.json",
     "contato/lambdas/compras_migracao.py",
     "contato/lambdas/compras_copia.py",
     "contato/compras_contratos.py",

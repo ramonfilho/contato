@@ -358,7 +358,7 @@ def test_so_a_citacao_fica_no_banco_sem_assinatura_nem_nome(con, pedir, tres_com
 @pytest.mark.parametrize("op, argumentos", [
     ("documentos_da_compra.pendentes", {"limite": 0}), ("documentos_da_compra.pendentes", {"limite": 501}),
     ("documentos_da_compra.pendentes", {"outro": 1}), ("documentos_da_compra.contar", {"x": 1}), ("plano_anual.contar", {"x": 1}),
-    *[("documentos_da_compra.pendentes", {"sem_termo_lidas_antes_de": ruim}) for ruim in ("ontem", "2026-12-26T10:00:00", "2026-12-26", 20261226, "")],
+    *[("documentos_da_compra.pendentes", {"sem_termo_lidas_antes_de": ruim}) for ruim in ("ontem", "2026-12-26T10:00:00", "2026-12-26", 20261226, "", "2999-01-01T00:00:00-03:00")],
     ("documentos_da_compra.citacoes", {"limite": 101}), ("documentos_da_compra.citacoes", {"item": 0}),
     ("documentos_da_compra.gravar", {"chave_compra": "x"}),
     ("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 0, "completa": "sim", "arquivos": []}),
@@ -586,7 +586,7 @@ def test_o_papel_restrito_nao_tem_delete_e_a_gravacao_dos_documentos_funciona_co
     assert [c["itens"] for c in pedir("documentos_da_compra.citacoes", {})["citacoes"]] == [[208]]
     pedir("documentos_da_compra.contar", {})
     pedir("documentos_da_compra.pendentes", {"limite": 5, "espera_dias": 7})
-    pedir("documentos_da_compra.pendentes", {"limite": 5, "sem_termo_lidas_antes_de": "2026-12-26T10:00:00-03:00"})
+    pedir("documentos_da_compra.pendentes", {"limite": 5, "sem_termo_lidas_antes_de": "2026-12-24T10:00:00-03:00"})
     pedir("plano_anual.contar", {})
     # a regra nova da separação no que já estava separado (24/12/2026): as partes antigas vão para as substituídas com o mesmo papel
     con.execute("UPDATE parte_do_documento_da_compra SET versao_da_regra = '3', titulo = 'OUTRO' WHERE chave_compra = %s", (chave(1),))

@@ -168,7 +168,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    transação) e o que tem partes deste texto fica intacto (volta em intactos). partes_do_documento_da_compra.refazer (24/12/2026)
    não recebe campo e separa de novo, do texto guardado, um lote dos documentos separados por uma regra mais velha. Devolve documentos, mudaram,
    iguais, recusados, marcados_como_cortados, letras e faltam. partes_do_documento_da_compra.buscar recebe usuario_id e chave_compra, e opcionalmente tipo,
-   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita.
+   sequencial_documento e com_texto, recusa o usuário fora do cadastro, e devolve as partes vigentes, cada uma com a situacao escrita e com vale,
+   que diz qual usar quando o órgão publicou o mesmo documento mais de uma vez (24/12/2026: o último que está inteiro).
 17- prova.processo (19/12/2026): recebe usuario_id (um usuário central), sistema, secretaria e outra (dois slugs). Grava, lê e tenta o acesso cruzado
    do processo numa transação só, que termina sempre desfeita, e devolve cada passo com o esperado, o visto e se bateu (processo_da_compra.prova).
 17.1- prova.isolamento_pelo_plano (24/12/2026, item 0.4): recebe usuario_id (um usuário central), secretaria e outra (dois slugs). Liga uma compra

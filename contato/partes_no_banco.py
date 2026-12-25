@@ -16,19 +16,22 @@ A leitura diária não mexe no documento cujo texto não mudou, nem quando a reg
 um lote por chamada, sem ir ao portal nem repetir a leitura de imagem.
 Saída: na gravação, quantos documentos e partes entraram e quais documentos ficaram intactos ou foram refeitos. Na busca, as
 partes vigentes em ordem de página, cada uma com a `situacao` escrita ("separacao segura" ou "separacao duvidosa: <motivo>"),
-para a parte duvidosa nunca ir sem o aviso. No `refazer`, quantos documentos a chamada conferiu e quantos ainda faltam.
+para a parte duvidosa nunca ir sem o aviso, e com `vale`, que diz qual usar quando a compra tem o mesmo documento mais de uma vez.
+No `refazer`, quantos documentos a chamada conferiu e quantos ainda faltam.
 A tabela é da migração 0022 do banco do piloto (o md5 e a tabela das substituídas são da 0028), e as operações ficam na função do
 banco (contato/lambdas/compras_banco.py).
 """
 from __future__ import annotations
 
 import re
+import sys
 from typing import Any
 
-from contato import acesso_do_piloto, db
+from contato import acesso_do_piloto, correcao_das_partes, db
 from contato import partes_do_documento_da_compra as regra
 from contato.documentos_da_compra import MAXIMO_DO_TEXTO
 from contato.partes_do_documento_da_compra import DUVIDOSA, SEGURA, TIPOS
+from contato.porta_do_cpf import para_o_log
 
 MAXIMO_DE_DOCUMENTOS_POR_LOTE = 50
 MAXIMO_DE_PARTES_POR_DOCUMENTO = 300
@@ -187,8 +190,9 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
 
     O documento em que a regra nova dá as mesmas partes só tem a versão atualizada, sem regravar texto. No que muda, a separação antiga vai
     inteira para as substituídas, como em `gravar`. A conta é feita fora da transação, que é uma por documento: a chamada que cai no meio não
-    perde os prontos, e a seguinte continua. O documento cujo texto mudou entre a leitura e a gravação fica para a próxima (recusados), e também o
-    que passa de MAXIMO_DE_PARTES_POR_DOCUMENTO. O texto que parou no teto e não estava marcado como cortado ganha a marca aqui.
+    perde os prontos, e a seguinte continua. Fica com a separação que tinha, e conta em recusados, o documento cujo texto mudou entre a leitura e a
+    gravação, o que passa de MAXIMO_DE_PARTES_POR_DOCUMENTO e o que dá erro na separação, que não para os outros. O texto que parou no teto e não
+    estava marcado como cortado ganha a marca aqui.
     Saída: documentos (postos na regra de hoje por esta chamada), mudaram, iguais, recusados, marcados_como_cortados, letras e faltam."""
     versao = regra.VERSAO_DA_REGRA
     numero = int(versao)
@@ -200,10 +204,14 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
         linha = con.execute("SELECT texto, md5(texto) AS md5 FROM texto_do_documento_da_compra WHERE chave_compra = %s AND sequencial_documento = %s",
                             chave).fetchone()
         cortado = regra.parou_no_teto(linha["texto"], MAXIMO_DO_TEXTO)
-        novas = [_parte({**p.como_dicionario(), "texto": regra.texto_da_parte(linha["texto"], p)})
-                 for p in regra.separar_em_partes(linha["texto"], cortado=cortado)]
         r["letras"] += int(k["letras"])
-        if len(novas) > MAXIMO_DE_PARTES_POR_DOCUMENTO:
+        try:
+            novas = [_parte({**p.como_dicionario(), "texto": regra.texto_da_parte(linha["texto"], p)})
+                     for p in correcao_das_partes.separar_documento(*chave, linha["texto"], cortado=cortado)]
+        except Exception as erro:  # noqa: BLE001 - um documento que falha não para os outros, e o nome dele vai para o log
+            print(para_o_log(f"[partes] {chave[0]}/{chave[1]} ficou com a separacao antiga: {type(erro).__name__}"), file=sys.stderr, flush=True)
+            novas = None
+        if novas is None or len(novas) > MAXIMO_DE_PARTES_POR_DOCUMENTO:
             r["recusados"] += 1   # fica com a separação que tinha
             continue
         velhas = [{c: l[c] for c in _CAMPOS_COMPARADOS} for l in con.execute(
@@ -231,6 +239,25 @@ def refazer(con: db.Conexao, letras_por_chamada: int = LETRAS_POR_CHAMADA) -> di
     return {**r, "faltam": int(con.execute(f"SELECT count(*) AS n {_DE_REGRA_VELHA}", (numero,)).fetchone()["n"])}
 
 
+def as_que_valem(con: db.Conexao, chave_compra: str) -> set[tuple[int, int]]:
+    """O arquivo e a ordem da parte que vale para cada documento principal da compra (edital, termo e estudo). O órgão publica o termo de novo quando o
+    corrige, e a compra fica com dois termos seguros: vale o último publicado que esteja inteiro (contato/partes_do_documento_da_compra.py,
+    esta_inteiro). Quando nenhum está, vale o último. O texto só é lido quando há mais de uma."""
+    por_tipo: dict[str, list[tuple[int, int]]] = {}
+    for l in con.execute("SELECT tipo, sequencial_documento, ordem FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente AND separacao = %s "
+                         "AND tipo = ANY(%s) ORDER BY sequencial_documento, ordem", (chave_compra, SEGURA, list(regra.ASSUNTOS))).fetchall():
+        por_tipo.setdefault(l["tipo"], []).append((int(l["sequencial_documento"]), int(l["ordem"])))
+    valem = set()
+    for tipo, lugares in por_tipo.items():
+        if len(lugares) > 1:
+            inteiras = [(int(l["sequencial_documento"]), int(l["ordem"])) for l in con.execute(
+                "SELECT sequencial_documento, ordem, texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente AND separacao = %s "
+                "AND tipo = %s ORDER BY sequencial_documento, ordem", (chave_compra, SEGURA, tipo)).fetchall() if regra.esta_inteiro(tipo, l["texto"])]
+            lugares = inteiras or lugares
+        valem.add(lugares[-1])
+    return valem
+
+
 def situacao_escrita(separacao: str, motivo: str | None) -> str:
     """A frase que acompanha a parte: a duvidosa nunca sai sem dizer que é duvidosa e por quê."""
     if separacao == SEGURA:
@@ -241,7 +268,8 @@ def situacao_escrita(separacao: str, motivo: str | None) -> str:
 def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | None = None,
            sequencial_documento: int | None = None, com_texto: bool = True) -> dict[str, Any]:
     """As partes vigentes de uma compra, em ordem de documento e de página. `tipo` e `sequencial_documento` filtram.
-    Usuário fora do cadastro é recusado. Com com_texto falso a lista vem sem o texto, para escolher a parte antes de lê-la."""
+    Usuário fora do cadastro é recusado. Com com_texto falso a lista vem sem o texto, para escolher a parte antes de lê-la.
+    `vale` diz qual parte usar: nos três documentos principais só uma da compra inteira vale (as_que_valem), e nos outros tipos toda parte segura vale."""
     if acesso_do_piloto.usuario_por_id(con, usuario_id) is None:
         raise EntradaInvalida("usuario fora do cadastro")
     if not isinstance(chave_compra, str) or not chave_compra:
@@ -255,4 +283,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, chave_compra: str, tipo: str | N
         "CASE WHEN %s THEN texto END AS texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente "
         "AND (%s::text IS NULL OR tipo = %s) AND (%s::integer IS NULL OR sequencial_documento = %s) "
         "ORDER BY sequencial_documento, ordem", (com_texto, chave_compra, tipo, tipo, sequencial_documento, sequencial_documento)).fetchall()
-    return {"chave_compra": chave_compra, "partes": [{**dict(l), "situacao": situacao_escrita(l["separacao"], l["motivo"])} for l in linhas]}
+    valem = as_que_valem(con, chave_compra)
+    return {"chave_compra": chave_compra, "partes": [{
+        **dict(l), "situacao": situacao_escrita(l["separacao"], l["motivo"]),
+        "vale": (l["sequencial_documento"], l["ordem"]) in valem if l["tipo"] in regra.ASSUNTOS else l["separacao"] == SEGURA} for l in linhas]}

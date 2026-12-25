@@ -136,7 +136,8 @@ _VOLTA_SEM_TERMO = (
 
 
 def _instante(valor: Any) -> str | None:
-    """O instante no mesmo formato e no mesmo fuso de lista_lida_em, para os dois se compararem como texto."""
+    """O instante no mesmo formato e no mesmo fuso de lista_lida_em, para os dois se compararem como texto. A hora que ainda não chegou é recusada: a
+    leitura nova ficaria antes dela, e cada repetição pediria todas as listas de novo."""
     if valor is None:
         return None
     try:
@@ -145,6 +146,8 @@ def _instante(valor: Any) -> str | None:
         lido = None
     if lido is None or lido.tzinfo is None:
         raise EntradaInvalida("sem_termo_lidas_antes_de tem de ser uma data e hora ISO com o fuso, como 2026-12-26T10:00:00-03:00")
+    if lido > dt.datetime.now(db.FUSO):
+        raise EntradaInvalida("sem_termo_lidas_antes_de tem de ser uma hora que já passou")
     return lido.astimezone(db.FUSO).isoformat(timespec="seconds")
 
 

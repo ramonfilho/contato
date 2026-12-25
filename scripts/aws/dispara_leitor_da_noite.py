@@ -102,13 +102,16 @@ def chaves_da_prova(texto: str) -> list[str]:
 
 
 def instante(texto: str) -> str:
-    """A data e hora com o fuso, como 2026-12-26T10:00:00-03:00. Sem o fuso, o banco compararia a hora errada, então recusa."""
+    """A data e hora com o fuso, como 2026-12-26T10:00:00-03:00. Sem o fuso, o banco compararia a hora errada, então recusa. A hora que ainda não chegou
+    também: a leitura nova ficaria antes dela, e cada repetição do disparo pediria todas as listas de novo."""
     try:
         lido = dt.datetime.fromisoformat(texto.strip())
     except ValueError:
         lido = None
     if lido is None or lido.tzinfo is None:
         raise Recusa(f"recusado: {SEM_TERMO} recebe uma data e hora com o fuso, como 2026-12-26T10:00:00-03:00")
+    if lido > dt.datetime.now(dt.UTC):
+        raise Recusa(f"recusado: {SEM_TERMO} recebe uma hora que já passou, e {texto.strip()} ainda não chegou")
     return lido.isoformat(timespec="seconds")
 
 
