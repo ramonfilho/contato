@@ -286,7 +286,8 @@ def test_dia_que_continua_abaixo_dois_dias_depois_vira_um_alerta_por_dia(tmp_pat
     assert (segunda["paginas"], segunda["alertas"]) == (0, []) and len(publicador.entradas) == 1
 
     terceira = rodada(AGORA + timedelta(hours=25))  # um dia depois o laço relê e avisa de novo
-    assert (terceira["paginas"], terceira["alertas"]) == (3, [dia]) and len(publicador.entradas) == 2
+    # 2 páginas cheias, a 1 relida no fim e a 3, que vem vazia e diz que a 2 era mesmo a última
+    assert (terceira["paginas"], terceira["alertas"]) == (4, [dia]) and len(publicador.entradas) == 2
 
 
 def test_o_dia_que_veio_vazio_sem_prova_so_entra_no_registro_quando_outra_rodada_acha_o_mesmo(tmp_path):

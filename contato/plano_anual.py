@@ -109,6 +109,8 @@ class _ItensDaJanela:
     página traz planos com itens dentro: aqui cada item é um registro, com o plano dele junto. A consulta recusa janela de mais
     de 365 dias, então a outra pergunta da janela vazia (ate) é a mesma janela, pedida de novo."""
 
+    TAMANHO = pncp.TAMANHO_PAGINA_PCA  # os itens da página cheia
+
     def __init__(self, cliente: pncp.Cliente, cnpj: str, inicio: str, fim: str) -> None:
         self.cliente, self.cnpj, self.inicio, self.fim = cliente, cnpj, inicio, fim
 

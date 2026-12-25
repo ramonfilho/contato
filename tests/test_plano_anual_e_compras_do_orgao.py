@@ -163,7 +163,7 @@ def test_leitura_incompleta_recusa_e_nao_grava(con):
 
     def portal(url: str):
         q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
-        if q["dataInicio"] == "20260101":
+        if q["dataInicio"] == "20260101" and q["pagina"] == "1":
             return 200, json.dumps({**pagina1, "paginasRestantes": 0, "totalPaginas": 1}).encode()  # só a página 1 de 915 itens
         return 204, b""
 

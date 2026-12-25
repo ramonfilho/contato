@@ -344,7 +344,7 @@ def test_a_conferencia_dos_30_dias_guarda_o_lote_parcial_quando_o_portal_cai_e_c
     resultado, _, _ = rodada(fonte, tmp_path, memoria)
     (do_pregao,) = [r for r in resultado["modalidades"] if r["modalidade"] == 6]
     assert do_pregao["releitura"]["erro"] is None and do_pregao["releitura"]["dias"] == [fechado]
-    assert sorted(set(paginas_pedidas(fonte, 6, fechado.replace("-", ""), pedidas_antes))) == list(range(3, 13))
+    assert sorted(set(paginas_pedidas(fonte, 6, fechado.replace("-", ""), pedidas_antes))) == list(range(3, 14))  # a 12, a última, vem cheia, e a 13 diz que a lista acabou
     guardado = arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_releitura("publicacao", 6))
     assert fechado not in guardado["cursores"] and fechado in guardado["relidos"]
     (linha,) = [linha for linha in memoria.ler_leituras("pncp", "compra/6", fechado) if linha["dia"] == fechado]
