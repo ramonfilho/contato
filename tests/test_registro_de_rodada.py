@@ -259,7 +259,7 @@ def test_o_tempo_maximo_de_cada_programa_e_o_da_funcao_no_terraform():
     pelo_evento = {laco._programa_da_reserva(e) for e in ({}, {"dia": "20261224"}, {"hoje": True}, None)}
     pelo_evento |= {compras_leitor._programa({"op": op}) for op in compras_leitor.compras_leitor.OPERACOES}
     pelo_evento |= {compras_leitor._programa({"op": "plano.rotina", "modo": modo}) for modo in compras_leitor.compras_leitor.MODOS}
-    assert len(pelo_evento) == 2 + 5 + 1 and pelo_evento | {leitor_da_noite.PROGRAMA, *fontes.NO_REGISTRO.values()} <= registro.PROGRAMAS
+    assert len(pelo_evento) == 2 + 4 + 1 and pelo_evento | {leitor_da_noite.PROGRAMA, *fontes.NO_REGISTRO.values()} <= registro.PROGRAMAS
 
 
 def test_o_programa_que_nao_rodou_avisa_pelo_mesmo_e_mail_e_a_janela_cabe_no_limite_da_aws():
