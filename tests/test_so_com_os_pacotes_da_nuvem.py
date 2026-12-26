@@ -59,7 +59,7 @@ def _do_zip(qual: str) -> tuple[set[str], set[str]]:
             except md.PackageNotFoundError:
                 pass
     leitores = re.findall(r'"(\w+)\.py"', re.search(r"^leitores = \((.*?)\) if instancia in \((.*?)\)", roteiro, re.MULTILINE)[1]) if qual in ("compras", "edital") else []
-    return pacotes, {"permissoes", "rodada", *leitores}
+    return pacotes, {"permissoes", "recusa_do_portal", "rodada", *leitores}
 
 
 def rodar(qual: str, codigo: str, antes: str = "", **dados: bytes) -> dict:

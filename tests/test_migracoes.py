@@ -437,8 +437,16 @@ VOLTA_DA_0025 = db.PASTA_MIGRACOES / "volta" / "0025_colunas_que_so_uma_fonte_pu
 VOLTA_DA_0026 = db.PASTA_MIGRACOES / "volta" / "0026_indice_dos_contratos_por_cidade_e_fornecedor.sql"
 VOLTA_DA_0027 = db.PASTA_MIGRACOES / "volta" / "0027_unidade_do_contrato_do_tribunal.sql"
 VOLTA_DAS_LINHAS_DA_RODADA = next((db.PASTA_MIGRACOES / "volta").glob("*_linhas_e_tentativas_de_cada_rodada.sql"))
+VOLTA_DA_0036 = db.PASTA_MIGRACOES / "volta" / "0036_marca_do_item_recusado_pelo_portal.sql"
+
+
+def _volta_da_0036_e_da_0030(con) -> None:
+    _roda_o_arquivo(con, VOLTA_DA_0036)
+    _roda_o_arquivo(con, VOLTA_DA_0030)
+
+
 VOLTA_DA_0030 = db.PASTA_MIGRACOES / "volta" / "0030_numero_e_atualizacao_da_compra_na_publicacao.sql"
-COLUNAS_DA_0030 = ["numero_da_compra", "atualizada_no_portal_em"]  # a 0030 (20/12/2026) vem junto em todo migrar
+COLUNAS_DA_0030 = ["numero_da_compra", "atualizada_no_portal_em", "recusa_do_portal"]  # a 0030 (20/12/2026) e a 0036 (26/12/2026) vêm juntas em todo migrar
 COLUNAS_DA_0025 = ["ano_do_exercicio", "chave_do_orgao_na_fonte", "natureza_do_objeto", "veiculo_de_publicacao",
                    "valor_empenhado", "valor_pago"]  # a 0025 (15/12/2026) vem junto em todo migrar
 
@@ -553,7 +561,7 @@ def test_migracao_0014_vai_e_volta_sem_tocar_em_nenhuma_linha_e_o_nome_antigo_co
     com_as_gravacoes = _retrato(con, novas, papel)["linhas"]
 
     # A volta. A 0019 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0014.
-    _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+    _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
     _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
     _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
     _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -721,7 +729,7 @@ def test_migracao_0016_vai_e_volta_e_a_tabela_das_cidades_de_cada_consorcio_nasc
     assert [dict(linha) for linha in con.execute("SELECT * FROM municipio ORDER BY ibge")] == municipios
 
     # A volta. A 0019 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0016.
-    _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+    _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
     _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
     _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
     _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -779,7 +787,7 @@ def test_migracao_0017_vai_e_volta_e_orgao_tipo_passa_a_aceitar_a_associacao_de_
     assert con.execute("SELECT count(*) FROM destino").fetchone()[0] >= 0     # a visão destino continua lendo orgao
 
     # A volta. A 0019 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0017.
-    _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+    _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
     _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
     _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
     _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -848,7 +856,7 @@ def test_migracao_0018_vai_e_volta_e_de_onde_veio_passa_a_aceitar_as_duas_fontes
 
     # A volta: a 0019 (a tabela do Tribunal) volta antes, porque o migrar a aplicou junto com a 0018, e da 0018 só os
     # pares do Portal saem.
-    _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+    _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
     _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
     _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
     _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -900,7 +908,7 @@ def test_migracao_0020_vai_e_volta_e_so_cria_o_indice_que_a_comparacao_do_tribun
 
         # A ida.
         assert _ate_a_27(db.migrar(con)) == [20, 21, 22, 23, 24, 25, 26, 27]
-        _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+        _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
         _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
         _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
         _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -937,7 +945,7 @@ def test_migracao_0021_vai_e_volta_e_a_tabela_da_classificacao_nasce_vazia_sem_t
 
         # A ida.
         assert _ate_a_27(db.migrar(con)) == [21, 22, 23, 24, 25, 26, 27]
-        _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+        _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
         _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
         _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
         _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -987,7 +995,7 @@ def test_migracao_0022_vai_e_volta_e_a_classificacao_passa_a_exigir_a_versao_do_
 
         # A ida.
         assert _ate_a_27(db.migrar(con)) == [22, 23, 24, 25, 26, 27]
-        _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+        _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
         _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
         _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
         _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -1024,7 +1032,7 @@ def test_migracao_0023_vai_e_volta_e_a_tabela_da_comparacao_entre_fontes_nasce_v
 
         # A ida.
         assert _ate_a_27(db.migrar(con)) == [23, 24, 25, 26, 27]
-        _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+        _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
         _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
         _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
         _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -1107,7 +1115,7 @@ def test_migracao_0024_vai_e_volta_e_a_tabela_dos_termos_nasce_vazia_e_a_publica
             con.execute("UPDATE publicacao SET rescindido_em = '15/09/2026' WHERE chave_origem = '9000001'")
 
         # A volta.
-        _roda_o_arquivo(con, VOLTA_DA_0030)  # a 0030 veio junto e volta primeiro
+        _volta_da_0036_e_da_0030(con)  # a 0030 veio junto e volta primeiro
         _roda_o_arquivo(con, VOLTA_DA_0027)  # a 0027 veio junto e volta antes da 0026
         _roda_o_arquivo(con, VOLTA_DA_0026)  # a 0026 veio junto e volta antes da 0025
         _roda_o_arquivo(con, VOLTA_DA_0025)  # a 0025 veio junto e volta antes da 0024
@@ -1138,7 +1146,7 @@ def test_migracao_0025_vai_e_volta_e_a_publicacao_ganha_seis_colunas_vazias_que_
         assert db.colunas(con, "publicacao") == [*colunas, *COLUNAS_DA_0025, *COLUNAS_DA_0030]
         linha = dict(con.execute("SELECT * FROM publicacao").fetchone())
         assert [linha.pop(coluna) for coluna in COLUNAS_DA_0025] == [None] * 6  # vazias na linha que já existia
-        assert [linha.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 2  # as da 0030 também
+        assert [linha.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 3  # as da 0030 e a da 0036 também
         assert linha == antes                                                    # e o resto da linha não mudou
         with db.escrever(con):  # a fonte de nome qualquer grava as seis
             con.execute("UPDATE publicacao SET ano_do_exercicio = 2026, chave_do_orgao_na_fonte = '4321', "
@@ -1156,7 +1164,7 @@ def test_migracao_0025_vai_e_volta_e_a_publicacao_ganha_seis_colunas_vazias_que_
         _roda_o_arquivo(con, VOLTA_DA_0025)
         assert (_tabelas(con), db.visoes(con), db.colunas(con, "publicacao")) == (tabelas, visoes, [*colunas, *COLUNAS_DA_0030])
         depois_da_volta = dict(con.execute("SELECT * FROM publicacao").fetchone())
-        assert [depois_da_volta.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 2
+        assert [depois_da_volta.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 3
         assert depois_da_volta == antes
     finally:
         con.close()

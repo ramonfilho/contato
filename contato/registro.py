@@ -221,6 +221,7 @@ TEMPO_MAXIMO_S = {
     "carga-mapa-compras-copia": 600,
     "carga-mapa-compras-catalogo": 900,
     "carga-mapa-compras-leitor pagamentos.ler": 900,
+    "carga-mapa-compras-leitor pagamentos.ler desde": 900,  # a leitura do passado, à mão: ela não conta como a do dia
     "carga-mapa-compras-leitor plano.rotina mensal": 900,
     "carga-mapa-compras-leitor plano.rotina anual": 900,
     "carga-mapa-compras-leitor plano.ler": 900,

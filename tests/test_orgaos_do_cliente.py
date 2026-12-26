@@ -389,7 +389,9 @@ def test_a_migracao_0033_nao_apaga_o_que_ja_foi_lido_e_a_fila_pula_a_compra_que_
                   "VALUES (%s, 1, 2, 'Edital', 'Edital', 'nao_citou', '2026-12-19T10:00:00-03:00')", (lida,))
     velha.execute("INSERT INTO texto_do_documento_da_compra (chave_compra, sequencial_documento, texto, caracteres, gravado_em) "
                   "VALUES (%s, 1, 'texto do edital', 15, '2026-12-19T10:00:00-03:00')", (lida,))
+    velha.execute((compras_banco.PASTA / "0052_item_recusado_pelo_portal.sql").read_text(encoding="utf-8"))      # a fila de hoje lê esta tabela
     fila_antes = compras_banco.executar(velha, "documentos_da_compra.pendentes", {"limite": 50})
+    velha.execute("DROP TABLE item_recusado_pelo_portal")
     assert esperando in [c["chave_compra"] for c in fila_antes["compras"]]
     velha.close()
     nova = db.conectar("compras", url, pasta_migracoes=compras_banco.PASTA)

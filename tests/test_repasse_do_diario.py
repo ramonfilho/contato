@@ -307,11 +307,74 @@ def test_a_recusa_no_meio_dos_pdfs_guarda_as_que_faltaram_e_o_dia_nao_anda(semen
     s3, banco = S3Falso(), Banco()
     r = noite(site, monkeypatch, s3, banco)
     assert len(r["aviso"]) == 1 and "HTTP 403" in r["aviso"][0]
-    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}}
-    # a recusa já na busca não apaga a lista
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}} and list(banco.marcas.filas["diario_do_tce_mg"]) == ["28011"]
+    # a recusa já na busca não apaga a lista nem a marca
     site.recusa = "/"
     noite(site, monkeypatch, s3, banco)
-    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}}
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}} and list(banco.marcas.filas["diario_do_tce_mg"]) == ["28011", da.item_da_busca(da.TERMOS_DE_CONTAGEM[0])]
+
+
+
+def test_a_busca_recusada_em_tres_noites_nao_segura_as_outras_e_o_dia_lido_nao_anda_sem_ela(semente, site, monkeypatch):  # noqa: F811
+    """26/12/2026: a leitura faz quatro buscas, e a recusa da primeira parava as outras e as edições de noites anteriores. Uma edição pode aparecer só
+    na busca que não veio, e por isso o dia lido espera por ela."""
+    buscar, recusa = da.doc.Cliente.busca, da.TERMOS_DE_CONTAGEM[:1]
+
+    def busca(self, termo, *a, **k):
+        if termo in recusa:
+            raise da.doc.Bloqueio("HTTP 403 em https://doc.tce.mg.gov.br/Busca")
+        yield from buscar(self, termo, *a, **k)
+
+    monkeypatch.setattr(da.doc.Cliente, "busca", busca)
+    s3, banco = S3Falso(), Banco()
+
+    def rodada(dias: float = 1) -> dict:
+        banco.marcas.passam_os_dias(dias)
+        site.pedidos.clear()
+        return noite(site, monkeypatch, s3, banco)
+
+    r = rodada()
+    assert r["decisoes"]["tce_mg"]["bloqueio"] and pdfs_pedidos(site) == []
+    r = rodada()
+    assert r["decisoes"]["tce_mg"]["bloqueio"] is None and r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == list(recusa) and pdfs_pedidos(site) != []
+    assert len(r["aviso"]) == 1 and f"busca {recusa[0]} (o portal recusou 2 vezes" in r["aviso"][0]
+    assert rodada()["aviso"] == [] and "tce_mg" not in (estado_do_diario(s3) if any(an.OBJETO_DO_ESTADO in n for n in s3.nomes()) else {})
+    recusa = ()
+    r = rodada(7)
+    assert r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == [] and estado_do_diario(s3)["tce_mg"] == HOJE.isoformat()
+
+
+@pytest.mark.parametrize("sem_alarme", [False, True])
+def test_a_primeira_edicao_recusada_em_tres_noites_nao_segura_as_mais_novas(semente, site, monkeypatch, sem_alarme):  # noqa: F811
+    """25/12/2026: a mesma edição parava o diário toda noite, o dia lido não andava, e as mais novas nunca eram lidas."""
+    monkeypatch.setitem(AMBIENTE, an.CHAVE_DIARIO_SEM_ALARME, "1" if sem_alarme else "")
+    del site.pdfs["28010"]
+    site.pdfs.update({"28009": b"%PDF recusado", "28012": b"%PDF novo"})
+    site.recusa = "/Busca/ViewDiario/28009"
+    s3, banco = S3Falso(), Banco()
+
+    def rodada(dias: float = 1) -> tuple[list[str], dict]:
+        banco.marcas.passam_os_dias(dias)
+        site.pedidos.clear()
+        r = noite(site, monkeypatch, s3, banco)
+        return pdfs_pedidos(site), r
+
+    pedidas, r = rodada()
+    assert pedidas == ["28009"] and r["decisoes"]["tce_mg"]["bloqueio"] and "tce_mg" not in estado_do_diario(s3)
+    guardado = {"tce_mg": HOJE.isoformat(), an.EDICOES_QUE_FALTARAM: {"28009": "21/12/2026"}}
+    pedidas, r = rodada()
+    assert pedidas == ["28012", "28009"] and r["decisoes"]["tce_mg"]["bloqueio"] is None and estado_do_diario(s3) == guardado
+    da_recusa, outro = (r["nota"], r["aviso"]) if sem_alarme else (r["aviso"], r["nota"])     # a chave da Decisão 113 tira a recusa do e-mail
+    assert outro == [] and len(da_recusa) == 1 and "1 item da fila foi para a lista dos recusados" in da_recusa[0] and "28009 (o portal recusou 2 vezes" in da_recusa[0]
+    assert any("28012" in x["link"] for x in banco.decisoes) and not any("28009" in x["link"] for x in banco.decisoes)
+    # na terceira noite ela descansa: fica na nota, sem alarme e sem pedido
+    pedidas, r = rodada()
+    assert pedidas == ["28012"] and r["aviso"] == [] and "esperam a vez" in r["nota"][0] and "28009" in r["nota"][0] and estado_do_diario(s3) == guardado
+    # com 7 dias ela volta. Entregue, a marca e a nota saem
+    site.recusa = None
+    pedidas, r = rodada(7)
+    assert pedidas[-1] == "28009" and r["aviso"] == r["nota"] == [] and estado_do_diario(s3) == {"tce_mg": HOJE.isoformat()}
+    assert banco.marcas.filas["diario_do_tce_mg"] == {}
 
 
 def test_a_edicao_que_o_tempo_nao_alcancou_tambem_avisa_e_fica_na_lista():

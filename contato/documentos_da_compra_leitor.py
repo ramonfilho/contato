@@ -22,9 +22,10 @@ O que acontece:
    `completo` = false com as compras que faltam. Arquivo maior que 20 MiB vira "grande_demais" sem ser lido (a função tem 256 MB).
 Robô honesto: identifica-se com o User-Agent do restante da carga (carga-mapa/1.0, sem e-mail nem contato), espera 3 s depois da
 resposta anterior antes de cada pedido, e PARA no primeiro HTTP 401, 403, 429, 451 ou 5xx e na primeira página de verificação
-(captcha), sem tentar de novo e deixando a invocação marcada como falha. A recusa é anotada na compra (documentos_da_compra.anotar_recusa,
-25/12/2026), e quem chama decide com a conta: a compra recusada pela segunda vez, noutra rodada, vai para a lista das recusadas e a rodada
-segue (contato/leitor_da_noite.py). Do edital ficam as citações e, desde a migração 0013, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
+(captcha), sem tentar de novo e deixando a invocação marcada como falha. O item recusado ganha a marca da regra comum (25/12/2026,
+carga_mapa/recusa_do_portal.py): na noite seguinte ele é o último, e na segunda recusa ele vai para a lista visível, e a leitura segue. O item é a lista de arquivos da compra, com o nome
+da chave dela, ou um arquivo, com a chave, "#" e o número dele. O arquivo recusado duas vezes fica anotado na compra como falha, e os outros arquivos dela são lidos: antes disso o
+arquivo 1 recusado escondia o 2 e o 3. Do edital ficam as citações e, desde a migração 0013, o texto (um pedido por arquivo, depois da compra), para a busca da tela.
 4- O texto vai ao banco com o método (pdfminer), e o banco só guarda o texto bom (contato/qualidade_do_texto.py, 19/12/2026). O texto
    de fonte quebrada, ilegível ou de arquivo escaneado fica de fora e o arquivo entra na fila da leitura de imagem, que lê pelo OCR
    (contato/leitura_de_imagem.py). O arquivo misto (23/12/2026: páginas de texto e páginas escaneadas) guarda o texto que tem, e o pedido
@@ -49,7 +50,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from carga_mapa import pncp
-from contato import depois_do_texto_novo
+from contato import depois_do_texto_novo, recusas_no_banco
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
 from contato.nome_do_arquivo_da_compra import documento_do_titulo
@@ -57,7 +58,6 @@ from contato.porta_do_cpf import para_o_log
 
 OP_PENDENTES = "documentos_da_compra.pendentes"
 OP_GRAVAR = "documentos_da_compra.gravar"
-OP_ANOTAR_RECUSA = "documentos_da_compra.anotar_recusa"
 OP_GRAVAR_TEXTO = "documentos_da_compra.gravar_texto"
 OP_MEDIR_TEXTOS = "documentos_da_compra.medir_textos"
 OP_REFAZER_PARTES = "partes_do_documento_da_compra.refazer"
@@ -92,14 +92,11 @@ Buscar = Callable[[str, int], tuple[int, bytes, bool]]   # (url, maximo_de_bytes
 
 class FonteRecusou(RuntimeError):
     """O portal recusou o robô ou pediu verificação. A leitura para, sem tentar de novo. `motivo` é a recusa em poucas palavras. `do_robo` diz que o portal falou do
-    robô (429 ou página de verificação), e aí a rodada para sempre. `recusas` é quantas vezes ele já recusou esta compra, e `na_lista` diz que ela foi para a
-    lista das recusadas, as duas pela conta do banco."""
+    robô (429 ou página de verificação), e aí a rodada para sempre. Quem decide se a rodada segue é carga_mapa/recusa_do_portal.py."""
 
     def __init__(self, mensagem: str, *, motivo: str = "", do_robo: bool = False) -> None:
         super().__init__(mensagem)
         self.motivo, self.do_robo = motivo or mensagem, do_robo
-        self.recusas: int | None = None
-        self.na_lista = False
 
 
 def endereco_seguro(url: str) -> str:
@@ -157,21 +154,17 @@ class Ritmo:
 
 def _conferir(rotulo: str, codigo: int, corpo: bytes) -> None:
     if codigo in CODIGOS_DE_RECUSA or codigo >= 500:
-        raise FonteRecusou(f"o portal respondeu HTTP {codigo} em {rotulo}: a leitura parou, sem tentar de novo", motivo=f"HTTP {codigo} em {rotulo}",
+        raise FonteRecusou(f"o portal respondeu HTTP {codigo} em {rotulo}: a leitura parou, sem tentar de novo", motivo=f"HTTP {codigo} ao pedir {rotulo}",
                            do_robo=codigo == PEDIDOS_DEMAIS)
     if codigo == 200 and corpo[:4000].lower().lstrip().startswith((b"<!doctype html", b"<html")) \
             and any(sinal in corpo[:20000].lower() for sinal in SINAIS_DE_VERIFICACAO):
         raise FonteRecusou(f"o portal pediu verificacao de robo (captcha) em {rotulo}: a leitura parou, sem tentar de novo",
-                           motivo=f"verificacao de robo em {rotulo}", do_robo=True)
+                           motivo=f"verificacao de robo ao pedir {rotulo}", do_robo=True)
 
 
-def _anotar_recusa(pedir: Pedir, chave: str, compra: Mapping[str, Any], recusa: FonteRecusou) -> None:
-    """Conta a recusa na compra. Sem a conta (a função do banco de antes da publicação não conhece a operação), a rodada para na recusa, como sempre parou."""
-    try:
-        conta = pedir(OP_ANOTAR_RECUSA, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"), "motivo": recusa.motivo})
-        recusa.recusas, recusa.na_lista = int(conta["recusas"]), bool(conta["na_lista"])
-    except Exception as erro:  # noqa: BLE001 - a recusa do portal é a notícia, e a falha em anotá-la não pode escondê-la
-        print(para_o_log(f"[documentos-da-compra] a recusa nao foi anotada ({type(erro).__name__}: {para_o_log(erro)[:120]})"), file=sys.stderr, flush=True)
+def item_do_arquivo(chave: str, numero: int) -> str:
+    """O nome de um arquivo entre os recusados, o mesmo na leitura das compras e na de imagem."""
+    return f"{chave}#{numero}"
 
 
 def arquivos_da_lista(lista: Any) -> list[dict]:
@@ -195,11 +188,13 @@ def _ler_arquivo(corpo: bytes) -> tuple[str, list[dict], str | None, regra.Texto
     return situacao, [a.como_dicionario() for a in achadas], regra.aviso_dos_de_fora(lido.documentos_de_fora), lido
 
 
-def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Buscar, ritmo: Ritmo, prazo, r: dict) -> None:
+def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Buscar, ritmo: Ritmo, prazo, r: dict,
+                recusas: recusas_no_banco.Fila) -> bool:
+    """Lê uma compra e grava. Devolve False quando o portal recusou a lista de arquivos dela e a rodada segue. A recusa que para a rodada sobe como FonteRecusou, já anotada."""
     achou = CHAVE_DA_COMPRA.match(chave)
     if not achou:
         r["chaves_fora_do_formato"] += 1
-        return
+        return True
     cnpj, sequencial, ano = achou.group(1), int(achou.group(2)), int(achou.group(3))
     ritmo.esperar()
     r["pedidos"] += 1
@@ -209,11 +204,13 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
     except (urllib.error.URLError, TimeoutError, OSError) as erro:   # sem resposta: volta na rodada seguinte, sem a espera
         codigo, corpo, motivo_da_lista = 0, b"", motivo_sem_resposta(erro)
     ritmo.respondeu()
+    recusada: FonteRecusou | None = None
     try:
         _conferir("a lista de arquivos", codigo, corpo)
+        if motivo_da_lista is None:
+            recusas.entregou(chave)
     except FonteRecusou as erro:
-        _anotar_recusa(pedir, chave, compra, erro)
-        raise
+        recusada, motivo_da_lista = erro, erro.motivo
     # HTTP 204 é a lista vazia: a compra ainda não tem arquivo publicado. Vira sem_arquivo, como a lista [] com 200, e não erro com espera de 7 dias.
     lista_vazia = codigo == HTTP_SEM_CONTEUDO and motivo_da_lista is None
     if motivo_da_lista is None and codigo not in (200, HTTP_SEM_CONTEUDO):
@@ -225,21 +222,27 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         except (UnicodeDecodeError, json.JSONDecodeError):
             motivo_da_lista = "a lista nao e um JSON"
     if motivo_da_lista is not None:   # grava a falha: a compra só volta depois da espera da configuração, e não trava as seguintes
-        pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
-                          "arquivos_na_lista": 0, "completa": True, "arquivos": [], "lista_falhou": motivo_da_lista})
-        r["listas_que_falharam"] += 1
-        r["por_situacao"]["erro"] = r["por_situacao"].get("erro", 0) + 1
-        return
+        segue = recusada is None or recusas.recusou(chave, recusada.motivo, recusada.do_robo)
+        try:
+            pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
+                              "arquivos_na_lista": 0, "completa": True, "arquivos": [], "lista_falhou": motivo_da_lista})
+            r["listas_que_falharam"] += 1
+            r["por_situacao"]["erro"] = r["por_situacao"].get("erro", 0) + 1
+        finally:   # a falha do banco não esconde a recusa: a rodada para do mesmo jeito
+            if not segue:
+                raise recusada
+        return recusada is None
     escolhidos = arquivos_da_lista(lista)
     ja_lidos = {a["sequencial_documento"] for a in compra["arquivos_lidos"]}
     gravados: list[dict] = []
     textos: dict[int, regra.TextoLido] = {}   # o texto de cada arquivo lido, para a busca da tela (vai depois da compra, um pedido por arquivo)
     completa = True
-    recusa: FonteRecusou | None = None
-    for arquivo in escolhidos:
+    faltam = {item_do_arquivo(chave, a["sequencialDocumento"]): a for a in escolhidos if a["sequencialDocumento"] not in ja_lidos}
+    for item in [i for i in recusas.marcas if i.startswith(chave + "#") and i not in faltam]:   # o órgão tirou da lista o arquivo que o portal recusava
+        recusas.entregou(item)
+    for item in recusas.na_ordem(faltam):
+        arquivo = faltam[item]
         numero = arquivo["sequencialDocumento"]
-        if numero in ja_lidos:
-            continue
         if not prazo.cabe(MARGEM_DO_ARQUIVO_S):
             completa = False
             break
@@ -257,8 +260,12 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         try:
             _conferir(f"o arquivo {numero} da compra", codigo, corpo)
         except FonteRecusou as erro:
-            recusa, completa = erro, False
+            if recusas.recusou(item, erro.motivo, erro.do_robo):
+                gravados.append({**base, "situacao": regra.FALHOU, "motivo": f"o portal recusou: {erro.motivo}"[:300]})
+                continue
+            recusada, completa = erro, False
             break
+        recusas.entregou(item)
         if codigo != 200:
             gravados.append({**base, "situacao": regra.FALHOU, "motivo": f"HTTP {codigo}"})
         elif grande:
@@ -271,8 +278,18 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
                              "impressao_digital": hashlib.sha256(corpo).hexdigest(), "referencias": referencias})
             if lido.texto.strip():
                 textos[numero] = lido
-    g = pedir(OP_GRAVAR, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
-                          "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados})
+    try:
+        _gravar_lidos(chave, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
+                              "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados}, textos, pedir, r)
+    finally:   # a falha do banco não esconde a recusa: a rodada para do mesmo jeito
+        if recusada is not None:
+            raise recusada
+    return True
+
+
+def _gravar_lidos(chave: str, pedido: dict, textos: Mapping[int, regra.TextoLido], pedir: Pedir, r: dict) -> None:
+    """Grava a compra e, depois dela, o texto de cada arquivo lido."""
+    g = pedir(OP_GRAVAR, pedido)
     for numero, lido in textos.items():
         sem_texto = [p.pagina for p in lido.paginas_sem_texto]   # só o arquivo misto manda o campo
         t = pedir(OP_GRAVAR_TEXTO, {"chave_compra": chave, "sequencial_documento": numero, "texto": lido.texto, "metodo": METODO,
@@ -286,12 +303,9 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
         r["falhas_depois_do_texto"] += len(depois_do_texto_novo.rodar(pedir, chave, numero, lido.texto)["falhas"])
     r["compras_gravadas"] += 1
     r["por_situacao"][g["situacao"]] = r["por_situacao"].get(g["situacao"], 0) + 1
-    if not completa:
+    if not pedido["completa"]:
         r["completo"] = False
         r["pendentes"].append(chave)
-    if recusa is not None:
-        _anotar_recusa(pedir, chave, compra, recusa)
-        raise recusa
 
 
 def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str | None = None,
@@ -308,12 +322,13 @@ def ler_documentos(pedir: Pedir, cliente: Mapping[str, Any], prazo, *, cnpj: str
     r["total_pendentes_no_inicio"] = lote["total_pendentes"]
     r["puladas_fora_da_lista"] = lote.get("puladas_fora_da_lista", {})  # compra de órgão em exceção ou dúvida: não é lida
     compras = lote["compras"]
+    recusas = recusas_no_banco.NoBanco(pedir, recusas_no_banco.DOCUMENTOS)
     for posicao, compra in enumerate(compras):
         if not prazo.cabe(MARGEM_DA_COMPRA_S):
             r["completo"] = False
             r["pendentes"].extend(c["chave_compra"] for c in compras[posicao:])
             break
-        _ler_compra(compra["chave_compra"], compra, pedir, buscar, ritmo, prazo, r)
+        _ler_compra(compra["chave_compra"], compra, pedir, buscar, ritmo, prazo, r, recusas)
     if lote["total_pendentes"] > len(compras):
         r["completo"] = False   # o lote pediu menos do que falta: a chamada seguinte continua
     medir_textos_antigos(pedir, prazo, r)

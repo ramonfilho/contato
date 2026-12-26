@@ -78,7 +78,7 @@ from datetime import date, datetime, time, timedelta
 from functools import partial
 
 from carga_mapa import armazem as arm
-from carga_mapa import compra, evento, pncp, publicacao, rodada, vez
+from carga_mapa import compra, evento, pncp, publicacao, recusa_do_portal, rodada, vez
 
 # A função para de pedir página quando faltam 120 s, ou um quinto do tempo dela quando ela tem menos de 10 minutos. Um
 # página do PNCP leva até 108 s no pior caso, com as repetições dentro (TETO_DA_PAGINA_S, pncp.py), e a margem de
@@ -515,17 +515,25 @@ def _cursores(estado: dict | None, dias: list[str]) -> dict[str, dict]:
         return {}
     guardados = dict(estado.get("abertos") or {})
     if estado.get("dia"):
-        guardados[estado["dia"]] = {k: v for k, v in estado.items() if k != "abertos"}
+        guardados[estado["dia"]] = {k: v for k, v in estado.items() if k not in ("abertos", "recusados")}
     return {dia: cursor for dia, cursor in guardados.items() if dia in dias}
 
 
-def _estado(cursores: dict[str, dict], hoje: str) -> dict:
-    """O cursor de hoje no nível de cima, como o arquivo sempre guardou, e os dos dias abertos em 'abertos'."""
+def _estado(cursores: dict[str, dict], hoje: str, recusados: dict[str, str]) -> dict:
+    """O cursor de hoje no nível de cima, como o arquivo sempre guardou, os dos dias abertos em 'abertos' e a marca dos que o Portal recusou em
+    'recusados'."""
     estado = dict(cursores.get(hoje) or {})
     abertos = {dia: cursores[dia] for dia in sorted(cursores) if dia != hoje}
     if abertos:
         estado["abertos"] = abertos
+    if recusados:
+        estado["recusados"] = recusados
     return estado
+
+
+def _recusas(recusados: dict[str, str], agora: datetime) -> recusa_do_portal.Recusas:
+    """A regra comum do item recusado (carga_mapa/recusa_do_portal.py), com as marcas no dicionário que o arquivo de estado guarda."""
+    return recusa_do_portal.Recusas(recusa_do_portal.em_dicionario(recusados, agora.replace(tzinfo=evento.BRASILIA).isoformat(timespec="seconds")))
 
 
 def _despachar(cfg: Config, modalidade: int, dia: str, lido: dict, armazem, publicador, agora: datetime,
@@ -558,21 +566,38 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
     fim da rodada.
     Com parcial ligado (o leitor de hora em hora), o Portal que cai no meio de um dia não joga fora as páginas já
     lidas: elas vão para o bruto, para o banco e para o cursor, o motivo sai em 'erro' e a rodada seguinte continua da
-    última página gravada. Sem avanço nenhum, e sempre que parcial está desligado, o erro sobe como pncp.FonteFora."""
+    última página gravada. Sem avanço nenhum, e sempre que parcial está desligado, o erro sobe como pncp.FonteFora.
+    O dia que o Portal não entregou fica com a marca da regra comum (carga_mapa/recusa_do_portal.py, 26/12/2026). Na rodada seguinte
+    ele vem depois dos outros, e recusado de novo ele não para mais a leitura: o motivo sai em nao_vieram, que quem chama põe nos erros
+    da rodada. Antes disso o dia recusado segurava os outros dois e a conferência dos dias fechados, até sair da janela de 3 dias."""
     chave_e = arm.chave_estado(cfg.rota, modalidade)
     hoje = agora.strftime("%Y%m%d")
     dias = dias_da_rodada(agora)
-    cursores = _cursores(arm.ler_json(armazem, chave_e), dias)
+    guardado = arm.ler_json(armazem, chave_e)
+    cursores = _cursores(guardado, dias)
+    recusados = {dia: marca for dia, marca in ((guardado or {}).get("recusados") or {}).items() if dia in dias}
+    recusas = _recusas(recusados, agora)
     resumo = {"rota": cfg.rota, "modalidade": modalidade, "paginas": 0, "novos": 0, "abertas": 0, "eventos": 0,
-              "falhas": 0, "publicacoes": 0, "atraso_fonte_s": None, "dia": hoje, "dias": [],
+              "falhas": 0, "publicacoes": 0, "atraso_fonte_s": None, "dia": hoje, "dias": [], "nao_vieram": [],
               "fim": False}
     leituras: list[dict] = []
-    for dia in dias:
-        if resumo["dias"] and (resumo["paginas"] >= cfg.paginas_max or not tem_tempo()):
+    # os dias sem recusa primeiro, de hoje para trás, e no fim o que o Portal recusou mais vezes
+    for dia in sorted(dias, key=lambda dia: recusa_do_portal.quantas(recusados.get(dia))):
+        if (resumo["dias"] or resumo["nao_vieram"]) and (resumo["paginas"] >= cfg.paginas_max or not tem_tempo()):
             break  # o teto chegou antes deste dia: a rodada seguinte continua daqui
         cursor = cursores.get(dia)
-        lido = ler_novos(cliente, cfg.rota, dia, modalidade, cursor, uf=cfg.uf,
-                         paginas_max=cfg.paginas_max - resumo["paginas"], tem_tempo=tem_tempo, parcial=parcial)
+        try:
+            lido = ler_novos(cliente, cfg.rota, dia, modalidade, cursor, uf=cfg.uf,
+                             paginas_max=cfg.paginas_max - resumo["paginas"], tem_tempo=tem_tempo, parcial=parcial)
+        except pncp.FonteFora as erro:
+            segue = recusas.recusou(dia, str(erro), do_robo="HTTP 429" in str(erro))
+            arm.gravar_json(armazem, chave_e, _estado(cursores, hoje, recusados))
+            if not segue:
+                raise
+            resumo["nao_vieram"].append(str(erro))
+            continue
+        recusas.leu()
+        marcado = recusados.pop(dia, None) if not lido["erro"] else None
         if lido["erro"]:
             resumo["erro"] = f"dia {dia}: {lido['erro']}"  # o lote parcial é gravado abaixo, e o dia fica sem fim
         resumo["dias"].append(dia)
@@ -581,15 +606,16 @@ def rodar_modalidade(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaze
         _despachar(cfg, modalidade, dia, lido, armazem, publicador, agora, banco, resumo)
         if lido["total"] is not None:
             leituras.append(publicacao.leitura(dia, modalidade, lido["total"]))
-        if lido["cursor"] != cursor:
+        if lido["cursor"] != cursor or marcado:
             cursores[dia] = lido["cursor"]
-            arm.gravar_json(armazem, chave_e, _estado(cursores, hoje))
+            arm.gravar_json(armazem, chave_e, _estado(cursores, hoje, recusados))
         if dia == hoje:
             resumo["atraso_fonte_s"] = _atraso_s(lido["mais_nova"], agora)
         if not lido["fim"]:
             break  # a lista deste dia não acabou: a rodada seguinte continua daqui
     else:
-        resumo["fim"] = True  # as listas de hoje, de ontem e de anteontem foram lidas até o fim
+        # as listas de hoje, de ontem e de anteontem foram lidas até o fim, menos a que está em nao_vieram, que não segura a conferência dos dias fechados
+        resumo["fim"] = True
     if banco is not None and leituras:
         banco.gravar_leituras(leituras)
     return resumo
@@ -632,6 +658,10 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     a rodada seguinte continua do cursor. O dia relido até o fim que continua abaixo, ou em que a leitura contou menos itens
     que o maior total declarado, espera 24 horas pela seguinte. O que veio vazio sem prova só entra no registro quando outra
     rodada, MINUTOS_ENTRE_VAZIAS depois, acha o mesmo, e o de contratos nunca, porque todo mês tem contrato.
+    O dia que o Portal não entregou para a rodada e fica em recusados, com a marca da regra comum (carga_mapa/recusa_do_portal.py).
+    Na rodada seguinte ele vem depois dos outros, e recusado de novo ele não para mais a rodada. No segundo dia vai para o alerta
+    (25/12/2026). Ele não descansa, porque aqui a compra é nova. Antes disso toda rodada recomeçava por ele, e os mais velhos não
+    eram relidos.
     Sai o resumo da releitura, com os dias mexidos, os dias que continuam abaixo e os dias que viraram alerta."""
     lista = lista or lista_de_compras(cfg, modalidade)
     fechados = dias_fechados(agora, lista.dias)
@@ -640,9 +670,11 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     chave_r = arm.chave_releitura(lista.rota, lista.modalidade)
     guardado = arm.ler_json(armazem, chave_r) or {}
     estado = {parte: {dia: valor for dia, valor in (guardado.get(parte) or {}).items() if dia in isos}
-              for parte in ("cursores", "relidos", "alertados", "vazios", "faltam")}
+              for parte in ("cursores", "relidos", "alertados", "vazios", "faltam", "recusados")}
     resumo = {"dias": [], "paginas": 0, "novos": 0, "abertas": 0, "eventos": 0, "falhas": 0,
               "publicacoes": 0, "abaixo": [], "alertas": [], "erro": None}
+    recusados = estado["recusados"]
+    recusas = _recusas(recusados, agora)
 
     def falta() -> int:
         return lista.paginas - resumo["paginas"]
@@ -653,8 +685,10 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
             arm.gravar_json(armazem, chave_r, estado)
 
     falhou = 0  # quantas vezes seguidas a mesma página falhou
+    # os dias sem recusa primeiro, do mais novo para o mais velho, e no fim o que o Portal recusou mais vezes
+    ordem = sorted(zip(fechados, isos), key=lambda par: recusa_do_portal.quantas(recusados.get(par[1])))
     try:
-        for data, iso in zip(fechados, isos):
+        for data, iso in ordem:
             # O dia com cursor guardado foi lido pela metade, e continua mesmo quando o registro o dá por completo: o banco nunca
             # apaga a compra que saiu da lista, e a conta dele alcança o total sem a lista ter sido lida.
             no_meio = iso in estado["cursores"]
@@ -670,12 +704,15 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                     lido = ler_novos(cliente, lista.rota, dia, lista.modalidade, estado["cursores"].get(iso), uf=cfg.uf,
                                      paginas_max=min(LOTE_RELEITURA, falta()), tem_tempo=tem_tempo,
                                      parcial=lista.parcial, fecha=agora.date(), anota=partial(anota, iso))
-                except pncp.FonteFora:
+                except pncp.FonteFora as erro:
                     falhou += 1  # a página falhou sem a leitura andar
-                    if falhou > insistir or not tem_tempo():
+                    if falhou <= insistir and tem_tempo():
+                        _pausar(cliente, resumo)
+                        continue
+                    if not recusas.recusou(iso, str(erro), do_robo="HTTP 429" in str(erro)):
                         raise
-                    _pausar(cliente, resumo)
-                    continue
+                    falhou = 0
+                    break  # o problema é deste dia, e a rodada segue no próximo
                 resumo["paginas"] += lido["paginas"]
                 if lido["total"] is None:
                     break  # o PNCP devolveu página vazia para um dia que tinha itens: a rodada seguinte tenta de novo
@@ -699,6 +736,7 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                     estado["cursores"].pop(iso, None)
                     estado["relidos"][iso] = agora.isoformat(timespec="seconds")
                     estado["faltam"].pop(iso, None)
+                    recusados.pop(iso, None)
                     if lido["faltam"]:
                         estado["faltam"][iso] = lido["faltam"]
                 else:
@@ -706,6 +744,8 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 arm.gravar_json(armazem, chave_r, estado)
                 # A conta do dia vem depois do ponto: a função que morre entre as duas não deixa o dia completo com a lista pela metade.
                 registro[iso] = banco.gravar_leituras([_leitura(cfg, lista, dia, lido["total"])])[0]
+                if not lido["erro"]:
+                    recusas.leu()
                 if lido["fim"]:
                     break
                 if not lido["erro"]:
@@ -714,9 +754,13 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
                 # O Portal caiu depois de o lote andar. O que foi lido já está gravado, com o cursor na última página
                 # lida, e a página que falhou ganha as tentativas a mais de quem pediu para insistir.
                 falhou = 1
-                if falhou > insistir or not tem_tempo():
+                if falhou <= insistir and tem_tempo():
+                    _pausar(cliente, resumo)
+                    continue
+                if not recusas.recusou(iso, lido["erro"], do_robo="HTTP 429" in lido["erro"]):
                     raise pncp.FonteFora(lido["erro"])
-                _pausar(cliente, resumo)
+                falhou = 0
+                break
             else:
                 break  # o teto de páginas ou o tempo da rodada acabou: a rodada seguinte continua deste dia
     except pncp.FonteFora as erro:
@@ -725,9 +769,13 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
     pendentes: list[dict] = []
     for data, iso in zip(fechados, isos):
         linha = registro.get(iso)
+        recusado = recusa_do_portal.na_lista(recusados.get(iso))
+        alertado = _ha_menos_de(estado["alertados"].get(iso), agora, HORAS_ENTRE_ALERTAS)
         if linha is None:
-            if iso in estado["vazios"]:
-                resumo["abaixo"].append(iso)  # veio vazio sem prova, e fica na lista do que falta
+            if recusado and not alertado:
+                pendentes.append({"dia": iso})
+            if recusado or iso in estado["vazios"]:
+                resumo["abaixo"].append(iso)  # recusado em dois dias ou vazio sem prova, ele fica na lista do que falta
             continue  # o dia ainda não foi conferido
         if completo(linha) and iso not in estado["faltam"]:
             estado["alertados"].pop(iso, None)
@@ -736,14 +784,15 @@ def reler_incompletos(cfg: Config, modalidade: int, cliente: pncp.Cliente, armaz
         # o dia entra na releitura quando sai da janela aberta, ou na primeira vez que o registro o viu, o que vier depois
         entrou = max(_momento(linha.get("primeira_leitura_em")) or agora,
                      datetime.combine(data + timedelta(days=DIAS_ABERTOS + 1), time.min))
-        if (agora - entrou >= timedelta(days=DIAS_ATE_ALERTA)
-                and not _ha_menos_de(estado["alertados"].get(iso), agora, HORAS_ENTRE_ALERTAS)):
+        if (recusado or agora - entrou >= timedelta(days=DIAS_ATE_ALERTA)) and not alertado:
             pendentes.append(linha)
     if pendentes:
         detalhe = {"fonte": publicacao.FONTE, "lista": lista.nome, "minimo_pct": 100,
                    "quantos": len(pendentes),
-                   "dias": ". ".join(f"{linha['dia']}: {linha['total_gravado']} de {linha['total_fonte']}"
-                                     + (f", mas a ultima leitura contou {estado['faltam'][linha['dia']]} a menos" if completo(linha) else "")
+                   "dias": ". ".join(f"{linha['dia']}: " + (
+                       recusados[linha["dia"]] if recusa_do_portal.na_lista(recusados.get(linha["dia"])) else
+                       f"{linha['total_gravado']} de {linha['total_fonte']}"
+                       + (f", mas a ultima leitura contou {estado['faltam'][linha['dia']]} a menos" if completo(linha) else ""))
                                      for linha in pendentes)}
         publicado = evento.publicar(publicador, [evento.entrada_leitura_incompleta(cfg.barramento, detalhe)])
         resumo["falhas"] += publicado["falhas"]
@@ -784,6 +833,7 @@ def rodar(cfg: Config, cliente: pncp.Cliente, armazem, publicador, agora: dateti
             registrar(json.dumps(_com_declarados({"laco": "pncp", "modalidade": modalidade, "erro": str(erro)}, cliente, cfg.rota, modalidade),
                                  ensure_ascii=False))
             continue
+        erros += resumo["nao_vieram"]
         falhas = resumo["falhas"]
         if banco is not None and resumo["fim"] and tem_tempo():
             try:
@@ -1035,6 +1085,7 @@ def rodar_outras_modalidades(cfg: Config, cliente: pncp.Cliente, armazem, public
             registrar(json.dumps(_com_declarados({"leitor": LEITOR_OUTRAS, "modalidade": modalidade, "erro": str(erro)}, cliente, cfg.rota,
                                                  modalidade), ensure_ascii=False))
             continue
+        erros += [f"modalidade {modalidade}: {erro}" for erro in resumo["nao_vieram"]]
         resumos[modalidade] = resumo
         registrar(json.dumps(_com_declarados({"leitor": LEITOR_OUTRAS, **resumo}, cliente, cfg.rota, modalidade), ensure_ascii=False))
 

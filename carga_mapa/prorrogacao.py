@@ -15,18 +15,25 @@ O que foi conferido no Portal em 09/12/2026 e o que não foi:
    reconhecida pelo nome do tipo, e nenhum termo de rescisão apareceu ainda numa resposta. O leitor aceita a lista
    solta e a lista dentro de "data", e o termo sem esses campos só entra na contagem de aditivos.
 
-O contrato que o Portal não respondeu fica para a rodada seguinte, sem gravar nada. O contrato que o Portal diz não
-existir (404) e a chave fora do formato do Portal ganham a conferência vazia, para não voltarem à frente da fila todo
-dia. Na nuvem a entrada handler é a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia pelo
+O contrato que o Portal não respondeu fica para a rodada seguinte, no fim da fila. O contrato que o Portal diz não
+existir (404 ou 410) e a chave fora do formato do Portal ganham a conferência vazia, para não voltarem à frente da fila
+todo dia. Na nuvem a entrada handler é a função carga-mapa-conferencia-prorrogacao, chamada uma vez por dia pelo
 relógio dela (carga_mapa/terraform/prorrogacao.tf). A rodada para no teto de pedidos ao Portal da variável
 CARGA_PEDIDOS_PRORROGACAO, e o resto da fila fica para o dia seguinte.
 
 A segunda tentativa e o registro da falha (13/12/2026). A rodada de 12/12/2026 deixou 18 contratos sem resposta e a de
 13/12/2026 conferiu 0 de 60, com o Portal fora de madrugada, e o log não dizia o código da resposta nem o contrato.
 Desde então o pedido que cai por rede ou por erro do Portal (5xx) ganha uma segunda tentativa, e só uma, 6 s depois. A
-recusa (403 ou 429) e a resposta 200 que não é JSON (a página de bloqueio ou de captcha) não ganham segunda tentativa,
-e a rodada para de pedir nesse ponto. A linha de log da rodada traz, em falhas, a chave de cada contrato sem resposta,
-o pedido que falhou (contrato ou termos), o código da última resposta (0 é rede fora) e as tentativas feitas.
+recusa (403 ou 429) e a resposta 200 que não é JSON (a página de bloqueio ou de captcha) não ganham segunda tentativa.
+A linha de log da rodada traz, em falhas, a chave de cada contrato sem resposta, o pedido que falhou (contrato ou
+termos), o código da última resposta (0 é rede fora) e as tentativas feitas.
+
+O item que o Portal não entrega (25/12/2026). A recusa não deixava nada no banco, e a rodada do dia seguinte começava
+pelo mesmo item e parava nele outra vez. Desde então as duas filas, a dos contratos e a das compras abertas, seguem a
+regra comum de carga_mapa/recusa_do_portal.py. A primeira recusa para a rodada, e o item volta no dia seguinte, no fim da
+fila. Na segunda ele vai para a lista dos recusados, que a linha de log mostra, a rodada segue no próximo e termina com
+erro, para o alarme da função avisar. O item da lista volta sozinho a cada 7 dias. O erro do Portal e a rede fora não
+param a rodada, como antes, mas também marcam o item, e ele segue o mesmo caminho.
 """
 from __future__ import annotations
 
@@ -39,7 +46,7 @@ import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from carga_mapa import armazem, duvidas, evento, orgaos_com_potencial, pncp, publicacao, rodada
+from carga_mapa import armazem, duvidas, evento, orgaos_com_potencial, pncp, publicacao, recusa_do_portal, rodada
 
 ROTA_CONTRATO = "https://www.pncp.gov.br/api/pncp/v1/orgaos/{cnpj}/contratos/{ano}/{sequencial}"
 PADRAO_CHAVE = re.compile(r"^([0-9A-Z]{14})-2-(\d+)/(\d{4})$")  # CNPJ-2-sequencial/ano, a chave do contrato no Portal
@@ -59,7 +66,9 @@ MARGEM_COMPRAS_MS = 510_000  # dos 900 s da função, as compras param de pedir 
 # Um contrato são dois pedidos de até 30 s, cada um com até duas tentativas e 6 s entre elas, mais os 3 s de intervalo:
 # 135 s no pior caso, e sobram 30 s para gravar. Até 13/12/2026 eram 90 s, com uma tentativa por pedido.
 MARGEM_MS = 165_000
-RECUSAS = (403, 429)  # o Portal recusou o robô ou mandou diminuir o ritmo: sem segunda tentativa, e a rodada para
+RECUSAS = (403, 429)  # o Portal recusou o robô ou mandou diminuir o ritmo: sem segunda tentativa
+FORA_DO_PORTAL = (404, 410)  # o Portal respondeu que o item não está mais lá: ele conta como relido
+O_QUE_FOI_PEDIDO = {"contrato": "a página do contrato", "termos": "a lista de termos do contrato"}
 ESPERA_DA_SEGUNDA_TENTATIVA_S = 6.0  # a pausa antes da segunda tentativa, o dobro do intervalo entre dois pedidos
 VAZIA = {"fim_da_vigencia_no_contrato": None, "fim_da_vigencia_nos_aditivos": None, "aditivos": 0, "rescindido": False}
 
@@ -71,7 +80,7 @@ class Portal:
     A regra do robô (13/12/2026): todo pedido sai com a identificação do leitor (pncp.USER_AGENT) e com o intervalo de
     3 s do pedido anterior. O pedido que cai por rede ou por erro do Portal (5xx) ganha uma segunda tentativa, e só
     uma, depois de 6 s. A recusa (403 ou 429) e a resposta 200 que não é JSON (a página de bloqueio ou de captcha)
-    não ganham segunda tentativa: o motivo fica em recusa, e quem chama para de pedir.
+    não ganham segunda tentativa: o motivo fica em recusa, e quem chama decide se segue.
 
     pedidos conta toda tentativa feita, segundas_tentativas conta só as segundas, e tentativas diz quantas o último
     pedir fez."""
@@ -122,6 +131,16 @@ class Portal:
             codigo, dado = self._uma_tentativa(url)
         return codigo, dado
 
+    @property
+    def do_robo(self) -> bool:
+        """A recusa fala do robô, e não do item pedido: o 429 e a página no lugar do JSON."""
+        return self.recusa not in (None, "HTTP 403")
+
+    def motivo(self, codigo: int, pedido: str) -> str:
+        """O motivo que fica guardado ao lado do item que o Portal não entregou."""
+        return f"{self.recusa or (f'HTTP {codigo}' if codigo else 'sem resposta')} ao pedir {pedido}"
+
+
 def endereco(chave: str) -> str | None:
     """O endereço da página do contrato no Portal, tirado da chave. None quando a chave não é de contrato do Portal."""
     casou = PADRAO_CHAVE.match(chave or "")
@@ -157,7 +176,7 @@ def ler_com_falha(portal: Portal, chave: str) -> tuple[dict | None, dict | None]
     if url is None:
         return dict(VAZIA), None
     codigo, contrato = portal.pedir(url)
-    if codigo == 404:
+    if codigo in FORA_DO_PORTAL:
         return dict(VAZIA), None
     if codigo != 200 or not isinstance(contrato, dict):
         return None, {"pedido": "contrato", "codigo": codigo, "tentativas": portal.tentativas}
@@ -175,6 +194,20 @@ def ler_contrato(portal: Portal, chave: str) -> dict | None:
     """O que o Portal diz hoje do contrato. None quando ele não respondeu, e o contrato fica para a rodada seguinte."""
     return ler_com_falha(portal, chave)[0]
 
+
+def _anotador(pedir: Callable[[dict], dict], resumo: dict) -> recusa_do_portal.Anotar:
+    """Quem guarda a marca da recusa na linha da publicação. O banco que não guarda não joga fora o que a rodada já leu: ela para nesta recusa,
+    como na primeira vez, e o erro sobe no fim."""
+    def anotar(chave: str, motivo: str, seguida: bool) -> tuple[str | None, str]:
+        try:
+            marcas = pedir({"op": "publicacoes.anotar_recusa", "fonte": publicacao.FONTE, "chave_origem": chave, "motivo": motivo, "seguida": seguida})
+            return marcas["antes"], marcas["recusa"]
+        except publicacao.PublicacaoNaoGravada as erro:
+            resumo["recusa_sem_marca"] = str(erro)[:300]
+            return None, ""
+    return anotar
+
+
 def _prorrogado(contrato: dict, achado: dict) -> bool:
     fins = [fim for fim in (achado["fim_da_vigencia_no_contrato"], achado["fim_da_vigencia_nos_aditivos"]) if fim]
     return bool(fins and contrato.get("vigencia_fim") and max(fins) > contrato["vigencia_fim"])
@@ -182,7 +215,7 @@ def _prorrogado(contrato: dict, achado: dict) -> bool:
 
 def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
              tem_tempo: Callable[[], bool] = lambda: True, limite: int = CONTRATOS_POR_RODADA,
-             dias: int = DIAS_ENTRE_CONFERENCIAS, teto_de_pedidos: int | None = None) -> dict:
+             dias: int = DIAS_ENTRE_CONFERENCIAS, teto_de_pedidos: int | None = None, recusou_o_anterior: bool = False) -> dict:
     """Uma rodada: pede a fila à Lambda banco, relê cada contrato no Portal enquanto há tempo e grava em lotes.
 
     teto_de_pedidos é o máximo de pedidos ao Portal da rodada. O contrato que não cabe nele fica para a rodada
@@ -190,17 +223,21 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
     (aditivo, apostilamento ou rescisão), quantos desses traziam fim de vigência no termo e as primeiras chaves.
 
     O contrato sem resposta entra em falhas, com a chave dele, o pedido que falhou, o código da última resposta e as
-    tentativas. A segunda tentativa conta em pedidos_ao_portal, e o contrato que precisou dela pode levar a rodada
-    até 2 pedidos acima do teto. Quando o Portal recusa (recusa_do_portal diz o motivo), a rodada para de pedir.
+    tentativas, e vai para o fim da fila. A segunda tentativa conta em pedidos_ao_portal, e o contrato que precisou dela
+    pode levar a rodada até 2 pedidos acima do teto. Na recusa do Portal quem decide se a rodada segue é
+    carga_mapa/recusa_do_portal.py, e recusa_do_portal no resumo diz o motivo da que parou. foram_para_a_lista traz os
+    contratos que entraram na lista dos recusados nesta rodada, e recusados, os que já estavam nela.
+    recusou_o_anterior diz que o último item da fila das compras também foi recusado.
 
     pedir recebe o pedido de uma operação da Lambda banco e devolve o resultado dela. agora é a hora de Brasília sem
     fuso, como o resto do leitor usa."""
     antes_de = (agora - timedelta(days=dias)).replace(tzinfo=None).isoformat(timespec="seconds") + "-03:00"
-    fila = pedir({"op": "prorrogacoes.a_conferir", "fonte": publicacao.FONTE, "conferidas_antes_de": antes_de,
-                  "limite": limite})["contratos"]
+    resposta = pedir({"op": "prorrogacoes.a_conferir", "fonte": publicacao.FONTE, "conferidas_antes_de": antes_de, "limite": limite})
+    fila = resposta["contratos"]
     resumo: dict = {"na_fila": len(fila), "conferidos": 0, "gravados": 0, "sem_resposta": 0, "prorrogados": 0,
                     "rescindidos": 0, "com_termo": 0, "com_fim_nos_termos": 0, "parou_no_teto": False,
-                    "contratos_com_termo": [], "falhas": []}
+                    "contratos_com_termo": [], "falhas": [], "recusados": resposta.get("recusados") or []}
+    recusas = recusa_do_portal.Recusas(_anotador(pedir, resumo), recusou_o_anterior)
     lote: list[dict] = []
 
     def gravar_o_lote() -> None:
@@ -218,7 +255,13 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
         if achado is None:
             resumo["sem_resposta"] += 1
             resumo["falhas"].append({"chave_origem": contrato["chave_origem"], **(falha or {})})
+            motivo = portal.motivo(falha["codigo"], O_QUE_FOI_PEDIDO[falha["pedido"]])
+            segue = recusas.recusou(contrato["chave_origem"], motivo, portal.do_robo)
+            if portal.recusa is not None and not segue:
+                break
+            portal.recusa = None
             continue
+        recusas.leu()
         resumo["conferidos"] += 1
         resumo["prorrogados"] += int(_prorrogado(contrato, achado))
         resumo["rescindidos"] += int(achado["rescindido"])
@@ -231,8 +274,8 @@ def conferir(pedir: Callable[[dict], dict], portal: Portal, agora: datetime,
         if len(lote) >= LOTE:
             gravar_o_lote()
     gravar_o_lote()
-    return {**resumo, "pedidos_ao_portal": portal.pedidos, "segundas_tentativas": portal.segundas_tentativas,
-            "recusa_do_portal": portal.recusa}
+    return {**resumo, "foram_para_a_lista": recusas.entraram_na_lista, "pedidos_ao_portal": portal.pedidos,
+            "segundas_tentativas": portal.segundas_tentativas, "recusa_do_portal": portal.recusa}
 
 
 def teto_do_ambiente() -> int:
@@ -261,31 +304,47 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
     O leitor grava a situação no dia em que lê a compra. A que o órgão suspende, revoga ou anula depois continuava
     contando como aberta. Aqui cada compra da fila (operação compras_abertas.a_conferir) custa um pedido ao Portal.
     Toda compra relida vai para compras_abertas.gravar_situacao, mudada ou não: a gravação renova a hora da linha, a
-    fila sai da gravada há mais tempo, e assim a rodada seguinte continua de onde esta parou (o rodízio). Compra que o
-    Portal não devolve (404) ou pedido sem resposta não mudam nada no banco, e nenhuma linha é apagada. O pedido sem
-    resposta entra em falhas, com a chave da compra, o código da última resposta e as tentativas, e a recusa do Portal
-    (403, 429 ou resposta 200 que não é JSON) para a rodada."""
+    fila sai da gravada há mais tempo, e assim a rodada seguinte continua de onde esta parou (o rodízio). A compra que o
+    Portal diz não ter mais (404 ou 410) fica com a situação que tinha e também vai para o fim da fila, com a chave dela
+    em fora. Até 25/12/2026 ela voltava à frente todo dia. Nenhuma linha é apagada. O pedido sem resposta entra em falhas,
+    com a chave da compra, o código da última resposta e as tentativas, e a compra vai para o fim da fila. A recusa do
+    Portal (403, 429 ou resposta 200 que não é JSON) segue a regra de conferir."""
     fila = pedir({"op": "compras_abertas.a_conferir", "fonte": publicacao.FONTE, "limite": limite})
     resumo: dict = {"na_fila": len(fila["compras"]), "abertas_com_produto": fila["total"], "conferidas": 0,
                     "sem_resposta": 0, "fora_do_portal": 0, "chave_fora_do_padrao": 0, "gravadas": 0, "mudaram": [],
-                    "falhas": []}
+                    "falhas": [], "fora": [], "recusados": fila.get("recusados") or []}
+    recusas = recusa_do_portal.Recusas(_anotador(pedir, resumo))
     relidas: list[dict] = []
+
+    def como_estava(compra: dict) -> dict:
+        return {"fonte": compra["fonte"], "chave_origem": compra["chave_origem"], "situacao": compra.get("situacao"),
+                "cancelada": compra.get("cancelada") or 0}
+
     for compra in fila["compras"]:
         if portal.recusa is not None or not tem_tempo():
             break
         url = endereco_da_compra(compra["chave_origem"])
         if url is None:
             resumo["chave_fora_do_padrao"] += 1
+            relidas.append(como_estava(compra))
             continue
         codigo, corpo = portal.pedir(url)
-        if codigo == 404:
+        if codigo in FORA_DO_PORTAL:
+            recusas.leu()
             resumo["fora_do_portal"] += 1
+            resumo["fora"].append({"chave_origem": compra["chave_origem"], "codigo": codigo})
+            relidas.append(como_estava(compra))
             continue
         if codigo != 200 or not isinstance(corpo, dict) or corpo.get("situacaoCompraId") is None:
             resumo["sem_resposta"] += 1
             resumo["falhas"].append({"chave_origem": compra["chave_origem"], "codigo": codigo,
                                      "tentativas": portal.tentativas})
+            segue = recusas.recusou(compra["chave_origem"], portal.motivo(codigo, "a compra"), portal.do_robo)
+            if portal.recusa is not None and not segue:
+                break
+            portal.recusa = None
             continue
+        recusas.leu()
         resumo["conferidas"] += 1
         nome = str(corpo.get("situacaoCompraNome") or "").strip() or None
         cancelada = 1 if corpo.get("situacaoCompraId") in publicacao.SITUACOES_CANCELADAS else 0
@@ -295,6 +354,7 @@ def conferir_compras_abertas(pedir: Callable[[dict], dict], portal: Portal,
             resumo["mudaram"].append({"chave_origem": compra["chave_origem"], "de": compra.get("situacao"), "para": nome})
     if relidas:
         resumo["gravadas"] = pedir({"op": "compras_abertas.gravar_situacao", "situacoes": relidas})["atualizadas"]
+    resumo["foram_para_a_lista"], resumo["recusou_a_ultima"] = recusas.entraram_na_lista, recusas.recusou_o_anterior
     resumo["pedidos_ao_portal"] = portal.pedidos
     resumo["segundas_tentativas"] = portal.segundas_tentativas
     resumo["recusa_do_portal"] = portal.recusa
@@ -306,6 +366,13 @@ def _linhas(resultado: dict) -> tuple[int, int]:
     compras = resultado.get("compras_abertas") or {}
     return (rodada.soma(resultado, "conferidos") + rodada.soma(compras, "conferidas"),
             rodada.soma(resultado, "gravados") + rodada.soma(compras, "gravadas"))
+
+
+def _avisos(*resumos: dict) -> list[str]:
+    """O que a rodada tem a dizer a alguém: os itens que entraram na lista dos recusados e a marca que o banco não guardou."""
+    entraram = {chave: marca for resumo in resumos for chave, marca in (resumo.get("foram_para_a_lista") or {}).items()}
+    sem_marca = [f"o banco não guardou a recusa: {resumo['recusa_sem_marca']}" for resumo in resumos if resumo.get("recusa_sem_marca")]
+    return ([recusa_do_portal.aviso(entraram)] if entraram else []) + sem_marca
 
 
 @rodada.registrada("carga-mapa-conferencia-prorrogacao", _linhas)
@@ -386,14 +453,17 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         falha_das_compras = erro
         compras = {"erro": f"{type(erro).__name__}: {erro}"[:300]}
     portal = Portal()
-    portal.recusa = portal_das_compras.recusa  # o Portal que recusou as compras não recebe os pedidos da prorrogação
+    portal.recusa = portal_das_compras.recusa  # a recusa que parou as compras segura também os pedidos da prorrogação
     resultado = conferir(banco._pedir, portal, evento.agora_brasilia(), tem_tempo,  # noqa: SLF001
-                         limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto)
+                         limite=min(CONTRATOS_POR_RODADA, teto // PEDIDOS_POR_CONTRATO), teto_de_pedidos=teto,
+                         recusou_o_anterior=bool(compras.get("recusou_a_ultima")))
     print(json.dumps({"conferencia": "prorrogacao", "teto_de_pedidos": teto, **resultado, "compras_abertas": compras,
                       "duvidas_da_classificacao": duvidas_do_dia, "orgaos_com_potencial": orgaos_do_dia},
                      ensure_ascii=False), flush=True)
-    for falha in (falha_das_compras, falha_das_duvidas, falha_dos_orgaos):
-        if falha is not None:
-            raise rodada.com_contagens(falha, {**resultado, "compras_abertas": compras})
+    falhas = [falha for falha in (falha_das_compras, falha_das_duvidas, falha_dos_orgaos) if falha is not None]
+    falhas += [RuntimeError(texto) for texto in _avisos(compras, resultado)]
+    if falhas:
+        falha = falhas[0] if len(falhas) == 1 else RuntimeError(" | ".join(f"{type(erro).__name__}: {erro}" for erro in falhas))
+        raise rodada.com_contagens(falha, {**resultado, "compras_abertas": compras})
     return {**resultado, "compras_abertas": compras, "duvidas_da_classificacao": duvidas_do_dia,
             "orgaos_com_potencial": orgaos_do_dia}

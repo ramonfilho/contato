@@ -42,6 +42,9 @@ O que acontece, nesta ordem:
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
    da função de São Paulo, falha de rede ou falta de tempo) sai no aviso com o número e o motivo, e nada dela é gravado. O número
    dela fica no lido_ate.json, e ela é pedida de novo toda noite, mesmo fora da janela e sem limite de noites, até ser lida.
+   A busca e a edição que o diário recusa e a página de norma que o portal recusa ganham a marca da regra comum (25/12/2026,
+   carga_mapa/recusa_do_portal.py), que fica no banco (contato/recusas_no_banco.py). Na noite seguinte o item recusado é o último, e na segunda
+   recusa ele vai para a lista visível, sai no aviso uma vez, e os outros são lidos. Antes disso toda noite parava no mesmo item.
 4- o estado volta ao S3. A parte cuja gravação no banco falhou volta ao que era antes, para a próxima noite tentar de novo.
 Saída: o relatório (dict) com decretos, decisoes, aviso (lista de textos), nota (o que não pede alarme) e segundos. Nenhuma senha ou chave entra nele.
 Robô honesto: os leitores de cada portal fazem uma requisição por vez, com 3 s entre elas, TLS ligado, e param na primeira recusa.
@@ -60,11 +63,12 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from carga_mapa import recusa_do_portal
 from contato import classificador_das_decisoes as classificador
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import normas_atualizacao as na
-from contato import normas_corte, repasse_do_diario, valores_da_lei
+from contato import normas_corte, recusas_no_banco, repasse_do_diario, valores_da_lei
 
 CHAVE_LIGADA = "ATUALIZACAO_DAS_FONTES_LIGADA"
 CHAVE_BALDE = "ATUALIZACAO_BALDE"
@@ -256,13 +260,16 @@ def atualiza_decretos(pedir: Pedir, raiz: Path, hoje: dt.date, *, botao: bool, c
     vez, motivo = decretos_na_vez(raiz, hoje, botao)
     if not vez:
         return {"rodou": False, "motivo": motivo, "aviso": []}
-    rel = na.varrer(raiz, cliente, hoje=hoje.isoformat(), gravar=True, aviso_de_norma_de_fora=aviso_de_norma_de_fora)
+    rel = na.varrer(raiz, cliente, hoje=hoje.isoformat(), gravar=True, aviso_de_norma_de_fora=aviso_de_norma_de_fora,
+                    recusas=recusas_no_banco.NoBanco(pedir, recusas_no_banco.NORMAS),
+                    recusas_da_camara=recusas_no_banco.NoBanco(pedir, recusas_no_banco.NORMAS_FEDERAIS))
     tocadas = rel["registros"]["normas_tocadas"]
     curto = {"rodou": True, "motivo": motivo, "lista": rel["lista"], "relidos": rel["relidos"], "pedidos": rel["pedidos"],
              "mudados": [x["arquivo"] for x in rel["mudados"]], "baixados": rel["baixados"], "sem_link": rel["sem_link"],
              "decretos_de_compras_novos": [f"decreto {x['numero']}/{x['ano']}" for x in rel["decretos_de_compras_novos"]],
              "candidatas": len(rel["candidatas"]), "pedem_login": len(rel["pedem_login"]), "falhas": rel["falhas"][:5],
-             "bloqueio": rel["bloqueio"], "bloqueio_da_camara": rel["bloqueio_da_camara"], "registros": rel["registros"],
+             "bloqueio": rel["bloqueio"], "bloqueio_da_camara": rel["bloqueio_da_camara"], "entraram_na_lista": rel["entraram_na_lista"],
+             "registros": rel["registros"],
              "citadas_fora_da_base": len(rel["citadas_fora_da_base"]),
              "decretos_de_contagem_fora_da_base": sum(1 for c in rel["citadas_fora_da_base"] if c["decreto_de_contagem"]),
              "normas_de_fora_novas": rel["normas_de_fora_novas"], "aviso": list(rel["aviso"]), "gravacao": None}
@@ -348,12 +355,15 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     trabalho = pasta / PASTA_DO_DIARIO
     trabalho.mkdir(parents=True, exist_ok=True)
     leituras = da.le_jsonl(pasta / LEITURAS_DO_TCE_MG) if (pasta / LEITURAS_DO_TCE_MG).exists() else []
+    recusas = recusas_no_banco.NoBanco(pedir, recusas_no_banco.DIARIO)
+    da_recusa = nota if recusa_do_diario_sem_alarme else aviso
     try:
         t = da.atualiza_tce_mg(cliente, guardadas, leituras, trabalho, hoje, limite_s=limite_s, so_novas=True,
                                lido_ate=lido.get("tce_mg", ""),
-                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()})
+                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()}, recusas=recusas)
         rel["tce_mg"] = {k: t.get(k) for k in ("janela", "edicoes_achadas", "linhas_da_janela", "novas", "iguais", "republicadas",
                                                  "bloqueio")}
+        rel["tce_mg"]["buscas_que_faltaram"] = t["busca"]["buscas_que_faltaram"]
         rel["tce_mg"]["edicoes_lidas"] = len(list((trabalho / "txt").glob("*.txt"))) if (trabalho / "txt").exists() else 0
         novas += t.get("novas_inteiras", [])
         if "sem_leitura" in t:        # a recusa já na busca não chega aqui, e a lista das noites anteriores fica como está
@@ -362,13 +372,18 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
             lido = {k: v for k, v in lido.items() if k != EDICOES_QUE_FALTARAM}
             if faltam:
                 lido[EDICOES_QUE_FALTARAM] = {str(e): data for e, data in faltam.items()}
-                if not t.get("bloqueio"):
-                    aviso.append(_aviso_das_edicoes_sem_leitura(faltam, t["textos"]))
+            if recusas.entraram_na_lista:
+                da_recusa.append("diário do TCE-MG: " + recusa_do_portal.aviso(recusas.entraram_na_lista))
+            descansam = [str(e) for e in faltam if recusas.descansa(str(e)) and str(e) not in recusas.entraram_na_lista]
+            pedidas = {e: data for e, data in faltam.items() if not recusas.descansa(str(e))}
+            if not t.get("bloqueio"):
+                if pedidas:
+                    aviso.append(_aviso_das_edicoes_sem_leitura(pedidas, t["textos"]))
+                if descansam:
+                    nota.append(f"edições do diário do TCE-MG que esperam a vez, porque ele as recusou: {', '.join(descansam)}")
         if t.get("bloqueio"):
-            if recusa_do_diario_sem_alarme:
-                nota.append(f"diário do TCE-MG recusou: {t['bloqueio']} (sem alarme, pela chave {CHAVE_DIARIO_SEM_ALARME})")
-            else:
-                aviso.append(f"diário do TCE-MG parou: {t['bloqueio']}")
+            da_recusa.append(f"diário do TCE-MG recusou: {t['bloqueio']} (sem alarme, pela chave {CHAVE_DIARIO_SEM_ALARME})" if recusa_do_diario_sem_alarme
+                             else f"diário do TCE-MG parou: {t['bloqueio']}")
             if sonda is not None:
                 rel["tce_mg"]["outros_enderecos"] = enderecos = _sonda_sem_erro(sonda)
                 nota.append("outros endereços do TCE-MG pela nuvem: " + ", ".join(_resumo_do_endereco(e) for e in enderecos))
@@ -398,7 +413,8 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco. O dia anda mesmo com edição faltando,
     # porque ela tem o próprio lugar na lista das que faltaram
     if rel["tce_mg"] and "erro" not in rel["tce_mg"]:
-        if not rel["tce_mg"].get("bloqueio"):
+        # a busca que não veio segura o dia lido: só ela sabe das edições que as outras não acham
+        if not rel["tce_mg"].get("bloqueio") and not rel["tce_mg"]["buscas_que_faltaram"]:
             lido["tce_mg"] = hoje.isoformat()
         if lido:
             _grava_json(pasta / ARQUIVO_DO_LIDO_ATE, lido)

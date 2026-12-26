@@ -18,6 +18,7 @@ from test_compras_leitor import CLIENTE, SEM_LIMITE
 from contato import compras_da_copia, compras_leitor, db, orgaos_do_cliente
 from contato import pagamentos_do_municipio as pm
 from contato.lambdas import EventoInvalido, compras_banco
+from tests.test_recusas_no_banco import passam_os_dias
 
 CSV = (Path(__file__).parent / "fixtures" / "pagamentos_2025-01.csv.txt").read_text(encoding="utf-8")
 HOJE = dt.date(2026, 12, 18)
@@ -329,6 +330,50 @@ def test_a_recusa_nao_e_tentada_de_novo_nem_pede_o_mes_seguinte(pedir):
     assert p.pedidos == [(2026, 11)] and p.pausas == [] and len(r["pendentes"]) == 1
 
 
+def test_o_mes_recusado_em_tres_dias_nao_deixa_o_outro_sem_leitura(con, pedir):
+    """25/12/2026: a leitura começava sempre pelo mês anterior, parava na recusa dele, e o mês corrente só era lido na virada do mês."""
+    def dia(dias: float = 1, **quedas) -> tuple[dict, list]:
+        passam_os_dias(con, dias)
+        p = PortalQueCai({(2026, 11): 99} if quedas.get("recusa", True) else {}, erro=pm.PortalRecusou)
+        return _rodar(p, pedir), p.pedidos
+
+    r, pedidos = dia()
+    assert pedidos == [(2026, 11)] and "os meses seguintes nao foram pedidos" in r["recusa"]
+    r, pedidos = dia()
+    assert pedidos == [(2026, 12), (2026, 11)] and [m["mes"] for m in r["meses"]] == ["2026-12"] and "o mes foi para a lista dos recusados" in r["recusa"]
+    assert [(i["fila"], i["chave_do_item"]) for i in pedir("recusas_do_portal.lista", {})["itens"]] == [("pagamentos_do_municipio", "2026-11")]
+    r, pedidos = dia()
+    assert pedidos == [(2026, 12)] and r["completo"] and r["descansam"] == ["2026-11"]                     # na lista, ele descansa sem alarme
+    r, pedidos = dia(dias=7, recusa=False)
+    assert pedidos == [(2026, 12), (2026, 11)] and r["completo"] and r["descansam"] == [] and pedir("recusas_do_portal.lista", {})["total"] == 0
+
+
+def test_com_os_dois_meses_recusados_um_pedido_por_dia_mostra_se_o_portal_voltou(con, pedir):
+    """Com a fila inteira descansando, a rodada não fica muda: ela pede um mês, e o alarme toca todo dia até o portal voltar."""
+    for _ in range(8):
+        passam_os_dias(con)
+        p = PortalQueCai({(2026, 11): 99, (2026, 12): 99}, erro=pm.PortalRecusou)
+        assert _rodar(p, pedir)["recusa"] and 1 <= len(p.pedidos) <= 2
+    passam_os_dias(con)
+    r = _rodar(PortalQueCai({}), pedir)
+    assert r["meses"] and r["recusa"] is None
+
+
+def test_a_leitura_do_passado_nao_le_nem_deixa_marca_de_recusa(con, pedir):
+    for _ in range(2):
+        p = PortalQueCai({(2026, 11): 99}, erro=pm.PortalRecusou)
+        assert "nao foram pedidos" in _rodar(p, pedir, desde="2026-11")["recusa"] and p.pedidos == [(2026, 11)]
+        passam_os_dias(con)
+    assert pedir("recusas_do_portal.ler", {"fila": "pagamentos_do_municipio"})["marcas"] == {}
+
+
+def test_o_mes_que_nao_se_le_nao_esconde_o_seguinte(pedir):
+    p = PortalQueCai({})
+    p.ler_mes = lambda ano, mes: "outra coluna\nx\n" if mes == 11 else csv_do(CSV, f"{mes:02d}/{ano}")
+    r = _rodar(p, pedir)
+    assert [m["mes"] for m in r["meses"]] == ["2026-12"] and r["com_alarme"] == ["2026-11"] and "faltam as colunas" in r["recusa"]
+
+
 def test_sem_tempo_para_a_espera_o_mes_fica_pendente_sem_dormir(pedir):
     p = PortalQueCai({(2026, 11): 99})
     r = _rodar(p, pedir, prazo=compras_leitor.Prazo(90))  # cabe um mês, não cabe a espera de 60 s mais outro mês
@@ -341,7 +386,7 @@ def test_so_o_erro_do_servidor_conta_como_portal_fora_do_ar(codigo, classe):
     p._opener.open = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("u", codigo, "x", {}, None))  # type: ignore[method-assign]
     with pytest.raises(pm.PortalRecusou) as erro:
         p.ler_mes(2025, 1)
-    assert isinstance(erro.value, pm.PortalForaDoAr) is classe
+    assert isinstance(erro.value, pm.PortalForaDoAr) is classe and erro.value.do_robo is (codigo == 429)
 
 
 def test_a_lambda_termina_com_erro_quando_a_rodada_diaria_fica_pela_metade(monkeypatch, capsys):
@@ -355,6 +400,123 @@ def test_a_lambda_termina_com_erro_quando_a_rodada_diaria_fica_pela_metade(monke
     assert "o que faltou: 2026-11" in capsys.readouterr().err
     assert lambda_leitor.handler({"op": "pagamentos.ler", "desde": "2025-01"})["ok"]  # a leitura do passado continua na chamada seguinte
     assert lambda_leitor.handler({"op": "plano.ler"})["ok"]
+
+
+
+# ---------- a rodada que tenta de novo no mesmo dia (26/12/2026) ----------
+
+@pytest.fixture
+def dia_dos_pagamentos(con, pedir, monkeypatch):
+    """O dia inteiro pela função de verdade, com o registro de rodada numa lista. rodada(hora, quedas) devolve a resposta e os meses que ela pediu ao portal."""
+    from carga_mapa import rodada as registro
+    from contato.lambdas import compras_leitor as funcao
+
+    linhas: dict[str, dict] = {}
+    agora = [dt.datetime(2026, 12, 18, 5, tzinfo=db.FUSO)]
+
+    def captacao(pedido: dict):
+        if pedido["op"] == registro.OP_ABRIR:
+            linhas[pedido["run_id"]] = {"programa": pedido["programa"], "estado": "rodando", "inicio": agora[0].isoformat(timespec="seconds")}
+        elif pedido["op"] == registro.OP_FECHAR:
+            linhas[pedido["run_id"]].update(estado=pedido["estado"], erro=pedido["erro"])
+        else:
+            assert pedido["op"] == "consulta.ler" and f"job = '{funcao.PAGAMENTOS_DO_DIA}' AND estado = 'ok' AND inicio >= '{agora[0]:%Y-%m-%d}'" in pedido["sql"]
+            return {"linhas": [[min((l["inicio"] for l in linhas.values() if (l["programa"], l["estado"]) == (funcao.PAGAMENTOS_DO_DIA, "ok")
+                                     and l["inicio"] >= f"{agora[0]:%Y-%m-%d}"), default=None)]]}
+
+    portais: list = []
+    monkeypatch.setattr(funcao, "registro_na_captacao", lambda: captacao)
+    monkeypatch.setattr(funcao, "_agora", lambda: agora[0])
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda nome, api=None: pedir)
+    monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente, pedir: cliente)
+    monkeypatch.setattr(pm, "Portal", lambda *a, **k: portais[-1])
+    entrada = registro.registrada(funcao._programa, funcao._linhas, lambda: captacao)(funcao.handler.__wrapped__)
+
+    def rodada(hora: int, quedas: dict, erro=pm.PortalForaDoAr, **evento):
+        agora[0] = agora[0].replace(hour=hora)
+        portais.append(PortalQueCai(quedas, erro=erro))
+        return entrada({"op": "pagamentos.ler", "hoje": "2026-12-18", **({} if "desde" in evento else {"tenta_ate": 11}), **evento}), portais[-1].pedidos
+    rodada.linhas = linhas
+    return rodada
+
+
+FORA = {(2026, 11): 99, (2026, 12): 99}
+
+
+def test_a_queda_das_5_e_lida_as_7_sem_alarme_e_as_seguintes_nao_pedem_nada(dia_dos_pagamentos):
+    """As três quedas de 24 a 26/12/2026: o portal respondeu 500 às 05:00 e voltou de manhã, e a rodada seguinte era só a do outro dia."""
+    r, pedidos = dia_dos_pagamentos(5, dict(FORA))
+    assert r["ok"] and r["resultado"]["completo"] is False and len(pedidos) == 2 * pm.TENTATIVAS      # sem erro na função: o alarme não toca
+    (linha,) = dia_dos_pagamentos.linhas.values()
+    assert linha["estado"] == "falhou" and "504" in linha["erro"]                                      # e a linha da rodada diz o que houve
+    r, pedidos = dia_dos_pagamentos(7, {})
+    assert r["resultado"]["completo"] and [m["mes"] for m in r["resultado"]["meses"]] == ["2026-11", "2026-12"]
+    for hora in (9, 11):
+        r, pedidos = dia_dos_pagamentos(hora, dict(FORA))
+        assert pedidos == [] and r["resultado"]["ja_lidos_hoje_em"].startswith("2026-12-18T07:00") and r["resultado"]["completo"]
+
+
+def test_o_portal_fora_ate_as_11_levanta_o_erro_na_ultima(dia_dos_pagamentos):
+    for hora in (5, 7, 9):
+        assert dia_dos_pagamentos(hora, dict(FORA))[0]["resultado"]["completo"] is False
+    with pytest.raises(RuntimeError, match="ficou pela metade.*504"):
+        dia_dos_pagamentos(11, dict(FORA))
+    assert [l["estado"] for l in dia_dos_pagamentos.linhas.values()] == ["falhou"] * 4
+
+
+def test_o_mes_que_entra_na_lista_dos_recusados_avisa_na_hora_e_o_disparo_a_mao_sempre_le(con, dia_dos_pagamentos):
+    dia_dos_pagamentos(5, {(2026, 11): 1}, erro=pm.PortalRecusou)      # a primeira recusa espera a rodada das 7, como manda a regra comum
+    passam_os_dias(con)
+    with pytest.raises(RuntimeError, match="2026-11: .*foi para a lista dos recusados"):
+        dia_dos_pagamentos(5, {(2026, 11): 1}, erro=pm.PortalRecusou)
+    assert dia_dos_pagamentos(7, {})[1] == [(2026, 12)]                # na lista, novembro descansa
+    assert dia_dos_pagamentos(9, {}, tenta_ate=None)[1] == [(2026, 12)]      # sem tenta_ate ela lê, mesmo com o dia já lido
+
+
+def test_a_leitura_do_passado_nao_passa_pela_do_dia(dia_dos_pagamentos):
+    assert dia_dos_pagamentos(6, {}, desde="2026-12")[0]["resultado"]["completo"]
+    assert [l["programa"] for l in dia_dos_pagamentos.linhas.values()] == ["carga-mapa-compras-leitor pagamentos.ler desde"]
+    assert dia_dos_pagamentos(7, {})[1] == [(2026, 11), (2026, 12)]
+
+
+def test_sem_o_registro_de_rodada_ela_le(dia_dos_pagamentos, monkeypatch, capsys):
+    from contato.lambdas import compras_leitor as funcao
+
+    def fora():
+        raise RuntimeError("a captacao nao respondeu")
+
+    monkeypatch.setattr(funcao, "registro_na_captacao", fora)
+    assert len(dia_dos_pagamentos(7, {})[1]) == 2 and "nao deu para saber" in capsys.readouterr().err
+
+
+
+def test_a_pergunta_ao_registro_roda_na_funcao_de_verdade_da_captacao(novo_banco_url, monkeypatch):
+    """A consulta.ler de verdade, sobre o registro de rodada: só a rodada do dia, completa e de hoje, conta."""
+    from contato import registro
+    from contato.lambdas import banco, compras_leitor as funcao
+
+    con = db.conectar("venda", novo_banco_url())
+    try:
+        monkeypatch.setattr(funcao, "registro_na_captacao", lambda: lambda pedido: banco.executar(con, pedido["op"], {"sql": pedido["sql"]}))
+        for n, (programa, estado) in enumerate(((funcao.PAGAMENTOS_DO_DIA, "falhou"), (f"{funcao.PAGAMENTOS_DO_DIA} desde", "ok"), ("vazio", "ok"))):
+            registro.abrir_rodada(con, programa if programa != "vazio" else "carga-mapa-compras-copia", f"{n:032x}")
+            registro.fechar_rodada(con, run_id=f"{n:032x}", estado=estado)
+        assert funcao._pagamentos_ja_lidos_hoje() is None
+        registro.abrir_rodada(con, funcao.PAGAMENTOS_DO_DIA, "a" * 32)
+        assert funcao._pagamentos_ja_lidos_hoje() is None       # a que ainda roda não conta
+        registro.fechar_rodada(con, run_id="a" * 32, estado="ok")
+        assert funcao._pagamentos_ja_lidos_hoje().startswith(f"{dt.datetime.now(db.FUSO):%Y-%m-%dT}")
+        with db.escrever(con):
+            con.execute("UPDATE historico_de_execucao_dos_programas_com_custo_e_erro SET inicio = %s", (f"{dt.datetime.now(db.FUSO) - dt.timedelta(days=1):%Y-%m-%dT%H:%M:%S}-03:00",))
+        assert funcao._pagamentos_ja_lidos_hoje() is None       # a de ontem também não
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("ruim", [{"tenta_ate": 24}, {"tenta_ate": "11"}, {"tenta_ate": True}, {"tenta_ate": 11, "desde": "2026-11"}])
+def test_tenta_ate_fora_da_regra_e_recusado(ruim):
+    with pytest.raises(ValueError, match="tenta_ate"):
+        compras_leitor.rodar("pagamentos.ler", {"hoje": "2026-12-18", **ruim}, CLIENTE, lambda op, argumentos: {}, prazo=SEM_LIMITE)
 
 
 def test_o_que_o_banco_guardou_por_mes_sai_em_paginas_so_de_leitura(pedir):

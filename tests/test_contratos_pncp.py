@@ -326,6 +326,70 @@ def test_a_conta_e_a_da_leitura_e_o_contrato_a_mais_no_banco_nao_esconde_o_que_n
     assert _fora_do_banco(fonte, memoria) == [] and rodadas[1]["abaixo"] == []
 
 
+class FonteComDiaRuim(FonteFalsa):
+    """A FonteFalsa que devolve o código ruim em todo pedido de certos dias."""
+
+    def __init__(self, itens: list[dict], ruins: dict[str, int]) -> None:
+        super().__init__(itens)
+        self.ruins = ruins
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        dia = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["dataInicial"][0]
+        if dia in self.ruins:
+            self.urls.append(url)
+            return self.ruins[dia], b""
+        return super().__call__(url)
+
+    def dias(self) -> list[str]:
+        """Os dias pedidos desde a última pergunta, sem repetir os seguidos."""
+        dias = [urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["dataInicial"][0] for url in self.urls]
+        self.urls.clear()
+        return [dia for n, dia in enumerate(dias) if n == 0 or dias[n - 1] != dia]
+
+
+@pytest.mark.parametrize("codigo", [403, 500, 429])
+@pytest.mark.parametrize("ja_lido", [False, True])
+def test_o_dia_fechado_que_o_portal_recusa_sempre_nao_segura_os_mais_velhos_e_vai_para_o_alerta(tmp_path, codigo, ja_lido):
+    """Até 25/12/2026 toda rodada recomeçava pelo dia recusado, que é o mais novo, e os mais velhos nunca eram relidos."""
+    dias = ("2026-12-02", "2026-12-03", "2026-12-04")
+    cfg, memoria = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=60), leitor.BancoMemoria()
+    armazem, publicador = pecas(tmp_path)
+    for amanha in (0, 1):  # a última rodada é do dia seguinte, com um dia fechado a mais na janela
+        marcar_contratos_completos(memoria, AGORA + timedelta(days=amanha), *dias)
+    fonte = FonteComDiaRuim([contrato(10 * n + k, dia) for n, dia in enumerate(dias) for k in range(3)], {"20261204": codigo})
+    if ja_lido:  # o registro do dia já existe, abaixo do total
+        memoria.gravar_leituras([leitor.leitura_contratos("20261204", 3)])
+
+    def rodada(quando: datetime) -> dict:
+        return ler_contratos(cfg, fonte, armazem, publicador, quando, memoria)
+
+    primeira = rodada(AGORA)
+    assert fonte.dias() == ["20261204"] and primeira["publicacoes"] == 0 and f"HTTP {codigo}" in primeira["erro"]
+    segunda = rodada(AGORA + timedelta(minutes=15))
+    assert fonte.dias() == ["20261203", "20261202", "20261204"] and segunda["publicacoes"] == 6
+    for minutos in (30, 45, 60):  # na mesma queda ninguém é avisado
+        assert rodada(AGORA + timedelta(minutes=minutos))["alertas"] == []
+    seguinte = rodada(AGORA + timedelta(hours=21))
+    assert seguinte["alertas"] == seguinte["abaixo"] == ["2026-12-04"]
+    detalhe = json.loads(publicador.entradas[-1]["Detail"])
+    assert detalhe["quantos"] == 1 and detalhe["dias"].startswith("2026-12-04: o portal recusou 2 vezes, a última em ")
+    fonte.ruins = {}
+    volta = rodada(AGORA + timedelta(hours=22))
+    assert (volta["publicacoes"], volta["abaixo"], len(memoria.publicacoes)) == (3, [], 9)
+
+
+def test_dois_dias_recusados_nao_se_seguram_um_ao_outro(tmp_path):
+    dias = ("2026-12-02", "2026-12-03", "2026-12-04")
+    cfg, memoria = laco.Config(grava_publicacao=True, grava_contratos=True, paginas_contratos=60), leitor.BancoMemoria()
+    armazem, publicador = pecas(tmp_path)
+    marcar_contratos_completos(memoria, AGORA, *dias)
+    fonte, pedidos = FonteComDiaRuim([contrato(n, dia) for n, dia in enumerate(dias)], {"20261204": 403, "20261203": 500}), []
+    for n in range(5):
+        ler_contratos(cfg, fonte, armazem, publicador, AGORA + timedelta(minutes=15 * n), memoria)
+        pedidos.append(fonte.dias())
+    assert pedidos == [["20261204"], ["20261203"], ["20261202", "20261204", "20261203"], ["20261204", "20261203"], ["20261204", "20261203"]]
+
+
 def test_com_uf_na_configuracao_o_registro_fica_sem_o_total_e_o_dia_no_meio_continua_do_cursor(tmp_path):
     itens = [contrato(n) for n in range(1100)] + [contrato(n, unidadeOrgao=DE_SP) for n in range(1100, 1200)]
     armazem, publicador = pecas(tmp_path)

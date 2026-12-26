@@ -8,12 +8,12 @@
 # (compras_copia.tf) traz as compras que a captação já lê do Brasil inteiro, filtradas pelos órgãos da lista do cliente, e a
 # operação que as lia aqui saiu do código em 24/12/2026. Três relógios chamam esta função (a entrada de cada um é a mesma do
 # disparo simulado, no comentário de cada um):
-#   pagamentos todo dia às 05:00 de Brasília
+#   pagamentos todo dia às 05:00, 07:00, 09:00 e 11:00 de Brasília: a primeira rodada que lê tudo vale pelo dia, e as seguintes não pedem nada
 #   mensal   dia 1 de cada mês às 04:00: confere se o plano do ano corrente e o do ano seguinte mudaram
 #   anual    2 de janeiro às 04:30: lê o plano do ano novo, ninguém precisa lembrar
 # Os arquivos e o texto das compras novas não têm relógio aqui desde 20/12/2026 (item 0.1.15): o leitor único da noite, às 00:30
 # (compras_leitura_de_imagem.tf), lê tudo isso depois da cópia das compras (23:50) e depois faz a leitura de imagem.
-# Os pagamentos (05:00) e o plano usam a mesma trava do leitor e rodam depois dele.
+# Os pagamentos (05:00 em diante) e o plano usam a mesma trava do leitor e rodam depois dele.
 # Os três relógios usam o papel compras_relogio de compras_funcoes.tf, que ganhou esta função na lista da política (o mesmo
 # nome de política, só o Resource mudou).
 
@@ -22,9 +22,9 @@ locals {
 }
 
 variable "horario_leitor_pagamentos" {
-  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois das compras (22:30 e 23:15) e do leitor único das 00:30 para as duas leituras não disputarem a trava do leitor."
+  description = "O relógio diário da leitura dos pagamentos da prefeitura por credor (portal Contas Públicas, que atualiza todo dia), na hora de Brasília. Fica depois das compras (22:30 e 23:15) e do leitor único das 00:30 para as duas leituras não disputarem a trava do leitor. São quatro horas porque o portal cai de madrugada (26/12/2026), e a última fica antes da conferência dos agendados das 12:10. Mudou a última, muda o tenta_ate do relógio."
   type        = string
-  default     = "cron(0 5 * * ? *)"
+  default     = "cron(0 5,7,9,11 * * ? *)"
 }
 
 variable "horario_leitor_plano_mensal" {
@@ -110,12 +110,12 @@ resource "aws_lambda_function" "compras_leitor" {
 # A AWS não repete a função do leitor (24/12/2026, itens 0.1.14 e 0.1.18). Na rodada das 05:00 de 24/12/2026 o portal dos pagamentos respondeu
 # 500 nos dois meses, e a AWS rodou a mesma leitura mais duas vezes, até as 05:46. O limite vale para a função inteira, e nenhuma rotina dela
 # depende da repetição da AWS:
-# 1- pagamentos.ler tenta cada mês até 3 vezes (contato/pagamentos_do_municipio.py), e a rodada do dia seguinte lê de novo o mês corrente
-#    e o anterior.
+# 1- pagamentos.ler tenta cada mês até 3 vezes, em uns 14 minutos (contato/pagamentos_do_municipio.py). Se o portal continuar fora, o relógio dela
+#    chama de novo às 7, às 9 e às 11 horas (26/12/2026). As três quedas de 24 a 26/12 passaram dos 14 minutos, e a de 24/12 acabou entre 05:46 e 06:08.
 # 2- plano.rotina repete o pedido ao portal federal que falhou por erro passageiro (carga_mapa/rodada.py), e os relógios dela rodam em 3
 #    dias seguidos. O dia seguinte lê o órgão que ficou sem plano conferido no mês, e o PDF das secretarias é lido nos 3 dias.
 # 3- plano.ler e plano.secretarias não têm relógio. Quem chama à mão recebe o erro e chama de novo.
-# O alarme de erro (alerta.tf) avisa na primeira falha.
+# O alarme de erro (alerta.tf) avisa na primeira falha, e nos pagamentos quando a rodada das 11 horas também falha.
 resource "aws_lambda_function_event_invoke_config" "compras_leitor_repeticao" {
   function_name          = aws_lambda_function.compras_leitor.function_name
   maximum_retry_attempts = 0
@@ -125,7 +125,7 @@ resource "aws_lambda_function_event_invoke_config" "compras_leitor_repeticao" {
 
 resource "aws_scheduler_schedule" "compras_leitor_pagamentos" {
   name                         = "${local.nome_compras_leitor}-pagamentos"
-  description                  = "Lê os pagamentos da prefeitura por credor no portal Contas Públicas todo dia e liga o credor público ao órgão. Disparo simulado: aws lambda invoke com {\"op\": \"pagamentos.ler\"}"
+  description                  = "Lê os pagamentos da prefeitura por credor no portal Contas Públicas todo dia, tenta de novo de 2 em 2 horas até as 11 e liga o credor público ao órgão. Disparo simulado: aws lambda invoke com {\"op\": \"pagamentos.ler\"}"
   schedule_expression          = var.horario_leitor_pagamentos
   schedule_expression_timezone = "America/Sao_Paulo"
   state                        = var.leitor_compras_ligado ? "ENABLED" : "DISABLED"
@@ -137,7 +137,7 @@ resource "aws_scheduler_schedule" "compras_leitor_pagamentos" {
   target {
     arn      = aws_lambda_function.compras_leitor.arn
     role_arn = aws_iam_role.compras_relogio.arn
-    input    = jsonencode({ op = "pagamentos.ler" })
+    input    = jsonencode({ op = "pagamentos.ler", tenta_ate = 11 })
 
     retry_policy {
       maximum_retry_attempts = 0
