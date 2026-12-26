@@ -12,7 +12,7 @@ O que acontece:
 - vistos: o que as consultas anteriores descobriram, por 30 dias (Decisão 203, 23/12/2026): se a compra tem o documento que o sistema abre.
   Cada guardar deixa uma linha na pasta editais_vistos/, sem o texto. É cópia do que o portal respondeu, e por isso não vai para banco: o
   mapa dos bancos (contato/bancos.toml) não tem tabela de compra de outro órgão no SISC, e o SISC não grava no banco da captação.
-  O "não tem" leva JEITO_DE_PROCURAR e só vale enquanto a procura for a mesma: até 24/12/2026 a leitura não via o termo de dentro do edital.
+  O "não tem" leva JEITO_DE_PROCURAR e só vale enquanto a procura for a mesma: até 24/12/2026 a leitura não via o termo de dentro do edital, e até 26/12/2026 parava nos escaneados.
 - anotar_falha, que_falharam e robo_recusado (25/12/2026): a compra que o sistema acabou de tentar abrir e não conseguiu, por VALIDADE_DA_FALHA_S. A página
   pede o preparo de novo a cada poucos segundos, e sem isto a compra que falha passava na frente das outras em toda volta. A recusa que fala do robô (pedidos
   demais ou página de verificação) vale para todas as compras.
@@ -40,7 +40,7 @@ DO_ROBO = FALHAS + "do_robo.json"
 VALIDADE_DA_FALHA_S = 120              # a página pergunta por até 150 s: nesse tempo o que falhou é pedido de novo uma vez, no máximo
 VISTOS = "editais_vistos/"
 VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
-JEITO_DE_PROCURAR = 2                  # sobe quando a procura do documento muda: o "não tem" de um jeito antigo não vale mais, e o "tem" continua valendo
+JEITO_DE_PROCURAR = 3                  # sobe quando a procura do documento muda: o "não tem" de um jeito antigo não vale mais, e o "tem" continua valendo
 ESPERA_DOS_VISTOS_S = 0.4              # a busca não espera mais que isto: o que não chegou conta como não sabido
 VALIDADE_DA_VEZ_S = 90   # o tempo máximo da função: depois disso quem pegou a vez não existe mais
 

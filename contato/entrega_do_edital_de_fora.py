@@ -35,7 +35,8 @@ Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", 
 
 edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu, "documento" (opcional, como acima) e "objeto" (opcional, o da compra).
 1- Pede ao portal a lista de arquivos da compra e abre os que podem trazer o documento, até MAXIMO_DE_ARQUIVOS (arquivos_a_abrir): o que o órgão marcou como
-   ele e, se não há ou se ele não está inteiro, o que costuma trazê-lo dentro. Desde 25/12/2026 o termo e o estudo que estão dentro do arquivo do edital, do aviso
+   ele e, se não há ou se ele não está inteiro, o que costuma trazê-lo dentro. O escaneado, de que não sai texto, não conta: ela tenta os outros do mesmo documento, porque
+   há órgão que publica o edital em Word e também em PDF escaneado (26/12/2026). Desde 25/12/2026 o termo e o estudo que estão dentro do arquivo do edital, do aviso
    ou de um ZIP também chegam. Antes só valia o publicado à parte, e na maioria das compras ele não existe. O robô é o de sempre: identificado, 3 s entre
    dois pedidos e parada na recusa.
 2- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro, também de um ZIP dentro de outro. Onde o documento começa e acaba quem
@@ -103,6 +104,7 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 45.0      # depois disso não se começa outra compra nesta volta. Cada uma leva uns 7 s. A página pede outra volta, e a vez de outra pessoa entra entre as duas
 FIM_DO_PEDIDO_S = 80.0            # a função para aos 90 s, e antes disso ela tem de guardar o que leu e soltar a vez
 ULTIMO_ARQUIVO_S = 20.0           # com menos do que isto até o fim do pedido, não se abre outro arquivo
+DEPOIS_DO_ESCANEADO_S = 8.0       # o mesmo, para o que vem depois de um arquivo sem texto: dois escaneados de 26 MB gastam mais da metade do tempo da compra, e o Word do mesmo edital abre em 2 s
 UMA_COMPRA_S = 40.0               # na preparação, o máximo de cada compra: a mais demorada de 231 levou 35,5 s, e a mediana é 6
 RESPOSTA_DO_PORTAL_S = 12.0       # quanto se espera o portal começar a responder: o pedido mais demorado de 1.357 levou 8,8 s inteiro. O leitor da noite espera 40
 PASSAGEIRAS = ("portal_recusou", "portal_falhou", "sem_tempo")   # não se guardam: a próxima tentativa pode dar certo
@@ -140,6 +142,8 @@ MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra
 MENOR_DOCUMENTO = 1500            # em letras. O arquivo menor que isto e sem as seções do documento é só o anúncio da compra, ou um PDF de imagem com a assinatura em texto (4 de 5, 25/12/2026)
 TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 149 de 152 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
+MAXIMO_DE_TENTATIVAS = 4          # contando os que não deram texto, que não gastam uma das vagas acima: o primeiro é assim em 10 de cada 100 compras (128 de 1.194, 26/12/2026)
+SEM_LEITURA = ("sem_texto", "grande_demais")
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
 SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_tempo", "sem_documento", "grande_demais", "sem_texto")
 # A modalidade no portal (codigoModalidadeContratacao) e o nome que a regra da forma usa
@@ -381,8 +385,21 @@ _DO_FIM_DA_COMPRA = re.compile(r"\b(?:atas?|homologac\w*|adjudicac\w*|ratificac\
                               r"propostas?|catalogos?|certid\w*|resultados?|vencedor\w*|julgamento|empenhos?|contratos?|despachos?|mapa|publicac\w*)\b")
 
 
+_EM_WORD, _EM_PDF = re.compile(r"\b(?:docx?|odt|rtf|word|editavel)\b"), re.compile(r"\bpdf\b")
+
+
+def _o_titulo(arquivo: dict[str, Any]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", partes.dobra(str(arquivo.get("titulo") or "")))
+
+
+def _depois_do_escaneado(arquivo: dict[str, Any]) -> int:
+    """O lugar dos outros arquivos quando um não deu texto: primeiro o que se diz em Word, depois o que não diz o formato (43 de cada 100 títulos) e por fim o PDF."""
+    titulo = _o_titulo(arquivo)
+    return 0 if _EM_WORD.search(titulo) else 2 if _EM_PDF.search(titulo) else 1
+
+
 def arquivos_a_abrir(lista: Any, documento: str) -> list[tuple[dict[str, Any], bool]]:
-    """Os arquivos ativos em que o documento pode estar, na ordem de abrir, até MAXIMO_DE_ARQUIVOS, e se o arquivo é o próprio documento pelo tipo que o
+    """Os arquivos ativos em que o documento pode estar, na ordem de abrir, e se o arquivo é o próprio documento pelo tipo que o
     órgão marcou no portal. Primeiro o que é o documento (documento_da_lista). Depois os que costumam trazê-lo dentro: o termo, para quem pede o estudo, o
     edital ou o aviso, e o resto do que o órgão publicou na abertura da compra. O que o título diz ser do fim da compra (ata, homologação, parecer) fica
     de fora. O contrato mora num registro só dele, e nada mais se abre atrás dele."""
@@ -392,16 +409,15 @@ def arquivos_a_abrir(lista: Any, documento: str) -> list[tuple[dict[str, Any], b
         ordem += [a for a in (documento_da_lista(lista, d) for d in {"estudo_tecnico": ("termo_de_referencia", EDITAL), "termo_de_referencia": (EDITAL,)}.get(documento, ())) if a]
         ativos = [a for a in lista if isinstance(a, dict) and a.get("statusAtivo", True) is not False and type(a.get("sequencialDocumento")) is int] \
             if isinstance(lista, list) else []
-        limpo = lambda a: re.sub(r"[^a-z0-9]+", " ", partes.dobra(str(a.get("titulo") or "")))  # noqa: E731
         # o edital não se procura no que não é edital nem aviso: em 25 compras sem um dos dois, abrir o resto não o achou nenhuma vez
         for tipo in (TIPO_EDITAL, TIPO_AVISO, *(() if documento == EDITAL else (TIPO_ATO, TIPO_OUTROS))):
-            ordem += sorted((a for a in ativos if a.get("tipoDocumentoId") == tipo and not _DO_FIM_DA_COMPRA.search(limpo(a))),
+            ordem += sorted((a for a in ativos if a.get("tipoDocumentoId") == tipo and not _DO_FIM_DA_COMPRA.search(_o_titulo(a))),
                             key=lambda a: -a["sequencialDocumento"])
     e_o_documento = lambda a: a is proprio and (documento == EDITAL or a.get("tipoDocumentoId") in (DOCUMENTOS[documento], TIPO_PROJETO_BASICO))  # noqa: E731
     unicos: dict[int, dict[str, Any]] = {}
     for a in ordem:
         unicos.setdefault(a["sequencialDocumento"], a)
-    return [(a, e_o_documento(a)) for a in unicos.values()][:MAXIMO_DE_ARQUIVOS]
+    return [(a, e_o_documento(a)) for a in unicos.values()]
 
 
 def documento_de_dentro(texto: str, documento: str) -> str | None:
@@ -414,7 +430,7 @@ def documento_de_dentro(texto: str, documento: str) -> str | None:
 def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio: Callable[[], float],
                fim_do_pedido: float, objeto: str | None = None) -> tuple[str, dict[str, Any], str, dict[str, float]]:
     """(situação, documento, texto, tempos) do registro que mora no endereço base: a lista de arquivos e, um de cada vez, os que podem trazer o documento,
-    até um deles o entregar inteiro. Sem nenhum inteiro vale o primeiro que entregou alguma coisa. Sem nenhuma entrega, a situação é a do arquivo que era o
+    até um deles o entregar inteiro. São até MAXIMO_DE_ARQUIVOS lidos, e o que não deu texto não conta (_depois_do_escaneado). Sem nenhum inteiro vale o primeiro que entregou alguma coisa. Sem nenhuma entrega, a situação é a do arquivo que era o
     próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em que tudo tem de estar pronto, e o arquivo que ela não deixou abrir dá
     "sem_tempo", porque não se sabe se o documento está nele. `objeto` é o da compra, para barrar o documento de outra."""
     from contato import documentos_da_compra_leitor as leitor
@@ -441,8 +457,10 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
             return "sem_documento", {"motivo": "nao esta mais no portal"}, "", tempos
         if codigo not in (200, leitor.HTTP_SEM_CONTEUDO):
             return "portal_falhou", {"motivo": f"HTTP {codigo} na lista de arquivos"}, "", tempos
-        for arquivo, proprio in arquivos_a_abrir(json.loads(corpo) if codigo == 200 else [], qual):
-            if relogio() > fim_do_pedido - ULTIMO_ARQUIVO_S:
+        fila, lidos, tentados = arquivos_a_abrir(json.loads(corpo) if codigo == 200 else [], qual), 0, 0
+        while fila and lidos < MAXIMO_DE_ARQUIVOS and tentados < MAXIMO_DE_TENTATIVAS:
+            arquivo, proprio = fila.pop(0)
+            if relogio() > fim_do_pedido - (DEPOIS_DO_ESCANEADO_S if tentados > lidos else ULTIMO_ARQUIVO_S):
                 fim = fim if fim[0] == "entregue" else ("sem_tempo", documento, "")
                 break
             numero = arquivo["sequencialDocumento"]
@@ -456,6 +474,11 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
                 return situacao, documento, texto, tempos
             if fim[0] != "entregue" and (situacao == "entregue" or fim[0] == "sem_documento"):
                 fim = (situacao, documento, texto)
+            tentados += 1
+            if situacao in SEM_LEITURA:
+                fila.sort(key=lambda outro: _depois_do_escaneado(outro[0]))
+            else:
+                lidos += 1
     except leitor.FonteRecusou as erro:
         return "portal_recusou", {**documento, "motivo": para_o_log(erro)[:200], "recusa": DO_ROBO if codigo in (200, 429) else DA_COMPRA}, "", tempos
     except (urllib.error.URLError, TimeoutError, OSError) as erro:

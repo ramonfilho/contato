@@ -16,6 +16,7 @@ import pytest
 from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import nuvem
+from contato.documentos_da_compra_leitor import Ritmo
 from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
 
@@ -502,7 +503,7 @@ def test_o_documento_da_lista(documento, lista, numero):
     ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=6, titulo="Projeto")], [(2, True), (1, False)]),
     ("termo_de_referencia", [arquivo(1), arquivo(2, tipo=16, titulo="ANEXO I - TERMO DE REFERENCIA.pdf")], [(2, False), (1, False)]),      # só o título diz que é ele
     ("termo_de_referencia", [arquivo(1, tipo=1, titulo="Aviso de dispensa"), arquivo(2, tipo=20, titulo="Ato")], [(1, False), (2, False)]),
-    ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=4, titulo="TR"), arquivo(3, tipo=7, titulo="ETP")], [(3, True), (2, False)]),
+    ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=4, titulo="TR"), arquivo(3, tipo=7, titulo="ETP")], [(3, True), (2, False), (1, False)]),
     ("estudo_tecnico", [arquivo(1), arquivo(2, tipo=16, titulo="Anexos.zip")], [(1, False), (2, False)]),
     # o que é do fim da compra não se abre
     ("termo_de_referencia", [arquivo(1, tipo=16, titulo="Ata final.zip"), arquivo(2, tipo=16, titulo="HOMOLOGACAO"), arquivo(3, tipo=16, titulo="PARECER JURIDICO")], []),
@@ -510,7 +511,7 @@ def test_o_documento_da_lista(documento, lista, numero):
     ("contrato", [arquivo(1), arquivo(2, tipo=12, titulo="contrato")], [(2, True)]),
     ("termo_de_referencia", [arquivo(1, ativo=False), arquivo(2, tipo=4, ativo=False)], []), ("termo_de_referencia", None, [])])
 def test_os_arquivos_em_que_o_documento_pode_estar(documento, lista, abre):
-    assert [(a["sequencialDocumento"], proprio) for a, proprio in entrega.arquivos_a_abrir(lista, documento)] == abre and len(abre) <= entrega.MAXIMO_DE_ARQUIVOS
+    assert [(a["sequencialDocumento"], proprio) for a, proprio in entrega.arquivos_a_abrir(lista, documento)] == abre
 
 
 EDITAL_COM_TERMO = mentira.arquivo(mentira.edital(), mentira.termo(), mentira.minuta("ANEXO II – MINUTA DE CONTRATO"))
@@ -557,6 +558,37 @@ def test_quando_o_primeiro_arquivo_nao_traz_o_documento_abre_mais_um_e_para(monk
     assert r["situacao"] == "entregue" and r["documento"]["sequencial"] == 3 and len(portal.pedidos) == 1 + entrega.MAXIMO_DE_ARQUIVOS
     portal = Compra(monkeypatch, lista, dict.fromkeys((1, 2, 3), SO_O_EDITAL))
     assert entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)["situacao"] == "sem_documento" and len(portal.pedidos) == 3
+
+
+@pytest.mark.parametrize("titulos, abre", [
+    # 26/12/2026: dois PDFs escaneados na frente do Word do mesmo edital, e a função parava neles
+    (("Edital", "Edital assinado", "Edital com anexos"), [3, 2, 1]),
+    (("EDITAL.docx", "Edital assinado", "Edital.pdf"), [3, 1]),                    # o que se diz em Word vem antes
+    (("Edital assinado", "Edital.pdf", "Edital com anexos.pdf"), [3, 1]),          # e o que não diz o formato, antes do PDF
+    (("Edital editável", *("Edital.pdf",) * 5), [6, 1])])
+def test_o_arquivo_sem_texto_nao_gasta_a_vez_dos_outros(monkeypatch, titulos, abre):
+    lista = [arquivo(n, titulo=t) for n, t in enumerate(titulos, 1)]
+    portal = Compra(monkeypatch, lista, {**dict.fromkeys(range(1, 7), ""), 1: EDITAL_COM_TERMO})
+    r = entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)
+    assert (r["situacao"], r["documento"]["sequencial"]) == ("entregue", 1) and DO_TERMO in r["texto"]
+    assert [int(url.rsplit("/", 1)[1]) for url in portal.pedidos[1:]] == abre
+    # com todos escaneados, para depois de MAXIMO_DE_TENTATIVAS. O que tem texto e não é o documento gasta a vez, como antes
+    portal = Compra(monkeypatch, [arquivo(n) for n in range(1, 7)], dict.fromkeys(range(1, 7), ""))
+    assert entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)["situacao"] == "sem_texto" and len(portal.pedidos) == 1 + entrega.MAXIMO_DE_TENTATIVAS
+    portal = Compra(monkeypatch, [arquivo(n) for n in range(1, 7)], {**dict.fromkeys(range(1, 7), SO_O_EDITAL), 6: ""})
+    assert entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)["situacao"] == "sem_texto" and len(portal.pedidos) == 1 + 1 + entrega.MAXIMO_DE_ARQUIVOS
+
+
+@pytest.mark.parametrize("cada_um, situacao", [(9.0, "entregue"), (13.0, "sem_tempo")])
+def test_depois_de_dois_escaneados_o_word_ainda_cabe_no_tempo_da_compra(monkeypatch, cada_um, situacao):
+    agora = [0.0]
+    compra = Compra(monkeypatch, [arquivo(n) for n in (1, 2, 3)], {1: EDITAL_COM_TERMO, 2: "", 3: ""})
+
+    def demora(url, maximo):
+        agora[0] += cada_um if url.endswith(("/2", "/3")) else 0.5
+        return compra(url, maximo)
+    ritmo = Ritmo(lambda s: agora.__setitem__(0, agora[0] + s), lambda: agora[0])
+    assert entrega._do_portal("https://x", "termo_de_referencia", demora, ritmo, lambda: agora[0], entrega.UMA_COMPRA_S)[0] == situacao
 
 
 def test_o_documento_que_nao_esta_inteiro_nao_encerra_a_procura(monkeypatch):
