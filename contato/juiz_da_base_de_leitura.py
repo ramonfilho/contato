@@ -420,7 +420,7 @@ SISTEMA_DA_RELACAO = (
     "serviço com outro tema, para outro público ou em outro lugar.\n"
     "Diferente: só a área ou o público é o mesmo, ou nem isso.")
 VOTOS_DA_RELACAO = 3
-LETRAS_DO_PEDIDO_NA_RELACAO, LETRAS_DA_COMPRA_NA_RELACAO = 1000, 400
+LETRAS_DO_PEDIDO_NA_RELACAO, LETRAS_DA_COMPRA_NA_RELACAO = 600, 300      # com esses cortes as 3 respostas custam no máximo uns US$ 0,0004
 MAX_TOKENS_DA_RELACAO = 60       # três linhas de umas 4 palavras: a resposta que passa disso é cortada e não conta
 
 
