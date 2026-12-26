@@ -5,13 +5,13 @@
 - A causa era dupla:
   1. **Processador:** cada busca refazia as palavras de cada título (tirar o acento, seis trocas de plural, o dicionário e a semelhança) nas 3.809 linhas de contrato, compra e plano.
      Isso levava de 1,9 a 3 s em toda busca, mesmo sem achar nada.
-  2. **Disco:** para pôr em ordem os documentos achados, a busca abria a lista inteira de palavras de cada um. "Secretaria de Saúde" lia 12.061 páginas de 8 KB, e o banco só tem 90 MB
+  2. **Disco:** para pôr em ordem os documentos achados, a busca abria a lista inteira de palavras de cada um. "Secretaria de Saúde" lia 12.061 páginas de 8 KB e "contratação de empresa", 13.416, e o banco só tem 90 MB
      livres de memória. É por isso que a mesma busca levava ora 4,8, ora 10,7 s.
 - O conserto (migração 0052, `contato/busca_do_piloto.py`):
   - `item_do_plano_anual`, `secretaria_do_item_do_plano`, `contrato_do_cliente` e `compra_publicada_do_orgao` ganham `textos_da_busca` e `palavras_da_busca`, colunas que o banco
     refaz sozinho quando a linha muda. A busca só compara. O objeto parecido com o texto digitado errado sai de um índice de trigramas.
   - A tabela nova `palavras_do_documento_por_balde` guarda a lista de palavras de cada documento repartida em 128 pedaços, e a nota lê só os das palavras digitadas. Um gatilho a
-    mantém. A nota sai igual até a última casa. "Secretaria de Saúde" passa a ler umas 1.400 páginas.
+    mantém. A nota sai igual até a última casa. "Secretaria de Saúde" passa a ler umas 1.300 páginas.
   - O texto de cada um dos 25 documentos da tela é aberto uma vez. Antes o Postgres o abria até 5 vezes.
   - Os nomes do cadastro são normalizados uma vez por cópia da função (`normalizar`, em `contato/plano_pdf.py`). Antes eram 8.560 vezes por busca.
 - O número que fecha, escrito antes de medir: nenhuma acima de 3 s em 40 buscas, também com 3 pessoas ao mesmo tempo, com o banco de hoje e com o dobro das compras.
