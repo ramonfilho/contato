@@ -580,7 +580,7 @@ def test_o_arquivo_sem_texto_nao_gasta_a_vez_dos_outros(monkeypatch, titulos, ab
     assert entrega.texto(CHAVE, "termo_de_referencia", baixar=portal, dormir=lambda s: None)["situacao"] == "sem_texto" and len(portal.pedidos) == 1 + 1 + entrega.MAXIMO_DE_ARQUIVOS
 
 
-@pytest.mark.parametrize("cada_um, situacao", [(9.0, "entregue"), (13.0, "sem_tempo")])
+@pytest.mark.parametrize("cada_um, situacao", [(9.0, "entregue"), (13.0, "entregue"), (15.0, "sem_tempo")])      # com 13, o segundo acaba aos 33 s, como na nuvem
 def test_depois_de_dois_escaneados_o_word_ainda_cabe_no_tempo_da_compra(monkeypatch, cada_um, situacao):
     agora = [0.0]
     compra = Compra(monkeypatch, [arquivo(n) for n in (1, 2, 3)], {1: EDITAL_COM_TERMO, 2: "", 3: ""})

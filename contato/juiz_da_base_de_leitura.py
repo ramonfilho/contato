@@ -390,39 +390,40 @@ def julgar_por_maioria(objeto: str, candidatas: list[dict[str, Any]], chave: str
             "custo_usd": _custo_de_todos(votos)}
 
 
-# A relação de cada uma das 3 compras de Contagem com o pedido, para a etiqueta do cartão (26/12/2026). É uma pergunta à parte, feita depois que os cartões saíram:
-# a que escolhe a compra parecida (SISTEMA_COM_PARECIDA) segue igual, palavra por palavra, e as definições são as dela.
-SISTEMA_DA_RELACAO = (
-    "Você compara o pedido de compra de um servidor da prefeitura com compras que a prefeitura já fez, e diz o que cada uma é para o pedido. Responda só com uma linha "
-    "para cada compra, na ordem da lista: o número, dois pontos e uma palavra, igual, parecida ou diferente.\n"
-    "Igual: o assunto é o mesmo, ainda que com outras palavras, menos detalhes, outra quantidade ou outra forma de contratar.\n"
-    "Parecida: é outra coisa do mesmo tipo, e o documento dela serviria de ponto de partida, como um produto que cumpre a mesma função, ou o mesmo "
-    "serviço com outro tema, para outro público ou em outro lugar.\n"
-    "Diferente: só a área ou o público é o mesmo, ou nem isso.")
-VOTOS_DA_RELACAO = 3
-LETRAS_DO_PEDIDO_NA_RELACAO, LETRAS_DA_COMPRA_NA_RELACAO = 600, 300      # com esses cortes as 3 respostas custam no máximo uns US$ 0,0004
-MAX_TOKENS_DA_RELACAO = 60       # três linhas de umas 4 palavras: a resposta que passa disso é cortada e não conta
+# A relação de cada compra de Contagem da tela com o pedido, para a etiqueta do cartão (26/12/2026), perguntada depois que os cartões saíram. É a mesma pergunta que escolhe as 3
+# (SISTEMA_COM_PARECIDA), com uma compra por vez. Com duas na mesma pergunta a resposta seguia o lugar da compra na lista e acertava 39 de 62. Com uma acerta de 57 a 59, e o texto
+# cortado abaixo acerta o mesmo que o inteiro. O começo do termo de referência na pergunta não ajudou.
+LETRAS_DO_PEDIDO_NA_RELACAO, LETRAS_DA_COMPRA_NA_RELACAO = 300, 150
+RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
 
 
-def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *,
-             prazo_s: float | None = None) -> dict[str, Any]:
-    """{"relacao": {chave da compra: igual, parecida ou nenhuma}, "custo_usd", "ms"} das `compras` ({"chave", "objeto"}), pela maioria de VOTOS_DA_RELACAO respostas.
-    Sem maioria vale parecida, que é a do meio, e a compra que nenhuma resposta citou não aparece. Sem nenhuma resposta inteira, levanta ErroDoJuiz."""
-    numeradas = [{"numero": n, "chave_compra": c["chave"], "objeto": corta_sem_cpf(str(c["objeto"]), LETRAS_DA_COMPRA_NA_RELACAO)} for n, c in enumerate(compras, 1)]
-    pedido = {"model": MODELO, "max_tokens": MAX_TOKENS_DA_RELACAO, "system": SISTEMA_DA_RELACAO, "thinking": {"type": "disabled"},
-              "messages": [{"role": "user", "content": pergunta(corta_sem_cpf(objeto, LETRAS_DO_PEDIDO_NA_RELACAO), numeradas)}]}
+def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
+    """(igual, parecida, nenhuma ou None quando não se sabe, custo). Quando a primeira resposta diz parecida ela basta, porque a segunda não mudaria a etiqueta. Na igual e na sem
+    relação vem uma segunda, e só vale o que as duas dizem: na dúvida é parecida, porque o erro que importa é esconder uma compra que serve."""
+    candidata = [{"numero": 1, "chave_compra": compra["chave"], "objeto": corta_sem_cpf(str(compra["objeto"]), LETRAS_DA_COMPRA_NA_RELACAO)}]
+    ditas: list[str] = []
+    custo = 0.0
+    for _ in range(TENTATIVAS_DA_RELACAO):
+        if PARECIDA in ditas or len(ditas) == RESPOSTAS_DA_RELACAO or time.perf_counter() > ate:
+            break
+        try:
+            r = julgar(corta_sem_cpf(objeto, LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
+        except ErroDoJuiz:
+            continue
+        ditas.append(r["veredito"])
+        custo += r["custo_usd"]
+    if PARECIDA in ditas or len(set(ditas)) == 2:
+        return PARECIDA, custo
+    return (ditas[0] if len(ditas) == RESPOSTAS_DA_RELACAO else None), custo
 
-    def uma() -> dict[str, Any]:
-        dado = (chamada or chamar)(chave, pedido)
-        ditas = {int(n): qual.lower() for n, qual in re.findall(r"^\W*(\d{1,2})\W+(igual|parecida|diferente)\b", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)}
-        if not any(c["numero"] in ditas for c in numeradas):
-            raise ErroDoJuiz("a resposta veio fora do formato")
-        return {"ditas": ditas, "custo_usd": custo_em_dolar(dado.get("usage") or {})}
-    votos, _, ms = _votar(uma, numeradas, prazo_s, lambda votos: len(votos) >= VOTOS_DA_RELACAO, VOTOS_DA_RELACAO)
-    saida: dict[str, str] = {}
-    for c in numeradas:
-        citadas = Counter(v["ditas"][c["numero"]] for v in votos if c["numero"] in v["ditas"]).most_common(1)
-        if citadas:
-            qual = citadas[0][0] if citadas[0][1] * 2 > len(votos) else PARECIDA
-            saida[c["chave_compra"]] = NENHUMA if qual == "diferente" else qual
-    return {"relacao": saida, "custo_usd": _custo_de_todos(votos, VOTOS_DA_RELACAO), "ms": ms}
+
+def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, prazo_s: float) -> dict[str, Any]:
+    """{"relacao": {chave da compra: igual, parecida ou nenhuma}, "custo_usd", "ms"} das `compras` ({"chave", "objeto"}), cada uma na sua pergunta e todas ao mesmo tempo. A de que
+    não vieram as respostas não aparece, e depois de `prazo_s` nenhuma pergunta nova sai. Sem nenhuma relação, levanta ErroDoJuiz."""
+    inicio = time.perf_counter()
+    with ThreadPoolExecutor(max(1, len(compras))) as fila:
+        prontas = list(fila.map(lambda c: _relacao_de_uma(objeto, c, chave, chamada, inicio + prazo_s), compras))
+    saida = {c["chave"]: qual for c, (qual, _) in zip(compras, prontas, strict=True) if qual is not None}
+    if not saida:
+        raise ErroDoJuiz("nenhuma resposta sobre as compras de Contagem")
+    return {"relacao": saida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}

@@ -108,7 +108,8 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 45.0      # depois disso não se começa outra compra nesta volta. Cada uma leva uns 7 s. A página pede outra volta, e a vez de outra pessoa entra entre as duas
 FIM_DO_PEDIDO_S = 80.0            # a função para aos 90 s, e antes disso ela tem de guardar o que leu e soltar a vez
 ULTIMO_ARQUIVO_S = 20.0           # com menos do que isto até o fim do pedido, não se abre outro arquivo
-DEPOIS_DO_ESCANEADO_S = 8.0       # o mesmo, para o que vem depois de um arquivo sem texto: dois escaneados de 26 MB gastam mais da metade do tempo da compra, e o Word do mesmo edital abre em 2 s
+# o mesmo, para o que vem depois de um arquivo sem texto: na nuvem o portal entrega 1 MB por segundo, um escaneado de 26 MB acaba entre 31 e 33 s, e o Word do mesmo edital abre em 2 s
+DEPOIS_DO_ESCANEADO_S = 5.0
 UMA_COMPRA_S = 40.0               # na preparação, o máximo de cada compra: a mais demorada de 231 levou 35,5 s, e a mediana é 6
 RESPOSTA_DO_PORTAL_S = 12.0       # quanto se espera o portal começar a responder: o pedido mais demorado de 1.357 levou 8,8 s inteiro. O leitor da noite espera 40
 PASSAGEIRAS = ("portal_recusou", "portal_falhou", "sem_tempo")   # não se guardam: a próxima tentativa pode dar certo
