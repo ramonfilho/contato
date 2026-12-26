@@ -754,10 +754,11 @@ def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(com
     assert "Não encontramos uma compra igual em Contagem." in corpo and _etiquetas_de_contagem(corpo)[leite] == (["parecida"], "parecida")
     site.relacoes = {outras[0]: "igual", outras[1]: "nenhuma"}
     assert json.loads(pergunta(corpo)["body"]) == {outras[0]: "parecida", outras[1]: "nenhuma"}
-    # o modelo recusou todas: nada a perguntar
+    # o modelo recusou todas: o alto da página já diz isso, o cartão sai sem etiqueta e sem o lugar dela, e a relação fica só no atributo. Nada a perguntar
     site.juiz(None)
     corpo = site.abrir(consulta)["body"]
-    assert list(_etiquetas_de_contagem(corpo).values()) == [(["nenhuma"], "nenhuma")] * 3 and "data-relacoes" not in corpo
+    assert "Não encontramos compras parecidas em Contagem." in corpo and _etiquetas_de_contagem(corpo) == {} and "com o pedido" not in corpo
+    assert corpo.count('<li class="compra" data-relacao="nenhuma"') == 3 and "data-relacoes" not in corpo
     # com o modelo fora do ar na busca, pergunta-se das 3
     site.juiz("falha")
     corpo = site.abrir(consulta)["body"]

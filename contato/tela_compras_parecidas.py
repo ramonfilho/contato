@@ -56,7 +56,8 @@ O que acontece:
 12- A busca de fora procura também pelos nomes da coisa, que o modelo diz numa pergunta curta. Ela corre junto da busca de Contagem, e a página já chega com eles
    (_Pagina.nomes), para a busca de fora não esperar 1 segundo a mais (Decisão 238). Onde não houve busca de Contagem, como no Trocar, o tela.js pede os nomes assim que
    a página abre (acao=nomes), antes de a pessoa apertar o botão.
-13- Cada cartão de Contagem também diz se é a mesma coisa que o pedido, parecido ou sem relação (26/12/2026). O que a busca já disse vem com o cartão (_ja_ditas), e das outras o
+13- Cada cartão de Contagem também diz se é a mesma coisa que o pedido, parecido ou sem relação (26/12/2026), menos quando a busca disse que nenhuma de Contagem serve, porque o
+   alto da página já diz isso. O que a busca já disse vem com o cartão (_ja_ditas), e das outras o
    tela.js pergunta (acao=relacoes) quando a lista já está na tela e não há busca de fora no caminho. A pergunta que escolhe as 3 não muda. A etiqueta entra num lugar já guardado
    do cartão: nada anda, nada muda de seleção, nenhuma compra some, e sem resposta o cartão fica como sempre foi.
 Saída: a página, o pedaço dela com as 3 de Contagem, o pedaço com as 3 de outros órgãos ou, no acao=conferir, no acao=nomes e no acao=relacoes, um JSON.
@@ -641,7 +642,9 @@ def _etiquetas(c: dict[str, Any], tipo: str) -> str:
         return (f'<p class="documentos" data-documento="{_e(c["chave_compra"])}" data-tem="{"" if tem is None else "sim" if tem else "nao"}">'
                 f'{relacao}<span class="pilha">{_do_documento(tem, tipo, c.get("relacao"))}</span></p>')
     falta = "" if tipo in c["documentos"] else _etiqueta("warn", "info", f"Sem {TIPOS[tipo].lower()}")
-    return f'<p class="documentos">{falta}{"".join(_etiqueta("ok" if t == tipo else "mute", "check", n) for t, n in TIPOS.items() if t in c["documentos"])}{_da_relacao(c.get("relacao"))}</p>'
+    # quando a busca disse que nenhuma de Contagem serve, o alto da página já diz isso, e o cartão sai sem a etiqueta: 7 dos 10 erros dela vinham dessas páginas (26/12/2026)
+    da_relacao = "" if c.get("relacao") == "nenhuma" else _da_relacao(c.get("relacao"))
+    return f'<p class="documentos">{falta}{"".join(_etiqueta("ok" if t == tipo else "mute", "check", n) for t, n in TIPOS.items() if t in c["documentos"])}{da_relacao}</p>'
 
 
 def _aberta(c: dict[str, Any], tipo: str) -> str:
@@ -699,7 +702,8 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) 
 
 def _ja_ditas(lista: dict[str, Any]) -> dict[str, str]:
     """{chave: relação} do que a busca de Contagem já disse, para a etiqueta do cartão não se contradizer com o aviso do alto: a sugerida é a mesma coisa que o pedido, a primeira é
-    parecida quando o modelo só achou parecida, e nenhuma tem relação com ele quando o modelo recusou todas."""
+    parecida quando o modelo só achou parecida, e nenhuma tem relação com ele quando o modelo recusou todas. Aí o cartão sai sem a etiqueta, e a relação fica só no atributo, que a
+    frase de que nada serve lê (tela.js)."""
     chaves, disse = [c["chave_compra"] for c in lista["compras"]], lista["modelo_disse"]
     return dict.fromkeys(chaves, "nenhuma") if disse == "nenhuma" else dict.fromkeys(chaves[:1], "parecida") if disse == "parecida" else {k: "igual" for k in chaves if k == lista["sugerida"]}
 

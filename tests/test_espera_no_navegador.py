@@ -1023,6 +1023,22 @@ def test_a_etiqueta_de_contagem_chega_depois_dentro_do_cartao_e_nada_anda(pagina
     assert pagina.acoes.count("relacoes") == 1
 
 
+@pytest.mark.parametrize("serve", [False, True])
+def test_so_quando_nenhuma_de_contagem_serve_os_cartoes_dela_saem_sem_etiqueta(pagina, processo, compras, serve):  # noqa: F811
+    """26/12/2026: 7 dos 10 erros da etiqueta vinham das páginas em que a busca recusa todas, e o alto da página já diz isso. Nas outras ela fica, também a de sem relação."""
+    _contagem_com(pagina, compras, parecida=compras["leite"] if serve else None)
+    pagina.site.documentos = {A: False, B: False, C: False}
+    pagina.site.relacoes = dict.fromkeys(compras.values(), "nenhuma")
+    pagina.abrir(processo)
+    pagina.passar(4)
+    etiquetas = {k: [e for e in tags if "pedido" in e] for k, (_, tags) in _em_contagem(pagina).items()}
+    assert len(etiquetas) == 3 and etiquetas == {k: [] if not serve else ["Parecida com o pedido" if k == compras["leite"] else "Sem relação com o pedido"] for k in etiquetas}
+    assert pagina.acoes.count("relacoes") == int(serve)
+    # por dentro a relação continua no cartão, e a frase de que nada serve a lê
+    por_dentro = pagina.pg.evaluate("() => [...document.querySelectorAll('section:has(#h-perto) li.compra')].map(c => c.getAttribute('data-relacao'))")
+    assert por_dentro == ["parecida" if serve else "nenhuma", "nenhuma", "nenhuma"] and _sinal(pagina) == (SO_CONTAGEM if serve else NADA_SERVE)
+
+
 @pytest.mark.parametrize("como", ["no clique, já com a lista", "no Trocar"])
 def test_a_etiqueta_tambem_chega_na_pagina_que_ja_vem_com_a_lista(pagina, processo, compras, como):  # noqa: F811
     _contagem_com(pagina, compras, compras["leite"])

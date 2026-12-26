@@ -8,7 +8,8 @@
   conferência das outras nem da reserva. Até lá ela pergunta a cada 1,5 segundo, e o preparo dos documentos continua sendo pedido a cada 6. Depois de selecionar sozinha, a página só troca com
   o clique da pessoa, e não seleciona nada quando ela já escolheu, também em Contagem.
 - Cada cartão de Contagem ganhou a etiqueta que os de fora já tinham: a mesma coisa que o pedido, parecida ou sem relação. O que a busca já disse vem com o cartão. Das outras a página pergunta
-  depois (`acao=relacoes`), com a mesma pergunta que escolhe as 3 e uma compra por vez, e a resposta entra num lugar já guardado. Na dúvida a etiqueta diz parecida. A pergunta sai da função da tela, porque a dos outros órgãos tem uma cópia quente só, e a busca de fora precisa dela.
+  depois (`acao=relacoes`), com a mesma pergunta que escolhe as 3 e uma compra por vez, e a resposta entra num lugar já guardado. Na dúvida a etiqueta diz parecida.
+  Quando a busca disse que nenhuma de Contagem serve, os cartões saem sem etiqueta, porque o alto da página já diz isso. A pergunta sai da função da tela, porque a dos outros órgãos tem uma cópia quente só, e a busca de fora precisa dela.
 - Quando nenhuma compra serve de modelo, a página diz isso, com o botão Seguir sem modelo ao lado. Se uma de Contagem serve, a frase aponta para ela. "Que serve de modelo" só aparece na compra
   que é a mesma coisa que o pedido ou parecida, e com o documento.
 - Os pedidos ao portal nacional passam pela mesma conexão, com a mesma pausa de 3 segundos entre eles, e a compra que já se sabe sem o documento, até 30 dias, não é aberta de novo.
