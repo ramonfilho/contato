@@ -84,9 +84,9 @@ def test_sem_o_resumo_a_busca_responde_igual_pelo_catalogo_inteiro(con, falta):
 
 
 def test_entre_o_codigo_novo_e_a_migracao_o_item_aparece_e_o_pedido_diz_que_o_sistema_esta_sendo_atualizado(novo_banco_url, tmp_path):
-    """O banco na versão 53, com o código que grava a unidade: acha o item, e o pedido não grava pela metade nem perde a unidade sem dizer."""
+    """O banco sem a migração 0056, com o código que grava a unidade: acha o item, e o pedido não grava pela metade nem perde a unidade sem dizer."""
     for arquivo in compras_banco.PASTA.glob("*.sql"):
-        if int(arquivo.name[:4]) <= 53:
+        if int(arquivo.name[:4]) < 56:
             shutil.copy(arquivo, tmp_path / arquivo.name)
     conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=tmp_path)
     acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
