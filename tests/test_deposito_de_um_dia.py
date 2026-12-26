@@ -464,52 +464,10 @@ def test_quem_espera_a_vez_deixa_recado_e_a_reserva_cede(s3, deposito):
     assert deposito.pegar_a_vez("a") is True and deposito.pegar_a_vez("a") is False and deposito.outra_espera("a") is False and deposito.outra_espera("b") is True
 
 
-# ---------- a segunda procura no adiantar e na conferidas (26/12/2026) ----------
-
-PEDIDO = "material de limpeza para as escolas"
-
-
-def _segunda(*numeros, chamadas=None):
-    def segunda(pedido, nomes, comum, documento, forma, **mais):
-        if chamadas is not None:
-            chamadas.append((pedido, nomes, comum, set(mais["da_tela"])))
-        return {"achadas": [{"chave": f"18457226000181-1-{n:06d}/2026", "objeto": f"limpeza {n}", "relacao": "igual", "forma": None} for n in numeros], "custo_usd": 0.0007}
-    return segunda
-
+# ---------- a escolha decidida, na conferidas (26/12/2026) ----------
 
 def _conferidas(deposito, chaves=CHAVES, relacoes=("igual", "igual", "parecida"), **mais):
-    return entrega.conferidas(chaves, "edital", cartoes=[[c, r] for c, r in zip(chaves[:3], relacoes, strict=False)], pedido=PEDIDO, deposito=deposito, **mais)
-
-
-def test_a_segunda_procura_corre_quando_a_primeira_igual_nao_tem_e_abre_o_que_achou(deposito):
-    chamadas = []
-    portal = PortalPorCompra(20)
-    r = adiantar(deposito, portal, documento="edital", reserva=SETE[:1], iguais=[*CHAVES, SETE[0]], pedido=PEDIDO, nomes=["limpeza"], segunda=_segunda(20, 21, chamadas=chamadas))
-    assert r["situacao"] == "preparadas" and r["custo_do_modelo_usd"] == 0.0007 and chamadas == [(PEDIDO, ["limpeza"], None, {*CHAVES, SETE[0]})]
-    assert r["feitas"][f"18457226000181-1-{20:06d}/2026"] == "entregue" and list(r["feitas"])[3] == SETE[0]      # a igual da reserva vem antes das da segunda
-    c = _conferidas(deposito, [*CHAVES, SETE[0]])
-    assert c["escolha"] == {"decidida": True, "chave": None}
-    assert (c["segunda"]["situacao"], [a["chave"][17:23] for a in c["segunda"]["compras"]], c["segunda"]["abrindo"]) == ("pronta", ["000020"], 0)
-    # uma volta nova não procura de novo
-    adiantar(deposito, portal, documento="edital", pedido=PEDIDO, segunda=lambda *a, **k: pytest.fail("a segunda procura já foi feita"))
-
-
-def test_a_segunda_procura_nao_corre_quando_a_primeira_igual_tem_e_nao_segura_a_escolha(deposito, s3):
-    r = adiantar(deposito, PortalPorCompra(1, 2, 3), documento="edital", iguais=CHAVES[:2], pedido=PEDIDO, segunda=lambda *a, **k: pytest.fail("não precisava"))
-    assert "custo_do_modelo_usd" not in r and _conferidas(deposito)["segunda"] == {"situacao": "nao_correu", "compras": [], "abrindo": 0}
-    s3.guardados.clear()
-    adiantar(deposito, PortalPorCompra(), documento="edital", iguais=[], pedido=PEDIDO, segunda=_segunda())      # nenhuma da tela é igual: ela começa na hora
-    assert _conferidas(deposito, relacoes=("parecida",) * 3)["segunda"]["situacao"] == "pronta"
-
-
-def test_a_segunda_procura_que_falha_nao_derruba_o_adiantar_e_volta_na_proxima(deposito):
-    def quebra(*a, **k):
-        raise RuntimeError("fora do ar")
-    r = adiantar(deposito, PortalPorCompra(), documento="edital", iguais=[], pedido=PEDIDO, segunda=quebra)
-    assert r["situacao"] == "preparadas" and _conferidas(deposito)["segunda"] == {"situacao": "pronta", "compras": [], "abrindo": 0}
-    chamadas = []
-    adiantar(deposito, PortalPorCompra(), documento="edital", iguais=[], pedido=PEDIDO, segunda=_segunda(20, chamadas=chamadas))
-    assert len(chamadas) == 1
+    return entrega.conferidas(chaves, "edital", cartoes=[[c, r] for c, r in zip(chaves[:3], relacoes, strict=False)], deposito=deposito, **mais)
 
 
 def test_a_escolha_nao_espera_a_reserva_e_a_que_ja_se_sabe_sem_o_documento_nao_se_abre_de_novo(deposito, s3):

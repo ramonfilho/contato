@@ -206,7 +206,7 @@ def test_os_nomes_que_mais_respostas_deram_ficam(monkeypatch):
     um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"  # noqa: E731
     r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(um("robô de limpeza", "robô", "limpador", "limpeza de fachadas"), um("robô limpador", "robô", "limpador", "faxina"),
                                                                   um("robô de limpeza", "aspirador", "robô", "limpeza de fachadas")))
-    assert r["nomes"] == ["robô", "robô de limpeza", "limpador", "robô limpador", "aspirador"] and r["comum"] == "limpeza de fachadas"      # três vezes, depois duas, e no empate a que veio mais na frente
+    assert r["nomes"] == ["robô", "robô de limpeza", "limpador"] and r["comum"] == "limpeza de fachadas"      # três vezes, depois duas, e no empate a que veio mais na frente
     assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)
     assert juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, "EDITAL: robô", FORA))["nomes"] == ["robô"]      # a que falha não conta
     with pytest.raises(juiz.ErroDoJuiz, match="fora"):
@@ -671,18 +671,6 @@ def test_a_tela_so_le_o_parametro_da_chave_e_recebe_so_o_nome():
     assert tela.count('"ssm:') == 1
 
 
-def test_os_nomes_largos_dizem_o_tipo_do_que_se_contrata():
-    """26/12/2026: num pedido da medida todos os nomes eram do assunto, e nenhum dizia o serviço."""
-    pedidos = []
-
-    def chamada(chave, pedido):
-        pedidos.append(pedido)
-        return _resposta_do_modelo("TIPO: Palestra!\nMAIS LARGO: evento de capacitação\nOUTRO: palestra")
-    r = juiz.nomes_largos("palestra sobre dengue para 12.345.678-90", CHAVE_FALSA, chamada)
-    assert r["nomes"] == ["palestra", "evento de capacitação"] and r["custo_usd"] > 0
-    assert pedidos[0]["max_tokens"] == 120 and "12.345.678-90" not in str(pedidos[0]["messages"])
-
-
 def test_a_relacao_de_cada_compra_de_contagem_sai_pela_maioria_e_a_pergunta_da_busca_nao_muda():
     compras = [{"chave": "a", "objeto": "café"}, {"chave": "b", "objeto": "chá"}, {"chave": "c", "objeto": "obra"}]
     r = juiz.relacoes("café em pó", compras, CHAVE_FALSA, chamada=_vota("1: igual\n2: parecida\n3: diferente", "1: igual\n2: diferente\n3: diferente", "1: Igual\n2: igual"))
@@ -692,13 +680,3 @@ def test_a_relacao_de_cada_compra_de_contagem_sai_pela_maioria_e_a_pergunta_da_b
         juiz.relacoes("café", compras, CHAVE_FALSA, chamada=_vota("não sei", "não sei", "não sei"))
     # palavra por palavra a de antes: a etiqueta não muda a escolha
     assert hashlib.sha256(juiz.SISTEMA_COM_PARECIDA.encode()).hexdigest()[:16] == "858c428be279e217"
-
-
-def test_a_segunda_votacao_pede_so_tres_respostas():
-    chamadas = []
-
-    def chamada(chave, pedido):
-        chamadas.append(1)
-        return _resposta_do_modelo("O PEDIDO QUER: x\nIGUAIS: 1\nPARECIDAS: nenhuma")
-    r = juiz.julgar_todas_as_iguais("café", [{"numero": 1, "chave_compra": "a", "objeto": "café"}], CHAVE_FALSA, chamada, quantas=3, bastam=3)
-    assert r["iguais"] == [1] and len(chamadas) == 3

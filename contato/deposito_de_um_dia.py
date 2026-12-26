@@ -16,8 +16,6 @@ O que acontece:
 - anotar_falha, que_falharam e robo_recusado (25/12/2026): a compra que o sistema acabou de tentar abrir e não conseguiu, por VALIDADE_DA_FALHA_S. A página
   pede o preparo de novo a cada poucos segundos, e sem isto a compra que falha passava na frente das outras em toda volta. A recusa que fala do robô (pedidos
   demais ou página de verificação) vale para todas as compras.
-- guardar_a_segunda e ler_a_segunda (26/12/2026): o que a segunda procura de um pedido achou, na pasta textos_de_fora/segunda/, pela chave que quem chama faz do
-  texto do pedido. Fica 1 dia, como os textos, e assim a procura roda uma vez por pedido.
 - pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
   trás por queda vence em VALIDADE_DA_VEZ_S. Quem não a consegue deixa um recado, e quem está com ela pergunta por outra_espera antes de abrir as de reserva.
 """
@@ -39,7 +37,6 @@ VALIDADE_DO_RECADO_S = 15              # a página que espera pede de novo a cad
 VALIDADE_S = 24 * 3600
 FALHAS = PASTA + "falhas/"
 DO_ROBO = FALHAS + "do_robo.json"
-SEGUNDAS = PASTA + "segunda/"
 VALIDADE_DA_FALHA_S = 120              # a página pergunta por até 150 s: nesse tempo o que falhou é pedido de novo uma vez, no máximo
 VISTOS = "editais_vistos/"
 VALIDADE_DO_VISTO_S = 30 * 24 * 3600   # depois disso o órgão pode ter publicado o que faltava, e vale olhar de novo
@@ -112,24 +109,6 @@ class Deposito:
         prontos, _ = wait(pedidos, timeout=ESPERA_DOS_VISTOS_S)
         fila.shutdown(wait=False)
         return {pedidos[p]: p.result() for p in prontos if p.result() is not None}
-
-    def guardar_a_segunda(self, chave_do_pedido: str, dados: dict[str, Any]) -> None:
-        try:
-            self._s3.put_object(Bucket=self._balde, Key=f"{SEGUNDAS}{chave_do_pedido}.json", ContentType="application/json",
-                                Body=json.dumps({**dados, "jeito": JEITO_DE_PROCURAR}, ensure_ascii=False).encode("utf-8"))
-        except Exception as erro:  # noqa: BLE001 - sem o guardado, a próxima volta procura de novo
-            _aviso("nao guardei a segunda procura", erro)
-
-    def ler_a_segunda(self, chave_do_pedido: str) -> dict[str, Any] | None:
-        """O que está guardado, com "idade_s", ou None: a de mais de 1 dia, a de outro jeito de procurar e a que não existe."""
-        try:
-            objeto = self._s3.get_object(Bucket=self._balde, Key=f"{SEGUNDAS}{chave_do_pedido}.json")
-            guardado, idade = json.loads(objeto["Body"].read()), self._idade_s(objeto)
-            return {**guardado, "idade_s": idade} if idade < VALIDADE_S and guardado.get("jeito") == JEITO_DE_PROCURAR else None
-        except Exception as erro:  # noqa: BLE001 - sem saber, procura-se de novo
-            if _codigo(erro) not in ("NoSuchKey", "404"):
-                _aviso("nao li a segunda procura", erro)
-            return None
 
     def anotar_falha(self, chave: str, documento: str, do_robo: bool = False) -> None:
         try:

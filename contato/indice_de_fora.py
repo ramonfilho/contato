@@ -480,18 +480,16 @@ def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRU
 
 
 def buscar_por_nomes(ix: Indice, textos: list[str], *, limite: int, registro: str | None = None, compra_pelo_contrato: bool = False, comum: str | None = None,
-                     proprias: int = 0, comuns: int = 0, primeiro_ano: int = busca.PRIMEIRO_ANO, sem_grupo: bool = False) -> dict[str, list[dict[str, Any]]]:
+                     proprias: int = 0, comuns: int = 0, primeiro_ano: int = busca.PRIMEIRO_ANO) -> dict[str, list[dict[str, Any]]]:
     """A busca com vários textos numa leitura só: o pedido e os nomes da coisa. A compra vale pela maior das notas e, no empate, pela soma de todas.
     Saída, cada lista na ordem de buscar:
     "compras": as de sempre, até `limite` por grupo. Os federais ficam de fora quando Minas e o resto do país enchem os grupos deles, porque quem pede não chega neles.
     "proprias": até `proprias` das seguintes que têm linha própria, a única que traz a modalidade.
-    "comuns": até `comuns` das que só `comum` acha. Ele é o nome de uma coisa mais comum que faz o mesmo papel, para o pedido que ninguém comprou.
-    Com `sem_grupo`, as "compras" são as de maior nota de todos os órgãos juntos, com os federais e sem Minas na frente, até `limite` no total. É a segunda
-    procura dos outros órgãos (26/12/2026)."""
+    "comuns": até `comuns` das que só `comum` acha. Ele é o nome de uma coisa mais comum que faz o mesmo papel, para o pedido que ninguém comprou."""
     procuras: list[tuple[bool, _Procura]] = []
     for n, texto in enumerate([*textos, *([comum] if comum else [])]):
         try:
-            busca.confere_a_entrada(texto, min(limite, busca.LIMITE_MAXIMO_POR_GRUPO) if sem_grupo else limite, primeiro_ano, registro)
+            busca.confere_a_entrada(texto, limite, primeiro_ano, registro)
             procuras.append((n == len(textos), _o_que_procurar(ix, texto)))
         except busca.EntradaInvalida:
             if n == 0:
@@ -509,14 +507,12 @@ def buscar_por_nomes(ix: Indice, textos: list[str], *, limite: int, registro: st
             melhor = a if j is None or (a[4], a[0]) > (j[4], j[0]) else j
             juntas[compra] = [*melhor[:3], max(a[3], j[3] if j else 0), melhor[4], a[0] + (j[5] if j else 0.0)]
     do_grupo: dict[int, list[list[Any]]] = {g: [] for g in range(1, len(busca.GRUPOS) + 1)}
-    if sem_grupo:
-        do_grupo = {0: []}
     for a in _em_ordem(ix, list(juntas.values())):
-        do_grupo[0 if sem_grupo else a[2]].append(a)
+        do_grupo[a[2]].append(a)
     na_frente = {a[1] for todas in do_grupo.values() for a in todas[:limite]}
     as_proprias = [a for todas in do_grupo.values() for a in todas if a[4] and a[1] not in na_frente][:proprias]
     as_comuns = sorted(_em_ordem(ix, list(so_da_comum.values())), key=lambda a: (-a[0], not a[4], a[2]))[:comuns]
-    if not sem_grupo and len(do_grupo[MINAS]) >= 2 * limite and len(do_grupo[MINAS + 1]) >= limite:
+    if len(do_grupo[MINAS]) >= 2 * limite and len(do_grupo[MINAS + 1]) >= limite:
         do_grupo[len(busca.GRUPOS)].clear()
     lidos: dict[int, dict[str, Any]] = {}
     por_grupo = _so_as_que_apontam_a_compra(ix, do_grupo, limite, [a[1] for a in [*as_proprias, *as_comuns]], lidos)

@@ -318,17 +318,6 @@ def test_as_que_vem_a_mais_nao_estao_entre_as_primeiras_e_as_comuns_sao_so_do_no
     assert {c.get("a_mais") for c in achadas} == {None, "comum"} and len({c["chave"] for c in achadas}) == len(achadas)      # com 20 por grupo, as próprias já couberam
 
 
-def test_a_segunda_procura_le_mais_de_20_sem_grupo_na_frente_e_com_os_federais(con, cru, tmp_path):
-    """26/12/2026: a busca principal apaga os federais quando Minas e o resto do país enchem os grupos, e num pedido da medida a compra certa era de lá."""
-    linha = lambda n, **mais: {"objeto": "robô que limpa vidro", "chave_origem": f"18457226000181-1-{n:06d}/2026", **mais}  # noqa: E731
-    _grava(con, [*(linha(n) for n in range(45)), *(linha(n, uf="SP", municipio="Campinas") for n in range(50, 75)),
-                 linha(90, esfera="F", uf="DF", municipio="Brasília", orgao="Ministério", publicada_em="2026-07-01T10:00:00-03:00")])
-    ix, _ = _monta(cru, tmp_path)
-    r = ind.buscar_por_nomes(ix, ["robô que limpa vidro"], limite=60, registro="compra", compra_pelo_contrato=True, sem_grupo=True)["compras"]
-    assert len(r) == 60 and r[0]["grupo"] == "federal"      # com a mesma nota, a mais nova vem na frente, de qualquer grupo
-    assert not any(c["grupo"] == "federal" for c in ind.buscar_por_nomes(ix, ["robô que limpa vidro"], limite=20, registro="compra", compra_pelo_contrato=True)["compras"])
-
-
 def _contrato(n, objeto, compra, **mais):
     return {"etapa": "contrato", "chave_origem": f"33000000000133-2-{n:06d}/2025", "chave_compra": compra, "objeto": objeto, "modalidade": None,
             "registro_preco": None, "publicada_em": "2025-03-01T10:00:00-03:00", **mais}

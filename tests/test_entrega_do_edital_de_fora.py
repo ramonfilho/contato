@@ -219,7 +219,7 @@ def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
     assert (r["nomes"], r["comum"], r["custo_do_modelo_usd"]) == (["limpeza", "faxina"], "material de escritório", 0.0004)
     r = entrega.sugerir(OBJETO, procurar=procurar, julgar=escolhe(1), nomear=diz("limpeza", comum="sabão", custo=0.0001))      # sem eles, a função os pergunta
     assert recebidos[1] == ([OBJETO, "limpeza"], "sabão", "compra") and r["custo_do_modelo_usd"] == 0.0005 and "nomes" in r["tempos_ms"]
-    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 16}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
+    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 4}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
         with pytest.raises(entrega.EntradaInvalida, match="nomes sao"):
             entrega.sugerir(OBJETO, **ruins)
 
@@ -817,32 +817,7 @@ def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
     assert serve("edital", None) == serve("termo_de_referencia", "dispensa") == [True] * 5
 
 
-# ---------- a segunda procura, a escolha decidida e a etiqueta de Contagem (26/12/2026) ----------
-
-def test_a_busca_principal_segue_so_com_os_tres_nomes_da_frente():
-    recebidos = []
-    entrega.sugerir(OBJETO, nomes=["a1", "b2", "c3", "d4", "e5"], procurar=lambda textos, comum, registro: recebidos.append(textos) or [compra(1)], julgar=escolhe(1), nomear=None)
-    assert recebidos == [[OBJETO, "a1", "b2", "c3"]]
-
-
-def test_a_segunda_procura_usa_os_outros_nomes_e_tira_o_que_o_modelo_ja_leu():
-    """Ela pergunta só das compras novas, sem as da lista principal, as da tela, as da própria cidade e as que já se sabe que não têm o documento, e devolve só as iguais."""
-    pedidos, juiz_falso = [], escolhe(2, 1)
-
-    def procurar(textos, comum, registro):
-        pedidos.append(textos)
-        return [compra(1), compra(2)]
-
-    def larga(textos, registro):
-        pedidos.append(textos)
-        return [compra(1), compra(5), compra(6), compra(7, municipio="Contagem"), compra(8), compra(9, forma=None), compra(4)]
-    r = entrega.segunda_procura(OBJETO, ["a1", "b2", "c3", "d4"], "sabão", "termo_de_referencia", None, da_tela=[compra(6)["chave"]], sem_o_documento=lambda chaves: {compra(8)["chave"]},
-                                procurar=procurar, procurar_larga=larga, nomear=diz("limpeza geral", "A1", custo=0.0001), julgar=juiz_falso)
-    assert pedidos == [[OBJETO, "a1", "b2", "c3"], ["d4", "limpeza geral"]]
-    assert [c["objeto"] for c in juiz_falso.viu] == ["material 5", "material 9", "material 4"] and all(len(c["objeto"]) <= entrega.LETRAS_DA_SEGUNDA for c in juiz_falso.viu)
-    assert [(numero_de(c), c["relacao"]) for c in r["achadas"]] == [(5, "igual"), (9, "igual")] and r["custo_usd"] == pytest.approx(0.0005)
-    assert entrega.segunda_procura(OBJETO, ["a1"], None, "edital", None, procurar=procurar, procurar_larga=larga, nomear=diz("A1"), julgar=juiz_falso)["achadas"] == []      # sem nome novo
-
+# ---------- a escolha decidida, a etiqueta de Contagem e a conexão com o portal (26/12/2026) ----------
 
 def test_a_escolha_sai_assim_que_nenhuma_antes_dela_pode_ter_o_documento():
     k = [compra(n)["chave"] for n in (1, 2, 3)]
