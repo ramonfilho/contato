@@ -879,7 +879,7 @@ def rodar(pedir: Pedir, *, buscar: leitor.Buscar | None = None, roda: Roda = rod
                     r["parou_por"] = "teto_de_paginas"
                     break
                 except Exception as erro:  # noqa: BLE001 - a gravação que o banco não aceita vira falha deste arquivo. Com o banco fora do ar, esta também falha
-                    _concluir(pedir, doc, "falhou", f"a gravacao falhou ({type(erro).__name__}: {para_o_log(erro)[:200]})")
+                    _concluir(pedir, doc, "falhou", f"a gravacao falhou ({type(erro).__name__}: {erro})")
                     r["falhas"] += 1
         if r["parou_por"] != "tempo":
             _retomar(pedir, buscar, ritmo, roda, vigia, lambda: relogio() + MARGEM_DO_ARQUIVO_S < fim, vistos, recusas, r)
