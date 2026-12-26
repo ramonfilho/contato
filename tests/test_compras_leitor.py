@@ -232,7 +232,9 @@ def test_os_relogios_mandam_o_mesmo_evento_do_disparo_simulado():
     assert 'jsonencode({ op = "plano.rotina", modo = "mensal" })' in LEITOR_TF
     assert 'jsonencode({ op = "plano.rotina", modo = "anual" })' in LEITOR_TF
     assert 'cron(0 4 1-3 * ? *)' in LEITOR_TF and 'cron(30 4 2-4 1 ? *)' in LEITOR_TF
-    assert 'jsonencode({ op = "pagamentos.ler" })' in LEITOR_TF and 'cron(0 5 * * ? *)' in LEITOR_TF
+    # os pagamentos (26/12/2026): quatro horas no mesmo dia, e o evento diz qual é a última
+    ate, horas = re.search(r'jsonencode\({ op = "pagamentos.ler", tenta_ate = (\d+) }\)', LEITOR_TF).group(1), re.search(r'"cron\(0 ([\d,]+) \* \* \? \*\)"', LEITOR_TF).group(1)
+    assert horas.split(",") == ["5", "7", "9", "11"] and horas.split(",")[-1] == ate
     # item 0.1.14 (20/12/2026): os relógios da leitura das compras saíram (os das 22:30 e 23:15), e a cópia noturna traz a lista da captação
     assert 'jsonencode({ op = "compras.ler" })' not in LEITOR_TF and "compras_leitor_compras" not in LEITOR_TF
     assert "cron(30 22 * * ? *)" not in LEITOR_TF and "cron(15 23 * * ? *)" not in LEITOR_TF

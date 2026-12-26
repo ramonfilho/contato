@@ -105,6 +105,15 @@ def tentar(chamar: Callable[[], Any], rotulo: str, *, so_se: Callable[[BaseExcep
         tentativa += 1
 
 
+class TentaMaisTarde(RuntimeError):
+    """A rodada não leu tudo, e o relógio dela ainda chama outra vez no mesmo dia (26/12/2026). A linha fecha como falhou, com o motivo, e a função
+    devolve a resposta em vez do erro, para o alarme só tocar quando a última do dia falhar."""
+
+    def __init__(self, mensagem: str, resposta: object = None) -> None:
+        super().__init__(mensagem)
+        self.resposta = resposta
+
+
 def com_contagens(erro: Exception, resultado: object) -> Exception:
     """Prende no erro o que a rodada já tinha feito, para a linha da rodada que falhou sair com as contagens."""
     erro.resultado_da_rodada = resultado  # type: ignore[attr-defined]
@@ -160,7 +169,7 @@ def _contagens(contar: Callable[[Any], tuple[int | None, int | None]], resultado
 def rodar(programa: str, corpo: Callable[[], Any], contar: Callable[[Any], tuple[int | None, int | None]],
           banco: Callable[[], Callable[[dict], Any] | None] = _pelo_ambiente,
           restante_ms: Callable[[], float] | None = None) -> Any:
-    """Uma rodada do programa, com a linha dela no banco da captação. Devolve o que o corpo devolveu, ou levanta o erro dele."""
+    """Uma rodada do programa, com a linha dela no banco da captação. Devolve o que o corpo devolveu, ou levanta o erro dele. TentaMaisTarde não sobe."""
     global _restante_ms
     _repor(1)
     _restante_ms = restante_ms
@@ -179,6 +188,8 @@ def rodar(programa: str, corpo: Callable[[], Any], contar: Callable[[Any], tuple
             _registrar(pedir, {"op": OP_FECHAR, "run_id": run_id, "estado": "falhou", "tentativas": _maior_tentativa,
                                "erro": f"{type(erro).__name__}: {erro}"[:TAMANHO_DO_ERRO],
                                **_contagens(contar, getattr(erro, "resultado_da_rodada", None))})
+            if isinstance(erro, TentaMaisTarde):
+                return erro.resposta
             raise
         _registrar(pedir, {"op": OP_FECHAR, "run_id": run_id, "estado": "ok", "tentativas": _maior_tentativa, "erro": None,
                            **_contagens(contar, resultado)})

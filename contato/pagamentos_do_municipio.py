@@ -5,13 +5,14 @@ prefeitura para um órgão e existe qualquer arquivo, processo ou contrato que m
 A leitura das compras só vê quem compra. Este módulo vê quem RECEBE: o convênio, o repasse, a cessão, o rateio e o pagamento.
 
 Fonte: o portal Contas Públicas da prefeitura, relatório "Pagamento de despesa" (a "Ordem Cronológica de Pagamentos"), que a prefeitura
-atualiza todo dia e que o robô lê uma vez por dia. O portal é um formulário Livewire (o mesmo que uma pessoa preenche): o robô abre a página,
+atualiza todo dia e que o robô lê inteiro uma vez por dia. O portal é um formulário Livewire (o mesmo que uma pessoa preenche): o robô abre a página,
 preenche ano, datas e grupo de unidade gestora, pesquisa e pede "Exportar para CSV", com 3 s entre pedidos e a identificação honesta
 `carga-mapa/1.0`. O robots.txt do portal não proíbe nada. Se o portal recusar (403, 429, captcha, página de desafio), a leitura para na
 hora e não tenta outro caminho. O mês recusado segue a regra comum (25/12/2026, carga_mapa/recusa_do_portal.py): no dia seguinte ele é o
 último, e na segunda recusa vai para a lista visível e o outro mês é lido. Se ele não responder (erro 5xx, tempo esgotado ou conexão caída), o mês é pedido de novo até
 TENTATIVAS vezes, com ESPERAS_S de pausa, e o mês que não veio não impede a leitura do seguinte (23/12/2026: das 05:00 de 19 a 23/12
-cada rodada parou no primeiro mês que falhou, sem dizer o motivo). O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
+cada rodada parou no primeiro mês que falhou, sem dizer o motivo). Se nem assim ele responder, o relógio tenta de novo às 7, às 9 e às 11 horas
+(26/12/2026, contato/lambdas/compras_leitor.py): de 24 a 26/12 o portal respondeu 500 às 05:00 e voltou de manhã. O CSV traz o NOME do credor e não o CNPJ, por isso a ligação ao órgão é por nome (ver `ligar`).
 Entrada: o mês (ano e mês), o grupo de unidade gestora (GRUPO_UG, o do Poder Executivo mais a Câmara: 1, "MUNICIPIO") e, na ligação, o banco do piloto.
 O que acontece:
 1- ler_mes baixa o CSV do mês e devolve uma linha por pagamento (credor, número da NAP, tipo, data, valor líquido, liberação). O portal às
@@ -368,7 +369,10 @@ def ler_e_gravar(portal: Portal, pedir: Callable[[str, dict], Any], hoje: dt.dat
             r["com_alarme"].append(item)
             continue
         except PortalRecusou as erro:
-            if recusas.recusou(item, str(erro), erro.do_robo):
+            segue = recusas.recusou(item, str(erro), erro.do_robo)
+            if item in recusas.entraram_na_lista:
+                r["com_alarme"].append(item)      # quem entra na lista avisa na hora, mesmo com outra rodada no mesmo dia
+            if segue:
                 pendentes.append(f"{item}: {erro}, e o mes foi para a lista dos recusados")
                 continue
             pendentes.append(f"{item}: {erro}, e os meses seguintes nao foram pedidos")

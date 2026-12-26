@@ -21,7 +21,8 @@ plano_anual.gravar), igual à cópia noturna (contato/compras_contratos.py).
    verificação (captcha): nada é tentado de novo e a invocação fica marcada como falha. Rodar duas vezes não muda nenhuma linha.
    O órgão cujo plano o portal recusa e o PDF que a prefeitura recusa seguem a regra comum (25/12/2026, carga_mapa/recusa_do_portal.py):
    no dia seguinte são os últimos, e na segunda recusa vão para a lista visível (recusas_do_portal.lista) e os outros são lidos.
-4- pagamentos.ler: os pagamentos da prefeitura a cada credor, lidos por contato/pagamentos_do_municipio.py.
+4- pagamentos.ler: os pagamentos da prefeitura a cada credor, lidos por contato/pagamentos_do_municipio.py. O relógio chama às 5, 7, 9 e 11 horas, com
+   tenta_ate = 11, e só a primeira rodada que lê tudo vai ao portal até o fim: as seguintes do dia não pedem nada (contato/lambdas/compras_leitor.py).
 As compras não são lidas aqui: quem as traz é a cópia das 23:50 (contato/compras_da_copia.py), da lista que a captação lê do Brasil
 inteiro. Os arquivos delas são do leitor único das 00:30 (contato/leitor_da_noite.py).
 Saída: um dicionário com `completo` (false quando ficou pela metade), `pendentes`, as contagens e o resumo. Falha do portal
@@ -389,7 +390,7 @@ def _plano_e_secretarias(pedir: Pedir, cliente: Mapping[str, Any], hoje: dt.date
 
 OPERACOES = ("plano.ler", "plano.rotina", "plano.secretarias", "pagamentos.ler")
 CAMPOS = {"plano.ler": {"hoje", "cnpj", "ano"}, "plano.rotina": {"hoje", "modo"}, "plano.secretarias": {"hoje", "cnpj"},
-          "pagamentos.ler": {"hoje", "desde"}}
+          "pagamentos.ler": {"hoje", "desde", "tenta_ate"}}
 MODOS = ("anual", "mensal")
 
 
@@ -416,6 +417,9 @@ def rodar(op: str, argumentos: Mapping[str, Any], cliente: Mapping[str, Any], pe
         anos = [ano] if ano is not None else plano_anual.anos_da_rotina(hoje)
         return ler_plano(pedir, cliente_do_plano or pncp.Cliente(), cliente, hoje, prazo, anos=anos, cnpj=cnpj)
     if op == "pagamentos.ler":
+        ate = argumentos.get("tenta_ate")      # quem o usa é contato/lambdas/compras_leitor.py
+        if ate is not None and (isinstance(ate, bool) or not isinstance(ate, int) or not 0 <= ate <= 23 or "desde" in argumentos):
+            raise ValueError("tenta_ate tem de ser uma hora de 0 a 23, sem desde")
         portal = portal_de_pagamentos or pagamentos_do_municipio.Portal(pagamentos_do_municipio.PORTAL, pagamentos_do_municipio.GRUPO_UG, dormir=dormir)
         meses = None
         if "desde" in argumentos:  # a leitura do passado, uma vez: do mês dito até o de `hoje`, no máximo 36 meses

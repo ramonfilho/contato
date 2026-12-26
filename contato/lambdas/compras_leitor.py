@@ -12,12 +12,17 @@ orgao_do_cliente) no começo de cada chamada. Lê o portal (contato/compras_leit
 Desde 23/12/2026 a rodada diária dos pagamentos que termina pela metade também levanta erro, depois de gravar os meses que leu: é o que
 acende o alarme de erro desta função. A leitura do passado (com "desde") volta incompleta sem erro, porque quem chamou lê a resposta, a não ser que o arquivo de
 um mês tenha vindo misturado do portal (o mês não é gravado) ou com linha recusada (o mês é gravado sem ela): aí ela também levanta erro.
+Desde 26/12/2026 o relógio dos pagamentos chama às 5, 7, 9 e 11 horas, com "tenta_ate": 11, porque o portal da prefeitura cai de madrugada e voltava depois da
+única rodada do dia. A rodada com tenta_ate que vem depois de uma completa no mesmo dia não pede nada ao portal (a pergunta vai ao registro de rodada da captação). A
+que não leu tudo fecha a linha dela como falha, sem erro na função, e a próxima lê de novo. O alarme toca quando a das 11 horas falha, e na hora quando um mês
+entra na lista dos recusados ou vem com linha errada. Sem tenta_ate, que é o disparo à mão, ela sempre lê, e a falha sempre levanta erro.
 Desde 25/12/2026 a leitura do plano anual que falha num órgão ou num PDF levanta o erro no fim, depois de gravar o que leu, e o erro diz quais falharam.
 Saída: {"ok": true, "op": ..., "resultado": {..., "completo": true|false, "pendentes": [...]}}. Quando falha, levanta o erro (a
 invocação fica marcada como falha no CloudWatch), com o motivo sem segredo.
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 import sys
 import time
@@ -30,15 +35,33 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 NOME_DA_TRAVA = "leitor"
+PAGAMENTOS_DO_DIA = "carga-mapa-compras-leitor pagamentos.ler"
 
 
 def _programa(evento: object) -> str | None:
     """O nome da rodada leva a operação, porque três relógios chamam esta função, e na rotina do plano leva também o modo, porque dois deles a
-    chamam. Operação que não existe não vira rodada."""
+    chamam. A leitura do passado (com desde) tem nome próprio, para não passar pela do dia. Operação que não existe não vira rodada."""
     op = evento.get("op") if isinstance(evento, dict) else None
     if op not in compras_leitor.OPERACOES:
         return None
-    return f"carga-mapa-compras-leitor {op}" + (f" {evento.get('modo', 'mensal')}" if op == "plano.rotina" else "")
+    return f"carga-mapa-compras-leitor {op}" + (f" {evento.get('modo', 'mensal')}" if op == "plano.rotina" else " desde" if "desde" in evento else "")
+
+
+def _agora() -> dt.datetime:
+    return dt.datetime.now(compras_leitor.FUSO_DE_BRASILIA)
+
+
+def _pagamentos_ja_lidos_hoje() -> str | None:
+    """A hora da rodada que já leu todos os pagamentos hoje, pelo registro de rodada da captação. Sem a resposta dele a rodada lê: repetir dá no mesmo."""
+    try:
+        pedir = registro_na_captacao()
+        if pedir is None:
+            return None
+        return pedir({"op": "consulta.ler", "sql": "SELECT min(inicio) FROM historico_de_execucao_dos_programas_com_custo_e_erro "
+                                                   f"WHERE job = '{PAGAMENTOS_DO_DIA}' AND estado = 'ok' AND inicio >= '{_agora():%Y-%m-%d}'"})["linhas"][0][0]
+    except Exception as erro:  # noqa: BLE001 - na dúvida ela lê
+        print(para_o_log(f"[compras-leitor] nao deu para saber se os pagamentos de hoje ja foram lidos: {type(erro).__name__}"), file=sys.stderr, flush=True)
+        return None
 
 
 def _linhas(resposta: dict) -> tuple[int | None, int | None]:
@@ -58,6 +81,9 @@ def handler(evento: object, contexto: object = None) -> dict:
     try:
         os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
         op, argumentos = operacao(evento, compras_leitor.OPERACOES)
+        tenta_ate = argumentos.get("tenta_ate") if op == "pagamentos.ler" else None
+        if tenta_ate is not None and (quando := _pagamentos_ja_lidos_hoje()):
+            return ok(op, {"meses": [], "linhas_lidas": 0, "ja_lidos_hoje_em": quando, "completo": True, "pendentes": []})
         cliente = compras_leitor.cliente_da_config(config.carregar(INSTANCIA))
         restante = getattr(contexto, "get_remaining_time_in_millis", None)
         vale_s = restante() / 1000 if callable(restante) else compras_leitor.TEMPO_PADRAO_S
@@ -86,11 +112,16 @@ def handler(evento: object, contexto: object = None) -> dict:
                 motivo = " | ".join(resultado["pendentes"])
                 print(para_o_log(f"[compras-leitor] pagamentos.ler, o que faltou: {motivo}"), file=sys.stderr, flush=True)
                 if "desde" not in argumentos or resultado.get("com_alarme"):
-                    raise rodada.com_contagens(RuntimeError(f"a leitura dos pagamentos ficou pela metade ou recusou linha: {motivo}"), resultado)
+                    mensagem = f"a leitura dos pagamentos ficou pela metade ou recusou linha: {motivo}"
+                    if tenta_ate is not None and _agora().hour < tenta_ate and not resultado.get("com_alarme"):
+                        raise rodada.com_contagens(rodada.TentaMaisTarde(mensagem, ok(op, resposta_sem_cpf(resultado))), resultado)
+                    raise rodada.com_contagens(RuntimeError(mensagem), resultado)
             if resultado.get("falharam"):
                 raise rodada.com_contagens(RuntimeError(f"a leitura do plano anual falhou em {len(resultado['falharam'])}: {' | '.join(resultado['falharam'])}. "
                                                         f"Ficaram pendentes {len(resultado['pendentes'])}, com os que falharam"), resultado)
         return ok(op, resposta_sem_cpf(resultado))
+    except rodada.TentaMaisTarde:
+        raise
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem segredo
         resposta = falha(op, erro)
         print(para_o_log(f"[compras-leitor] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
