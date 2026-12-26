@@ -1164,7 +1164,7 @@ def test_migracao_0025_vai_e_volta_e_a_publicacao_ganha_seis_colunas_vazias_que_
         _roda_o_arquivo(con, VOLTA_DA_0025)
         assert (_tabelas(con), db.visoes(con), db.colunas(con, "publicacao")) == (tabelas, visoes, [*colunas, *COLUNAS_DA_0030])
         depois_da_volta = dict(con.execute("SELECT * FROM publicacao").fetchone())
-        assert [depois_da_volta.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 2
+        assert [depois_da_volta.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 3
         assert depois_da_volta == antes
     finally:
         con.close()

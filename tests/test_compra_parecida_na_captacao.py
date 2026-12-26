@@ -36,8 +36,9 @@ def _desfaz_as_versoes_29_a_31(con):
     tira as duas colunas), e as três versões do registro. Desde 22/12/2026 sai também o registro da 0032, sem a volta dela: a 0032 só
     grava no banco o registro das consultas lentas, o migrar a aplica de novo com os mesmos valores, e a volta mexeria no banco
     contato_teste inteiro, que os outros trabalhadores do pytest leem ao mesmo tempo. Desde
-    23/12/2026 saem também a 0035, a do índice por fornecedor, a 0034, a das três colunas da rodada de cada programa, e a 0033, a da apostila, pelas
+    23/12/2026 saem também a 0036, a da marca do item recusado, a 0035, a do índice por fornecedor, a 0034, a das três colunas da rodada de cada programa, e a 0033, a da apostila, pelas
     voltas delas."""
+    con.execute((db.PASTA_MIGRACOES / "volta" / "0036_marca_do_item_recusado_pelo_portal.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0035_indice_dos_contratos_por_fornecedor.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0034_linhas_e_tentativas_de_cada_rodada.sql").read_text())
     con.execute((db.PASTA_MIGRACOES / "volta" / "0033_apostila_como_terceiro_tipo_de_termo.sql").read_text())
@@ -303,7 +304,7 @@ def test_o_preenchimento_da_0029_grava_na_ordem_da_data_e_a_rodada_que_caiu_reto
     dias = [f"20{sorteio.randint(22, 26)}-{sorteio.randint(1, 12):02d}-{sorteio.randint(1, 28):02d}" for _ in range(300)]
     for n, dia in enumerate(dias):
         _publicacao(con, f"k{n:03d}", f"Aquisição de pneus lote {n % 7} e câmaras", data=dia, esfera="ME"[n % 2], cancelada=int(n % 11 == 0))
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35, 36]
     assert con.execute("SELECT obj_description('palavras_da_publicacao'::regclass, 'pg_class') AS c").fetchone()["c"] == \
         parecida.PALAVRAS_PRONTAS
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
@@ -323,14 +324,14 @@ def test_o_preenchimento_da_0029_grava_na_ordem_da_data_e_a_rodada_que_caiu_reto
     con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem > 'k150'")
     con.execute("UPDATE publicacao SET objeto = 'Recapagem de pneus' WHERE chave_origem = 'k002'")
     _desfaz_as_versoes_29_a_31(con)
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35, 36]
     assert con.execute(diferentes).fetchone()["n"] == 0
     assert _linha_das_palavras(con, "k002")["vetor"] == _vetor_esperado(con, "Recapagem de pneus")
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
     # Terminado, rodar de novo não refaz o preenchimento: a cópia de trabalho nasce vazia e some.
     _desfaz_as_versoes_29_a_31(con)
     con.execute("DELETE FROM palavras_da_publicacao WHERE chave_origem = 'k004'")
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35, 36]
     assert _linha_das_palavras(con, "k004") is None
     con.close()
 
@@ -492,7 +493,7 @@ def test_a_0029_confere_a_cobertura_e_para_sem_gravar_a_versao_quando_a_copia_de
     con = db.conectar("venda", banco_url, pasta_migracoes=_ate_a(tmp_path / "ate_a_28", 28))
     for n in range(200):
         _publicacao(con, f"k{n:03d}", f"Aquisição de pneus lote {n % 7}", data=f"2025-{n % 12 + 1:02d}-{n % 28 + 1:02d}")
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35, 36]
     assert parecida._palavras_guardadas_prontas(con) is True
     assert "CREATE UNLOGGED" not in (db.PASTA_MIGRACOES / "0029_palavras_da_publicacao_guardadas_para_a_busca.sql").read_text()
     # A rodada que caiu depois do passo 1, e o banco reiniciou: a cópia existe e está vazia, a tabela das palavras tem só metade das
@@ -508,7 +509,7 @@ def test_a_0029_confere_a_cobertura_e_para_sem_gravar_a_versao_quando_a_copia_de
     assert con.execute("SELECT to_regclass('palavras_da_publicacao_ordenada') AS r").fetchone()["r"] is None
     assert parecida._palavras_guardadas_prontas(con) is False
     # A rodada seguinte refaz a cópia e completa a tabela.
-    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35]
+    assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35, 36]
     faltam = con.execute("SELECT count(*) AS n FROM publicacao p LEFT JOIN palavras_da_publicacao s USING (fonte, chave_origem) "
                          "WHERE s.fonte IS NULL").fetchone()["n"]
     assert faltam == 0 and parecida._palavras_guardadas_prontas(con) is True
@@ -583,7 +584,7 @@ def test_o_preenchimento_da_0029_aguenta_gravacao_ao_mesmo_tempo_sem_impasse(ban
     for gravador in gravadores:
         gravador.start()
     try:
-        assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35]
+        assert db.migrar(con, db.PASTA_MIGRACOES) == [29, 30, 31, 32, 33, 34, 35, 36]
     finally:
         parar.set()
         for gravador in gravadores:
