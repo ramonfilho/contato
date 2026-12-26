@@ -568,7 +568,8 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
         recusas.entregou(item)
         return pagina
 
-    def baixar(ident: str | int, motivo: str, tipo_da_lista: str | None = None, ano_da_lista: int | None = None) -> None:
+    def baixar(ident: str | int, motivo: str, tipo_da_lista: str | None = None, ano_da_lista: int | None = None) -> dict | None:
+        """Baixa a norma e a põe na base. Devolve a que entrou, com a ementa, ou nada."""
         if str(ident) in tentados:
             return
         tentados.add(str(ident))
@@ -594,6 +595,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
         base[("decreto", dados["numero"], ano)] = f"{PASTA_DOS_DECRETOS}/{nome}"
         rel["baixados"].append({"norma": f"decreto {dados['numero']}/{ano}", "id": str(ident), "motivo": motivo})
         rel["lidas_no_portal"].append({"esfera": "municipal", "tipo": "decreto", "numero": dados["numero"], "ano": ano})
+        return {"id": str(ident), "tipo": tipo, "numero": dados["numero"], "ano": ano, "ementa": " ".join(linhas_do_html(dados["ementa_html"]))}
 
     try:
         novas, maior, rel["lista"] = abrir(ITEM_DA_LISTA, lambda: ler_lista_nova(cliente, ultima, base, paginas_no_maximo)) \
@@ -646,7 +648,10 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
                     if ident and not esta_na_base(norma, base):
                         baixar(ident, f"{caminho.name} diz '{r['texto'][:120]}'")
         for ident in [i for i in recusas.marcas if i.isdigit()]:   # a norma nova recusada já passou na lista, e só volta por aqui
-            baixar(ident, "o portal a recusou noutra varredura")
+            veio = baixar(ident, "o portal a recusou noutra varredura")
+            casou = _casa_termos(veio["ementa"], termos_das_candidatas) if veio and baixar_decreto_de_compras else []
+            if casou and not any(esta_na_base(r, base) for r in normas_que_a_ementa_altera(veio["ementa"])):
+                rel["decretos_de_compras_novos"].append({**veio, "termos": casou})   # o aviso de decreto novo é o mesmo de quando ela vem pela lista
         ultima_nova = {**ultima, "maior_id_da_lista": maior, "varrida_em": hoje}
     except Bloqueio as e:
         rel["bloqueio"] = str(e)

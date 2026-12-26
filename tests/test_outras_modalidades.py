@@ -280,6 +280,18 @@ def paginas_pedidas(fonte: FonteFalsa, modalidade: int, dia: str, desde: int = 0
             if int(c["codigoModalidadeContratacao"][0]) == modalidade and c["dataInicial"][0] == dia]
 
 
+def test_o_dia_aberto_recusado_de_novo_continua_no_erro_da_rodada_do_leitor_de_hora_em_hora(tmp_path):
+    fonte, memoria = FontePorModalidade([], fora={7}), BancoQueAnota()
+    marcar_completos(memoria)
+    dia = f"dia {AGORA:%Y%m%d} "
+    fonte_de_um_dia = lambda url: fonte(url) if f"dataInicial={AGORA:%Y%m%d}&" in url or "codigoModalidadeContratacao=7&" not in url else (204, b"")  # noqa: E731
+    for _ in range(3):
+        resultado, _, _ = rodada(fonte_de_um_dia, tmp_path, memoria)
+        assert len(resultado["erros"]) == 1 and resultado["erros"][0].startswith("modalidade 7: ") and dia in resultado["erros"][0]
+    da_7 = next(r for r in resultado["modalidades"] if r["modalidade"] == 7)
+    assert len(da_7["dias"]) == 2 and da_7["fim"]                       # ontem e anteontem foram lidos, e a conferência dos dias fechados não espera
+
+
 def cursor_de(tmp_path, modalidade: int) -> dict:
     return arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_estado("publicacao", modalidade))
 

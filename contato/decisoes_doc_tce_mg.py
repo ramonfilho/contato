@@ -13,8 +13,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import TYPE_CHECKING
 
-from contato import recusas_no_banco
+if TYPE_CHECKING:      # scripts/aws/testa_sao_paulo.py leva este arquivo sozinho para São Paulo, e lá não existe o pacote contato
+    from contato import recusas_no_banco
 
 BASE = "https://doc.tce.mg.gov.br"
 CLIENTE = "leitor-pesquisa-publica/1.0"
@@ -228,6 +230,8 @@ def baixa_edicoes(cliente: Cliente, edicoes: list[int], pasta: str, limite_s: fl
     dos recusados e as outras sao lidas (carga_mapa/recusa_do_portal.py). Antes disso toda noite parava na mesma edicao, e as mais novas nunca eram
     lidas. Sem recusas, a primeira recusa para."""
     import os
+
+    from contato import recusas_no_banco
     os.makedirs(pasta, exist_ok=True)
     inicio = time.monotonic()
     baixadas, ja_tinha, falhas = 0, 0, []

@@ -83,13 +83,16 @@ def edicao_do_link(link: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def janela(guardadas: list[dict], hoje: dt.date, folga_dias: int = FOLGA_DIAS, lido_ate: str = "") -> tuple[str, str]:
+def janela(guardadas: list[dict], hoje: dt.date, folga_dias: int = FOLGA_DIAS, lido_ate: str = "", desde_a_falta: str = "") -> tuple[str, str]:
     """De (data da linha mais nova do TCE-MG, ou o dia da última rodada sem bloqueio quando é mais novo, menos a folga) até hoje, em
-    dd/mm/aaaa, o formato da busca do diário. O dia da última rodada (lido_ate) evita que a janela cresça nas semanas sem decisão nova."""
+    dd/mm/aaaa, o formato da busca do diário. O dia da última rodada (lido_ate) evita que a janela cresça nas semanas sem decisão nova.
+    desde_a_falta é o começo do período da primeira noite em que uma busca não veio, e a janela não começa depois dele até ela voltar."""
     datas = [x["data"] for x in guardadas if x.get("tribunal") == "TCE-MG" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", x.get("data", ""))]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", lido_ate or ""):
         datas.append(lido_ate)
     desde = (dt.date.fromisoformat(max(datas)) - dt.timedelta(days=folga_dias)) if datas else hoje - dt.timedelta(days=30)
+    if desde_a_falta:
+        desde = min(desde, dt.date.fromisoformat(desde_a_falta))
     return desde.strftime("%d/%m/%Y"), hoje.strftime("%d/%m/%Y")
 
 
@@ -244,13 +247,14 @@ def linhas_da_pasta(pasta_txt: Path, datas: dict[int, str], leituras: list[dict]
 
 def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[dict], trabalho: str | Path, hoje: dt.date,
                     folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S, so_novas: bool = False, lido_ate: str = "",
-                    que_faltaram: dict[int, str] | None = None, recusas: recusas_no_banco.Fila | None = None) -> dict:
+                    que_faltaram: dict[int, str] | None = None, recusas: recusas_no_banco.Fila | None = None, desde_a_falta: str = "") -> dict:
     """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar. Com
     so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado. que_faltaram
     (edição -> data) são as edições que noites anteriores não conseguiram ler: elas são pedidas de novo mesmo fora da janela, e sem_leitura,
-    no relatório, traz as que continuam faltando. recusas tem a marca de cada busca e de cada edição que o diário recusou."""
+    no relatório, traz as que continuam faltando. recusas tem a marca de cada busca e de cada edição que o diário recusou, e desde_a_falta segura o começo da
+    janela enquanto uma busca não volta."""
     trabalho = Path(trabalho)
-    inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate)
+    inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate, desde_a_falta)
     edicoes, busca = edicoes_da_janela(cliente, inicio, fim, recusas)
     rel: dict = {"janela": [inicio, fim], "busca": busca, "edicoes_achadas": len(edicoes), "bloqueio": busca["bloqueio"]}
     if busca["bloqueio"]:

@@ -1,4 +1,4 @@
-"""As marcas dos itens que o portal recusou, no banco do piloto (contato/recusas_no_banco.py, migração 0052, 25/12/2026).
+"""As marcas dos itens que o portal recusou, no banco do piloto (contato/recusas_no_banco.py, migração 0053, 25/12/2026).
 
 A regra é a de carga_mapa/recusa_do_portal.py, provada em tests/test_recusa_do_portal.py. Aqui se prova o que é destas filas: a marca que o banco guarda entre as rodadas, a
 ordem da fila, a lista visível e a falha do banco. passam_os_dias e BancoDasMarcas servem aos testes de cada fila, que recusam o primeiro item em três rodadas."""

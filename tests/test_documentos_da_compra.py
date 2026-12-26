@@ -941,6 +941,35 @@ def test_o_primeiro_arquivo_recusado_em_tres_rodadas_nao_esconde_os_outros_da_co
     assert noite(portal)[1] == [endereco_da_lista(1), url_arquivo(CNPJ, 2026, 1, 1)] and na_lista(pedir) == [] and situacoes(con)[chave(1)] == "citou"
 
 
+@pytest.mark.parametrize("codigo", [500, 404])
+def test_o_arquivo_que_falhou_e_o_orgao_tirou_da_lista_nao_segura_a_compra_em_erro(con, pedir, noite, tmp_path, codigo):
+    """Conferência de 26/12/2026: a compra ficava em erro para sempre e era pedida toda noite, sem nada para ler."""
+    compra(con, 1)
+    portal = PortalDeDocumentos()
+    portal.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"))
+    portal.corpo(1, 1, edital(tmp_path, 208, "edital"))
+    portal.corpo(1, 2, b"", codigo=codigo)
+    for _ in range(3):
+        noite(portal)
+        passam_os_dias(con)
+    assert situacoes(con)[chave(1)] == "erro"                            # com o arquivo ainda na lista, ela continua em erro
+    portal.lista(1, arquivo(1))
+    compra(con, 1, atualizada="2026-12-26T10:00:00")
+    assert noite(portal)[1] == [endereco_da_lista(1)] and situacoes(con)[chave(1)] == "citou" and na_lista(pedir) == []
+    passam_os_dias(con)
+    assert noite(portal)[1] == [] and na_fila(pedir) == []               # e não é pedida de novo
+    linhas = con.execute("SELECT sequencial_documento, situacao FROM documento_da_compra WHERE chave_compra = %s ORDER BY 1", (chave(1),)).fetchall()
+    assert [tuple(l) for l in linhas] == [(1, "citou"), (2, "falhou")]   # o que o banco guardou do arquivo tirado fica
+
+
+@pytest.mark.parametrize("na_lista", ["1", ["1"], [True], {"1": 1}])
+def test_na_lista_fora_do_formato_e_recusado(con, na_lista):
+    compra(con, 1)
+    with pytest.raises(EventoInvalido, match="na_lista"):
+        compras_banco.executar(con, "documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": None, "arquivos_na_lista": 0,
+                                                                    "completa": True, "arquivos": [], "na_lista": na_lista})
+
+
 def test_a_compra_da_lista_volta_antes_quando_o_portal_a_atualiza_e_a_leitura_boa_tira_a_marca(con, pedir, tres_compras, noite):
     tres_compras.lista(1, codigo=503)
     noite(tres_compras)

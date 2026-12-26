@@ -351,6 +351,23 @@ def test_a_norma_nova_que_o_portal_recusa_nao_se_perde_quando_a_varredura_termin
     assert rel["lista"]["normas_novas"] == 0 and [b["norma"] for b in rel["baixados"]] == ["decreto 11/2026"] and marcas == {}
 
 
+def test_o_decreto_novo_de_compras_recusado_avisa_quando_o_portal_o_entrega(tmp_path):
+    """Conferência de 26/12/2026: recusado em duas varreduras, ele entrava na base 30 dias depois, sem o aviso de decreto novo de compras."""
+    paginas = paginas_do_portal(obs_10="")
+    paginas[na.NORMA.format(id=206)] = pagina_da_norma(12, 206, INTEGRA_12, ementa="Dispõe sobre o registro de preços nas secretarias.")      # a mesma da lista
+    direto = na.varrer(portfolio(tmp_path / "direto"), cliente(paginas), hoje="2026-12-22")
+    assert [x["numero"] for x in direto["decretos_de_compras_novos"]] == [12]
+    raiz, marcas = portfolio(tmp_path / "recusado"), {}
+    for dia in (22, 23):
+        rel, _ = varredura(raiz, paginas, marcas, f"2026-12-{dia}", erro_em="/view/206", codigo=403)
+        assert rel["decretos_de_compras_novos"] == []
+    rel, _ = varredura(raiz, paginas, marcas, "2027-01-22", 30)
+    assert marcas == {} and [(x["numero"], x["ano"], x["ementa"], x["termos"]) for x in rel["decretos_de_compras_novos"]] == [
+        (x["numero"], x["ano"], x["ementa"], x["termos"]) for x in direto["decretos_de_compras_novos"]]
+    do_decreto = [a for a in direto["aviso"] if "12/2026" in a]
+    assert do_decreto and [a for a in rel["aviso"] if "12/2026" in a] == do_decreto                # o mesmo aviso, palavra por palavra
+
+
 def test_a_lista_publica_recusada_nao_deixa_as_normas_guardadas_sem_releitura(tmp_path):
     """A lista é a primeira página de toda varredura. Recusada sempre, ela escondia todas as normas."""
     raiz, marcas = portfolio(tmp_path), {}

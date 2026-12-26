@@ -104,7 +104,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    são lidas, e com_carga falso (opcional) tira as da carga da lista. sem_termo_lidas_antes_de (opcional, data e hora ISO com o fuso, 24/12/2026)
    traz de novo, no fim da fila, as compras cuja lista foi lida antes desse instante e que não têm termo de referência seguro, para o leitor
    achar o termo publicado com outro tipo. documentos_da_compra.gravar
-   recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
+   recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos, lista_falhou (opcional) e na_lista (opcional, o número de cada arquivo que o
+   portal lista hoje, para o que falhou e saiu da lista não segurar a compra em erro), grava uma compra por chamada e devolve a
    situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
@@ -115,7 +116,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes, contratos e pagamentos_a_credor (23/12/2026). Roda numa transação SET TRANSACTION READ ONLY, com
    colunas escritas à mão e sem tabela de usuário, senha ou sessão. Serve para o Mac medir a ligação do plano sem ler o portal nem abrir o banco.
-13.1- recusas_do_portal (25/12/2026, migração 0052, contato/recusas_no_banco.py): a marca do item que o portal recusou, nas filas dos leitores. recusas_do_portal.ler recebe
+13.1- recusas_do_portal (25/12/2026, migração 0053, contato/recusas_no_banco.py): a marca do item que o portal recusou, nas filas dos leitores. recusas_do_portal.ler recebe
    fila e devolve a marca de cada item dela. recusas_do_portal.guardar recebe fila, item e marca (nula quando o portal entregou o item), e repetir dá no mesmo.
    recusas_do_portal.lista não recebe campo e devolve a lista visível: os itens de todas as filas recusados duas vezes ou mais, cada um com a marca (quantas vezes, quando e por quê).
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
@@ -558,14 +559,15 @@ def documentos_pendentes(con: db.Conexao, argumentos: dict) -> dict:
 
 def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
     obrigatorios = {"chave_compra", "atualizada_no_portal_em", "arquivos_na_lista", "completa", "arquivos"}
-    if not obrigatorios <= set(argumentos) <= obrigatorios | {"lista_falhou"}:
-        raise EventoInvalido("documentos_da_compra.gravar recebe so chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e, se a lista falhou, lista_falhou")
+    if not obrigatorios <= set(argumentos) <= obrigatorios | {"lista_falhou", "na_lista"}:
+        raise EventoInvalido("documentos_da_compra.gravar recebe so chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos, na_lista e, se a lista falhou, lista_falhou")
     if not isinstance(argumentos["completa"], bool):
         raise EventoInvalido("completa tem de ser verdadeiro ou falso")
     try:
         return documentos_da_compra.gravar(con, chave_compra=argumentos["chave_compra"], atualizada_no_portal_em=argumentos["atualizada_no_portal_em"],
                                            arquivos_na_lista=argumentos["arquivos_na_lista"], completa=argumentos["completa"],
-                                           arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"))
+                                           arquivos=argumentos["arquivos"], lista_falhou=argumentos.get("lista_falhou"),
+                                           na_lista=argumentos.get("na_lista"))
     except documentos_da_compra.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 

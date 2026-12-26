@@ -280,7 +280,8 @@ def _ler_compra(chave: str, compra: Mapping[str, Any], pedir: Pedir, buscar: Bus
                 textos[numero] = lido
     try:
         _gravar_lidos(chave, {"chave_compra": chave, "atualizada_no_portal_em": compra.get("atualizada_no_portal_em"),
-                              "arquivos_na_lista": len(escolhidos), "completa": completa, "arquivos": gravados}, textos, pedir, r)
+                              "arquivos_na_lista": len(escolhidos), "na_lista": [a["sequencialDocumento"] for a in escolhidos], "completa": completa,
+                              "arquivos": gravados}, textos, pedir, r)
     finally:   # a falha do banco não esconde a recusa: a rodada para do mesmo jeito
         if recusada is not None:
             raise recusada

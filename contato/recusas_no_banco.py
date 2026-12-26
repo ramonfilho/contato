@@ -1,4 +1,4 @@
-"""As filas dos leitores das compras com a regra comum do item que o portal recusa (25/12/2026, migração 0052).
+"""As filas dos leitores das compras com a regra comum do item que o portal recusa (25/12/2026, migração 0053).
 
 Para que serve: quem decide se a rodada segue ou para é Recusas.recusou, de carga_mapa/recusa_do_portal.py, a mesma função da captação. Ela só precisa de um lugar que
 guarde a marca de cada item entre as rodadas. Aqui esse lugar é uma tabela só, item_recusado_pelo_portal, e por isso as filas das compras têm uma lista visível só.

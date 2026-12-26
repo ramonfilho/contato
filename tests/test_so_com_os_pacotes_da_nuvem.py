@@ -152,3 +152,10 @@ def test_o_pacote_de_fora_da_lista_e_recusado():
     with pytest.raises(AssertionError, match="No module named 'pdfminer'"):
         rodar("edital", "import pdfminer")
     assert rodar("compras", "import pdfminer\nprint('{}')") == {} and rodar("edital", "import pypdfium2, numpy, snowballstemmer\nprint('{}')") == {}
+
+
+@pytest.mark.parametrize("arquivo", ["contato/assuntos_do_documento.json", "contato/partes_corrigidas_a_mao.json"])
+def test_o_montador_para_quando_falta_um_arquivo_da_separacao_dos_documentos(arquivo):
+    """O lote 21 pôs os dois na lista do montador, e a junção dos pacotes das filas os tirou sem nenhum teste reprovar (26/12/2026)."""
+    lista = (AWS / "montar_pacote_lambda.sh").read_text(encoding="utf-8").split("obrigatorios = [")[1].split('if instancia == "tela"')[0]
+    assert f'"{arquivo}",' in lista and (RAIZ / arquivo).is_file()

@@ -90,6 +90,7 @@ PASTA_DAS_DECISOES = "decisoes"
 PASTA_DO_DIARIO = "tce_mg"        # dentro de decisoes/: o processos_com_ementa.json fica, o pdf/ e o txt/ da noite não sobem
 ARQUIVO_DO_LIDO_ATE = "lido_ate.json"
 EDICOES_QUE_FALTARAM = "tce_mg_edicoes_que_faltaram"      # no lido_ate.json: edição -> data (dd/mm/aaaa)
+BUSCA_QUE_FALTA_DESDE = "busca_que_falta_desde"          # em lido_ate.json: o começo do período da primeira noite em que uma busca do diário não veio
 ARQUIVO_DO_ETAG = "tcu_estado.json"
 LEITURAS_DO_TCE_MG = "leituras_tce_mg.jsonl"
 LEITURAS_DO_TCU = "tcu_leituras.jsonl"
@@ -360,7 +361,8 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     try:
         t = da.atualiza_tce_mg(cliente, guardadas, leituras, trabalho, hoje, limite_s=limite_s, so_novas=True,
                                lido_ate=lido.get("tce_mg", ""),
-                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()}, recusas=recusas)
+                               que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()}, recusas=recusas,
+                               desde_a_falta=lido.get(BUSCA_QUE_FALTA_DESDE, ""))
         rel["tce_mg"] = {k: t.get(k) for k in ("janela", "edicoes_achadas", "linhas_da_janela", "novas", "iguais", "republicadas",
                                                  "bloqueio")}
         rel["tce_mg"]["buscas_que_faltaram"] = t["busca"]["buscas_que_faltaram"]
@@ -413,8 +415,12 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco. O dia anda mesmo com edição faltando,
     # porque ela tem o próprio lugar na lista das que faltaram
     if rel["tce_mg"] and "erro" not in rel["tce_mg"]:
-        # a busca que não veio segura o dia lido: só ela sabe das edições que as outras não acham
-        if not rel["tce_mg"].get("bloqueio") and not rel["tce_mg"]["buscas_que_faltaram"]:
+        # A busca que não veio segura o dia lido e o começo do período: só ela sabe das edições que as outras não acham. Sem o começo guardado, ele andaria com as
+        # decisões que as outras gravam, e a edição dos dias em que ela faltou nunca seria lida (conferência de 26/12/2026).
+        if rel["tce_mg"]["buscas_que_faltaram"] and "sem_leitura" in t:
+            lido[BUSCA_QUE_FALTA_DESDE] = dt.datetime.strptime(rel["tce_mg"]["janela"][0], "%d/%m/%Y").date().isoformat()
+        elif not rel["tce_mg"].get("bloqueio"):
+            lido.pop(BUSCA_QUE_FALTA_DESDE, None)
             lido["tce_mg"] = hoje.isoformat()
         if lido:
             _grava_json(pasta / ARQUIVO_DO_LIDO_ATE, lido)

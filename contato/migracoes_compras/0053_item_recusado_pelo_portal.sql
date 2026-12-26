@@ -1,5 +1,5 @@
--- Migração 0052 do banco do piloto de compras de Contagem (25/12/2026): a marca do item que o portal recusou, para todas as filas dos leitores das compras.
--- NÚMERO: o próximo livre depois da 0051. Outra PR aberta com o mesmo número é renumerada na publicação.
+-- Migração 0053 do banco do piloto de compras de Contagem (25/12/2026): a marca do item que o portal recusou, para todas as filas dos leitores das compras.
+-- NÚMERO: a 0052 é a das palavras prontas da busca geral (PR 429). O código de produção recusa a numeração com salto, então esta só sobe com ela ou depois dela.
 --
 -- Para que serve: o leitor para na primeira recusa, porque o robô é honesto. Sem memória dela, a rodada seguinte começava pelo mesmo item, parava nele outra vez, e os de
 -- trás nunca eram lidos. A regra mora em carga_mapa/recusa_do_portal.py, e esta tabela só guarda a marca de cada item entre as rodadas.

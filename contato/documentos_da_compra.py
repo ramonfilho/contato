@@ -251,7 +251,9 @@ def situacao_da_compra(situacoes: list[str], arquivos_na_lista: int, completa: b
 
 
 def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str | None, arquivos_na_lista: int, completa: bool,
-           arquivos: list[dict], lista_falhou: str | None = None) -> dict:
+           arquivos: list[dict], lista_falhou: str | None = None, na_lista: list[int] | None = None) -> dict:
+    """Grava a leitura de uma compra e calcula a situação dela. na_lista é o número de cada arquivo que o portal lista hoje: o que falhou e o órgão tirou
+    da lista não segura mais a compra em erro (26/12/2026). Sem ele, contam todos os que o banco tem, como antes."""
     if not isinstance(chave_compra, str) or not chave_compra:
         raise EntradaInvalida("chave_compra tem de ser um texto")
     if isinstance(arquivos_na_lista, bool) or not isinstance(arquivos_na_lista, int) or arquivos_na_lista < 0:
@@ -260,6 +262,8 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
         raise EntradaInvalida(f"arquivos tem de ser uma lista de ate {MAXIMO_DE_ARQUIVOS}")
     if lista_falhou is not None and (not isinstance(lista_falhou, str) or not lista_falhou or arquivos):
         raise EntradaInvalida("lista_falhou e um texto, e uma lista que falhou nao traz arquivos")
+    if na_lista is not None and (not isinstance(na_lista, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in na_lista)):
+        raise EntradaInvalida("na_lista e a lista dos numeros dos arquivos que o portal lista hoje")
     limpos = []
     for a in arquivos:
         if not isinstance(a, dict) or a.get("situacao") not in SITUACOES_DO_ARQUIVO or isinstance(a.get("sequencial_documento"), bool) \
@@ -317,7 +321,8 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
                     (chave_compra, a["sequencial_documento"], ordem, _texto(r.get("id_pca"), 60), _inteiro_ou_nulo(r.get("ano_do_plano")),
                      list(r.get("itens", [])), _texto(r.get("grupo_codigo"), 40), _texto(r.get("classe_codigo"), 40), r["linha"][:400], agora))
         situacoes = [l["situacao"] for l in con.execute(
-            "SELECT situacao FROM documento_da_compra WHERE chave_compra = %s", (chave_compra,)).fetchall()]
+            "SELECT sequencial_documento, situacao FROM documento_da_compra WHERE chave_compra = %s", (chave_compra,)).fetchall()
+            if na_lista is None or l["situacao"] != FALHOU or l["sequencial_documento"] in na_lista]
         situacao = situacao_da_compra(situacoes, arquivos_na_lista, completa, lista_falhou is not None)
         con.execute("UPDATE leitura_de_documentos_da_compra SET situacao = %s WHERE chave_compra = %s", (situacao, chave_compra))
     return {"chave_compra": chave_compra, "situacao": situacao, "arquivos_gravados": len(limpos)}

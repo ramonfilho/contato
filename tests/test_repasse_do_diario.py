@@ -338,10 +338,11 @@ def test_a_busca_recusada_em_tres_noites_nao_segura_as_outras_e_o_dia_lido_nao_a
     r = rodada()
     assert r["decisoes"]["tce_mg"]["bloqueio"] is None and r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == list(recusa) and pdfs_pedidos(site) != []
     assert len(r["aviso"]) == 1 and f"busca {recusa[0]} (o portal recusou 2 vezes" in r["aviso"][0]
-    assert rodada()["aviso"] == [] and "tce_mg" not in (estado_do_diario(s3) if any(an.OBJETO_DO_ESTADO in n for n in s3.nomes()) else {})
+    # o dia lido não anda sem ela, e o começo do período fica guardado até ela voltar
+    assert rodada()["aviso"] == [] and "decisoes/lido_ate.json" in s3.nomes() and list(estado_do_diario(s3)) == [an.BUSCA_QUE_FALTA_DESDE]
     recusa = ()
     r = rodada(7)
-    assert r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == [] and estado_do_diario(s3)["tce_mg"] == HOJE.isoformat()
+    assert r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == [] and estado_do_diario(s3) == {"tce_mg": HOJE.isoformat()}
 
 
 @pytest.mark.parametrize("sem_alarme", [False, True])
