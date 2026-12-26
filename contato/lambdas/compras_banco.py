@@ -256,7 +256,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
@@ -1139,20 +1139,14 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "pedido.abrir":
         pagina = argumentos.get("pagina", "")
         if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:
-            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade e texto) e, se quiser, pagina")
+            raise EventoInvalido("pedido.abrir recebe usuario_id, secretaria, itens (lista de tipo, codigo, quantidade, texto e unidade) e, se quiser, pagina")
         try:
             return {"aberto": True, **processo_da_compra.abrir_pedido(
                 con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"], pagina=pagina)}
         except processo_da_compra.ProcessoInvalido as erro:
             return {"aberto": False, "texto": str(erro)}
-    if op == "processo.abrir_pela_tela":
-        # como processo.abrir, mas a recusa de regra volta como resposta (a tela mostra o texto) e não como erro da operação
-        try:
-            return {"aberto": True, **processo_executar(con, "processo.abrir", argumentos)}
-        except EventoInvalido as erro:
-            if set(argumentos) != {"usuario_id", "sistema", "secretaria", "referencia", "titulo"}:
-                raise
-            return {"aberto": False, "texto": str(erro)}
+        except psycopg.errors.UndefinedColumn:      # só entre o código novo e a migração 0054. A transação foi desfeita, e nada ficou gravado
+            return {"aberto": False, "texto": "o sistema está sendo atualizado, e nada foi gravado. Em alguns minutos ele abre"}
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)
     if op == "prova.processo":

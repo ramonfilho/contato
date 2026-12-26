@@ -174,36 +174,42 @@ def listar(con: db.Conexao, usuario_id: int, limite: int = 200) -> list[dict[str
 
 
 TAMANHO_DO_TEXTO_DO_PEDIDO = 500
+TAMANHO_DA_UNIDADE = 40
 
 
-def _itens_do_pedido(itens: Any) -> list[tuple[str, int, Decimal, str]]:
-    """Os itens do pedido já conferidos no formato: de 1 a 50, cada um com tipo, código, quantidade maior que zero e o texto livre que a
-    secretaria escreveu. O mesmo item pode vir em mais de uma linha (migração 0048). O tipo e o código são os do item em que o texto foi encaixado (ou que a pessoa trocou depois)."""
+def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, str, str | None]]:
+    """Os itens do pedido já conferidos no formato: de 1 a 50, cada um com tipo, código, quantidade maior que zero, o texto livre que a
+    secretaria escreveu e a unidade que ela escolheu. O mesmo item pode vir em mais de uma linha (migração 0048). O tipo e o código são os do item em que o texto foi encaixado (ou
+    que a pessoa trocou depois), e vêm os dois vazios quando o catálogo não tem o que ela pediu (migração 0054). A unidade falta só no pedido da página aberta antes de 26/12/2026."""
     if not isinstance(itens, list) or not 1 <= len(itens) <= MAXIMO_DE_ITENS_DO_PEDIDO:
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
-    saida: list[tuple[str, int, Decimal, str]] = []
+    saida: list[tuple[str | None, int | None, Decimal, str, str | None]] = []
     for item in itens:
-        if not isinstance(item, dict) or set(item) != {"tipo", "codigo", "quantidade", "texto"}:
-            raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade e o texto escrito")
+        if not isinstance(item, dict) or set(item) - {"unidade"} != {"tipo", "codigo", "quantidade", "texto"}:
+            raise ProcessoInvalido("cada item do pedido leva tipo, codigo, quantidade, o texto escrito e a unidade")
         texto = item["texto"]
         if not isinstance(texto, str) or not 1 <= len(texto.strip()) <= TAMANHO_DO_TEXTO_DO_PEDIDO:
             raise ProcessoInvalido(f"o texto do item tem de ter de 1 a {TAMANHO_DO_TEXTO_DO_PEDIDO} caracteres")
-        tipo, codigo = item["tipo"], item["codigo"]
-        if tipo not in ("material", "servico") or isinstance(codigo, bool) or not isinstance(codigo, int) or not 1 <= codigo < 2**31:
+        tipo, codigo, unidade = item["tipo"], item["codigo"], item.get("unidade")
+        if (tipo, codigo) != (None, None) and (
+                tipo not in ("material", "servico") or isinstance(codigo, bool) or not isinstance(codigo, int) or not 1 <= codigo < 2**31):
             raise ProcessoInvalido("item do pedido com tipo ou codigo fora do catalogo")
+        if unidade is not None and (not isinstance(unidade, str) or not 1 <= len(unidade.strip()) <= TAMANHO_DA_UNIDADE):
+            raise ProcessoInvalido(f"a unidade do item tem de ter de 1 a {TAMANHO_DA_UNIDADE} caracteres")
         try:
             quantidade = Decimal(str(item["quantidade"]))
         except InvalidOperation:
             raise ProcessoInvalido("a quantidade tem de ser um numero") from None
         if not quantidade.is_finite() or not 0 < quantidade < QUANTIDADE_MAXIMA or quantidade != quantidade.quantize(Decimal("0.001")):
             raise ProcessoInvalido("a quantidade tem de ser maior que zero, com no maximo 3 casas decimais")
-        saida.append((tipo, codigo, quantidade, texto.strip()))
+        saida.append((tipo, codigo, quantidade, texto.strip(), unidade.strip() if unidade else None))
     return saida
 
 
-def _titulo_do_pedido(linhas: list[tuple[str, int, str, Decimal, str]]) -> str:
-    _, _, descricao, quantidade, _ = linhas[0]
-    texto = f"Pedido de {quantidade.normalize():f} x {descricao}"
+def _titulo_do_pedido(linhas: list[tuple[str | None, int | None, str | None, Decimal, str, str | None]]) -> str:
+    """Com a descrição do catálogo ou, no item que ele não tem, com o texto da secretaria, sem o CPF que ela possa ter escrito."""
+    _, _, descricao, quantidade, texto_dela, _ = linhas[0]
+    texto = f"Pedido de {quantidade.normalize():f} x {descricao or sem_cpf(texto_dela)}"
     if len(linhas) > 1:
         texto = f"{texto[:TAMANHO_DO_TITULO - 20]} e mais {len(linhas) - 1}"
     return texto[:TAMANHO_DO_TITULO]
@@ -213,50 +219,51 @@ def abrir_pedido(con: db.Conexao, usuario_id: int, *, secretaria: str, itens: An
     """O pedido da secretaria pelo catálogo (item 2.1 do fluxo): abre o processo na etapa do pedido, no sistema SISTEMA_DO_PEDIDO, e
     guarda cada item com a quantidade, tudo numa transação só em nome do usuário. A secretaria abre o dela e o setor central abre por
     qualquer uma, pela mesma regra de processo.abrir (a do outro responde igual ao que não existe). Cada item traz o texto livre da
-    secretaria, a quantidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
-    catálogo federal. A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
+    secretaria, a quantidade, a unidade e o item do catálogo em que o texto foi encaixado (contato/encaixe_no_catalogo.py). Só entra item ativo no
+    catálogo federal, ou nenhum, quando ele não tem o que ela pediu. A referência é gerada (PED, o ano e seis caracteres), porque o servidor não a digita.
     `pagina` é o número da página aberta no navegador. O segundo clique dela com o mesmo pedido devolve o processo que o primeiro gravou: os seis
     caracteres saem da página e do pedido, e a trava de db.escrever faz o segundo esperar o primeiro. Outra página, ou outro pedido, abre outro."""
     conferidos = _itens_do_pedido(itens)
     achados = {(l["tipo"], l["codigo"]): l for l in con.execute(
         "SELECT tipo, codigo, descricao, situacao, fora_do_arquivo_em FROM item_do_catalogo_federal "
         "WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
-        ([t for t, _, _, _ in conferidos], [c for _, c, _, _ in conferidos])).fetchall()}
+        ([c[0] for c in conferidos], [c[1] for c in conferidos])).fetchall()}
     linhas = []
-    for tipo, codigo, quantidade, texto in conferidos:
+    for tipo, codigo, quantidade, texto, unidade in conferidos:
+        if tipo is None:
+            linhas.append((None, None, None, quantidade, texto, unidade))
+            continue
         achado = achados.get((tipo, codigo))
         if achado is None:
             raise ProcessoInvalido(f"o item {codigo} ({tipo}) nao esta no catalogo")
         if achado["situacao"] != "ativo" or achado["fora_do_arquivo_em"] is not None:
             raise ProcessoInvalido(f"o item {codigo} ({tipo}) nao esta ativo no catalogo")
-        linhas.append((tipo, codigo, achado["descricao"], quantidade, texto))
-    conteudo = [(tipo, codigo, texto, quantidade) for tipo, codigo, _, quantidade, texto in linhas]
+        linhas.append((tipo, codigo, achado["descricao"], quantidade, texto, unidade))
+    conteudo = [(tipo, codigo, texto, quantidade, unidade) for tipo, codigo, _, quantidade, texto, unidade in linhas]
     assinatura = hashlib.sha256(repr((usuario_id, pagina, conteudo)).encode()).hexdigest() if pagina else secrets.token_hex(3)
     referencia = f"PED-{db.agora_iso()[:4]}-{assinatura[:6].upper()}"
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         antes = a.execute("SELECT p.id FROM processo p JOIN sistema si ON si.id = p.sistema_id JOIN secretaria se ON se.id = p.secretaria_id "
                           "WHERE si.slug = %s AND se.slug = %s AND p.referencia = %s", (SISTEMA_DO_PEDIDO, secretaria, referencia)).fetchone()
         if antes is not None:
-            gravado = [(l["tipo"], l["codigo"], l["texto"], l["quantidade"]) for l in a.execute(
-                "SELECT tipo, codigo, texto, quantidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (antes["id"],)).fetchall()]
+            gravado = [(l["tipo"], l["codigo"], l["texto"], l["quantidade"], l["unidade"]) for l in a.execute(
+                "SELECT tipo, codigo, texto, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (antes["id"],)).fetchall()]
             if gravado == conteudo:
                 return {"id": antes["id"], "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
             referencia = f"PED-{db.agora_iso()[:4]}-{secrets.token_hex(3).upper()}"      # os seis caracteres coincidiram com os de outro pedido
         novo = _abrir_em(a, sistema=SISTEMA_DO_PEDIDO, secretaria=secretaria, referencia=referencia, titulo=_titulo_do_pedido(linhas))
-        try:
-            for tipo, codigo, descricao, quantidade, texto in linhas:
-                a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade) VALUES (%s, %s, %s, %s, %s, %s)",
-                          (novo, tipo, codigo, texto, descricao, quantidade))
-        except psycopg.errors.UniqueViolation:      # só no minuto entre o código novo e a migração 0048
-            raise ProcessoInvalido("o mesmo item aparece duas vezes no pedido") from None
+        for tipo, codigo, descricao, quantidade, texto, unidade in linhas:
+            a.execute("INSERT INTO item_do_pedido (processo_id, tipo, codigo, texto, descricao, quantidade, unidade) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                      (novo, tipo, codigo, texto, descricao, quantidade, unidade))
     return {"id": novo, "referencia": referencia, "etapa": acesso_do_piloto.ETAPA_INICIAL, "itens": len(linhas)}
 
 
 def itens_do_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> list[dict[str, Any]]:
-    """Os itens do pedido de um processo que o usuário vê (vazio para o que ele não vê: a regra de acesso por linha decide)."""
+    """Os itens do pedido de um processo que o usuário vê (vazio para o que ele não vê: a regra de acesso por linha decide). O item que o catálogo não tem vem com
+    tipo, código e descrição vazios, e o texto é o que vale."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         return [dict(l) for l in v.execute(
-            "SELECT tipo, codigo, texto, descricao, quantidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+            "SELECT tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:

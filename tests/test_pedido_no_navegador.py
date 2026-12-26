@@ -35,10 +35,11 @@ class Pedido(Telas):
             if campos and rota.request.method == "POST":
                 self.enviado = campos
             return super()._responder(rota)
-        self.consultas.append(campos["q"])
+        q = campos.get("p") or campos.get("b") or campos["t"]
+        self.consultas.append(q)
         self.juntas += 1
         self.mais_juntas = max(self.mais_juntas, self.juntas)
-        destino = self.regra(campos["q"])
+        destino = self.regra(q)
         if destino == "segura":
             self.presas.append(rota)
             return
@@ -57,7 +58,20 @@ class Pedido(Telas):
         self.pg.fill(f"#n_{n}", quantidade)
 
     def item(self, n):
+        """O valor que vai no envio. Quem aparece na tela é o campo da lista que abre."""
         return self.pg.locator(f"select#i_{n}")
+
+    def na_tela(self, n):
+        return self.pg.locator(f"#i_{n}-campo")
+
+    def linha(self, n, qual=""):
+        return self.pg.locator(f"tr[data-linha='{n}'] {qual}")
+
+    def procurar(self, n, nome):
+        if not self.linha(n, "details[open]").count():
+            self.linha(n, "summary").click()
+        self.pg.fill(f"#p_{n}", nome)
+        self.linha(n, "[data-procurar]").click()
 
 
 @pytest.fixture
@@ -97,7 +111,7 @@ def test_saem_no_maximo_duas_consultas_ao_mesmo_tempo(tela_do_pedido):
     t.regra = lambda q: "responde"
     t.soltar(), t.soltar()
     for n in range(1, 6):
-        playwright.expect(t.item(n)).to_be_visible()
+        playwright.expect(t.na_tela(n)).to_be_visible()
     assert t.mais_juntas == 2
 
 
@@ -126,11 +140,11 @@ def test_a_linha_que_falha_e_refeita_e_o_servidor_mostra_o_item_dela_antes_de_gr
     t.regra = lambda q: "cai" if "filtro" in q else "responde"
     t.escrever(1, "filtro desidratador")
     t.escrever(2, "bola futsal")
-    playwright.expect(t.item(2)).to_be_visible()
+    playwright.expect(t.na_tela(2)).to_be_visible()
     playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
     assert t.consultas.count("filtro desidratador") == 3
     t.pg.click("button.primary[value=abrir]")
-    playwright.expect(t.pg.get_by_text("A linha 1 mudou de item, e nada foi gravado ainda.")).to_be_visible()
+    playwright.expect(t.pg.get_by_text("Confira a linha 1 e clique em Abrir pedido. Nada foi gravado ainda.")).to_be_visible()
     playwright.expect(t.item(1)).to_have_value("material:2")
     assert _gravados(con) == [] and t.pg.locator(".br-message.danger").count() == 0
     t.pg.click("button.primary[value=abrir]")
@@ -146,11 +160,9 @@ def test_o_texto_mudado_no_meio_da_consulta_vale_o_ultimo_e_a_troca_consulta_so_
     t.pg.press("#t_1", "Tab")
     t.soltar()
     playwright.expect(t.item(1)).to_have_value("material:2")
-    t.pg.fill("#b_1", "bola 4")
-    t.pg.press("#b_1", "Tab")
+    t.procurar(1, "bola 4")
     playwright.expect(t.item(1)).to_have_value("material:1")
     assert t.consultas == ["bola futsal", "filtro desidratador", "bola 4"]
-    t.pg.fill("#b_1", "")
     t.pg.fill("#t_1", "")
     t.pg.press("#t_1", "Tab")
     playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text("")
@@ -160,12 +172,18 @@ def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con
     t = tela_do_pedido
     t.pg.fill("#t_1", "bola futsal")
     t.pg.press("#t_1", "Enter")
-    assert t.pg.evaluate("document.activeElement.id") == "n_1"
+    onde = lambda: t.pg.evaluate("document.activeElement.id || document.activeElement.textContent")  # noqa: E731
+    assert onde() == "n_1"
     t.pg.fill("#n_1", "2")
-    playwright.expect(t.item(1)).to_be_visible()
+    playwright.expect(t.na_tela(1)).to_be_visible()
     t.pg.press("#n_1", "Enter")
-    t.pg.press("#b_1", "Enter")
-    assert t.pg.evaluate("document.activeElement.id") == "t_2" and _gravados(con) == [] and not hasattr(t, "enviado")
+    assert onde() == "u_1"
+    t.pg.press("#u_1", "Enter")
+    assert onde() == "t_2" and _gravados(con) == [] and not hasattr(t, "enviado")
+    t.pg.press("#u_5", "Enter")
+    assert onde() == "Mais uma linha"
+    t.pg.keyboard.press("Enter")
+    assert onde() == "t_6" and not hasattr(t, "enviado")
 
 
 def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_caracteres(tela_do_pedido, con):  # noqa: F811
@@ -178,13 +196,17 @@ def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_carac
             const r = ({monta})(lista, ''), a = []; for (let i = 0; i < 0x110000; i++) {{ r.lastIndex = 0;
             if ((i < 0xD800 || i > 0xDFFF) && r.test(String.fromCodePoint(i))) a.push(i); }} return a; }}"""))
         assert da_pagina == {i for i in range(0x110000) if do_servidor.fullmatch(chr(i))} and da_pagina
-    for n, (letra, texto) in enumerate([("t", "\ufeffbola futsal"), ("t", "bola\ufefffutsal"), ("b", "bola futsal\ufeff"), ("b", "bola\x85futsal")], 1):
-        if letra == "b":
-            t.pg.fill(f"#t_{n}", "bola")
+    for n, (letra, texto) in enumerate([("t", "\ufeffbola futsal"), ("t", "bola\ufefffutsal"), ("p", "bola futsal\ufeff"), ("p", "bola\x85futsal")], 1):
+        if letra == "p":
+            t.escrever(n, "bola")
+            t.linha(n, "summary").click()
         t.pg.evaluate("([id, texto]) => { const c = document.getElementById(id); c.focus(); c.value = texto; c.dispatchEvent(new Event('change', {bubbles: true})); }",
                       [f"{letra}_{n}", texto])
+        if letra == "p":
+            t.linha(n, "[data-procurar]").click()
+            playwright.expect(t.linha(n, "[data-trocou]")).to_be_visible()
         t.pg.evaluate("([id, texto]) => { document.getElementById(id).value = texto; }", [f"n_{n}", ("\ufeff16", "16\u200b", "1\u00a0000", "\u202a16\u200e")[n - 1]])
-        playwright.expect(t.item(n)).to_be_visible()
+        playwright.expect(t.na_tela(n)).to_be_visible()
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido ORDER BY id").fetchall()] == [16, 16, 1000, 16]
@@ -197,32 +219,191 @@ def test_a_linha_que_espera_para_refazer_solta_a_vaga_e_volta_quando_a_internet_
     t.escrever(1, "bola ruim 1")
     t.escrever(2, "bola ruim 2")
     t.escrever(3, "bola futsal")
-    playwright.expect(t.item(3)).to_be_visible(timeout=900)                           # as duas ruins ainda estão no intervalo de 1 s
+    playwright.expect(t.na_tela(3)).to_be_visible(timeout=900)                           # as duas ruins ainda estão no intervalo de 1 s
     for n in (1, 2):
         playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item]")).to_have_text(f"Linha {n}: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
     t.regra = lambda q: "responde"
     t.pg.evaluate("window.dispatchEvent(new Event('online'))")
     for n in (1, 2):
-        playwright.expect(t.item(n)).to_be_visible()
+        playwright.expect(t.na_tela(n)).to_be_visible()
 
 
-def test_o_primeiro_clique_depois_da_troca_vale_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811
+def test_a_troca_so_acontece_no_procurar_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811
+    """Ramon, 26/12/2026: "eu tive que digitar o texto dentro da barra de trocar por outro item e clicar fora dela para [...] o valor ser atualizado"."""
     t = tela_do_pedido
-    t.escrever(1, "filtro desidratador")                                             # o item comprido, que faz a linha alta
-    playwright.expect(t.item(1)).to_be_visible()
-    t.pg.fill("#b_1", "bola 4")
-    lugar = "() => document.querySelector('button.primary[value=abrir]').getBoundingClientRect().top + scrollY"
-    antes = t.pg.evaluate(lugar)
+    t.escrever(1, "filtro desidratador")
+    playwright.expect(t.na_tela(1)).to_be_visible()
+    assert not t.linha(1, "[data-trocou]").is_visible() and not t.pg.locator("#p_1").is_visible()
+    t.linha(1, "summary").click()
+    playwright.expect(t.pg.locator("#p_1")).to_be_focused()                              # o campo já abre pronto para escrever
+    assert t.linha(1, "details label").inner_text() == visual.COMO_PROCURAR
+    t.pg.keyboard.type("bola 4")
+    t.pg.click("h1")
+    t.pg.wait_for_timeout(150)
+    assert t.consultas == ["filtro desidratador"]                                        # sair do campo não troca nada
     t.regra = lambda q: "segura"
-    t.pg.press("#b_1", "Tab")
-    assert t.pg.evaluate(lugar) == antes          # o botão não foge do clique
+    t.linha(1, "[data-procurar]").click()
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.ESPERA_DA_LINHA)
+    playwright.expect(t.na_tela(1)).to_contain_text("BOLA FUTSAL FILTRO")                # o item de antes fica na tela enquanto a procura corre
     t.soltar()
-    playwright.expect(t.item(1)).to_have_value("material:1")
+    playwright.expect(t.linha(1, "[data-trocou]")).to_have_text(visual.ITEM_TROCADO)
+    playwright.expect(t.na_tela(1)).to_be_focused()
+    assert t.pg.input_value("#i_1") == "material:1" and t.pg.input_value("#t_1") == "filtro desidratador" and not t.pg.locator("#p_1").is_visible()
     t.regra = lambda q: "responde"
+    t.linha(1, "summary").click()
+    playwright.expect(t.pg.locator("#p_1")).to_be_focused()
+    t.pg.keyboard.type("filtro desidratador")
+    t.pg.keyboard.press("Enter")                                                         # Enter também procura
+    playwright.expect(t.item(1)).to_have_value("material:2")
+    t.procurar(1, "bola 4")
+    playwright.expect(t.item(1)).to_have_value("material:1")
     t.pg.fill("#t_1", "filtro novo")
     t.pg.press("#t_1", "Tab")
     playwright.expect(t.item(1)).to_have_value("material:2")
-    assert t.pg.input_value("#b_1") == "" and t.consultas[-1] == "filtro novo"
+    assert t.pg.locator("[name=b_1]").input_value() == "" and t.consultas[-1] == "filtro novo" and not t.linha(1, "[data-trocou]").is_visible()
+
+
+def test_a_procura_que_nao_acha_diz_e_o_item_continua_e_a_que_nao_volta_vai_no_envio(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "filtro desidratador")
+    playwright.expect(t.na_tela(1)).to_be_visible()
+    t.procurar(1, "zzzqqq")
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.TROCA_SEM_ITEM.format("zzzqqq"))
+    playwright.expect(t.pg.locator("#p_1")).to_be_focused()
+    assert t.pg.input_value("#i_1") == "material:2" and t.pg.input_value("#p_1") == "zzzqqq"
+    t.regra = lambda q: "cai"
+    t.procurar(1, "bola 4")
+    playwright.expect(t.linha(1, "[data-recado]")).to_have_text(visual.TROCA_SEM_RESPOSTA, timeout=8000)
+    assert t.pg.input_value("#i_1") == "material:2" and t.consultas.count("bola 4") == 3
+    t.pg.click("button.primary[value=abrir]")                                            # a página não consegue, e o servidor procura e mostra
+    playwright.expect(t.pg.get_by_text("Confira a linha 1 e clique em Abrir pedido.")).to_be_visible()
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "filtro desidratador")]
+
+
+def test_abrir_com_o_nome_escrito_e_nao_procurado_faz_a_troca_e_pede_para_conferir(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "filtro desidratador")
+    playwright.expect(t.na_tela(1)).to_be_visible()
+    t.linha(1, "summary").click()
+    t.pg.fill("#p_1", "bola 4")
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.linha(1, "[data-trocou]")).to_be_visible()
+    playwright.expect(t.pg.locator("[data-estado]")).to_have_text(visual.CONFIRA_O_PEDIDO)
+    assert t.pg.input_value("#i_1") == "material:1" and _gravados(con) == []
+    t.pg.wait_for_timeout(1100)
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "filtro desidratador")]
+
+
+def test_a_lista_do_item_abre_no_clique_e_no_teclado_e_a_ultima_opcao_segue_com_o_texto_dela(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    t.escrever(1, "bola futsal")
+    t.escrever(2, "bola futsal azul")
+    playwright.expect(t.na_tela(2)).to_be_visible()
+    lista, sem_item = t.pg.locator("#i_1-opcoes"), t.linha(1, "[data-segue-com-o-texto]")
+    t.na_tela(1).click()
+    playwright.expect(lista).to_be_visible()
+    assert t.pg.evaluate("document.activeElement.id") == "i_1-campo" and t.na_tela(1).get_attribute("aria-expanded") == "true"
+    assert lista.locator("li").count() == 3 and lista.locator("li").last.inner_text() == visual.NENHUM_DESTES
+    # a lista passa por cima da linha de baixo, também com o movimento da página ligado
+    por_cima = "() => { const c = document.querySelector('#i_1-opcoes').getBoundingClientRect(); return !!document.elementFromPoint(c.left + 20, c.bottom - 12).closest('#i_1-opcoes'); }"
+    assert t.pg.evaluate(por_cima)
+    lista.locator("li").nth(1).click()
+    playwright.expect(lista).to_be_hidden()
+    assert t.pg.input_value("#i_1") == "material:2" and t.linha(1, "[data-trocou]").inner_text() == visual.ITEM_TROCADO and not sem_item.is_visible()
+    t.na_tela(1).click()
+    t.pg.click("h1")
+    playwright.expect(lista).to_be_hidden()
+    t.na_tela(1).focus()
+    for tecla in ("ArrowDown", "ArrowDown", "ArrowDown", " "):                           # abre na escolhida, desce até o fim e a barra de espaço escolhe
+        t.pg.keyboard.press(tecla)
+    playwright.expect(lista).to_be_hidden()
+    assert t.pg.input_value("#i_1") == visual.SEM_ITEM and sem_item.is_visible() and not t.linha(1, "[data-trocou]").is_visible()
+    t.pg.keyboard.press("Enter")
+    playwright.expect(lista).to_be_visible()
+    t.pg.keyboard.press("ArrowUp")
+    t.pg.keyboard.press("Escape")
+    playwright.expect(lista).to_be_hidden()
+    assert t.pg.input_value("#i_1") == visual.SEM_ITEM and not hasattr(t, "enviado")
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(None, "bola futsal"), (1, "bola futsal azul")]
+
+
+def test_o_pedido_com_cpf_avisa_na_hora_e_nao_segura(tela_do_pedido, con):  # noqa: F811
+    t = tela_do_pedido
+    aviso, numero = t.pg.locator("[data-aviso-do-cpf]"), "529.982.247" + "-25"
+    t.escrever(1, "bola futsal")
+    t.escrever(2, f"bola para {numero}")
+    playwright.expect(aviso).to_be_visible()
+    assert aviso.inner_text().split("\n") == list(visual.PEDIDO_COM_CPF) and t.linha(2, "[data-tem-cpf]").is_visible() and not t.linha(1, "[data-tem-cpf]").count()
+    t.pg.fill("#t_2", "bola 4")
+    t.pg.press("#t_2", "Tab")
+    playwright.expect(aviso).to_be_hidden()
+    t.escrever(2, f"bola para {numero}")
+    playwright.expect(aviso).to_be_visible()
+    playwright.expect(t.na_tela(2)).to_be_visible()
+    t.pg.click("button.primary[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "bola futsal"), (1, f"bola para {numero}")]
+
+
+SECRETARIAS = {"Educação": "educacao", "educacao": "educacao", "educ": "educacao", "SAÚDE": "saude", "obra": "obras", "secretaria de meio ambiente": "meio-ambiente-e-desenvolvimento-sustentavel",
+               "licitação": "licitacao-e-contratos", "transcon": "transcon", "desenvolvimento urbano": "desenvolvimento-urbano", "previdência": "iprevicon", "mulheres": "mulher-e-da-juventude",
+               "secretaria geral": "geral"}
+
+
+@pytest.fixture
+def do_central(navegador, con):  # noqa: F811
+    t = Telas(navegador, con, "central", (1366, 768))
+    t.abrir("/pedido")
+    return t
+
+
+def test_quem_digita_o_nome_ou_um_pedaco_dele_ja_tem_a_secretaria_escolhida(do_central):
+    """Ramon, 26/12/2026: "Quando eu escrevi Educação no drop down da secretaria que pede, não foi parar no Educação"."""
+    pg, nomes = do_central.pg, {}
+    for o in pg.locator("#pd-secretaria option").all():
+        nomes[o.get_attribute("value")] = o.text_content()
+    assert len(nomes) == 32 and pg.locator("#pd-secretaria").is_hidden()
+    campo = pg.get_by_role("combobox", name="Secretaria que pede")
+    for digitado, slug in SECRETARIAS.items():
+        campo.click()
+        pg.keyboard.type(digitado)
+        playwright.expect(pg.locator("#pd-secretaria")).to_have_value(slug)              # escolhida enquanto ela digita, sem clique
+        assert pg.locator("#pd-secretaria-opcoes li:visible").all_inner_texts() == [nomes[slug]]
+        pg.keyboard.press("Tab")
+        assert campo.input_value() == nomes[slug] and pg.locator("#pd-secretaria-opcoes").is_hidden(), digitado
+
+
+def test_com_mais_de_uma_secretaria_a_pessoa_escolhe_e_sem_nenhuma_o_pedido_nao_sai(do_central, con):  # noqa: F811
+    pg, campo, recado = do_central.pg, do_central.pg.get_by_role("combobox", name="Secretaria que pede"), do_central.pg.locator(".campo-select .lista-que-abre [role=status]")
+    campo.click()
+    assert pg.locator("#pd-secretaria-opcoes li:visible").count() == 31                  # o clique mostra todas, como a lista de sempre
+    pg.keyboard.type("desenvolvimento")
+    assert pg.locator("#pd-secretaria-opcoes li:visible").count() == 4 and pg.input_value("#pd-secretaria") == ""
+    pg.keyboard.press("Tab")
+    assert (recado.inner_text(), campo.input_value()) == (visual.VARIAS_SECRETARIAS, "desenvolvimento")
+    pg.fill("#t_1", "bola futsal"), pg.fill("#n_1", "2")
+    playwright.expect(pg.locator("#i_1-campo")).to_be_visible()
+    pg.click("button.primary[value=abrir]")
+    assert campo.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_ESCOLHER_A_SECRETARIA, True]
+    campo.fill("prefeitura de betim")
+    assert recado.inner_text() == visual.NENHUMA_SECRETARIA and pg.locator("#pd-secretaria-opcoes").is_hidden()
+    campo.fill("desenvolvimento")
+    pg.keyboard.press("ArrowDown")
+    pg.keyboard.press("Enter")                                                           # a segunda da lista, pelo teclado. O Enter escolhe e não sai do campo
+    assert pg.input_value("#pd-secretaria") == "desenvolvimento-social-e-seguranca-alimentar" and recado.inner_text() == ""
+    assert campo.evaluate("c => c === document.activeElement && c.checkValidity()")
+    pg.keyboard.press("Enter")
+    assert pg.evaluate("document.activeElement.id") == "t_1"
+    pg.click("button.primary[value=abrir]")
+    playwright.expect(pg.locator("text=vai para")).to_be_visible()
+    assert con.execute("SELECT s.slug FROM processo p JOIN secretaria s ON s.id = p.secretaria_id").fetchone()["slug"] == "desenvolvimento-social-e-seguranca-alimentar"
 
 
 SEM_TINTA = """(codigos) => {
@@ -247,7 +428,7 @@ def test_todo_caractere_que_nao_deixa_tinta_na_tela_e_limpo(tela_do_pedido, con)
     assert [hex(k) for k in sem_tinta if tela.limpo(f"16{chr(k)}") != "16"] == []
     for n, marca in enumerate("\u2800\ufffc", 1):
         t.escrever(n, "bola futsal", f"16{marca}")
-        playwright.expect(t.item(n)).to_be_visible()
+        playwright.expect(t.na_tela(n)).to_be_visible()
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
     assert [int(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido").fetchall()] == [16, 16]
@@ -340,6 +521,8 @@ def test_clicar_num_campo_nao_mostra_aviso_nenhum_e_o_exportar_mostra_o_dele(nav
         t.abrir(rota)
         for campo in t.pg.locator("form input:visible, form select:visible, form textarea:visible").all():
             campo.click()
+            if campo.get_attribute("aria-expanded") == "true":      # a lista que abriu passa por cima do campo seguinte
+                t.pg.keyboard.press("Escape")
             vistos.add(campo.get_attribute("id"))
             assert t.pg.locator(".avisos .aviso").count() == 0, (rota, campo.get_attribute("id"))
             assert campo.evaluate("c => c.validity.customError") is False
@@ -356,8 +539,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     procuras = [a for texto in re.findall(r"(?:\$|todos|matches)\('([^']*)'", codigo) for a in re.findall(r"\[(data-[a-z-]+)", texto)]
     assert len(set(procuras)) > 10
     assert {a for a in procuras if procuras.count(a) > 1} == {
-        "data-inteiro",      # mostrarInteiro, na página que abre e na linha que chega depois
-        "data-item",         # o lugar do item na linha do pedido, em desenhar e em consultar
+        "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
         "data-lista",        # o formulário da lista que ainda não veio, na página aberta e na resposta
         "data-conferir",     # a pergunta pelo documento das compras de fora, na página que abre e no pedaço que chega depois
@@ -377,34 +559,31 @@ def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, 
     t.escrever(1, "filtro desidratador")
     assert t.pg.evaluate(sobra) <= 0
     t.soltar()
-    playwright.expect(t.item(1)).to_be_visible()
+    playwright.expect(t.na_tela(1)).to_be_visible()
     antes = t.pg.evaluate(botao)
     t.regra = lambda q: "cai"
-    t.pg.fill("#b_1", "bola 4")
-    t.pg.press("#b_1", "Tab")
+    t.pg.fill("#t_1", "bola 4")
+    t.pg.press("#t_1", "Tab")
     assert t.pg.evaluate(botao) == antes and t.pg.evaluate(sobra) <= 0
     playwright.expect(t.pg.locator("tr[data-linha='1'] [data-item]")).to_have_text(f"Linha 1: {visual.LINHA_SEM_RESPOSTA}", timeout=8000)
     assert t.pg.evaluate(sobra) <= 0
 
 
-def test_o_enter_na_lista_do_item_nao_envia_a_pagina(tela_do_pedido):
-    t = tela_do_pedido
-    t.escrever(1, "bola futsal")
-    playwright.expect(t.item(1)).to_be_visible()
-    t.item(1).focus()
-    t.pg.keyboard.press("Enter")
-    assert t.pg.evaluate("document.activeElement.id") == "b_1" and not hasattr(t, "enviado")
-
-
 @pytest.mark.parametrize("quantas", [16, 50])
-def test_com_o_teto_maior_todas_as_linhas_sao_consultadas_e_gravadas(navegador, con, monkeypatch, quantas):  # noqa: F811
-    monkeypatch.setattr(visual, "LINHAS_DO_PEDIDO", quantas)
-    t = Pedido(navegador, con)
+def test_com_mais_uma_linha_todas_sao_consultadas_e_gravadas(tela_do_pedido, con, quantas):  # noqa: F811
+    t = tela_do_pedido
+    mais = t.pg.get_by_role("button", name="Mais uma linha")
     for n in range(1, quantas + 1):
+        if n > visual.LINHAS_QUE_ABREM:
+            mais.click()
+            playwright.expect(t.pg.locator(f"#t_{n}")).to_be_focused()
         t.escrever(n, f"bola futsal {n}")
+        t.pg.select_option(f"#u_{n}", "caixa")
     for n in range(1, quantas + 1):
-        playwright.expect(t.item(n)).to_be_visible()
+        playwright.expect(t.na_tela(n)).to_be_visible()
+    assert mais.count() == (0 if quantas == visual.LINHAS_DO_PEDIDO else 1) and t.pg.locator("tr[data-linha]").count() == quantas
     assert (len(t.consultas), t.cortes()) == (quantas, []) and t.mais_juntas <= 2
     t.pg.click("button.primary[value=abrir]")
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
-    assert [texto for _, texto in _gravados(con)] == [f"bola futsal {n}" for n in range(1, quantas + 1)] and t.erros == []
+    assert [tuple(l.values()) if isinstance(l, dict) else tuple(l) for l in con.execute("SELECT texto, unidade FROM item_do_pedido ORDER BY id").fetchall()] == [
+        (f"bola futsal {n}", "caixa") for n in range(1, quantas + 1)]

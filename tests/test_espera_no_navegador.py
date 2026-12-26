@@ -267,6 +267,28 @@ def test_o_enter_manda_a_marcada_e_nao_a_do_primeiro_cartao(com_escolha, compras
     assert _ultima(com_escolha) == compras["cafe" if caso == "clica_em_outra" else "cha"]
 
 
+@pytest.mark.parametrize("mais", ["", "&trocar=1"], ids=["na_lista", "no_trocar"])
+def test_continuar_com_esta_fica_ao_lado_de_abrir_esta_compra(com_escolha, compras, processo, mais, con):  # noqa: F811
+    """Ramon, 26/12/2026: "eu poderia ter ao lado também botão de continuar com esta, em vez de ter que abrir para continuar"."""
+    if not mais:
+        con.execute("DELETE FROM escolha_da_compra_parecida")
+    com_escolha.abrir(processo, mais)
+    cartoes = com_escolha.pg.locator("#lista li.compra")
+    playwright.expect(cartoes).to_have_count(3)
+    centro = lambda onde: (lambda c: c["y"] + c["height"] / 2)(onde.bounding_box())  # noqa: E731
+    for cartao in cartoes.all():
+        abrir, seguir = cartao.locator("summary"), cartao.get_by_role("button", name="Continuar com esta")
+        assert seguir.is_visible() and seguir.bounding_box()["x"] > abrir.bounding_box()["x"] + abrir.bounding_box()["width"] and abs(centro(abrir) - centro(seguir)) < 2
+    segundo = cartoes.nth(1)
+    chave = segundo.locator("input").get_attribute("value")
+    segundo.locator("summary").click()                                                   # aberta, o botão vai para o fim dela, e continua um só
+    assert centro(segundo.get_by_role("button", name="Continuar com esta")) > centro(segundo.locator(".aberta")) and segundo.locator("[name=seguir_com]").count() == 1
+    segundo.locator("summary").click()
+    segundo.get_by_role("button", name="Continuar com esta").click()
+    playwright.expect(com_escolha.pg.locator("text=vai para")).to_be_visible()
+    assert _ultima(com_escolha) == chave
+
+
 def test_voltar_do_navegador_depois_de_continuar_com_esta_traz_a_compra_nova(com_escolha, compras, processo):  # noqa: F811
     com_escolha.abrir(processo, "&trocar=1")
     cartao = com_escolha.pg.locator("#lista li.compra").nth(1)

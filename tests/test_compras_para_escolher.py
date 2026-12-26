@@ -453,7 +453,8 @@ def test_a_pagina_abre_na_hora_com_a_mensagem_e_a_lista_vem_depois(compras, site
     assert r["statusCode"] == 200 and chamadas == [] and "data-lista" in r["body"] and _mostradas(r["body"]) == []
     frases = json.loads(html.unescape(re.search(r'data-frases="([^"]*)"', r["body"])[1]))
     assert frases == [list(f) for f in pagina.FRASES_DA_ESPERA] and [f[0] for f in frases] == [0, 5, 10, 15] and "cartoes-por-vir" in r["body"]
-    assert frases[0][1] == "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."
+    assert frases[0][1] == "Um momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."
+    assert pagina.ESPERA_DE_FORA == "Um momento, estamos procurando compras parecidas em outros órgãos."      # as duas esperas começam pela mesma frase inteira
     pedaco = site.enviar(r["body"], acao="buscar", qual=-1, pedaco="1")
     assert pedaco["statusCode"] == 200 and pedaco["body"].startswith('<div id="lista">') and "<html" not in pedaco["body"] and len(chamadas) == 1
     assert _marcada(pedaco["body"]) == [compras["leite"]] and len(_mostradas(pedaco["body"])) == 3

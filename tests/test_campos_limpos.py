@@ -76,9 +76,11 @@ def _formularios(corpo):
                 senhas.add(a["name"])
             exemplo = "novo@teste.invalid" if a["name"] == "email" else {"password": CHAVE, "date": "2026-12-24", "hidden": "", "radio": ""}.get(
                 a.get("type"), "16" if "inputmode" in a else "papel sulfite")
-            campos[a["name"]] = a.get("value") or exemplo
+            # a troca digitada e não procurada faz a página voltar para a pessoa conferir. O campo dela vai vazio, para o pedido abrir, e tem o teste dele em
+            # tests/test_pedido_pelo_catalogo.py
+            campos[a["name"]] = a.get("value") or ("" if "data-procurado" in a else exemplo)
         for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.S):
-            campos[nome] = html.unescape(texto)
+            campos[nome] = html.unescape(texto) or "papel sulfite"
         for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
             valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
             campos[_atributos(marca)["name"]] = next((v for v in valores if v), "")
@@ -174,8 +176,8 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
             if v.chamadas:
                 com_chamada.add(urlsplit(acao).path)
     print(f"\ncampos percorridos: {len(percorridos)}, nomes diferentes: {len({c for _, _, c in percorridos})}, formulários: {len({(p, a) for p, a, _ in percorridos})}")
-    assert com_chamada >= {f"{BASE}/{r}" for r in ("entrar", "pedido", "processos", "usuarios", "busca", "fornecedores", "custo-ia", "compras-parecidas")}
-    assert operacoes >= {"pedido.encaixar", "pedido.abrir", "processo.abrir_pela_tela", "acesso.criar_usuario", "compras_para_escolher.escolher"}
+    assert com_chamada >= {f"{BASE}/{r}" for r in ("entrar", "pedido", "usuarios", "busca", "fornecedores", "custo-ia", "compras-parecidas")}
+    assert operacoes >= {"pedido.encaixar", "pedido.abrir", "acesso.criar_usuario", "compras_para_escolher.escolher"}
 
 
 def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, monkeypatch):
