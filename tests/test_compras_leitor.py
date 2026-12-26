@@ -544,7 +544,7 @@ def dia_do_plano(con, pedir, resposta, *recusados: str, cnpjs=(OUTRO_CNPJ, SEM_P
     """Um dia da rotina do plano, `dias` depois do anterior. Devolve o resultado e os órgãos e anos pedidos, na ordem."""
     passam_os_dias(con, dias)
     portal = PortalQueFalha(resposta, *recusados)
-    r = compras_leitor.ler_plano(pedir, cliente(portal), {**CLIENTE, "cnpjs": list(cnpjs)}, HOJE, SEM_LIMITE, anos=[2026, 2027], **extra)
+    r = compras_leitor.ler_plano(pedir, cliente(portal), {**CLIENTE, "cnpjs": list(cnpjs)}, HOJE.replace(day=1), SEM_LIMITE, anos=[2026, 2027], **extra)
     return r, portal.orgaos()
 
 
@@ -587,6 +587,25 @@ def test_a_recusa_que_fala_do_robo_para_sempre_o_plano_mas_so_depois_dos_outros_
     dia_do_plano(*dia, cnpjs=(OUTRO_CNPJ,))
     r, orgaos = dia_do_plano(*dia, cnpjs=(OUTRO_CNPJ, CNPJ), dias=8)
     assert orgaos == [CNPJ, OUTRO_CNPJ] and len(r["falharam"]) == 1 and len(r["pendentes"]) == 2      # na lista, e mesmo assim ele para
+
+
+def test_com_o_portal_lento_os_dias_da_rotina_chegam_a_todos_os_orgaos(pedir):
+    """26/12/2026: o órgão sem plano não deixa registro, e toda rodada recomeçava pelos mesmos. Aqui cabem 12 leituras de cada rodada, de 28 órgãos e 2 anos."""
+    cnpjs, lidos_no_mes = [f"{n:014d}" for n in range(1, 29)], set()
+
+    class Cabem:
+        def __init__(self, quantas: int) -> None:
+            self.quantas = quantas
+
+        def cabe(self, margem: float) -> bool:
+            self.quantas -= 1
+            return self.quantas >= 0
+
+    for dia in (1, 2, 3):
+        r = compras_leitor.ler_plano(pedir, cliente(Portal()), {**CLIENTE, "cnpjs": cnpjs}, dt.date(2027, 1, dia), Cabem(24), anos=[2027, 2028])
+        assert len(r["planos"]) == 24 and r["planos"][0]["cnpj"] == cnpjs[(dia - 1) * compras_leitor.A_LISTA_ANDA_POR_DIA]
+        lidos_no_mes |= {p["cnpj"] for p in r["planos"]}
+    assert lidos_no_mes == set(cnpjs)
 
 
 def test_o_portal_que_nem_responde_a_um_orgao_nao_esconde_os_outros(con, pedir):

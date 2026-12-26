@@ -62,6 +62,7 @@ OP_CONFERIDOS = "plano_anual.conferidos"
 OP_SECRETARIAS = "secretaria_do_plano.gravar"
 OP_ORGAOS = "orgaos_do_cliente.listar"
 LIMITE_DO_PEDIDO_BYTES = 5 * 1024 * 1024  # o limite de uma Lambda é 6 MB
+A_LISTA_ANDA_POR_DIA = 10  # quantos órgãos o começo da lista do plano anda de um dia da rotina para o outro
 MARGEM_DO_PLANO_S = 120.0  # as três janelas do plano de um órgão, de 3 s entre pedidos, cabem com folga
 TEMPO_PADRAO_S = 840.0
 FUSO_DE_BRASILIA = dt.timezone(dt.timedelta(hours=-3))
@@ -161,8 +162,11 @@ def ler_plano(pedir: Pedir, cliente_pncp: pncp.Cliente, cliente: Mapping[str, An
     conferidos = {ano: pedir(OP_CONFERIDOS, {"ano": ano})["conferidos"] for ano in anos}
     recusas = recusas_no_banco.NoBanco(pedir, recusas_no_banco.PLANO)
     recusados = {item.split("/")[0] for item in recusas.marcas}
+    # O órgão sem plano publicado não deixa registro e vem sempre na frente. Com o portal lento (8 s por resposta), as seis rodadas de janeiro liam os
+    # mesmos 16 dos 28 órgãos e nunca chegavam aos outros 12. Por isso o começo da lista anda a cada dia da rotina, que começa no dia 1 (26/12/2026).
+    lugar = {o: (n - (hoje.day - 1) * A_LISTA_ANDA_POR_DIA) % len(orgaos) for n, o in enumerate(orgaos)}
     fila = sorted(((o, a) for o in orgaos for a in anos),
-                  key=lambda oa: (oa[0] in recusados, conferidos[oa[1]].get(oa[0], ""), orgaos.index(oa[0]), oa[1]))
+                  key=lambda oa: (oa[0] in recusados, conferidos[oa[1]].get(oa[0], ""), lugar[oa[0]], oa[1]))
     do_pdf = cliente.get("cnpj_do_pdf")
     parou = banco_falhou = False
     for orgao, ano in recusas.por_ultimo(fila, lambda oa: f"{oa[0]}/{oa[1]}"):
