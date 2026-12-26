@@ -199,13 +199,15 @@ def test_os_nomes_da_coisa_saem_limpos_e_sem_repetir(texto, nomes):
     assert pedidos[0]["thinking"] == {"type": "disabled"} and r["comum"] == ("chá" if "COMUM" in texto else None)
 
 
-def test_os_nomes_que_mais_respostas_deram_ficam(monkeypatch):
-    """25/12/2026: com uma resposta só, o nome mudava de uma vez para a outra, e as compras certas podiam nem entrar na lista que o modelo lê."""
+def test_todos_os_nomes_saem_do_mais_dito_para_o_menos(monkeypatch):
+    """25/12/2026: com uma resposta só, o nome mudava de uma vez para a outra, e as compras certas podiam nem entrar na lista que o modelo lê. Com os 3 mais ditos ainda faltou
+    uma: por isso os outros também saem."""
     monkeypatch.setattr(juiz, "VOTOS_DOS_NOMES", 3)
     um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"  # noqa: E731
     r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(um("robô de limpeza", "robô", "limpador", "limpeza de fachadas"), um("robô limpador", "robô", "limpador", "faxina"),
                                                                   um("robô de limpeza", "aspirador", "robô", "limpeza de fachadas")))
-    assert r["nomes"] == ["robô", "robô de limpeza", "limpador"] and r["comum"] == "limpeza de fachadas"      # três vezes, depois duas, e no empate a que veio mais na frente
+    assert r["nomes"] == ["robô", "robô de limpeza", "limpador", "robô limpador", "aspirador"] and r["comum"] == "limpeza de fachadas"      # três vezes, duas, e no empate a que veio na frente
+    assert len(r["nomes"]) <= juiz.QUANTOS_NOMES == 15
     assert r["custo_usd"] == pytest.approx(3 * (2750 * 0.10 + 50 * 0.50) / 1e6)
     assert juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(FORA, "EDITAL: robô", FORA))["nomes"] == ["robô"]      # a que falha não conta
     with pytest.raises(juiz.ErroDoJuiz, match="fora"):

@@ -82,8 +82,10 @@ SISTEMA_DOS_NOMES = (
     "em quatro linhas curtas, de 1 a 6 palavras cada:\nEDITAL: como ela sai no título de um edital\nPOPULAR: o nome popular dela\nOUTRO: outro nome que um edital usa para ela\n"
     "COMUM: a compra mais comum nas prefeituras que faz o mesmo papel dela, em 2 a 4 palavras")
 # Com uma resposta só, 2 de 64 pedidos ficavam sem nenhuma compra certa na lista que o modelo lê, e com três nenhum. Com cinco as certas são as mesmas, e a lista muda menos
-# de uma vez para a outra: em 81 pedidos, 59 de cada 100 compras dela se repetem, contra 52 com três. Mais nomes na busca, em vez de mais respostas, faziam a lista mudar mais.
-VOTOS_DOS_NOMES, QUANTOS_NOMES = 5, 3
+# de uma vez para a outra. Saem todos os nomes diferentes das cinco, uns 8 por pedido, do mais dito para o menos, e a busca diz o que faz com cada um (NOMES_DA_FRENTE, em
+# contato/entrega_do_edital_de_fora.py).
+VOTOS_DOS_NOMES = 5
+QUANTOS_NOMES = 3 * VOTOS_DOS_NOMES
 TEMPO_DOS_NOMES_S = 4.0
 TAMANHO_DO_NOME = 120
 # A pergunta da página das 3 compras, com a terceira resposta (Decisão 191, 23/12/2026: "191 sim"). O redator segue com SISTEMA, de duas respostas.
@@ -131,11 +133,12 @@ def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict]
 
 
 def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
-    """Os nomes que mais respostas deram, até QUANTOS_NOMES, e o comum mais citado: {"nomes", "comum", "custo_usd"}. No empate vale o que elas puseram mais na frente."""
+    """Todos os nomes diferentes que as respostas deram, do mais citado para o menos, e o comum mais citado: {"nomes", "comum", "custo_usd"}. No empate vale o que elas puseram
+    mais na frente."""
     citados = Counter(n for r in respostas for n in r["nomes"])
     lugar = {n: min(r["nomes"].index(n) for r in respostas if n in r["nomes"]) for n in citados}
     comuns = Counter(r["comum"] for r in respostas if r["comum"])
-    return {"nomes": sorted(citados, key=lambda n: (-citados[n], lugar[n], n))[:QUANTOS_NOMES], "comum": min(comuns, key=lambda n: (-comuns[n], n), default=None),
+    return {"nomes": sorted(citados, key=lambda n: (-citados[n], lugar[n], n)), "comum": min(comuns, key=lambda n: (-comuns[n], n), default=None),
             "custo_usd": _custo_de_todos(respostas, VOTOS_DOS_NOMES)}
 
 

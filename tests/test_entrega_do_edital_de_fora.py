@@ -121,7 +121,7 @@ def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     # na ordem em que o modelo as pôs, da mais votada para a menos
     assert cartoes(r) == [(5, "igual", True), (9, "igual", False), (2, "igual", False)]
     assert cartoes(r, "reserva") == [(7, "igual", False), (3, "igual", False), (6, "igual", False), (1, "parecida", False), (8, "parecida", False)]
-    com_vinte = lambda **mais: entrega.sugerir(OBJETO, procurar=lambda textos, comum, registro: [compra(n) for n in range(1, 11)] + [compra(n, a_mais="propria") for n in range(11, 21)], **mais)  # noqa: E731
+    com_vinte = lambda **mais: entrega.sugerir(OBJETO, procurar=lambda *_: [compra(n) for n in range(1, 11)] + [compra(n, a_mais="propria") for n in range(11, 21)], **mais)  # noqa: E731
     r = com_vinte(julgar=escolhe(*range(1, 19), parecidas=(19, 20)))
     assert [c[0] for c in cartoes(r) + cartoes(r, "reserva")] == list(range(1, 16))                    # com as 3 da tela são 15 a conferir
     r = pedir(compras=dez, julgar=escolhe(5, parecidas=(8, 1, 4, 2)))
@@ -209,15 +209,17 @@ def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
     """25/12/2026: a pergunta dos nomes corria antes da busca de fora e somava 1 segundo a ela (Decisão 238). A página já manda os que pediu junto da busca de Contagem."""
     recebidos = []
 
-    def procurar(textos, comum, registro):
-        recebidos.append((textos, comum, registro))
+    def procurar(textos, comum, registro, outros):
+        recebidos.append((textos, comum, registro, outros))
         return [compra(1)]
     r = entrega.sugerir(OBJETO, nomes=["limpeza", "faxina"], comum="material de escritório", procurar=procurar, julgar=escolhe(1), nomear=lambda objeto: pytest.fail("não se pergunta"))
-    assert recebidos == [([OBJETO, "limpeza", "faxina"], "material de escritório", "compra")] and set(r["tempos_ms"]) == {"busca", "juiz", "total"}
+    assert recebidos == [([OBJETO, "limpeza", "faxina"], "material de escritório", "compra", [])] and set(r["tempos_ms"]) == {"busca", "juiz", "total"}
     assert (r["nomes"], r["comum"], r["custo_do_modelo_usd"]) == (["limpeza", "faxina"], "material de escritório", 0.0004)
     r = entrega.sugerir(OBJETO, procurar=procurar, julgar=escolhe(1), nomear=diz("limpeza", comum="sabão", custo=0.0001))      # sem eles, a função os pergunta
-    assert recebidos[1] == ([OBJETO, "limpeza"], "sabão", "compra") and r["custo_do_modelo_usd"] == 0.0005 and "nomes" in r["tempos_ms"]
-    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 4}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
+    assert recebidos[1] == ([OBJETO, "limpeza"], "sabão", "compra", []) and r["custo_do_modelo_usd"] == 0.0005 and "nomes" in r["tempos_ms"]
+    entrega.sugerir(OBJETO, nomes=["limpeza", OBJETO.upper(), "faxina", "asseio", "higiene"], procurar=procurar, julgar=escolhe(1))      # os 3 mais ditos fazem a lista, e os outros acrescentam
+    assert recebidos[2] == ([OBJETO, "limpeza", "faxina"], None, "compra", ["asseio", "higiene"])
+    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 16}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
         with pytest.raises(entrega.EntradaInvalida, match="nomes sao"):
             entrega.sugerir(OBJETO, **ruins)
 
@@ -225,7 +227,7 @@ def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
 def test_no_edital_de_dispensa_e_de_credenciamento_a_busca_leva_tambem_a_palavra_da_forma():
     """25/12/2026: num pedido de credenciamento, a busca só pelo nome da coisa trazia pregões, e a regra das Decisões 143 e 144 os recusa."""
     textos = []
-    procurar = lambda recebidos, comum, registro: textos.append(recebidos) or [compra(1)]  # noqa: E731
+    procurar = lambda recebidos, comum, registro, outros: textos.append(recebidos) or [compra(1)]  # noqa: E731
     for mais in ({"forma": "credenciamento"}, {"forma": "dispensa"}, {"forma": "pregao_eletronico"}, {}, {"forma": "credenciamento", "documento": "termo_de_referencia"}):
         entrega.sugerir(OBJETO, nomes=["limpeza", "faxina"], comum="sabão", procurar=procurar, julgar=escolhe(1), **mais)
     entrega.sugerir(OBJETO, nomes=[], forma="credenciamento", procurar=procurar, julgar=escolhe(1))
@@ -241,6 +243,8 @@ def test_alem_das_primeiras_o_modelo_le_as_que_a_forma_diz_que_tem_o_documento_e
     lidas = lambda **mais: [numero_de(c) for c in entrega.sugerir(OBJETO, prova=True, procurar=lambda *_: [*primeiras, *a_mais, *comuns], julgar=escolhe(1), **mais)["prova"]["primeiras"]]  # noqa: E731
     assert lidas() == [22, 23, *range(1, 11), *range(31, 37)]                    # as de forma que costuma ter o documento na frente (Decisão 203)
     assert lidas(forma="dispensa") == [21, *range(1, 11), *range(31, 37)]        # quem pede dispensa recebe as dispensas, e a licitação sai pela regra da forma
+    outras = [compra(n, a_mais="outro", forma=None) for n in range(80, 90)]
+    assert [numero_de(c) for c in entrega.as_primeiras([*primeiras, *a_mais, *outras, *comuns], "contrato", None, entrega.ler_regra())[0]][-12:] == [*range(31, 37), *range(80, 86)]
     muitos = [compra(n, a_mais="propria") for n in range(50, 70)]
     assert len(entrega.as_primeiras([*primeiras, *muitos], "edital", None, entrega.ler_regra())[0]) == 10 + entrega.MAIS_PELA_FORMA
 
@@ -269,17 +273,17 @@ def test_o_modelo_le_so_o_comeco_do_objeto_comprido_e_a_consulta_custa_menos_de_
     julgar = escolhe(1)
     r = pedir(compras=[compra(n, objeto="material de limpeza " * 300) for n in range(1, 31)], julgar=julgar)
     assert len(r["compras"][0]["objeto"]) == 6000 and {len(c["objeto"]) for c in julgar.viu} == {entrega.LETRAS_PARA_O_MODELO}      # o cartão continua com ele inteiro
-    quantas = entrega.CANDIDATAS_COM_30 + entrega.MAIS_PELA_FORMA + entrega.MAIS_COMUNS
+    quantas = entrega.CANDIDATAS_COM_30 + entrega.MAIS_PELA_FORMA + entrega.MAIS_COMUNS + entrega.MAIS_DOS_OUTROS
     letras = len(juiz.pergunta(OBJETO, [{"numero": n, "objeto": "x" * entrega.LETRAS_PARA_O_MODELO} for n in range(1, quantas + 1)])) + len(juiz.SISTEMA_DE_FORA)
-    # todas as compras com o objeto no limite, 0,6 token por letra e uma resposta de 300 tokens, com 5 perguntas. A de Contagem custou no máximo US$ 0,0021, e os nomes, 0,0002
-    assert juiz.VOTOS_DE_FORA * juiz.custo_em_dolar({"input_tokens": 0.6 * letras, "output_tokens": 300}) + 0.0021 + 0.0002 < 0.01
+    # todas as compras com o objeto no limite, 0,6 token por letra e uma resposta de 300 tokens, com 5 perguntas. A de Contagem custou no máximo US$ 0,0021, e os nomes, 0,0005
+    assert juiz.VOTOS_DE_FORA * juiz.custo_em_dolar({"input_tokens": 0.6 * letras, "output_tokens": 300}) + 0.0021 + 0.0005 < 0.01
 
 
 def test_o_nome_da_coisa_vai_sem_cpf_para_a_busca():
     buscas = []
     com_cpf = "limpeza 529.982." + "247-25"
     entrega.sugerir(OBJETO, nomear=diz(com_cpf), buscar=lambda objeto, registro: buscas.append(objeto) or [compra(1)], julgar=escolhe(1))
-    entrega.sugerir(OBJETO, nomes=[com_cpf], comum=com_cpf, procurar=lambda textos, comum, registro: buscas.extend([*textos, comum]) or [compra(1)], julgar=escolhe(1))
+    entrega.sugerir(OBJETO, nomes=[com_cpf], comum=com_cpf, procurar=lambda textos, comum, registro, outros: buscas.extend([*textos, comum, *outros]) or [compra(1)], julgar=escolhe(1))
     assert len(buscas) == 5 and not any("529" in b for b in buscas)
 
 

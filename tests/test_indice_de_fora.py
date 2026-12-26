@@ -318,6 +318,28 @@ def test_as_que_vem_a_mais_nao_estao_entre_as_primeiras_e_as_comuns_sao_so_do_no
     assert {c.get("a_mais") for c in achadas} == {None, "comum"} and len({c["chave"] for c in achadas}) == len(achadas)      # com 20 por grupo, as próprias já couberam
 
 
+def test_os_nomes_menos_ditos_so_acrescentam_compras_e_nao_mexem_na_lista(con, cru, tmp_path):
+    """25/12/2026: num pedido da medida um dos 3 nomes mudou de uma rodada para a outra, e 2 das 3 compras certas nem entraram na lista que o modelo lê."""
+    linha = lambda n, objeto, **mais: {"objeto": objeto, "chave_origem": f"18457226000181-1-{n:06d}/2026", **mais}  # noqa: E731
+    _grava(con, [*(linha(n, "robô que limpa vidro") for n in range(1, 9)), *(linha(n, "limpador de janela") for n in range(20, 24)), *(linha(n, "autômato limpador de janela e vidraça") for n in range(30, 33)),
+                 *(linha(n, "limpeza de fachadas") for n in range(40, 43))])
+    ix, _ = _monta(cru, tmp_path)
+    procura = lambda **mais: ind.buscar_por_nomes(ix, ["robô que limpa vidro"], limite=5, registro="compra", compra_pelo_contrato=True, comum="limpeza de fachadas", proprias=4, comuns=2, **mais)  # noqa: E731
+    sem, com = procura(), procura(outros=["limpador de janela", "autômato limpador", "12 34", "robô que limpa vidro"], dos_outros=5)
+    assert {k: v for k, v in com.items() if k != "dos_outros"} == {k: v for k, v in sem.items() if k != "dos_outros"} and sem["dos_outros"] == []
+    numeros = [int(c["baixar"]["compra"]["chave"][17:23]) for c in com["dos_outros"]]
+    assert set(numeros[:3]) == {30, 31, 32} and set(numeros[3:]) <= {20, 21, 22, 23} and len(numeros) == 5      # antes a que mais de um dos nomes acha
+    achadas = entrega.procura_no_arquivo(["robô que limpa vidro"], "limpador de janela", "compra", ["limpador de janela"], indice=lambda: ix)
+    assert len({c["chave"] for c in achadas}) == len(achadas) and {c.get("a_mais") for c in achadas} == {None, "comum"}      # a compra que duas listas trazem entra uma vez
+
+
+def test_a_mesma_compra_por_duas_publicacoes_entra_uma_vez_na_lista(con, cru, tmp_path):
+    chave = "18457226000181-1-000001/2026"
+    _grava(con, [{"objeto": "robô que limpa vidro e mais dez equipamentos de apoio", "chave_origem": chave}, _contrato(9, "limpador de janela", chave)])
+    ix, _ = _monta(cru, tmp_path)
+    assert [c["chave"] for c in entrega.procura_no_arquivo(["robô vidro"], None, "compra", ["limpador de janela"], indice=lambda: ix)] == [chave]
+
+
 def _contrato(n, objeto, compra, **mais):
     return {"etapa": "contrato", "chave_origem": f"33000000000133-2-{n:06d}/2025", "chave_compra": compra, "objeto": objeto, "modalidade": None,
             "registro_preco": None, "publicada_em": "2025-03-01T10:00:00-03:00", **mais}
@@ -364,7 +386,7 @@ def test_a_compra_com_linha_propria_sai_como_antes(con, cru, tmp_path):
 
 
 def test_sem_o_arquivo_a_entrega_diz_que_a_busca_falhou(tmp_path):
-    sem_o_arquivo = lambda textos, comum, registro: entrega.procura_no_arquivo(textos, comum, registro, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path)))  # noqa: E731
+    sem_o_arquivo = lambda textos, comum, registro, outros: entrega.procura_no_arquivo(textos, comum, registro, outros, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path)))  # noqa: E731
     r = entrega.sugerir("manutenção predial", nomes=[], procurar=sem_o_arquivo)
     assert r["situacao"] == "busca_falhou" and r["compras"] == [] and "indice" in r["motivo"]
 
