@@ -977,6 +977,16 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
+def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:
+    """A relação de cada compra de Contagem com o pedido, para a etiqueta do cartão: {"relacao": {chave: igual, parecida ou nenhuma}, "custo_usd", "ms"}. É uma pergunta à parte
+    (juiz.relacoes), feita quando a lista já está na tela. Ela sai daqui, e não da função dos outros órgãos, porque aquela tem uma cópia quente só, e a busca de fora precisa dela."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
+    return juiz.relacoes(objeto, compras, juiz.chave_do_parametro(parametro), prazo_s=juiz.TEMPO_DA_CHAMADA_S)
+
+
 def listar_tres(evento: dict, fonte: Fonte) -> dict:
     """A operação direta compras_para_escolher.listar (usuario_id, tipo, objeto e, se quiser, secretaria e forma): as 3 que a página mostraria,
     para a prova e a medida."""

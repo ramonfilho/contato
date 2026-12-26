@@ -12,7 +12,7 @@ Quem usa: a página das 3 compras, só quando Contagem não tem compra parecida,
 Como se prova: tests/test_entrega_do_edital_de_fora.py (sem rede) e scripts/prova_da_entrega_do_edital_de_fora.py (no ar, com o modo de
 prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para outro modelo julgar).
 
-São cinco operações:
+São quatro operações:
 edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos" quando for registro
 de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "nomes" e "comum" (opcionais, até 3 nomes da coisa e o da compra mais comum que faz o mesmo
 papel), "prova" (opcional, verdadeiro devolve também as compras que o modelo leu)}.
@@ -62,10 +62,6 @@ edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 15), "documento
 tela, [[chave, relacao], ...] na ordem deles)}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas, e "falharam", as que não abriram há pouco. Com "cartoes",
 "escolha" diz se já dá para selecionar e qual (_a_escolha), sem esperar a reserva. Só lê o depósito. A página pergunta a cada poucos segundos enquanto o adiantar roda, e o cartão
 passa a dizer se a compra tem o documento.
-
-compras_de_contagem.relacao (26/12/2026). Entrada: {"objeto" (o texto do pedido), "compras" ([{"chave", "objeto"}], de 1 a 3, as de Contagem que estão na tela) e "ditas" (opcional,
-{chave: relacao} das que a busca de Contagem já disse, que não se perguntam de novo)}. Saída: {"relacao": {chave: "igual", "parecida" ou "nenhuma"}, "custo_do_modelo_usd"}. A pergunta
-da busca de Contagem não muda. Se o modelo não responde, "relacao" traz só as "ditas", e a página fica sem a etiqueta das outras.
 """
 from __future__ import annotations
 
@@ -98,10 +94,8 @@ OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
-OP_RELACAO = "compras_de_contagem.relacao"
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum"}, OP_TEXTO: {"chave", "documento", "objeto"},
           OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma", "cartoes"},
-          OP_RELACAO: {"objeto", "compras", "ditas"},
           OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
 TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
@@ -863,33 +857,6 @@ def conferidas(chaves: Any, documento: Any = EDITAL, forma: Any = None, com_a_fo
     return {"tem": tem, "falharam": sorted(falharam), **({"escolha": _a_escolha(na_tela, tem, falharam)} if cartoes is not None else {})}
 
 
-def relacao_das_de_contagem(objeto: Any, compras: Any, ditas: Any = None, *, relacionar: Callable[[str, list[dict[str, Any]]], dict[str, Any]] | None = None) -> dict[str, Any]:
-    """A relação de cada compra de Contagem da tela com o pedido, para a etiqueta do cartão: {"relacao": {chave: igual, parecida ou nenhuma}, "custo_do_modelo_usd", "tempos_ms"}.
-    É uma pergunta à parte (juiz.relacoes), feita depois que os cartões saíram. As que a busca de Contagem já disse vêm em `ditas` e valem mais, para o cartão não se contradizer.
-    Se o modelo não responde, as outras saem sem relação, com o "motivo"."""
-    if not isinstance(objeto, str) or not TAMANHO_DO_OBJETO[0] <= len(objeto.strip()) <= TAMANHO_DO_OBJETO[1]:
-        raise EntradaInvalida("objeto tem de ser um texto de {} a {} caracteres".format(*TAMANHO_DO_OBJETO))
-    if not isinstance(compras, list) or not 1 <= len(compras) <= QUANTAS_DEVOLVE or not all(isinstance(c, dict) and isinstance(c.get("chave"), str) and isinstance(c.get("objeto"), str)
-                                                                                           and len(c["objeto"]) <= 5000 for c in compras):
-        raise EntradaInvalida(f"compras sao de 1 a {QUANTAS_DEVOLVE}, cada uma com a chave e o objeto")
-    if not isinstance(ditas or {}, dict) or not set((ditas or {}).values()) <= {juiz.IGUAL, juiz.PARECIDA, juiz.NENHUMA}:
-        raise EntradaInvalida("ditas tem de ser {chave: igual, parecida ou nenhuma}")
-    inicio, relacao, r = time.perf_counter(), dict(ditas or {}), {"custo_do_modelo_usd": 0.0}
-    faltam = [c for c in compras if c["chave"] not in relacao]
-    if faltam:
-        try:
-            dito = (relacionar or _relacoes_no_prazo)(texto_sem_cpf(objeto.strip()), faltam)
-            relacao.update(dito["relacao"])
-            r["custo_do_modelo_usd"] = dito["custo_usd"]
-        except juiz.ErroDoJuiz as erro:
-            r["motivo"] = para_o_log(erro)[:200]
-    return {"relacao": {c["chave"]: relacao[c["chave"]] for c in compras if c["chave"] in relacao}, **r, "tempos_ms": {"total": round((time.perf_counter() - inicio) * 1000, 1)}}
-
-
-def _relacoes_no_prazo(objeto: str, compras: list[dict[str, Any]]) -> dict[str, Any]:
-    return juiz.relacoes(objeto, compras, juiz.chave_do_parametro(os.environ.get(VARIAVEL_PARAMETRO_DO_JUIZ, "")), prazo_s=juiz.TEMPO_DA_CHAMADA_S)
-
-
 def contratos_da_empresa(pedido: dict[str, Any], *, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
     """Repassa à função do banco da captação o pedido dos contratos da empresa em outros órgãos (item 4.3, Decisão 205) e devolve a resposta
     dela. A tela não tem permissão de chamar aquela função, que também grava, e por aqui ela só alcança esta leitura."""
@@ -949,9 +916,6 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             # a página pergunta a cada 3 s, e por isso esta operação não deixa linha no registro
             return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), evento.get("com_a_forma"),
                                                                                    evento.get("cartoes"), deposito=_deposito()))}
-        elif op == OP_RELACAO:
-            chaves = None
-            resultado = relacao_das_de_contagem(evento.get("objeto"), evento.get("compras"), evento.get("ditas"))
         else:
             chaves = evento.get("chaves")
             resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), evento.get("com_a_forma"), evento.get("iguais"), deposito=_deposito())

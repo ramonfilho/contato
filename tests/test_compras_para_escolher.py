@@ -17,6 +17,7 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import compras_para_escolher as escolher
 from contato import base_de_leitura, db, formas_do_documento, nuvem, vetor_de_sentido
+from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -86,7 +87,8 @@ def _juiz(escolha):
 @pytest.fixture
 def site(con, usuarios, monkeypatch):
     """A tela sobre o banco de teste. `site.juiz` troca o que o modelo diz, e `site.pedidos` guarda o que foi à função dos outros órgãos. Com `site.documentos`
-    ({chave: tem ou não tem}) e `site.falharam`, ela responde por eles quais compras de fora têm o documento, e `site.resposta` fica só com a busca."""
+    ({chave: tem ou não tem}) e `site.falharam`, ela responde por eles quais compras de fora têm o documento e qual selecionar, com a regra da função de verdade, e `site.resposta`
+    fica só com a busca. `site.relacoes` é o que o modelo diz das compras de Contagem, para a etiqueta (None: ele está fora do ar), e `site.perguntadas`, as que foram a ele."""
     def chamar(op, argumentos, leitura_s=None):
         try:
             return compras_banco.executar(con, op, argumentos)
@@ -94,7 +96,7 @@ def site(con, usuarios, monkeypatch):
             raise tela.FonteIndisponivel(f"{op} recusado: {erro}") from None
 
     class Site:
-        fonte, pedidos, resposta, adiantados, documentos, falharam = tela.Fonte(chamar), [], DE_FORA, [], None, []
+        fonte, pedidos, resposta, adiantados, documentos, falharam, relacoes, perguntadas = tela.Fonte(chamar), [], DE_FORA, [], None, [], None, []
 
         def juiz(self, escolha, **mais):
             """`mais` traz o que o modelo de verdade também diz: a parecida, a relacao de cada compra e o nome da coisa."""
@@ -106,7 +108,9 @@ def site(con, usuarios, monkeypatch):
             def invocar(funcao, evento, leitura_s):
                 self.pedidos.append((funcao, evento))
                 if evento["op"] == pagina.OP_CONFERIDAS and self.documentos is not None:
-                    return {"ok": True, "resultado": {"tem": {k: v for k, v in self.documentos.items() if k in evento["chaves"]}, "falharam": self.falharam}}
+                    tem = {k: v for k, v in self.documentos.items() if k in evento["chaves"]}
+                    escolha = {"escolha": entrega._a_escolha(evento["cartoes"], tem, self.falharam)} if "cartoes" in evento else {}
+                    return {"ok": True, "resultado": {"tem": tem, "falharam": self.falharam, **escolha}}
                 if isinstance(self.resposta, Exception):
                     raise self.resposta
                 return self.resposta
@@ -133,6 +137,13 @@ def site(con, usuarios, monkeypatch):
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
     monkeypatch.delenv(pagina.VARIAVEL_FUNCAO_DE_FORA, raising=False)
     s = Site()
+
+    def dizer_as_relacoes(objeto, compras):
+        s.perguntadas.append((objeto, compras))
+        if s.relacoes is None:
+            raise juiz.ErroDoJuiz("fora do ar")
+        return {"relacao": {c["chave"]: s.relacoes[c["chave"]] for c in compras if c["chave"] in s.relacoes}, "custo_usd": 0.0003, "ms": 900.0}
+    monkeypatch.setattr(tela, "dizer_as_relacoes", dizer_as_relacoes)
     s.juiz(None)
     return s.entrar()
 
@@ -647,8 +658,9 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
         return r["statusCode"], json.loads(r["body"]), r["headers"]["content-type"]
     com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("a pergunta não vai ao banco"))
     assert pergunta({b: True, "outra": True}) == (200, {b: True}, "application/json")
-    assert site.pedidos == [("funcao-de-fora", {"op": pagina.OP_CONFERIDAS, "chaves": [a, b, c], "documento": TR, "com_a_forma": [a, c]})] and site.adiantados == []
-    # uma em cada 2 manda preparar de novo, enquanto falta saber de alguma: a preparação de outra pessoa podia estar na frente
+    assert site.pedidos == [("funcao-de-fora", {"op": pagina.OP_CONFERIDAS, "chaves": [a, b, c], "documento": TR, "com_a_forma": [a, c],
+                                                 "cartoes": [[a, "igual"], [b, "igual"]]})] and site.adiantados == []
+    # a de vez ímpar manda preparar de novo, enquanto falta saber de alguma: a preparação de outra pessoa podia estar na frente
     de_novo = [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": [a, b], "reserva": [c], "documento": TR,
                                    "objetos": dict.fromkeys((a, b, c), DE_FORA["resultado"]["compras"][0]["objeto"]), "iguais": [a, b], "com_a_forma": [a, c]})]
     assert pergunta({b: True}, "3")[1] == {b: True} and site.adiantados == de_novo
@@ -668,8 +680,115 @@ def test_a_pagina_pergunta_quais_compras_de_fora_tem_o_documento(con, compras, s
     assert site.enviar(corpo, acao="escolher", lista=selo, escolha=a)["statusCode"] == 400
     da_escolha = re.search(r'name="lista" value="([^"]+)"', pedaco)[1]
     assert pergunta({}, lista=da_escolha)[0] == 400
-    outra = pagina.selar(SEGREDO, {"u": 999, "t": TR, "k": [[a, "café", 1, 1]], "r": []})
+    outra = pagina.selar(SEGREDO, {"u": 999, "t": TR, "k": [[a, "café", 1, "igual"]], "r": []})
     assert pergunta({}, lista=outra)[0] == 400 and con.execute("SELECT count(*) AS n FROM escolha_da_compra_parecida").fetchone()["n"] == 0
+
+
+def test_a_conferencia_traz_a_escolha_assim_que_ela_esta_decidida(compras, site, processo):
+    """26/12/2026: a página seleciona sem esperar a reserva. No meio de uma publicação a função pode ser a de antes, que recusa os cartões, e aí a pergunta vai sem eles."""
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    achadas, reserva = _de_fora((1, "igual", None, {}), (2, "parecida", None, {}), (3, "nenhuma", None, {})), _de_fora((4, "igual", None, {}))
+    a, b, c, d = (x["chave"] for x in achadas + reserva)
+    site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": achadas, "reserva": reserva}}
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    pergunta = lambda: json.loads(site.enviar(pedaco, acao="conferir", vez="0")["body"])  # noqa: E731
+    for documentos, escolha in (({}, {"decidida": False, "chave": None}), ({a: True}, {"decidida": True, "chave": a}), ({a: False, c: True}, {"decidida": False, "chave": None}),
+                                ({a: False, b: True}, {"decidida": True, "chave": b}), ({a: False, b: False, c: True}, {"decidida": True, "chave": None})):
+        site.documentos = documentos
+        assert pergunta() == {**documentos, "escolha": escolha}
+    chamadas = []
+
+    def a_de_antes(funcao, evento, leitura_s):
+        chamadas.append(set(evento))
+        return {"ok": False, "erro": "EntradaInvalida"} if "cartoes" in evento else {"ok": True, "resultado": {"tem": {a: True}, "falharam": []}}
+    linhas = pagina._para_conferir([{"chave_compra": k, "relacao": r} for k, r in ((a, "igual"), (b, None))])
+    assert pagina.conferidas("f", linhas, TR, None, a_de_antes, na_tela=linhas) == ({a: True}, None) and ["cartoes" in x for x in chamadas] == [True, False]
+    sem = pagina._para_conferir([{"chave_compra": a}])                                             # o modelo não disse a relação de nenhuma: não há o que escolher
+    assert pagina.conferidas("f", sem, TR, None, a_de_antes, na_tela=sem) == ({a: True}, None) and "cartoes" not in chamadas[-1] and len(chamadas) == 3
+
+
+def test_so_a_da_mesma_coisa_ou_parecida_diz_que_o_documento_serve_de_modelo():
+    for relacao, frase in (("igual", "Com termo de referência que serve de modelo"), ("parecida", "Com termo de referência que serve de modelo"), ("nenhuma", "Com termo de referência"),
+                           (None, "Com termo de referência")):
+        etiqueta = re.search(r'data-quando="sim">.*?<span>([^<]+)</span>', pagina._etiquetas({"chave_compra": "k", "documentos": None, "relacao": relacao, "tem_o_documento": True}, TR))
+        assert etiqueta[1] == frase
+
+
+def _etiquetas_de_contagem(corpo):
+    """{chave: (relação à vista no cartão, a do atributo)} das compras de Contagem."""
+    saida = {}
+    for cartao in re.findall(r'<li class="compra".*?</li>', corpo, re.S):
+        if "data-lugar-da-relacao" in cartao:
+            a_vista = [qual for qual, escondida in re.findall(r'data-qual="(\w+)"( hidden)?', cartao) if not escondida]
+            saida[re.search(r'name="escolha" value="([^"]+)"', cartao)[1]] = (a_vista, (re.search(r'data-relacao="(\w+)"', cartao.split(">")[0]) or [None, None])[1])
+    return saida
+
+
+def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(compras, site, processo):
+    """26/12/2026: cada uma das 3 de Contagem diz se é a mesma coisa que o pedido, parecida ou sem relação. O que a busca já disse vem com o cartão, e das outras o tela.js pergunta."""
+    pergunta = lambda corpo, **mais: site.enviar(corpo, acao="relacoes", **mais)  # noqa: E731
+    leite, consulta = compras["leite"], f"processo={processo}&tipo={TR}"
+    site.juiz(leite)
+    corpo = site.abrir(consulta)["body"]
+    outras = [k for k in _mostradas(corpo) if k != leite]
+    assert _etiquetas_de_contagem(corpo) == {leite: (["igual"], "igual"), **{k: ([], None) for k in outras}} and len(outras) == 2
+    site.relacoes = {outras[0]: "parecida", outras[1]: "nenhuma"}
+    com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("a pergunta não vai ao banco"))
+    r = pergunta(corpo)
+    assert (r["statusCode"], json.loads(r["body"]), r["headers"]["content-type"]) == (200, site.relacoes, "application/json")
+    ((objeto, perguntadas),) = site.perguntadas
+    assert objeto == "aquisição de café" and [c["chave"] for c in perguntadas] == outras and all(c["objeto"].startswith("Aquisição de") or "café" in c["objeto"] for c in perguntadas)
+    site.relacoes = None                                                                           # o modelo caiu: o cartão fica como está
+    assert (pergunta(corpo)["statusCode"], pergunta(corpo)["body"]) == (200, "{}")
+    assert pergunta(corpo, lista="abc.def")["statusCode"] == 400
+    outro = pagina.selar(SEGREDO, {"u": 999, "x": "café", "q": [[leite, "café"]], "m": "escolheu"})
+    assert pergunta(corpo, lista=outro)["statusCode"] == 400
+    da_escolha = re.search(r'name="lista" value="([^"]+)"', corpo)[1]
+    assert pergunta(corpo, lista=da_escolha)["statusCode"] == 400
+    site.fonte = com_banco
+    assert pergunta(corpo, token="x")["statusCode"] == 403
+    # a só parecida vem primeiro, e a que o modelo chama depois de igual sai como parecida: o alto da página diz que não há uma igual
+    site.juiz(None, parecida=leite)
+    corpo = site.abrir(consulta)["body"]
+    assert "Não encontramos uma compra igual em Contagem." in corpo and _etiquetas_de_contagem(corpo)[leite] == (["parecida"], "parecida")
+    site.relacoes = {outras[0]: "igual", outras[1]: "nenhuma"}
+    assert json.loads(pergunta(corpo)["body"]) == {outras[0]: "parecida", outras[1]: "nenhuma"}
+    # o modelo recusou todas: nada a perguntar
+    site.juiz(None)
+    corpo = site.abrir(consulta)["body"]
+    assert list(_etiquetas_de_contagem(corpo).values()) == [(["nenhuma"], "nenhuma")] * 3 and "data-relacoes" not in corpo
+    # com o modelo fora do ar na busca, pergunta-se das 3
+    site.juiz("falha")
+    corpo = site.abrir(consulta)["body"]
+    site.perguntadas.clear()
+    assert list(_etiquetas_de_contagem(corpo).values()) == [([], None)] * 3
+    pergunta(corpo)
+    assert [c["chave"] for c in site.perguntadas[0][1]] == _mostradas(corpo)
+
+
+def test_a_compra_de_contagem_que_tem_o_documento_da_vez_diz_isso_no_cartao(compras, site, processo):
+    com = lambda tipo: {re.search(r'name="escolha" value="([^"]+)"', c)[1] for c in re.findall(r'<li class="compra".*?</li>', site.abrir(f"processo={processo}&tipo={tipo}")["body"], re.S)  # noqa: E731
+                        if "data-com-documento" in c.split(">")[0]}
+    site.juiz(compras["obra"])
+    assert compras["obra"] in com(ETP) and compras["obra"] not in com(TR) and com(TR)
+
+
+@pytest.mark.parametrize("achou", ["nenhuma_compra", "as_mais_proximas"])
+@pytest.mark.parametrize("escolheu_no", [ETP, TR])
+def test_seguir_sem_modelo_ao_lado_da_frase_vale_so_para_o_documento_que_faltava(con, compras, site, usuarios, processo, achou, escolheu_no):
+    """A escolhida não tem o documento, e fora também não há uma que sirva. O botão da frase não pode desfazer a escolha dos outros documentos. Com a escolha feita já neste documento,
+    a página é a da escolha feita, que não tem o botão do rodapé."""
+    escolher.escolher(con, usuarios["saude"], processo, tipo=escolheu_no, origem="contagem", chave_compra=compras["obra"], mostradas=[compras["obra"]], texto_buscado="café")
+    site.ligar_a_busca_de_fora()
+    corpo = site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    assert ("Compra escolhida como modelo." in corpo) is (escolheu_no == TR)
+    site.resposta = {"ok": True, "resultado": {"situacao": "nenhuma", "compras": [], "recusadas_pelo_juiz": _de_fora((1, "nenhuma", None, {})) if "proximas" in achou else []}}
+    pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
+    assert all(html.escape(frase) in pedaco for frase in (pagina.NADA_SERVE_NENHUMA, pagina.SO_CONTAGEM_SERVE)) and pedaco.count('form="fora-sem-modelo"') == 1
+    assert site.enviar(pedaco, acao="sem_modelo")["statusCode"] == 303
+    tr, etp = (escolher.modelo(con, usuarios["saude"], processo, tipo=tipo, com_texto=False) for tipo in (TR, ETP))
+    assert (tr["situacao"], etp["situacao"], etp["escolha"]["chave_compra"]) == ("sem_modelo", "escolhida", compras["obra"])
 
 
 @pytest.mark.parametrize(("relacao", "falta_a_reserva"), [("igual", False), ("parecida", True)])

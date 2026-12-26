@@ -158,7 +158,7 @@ def test_a_tela_so_fala_com_o_banco_pela_porta():
 def test_toda_operacao_dos_outros_orgaos_sai_limpa_e_o_log_tambem(op, monkeypatch, capsys):
     resultado = {"situacao": "entregue", "motivo": PESSOA, "texto": PESSOA, "compras": [{"chave": "k", "objeto": PESSOA}], "contratos": [{"objeto": PESSOA}],
                  "ha_mais": False, "tempos_ms": {}, "documento": {"titulo": PESSOA}}
-    for nome in ("sugerir", "texto", "adiantar", "conferidas", "contratos_da_empresa", "relacao_das_de_contagem"):
+    for nome in ("sugerir", "texto", "adiantar", "conferidas", "contratos_da_empresa"):
         monkeypatch.setattr(entrega_do_edital_de_fora, nome, lambda *a, **k: resultado)
     r = entrega_do_edital_de_fora.handler({"op": op})
     assert r["ok"] is True and "•" in json.dumps(r, ensure_ascii=False)

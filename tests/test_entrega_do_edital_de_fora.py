@@ -817,7 +817,7 @@ def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
     assert serve("edital", None) == serve("termo_de_referencia", "dispensa") == [True] * 5
 
 
-# ---------- a escolha decidida, a etiqueta de Contagem e a conexão com o portal (26/12/2026) ----------
+# ---------- a escolha decidida e a conexão com o portal (26/12/2026) ----------
 
 def test_a_escolha_sai_assim_que_nenhuma_antes_dela_pode_ter_o_documento():
     k = [compra(n)["chave"] for n in (1, 2, 3)]
@@ -827,23 +827,6 @@ def test_a_escolha_sai_assim_que_nenhuma_antes_dela_pode_ter_o_documento():
     assert escolha({k[1]: True}) == {"decidida": True, "chave": k[1]} and escolha({k[2]: True, k[1]: False})["chave"] == k[2]
     assert escolha({k[0]: True, k[1]: False}, {k[2]})["chave"] == k[0]      # a que não abriu há pouco conta como sem o documento
     assert escolha({k[0]: False, k[1]: False, k[2]: False}) == {"decidida": True, "chave": None}      # nenhuma da tela serve
-
-
-def test_a_etiqueta_de_contagem_pergunta_so_do_que_falta_e_sai_sem_ela_quando_o_modelo_falha():
-    vistas = []
-
-    def relacionar(objeto, compras):
-        vistas.append([c["chave"] for c in compras])
-        return {"relacao": {"b": "nenhuma"}, "custo_usd": 0.0003, "ms": 1.0}
-    compras = [{"chave": "a", "objeto": "café"}, {"chave": "b", "objeto": "obra"}]
-    r = entrega.relacao_das_de_contagem("café", compras, {"a": "igual"}, relacionar=relacionar)
-    assert r["relacao"] == {"a": "igual", "b": "nenhuma"} and vistas == [["b"]] and r["custo_do_modelo_usd"] == 0.0003
-
-    def falha(objeto, compras):
-        raise juiz.ErroDoJuiz("fora do ar")
-    assert entrega.relacao_das_de_contagem("café", compras, relacionar=falha)["relacao"] == {}
-    for ruim in ({"compras": []}, {"compras": [{"chave": "a"}]}, {"compras": compras, "ditas": {"a": "talvez"}}):
-        assert entrega.handler({"op": "compras_de_contagem.relacao", "objeto": "café", **ruim})["erro"].startswith("EntradaInvalida")
 
 
 def test_o_portal_e_pedido_pela_mesma_conexao(monkeypatch):
