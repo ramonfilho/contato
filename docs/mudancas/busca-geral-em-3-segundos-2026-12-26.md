@@ -4,7 +4,7 @@
   dentro da função do banco. Ela acha as mesmas coisas, na mesma ordem.
 - A causa era dupla:
   1. **Processador:** cada busca refazia as palavras de cada título (tirar o acento, seis trocas de plural, o dicionário e a semelhança) nas 3.809 linhas de contrato, compra e plano.
-     Isso levava de 1,9 a 3 s em toda busca, mesmo sem achar nada.
+     Isso levava de 1,6 a 3 s em toda busca, mesmo sem achar nada.
   2. **Disco:** para pôr em ordem os documentos achados, a busca abria a lista inteira de palavras de cada um. "Secretaria de Saúde" lia 12.061 páginas de 8 KB e "contratação de empresa", 13.416, e o banco só tem 90 MB
      livres de memória. É por isso que a mesma busca levava ora 4,8, ora 10,7 s.
 - O conserto (migração 0052, `contato/busca_do_piloto.py`):
