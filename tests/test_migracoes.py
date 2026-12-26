@@ -1146,7 +1146,7 @@ def test_migracao_0025_vai_e_volta_e_a_publicacao_ganha_seis_colunas_vazias_que_
         assert db.colunas(con, "publicacao") == [*colunas, *COLUNAS_DA_0025, *COLUNAS_DA_0030]
         linha = dict(con.execute("SELECT * FROM publicacao").fetchone())
         assert [linha.pop(coluna) for coluna in COLUNAS_DA_0025] == [None] * 6  # vazias na linha que já existia
-        assert [linha.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 2  # as da 0030 também
+        assert [linha.pop(coluna) for coluna in COLUNAS_DA_0030] == [None] * 3  # as da 0030 e a da 0036 também
         assert linha == antes                                                    # e o resto da linha não mudou
         with db.escrever(con):  # a fonte de nome qualquer grava as seis
             con.execute("UPDATE publicacao SET ano_do_exercicio = 2026, chave_do_orgao_na_fonte = '4321', "
