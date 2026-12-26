@@ -328,12 +328,35 @@ def test_pncp_fora_nao_mexe_no_cursor_e_vira_erro(tmp_path):
     armazem = arm.ArmazemPasta(tmp_path)
     cfg = laco.Config()
     laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
-    antes = armazem.ler("estado/pncp_publicacao_8.json")
+    antes = arm.ler_json(armazem, "estado/pncp_publicacao_8.json")
     fonte.itens += [compra(n) for n in range(10, 20)]
     fonte.falhas = [500] * 4
     resultado = laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
     assert resultado["modalidades"] == [] and "HTTP 500" in resultado["erros"][0]
-    assert armazem.ler("estado/pncp_publicacao_8.json") == antes
+    depois = arm.ler_json(armazem, "estado/pncp_publicacao_8.json")
+    assert list(depois.pop("recusados")) == [DIA] and depois == antes      # só entra a marca do dia que não veio (carga_mapa/recusa_do_portal.py)
+
+
+class FonteSemUmDia(FonteFalsa):
+    """O Portal que responde 503 na lista de um dia e entrega as dos outros."""
+
+    def __init__(self, itens: list[dict], dia: str) -> None:
+        super().__init__(itens)
+        self.dia = dia
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        return (503, b"") if f"dataInicial={self.dia}&" in url else super().__call__(url)
+
+
+def test_o_dia_aberto_recusado_de_novo_deixa_ler_os_outros_e_continua_no_erro_da_rodada(tmp_path):
+    """O erro da rodada é o que acende o alarme do leitor. Sem ele, o dia de hoje podia ficar sem leitura por horas com tudo verde."""
+    fonte = FonteSemUmDia([{**compra(1), "dataPublicacaoPncp": "2026-11-12T08:00:00"}], DIA)
+    armazem, rodadas = arm.ArmazemPasta(tmp_path), []
+    for minutos in (0, 15, 30):
+        rodadas.append(laco.rodar(laco.Config(), cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA + timedelta(minutes=minutos), registrar=lambda s: None))
+    assert rodadas[0]["modalidades"] == []                              # a primeira recusa para a rodada
+    assert rodadas[1]["modalidades"][0]["dias"] == ["20261112", "20261111"] and rodadas[1]["modalidades"][0]["novos"] == 1
+    assert all(len(r["erros"]) == 1 and f"dia {DIA}" in r["erros"][0] and "HTTP 503" in r["erros"][0] for r in rodadas)
 
 
 def test_queda_antes_do_cursor_repete_o_evento_em_vez_de_perder(tmp_path):

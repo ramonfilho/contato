@@ -109,8 +109,9 @@ def test_a_leitura_usa_o_indice_da_0035_e_sem_ele_recusa(con):
     con.execute((ida.parent / "volta" / ida.name).read_text(encoding="utf-8"))
     with pytest.raises(peca.IndiceAusente):
         _pede(con)
-    con.execute("DELETE FROM schema_version WHERE versao = 35")
-    assert db.migrar(con) == [35]
+    con.execute((ida.parent / "volta" / "0036_marca_do_item_recusado_pelo_portal.sql").read_text(encoding="utf-8"))   # a 0036 vem depois e volta junto
+    con.execute("DELETE FROM schema_version WHERE versao >= 35")
+    assert db.migrar(con) == [35, 36]
     assert _pede(con)["contratos"] == []
 
 

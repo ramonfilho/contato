@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 import re
+import subprocess
+import sys
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -37,6 +39,15 @@ class Site:
         r = io.BytesIO(b"<title>Diario</title>")
         r.status, r.headers = 200, {}
         return r
+
+
+def test_o_leitor_do_diario_abre_sozinho_como_vai_no_zip_do_teste(tmp_path):
+    """O zip leva só dois arquivos, e em São Paulo não existe o pacote contato. Em 25/12/2026 o leitor passou a importar o pacote, e o teste à mão quebrou."""
+    with zipfile.ZipFile(io.BytesIO(sp.monta_zip())) as z:
+        z.extractall(tmp_path)
+    r = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path[:] = [p for p in sys.path if 'site-packages' not in p]; sys.path.insert(0, {str(tmp_path)!r}); "
+                        "import decisoes_doc_tce_mg as doc; print(doc.BASE, 'contato' in sys.modules)"], capture_output=True, text=True, cwd=tmp_path)
+    assert (r.returncode, r.stdout.split()) == (0, ["https://doc.tce.mg.gov.br", "False"]), r.stderr
 
 
 def test_a_recusa_na_primeira_pagina_para_o_teste():

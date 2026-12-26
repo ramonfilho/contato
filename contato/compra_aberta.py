@@ -8,9 +8,11 @@ ainda estão abertas e têm marca de produto, que são poucas (18 em 10/12/2026)
 Entrada, processamento e saída:
 1- a_conferir só lê, sem trava de escrita: devolve as compras da fonte com marca de produto, não canceladas e com o
    prazo de proposta ainda aberto. A compra suspensa continua na fila, porque o órgão pode retomar, e a revogada ou
-   anulada sai (cancelada = 1).
-2- gravar_situacao recebe o que o Portal respondeu e troca só as colunas situacao, cancelada e atualizado_em da linha
-   da compra, numa transação curta. Nenhuma linha é apagada nem criada, e a chave que não existe é contada à parte.
+   anulada sai (cancelada = 1). A que o Portal recusou vai para o fim, e a lista dos recusados sai junto
+   (contato/fila_de_releitura.py).
+2- gravar_situacao recebe o que o Portal respondeu, troca só as colunas situacao, cancelada e atualizado_em da linha
+   da compra e apaga a marca da recusa, numa transação curta. Nenhuma linha é apagada nem criada, e a chave que não
+   existe é contada à parte.
 
 O rodízio. A rodada diária não cobre a fila inteira: em 10/12/2026 ela releu 21 das 53 compras, porque o Portal levou
 perto de 18 segundos por pedido nessa rota. Por isso a fila sai da compra gravada há mais tempo para a gravada há menos
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from contato import db
+from contato import db, fila_de_releitura
 from contato.contrato_potencial import conferir_limite
 from contato.criterio_da_classificacao import SQL_MODALIDADE_FORA_DA_VENDA
 from contato.publicacao import PedidoInvalido
@@ -31,10 +33,11 @@ from contato.publicacao import PedidoInvalido
 LIMITE_PADRAO = 200
 LIMITE_MAXIMO = 500
 CAMPOS_DA_SITUACAO = ("fonte", "chave_origem", "situacao", "cancelada")
+CAMPOS_DA_FILA = ("fonte", "chave_origem", "cnpj_orgao", "situacao", "cancelada", "encerra_em", "atualizado_em")
 
 _FILA = f"""
 SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra_em, COUNT(*) OVER () AS total,
-       p.atualizado_em
+       p.atualizado_em, p.recusa_do_portal
   FROM publicacao p
  WHERE p.fonte = %(fonte)s
    AND p.etapa = 'compra'
@@ -42,26 +45,25 @@ SELECT p.fonte, p.chave_origem, p.cnpj_orgao, p.situacao, p.cancelada, p.encerra
    AND NOT {SQL_MODALIDADE_FORA_DA_VENDA}
    AND p.encerra_em > %(agora)s
    AND (p.fonte, p.chave_origem) IN (SELECT m.fonte, m.chave_origem FROM contrato_potencial m WHERE m.fonte = %(fonte)s)
- ORDER BY p.atualizado_em, p.encerra_em, p.chave_origem
- LIMIT %(limite)s
 """
+_ORDEM = "atualizado_em, encerra_em, chave_origem"
 
 _GRAVAR = """
 UPDATE publicacao
-   SET situacao = %(situacao)s, cancelada = %(cancelada)s, atualizado_em = %(agora)s
+   SET situacao = %(situacao)s, cancelada = %(cancelada)s, atualizado_em = %(agora)s, recusa_do_portal = NULL
  WHERE fonte = %(fonte)s AND chave_origem = %(chave_origem)s AND etapa = 'compra'
 """
 
 
 def a_conferir(con: db.Conexao, fonte: Any, limite: Any = None, *, agora: str | None = None) -> dict:
-    """As compras abertas com marca de produto, para a conferência reler no Portal. Só lê."""
+    """As compras abertas com marca de produto, para a conferência reler no Portal, com as que ele recusou no fim. Só lê."""
     if not isinstance(fonte, str) or not fonte:
         raise PedidoInvalido("fonte tem de ser um texto")
     limite = conferir_limite(limite, LIMITE_PADRAO, LIMITE_MAXIMO)
-    linhas = con.execute(_FILA, {"fonte": fonte, "agora": agora or db.agora_iso(), "limite": limite}).fetchall()
-    compras = [{"fonte": linha[0], "chave_origem": linha[1], "cnpj_orgao": linha[2], "situacao": linha[3],
-                "cancelada": linha[4], "encerra_em": linha[5], "atualizado_em": linha[7]} for linha in linhas]
-    return {"compras": compras, "total": linhas[0][6] if linhas else 0}
+    agora = agora or db.agora_iso()
+    linhas, recusados = fila_de_releitura.fila(con, _FILA, _ORDEM, {"fonte": fonte, "agora": agora}, limite, agora)
+    compras = [{campo: linha[campo] for campo in CAMPOS_DA_FILA} for linha in linhas]
+    return {"compras": compras, "total": linhas[0]["total"] if linhas else 0, "recusados": recusados}
 
 
 def _situacao(item: Any) -> dict:

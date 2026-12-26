@@ -38,6 +38,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import db
+from contato.codigo_html_no_texto import sem_codigo_html
 from contato.porta_do_cpf import corta_sem_cpf
 
 SITUACOES = ("incluido", "excecao", "duvida")
@@ -65,7 +66,7 @@ class OrgaoInvalido(ValueError):
 def _texto(valor: Any) -> str | None:
     if valor is None:
         return None
-    texto = re.sub(r"\s+", " ", str(valor)).strip()
+    texto = re.sub(r"\s+", " ", sem_codigo_html(str(valor))).strip()
     return texto or None
 
 

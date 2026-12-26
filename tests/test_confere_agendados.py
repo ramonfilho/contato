@@ -180,22 +180,22 @@ def test_as_12_10_toda_rotina_da_madrugada_e_da_manha_ja_acabou():
 # ---------- os casos ----------
 
 def test_o_programa_que_nao_rodou():
-    v = julgar(PAGAMENTOS, ("16/01 05:00", "ok"), ("17/01 05:00", "ok"))
-    assert (v.situacao, v.devido, v.ultima_certa) == ("nao_rodou", hora("18/01 05:00"), hora("17/01 05:00"))
-    assert v.porque == "Devia ter rodado em 18/01/2027, às 05:00, e não rodou."
+    v = julgar(PAGAMENTOS, ("16/01 11:00", "ok"), ("17/01 11:00", "ok"))
+    assert (v.situacao, v.devido, v.ultima_certa) == ("nao_rodou", hora("18/01 11:00"), hora("17/01 11:00"))
+    assert v.porque == "Devia ter rodado em 18/01/2027, às 11:00, e não rodou."
 
 
 def test_o_programa_que_rodou_e_falhou():
-    v = julgar(PAGAMENTOS, ("17/01 05:00", "ok"), ("18/01 05:00", "falhou"), ("18/01 05:16", "falhou"))
-    assert (v.situacao, v.ultima_certa) == ("falhou", hora("17/01 05:00"))
-    assert v.porque == "Devia ter rodado em 18/01/2027, às 05:00. Rodou, e terminou com erro."
-    assert julgar(PAGAMENTOS, ("18/01 05:00", "rodando")).porque.endswith("Rodou, e não chegou ao fim.")
+    v = julgar(PAGAMENTOS, ("17/01 11:00", "ok"), ("18/01 11:00", "falhou"), ("18/01 11:16", "falhou"))
+    assert (v.situacao, v.ultima_certa) == ("falhou", hora("17/01 11:00"))
+    assert v.porque == "Devia ter rodado em 18/01/2027, às 11:00. Rodou, e terminou com erro."
+    assert julgar(PAGAMENTOS, ("18/01 11:00", "rodando")).porque.endswith("Rodou, e não chegou ao fim.")
 
 
 def test_o_programa_que_rodou_certo_na_hora_ou_a_mao_depois():
-    assert julgar(PAGAMENTOS, ("18/01 05:00", "ok")).situacao == "certo"
-    assert julgar(PAGAMENTOS, ("18/01 05:00", "falhou"), ("18/01 09:30", "ok")).situacao == "certo"
-    assert julgar(PAGAMENTOS, ("18/01 05:00", "ok"), ("18/01 09:30", "falhou")).situacao == "certo"
+    assert julgar(PAGAMENTOS, ("18/01 11:00", "ok")).situacao == "certo"
+    assert julgar(PAGAMENTOS, ("18/01 11:00", "falhou"), ("18/01 11:50", "ok")).situacao == "certo"
+    assert julgar(PAGAMENTOS, ("18/01 11:00", "ok"), ("18/01 11:50", "falhou")).situacao == "certo"
     assert julgar(PAGAMENTOS, ("17/01 22:00", "ok")).situacao == "nao_rodou"     # a rodada de antes da hora não vale por ela
     assert julgar(PAGAMENTOS, ("18/01 13:00", "ok")).situacao == "nao_rodou"     # nem a de depois da conferência
 
@@ -258,8 +258,8 @@ def test_na_reserva_da_noite_vale_a_ultima_chamada():
 def test_a_rodada_em_andamento_nao_conta_a_favor_nem_contra():
     """A rodada à mão que ainda está dentro dos 15 minutos da função não vira falha, e também não esconde a falha da madrugada."""
     assert julgar(PAGAMENTOS, ("18/01 12:05", "rodando")).situacao == "rodando"
-    v = julgar(PAGAMENTOS, ("18/01 05:00", "falhou"), ("18/01 12:05", "rodando"))
-    assert (v.situacao, v.porque) == ("falhou", "Devia ter rodado em 18/01/2027, às 05:00. Rodou, e terminou com erro.")
+    v = julgar(PAGAMENTOS, ("18/01 11:00", "falhou"), ("18/01 12:05", "rodando"))
+    assert (v.situacao, v.porque) == ("falhou", "Devia ter rodado em 18/01/2027, às 11:00. Rodou, e terminou com erro.")
     assert julgar(PAGAMENTOS, ("18/01 11:49", "rodando")).porque.endswith("Rodou, e não chegou ao fim.")
     assert julgar(LACO, ("18/01 12:08", "rodando")).situacao == "rodando"
 
@@ -399,10 +399,19 @@ def test_com_tudo_certo_nenhum_email_sai(roda):
     assert resultado["programas"] == len(LISTA) and set(resultado["situacoes"].values()) == {"certo"}
 
 
+
+def test_dos_pagamentos_vale_a_ultima_das_quatro_horas_do_dia():
+    """26/12/2026: o relógio chama às 5, 7, 9 e 11 horas, e a rodada que acha o dia já lido sai certa. A queda que a rodada seguinte resolve não vira e-mail."""
+    caiu, leu, ja_lido = ("18/01 05:00", "falhou"), ("18/01 07:00", "ok"), (("18/01 09:00", "ok"), ("18/01 11:00", "ok"))
+    assert julgar(PAGAMENTOS, caiu, leu, *ja_lido).situacao == "certo"
+    v = julgar(PAGAMENTOS, *((f"18/01 {h:02d}:00", "falhou") for h in (5, 7, 9, 11)))
+    assert (v.situacao, v.porque) == ("falhou", "Devia ter rodado em 18/01/2027, às 11:00. Rodou, e terminou com erro.")
+
+
 def test_um_email_so_com_o_que_nao_rodou_e_o_que_falhou(roda, capsys):
     aws, no_registro = _tudo_certo()
     del no_registro["carga-mapa-compras-copia"]
-    no_registro["carga-mapa-compras-leitor pagamentos.ler"] = [(hora("17/01 05:00"), "ok"), (hora("18/01 05:00"), "falhou")]
+    no_registro["carga-mapa-compras-leitor pagamentos.ler"] = [(hora("17/01 11:00"), "ok"), (hora("18/01 11:00"), "falhou")]
     tela = "carga-mapa-compras-tela"                                                       # a métrica: chamada nas 2 horas, todas com erro
     aws.erros[tela] = dict(aws.chamadas[tela])
     aws.chamadas[tela][hora("10/01 10:00")] = 2.0
@@ -427,8 +436,8 @@ RODARAM E FALHARAM
 
 2. Leitor de pagamentos
    Lê no portal da prefeitura quanto ela pagou a cada fornecedor.
-   Devia ter rodado em 18/01/2027, às 05:00. Rodou, e terminou com erro.
-   A última rodada certa foi em 17/01/2027, às 05:00.
+   Devia ter rodado em 18/01/2027, às 11:00. Rodou, e terminou com erro.
+   A última rodada certa foi em 17/01/2027, às 11:00.
    O nome na nuvem é carga-mapa-compras-leitor-pagamentos.
 
 3. Toque da tela

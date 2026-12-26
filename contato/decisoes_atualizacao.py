@@ -50,7 +50,7 @@ import urllib.request
 from pathlib import Path
 
 from contato import decisoes_doc_tce_mg as doc
-from contato import decisoes_tcu
+from contato import decisoes_tcu, recusas_no_banco
 from contato import decisoes_tribunais as dtr
 from contato.decisoes_no_banco import CAMPOS_DO_ARQUIVO
 
@@ -83,13 +83,16 @@ def edicao_do_link(link: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def janela(guardadas: list[dict], hoje: dt.date, folga_dias: int = FOLGA_DIAS, lido_ate: str = "") -> tuple[str, str]:
+def janela(guardadas: list[dict], hoje: dt.date, folga_dias: int = FOLGA_DIAS, lido_ate: str = "", desde_a_falta: str = "") -> tuple[str, str]:
     """De (data da linha mais nova do TCE-MG, ou o dia da última rodada sem bloqueio quando é mais novo, menos a folga) até hoje, em
-    dd/mm/aaaa, o formato da busca do diário. O dia da última rodada (lido_ate) evita que a janela cresça nas semanas sem decisão nova."""
+    dd/mm/aaaa, o formato da busca do diário. O dia da última rodada (lido_ate) evita que a janela cresça nas semanas sem decisão nova.
+    desde_a_falta é o começo do período da primeira noite em que uma busca não veio, e a janela não começa depois dele até ela voltar."""
     datas = [x["data"] for x in guardadas if x.get("tribunal") == "TCE-MG" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", x.get("data", ""))]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", lido_ate or ""):
         datas.append(lido_ate)
     desde = (dt.date.fromisoformat(max(datas)) - dt.timedelta(days=folga_dias)) if datas else hoje - dt.timedelta(days=30)
+    if desde_a_falta:
+        desde = min(desde, dt.date.fromisoformat(desde_a_falta))
     return desde.strftime("%d/%m/%Y"), hoje.strftime("%d/%m/%Y")
 
 
@@ -124,22 +127,35 @@ def para_gravar(linhas: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------------------------------
 # TCE-MG
 # ---------------------------------------------------------------------------------------------------------------------------------
-def edicoes_da_janela(cliente: doc.Cliente, inicio: str, fim: str) -> tuple[dict[int, str], dict]:
-    """Edição -> data (dd/mm/aaaa) das quatro buscas da carga, com a escolha de seções de cada uma. Para no primeiro bloqueio."""
+def item_da_busca(termo: str) -> str:
+    """O nome de uma das quatro buscas entre os recusados do diário. As edições usam o número delas."""
+    return f"busca {termo}"
+
+
+def edicoes_da_janela(cliente: doc.Cliente, inicio: str, fim: str, recusas: recusas_no_banco.Fila | None = None) -> tuple[dict[int, str], dict]:
+    """Edição -> data (dd/mm/aaaa) das quatro buscas da carga, com a escolha de seções de cada uma. A primeira recusa de uma busca para. Na segunda,
+    noutra noite, as outras são feitas sem ela (26/12/2026, carga_mapa/recusa_do_portal.py), e buscas_que_faltaram diz qual não veio. Sem recusas,
+    a primeira recusa para."""
     achadas: dict[int, str] = {}
-    contagem: dict = {"por_termo": {}, "bloqueio": None}
+    contagem: dict = {"por_termo": {}, "bloqueio": None, "buscas_que_faltaram": []}
     buscas = [(t, SECOES_DE_CONTAGEM) for t in TERMOS_DE_CONTAGEM] + [(t, SECOES_DO_RESTO_DE_MINAS) for t in TERMOS_DO_RESTO_DE_MINAS]
-    try:
-        for termo, secoes in buscas:
-            registros = 0
+    recusas = recusas or recusas_no_banco.Fila()
+    for termo, secoes in recusas.na_ordem(buscas, lambda b: item_da_busca(b[0])):
+        registros = 0
+        try:
             for _pagina, _total, _paginas, regs in cliente.busca(termo, inicio, fim):
                 for r in regs:
                     registros += 1
                     if r["secao"].startswith(secoes):
                         achadas[r["edicao"]] = r["data"]
-            contagem["por_termo"][termo] = registros
-    except doc.Bloqueio as e:
-        contagem["bloqueio"] = str(e)
+        except doc.Bloqueio as e:
+            if recusas.recusou(item_da_busca(termo), str(e), e.do_robo):
+                continue
+            contagem["bloqueio"] = str(e)
+            break
+        recusas.entregou(item_da_busca(termo))
+        contagem["por_termo"][termo] = registros
+    contagem["buscas_que_faltaram"] = [t for t, _ in buscas if t not in contagem["por_termo"]]
     return achadas, contagem
 
 
@@ -152,7 +168,8 @@ def texto_do_pdf(caminho: Path, na_ordem_do_pdf: bool = False) -> str:
     return subprocess.run([exe, *opcoes, str(caminho), "-"], capture_output=True, text=True, check=True).stdout
 
 
-def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, limite_s: float = LIMITE_S) -> dict:
+def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, limite_s: float = LIMITE_S,
+                       recusas: recusas_no_banco.Fila | None = None) -> dict:
     """Baixa o PDF de cada edição que falta (contato.decisoes_doc_tce_mg.baixa_edicoes) e grava o N.txt ao lado, pelo pdftotext, com o
     N.raw (o mesmo PDF na ordem em que foi escrito, para contato.decisoes_tribunais.completa_ementas). O N.raw nasce antes do N.txt."""
     if not shutil.which("pdftotext"):
@@ -160,7 +177,7 @@ def textos_das_edicoes(cliente: doc.Cliente, edicoes: list[int], pasta: Path, li
     pdfs = pasta / "pdf"
     txts = pasta / "txt"
     txts.mkdir(parents=True, exist_ok=True)
-    baixa = doc.baixa_edicoes(cliente, sorted(edicoes), str(pdfs), limite_s)
+    baixa = doc.baixa_edicoes(cliente, sorted(edicoes), str(pdfs), limite_s, recusas)
     convertidas = 0
     for e in edicoes:
         pdf, txt = pdfs / f"{e}.pdf", txts / f"{e}.txt"
@@ -230,19 +247,20 @@ def linhas_da_pasta(pasta_txt: Path, datas: dict[int, str], leituras: list[dict]
 
 def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[dict], trabalho: str | Path, hoje: dt.date,
                     folga_dias: int = FOLGA_DIAS, limite_s: float = LIMITE_S, so_novas: bool = False, lido_ate: str = "",
-                    que_faltaram: dict[int, str] | None = None) -> dict:
+                    que_faltaram: dict[int, str] | None = None, recusas: recusas_no_banco.Fila | None = None, desde_a_falta: str = "") -> dict:
     """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar. Com
     so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado. que_faltaram
     (edição -> data) são as edições que noites anteriores não conseguiram ler: elas são pedidas de novo mesmo fora da janela, e sem_leitura,
-    no relatório, traz as que continuam faltando."""
+    no relatório, traz as que continuam faltando. recusas tem a marca de cada busca e de cada edição que o diário recusou, e desde_a_falta segura o começo da
+    janela enquanto uma busca não volta."""
     trabalho = Path(trabalho)
-    inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate)
-    edicoes, busca = edicoes_da_janela(cliente, inicio, fim)
+    inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate, desde_a_falta)
+    edicoes, busca = edicoes_da_janela(cliente, inicio, fim, recusas)
     rel: dict = {"janela": [inicio, fim], "busca": busca, "edicoes_achadas": len(edicoes), "bloqueio": busca["bloqueio"]}
     if busca["bloqueio"]:
         return {**rel, "a_gravar": []}
     edicoes = {**(que_faltaram or {}), **edicoes}
-    textos = textos_das_edicoes(cliente, list(edicoes), trabalho, limite_s)
+    textos = textos_das_edicoes(cliente, list(edicoes), trabalho, limite_s, recusas)
     rel["textos"] = textos
     rel["sem_leitura"] = {e: data for e, data in sorted(edicoes.items()) if not (trabalho / "txt" / f"{e}.txt").exists()}
     if textos.get("bloqueio"):

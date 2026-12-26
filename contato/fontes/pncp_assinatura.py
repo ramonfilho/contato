@@ -48,12 +48,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from carga_mapa import recusa_do_portal
 from contato import db, limite, segredos
 from contato.fontes import comum
 from contato.fontes.receita import email_da_porta
@@ -306,6 +307,7 @@ class Coleta:
     sem_conta: dict[Janela, int] = field(default_factory=dict)  # relida, e ainda assim com menos compras que o total: quantas
     perdas: list[Janela] = field(default_factory=list)  # a janela de 1 dia que caiu em todas as tentativas
     pendentes: list[Janela] = field(default_factory=list)  # tudo que a rodada seguinte pede primeiro, perdas incluídas
+    recusados: dict[str, str] = field(default_factory=dict)  # "dia modalidade" que o Portal não entregou, com a marca da regra comum
     recusada: bool = False  # o Portal recusou um pedido, e a consulta parou ali
     parou_no_teto: bool = False  # o prazo da rede venceu, e a consulta parou ali
 
@@ -372,24 +374,38 @@ def toca(janela: tuple[date, date, int], pendentes: Iterable[Janela]) -> bool:
     return any(m == modalidade and inicio <= ate.isoformat() and de.isoformat() <= fim for inicio, fim, m in pendentes)
 
 
+def dias_da_janela(janela: tuple[date, date, int]) -> list[str]:
+    """Cada dia da janela com a modalidade. A recusa fica guardada assim, porque o período anda e as janelas de amanhã são outras."""
+    de, ate, modalidade = janela
+    return [f"{(de + timedelta(days=n)).isoformat()} {modalidade}" for n in range((ate - de).days + 1)]
+
+
 def ordem_da_consulta(inicio: date, fim: date, modalidades: Iterable[int], fatia_dias: int,
-                      primeiro: Iterable[Janela] = ()) -> list[tuple[date, date, int]]:
+                      primeiro: Iterable[Janela] = (), recusados: Mapping[str, str] | None = None) -> list[tuple[date, date, int]]:
     """As janelas da rodada, de todas as modalidades. As que cobrem um dia pendente da rodada anterior vão na frente,
-    para a consulta que para cedo todo dia (recusa ou teto) não deixar sempre os mesmos dias sem leitura."""
-    primeiro = list(primeiro)
+    para a consulta que para cedo todo dia (recusa ou teto) não deixar sempre os mesmos dias sem leitura. As que cobrem um dia
+    que o Portal não entregou vão no fim (25/12/2026), a mais recusada por último, porque elas também são pendentes, e na
+    frente parariam a consulta de novo."""
+    primeiro, recusados = list(primeiro), recusados or {}
     todas = [(de, ate, int(m)) for m in modalidades for de, ate in janelas(inicio, fim, fatia_dias)]
-    return sorted(todas, key=lambda janela: not toca(janela, primeiro))  # a ordenação mantém a ordem dentro de cada grupo
+    # a ordenação mantém a ordem dentro de cada grupo
+    return sorted(todas, key=lambda janela: (max(recusa_do_portal.quantas(recusados.get(dia)) for dia in dias_da_janela(janela)),
+                                             not toca(janela, primeiro)))
 
 
 def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, coleta: Coleta) -> Coleta:
     """Lê as janelas na ordem da fila. A janela que cai depois de todas as tentativas é partida ao meio, até 1 dia, e
     a de 1 dia que cai entra em `perdas` e em `pendentes`. A consulta para de pedir em dois casos, e em nenhum deles
-    insiste: quando o Portal recusa um pedido (Recusa) e quando o prazo da rede vence (TetoDeTempo). A janela em que
+    insiste: quando o Portal recusa um pedido (Recusa) e quando o prazo da rede vence (TetoDeTempo). A janela recusada de
+    novo, noutra rodada, não para mais a consulta, pela regra comum de carga_mapa/recusa_do_portal.py, e continua pendente. A janela em que
     parou e as que faltavam entram em `pendentes`, e as compras já lidas continuam valendo. A janela em que vieram menos
     compras que o total do Portal é lida de novo, e a que continua assim também entra em `pendentes`. Vale a regra dos outros
     leitores para a lista vazia: a que o Portal não prova não é dada por lida, e não apaga a falta que a primeira leitura contou."""
     resto = list(reversed(fila))
     ate_o_fim = max((ate for _, ate, _ in fila), default=None)
+    marcar = recusa_do_portal.em_dicionario(coleta.recusados, db.agora_iso())
+    recusas = recusa_do_portal.Recusas(lambda janela, motivo, seguida: max(
+        [marcar(dia, motivo, seguida) for dia in dias_da_janela(janela)], key=lambda marcas: tuple(map(recusa_do_portal.quantas, marcas))))
 
     def ficam() -> list[Janela]:
         return [(de.isoformat(), ate.isoformat(), m) for de, ate, m in reversed(resto)]
@@ -414,6 +430,11 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
                         "rodada", modalidade, de, len(resto))
             return coleta
         except Recusa as erro:
+            if recusas.recusou((de, ate, modalidade), str(erro), do_robo=erro.codigo != 403):
+                resto.pop()
+                coleta.pendentes.append((de.isoformat(), ate.isoformat(), modalidade))
+                LOG.warning("PNCP: o Portal recusou de novo a janela %s a %s da modalidade %s, e a consulta segue sem ela: %s", de, ate, modalidade, erro)
+                continue
             coleta.recusada = True
             coleta.pendentes += ficam()
             LOG.warning("PNCP: o Portal recusou a consulta da modalidade %s em %s, e a consulta parou sem insistir: %s "
@@ -426,12 +447,16 @@ def consultar_janelas(rede: Rede, fila: list[tuple[date, date, int]], uf: str, c
                 LOG.warning("PNCP: janela %s de modalidade %s perdida, fica para a proxima rodada: %s", de, modalidade, erro)
                 coleta.perdas.append((de.isoformat(), ate.isoformat(), modalidade))
                 coleta.pendentes.append((de.isoformat(), ate.isoformat(), modalidade))
+                recusas.recusou((de, ate, modalidade), str(erro))  # a consulta segue, e amanhã esta janela vem por último
                 continue
             meio = de + timedelta(days=dias // 2 - 1)
             coleta.janelas_partidas += 1
             resto += [(meio + timedelta(days=1), ate, modalidade), (de, meio, modalidade)]
             continue
         resto.pop()
+        recusas.leu()
+        for dia in dias_da_janela((de, ate, modalidade)):
+            coleta.recusados.pop(dia, None)
         if lida["vazia"] == "sem prova":
             coleta.vazias_sem_prova += 1
             LOG.warning("PNCP: a janela %s a %s da modalidade %s veio vazia sem prova, e a proxima rodada pergunta de novo", de, ate, modalidade)
@@ -479,9 +504,20 @@ def ler_estado_da_consulta(con: db.Conexao) -> tuple[list[Janela], float]:
     return pendentes, min(PAUSA_DA_CONSULTA_TETO_S, max(PAUSA_DA_CONSULTA_S, pausa))
 
 
+def ler_recusados_da_consulta(con: db.Conexao, inicio: date) -> dict[str, str]:
+    """Os dias do período que o Portal não entregou nas rodadas anteriores, cada um com a marca."""
+    linha = con.execute("SELECT valor FROM identidade_do_banco_e_ponto_de_parada_de_cada_fonte WHERE chave = %s",
+                        (CHAVE_DA_CONSULTA,)).fetchone()
+    try:
+        recusados = dict((json.loads(linha[0]) if linha else {}).get("recusados") or {})
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    return {dia: marca for dia, marca in recusados.items() if dia[:10] >= inicio.isoformat()}
+
+
 def gravar_estado_da_consulta(con: db.Conexao, coleta: Coleta, pausa_s: float, dia: str) -> None:
     valor = json.dumps({"dia": dia, "pausa_s": pausa_s, "recusada": coleta.recusada, "parou_no_teto": coleta.parou_no_teto,
-                        "pendentes": [list(j) for j in coleta.pendentes]})
+                        "pendentes": [list(j) for j in coleta.pendentes], "recusados": coleta.recusados}, ensure_ascii=False)
     with db.escrever(con):
         con.execute(
             "INSERT INTO identidade_do_banco_e_ponto_de_parada_de_cada_fonte (chave, valor) VALUES (%s, %s) "
@@ -1420,19 +1456,19 @@ def levantar(
     também não é dada por lida (janelas_vazias_sem_prova), e a rodada seguinte pergunta de novo. Ela não pede o e-mail da sobra,
     porque os últimos dias sem pregão presencial, num fim de semana, também saem assim.
     Na primeira recusa do Portal (HTTP 403 ou 429, ou página no lugar do JSON) a rodada para de pedir ao Portal, sem
-    nova tentativa: o resumo sai com portal_recusou, e a recusa na consulta dobra a pausa entre os pedidos da consulta
+    nova tentativa, e a janela recusada vai para o fim da consulta seguinte: o resumo sai com portal_recusou, e a recusa na consulta dobra a pausa entre os pedidos da consulta
     da rodada seguinte (pausa_da_proxima_consulta_s), até PAUSA_DA_CONSULTA_TETO_S."""
     rede = rede or Rede(pausa_s=0.3)
     uso = uso if uso is not None else UsoModelo()
     comeco = rede.relogio()
     alvo = prefeituras(con, uf)
     cidades_uf = frozenset(comum.sem_acento(cidade) for cidade in alvo.values())
-    coleta = Coleta()
+    coleta = Coleta(recusados=ler_recusados_da_consulta(con, inicio))
     pendentes_de_antes, pausa_da_consulta = ler_estado_da_consulta(con)
     if teto_s:
         rede.prazo = comeco + teto_s * PARTE_DA_CONSULTA
     pausa_dos_editais, rede.pausa_s = rede.pausa_s, max(rede.pausa_s, pausa_da_consulta)
-    consultar_janelas(rede, ordem_da_consulta(inicio, fim, modalidades, fatia_dias, pendentes_de_antes), uf, coleta)
+    consultar_janelas(rede, ordem_da_consulta(inicio, fim, modalidades, fatia_dias, pendentes_de_antes, coleta.recusados), uf, coleta)
     rede.pausa_s = pausa_dos_editais
     pausa_da_proxima = min(PAUSA_DA_CONSULTA_TETO_S, pausa_da_consulta * 2) if coleta.recusada else pausa_da_consulta
     gravar_estado_da_consulta(con, coleta, pausa_da_proxima, fim.isoformat())

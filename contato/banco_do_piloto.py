@@ -24,6 +24,7 @@ import json
 from dataclasses import dataclass
 
 from contato import db, orgaos_do_cliente
+from contato.codigo_html_no_texto import sem_codigo_html
 from contato.plano_anual import PlanoLido
 
 # O que, num item, conta como mudança. A hora de atualização do portal e a de inclusão ficam de fora.
@@ -84,7 +85,7 @@ def gravar_plano(con: db.Conexao, plano: PlanoLido, agora: str | None = None) ->
             (plano.id_pca, plano.cnpj_orgao, plano.ano, cab["unidade_codigo"], cab["unidade"], cab["publicado_em"],
              cab["atualizado_no_portal_em"], len(plano.itens), plano.valor_total, agora, agora))
         vistos = set()
-        for item in plano.itens:
+        for item in ({c: sem_codigo_html(v) for c, v in lido.items()} for lido in plano.itens):
             numero = item["numero_item"]
             vistos.add(numero)
             antes = existentes.get(numero)
@@ -185,7 +186,7 @@ def gravar_compras_da_lista(con: db.Conexao, linhas: list[dict], *, de_fora: lis
         atualiza = ", ".join(f"{c} = EXCLUDED.{c}" for c in (*COLUNAS_COMPRA[1:], "atualizado_em"))
         for linha in linhas:
             antes = existentes.get(linha["chave_origem"])
-            nova = {c: linha[c] for c in COLUNAS_COMPRA}
+            nova = {c: sem_codigo_html(linha[c]) for c in COLUNAS_COMPRA}   # a linha que entrou com o código é corrigida na primeira cópia
             if antes is not None:
                 for campo in CAMPOS_QUE_A_CAPTACAO_PODE_NAO_TER:
                     if nova[campo] is None:

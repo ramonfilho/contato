@@ -28,6 +28,7 @@ from contato.lambdas import compras_banco
 from scripts.bancada_da_busca import __main__ as comando
 from scripts.bancada_da_busca import conjuntos, conta, copia, medida, relatorio, roda, versoes
 from tests.conftest import url_admin_teste
+from tests.migracoes_reservadas import espera_as_reservadas
 from tests.test_base_de_leitura import EDITAL, FORA, MUNICIPIO, TR, _compra_com_partes, _parte, _texto
 from tests.vizinhos import TempoDoModulo
 
@@ -868,6 +869,7 @@ def test_a_versao_sem_o_nome_combinado_para(monkeypatch, tmp_path):
         roda.abrir_as_portas(str(RAIZ))
 
 
+@espera_as_reservadas
 def test_a_ficha_da_versao_diz_se_ela_precisa_de_um_clone(tarefa):
     (ficha,) = versoes.processo(sys.executable, "roda.py", {**tarefa, "claude_que_pensa": None, "codigo": str(RAIZ), "pedidos": [], "modo": "ficha"}, RAIZ)
     assert ficha["migracoes_do_codigo"] == ficha["migracoes_do_banco"] and len(ficha["migracoes_do_codigo"]) > 40 and not versoes.precisa_de_clone(ficha)
@@ -1329,6 +1331,7 @@ def test_a_conferencia_do_inedito_so_comeca_se_couber_na_chamada(de_papel, banca
     assert medir("novo", 150) == 0 and papel.respostas == respondidas and _a_ultima_medida()["resultado"]["pode_fechar_a_busca"] is True
 
 
+@espera_as_reservadas
 def test_o_clone_da_versao_espera_quem_esta_ligado_a_copia(bancada_montada, monkeypatch):
     """O Postgres não clona um banco em que outra sessão está ligada, e a medida do lote 19 caiu com um erro sem explicação enquanto outro agente lia a cópia."""
     _, nome = bancada_montada
@@ -1445,6 +1448,7 @@ def test_as_compras_que_ainda_servem_para_um_conjunto_inedito(bancada_montada, p
     assert f"Apague {(pasta / 'p.json').resolve()}" in capsys.readouterr().out and conjuntos.nomes() == ["novo", "visto"]
 
 
+@espera_as_reservadas
 def test_medir_e_provar_de_ponta_a_ponta(bancada_montada, pasta, monkeypatch, capsys):
     dia, nome = bancada_montada
     pedidos = [{"n": 1, "pedido": "comprar café torrado para a copa", "tipo": TR, "forma": ""}, {"n": 2, "pedido": "show de música no aniversário", "tipo": EDITAL, "forma": "licitacao"},
