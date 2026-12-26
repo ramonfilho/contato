@@ -18,6 +18,11 @@ O que o uso de verdade das telas Novo pedido, Compras parecidas e Início mostro
 - Decisão 264: o texto com CPF mostra um aviso em cima do pedido e na linha, e não segura ninguém. A regra é a de `contato/porta_do_cpf.py`, e quem a aplica é o servidor.
 - Decisão 259: o formulário Abrir processo sai, com a operação `processo.abrir_pela_tela`. O Início e a lista das compras apontam para Novo pedido.
 - Decisão 267: a página abre com 5 linhas, e o botão Mais uma linha vai até 50.
+- A quantidade 1.000 vale mil. O ponto do milhar era lido como vírgula, e o pedido de 1.000 abria com 1, sem aviso, também no que já estava no ar. A regra mora em `_valor`
+  (`contato/tela_do_piloto.py`), por onde passam os três campos de número das telas: a quantidade e os dois valores do filtro do plano anual. No título, 1.5 passa a sair 1,5.
+- A linha sem quantidade, ou com a quantidade em letras, para na própria página, com o cursor no campo e a frase. Antes ela ia ao servidor, e a página voltava sem dizer a linha e procurando
+  de novo o item de todas: 9 segundos com 50 linhas. Quando é o servidor que recusa, a frase diz a linha.
+- O campo que o navegador mostra ao recusar o envio para embaixo da barra do alto, também no motor do Chrome.
 - Banco: migração 0056 (a coluna `unidade` em `item_do_pedido`, e o item do catálogo inteiro ou nenhum). A 0054 e a 0055 são da PR 431. Entre o código novo e a migração, Abrir pedido diz que o
   sistema está sendo atualizado e não grava nada.
 - O que vai à busca e ao modelo das compras parecidas não muda: o texto do pedido continua sendo só o que a pessoa escreveu, sem a unidade. A consulta de cada linha é a mesma, uma por linha.

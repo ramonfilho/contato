@@ -356,11 +356,12 @@ def _consulta(evento: dict) -> dict[str, str]:
 
 
 def _valor(texto: str) -> Decimal | None:
-    """Valor em reais digitado como 1.234,56 ou 1234.56. Vazio ou inválido vira None (o filtro some, a tela não quebra)."""
+    """O número que a pessoa digita, em reais ou em quantidade, lido como se escreve aqui: em 1.234,56, 1.000 e 1.234.567 o ponto separa o milhar, e em 1234.56, 1.5 e 0.250
+    separa a parte menor que um. Todo campo de número das telas passa por aqui. Vazio ou inválido vira None (o filtro some, a tela não quebra)."""
     t = (texto or "").replace("R$", "").replace(" ", "")
     if not t:
         return None
-    t = t.replace(".", "").replace(",", ".") if "," in t else t
+    t = t.replace(".", "").replace(",", ".") if "," in t or re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+", t) else t
     try:
         v = Decimal(t)
     except InvalidOperation:
@@ -747,7 +748,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
             continue
         quantidade, unidade = _valor(quantidade_digitada), campos.get(f"u_{n}", "")
         if not texto or quantidade is None or quantidade <= 0:
-            erro = erro or "Cada linha precisa do texto do que você quer e de uma quantidade maior que zero."
+            erro = erro or f"Cada linha precisa do texto do que você quer e de uma quantidade maior que zero. Confira a linha {n}."
         elif unidade and unidade not in visual.UNIDADES_DO_PEDIDO:
             erro = erro or "Escolha na lista a unidade de cada linha."
         linhas.append({"n": n, "texto": texto, "quantidade_digitada": quantidade_digitada, "quantidade": quantidade, "unidade": unidade,

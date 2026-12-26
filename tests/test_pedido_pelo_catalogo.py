@@ -256,7 +256,8 @@ def test_a_unidade_vem_escolhida_e_vai_com_o_item(fonte, con):
     saude = sessao_de(fonte, "saude")
     form = tratar(fonte, "/pedido", sessao=saude)["body"]
     assert '<th scope="col">Unidade</th>' in form and '<select id="u_1" name="u_1"><option value="unidade" selected>unidade</option>' in form
-    assert set(visual.UNIDADES_DO_PEDIDO) >= {"unidade", "par", "caixa", "pacote", "conjunto", "quilo", "litro", "metro"} and len(set(visual.UNIDADES_DO_PEDIDO)) == 23
+    assert set(visual.UNIDADES_DO_PEDIDO) >= {"unidade", "par", "caixa", "pacote", "conjunto", "quilo", "litro", "metro"} and len(set(visual.UNIDADES_DO_PEDIDO)) == 29
+    assert set(visual.UNIDADES_DO_PEDIDO) >= {"kit", "cápsula", "bisnaga", "peça", "envelope", "bloco"}
     assert all(1 <= len(u) <= processo_da_compra.TAMANHO_DA_UNIDADE for u in visual.UNIDADES_DO_PEDIDO)
     passo2 = encaixa(fonte, saude, LINHAS[:1], u_1="pacote")
     assert '<option value="pacote" selected>' in passo2["body"]
@@ -265,6 +266,37 @@ def test_a_unidade_vem_escolhida_e_vai_com_o_item(fonte, con):
     assert envia(fonte, saude, passo2, "abrir")["statusCode"] == 303
     assert abre(fonte, saude, [("papel", "2")], {1: "material:1001"})["statusCode"] == 303
     assert [g[4] for g in gravados(con)] == ["pacote", None]
+
+
+@pytest.mark.parametrize("digitada,vale,no_titulo", [
+    ("1.000", 1000, "1000"), ("1000", 1000, "1000"), ("1,5", 1.5, "1,5"), ("1.000,50", 1000.5, "1000,5"), ("2.500", 2500, "2500"), ("10.000", 10000, "10000"), ("1.234.567", 1234567, "1234567"),
+    ("1 000", 1000, "1000"), ("1.5", 1.5, "1,5"), ("0.250", 0.25, "0,25"), ("0,250", 0.25, "0,25"), ("1234.5", 1234.5, "1234,5"), ("1,125", 1.125, "1,125")])
+def test_a_quantidade_gravada_e_a_que_a_pessoa_escreveu(fonte, con, digitada, vale, no_titulo):
+    """O ponto do milhar era lido como vírgula: 1.000 papéis viravam 1, e nada avisava."""
+    saude = sessao_de(fonte, "saude")
+    passo2 = encaixa(fonte, saude, [("papel", digitada)])
+    assert campos_de(passo2["body"])["n_1"] == digitada and envia(fonte, saude, passo2, "abrir")["statusCode"] == 303
+    assert float(con.execute("SELECT quantidade FROM item_do_pedido").fetchone()["quantidade"]) == vale
+    assert con.execute("SELECT titulo FROM processo").fetchone()["titulo"].startswith(f"Pedido de {no_titulo} x PAPEL")
+
+
+def test_a_quantidade_que_falta_diz_qual_e_a_linha(fonte, con):
+    saude = sessao_de(fonte, "saude")
+    for ruim in ("", "dez", "0", "-1", "1.00.0", "1.000.00"):
+        r = abre(fonte, saude, [("papel", "1.000"), ("caneta azul", ruim), ("papel toalha", ruim)], {1: "material:1001", 2: "material:1003", 3: "material:1002"})
+        assert r["statusCode"] == 400 and "de uma quantidade maior que zero. Confira a linha 2." in r["body"], ruim
+    assert gravados(con) == []
+
+
+def test_todo_campo_de_numero_das_telas_le_o_ponto_do_milhar(monkeypatch):
+    """Decisão 236. São três campos: a quantidade do pedido e os dois valores do filtro do plano anual, e os três passam por _valor."""
+    fontes = "".join((tela.PASTA_ESTATICA.parent / nome).read_text(encoding="utf-8") for nome in ("tela_visual.py", "tela_compras_parecidas.py", "fornecedores_na_tela.py"))
+    assert re.findall(r'<input\b[^>]*?name="([^"]+)"[^>]*?inputmode="(?:decimal|numeric)"', fontes) == ["n_{n}", "vmin", "vmax"]
+    vistos = {}
+    monkeypatch.setattr(tela.exemplo, "filtrar", lambda itens, **filtros: vistos.update(filtros) or [])
+    monkeypatch.setattr(tela.exemplo, "ordenar", lambda itens, *a, **k: itens, raising=False)
+    tela._filtrar_do_painel([], {"ano": 2026, "secretaria": "", "situacao": "", "vmin": "1.000", "vmax": "R$ 1.234.567,89", "q": "", "ordem": "", "dir": ""})
+    assert (float(vistos["vmin"]), float(vistos["vmax"])) == (1000.0, 1234567.89)
 
 
 def test_o_pedido_com_cpf_avisa_e_abre_mesmo_assim(fonte, con):

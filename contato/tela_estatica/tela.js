@@ -372,8 +372,19 @@
       var campos = todos('[name^="t_"], [name^="n_"], [name^="u_"], .mais-linhas button:not([hidden]), .acoes button', pedido);
       campos[campos.indexOf(e.target) + 1].focus();
     });
+    // A linha pela metade para aqui, com a frase no campo que falta. Se fosse ao servidor, a página voltaria procurando de novo o item de todas as linhas.
+    // Quem lê o número é o servidor. Aqui só passa o que tem algarismo diferente de zero e não tem letra.
+    var pelaMetade = function (linha) {
+      var quantas = limpo(campo(linha, 'n').value), letra = !texto(linha) ? (quantas ? 't' : '') : /^[\d., ]*[1-9][\d., ]*$/.test(quantas) ? '' : 'n';
+      if (letra) campo(linha, letra).setCustomValidity(pedido.getAttribute('data-falta-' + letra));
+      return letra && !campo(linha, letra).reportValidity();
+    };
+    ['input', 'change'].forEach(function (gesto) { pedido.addEventListener(gesto, function (e) {
+      var linha = e.target.closest('tr[data-linha]');
+      if (linha) ['t', 'n'].forEach(function (letra) { campo(linha, letra).setCustomValidity(''); });
+    }); });
     pedido.addEventListener('submit', function (e) {
-      if (Date.now() < liberado) { e.preventDefault(); return; }
+      if (Date.now() < liberado || linhas.some(pelaMetade)) { e.preventDefault(); return; }
       linhas.filter(porProcurar).forEach(procurarOutro);
       if (!fila.length && !correndo && !voltando) return;
       e.preventDefault();

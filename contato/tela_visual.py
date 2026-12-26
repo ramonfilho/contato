@@ -306,10 +306,10 @@ def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
 LINHAS_DO_PEDIDO = 50                    # o teto de linhas da tela (Decisão 267), num lugar só. O banco aceita até processo_da_compra.MAXIMO_DE_ITENS_DO_PEDIDO
 LINHAS_QUE_ABREM = 5                     # quantas a página já traz. As outras nascem no botão Mais uma linha
 CONSULTAS_JUNTAS_DO_PEDIDO = 2           # quantas linhas a página consulta ao mesmo tempo. Cada consulta usa uma conexão do banco
-# as 8 da imitação das telas (Decisão 258) e outras 15 que aparecem nos termos e editais de Contagem. A primeira já vem escolhida. O banco guarda qualquer texto de até
+# as 8 da imitação das telas (Decisão 258) e outras 21 que aparecem nos termos e editais de Contagem. A primeira já vem escolhida. O banco guarda qualquer texto de até
 # processo_da_compra.TAMANHO_DA_UNIDADE letras: para mudar a lista, basta mudar aqui
-UNIDADES_DO_PEDIDO = ("unidade", "ampola", "caixa", "comprimido", "conjunto", "diária", "frasco", "galão", "hora", "lata", "litro", "mês", "metro", "metro cúbico",
-                      "metro quadrado", "pacote", "par", "quilo", "quilômetro", "rolo", "saco", "serviço", "tubo")
+UNIDADES_DO_PEDIDO = ("unidade", "ampola", "bisnaga", "bloco", "caixa", "cápsula", "comprimido", "conjunto", "diária", "envelope", "frasco", "galão", "hora", "kit", "lata", "litro",
+                      "mês", "metro", "metro cúbico", "metro quadrado", "pacote", "par", "peça", "quilo", "quilômetro", "rolo", "saco", "serviço", "tubo")
 SEM_ITEM = "nenhum"                      # o que o campo i_n leva quando a linha segue sem item do catálogo (Decisão 69)
 NAO_ACHAMOS = "Não achamos este item no Catálogo Federal. O pedido segue com o texto que você escreveu."
 NENHUM_DESTES = "Nenhum destes. Seguir com o texto que eu escrevi"
@@ -328,6 +328,7 @@ ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda
 CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
 VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. Escolha uma na lista.", "Nenhuma secretaria tem esse nome."
 FALTA_ESCOLHER_A_SECRETARIA = "Escolha na lista a secretaria que pede."
+FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva nesta linha uma quantidade maior que zero, em números.", "Escreva nesta linha o que você precisa."
 
 
 def tem_cpf(texto: str) -> bool:
@@ -403,7 +404,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
     form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
-            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}">'
+            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
             f'<input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"><input type="hidden" name="linhas" value="{quantas}">'
             f'{secretaria}<p class="explica">{_e(legenda)}</p>'

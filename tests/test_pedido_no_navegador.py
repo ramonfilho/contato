@@ -569,6 +569,53 @@ def test_no_celular_a_frase_da_linha_nao_cobre_o_campo_seguinte(tela_do_pedido, 
     assert t.pg.evaluate(sobra) <= 0
 
 
+A_VISTA = """c => { const r = c.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === c && r.top >= 64 && r.bottom <= innerHeight; }"""
+
+
+def test_a_quantidade_vazia_no_meio_de_50_linhas_para_na_linha_dela_e_o_clique_seguinte_abre(tela_do_pedido, con):  # noqa: F811
+    """A página ia ao servidor e voltava sem dizer a linha, procurando de novo o item das 50: 9 segundos e três cliques."""
+    t, abrir = tela_do_pedido, "button.primary[value=abrir]"
+    for n in range(1, 51):
+        if n > visual.LINHAS_QUE_ABREM:
+            t.pg.click("[data-mais-uma]")
+        t.escrever(n, f"bola futsal {n}", "" if n == 25 else "1.000")
+    for n in range(1, 51):
+        playwright.expect(t.na_tela(n)).to_be_visible()
+    t.pg.click(abrir)
+    falta = t.pg.locator("#n_25")
+    playwright.expect(falta).to_be_focused()
+    assert falta.evaluate("c => c.validationMessage") == visual.FALTA_A_QUANTIDADE and falta.evaluate(A_VISTA)      # embaixo da barra do alto e da linha dos títulos
+    assert not hasattr(t, "enviado") and len(t.consultas) == 50 and all(t.na_tela(n).is_visible() for n in (1, 25, 50))
+    for ruim in ("dez", "0", "0,0", "-3"):
+        falta.fill(ruim)
+        t.pg.click(abrir)
+        assert falta.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_A_QUANTIDADE, True], ruim
+    t.pg.fill("#t_50", "")
+    falta.fill("1,5")
+    assert falta.evaluate("c => c.validity.valid")
+    t.pg.click(abrir)
+    assert t.pg.locator("#t_50").evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_O_TEXTO, True] and _gravados(con) == []
+    t.pg.fill("#n_50", "")
+    t.pg.click(abrir)
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert [float(l["quantidade"]) for l in con.execute("SELECT quantidade FROM item_do_pedido ORDER BY id").fetchall()] == [1000.0] * 24 + [1.5] + [1000.0] * 24
+
+
+@pytest.mark.parametrize("janela", [(1366, 768), (390, 844)], ids=["computador", "celular"])
+def test_a_secretaria_em_branco_aparece_embaixo_da_barra_do_alto(navegador, con, janela):  # noqa: F811
+    t = Telas(navegador, con, "central", janela)
+    t.abrir("/pedido")
+    for n in range(1, 6):
+        t.pg.fill(f"#t_{n}", "bola futsal"), t.pg.fill(f"#n_{n}", "2")
+        playwright.expect(t.pg.locator(f"#i_{n}-campo")).to_be_visible()
+    t.pg.evaluate("scrollTo(0, document.body.scrollHeight)")
+    t.pg.click("button.primary[value=abrir]")
+    campo = t.pg.locator("#pd-secretaria-campo")
+    playwright.expect(campo).to_be_focused()
+    assert campo.evaluate("c => c.validationMessage") == visual.FALTA_ESCOLHER_A_SECRETARIA and campo.evaluate(A_VISTA)
+    assert t.pg.evaluate("() => document.querySelector('#pd-secretaria-rotulo').getBoundingClientRect().top >= 64")      # com o nome dele à vista
+
+
 @pytest.mark.parametrize("quantas", [16, 50])
 def test_com_mais_uma_linha_todas_sao_consultadas_e_gravadas(tela_do_pedido, con, quantas):  # noqa: F811
     t = tela_do_pedido

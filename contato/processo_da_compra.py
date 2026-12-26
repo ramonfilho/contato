@@ -209,7 +209,8 @@ def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, 
 def _titulo_do_pedido(linhas: list[tuple[str | None, int | None, str | None, Decimal, str, str | None]]) -> str:
     """Com a descrição do catálogo ou, no item que ele não tem, com o texto da secretaria, sem o CPF que ela possa ter escrito."""
     _, _, descricao, quantidade, texto_dela, _ = linhas[0]
-    texto = f"Pedido de {quantidade.normalize():f} x {descricao or sem_cpf(texto_dela)}"
+    numero = f"{quantidade.normalize():f}".replace(".", ",")      # 1.125 no título seria lido como mil cento e vinte e cinco
+    texto = f"Pedido de {numero} x {descricao or sem_cpf(texto_dela)}"
     if len(linhas) > 1:
         texto = f"{texto[:TAMANHO_DO_TITULO - 20]} e mais {len(linhas) - 1}"
     return texto[:TAMANHO_DO_TITULO]
