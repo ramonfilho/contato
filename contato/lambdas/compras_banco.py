@@ -1145,7 +1145,7 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
                 con, _inteiro(argumentos, "usuario_id", 1), secretaria=_texto(argumentos, "secretaria"), itens=argumentos["itens"], pagina=pagina)}
         except processo_da_compra.ProcessoInvalido as erro:
             return {"aberto": False, "texto": str(erro)}
-        except psycopg.errors.UndefinedColumn:      # só entre o código novo e a migração 0054. A transação foi desfeita, e nada ficou gravado
+        except psycopg.errors.UndefinedColumn:      # só entre o código novo e a migração 0056. A transação foi desfeita, e nada ficou gravado
             return {"aberto": False, "texto": "o sistema está sendo atualizado, e nada foi gravado. Em alguns minutos ele abre"}
     if op.startswith("processo."):
         return processo_executar(con, op, argumentos)

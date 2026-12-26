@@ -20,8 +20,8 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/<n>   o detalhe de uma compra (404 igual para o que não existe e para o que é de outra secretaria)
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras e contratos), só no que o usuário pode ver (busca.buscar da função do banco)
-  GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa, a quantidade e a unidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1). É o único caminho para abrir uma compra
-  GET  /processos         os processos que o usuário vê, com a secretaria de cada um
+  GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1)
+  GET  /processos         os processos que o usuário vê, com a secretaria de cada um. Toda compra começa em /pedido, onde a pessoa diz também a unidade de cada item
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (com &lista=1, que o tela.js põe no
                               clique, a página já vem com a lista. POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
   GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)

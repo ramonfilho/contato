@@ -180,7 +180,7 @@ TAMANHO_DA_UNIDADE = 40
 def _itens_do_pedido(itens: Any) -> list[tuple[str | None, int | None, Decimal, str, str | None]]:
     """Os itens do pedido já conferidos no formato: de 1 a 50, cada um com tipo, código, quantidade maior que zero, o texto livre que a
     secretaria escreveu e a unidade que ela escolheu. O mesmo item pode vir em mais de uma linha (migração 0048). O tipo e o código são os do item em que o texto foi encaixado (ou
-    que a pessoa trocou depois), e vêm os dois vazios quando o catálogo não tem o que ela pediu (migração 0054). A unidade falta só no pedido da página aberta antes de 26/12/2026."""
+    que a pessoa trocou depois), e vêm os dois vazios quando o catálogo não tem o que ela pediu (migração 0056). A unidade falta só no pedido da página aberta antes de 26/12/2026."""
     if not isinstance(itens, list) or not 1 <= len(itens) <= MAXIMO_DE_ITENS_DO_PEDIDO:
         raise ProcessoInvalido(f"o pedido leva de 1 a {MAXIMO_DE_ITENS_DO_PEDIDO} itens")
     saida: list[tuple[str | None, int | None, Decimal, str, str | None]] = []
