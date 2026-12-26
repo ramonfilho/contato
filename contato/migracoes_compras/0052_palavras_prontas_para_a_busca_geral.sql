@@ -38,7 +38,7 @@ CREATE TABLE palavras_do_documento_por_balde (
     posicoes INTEGER NOT NULL,                 -- quantas palavras o documento inteiro tem, o divisor da nota (ts_rank com a norma 1)
     palavras TSVECTOR NOT NULL,
     FOREIGN KEY (chave_compra, sequencial_documento) REFERENCES texto_do_documento_da_compra (chave_compra, sequencial_documento) ON DELETE CASCADE
-);
+) WITH (fillfactor = 75);   -- o espaço que sobra em cada página recebe o documento relido, e o balde continua junto no disco
 CREATE FUNCTION reparte_as_palavras_do_documento() RETURNS TRIGGER LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
     INSERT INTO palavras_do_documento_por_balde (chave_compra, sequencial_documento, balde, posicoes, palavras)
