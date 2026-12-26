@@ -158,7 +158,7 @@ def test_a_tela_so_fala_com_o_banco_pela_porta():
 def test_toda_operacao_dos_outros_orgaos_sai_limpa_e_o_log_tambem(op, monkeypatch, capsys):
     resultado = {"situacao": "entregue", "motivo": PESSOA, "texto": PESSOA, "compras": [{"chave": "k", "objeto": PESSOA}], "contratos": [{"objeto": PESSOA}],
                  "ha_mais": False, "tempos_ms": {}, "documento": {"titulo": PESSOA}}
-    for nome in ("sugerir", "texto", "adiantar", "contratos_da_empresa"):
+    for nome in ("sugerir", "texto", "adiantar", "conferidas", "contratos_da_empresa"):
         monkeypatch.setattr(entrega_do_edital_de_fora, nome, lambda *a, **k: resultado)
     r = entrega_do_edital_de_fora.handler({"op": op})
     assert r["ok"] is True and "•" in json.dumps(r, ensure_ascii=False)
@@ -450,6 +450,7 @@ GRAVAM_CORTADO = {
     ("tela_compras_parecidas", "TAMANHO_DO_TEXTO"): [(MODELO, "texto_buscado")],
     ("documentos_da_compra", "120"): LIMPO, ("compras_para_escolher", "400"): LIMPO, ("compras_para_escolher", "200"): LIMPO,
     ("compras_para_escolher", "TAMANHO_DO_COMECO"): LIMPO, ("orgaos_do_cliente", "160"): LIMPO, ("fila_da_leitura_de_imagem", "MAXIMO_DO_RESULTADO"): LIMPO,
+    ("tela_compras_parecidas", "TAMANHO_DO_OBJETO"): LIMPO, ("tela_compras_parecidas", "juiz.TAMANHO_DO_NOME"): LIMPO,
     ("tela_compras_parecidas", "200"): LIMPO, ("tela_compras_parecidas", "80"): LIMPO, ("tela_compras_parecidas", "160"): LIMPO,
     ("compras_da_copia", "orgaos_do_cliente.TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
     ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",
@@ -457,7 +458,7 @@ GRAVAM_CORTADO = {
     ("processo_da_compra", "TAMANHO_DO_TITULO - 20"): "o mesmo título",
     ("documentos_da_compra", "80"): NADA, ("documentos_da_compra", "64"): NADA, ("documentos_da_compra", "60"): NADA, ("partes_no_banco", "MAXIMO_DA_VERSAO"): NADA,
     ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): NADA, ("compra_de_fora", "80"): NADA, ("compra_de_fora", "120"): NADA, ("compra_de_fora", "300"): NADA,
-    ("fila_da_leitura_de_imagem", "60"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA,
+    ("fila_da_leitura_de_imagem", "60"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA,
     ("leitura_de_imagem", "300"): LIMPO, ("leitura_de_imagem", "120"): LIMPO,
 }
 

@@ -142,7 +142,8 @@ def test_as_outras_telas_do_ar_nao_escondem_nada(navegador, con, largura, monkey
     monkeypatch.setenv(parecidas.VARIAVEL_FUNCAO_DE_FORA, "funcao-de-fora")
     de_fora = {"chave": "20669834000100-1-000041/2026", "objeto": OBJETO, "orgao": NOME, "municipio": "Ituiutaba", "uf": "MG", "forma": "dispensa"}
     respostas = {"contratos_de_fora.da_empresa": {**_de_fora(), "contratos": [{**_de_fora()["contratos"][0], "objeto": OBJETO, "orgao": NOME}]},
-                 "edital_de_fora.sugerir": {"situacao": "encontradas", "compras": [de_fora]}}
+                 "edital_de_fora.sugerir": {"situacao": "encontradas", "compras": [{**de_fora, "relacao": "igual"}]},
+                 "edital_de_fora.conferidas": {"tem": {de_fora["chave"]: True}, "falharam": []}}
     monkeypatch.setattr(nuvem, "invocar", lambda funcao, evento, **k: {"ok": True, "resultado": respostas[evento["op"]]})
     monkeypatch.setattr(nuvem, "disparar", lambda *a: None)
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))

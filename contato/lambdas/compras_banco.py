@@ -89,6 +89,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    e os decretos), "por_documento", "por_norma" (lei, decreto, decisao_tce_mg, decisao_tcu)}. A soma de por_tribunal fecha com o total.
    exigencias.textos (item 0.1.5, só leitura, não recebe campo, 23/12/2026): devolve {"total", "exigencias"}, com o texto e todos os campos do
    arquivo de cada exigência em vigor. scripts/compara_exigencias_com_o_banco.py compara essa resposta com os dois arquivos da lista.
+9.7- documentos_da_compra.somas_dos_textos (só leitura, depois_de opcional): o tamanho e a soma de conferência de cada texto com parte vigente, sem trecho de texto, em páginas de 100. Devolve {"textos": [{chave_compra, sequencial_documento, caracteres, md5}], "proxima"}. É a prova da cópia da base no Mac (scripts/bancada_da_busca/copia.py).
 9.6- documentos_da_compra.textos_sem_partes (só leitura, não recebe campo): lista, sem trecho de texto, os textos guardados sem nenhuma parte vigente (o critério do textos_sem_partes de documentos_da_compra.contar). Devolve {"total", "devolvidos" (até 500), "textos": [{chave_compra, sequencial_documento, cnpj_orgao, orgao, caracteres, metodo, leitura (imagem, texto ou desconhecida), truncado, situacao_do_orgao (incluido, excecao, duvida ou fora_da_lista)}]}.
 9.5- modelo_de_documento.contar (item 5.3, só leitura, não recebe campo): conta o modelo de documento de Contagem em vigor, sem texto de documento.
    Devolve {"modelos", "secoes", "frases", "documentos_de_origem", "modelos_por_tipo", "documentos_de_origem_por_cnpj_fora"}.
@@ -244,7 +245,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
-             "documentos_da_compra.gravar", "documentos_da_compra.anotar_recusa", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "documentos_da_compra.gravar", "documentos_da_compra.anotar_recusa", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
@@ -1068,6 +1069,14 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         _sem_argumentos(op, argumentos)
         with leitura_do_piloto.transacao_so_leitura(con):
             return documentos_da_compra.textos_sem_partes(con)
+    if op == "documentos_da_compra.somas_dos_textos":
+        if not set(argumentos) <= {"depois_de"}:
+            raise EventoInvalido("documentos_da_compra.somas_dos_textos recebe so depois_de, opcional")
+        try:
+            with leitura_do_piloto.transacao_so_leitura(con):
+                return documentos_da_compra.somas_dos_textos(con, argumentos.get("depois_de"))
+        except documentos_da_compra.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     if op == "documentos_da_compra.citacoes":
         return documentos_citacoes(con, argumentos)
     if op == "plano_anual.contar":

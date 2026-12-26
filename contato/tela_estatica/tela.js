@@ -218,14 +218,18 @@
     return function () { relogios.forEach(clearTimeout); };
   }
 
-  // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera quando responde.
+  // Compras parecidas de outros órgãos: a página já está na tela, e a busca de fora entra no lugar da mensagem de espera quando responde. Enquanto ela corre, o
+  // lugar dos cartões fica guardado, e por isso nada do que está na página anda quando eles entram.
   function procurarDeFora(form) {
-    var espera = $('.espera', form), botao = $('button', form), aviso = $('.br-message', form);
+    var lugar = $('.lugar-dos-cartoes', form), espera = $('.espera', lugar), botao = $('button[type="submit"]', form), aviso = $('.br-message', form);
     if (aviso) aviso.remove();
-    var parar = espera ? contarFrases($('span', espera), espera) : function () {};
-    if (espera) espera.hidden = false;
-    if (botao) botao.hidden = true;
-    form.setAttribute('aria-busy', 'true');
+    var parar = contarFrases($('span', espera), espera);
+    function esperando(sim) {
+      lugar.hidden = !sim;
+      if (botao) botao.hidden = sim;
+      form.setAttribute('aria-busy', sim ? 'true' : 'false');
+    }
+    esperando(true);
     var dados = new URLSearchParams(new FormData(form));
     dados.append('pedaco', '1');
     fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
@@ -235,21 +239,139 @@
       var novo = new DOMParser().parseFromString(html, 'text/html').getElementById('de-fora');
       if (!novo) throw new Error('sem o pedaco');
       parar();
-      form.replaceWith(novo);
+      semEmpurrar(form, function () {
+        form.replaceWith(novo);
+        // o lugar continua embaixo dos cartões, sem aparecer: a altura é a mesma da espera, também quando a janela muda de largura
+        if ($('.compra', novo)) { lugar.setAttribute('aria-hidden', 'true'); novo.appendChild(lugar); }
+      });
       ligarDeFora(novo);
+      conferirDocumentos(novo);
     }).catch(function () {
       parar();
-      form.removeAttribute('aria-busy');
-      if (espera) espera.hidden = true;
-      if (botao) botao.hidden = false;
+      semEmpurrar(form, function () { esperando(false); });
     });
+  }
+  // Muda `pedaco` sem tirar do lugar o que está abaixo dele e debaixo do mouse ou do foco: se a altura mudou, a página rola a diferença. Só é preciso quando a busca
+  // não trouxe os 3 cartões, porque o lugar deles já estava guardado.
+  function semEmpurrar(pedaco, mudar) {
+    var foco = document.activeElement, usado = todos('.compra, button, a, textarea, select', $('#conteudo') || document).filter(function (e) {
+      return pedaco.compareDocumentPosition(e) === 4 && (e.matches(':hover') || e === foco || (e.matches('.compra') && e.contains(foco)));
+    })[0], antes = usado && usado.getBoundingClientRect().top;
+    mudar();
+    if (usado) window.scrollBy({ top: usado.getBoundingClientRect().top - antes, behavior: 'instant' });
   }
   function ligarDeFora(form) {
     if (!form || !form.matches('form[data-de-fora]')) return;
     form.addEventListener('submit', function (e) { e.preventDefault(); procurarDeFora(form); });
-    if (form.getAttribute('data-de-fora') === 'ja') procurarDeFora(form);
+    if (form.getAttribute('data-de-fora') === 'ja') { procurarDeFora(form); return; }
+    // o botão espera a pessoa. Se a página não veio de uma busca, os nomes da coisa são pedidos já, e a busca de fora não os espera depois do clique
+    var nomes = form.elements.nomes;
+    if (!nomes || nomes.value) return;
+    var dados = new URLSearchParams(new FormData(form));
+    dados.set('acao', 'nomes');
+    fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { nomes.value = d.nomes; }).catch(function () {});
   }
   ligarDeFora($('#de-fora'));
+
+  // Compras de outros órgãos: os cartões já estão na tela, na ordem final. O sistema abre o documento de cada uma, e a página pergunta o que já se sabe e troca só a
+  // etiqueta de cada cartão. Se nenhuma da mesma coisa que está à vista tem o documento e outra compra tem, a frase abaixo delas diz, e só o clique no botão a põe na
+  // lista. Nenhuma vem selecionada: quando a conferência acaba, e a pessoa ainda não escolheu, a página seleciona a primeira que tem o documento.
+  function conferirDocumentos(raiz) {
+    var form = $('form[data-conferir]', raiz);
+    if (!form) return;
+    var lista = $('.compras-parecidas', raiz), etiquetas = todos('[data-documento]', raiz), sinal = $('[data-sinal]', raiz), cartoes = lista ? todos('.compra', lista) : [];
+    var reserva = cartoes.filter(escondida), clicou = $('input[name="clicou"]', raiz), sozinha = $('input[name="sozinha"]', raiz), inicio = Date.now(), vez = 0;
+    function tem(cartao) { return $('[data-documento]', cartao).getAttribute('data-tem'); }
+    function relacao(cartao) { return cartao.getAttribute('data-relacao'); }
+    function igual(cartao) { return relacao(cartao) === 'igual'; }
+    function serve(cartao) { return tem(cartao) === 'sim' && (igual(cartao) || relacao(cartao) === 'parecida'); }
+    function aVista(cartao) { return !cartao.hidden; }
+    function escondida(cartao) { return cartao.hidden; }
+    function semSaber(cartao) { return !tem(cartao); }
+    function opcao(cartao) { return $('input', cartao); }
+    // uma da mesma coisa que o pedido, à vista, já tem o documento? Só ela dispensa as de reserva: a parecida que tem pode ser de outra coisa
+    function basta() { return cartoes.filter(aVista).some(function (c) { return igual(c) && serve(c); }); }
+    // os cartões que dão o lugar às achadas: os que não têm o documento nem estão selecionados
+    function lugares() { return cartoes.filter(aVista).filter(function (c) { return !opcao(c).checked && !serve(c); }); }
+    // as de reserva que têm o documento. As parecidas esperam até se saber que nenhuma da mesma coisa tem
+    function paraOferecer(acabou) {
+      if (basta() || (!acabou && cartoes.filter(aVista).some(semSaber))) return [];
+      var outras = reserva.filter(escondida), servem = outras.filter(serve), iguais = servem.filter(igual);
+      var faltaIgual = !acabou && outras.some(function (c) { return semSaber(c) && igual(c); });
+      return (iguais.length ? iguais : faltaIgual ? [] : servem).slice(0, lugares().length);
+    }
+    // falta saber das que estão à vista e, enquanto nenhuma da mesma coisa tem o documento, das de reserva
+    function falta() {
+      if (!lista) return etiquetas.some(function (p) { return !p.getAttribute('data-tem'); });
+      return cartoes.filter(aVista).some(semSaber) || (!basta() && reserva.some(semSaber) && reserva.filter(serve).length < 3);
+    }
+    function pintar(acabou) {
+      etiquetas.forEach(function (p) {
+        var agora = p.getAttribute('data-tem') || (acabou ? 'falhou' : 'vendo');
+        todos('[data-quando]', p).forEach(function (e) { e.hidden = e.getAttribute('data-quando') !== agora; });
+      });
+      if (!sinal) return;
+      var novas = paraOferecer(acabou), vistas = cartoes.filter(aVista), nenhuma = vistas.every(function (c) { return tem(c) === 'nao'; });
+      var conferindo = acabou || vistas.some(semSaber) ? '' : 'conferindo-mais';
+      var qual = novas.length ? 'achou' : nenhuma ? (acabou ? 'nenhuma' : 'conferindo') : conferindo;
+      todos('[data-quando]', sinal).forEach(function (e) { e.hidden = e.getAttribute('data-quando') !== qual; });
+      if (novas.length) $('[data-quantas]', sinal).textContent = sinal.getAttribute('data-' + (nenhuma ? relacao(novas[0]) : 'outra') + (novas.length > 1 ? '-n' : '')).replace('{n}', novas.length);
+    }
+    // a conferência acabou, e a pessoa ainda não escolheu: fica selecionada a primeira que tem o documento, com a da mesma coisa antes da parecida. Só esta função
+    // seleciona sem o clique dela, e o servidor fica sabendo qual foi
+    function selecionar() {
+      var marcada = $('input:checked', lista);
+      if (!sinal.hasAttribute('data-seleciona') || clicou.value || (marcada && marcada.value !== sozinha.value)) return;
+      var servem = cartoes.filter(aVista).filter(serve), qual = servem.filter(igual)[0] || servem[0];
+      if (!qual) return;
+      opcao(qual).checked = true;
+      sozinha.value = opcao(qual).value;
+      semRecusa();
+    }
+    function semRecusa() { cartoes.forEach(function (c) { opcao(c).setCustomValidity(''); }); }
+    function acabou() { return Date.now() - inicio > 150000 || !falta(); }
+    function perguntar() {
+      if (!form.isConnected) return;
+      var dados = new URLSearchParams(new FormData(form)), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
+      dados.append('vez', String(vez++));
+      fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+        return r.json();
+      }).then(function (sabidas) {
+        etiquetas.forEach(function (p) {
+          var chave = p.getAttribute('data-documento');
+          // null: o portal não deixou abrir esta compra, e não se vai saber agora
+          if (Object.prototype.hasOwnProperty.call(sabidas, chave)) p.setAttribute('data-tem', sabidas[chave] === null ? 'falhou' : sabidas[chave] ? 'sim' : 'nao');
+        });
+      }).catch(function () {}).then(function () { clearTimeout(corte); seguir(); });
+    }
+    function mostrar() {
+      var fim = acabou();
+      pintar(fim);
+      if (lista && fim) selecionar();
+      return fim;
+    }
+    function seguir() { if (!mostrar()) setTimeout(perguntar, 3000); }
+    if (lista) {
+      // o clique na compra que já está selecionada não muda nada na opção, mas é escolha da pessoa como qualquer outro. Abrir uma compra para ler não é
+      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('label, input')) { clicou.value = '1'; semRecusa(); } }); });
+      // a barra de espaço na que já está selecionada também é escolha, e o navegador não avisa de outro jeito
+      lista.addEventListener('keydown', function (e) { if (e.key === ' ' && e.target.matches('input')) clicou.value = '1'; });
+      // quem aperta o botão sem compra selecionada lê a frase da página, e não a do navegador
+      lista.addEventListener('invalid', function (e) { e.target.setCustomValidity(sinal.getAttribute('data-sem-escolha')); }, true);
+      $('[data-mostrar]', sinal).addEventListener('click', function () {
+        // cada uma entra no lugar de um dos cartões de lugares(). Os outros ficam onde estão
+        var novas = paraOferecer(acabou()), saem = lugares().slice(-novas.length);
+        novas.forEach(function (nova, n) { lista.insertBefore(nova, saem[n]); nova.hidden = false; saem[n].hidden = true; });
+        cartoes = todos('.compra', lista);
+        $('input[name="vistas"]', raiz).value = cartoes.filter(aVista).map(function (c) { return opcao(c).value; }).join(' ');
+        mostrar();
+        if (novas.length) opcao(novas[0]).focus();
+      });
+    }
+    seguir();
+  }
+  todos('form[data-conferir]').forEach(function (form) { conferirDocumentos(form.parentNode); });
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.

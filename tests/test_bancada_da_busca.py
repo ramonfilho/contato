@@ -23,7 +23,7 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, vetor_de_sentido
+from contato import db, documentos_da_compra, vetor_de_sentido
 from contato.lambdas import compras_banco
 from scripts.bancada_da_busca import __main__ as comando
 from scripts.bancada_da_busca import conjuntos, conta, copia, medida, relatorio, roda, versoes
@@ -520,16 +520,20 @@ def ar_url(novo_banco_url):
     return novo_banco_url()
 
 
+CPF = "529.982.247-" + "25"      # inventado, e partido para a trava de dado pessoal da CI não o ler como um de verdade
+
+
 @pytest.fixture
 def no_ar(ar_url):
-    """O banco do ar, de mentira: cada documento cita o número da compra dele, em duas partes que dividem a página 3."""
+    """O banco do ar, de mentira: cada documento cita o número da compra dele, em duas partes que dividem a página 3, e cada parte
+    traz só o pedaço dela, como a regra da separação grava desde 25/12/2026."""
     con = db.conectar("compras", ar_url, pasta_migracoes=compras_banco.PASTA)
     acesso.semear_cadastro(con, acesso.carregar_cadastro())
     acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara="c" * 20)
     for n, objeto in enumerate(OBJETOS, 1):
-        dividida = f"fim do edital e ANEXO I {n}"
-        _compra_com_partes(con, MUNICIPIO, n, objeto, _parte(EDITAL, 1, [f"EDITAL Processo {n}/2026 " + _texto(n, 60), "clausulas", dividida]), _parte(TR, 3, [dividida, _texto(100 + n, 60)]))
-        con.execute("UPDATE texto_do_documento_da_compra SET texto = replace(texto, %s || E'\\f' || %s, %s) WHERE texto LIKE '%%' || %s || '%%'", (dividida, dividida, dividida, dividida))
+        fim, comeco = f"fim do edital {n} ", f"ANEXO I {n} CPF {CPF}"
+        _compra_com_partes(con, MUNICIPIO, n, objeto, _parte(EDITAL, 1, [f"EDITAL Processo {n}/2026 " + _texto(n, 60), "clausulas", fim]), _parte(TR, 3, [comeco, _texto(100 + n, 60)]))
+        con.execute("UPDATE texto_do_documento_da_compra SET texto = replace(texto, %s || E'\\f' || %s, %s) WHERE texto LIKE '%%' || %s || '%%'", (fim, comeco, fim + comeco, fim))
     _compra_com_partes(con, FORA, 90, "Compra de outro município", _parte(TR, 1, [_texto(90, 30)]))
     con.execute("UPDATE parte_do_documento_da_compra SET vigente = FALSE WHERE chave_compra = %s", (f"{MUNICIPIO}-1-000006/2026",))       # um texto que ficou sem partes
     _preencher(con)
@@ -596,7 +600,8 @@ def test_a_copia_confere_e_da_as_mesmas_listas_do_ar(no_ar, copiada):
     assert _nao_batem(itens) == [] and itens[-1]["maior_diferenca_da_nota"] == 0
     textos = lambda c: c.execute("SELECT chave_compra, texto FROM texto_do_documento_da_compra ORDER BY 1").fetchall()
     # o texto inteiro volta igual, com a página dividida uma vez só, e o texto sem partes entra vazio, para o número de documentos ser o mesmo
-    assert {tuple(l) for l in textos(con)} == {(k, "" if k.endswith("000006/2026") else t) for k, t in textos(no_ar)}
+    coberto = lambda t: t.replace(CPF, "•••.•••.•••-••")
+    assert {tuple(l) for l in textos(con)} == {(k, "" if k.endswith("000006/2026") else coberto(t)) for k, t in textos(no_ar)}
     assert con.execute("SELECT count(*) FROM vetor_de_sentido_da_compra").fetchone()[0] == len(OBJETOS) - 1      # as 4 de Contagem e a de fora com parte e vetor
 
 
@@ -611,7 +616,62 @@ def test_texto_trocado_depois_da_chegada_nao_passa(no_ar, copiada):
     con, pendentes = copiada(ar)
     con.execute("UPDATE parte_do_documento_da_compra SET texto = (SELECT texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND ordem = 1) WHERE chave_compra = %s AND ordem = 1",
                 (f"{MUNICIPIO}-1-000001/2026", f"{MUNICIPIO}-1-000002/2026"))
-    assert _nao_batem(copia.conferir(con, ar, pendentes)) == ["partes com o texto que chegou para aquela compra", "amostra lida de novo do ar, com o mesmo texto"]
+    ruins = _nao_batem(copia.conferir(con, ar, pendentes))
+    assert ruins[0] == "partes com o texto que chegou para aquela compra" and ruins[-1] == "amostra lida de novo do ar, com o mesmo texto"
+    assert ruins[1:-1] == ["documentos com o texto inteiro das partes"]
+
+
+TAMANHO_E_SOMA = "documentos com o mesmo tamanho e a mesma soma que o banco"
+
+
+def _sem_a_operacao_nova(con):
+    """O ar de antes de documentos_da_compra.somas_dos_textos: recusa a operação, e a leitura de imagem mostra o texto cru de todos os arquivos."""
+    completo = _ar(con)._invocar
+
+    def invocar(evento):
+        if evento["op"] == "documentos_da_compra.somas_dos_textos":
+            return {"ok": False, "erro": f"EventoInvalido: operacao '{evento['op']}' fora de ['toque']"}
+        if evento["op"] == "leitura_de_imagem.saidas":
+            linhas = con.execute("SELECT chave_compra, sequencial_documento, md5(texto) AS md5, length(texto) AS caracteres FROM texto_do_documento_da_compra").fetchall()
+            return {"ok": True, "resultado": {"documentos": [{"chave_compra": l["chave_compra"], "sequencial_documento": l["sequencial_documento"],
+                                                              "texto": {"md5": l["md5"], "caracteres": l["caracteres"]}} for l in linhas]}}
+        return completo(evento)
+    return copia.Ar(invocar)
+
+
+@pytest.mark.parametrize("ar_de", (_ar, _sem_a_operacao_nova))
+def test_documento_que_perdeu_texto_nao_passa_e_a_conta_diz_quantos(no_ar, copiada, ar_de):
+    ar = ar_de(no_ar)
+    con, pendentes = copiada(ar)
+    assert _nao_batem(copia.conferir(con, ar, pendentes)) == []
+    con.execute("UPDATE texto_do_documento_da_compra SET texto = left(texto, -7) WHERE chave_compra IN (%s, %s)", (f"{MUNICIPIO}-1-000001/2026", f"{MUNICIPIO}-1-000002/2026"))
+    ruins = [i for i in copia.conferir(con, ar, pendentes) if not i["bate"]]
+    assert [i["o_que"].startswith(TAMANHO_E_SOMA) for i in ruins] == [False, True]
+    assert ruins[0]["o_que"] == "documentos com o texto inteiro das partes" and ruins[0]["no_ar"] - ruins[0]["na_copia"] == 2
+    assert ruins[1]["o_que"].endswith("diferem 2)")
+
+
+def test_texto_do_banco_que_a_copia_nao_tem_nao_passa(no_ar, copiada):
+    """O banco guarda mais do que as partes trazem: só a soma contra o banco vê."""
+    ar = _ar(no_ar)
+    con, pendentes = copiada(ar)
+    no_ar.execute("UPDATE texto_do_documento_da_compra SET texto = texto || ' clausula que parte nenhuma traz' WHERE chave_compra = %s", (f"{MUNICIPIO}-1-000001/2026",))
+    ruins = _nao_batem(copia.conferir(con, ar, pendentes))
+    assert len(ruins) == 1 and ruins[0].startswith(TAMANHO_E_SOMA) and ruins[0].endswith("diferem 1)")
+
+
+def test_as_somas_do_banco_sao_as_da_copia_em_paginas_e_sem_texto(no_ar, monkeypatch):
+    monkeypatch.setattr(documentos_da_compra, "LIMITE_DAS_SOMAS", 2)
+    pedir = _ar(no_ar)
+    chegaram, depois = [], None
+    while True:
+        r = pedir("documentos_da_compra.somas_dos_textos", **({"depois_de": depois} if depois else {}))
+        chegaram += r["textos"]
+        depois = r["proxima"]
+        if depois is None:
+            break
+    assert len(chegaram) == 6 and all(set(t) == {"chave_compra", "sequencial_documento", "caracteres", "md5"} for t in chegaram)
+    assert copia.soma(f"a {CPF}\fb") == documentos_da_compra.soma_do_texto("a •••.•••.•••-••\fb")
 
 
 def test_texto_de_outra_compra_na_chegada_nao_passa(no_ar, copiada):
@@ -619,7 +679,8 @@ def test_texto_de_outra_compra_na_chegada_nao_passa(no_ar, copiada):
     seguinte = lambda chave: f"{MUNICIPIO}-1-{int(chave[17:23]) % 5 + 1:06d}/2026" if chave.startswith(MUNICIPIO) and not chave.endswith("000006/2026") else chave
     ar = _ar(no_ar, seguinte)
     con, pendentes = copiada(ar)
-    assert _nao_batem(copia.conferir(con, ar, pendentes)) == ["compras com documento que cita o número delas (e o de outra, sorteada)"]
+    ruins = _nao_batem(copia.conferir(con, ar, pendentes))
+    assert ruins[0].startswith(TAMANHO_E_SOMA) and ruins[1:] == ["compras com documento que cita o número delas (e o de outra, sorteada)"]
 
 
 def test_a_base_que_mudou_durante_a_copia_nao_passa(no_ar, copiada):

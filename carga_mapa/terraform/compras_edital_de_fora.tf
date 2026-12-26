@@ -1,10 +1,11 @@
 # A entrega do edital de outro órgão ao redator (item 0.1.9, Decisões 121, 123 e 124 do Ramon, 23/12/2026).
-# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de três pedidos: edital_de_fora.sugerir (o objeto), edital_de_fora.adiantar (as 3 chaves) e
-# edital_de_fora.texto (a chave).
-# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), o Haiku escolhe uma das 30
-# primeiras ou nenhuma, e ela devolve até 3. No segundo, ela baixa do portal nacional o edital da compra que o servidor escolheu e devolve
-# o texto na mesma resposta (contato/entrega_do_edital_de_fora.py). O adiantar baixa antes do clique e
-# guarda por 1 dia numa pasta do balde de dados.
+# Entrada: o zip do pacote edital (scripts/aws/montar_pacote_lambda.sh edital) e um de quatro pedidos: edital_de_fora.sugerir (o objeto e a forma),
+# edital_de_fora.adiantar (as 3 chaves e a reserva), edital_de_fora.conferidas (as chaves) e edital_de_fora.texto (a chave).
+# O que acontece: no primeiro, a função procura as compras parecidas de outros órgãos no arquivo do dia (contato/indice_de_fora.py), pelo pedido e pelos nomes da coisa que a
+# tela manda, e o Haiku diz quais das 30 primeiras, e de até 16 que vêm a mais,
+# são a mesma coisa e quais são parecidas, e ela devolve 3 e a reserva. O adiantar baixa do portal nacional o documento delas antes do clique e guarda por
+# 1 dia numa pasta do balde de dados. O conferidas diz quais têm o documento, só lendo a pasta. O texto devolve ao redator o da compra escolhida
+# (contato/entrega_do_edital_de_fora.py).
 # Saída: a função carga-mapa-compras-edital-de-fora, o papel e o grupo de log. Ela fica FORA da rede privada, porque fala com o portal e com
 # a API da Anthropic. Não tem endereço público nem segredo próprio, um relógio a chama a cada 5 minutos só para ela ficar acordada, e não grava em banco (os textos ficam 1 dia numa pasta do balde de dados): só responde a quem a chama pela API da
 # Lambda com permissão do IAM. O toque custa cerca de US$ 0,01 por mês, e o alarme de erro US$ 0,10.
@@ -114,7 +115,7 @@ resource "aws_lambda_function" "compras_edital_de_fora" {
   handler       = "contato.entrega_do_edital_de_fora.handler"
   architectures = ["arm64"]
   memory_size   = 1769 # a memória que dá um processador inteiro à função: o texto do PDF pesa em CPU
-  timeout       = 90   # sugerir: a busca e o modelo, até uns 16 s. texto e adiantar: a lista, os 3 s entre dois pedidos ao portal e o arquivo
+  timeout       = 90   # sugerir: a busca e o modelo, até uns 16 s. texto e adiantar: a lista, os 3 s entre dois pedidos ao portal e os arquivos, até uns 80 s (FIM_DO_PEDIDO_S)
 
   filename         = var.pacote_edital_zip
   source_code_hash = filebase64sha256(var.pacote_edital_zip)

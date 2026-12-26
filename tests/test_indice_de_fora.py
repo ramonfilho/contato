@@ -260,10 +260,62 @@ def test_o_indice_aberto_troca_de_versao_sozinho_e_continua_no_antigo_quando_o_d
 
 def test_a_entrega_usa_o_arquivo_pela_interface_dela(montado):
     ix = ind.Indice(ind.FonteEmPasta(montado))
-    achadas = entrega.busca_no_arquivo("manutenção predial", indice=lambda: ix)
-    assert len(achadas) == entrega.LIMITE_POR_GRUPO and set(achadas[0]) == {"chave", "objeto", "orgao", "municipio", "uf", "semelhanca", "forma"}
-    assert achadas[0]["forma"] == "pregao_eletronico_registro_de_precos" and achadas[0]["chave"].startswith("18457226000181-1-")
-    assert entrega.busca_no_arquivo("manutenção predial", "contrato", indice=lambda: ix) == []
+    achadas = entrega.procura_no_arquivo(["manutenção predial"], indice=lambda: ix)
+    assert len([c for c in achadas if "a_mais" not in c]) == entrega.LIMITE_POR_GRUPO
+    assert set(achadas[0]) == {"chave", "objeto", "orgao", "municipio", "uf", "semelhanca", "forma", "acima_da_dispensa", "grupo"}
+    assert achadas[0]["grupo"] in entrega.GRUPOS and achadas[0]["forma"] == "pregao_eletronico_registro_de_precos" and achadas[0]["chave"].startswith("18457226000181-1-")
+    assert entrega.procura_no_arquivo(["manutenção predial"], None, "contrato", indice=lambda: ix) == []
+
+
+def test_a_busca_com_varios_nomes_e_a_mesma_de_um_so_e_le_o_arquivo_uma_vez(con, cru, tmp_path):
+    """25/12/2026: uma busca para cada nome fazia quatro vezes as leituras da busca do ar, e somava 0,3 s a ela (Decisão 238)."""
+    _grava(con, _sorteadas(900, 5))
+    ix, _ = _monta(cru, tmp_path)
+    um = lambda objeto, **mais: ind.buscar(ix, objeto=objeto, limite=20, registro="compra", compra_pelo_contrato=True, **mais)["compras"]  # noqa: E731
+    varios = lambda *textos, **mais: ind.buscar_por_nomes(ix, list(textos), limite=20, registro="compra", compra_pelo_contrato=True, **mais)  # noqa: E731
+    federais = 0
+    for objeto in ("limpeza de piscina escolar", "serviço de transporte", "vigilância armada predial", "aquisição de café gourmet", "chafariz"):
+        esperadas = um(objeto)
+        por_grupo = [sum(c["grupo"] == g for c in esperadas) for g in parecida.GRUPOS]
+        achadas = varios(objeto)["compras"]
+        assert achadas == esperadas[:len(achadas)] and len(achadas) >= sum(por_grupo[:2])      # os federais saem quando os outros dois grupos enchem
+        federais += len(achadas) == len(esperadas)
+    assert federais
+    juntas = varios("limpeza de piscina escolar", "serviço de transporte", "x")["compras"]      # o nome que a busca não entende não derruba os outros
+    de_cada = {c["chave_origem"]: max(d["semelhanca"] for o in ("limpeza de piscina escolar", "serviço de transporte") for d in um(o) if d["chave_origem"] == c["chave_origem"])
+               for c in juntas if any(c["chave_origem"] == d["chave_origem"] for o in ("limpeza de piscina escolar", "serviço de transporte") for d in um(o))}
+    assert len(de_cada) > 20 and all(c["semelhanca"] >= de_cada.get(c["chave_origem"], 0) for c in juntas)
+    minas = [c["semelhanca"] for c in juntas if c["grupo"] == "minas"]
+    assert minas == sorted(minas, reverse=True)
+    with pytest.raises(parecida.EntradaInvalida):
+        varios("12 34", "limpeza")
+
+    class Conta(ind.FonteEmPasta):
+        levas = 0
+
+        def trechos(self, pedidos):
+            Conta.levas += bool(pedidos)
+            return super().trechos(pedidos)
+    contado = ind.Indice(Conta(tmp_path))
+    Conta.levas = 0
+    ind.buscar_por_nomes(contado, ["limpeza de piscina escolar", "serviço de transporte", "vigilância armada", "café"], limite=5, registro="compra", compra_pelo_contrato=True, comum="água",
+                         proprias=5, comuns=3)
+    assert Conta.levas <= 1 + ind.LEVAS_DE_TEXTO      # as fichas de todos os textos numa leva só, e as das compras
+
+
+def test_as_que_vem_a_mais_nao_estao_entre_as_primeiras_e_as_comuns_sao_so_do_nome_mais_comum(con, cru, tmp_path):
+    linha = lambda n, objeto, **mais: {"objeto": objeto, "chave_origem": f"18457226000181-1-{n:06d}/2026", **mais}  # noqa: E731
+    _grava(con, [*(linha(n, "robô que limpa vidro", publicada_em=f"2026-06-{n + 1:02d}T10:00:00-03:00") for n in range(12)),
+                 *(_contrato(n, "robô que limpa vidro", f"33000000000133-1-{n:06d}/2025") for n in range(20, 24)),
+                 *(linha(n, "limpeza de fachadas do prédio") for n in range(40, 44)), linha(50, "robô que limpa vidro e limpeza de fachadas", publicada_em="2026-01-01T10:00:00-03:00")])
+    ix, _ = _monta(cru, tmp_path)
+    r = ind.buscar_por_nomes(ix, ["robô que limpa vidro"], limite=5, registro="compra", compra_pelo_contrato=True, comum="limpeza de fachadas", proprias=4, comuns=2)
+    chaves = lambda nome: [c["baixar"]["compra"]["chave"] for c in r[nome]]  # noqa: E731
+    assert len(chaves("compras")) == 5 and len(chaves("proprias")) == 4 and all(k.startswith("18457226000181") for k in chaves("proprias"))
+    assert not set(chaves("compras")).intersection(chaves("proprias")) and len(chaves("comuns")) == 2
+    assert all("fachadas" in c["objeto"] and "robô" not in c["objeto"] for c in r["comuns"])      # a que o pedido já acha com a mesma nota não conta como da coisa mais comum
+    achadas = entrega.procura_no_arquivo(["robô que limpa vidro"], "limpeza de fachadas", indice=lambda: ix)
+    assert {c.get("a_mais") for c in achadas} == {None, "comum"} and len({c["chave"] for c in achadas}) == len(achadas)      # com 20 por grupo, as próprias já couberam
 
 
 def _contrato(n, objeto, compra, **mais):
@@ -281,10 +333,10 @@ def test_o_pedido_de_edital_traz_a_compra_que_so_aparece_pelo_contrato_com_a_cha
         _contrato(5, "manutenção de chafariz", None, fonte="tce_mg", chave_origem="4055"),        # o do Tribunal de Minas também não
     ])
     ix, _ = _monta(cru, tmp_path)
-    achadas = entrega.busca_no_arquivo("manutenção de chafariz", indice=lambda: ix)
+    achadas = entrega.procura_no_arquivo(["manutenção de chafariz"], indice=lambda: ix)
     assert {c["chave"]: c["forma"] for c in achadas} == {so_no_contrato: None, com_linha: "pregao_eletronico_registro_de_precos"}
     assert next(c for c in achadas if c["chave"] == com_linha)["objeto"] == "manutenção de chafariz da praça"   # a linha da compra vale mais
-    contratos = entrega.busca_no_arquivo("manutenção de chafariz", "contrato", indice=lambda: ix)
+    contratos = entrega.procura_no_arquivo(["manutenção de chafariz"], None, "contrato", indice=lambda: ix)
     assert contratos and all(c["chave"][14:17] == "-2-" for c in contratos)      # o pedido de contrato continua com o contrato
 
 
@@ -293,7 +345,7 @@ def test_o_contrato_que_nao_diz_a_compra_nao_toma_lugar_na_lista(con, cru, tmp_p
                 for n in range(60)]
     _grava(con, [*tribunal, *(_contrato(100 + n, "manutenção de chafariz", f"33000000000133-1-{n:06d}/2025") for n in range(30))])
     ix, _ = _monta(cru, tmp_path)
-    achadas = entrega.busca_no_arquivo("manutenção de chafariz", indice=lambda: ix)
+    achadas = entrega.procura_no_arquivo(["manutenção de chafariz"], indice=lambda: ix)
     assert len({c["chave"] for c in achadas}) == len(achadas) == entrega.LIMITE_POR_GRUPO
 
 
@@ -312,13 +364,14 @@ def test_a_compra_com_linha_propria_sai_como_antes(con, cru, tmp_path):
 
 
 def test_sem_o_arquivo_a_entrega_diz_que_a_busca_falhou(tmp_path):
-    r = entrega.sugerir("manutenção predial", buscar=lambda o, reg: entrega.busca_no_arquivo(o, reg, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path))))
+    sem_o_arquivo = lambda textos, comum, registro: entrega.procura_no_arquivo(textos, comum, registro, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path)))  # noqa: E731
+    r = entrega.sugerir("manutenção predial", nomes=[], procurar=sem_o_arquivo)
     assert r["situacao"] == "busca_falhou" and r["compras"] == [] and "indice" in r["motivo"]
 
 
 def test_o_toque_abre_o_indice_e_nunca_vira_erro(monkeypatch):
     assert entrega.handler({"toque": "edital_de_fora"}) == {"toque": "ok"}       # com a busca no banco não há índice para abrir
-    monkeypatch.setattr(entrega, "BUSCA_PADRAO", entrega.busca_no_arquivo)
+    monkeypatch.setattr(entrega, "PROCURA_PADRAO", entrega.procura_no_arquivo)
     vezes = []
     monkeypatch.setattr(entrega, "_indice_do_arquivo", lambda: vezes.append(1))
     assert entrega.handler({"toque": "edital_de_fora"}) == {"toque": "ok"} and vezes == [1]
