@@ -107,8 +107,10 @@ def test_o_banco_da_a_mesma_chave_as_mesmas_palavras_e_outra_a_outra_pergunta(co
         prefeitura_id = 1
     monkeypatch.setattr(base_de_leitura, "candidatas_de_contagem", lambda *a, **k: [{"chave_compra": A, "objeto": "Cateter"}])
     monkeypatch.setattr(escolher, "_quem_pede", lambda *_: Quem)
-    chave = lambda objeto, pergunta="p": escolher.candidatas(con, 1, tipo="edital", objeto=objeto, com_o_cartao=False, pergunta=pergunta)["chave_da_resposta"]  # noqa: E731
-    assert len({chave(f) for f in FORMAS}) == 1 and chave("oxigênio medicinal", "outra") != chave("oxigênio medicinal") != chave("oxigênio")
+    chave = lambda objeto, pergunta="a" * 64: escolher.candidatas(con, 1, tipo="edital", objeto=objeto, com_o_cartao=False, pergunta=pergunta)["chave_da_resposta"]  # noqa: E731
+    assert len({chave(f) for f in FORMAS}) == 1 and chave("oxigênio medicinal", "b" * 64) != chave("oxigênio medicinal") != chave("oxigênio")
+    with pytest.raises(escolher.EntradaInvalida):
+        chave("oxigênio", "curta")
     assert "chave_da_resposta" not in escolher.candidatas(con, 1, tipo="edital", objeto="oxigênio", com_o_cartao=False)
 
 

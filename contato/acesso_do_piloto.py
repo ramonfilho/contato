@@ -71,7 +71,7 @@ class ContaBloqueada(AcessoNegado):
     """Cinco erros de senha seguidos: a conta espera MINUTOS_DE_BLOQUEIO minutos."""
 
 
-class AcessoBloqueado(AcessoNegado):
+class AcessoFechado(AcessoNegado):
     """A senha está certa, e alguém bloqueou este acesso (migração 0054). Quem erra a senha não fica sabendo."""
 
 
@@ -217,13 +217,16 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
             if linha_s is None:
                 raise CadastroInvalido(f"secretaria {secretaria!r} fora do cadastro desta prefeitura")
             secretaria_id = linha_s["id"]
+        # a senha nova fecha as sessões abertas, e quem muda de secretaria ou de perfil perde o poder de criar acessos. Antes da migração 0054 as duas colunas não existem
+        tem_as_colunas = con.execute("SELECT to_jsonb(u) ? 'cria_acessos' AS tem FROM (SELECT (jsonb_populate_record(NULL::usuario, '{}')).*) u").fetchone()["tem"]
+        do_poder = (f", sessoes_valem_desde = {int(time.time())}, cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id"
+                    if tem_as_colunas else "")
         return con.execute(
             "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id, ve_custo) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO UPDATE SET nome = EXCLUDED.nome, "
             "senha_hash = EXCLUDED.senha_hash, papel = EXCLUDED.papel, secretaria_id = EXCLUDED.secretaria_id, "
-            "prefeitura_id = EXCLUDED.prefeitura_id, ve_custo = EXCLUDED.ve_custo, erros_seguidos = 0, bloqueado_ate = NULL, sessoes_valem_desde = %s, "
-            "cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id RETURNING id",
-            (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id, ve_custo, int(time.time()))).fetchone()["id"]
+            f"prefeitura_id = EXCLUDED.prefeitura_id, ve_custo = EXCLUDED.ve_custo, erros_seguidos = 0, bloqueado_ate = NULL{do_poder} RETURNING id",
+            (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id, ve_custo)).fetchone()["id"]
 
 
 class EmailJaCadastrado(CadastroInvalido):
@@ -333,10 +336,16 @@ def _usuario(linha: Mapping[str, Any]) -> Usuario:
                    ve_custo=bool(linha["ve_custo"]), cria_acessos=bool(linha["cria_acessos"]))
 
 
+# As três colunas da migração 0054, lidas pela linha inteira. Entre a troca do código e a migração, na publicação, elas ainda não existem, e o sistema segue como antes.
+CRIA_ACESSOS = "COALESCE((to_jsonb(usuario) ->> 'cria_acessos')::boolean, FALSE) AS cria_acessos"
+BLOQUEADO_EM = "to_jsonb(usuario) ->> 'acesso_bloqueado_em'"
+SESSOES_DESDE = "COALESCE((to_jsonb(usuario) ->> 'sessoes_valem_desde')::bigint, 0) AS desde"
+
+
 def usuario_por_id(con: db.Conexao, usuario_id: int) -> Usuario | None:
     """O usuário que pode usar o sistema agora. Quem está bloqueado conta como quem não existe, e por isso nenhuma operação responde a ele."""
-    linha = con.execute("SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, cria_acessos FROM usuario "
-                        "WHERE id = %s AND acesso_bloqueado_em IS NULL", (usuario_id,)).fetchone()
+    linha = con.execute(f"SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, {CRIA_ACESSOS} FROM usuario "
+                        f"WHERE id = %s AND {BLOQUEADO_EM} IS NULL", (usuario_id,)).fetchone()
     return None if linha is None else _usuario(linha)
 
 
@@ -350,7 +359,7 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
     texto = senha_digitada if isinstance(senha_digitada, str) else ""
     with db.escrever(con):
         linha = con.execute(
-            "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, cria_acessos, senha_hash, erros_seguidos, bloqueado_ate, acesso_bloqueado_em "
+            f"SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, {CRIA_ACESSOS}, senha_hash, erros_seguidos, bloqueado_ate, {BLOQUEADO_EM} AS acesso_bloqueado_em "
             "FROM usuario WHERE email = %s FOR UPDATE", (chave,)).fetchone()
         if linha is None:
             senha_confere(texto, _HASH_FALSO)
@@ -359,7 +368,7 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
             raise ContaBloqueada("conta bloqueada por erros seguidos de senha")
         if senha_confere(texto, linha["senha_hash"]):
             if linha["acesso_bloqueado_em"] is not None:
-                raise AcessoBloqueado("acesso bloqueado por quem cuida dos usuarios")
+                raise AcessoFechado("acesso bloqueado por quem cuida dos usuarios")
             con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = NULL WHERE id = %s", (linha["id"],))
             return _usuario(linha)
         erros = linha["erros_seguidos"] + 1
@@ -432,7 +441,7 @@ def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
             "FROM sistema s ORDER BY s.ordem").fetchall()]
         secretarias = [dict(l) for l in v.execute(
             "SELECT slug, nome, administracao FROM secretaria ORDER BY nome").fetchall()]
-    sessoes = con.execute("SELECT sessoes_valem_desde AS desde FROM usuario WHERE id = %s", (usuario_id,)).fetchone()["desde"]
+    sessoes = con.execute(f"SELECT {SESSOES_DESDE} FROM usuario WHERE id = %s", (usuario_id,)).fetchone()["desde"]
     return {"usuario": {"nome": quem.nome, "papel": quem.papel, "ve_custo": quem.ve_custo, "cria_acessos": quem.cria_acessos, "sessoes_valem_desde": sessoes}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
 
 

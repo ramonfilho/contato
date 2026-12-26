@@ -235,7 +235,9 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
                                                    serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
     resposta: dict[str, Any] = {}
     if pergunta is not None:
-        chave = chave_da_resposta("escolha", _texto("pergunta", pergunta, 1, 100), mesmas_palavras(objeto), [[c["chave_compra"], c["objeto"]] for c in lista])
+        if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
+            raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
+        chave = chave_da_resposta("escolha", pergunta, mesmas_palavras(objeto), [[c["chave_compra"], c["objeto"]] for c in lista])
         resposta = {"chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 

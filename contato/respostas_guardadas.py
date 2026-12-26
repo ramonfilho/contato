@@ -33,10 +33,13 @@ def _chaves(chaves: Any) -> list[str]:
 
 
 def ler(con: db.Conexao, chaves: Any) -> dict[str, dict]:
-    """{chave: resposta} das que estão guardadas e ainda valem."""
+    """{chave: resposta} das que estão guardadas e ainda valem. Entre a troca do código e a migração 0055 a tabela não existe, e nada está guardado."""
+    _chaves(chaves)
+    if con.execute("SELECT to_regclass('resposta_guardada_do_modelo') AS tabela").fetchone()["tabela"] is None:
+        return {}
     return {l["chave"]: l["resposta"] for l in con.execute(
         "SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > now() - make_interval(days => %s)",
-        (_chaves(chaves), VALE_POR_DIAS)).fetchall()}
+        (chaves, VALE_POR_DIAS)).fetchall()}
 
 
 def guardar(con: db.Conexao, respostas: Any) -> dict[str, int]:

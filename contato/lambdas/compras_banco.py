@@ -956,7 +956,7 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return retorno
         except acesso_do_piloto.ContaBloqueada:
             return {"entrou": False, "motivo": "bloqueada"}
-        except acesso_do_piloto.AcessoBloqueado:
+        except acesso_do_piloto.AcessoFechado:
             return {"entrou": False, "motivo": "acesso_bloqueado"}
         except acesso_do_piloto.AcessoNegado:
             return {"entrou": False, "motivo": "recusada"}

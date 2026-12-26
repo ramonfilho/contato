@@ -14,8 +14,7 @@
   acesso por linha do Postgres. O central também bloqueia e troca a senha de qualquer usuário de secretaria, porque sem isso ninguém poderia bloquear quem tem o poder.
 - Quem é bloqueado para na hora: nenhuma operação responde a ele, a sessão aberta fecha, e a entrada diz que o acesso está bloqueado só a quem acerta a senha. A troca da senha fecha as
   sessões abertas antes dela, em até 60 segundos.
-- Entre a troca da função e a migração 0054, na publicação, o sistema responde com a página de espera, como em todo pacote que muda o banco. Para voltar atrás, desfazer só o código: as três
-  colunas novas têm valor padrão, mas a regra de acesso por linha nova pede a variável que só o código novo escreve, e o central continua funcionando sem ela.
+- Entre a troca da função e as migrações 0054 e 0055, na publicação, o sistema segue como antes: ninguém cria acesso na secretaria e nada fica guardado. Só a tela de usuários espera a 0054.
 - Testes: `tests/test_quem_cria_acessos.py`, `tests/test_situacao_do_contrato.py` e `tests/test_busca_e_custo_do_piloto.py`.
 - **As mesmas palavras dão a mesma resposta na tela Compras parecidas** (commit próprio, porque muda o que o modelo recebe, e a publicação pede medida antes). Medido no ar em 26/12/2026,
   "oxigênio" e "Oxigênio" davam respostas diferentes por duas causas:
