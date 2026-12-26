@@ -1,6 +1,7 @@
 """A entrega do edital de outro órgão ao redator (contato/entrega_do_edital_de_fora.py), sem rede: a busca, o juiz e o portal são falsos."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import re
@@ -218,7 +219,7 @@ def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
     assert (r["nomes"], r["comum"], r["custo_do_modelo_usd"]) == (["limpeza", "faxina"], "material de escritório", 0.0004)
     r = entrega.sugerir(OBJETO, procurar=procurar, julgar=escolhe(1), nomear=diz("limpeza", comum="sabão", custo=0.0001))      # sem eles, a função os pergunta
     assert recebidos[1] == ([OBJETO, "limpeza"], "sabão", "compra") and r["custo_do_modelo_usd"] == 0.0005 and "nomes" in r["tempos_ms"]
-    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 4}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
+    for ruins in ({"nomes": "limpeza"}, {"nomes": ["a"] * 16}, {"nomes": [1]}, {"nomes": ["x" * 121]}, {"nomes": [], "comum": 3}):
         with pytest.raises(entrega.EntradaInvalida, match="nomes sao"):
             entrega.sugerir(OBJETO, **ruins)
 
@@ -814,3 +815,82 @@ def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
     # a modalidade que o portal informou já passou na regra, na busca: o que o texto diz não muda isso
     assert serve("edital", "dispensa", ["b"]) == [False, True, False, True, True] and serve("edital", "dispensa", ["a"]) == [True] * 5
     assert serve("edital", None) == serve("termo_de_referencia", "dispensa") == [True] * 5
+
+
+# ---------- a segunda procura, a escolha decidida e a etiqueta de Contagem (26/12/2026) ----------
+
+def test_a_busca_principal_segue_so_com_os_tres_nomes_da_frente():
+    recebidos = []
+    entrega.sugerir(OBJETO, nomes=["a1", "b2", "c3", "d4", "e5"], procurar=lambda textos, comum, registro: recebidos.append(textos) or [compra(1)], julgar=escolhe(1), nomear=None)
+    assert recebidos == [[OBJETO, "a1", "b2", "c3"]]
+
+
+def test_a_segunda_procura_usa_os_outros_nomes_e_tira_o_que_o_modelo_ja_leu():
+    """Ela pergunta só das compras novas, sem as da lista principal, as da tela, as da própria cidade e as que já se sabe que não têm o documento, e devolve só as iguais."""
+    pedidos, juiz_falso = [], escolhe(2, 1)
+
+    def procurar(textos, comum, registro):
+        pedidos.append(textos)
+        return [compra(1), compra(2)]
+
+    def larga(textos, registro):
+        pedidos.append(textos)
+        return [compra(1), compra(5), compra(6), compra(7, municipio="Contagem"), compra(8), compra(9, forma=None), compra(4)]
+    r = entrega.segunda_procura(OBJETO, ["a1", "b2", "c3", "d4"], "sabão", "termo_de_referencia", None, da_tela=[compra(6)["chave"]], sem_o_documento=lambda chaves: {compra(8)["chave"]},
+                                procurar=procurar, procurar_larga=larga, nomear=diz("limpeza geral", "A1", custo=0.0001), julgar=juiz_falso)
+    assert pedidos == [[OBJETO, "a1", "b2", "c3"], ["d4", "limpeza geral"]]
+    assert [c["objeto"] for c in juiz_falso.viu] == ["material 5", "material 9", "material 4"] and all(len(c["objeto"]) <= entrega.LETRAS_DA_SEGUNDA for c in juiz_falso.viu)
+    assert [(numero_de(c), c["relacao"]) for c in r["achadas"]] == [(5, "igual"), (9, "igual")] and r["custo_usd"] == pytest.approx(0.0005)
+    assert entrega.segunda_procura(OBJETO, ["a1"], None, "edital", None, procurar=procurar, procurar_larga=larga, nomear=diz("A1"), julgar=juiz_falso)["achadas"] == []      # sem nome novo
+
+
+def test_a_escolha_sai_assim_que_nenhuma_antes_dela_pode_ter_o_documento():
+    k = [compra(n)["chave"] for n in (1, 2, 3)]
+    cartoes = [[k[0], "parecida"], [k[1], "igual"], [k[2], "igual"]]
+    escolha = lambda tem, falharam=(): entrega._a_escolha(cartoes, tem, falharam)  # noqa: E731
+    assert escolha({}) == escolha({k[0]: True}) == escolha({k[1]: False}) == {"decidida": False, "chave": None}      # a parecida espera as iguais
+    assert escolha({k[1]: True}) == {"decidida": True, "chave": k[1]} and escolha({k[2]: True, k[1]: False})["chave"] == k[2]
+    assert escolha({k[0]: True, k[1]: False}, {k[2]})["chave"] == k[0]      # a que não abriu há pouco conta como sem o documento
+    assert escolha({k[0]: False, k[1]: False, k[2]: False}) == {"decidida": True, "chave": None}      # nenhuma da tela serve
+
+
+def test_a_etiqueta_de_contagem_pergunta_so_do_que_falta_e_sai_sem_ela_quando_o_modelo_falha():
+    vistas = []
+
+    def relacionar(objeto, compras):
+        vistas.append([c["chave"] for c in compras])
+        return {"relacao": {"b": "nenhuma"}, "custo_usd": 0.0003, "ms": 1.0}
+    compras = [{"chave": "a", "objeto": "café"}, {"chave": "b", "objeto": "obra"}]
+    r = entrega.relacao_das_de_contagem("café", compras, {"a": "igual"}, relacionar=relacionar)
+    assert r["relacao"] == {"a": "igual", "b": "nenhuma"} and vistas == [["b"]] and r["custo_do_modelo_usd"] == 0.0003
+
+    def falha(objeto, compras):
+        raise juiz.ErroDoJuiz("fora do ar")
+    assert entrega.relacao_das_de_contagem("café", compras, relacionar=falha)["relacao"] == {}
+    for ruim in ({"compras": []}, {"compras": [{"chave": "a"}]}, {"compras": compras, "ditas": {"a": "talvez"}}):
+        assert entrega.handler({"op": "compras_de_contagem.relacao", "objeto": "café", **ruim})["erro"].startswith("EntradaInvalida")
+
+
+def test_o_portal_e_pedido_pela_mesma_conexao(monkeypatch):
+    """26/12/2026: nos Estados Unidos cada aperto de mão novo com o portal custa perto de meio segundo."""
+    feitos = []
+
+    class Resposta:
+        def __init__(self, status, corpo, **cabecalhos): self.status, self._corpo, self._cabecalhos = status, corpo, cabecalhos
+        def getheader(self, nome, padrao=None): return self._cabecalhos.get(nome, padrao)
+        def read(self, quantos): return self._corpo[:quantos]
+
+    class Conexao:
+        sock = type("Sock", (), {"settimeout": lambda self, s: None})()
+        def request(self, metodo, caminho, headers): feitos.append((metodo, caminho, headers["User-Agent"]))
+        def getresponse(self): return respostas.pop(0)
+        def close(self): feitos.append("fechada")
+
+    @contextlib.contextmanager
+    def conexao(host):
+        assert host == "www.pncp.gov.br"
+        yield Conexao()
+    monkeypatch.setattr(nuvem, "conexao", conexao)
+    respostas = [Resposta(200, b"abc"), Resposta(200, b"abcdef"), Resposta(404, b"x")]
+    assert [entrega._pela_mesma_conexao("https://www.pncp.gov.br/a/1", 5) for _ in range(3)] == [(200, b"abc", False), (200, b"abcde", True), (404, b"", False)]
+    assert feitos.count("fechada") == 1 and all(f[1] == "/a/1" for f in feitos if f != "fechada")      # a que não leu tudo não volta para a reserva

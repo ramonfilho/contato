@@ -1,6 +1,7 @@
 """O depósito de 1 dia (contato/deposito_de_um_dia.py) e o uso dele na entrega do edital de fora, com um S3 de mentira na memória."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import io
 from pathlib import Path
@@ -66,7 +67,9 @@ def deposito(s3):
 
 
 def adiantar(deposito, portal, chaves=CHAVES, **mais):
-    return entrega.adiantar(chaves, deposito=deposito, baixar=portal, **{"dormir": lambda s: None, **mais})
+    r = entrega.adiantar(chaves, deposito=deposito, baixar=portal, **{"dormir": lambda s: None, **mais})
+    r.pop("tempos_ms", None)
+    return r
 
 
 def test_guarda_le_e_nao_usa_o_que_passou_de_um_dia(s3, deposito):
@@ -357,10 +360,16 @@ def test_com_gente_esperando_o_portal_tem_menos_tempo_para_responder(deposito, m
     from contato import documentos_da_compra_leitor as leitor
     esperas = []
 
-    def sem_resposta(url, maximo, espera=leitor.LIMITE_DO_PEDIDO_S):
-        esperas.append(espera)
-        raise TimeoutError("timed out")
-    monkeypatch.setattr(leitor, "buscar_do_portal", sem_resposta)
+    class SemResposta:
+        sock = type("Sock", (), {"settimeout": lambda self, segundos: esperas.append(segundos)})()
+
+        def request(self, *a, **k):
+            raise TimeoutError("timed out")
+
+    @contextlib.contextmanager
+    def conexao(host):
+        yield SemResposta()
+    monkeypatch.setattr(entrega.nuvem, "conexao", conexao)
     assert set(adiantar(deposito, None)["feitas"].values()) == {"portal_falhou"}
     entrega.texto(CHAVES[0], deposito=deposito, dormir=lambda s: None)
     assert esperas == [entrega.RESPOSTA_DO_PORTAL_S] * 4 and entrega.RESPOSTA_DO_PORTAL_S < leitor.LIMITE_DO_PEDIDO_S
@@ -453,3 +462,61 @@ def test_quem_espera_a_vez_deixa_recado_e_a_reserva_cede(s3, deposito):
     assert list(adiantar(deposito, PortalPorCompra(9), reserva=SETE)["feitas"]) == [*CHAVES, *SETE]
     # a própria página, que pede de novo enquanto a dela roda, não se faz ceder
     assert deposito.pegar_a_vez("a") is True and deposito.pegar_a_vez("a") is False and deposito.outra_espera("a") is False and deposito.outra_espera("b") is True
+
+
+# ---------- a segunda procura no adiantar e na conferidas (26/12/2026) ----------
+
+PEDIDO = "material de limpeza para as escolas"
+
+
+def _segunda(*numeros, chamadas=None):
+    def segunda(pedido, nomes, comum, documento, forma, **mais):
+        if chamadas is not None:
+            chamadas.append((pedido, nomes, comum, set(mais["da_tela"])))
+        return {"achadas": [{"chave": f"18457226000181-1-{n:06d}/2026", "objeto": f"limpeza {n}", "relacao": "igual", "forma": None} for n in numeros], "custo_usd": 0.0007}
+    return segunda
+
+
+def _conferidas(deposito, chaves=CHAVES, relacoes=("igual", "igual", "parecida"), **mais):
+    return entrega.conferidas(chaves, "edital", cartoes=[[c, r] for c, r in zip(chaves[:3], relacoes, strict=False)], pedido=PEDIDO, deposito=deposito, **mais)
+
+
+def test_a_segunda_procura_corre_quando_a_primeira_igual_nao_tem_e_abre_o_que_achou(deposito):
+    chamadas = []
+    portal = PortalPorCompra(20)
+    r = adiantar(deposito, portal, documento="edital", reserva=SETE[:1], iguais=[*CHAVES, SETE[0]], pedido=PEDIDO, nomes=["limpeza"], segunda=_segunda(20, 21, chamadas=chamadas))
+    assert r["situacao"] == "preparadas" and r["custo_do_modelo_usd"] == 0.0007 and chamadas == [(PEDIDO, ["limpeza"], None, {*CHAVES, SETE[0]})]
+    assert r["feitas"][f"18457226000181-1-{20:06d}/2026"] == "entregue" and list(r["feitas"])[3] == SETE[0]      # a igual da reserva vem antes das da segunda
+    c = _conferidas(deposito, [*CHAVES, SETE[0]])
+    assert c["escolha"] == {"decidida": True, "chave": None}
+    assert (c["segunda"]["situacao"], [a["chave"][17:23] for a in c["segunda"]["compras"]], c["segunda"]["abrindo"]) == ("pronta", ["000020"], 0)
+    # uma volta nova não procura de novo
+    adiantar(deposito, portal, documento="edital", pedido=PEDIDO, segunda=lambda *a, **k: pytest.fail("a segunda procura já foi feita"))
+
+
+def test_a_segunda_procura_nao_corre_quando_a_primeira_igual_tem_e_nao_segura_a_escolha(deposito, s3):
+    r = adiantar(deposito, PortalPorCompra(1, 2, 3), documento="edital", iguais=CHAVES[:2], pedido=PEDIDO, segunda=lambda *a, **k: pytest.fail("não precisava"))
+    assert "custo_do_modelo_usd" not in r and _conferidas(deposito)["segunda"] == {"situacao": "nao_correu", "compras": [], "abrindo": 0}
+    s3.guardados.clear()
+    adiantar(deposito, PortalPorCompra(), documento="edital", iguais=[], pedido=PEDIDO, segunda=_segunda())      # nenhuma da tela é igual: ela começa na hora
+    assert _conferidas(deposito, relacoes=("parecida",) * 3)["segunda"]["situacao"] == "pronta"
+
+
+def test_a_segunda_procura_que_falha_nao_derruba_o_adiantar_e_volta_na_proxima(deposito):
+    def quebra(*a, **k):
+        raise RuntimeError("fora do ar")
+    r = adiantar(deposito, PortalPorCompra(), documento="edital", iguais=[], pedido=PEDIDO, segunda=quebra)
+    assert r["situacao"] == "preparadas" and _conferidas(deposito)["segunda"] == {"situacao": "pronta", "compras": [], "abrindo": 0}
+    chamadas = []
+    adiantar(deposito, PortalPorCompra(), documento="edital", iguais=[], pedido=PEDIDO, segunda=_segunda(20, chamadas=chamadas))
+    assert len(chamadas) == 1
+
+
+def test_a_escolha_nao_espera_a_reserva_e_a_que_ja_se_sabe_sem_o_documento_nao_se_abre_de_novo(deposito, s3):
+    portal = PortalPorCompra(2)
+    adiantar(deposito, portal, documento="edital", reserva=SETE, iguais=CHAVES)
+    assert _conferidas(deposito, [*CHAVES, *SETE])["escolha"] == {"decidida": True, "chave": CHAVES[1]}
+    s3.guardados = {k: v for k, v in s3.guardados.items() if k.startswith(dep.VISTOS)}      # outro dia: o texto sumiu, e o que se viu continua
+    portal = PortalPorCompra(2)
+    r = adiantar(deposito, portal, documento="edital", iguais=CHAVES)
+    assert r["feitas"] == {CHAVES[0]: "ja_visto_sem", CHAVES[1]: "entregue", CHAVES[2]: "ja_visto_sem"} and len(portal.pedidos) == 2
