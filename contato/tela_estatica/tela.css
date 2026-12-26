@@ -200,7 +200,6 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .br-card.sistema p{color:var(--bring-muted);margin-top:6px}
 .br-card.sistema .ir{display:inline-flex;align-items:center;gap:4px;color:var(--bring-primary);font-weight:600}
 .h-mini{font-size:16px;margin-bottom:8px}
-.lista-simples{margin:0;padding-left:20px;display:grid;gap:4px}
 .blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:16px}
 .bloco{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:20px}
 .bloco.largo{grid-column:1/-1}
