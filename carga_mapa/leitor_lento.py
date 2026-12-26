@@ -5,7 +5,7 @@ antes disso não está na base, mesmo quando ainda vale. Este leitor traz esses 
 
 Entrada: o estado dele no armazém (estado/pncp_leitor_lento_contratos.json), com o primeiro dia (2022-01-01), o último
 dia (a véspera do dia em que a janela de 365 dias começava na primeira rodada), o próximo dia a ler, o cursor da página
-em que o dia parou, a pausa entre pedidos e o descanso depois de recusa.
+em que o dia parou, os dias que o Portal não entregou, a pausa entre pedidos e o descanso depois de recusa.
 O que acontece, a cada rodada do relógio dele (uma por hora):
 1- com a chave desligada (CARGA_LEITOR_LENTO diferente de 1), com o período terminado ou dentro do descanso, a rodada
    não pede nada ao Portal e diz isso no resumo.
@@ -19,15 +19,20 @@ O que acontece, a cada rodada do relógio dele (uma por hora):
    tabela publicacao pelo mesmo caminho (laco._despachar_contratos), então o contrato antigo ganha a mesma busca dos
    produtos do catálogo. O dia lido ganha a linha dele no registro de leitura, com o total do Portal e o do banco.
 4- recusa é o HTTP 403, o HTTP 429 ou a resposta 200 que não é JSON (a página de bloqueio ou de captcha), a mesma lista
-   do prorrogacao.py. Na primeira recusa a rodada para de pedir. O que já foi lido fica gravado, com o cursor na última
-   página lida. A pausa entre pedidos dobra (5, 10, 20, 40 e 60 segundos, sem cair sozinha) e, da segunda recusa
-   seguida em diante, o leitor pula rodadas: 1 rodada, depois 3, 7, 15 e no máximo 23.
-5- a queda de rede e o erro 5xx também param a rodada, sem contar como recusa.
-6- quando o próximo dia passa do último, o leitor grava terminou_em e nunca mais pede nada. O relógio dele continua
+   do prorrogacao.py. Na recusa que para a rodada, a pausa entre pedidos dobra (5, 10, 20, 40 e 60 segundos, sem cair
+   sozinha) e, da segunda rodada recusada seguida em diante, o leitor pula rodadas: 1 rodada, depois 3, 7, 15 e no
+   máximo 23. A queda de rede e o erro 5xx também param a rodada, sem mexer na pausa.
+5- o dia que o Portal não entregou, por recusa, erro ou queda, sai da frente com o cursor dele, pela regra comum de
+   carga_mapa/recusa_do_portal.py (25/12/2026). A rodada seguinte lê o dia novo, e ele volta no dia seguinte, depois de um
+   dia que o Portal entregou. Recusado outra vez, ele entra na lista dos recusados, a rodada segue, e esta e a seguinte
+   terminam com erro, porque o alarme da função pede 2 das últimas 3. Ele volta sozinho a cada 7 dias. Até 25/12/2026 toda
+   rodada recomeçava no mesmo dia, e os de trás só seriam lidos quando o Portal entregasse aquele.
+6- quando o próximo dia passa do último e nenhum recusado falta, o leitor grava terminou_em e nunca mais pede nada. O relógio dele continua
    chamando a função, que sai em milissegundos, até a variável leitor_lento_contratos_ligado do Terraform ir para false.
 Saída: uma linha de JSON no log por rodada, com os dias lidos, os dias que faltam, as recusas, os contratos gravados, os
 pedidos feitos, o dia e a página em que parou e o motivo da parada. A Lambda banco que recusa a gravação vira erro da
-função, e a rodada aparece como erro na métrica dela. A recusa do Portal não vira erro: a rodada fecha com sucesso e o resumo diz o que ficou.
+função, e a rodada aparece como erro na métrica dela. A recusa do Portal só vira erro quando um dia entra na lista dos recusados. Nas outras
+a rodada fecha com sucesso, e o resumo diz o que ficou.
 
 A dúvida da classificação do contrato que este leitor traz não vai para o modelo forte. O corte fica em
 contato/classificacao_do_contrato.py (PRIMEIRO_DIA_DA_LEITURA_DIARIA), pela data de publicação do contrato.
@@ -45,7 +50,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from carga_mapa import armazem as arm
-from carga_mapa import compra, evento, laco, pncp, publicacao, rodada, vez
+from carga_mapa import compra, evento, laco, pncp, publicacao, recusa_do_portal, rodada, vez
 
 CHAVE_DO_ESTADO = "estado/pncp_leitor_lento_contratos.json"
 PRIMEIRO_DIA = date(2022, 1, 1)
@@ -61,6 +66,7 @@ PAGINAS_POR_RODADA = 20
 HORAS_PARADAS = (6, 12)  # hora de Brasília: da hora 6 até antes da hora 12 o leitor não pede
 JOB_DAS_ASSINATURAS = "carga_pncp_assinatura"
 HORAS_DE_UMA_LEITURA_DAS_ASSINATURAS = 3  # a linha "rodando" mais velha que isto é de uma rodada que morreu
+RODADAS_DO_AVISO = 2  # o alarme da função só manda e-mail com 2 das últimas 3 rodadas com erro (terraform/leitor_lento.tf)
 # Os outros leitores da nuvem que gravam a vez. O de 15 minutos é obrigatório: sem o registro dele o leitor lento não pede.
 LEITORES_QUE_SEGURAM = {vez.LEITOR_DE_15_MINUTOS: True, laco.LEITOR_OUTRAS: False}
 _ASSINATURAS_RODANDO = (
@@ -137,7 +143,8 @@ class ClienteLento:
     """Lê páginas da lista de contratos com um pedido por página, a pausa entre pedidos e a pergunta da vez antes de
     cada um. Tem a mesma interface de pncp.Cliente (pagina e pedidos), para a leitura do laço servir aqui.
 
-    Depois de um erro, recusa diz o motivo da recusa do Portal e sem_vez diz quem segurava a vez."""
+    Depois de um erro, recusa diz o motivo da recusa do Portal, do_robo diz que ela fala do robô e não do dia pedido, e sem_vez
+    diz quem segurava a vez."""
 
     def __init__(self, buscar: Callable[[str], tuple[int, bytes]] = pncp.buscar_contratos,
                  dormir: Callable[[float], None] = time.sleep, relogio: Callable[[], float] = time.monotonic,
@@ -155,6 +162,10 @@ class ClienteLento:
         self.esperas = 0
         self.recusa: str | None = None
         self.sem_vez: str | None = None
+
+    @property
+    def do_robo(self) -> bool:
+        return self.recusa not in (None, "HTTP 403")
 
     def _respeitar_pausa(self) -> None:
         if self._ultimo is not None:
@@ -217,7 +228,7 @@ def ultimo_dia(agora: datetime) -> date:
 def estado_inicial(agora: datetime) -> dict:
     return {"de": PRIMEIRO_DIA.isoformat(), "ate": ultimo_dia(agora).isoformat(), "proximo": PRIMEIRO_DIA.isoformat(),
             "cursor": None, "pausa_s": PAUSA_S, "recusas": 0, "recusas_seguidas": 0, "descansa_ate": None,
-            "abaixo": [], "contratos_gravados": 0, "comecou_em": agora.isoformat(timespec="seconds"),
+            "abaixo": [], "recusados": {}, "cursores": {}, "aviso": None, "contratos_gravados": 0, "comecou_em": agora.isoformat(timespec="seconds"),
             "terminou_em": None}
 
 
@@ -235,7 +246,14 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
     """Uma rodada do leitor lento. Devolve o resumo, que também sai numa linha de log."""
     inicio = relogio()
     guardado = arm.ler_json(armazem, CHAVE_DO_ESTADO)
-    estado = dict(guardado) if guardado else estado_inicial(inicio)
+    estado = {**estado_inicial(inicio), **(guardado or {})}
+    # Os dias que o Portal não entregou, cada um com a marca da regra comum. Em cursores fica a página em que parou cada um que
+    # já tinha sido lido em parte.
+    estado["recusados"], estado["cursores"] = dict(estado["recusados"]), dict(estado["cursores"])
+    recusados: dict[str, str] = estado["recusados"]
+    agora = inicio.replace(tzinfo=evento.BRASILIA).isoformat(timespec="seconds")
+    recusas = recusa_do_portal.Recusas(recusa_do_portal.em_dicionario(recusados, agora))
+    desta_rodada: set[str] = set()  # os dias que o Portal já não entregou nela
     de, ate = date.fromisoformat(estado["de"]), date.fromisoformat(estado["ate"])
     proximo = date.fromisoformat(estado["proximo"])
     resumo = {"leitor_lento": publicacao.LISTA_CONTRATOS, "ligado": opcoes.ligado, "dias_lidos": 0, "paginas": 0,
@@ -245,7 +263,7 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
     def pode_seguir() -> bool:
         if not opcoes.ligado:
             resumo["parou_por"] = "a chave do leitor lento está desligada"
-        elif estado.get("terminou_em") or proximo > ate:
+        elif estado.get("terminou_em") or proximo > ate and not recusados:
             resumo["parou_por"] = "o período terminou"
         elif descansa_ate is not None and inicio < descansa_ate:
             resumo["parou_por"] = f"descanso depois de recusa, até {estado['descansa_ate']}"
@@ -257,9 +275,51 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
         if laco._anotar(estado, "cursor", declarado):
             arm.gravar_json(armazem, CHAVE_DO_ESTADO, estado)
 
+    def dia_da_vez() -> date | None:
+        """O dia que ficou pela metade continua primeiro, e depois vem o dia novo. O recusado volta quando a rodada já leu um dia, porque aí o
+        Portal está entregando. Quando não há dia novo, o recusado uma vez não descansa, e só o da lista espera os 7 dias."""
+        if estado.get("cursor"):
+            return datetime.strptime(estado["cursor"]["dia"], "%Y%m%d").date()
+        if estado.get("relendo"):
+            return date.fromisoformat(estado["relendo"])
+        novo = proximo if proximo <= ate else None
+        if novo and not resumo["dias_lidos"]:
+            return novo
+        for iso, marca in sorted(recusados.items(), key=lambda par: recusa_do_portal.quantas(par[1])):
+            if iso not in desta_rodada and (not recusa_do_portal.descansa(marca, agora) or not (novo or recusa_do_portal.na_lista(marca))):
+                estado["cursor"] = estado["cursores"].pop(iso, None)
+                return date.fromisoformat(iso)
+        return novo
+
+    def sai_da_frente(dia_lido: date) -> None:
+        nonlocal proximo
+        if dia_lido == proximo:
+            proximo += timedelta(days=1)
+            estado["proximo"] = proximo.isoformat()
+        estado["cursor"] = None
+        estado.pop("relendo", None)
+
+    def o_portal_nao_entregou(dia: date, motivo: str) -> None:
+        """O dia vai para os recusados, e a rodada para ou segue pela regra comum. O pedido que nem saiu, sem a vez, só para a rodada."""
+        if cliente.sem_vez is None:
+            resumo["recusas"] += int(cliente.recusa is not None)
+            if estado.get("cursor"):
+                estado["cursores"][dia.isoformat()] = estado["cursor"]
+            sai_da_frente(dia)
+            desta_rodada.add(dia.isoformat())
+            if recusas.recusou(dia.isoformat(), motivo, cliente.do_robo):
+                cliente.recusa = None
+                return
+        resumo["parou_por"] = motivo
+
     if pode_seguir():
         cliente.pausa_s = float(estado.get("pausa_s") or PAUSA_S)
-    while resumo["parou_por"] is None and proximo <= ate:
+    while resumo["parou_por"] is None:
+        data = dia_da_vez()
+        if data is None:
+            if recusados:
+                resumo["parou_por"] = "só faltam dias que o Portal recusou, e eles ainda descansam"
+            break
         falta = opcoes.paginas - resumo["paginas"]
         # com o cursor guardado a leitura repete a página dele, e com menos de 2 páginas ela não andaria
         if falta < (2 if estado.get("cursor") else 1):
@@ -268,24 +328,24 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
         if not tem_tempo():
             resumo["parou_por"] = "o tempo da rodada"
             break
-        dia = proximo.strftime("%Y%m%d")
+        dia = data.strftime("%Y%m%d")
         try:
             lido = laco.ler_novos(cliente, pncp.ROTA_CONTRATOS, dia, 0, estado.get("cursor"), uf=cfg.uf,
                                   paginas_max=falta, tem_tempo=tem_tempo, parcial=True, fecha=inicio.date(), anota=anota)
         except pncp.FonteFora as erro:  # a página falhou sem a leitura andar
-            resumo["parou_por"] = str(erro)
-            break
+            o_portal_nao_entregou(data, str(erro))
+            continue
         resumo["paginas"] += lido["paginas"]
         resumo["contratos_lidos"] += len(lido["novos"])
         if lido["total"] is None:
-            resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()}, que já tinha contrato lido"
-            break
+            o_portal_nao_entregou(data, f"o Portal devolveu página vazia no dia {data.isoformat()}, que já tinha contrato lido")
+            continue
         if not lido["fim"] and not lido["novos"] and not lido["cursor"].get("vistos"):
             resumo["parou_por"] = "o tempo da rodada"  # acabou antes da prova da lista vazia
             break
         if lido["vazia"] == "sem prova":  # nem o mês seguinte trouxe contrato: é o Portal que falhou, e a rodada seguinte pergunta de novo
-            resumo["parou_por"] = f"o Portal devolveu página vazia no dia {proximo.isoformat()} e nos 30 dias seguintes"
-            break
+            o_portal_nao_entregou(data, f"o Portal devolveu página vazia no dia {data.isoformat()} e nos 30 dias seguintes")
+            continue
         try:
             laco._despachar_contratos(cfg, dia, lido, armazem, relogio(), banco, resumo)
             linha = banco.gravar_leituras([publicacao.leitura_contratos(dia, None if cfg.uf else lido["total"])])[0]
@@ -295,45 +355,57 @@ def rodar(cfg: laco.Config, opcoes: Opcoes, cliente: ClienteLento, armazem, banc
             break
         # A conta bate quando a leitura contou tantos contratos quantos o maior total declarado, e o banco tem o total.
         bateu = lido["fim"] and not lido["faltam"] and laco.completo(linha)
-        if lido["fim"] and not bateu and estado.get("relendo") != proximo.isoformat():
-            estado["cursor"], estado["relendo"] = None, proximo.isoformat()  # o dia é relido uma vez, do começo
+        iso = data.isoformat()
+        if lido["fim"] and not bateu and estado.get("relendo") != iso:
+            estado["cursor"], estado["relendo"] = None, iso  # o dia é relido uma vez, do começo
         elif lido["fim"]:
-            estado.pop("relendo", None)
-            if not bateu and proximo.isoformat() not in estado["abaixo"]:
-                estado["abaixo"].append(proximo.isoformat())  # relido, a conta continua sem bater
-            proximo += timedelta(days=1)
-            estado["proximo"], estado["cursor"] = proximo.isoformat(), None
+            if not bateu and iso not in estado["abaixo"]:
+                estado["abaixo"].append(iso)  # relido, a conta continua sem bater
+            sai_da_frente(data)
+            recusados.pop(iso, None)
             resumo["dias_lidos"] += 1
         else:
             estado["cursor"] = lido["cursor"]
         estado["contratos_gravados"] = int(estado.get("contratos_gravados") or 0) + len(lido["novos"])
-        arm.gravar_json(armazem, CHAVE_DO_ESTADO, estado)  # o ponto de parada fica gravado a cada lote
         if lido["erro"]:
-            resumo["parou_por"] = lido["erro"]
+            o_portal_nao_entregou(data, lido["erro"])
+        else:
+            recusas.leu()
+        arm.gravar_json(armazem, CHAVE_DO_ESTADO, estado)  # o ponto de parada fica gravado a cada lote
 
+    estado["recusas"] = int(estado.get("recusas") or 0) + resumo["recusas"]
     if cliente.recusa:
-        resumo["recusas"] = 1
-        estado["recusas"] = int(estado.get("recusas") or 0) + 1
         estado["recusas_seguidas"] = int(estado.get("recusas_seguidas") or 0) + 1
         estado["pausa_s"] = min(float(estado.get("pausa_s") or PAUSA_S) * 2, PAUSA_MAXIMA_S)
         ate_quando = descanso(inicio, estado["recusas_seguidas"])
         estado["descansa_ate"] = ate_quando.isoformat(timespec="seconds") if ate_quando else None
     elif resumo["paginas"]:
         estado["recusas_seguidas"], estado["descansa_ate"] = 0, None  # a rodada que leu sem recusa zera a sequência
-    if proximo > ate and not estado.get("terminou_em"):
+    if recusas.entraram_na_lista:
+        estado["aviso"] = {"texto": recusa_do_portal.aviso(recusas.entraram_na_lista), "rodadas": RODADAS_DO_AVISO}
+    if opcoes.ligado and estado["aviso"]:
+        resumo["aviso"] = estado["aviso"]["texto"]
+        rodadas = estado["aviso"]["rodadas"] - 1
+        estado["aviso"] = {**estado["aviso"], "rodadas": rodadas} if rodadas else None
+    if proximo > ate and not recusados and not estado.get("terminou_em"):
         estado["terminou_em"] = relogio().isoformat(timespec="seconds")
     if opcoes.ligado and estado != guardado:  # desligado, o leitor não fixa o período nem grava nada
         arm.gravar_json(armazem, CHAVE_DO_ESTADO, estado)
 
+    if estado.get("cursor"):
+        em_leitura = datetime.strptime(estado["cursor"]["dia"], "%Y%m%d").date().isoformat()
+    else:
+        em_leitura = estado["proximo"] if proximo <= ate else next(iter(recusados), None)
     resumo.update({
         "contratos_gravados": resumo.pop("publicacoes"),
         "pedidos": cliente.pedidos,
         "declarados": cliente.declarados.da_lista(pncp.ROTA_CONTRATOS, 0),
         "esperas_pela_vez": cliente.esperas,
-        "dias_que_faltam": max(0, (ate - proximo).days + 1),
+        "dias_que_faltam": max(0, (ate - proximo).days + 1) + len(recusados),
+        "dias_recusados": recusados,
         "dias_do_periodo": (ate - de).days + 1,
         "periodo": [estado["de"], estado["ate"]],
-        "dia_em_leitura": estado["proximo"] if proximo <= ate else None,
+        "dia_em_leitura": em_leitura,
         "pagina": (estado.get("cursor") or {}).get("pagina"),
         "pausa_s": estado["pausa_s"],
         "descansa_ate": estado.get("descansa_ate"),
@@ -378,4 +450,6 @@ def handler(evento_aws: object = None, contexto: object = None) -> dict:
         print(json.dumps({"leitor_lento": publicacao.LISTA_CONTRATOS, "erros": resultado["erros"]}, ensure_ascii=False),
               file=sys.stderr, flush=True)
         raise rodada.com_contagens(RuntimeError("; ".join(resultado["erros"])), resultado)
+    if resultado.get("aviso"):
+        raise rodada.com_contagens(RuntimeError(resultado["aviso"]), resultado)
     return resultado
