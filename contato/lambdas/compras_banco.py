@@ -105,9 +105,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    traz de novo, no fim da fila, as compras cuja lista foi lida antes desse instante e que não têm termo de referência seguro, para o leitor
    achar o termo publicado com outro tipo. documentos_da_compra.gravar
    recebe chave_compra, atualizada_no_portal_em, arquivos_na_lista, completa, arquivos e lista_falhou (opcional), grava uma compra por chamada e devolve a
-   situação dela (contato/documentos_da_compra.py). documentos_da_compra.anotar_recusa (25/12/2026) recebe chave_compra, atualizada_no_portal_em e motivo,
-   conta mais uma recusa do portal nessa compra e devolve {recusas, na_lista}: com duas ela sai da fila por espera_dias e entra na lista
-   recusadas_pelo_portal de documentos_da_compra.contar. documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
+   situação dela (contato/documentos_da_compra.py). documentos_da_compra.gravar_texto (migração 0013) recebe chave_compra,
    sequencial_documento e texto e guarda o texto de um arquivo já gravado, para a busca da tela (uma chamada por arquivo, para o corpo
    do pedido ficar abaixo do limite da função). documentos_da_compra.contar não recebe campo e conta as compras e os arquivos por
    situação, e os textos guardados com quantos ainda não têm medida (textos_sem_medida), numa transação só de leitura. Desde
@@ -117,6 +115,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 13- leitura.pagina (só leitura, 18/12/2026, contato/leitura_do_piloto.py): {"conjunto", "depois_de", "limite", "cnpj"}. Devolve em páginas (até 500 linhas) o que o piloto
    guardou: planos, itens_do_plano, compras, leituras_de_documentos, documentos, citacoes, contratos e pagamentos_a_credor (23/12/2026). Roda numa transação SET TRANSACTION READ ONLY, com
    colunas escritas à mão e sem tabela de usuário, senha ou sessão. Serve para o Mac medir a ligação do plano sem ler o portal nem abrir o banco.
+13.1- recusas_do_portal (25/12/2026, migração 0052, contato/recusas_no_banco.py): a marca do item que o portal recusou, nas filas dos leitores. recusas_do_portal.ler recebe
+   fila e devolve a marca de cada item dela. recusas_do_portal.guardar recebe fila, item e marca (nula quando o portal entregou o item), e repetir dá no mesmo.
+   recusas_do_portal.lista não recebe campo e devolve a lista visível: os itens de todas as filas recusados duas vezes ou mais, cada um com a marca (quantas vezes, quando e por quê).
 14- trava_do_leitor.pegar (nome, dono, segundos) e trava_do_leitor.soltar (nome, dono): a trava que deixa a função dos leitores rodar uma
    rodada por vez (contato/trava_do_leitor.py, tabela da migração 0011). Pegar devolve {pegou, dono}, e a trava vence sozinha em `segundos`.
 12- rotinas: o que um relógio do piloto chamaria dentro da rede privada. Roda cada rotina de ROTINAS, na ordem. Hoje
@@ -149,7 +150,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    a medida e o motivo) e grava a medida do texto cujo md5 confere (a carga do arquivo do Mac, scripts/carga_das_medidas_do_texto.py).
    leitura_de_imagem.pendentes recebe limite (1 a 200) e devolve os arquivos da fila. leitura_de_imagem.concluir recebe
    chave_compra, sequencial_documento e situacao (lido, ilegivel, sem_leitor ou falhou) e, se quiser, resultado, metodo, legibilidade,
-   paginas, paginas_com_ocr e segundos. leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
+   paginas, paginas_com_ocr, segundos e conta (falso quando o portal nem respondeu, para a tentativa não contar). leitura_de_imagem.contar não recebe campo (contato/fila_da_leitura_de_imagem.py).
    leitura_de_imagem.numeros_pendentes não recebe campo e lista os arquivos com página escaneada que ficou sem a segunda leitura dos
    números. leitura_de_imagem.paginas_pendentes recebe chave_compra e sequencial_documento e devolve essas páginas com o texto.
    leitura_de_imagem.completar_numeros grava o resultado delas (contato/numeros_em_duvida.py).
@@ -229,6 +230,7 @@ from contato import (
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
+    recusas_no_banco,
     processo_da_compra,
     secretaria_do_plano,
     toque,
@@ -245,7 +247,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
-             "documentos_da_compra.gravar", "documentos_da_compra.anotar_recusa", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
+             "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
              "documentos_da_compra.medir_textos", "documentos_da_compra.gravar_medidas", "leitura_de_imagem.pendentes", "leitura_de_imagem.concluir", "leitura_de_imagem.contar", "leitura_de_imagem.saidas",
              "leitura_de_imagem.numeros_pendentes", "leitura_de_imagem.paginas_pendentes", "leitura_de_imagem.completar_numeros",
              "orgaos_do_cliente.listar", "orgaos_do_cliente.classificar", "orgaos_do_cliente.duvidas", "orgaos_do_cliente.decidir",
@@ -255,6 +257,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "processo.abrir_pela_tela", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
+OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
@@ -567,12 +570,17 @@ def documentos_gravar(con: db.Conexao, argumentos: dict) -> dict:
         raise EventoInvalido(str(erro)) from None
 
 
-def documentos_anotar_recusa(con: db.Conexao, argumentos: dict) -> dict:
-    if set(argumentos) != {"chave_compra", "atualizada_no_portal_em", "motivo"}:
-        raise EventoInvalido("documentos_da_compra.anotar_recusa recebe so chave_compra, atualizada_no_portal_em e motivo")
+def recusas_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A marca do item que o portal recusou, nas filas dos leitores (contato/recusas_no_banco.py)."""
+    campos = {"recusas_do_portal.ler": {"fila"}, "recusas_do_portal.guardar": {"fila", "item", "marca"}, "recusas_do_portal.lista": set()}[op]
+    if set(argumentos) != campos:
+        raise EventoInvalido(f"{op} recebe so {', '.join(sorted(campos)) or 'o nome da operacao'}")
     try:
-        return documentos_da_compra.anotar_recusa(con, **argumentos)
-    except documentos_da_compra.EntradaInvalida as erro:
+        if op == "recusas_do_portal.guardar":
+            return recusas_no_banco.guardar(con, **argumentos)
+        with leitura_do_piloto.transacao_so_leitura(con):
+            return recusas_no_banco.lista(con) if op == "recusas_do_portal.lista" else recusas_no_banco.ler(con, argumentos["fila"])
+    except recusas_no_banco.EntradaInvalida as erro:
         raise EventoInvalido(str(erro)) from None
 
 
@@ -593,7 +601,7 @@ def documentos_gravar_texto(con: db.Conexao, argumentos: dict) -> dict:
 
 
 CAMPOS_DA_CONCLUSAO = {"chave_compra", "sequencial_documento", "situacao", "resultado", "metodo", "legibilidade", "paginas",
-                       "paginas_com_ocr", "segundos"}
+                       "paginas_com_ocr", "segundos", "conta"}
 
 
 def leitura_de_imagem_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
@@ -1057,8 +1065,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return documentos_pendentes(con, argumentos)
     if op == "documentos_da_compra.gravar":
         return documentos_gravar(con, argumentos)
-    if op == "documentos_da_compra.anotar_recusa":
-        return documentos_anotar_recusa(con, argumentos)
+    if op.startswith("recusas_do_portal."):
+        return recusas_executar(con, op, argumentos)
     if op == "documentos_da_compra.gravar_texto":
         return documentos_gravar_texto(con, argumentos)
     if op == "documentos_da_compra.contar":

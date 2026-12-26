@@ -5,6 +5,7 @@ sobre o Postgres de teste. Nenhum teste abre a internet nem espera relógio. Os 
 from __future__ import annotations
 
 import json
+import re
 import socket
 import urllib.error
 import urllib.request
@@ -18,6 +19,7 @@ from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lam
 from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe, cliente as cliente_do_portal
+from tests.test_recusas_no_banco import passam_os_dias
 from tests.vizinhos import TempoDoModulo
 
 CNPJ = "18715508000131"
@@ -251,7 +253,9 @@ def test_na_primeira_recusa_no_arquivo_a_leitura_para_sem_tentar_de_novo_e_guard
         rodar(pedir, tres_compras)
     assert tres_compras.urls.count(url_arquivo(CNPJ, 2026, 1, 2)) == 1
     assert not any(f"/{n}/arquivos" in u for u in tres_compras.urls for n in (2, 3))
-    assert situacoes(con) == {chave(1): "erro"} and lista_motivo(con, 1) == f"o portal recusou 1 vez: HTTP {codigo} em o arquivo 2 da compra"
+    assert situacoes(con) == {chave(1): "pendente"} and lista_motivo(con, 1) is None
+    marcas = pedir("recusas_do_portal.ler", {"fila": "documentos_da_compra"})["marcas"]
+    assert list(marcas) == [f"{chave(1)}#2"] and marcas[f"{chave(1)}#2"].endswith(f": HTTP {codigo} ao pedir o arquivo 2 da compra")
     assert con.execute("SELECT situacao FROM documento_da_compra WHERE sequencial_documento = 1").fetchone()[0] == "citou"
 
 
@@ -739,7 +743,7 @@ def test_erro_de_verdade_na_lista_continua_erro_e_500_continua_parando_a_leitura
     with pytest.raises(leitor.FonteRecusou):
         rodar(pedir, tres_compras)
     assert situacoes(con) == {chave(1): "erro", chave(2): "erro"}
-    assert (lista_motivo(con, 1), lista_motivo(con, 2)) == ("HTTP 404", "o portal recusou 1 vez: HTTP 500 em a lista de arquivos")
+    assert (lista_motivo(con, 1), lista_motivo(con, 2)) == ("HTTP 404", "HTTP 500 ao pedir a lista de arquivos")
 
 
 def test_lista_com_200_que_nao_e_json_continua_erro(con, pedir, tres_compras):
@@ -885,79 +889,117 @@ def na_fila(pedir, **extra) -> list[str]:
     return [c["chave_compra"] for c in pedir("documentos_da_compra.pendentes", {"limite": 50, **extra})["compras"]]
 
 
-def test_a_compra_recusada_duas_vezes_vai_para_a_lista_visivel_e_a_rodada_segue(con, pedir, tres_compras, noite):
+def na_lista(pedir) -> list[tuple[str, str]]:
+    """A lista visível: o item e a marca sem a hora."""
+    return [(i["chave_do_item"], re.sub(r", a última em \S+: ", ": ", i["marca"])) for i in pedir("recusas_do_portal.lista", {})["itens"]]
+
+
+def test_a_compra_recusada_em_tres_rodadas_vai_para_a_lista_visivel_e_a_fila_segue(con, pedir, tres_compras, noite):
     tres_compras.lista(1, codigo=500)
     r, pedidos = noite(tres_compras)
-    assert r["recusa"] and r["arquivos"]["parou_por"] == "recusa" and pedidos == [endereco_da_lista(1)]
-    assert pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"] == {"total": 0, "compras": []}
-    # na rodada seguinte ela é a última, e a segunda recusa não para nada
+    assert r["recusa"] and r["arquivos"]["parou_por"] == "recusa" and pedidos == [endereco_da_lista(1)] and na_lista(pedir) == []
+    assert na_fila(pedir) == [chave(2), chave(3)]                       # ela só volta na noite seguinte, e por último
+    passam_os_dias(con)
     assert na_fila(pedir) == [chave(2), chave(3), chave(1)]
     r, pedidos = noite(tres_compras)
     assert pedidos == [endereco_da_lista(2), url_arquivo(CNPJ, 2026, 2, 1), endereco_da_lista(3), endereco_da_lista(1)]
     assert not r["recusa"] and (r["arquivos"]["parou_por"], r["arquivos"]["compras_lidas"]) == ("fila_vazia", 2)
-    assert r["arquivos"]["foram_para_a_lista_das_recusadas"] == 1
-    assert r["arquivos"]["compras_recusadas"] == [{"chave_compra": chave(1), "recusas": 2, "motivo": "HTTP 500 em a lista de arquivos"}]
-    lista = pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"]
-    assert lista["total"] == 1 and [(c["chave_compra"], c["motivo"]) for c in lista["compras"]] == [
-        (chave(1), "o portal recusou 2 vezes: HTTP 500 em a lista de arquivos")]
-    # e nenhuma rodada pede a compra de novo antes da espera
+    assert list(r["arquivos"]["entraram_na_lista"]) == [chave(1)] and na_lista(pedir) == [(chave(1), "o portal recusou 2 vezes: HTTP 500 ao pedir a lista de arquivos")]
+    # na terceira noite ela descansa, e com 7 dias volta sozinha
+    passam_os_dias(con)
     assert noite(tres_compras)[1] == [] and na_fila(pedir) == []
-    assert na_fila(pedir, espera_dias=0) == [chave(1)]
+    passam_os_dias(con, 7)
+    assert na_fila(pedir) == [chave(1)]
+    r, pedidos = noite(tres_compras)
+    assert pedidos == [endereco_da_lista(1)] and not r["recusa"] and na_lista(pedir)[0][1].startswith("o portal recusou 3 vezes: ")
 
 
-def test_a_compra_da_lista_volta_quando_o_portal_a_atualiza_e_a_leitura_completa_zera_a_conta(con, pedir, tres_compras, noite):
+def test_o_primeiro_arquivo_recusado_em_tres_rodadas_nao_esconde_os_outros_da_compra(con, pedir, noite, tmp_path):
+    """O caso da conferência de 25/12/2026: com o arquivo 1 recusado, o 2 e o 3 nunca eram pedidos."""
+    for n in (1, 2):
+        compra(con, n)
+    portal = PortalDeDocumentos()
+    portal.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"), arquivo(3, 7, "ETP"))
+    portal.corpo(1, 1, b"", codigo=500)
+    portal.corpo(1, 2, edital(tmp_path, 208, "termo"))
+    portal.corpo(1, 3, edital(tmp_path, None, "etp"))
+    portal.lista(2)
+    r, pedidos = noite(portal)
+    assert r["recusa"] and pedidos == [endereco_da_lista(1), url_arquivo(CNPJ, 2026, 1, 1)]
+    passam_os_dias(con)
+    r, pedidos = noite(portal)
+    assert pedidos == [endereco_da_lista(2), endereco_da_lista(1)] + [url_arquivo(CNPJ, 2026, 1, seq) for seq in (2, 3, 1)]
+    assert not r["recusa"] and list(r["arquivos"]["entraram_na_lista"]) == [f"{chave(1)}#1"]
+    documentos = con.execute("SELECT sequencial_documento, situacao, motivo FROM documento_da_compra WHERE chave_compra = %s ORDER BY 1", (chave(1),)).fetchall()
+    assert [tuple(d) for d in documentos] == [(1, "falhou", "o portal recusou: HTTP 500 ao pedir o arquivo 1 da compra"), (2, "citou", None), (3, "nao_citou", None)]
+    assert na_lista(pedir) == [(f"{chave(1)}#1", "o portal recusou 2 vezes: HTTP 500 ao pedir o arquivo 1 da compra")]
+    passam_os_dias(con)
+    assert noite(portal)[1] == []
+    # 7 dias depois só a lista e o arquivo que falta são pedidos, e o arquivo entregue sai da lista
+    passam_os_dias(con, 7)
+    portal.corpo(1, 1, edital(tmp_path, None, "edital"))
+    assert noite(portal)[1] == [endereco_da_lista(1), url_arquivo(CNPJ, 2026, 1, 1)] and na_lista(pedir) == [] and situacoes(con)[chave(1)] == "citou"
+
+
+def test_a_compra_da_lista_volta_antes_quando_o_portal_a_atualiza_e_a_leitura_boa_tira_a_marca(con, pedir, tres_compras, noite):
     tres_compras.lista(1, codigo=503)
     noite(tres_compras)
+    passam_os_dias(con)
     noite(tres_compras)
-    assert na_fila(pedir) == []
+    assert na_fila(pedir) == [] and len(na_lista(pedir)) == 1
     compra(con, 1, atualizada="2026-12-20T09:00:00")
     tres_compras.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"))
     r, pedidos = noite(tres_compras)
-    assert len(pedidos) == 3 and r["arquivos"]["compras_recusadas"] == []
-    assert situacoes(con)[chave(1)] == "citou" and lista_motivo(con, 1) is None
-    assert pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"]["total"] == 0
+    assert len(pedidos) == 3 and r["arquivos"]["entraram_na_lista"] == {}
+    assert situacoes(con)[chave(1)] == "citou" and lista_motivo(con, 1) is None and na_lista(pedir) == []
 
 
-def test_o_arquivo_recusado_nao_apaga_o_que_a_compra_ja_tinha_e_a_leitura_pela_metade_guarda_a_conta(con, pedir, tres_compras, noite):
+def test_o_arquivo_recusado_nao_apaga_o_que_a_compra_ja_tinha(con, pedir, tres_compras, noite):
     noite(tres_compras)
     compra(con, 1, atualizada="2026-12-20T09:00:00")
     tres_compras.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"), arquivo(5, 7, "ETP"))
     tres_compras.corpo(1, 5, b"", codigo=403)
     assert noite(tres_compras)[0]["recusa"]
-    assert not noite(tres_compras)[0]["recusa"] and lista_motivo(con, 1) == "o portal recusou 2 vezes: HTTP 403 em o arquivo 5 da compra"
+    passam_os_dias(con)
+    assert not noite(tres_compras)[0]["recusa"] and na_lista(pedir) == [(f"{chave(1)}#5", "o portal recusou 2 vezes: HTTP 403 ao pedir o arquivo 5 da compra")]
     documentos = con.execute("SELECT sequencial_documento, situacao FROM documento_da_compra WHERE chave_compra = %s ORDER BY 1", (chave(1),)).fetchall()
-    assert [tuple(d) for d in documentos] == [(1, "citou"), (2, "nao_citou")]
+    assert [tuple(d) for d in documentos] == [(1, "citou"), (2, "nao_citou"), (5, "falhou")]
     assert [c["chave_compra"] for c in pedir("documentos_da_compra.citacoes", {"item": 208})["citacoes"]] == [chave(1)]
-    # o tempo acaba no meio da leitura seguinte: a compra volta logo, porque o portal respondeu, e a conta das recusas fica
-    pedir("documentos_da_compra.gravar", {"chave_compra": chave(1), "atualizada_no_portal_em": "2026-12-20T09:00:00", "arquivos_na_lista": 3,
-                                          "completa": False, "arquivos": []})
-    assert situacoes(con)[chave(1)] == "pendente" and na_fila(pedir) == [chave(1)]
-    assert lista_motivo(con, 1).startswith("o portal recusou 2 vezes: ")
+    # o órgão tira o arquivo da compra: a marca dele sai junto, e a lista não fica com um arquivo que não existe mais
+    compra(con, 1, atualizada="2026-12-21T09:00:00")
+    tres_compras.lista(1, arquivo(1), arquivo(2, 4, "Termo de Referência"))
+    noite(tres_compras)
+    assert na_lista(pedir) == [] and pedir("recusas_do_portal.ler", {"fila": "documentos_da_compra"})["marcas"] == {}
 
 
 @pytest.mark.parametrize("resposta", [(429, b""), (200, b"<!DOCTYPE html><html><script src='https://exemplo/g-recaptcha'></script></html>")])
 def test_a_recusa_que_fala_do_robo_para_sempre_a_rodada_mas_nao_segura_as_seguintes(con, pedir, tres_compras, noite, resposta):
     tres_compras.respostas[endereco_da_lista(1)] = resposta
     assert noite(tres_compras)[0]["recusa"]
+    passam_os_dias(con)
     r, pedidos = noite(tres_compras)
-    assert r["recusa"] and r["arquivos"]["parou_por"] == "recusa" and pedidos[-1] == endereco_da_lista(1)
-    assert pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"]["total"] == 1
+    assert r["recusa"] and r["arquivos"]["parou_por"] == "recusa" and pedidos[-1] == endereco_da_lista(1) and endereco_da_lista(3) in pedidos
+    assert len(na_lista(pedir)) == 1
+    passam_os_dias(con)
     r, pedidos = noite(tres_compras)
     assert not r["recusa"] and pedidos == []
 
 
-def test_duas_compras_recusadas_uma_depois_da_outra_param_a_rodada(con, pedir, tres_compras, noite):
-    # o portal fora do ar recusa todas: a rodada não insiste compra por compra
+def test_o_portal_fora_do_ar_por_tres_noites_nao_tira_nenhuma_compra_da_fila(con, pedir, tres_compras, noite):
+    """O portal recusa todas. A rodada não insiste compra por compra, e quando ele volta todas são lidas."""
+    boas = dict(tres_compras.respostas)
     for n in (1, 2, 3):
         tres_compras.lista(n, codigo=502)
-    assert noite(tres_compras)[1] == [endereco_da_lista(1)]
-    assert noite(tres_compras)[1] == [endereco_da_lista(2)]           # a que nunca foi recusada vem antes, e a primeira recusa dela para a rodada
-    assert noite(tres_compras)[1] == [endereco_da_lista(3)]
+    for n in (1, 2, 3):
+        assert noite(tres_compras)[1] == [endereco_da_lista(n)]          # a que nunca foi recusada vem antes, e a primeira recusa dela para a rodada
+        passam_os_dias(con)
     r, pedidos = noite(tres_compras)
-    assert pedidos == [endereco_da_lista(1), endereco_da_lista(2)] and r["recusa"] and r["arquivos"]["foram_para_a_lista_das_recusadas"] == 2
-    r, pedidos = noite(tres_compras)
-    assert pedidos == [endereco_da_lista(3)] and not r["recusa"]
-    assert pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"]["total"] == 3 and noite(tres_compras)[1] == []
+    assert pedidos == [endereco_da_lista(1), endereco_da_lista(2)] and r["recusa"]      # duas seguidas, e só a primeira conta
+    assert [item for item, _ in na_lista(pedir)] == [chave(1)]
+    tres_compras.respostas = boas
+    passam_os_dias(con, 7)
+    noite(tres_compras)
+    assert situacoes(con) == {chave(1): "citou", chave(2): "nao_citou", chave(3): "sem_arquivo"} and na_lista(pedir) == []
 
 
 def test_o_disparo_a_mao_nao_para_sempre_na_compra_que_o_portal_recusa(con, pedir, noite):
@@ -970,42 +1012,46 @@ def test_o_disparo_a_mao_nao_para_sempre_na_compra_que_o_portal_recusa(con, pedi
     portal.lista(3, arquivo(1))
     r, pedidos = noite(portal, sem_termo_antes_de=ANTES_DE)
     assert r["recusa"] and pedidos == [endereco_da_lista(1)]
+    # a repetição do mesmo dia já lê as outras
     r, pedidos = noite(portal, sem_termo_antes_de=ANTES_DE)
-    assert not r["recusa"] and pedidos == [endereco_da_lista(2), endereco_da_lista(3), endereco_da_lista(1)]
+    assert not r["recusa"] and pedidos == [endereco_da_lista(2), endereco_da_lista(3)]
+    passam_os_dias(con)
+    assert noite(portal, sem_termo_antes_de=ANTES_DE)[1] == [endereco_da_lista(1)] and len(na_lista(pedir)) == 1
     assert noite(portal, sem_termo_antes_de=ANTES_DE)[1] == []
-    assert pedir("documentos_da_compra.contar", {})["recusadas_pelo_portal"]["total"] == 1
     assert len(con.execute("SELECT 1 FROM parte_do_documento_da_compra WHERE chave_compra = %s AND vigente", (chave(1),)).fetchall()) == 1
 
 
-def test_sem_a_conta_no_banco_a_recusa_para_a_rodada_como_antes(con, pedir, tres_compras, noite, capsys):
-    """A função do banco de antes da publicação não conhece a operação."""
-    def banco_antigo(op, argumentos):
-        if op == leitor.OP_ANOTAR_RECUSA:
+@pytest.mark.parametrize("op", ["recusas_do_portal.guardar", "documentos_da_compra.gravar"])
+@pytest.mark.parametrize("no_arquivo", [False, True])
+def test_a_falha_do_banco_nao_esconde_a_recusa(con, pedir, tres_compras, noite, op, no_arquivo):
+    """A rodada para na recusa mesmo quando o banco não guarda nada dela: o robô não pede a compra seguinte."""
+    def banco_que_falha(pedida, argumentos):
+        if pedida == op:
             raise RuntimeError("EventoInvalido: operacao desconhecida")
-        return pedir(op, argumentos)
+        return pedir(pedida, argumentos)
 
-    tres_compras.lista(1, codigo=500)
-    for _ in range(3):
-        r, pedidos = noite(tres_compras, pedir=banco_antigo)
-        assert r["recusa"] and pedidos == [endereco_da_lista(1)] and r["arquivos"]["compras_recusadas"][0]["recusas"] is None
-    assert "a recusa nao foi anotada" in capsys.readouterr().err and situacoes(con) == {}
-
-
-@pytest.mark.parametrize("campos", [{}, {"motivo": ""}, {"motivo": 500}, {"motivo": "x" * 201}, {"motivo": "HTTP 500", "vezes": 2}, {"motivo": "HTTP 500", "chave_compra": chave(99)}])
-def test_a_recusa_so_e_anotada_com_a_compra_e_o_motivo(con, campos):
-    compra(con, 1)
-    with pytest.raises(EventoInvalido):
-        compras_banco.executar(con, "documentos_da_compra.anotar_recusa", {"chave_compra": chave(1), "atualizada_no_portal_em": None, **campos})
-    assert situacoes(con) == {}
+    if no_arquivo:
+        tres_compras.corpo(1, 1, b"", codigo=429)
+    else:
+        tres_compras.lista(1, codigo=429)
+    r, pedidos = noite(tres_compras, pedir=banco_que_falha)
+    assert r["recusa"] and pedidos == [endereco_da_lista(1), url_arquivo(CNPJ, 2026, 1, 1)][:1 + no_arquivo]
 
 
-def test_a_compra_da_carga_recusada_uma_vez_ainda_falta_e_a_da_lista_nao_segura_a_carga(con, pedir):
+def test_a_compra_da_carga_recusada_uma_vez_ainda_falta_e_a_da_lista_nao_segura_a_carga(con, pedir, noite):
     compra(con, 1)
     with db.escrever(con):
         con.execute("UPDATE compra_publicada_do_orgao SET publicada_em = '2025-03-01T10:00:00' WHERE chave_origem = %s", (chave(1),))
+    portal = PortalDeDocumentos()
+    portal.lista(1, codigo=500)
 
-    def recusa():
-        r = pedir("documentos_da_compra.anotar_recusa", {"chave_compra": chave(1), "atualizada_no_portal_em": "2026-12-01T10:00:00", "motivo": "HTTP 500"})
-        return r["recusas"], r["na_lista"], pedir("documentos_da_compra.pendentes", {})["da_carga"]
+    def falta() -> int:
+        return pedir("documentos_da_compra.pendentes", {})["da_carga"]
 
-    assert [recusa(), recusa(), recusa()] == [(1, False, 1), (2, True, 0), (3, True, 0)]
+    noite(portal)
+    passam_os_dias(con)
+    assert falta() == 1                              # a noite seguinte ainda tem o teto da carga
+    noite(portal)
+    assert falta() == 0 and len(na_lista(pedir)) == 1
+    passam_os_dias(con, 7)
+    assert falta() == 1

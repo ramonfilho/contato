@@ -17,6 +17,7 @@ import pytest
 from carga_mapa import pncp
 from contato import compras_leitor, config, db
 from contato.lambdas import compras_banco, compras_leitor as lambda_leitor
+from tests.test_recusas_no_banco import BancoDasMarcas, passam_os_dias
 
 RAIZ = Path(__file__).resolve().parent.parent
 PASTA = RAIZ / "tests" / "fixtures" / "portal_orgao"
@@ -358,13 +359,66 @@ def test_a_leitura_para_na_primeira_recusa_na_pagina_sem_tentar_de_novo(con, ped
     assert prefeitura.urls == [compras_leitor.PAGINA_DO_PLANO] and secretarias(con) == []
 
 
-def test_a_leitura_para_quando_o_endereco_do_pdf_recusa_ou_devolve_pagina_em_vez_de_pdf(con, pedir, plano_de_teste, tmp_path):
+@pytest.mark.parametrize("resposta, erro", [((403, b""), "HTTP 403"), ((200, b"<html>captcha</html>"), "nao um PDF")])
+def test_a_leitura_para_quando_o_endereco_do_pdf_recusa_ou_devolve_pagina_em_vez_de_pdf(con, pedir, plano_de_teste, tmp_path, resposta, erro):
     endereco = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)[0]["endereco"]
-    for resposta, erro in (((403, b""), "HTTP 403"), ((200, b"<html>captcha</html>"), "nao um PDF")):
-        prefeitura = Prefeitura(tmp_path, respostas={endereco: resposta})
-        with pytest.raises(compras_leitor.FonteRecusou, match=erro):
-            compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
-        assert len(prefeitura.urls) == 2 and secretarias(con) == []
+    prefeitura = Prefeitura(tmp_path, respostas={endereco: resposta})
+    with pytest.raises(compras_leitor.FonteRecusou, match=erro):
+        compras_leitor.ler_secretarias(pedir, CLIENTE_DE_TESTE, [plano_de_teste], SEM_LIMITE, buscar=prefeitura, dormir=lambda s: None)
+    assert len(prefeitura.urls) == 2 and secretarias(con) == []
+
+
+PDF_DE_2027 = """<div class="ptrans_titulo_nivel_transparencia sw_lato_black">Plano de Contratações Anual - 2027</div>
+      <a href="https://portal.contagem.mg.gov.br/imgeditor/PCA 2027.pdf"></a>"""
+
+
+@pytest.fixture
+def rotina_dos_pdfs(monkeypatch, tmp_path):
+    """Um dia da rotina com dois planos já lidos (2026 e 2027). Devolve o resultado, os planos cuja secretaria foi gravada e os PDFs pedidos."""
+    monkeypatch.setattr(compras_leitor, "ler_plano", lambda *a, **k: {
+        "completo": True, "pendentes": [], "falharam": [], "planos": [{"id_pca": f"{CNPJ}-0-1/{ano}", "ano": ano, "cnpj": CNPJ} for ano in (2026, 2027)]})
+    marcas = BancoDasMarcas()
+
+    def dia(resposta_de_2026=None, dias: float = 1):
+        marcas.passam_os_dias(dias)
+        de_2026 = compras_leitor.pdfs_publicados(PAGINA_DA_PREFEITURA)[0]["endereco"]
+        prefeitura = Prefeitura(tmp_path, pagina=PAGINA_DA_PREFEITURA + PDF_DE_2027, respostas={de_2026: resposta_de_2026} if resposta_de_2026 else {})
+        gravados = []
+
+        def pedir(op, argumentos):
+            if op.startswith("recusas_do_portal."):
+                return marcas(op, argumentos)
+            gravados.append(argumentos["id_pca"][-4:])
+            return {}
+
+        r = compras_leitor.rodar("plano.rotina", {"modo": "mensal", "hoje": "2026-12-01"}, CLIENTE, pedir, prazo=SEM_LIMITE, buscar_pdf=prefeitura, dormir=lambda s: None)
+        return r, gravados, [2026 if u == de_2026 else 2027 for u in prefeitura.urls[1:]]
+    return dia
+
+
+def test_o_pdf_de_um_ano_recusado_nos_tres_dias_da_rotina_nao_deixa_o_do_outro_sem_leitura(rotina_dos_pdfs):
+    """25/12/2026: a leitura começava sempre pelo ano mais velho, e o PDF recusado dele deixava o do ano novo sem leitura no mês inteiro."""
+    r, gravados, pedidos = rotina_dos_pdfs((403, b""))
+    assert (gravados, pedidos, r["completo"]) == ([], [2026], False) and "HTTP 403" in r["falharam"][0]
+    r, gravados, pedidos = rotina_dos_pdfs((403, b""))
+    assert (gravados, pedidos) == (["2027"], [2027, 2026]) and r["pendentes"] == [f"{CNPJ}-0-1/2026"] and "HTTP 403" in r["falharam"][0]
+    r, gravados, pedidos = rotina_dos_pdfs((403, b""))
+    assert (gravados, pedidos, r["falharam"]) == (["2027"], [2027], []) and r["pendentes"] == [f"{CNPJ}-0-1/2026"]      # descansa, sem alarme
+    r, gravados, pedidos = rotina_dos_pdfs(dias=30)
+    assert (gravados, pedidos, r["completo"]) == (["2027", "2026"], [2027, 2026], True)
+
+
+def test_o_pdf_que_nao_se_le_nao_deixa_o_do_outro_ano_sem_leitura(rotina_dos_pdfs):
+    r, gravados, pedidos = rotina_dos_pdfs((200, b"%PDF-1.4 quebrado"))
+    assert (gravados, pedidos) == (["2027"], [2026, 2027]) and r["falharam"][0].startswith("o PDF do plano 2026: ") and r["completo"] is False
+
+
+def test_a_pagina_no_lugar_do_pdf_para_sempre_mas_o_outro_ano_e_lido_antes(rotina_dos_pdfs):
+    """O HTML no lugar do PDF pode ser a página de verificação, que fala do robô."""
+    assert rotina_dos_pdfs((200, b"<html>captcha</html>"))[1:] == ([], [2026])
+    for _ in range(2):
+        r, gravados, pedidos = rotina_dos_pdfs((200, b"<html>captcha</html>"))
+        assert gravados == ["2027"] and pedidos in ([2027, 2026], [2027])
 
 
 def test_plano_de_um_ano_sem_pdf_na_pagina_e_dito_sem_erro_e_sem_tempo_fica_pendente(con, pedir, plano_de_teste, tmp_path):
@@ -450,6 +504,136 @@ def test_a_leitura_do_plano_comeca_por_quem_nunca_foi_lido_e_a_chamada_seguinte_
     portal.urls.clear()
     segunda = compras_leitor.ler_plano(pedir, cliente(portal), dois, HOJE, SEM_LIMITE, anos=[2026])
     assert segunda["completo"] and f"cnpj={OUTRO_CNPJ}" in portal.urls[0]  # o que ficou para trás vai primeiro
+
+
+class PortalQueFalha(Portal):
+    """O mesmo portal, com a resposta dada para os órgãos escolhidos."""
+
+    def __init__(self, resposta: tuple[int, bytes], *cnpjs: str) -> None:
+        super().__init__()
+        self.resposta, self.cnpjs = resposta, cnpjs
+
+    def __call__(self, url: str) -> tuple[int, bytes]:
+        if any(f"cnpj={c}&" in url for c in self.cnpjs):
+            self.urls.append(url)
+            return self.resposta
+        return super().__call__(url)
+
+    def orgaos(self) -> list[str]:
+        """Os órgãos pedidos, na ordem, uma vez cada."""
+        return list(dict.fromkeys(re.search(r"cnpj=(\d+)", u).group(1) for u in self.urls))
+
+
+def test_o_orgao_que_falha_em_tres_rodadas_nao_deixa_os_outros_sem_leitura(con, pedir):
+    """25/12/2026: quem nunca foi lido vai primeiro, então o órgão que falhava era o primeiro de toda rodada, e nenhum outro era lido."""
+    dois = {**CLIENTE, "cnpjs": [OUTRO_CNPJ, CNPJ]}
+    for _ in range(3):
+        portal = PortalQueFalha((404, b""), OUTRO_CNPJ)
+        r = compras_leitor.ler_plano(pedir, cliente(portal), dois, HOJE, SEM_LIMITE, anos=[2026])
+        assert portal.orgaos()[0] == OUTRO_CNPJ and [p["itens_lidos"] for p in r["planos"]] == [580]
+        assert r["completo"] is False and r["pendentes"] == [f"{OUTRO_CNPJ}/2026"] and len(r["falharam"]) == 1 and "HTTP 404" in r["falharam"][0]
+    assert contar(con, "item_do_plano_anual") == 580
+
+
+SEM_PLANO = "22222222000191"
+
+
+def dia_do_plano(con, pedir, resposta, *recusados: str, cnpjs=(OUTRO_CNPJ, SEM_PLANO, CNPJ), dias: float = 1, **extra) -> tuple[dict, list[str]]:
+    """Um dia da rotina do plano, `dias` depois do anterior. Devolve o resultado e os órgãos e anos pedidos, na ordem."""
+    passam_os_dias(con, dias)
+    portal = PortalQueFalha(resposta, *recusados)
+    r = compras_leitor.ler_plano(pedir, cliente(portal), {**CLIENTE, "cnpjs": list(cnpjs)}, HOJE, SEM_LIMITE, anos=[2026, 2027], **extra)
+    return r, portal.orgaos()
+
+
+def lidos(r: dict) -> list[str]:
+    return list(dict.fromkeys(p["cnpj"] for p in r["planos"]))
+
+
+@pytest.mark.parametrize("codigo", [403, 500])
+def test_o_primeiro_orgao_recusado_nos_tres_dias_da_rotina_nao_deixa_os_outros_sem_leitura(con, pedir, codigo):
+    """A conferência de 25/12/2026: com o 403 no primeiro órgão, cada dia fazia 1 pedido, não lia nenhum e deixava 56 pendentes."""
+    dia = (con, pedir, (codigo, b""), OUTRO_CNPJ)
+    r, orgaos = dia_do_plano(*dia)
+    assert orgaos == [OUTRO_CNPJ] and lidos(r) == [] and len(r["pendentes"]) == 6 and r["falharam"] == [
+        f"{OUTRO_CNPJ}/2026: PNCP pca {OUTRO_CNPJ} 20250101-20251231 pagina 1: HTTP {codigo}"]      # o plano de 2026 pode ter saído em 2025
+    r, orgaos = dia_do_plano(*dia)
+    assert orgaos == [SEM_PLANO, CNPJ, OUTRO_CNPJ] and lidos(r) == [SEM_PLANO, CNPJ] and contar(con, "item_do_plano_anual") == 580
+    assert sorted(r["pendentes"]) == [f"{OUTRO_CNPJ}/{ano}" for ano in (2026, 2027)]
+    r, orgaos = dia_do_plano(*dia)
+    assert orgaos[-1] == OUTRO_CNPJ and lidos(r) == [SEM_PLANO, CNPJ]
+    itens = pedir("recusas_do_portal.lista", {})["itens"]
+    assert [(i["fila"], i["chave_do_item"]) for i in itens] == [("plano_anual", f"{OUTRO_CNPJ}/2026")] and f"HTTP {codigo}" in itens[0]["marca"]
+    # no mês seguinte o portal o entrega, e as marcas saem
+    r, orgaos = dia_do_plano(con, pedir, (204, b""), dias=30)
+    assert r["completo"] and lidos(r)[-1] == OUTRO_CNPJ and pedir("recusas_do_portal.ler", {"fila": "plano_anual"})["marcas"] == {}
+
+
+def test_os_dois_primeiros_orgaos_com_erro_500_nao_deixam_os_outros_sem_leitura_nos_tres_dias(con, pedir):
+    """O outro caso da conferência: o portal fora do ar para dois órgãos parava tudo nos três dias. Cada recusa nova para um dia."""
+    vistos = [dia_do_plano(con, pedir, (500, b""), OUTRO_CNPJ, SEM_PLANO) for _ in range(3)]
+    assert [lidos(r) for r, _ in vistos] == [[], [], [CNPJ]] and vistos[2][1][0] == CNPJ
+    assert contar(con, "item_do_plano_anual") == 580
+
+
+@pytest.mark.parametrize("resposta", [(429, b""), (200, b"<html>verificacao de robo</html>")])
+def test_a_recusa_que_fala_do_robo_para_sempre_o_plano_mas_so_depois_dos_outros_orgaos(con, pedir, resposta):
+    dia = (con, pedir, resposta, OUTRO_CNPJ)
+    assert dia_do_plano(*dia)[1] == [OUTRO_CNPJ]
+    r, orgaos = dia_do_plano(*dia, cnpjs=(OUTRO_CNPJ, CNPJ))
+    assert orgaos == [CNPJ, OUTRO_CNPJ] and lidos(r) == [CNPJ] and len(r["falharam"]) == 1
+    dia_do_plano(*dia, cnpjs=(OUTRO_CNPJ,))
+    r, orgaos = dia_do_plano(*dia, cnpjs=(OUTRO_CNPJ, CNPJ), dias=8)
+    assert orgaos == [CNPJ, OUTRO_CNPJ] and len(r["falharam"]) == 1 and len(r["pendentes"]) == 2      # na lista, e mesmo assim ele para
+
+
+def test_o_portal_que_nem_responde_a_um_orgao_nao_esconde_os_outros(con, pedir):
+    class Mudo(PortalQueFalha):
+        def __call__(self, url):
+            codigo, corpo = super().__call__(url)
+            if codigo == 0:
+                raise TimeoutError("tempo esgotado")
+            return codigo, corpo
+
+    for esperados in ([], [CNPJ], [CNPJ]):
+        portal = Mudo((0, b""), OUTRO_CNPJ)
+        r = compras_leitor.ler_plano(pedir, cliente(portal), {**CLIENTE, "cnpjs": [OUTRO_CNPJ, CNPJ]}, HOJE, SEM_LIMITE, anos=[2026])
+        assert lidos(r) == esperados
+        passam_os_dias(con)
+
+
+def test_o_plano_que_o_banco_nao_aceita_nao_esconde_os_outros_e_dois_seguidos_param(con, pedir):
+    recusa = {CNPJ}
+
+    def banco(op, argumentos):
+        if op == compras_leitor.OP_PLANO and argumentos["plano"]["cnpj_orgao"] in recusa:
+            raise compras_leitor.LeitorFalhou("a funcao do banco do piloto recusou plano_anual.gravar")
+        return pedir(op, argumentos)
+
+    class DoisPlanos(Portal):
+        def __call__(self, url):
+            codigo, corpo = super().__call__(url.replace(OUTRO_CNPJ, CNPJ))
+            return codigo, corpo.replace(CNPJ.encode(), OUTRO_CNPJ.encode()) if OUTRO_CNPJ in url else corpo
+
+    dois = {**CLIENTE, "cnpjs": [CNPJ, OUTRO_CNPJ]}
+    r = compras_leitor.ler_plano(banco, cliente(DoisPlanos()), dois, HOJE, SEM_LIMITE, anos=[2026])
+    assert lidos(r) == [OUTRO_CNPJ] and len(r["falharam"]) == 1 and r["falharam"][0].startswith(f"{CNPJ}/2026: a funcao do banco do piloto recusou")
+    assert pedir("recusas_do_portal.ler", {"fila": "plano_anual"})["marcas"] == {}      # quem recusou foi o banco
+    recusa.add(OUTRO_CNPJ)
+    with pytest.raises(compras_leitor.LeitorFalhou):
+        compras_leitor.ler_plano(banco, cliente(DoisPlanos()), dois, HOJE, SEM_LIMITE, anos=[2026])
+
+
+def test_a_funcao_levanta_o_erro_do_plano_depois_de_ler_os_outros_orgaos(con, pedir, monkeypatch):
+    """A recusa do site da prefeitura vem junto, e não apaga a lista dos órgãos que falharam no portal federal."""
+    portal = PortalQueFalha((404, b""), OUTRO_CNPJ)
+    monkeypatch.setattr(compras_leitor, "pedir_ao_piloto", lambda funcao, api=None: pedir)
+    monkeypatch.setattr(compras_leitor, "com_orgaos_do_banco", lambda cliente_cfg, pedir: {**cliente_cfg, "cnpjs": [OUTRO_CNPJ, CNPJ]})
+    monkeypatch.setattr(pncp, "Cliente", lambda: cliente(portal))
+    monkeypatch.setattr(compras_leitor, "buscar_do_portal_da_prefeitura", lambda url: (403, b""))
+    with pytest.raises(RuntimeError, match=rf"falhou em 3: {OUTRO_CNPJ}/2026: .*HTTP 404 \| {OUTRO_CNPJ}/2027: .* \| o PDF do plano na prefeitura: .*HTTP 403") as erro:
+        lambda_leitor.handler({"op": "plano.rotina", "modo": "mensal", "hoje": "2026-12-01"})
+    assert contar(con, "item_do_plano_anual") == 580 and lambda_leitor._linhas(erro.value.resultado_da_rodada)[0] == 580
 
 
 def test_a_funcao_do_banco_diz_quando_cada_orgao_foi_conferido(con, pedir):
