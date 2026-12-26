@@ -5,6 +5,8 @@ import base64
 from decimal import Decimal
 from urllib.parse import urlencode
 
+import unicodedata
+
 import pytest
 
 from contato import acesso_do_piloto as acesso
@@ -212,8 +214,8 @@ def test_a_tela_mostra_a_busca_real_em_grupos_e_cada_papel_so_ve_o_seu(fonte):
     central, saude = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL), _sessao(fonte, "saude@teste.invalid", CHAVE_SAUDE)
     c = tela.tratar(_pedido("/busca", central, "q=medicamentos"), fonte, SEGREDO, BASE)["body"]
     s = tela.tratar(_pedido("/busca", saude, "q=medicamentos"), fonte, SEGREDO, BASE)["body"]
-    assert "5 resultado(s)" in c and "Plano anual (2)" in c and "Compras publicadas (1)" in c and "Contratos (2)" in c
-    assert "3 resultado(s)" in s and "Contratos (1)" in s
+    assert "5 resultados para" in c and "Plano anual (2)" in c and "Compras publicadas (1)" in c and "Contratos (2)" in c
+    assert "3 resultados para" in s and "Contratos (1)" in s
     assert "Distribuidora Gama" not in s and "sem secretaria de medicamentos" not in s and "Sem secretaria identificada" in c
     assert "Dados de exemplo" not in c and "Dados de exemplo" not in s
     assert 'href="https://portal.invalid/CTRL-SAUDE-1"' in s and 'rel="noopener"' in s
@@ -224,6 +226,58 @@ def test_a_tela_mostra_a_busca_real_em_grupos_e_cada_papel_so_ve_o_seu(fonte):
     # texto com marcação não vira marcação
     xss = tela.tratar(_pedido("/busca", central, "q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"), fonte, SEGREDO, BASE)["body"]
     assert "<script>alert" not in xss
+
+
+def _trinta_canetas(con):
+    for i in range(30):
+        con.execute("INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, objeto, unidade, numero_da_compra, ano_da_compra, publicada_em, lido_em, atualizado_em) "
+                    "VALUES (%s, '1', 'Aquisição de canetas azuis', %s, %s, 2026, '2026-05-05', 'x', 'x')", (f"CANETA-{i:02d}", SAUDE, str(i)))
+
+
+def test_o_tipo_escolhido_anda_por_paginas_sem_repetir_nem_perder_item(con):
+    _trinta_canetas(con)
+    uid = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
+    pede = lambda **mais: compras_banco.executar(con, "busca.buscar", {"usuario_id": uid, "q": "canetas", **mais})  # noqa: E731
+    vistos = []
+    for pagina in (1, 2, 3):
+        r = pede(tipo="compra", pagina=pagina)
+        assert (r["tipo"], r["pagina"], r["por_pagina"]) == ("compra", pagina, 10)
+        vistos += [i["numero"] for g in r["grupos"] for i in g["itens"]]
+        assert {g["tipo"]: g["total"] for g in r["grupos"]} == {g["tipo"]: g["total"] for g in pede()["grupos"]}      # a contagem de cada tipo não muda com a escolha
+    assert len(vistos) == len(set(vistos)) == 30
+    assert pede()["grupos"][1]["itens"] == pede(tipo="compra")["grupos"][1]["itens"]
+    fim = pede(tipo="compra", pagina=99)
+    assert fim["pagina"] == 3 and len(fim["grupos"][1]["itens"]) == 10                  # a página que passa do fim vira a última
+    vazio = pede(tipo="plano", pagina=4)
+    assert vazio["pagina"] == 1 and not any(g["itens"] for g in vazio["grupos"])
+    for ruim in ({"tipo": "tudo"}, {"tipo": "compra", "pagina": 0}, {"tipo": "compra", "pagina": "2"}, {"pagina": 2}, {"tipo": "compra", "pagina": True}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            pede(**ruim)
+
+
+def test_a_tela_da_busca_escolhe_o_tipo_e_numera_as_paginas(con, fonte):
+    _trinta_canetas(con)
+    central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
+    abre = lambda consulta: tela.tratar(_pedido("/busca", central, consulta), fonte, SEGREDO, BASE)["body"]  # noqa: E731
+    tudo = abre("q=canetas")
+    assert "Refine a busca" not in tudo and tudo.count('class="br-card resultado"') == 10
+    assert '<option value="" selected>Tudo (30)</option>' in tudo and '<option value="compra">Compras publicadas (30)</option>' in tudo
+    assert '<option value="contrato" disabled>Contratos (0)</option>' in tudo
+    assert "1 a 10 de 30" in tudo and f'href="{BASE}/busca?q=canetas&amp;tipo=compra&amp;pagina=3" aria-label="Página 3"' in tudo
+    segunda = abre("q=canetas&tipo=compra&pagina=2")
+    assert '<option value="compra" selected>' in segunda and "11 a 20 de 30" in segunda
+    assert 'aria-label="Página 2" aria-current="page"' in segunda and f'href="{BASE}/busca?q=canetas&amp;tipo=compra" aria-label="Página 1"' in segunda
+    assert "Nada encontrado deste tipo." in abre("q=canetas&tipo=contrato")
+    assert '<option value="" selected>' in abre("q=canetas&tipo=outro&pagina=2")            # o endereço mexido à mão abre tudo
+
+
+@pytest.mark.parametrize("certo", ["medicamentos", "Secretaria de Saúde", "educação"])
+def test_a_busca_geral_responde_igual_com_qualquer_caixa_acento_e_espaco(con, certo):
+    uid = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
+    sem = "".join(c for c in unicodedata.normalize("NFD", certo) if not unicodedata.combining(c))
+    respostas = [compras_banco.executar(con, "busca.buscar", {"usuario_id": uid, "q": q})["grupos"]
+                 for q in (certo, certo.upper(), certo.capitalize(), certo.lower(), sem, sem.upper(), "  " + certo.replace(" ", "   ") + " ")]
+    assert any(g["total"] for g in respostas[0]) and all(r == respostas[0] for r in respostas)
 
 
 # ---------------------------------------------------------------------------------------------------------

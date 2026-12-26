@@ -14,6 +14,7 @@ import hashlib
 import html
 import re
 import secrets
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -30,14 +31,14 @@ REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
 SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos."  # a do servidor: os campos voltam vazios
 CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
 EMAIL_REPETIDO = "Já existe um usuário com este e-mail. Nada foi trocado."
-FALTA_A_SECRETARIA = "Usuário de perfil Secretaria precisa de uma secretaria."
+FALTA_A_SECRETARIA = "Usuário de secretaria precisa de uma secretaria."
 AVISO_DO_EMAIL = "Confira o e-mail. Ele precisa do @ e do endereço completo, como nome@contagem.mg.gov.br."
 PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 # O Plano anual saiu do menu e da página inicial em 20/12/2026 (Ramon: "o plano anual não foi uma feature que conversamos nem ser
 # importante?"). O código dele continua inteiro. Para voltar, troque o dicionário abaixo por {"plano-anual": "Plano anual"}: o cartão
 # da página inicial, o item do menu e a rota /plano-anual voltam juntos.
 SISTEMAS_NA_NAVEGACAO: dict[str, str] = {}
-USUARIOS = "usuarios"  # só para o perfil central: cadastrar e listar os usuários da prefeitura
+USUARIOS = "usuarios"  # para o perfil central e para quem ele autorizou a criar os acessos da secretaria (contato/usuarios_na_tela.py)
 CUSTO_IA = "custo-ia"  # só para o usuário com ve_custo (a Bring Data); não vem da cascata  # só entra no menu o que está pronto: nada de "Em breve"
 CORRENTE = ' aria-current="page"'
 SITUACAO_ROTULO = {k: v[0] for k, v in ex.SITUACOES.items()}
@@ -158,7 +159,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
     itens = (f'<li><a href="{_e(base)}/pedido"{CORRENTE if ativo == "pedido" else ""}>{icone("list")}<span>Novo pedido</span></a></li>'
              + f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
              + itens)
-    if central:
+    if central or u.get("cria_acessos") is True:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
     if u.get("ve_custo") is True:
         itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
@@ -471,28 +472,31 @@ def tabela(itens_da_pagina: list, p: dict, base: str, central: bool) -> str:
             f'<ul class="cartoes-celular">{"".join(cartoes)}</ul>')
 
 
-def paginacao(total: int, pagina: int, p: dict, base: str) -> str:
-    por = ex.POR_PAGINA
+def paginas_numeradas(total: int, pagina: int, por: int, alvo: Callable[[int], str], rotulo: str = "Paginação") -> str:
+    """Quantos itens esta página mostra, de quantos, e os números das páginas: a primeira, a última e as duas de cada lado da atual. `alvo` dá o endereço de cada uma."""
     paginas = max(1, -(-total // por))
     de, ate = (pagina - 1) * por + 1, min(total, pagina * por)
-    def alvo(n: int) -> str:
-        return f'{_e(base)}/plano-anual{_e(consulta(p, pagina=n if n > 1 else ""))}'
-    def botao(n: int, rotulo: str, ic: str, desligado: bool) -> str:
+
+    def botao(n: int, nome: str, ic: str, desligado: bool) -> str:
         if desligado:
-            return f'<li><button type="button" class="br-button circle desligado" disabled aria-label="{rotulo}">{icone(ic)}</button></li>'
-        return f'<li><a class="br-button circle" href="{alvo(n)}" aria-label="{rotulo}" data-carrega>{icone(ic)}</a></li>'
+            return f'<li><button type="button" class="br-button circle desligado" disabled aria-label="{nome}">{icone(ic)}</button></li>'
+        return f'<li><a class="br-button circle" href="{_e(alvo(n))}" aria-label="{nome}" data-carrega>{icone(ic)}</a></li>'
     janela = sorted({1, paginas, *range(max(1, pagina - 2), min(paginas, pagina + 2) + 1)})
     numeros, anterior = [], 0
     for n in janela:
         if n - anterior > 1:
             numeros.append('<li class="reticencias" aria-hidden="true">…</li>')
         atual = n == pagina
-        numeros.append(f'<li><a class="page{" active" if atual else ""}" href="{alvo(n)}" aria-label="Página {n}"'
-                       f'{CORRENTE if atual else ""} data-carrega>{n}</a></li>')
+        numeros.append(f'<li><a class="page{" active" if atual else ""}" href="{_e(alvo(n))}" aria-label="Página {n}"'
+                       f'{CORRENTE if atual else ""} data-carrega>{numero_br(n)}</a></li>')
         anterior = n
     return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{numero_br(de)} a {numero_br(ate)} de {numero_br(total)}</p>'
-            f'<nav class="br-pagination" aria-label="Paginação"><ul>{botao(pagina - 1, "Página anterior", "back", pagina <= 1)}'
+            f'<nav class="br-pagination" aria-label="{_e(rotulo)}"><ul>{botao(pagina - 1, "Página anterior", "back", pagina <= 1)}'
             f'{"".join(numeros)}{botao(pagina + 1, "Próxima página", "chevron", pagina >= paginas)}</ul></nav></div>')
+
+
+def paginacao(total: int, pagina: int, p: dict, base: str) -> str:
+    return paginas_numeradas(total, pagina, ex.POR_PAGINA, lambda n: f"{base}/plano-anual{consulta(p, pagina=n if n > 1 else '')}")
 
 
 def esqueleto() -> str:
@@ -561,53 +565,6 @@ def detalhe(*, base: str, cascata: dict, item, voltar: str) -> str:
                                       ("Plano anual", f"{base}/plano-anual{voltar}"), (item.objeto, None)])
 
 
-def _linha_do_resultado(i: dict) -> str:
-    """Um resultado da busca: título (com link para a fonte quando há), e embaixo secretaria, valor, número e fornecedor."""
-    titulo = (f'<a class="titulo" href="{_e(i["link"])}" rel="noopener" target="_blank">{_e(i["titulo"])}{icone("external", "ic mini")}</a>'
-              if i.get("link") else f'<span class="titulo">{_e(i["titulo"])}</span>')
-    partes = [i["secretaria"] or "Sem secretaria identificada"]
-    if i.get("valor") is not None:
-        partes.append(reais(Decimal(str(i["valor"]))))
-    if i.get("numero"):
-        partes.append(("Compra " if i["tipo"] in ("compra", "documento") else "Contrato " if i["tipo"] == "contrato" else "Plano ") + str(i["numero"]))
-    if i.get("fornecedor"):
-        partes.append("Fornecedor: " + i["fornecedor"])
-    extra = " · ".join(x for x in (i.get("modalidade"), i.get("situacao"), ("achou em: " + i["campo"]) if i.get("campo") else None,
-                                   "parecido com o que você digitou" if i.get("acerto") == "aproximado" else None) if x)
-    mais = ""
-    if i.get("compra"):   # resultado do texto de um documento: a compra e o trecho, com a palavra em destaque
-        mais += f'<p>Compra: {_e(i["compra"])}</p>'
-    if i.get("trecho"):
-        t, d = i["trecho"], i.get("destaque")
-        corpo = f'{_e(t[:d[0]])}<mark>{_e(t[d[0]:d[1]])}</mark>{_e(t[d[1]:])}' if d else _e(t)
-        mais += f'<p class="trecho">{corpo}</p>'
-    return (f'<li class="br-card resultado">{titulo}<p>{_e(" · ".join(partes))}</p>'
-            + (f'<p>{_e(extra)}</p>' if extra else "") + mais + '</li>')
-
-
-def pagina_de_busca(*, base: str, cascata: dict, q: str, resultado: dict | None, limite: int, curto: bool = False) -> str:
-    """A busca geral: o que bate com o texto no plano anual, nas compras, nos contratos e nos documentos das compras, em grupos, só do que a pessoa pode ver."""
-    if curto:
-        area = estado_vazio("Digite ao menos 2 letras.", "A busca olha o objeto, a secretaria, o fornecedor, o número da compra e o texto dos editais.")
-    elif resultado is None:
-        area = estado_vazio("Digite o que procura.", "A busca olha o objeto, a secretaria, o fornecedor, o número da compra e o texto dos editais de tudo que você pode ver.")
-    elif not any(g["total"] for g in resultado["grupos"]):
-        area = estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.")
-    else:
-        total = sum(g["total"] for g in resultado["grupos"])
-        area = f'<p class="sub" aria-live="polite">{numero_br(total)} resultado(s) para “{_e(q)}”.</p>'
-        for g in resultado["grupos"]:
-            if not g["total"]:
-                continue
-            mais = (f'<p class="sub">Mostrando os {limite} primeiros de {numero_br(g["total"])}. Refine a busca para ver o resto.</p>'
-                    if g["total"] > len(g["itens"]) else "")
-            area += (f'<section aria-labelledby="g-{_e(g["tipo"])}"><h2 id="g-{_e(g["tipo"])}">{_e(g["rotulo"])} ({numero_br(g["total"])})</h2>'
-                     f'<ul class="resultados">{"".join(_linha_do_resultado(i) for i in g["itens"])}</ul>{mais}</section>')
-    corpo = f'<h1>Busca</h1>\n{area}'
-    return pagina_com_casca("Busca", corpo, base=base, cascata=cascata, busca=q,
-                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Busca", None)])
-
-
 def dolares(valor: Decimal, casas: int = 2) -> str:
     inteiro, _, resto = f"{valor:,.{casas}f}".partition(".")
     return f"US$ {inteiro.replace(',', '.')},{resto}" if casas else f"US$ {inteiro.replace(',', '.')}"
@@ -665,51 +622,6 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
              f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
     return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
-
-
-PERFIL_ROTULO = {"central": "Central de compras", "secretaria": "Secretaria"}
-
-
-def pagina_usuarios(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", criado: bool = False,
-                    token: str = "") -> str:
-    """Os usuários da prefeitura e o formulário de cadastro (só o perfil central). A senha nunca volta para o formulário nem para a lista."""
-    v = valores or {}
-    aviso = ""
-    if erro:
-        aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
-                 f'<span class="message-title">{_e(erro)}</span></div></div>')
-    elif criado:
-        aviso = (f'<div class="br-message success" role="status"><div class="icon">{icone("check")}</div><div class="content">'
-                 '<span class="message-title">Usuário cadastrado. Ele já pode entrar com a senha inicial que você digitou.</span></div></div>')
-    perfis = [(k, r) for k, r in PERFIL_ROTULO.items()]
-    secretarias = [("", "Escolha a secretaria")] + [(s["slug"], s["nome"]) for s in cascata["secretarias"]]
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off">'
-            f'<input type="hidden" name="token" value="{_e(token)}">'
-            f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
-            f'value="{_e(v.get("nome", ""))}" required></div>'
-            f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
-            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}" required></div>'
-            + _campo_select("u-papel", "papel", "Perfil", perfis, v.get("papel", "secretaria"))
-            + _campo_select("u-secretaria", "secretaria", "Secretaria (só para o perfil Secretaria)", secretarias, v.get("secretaria", ""),
-                            atributos=f' data-exigida-por="secretaria" data-erro="{_e(FALTA_A_SECRETARIA)}"')
-            + '<div class="br-input"><label for="u-senha">Senha inicial (mínimo 10 caracteres)</label>'
-              '<input id="u-senha" name="senha" type="password" autocomplete="new-password" minlength="10" required></div>'
-              '<div class="br-input"><label for="u-senha2">Repita a senha inicial</label>'
-              '<input id="u-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" '
-              f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}" required></div>'
-              '<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
-    linhas = "".join(
-        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIL_ROTULO.get(u["papel"], u["papel"]))}</td>'
-        f'<td>{_e(u["secretaria"] or "Todas")}</td></tr>' for u in usuarios)
-    tabela = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Usuários da prefeitura">'
-              '<table><caption>Usuários da prefeitura</caption><thead><tr><th scope="col">Nome</th><th scope="col">E-mail</th>'
-              f'<th scope="col">Perfil</th><th scope="col">Secretaria</th></tr></thead><tbody>{linhas}</tbody></table></div></div>')
-    corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(cascata["prefeitura"]["nome"])}. '
-             'O usuário de secretaria vê só a secretaria dele, e o de perfil Central de compras vê todas.</p>\n'
-             f'{aviso}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
-             f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Cadastrados ({numero_br(len(usuarios))})</h2></div>{tabela}</section>')
-    return pagina_com_casca("Usuários", corpo, base=base, cascata=cascata, ativo=USUARIOS,
-                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Usuários", None)])
 
 
 TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}

@@ -23,6 +23,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    ou {"entrou": false, "motivo": "recusada" ou "bloqueada"}. cascata recebe usuario_id e devolve a prefeitura, o setor, os
    sistemas e as secretarias que esse usuário alcança. processos recebe usuario_id e sistema (o slug) e devolve os processos
    do sistema que a regra de acesso por linha deixa esse usuário ver. As leituras trocam para o papel compras_acesso.
+6.1- os usuários (contato/acesso_do_piloto.py). acesso.usuarios lista, acesso.criar_usuario cria e, desde 26/12/2026 (migração 0054), acesso.mudar_usuario recebe
+   usuario_id, alvo_id e uma mudança só: cria_acessos (o poder de criar os acessos da secretaria, que só o central dá e tira), bloqueado ou senha. Quem tem o poder só
+   alcança usuário comum da própria secretaria, e fora disso a resposta é {"mudou": false, "motivo": "negado"}.
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
@@ -47,7 +50,7 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 9- a da leitura do portal (terceiro pacote, 18/12/2026), que a função dos leitores (carga-mapa-compras-leitor, fora da
    rede privada e sem banco) chama: plano_anual.gravar recebe {"plano": {...}} e grava um plano lido com o histórico do que mudou
    (contato/banco_do_piloto.py, gravar_plano).
-9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q, e devolve o que bate com o texto no plano anual, nas compras
+9.1- busca.buscar (item 12 do cartão do sistema 1): recebe usuario_id e q e, desde 26/12/2026, tipo (plano, compra, contrato ou documento) e pagina, e devolve o que bate com o texto no plano anual, nas compras
    publicadas e nos contratos, só do que a regra de acesso deixa esse usuário ver (contato/busca_do_piloto.py). Só leitura.
 9.2- normas.gravar e normas.buscar (item 0.1.6, texto das normas por artigo, migração 0016, contato/normas_por_artigo.py).
    normas.gravar recebe linhas (até 200 por chamada, cada uma no formato de normas_por_artigo.jsonl: norma, numero, ano, artigo, texto,
@@ -245,7 +248,7 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -951,6 +954,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return retorno
         except acesso_do_piloto.ContaBloqueada:
             return {"entrou": False, "motivo": "bloqueada"}
+        except acesso_do_piloto.AcessoBloqueado:
+            return {"entrou": False, "motivo": "acesso_bloqueado"}
         except acesso_do_piloto.AcessoNegado:
             return {"entrou": False, "motivo": "recusada"}
     if op == "acesso.cascata":
@@ -969,12 +974,12 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         except acesso_do_piloto.AcessoNegado:
             return {"listou": False, "motivo": "negado"}
     if op == "acesso.criar_usuario":
-        if set(argumentos) != {"usuario_id", "email", "nome", "papel", "secretaria", "senha"}:
-            raise EventoInvalido("acesso.criar_usuario recebe so usuario_id, email, nome, papel, secretaria e senha")
+        if set(argumentos) - {"cria_acessos"} != {"usuario_id", "email", "nome", "papel", "secretaria", "senha"}:
+            raise EventoInvalido("acesso.criar_usuario recebe usuario_id, email, nome, papel, secretaria, senha e, se quiser, cria_acessos")
         try:
             novo = acesso_do_piloto.cadastrar_usuario(
                 con, argumentos["usuario_id"], email=argumentos["email"], nome=argumentos["nome"], papel=argumentos["papel"],
-                senha_clara=argumentos["senha"], secretaria=argumentos["secretaria"] or None)
+                senha_clara=argumentos["senha"], secretaria=argumentos["secretaria"] or None, cria_acessos=argumentos.get("cria_acessos", False))
             return {"criado": True, "id": novo}
         except acesso_do_piloto.AcessoNegado:
             return {"criado": False, "motivo": "negado"}
@@ -982,11 +987,22 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"criado": False, "motivo": "email_repetido"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"criado": False, "motivo": "invalido", "texto": str(erro)}
-    if op == "busca.buscar":
-        if set(argumentos) != {"usuario_id", "q"}:
-            raise EventoInvalido("busca.buscar recebe so usuario_id e q")
+    if op == "acesso.mudar_usuario":
+        mudancas = {"cria_acessos": "cria_acessos", "bloqueado": "bloqueado", "senha": "senha_clara"}
+        if len(argumentos) != 3 or not {"usuario_id", "alvo_id"} <= set(argumentos) <= {"usuario_id", "alvo_id", *mudancas}:
+            raise EventoInvalido("acesso.mudar_usuario recebe usuario_id, alvo_id e uma mudanca: cria_acessos, bloqueado ou senha")
         try:
-            return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"])
+            acesso_do_piloto.mudar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], **{mudancas[k]: v for k, v in argumentos.items() if k in mudancas})
+            return {"mudou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "busca.buscar":
+        if not {"usuario_id", "q"} <= set(argumentos) <= {"usuario_id", "q", "tipo", "pagina"}:
+            raise EventoInvalido("busca.buscar recebe usuario_id e q e, se quiser, tipo e pagina")
+        try:
+            return busca_do_piloto.buscar(con, argumentos["usuario_id"], argumentos["q"], tipo=argumentos.get("tipo"), pagina=argumentos.get("pagina", 1))
         except busca_do_piloto.TermoInvalido as erro:
             raise EventoInvalido(str(erro)) from None
     if op == "normas.gravar":

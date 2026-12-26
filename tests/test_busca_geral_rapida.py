@@ -84,7 +84,7 @@ def con(novo_banco_url):
 
 
 def _buscar(con, termo, email="central@teste.invalid"):
-    return busca.buscar(con, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"], termo)
+    return busca.buscar(con, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"], termo, limite=25)
 
 
 def _total(resposta, tipo):

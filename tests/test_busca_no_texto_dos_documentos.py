@@ -434,11 +434,11 @@ def test_real_numero_42_de_2026_traz_as_exatas_no_topo(con_real):
 # A tela mostra a compra, o documento e o trecho com a palavra em destaque
 
 def test_a_tela_mostra_o_documento_a_compra_o_trecho_marcado_e_o_campo_do_resultado_parcial():
-    from contato import tela_visual
+    from contato import busca_na_tela
     doc = {"tipo": "documento", "titulo": "Edital 7.pdf", "compra": "Compra de <b>luvas</b>", "secretaria": SAUDE, "valor": None, "numero": "7/2026",
            "trecho": "… entrega das luvas cirúrgicas em até 10 dias …", "destaque": [14, 19], "acerto": "exato", "link": "https://portal.invalid/x"}
-    html = tela_visual._linha_do_resultado(doc)
+    html = busca_na_tela._linha_do_resultado(doc)
     assert "<mark>luvas</mark>" in html and "Edital 7.pdf" in html and "Compra 7/2026" in html and "Compra: Compra de &lt;b&gt;luvas&lt;/b&gt;" in html
     parcial = {"tipo": "compra", "titulo": "Obras", "secretaria": SAUDE, "valor": None, "numero": "019/2026", "acerto": "parcial", "campo": "processo"}
-    assert "achou em: processo" in tela_visual._linha_do_resultado(parcial)
-    assert "parecido com o que você digitou" in tela_visual._linha_do_resultado({**parcial, "acerto": "aproximado", "campo": None})
+    assert "achou em: processo" in busca_na_tela._linha_do_resultado(parcial)
+    assert "parecido com o que você digitou" in busca_na_tela._linha_do_resultado({**parcial, "acerto": "aproximado", "campo": None})

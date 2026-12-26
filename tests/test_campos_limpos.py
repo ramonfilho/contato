@@ -96,6 +96,8 @@ class Visita:
 
         def chamar(op, argumentos, leitura_s=None):
             self.chamadas.append((op, argumentos))
+            if op == "acesso.mudar_usuario":
+                return {"mudou": True}      # bloquear ou trocar a senha de verdade poria para fora a próxima pessoa do percurso
             return compras_banco.executar(con, op, argumentos)
 
         def invocar(funcao, evento, **k):

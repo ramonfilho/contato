@@ -125,7 +125,7 @@ def listar(con: db.Conexao, usuario_id: int, q: Any = None, ordem: Any = None, p
     if por_cnpj:
         contratos = con.execute(
             "SELECT k.fornecedor_cnpj, k.fonte, k.chave_origem, k.objeto, k.secretaria, k.valor, k.assinada_em, k.vigencia_fim, "
-            "k.fim_da_vigencia_corrigido, k.situacao, k.cancelada, k.rescindido, k.aditivos, "
+            "k.fim_da_vigencia_corrigido, k.situacao, k.cancelada, k.rescindido, k.rescindido_em, k.aditivos, "
             "(SELECT string_agg(c.link, ' | ' ORDER BY c.fonte, c.chave_origem) FROM copia_do_contrato_do_cliente c "
             " WHERE c.contrato_fonte = k.fonte AND c.contrato_chave = k.chave_origem AND c.link IS NOT NULL) AS links "
             f"FROM contrato_do_cliente k WHERE {_BASE} AND k.fornecedor_cnpj = ANY(%(cnpjs)s::text[]) "
@@ -137,7 +137,7 @@ def listar(con: db.Conexao, usuario_id: int, q: Any = None, ordem: Any = None, p
                 "secretaria": busca_do_piloto._nome_no_cadastro(" ".join((c["secretaria"] or "").split()) or None, secretarias),
                 "valor": c["valor"], "assinado_em": c["assinada_em"],
                 "vigencia_fim": c["fim_da_vigencia_corrigido"] or c["vigencia_fim"], "situacao": c["situacao"],
-                "cancelada": bool(c["cancelada"]), "rescindido": bool(c["rescindido"]), "aditivos": c["aditivos"],
+                "cancelada": bool(c["cancelada"]), "rescindido": bool(c["rescindido"]), "rescindido_em": c["rescindido_em"], "aditivos": c["aditivos"],
                 "link": _primeiro_link(c["links"])})
     return {"atualizado_em": compras_contratos.ultima_copia(con), "resumo": resumo, "total": total, "pagina": pagina, "paginas": paginas, "empresas": empresas}
 
