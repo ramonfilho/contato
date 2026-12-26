@@ -66,6 +66,7 @@ passa a dizer se a compra tem o documento.
 from __future__ import annotations
 
 import functools
+import hashlib
 import http.client
 import json
 import os
@@ -80,6 +81,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import deposito_de_um_dia, nuvem
+from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras
 from contato.porta_do_cpf import corta_sem_cpf
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
@@ -712,6 +714,33 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     return fecha("encontradas", compras=compras, reserva=reserva)
 
 
+@functools.cache
+def _codigo_no_ar() -> str:
+    """O resumo de todo programa desta função. A resposta guardada por outra versão não vale: a busca que mudou tem de aparecer na prova do mesmo dia."""
+    pasta = Path(__file__).resolve().parent
+    return chave_da_resposta(*(hashlib.sha256(a.read_bytes()).hexdigest() for a in sorted((*pasta.glob("*.py"), ARQUIVO_DA_REGRA))))
+
+
+def sugerir_ou_repetir(evento: dict[str, Any], documento: Any, deposito: Any) -> dict[str, Any]:
+    """As compras de outros órgãos que as mesmas palavras já deram, com o mesmo documento, a mesma forma, o mesmo índice do dia e o mesmo código, ou uma busca nova. Os nomes que
+    a página manda não contam, porque o modelo diz outros a cada vez. Só o que achou, ou o "nenhuma", fica guardado: a falha é tentada de novo."""
+    objeto, nome = evento.get("objeto"), None
+    if deposito is not None and isinstance(objeto, str) and evento.get("prova", False) is False:
+        try:
+            indice = _indice_do_arquivo().pasta if PROCURA_PADRAO is procura_no_arquivo else time.strftime("%Y-%m-%d")
+            nome = chave_da_resposta(_codigo_no_ar(), indice, mesmas_palavras(objeto), documento, evento.get("forma"))
+        except Exception as erro:  # noqa: BLE001 - sem o índice, a busca de verdade diz o motivo
+            print(para_o_log(f"[edital-de-fora] resposta guardada: {type(erro).__name__}"), file=sys.stderr, flush=True)
+    guardada = deposito.resposta(nome) if nome else None
+    if guardada is not None:
+        return {**guardada, "custo_do_modelo_usd": 0.0, "de_onde": "resposta_guardada"}
+    resultado = sugerir(objeto, evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"),
+                        ja_vistos=deposito.vistos if deposito is not None else None)
+    if nome and resultado["situacao"] in ("encontradas", "nenhuma"):
+        deposito.guardar_resposta(nome, resposta_sem_cpf(resultado))
+    return resultado
+
+
 def _endereco(chave: Any, documento: str) -> str:
     from contato.documentos_da_compra_leitor import URL_COMPRA
     achou = CHAVE.match(chave) if isinstance(chave, str) else None
@@ -907,8 +936,7 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
         documento = evento.get("documento", EDITAL)
         if op == OP_SUGERIR:
             deposito = _deposito()
-            resultado = sugerir(evento.get("objeto"), evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"),
-                                ja_vistos=deposito.vistos if deposito is not None else None)
+            resultado = sugerir_ou_repetir(evento, documento, deposito)
             chaves = [c["chave"] for c in resultado["compras"]]
         elif op == OP_TEXTO:
             chaves = [evento.get("chave")]

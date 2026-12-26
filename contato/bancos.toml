@@ -520,6 +520,16 @@ tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "resposta_guardada_do_modelo"
+para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/respostas_guardadas.py"]
+por_que_nova = "Nenhuma tabela guardava a resposta do modelo por pergunta: chamada_de_ia guarda o custo, sem a resposta, e a escolha da compra parecida é da pessoa, por processo."
+tabelas_conferidas = ["compras-piloto.chamada_de_ia", "compras-piloto.escolha_da_compra_parecida", "compras-piloto.identidade_do_banco_e_ponto_de_parada_de_cada_fonte"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "trava_do_leitor"
 para_que = "A trava que deixa rodar uma rodada do leitor por vez."
 grava = ["sisc"]

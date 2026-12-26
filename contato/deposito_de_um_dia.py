@@ -16,6 +16,7 @@ O que acontece:
 - anotar_falha, que_falharam e robo_recusado (25/12/2026): a compra que o sistema acabou de tentar abrir e não conseguiu, por VALIDADE_DA_FALHA_S. A página
   pede o preparo de novo a cada poucos segundos, e sem isto a compra que falha passava na frente das outras em toda volta. A recusa que fala do robô (pedidos
   demais ou página de verificação) vale para todas as compras.
+- resposta e guardar_resposta (26/12/2026): as compras que a busca em outros órgãos deu a um pedido, por 1 dia, para as mesmas palavras darem as mesmas compras.
 - pegar_a_vez e soltar_a_vez: uma preparação por vez na conta inteira. A vez é um arquivo que só nasce se não existir, e a que ficou para
   trás por queda vence em VALIDADE_DA_VEZ_S. Quem não a consegue deixa um recado, e quem está com ela pergunta por outra_espera antes de abrir as de reserva.
 """
@@ -36,6 +37,7 @@ RECADO = PASTA + "espera.json"
 VALIDADE_DO_RECADO_S = 15              # a página que espera pede de novo a cada 6 a 8 s, e o recado se renova
 VALIDADE_S = 24 * 3600
 FALHAS = PASTA + "falhas/"
+RESPOSTAS = PASTA + "respostas/"
 DO_ROBO = FALHAS + "do_robo.json"
 VALIDADE_DA_FALHA_S = 120              # a página pergunta por até 150 s: nesse tempo o que falhou é pedido de novo uma vez, no máximo
 VISTOS = "editais_vistos/"
@@ -87,6 +89,21 @@ class Deposito:
         except Exception as erro:  # noqa: BLE001 - o texto já está na mão de quem chama
             _aviso("nao guardei", erro)
             return False
+
+    def resposta(self, nome: str) -> dict[str, Any] | None:
+        try:
+            objeto = self._s3.get_object(Bucket=self._balde, Key=f"{RESPOSTAS}{nome}.json")
+            return json.loads(objeto["Body"].read()) if self._idade_s(objeto) < VALIDADE_S else None
+        except Exception as erro:  # noqa: BLE001 - sem a guardada, a busca corre
+            if _codigo(erro) not in ("NoSuchKey", "404"):
+                _aviso("nao li a resposta guardada", erro)
+            return None
+
+    def guardar_resposta(self, nome: str, resposta: dict[str, Any]) -> None:
+        try:
+            self._s3.put_object(Bucket=self._balde, Key=f"{RESPOSTAS}{nome}.json", ContentType="application/json", Body=json.dumps(resposta, ensure_ascii=False).encode("utf-8"))
+        except Exception as erro:  # noqa: BLE001 - a resposta já está na mão de quem chama
+            _aviso("nao guardei a resposta", erro)
 
     def _visto(self, chave: str, documento: str, serve: Callable[[str, str | None], bool]) -> bool | None:
         try:

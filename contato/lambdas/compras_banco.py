@@ -235,6 +235,7 @@ from contato import (
     pagamentos_do_municipio,
     partes_no_banco,
     recusas_no_banco,
+    respostas_guardadas,
     processo_da_compra,
     secretaria_do_plano,
     toque,
@@ -263,6 +264,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
+OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -762,7 +764,7 @@ def partes_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campos opcionais)
     "compras_para_escolher.pedido": ({"usuario_id", "processo_id"}, {"tipo", "forma"}),
     "compras_para_escolher.preparar": ({"usuario_id", "objeto"}, set()),
-    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao"}),
+    "compras_para_escolher.candidatas": ({"usuario_id", "tipo", "objeto"}, {"vetor_do_pedido", "secretaria", "forma", "preparo", "com_o_cartao", "pergunta"}),
     "compras_para_escolher.cartoes": ({"usuario_id", "tipo", "candidatas"}, {"secretaria"}),
     "compras_para_escolher.escolher": ({"usuario_id", "processo_id", "tipo", "origem", "mostradas", "texto_buscado"},
                                        {"chave_compra", "linhas", "objeto", "orgao", "sugerida", "so_o_documento"}),
@@ -1138,6 +1140,14 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return base_de_leitura_buscar(con, argumentos)
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
+    if op.startswith("respostas_guardadas."):
+        campo = "chaves" if op.endswith(".ler") else "respostas"
+        if set(argumentos) != {campo}:
+            raise EventoInvalido(f"{op} recebe so {campo}")
+        try:
+            return {"respostas": respostas_guardadas.ler(con, argumentos["chaves"])} if campo == "chaves" else respostas_guardadas.guardar(con, argumentos["respostas"])
+        except respostas_guardadas.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
     if op.startswith("vetor_de_sentido."):
         return vetor_de_sentido_executar(con, op, argumentos)
     if op == "processo.listar":

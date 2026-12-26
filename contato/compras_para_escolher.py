@@ -36,9 +36,10 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, parte_que_vale, plano_pdf
+from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
+from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras
 from contato.partes_do_documento_da_compra import EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA
 from contato.porta_do_cpf import corta_sem_cpf
 
@@ -218,11 +219,12 @@ def _preparo(preparo: Any) -> dict[str, Any] | None:
 
 def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, vetor_do_pedido: str | None = None,
                secretaria: str | None = None, forma: str | None = None, preparo: dict[str, Any] | None = None, com_o_cartao: bool = True,
-               guardada: ComprasNaMemoria | None = None) -> dict[str, Any]:
+               guardada: ComprasNaMemoria | None = None, pergunta: str | None = None) -> dict[str, Any]:
     """As candidatas do juiz, na ordem da busca, com os dados do cartão e da compra aberta. `forma` é a da compra nova: as que não servem
     para ela saem antes de a lista ser montada. `secretaria` é o slug de quem pede: cada compra
     volta com o nome da secretaria dela pelo cadastro (ou a unidade, como o portal escreveu, ou
-    SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183). Sem `com_o_cartao` volta só o que o modelo lê."""
+    SECRETARIA_NAO_INFORMADA quando ele não a diz) e se é a mesma (Decisões 145 e 183). Sem `com_o_cartao` volta só o que o modelo lê.
+    Com `pergunta`, o resumo da pergunta que a tela vai fazer, volta também a "chave_da_resposta" desta lista e a "resposta_guardada" que o modelo já deu a ela, ou None."""
     _tipo(tipo)
     _forma(forma)
     objeto = _texto("objeto", objeto, *TAMANHO_DO_TEXTO)
@@ -231,7 +233,11 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
     usuario = _quem_pede(con, usuario_id)
     lista = base_de_leitura.candidatas_de_contagem(con, objeto, vetor_do_pedido, quantas=CANDIDATAS_DA_PAGINA, guardada=guardada, preparo=_preparo(preparo),
                                                    serve=lambda modalidade: formas_do_documento.serve(tipo, forma, modalidade))
-    return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista}
+    resposta: dict[str, Any] = {}
+    if pergunta is not None:
+        chave = chave_da_resposta("escolha", _texto("pergunta", pergunta, 1, 100), mesmas_palavras(objeto), [[c["chave_compra"], c["objeto"]] for c in lista])
+        resposta = {"chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
+    return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
 
 def cartoes(con: db.Conexao, usuario_id: int, *, tipo: str, candidatas: Any, secretaria: str | None = None) -> dict[str, Any]:

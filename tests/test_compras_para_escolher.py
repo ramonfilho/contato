@@ -734,7 +734,7 @@ def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(com
     outras = [k for k in _mostradas(corpo) if k != leite]
     assert _etiquetas_de_contagem(corpo) == {leite: (["igual"], "igual"), **{k: ([], None) for k in outras}} and len(outras) == 2
     site.relacoes = {outras[0]: "parecida", outras[1]: "nenhuma"}
-    com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("a pergunta não vai ao banco"))
+    com_banco, site.fonte = site.fonte, tela.Fonte(lambda op, *a, **k: {"respostas": {}} if op == "respostas_guardadas.ler" else pytest.fail(f"{op} não vai ao banco"))
     r = pergunta(corpo)
     assert (r["statusCode"], json.loads(r["body"]), r["headers"]["content-type"]) == (200, site.relacoes, "application/json")
     ((objeto, perguntadas),) = site.perguntadas

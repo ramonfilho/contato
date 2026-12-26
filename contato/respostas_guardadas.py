@@ -1,0 +1,53 @@
+"""As respostas do modelo da tela Compras parecidas que valem para as próximas vezes (26/12/2026, migração 0055).
+
+Para que serve: o modelo muda de resposta de uma vez para a outra com a mesma pergunta. Guardada, a primeira vale para todos por VALE_POR_DIAS.
+O que consome: a tabela resposta_guardada_do_modelo. Quem usa: compras_para_escolher.candidatas, que já devolve a resposta junto da lista, e a tela, pelas operações
+respostas_guardadas.ler e respostas_guardadas.guardar. Como se prova: tests/test_mesmas_palavras.py.
+
+O nome de cada resposta (contato/mesmas_palavras.py, chave_da_resposta) junta o modelo, a pergunta, as palavras do pedido e as compras que o modelo leu. Por isso a compra que
+entra ou sai da lista, ou a pergunta que muda numa versão nova, dá outra chave, e a resposta velha nunca serve para outra lista. A resposta tem só chaves de compra e a palavra que o
+modelo disse, sem o texto do pedido. O usuário da função não apaga linha, e a resposta vencida é trocada quando a mesma pergunta volta.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from contato import db
+
+VALE_POR_DIAS = 30
+MAXIMO_POR_VEZ = 20
+TAMANHO_MAXIMO = 4000
+CHAVE = re.compile(r"[0-9a-f]{64}")
+
+
+class EntradaInvalida(ValueError):
+    """As chaves ou as respostas não seguem o formato."""
+
+
+def _chaves(chaves: Any) -> list[str]:
+    if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ or not all(isinstance(c, str) and CHAVE.fullmatch(c) for c in chaves):
+        raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {MAXIMO_POR_VEZ} resumos")
+    return chaves
+
+
+def ler(con: db.Conexao, chaves: Any) -> dict[str, dict]:
+    """{chave: resposta} das que estão guardadas e ainda valem."""
+    return {l["chave"]: l["resposta"] for l in con.execute(
+        "SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > now() - make_interval(days => %s)",
+        (_chaves(chaves), VALE_POR_DIAS)).fetchall()}
+
+
+def guardar(con: db.Conexao, respostas: Any) -> dict[str, int]:
+    """Guarda as que ainda não existem. A que já está guardada e vale fica como está: quem chegou primeiro responde por todos."""
+    if not isinstance(respostas, dict) or not all(isinstance(r, dict) and len(json.dumps(r)) <= TAMANHO_MAXIMO for r in respostas.values()):
+        raise EntradaInvalida("respostas tem de ser {chave: resposta}")
+    _chaves(list(respostas))
+    guardadas = 0
+    with con.transaction():
+        for chave, resposta in sorted(respostas.items()):
+            guardadas += con.execute(
+                "INSERT INTO resposta_guardada_do_modelo (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() "
+                "WHERE resposta_guardada_do_modelo.guardada_em <= now() - make_interval(days => %s)", (chave, json.dumps(resposta), VALE_POR_DIAS)).rowcount
+    return {"guardadas": guardadas}

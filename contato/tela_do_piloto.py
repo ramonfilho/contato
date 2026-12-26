@@ -135,8 +135,10 @@ class Fonte:
     esse tempo, e o login já a traz junto (uma chamada ao banco em vez de duas). Quem grava algo que muda a cascata chama
     `esquecer_cascata`."""
 
-    def __init__(self, chamar: Callable[[str, dict], Any], guardar_cascata_segundos: float = 0, relogio: Callable[[], float] = time.monotonic):
+    def __init__(self, chamar: Callable[[str, dict], Any], guardar_cascata_segundos: float = 0, relogio: Callable[[], float] = time.monotonic,
+                 disparar: Callable[[str, dict], None] | None = None):
         self._chamar = chamar
+        self._disparar = disparar          # manda gravar sem esperar. Sem ele nada fica guardado, e é assim que a bancada mede o modelo
         self._guardar = guardar_cascata_segundos
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
@@ -219,10 +221,26 @@ class Fonte:
         from contato import tela_compras_parecidas
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
-                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S)
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guardar=self.guardar_respostas)
         adiantada = adiantada or adiantar_a_busca(objeto)
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma)
+                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas)
+
+    def respostas_guardadas(self, chaves: list[str]) -> dict[str, dict]:
+        """O que o modelo já respondeu a estas mesmas perguntas. Se o banco não diz, a tela pergunta ao modelo, como na primeira vez."""
+        try:
+            return self._chamar("respostas_guardadas.ler", {"chaves": chaves})["respostas"]
+        except FonteIndisponivel as erro:
+            print(para_o_log(f"[tela-do-piloto] respostas guardadas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return {}
+
+    def guardar_respostas(self, respostas: dict[str, dict]) -> None:
+        """Guarda para as próximas vezes, sem a página esperar. A falha só custa perguntar de novo."""
+        if respostas and self._disparar is not None:
+            try:
+                self._disparar("respostas_guardadas.guardar", {"respostas": respostas})
+            except (FonteIndisponivel, nuvem.NuvemErro) as erro:
+                print(para_o_log(f"[tela-do-piloto] guardar as respostas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
@@ -269,7 +287,7 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
             motivo = dados.get("erro") if isinstance(dados, dict) else dados
             raise (SemAcesso if FORA_DO_CADASTRO in str(motivo) else FonteIndisponivel)(f"{op} recusado: {para_o_log(motivo)[:200]}")
         return dados.get("resultado")
-    return Fonte(chamar, guardar_cascata_segundos)
+    return Fonte(chamar, guardar_cascata_segundos, disparar=lambda op, argumentos: nuvem.disparar(funcao, {"op": op, **argumentos}, api=api))
 
 
 _FONTES: dict[str, Fonte] = {}
@@ -293,7 +311,7 @@ def fonte_direta(con: Any) -> Fonte:
             return compras_banco.executar(con, op, argumentos)
         except AcessoNegado as erro:
             raise (SemAcesso if FORA_DO_CADASTRO in str(erro) else FonteIndisponivel)(str(erro)) from None
-    return Fonte(chamar)
+    return Fonte(chamar, disparar=lambda op, argumentos: chamar(op, argumentos) and None)
 
 
 # ---------------------------------------------------------------------------------------------------------

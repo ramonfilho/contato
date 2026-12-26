@@ -142,8 +142,9 @@ def _preparar(chamar_banco: Callable[..., dict], usuario_id: int, objeto: str) -
 
 def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, objeto: str, vetor: Callable[[str], tuple[str | None, dict]] | None,
            julgar: Callable[[str, list[dict]], dict], secretaria: str | None = None, forma: str | None = None,
-           prazo_s: float | None = None) -> dict[str, Any]:
-    """As 3 de Contagem pelo caminho C. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
+           prazo_s: float | None = None, guardar: Callable[[dict[str, dict]], None] | None = None) -> dict[str, Any]:
+    """As 3 de Contagem pelo caminho C. Quando o modelo já respondeu a esta mesma lista e às mesmas palavras, vale a resposta guardada, e ele não é perguntado de novo. A que
+    ele dá agora vai para `guardar`. `vetor` devolve o vetor em base64 (ou None) e a medida, ou é None na busca só pelas palavras, e `julgar` é o juiz
     da base de leitura. `prazo_s` é o tempo da busca inteira (PRAZO_DA_BUSCA_S sem ele): a resposta do modelo que chega depois não entra.
     Saída: {"compras", "sugerida", "modelo_disse": escolheu (a mesma coisa), parecida, nenhuma ou falhou, "medida"}. A parecida vem
     primeiro nas "compras", e só a mesma coisa vem em "sugerida". Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
@@ -159,12 +160,13 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
             preparo, t_preparo = _preparar(chamar_banco, usuario_id, objeto), time.perf_counter()
             pronto, medida = do_vetor.result()
         t_vetor = time.perf_counter()
-        candidatas = chamar_banco("compras_para_escolher.candidatas", {
-            "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}),
-            **({"preparo": preparo, "com_o_cartao": False} if preparo else {"secretaria": secretaria} if secretaria else {})})["candidatas"]
+        achadas = chamar_banco("compras_para_escolher.candidatas", {
+            "pergunta": juiz.RESUMO_DA_PERGUNTA, "usuario_id": usuario_id, "tipo": tipo, "objeto": objeto, **({"vetor_do_pedido": pronto} if pronto else {}), **({"forma": forma} if forma else {}),
+            **({"preparo": preparo, "com_o_cartao": False} if preparo else {"secretaria": secretaria} if secretaria else {})})
+        candidatas, guardada = achadas["candidatas"], achadas.get("resposta_guardada")
         t_banco = t_cartoes = time.perf_counter()
         if candidatas:
-            do_modelo = fila.submit(julgar, objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto" if preparo else "objeto_para_o_juiz"]}
+            do_modelo = None if guardada else fila.submit(julgar, objeto, [{"numero": n, "chave_compra": c["chave_compra"], "objeto": c["objeto" if preparo else "objeto_para_o_juiz"]}
                                                      for n, c in enumerate(candidatas, 1)])
             if preparo:
                 candidatas = chamar_banco("compras_para_escolher.cartoes", {"usuario_id": usuario_id, "tipo": tipo, "candidatas": candidatas,
@@ -172,7 +174,9 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
                 t_cartoes = time.perf_counter()
             ate = max(t_banco + PRAZO_MINIMO_DO_MODELO_S, inicio + (PRAZO_DA_BUSCA_S if prazo_s is None else prazo_s))
             try:
-                decisao = do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))
+                decisao = guardada or do_modelo.result(timeout=max(0.0, ate - time.perf_counter()))
+                if not guardada and guardar is not None and achadas.get("chave_da_resposta"):
+                    guardar({achadas["chave_da_resposta"]: {c: decisao[c] for c in ("escolha", "parecida", "votos") if c in decisao}})
                 disse = "escolheu" if decisao["escolha"] else "parecida" if decisao.get("parecida") else "nenhuma"
             except juiz.ErroDoJuiz as erro:
                 disse, decisao = "falhou", {"erro": para_o_log(erro)[:200]}
@@ -185,7 +189,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
     escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
     return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
-            "medida": {"candidatas": len(candidatas), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
+            "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if decisao is not None and decisao is guardada else {}), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),
                        "ms_total": ms(inicio, fim), "custo_usd": round(medida.get("custo_usd", 0.0) + decisao.get("custo_usd", 0.0), 8),
@@ -741,21 +745,26 @@ def _conferir(tela: Any, campos: dict[str, str], usuario_id: int, segredo: str) 
     return tela._resposta(200, json.dumps({**tem, **({"escolha": escolha} if escolha else {})}), extra={"content-type": "application/json"})
 
 
-def _relacoes(tela: Any, campos: dict[str, str], usuario_id: int, segredo: str) -> dict:
+def _relacoes(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, segredo: str) -> dict:
     """A etiqueta das compras de Contagem que a busca ainda não disse, em JSON, para o tela.js: {chave: igual, parecida ou nenhuma}. Se o modelo não responde, volta vazio, e o
-    cartão fica como estava. A que o modelo chama de igual sai como parecida quando a busca disse que não há uma igual, porque o aviso do alto diz isso. A lista vem assinada, e por
-    isso a pergunta não passa pelo banco."""
+    cartão fica como estava. A que o modelo chama de igual sai como parecida quando a busca disse que não há uma igual, porque o aviso do alto diz isso. A lista vem assinada, e
+    o banco só diz o que o modelo já respondeu destas mesmas palavras: a relação guardada não é perguntada de novo."""
     from contato import juiz_da_base_de_leitura as juiz
     selo = abrir_selo(segredo, campos.get("lista", ""))
     if selo is None or selo.get("u") != usuario_id or not selo.get("q"):
         return tela._resposta(400, "{}", extra={"content-type": "application/json"})
-    ditas: dict[str, str] = {}
+    nomes = {c[0]: juiz.chave_da_relacao(selo["x"], c[1]) for c in selo["q"]}
+    guardadas = fonte.respostas_guardadas(list(nomes.values()))
+    relacao = {k: guardadas[nome]["relacao"] for k, nome in nomes.items() if nome in guardadas}
+    faltam = [{"chave": c[0], "objeto": c[1]} for c in selo["q"] if c[0] not in relacao]
     try:
-        r = tela.dizer_as_relacoes(selo["x"], [{"chave": c[0], "objeto": c[1]} for c in selo["q"]])
-        ditas = {k: juiz.PARECIDA if qual == juiz.IGUAL and selo.get("m") == "parecida" else qual for k, qual in r["relacao"].items()}
-        print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {json.dumps({'ditas': len(ditas), 'custo_usd': r['custo_usd'], 'ms': r['ms']})}"), flush=True)
+        r = tela.dizer_as_relacoes(selo["x"], faltam) if faltam else {"relacao": {}, "custo_usd": 0.0, "ms": 0.0}
+        relacao.update(r["relacao"])
+        fonte.guardar_respostas({nomes[k]: {"relacao": qual} for k, qual in r["relacao"].items()})
+        print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {json.dumps({'ditas': len(relacao), 'guardadas': len(guardadas), 'custo_usd': r['custo_usd'], 'ms': r['ms']})}"), flush=True)
     except juiz.ErroDoJuiz as erro:
         print(para_o_log(f"[tela-do-piloto] etiquetas de Contagem: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+    ditas = {k: juiz.PARECIDA if qual == juiz.IGUAL and selo.get("m") == "parecida" else qual for k, qual in relacao.items()}
     return tela._resposta(200, json.dumps(ditas), extra={"content-type": "application/json"})
 
 
@@ -791,7 +800,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if campos.get("acao") == "nomes":
         return _os_nomes(tela, campos)
     if campos.get("acao") == "relacoes":
-        return _relacoes(tela, campos, usuario_id, segredo)
+        return _relacoes(tela, campos, fonte, usuario_id, segredo)
     inicio, entrada = time.monotonic(), campos if metodo == "POST" else consulta
     numero, tipo, forma = entrada.get("processo", ""), entrada.get("tipo") or None, entrada.get("forma") or None
     # o vetor do pedido não depende do processo: ele começa a ser calculado antes de o banco dizer se o processo existe e se a pessoa o vê

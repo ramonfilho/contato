@@ -41,6 +41,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, texto_sem_cpf
 
 
@@ -100,6 +101,8 @@ SISTEMA_COM_PARECIDA = (
     "Parecida: é outra coisa do mesmo tipo, e o documento dela serviria de ponto de partida, como um produto que cumpre a mesma função, ou o mesmo "
     "serviço com outro tema, para outro público ou em outro lugar. "
     "Diferente: só a área ou o público é o mesmo, ou nem isso.")
+# muda junto com o modelo ou a pergunta, e entra no nome da resposta guardada (contato/respostas_guardadas.py)
+RESUMO_DA_PERGUNTA = chave_da_resposta(MODELO, SISTEMA_COM_PARECIDA)
 MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 NUMERO = re.compile(r"\b(\d{1,2})\b")
@@ -112,9 +115,9 @@ class ErroDoJuiz(RuntimeError):
 
 
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
-    """O texto que o modelo lê: o pedido e as candidatas numeradas, cada objeto numa linha só e sem CPF."""
+    """O texto que o modelo lê: o pedido, com as mesmas palavras sempre escritas do mesmo jeito, e as candidatas numeradas, cada objeto numa linha só e sem CPF."""
     linhas = [f"{c['numero']}. {texto_sem_cpf(' '.join(str(c['objeto'] or '').split()))}" for c in candidatas]
-    return f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
+    return f"Pedido: {mesmas_palavras(texto_sem_cpf(objeto))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
 
 
 def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
@@ -122,7 +125,7 @@ def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict]
     ErroDoJuiz quando o modelo não respondeu."""
     dado = (chamada or (lambda chave, pedido: chamar(chave, pedido, tempo=TEMPO_DOS_NOMES_S)))(chave, {
         "model": MODELO, "max_tokens": 200, "system": SISTEMA_DOS_NOMES, "thinking": {"type": "disabled"},
-        "messages": [{"role": "user", "content": f"Pedido: {texto_sem_cpf(' '.join(objeto.split()))}"}]})
+        "messages": [{"role": "user", "content": f"Pedido: {mesmas_palavras(texto_sem_cpf(objeto))}"}]})
     ditos = {qual.upper(): " ".join(re.sub(r"[^\w\s-]", " ", nome.lower()).split())[:TAMANHO_DO_NOME].strip()
              for qual, nome in re.findall(r"^\W*(EDITAL|POPULAR|OUTRO|COMUM)[^\w\n]+(.*)$", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)}
     ditos = {qual: nome for qual, nome in ditos.items() if len(re.sub(r"[\W\d_]", "", nome)) >= 3}
@@ -397,6 +400,11 @@ LETRAS_DO_PEDIDO_NA_RELACAO, LETRAS_DA_COMPRA_NA_RELACAO = 300, 150
 RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
 
 
+def chave_da_relacao(objeto: str, da_compra: str) -> str:
+    """O nome da resposta guardada desta relação: as palavras do pedido e o texto da compra que o modelo lê."""
+    return chave_da_resposta("relacao", RESUMO_DA_PERGUNTA, corta_sem_cpf(mesmas_palavras(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO))
+
+
 def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
     """(igual, parecida, nenhuma ou None quando não se sabe, custo). Quando a primeira resposta diz parecida ela basta, porque a segunda não mudaria a etiqueta. Na igual e na sem
     relação vem uma segunda, e só vale o que as duas dizem: na dúvida é parecida, porque o erro que importa é esconder uma compra que serve."""
@@ -407,7 +415,7 @@ def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Ca
         if PARECIDA in ditas or len(ditas) == RESPOSTAS_DA_RELACAO or time.perf_counter() > ate:
             break
         try:
-            r = julgar(corta_sem_cpf(objeto, LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
+            r = julgar(corta_sem_cpf(mesmas_palavras(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
         except ErroDoJuiz:
             continue
         ditas.append(r["veredito"])
