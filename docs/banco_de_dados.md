@@ -445,6 +445,7 @@ As compras do PNCP lidas de 16/11 a 10/12/2026 ficam aqui, com a etapa `compra`.
 | `veiculo_de_publicacao` | TEXT | Onde o órgão publicou o contrato, nas palavras da fonte (migração 0025) | `DIÁRIO OFICIAL DO MUNICÍPIO` | texto, ou vazio na fonte que não traz |
 | `valor_empenhado` | DOUBLE PRECISION | Quanto o órgão reservou para pagar o contrato (migração 0025) | `60000.0` | número de zero para cima, ou vazio na fonte que não traz |
 | `valor_pago` | DOUBLE PRECISION | Quanto o órgão já pagou do contrato (migração 0025) | `20000.0` | número de zero para cima, ou vazio na fonte que não traz |
+| `recusa_do_portal` | TEXT | A marca do item que o Portal recusou na releitura: quantas vezes, a última hora e o motivo (migração 0036, 26/12/2026) | `o portal recusou 1 vez, a última em 2026-12-25T08:45:10-03:00: HTTP 403 ao pedir a compra` | texto, ou vazio quando o Portal entregou o item |
 
 ```sql
 INSERT INTO publicacao (fonte, chave_origem, etapa, cnpj_orgao, orgao, esfera, poder, unidade_codigo, unidade, uf, ibge,

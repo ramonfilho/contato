@@ -64,7 +64,8 @@ def test_o_pacote_do_piloto_e_a_imagem_das_fontes_levam_o_laco_e_tudo_o_que_ele_
     # O plano anual roda no pacote do piloto, e o leitor das assinaturas na imagem das fontes.
     script = (RAIZ / "scripts" / "aws" / "montar_pacote_lambda.sh").read_text(encoding="utf-8")
     do_piloto = set(re.findall(r'"(\w+)\.py"', re.search(r"leitores = \((.+?)\) if instancia", script).group(1)))
-    _conferir_o_que_vai_junto(do_piloto | {"rodada", "permissoes"}, "o pacote do piloto")
+    de_todos = set(re.findall(r'"(\w+)\.py"', re.search(r"for nome in \((.+?), \*leitores\)", script).group(1)))
+    _conferir_o_que_vai_junto(do_piloto | de_todos, "o pacote do piloto")
     receita = (RAIZ / "carga_mapa" / "Dockerfile").read_text(encoding="utf-8")
     das_fontes = set(re.findall(r"(\w+)\.py", re.search(r"^COPY (.+) /app/carga_mapa/$", receita, re.M).group(1)))
     _conferir_o_que_vai_junto(das_fontes - {"__init__"}, "a imagem das fontes")

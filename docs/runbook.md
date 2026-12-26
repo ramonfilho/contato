@@ -323,6 +323,14 @@ aws lambda invoke --profile agentes --region us-east-1 --function-name contato-v
 8- Quando `terminou` vier verdadeiro, uma PR põe `leitor_lento_contratos_ligado` em `false`, para o relógio parar de
    chamar a função vazia.
 
+## Um item entrou na lista dos recusados
+
+O alarme ou o aviso da rodada diz "foi para a lista dos recusados". O portal recusou o mesmo item em dois dias, a fila seguiu nos outros, e ele volta sozinho em 7 dias.
+
+1- Ver a lista das compras: `{"op": "recusas_do_portal.lista"}` na função `carga-mapa-compras-banco`. Cada item vem com a fila, quantas vezes, quando e por quê.
+2- Pôr o item na próxima rodada, sem esperar os 7 dias: `{"op": "recusas_do_portal.guardar", "fila": "<fila>", "item": "<chave_do_item>", "marca": null}`.
+3- Nos contratos perto do fim e nas compras abertas, a lista sai no campo `recusados` do registro da função `carga-mapa-conferencia-prorrogacao`.
+
 ## Mudar o teto do dia
 
 Edite `teto_dia_frios` em `instancias/venda.toml`, abra um pull request e instale a tag nova

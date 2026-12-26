@@ -17,6 +17,7 @@ import pytest
 
 from contato import db
 from contato.lambdas import compras_banco
+from tests import migracoes_reservadas
 
 RAIZ = Path(__file__).resolve().parents[1]
 MAPA = RAIZ / "contato" / "bancos.toml"
@@ -156,6 +157,7 @@ def test_a_migracao_que_cria_tabela_sem_linha_reprova(novo_banco_url, tmp_path):
 
     pasta = tmp_path / "migracoes"
     shutil.copytree(compras_banco.PASTA, pasta)
+    migracoes_reservadas.completar(pasta)
     ultima = max(int(a.name[:4]) for a in pasta.glob("*.sql"))
     (pasta / f"{ultima + 1:04d}_anexo_de_prova.sql").write_text("CREATE TABLE anexo_de_prova (id INTEGER PRIMARY KEY);\n", encoding="utf-8")
     con = db.conectar("compras", novo_banco_url(), pasta_migracoes=pasta)

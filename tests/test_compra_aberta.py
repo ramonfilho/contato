@@ -5,6 +5,8 @@ teste. O dia do teste é 09/12/2026 às 10:00, e a compra está aberta quando o 
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 
 from carga_mapa import prorrogacao as leitor
@@ -62,7 +64,7 @@ def test_a_fila_tem_so_a_compra_aberta_com_marca_de_produto_e_a_suspensa_continu
     assert fila["total"] == 2
     curta = compra_aberta.a_conferir(con, "pncp", 1, agora=AGORA)
     assert ([item["chave_origem"] for item in curta["compras"]], curta["total"]) == ([chave(2)], 2)
-    assert compra_aberta.a_conferir(con, "outra_fonte", agora=AGORA) == {"compras": [], "total": 0}
+    assert compra_aberta.a_conferir(con, "outra_fonte", agora=AGORA) == {"compras": [], "total": 0, "recusados": []}
 
 
 def test_a_compra_suspensa_ou_anulada_depois_da_leitura_tem_a_situacao_trocada_e_nenhuma_linha_some(con):
@@ -133,13 +135,67 @@ def test_a_rodada_que_fica_sem_tempo_grava_o_que_releu_e_a_seguinte_pega_o_resto
     assert segunda.pedidos == [leitor.endereco_da_compra(chave(1))]  # a que ficou de fora é a primeira da vez seguinte
 
 
-def test_o_portal_fora_do_ar_ou_sem_a_compra_nao_muda_nada_no_banco(con):
+def test_o_portal_fora_do_ar_ou_sem_a_compra_nao_muda_a_situacao_dela(con):
     respostas = {leitor.endereco_da_compra(chave(1)): (404, None), leitor.endereco_da_compra(chave(2)): OSError}
     resumo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal())
-    assert (resumo["fora_do_portal"], resumo["sem_resposta"], resumo["conferidas"], resumo["gravadas"]) == (1, 1, 0, 0)
+    assert (resumo["fora_do_portal"], resumo["sem_resposta"], resumo["conferidas"], resumo["gravadas"]) == (1, 1, 0, 1)
     assert (guardada(con, 1), guardada(con, 2)) == (("Divulgada no PNCP", 0), ("Suspensa", 0))
     sem_tempo = leitor.conferir_compras_abertas(pela_banco(con), PortalDeTeste(respostas).portal(), lambda: False)
-    assert (sem_tempo["na_fila"], sem_tempo["pedidos_ao_portal"]) == (2, 0)
+    assert (sem_tempo["na_fila"], sem_tempo["pedidos_ao_portal"]) == (1, 0)  # a que não respondeu só volta no dia seguinte
+
+
+# ---------- a compra que o Portal recusa (25/12/2026) ----------
+
+def rodada_do_dia(con, monkeypatch, dia: int, ruins: dict[int, object], numeros=range(1, 40), **argumentos) -> tuple[dict, list[int]]:
+    """A rodada das 10:00, dia dias depois de 09/12/2026. Devolve o resumo e as compras pedidas, na ordem."""
+    hora = (datetime.fromisoformat(AGORA) + timedelta(days=dia)).isoformat()
+    monkeypatch.setattr(db, "agora_iso", lambda: hora)
+    divulgada = (200, {"situacaoCompraId": 1, "situacaoCompraNome": "Divulgada no PNCP"})
+    fonte = PortalDeTeste({leitor.endereco_da_compra(chave(n)): ruins.get(n, divulgada) for n in numeros})
+    resumo = leitor.conferir_compras_abertas(pela_banco(con), fonte.portal(), **argumentos)
+    return resumo, list(dict.fromkeys(int(url.rsplit("/", 1)[1]) for url in fonte.pedidos))
+
+
+@pytest.fixture
+def tres_compras(con, monkeypatch):
+    monkeypatch.setattr(db, "agora_iso", lambda: "2026-12-08T10:00:00-03:00")
+    with db.escrever(con):
+        con.execute("DELETE FROM publicacao")
+    publicacao.gravar(con, [compra(n, encerra_em=f"2027-01-0{n}T18:00:00-03:00", situacao="Divulgada no PNCP") for n in (1, 2, 3)])
+    return con
+
+
+@pytest.mark.parametrize("recusa", [(403, None), (429, None), (200, b"<html>captcha</html>")])
+def test_a_primeira_compra_recusada_em_tres_rodadas_nao_segura_as_de_tras(tres_compras, monkeypatch, recusa):
+    primeira, pedidas = rodada_do_dia(tres_compras, monkeypatch, 0, {1: recusa})
+    assert (pedidas, primeira["conferidas"], primeira["foram_para_a_lista"]) == ([1], 0, {})  # a primeira recusa para a rodada
+    segunda, pedidas = rodada_do_dia(tres_compras, monkeypatch, 1, {1: recusa})
+    assert (pedidas, segunda["conferidas"], list(segunda["foram_para_a_lista"])) == ([2, 3, 1], 2, [chave(1)])
+    terceira, pedidas = rodada_do_dia(tres_compras, monkeypatch, 2, {1: recusa})
+    assert (pedidas, terceira["conferidas"], terceira["foram_para_a_lista"]) == ([2, 3], 2, {})
+    assert [item["chave_origem"] for item in terceira["recusados"]] == [chave(1)] and terceira["recusa_do_portal"] is None
+    volta, pedidas = rodada_do_dia(tres_compras, monkeypatch, 8, {})  # 7 dias depois ela volta sozinha, e a leitura boa apaga a marca
+    assert (pedidas, volta["conferidas"]) == ([2, 3, 1], 3)
+    assert tres_compras.execute("SELECT COUNT(*) AS n FROM publicacao WHERE recusa_do_portal IS NOT NULL").fetchone()["n"] == 0
+
+
+@pytest.mark.parametrize("codigo", [404, 410])
+def test_a_compra_tirada_do_portal_vai_para_o_fim_da_fila_como_estava(tres_compras, monkeypatch, codigo):
+    """Medido no registro de 16 a 24/12/2026: compras com 410 voltavam à frente da fila todo dia, até 3 dos 60 lugares da rodada."""
+    primeira, pedidas = rodada_do_dia(tres_compras, monkeypatch, 0, {1: (codigo, None)}, limite=2)
+    assert pedidas == [1, 2] and primeira["fora"] == [{"chave_origem": chave(1), "codigo": codigo}]
+    assert (primeira["fora_do_portal"], primeira["sem_resposta"], primeira["conferidas"], primeira["gravadas"]) == (1, 0, 1, 2)
+    assert guardada(tres_compras, 1) == ("Divulgada no PNCP", 0)
+    assert rodada_do_dia(tres_compras, monkeypatch, 1, {1: (codigo, None)}, limite=2)[1] == [3, 1]
+
+
+def test_compras_que_esgotam_o_tempo_da_rodada_nao_seguram_as_outras(tres_compras, monkeypatch):
+    publicacao.gravar(tres_compras, [compra(n, encerra_em=f"2027-01-0{n}T18:00:00-03:00") for n in (4, 5, 6)])
+    lidas = []
+    for dia in range(2):
+        tempo = iter([True] * 3)
+        lidas.append(rodada_do_dia(tres_compras, monkeypatch, dia, {n: OSError for n in (1, 2, 3)}, tem_tempo=lambda: next(tempo, False))[1])
+    assert lidas == [[1, 2, 3], [4, 5, 6]]
 
 
 def test_a_gravacao_so_troca_a_linha_da_compra_e_recusa_o_pedido_torto(con):
