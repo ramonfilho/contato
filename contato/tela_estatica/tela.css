@@ -255,8 +255,8 @@ section.de-fora:has(>.lugar-dos-cartoes){display:grid}section.de-fora>*{grid-are
 /* as frases e as etiquetas que trocam ficam uma sobre a outra, no lugar da maior: a troca não empurra o que está embaixo, que pode estar debaixo do mouse */
 .pilha{display:inline-grid;max-width:100%;min-width:0}.pilha>*{grid-area:1/1;justify-self:start}.pilha>[hidden],.documentos .pilha>.br-tag.sit[hidden]{display:inline-flex;visibility:hidden}
 div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{display:block}
-/* o lugar do botão que põe as achadas na lista fica guardado quando ele não aparece */
-.mostrar{display:flex;width:max-content;margin:0 0 12px}.de-fora .mostrar[hidden]{display:flex;visibility:hidden}
+/* o lugar do botão que põe as achadas na lista, ou segue sem modelo, fica guardado quando nenhum dos dois aparece. Os dois ficam um sobre o outro */
+.botoes{display:grid;justify-items:start;margin:0 0 12px}.botoes>*{grid-area:1/1}.mostrar{display:flex;width:max-content;margin:0}.nada-serve{font-weight:600}.de-fora .mostrar[hidden]{display:flex;visibility:hidden}
 .compra summary{cursor:pointer;color:var(--bring-primary);font-weight:600;width:max-content}
 .compra details[open] .abre,.compra details:not([open]) .fecha{display:none}
 .aberta{display:grid;gap:12px;justify-items:start;padding-top:12px}.aberta dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0}

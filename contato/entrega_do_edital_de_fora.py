@@ -35,7 +35,8 @@ Saída: {"situacao": "encontradas", "nenhuma", "busca_falhou" ou "juiz_falhou", 
 
 edital_de_fora.texto. Entrada: {"chave"} da compra que o servidor escolheu, "documento" (opcional, como acima) e "objeto" (opcional, o da compra).
 1- Pede ao portal a lista de arquivos da compra e abre os que podem trazer o documento, até MAXIMO_DE_ARQUIVOS (arquivos_a_abrir): o que o órgão marcou como
-   ele e, se não há ou se ele não está inteiro, o que costuma trazê-lo dentro. Desde 25/12/2026 o termo e o estudo que estão dentro do arquivo do edital, do aviso
+   ele e, se não há ou se ele não está inteiro, o que costuma trazê-lo dentro. O escaneado, de que não sai texto, não conta: ela tenta os outros do mesmo documento, porque
+   há órgão que publica o edital em Word e também em PDF escaneado (26/12/2026). Desde 25/12/2026 o termo e o estudo que estão dentro do arquivo do edital, do aviso
    ou de um ZIP também chegam. Antes só valia o publicado à parte, e na maioria das compras ele não existe. O robô é o de sempre: identificado, 3 s entre
    dois pedidos e parada na recusa.
 2- O texto sai do PDF pelo pdfium (pypdfium2), do DOCX e do ZIP com PDF ou DOCX dentro, também de um ZIP dentro de outro. Onde o documento começa e acaba quem
@@ -57,18 +58,22 @@ contrato, que a busca traz sem a forma. Nas de "com_a_forma" a regra já valeu n
 Uma compra não depende da outra (25/12/2026): a que o portal recusa, não responde ou demora demais para ler fica anotada por 2 minutos, e a fila segue na próxima.
 Quem escolhe a que falhou faz uma tentativa nova, e só a recusa que fala do robô vale também para o clique.
 
-edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 15), "documento", "forma" (opcional, a do pedido) e "com_a_forma" (opcional, como acima)}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas, e
-"falharam", as que não abriram há pouco. Só lê o depósito. A página pergunta a cada 3 s enquanto o adiantar roda, e o cartão passa a dizer se a compra tem o documento.
+edital_de_fora.conferidas (25/12/2026). Entrada: {"chaves" (até 15), "documento", "forma" (opcional, a do pedido), "com_a_forma" (opcional, como acima) e "cartoes" (opcional, os da
+tela, [[chave, relacao], ...] na ordem deles)}. Saída: {"tem": {chave: verdadeiro ou falso}} das que já foram abertas, e "falharam", as que não abriram há pouco. Com "cartoes",
+"escolha" diz se já dá para selecionar e qual (_a_escolha), sem esperar a reserva. Só lê o depósito. A página pergunta a cada poucos segundos enquanto o adiantar roda, e o cartão
+passa a dizer se a compra tem o documento.
 """
 from __future__ import annotations
 
 import functools
+import http.client
 import json
 import os
 import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -90,7 +95,7 @@ OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
 CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum"}, OP_TEXTO: {"chave", "documento", "objeto"},
-          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma"},
+          OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma", "cartoes"},
           OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
 TEMPO_DOS_CONTRATOS_S = 8.0       # o banco corta a leitura aos 5 s
@@ -103,6 +108,8 @@ VARIAVEL_BALDE = "CONTATO_ENTREGA_BALDE"
 TEMPO_DA_PREPARACAO_S = 45.0      # depois disso não se começa outra compra nesta volta. Cada uma leva uns 7 s. A página pede outra volta, e a vez de outra pessoa entra entre as duas
 FIM_DO_PEDIDO_S = 80.0            # a função para aos 90 s, e antes disso ela tem de guardar o que leu e soltar a vez
 ULTIMO_ARQUIVO_S = 20.0           # com menos do que isto até o fim do pedido, não se abre outro arquivo
+# o mesmo, para o que vem depois de um arquivo sem texto: na nuvem o portal entrega 1 MB por segundo, um escaneado de 26 MB acaba entre 31 e 33 s, e o Word do mesmo edital abre em 2 s
+DEPOIS_DO_ESCANEADO_S = 5.0
 UMA_COMPRA_S = 40.0               # na preparação, o máximo de cada compra: a mais demorada de 231 levou 35,5 s, e a mediana é 6
 RESPOSTA_DO_PORTAL_S = 12.0       # quanto se espera o portal começar a responder: o pedido mais demorado de 1.357 levou 8,8 s inteiro. O leitor da noite espera 40
 PASSAGEIRAS = ("portal_recusou", "portal_falhou", "sem_tempo")   # não se guardam: a próxima tentativa pode dar certo
@@ -140,6 +147,8 @@ MAXIMO_DO_TEXTO = 1_500_000       # o mesmo teto de contato/documentos_da_compra
 MENOR_DOCUMENTO = 1500            # em letras. O arquivo menor que isto e sem as seções do documento é só o anúncio da compra, ou um PDF de imagem com a assinatura em texto (4 de 5, 25/12/2026)
 TIPO_ATO = 20                     # o ato que autoriza a contratação direta: há órgão que publica nele o aviso, com o termo dentro
 MAXIMO_DE_ARQUIVOS = 2            # quantos arquivos de uma compra se abrem atrás do documento: 149 de 152 vieram do primeiro (24/12/2026), e cada um custa a pausa de 3 s
+MAXIMO_DE_TENTATIVAS = 4          # contando os que não deram texto, que não gastam uma das vagas acima: o primeiro é assim em 10 de cada 100 compras (128 de 1.194, 26/12/2026)
+SEM_LEITURA = ("sem_texto", "grande_demais")
 SITUACOES = ("encontradas", "nenhuma", "busca_falhou", "juiz_falhou")
 SITUACOES_DO_TEXTO = ("entregue", "portal_recusou", "portal_falhou", "sem_tempo", "sem_documento", "grande_demais", "sem_texto")
 # A modalidade no portal (codigoModalidadeContratacao) e o nome que a regra da forma usa
@@ -381,8 +390,21 @@ _DO_FIM_DA_COMPRA = re.compile(r"\b(?:atas?|homologac\w*|adjudicac\w*|ratificac\
                               r"propostas?|catalogos?|certid\w*|resultados?|vencedor\w*|julgamento|empenhos?|contratos?|despachos?|mapa|publicac\w*)\b")
 
 
+_EM_WORD, _EM_PDF = re.compile(r"\b(?:docx?|odt|rtf|word|editavel)\b"), re.compile(r"\bpdf\b")
+
+
+def _o_titulo(arquivo: dict[str, Any]) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", partes.dobra(str(arquivo.get("titulo") or "")))
+
+
+def _depois_do_escaneado(arquivo: dict[str, Any]) -> int:
+    """O lugar dos outros arquivos quando um não deu texto: primeiro o que se diz em Word, depois o que não diz o formato (43 de cada 100 títulos) e por fim o PDF."""
+    titulo = _o_titulo(arquivo)
+    return 0 if _EM_WORD.search(titulo) else 2 if _EM_PDF.search(titulo) else 1
+
+
 def arquivos_a_abrir(lista: Any, documento: str) -> list[tuple[dict[str, Any], bool]]:
-    """Os arquivos ativos em que o documento pode estar, na ordem de abrir, até MAXIMO_DE_ARQUIVOS, e se o arquivo é o próprio documento pelo tipo que o
+    """Os arquivos ativos em que o documento pode estar, na ordem de abrir, e se o arquivo é o próprio documento pelo tipo que o
     órgão marcou no portal. Primeiro o que é o documento (documento_da_lista). Depois os que costumam trazê-lo dentro: o termo, para quem pede o estudo, o
     edital ou o aviso, e o resto do que o órgão publicou na abertura da compra. O que o título diz ser do fim da compra (ata, homologação, parecer) fica
     de fora. O contrato mora num registro só dele, e nada mais se abre atrás dele."""
@@ -392,16 +414,15 @@ def arquivos_a_abrir(lista: Any, documento: str) -> list[tuple[dict[str, Any], b
         ordem += [a for a in (documento_da_lista(lista, d) for d in {"estudo_tecnico": ("termo_de_referencia", EDITAL), "termo_de_referencia": (EDITAL,)}.get(documento, ())) if a]
         ativos = [a for a in lista if isinstance(a, dict) and a.get("statusAtivo", True) is not False and type(a.get("sequencialDocumento")) is int] \
             if isinstance(lista, list) else []
-        limpo = lambda a: re.sub(r"[^a-z0-9]+", " ", partes.dobra(str(a.get("titulo") or "")))  # noqa: E731
         # o edital não se procura no que não é edital nem aviso: em 25 compras sem um dos dois, abrir o resto não o achou nenhuma vez
         for tipo in (TIPO_EDITAL, TIPO_AVISO, *(() if documento == EDITAL else (TIPO_ATO, TIPO_OUTROS))):
-            ordem += sorted((a for a in ativos if a.get("tipoDocumentoId") == tipo and not _DO_FIM_DA_COMPRA.search(limpo(a))),
+            ordem += sorted((a for a in ativos if a.get("tipoDocumentoId") == tipo and not _DO_FIM_DA_COMPRA.search(_o_titulo(a))),
                             key=lambda a: -a["sequencialDocumento"])
     e_o_documento = lambda a: a is proprio and (documento == EDITAL or a.get("tipoDocumentoId") in (DOCUMENTOS[documento], TIPO_PROJETO_BASICO))  # noqa: E731
     unicos: dict[int, dict[str, Any]] = {}
     for a in ordem:
         unicos.setdefault(a["sequencialDocumento"], a)
-    return [(a, e_o_documento(a)) for a in unicos.values()][:MAXIMO_DE_ARQUIVOS]
+    return [(a, e_o_documento(a)) for a in unicos.values()]
 
 
 def documento_de_dentro(texto: str, documento: str) -> str | None:
@@ -411,14 +432,38 @@ def documento_de_dentro(texto: str, documento: str) -> str | None:
     return max(trechos, key=lambda trecho: (partes.esta_inteiro(documento, trecho), len(trecho)), default=None)
 
 
+def _pela_mesma_conexao(url: str, maximo: int) -> tuple[int, bytes, bool]:
+    """O pedido ao portal por uma conexão que fica aberta de um para o outro (contato/nuvem.py), em vez de um aperto de mão novo por pedido: a função roda nos Estados Unidos, e ali a
+    lista levou 0,64 s e o arquivo 2,1 s na mediana, contra 0,11 s e 0,36 s no Mac (26/12/2026). A pausa entre os pedidos é a mesma de sempre. O redirecionamento, que não
+    apareceu nos pedidos medidos, segue pelo urllib depois da pausa."""
+    from contato import documentos_da_compra_leitor as leitor
+    endereco = urllib.parse.urlsplit(leitor.endereco_seguro(url))
+    try:
+        with nuvem.conexao(endereco.netloc) as con:
+            con.sock.settimeout(RESPOSTA_DO_PORTAL_S)
+            con.request("GET", endereco.path + (f"?{endereco.query}" if endereco.query else ""), headers={"User-Agent": leitor.USER_AGENT, "Accept": "application/json, application/pdf, */*"})
+            resposta = con.getresponse()
+            declarado = resposta.getheader("Content-Length")
+            grande = resposta.status == 200 and bool(declarado) and declarado.isdigit() and int(declarado) > maximo
+            corpo = b"" if grande else resposta.read(maximo + 1)
+            if grande or len(corpo) > maximo or resposta.getheader("Connection", "").lower() == "close":
+                con.close()
+    except http.client.HTTPException as erro:
+        raise urllib.error.URLError(erro) from None
+    if 300 <= resposta.status < 400:
+        time.sleep(leitor.ESPERA_ENTRE_PEDIDOS_S)
+        return leitor.buscar_do_portal(url, maximo, RESPOSTA_DO_PORTAL_S)
+    return (resposta.status, corpo[:maximo], grande or len(corpo) > maximo) if resposta.status == 200 else (resposta.status, b"", False)
+
+
 def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio: Callable[[], float],
                fim_do_pedido: float, objeto: str | None = None) -> tuple[str, dict[str, Any], str, dict[str, float]]:
     """(situação, documento, texto, tempos) do registro que mora no endereço base: a lista de arquivos e, um de cada vez, os que podem trazer o documento,
-    até um deles o entregar inteiro. Sem nenhum inteiro vale o primeiro que entregou alguma coisa. Sem nenhuma entrega, a situação é a do arquivo que era o
+    até um deles o entregar inteiro. São até MAXIMO_DE_ARQUIVOS lidos, e o que não deu texto não conta (_depois_do_escaneado). Sem nenhum inteiro vale o primeiro que entregou alguma coisa. Sem nenhuma entrega, a situação é a do arquivo que era o
     próprio documento, ou "sem_documento". `fim_do_pedido` é a hora do relógio em que tudo tem de estar pronto, e o arquivo que ela não deixou abrir dá
     "sem_tempo", porque não se sabe se o documento está nele. `objeto` é o da compra, para barrar o documento de outra."""
     from contato import documentos_da_compra_leitor as leitor
-    baixar = baixar or functools.partial(leitor.buscar_do_portal, espera=RESPOSTA_DO_PORTAL_S)
+    baixar = baixar or _pela_mesma_conexao
     tempos: dict[str, float] = {}
 
     def pede(nome: str, url: str, maximo: int) -> tuple[int, bytes, bool]:
@@ -441,8 +486,10 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
             return "sem_documento", {"motivo": "nao esta mais no portal"}, "", tempos
         if codigo not in (200, leitor.HTTP_SEM_CONTEUDO):
             return "portal_falhou", {"motivo": f"HTTP {codigo} na lista de arquivos"}, "", tempos
-        for arquivo, proprio in arquivos_a_abrir(json.loads(corpo) if codigo == 200 else [], qual):
-            if relogio() > fim_do_pedido - ULTIMO_ARQUIVO_S:
+        fila, lidos, tentados = arquivos_a_abrir(json.loads(corpo) if codigo == 200 else [], qual), 0, 0
+        while fila and lidos < MAXIMO_DE_ARQUIVOS and tentados < MAXIMO_DE_TENTATIVAS:
+            arquivo, proprio = fila.pop(0)
+            if relogio() > fim_do_pedido - (DEPOIS_DO_ESCANEADO_S if tentados > lidos else ULTIMO_ARQUIVO_S):
                 fim = fim if fim[0] == "entregue" else ("sem_tempo", documento, "")
                 break
             numero = arquivo["sequencialDocumento"]
@@ -456,6 +503,11 @@ def _do_portal(base: str, qual: str, baixar: Baixar | None, ritmo: Any, relogio:
                 return situacao, documento, texto, tempos
             if fim[0] != "entregue" and (situacao == "entregue" or fim[0] == "sem_documento"):
                 fim = (situacao, documento, texto)
+            tentados += 1
+            if situacao in SEM_LEITURA:
+                fila.sort(key=lambda outro: _depois_do_escaneado(outro[0]))
+            else:
+                lidos += 1
     except leitor.FonteRecusou as erro:
         return "portal_recusou", {**documento, "motivo": para_o_log(erro)[:200], "recusa": DO_ROBO if codigo in (200, 429) else DA_COMPRA}, "", tempos
     except (urllib.error.URLError, TimeoutError, OSError) as erro:
@@ -719,7 +771,8 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     mesma coisa que o pedido, tem um documento que serve, ele segue pelas de reserva, até QUANTAS_DEVOLVE delas terem. Sem saber quais são, vale qualquer uma da tela. O depósito guarda o que se soube de cada uma assim que ela acaba, e é
     dali que a página lê, por conferidas(). `objetos` ({chave: objeto}) barra o documento de outra compra, e `com_a_forma` são as chaves das que o portal diz a modalidade.
     Cada compra é pedida sem depender da anterior (25/12/2026): a que falha fica anotada, a fila segue na próxima, e a volta seguinte não começa por ela. Só param
-    a fila a recusa que fala do robô, na hora, e duas falhas seguidas do portal, antes da reserva, porque aí o bloqueio é dele."""
+    a fila a recusa que fala do robô, na hora, e duas falhas seguidas do portal, antes da reserva, porque aí o bloqueio é dele.
+    A compra que uma consulta de até 30 dias abriu e que não tem o documento não se abre de novo (26/12/2026)."""
     from contato.documentos_da_compra_leitor import Ritmo
     _confere_o_documento(documento)
     chaves = _as_chaves("chaves", chaves, documento, 1, QUANTAS_DEVOLVE)
@@ -733,45 +786,76 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     if deposito is None or not deposito.pegar_a_vez(de_quem):
         return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}
     inicio, ritmo, feitas, iguais_com, na_reserva, seguidas = relogio(), Ritmo(dormir, relogio), {}, 0, 0, 0
+    tempos: dict[str, float] = {}
+
+    def fecha(situacao: str) -> dict[str, Any]:
+        return {"situacao": situacao, "feitas": feitas, "tempos_ms": {**{k: round(v) for k, v in tempos.items()}, "total": round((relogio() - inicio) * 1000)}}
+
     try:
         falharam = deposito.que_falharam([*chaves, *reserva], documento)
+        sem_documento = {c for c, tem_ in deposito.vistos([*chaves, *reserva], documento, serve).items() if not tem_}
         for chave in [*chaves, *reserva]:
             if chave in reserva and (iguais_com or na_reserva >= QUANTAS_DEVOLVE or seguidas > 1):
                 break
             if relogio() - inicio > TEMPO_DA_PREPARACAO_S:
-                return {"situacao": "tempo", "feitas": feitas}
+                return fecha("tempo")
             if chave in reserva and deposito.outra_espera(de_quem):      # as 3 primeiras de outra pessoa vêm antes das de reserva desta
-                return {"situacao": "cedeu", "feitas": feitas}
+                return fecha("cedeu")
             guardado = deposito.ler(chave, documento)
             if guardado is None and chave in falharam:
                 feitas[chave], seguidas = "falhou_ha_pouco", seguidas + 1
                 continue
+            if guardado is None and chave in sem_documento:
+                feitas[chave] = "ja_visto_sem"
+                continue
             if guardado is None:
                 feita = _baixa_e_guarda(chave, documento, deposito, baixar, ritmo, relogio,
                                         min(inicio + FIM_DO_PEDIDO_S, relogio() + UMA_COMPRA_S), objetos.get(chave))
+                for nome, ms in feita["tempos_ms"].items():
+                    tempos[nome] = tempos.get(nome, 0.0) + ms
                 feitas[chave], recusa = feita["situacao"], feita["documento"].get("recusa")
                 if recusa == DO_ROBO:
-                    return {"situacao": "portal_recusou", "feitas": feitas}
+                    return fecha("portal_recusou")
                 seguidas = seguidas + 1 if recusa else 0
             else:
                 feita, feitas[chave] = guardado, "ja_estava"
             iguais_com, na_reserva = iguais_com + (chave in seguram and tem(chave, feita)), na_reserva + (chave in reserva and tem(chave, feita))
-        return {"situacao": "preparadas", "feitas": feitas}
+        return fecha("preparadas")
     finally:
         deposito.soltar_a_vez()
 
 
-def conferidas(chaves: Any, documento: Any = EDITAL, forma: Any = None, com_a_forma: Any = None, *, deposito: Any) -> dict[str, Any]:
+def _a_escolha(cartoes: list[list[str]], tem: dict[str, bool], falharam: Iterable[str]) -> dict[str, Any]:
+    """{"decidida", "chave"}: a compra que a página pode selecionar, na ordem dos cartões, com as da mesma coisa antes das parecidas. Ela está decidida quando se sabe que nenhuma das
+    que vêm antes tem o documento, sem esperar a reserva. A que não abriu há pouco conta como sem ele. Decidida sem chave quer dizer que nenhuma da tela serve."""
+    for relacao in (juiz.IGUAL, juiz.PARECIDA):
+        for chave, dela in cartoes:
+            if dela == relacao and tem.get(chave) is True:
+                return {"decidida": True, "chave": chave}
+            if dela == relacao and chave not in tem and chave not in falharam:
+                return {"decidida": False, "chave": None}
+    return {"decidida": True, "chave": None}
+
+
+def _os_cartoes(cartoes: Any, documento: str) -> list[list[str]]:
+    if not isinstance(cartoes, list) or len(cartoes) > QUANTAS_DEVOLVE or not all(isinstance(c, list) and len(c) == 2 and c[1] in (juiz.IGUAL, juiz.PARECIDA, juiz.NENHUMA) for c in cartoes):
+        raise EntradaInvalida(f"cartoes sao ate {QUANTAS_DEVOLVE} pares de chave e relacao, na ordem da tela")
+    _as_chaves("cartoes", [c[0] for c in cartoes], documento, 0, QUANTAS_DEVOLVE)
+    return cartoes
+
+
+def conferidas(chaves: Any, documento: Any = EDITAL, forma: Any = None, com_a_forma: Any = None, cartoes: Any = None, *, deposito: Any) -> dict[str, Any]:
     """O que já se sabe de cada compra da tela: {"tem": {chave: verdadeiro ou falso}, "falharam": [as que não abriram há pouco]}. A que ainda não foi aberta
-    não aparece. Só lê o depósito."""
+    não aparece. Com os `cartoes`, também a "escolha" (_a_escolha). Só lê o depósito."""
     _confere_o_documento(documento)
     todas = QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA
     chaves = _as_chaves("chaves", chaves, documento, 1, todas)
     _confere_a_forma(forma)
+    na_tela = _os_cartoes(cartoes or [], documento)
     serve = quem_serve(ler_regra(), documento, forma, _as_chaves("com_a_forma", com_a_forma or [], documento, 0, todas))
     tem = deposito.vistos(chaves, documento, serve) if deposito is not None else {}
     falharam = deposito.que_falharam([c for c in chaves if c not in tem], documento) if deposito is not None else set()
-    return {"tem": tem, "falharam": sorted(falharam)}
+    return {"tem": tem, "falharam": sorted(falharam), **({"escolha": _a_escolha(na_tela, tem, falharam)} if cartoes is not None else {})}
 
 
 def contratos_da_empresa(pedido: dict[str, Any], *, invocar: Callable[..., Any] | None = None) -> dict[str, Any]:
@@ -831,7 +915,8 @@ def handler(evento: object, contexto: object = None) -> dict[str, Any]:
             resultado = texto(chaves[0], documento, evento.get("objeto"), deposito=_deposito())
         elif op == OP_CONFERIDAS:
             # a página pergunta a cada 3 s, e por isso esta operação não deixa linha no registro
-            return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), evento.get("com_a_forma"), deposito=_deposito()))}
+            return {"ok": True, "op": op, "resultado": resposta_sem_cpf(conferidas(evento.get("chaves"), documento, evento.get("forma"), evento.get("com_a_forma"),
+                                                                                   evento.get("cartoes"), deposito=_deposito()))}
         else:
             chaves = evento.get("chaves")
             resultado = adiantar(chaves, documento, evento.get("reserva"), evento.get("objetos"), evento.get("forma"), evento.get("com_a_forma"), evento.get("iguais"), deposito=_deposito())
