@@ -718,7 +718,7 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
 def _codigo_no_ar() -> str:
     """O resumo de todo programa desta função. A resposta guardada por outra versão não vale: a busca que mudou tem de aparecer na prova do mesmo dia."""
     pasta = Path(__file__).resolve().parent
-    return chave_da_resposta(*(hashlib.sha256(a.read_bytes()).hexdigest() for a in sorted((*pasta.glob("*.py"), ARQUIVO_DA_REGRA))))
+    return chave_da_resposta(*(hashlib.sha256(a.read_bytes()).hexdigest() for a in sorted((*pasta.glob("*.py"), *pasta.glob("*.json")))))
 
 
 def sugerir_ou_repetir(evento: dict[str, Any], documento: Any, deposito: Any) -> dict[str, Any]:

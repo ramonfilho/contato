@@ -41,7 +41,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras
+from contato.mesmas_palavras import ACENTOS, chave_da_resposta, mesmas_palavras, para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, texto_sem_cpf
 
 
@@ -102,7 +102,7 @@ SISTEMA_COM_PARECIDA = (
     "serviço com outro tema, para outro público ou em outro lugar. "
     "Diferente: só a área ou o público é o mesmo, ou nem isso.")
 # muda junto com o modelo ou a pergunta, e entra no nome da resposta guardada (contato/respostas_guardadas.py)
-RESUMO_DA_PERGUNTA = chave_da_resposta(MODELO, SISTEMA_COM_PARECIDA)
+RESUMO_DA_PERGUNTA = chave_da_resposta(MODELO, SISTEMA_COM_PARECIDA, ACENTOS.read_text(encoding="utf-8"))
 MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 153 passou de 300 na medida de 23/12/2026
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 NUMERO = re.compile(r"\b(\d{1,2})\b")
@@ -117,7 +117,7 @@ class ErroDoJuiz(RuntimeError):
 def pergunta(objeto: str, candidatas: list[dict[str, Any]]) -> str:
     """O texto que o modelo lê: o pedido, com as mesmas palavras sempre escritas do mesmo jeito, e as candidatas numeradas, cada objeto numa linha só e sem CPF."""
     linhas = [f"{c['numero']}. {texto_sem_cpf(' '.join(str(c['objeto'] or '').split()))}" for c in candidatas]
-    return f"Pedido: {mesmas_palavras(texto_sem_cpf(objeto))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
+    return f"Pedido: {para_o_modelo(texto_sem_cpf(objeto))}\n\nCandidatas:\n" + "\n".join(linhas) + "\n\nResposta:"
 
 
 def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
@@ -125,7 +125,7 @@ def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict]
     ErroDoJuiz quando o modelo não respondeu."""
     dado = (chamada or (lambda chave, pedido: chamar(chave, pedido, tempo=TEMPO_DOS_NOMES_S)))(chave, {
         "model": MODELO, "max_tokens": 200, "system": SISTEMA_DOS_NOMES, "thinking": {"type": "disabled"},
-        "messages": [{"role": "user", "content": f"Pedido: {mesmas_palavras(texto_sem_cpf(objeto))}"}]})
+        "messages": [{"role": "user", "content": f"Pedido: {para_o_modelo(texto_sem_cpf(objeto))}"}]})
     ditos = {qual.upper(): " ".join(re.sub(r"[^\w\s-]", " ", nome.lower()).split())[:TAMANHO_DO_NOME].strip()
              for qual, nome in re.findall(r"^\W*(EDITAL|POPULAR|OUTRO|COMUM)[^\w\n]+(.*)$", _texto_da_resposta(dado), re.IGNORECASE | re.MULTILINE)}
     ditos = {qual: nome for qual, nome in ditos.items() if len(re.sub(r"[\W\d_]", "", nome)) >= 3}

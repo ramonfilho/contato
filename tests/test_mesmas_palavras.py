@@ -11,7 +11,8 @@ from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato import vetor_de_sentido as sentido
 from contato.lambdas import compras_banco
-from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras
+from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras, para_o_modelo
+from scripts.acentos_da_base import acentos
 
 FORMAS = ["oxigênio medicinal", "Oxigênio medicinal", "OXIGÊNIO MEDICINAL", "oxigenio medicinal", "  Oxigenio   MEDICINAL ", "oxige\u0302nio medicinal"]
 A, B = "18715508000131-1-000137/2025", "18715508000131-1-000044/2026"
@@ -27,6 +28,12 @@ def con(banco_url):
 def test_toda_forma_vira_uma_so():
     assert {mesmas_palavras(f) for f in FORMAS} == {"oxigenio medicinal"}
     assert mesmas_palavras("Papel A4,  75 g/m²") == "papel a4, 75 g/m2" and mesmas_palavras("") == ""
+    assert {para_o_modelo(f) for f in FORMAS} == {"oxigênio medicinal"} and para_o_modelo("LICITACAO  para AQUISIÇÃO de xyzwt") == "licitação para aquisição de xyzwt"
+
+
+def test_o_acento_que_volta_e_o_mais_comum_da_base():
+    textos = ["Oxigênio e oxigênio, OXIGENIO OXIGENIO OXIGENIO"] * 3 + ["secretaria " * 9 + "secretária"] + ["único"] * 4
+    assert acentos(textos) == {"oxigenio": "oxigênio"}      # a palavra toda em maiúscula não conta, "secretária" é a menos comum, e "único" apareceu pouco
 
 
 def test_os_modelos_recebem_o_mesmo_texto_e_o_objeto_da_compra_vai_como_esta():
@@ -38,7 +45,7 @@ def test_os_modelos_recebem_o_mesmo_texto_e_o_objeto_da_compra_vai_como_esta():
     for f in FORMAS:
         sentido.vetores([f], sentido.TIPO_PEDIDO, invocar)
     sentido.vetores(["Aquisição de OXIGÊNIO"], sentido.TIPO_COMPRA, invocar)      # mudar este pediria refazer o vetor de toda compra guardada
-    assert pedidos == [["oxigenio medicinal"]] * len(FORMAS) + [["Aquisição de OXIGÊNIO"]]
+    assert pedidos == [["oxigênio medicinal"]] * len(FORMAS) + [["Aquisição de OXIGÊNIO"]]
     lista = [{"numero": 1, "chave_compra": A, "objeto": "Dispositivos para Oxigenoterapia"}]
     perguntas = {juiz.pergunta(f, lista) for f in FORMAS}
     assert len(perguntas) == 1 and "1. Dispositivos para Oxigenoterapia" in perguntas.pop()

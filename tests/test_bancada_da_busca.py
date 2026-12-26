@@ -782,7 +782,7 @@ def _com_vetores(tarefa):
 
 def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_guardada(tarefa, tmp_path):
     pronta, eventos = _com_vetores(tarefa)
-    assert eventos["1"]["evento"] == {"op": "vetores", "tipo": "query", "textos": ["comprar cafe torrado para a copa"]}
+    assert eventos["1"]["evento"] == {"op": "vetores", "tipo": "query", "textos": ["comprar café torrado para a copa"]}
     r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}, 2)}
     cafe, show = f"{MUNICIPIO}-1-000001/2026", f"{MUNICIPIO}-1-000004/2026"
     assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 3

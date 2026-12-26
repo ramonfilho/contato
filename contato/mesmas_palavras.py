@@ -7,20 +7,37 @@ Para que serve: na tela Compras parecidas, "oxigênio" e "Oxigênio" davam respo
 O que consome: nada. Quem usa: quem manda o pedido ao modelo do sentido (contato/vetor_de_sentido.py) e ao que escolhe (contato/juiz_da_base_de_leitura.py), e quem dá nome à
 resposta guardada (contato/respostas_guardadas.py e contato/entrega_do_edital_de_fora.py). Como se prova: tests/test_mesmas_palavras.py.
 
-A forma única é minúscula, sem acento e com um espaço entre as palavras. Em 68 pedidos do gabarito do repositório, ela acha a compra certa entre as 20 tantas vezes quanto o
-texto como digitado (67), e entre as 10 também (64). Devolver o acento por um dicionário tirado da base não achou mais nenhuma.
+A forma única é minúscula, sem acento e com um espaço entre as palavras (mesmas_palavras), e é ela que dá nome à resposta guardada. Aos modelos ela vai com o acento devolvido
+(para_o_modelo), porque sem ele o modelo do sentido entende pior a palavra solta: em 128 palavras que estão no objeto de 1 a 4 compras, uma delas está entre as 3 primeiras em 44
+com o acento devolvido e em 34 sem ele. Em 68 pedidos inteiros do gabarito do repositório tanto faz: a certa está entre as 10 em 64, como no texto como digitado.
+O acento de cada palavra vem de contato/acentos_da_base.json, feito por scripts/acentos_da_base.py com os documentos e os objetos das compras de Contagem.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
+import re
 import unicodedata
+from pathlib import Path
 from typing import Any
+
+ACENTOS = Path(__file__).resolve().parent / "acentos_da_base.json"
 
 
 def mesmas_palavras(texto: str) -> str:
     sem_acento = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
     return " ".join(sem_acento.lower().split())
+
+
+@functools.cache
+def _acentos() -> dict[str, str]:
+    return json.loads(ACENTOS.read_text(encoding="utf-8"))
+
+
+def para_o_modelo(texto: str) -> str:
+    """As mesmas palavras, cada uma com o acento que a base de Contagem mais usa nela. A que a base não conhece vai sem acento."""
+    return re.sub(r"[a-z]{3,}", lambda p: _acentos().get(p[0], p[0]), mesmas_palavras(texto))
 
 
 def chave_da_resposta(*partes: Any) -> str:

@@ -19,7 +19,7 @@ Quem usa:
 Como se prova: tests/test_vetor_de_sentido.py, e a prova com os pedidos reais em scripts/prova_da_busca_por_sentido.py.
 
 Entrada: textos (o objeto de cada compra, ou o objeto do pedido novo).
-Processamento: o pedido vai em minúscula e sem acento (contato/mesmas_palavras.py), o texto perde os espaços repetidos e é cortado em TAMANHO_MAXIMO_DO_TEXTO caracteres. A função do modelo põe "query: " na
+Processamento: o pedido vai em minúscula e com o acento de sempre (contato/mesmas_palavras.py), o texto perde os espaços repetidos e é cortado em TAMANHO_MAXIMO_DO_TEXTO caracteres. A função do modelo põe "query: " na
 frente do pedido e "passage: " na frente do objeto da compra (TIPO_PEDIDO e TIPO_COMPRA), como o e5 pede, e devolve o vetor com tamanho 1,
 e por isso a semelhança de dois vetores é só a soma dos produtos (o cosseno), que vai de -1 a 1 e na prática fica entre 0 (nada a ver) e
 1 (mesmo sentido). O vetor viaja entre as funções em base64 dos 768 números de 4 bytes (3.072 bytes, ordem little-endian) e fica assim no
@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from contato import nuvem
-from contato.mesmas_palavras import mesmas_palavras
+from contato.mesmas_palavras import para_o_modelo
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 MODELO = "intfloat/multilingual-e5-base"
@@ -201,7 +201,7 @@ def vetores(textos: list[str], tipo: str = TIPO_PEDIDO, invocar: Invocar | None 
             isinstance(t, str) and texto_do_vetor(t) for t in textos):
         raise VetorInvalido(f"textos tem de ser uma lista de 1 a {TEXTOS_POR_CHAMADA} textos com alguma letra")
     chamar = invocar or functools.partial(nuvem.invocar, leitura_s=ESPERA_S[tipo if len(textos) == 1 else TIPO_COMPRA])
-    resposta = chamar(funcao_do_modelo(), {"op": "vetores", "tipo": tipo, "textos": [texto_do_vetor(mesmas_palavras(t) if tipo == TIPO_PEDIDO else t) for t in textos]})
+    resposta = chamar(funcao_do_modelo(), {"op": "vetores", "tipo": tipo, "textos": [texto_do_vetor(para_o_modelo(t) if tipo == TIPO_PEDIDO else t) for t in textos]})
     if not isinstance(resposta, dict) or resposta.get("ok") is not True:
         erro = resposta.get("erro") if isinstance(resposta, dict) else type(resposta).__name__
         raise VetorInvalido(f"a funcao do modelo recusou: {para_o_log(erro)[:200]}")
