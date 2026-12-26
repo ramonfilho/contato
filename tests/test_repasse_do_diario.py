@@ -311,7 +311,37 @@ def test_a_recusa_no_meio_dos_pdfs_guarda_as_que_faltaram_e_o_dia_nao_anda(semen
     # a recusa já na busca não apaga a lista nem a marca
     site.recusa = "/"
     noite(site, monkeypatch, s3, banco)
-    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}} and list(banco.marcas.filas["diario_do_tce_mg"]) == ["28011"]
+    assert estado_do_diario(s3) == {an.EDICOES_QUE_FALTARAM: {"28011": "21/12/2026"}} and list(banco.marcas.filas["diario_do_tce_mg"]) == ["28011", da.item_da_busca(da.TERMOS_DE_CONTAGEM[0])]
+
+
+
+def test_a_busca_recusada_em_tres_noites_nao_segura_as_outras_e_o_dia_lido_nao_anda_sem_ela(semente, site, monkeypatch):  # noqa: F811
+    """26/12/2026: a leitura faz quatro buscas, e a recusa da primeira parava as outras e as edições de noites anteriores. Uma edição pode aparecer só
+    na busca que não veio, e por isso o dia lido espera por ela."""
+    buscar, recusa = da.doc.Cliente.busca, da.TERMOS_DE_CONTAGEM[:1]
+
+    def busca(self, termo, *a, **k):
+        if termo in recusa:
+            raise da.doc.Bloqueio("HTTP 403 em https://doc.tce.mg.gov.br/Busca")
+        yield from buscar(self, termo, *a, **k)
+
+    monkeypatch.setattr(da.doc.Cliente, "busca", busca)
+    s3, banco = S3Falso(), Banco()
+
+    def rodada(dias: float = 1) -> dict:
+        banco.marcas.passam_os_dias(dias)
+        site.pedidos.clear()
+        return noite(site, monkeypatch, s3, banco)
+
+    r = rodada()
+    assert r["decisoes"]["tce_mg"]["bloqueio"] and pdfs_pedidos(site) == []
+    r = rodada()
+    assert r["decisoes"]["tce_mg"]["bloqueio"] is None and r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == list(recusa) and pdfs_pedidos(site) != []
+    assert len(r["aviso"]) == 1 and f"busca {recusa[0]} (o portal recusou 2 vezes" in r["aviso"][0]
+    assert rodada()["aviso"] == [] and "tce_mg" not in (estado_do_diario(s3) if any(an.OBJETO_DO_ESTADO in n for n in s3.nomes()) else {})
+    recusa = ()
+    r = rodada(7)
+    assert r["decisoes"]["tce_mg"]["buscas_que_faltaram"] == [] and estado_do_diario(s3)["tce_mg"] == HOJE.isoformat()
 
 
 @pytest.mark.parametrize("sem_alarme", [False, True])

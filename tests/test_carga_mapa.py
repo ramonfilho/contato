@@ -328,12 +328,13 @@ def test_pncp_fora_nao_mexe_no_cursor_e_vira_erro(tmp_path):
     armazem = arm.ArmazemPasta(tmp_path)
     cfg = laco.Config()
     laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
-    antes = armazem.ler("estado/pncp_publicacao_8.json")
+    antes = arm.ler_json(armazem, "estado/pncp_publicacao_8.json")
     fonte.itens += [compra(n) for n in range(10, 20)]
     fonte.falhas = [500] * 4
     resultado = laco.rodar(cfg, cliente_de(fonte), armazem, evento.PublicadorMemoria(), AGORA, registrar=lambda s: None)
     assert resultado["modalidades"] == [] and "HTTP 500" in resultado["erros"][0]
-    assert armazem.ler("estado/pncp_publicacao_8.json") == antes
+    depois = arm.ler_json(armazem, "estado/pncp_publicacao_8.json")
+    assert list(depois.pop("recusados")) == [DIA] and depois == antes      # só entra a marca do dia que não veio (carga_mapa/recusa_do_portal.py)
 
 
 def test_queda_antes_do_cursor_repete_o_evento_em_vez_de_perder(tmp_path):

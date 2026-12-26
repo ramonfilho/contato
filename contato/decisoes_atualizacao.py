@@ -124,22 +124,35 @@ def para_gravar(linhas: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------------------------------------------------------------
 # TCE-MG
 # ---------------------------------------------------------------------------------------------------------------------------------
-def edicoes_da_janela(cliente: doc.Cliente, inicio: str, fim: str) -> tuple[dict[int, str], dict]:
-    """Edição -> data (dd/mm/aaaa) das quatro buscas da carga, com a escolha de seções de cada uma. Para no primeiro bloqueio."""
+def item_da_busca(termo: str) -> str:
+    """O nome de uma das quatro buscas entre os recusados do diário. As edições usam o número delas."""
+    return f"busca {termo}"
+
+
+def edicoes_da_janela(cliente: doc.Cliente, inicio: str, fim: str, recusas: recusas_no_banco.Fila | None = None) -> tuple[dict[int, str], dict]:
+    """Edição -> data (dd/mm/aaaa) das quatro buscas da carga, com a escolha de seções de cada uma. A primeira recusa de uma busca para. Na segunda,
+    noutra noite, as outras são feitas sem ela (26/12/2026, carga_mapa/recusa_do_portal.py), e buscas_que_faltaram diz qual não veio. Sem recusas,
+    a primeira recusa para."""
     achadas: dict[int, str] = {}
-    contagem: dict = {"por_termo": {}, "bloqueio": None}
+    contagem: dict = {"por_termo": {}, "bloqueio": None, "buscas_que_faltaram": []}
     buscas = [(t, SECOES_DE_CONTAGEM) for t in TERMOS_DE_CONTAGEM] + [(t, SECOES_DO_RESTO_DE_MINAS) for t in TERMOS_DO_RESTO_DE_MINAS]
-    try:
-        for termo, secoes in buscas:
-            registros = 0
+    recusas = recusas or recusas_no_banco.Fila()
+    for termo, secoes in recusas.na_ordem(buscas, lambda b: item_da_busca(b[0])):
+        registros = 0
+        try:
             for _pagina, _total, _paginas, regs in cliente.busca(termo, inicio, fim):
                 for r in regs:
                     registros += 1
                     if r["secao"].startswith(secoes):
                         achadas[r["edicao"]] = r["data"]
-            contagem["por_termo"][termo] = registros
-    except doc.Bloqueio as e:
-        contagem["bloqueio"] = str(e)
+        except doc.Bloqueio as e:
+            if recusas.recusou(item_da_busca(termo), str(e), e.do_robo):
+                continue
+            contagem["bloqueio"] = str(e)
+            break
+        recusas.entregou(item_da_busca(termo))
+        contagem["por_termo"][termo] = registros
+    contagem["buscas_que_faltaram"] = [t for t, _ in buscas if t not in contagem["por_termo"]]
     return achadas, contagem
 
 
@@ -235,10 +248,10 @@ def atualiza_tce_mg(cliente: doc.Cliente, guardadas: list[dict], leituras: list[
     """A rodada do TCE-MG: janela, buscas, edições, texto, separação e comparação. Devolve o relatório com as linhas a gravar. Com
     so_novas (a rodada da noite), só a linha cuja chave não está guardada vai para a gravação: nada já guardado é regravado. que_faltaram
     (edição -> data) são as edições que noites anteriores não conseguiram ler: elas são pedidas de novo mesmo fora da janela, e sem_leitura,
-    no relatório, traz as que continuam faltando. recusas tem a marca de cada edição que o diário recusou."""
+    no relatório, traz as que continuam faltando. recusas tem a marca de cada busca e de cada edição que o diário recusou."""
     trabalho = Path(trabalho)
     inicio, fim = janela(guardadas, hoje, folga_dias, lido_ate)
-    edicoes, busca = edicoes_da_janela(cliente, inicio, fim)
+    edicoes, busca = edicoes_da_janela(cliente, inicio, fim, recusas)
     rel: dict = {"janela": [inicio, fim], "busca": busca, "edicoes_achadas": len(edicoes), "bloqueio": busca["bloqueio"]}
     if busca["bloqueio"]:
         return {**rel, "a_gravar": []}

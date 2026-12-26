@@ -42,7 +42,7 @@ O que acontece, nesta ordem:
    As novas passam pelo classificador das decisões e vão ao banco em lotes de até 200 linhas. A edição cujo PDF não veio (maior que o limite
    da função de São Paulo, falha de rede ou falta de tempo) sai no aviso com o número e o motivo, e nada dela é gravado. O número
    dela fica no lido_ate.json, e ela é pedida de novo toda noite, mesmo fora da janela e sem limite de noites, até ser lida.
-   A edição que o diário recusa e a página de norma que o portal recusa ganham a marca da regra comum (25/12/2026,
+   A busca e a edição que o diário recusa e a página de norma que o portal recusa ganham a marca da regra comum (25/12/2026,
    carga_mapa/recusa_do_portal.py), que fica no banco (contato/recusas_no_banco.py). Na noite seguinte o item recusado é o último, e na segunda
    recusa ele vai para a lista visível, sai no aviso uma vez, e os outros são lidos. Antes disso toda noite parava no mesmo item.
 4- o estado volta ao S3. A parte cuja gravação no banco falhou volta ao que era antes, para a próxima noite tentar de novo.
@@ -363,6 +363,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
                                que_faltaram={int(e): data for e, data in lido.get(EDICOES_QUE_FALTARAM, {}).items()}, recusas=recusas)
         rel["tce_mg"] = {k: t.get(k) for k in ("janela", "edicoes_achadas", "linhas_da_janela", "novas", "iguais", "republicadas",
                                                  "bloqueio")}
+        rel["tce_mg"]["buscas_que_faltaram"] = t["busca"]["buscas_que_faltaram"]
         rel["tce_mg"]["edicoes_lidas"] = len(list((trabalho / "txt").glob("*.txt"))) if (trabalho / "txt").exists() else 0
         novas += t.get("novas_inteiras", [])
         if "sem_leitura" in t:        # a recusa já na busca não chega aqui, e a lista das noites anteriores fica como está
@@ -372,7 +373,7 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
             if faltam:
                 lido[EDICOES_QUE_FALTARAM] = {str(e): data for e, data in faltam.items()}
             if recusas.entraram_na_lista:
-                da_recusa.append("edições do diário do TCE-MG: " + recusa_do_portal.aviso(recusas.entraram_na_lista))
+                da_recusa.append("diário do TCE-MG: " + recusa_do_portal.aviso(recusas.entraram_na_lista))
             descansam = [str(e) for e in faltam if recusas.descansa(str(e)) and str(e) not in recusas.entraram_na_lista]
             pedidas = {e: data for e, data in faltam.items() if not recusas.descansa(str(e))}
             if not t.get("bloqueio"):
@@ -412,7 +413,8 @@ def atualiza_decisoes(pedir: Pedir, pasta: Path, hoje: dt.date, *, cliente: doc.
     # só depois da gravação: o dia lido e o ETag andam quando o que eles cobrem já está no banco. O dia anda mesmo com edição faltando,
     # porque ela tem o próprio lugar na lista das que faltaram
     if rel["tce_mg"] and "erro" not in rel["tce_mg"]:
-        if not rel["tce_mg"].get("bloqueio"):
+        # a busca que não veio segura o dia lido: só ela sabe das edições que as outras não acham
+        if not rel["tce_mg"].get("bloqueio") and not rel["tce_mg"]["buscas_que_faltaram"]:
             lido["tce_mg"] = hoje.isoformat()
         if lido:
             _grava_json(pasta / ARQUIVO_DO_LIDO_ATE, lido)

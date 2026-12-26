@@ -1,8 +1,6 @@
 """A regra do item que o Portal recusa (carga_mapa/recusa_do_portal.py), 25/12/2026.
 
-As filas que usam a regra têm os testes delas, cada uma com o primeiro item recusado em três rodadas: tests/test_prorrogacao.py (os contratos perto do
-fim), tests/test_compra_aberta.py (as compras abertas), tests/test_leitor_lento.py (os dias dos contratos antigos), tests/test_contratos_pncp.py (a
-releitura dos dias fechados) e tests/test_pncp_assinatura.py (a consulta das assinaturas).
+As filas que usam a regra passam todas por tests/test_toda_fila_segue_na_recusa.py, com o primeiro item recusado em três rodadas.
 O último teste daqui barra a próxima fila que esquecer: todo arquivo que trata a recusa de um portal diz o que faz com ela em QUEM_TRATA_A_RECUSA.
 """
 from __future__ import annotations
@@ -50,6 +48,7 @@ def test_a_marca_conta_a_recusa_de_outro_dia_e_guarda_a_hora_e_o_motivo():
     assert [regra.quantas(marca) for marca in (None, "", "HTTP 404", primeira, segunda)] == [0, 0, 0, 1, 2]
     assert [regra.na_lista(marca) for marca in (None, primeira, segunda)] == [False, False, True]
     assert len(regra.marcar(None, "x" * 900, DIA_1)) < 300
+    assert [regra.quando(marca) for marca in (None, "HTTP 404", primeira, segunda)] == ["", "", DIA_1, depois(days=1)]
 
 
 @pytest.mark.parametrize("horas, vezes", [(0, 1), (17, 1), (19.9, 1), (20, 2), (24, 2)])
@@ -171,12 +170,19 @@ RAIZ = Path(__file__).resolve().parent.parent
 SINAL = re.compile(r"\b403\b.{0,20}\b429\b|\b429\b.{0,20}\b403\b|^class (?:Bloqueio|Bloqueado|Recusa|FonteRecusou|FonteFora)\b"
                    r"|except \(?[^\n]*(?:FonteFora|FonteRecusou|Bloqueio|Bloqueado|Recusa)\b", re.MULTILINE)
 REGRA = "a fila dele segue a regra comum: o recusado vai para o fim, entra na lista na segunda vez e volta sozinho"
-DE_COMPRAS = "do sistema de compras: a fila dele passa para a regra comum no pacote das filas de compras"
 QUEM_TRATA_A_RECUSA = {
     "carga_mapa/laco.py": REGRA,
     "carga_mapa/leitor_lento.py": REGRA,
     "carga_mapa/prorrogacao.py": REGRA,
     "contato/fontes/pncp_assinatura.py": REGRA,
+    **dict.fromkeys(("contato/compras_leitor.py", "contato/decisoes_atualizacao.py", "contato/decisoes_doc_tce_mg.py", "contato/documentos_da_compra_leitor.py",
+                     "contato/leitura_de_imagem.py", "contato/normas_atualizacao.py", "contato/pagamentos_do_municipio.py"), REGRA),
+    "contato/atualizacao_da_noite.py": "só chama os leitores das normas e do diário, e as filas estão neles",
+    "contato/leitor_da_noite.py": "só chama os leitores das compras e da imagem, e diz a um a recusa que o outro acabou de receber",
+    "contato/repasse_do_diario.py": "o caminho do pedido por São Paulo, sem fila: ele devolve a resposta a quem chamou",
+    "contato/valores_da_lei.py": "uma página só por noite, sem fila",
+    "scripts/aws/dispara_leitor_da_noite.py": "a recusa aqui é a do disparo à mão, e não a de um portal",
+    "scripts/texto_do_portal.py": "chamado à mão no Mac, um arquivo por vez, sem fila",
     "carga_mapa/pncp.py": "o cliente do Portal, sem fila: ele devolve o erro a quem chamou",
     "carga_mapa/compra.py": "a recusa aqui é a da função do banco, e não a de um portal",
     "contato/fontes/portal_prefeitura.py": "cada prefeitura é um site, e a recusa de um passa para o seguinte",
@@ -185,10 +191,6 @@ QUEM_TRATA_A_RECUSA = {
     "contato/precos/praticados.py": "chamado à mão, sem fila de uma rodada para a outra",
     "contato/busca_fora_de_contagem.py": "um pedido de quem está na tela, sem fila",
     "contato/entrega_do_edital_de_fora.py": "um pedido de quem está na tela, sem fila",
-    **dict.fromkeys(("contato/atualizacao_da_noite.py", "contato/compras_leitor.py", "contato/decisoes_atualizacao.py", "contato/decisoes_doc_tce_mg.py",
-                     "contato/documentos_da_compra_leitor.py", "contato/leitor_da_noite.py", "contato/leitura_de_imagem.py", "contato/normas_atualizacao.py",
-                     "contato/pagamentos_do_municipio.py", "contato/repasse_do_diario.py", "contato/valores_da_lei.py",
-                     "scripts/aws/dispara_leitor_da_noite.py", "scripts/texto_do_portal.py"), DE_COMPRAS),
 }
 
 

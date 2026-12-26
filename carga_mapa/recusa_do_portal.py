@@ -2,7 +2,7 @@
 
 Para que serve: a recusa para a rodada, porque o robô é honesto. Sem memória dela, a rodada seguinte começava pelo mesmo item, parava nele outra
 vez, e os de trás nunca eram lidos.
-Quem usa: carga_mapa/prorrogacao.py (os contratos perto do fim e as compras abertas) e carga_mapa/leitor_lento.py (os dias dos contratos antigos).
+Quem usa: toda fila de leitor de portal, na captação e no sistema de compras. A lista delas está em LUGARES, em tests/test_toda_fila_segue_na_recusa.py.
 Só a biblioteca padrão: o arquivo vai na imagem dos leitores do Portal, na das fontes e nos zips das funções.
 
 Entrada: o item, o motivo da recusa e se ela fala do robô (HTTP 429 ou página de verificação).
@@ -18,7 +18,7 @@ Saída: seguir ou parar, a marca nova do item e os itens que entraram na lista n
 
 A marca é um texto, guardado ao lado do item: "o portal recusou 2 vezes, a última em 2026-12-25T08:45:10-03:00: HTTP 403 ao pedir a compra".
 A fila do banco a guarda numa coluna, e a fila que mora num arquivo de estado a guarda num dicionário (em_dicionario).
-Como se prova: tests/test_recusa_do_portal.py, e cada fila tem o teste do primeiro item recusado em três rodadas.
+Como se prova: tests/test_recusa_do_portal.py, e tests/test_toda_fila_segue_na_recusa.py passa por todas as filas com o primeiro item recusado em três rodadas.
 """
 from __future__ import annotations
 
@@ -44,6 +44,12 @@ def quantas(marca: str | None) -> int:
     return int(achou.group(1)) if achou else 0
 
 
+def quando(marca: str | None) -> str:
+    """A hora da última recusa, sempre no fuso de Brasília. É vazia no texto que não é marca, e por isso quem nunca foi recusado vem antes."""
+    achou = _MARCA.match(marca or "")
+    return achou.group(2) if achou else ""
+
+
 def na_lista(marca: str | None) -> bool:
     return quantas(marca) >= PARA_A_LISTA
 
@@ -53,7 +59,7 @@ def _espera(da_lista: bool) -> timedelta:
 
 
 def _idade(marca: str, agora: str) -> timedelta:
-    return datetime.fromisoformat(agora) - datetime.fromisoformat(_MARCA.match(marca).group(2))
+    return datetime.fromisoformat(agora) - datetime.fromisoformat(quando(marca))
 
 
 def descansa(marca: str | None, agora: str) -> bool:

@@ -4,12 +4,12 @@ Para que serve: quem decide se a rodada segue ou para é Recusas.recusou, de car
 guarde a marca de cada item entre as rodadas. Aqui esse lugar é uma tabela só, item_recusado_pelo_portal, e por isso as filas das compras têm uma lista visível só.
 Quem usa: Fila e NoBanco são o lado de quem lê o portal (contato/leitor_da_noite.py, contato/leitura_de_imagem.py, contato/atualizacao_da_noite.py,
 contato/compras_leitor.py e contato/pagamentos_do_municipio.py). ler, guardar e lista são o lado do banco (contato/lambdas/compras_banco.py).
-Entrada: o nome da fila (FILAS) e o item, com o nome que o leitor dá: a chave da compra, a chave com o número do arquivo ("...#3"), o mês, o órgão com o ano.
+Entrada: o nome da fila (FILAS) e o item, com o nome que o leitor dá: a chave da compra, a chave com o número do arquivo ("...#3"), o mês, o órgão com o ano, a busca do diário.
 O que acontece: NoBanco lê uma vez as marcas da fila. A recusa anota a marca nova no banco na hora, para a rodada que cai no meio não a perder, e o item que o portal
 entrega perde a marca. Gravar de novo a mesma marca não muda nada.
 Saída: a fila na ordem da regra, os itens que entraram na lista nesta rodada, e a lista visível de todas as filas. O item que ninguém pede há DIAS_GUARDADOS dias saiu da
 fila dele e não aparece mais.
-Como se prova: tests/test_recusas_no_banco.py, e cada fila tem o teste do primeiro item recusado em três rodadas."""
+Como se prova: tests/test_recusas_no_banco.py, e tests/test_toda_fila_segue_na_recusa.py passa por todas as filas."""
 from __future__ import annotations
 
 import datetime as dt
@@ -39,7 +39,7 @@ class EntradaInvalida(ValueError):
 # ---------- o lado de quem lê o portal
 
 class Fila(regra.Recusas):
-    """Uma fila com a regra comum e as marcas num dicionário {item: marca}, do recusado há mais tempo para o mais novo."""
+    """Uma fila com a regra comum e as marcas num dicionário {item: marca}."""
 
     def __init__(self, marcas: dict[str, str] | None = None, agora: str | None = None, recusou_o_anterior: bool = False) -> None:
         self.marcas = {} if marcas is None else marcas
@@ -51,8 +51,7 @@ class Fila(regra.Recusas):
 
     def por_ultimo(self, itens: Iterable[Any], nome: Callable[[Any], str] = str) -> list[Any]:
         """Todos os itens, com os já recusados no fim, do recusado há mais tempo para o mais novo."""
-        lugar = {item: n for n, item in enumerate(self.marcas)}
-        return sorted(itens, key=lambda i: lugar.get(nome(i), -1))
+        return sorted(itens, key=lambda i: regra.quando(self.marcas.get(nome(i))))
 
     def na_ordem(self, itens: Iterable[Any], nome: Callable[[Any], str] = str) -> list[Any]:
         """Os itens que podem ser pedidos agora, com os já recusados no fim. O que descansa fica para outra rodada."""

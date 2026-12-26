@@ -171,7 +171,7 @@ def test_o_portal_fora_numa_modalidade_vira_erro_e_as_outras_continuam(tmp_path)
     assert len(resultado["erros"]) == 1 and resultado["erros"][0].startswith("modalidade 7: PNCP publicacao")
     assert {linha["modalidade"] for linha in memoria.linhas} == set(laco.MODALIDADES_OUTRAS) - {7}
     assert [linha["modalidade"] for linha in log if "erro" in linha] == [7]
-    assert arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_estado("publicacao", 7)) is None  # o cursor não andou
+    assert arm.ler_json(arm.ArmazemPasta(str(tmp_path)), arm.chave_estado("publicacao", 7)).keys() == {"recusados"}  # o cursor não andou
 
 
 def test_a_conferencia_dos_30_dias_traz_o_dia_fechado_que_falta_na_primeira_carga(tmp_path):
@@ -320,7 +320,7 @@ def test_o_portal_fora_desde_a_primeira_pagina_continua_erro_da_rodada_e_nao_gra
     resultado, _, _ = rodada(fonte, tmp_path, memoria)
     # sem nenhuma página lida não há o que gravar: o erro sobe como antes, e as outras modalidades continuam
     assert len(resultado["erros"]) == 1 and resultado["erros"][0].startswith(f"modalidade {primeira}: PNCP publicacao")
-    assert cursor_de(tmp_path, primeira) is None and memoria.linhas == []
+    assert cursor_de(tmp_path, primeira).keys() == {"recusados"} and memoria.linhas == []
     assert sorted(r["modalidade"] for r in resultado["modalidades"]) == sorted(set(laco.MODALIDADES_OUTRAS) - {primeira})
 
 
