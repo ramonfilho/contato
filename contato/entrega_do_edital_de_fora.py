@@ -142,11 +142,13 @@ TEMPO_DA_BUSCA_S = 20.0
 TEMPO_DO_MODELO_S = 15.0          # com 30 compras a resposta mais longa de 1.107 levou uns 8,4 s, e o limite geral é 8
 PRAZO_DO_PEDIDO_S = 16.0          # do começo do pedido ao fim do modelo. A página para aos 19,5 s desde o envio: a folga é da partida fria, e no estouro ela ainda recebe as 3 da busca
 LETRAS_PARA_O_MODELO = 400        # de cada objeto. Há compra com mais de 5.000, e a lista cheia delas custaria mais de 1 centavo de dólar por consulta, o teto do Ramon (22/12/2026)
-# A segunda procura (26/12/2026). Ela pergunta uma vez os 3 nomes largos e, de até 15 compras novas, com 200 letras cada, 3 vezes quais são a mesma coisa. A resposta que passa de
-# MAX_TOKENS_DA_SEGUNDA é cortada e não conta. Com esses limites ela custa no máximo uns US$ 0,0008, e a consulta inteira fica em até 1 centavo de dólar, o teto do Ramon.
-MAIS_LARGAS_LIDAS, CANDIDATAS_DA_SEGUNDA, LETRAS_DA_SEGUNDA = 60, 15, 200
-VOTOS_DA_SEGUNDA, MAX_TOKENS_DA_SEGUNDA, LETRAS_DO_PEDIDO_NA_SEGUNDA = 3, 250, 1000
+# A segunda procura (26/12/2026). Ela pergunta uma vez os 3 nomes largos e, de até 10 compras novas, com 150 letras cada, 3 vezes quais são a mesma coisa. A resposta que passa de
+# MAX_TOKENS_DA_SEGUNDA é cortada e não conta, e o pedido vai cortado em 600 letras. Com esses limites ela custa uns US$ 0,0007, e a consulta inteira, com a etiqueta de Contagem,
+# fica em até 1 centavo de dólar, o teto do Ramon.
+MAIS_LARGAS_LIDAS, CANDIDATAS_DA_SEGUNDA, LETRAS_DA_SEGUNDA = 60, 10, 150
+VOTOS_DA_SEGUNDA, MAX_TOKENS_DA_SEGUNDA, LETRAS_DO_PEDIDO_NA_SEGUNDA = 3, 150, 600
 COMECO_DA_SEGUNDA_S = 40.0        # depois disso ela não começa nesta volta: a volta seguinte a faz
+DA_SEGUNDA_ANTES = 3              # quantas das que ela achou se abrem antes das parecidas da reserva. As outras vêm depois, porque cada compra leva uns 9 s no ar
 ESPERA_PELA_SEGUNDA_S = 15.0      # quanto se espera por ela quando não há mais nada para abrir
 FIM_DA_SEGUNDA_S = 86.0           # a função para aos 90 s, e antes disso ela tem de ter guardado o que achou
 MAX_TOKENS_DE_FORA = 3000         # a resposta mais longa de 1.107, com 20 e 30 compras, teve 2.080 tokens. O limite geral é 1.000
@@ -919,7 +921,7 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     Cada compra é pedida sem depender da anterior (25/12/2026): a que falha fica anotada, a fila segue na próxima, e a volta seguinte não começa por ela. Só param
     a fila a recusa que fala do robô, na hora, e duas falhas seguidas do portal, antes da reserva, porque aí o bloqueio é dele.
     Com o `pedido`, a segunda procura (segunda_procura) começa quando a primeira da mesma coisa não tem o documento, ou no começo quando nenhuma da tela é a mesma coisa, e as que ela
-    acha abrem depois das iguais da reserva. A compra que uma consulta de até 30 dias abriu e que não tem o documento não se abre de novo (26/12/2026)."""
+    acha abrem depois das iguais da reserva, até DA_SEGUNDA_ANTES delas antes das parecidas. A compra que uma consulta de até 30 dias abriu e que não tem o documento não se abre de novo (26/12/2026)."""
     from contato.documentos_da_compra_leitor import Ritmo
     _confere_o_documento(documento)
     chaves = _as_chaves("chaves", chaves, documento, 1, QUANTAS_DEVOLVE)
@@ -954,7 +956,7 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
             da_segunda.comecar()
         while True:
             achadas = [c["chave"] for c in da_segunda.achadas] if da_segunda is not None else []
-            chave = next((c for c in dict.fromkeys([*chaves, *iguais_da_reserva, *achadas, *reserva]) if c not in feitas), None)
+            chave = next((c for c in dict.fromkeys([*chaves, *iguais_da_reserva, *achadas[:DA_SEGUNDA_ANTES], *reserva, *achadas]) if c not in feitas), None)
             extra = chave not in chaves      # a que não está na tela
             if (chave is None or extra) and (iguais_com or na_reserva >= QUANTAS_DEVOLVE or seguidas > 1):
                 break

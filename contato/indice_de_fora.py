@@ -491,7 +491,7 @@ def buscar_por_nomes(ix: Indice, textos: list[str], *, limite: int, registro: st
     procuras: list[tuple[bool, _Procura]] = []
     for n, texto in enumerate([*textos, *([comum] if comum else [])]):
         try:
-            busca.confere_a_entrada(texto, limite, primeiro_ano, registro)
+            busca.confere_a_entrada(texto, min(limite, busca.LIMITE_MAXIMO_POR_GRUPO) if sem_grupo else limite, primeiro_ano, registro)
             procuras.append((n == len(textos), _o_que_procurar(ix, texto)))
         except busca.EntradaInvalida:
             if n == 0:
