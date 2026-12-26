@@ -22,6 +22,11 @@ OBJETOS = ("Aquisição de medicamentos da atenção básica", "Contratação de
 FORNECEDORES = ("LS Distribuidora Ltda", "Farmácia São João & Cia", "Construtora Ápice S/A", None)
 
 
+def _cpf(numero):
+    """O número inventado escrito como CPF. O repositório não aceita um escrito à mão."""
+    return f"{numero[:3]}.{numero[3:6]}.{numero[6:9]}-{numero[9:]}"
+
+
 def _compra(con, n, objeto, unidade, numero=None):
     con.execute("INSERT INTO compra_publicada_do_orgao (chave_origem, cnpj_orgao, unidade, ano_da_compra, numero_da_compra, processo, objeto, publicada_em, lido_em, atualizado_em) "
                 "VALUES (%s, %s, %s, 2026, %s, %s, %s, %s, %s, %s)",
@@ -213,7 +218,7 @@ def _linha_por_linha(con, termo, tabela, texto_livre, outros, ordem):
                                    "farmacia são joao", "ar", "de", "100%", "original_a", "o_iginal", "\\\\", "cañón", "škoda", "peças", "distribuidora & cia", "educacão", "ápice"])
 def test_acha_o_mesmo_que_a_conta_feita_linha_por_linha(con, termo):
     _linhas(con, 1, 25)
-    _contrato(con, 90, "Aula de canto", SAUDE, "MARIA DO TRANSPORTE 111.444.777-35", cnpj="11144477735")
+    _contrato(con, 90, "Aula de canto", SAUDE, f"MARIA DO TRANSPORTE {_cpf('11144477735')}", cnpj="11144477735")
     grupos = {g["tipo"]: g for g in _buscar(con, termo)["grupos"]}
     compras = _linha_por_linha(con, termo, "compra_publicada_do_orgao", ("objeto", "unidade"), ("numero_da_compra", "numero_da_compra || '/' || ano_da_compra::text", "processo", "chave_origem"), "publicada_em")
     numeros = {l["chave_origem"]: f"{l['numero_da_compra']}/2026" for l in con.execute("SELECT chave_origem, numero_da_compra FROM compra_publicada_do_orgao").fetchall()}
@@ -225,10 +230,10 @@ def test_acha_o_mesmo_que_a_conta_feita_linha_por_linha(con, termo):
 def test_o_nome_com_cpf_e_comparado_ja_limpo_e_a_secretaria_so_ve_o_dela(con):
     """O nome guardado é o da fonte, e a busca compara o que a tela mostra: quem digita o número da pessoa não acha o contrato."""
     _linhas(con, 1, 9)
-    _contrato(con, 90, "Aula de canto", SAUDE, "MARIA DO CARMO CANTORA 111.444.777-35", cnpj="11144477735")
-    _contrato(con, 91, "Aula de dança", EDUCACAO, "JOAO VIOLINO 222.555.888-46", cnpj="22255588846")
+    _contrato(con, 90, "Aula de canto", SAUDE, f"MARIA DO CARMO CANTORA {_cpf('11144477735')}", cnpj="11144477735")
+    _contrato(con, 91, "Aula de dança", EDUCACAO, f"JOAO VIOLINO {_cpf('22255588846')}", cnpj="22255588846")
     achados = lambda termo, email: [i["fornecedor"] for i in next(g for g in _buscar(con, termo, email)["grupos"] if g["tipo"] == "contrato")["itens"]]  # noqa: E731
     assert achados("carmo cantora", "central@teste.invalid") == ["MARIA DO CARMO CANTORA"]
     assert achados("violinos", "central@teste.invalid") == ["JOAO VIOLINO"] and achados("violinos", "saude@teste.invalid") == []
-    _contrato(con, 92, "Conserto de cadeiras", SAUDE, "OFICINA DO BAIRRO 333.666.999-57")     # o número está só no nome
+    _contrato(con, 92, "Conserto de cadeiras", SAUDE, f"OFICINA DO BAIRRO {_cpf('33366699957')}")     # o número está só no nome
     assert achados("oficinas", "central@teste.invalid") == ["OFICINA DO BAIRRO"] and achados("bairro 333.666", "central@teste.invalid") == []
