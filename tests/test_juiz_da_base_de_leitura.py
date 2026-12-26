@@ -14,6 +14,7 @@ O que se prova aqui, sem rede (a Anthropic e o Titan são sempre falsos):
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import itertools
 import json
@@ -668,3 +669,46 @@ def test_a_tela_so_le_o_parametro_da_chave_e_recebe_so_o_nome():
     assert "parameter${var.leitura_do_modelo_parametro_da_chave}" in bloco and "*" not in bloco
     assert re.search(rf"{juiz.VARIAVEL_DO_PARAMETRO}\s*=\s*var\.leitura_do_modelo_parametro_da_chave\n", tela)
     assert tela.count('"ssm:') == 1
+
+
+def _uma_a_uma(respostas):
+    """O modelo que responde pela compra que vem na pergunta. `respostas` são as dela, na ordem, e a None é a que falha. Devolve a chamada e as perguntas feitas."""
+    perguntas = []
+
+    def chamada(chave, corpo):
+        texto = corpo["messages"][0]["content"]
+        qual = next(k for k in respostas if f"\n1. {k}" in texto)
+        perguntas.append((qual, corpo))
+        dita = respostas[qual][sum(q == qual for q, _ in perguntas) - 1]
+        if dita is None:
+            raise juiz.ErroDoJuiz("tempo")
+        return {"stop_reason": "end_turn", "usage": {"input_tokens": 500, "output_tokens": 200}, "content": [
+            {"type": "text", "text": f"PEDIDO: x\nMAIS PRÓXIMA: 1\nELA COMPRA: x\nDIFERENÇA: x\nRESULTADO: {dita}"}]}
+    return chamada, perguntas
+
+
+@pytest.mark.parametrize(("respostas", "relacao"), [
+    (["parecida"], "parecida"), (["diferente", "diferente"], "nenhuma"), (["igual", "igual"], "igual"), (["diferente", "parecida"], "parecida"), (["igual", "parecida"], "parecida"),
+    (["igual", "diferente"], "parecida"), ([None, "diferente", "diferente"], "nenhuma"), ([None, "parecida"], "parecida"), (["diferente", None, None], None), ([None, None, None], None)])
+def test_a_relacao_da_compra_de_contagem_na_duvida_e_parecida(respostas, relacao):
+    """26/12/2026: o erro que importa é esconder uma que serve. "Sem relação" pede duas respostas iguais, e a que ficou com uma só não ganha etiqueta."""
+    chamada, perguntas = _uma_a_uma({"café": respostas, "chá": ["parecida"]})
+    r = juiz.relacoes("café em pó", [{"chave": "a", "objeto": "café"}, {"chave": "b", "objeto": "chá"}], CHAVE_FALSA, chamada=chamada, prazo_s=5)
+    assert r["relacao"] == {**({"a": relacao} if relacao else {}), "b": "parecida"} and len(perguntas) == len(respostas) + 1
+    assert r["custo_usd"] == pytest.approx(0.00015 * (sum(x is not None for x in respostas) + 1))
+
+
+def test_cada_compra_de_contagem_vai_sozinha_na_pergunta_que_escolhe_as_3():
+    """Com duas na mesma pergunta, a resposta seguia o lugar da compra na lista: 40 de 62 etiquetas mudavam quando a ordem trocava."""
+    compridas = {n: f"{n} {'x' * 400}" for n in ("café", "chá", "obra")}
+    chamada, perguntas = _uma_a_uma({n: ["parecida"] for n in compridas})
+    juiz.relacoes("café " + "y" * 600, [{"chave": n, "objeto": texto} for n, texto in compridas.items()], CHAVE_FALSA, chamada=chamada, prazo_s=5)
+    assert sorted(q for q, _ in perguntas) == ["café", "chá", "obra"]
+    for qual, corpo in perguntas:
+        assert corpo == juiz.corpo(("café " + "y" * 600)[:juiz.LETRAS_DO_PEDIDO_NA_RELACAO], [{"numero": 1, "chave_compra": qual, "objeto": compridas[qual][:juiz.LETRAS_DA_COMPRA_NA_RELACAO]}], juiz.SISTEMA_COM_PARECIDA)
+    with pytest.raises(juiz.ErroDoJuiz):
+        juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=_uma_a_uma({"café": [None] * 3})[0], prazo_s=5)
+    with pytest.raises(juiz.ErroDoJuiz):      # passado o prazo, nenhuma pergunta sai
+        juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=lambda *a: pytest.fail("perguntou"), prazo_s=-1)
+    # palavra por palavra a de antes: a etiqueta não muda a escolha
+    assert hashlib.sha256(juiz.SISTEMA_COM_PARECIDA.encode()).hexdigest()[:16] == "858c428be279e217"

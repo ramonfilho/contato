@@ -1,6 +1,7 @@
 """O depósito de 1 dia (contato/deposito_de_um_dia.py) e o uso dele na entrega do edital de fora, com um S3 de mentira na memória."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import io
 from pathlib import Path
@@ -66,7 +67,9 @@ def deposito(s3):
 
 
 def adiantar(deposito, portal, chaves=CHAVES, **mais):
-    return entrega.adiantar(chaves, deposito=deposito, baixar=portal, **{"dormir": lambda s: None, **mais})
+    r = entrega.adiantar(chaves, deposito=deposito, baixar=portal, **{"dormir": lambda s: None, **mais})
+    r.pop("tempos_ms", None)
+    return r
 
 
 def test_guarda_le_e_nao_usa_o_que_passou_de_um_dia(s3, deposito):
@@ -357,10 +360,16 @@ def test_com_gente_esperando_o_portal_tem_menos_tempo_para_responder(deposito, m
     from contato import documentos_da_compra_leitor as leitor
     esperas = []
 
-    def sem_resposta(url, maximo, espera=leitor.LIMITE_DO_PEDIDO_S):
-        esperas.append(espera)
-        raise TimeoutError("timed out")
-    monkeypatch.setattr(leitor, "buscar_do_portal", sem_resposta)
+    class SemResposta:
+        sock = type("Sock", (), {"settimeout": lambda self, segundos: esperas.append(segundos)})()
+
+        def request(self, *a, **k):
+            raise TimeoutError("timed out")
+
+    @contextlib.contextmanager
+    def conexao(host):
+        yield SemResposta()
+    monkeypatch.setattr(entrega.nuvem, "conexao", conexao)
     assert set(adiantar(deposito, None)["feitas"].values()) == {"portal_falhou"}
     entrega.texto(CHAVES[0], deposito=deposito, dormir=lambda s: None)
     assert esperas == [entrega.RESPOSTA_DO_PORTAL_S] * 4 and entrega.RESPOSTA_DO_PORTAL_S < leitor.LIMITE_DO_PEDIDO_S
@@ -453,3 +462,19 @@ def test_quem_espera_a_vez_deixa_recado_e_a_reserva_cede(s3, deposito):
     assert list(adiantar(deposito, PortalPorCompra(9), reserva=SETE)["feitas"]) == [*CHAVES, *SETE]
     # a própria página, que pede de novo enquanto a dela roda, não se faz ceder
     assert deposito.pegar_a_vez("a") is True and deposito.pegar_a_vez("a") is False and deposito.outra_espera("a") is False and deposito.outra_espera("b") is True
+
+
+# ---------- a escolha decidida, na conferidas (26/12/2026) ----------
+
+def _conferidas(deposito, chaves=CHAVES, relacoes=("igual", "igual", "parecida"), **mais):
+    return entrega.conferidas(chaves, "edital", cartoes=[[c, r] for c, r in zip(chaves[:3], relacoes, strict=False)], deposito=deposito, **mais)
+
+
+def test_a_escolha_nao_espera_a_reserva_e_a_que_ja_se_sabe_sem_o_documento_nao_se_abre_de_novo(deposito, s3):
+    portal = PortalPorCompra(2)
+    adiantar(deposito, portal, documento="edital", reserva=SETE, iguais=CHAVES)
+    assert _conferidas(deposito, [*CHAVES, *SETE])["escolha"] == {"decidida": True, "chave": CHAVES[1]}
+    s3.guardados = {k: v for k, v in s3.guardados.items() if k.startswith(dep.VISTOS)}      # outro dia: o texto sumiu, e o que se viu continua
+    portal = PortalPorCompra(2)
+    r = adiantar(deposito, portal, documento="edital", iguais=CHAVES)
+    assert r["feitas"] == {CHAVES[0]: "ja_visto_sem", CHAVES[1]: "entregue", CHAVES[2]: "ja_visto_sem"} and len(portal.pedidos) == 2
