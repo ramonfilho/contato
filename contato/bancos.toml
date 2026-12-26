@@ -561,6 +561,17 @@ antes_do_mapa = true
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "palavras_do_documento_por_balde"
+para_que = "As palavras de cada documento com o lugar delas, repartidas em 128 baldes, para a busca geral dar a nota de um documento lendo só as palavras digitadas. Um gatilho a mantém."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/busca_do_piloto.py"]
+copia_de = "compras-piloto.texto_do_documento_da_compra"
+por_que_nova = "A lista inteira de palavras fica junto do texto do documento, com 43 KB em média. Uma busca de palavra comum lia a de todos, 90 MB do disco, e o banco tem 90 MB livres de memória. Guardar a lista repartida na mesma tabela obrigaria a regravar todos os textos."
+tabelas_conferidas = ["compras-piloto.texto_do_documento_da_compra", "compras-piloto.palavra_dos_documentos", "compras-piloto.parte_do_documento_da_compra"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "leitura_de_imagem_do_documento"
 para_que = "A fila dos arquivos escaneados que precisam de leitura por imagem."
 grava = ["sisc"]

@@ -37,6 +37,7 @@ from typing import Any
 
 from carga_mapa import rodada
 from contato import compras_da_copia, conferencia_da_copia, config, db, nuvem
+from contato.codigo_html_no_texto import sem_codigo_html
 from contato.nova_tentativa import com_nova_tentativa
 from contato.porta_do_cpf import para_o_log
 
@@ -235,7 +236,7 @@ def _linha_do_contrato(principal: Mapping[str, Any], copias: Sequence[Mapping[st
     com_secretaria = next((c for c in [principal, *copias] if c.get("unidade") or c.get("unidade_codigo")), principal)
     rescindidas = [c for c in copias if c.get("rescindido")]
     aditivos = [c["aditivos"] for c in copias if c.get("aditivos") is not None]
-    return {
+    linha = {
         "cnpj_orgao": principal.get("cnpj_orgao"), "orgao": principal.get("orgao"),
         "secretaria_codigo": com_secretaria.get("unidade_codigo"), "secretaria": com_secretaria.get("unidade"),
         "objeto": principal.get("objeto"), "valor": principal.get("valor_final"),
@@ -251,6 +252,7 @@ def _linha_do_contrato(principal: Mapping[str, Any], copias: Sequence[Mapping[st
         # a chave da compra que deu origem ao contrato: a da cópia principal, ou a de qualquer cópia que a tenha
         "chave_da_compra": next((c["chave_compra"] for c in [principal, *copias] if c.get("chave_compra")), None),
     }
+    return {c: sem_codigo_html(v) for c, v in linha.items()}   # o contrato que entrou com o código é corrigido na primeira cópia
 
 
 def _existentes(con: db.Conexao) -> tuple[dict[Chave, dict], dict[Chave, dict]]:

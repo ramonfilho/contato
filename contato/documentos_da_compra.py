@@ -54,6 +54,7 @@ from psycopg.types.json import Jsonb
 from contato import db
 from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
+from contato.codigo_html_no_texto import sem_codigo_html
 from contato.cpf_no_texto import sem_cpf
 from contato.partes_do_documento_da_compra import paginas_do_texto
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
@@ -299,7 +300,7 @@ def gravar(con: db.Conexao, *, chave_compra: str, atualizada_no_portal_em: str |
                 "titulo = EXCLUDED.titulo, tamanho_bytes = EXCLUDED.tamanho_bytes, impressao_digital = EXCLUDED.impressao_digital, "
                 "situacao = EXCLUDED.situacao, motivo = EXCLUDED.motivo, lido_em = EXCLUDED.lido_em, esfera = EXCLUDED.esfera",
                 (chave_compra, a["sequencial_documento"], _inteiro_ou_nulo(a.get("tipo_id")), _texto(a.get("tipo_nome"), 80),
-                 _texto(a.get("titulo"), MAXIMO_DO_TITULO), _inteiro_ou_nulo(a.get("tamanho_bytes")),
+                 _texto(sem_codigo_html(a.get("titulo")), MAXIMO_DO_TITULO), _inteiro_ou_nulo(a.get("tamanho_bytes")),
                  _texto(a.get("impressao_digital"), 64), a["situacao"], _texto(a.get("motivo"), MAXIMO_DO_MOTIVO), agora, esfera))
             # o papel da função do banco não apaga linha (só SELECT, INSERT e UPDATE): a releitura marca todas as citações do arquivo
             # como não vigentes e as que ela acha de novo voltam a valer, pela mesma chave
