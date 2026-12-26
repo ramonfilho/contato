@@ -785,6 +785,12 @@ def test_os_nomes_da_coisa_sao_pedidos_junto_da_busca_de_contagem(compras, com_o
     assert site.pedidos[-1][1] == {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": TR, **OS_NOMES} and len(site.perguntas) == juiz.VOTOS_DOS_NOMES
 
 
+def test_todos_os_nomes_diferentes_viajam_no_campo_da_pagina():
+    todos = {"nomes": [f"nome {n}" for n in range(juiz.QUANTOS_NOMES)], "comum": "gêneros"}
+    assert pagina._nomes_do_campo(pagina._nomes_no_campo(todos)) == todos
+    assert len(pagina._nomes_do_campo(pagina._nomes_no_campo({**todos, "nomes": [*todos["nomes"], "mais um"]}))["nomes"]) == juiz.QUANTOS_NOMES
+
+
 def test_a_pagina_nao_espera_os_nomes_que_nao_chegaram(compras, com_os_nomes, processo):
     com_os_nomes.solta.clear()
     corpo = com_os_nomes.abrir(f"processo={processo}&tipo={TR}")["body"]
@@ -823,7 +829,7 @@ def test_a_funcao_de_antes_que_nao_conhece_os_nomes_e_chamada_sem_eles():
     assert achadas["situacao"] == "encontradas" and [set(p) for p in pedidos] == [{"op", "objeto", "documento", "nomes", "comum"}, {"op", "objeto", "documento"}]
     assert pagina.buscar_de_fora("café", "f", TR, None, lambda *a, **k: {"ok": False, "erro": "x"})["situacao"] == "falhou"
     assert pagina._nomes_do_campo("a||") == {"nomes": ["a"], "comum": None} and pagina._nomes_do_campo("") is pagina._nomes_do_campo(" | ||x") is None
-    assert pagina._nomes_do_campo("|".join("abcde") + "||" + "y" * 300) == {"nomes": ["a", "b", "c"], "comum": "y" * juiz.TAMANHO_DO_NOME}
+    assert pagina._nomes_do_campo("|".join("abcde") + "||" + "y" * 300) == {"nomes": ["a", "b", "c", "d", "e"], "comum": "y" * juiz.TAMANHO_DO_NOME}
 
 
 def test_quem_ja_escolheu_ve_o_documento_da_escolhida_e_a_marca_nao_anda_sozinha(con, compras, site, usuarios, processo):

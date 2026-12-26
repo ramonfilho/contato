@@ -64,7 +64,9 @@ PEDACO_DA_PARTE_FIXA = 4 * 1024 * 1024
 CONFERE_O_PONTEIRO_A_CADA_S = 600.0
 TEMPO_DE_CADA_LEITURA_S = 5.0
 FOLGA = 1e-12
+UM = 10 ** leitura.CASAS                   # a nota 1 em décimos de milésimo
 LEVAS_DE_TEXTO = 4
+CABEM_NAS_LEVAS = 2 * LEVAS_DE_TEXTO       # cada leva pede até o dobro do limite: nenhuma compra depois disto chega a ser lida
 MINAS = busca.GRUPOS.index("minas") + 1
 Trecho = tuple[str, int, int]              # objeto, primeiro byte e fim (sem incluir)
 
@@ -359,12 +361,13 @@ def _aponta_a_compra(linha: dict[str, Any]) -> bool:
     return casou is not None and casou[2] == "1"
 
 
-def _so_as_que_apontam_a_compra(ix: Indice, do_grupo: dict[int, list[list[Any]]], limite: int, junto: Iterable[int] = (),
-                                lidos: dict[int, dict[str, Any]] | None = None) -> dict[int, list[tuple[list[Any], dict[str, Any]]]]:
+def _so_as_que_apontam_a_compra(ix: Indice, do_grupo: dict[int, list[tuple[float, int, int, int]]], limite: int, junto: Iterable[int] = (),
+                                lidos: dict[int, dict[str, Any]] | None = None) -> dict[int, list[tuple[tuple[float, int, int, int], dict[str, Any]]]]:
     """As primeiras de cada grupo que levam a uma compra do portal, com o texto. Só o texto diz se o contrato traz a chave da compra, então a
     leitura vai por levas, no máximo LEVAS_DE_TEXTO. Em Minas cada leva é o dobro do que falta, por causa dos contratos do Tribunal de Contas.
-    As publicações de `junto` são lidas na primeira leva, e tudo o que foi lido fica em `lidos`."""
-    ficam: dict[int, list[tuple[list[Any], dict[str, Any]]]] = {g: [] for g in do_grupo}
+    A segunda ida ao depósito já traz o texto de todas as levas que ainda podem vir (2 vezes o que falta em cada uma), e por isso são no máximo duas: 18 de 81 buscas faziam três ou
+    quatro, uma esperando a outra. As publicações de `junto` são lidas na primeira, e tudo o que foi lido fica em `lidos`."""
+    ficam: dict[int, list[tuple[tuple[float, int, int, int], dict[str, Any]]]] = {g: [] for g in do_grupo}
     textos = {} if lidos is None else lidos
     lidas = dict.fromkeys(do_grupo, 0)
     for vez in range(LEVAS_DE_TEXTO):
@@ -373,7 +376,11 @@ def _so_as_que_apontam_a_compra(ix: Indice, do_grupo: dict[int, list[list[Any]]]
         pedir = {a[1] for parte in leva.values() for a in parte}.union(junto if vez == 0 else ())
         if not pedir:
             break
-        textos.update(ix.textos(sorted(pedir)))
+        if not pedir <= textos.keys():
+            if vez:
+                ate = {g: lidas[g] + 2 * (LEVAS_DE_TEXTO - vez) * (limite - len(ficam[g])) for g in leva}
+                pedir.update(a[1] for g in leva for a in do_grupo[g][lidas[g]:ate[g]])
+            textos.update(ix.textos(sorted(pedir - textos.keys())))
         for g, parte in leva.items():
             lidas[g] += len(parte)
             ficam[g] += [(a, textos[a[1]]) for a in parte if _aponta_a_compra(textos[a[1]])]
@@ -411,9 +418,26 @@ def _o_que_procurar(ix: Indice, objeto: str) -> _Procura:
     return _Procura(objeto, palavras, peso, total, formas, conjuntos)
 
 
+class _Achadas(NamedTuple):
+    """As compras que uma busca achou, em colunas, uma linha por compra e na ordem do número dela. A nota é inteira, em décimos de milésimo, para a soma de várias ser exata.
+    Em colunas porque são umas 3 mil compras por texto, e a busca com todos os nomes da coisa junta uns 9 textos: linha por linha isso tomava um terço do tempo dela."""
+    compra: np.ndarray
+    nota: np.ndarray
+    doc: np.ndarray           # a melhor publicação da compra
+    grupo: np.ndarray
+    contratos: np.ndarray
+    propria: np.ndarray       # tem linha própria, e não só o contrato
+    soma: np.ndarray          # das notas de todos os textos
+
+
+def _inicios(compra: np.ndarray) -> np.ndarray:
+    """Onde começa cada compra, numa coluna em que as linhas da mesma compra estão juntas."""
+    return np.flatnonzero(np.concatenate(([True], compra[1:] != compra[:-1]))) if len(compra) else np.empty(0, np.int64)
+
+
 def _com_a_nota(ix: Indice, q: _Procura, fichas: dict[str, dict[str, Lista]], primeiro_ano: int, registro: str | None,
-                compra_pelo_contrato: bool) -> tuple[dict[int, list[Any]], int, bool]:
-    """{compra: [nota, publicação, grupo, contratos, tem linha própria]} das que passam da nota mínima, quantas candidatas foram lidas e se havia mais."""
+                compra_pelo_contrato: bool) -> tuple[_Achadas, int, bool]:
+    """As compras que passam da nota mínima, quantas candidatas foram lidas e se havia mais."""
     d, cortada = _candidatas(ix, fichas, q.conjuntos, ix.antes_do_ano(primeiro_ano)) if q.conjuntos else (np.empty(0, np.int64), False)
     bits = ix.grupo[d]
     fica = bits % 4 > 0
@@ -421,27 +445,46 @@ def _com_a_nota(ix: Indice, q: _Procura, fichas: dict[str, dict[str, Lista]], pr
         fica &= np.bitwise_and(bits, E_CONTRATO if registro == "contrato" else E_COMPRA) > 0
     d = d[fica]
     lidas = len(d)
-    nota = _notas(d, q.palavras, q.peso, q.total, q.formas, fichas)
-    boas = np.flatnonzero(nota >= leitura.LIMIAR_DE_COMPRA_PARECIDA - FOLGA)
-    d, nota = d[boas], nota[boas]
-    # O mesmo laço da busca do banco: da mais nova para a mais velha, cada compra fica com a publicação de nota maior e soma os contratos.
-    por_compra: dict[int, list[Any]] = {}
-    for doc, valor, compra, g in zip(d.tolist(), nota.tolist(), ix.compra[d].tolist(), ix.grupo[d].tolist()):
-        atual = por_compra.get(compra)
-        contratos = (atual[3] if atual else 0) + (1 if g & E_CONTRATO else 0)
-        propria = compra_pelo_contrato and g & E_COMPRA > 0
-        if atual is not None and (atual[4] > propria or (atual[4] == propria and valor <= atual[0] + FOLGA)):
-            atual[3] = contratos
-            continue
-        por_compra[compra] = [round(valor, leitura.CASAS), doc, g % 4, contratos, propria]
-    return por_compra, lidas, cortada
+    crua = _notas(d, q.palavras, q.peso, q.total, q.formas, fichas)
+    boas = np.flatnonzero(crua >= leitura.LIMIAR_DE_COMPRA_PARECIDA - FOLGA)
+    d, crua = d[boas], crua[boas]
+    nota, compra, bits = np.rint(crua * UM).astype(np.int64), ix.compra[d], ix.grupo[d]
+    propria = np.bitwise_and(bits, E_COMPRA) > 0 if compra_pelo_contrato else np.zeros(len(d), bool)
+    # A publicação que fica é a da busca do banco, que anda da mais nova para a mais velha e troca quando a nota passa da guardada, já arredondada: a de linha própria antes, depois
+    # a de nota maior. Entre as de mesma nota fica a mais nova, e a mais velha quando o arredondamento foi para baixo, porque a nota inteira dela passa da guardada.
+    vez = np.arange(len(d))
+    ordem = np.lexsort((np.where(crua > nota / UM + FOLGA, -vez, vez + len(d)), -nota, ~propria, compra))
+    ini = _inicios(compra[ordem])
+    quais = ordem[ini]
+    contratos = np.add.reduceat((np.bitwise_and(bits, E_CONTRATO) > 0)[ordem].astype(np.int64), ini) if len(ini) else np.empty(0, np.int64)
+    return _Achadas(compra[quais], nota[quais], d[quais], bits[quais] % 4, contratos, propria[quais], nota[quais]), lidas, cortada
 
 
-def _em_ordem(ix: Indice, achadas: list[list[Any]]) -> list[list[Any]]:
-    """Da maior nota para a menor, depois da maior soma (a sexta coluna, quando há), e depois da mais nova para a mais velha."""
-    docs = np.array([a[1] for a in achadas], np.int64)
-    dias, vezes = (ix.dia(docs).tolist(), ix.vez[docs].tolist()) if achadas else ([], [])
-    return [achadas[i] for i in sorted(range(len(achadas)), key=lambda i: (-achadas[i][0], *(-x for x in achadas[i][5:]), -dias[i], vezes[i]))]
+def _juntar(de_cada_texto: list[_Achadas]) -> _Achadas:
+    """As compras de vários textos numa lista só. Cada uma fica com a melhor publicação (a de linha própria antes, depois a de nota maior, depois a do primeiro texto), com a
+    maior contagem de contratos e com a soma das notas."""
+    compra, nota, doc, grupo, contratos, propria, _ = (np.concatenate(coluna) for coluna in zip(*de_cada_texto))
+    texto = np.repeat(np.arange(len(de_cada_texto)), [len(a.compra) for a in de_cada_texto])
+    ordem = np.lexsort((texto, -nota, ~propria, compra))
+    ini = _inicios(compra[ordem])
+    quais = ordem[ini]
+    junta = lambda como, coluna: como.reduceat(coluna[ordem], ini) if len(ini) else coluna  # noqa: E731
+    return _Achadas(compra[quais], nota[quais], doc[quais], grupo[quais], junta(np.maximum, contratos), propria[quais], junta(np.add, nota))
+
+
+def _em_ordem(ix: Indice, a: _Achadas, *antes: np.ndarray) -> np.ndarray:
+    """O lugar de cada compra: da maior nota para a menor, depois o que vier em `antes`, depois da maior soma, e depois da mais nova para a mais velha."""
+    return np.lexsort((ix.vez[a.doc], -ix.dia(a.doc), -a.soma, *reversed(antes), -a.nota))
+
+
+def _linhas(a: _Achadas, quais: np.ndarray) -> list[tuple[float, int, int, int]]:
+    """(nota, publicação, grupo, contratos) das compras pedidas."""
+    return list(zip((a.nota[quais] / UM).tolist(), a.doc[quais].tolist(), a.grupo[quais].tolist(), a.contratos[quais].tolist()))
+
+
+def _de_cada_grupo(ix: Indice, a: _Achadas) -> dict[int, np.ndarray]:
+    ordem = _em_ordem(ix, a)
+    return {g: ordem[a.grupo[ordem] == g] for g in range(1, len(busca.GRUPOS) + 1)}
 
 
 def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRUPO, primeiro_ano: Any = busca.PRIMEIRO_ANO,
@@ -459,10 +502,8 @@ def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRU
     t_pedido = time.perf_counter()
     fichas = ix.fichas(q.palavras) if q.conjuntos else {}
     t_fichas = time.perf_counter()
-    por_compra, lidas, cortada = _com_a_nota(ix, q, fichas, primeiro_ano, registro, compra_pelo_contrato)
-    do_grupo: dict[int, list[list[Any]]] = {g: [] for g in range(1, len(busca.GRUPOS) + 1)}
-    for a in _em_ordem(ix, list(por_compra.values())):
-        do_grupo[a[2]].append(a)
+    achadas, lidas, cortada = _com_a_nota(ix, q, fichas, primeiro_ano, registro, compra_pelo_contrato)
+    do_grupo = {g: _linhas(achadas, quais[:CABEM_NAS_LEVAS * limite]) for g, quais in _de_cada_grupo(ix, achadas).items()}
     t_nota = time.perf_counter()
     if compra_pelo_contrato:
         por_grupo = _so_as_que_apontam_a_compra(ix, do_grupo, limite)
@@ -479,47 +520,50 @@ def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRU
                           "textos": ms(t_nota, fim), "total": ms(inicio, fim)}}
 
 
+def _so_estes_acham(a: _Achadas, na_frente: _Achadas, na_ordem: np.ndarray, quantas: int) -> list[tuple[float, int, int, int]]:
+    """As primeiras de `na_ordem` que os textos da frente não acharam, ou acharam com nota menor."""
+    nota_la = np.zeros(len(a.compra), np.int64)
+    _, aqui, la = np.intersect1d(a.compra, na_frente.compra, assume_unique=True, return_indices=True)
+    nota_la[aqui] = na_frente.nota[la]
+    return _linhas(a, na_ordem[nota_la[na_ordem] < a.nota[na_ordem]][:quantas])
+
+
 def buscar_por_nomes(ix: Indice, textos: list[str], *, limite: int, registro: str | None = None, compra_pelo_contrato: bool = False, comum: str | None = None,
-                     proprias: int = 0, comuns: int = 0, primeiro_ano: int = busca.PRIMEIRO_ANO) -> dict[str, list[dict[str, Any]]]:
+                     outros: Iterable[str] = (), proprias: int = 0, comuns: int = 0, dos_outros: int = 0, primeiro_ano: int = busca.PRIMEIRO_ANO) -> dict[str, list[dict[str, Any]]]:
     """A busca com vários textos numa leitura só: o pedido e os nomes da coisa. A compra vale pela maior das notas e, no empate, pela soma de todas.
     Saída, cada lista na ordem de buscar:
     "compras": as de sempre, até `limite` por grupo. Os federais ficam de fora quando Minas e o resto do país enchem os grupos deles, porque quem pede não chega neles.
     "proprias": até `proprias` das seguintes que têm linha própria, a única que traz a modalidade.
-    "comuns": até `comuns` das que só `comum` acha. Ele é o nome de uma coisa mais comum que faz o mesmo papel, para o pedido que ninguém comprou."""
-    procuras: list[tuple[bool, _Procura]] = []
-    for n, texto in enumerate([*textos, *([comum] if comum else [])]):
+    "comuns": até `comuns` das que só `comum` acha. Ele é o nome de uma coisa mais comum que faz o mesmo papel, para o pedido que ninguém comprou.
+    "dos_outros": até `dos_outros` das que só os nomes de `outros` acham. São os que poucas respostas do modelo deram, e por isso acrescentam sem mexer nas outras listas."""
+    procuras: dict[str, list[_Procura]] = {"textos": [], "outros": [], "comum": []}
+    for n, (de_quem, texto) in enumerate([*(("textos", t) for t in textos), *(("outros", t) for t in outros), *([("comum", comum)] if comum else [])]):
         try:
             busca.confere_a_entrada(texto, limite, primeiro_ano, registro)
-            procuras.append((n == len(textos), _o_que_procurar(ix, texto)))
+            procuras[de_quem].append(_o_que_procurar(ix, texto))
         except busca.EntradaInvalida:
             if n == 0:
                 raise
-    fichas = ix.fichas(sorted({p for _, q in procuras if q.conjuntos for p in q.palavras}))
-    juntas: dict[int, list[Any]] = {}
-    so_da_comum: dict[int, list[Any]] = {}
-    for e_a_comum, q in procuras:      # a comum é a última: nessa hora já se sabe o que os outros acharam
-        for compra, a in _com_a_nota(ix, q, fichas, primeiro_ano, registro, compra_pelo_contrato)[0].items():
-            j = juntas.get(compra)
-            if e_a_comum:
-                if j is None or j[0] < a[0]:
-                    so_da_comum[compra] = a
-                continue
-            melhor = a if j is None or (a[4], a[0]) > (j[4], j[0]) else j
-            juntas[compra] = [*melhor[:3], max(a[3], j[3] if j else 0), melhor[4], a[0] + (j[5] if j else 0.0)]
-    do_grupo: dict[int, list[list[Any]]] = {g: [] for g in range(1, len(busca.GRUPOS) + 1)}
-    for a in _em_ordem(ix, list(juntas.values())):
-        do_grupo[a[2]].append(a)
-    na_frente = {a[1] for todas in do_grupo.values() for a in todas[:limite]}
-    as_proprias = [a for todas in do_grupo.values() for a in todas if a[4] and a[1] not in na_frente][:proprias]
-    as_comuns = sorted(_em_ordem(ix, list(so_da_comum.values())), key=lambda a: (-a[0], not a[4], a[2]))[:comuns]
+    fichas = ix.fichas(sorted({p for quais in procuras.values() for q in quais if q.conjuntos for p in q.palavras}))
+    achadas = {de_quem: [_com_a_nota(ix, q, fichas, primeiro_ano, registro, compra_pelo_contrato)[0] for q in quais] for de_quem, quais in procuras.items()}
+    juntas = _juntar(achadas["textos"])
+    dos_grupos = _de_cada_grupo(ix, juntas)
+    do_grupo = {g: _linhas(juntas, quais[:CABEM_NAS_LEVAS * limite]) for g, quais in dos_grupos.items()}
+    seguintes = np.concatenate([quais[limite:] for quais in dos_grupos.values()])
+    a_mais = {"proprias": _linhas(juntas, seguintes[juntas.propria[seguintes]][:proprias]), "comuns": [], "dos_outros": []}
+    for a in achadas["comum"]:
+        a_mais["comuns"] = _so_estes_acham(a, juntas, _em_ordem(ix, a, ~a.propria, a.grupo), comuns)
+    if achadas["outros"]:
+        a = _juntar(achadas["outros"])
+        a_mais["dos_outros"] = _so_estes_acham(a, juntas, _em_ordem(ix, a), dos_outros)
     if len(do_grupo[MINAS]) >= 2 * limite and len(do_grupo[MINAS + 1]) >= limite:
         do_grupo[len(busca.GRUPOS)].clear()
     lidos: dict[int, dict[str, Any]] = {}
-    por_grupo = _so_as_que_apontam_a_compra(ix, do_grupo, limite, [a[1] for a in [*as_proprias, *as_comuns]], lidos)
+    por_grupo = _so_as_que_apontam_a_compra(ix, do_grupo, limite, [a[1] for quais in a_mais.values() for a in quais], lidos)
     linha = lambda a: busca.linha_da_resposta(lidos[a[1]], busca.GRUPOS[a[2] - 1], a[0], a[3])  # noqa: E731
     ja = {a[1] for pares in por_grupo.values() for a, _ in pares}
     return {"compras": [linha(a) for pares in por_grupo.values() for a, _ in pares],
-            **{nome: [linha(a) for a in quais if a[1] not in ja and _aponta_a_compra(lidos[a[1]])] for nome, quais in (("proprias", as_proprias), ("comuns", as_comuns))}}
+            **{nome: [linha(a) for a in quais if a[1] not in ja and _aponta_a_compra(lidos[a[1]])] for nome, quais in a_mais.items()}}
 
 
 # ---------- a função acordada ----------

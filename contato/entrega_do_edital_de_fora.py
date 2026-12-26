@@ -14,15 +14,15 @@ prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para ou
 
 São quatro operações:
 edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos" quando for registro
-de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "nomes" e "comum" (opcionais, até 3 nomes da coisa e o da compra mais comum que faz o mesmo
+de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "nomes" e "comum" (opcionais, os nomes da coisa, do mais dito para o menos, e o da compra mais comum que faz o mesmo
 papel), "prova" (opcional, verdadeiro devolve também as compras que o modelo leu)}.
 1- A busca é uma só, com o pedido inteiro e com os nomes da coisa, porque o motivo e o lugar que o servidor também escreve pesam na nota, e o edital usa outras palavras
    (procura_no_arquivo). Os nomes vêm da página, que os pergunta ao modelo enquanto a busca de Contagem corre. Sem eles a função pergunta antes de procurar, e isso soma perto
    de 1 segundo. Ela só traz o registro que tem o documento pedido: a compra (também a que a captação só conhece pelo contrato, com a chave da
    compra), ou o contrato quando o documento é o contrato. Saem as de órgão da própria cidade do cliente, as sem chave de compra no portal e as que a regra da
    forma recusa (contato/formas_que_servem.json, um parâmetro só). Sem a forma do pedido a regra não tem como valer, e a resposta diz isso em regra_da_forma.
-   Ficam as primeiras (30 no ar, ver as_que_o_modelo_le) e, além delas, as da mesma busca que a forma diz que costumam ter o documento e as da coisa mais comum
-   (as_primeiras). As que costumam ter o documento vêm na frente (Decisão 203, ver _posto).
+   Ficam as primeiras (30 no ar, ver as_que_o_modelo_le) e, além delas, as da mesma busca que a forma diz que costumam ter o documento, as da coisa mais comum e as
+   que só os nomes menos ditos acham (as_primeiras). As que costumam ter o documento vêm na frente (Decisão 203, ver _posto).
 2- O juiz diz quais são a mesma coisa do pedido e quais são só parecidas. São 5 perguntas ao mesmo tempo, e decidem as 3 primeiras que chegam (Decisão 218). Se ele não acha
    nenhuma das duas, compras vem vazia, e as 3 primeiras da busca vão em recusadas_pelo_juiz, para quem chama mostrar ou não: em 2 de 40 pedidos de 22/12/2026
    o juiz recusou uma lista cuja primeira servia. Se o juiz falha, compras também vem vazia, porque a primeira da busca erra 5 em cada 16 (22/12/2026), e as 3
@@ -113,10 +113,14 @@ VARIAVEL_LE_20 = "CONTATO_ENTREGA_LE_20"
 # Com 30, a compra de maior nota chega ao modelo mesmo sendo de fora de Minas. Ligada no Terraform (Decisão 219, 23/12/2026, depois do
 # julgamento cego). Minas continua na frente da lista (Decisão 17).
 VARIAVEL_LE_30, CANDIDATAS_COM_30 = "CONTATO_ENTREGA_LE_30", 30
+# Os 3 nomes mais ditos nas 5 respostas do modelo fazem a lista. Os outros, uns 5 por pedido, só acrescentam até 6 compras que os 3 não acham (25/12/2026): num pedido da medida um dos
+# 3 mudou de uma rodada para a outra, e 2 das 3 compras certas nem entraram na lista. Em 81 pedidos, 51 de cada 100 das que eles acrescentam são a mesma coisa. Procurar com todos
+# por igual mexia na lista inteira: em 22 pedidos, 17 terminavam com uma compra que serve, contra 19 só com os 3 nomes e 20 assim.
+NOMES_DA_FRENTE, MAIS_DOS_OUTROS = 3, 6
 # Além delas o modelo lê até 10 da mesma busca que a forma diz que costumam ter o documento, e até 6 da coisa mais comum que faz o mesmo papel (25/12/2026). Nas compras
 # abertas, o pregão entregou o edital em 82 de cada 100, o termo em 73 e o estudo em 31. A dispensa, em 18, 36 e 8, e a que só aparece pelo contrato, em 52, 57 e 23.
 MAIS_PELA_FORMA, MAIS_COMUNS = 10, 6
-PROPRIAS_LIDAS, COMUNS_LIDAS = 24, 8      # quantas a busca lê para achar essas: só o texto da publicação diz a forma, e a leitura vai na mesma leva das outras
+PROPRIAS_LIDAS, OUTRAS_LIDAS, COMUNS_LIDAS = 24, 10, 8      # quantas a busca lê para achar essas: só o texto da publicação diz a forma, e a leitura vai na mesma leva das outras
 QUANTAS_DEVOLVE = 3
 QUANTAS_DE_RESERVA = 12           # as iguais, e depois as parecidas, que não couberam na tela. O sistema só as abre quando nenhuma das 3 que são a mesma coisa tem o documento
 LIMITE_POR_GRUPO = 20             # o máximo da busca, o mesmo da medida de 22/12/2026
@@ -158,8 +162,9 @@ ARQUIVO_DA_REGRA = Path(__file__).resolve().parent / "formas_que_servem.json"
 # de FORMAS, ou None quando a busca não sabe) e grupo (um de GRUPOS, para juntar duas buscas sem perder a ordem).
 Buscar = Callable[[str, str], list[dict[str, Any]]]
 # A procura inteira: recebe os textos (o pedido e os nomes da coisa), o nome da compra mais comum que faz o mesmo papel (ou None) e o registro, e devolve as compras na
-# mesma forma. As que vêm além do limite de cada grupo trazem "a_mais": "propria" ou "comum". Trocar a arquitetura da busca é escrever outra e apontar PROCURA_PADRAO para ela.
-Procurar = Callable[[list[str], str | None, str], list[dict[str, Any]]]
+# mesma forma. As que vêm além do limite de cada grupo trazem "a_mais": "propria", "comum" ou "outro". O quarto campo são os nomes menos ditos, que só acrescentam. Trocar a arquitetura da busca é escrever outra e apontar
+# PROCURA_PADRAO para ela.
+Procurar = Callable[[list[str], str | None, str, list[str]], list[dict[str, Any]]]
 Baixar = Callable[[str, int], tuple[int, bytes, bool]]
 
 
@@ -241,26 +246,31 @@ def _indice_do_arquivo() -> Any:
     return _indice_aberto.indice()
 
 
-def procura_no_arquivo(textos: list[str], comum: str | None = None, registro: str = COMPRA, *, indice: Callable[[], Any] = _indice_do_arquivo) -> list[dict[str, Any]]:
+def procura_no_arquivo(textos: list[str], comum: str | None = None, registro: str = COMPRA, outros: list[str] | None = None, *,
+                       indice: Callable[[], Any] = _indice_do_arquivo) -> list[dict[str, Any]]:
     """A procura lida do arquivo que o programa das 06:00 monta (contato/indice_de_fora.py), dentro desta função e sem banco. Ela só vê o que
     estava no banco da captação quando o arquivo foi montado. No pedido de compra entra também a que só aparece pelo contrato. O edital mora na
     compra, e por isso a chave que sai é a dela. A forma sai desconhecida, porque a linha do contrato não a traz, e a regra da forma não a tira."""
     from contato import compra_parecida_na_captacao, indice_de_fora
     try:
         r = indice_de_fora.buscar_por_nomes(indice(), textos, limite=LIMITE_POR_GRUPO, registro=registro, compra_pelo_contrato=registro == COMPRA, comum=comum,
-                                            proprias=PROPRIAS_LIDAS, comuns=COMUNS_LIDAS)
+                                            outros=outros or [], proprias=PROPRIAS_LIDAS, comuns=COMUNS_LIDAS, dos_outros=OUTRAS_LIDAS)
     except compra_parecida_na_captacao.EntradaInvalida as erro:
         raise BuscaFalhou(para_o_log(erro)[:300]) from None
     except indice_de_fora.IndiceAusente as erro:
         raise BuscaFalhou(para_o_log(f"o indice nao foi lido: {erro}")[:300]) from None
-    return [*_na_interface(r["compras"], registro), *({**c, "a_mais": qual} for qual, lista in (("propria", "proprias"), ("comum", "comuns")) for c in _na_interface(r[lista], registro))]
+    unicas = {c["chave"]: c for c in _na_interface(r["compras"], registro)}      # a mesma compra pode vir por duas publicações dela, em duas listas
+    for qual, lista in (("propria", "proprias"), ("comum", "comuns"), ("outro", "dos_outros")):
+        for c in _na_interface(r[lista], registro):
+            unicas.setdefault(c["chave"], {**c, "a_mais": qual})
+    return list(unicas.values())
 
 
 def procura_com(buscar: Buscar) -> Procurar:
     """A procura com uma busca que só recebe um texto, como a do banco: uma para cada texto, ao mesmo tempo, numa lista só. A compra vale pela maior das notas e, no
     empate, pela soma. Os grupos seguem na ordem de sempre (Minas, o resto do país e os federais), com o mesmo limite cada um. A falha de uma das buscas não derruba as
-    outras."""
-    def procurar(textos: list[str], comum: str | None, registro: str) -> list[dict[str, Any]]:
+    outras. A coisa mais comum e os nomes menos ditos ficam de fora, porque aqui cada um custaria uma busca."""
+    def procurar(textos: list[str], comum: str | None, registro: str, outros: list[str] | None = None) -> list[dict[str, Any]]:
         listas: list[list[dict[str, Any]]] = []
         erro: BuscaFalhou | None = None
         with ThreadPoolExecutor(3) as fila:
@@ -297,7 +307,8 @@ def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | Non
     aplicada = exclui and forma is not None
     ficam = [c for c in de_fora if not aplicada or serve_a_forma(regra, forma, c.get("forma"))]
     a_mais = lambda qual: [c for c in ficam if c.get("a_mais") == qual]  # noqa: E731
-    vao = [*as_que_o_modelo_le(a_mais(None)), *[c for c in a_mais("propria") if _posto(c, documento, forma, {}) == 1][:MAIS_PELA_FORMA], *a_mais("comum")[:MAIS_COMUNS]]
+    vao = [*as_que_o_modelo_le(a_mais(None)), *[c for c in a_mais("propria") if _posto(c, documento, forma, {}) == 1][:MAIS_PELA_FORMA],
+           *a_mais("comum")[:MAIS_COMUNS], *a_mais("outro")[:MAIS_DOS_OUTROS]]
     return list({c["chave"]: c for c in reversed(vao)}.values())[::-1], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
 
 
@@ -623,9 +634,9 @@ def sugerir(objeto: Any, forma: Any = None, documento: Any = EDITAL, prova: Any 
     t = relogio()
     # o aviso de dispensa e o edital de credenciamento só servem a quem pede a mesma forma, e quase sempre é a palavra dela, no objeto, que os separa do pregão da mesma coisa
     com_a_palavra = [f"{forma} {n}" for n in (*limpos[:1], o_comum) if n] if documento == EDITAL and forma in DITAS_NO_OBJETO else []
+    da_frente = [n for n in limpos[:NOMES_DA_FRENTE] if n.lower() != objeto.lower()]
     try:
-        achadas = (procurar or (procura_com(buscar) if buscar else PROCURA_PADRAO))([objeto, *(n for n in limpos if n.lower() != objeto.lower()), *com_a_palavra], o_comum,
-                                                                                    registro_do(documento))
+        achadas = (procurar or (procura_com(buscar) if buscar else PROCURA_PADRAO))([objeto, *da_frente, *com_a_palavra], o_comum, registro_do(documento), limpos[NOMES_DA_FRENTE:])
     except BuscaFalhou as erro:
         tempos["busca"] = (relogio() - t) * 1000
         return fecha("busca_falhou", motivo=str(erro))
