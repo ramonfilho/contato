@@ -2,6 +2,7 @@
 principais também direto no Postgres, com o papel compras_acesso."""
 import re
 import time
+from urllib.parse import urlencode
 
 import psycopg
 import pytest
@@ -50,6 +51,7 @@ def _entra(con, nome, chave=CHAVE):
     return compras_banco.executar(con, "acesso.entrar", {"email": f"{nome}@teste.invalid", "chave": chave})
 
 
+TROCA = {"senha": NOVA}
 NEGADO = {"mudou": False, "motivo": "negado"}
 
 
@@ -60,7 +62,7 @@ def test_quem_tem_o_poder_cria_bloqueia_e_troca_a_senha_do_usuario_comum_da_prop
     assert _muda(con, "ana", "novo", bloqueado=True) == {"mudou": True} and _entra(con, "novo") == {"entrou": False, "motivo": "acesso_bloqueado"}
     assert _entra(con, "novo", "chave-errada-qualquer") == {"entrou": False, "motivo": "recusada"}      # quem não sabe a senha não descobre o bloqueio
     assert _muda(con, "ana", "novo", bloqueado=False) == {"mudou": True} and _entra(con, "novo")["entrou"] is True
-    assert _muda(con, "ana", "novo", senha=NOVA) == {"mudou": True}
+    assert _muda(con, "ana", "novo", **TROCA) == {"mudou": True}
     assert _entra(con, "novo")["entrou"] is False and _entra(con, "novo", NOVA)["entrou"] is True
 
 
@@ -89,12 +91,12 @@ def test_o_poder_nao_se_passa_adiante_e_so_o_central_o_da_e_tira(con):
 
 def test_o_usuario_comum_da_secretaria_nao_ve_nem_muda_ninguem(con):
     assert compras_banco.executar(con, "acesso.usuarios", {"usuario_id": _id(con, "comum")}) == {"listou": False, "motivo": "negado"}
-    assert _cria(con, "comum") == {"criado": False, "motivo": "negado"} and _muda(con, "comum", "colega", senha=NOVA) == NEGADO
+    assert _cria(con, "comum") == {"criado": False, "motivo": "negado"} and _muda(con, "comum", "colega", **TROCA) == NEGADO
 
 
 def test_o_central_cuida_dos_usuarios_de_secretaria_e_nao_de_outro_central(con):
     assert _muda(con, "central", "ana", bloqueado=True) == {"mudou": True} and _entra(con, "ana")["motivo"] == "acesso_bloqueado"
-    assert _muda(con, "central", "outro.central", bloqueado=True) == NEGADO and _muda(con, "central", "outro.central", senha=NOVA) == NEGADO
+    assert _muda(con, "central", "outro.central", bloqueado=True) == NEGADO and _muda(con, "central", "outro.central", **TROCA) == NEGADO
     assert _cria(con, "central", papel="central", secretaria="", cria_acessos=True)["motivo"] == "invalido"
 
 
@@ -148,6 +150,9 @@ def test_o_postgres_nao_alcanca_quem_esta_fora_da_secretaria(con):
 
 # ---- a tela
 
+def _senhas(texto):
+    return urlencode({"senha": texto, "senha2": texto})
+
 def _pede(fonte, cookie, metodo="GET", corpo="", consulta="", rota="/usuarios"):
     return tela.tratar({"rawPath": BASE + rota, "rawQueryString": consulta, "body": corpo, "requestContext": {"http": {"method": metodo}}, "cookies": [f"{tela.COOKIE}={cookie}"]},
                        fonte, SEGREDO, BASE)
@@ -163,7 +168,7 @@ def test_a_tela_mostra_a_cada_um_so_o_que_ele_pode_e_fecha_a_sessao_de_quem_perd
     assert _pede(fonte, sessao["comum"])["statusCode"] == 404 and f'href="{BASE}/usuarios"' not in _pede(fonte, sessao["comum"], rota="/")["body"]
     assert f'href="{BASE}/usuarios"' in _pede(fonte, sessao["ana"], rota="/")["body"]
     # o formulário mexido à mão: outra secretaria e outro perfil são ignorados, e o usuário nasce comum e na secretaria dela
-    r = _pede(fonte, sessao["ana"], "POST", f"token={token('ana')}&nome=N&email=n%40teste.invalid&papel=responsavel&secretaria=educacao&senha={CHAVE}&senha2={CHAVE}")
+    r = _pede(fonte, sessao["ana"], "POST", f"token={token('ana')}&nome=N&email=n%40teste.invalid&papel=responsavel&secretaria=educacao&" + _senhas(CHAVE))
     assert r["statusCode"] == 303 and (_linha(con, "n")["cria_acessos"], _linha(con, "n")["secretaria_id"]) == (False, _linha(con, "ana")["secretaria_id"])
     r = _pede(fonte, sessao["ana"], "POST", f"token={token('ana')}&acao=mudar&alvo={_id(con, 'educacao')}&muda=bloquear")
     assert r["statusCode"] == 403 and "Você não pode mudar este usuário." in r["body"] and _linha(con, "educacao")["acesso_bloqueado_em"] is None
@@ -178,7 +183,7 @@ def test_a_tela_mostra_a_cada_um_so_o_que_ele_pode_e_fecha_a_sessao_de_quem_perd
     # senha trocada: a sessão de antes fecha, e a de depois abre
     velha = tela.abrir_sessao(SEGREDO, _id(con, "colega"), time.time() - 60)
     assert _pede(fonte, velha, rota="/processos")["statusCode"] == 200
-    assert _pede(fonte, sessao["ana"], "POST", f"token={token('ana')}&acao=mudar&alvo={_id(con, 'colega')}&muda=senha&senha={NOVA}&senha2={NOVA}")["statusCode"] == 303
+    assert _pede(fonte, sessao["ana"], "POST", f"token={token('ana')}&acao=mudar&alvo={_id(con, 'colega')}&muda=senha&" + _senhas(NOVA))["statusCode"] == 303
     assert _pede(fonte, velha, rota="/processos")["statusCode"] == 303
     assert _pede(fonte, tela.abrir_sessao(SEGREDO, _id(con, "colega"), time.time() + 1), rota="/processos")["statusCode"] == 200
     assert not re.search(NOVA, _pede(fonte, sessao["ana"])["body"])
