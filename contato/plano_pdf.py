@@ -25,6 +25,7 @@ programa recusa o PDF cujo número de linhas de DFD não bate com o resumo do pr
 """
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 import unicodedata
@@ -276,8 +277,10 @@ def ler_linhas(texto: str) -> list[LinhaDoPdf]:
 
 # ---------- o casamento ----------
 
+@functools.lru_cache(maxsize=4096)
 def normalizar(texto: str | None) -> str:
-    """Sem acento, sem maiúscula, hífen e pontuação viram espaço: 'Procuradoria-Geral' e 'procuradoria geral' ficam iguais."""
+    """Sem acento, sem maiúscula, hífen e pontuação viram espaço: 'Procuradoria-Geral' e 'procuradoria geral' ficam iguais. A resposta fica na memória:
+    cada busca da tela compara as mesmas centenas de nomes do cadastro."""
     if not texto:
         return ""
     chao = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c)).lower()

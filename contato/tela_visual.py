@@ -21,6 +21,7 @@ from urllib.parse import quote, urlencode
 
 from contato import tela_exemplo as ex
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
+from contato.codigo_html_no_texto import sem_codigo_html
 
 VERSAO_ESTATICA = "1"
 # A regra do e-mail é a de acesso_do_piloto.PADRAO_EMAIL, e tests/test_campos_limpos.py exige que as duas sejam iguais. Ela é escrita aqui porque a
@@ -64,7 +65,9 @@ _ICONES = {
 
 
 def _e(texto: Any) -> str:
-    return html.escape(str(texto if texto is not None else ""), quote=True)
+    """Todo texto que a tela mostra passa por aqui. O sinal que a fonte mandou como código (&quot; no lugar das aspas) volta a ser sinal antes do escape:
+    sem isso o & dele era escapado, e a pessoa lia o código."""
+    return html.escape(sem_codigo_html(str(texto if texto is not None else "")), quote=True)
 
 
 CONFERE_EMAIL = f'data-email="{_e(REGRA_DO_EMAIL)}" data-erro="{_e(AVISO_DO_EMAIL)}"'
