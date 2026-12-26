@@ -12,7 +12,7 @@ Quem usa: a página das 3 compras, só quando Contagem não tem compra parecida,
 Como se prova: tests/test_entrega_do_edital_de_fora.py (sem rede) e scripts/prova_da_entrega_do_edital_de_fora.py (no ar, com o modo de
 prova, que grava as 10 primeiras, a ordem das 3 e o texto de cada pedido para outro modelo julgar).
 
-São quatro operações:
+São cinco operações:
 edital_de_fora.sugerir. Entrada: {"objeto", "forma" (opcional, a forma do pedido, um dos nomes de FORMAS, com o fim "_registro_de_precos" quando for registro
 de preços), "documento" (opcional, um de DOCUMENTOS, e sem ele vale "edital"), "nomes" e "comum" (opcionais, até 3 nomes da coisa e o da compra mais comum que faz o mesmo
 papel), "prova" (opcional, verdadeiro devolve também as compras que o modelo leu)}.
