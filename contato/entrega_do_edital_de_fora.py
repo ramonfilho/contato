@@ -81,7 +81,8 @@ from pathlib import Path
 from typing import Any
 
 from contato import deposito_de_um_dia, nuvem
-from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+from contato import respostas_guardadas
+from contato.mesmas_palavras import chave_da_resposta
 from contato.porta_do_cpf import corta_sem_cpf
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
@@ -96,7 +97,7 @@ OP_TEXTO = "edital_de_fora.texto"
 OP_ADIANTAR = "edital_de_fora.adiantar"
 OP_CONFERIDAS = "edital_de_fora.conferidas"
 OP_CONTRATOS = "contratos_de_fora.da_empresa"
-CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum"}, OP_TEXTO: {"chave", "documento", "objeto"},
+CAMPOS = {OP_SUGERIR: {"objeto", "forma", "documento", "prova", "nomes", "comum", "prefeitura"}, OP_TEXTO: {"chave", "documento", "objeto"},
           OP_ADIANTAR: {"chaves", "reserva", "documento", "objetos", "forma", "com_a_forma", "iguais"}, OP_CONFERIDAS: {"chaves", "documento", "forma", "com_a_forma", "cartoes"},
           OP_CONTRATOS: {"cnpj", "orgaos", "ibge"}}
 OP_NA_CAPTACAO = "contratos.da_empresa_em_outros_orgaos"
@@ -724,21 +725,22 @@ def _codigo_no_ar() -> str:
 def sugerir_ou_repetir(evento: dict[str, Any], documento: Any, deposito: Any) -> dict[str, Any]:
     """As compras de outros órgãos que as mesmas palavras já deram, com o mesmo documento, a mesma forma, o mesmo índice do dia e o mesmo código, ou uma busca nova. Os nomes que
     a página manda não contam, porque o modelo diz outros a cada vez. Só o que achou, ou o "nenhuma", fica guardado: a falha é tentada de novo."""
-    objeto, nome = evento.get("objeto"), None
-    if deposito is not None and isinstance(objeto, str) and evento.get("prova", False) is False:
+    objeto, nome, prefeitura = evento.get("objeto"), "", evento.get("prefeitura")
+    if deposito is not None and isinstance(objeto, str) and isinstance(prefeitura, str) and prefeitura and evento.get("prova", False) is False:
         try:
             indice = _indice_do_arquivo().pasta if PROCURA_PADRAO is procura_no_arquivo else time.strftime("%Y-%m-%d")
-            nome = chave_da_resposta(_codigo_no_ar(), indice, para_o_modelo(objeto), documento, evento.get("forma"))
+            nome = respostas_guardadas.chave_da_pergunta("compra_de_fora", objeto, [indice, documento, evento.get("forma")],
+                                                         versao=respostas_guardadas.versao_da_pergunta(juiz.SISTEMA_DE_FORA, juiz.MODELO, _codigo_no_ar()))
         except Exception as erro:  # noqa: BLE001 - sem o índice, a busca de verdade diz o motivo
             print(para_o_log(f"[edital-de-fora] resposta guardada: {type(erro).__name__}"), file=sys.stderr, flush=True)
-    guardada = deposito.resposta(nome) if nome else None
-    if guardada is not None:
-        return {**guardada, "custo_do_modelo_usd": 0.0, "de_onde": "resposta_guardada"}
-    resultado = sugerir(objeto, evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"),
-                        ja_vistos=deposito.vistos if deposito is not None else None)
-    if nome and resultado["situacao"] in ("encontradas", "nenhuma"):
-        deposito.guardar_resposta(nome, resposta_sem_cpf(resultado))
-    return resultado
+
+    def perguntar(_: list[str]) -> dict[str, Any]:
+        r = sugerir(objeto, evento.get("forma"), documento, evento.get("prova", False), evento.get("nomes"), evento.get("comum"), ja_vistos=deposito.vistos if deposito is not None else None)
+        votou = "juiz" not in r or len(r["juiz"].get("votos") or range(juiz.BASTAM)) >= juiz.BASTAM
+        return {nome: respostas_guardadas.Resposta(r, r["situacao"] in ("encontradas", "nenhuma") and votou)}
+    guarda = respostas_guardadas.NoDeposito(deposito, prefeitura) if nome else None
+    resultado, de_onde = respostas_guardadas.perguntar_uma_vez("compra_de_fora", [nome], perguntar, guarda)[nome]
+    return {**resultado, "custo_do_modelo_usd": 0.0, "de_onde": "resposta_guardada"} if de_onde == respostas_guardadas.GUARDADA else resultado
 
 
 def _endereco(chave: Any, documento: str) -> str:

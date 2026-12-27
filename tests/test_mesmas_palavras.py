@@ -91,19 +91,6 @@ def test_os_modelos_recebem_o_mesmo_texto_e_o_objeto_da_compra_vai_como_esta():
     assert juiz.chave_da_relacao("oxigênio", "Cateter") != juiz.chave_da_relacao("oxigênio", "Máscara")
 
 
-def test_a_primeira_resposta_vale_ate_vencer(con):
-    executar = lambda op, **a: compras_banco.executar(con, f"respostas_guardadas.{op}", a)  # noqa: E731
-    x, y = "a" * 64, "b" * 64
-    assert executar("ler", chaves=[x, y]) == {"respostas": {}}
-    assert executar("guardar", respostas={x: {"escolha": A}}) == {"guardadas": 1} and executar("guardar", respostas={x: {"escolha": B}}) == {"guardadas": 0}
-    assert executar("ler", chaves=[x, y]) == {"respostas": {x: {"escolha": A}}}
-    con.execute("UPDATE resposta_guardada_do_modelo SET guardada_em = now() - make_interval(days => %s)", (respostas_guardadas.VALE_POR_DIAS,))
-    assert executar("ler", chaves=[x]) == {"respostas": {}} and executar("guardar", respostas={x: {"escolha": B}}) == {"guardadas": 1}
-    for op, ruim in (("ler", {"chaves": []}), ("ler", {"chaves": ["curta"]}), ("ler", {"chaves": [x] * 21}), ("guardar", {"respostas": {x: {"t": "z" * 5000}}})):
-        with pytest.raises(compras_banco.EventoInvalido):
-            executar(op, **ruim)
-
-
 def _banco(con, listas):
     """O banco de verdade só para as respostas. As candidatas são as de `listas`, e a chave é a da função."""
     def chamar(op, argumentos, leitura_s=None):
@@ -114,8 +101,8 @@ def _banco(con, listas):
         if op == "compras_para_escolher.cartoes":
             return {"candidatas": argumentos["candidatas"]}
         lista = [{"chave_compra": c, "objeto": c, "objeto_para_o_juiz": c, "linhas_da_mesma_compra": [c], "mesma_secretaria": False} for c in listas[0]]
-        chave = chave_da_resposta("escolha", argumentos["pergunta"], para_o_modelo(argumentos["objeto"]), listas[0])
-        return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
+        chave = respostas_guardadas.chave_da_pergunta("compra_parecida", argumentos["objeto"], listas[0], versao=argumentos["pergunta"])
+        return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, "compra_parecida", [chave], prefeitura=1).get(chave)}
     return chamar
 
 
@@ -123,8 +110,8 @@ def test_o_modelo_que_muda_de_ideia_responde_uma_vez_so_as_mesmas_palavras(con):
     listas, vez = [[A, B]], itertools.count()
     respostas = [{"escolha": A}, {"escolha": None, "parecida": B}, {"escolha": None}]
     banco = _banco(con, listas)
-    guardar = lambda r: banco("respostas_guardadas.guardar", {"respostas": r})  # noqa: E731
-    busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guardar=guardar)  # noqa: E731
+    guarda = type("Guarda", (), {"guardar": lambda _, assunto, r: respostas_guardadas.guardar(con, assunto, r, prefeitura=1)})()
+    busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guarda=guarda)  # noqa: E731
     vistas = [busca(f) for f in FORMAS]
     assert next(vez) == 1 and {(v["sugerida"], v["modelo_disse"], tuple(c["chave_compra"] for c in v["compras"])) for v in vistas} == {(A, "escolheu", (A, B))}
     assert "resposta_guardada" not in vistas[0]["medida"] and all(v["medida"]["resposta_guardada"] for v in vistas[1:])
@@ -136,7 +123,7 @@ def test_a_falha_do_modelo_nao_fica_guardada(con):
     def caiu(_o, _c):
         raise juiz.ErroDoJuiz("fora do ar")
     guardadas = []
-    r = pagina.listar(_banco(con, [[A]]), 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=caiu, guardar=guardadas.append)
+    r = pagina.listar(_banco(con, [[A]]), 1, tipo="edital", objeto="oxigênio", vetor=None, julgar=caiu, guarda=type("G", (), {"guardar": lambda *a: guardadas.append(a)})())
     assert r["modelo_disse"] == "falhou" and guardadas == []
 
 

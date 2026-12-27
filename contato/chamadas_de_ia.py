@@ -25,6 +25,7 @@ from contato import db, nuvem
 from contato import registro as registro_runs
 from contato.registro import PedidoInvalido, RegistroErro
 from contato.porta_do_cpf import para_o_log
+from contato.respostas_guardadas import SEM_PAGAR
 
 TIPOS = ("leitura", "redacao", "conferencia")
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
@@ -143,7 +144,7 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
             filtro += f" AND {coluna} = %s"
             filtrados.append(valor)
     soma = (
-        "COUNT(*) AS chamadas, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, "
+        f"COUNT(*) FILTER (WHERE tarefa <> '{SEM_PAGAR}') AS chamadas, COALESCE(SUM(itens) FILTER (WHERE tarefa = '{SEM_PAGAR}'), 0) AS sem_pagar, COUNT(*) FILTER (WHERE estado = 'falhou') AS falharam, "
         "COALESCE(SUM(tokens_entrada), 0) AS tokens_entrada, COALESCE(SUM(tokens_saida), 0) AS tokens_saida, "
         "COALESCE(SUM(tokens_cache_lidos), 0) AS tokens_cache_lidos, COALESCE(SUM(tokens_cache_escritos), 0) AS tokens_cache_escritos, "
         "COALESCE(SUM(custo_usd), 0) AS custo_usd"
@@ -163,7 +164,7 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
         f"ORDER BY SUM(custo_usd) DESC, passo, 2, tipo, modelo", filtrados)
     saida["por_linha_dia"] = linhas(  # o custo de cada linha em cada dia: a tela multiplica pelo dólar do dia (contato/cotacao_dolar.py)
         f"SELECT substr(inicio, 1, 10) AS dia, passo, COALESCE(documento, '{SEM_DOCUMENTO}') AS documento, tipo, modelo, "
-        f"COALESCE(SUM(custo_usd), 0) AS custo_usd FROM chamada_de_ia {filtro} "
+        f"COALESCE(SUM(custo_usd), 0) AS custo_usd FROM chamada_de_ia {filtro} AND tarefa <> '{SEM_PAGAR}' "
         f"GROUP BY substr(inicio, 1, 10), passo, COALESCE(documento, '{SEM_DOCUMENTO}'), tipo, modelo ORDER BY 1, passo, 3, tipo, modelo", filtrados)
     saida["opcoes"] = {
         "passos": [l["passo"] for l in linhas(f"SELECT DISTINCT passo FROM chamada_de_ia {base} ORDER BY passo", parametros)],

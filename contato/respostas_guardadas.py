@@ -1,56 +1,291 @@
-"""As respostas do modelo da tela Compras parecidas que valem para as próximas vezes (26/12/2026, migração 0055).
+"""A porta única da resposta guardada: toda pergunta à IA do sistema de compras passa por aqui, e a mesma pergunta não se paga duas vezes (Decisão 327, 27/12/2026).
 
-Para que serve: o modelo muda de resposta de uma vez para a outra com a mesma pergunta. Guardada, a primeira vale para todos por VALE_POR_DIAS.
-O que consome: a tabela resposta_guardada_do_modelo. Quem usa: compras_para_escolher.candidatas, que já devolve a resposta junto da lista, e a tela, pelas operações
-respostas_guardadas.ler e respostas_guardadas.guardar. Como se prova: tests/test_mesmas_palavras.py.
+Para que serve: Ramon, 27/12/2026: "coloca no sistema, não só nesse momento, mas em qualquer outro momento em que cache possa ajudar a construção dele, para evitar custos de IA e
+dar respostas mais diretas e rápidas." Quem consome: a página Compras parecidas, a função dos outros órgãos e o leitor da noite. Como se prova: tests/test_respostas_guardadas.py e
+tests/test_toda_pergunta_tem_regra.py, que reprova a pergunta à IA que não está em NA_PORTA nem em FORA_DA_PORTA.
 
-O nome de cada resposta (contato/mesmas_palavras.py, chave_da_resposta) junta o modelo, a pergunta, as palavras do pedido e as compras que o modelo leu. Por isso a compra que
-entra ou sai da lista, ou a pergunta que muda numa versão nova, dá outra chave, e a resposta velha nunca serve para outra lista. A resposta tem só chaves de compra e a palavra que o
-modelo disse, sem o texto do pedido. O usuário da função não apaga linha, e a resposta vencida é trocada quando a mesma pergunta volta.
+Entrada: o assunto, o que a pessoa digitou, o que mais o modelo lê, e a versão da pergunta (a instrução inteira, o modelo e o jeito de perguntar).
+O que acontece, em perguntar_uma_vez:
+1- a chave é o resumo de tudo isso (chave_da_pergunta). Só caixa, espaço e o acento que falta se juntam (contato/mesmas_palavras.py). Trocou uma letra da instrução, a chave é outra.
+2- o alcance entra na chave que vai à tabela, e quem o põe é a função do banco, pelo cadastro de quem pede: a tela não tem como ler a resposta de outra prefeitura.
+3- achou e não venceu: devolve sem pagar, e a tela Custo de IA conta. Não achou: pergunta, e guarda só a resposta inteira. A cortada pelo tempo ou pelo teto nunca é guardada.
+4- da resposta só se guardam os campos do assunto, cada um no formato dele. Texto da pessoa não é formato de nenhum, e o CPF sai antes.
+Saída: a resposta e de onde ela veio (GUARDADA ou MODELO). A tabela é a resposta_guardada_do_modelo (mudança 0055). O usuário da função não apaga linha: a vencida é trocada quando a
+pergunta volta, e a esquecida (esquecer) deixa de valer.
 """
 from __future__ import annotations
 
 import json
 import re
-from typing import Any
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
-from contato import db
+from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 
-VALE_POR_DIAS = 30
+if TYPE_CHECKING:
+    from contato import db      # a tela importa este arquivo, e o psycopg pesa na partida dela
+
 MAXIMO_POR_VEZ = 20
 TAMANHO_MAXIMO = 4000
 CHAVE = re.compile(r"[0-9a-f]{64}")
+COMPRA, PREFEITURA, TODOS = "só a compra", "a prefeitura toda", "todos os órgãos"
+GUARDADA, MODELO = "guardada", "modelo"
+SEM_PAGAR = "resposta_guardada"      # a tarefa da linha de chamada_de_ia que conta as perguntas respondidas sem pagar
 
 
 class EntradaInvalida(ValueError):
-    """As chaves ou as respostas não seguem o formato."""
+    """O assunto, as chaves ou as respostas não seguem o formato."""
 
 
-def _chaves(chaves: Any) -> list[str]:
-    if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ or not all(isinstance(c, str) and CHAVE.fullmatch(c) for c in chaves):
+# ---------- o formato de cada campo que se guarda
+
+def palavra_de(*palavras: str) -> Callable[[Any], bool]:
+    return lambda v: v in palavras
+
+
+def compra_ou_nada(v: Any) -> bool:
+    return v is None or isinstance(v, str) and 0 < len(v) <= 80 and " " not in v
+
+
+def votos(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) and re.fullmatch(r"(igual|parecida|nenhuma)( \S{1,80})?", x) for x in v)
+
+
+def codigo(v: Any) -> bool:
+    return isinstance(v, str) and re.fullmatch(r"[a-z0-9_]{0,60}", v) is not None
+
+
+def texto_publico(v: Any) -> bool:
+    """O trecho copiado de um documento que o órgão publicou. Só entra em assunto que nunca lê o que a pessoa digitou."""
+    return isinstance(v, str)
+
+
+def compras_publicas(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(c, dict) and "chave" in c for c in v)
+
+
+@dataclass(frozen=True)
+class Regra:
+    guarda: str                                   # o que fica guardado
+    chave: str                                    # do que a chave é feita, além da versão da instrução e do modelo
+    vence: str                                    # quando a resposta deixa de valer
+    alcance: str                                  # quem a vê: COMPRA, PREFEITURA ou TODOS
+    onde: tuple[str, ...]                         # arquivo:instrução e arquivo:função que fazem a pergunta. Só o arquivo, no que ainda está em rascunho
+    dias: int | None = None                       # o prazo de `vence`, ou None quando ela não vence pelo tempo
+    campos: Mapping[str, Callable[[Any], bool]] | None = None
+    passo: str = ""                               # o nome do passo na tela Custo de IA
+    tipo: str = "leitura"
+    motivo: str = ""                              # em FORA_DA_PORTA, por que ainda não passa por aqui
+
+
+_JUIZ, _PRECOS, _DECISOES = "contato/juiz_da_base_de_leitura.py", "contato/juiz_dos_precos.py", "contato/classificador_das_decisoes.py"
+_DA_TELA, _RELACAO = "compras_parecidas", ("igual", "parecida", "nenhuma")
+
+NA_PORTA: dict[str, Regra] = {
+    "compra_parecida": Regra(
+        "a chave da compra igual ou da parecida, e os votos", "o texto do pedido e a lista das compras que o modelo lê", "30 dias, ou quando a lista muda", PREFEITURA,
+        (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 30, {"escolha": compra_ou_nada, "parecida": compra_ou_nada, "votos": votos}, _DA_TELA),
+    "relacao": Regra(
+        "igual, parecida ou nenhuma", "o texto do pedido e o objeto da compra", "30 dias", PREFEITURA, (f"{_JUIZ}:SISTEMA_COM_PARECIDA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 30,
+        {"relacao": palavra_de(*_RELACAO)}, _DA_TELA),
+    "compra_de_fora": Regra(
+        "as compras publicadas que servem ao pedido, sem a frase do modelo", "o texto do pedido, o documento, a forma, o índice do dia e o programa no ar",
+        "1 dia, porque a lista das compras do país é refeita toda noite", PREFEITURA, (f"{_JUIZ}:SISTEMA_DE_FORA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar"), 1,
+        {"compras": compras_publicas, "reserva": compras_publicas, "recusadas_pelo_juiz": compras_publicas, "situacao": palavra_de("encontradas", "nenhuma"), "motivo": texto_publico,
+         "regra_da_forma": lambda v: isinstance(v, dict)}, "busca_em_outros_orgaos"),
+    "decisao_do_tribunal": Regra(
+        "o grupo, a causa e o trecho da decisão publicada", "o texto que o tribunal publicou", "não vence: a decisão publicada não muda", TODOS,
+        (f"{_DECISOES}:SISTEMA", f"{_DECISOES}:pedido", f"{_DECISOES}:chama"), None, {"grupo": codigo, "causa_id": codigo, "trecho": texto_publico}, "decisoes_dos_tribunais"),
+}
+
+_NA_COMPRA = "não vence: fica nas tabelas da compra e some com ela"
+_449 = "no rascunho 449, com o agente da escolha do item"
+_442 = "nos rascunhos 442 e 457, e a resposta depende da compra"
+_437 = "nos rascunhos 437 e 457, com os agentes do redator, e a parte pronta já fica na compra"
+_441 = "no rascunho 441, e o documento pronto já fica na compra"
+_464 = "com o agente do rascunho 464, que já guarda a resposta na mesma tabela e passa a usar a porta"
+
+
+def _fora(guarda: str, chave: str, vence: str, alcance: str, motivo: str, *onde: str, dias: int | None = None) -> Regra:
+    return Regra(guarda, chave, vence, alcance, onde, dias, motivo=motivo)
+
+
+FORA_DA_PORTA: dict[str, Regra] = {
+    "nomes_do_catalogo": _fora("os nomes do Catálogo Federal", "o texto e a unidade", "180 dias", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
+    "item_do_pedido": _fora("o código do item", "o texto e a unidade, sem os finalistas", "180 dias, ou quando o código sai do Catálogo", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
+    "item_sem_pensar": _fora("o código do item", "o texto e a unidade, sem os finalistas", "180 dias, ou quando o código sai do Catálogo", PREFEITURA, _449, "contato/escolha_do_item.py", dias=180),
+    "nomes_da_coisa": _fora("até 3 nomes e o da compra mais comum", "o texto do pedido", "180 dias", PREFEITURA, "com o agente do ramo procura-do-pedido-2026-12-27, que já guarda os nomes",
+                            f"{_JUIZ}:SISTEMA_DOS_NOMES", f"{_JUIZ}:nomes_da_coisa", f"{_JUIZ}:chamar", dias=180),
+    "linha_do_plano": _fora("a linha do plano anual", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py"),
+    "dotacao": _fora("a dotação", "a compra e a secretaria", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py"),
+    "motivo_da_compra": _fora("o motivo escrito", "a compra e os itens dela", _NA_COMPRA, COMPRA, _442, "contato/complemento_do_pedido.py"),
+    "medidas_do_preco": _fora("as medidas que formam o preço", "o objeto e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", dias=90),
+    "valores_das_medidas": _fora("o valor que mais órgãos usam", "o objeto, as medidas e a versão das normas", "90 dias, porque norma muda", PREFEITURA, _442, "contato/medidas_do_preco.py", dias=90),
+    "tipo_do_item": _fora("se o item é só desta compra, e os nomes dele", "o texto, a unidade e a faixa da quantidade (1, 2 a 12, 13 a 999, 1.000 ou mais)", "180 dias", PREFEITURA, _464,
+                          f"{_PRECOS}:SISTEMA_DO_ITEM", f"{_PRECOS}:_perguntar", dias=180),
+    "par_de_precos": _fora("o veredito e os tamanhos", "o texto e a unidade do item e os da compra", "não vence: os dois textos não mudam", PREFEITURA, _464,
+                           f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"),
+    "par_de_precos_pensando": _fora("o veredito e os tamanhos", "o texto e a unidade do item e os da compra", "não vence: os dois textos não mudam", PREFEITURA, _464,
+                                    f"{_PRECOS}:SISTEMA_DAS_COMPRAS", f"{_PRECOS}:_perguntar"),
+    **{nome: _fora(guarda, "a compra, a parte e os fatos dela", _NA_COMPRA, COMPRA, _437, "contato/redator.py") for nome, guarda in (
+        ("ficha_da_compra", "a ficha"), ("partes_dificeis", "a parte escrita"), ("partes_leves", "a parte escrita"), ("leitura_das_partes", "as frases a corrigir"),
+        ("correcao_da_parte", "a frase corrigida"), ("exigencia_que_faltou", "a frase nova"), ("leitura_do_fim", "as dúvidas do documento"))},
+    "onde_o_termo_diz": _fora("onde o termo diz cada coisa", "a compra e o termo aprovado", _NA_COMPRA, COMPRA, _441, "contato/edital.py"),
+    # as duas abaixo não estavam nas 25 do desenho: o teste que lê o código as achou
+    "escolha_do_redator": _fora("a chave da compra igual", "o texto do pedido e a lista das compras", "30 dias", PREFEITURA,
+                                "só a operação direta base_de_leitura.buscar a faz, e nenhuma página a chama", f"{_JUIZ}:SISTEMA", f"{_JUIZ}:corpo", f"{_JUIZ}:chamar", dias=30),
+    "linha_do_plano_pela_leitura": _fora("o veredito da linha do plano", "a linha e os candidatos", "não vence: vira a ligação gravada da linha", PREFEITURA,
+                                         "nada no ar a chama: a função que a faz só roda nos testes", "contato/leitura_da_ligacao.py"),
+    "regras_do_termo": _fora("as regras do termo", "a compra e o termo aprovado", _NA_COMPRA, COMPRA, _441, "contato/edital.py"),
+}
+
+
+def regra(assunto: Any) -> Regra:
+    if assunto not in NA_PORTA:
+        raise EntradaInvalida(f"o assunto {str(assunto)[:60]!r} nao tem regra em NA_PORTA (contato/respostas_guardadas.py)")
+    return NA_PORTA[assunto]
+
+
+# ---------- a chave
+
+def versao_da_pergunta(instrucao: str, modelo: str, *jeito: Any) -> str:
+    """O que faz a mesma entrada ter outra resposta: a instrução inteira, o modelo e o jeito de perguntar (o esforço, os votos)."""
+    return chave_da_resposta(instrucao, modelo, *jeito)
+
+
+def chave_da_pergunta(assunto: str, digitado: str, lido: Any = None, *, versao: str) -> str:
+    """O nome da pergunta. `digitado` é o texto da pessoa, arrumado como o modelo o lê e sem CPF. `lido` é o resto do que o modelo lê, letra por letra."""
+    regra(assunto)
+    if not CHAVE.fullmatch(versao):
+        raise EntradaInvalida("a versao e o resumo que versao_da_pergunta devolve")
+    return chave_da_resposta(assunto, versao, para_o_modelo(texto_sem_cpf(digitado)), lido)
+
+
+def _na_tabela(assunto: str, chave: Any, prefeitura: Any, compra: Any) -> str:
+    """A chave da linha: a da pergunta com quem pode ver a resposta."""
+    alcance = regra(assunto).alcance
+    if not isinstance(chave, str) or not CHAVE.fullmatch(chave):
+        raise EntradaInvalida("a chave tem de ser um resumo de chave_da_pergunta")
+    de_quem = {TODOS: ["todos"], PREFEITURA: ["prefeitura", prefeitura], COMPRA: ["compra", prefeitura, compra]}[alcance]
+    if None in de_quem:
+        raise EntradaInvalida(f"{assunto} so se guarda sabendo de quem e: {alcance}")
+    return chave_da_resposta(chave, *de_quem)
+
+
+def _so_os_campos(assunto: str, resposta: Any) -> dict[str, Any]:
+    campos = regra(assunto).campos or {}
+    if not isinstance(resposta, dict):
+        raise EntradaInvalida("a resposta tem de ser um objeto")
+    limpa = resposta_sem_cpf({c: resposta[c] for c in campos if c in resposta})
+    errados = [c for c, v in limpa.items() if not campos[c](v)]
+    if not limpa or errados:
+        raise EntradaInvalida(f"{assunto} nao guarda esta resposta: {', '.join(errados) or 'nenhum campo dela'}")
+    return limpa
+
+
+# ---------- a tabela, dentro da função do banco
+
+_LIMITE = "CASE WHEN %s::int IS NULL THEN 'epoch'::timestamptz ELSE now() - make_interval(days => %s::int) END"
+
+
+def ler(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, dict]:
+    """{chave: resposta} das que estão guardadas e ainda valem para quem pede, contadas na tela Custo de IA como respondidas sem pagar."""
+    from contato import db as banco, registro
+    if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ:
         raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {MAXIMO_POR_VEZ} resumos")
-    return chaves
+    qual, linhas = regra(assunto), {_na_tabela(assunto, c, prefeitura, compra): c for c in chaves}
+    achadas = con.execute(f"SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > {_LIMITE}", (list(linhas), qual.dias, qual.dias)).fetchall()
+    if achadas:
+        with banco.escrever(con):
+            con.execute("INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, tipo, tarefa, modelo, lote, itens, tokens_entrada, tokens_saida, tokens_cache_lidos, tokens_cache_escritos, "
+                        "custo_usd, estado) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, 0, 0, 0, 0, 0, 'ok')",
+                        (registro.novo_run_id(), banco.agora_iso(), banco.agora_iso(), qual.passo, qual.tipo, SEM_PAGAR, SEM_PAGAR, len(achadas)))
+    return {linhas[l["chave"]]: l["resposta"]["resposta"] for l in achadas}
 
 
-def ler(con: db.Conexao, chaves: Any) -> dict[str, dict]:
-    """{chave: resposta} das que estão guardadas e ainda valem. Entre a troca do código e a migração 0055 a tabela não existe, e nada está guardado."""
-    _chaves(chaves)
-    if con.execute("SELECT to_regclass('resposta_guardada_do_modelo') AS tabela").fetchone()["tabela"] is None:
-        return {}
-    return {l["chave"]: l["resposta"] for l in con.execute(
-        "SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > now() - make_interval(days => %s)",
-        (chaves, VALE_POR_DIAS)).fetchall()}
-
-
-def guardar(con: db.Conexao, respostas: Any) -> dict[str, int]:
+def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, int]:
     """Guarda as que ainda não existem. A que já está guardada e vale fica como está: quem chegou primeiro responde por todos."""
-    if not isinstance(respostas, dict) or not all(isinstance(r, dict) and len(json.dumps(r)) <= TAMANHO_MAXIMO for r in respostas.values()):
-        raise EntradaInvalida("respostas tem de ser {chave: resposta}")
-    _chaves(list(respostas))
+    if not isinstance(respostas, dict) or not 1 <= len(respostas) <= MAXIMO_POR_VEZ:
+        raise EntradaInvalida(f"respostas tem de ser {{chave: resposta}}, de 1 a {MAXIMO_POR_VEZ}")
+    qual, linhas = regra(assunto), []
+    for chave, resposta in respostas.items():
+        texto = json.dumps({"assunto": assunto, "resposta": _so_os_campos(assunto, resposta)}, ensure_ascii=False)
+        if len(texto) > TAMANHO_MAXIMO:
+            raise EntradaInvalida("resposta comprida demais")
+        linhas.append((_na_tabela(assunto, chave, prefeitura, compra), texto, qual.dias, qual.dias))
     guardadas = 0
     with con.transaction():
-        for chave, resposta in sorted(respostas.items()):
+        for linha in sorted(linhas):
             guardadas += con.execute(
-                "INSERT INTO resposta_guardada_do_modelo (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() "
-                "WHERE resposta_guardada_do_modelo.guardada_em <= now() - make_interval(days => %s)", (chave, json.dumps(resposta), VALE_POR_DIAS)).rowcount
+                "INSERT INTO resposta_guardada_do_modelo AS t (chave, resposta) VALUES (%s, %s) ON CONFLICT (chave) DO UPDATE SET resposta = EXCLUDED.resposta, guardada_em = now() "
+                f"WHERE t.guardada_em <= {_LIMITE}", linha).rowcount
     return {"guardadas": guardadas}
+
+
+def esquecer(con: db.Conexao, assunto: str) -> dict[str, int]:
+    """A resposta errada deixa de valer: todas as do assunto são perguntadas de novo."""
+    regra(assunto)
+    return {"esquecidas": con.execute("UPDATE resposta_guardada_do_modelo SET guardada_em = 'epoch' WHERE resposta->>'assunto' = %s AND guardada_em > 'epoch'", (assunto,)).rowcount}
+
+
+# ---------- a porta
+
+@dataclass(frozen=True)
+class Resposta:
+    dados: dict[str, Any]
+    inteira: bool = True       # False: cortada pelo tempo ou pelo teto, ou com menos votos do que a pergunta pede. Serve a quem perguntou, e não se guarda
+
+
+class PelaFuncaoDoBanco:
+    """A tabela para quem não está dentro do banco. A falha nunca derruba a página: sem ler, pergunta ao modelo, e sem guardar, a próxima pergunta paga."""
+
+    def __init__(self, chamar: Callable[[str, dict], Any], usuario_id: int | None = None, disparar: Callable[[str, dict], Any] | None = None) -> None:
+        self._chamar, self._disparar, self._quem = chamar, disparar or chamar, {} if usuario_id is None else {"usuario_id": usuario_id}
+
+    def _sem_derrubar(self, op: str, pedir: Callable[[str, dict], Any], argumentos: dict) -> Any:
+        try:
+            return pedir(op, {**argumentos, **self._quem})
+        except Exception as erro:  # noqa: BLE001 - qualquer falha daqui só custa perguntar de novo
+            print(para_o_log(f"[respostas-guardadas] {op}: {type(erro).__name__}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return None
+
+    def ler(self, assunto: str, chaves: Sequence[str]) -> dict[str, dict]:
+        return (self._sem_derrubar("respostas_guardadas.ler", self._chamar, {"assunto": assunto, "chaves": list(chaves)}) or {}).get("respostas") or {}
+
+    def guardar(self, assunto: str, respostas: Mapping[str, dict]) -> None:
+        self._sem_derrubar("respostas_guardadas.guardar", self._disparar, {"assunto": assunto, "respostas": dict(respostas)})
+
+
+class NoDeposito:
+    """O arquivo da nuvem que some em 1 dia (contato/deposito_de_um_dia.py), para a função dos outros órgãos, que não fala com o banco das compras."""
+
+    def __init__(self, deposito: Any, prefeitura: str) -> None:
+        self._deposito, self._prefeitura = deposito, prefeitura
+
+    def ler(self, assunto: str, chaves: Sequence[str]) -> dict[str, dict]:
+        achadas = {c: self._deposito.resposta(_na_tabela(assunto, c, self._prefeitura, None)) for c in chaves}
+        return {c: r for c, r in achadas.items() if r is not None}
+
+    def guardar(self, assunto: str, respostas: Mapping[str, dict]) -> None:
+        for chave, resposta in respostas.items():
+            try:
+                self._deposito.guardar_resposta(_na_tabela(assunto, chave, self._prefeitura, None), _so_os_campos(assunto, resposta))
+            except EntradaInvalida as erro:      # a busca já tem a resposta na mão, e não cai por não a guardar
+                print(para_o_log(f"[respostas-guardadas] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+
+
+def perguntar_uma_vez(assunto: str, chaves: Sequence[str], perguntar: Callable[[list[str]], Mapping[str, Resposta]], guarda: Any,
+                      lidas: Mapping[str, dict] | None = None) -> dict[str, tuple[dict[str, Any], str]]:
+    """{chave: (resposta, GUARDADA ou MODELO)}. `perguntar` recebe só as chaves sem resposta. `guarda` lê e guarda (as duas classes acima), ou é None quando não se sabe de quem é a
+    pergunta. `lidas` são as que já vieram do banco noutra chamada, e com elas a porta não lê de novo."""
+    regra(assunto)
+    prontas = dict(lidas) if lidas is not None else guarda.ler(assunto, chaves) if guarda is not None else {}
+    faltam = [c for c in dict.fromkeys(chaves) if c not in prontas]
+    novas = dict(perguntar(faltam)) if faltam else {}
+    inteiras = {c: r.dados for c, r in novas.items() if r.inteira}
+    if inteiras and guarda is not None:
+        guarda.guardar(assunto, inteiras)
+    return {**{c: (r, GUARDADA) for c, r in prontas.items()}, **{c: (r.dados, MODELO) for c, r in novas.items()}}

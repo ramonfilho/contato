@@ -619,6 +619,8 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
                f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">{dolares(total["usd"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'
                f'<p class="ajuda">{numero_br(total["falharam"])} falharam, com custo zero.</p></div>'
+               f'<div class="resumo"><p class="rotulo">Respondidas sem pagar</p><p class="grande">{numero_br(total.get("sem_pagar", 0))}</p>'
+               '<p class="ajuda">perguntas repetidas, com a resposta que já estava guardada.</p></div>'
                + "".join(f'<div class="resumo"><p class="rotulo">{_e(rotulo_do_tipo(t["tipo"]))}</p><p class="grande valor">{reais_com_casas(t["brl"])}</p>'
                          f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'

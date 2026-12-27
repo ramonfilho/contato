@@ -258,26 +258,15 @@ class Fonte:
         from contato import tela_compras_parecidas
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
-                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guardar=self.guardar_respostas)
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guarda=self.respostas_guardadas(usuario_id))
         adiantada = adiantada or adiantar_a_busca(objeto)
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas)
+                                             secretaria=secretaria, forma=forma, guarda=self.respostas_guardadas(usuario_id))
 
-    def respostas_guardadas(self, chaves: list[str]) -> dict[str, dict]:
-        """O que o modelo já respondeu a estas mesmas perguntas. Se o banco não diz, a tela pergunta ao modelo, como na primeira vez."""
-        try:
-            return self._chamar("respostas_guardadas.ler", {"chaves": chaves})["respostas"]
-        except FonteIndisponivel as erro:
-            print(para_o_log(f"[tela-do-piloto] respostas guardadas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-            return {}
-
-    def guardar_respostas(self, respostas: dict[str, dict]) -> None:
-        """Guarda para as próximas vezes, sem a página esperar. A falha só custa perguntar de novo."""
-        if respostas and self._disparar is not None:
-            try:
-                self._disparar("respostas_guardadas.guardar", {"respostas": respostas})
-            except (FonteIndisponivel, nuvem.NuvemErro) as erro:
-                print(para_o_log(f"[tela-do-piloto] guardar as respostas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+    def respostas_guardadas(self, usuario_id: int) -> Any:
+        """A porta das respostas que o modelo já deu à prefeitura desta pessoa (contato/respostas_guardadas.py). Guardar não faz a página esperar."""
+        from contato.respostas_guardadas import PelaFuncaoDoBanco
+        return PelaFuncaoDoBanco(self._chamar, usuario_id, self._disparar)
 
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
@@ -561,9 +550,9 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
 
     em_reais = cotacao_dolar.reais_das_linhas(relatorio["por_linha_dia"], cotacoes)
     linhas = [{"passo": l["passo"], "documento": l["documento"], "tipo": l["tipo"], "modelo": l["modelo"], "chamadas": int(l["chamadas"]),
-               "falharam": int(l["falharam"]), "usd": _quatro_casas(l["custo_usd"]),
+               "falharam": int(l["falharam"]), "sem_pagar": int(l.get("sem_pagar", 0)), "usd": _quatro_casas(l["custo_usd"]),
                "brl": _quatro_casas(em_reais.get((l["passo"], l["documento"], l["tipo"], l["modelo"]), Decimal(0)))} for l in relatorio["por_linha"]]
-    total = {"chamadas": sum(l["chamadas"] for l in linhas), "falharam": sum(l["falharam"] for l in linhas),
+    total = {"chamadas": sum(l["chamadas"] for l in linhas), "falharam": sum(l["falharam"] for l in linhas), "sem_pagar": sum(l["sem_pagar"] for l in linhas),
              "usd": sum((l["usd"] for l in linhas), Decimal(0)), "brl": sum((l["brl"] for l in linhas), Decimal(0))}
     por_tipo = []
     for t in sorted({l["tipo"] for l in linhas}, key=lambda t: chamadas_de_ia.TIPOS.index(t)):
