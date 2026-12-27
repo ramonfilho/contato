@@ -155,9 +155,10 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
         classe, atual = "feita" if feita else "agora" if n == s["numero"] else "depois", ' aria-current="step"' if n == s["numero"] else ""
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, pessoa, s)
+    falta = "Falta conferir este pedido e escolher a compra que serve de modelo." if aqui == "completar" and s["etapa"] == "modelo" else s["falta"]
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
             f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
-            f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}</span></div>')
+            f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}</span></div>')
 
 
 def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, aqui: str) -> str:
@@ -442,7 +443,39 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
             f'<p class="modelo-da-compra"><strong>Modelo:</strong> {_e(modelo)}</p></section>')
 
 
-def _o_que_completa(base: str, compra: dict, s: dict) -> str:
+CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"
+GUARDAR = "Guardar as respostas"
+
+
+def bloco_do_preco(preco: dict, botao: str = "Confirmar e seguir") -> str:
+    """As perguntas que só a secretaria sabe responder, no máximo três, e a lista do que o sistema já preencheu. Tudo vem com a resposta sugerida e de onde ela veio, e o `botao` da página confirma tudo."""
+    def uma(q: dict, rotulo: str) -> str:
+        nome, porque = f'medida_{q["chave"]}', " ".join(p for p in (q["por_que"], f'De onde veio: {q["origem"].rstrip(".")}.' if q["origem"] else "") if p)
+        return (f'<div class="br-input"><label for="{nome}">{_e(rotulo)}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
+                f'aria-describedby="{nome}-ajuda"><p class="ajuda" id="{nome}-ajuda">{_e(porque)}</p></div>')
+    tres, resto = ([q for q in preco.get(k) or [] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])] for k in ("perguntas", "resto"))
+    blocos = ""
+    if tres:
+        blocos += ('<fieldset data-assunto="preco"><legend>O que só a secretaria sabe</legend><p class="ajuda">Se a sugestão estiver certa, não mude nada. O que ficar em branco segura o envio do documento.</p>'
+                   f'{"".join(uma(q, q["pergunta"]) for q in tres)}</fieldset>')
+    if resto:
+        blocos += (f'<fieldset data-assunto="resto"><legend>O que o sistema já preencheu</legend><p class="ajuda">Confira a lista. O botão {_e(botao)} aceita todas de uma vez.</p>'
+                   f'{"".join(uma(q, q["nome"][:1].upper() + q["nome"][1:]) for q in resto)}</fieldset>')
+    return blocos
+
+
+def _perguntas_que_chegaram_depois(base: str, cascata: dict, compra: dict) -> str:
+    """As perguntas do preço de quem confirmou o pedido antes de elas chegarem, ou a espera por elas, que acaba sozinha e não muda a altura da página."""
+    preco = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}
+    ha = bool(preco["perguntas"] or preco.get("resto"))
+    if preco["vistas"] or (preco["prontas"] and not ha):
+        return ""
+    dentro = (f'{bloco_do_preco(preco, GUARDAR)}<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="precos">{GUARDAR}</button></div>' if ha
+              else '<p class="explica" role="status" data-estado>O sistema está vendo se alguma medida muda o preço.</p>')
+    return f'<form class="filtros completar" method="post" action="{_e(base)}/completar" autocomplete="off"{"" if ha else " data-medidas-da-compra"}>{escondidos(cascata, compra, "")}{dentro}</form>'
+
+
+def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
     pedido = compra.get("pedido") or {"variacoes": []}
     uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
@@ -453,7 +486,7 @@ def _o_que_completa(base: str, compra: dict, s: dict) -> str:
     leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
             if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else "")
     vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
-    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}</section>'
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not leva else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
 
 
 def _historico(compra: dict) -> str:
@@ -476,7 +509,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
-             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}{_o_que_completa(base, compra, s)}</div>'
+             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}{_o_que_completa(base, cascata, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
     # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
     adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] else ""
@@ -490,7 +523,7 @@ def MOLDE_DO_MODELO() -> str:
     return MOLDE_DA_ESPERA
 
 
-AVISOS = {"aberta": "Pedido {} aberto.", "completo": "Pedido {} completo. Os documentos já saem com estes dados.",
+AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guardadas. Os documentos já saem com elas.", "completo": "Pedido {} completo. Os documentos já saem com estes dados.",
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
 

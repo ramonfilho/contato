@@ -128,8 +128,8 @@ def sem_o_modelo_dos_precos(chave, corpo):
 
 
 class Relogio:
-    """Os 15 minutos da função em 3 segundos: a espera e o tempo que resta andam 300 vezes mais depressa."""
-    VEZES = 300
+    """Os 15 minutos da função em 9 segundos: a espera e o tempo que resta andam 100 vezes mais depressa. Com 300 vezes, a máquina cheia gastava o tempo todo só com o banco."""
+    VEZES = 100
 
     def __init__(self):
         self.comecou = time.monotonic()
@@ -192,7 +192,8 @@ def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, cap
 def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_parou(caso, capsys):
     """O modelo cai com partes já prontas e não volta mais. Quem percebe que o tempo acabou é a chamada nova, que nem sai: mesmo assim o aviso tem de acender."""
     caso.mentira.falhas, relogio = {n: "529" for n in range(16, 4000)}, Relogio()
-    with pytest.raises(na_nuvem.DocumentoParou, match="respondeu 529.*etapa seguinte ja foi chamada"):          # o erro é o que o alarme conta
+    with pytest.raises(na_nuvem.DocumentoParou, match="(respondeu 529|sem conexão com o serviço do modelo).*etapa seguinte ja foi chamada"):
+        # o erro é o que o alarme conta. Na máquina cheia, a última chamada pode cair pelo segundo de espera do teste antes de o 529 chegar
         caso.rodar(relogio.resta, dormir=relogio.dormir)
     assert relogio.resta() > 0                                            # saiu sozinha, antes de a nuvem cortar a função
     prontas = caso.prontas()

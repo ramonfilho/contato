@@ -9,15 +9,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES
+from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
-CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 34 e entre as 3 em 35, por 0,7 centavo de dólar e 1,5 s. A pergunta com o plano inteiro custava 4,3.
 # A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
@@ -59,42 +60,33 @@ def bloco_do_motivo(c: dict) -> str:
             f'{_escolha("vinculo", "Esta compra depende de outro pedido", outros, m["vinculo"])}</fieldset>')
 
 
+def _da_pessoa(c: dict, nome: str, sugerida: str) -> tuple[str, str]:
+    """A opção marcada e o que está escrito no campo "outra": a sugestão, ou o que a pessoa enviou quando a página foi recusada."""
+    enviado = c.get("enviado") or {}
+    return enviado.get(nome) or sugerida, enviado.get(f"{nome}_outra", "")
+
+
 def bloco_do_plano(c: dict) -> str:
     atual = c["pedido"]["linha_do_plano"] or {"fora_do_plano": True, "origem": "", "texto": ""}
     linhas = ([] if atual.get("fora_do_plano") else [atual]) + c["opcoes"].get("plano", [])
+    qual, escrito = _da_pessoa(c, "plano", "fora" if atual.get("fora_do_plano") else str(atual["numero"]))
     dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or ""}'
-    opcoes = "".join(_opcao("plano", str(l["numero"]), dita(l), n == 0 and not atual.get("fora_do_plano"), n) for n, l in enumerate(linhas))
-    fora = _opcao("plano", "fora", "A compra não está no plano, e falta a aprovação do secretário de Planejamento", bool(atual.get("fora_do_plano")), 9)
+    opcoes = "".join(_opcao("plano", str(l["numero"]), dita(l), str(l["numero"]) == qual, n) for n, l in enumerate(linhas))
+    fora = _opcao("plano", "fora", "A compra não está no plano, e falta a aprovação do secretário de Planejamento", qual == "fora", 9)
     antes, depois = (fora, "") if atual.get("fora_do_plano") else ("", fora)       # a sugestão é sempre a primeira da lista, e a linha de outra secretaria nunca toma o lugar dela
     return (f'<fieldset data-assunto="plano">{_nome_da_parte("Linha do plano anual de contratações", c["pedido"]["linha_do_plano"])}{_de_onde(atual)}{antes}{opcoes}'
-            f'{_opcao("plano", "outra", "Outra linha do plano", False, 8)}{_campo("plano_outra", "Número da outra linha", "", " inputmode=numeric size=6")}{depois}</fieldset>')
+            f'{_opcao("plano", "outra", "Outra linha do plano", qual == "outra", 8)}{_campo("plano_outra", "Número da outra linha", escrito, " inputmode=numeric size=6")}{depois}</fieldset>')
 
 
 def bloco_da_dotacao(c: dict) -> str:
     atual = c["pedido"]["dotacao"] or {"codigo": "", "origem": ""}
     linhas = ([atual] if atual.get("codigo") else []) + c["opcoes"].get("dotacao", [])
+    qual, escrito = _da_pessoa(c, "dotacao", "registro" if atual.get("registro_de_precos") else atual.get("codigo") or ("" if linhas else "outra"))
     dita = lambda d: ". ".join(p[:1].upper() + p[1:] for p in (d.get("nome_da_acao"), d.get("natureza")) if p) or "Dotação"
-    opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), n == 0 and bool(atual.get("codigo")), n, d["codigo"]) for n, d in enumerate(linhas))
+    opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), d["codigo"] == qual, n, d["codigo"]) for n, d in enumerate(linhas))
     return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
-            f'{_opcao("dotacao", "outra", "Outra dotação", not linhas and not atual.get("registro_de_precos"), 8)}{_campo("dotacao_outra", "Código da outra dotação", "", " maxlength=80")}'
-            f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", bool(atual.get("registro_de_precos")), 9)}</fieldset>')
-
-
-def bloco_do_preco(preco: dict) -> str:
-    """As perguntas que só a secretaria sabe responder, no máximo três, e a lista do que o sistema já preencheu. Tudo vem com a resposta sugerida e de onde ela veio, e o botão da página confirma tudo."""
-    def uma(q: dict, rotulo: str) -> str:
-        nome, porque = f'medida_{q["chave"]}', " ".join(p for p in (q["por_que"], f'De onde veio: {q["origem"].rstrip(".")}.' if q["origem"] else "") if p)
-        return (f'<div class="br-input"><label for="{nome}">{_e(rotulo)}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
-                f'aria-describedby="{nome}-ajuda"><p class="ajuda" id="{nome}-ajuda">{_e(porque)}</p></div>')
-    tres, resto = ([q for q in preco.get(k) or [] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])] for k in ("perguntas", "resto"))
-    blocos = ""
-    if tres:
-        blocos += ('<fieldset data-assunto="preco"><legend>O que só a secretaria sabe</legend><p class="ajuda">Se a sugestão estiver certa, não mude nada. O que ficar em branco segura o envio do documento.</p>'
-                   f'{"".join(uma(q, q["pergunta"]) for q in tres)}</fieldset>')
-    if resto:
-        blocos += ('<fieldset data-assunto="resto"><legend>O que o sistema já preencheu</legend><p class="ajuda">Confira a lista. O botão Confirmar e seguir aceita todas de uma vez.</p>'
-                   f'{"".join(uma(q, q["nome"][:1].upper() + q["nome"][1:]) for q in resto)}</fieldset>')
-    return blocos
+            f'{_opcao("dotacao", "outra", "Outra dotação", qual == "outra", 8)}{_campo("dotacao_outra", "Código da outra dotação", escrito, " maxlength=80")}'
+            f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", qual == "registro", 9)}</fieldset>')
 
 
 def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
@@ -157,7 +149,7 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
 
 
 def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
-    """A página recusada volta com o que a pessoa escreveu no motivo, na entrega e nos tamanhos."""
+    """A página recusada volta com o que a pessoa escreveu e com as opções que ela marcou."""
     if c["pedido"]["motivo"]:
         c["pedido"]["motivo"].update(enviado["motivo"])
     c["pedido"]["entrega"].update(enviado["entrega"])
@@ -167,6 +159,14 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
     for v in c["pedido"]["variacoes"]:
         v["partes"] = por_item.get(v["item_id"], v["partes"])
     return c
+
+
+def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
+    """Sem pergunta do preço à espera de resposta, quem confirma vai direto escolher o modelo (27/12/2026). Quem confirma antes de a pesquisa das medidas terminar também vai na hora: a pergunta
+    que ela trouxer fica na página da compra. Param nela quem tem pergunta que não estava na tela e quem voltou só para mudar um dado, com o modelo já escolhido."""
+    preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
+    sem_pergunta = not (preco["perguntas"] or preco.get("resto")) or preco["vistas"] or bool(enviado.get("precos"))
+    return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
 
 
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
@@ -183,11 +183,17 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": ESFORCOS.get(k, "medium")} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
-    if metodo == "POST":
+    if metodo == "POST" and campos.get("acao") == "precos":                   # as perguntas que chegaram depois, respondidas na página da compra
+        retorno = fonte.responder_medidas(usuario_id, numero, do_formulario(campos).get("precos", {}))
+        if not retorno.get("recusado"):
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=precos")
+        erro = "Nada foi gravado: " + retorno["recusado"] + "."
+    elif metodo == "POST":
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=completo")
+            return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito=completo")
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", com_o_digitado(c, enviado)
+        c["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra", "dotacao", "dotacao_outra")}
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, aviso=aviso))

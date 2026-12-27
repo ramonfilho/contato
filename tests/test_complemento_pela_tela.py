@@ -138,12 +138,7 @@ def _pesquisou(con, processo, pesquisa):  # noqa: F811
     con.commit()
 
 
-@pytest.fixture
-def medidas(monkeypatch):
-    monkeypatch.setattr(complemento_do_pedido, "_medidas", lambda: medidas_de_mentira)
-
-
-def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_mexer(con, fonte, saude, pedido, medidas):  # noqa: F811
+def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_mexer(con, fonte, saude, pedido):  # noqa: F811
     pede = {"token": tok(saude), "processo": pedido, "acao": "medidas"}
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert " data-medidas" in corpo and "O que só a secretaria sabe" not in corpo
@@ -165,7 +160,7 @@ def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_
     assert complemento.o_que_impede(con, int(pedido)) is None
 
 
-def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_apaga_as_sugestoes(con, fonte, saude, pedido, medidas):  # noqa: F811
+def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_apaga_as_sugestoes(con, fonte, saude, pedido):  # noqa: F811
     _pesquisou(con, pedido, medidas_de_mentira.SIMPLES)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "O que só a secretaria sabe" not in corpo and " data-medidas" not in corpo and 'data-assunto="entrega"' in corpo and "Dotação orçamentária" in corpo
@@ -173,6 +168,116 @@ def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_a
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
 
 
-def test_sem_o_pacote_do_redator_a_pagina_nao_espera_as_perguntas(fonte, saude, pedido, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(complemento_do_pedido, "_medidas", lambda: None)
-    assert " data-medidas" not in tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+def test_sem_pergunta_do_preco_quem_confirma_vai_direto_escolher_o_modelo(con, fonte, saude, pedido):  # noqa: F811
+    """O clique a menos de 27/12/2026: a parada na página da compra só fica para quem tem pergunta do preço que não estava na tela. A pesquisa que não terminou não segura ninguém."""
+    quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
+
+    def confirma(**mais):
+        corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+        campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"} | mais
+        r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
+        assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
+        return r["headers"]["location"].split("/")[-1]
+    assert confirma() == f"compras-parecidas?processo={pedido}&feito=completo"                      # a pesquisa das medidas ainda não terminou, e ninguém espera por ela
+    da_compra = lambda: tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
+    assert "data-medidas-da-compra" in da_compra() and "Guardar as respostas" not in da_compra()
+    _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
+    assert "Guardar as respostas" in da_compra()                         # a pergunta que ela trouxe espera na página da compra
+    assert confirma() == f"compra?processo={pedido}&feito=completo"      # elas chegaram, e não estavam na tela
+    assert confirma(medida_i1_visitas_por_mes="2 visitas") == f"compras-parecidas?processo={pedido}&feito=completo"      # respondidas na própria página
+    _pesquisou(con, pedido, medidas_de_mentira.SIMPLES)
+    assert confirma() == f"compras-parecidas?processo={pedido}&feito=completo"                      # a compra simples não tem nenhuma
+    modelo = lambda mais: tratar(fonte, "/compras-parecidas", consulta=f"processo={pedido}{mais}", sessao=saude)["body"]
+    assert "completo. Os documentos já saem com estes dados." in modelo("&feito=completo") and "completo. Os documentos" not in modelo("")
+    fonte.gravar_escolha(quem, int(pedido), {"tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel", "so_o_documento": False})
+    assert confirma() == f"compra?processo={pedido}&feito=completo"                                 # o modelo já está escolhido, e ele só mudou um dado
+
+
+def test_a_espera_pelas_perguntas_acaba_e_as_que_chegam_depois_do_envio_ficam_na_pagina_da_compra(con, fonte, saude, pedido):  # noqa: F811
+    def compra():
+        return tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    assert " data-medidas" not in compra()                                                         # o pedido ainda não foi confirmado, e a pergunta sai na página Complete o pedido
+    enviado = _campos(corpo) | {"endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301"}
+    assert tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "confirmar", **enviado}, sessao=saude)["statusCode"] == 303
+    assert " data-medidas-da-compra" in compra() and "O sistema está vendo se alguma medida muda o preço." in compra()
+    antes = con.execute("SELECT criado_em FROM processo WHERE id = %s", (pedido,)).fetchone()["criado_em"]
+    con.execute("UPDATE processo SET criado_em = '2026-01-05T10:00:00+00:00' WHERE id = %s", (pedido,))
+    con.commit()
+    assert "data-medidas" not in compra() and " data-medidas" not in tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]      # a pesquisa que não veio não segura ninguém
+    con.execute("UPDATE processo SET criado_em = %s WHERE id = %s", (antes, pedido))
+    _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
+    assert compra().count('name="medida_') == 3 and "Guardar as respostas" in compra() and "data-medidas" not in compra()
+    r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "precos", **_campos(compra()), "medida_i1_pecas": "A empresa"}, sessao=saude)
+    assert r["statusCode"] == 303 and "feito=precos" in str(r["headers"])
+    quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
+    ditas = {m["chave"]: m["resposta"] for m in fonte.compra(quem, int(pedido))["objeto"]["medidas"]}
+    assert ditas["i1_pecas"] == "A empresa" and ditas["i1_visitas_por_mes"] == "" and 'name="medida_' not in compra()                # respondida uma vez, a página não pergunta de novo
+
+
+@pytest.fixture
+def como_no_ar(con):  # noqa: F811
+    """Troca a sessão para um papel com as permissões do usuário da nuvem, que lê, insere e atualiza, e não apaga. Quem dá as permissões é a própria função de migração."""
+    from contato.lambdas import compras_migracao
+
+    papel = f"teste_no_ar_{id(con) % 10**8}"
+    compras_migracao.conceder(con, "senha-de-teste", papel)
+    con.execute(f'SET ROLE "{papel}"')
+    con.commit()
+    yield papel
+    con.rollback()
+    con.execute("RESET ROLE")
+    con.execute(f'DROP OWNED BY "{papel}"')
+    con.execute(f'DROP ROLE "{papel}"')
+    con.commit()
+
+
+def test_tudo_o_que_a_pagina_grava_passa_com_o_usuario_do_ar(con, fonte, saude, pedido, como_no_ar, monkeypatch):  # noqa: F811
+    from contato import orcamento_da_prefeitura
+    from contato.lambdas import compras_banco
+
+    primeira = compras_banco.executar(con, "complemento.preparar", {"limite": 50})      # a rotina de quem publica: o orçamento e as compras antigas
+    assert primeira["gravadas"] > 1000 and compras_banco.executar(con, "complemento.preparar", {"limite": 50})["gravadas"] == 0
+    con.execute("UPDATE dotacao_do_orcamento SET valor = valor + 1 WHERE ordem = 1")
+    con.commit()
+    assert orcamento_da_prefeitura.carregar(con)["gravadas"] > 0 == orcamento_da_prefeitura.carregar(con)["gravadas"]
+    r = abre(fonte, saude, [("papel sulfite a4", "30")], escolhas={1: "material:1001"})
+    novo = re.search(r"processo=(\d+)", r["headers"]["location"]).group(1)
+    pede = {"token": tok(saude), "processo": novo}
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2", "dotacao": "DOTACOES: 1, 2, 3",
+                                                                          "motivo": "A secretaria precisa de papel para imprimir receitas. Sem ele, o atendimento volta a ser escrito à mão."})
+    trocado = tratar(fonte, "/completar", "POST", pede | {"acao": "modelo"}, sessao=saude)["body"]
+    assert re.search(r'value="8" checked', trocado) and "imprimir receitas" in trocado
+    con.execute("RESET ROLE")                                       # a pesquisa das medidas quem grava é outra peça
+    _pesquisou(con, novo, medidas_de_mentira.PESQUISA)
+    con.execute(f'SET ROLE "{como_no_ar}"')
+    con.commit()
+    corpo = tratar(fonte, "/completar", consulta=f"processo={novo}", sessao=saude)["body"]
+    enviado = _campos(corpo) | {"medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301"}
+    r = tratar(fonte, "/completar", "POST", pede | enviado | {"acao": "confirmar"}, sessao=saude)
+    assert r["statusCode"] == 303, re.findall(r"Nada foi gravado: [^<]*", r["body"])
+    assert tratar(fonte, "/completar", "POST", pede | {"acao": "precos", "medida_i1_pecas": "A prefeitura"}, sessao=saude)["statusCode"] == 303
+    quem, central = (con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@teste.invalid",)).fetchone()["id"] for n in ("saude", "central"))
+    assert next(m["resposta"] for m in fonte.compra(quem, int(novo))["objeto"]["medidas"] if m["chave"] == "i1_pecas") == "A prefeitura"
+    assert fonte.identificar_usuario(central, quem, "Agente administrativo", "1234-5", "Portaria 12/2026") == {"mudou": True}
+
+
+def test_o_orcamento_menor_do_que_o_do_banco_e_recusado(con, tmp_path):  # noqa: F811
+    from contato import orcamento_da_prefeitura as orcamento
+
+    orcamento.carregar(con)
+    guardado = json.loads(orcamento.ARQUIVO.read_text(encoding="utf-8"))
+    ano = next(iter(guardado["anos"]))
+    menor = tmp_path / "menor.json"
+    menor.write_text(json.dumps({**guardado, "anos": {ano: guardado["anos"][ano][:-1]}}), encoding="utf-8")
+    with pytest.raises(orcamento.OrcamentoInvalido, match="quem tira linha"):
+        orcamento.carregar(con, menor)
+
+
+def test_a_pagina_recusada_volta_com_a_linha_e_a_dotacao_que_a_pessoa_escreveu(con, fonte, saude, pedido):  # noqa: F811
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    enviado = _campos(corpo) | {"endereco": "Rua Dois, 225", "plano": "outra", "plano_outra": "5555", "dotacao": "outra", "dotacao_outra": "1131.10.301"}
+    r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "confirmar", **enviado}, sessao=saude)
+    assert r["statusCode"] == 400 and "Nada foi gravado" in r["body"]
+    assert re.findall(r'name="(plano|dotacao)" type="radio" value="([^"]*)" checked', r["body"]) == [("plano", "outra"), ("dotacao", "outra")]
+    assert 'name="plano_outra" type="text" value="5555"' in r["body"] and 'name="dotacao_outra" type="text" value="1131.10.301"' in r["body"]

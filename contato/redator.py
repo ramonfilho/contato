@@ -395,7 +395,7 @@ class Redacao:
         self.ficha = {**ficha, "em_aberto": em_aberto, **({"decide": regras_por_tipo.acertar_a_garantia(ficha["decide"], tipo)} if ficha.get("decide") else {})}
         self.origens = ficha_da_compra.origens(self.ficha, self.compra, no_quadro=self.tipo == "estudo_tecnico")
         self.decisoes = {k: v for k, v in (ficha.get("decide") or {}).items() if k in ("objeto", "solucao", "divisao", "julgamento", "alternativas", "comum", "mercado")}
-        self.alertas = [str(a) for a in (ficha.get("decide") or {}).get("alertas") or []]
+        self.alertas = ficha_da_compra.alertas(ficha.get("decide") or {})
         self.posicoes = posicoes.decidir(self.ficha, self.natureza, [f for f in re.split(r"(?<=[.;])\s+|\n", self.estudo or "") if f.strip()])       # o estudo e o termo tomam o mesmo lado
         da_ficha = [*ficha_da_compra.em_linhas(self.ficha), *posicoes.em_linhas(self.posicoes)]
         self.fatos = conferencia.Fatos(["O ano tem 365 dias e 52 semanas.", *self.linhas, *da_ficha, *(f for p in self.partes for f in p.frases)], self.ano)
