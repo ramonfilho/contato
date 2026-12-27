@@ -8,18 +8,20 @@ Saída: a compra na etapa 9, e a lista dos defeitos, que tem de ser vazia. CONTA
 Sem o Playwright ou sem o navegador instalado (é o caso da CI), o arquivo é pulado."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from contato import db, pesquisa_de_precos
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
@@ -144,7 +146,7 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
-def _abre_a_compra(p, central):
+def _abre_a_compra(p, central, site):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
@@ -163,6 +165,14 @@ def _abre_a_compra(p, central):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
+    if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
+        quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
+        site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
+                         "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
+        site.con().commit()
+        p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+        p.espera("completo. Os documentos já saem com estes dados.")
+        return
     p.clica("Confirmar e seguir")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
@@ -191,7 +201,6 @@ def _segue_sem_modelo(p):
 
 
 def _escolhe_a_parecida(p):
-    p.clica("Escolher o modelo", vai="/compras-parecidas")
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
@@ -256,7 +265,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # na compra que a secretaria abre, quem aprova o estudo e o termo é uma pessoa nomeada na tela Usuários. Na outra, ninguém foi nomeado, e aprova o setor de compras
     aprova = _cadastra_quem_aprova(navegador, site, central, largura, defeitos) if quem_abre == "saude" else central
     central.pg.goto(site.raiz + "/compras")
-    _abre_a_compra(dela, quem_abre == "central")
+    _abre_a_compra(dela, quem_abre == "central", site)
     (_segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
     # o responsável e o prazo, e o número do SEI

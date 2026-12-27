@@ -165,6 +165,28 @@ def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_a
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
 
 
+def test_sem_pergunta_do_preco_quem_confirma_vai_direto_escolher_o_modelo(con, fonte, saude, pedido):  # noqa: F811
+    """O clique a menos de 27/12/2026: a parada na página da compra só fica para quem ainda tem pergunta do preço, ou para quem confirmou antes de o sistema saber se há alguma."""
+    quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
+
+    def confirma(**mais):
+        corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+        campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"} | mais
+        r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
+        assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
+        return r["headers"]["location"].split("/")[-1]
+    assert confirma() == f"compra?processo={pedido}&feito=completo"                                 # a pesquisa das medidas ainda não terminou
+    _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
+    assert confirma() == f"compra?processo={pedido}&feito=completo"      # elas chegaram, e não estavam na tela
+    assert confirma(medida_i1_visitas_por_mes="2 visitas") == f"compras-parecidas?processo={pedido}&feito=completo"      # respondidas na própria página
+    _pesquisou(con, pedido, medidas_de_mentira.SIMPLES)
+    assert confirma() == f"compras-parecidas?processo={pedido}&feito=completo"                      # a compra simples não tem nenhuma
+    modelo = lambda mais: tratar(fonte, "/compras-parecidas", consulta=f"processo={pedido}{mais}", sessao=saude)["body"]
+    assert "completo. Os documentos já saem com estes dados." in modelo("&feito=completo") and "completo. Os documentos" not in modelo("")
+    fonte.gravar_escolha(quem, int(pedido), {"tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel", "so_o_documento": False})
+    assert confirma() == f"compra?processo={pedido}&feito=completo"                                 # o modelo já está escolhido, e ele só mudou um dado
+
+
 def test_a_espera_pelas_perguntas_acaba_e_as_que_chegam_depois_do_envio_ficam_na_pagina_da_compra(con, fonte, saude, pedido):  # noqa: F811
     def compra():
         return tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]

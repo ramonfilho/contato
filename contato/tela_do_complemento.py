@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES
@@ -160,6 +161,14 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
     return c
 
 
+def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
+    """Sem pergunta do preço a responder, quem confirma vai direto escolher o modelo (27/12/2026). A página da compra fica para quem ainda tem pergunta, para quem confirmou antes de o
+    sistema saber se há alguma, e para quem voltou só para mudar um dado, com o modelo já escolhido."""
+    preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
+    sem_pergunta = preco["prontas"] and (not preco["perguntas"] or preco["vistas"] or bool(enviado.get("precos")))
+    return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
+
+
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
     cascata = ler_cascata()
     numero = tc.numero_da_compra(campos if metodo == "POST" else consulta)
@@ -183,7 +192,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):
-            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=completo")
+            return tela._redireciona(base, f"{_depois_de_confirmar(cascata, compra, enviado)}?processo={numero}&feito=completo")
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", com_o_digitado(c, enviado)
         c["enviado"] = {k: campos.get(k, "") for k in ("plano", "plano_outra", "dotacao", "dotacao_outra")}
     aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
