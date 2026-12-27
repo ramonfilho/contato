@@ -158,4 +158,6 @@ def test_a_data_e_refeita_quando_a_ultima_autorizacao_sai():
     linhas = {l[0]: l[1] for q in nova["quadros"] for l in q["linhas"]}
     assert linhas["Divulgação no Portal Nacional de Contratações Públicas"] == "01/02/2027" and linhas["Abertura das propostas e sessão de lances"].startswith("17/02/2027")
     assert "no dia 17/02/2027" in nova["texto"] and "70/2026" in nova["texto"] and "13/01/2027" not in json.dumps(nova)
+    assert "130.984,20" in nova["avisos"][0]["porque"], "escrito em 2026 e publicado em 2027"
+    assert regras_do_edital.refazer_a_data({**nova, "avisos": []}, date(2027, 2, 10))["avisos"] == []
     assert regras_do_edital.refazer_a_data({"texto": "x", "quadros": []}, date(2027, 1, 29)) is None

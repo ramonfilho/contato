@@ -95,7 +95,12 @@ def refazer_a_data(capa: Mapping[str, Any], liberada_em: date) -> dict[str, Any]
     novas = {linha[0]: linha for linha in linhas_do_calendario(c)}
     quadros = [{**q, "linhas": [novas.get(linha[0], linha) for linha in q["linhas"]]} for q in capa.get("quadros") or []]
     texto = re.sub(r"(torna pública a abertura, no dia )\d\d/\d\d/\d{4}", rf"\g<1>{por_extenso(c.disputa)}", capa.get("texto") or "")
-    return {**capa, "texto": texto, "quadros": quadros}
+    antes = next((date(int(m[3]), int(m[2]), int(m[1])) for linha in linhas if linha[0].startswith("Divulgação no Portal") and (m := re.match(r"(\d\d)/(\d\d)/(\d{4})", str(linha[1])))), c.publicacao)
+    avisos = list(capa.get("avisos") or [])
+    if limite_da_micro_empresa(antes)[0] != limite_da_micro_empresa(c.publicacao)[0]:      # o edital escrito num ano e publicado no outro
+        avisos.append({"trecho": "Itens e participação", "porque": f"A publicação passou para {c.publicacao.year}, e o limite do item só para micro e pequena empresa mudou para "
+                                                                     f"{reais(limite_da_micro_empresa(c.publicacao)[0])}. Escreva de novo a capa e as condições de participação."})
+    return {**capa, "texto": texto, "quadros": quadros, "avisos": avisos}
 
 
 _UNIDADES = ["", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove"]
