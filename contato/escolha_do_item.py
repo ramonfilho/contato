@@ -4,13 +4,13 @@ Para que serve: a pessoa escreve "durex" e o Catálogo escreve FITA ADESIVA. A s
 Entrada: o texto que a pessoa escreveu numa linha do pedido.
 Processamento:
 1- O banco separa os finalistas sem modelo nenhum, pelo que os órgãos do país compraram com palavras parecidas (contato/compras_por_item.py).
-2- O modelo médio lê os 12 primeiros em duas perguntas ao mesmo tempo: uma ele responde na hora, e na outra pensa antes. Em 100 compras reais de prefeituras, pensar sobe o acerto de 76 para 81.
-   Mas o tempo e o custo da resposta são o quanto ele pensa (correlação de 0,99). Quando ele pensa muito, acerta tanto quanto a resposta direta. Por isso ele tem um teto de pensamento, e depois
-   do teto ou do prazo vale a resposta direta.
+2- O modelo médio lê os 12 primeiros e pensa antes de responder, com um teto de pensamento, porque o tempo e o custo da resposta são o quanto ele pensa (correlação de 0,99). Ao mesmo tempo o
+   modelo barato responde a mesma pergunta na hora. Depois do teto ou do prazo, valem os três que responderam sem pensar: a conta do banco, o modelo barato e a conta com os nomes. Quando dois
+   deles dizem o mesmo item, é ele. Em 100 compras reais de prefeituras, a resposta direta do modelo médio custava 10 vezes mais e não acertava mais nos casos cortados.
 3- Enquanto isso o modelo barato diz com que nomes o Catálogo chama a coisa, e o banco procura de novo com eles. Dali saem mais opções, e o item certo aparece entre elas em 98 dos 100.
 Saída: os itens em ordem. O primeiro vai para a linha, e os outros são as opções que a pessoa vê se quiser trocar.
 Falha: sem resposta do modelo, fica o primeiro da conta do banco. Sem o banco, vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava. Nunca há aviso.
-Tempo: até PRAZO_S, com o banco dentro. Custo: até uns 0,9 centavo de dólar por item. O CPF nunca vai na pergunta."""
+Tempo: até PRAZO_S, com o banco dentro. Custo: meio centavo de dólar no meio e menos de 1 centavo no pior dos 100. O CPF nunca vai na pergunta."""
 from __future__ import annotations
 
 import json
@@ -35,6 +35,8 @@ OPCOES = 10
 MAX_TOKENS_DOS_NOMES = 120
 MAX_TOKENS_DIRETO = 60
 MAX_TOKENS_PENSANDO = 280      # o que ele pensa conta aqui: o teto segura o tempo e o custo da pergunta mais cara
+LETRAS_POR_PEDACO = 1.6        # nas listas do Catálogo, com maiúscula, número e código, um pedaço de palavra tem 1,7 letra no meio (medido nos 100 pedidos em 27/12/2026)
+LETRAS_DA_PERGUNTA = 4300      # com quem pensa no teto e os nomes fora do cache, a escolha inteira fica abaixo de 1 centavo. Nos 100 pedidos, um só passava disso
 LETRAS_DA_DESCRICAO = 220
 LETRAS_DO_EXEMPLO = 60
 UNIDADES = frozenset(["mm", "cm", "ml", "kg", "mg", "lt", "litro", "metro", "grama", "polegada", "pol", "kgf", "mpa", "kv", "kva", "cv", "hp"])
@@ -102,10 +104,15 @@ def corpo_dos_nomes(texto: str) -> dict[str, Any]:
 
 
 def corpo_da_escolha(texto: str, itens: list[dict[str, Any]], pensando: bool) -> dict[str, Any]:
-    linhas = [f"{i['codigo']}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {i['descricao'][:LETRAS_DA_DESCRICAO]} {{{i['orgaos']} órgãos"
-              f"{': ' + i['exemplo'][:LETRAS_DO_EXEMPLO] if i['exemplo'] else ''}}}" for i in itens[:FINALISTAS_LIDOS]]
-    corpo = _corpo(ESCOLHA, f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas) + ("" if pensando else DIRETO), MAX_TOKENS_PENSANDO if pensando else MAX_TOKENS_DIRETO)
-    del corpo["thinking"]      # este modelo recusa o pensamento desligado: a instrução no fim da pergunta é o que faz ele responder na hora
+    pergunta, ate = "", LETRAS_DA_DESCRICAO
+    while not pergunta or (len(ESCOLHA) + len(pergunta) > LETRAS_DA_PERGUNTA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
+        linhas = [f"{i['codigo']}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {i['descricao'][:ate]} {{{i['orgaos']} órgãos"
+                  f"{': ' + i['exemplo'][:LETRAS_DO_EXEMPLO] if i['exemplo'] else ''}}}" for i in itens[:FINALISTAS_LIDOS]]
+        pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
+    if not pensando:
+        return _corpo(ESCOLHA, pergunta + DIRETO, MAX_TOKENS_DIRETO)          # o modelo barato, sem pensar
+    corpo = _corpo(ESCOLHA, pergunta, MAX_TOKENS_PENSANDO)
+    del corpo["thinking"]      # o modelo médio não aceita desligar o pensamento
     return {**corpo, "model": MODELO_QUE_ESCOLHE, "output_config": {"effort": "low"}}
 
 
@@ -145,8 +152,8 @@ def diferentes(itens: list[dict[str, Any]], quantos: int = 3) -> list[dict[str, 
 
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, direto ou conta), "a_vista": até três itens
-    diferentes de verdade, quando falta informação no pedido e as duas respostas do modelo não concordam, ou nenhum quando concordam, "custo": em dólar}.
+    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, maioria, direto ou conta), "a_vista": até três itens diferentes de verdade quando ninguém mais
+    concorda com o primeiro (quem pensou, o modelo barato, a conta do banco e a conta com os nomes), ou nenhum quando alguém concorda, "custo": em dólar}.
     finalistas(nomes) devolve os do banco, em ordem, com os nomes que o modelo barato disse ou sem nenhum."""
     chamada = chamada or juiz.chamar
     ate = time.perf_counter() + prazo_s
@@ -156,7 +163,12 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
         return max(0.0, ate - time.perf_counter())
 
     def perguntar(corpo: dict[str, Any]) -> str:
-        dado = chamada(chave, corpo, tempo=max(0.1, falta()))
+        try:
+            dado = chamada(chave, corpo, tempo=max(0.1, falta()))
+        except Exception:      # a pergunta que não voltou também se paga: conta-se o pior, com a resposta inteira
+            letras = sum(len(b["text"]) for b in corpo["system"]) + len(corpo["messages"][0]["content"])
+            gastos.append(_custo(corpo["model"], {"input_tokens": int(letras / LETRAS_POR_PEDACO), "output_tokens": corpo["max_tokens"]}))
+            raise
         gastos.append(_custo(corpo["model"], dado.get("usage") or {}))
         return juiz._texto_da_resposta(dado)
 
@@ -181,9 +193,15 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
         diretos, com_nomes = pronto(direto, falta()), pronto(dos_nomes, falta())
     finally:
         fila.shutdown(wait=False, cancel_futures=True)
-    escolhidos = pensados or diretos or itens[:1]
-    todos = {(i["tipo"], i["codigo"]): i for i in reversed([*escolhidos[:3], *diretos[:2], *com_nomes[:6], *itens])}
-    ordem = dict.fromkeys((i["tipo"], i["codigo"]) for i in [*escolhidos[:3], *diretos[:2], *com_nomes[:6], *itens])
+    def qual(lista: list[dict[str, Any]]) -> tuple[str, int] | None:
+        return (lista[0]["tipo"], lista[0]["codigo"]) if lista else None
+
+    sem_pensar = [x for x in (qual(diretos), qual(itens), qual(com_nomes)) if x]
+    maioria = next((x for x in sem_pensar if sem_pensar.count(x) >= 2), None)
+    primeiro = qual(pensados) or maioria or qual(diretos) or qual(itens)
+    ordem = dict.fromkeys([primeiro, *((i["tipo"], i["codigo"]) for i in [*pensados[:3], *diretos[:2], *com_nomes[:6], *itens])])
+    todos = {(i["tipo"], i["codigo"]): i for i in reversed([*pensados[:3], *diretos[:2], *com_nomes[:6], *itens])}
     escolha = [todos[c] for c in ordem][:OPCOES]
-    em_duvida = not (pensados and diretos and pensados[0] is diretos[0])
-    return {"itens": escolha, "a_vista": diferentes(escolha) if em_duvida else [], "por": "pensando" if pensados else "direto" if diretos else "conta", "custo": sum(gastos)}
+    em_duvida = [qual(pensados), *sem_pensar].count(primeiro) < 2      # só ele disse isso: falta informação no pedido
+    por = "pensando" if pensados else "maioria" if maioria else "direto" if diretos else "conta"
+    return {"itens": escolha, "a_vista": diferentes(escolha) if em_duvida else [], "por": por, "custo": sum(gastos)}
