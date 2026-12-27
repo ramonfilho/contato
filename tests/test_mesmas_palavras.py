@@ -5,14 +5,14 @@ import unicodedata
 
 import pytest
 
-from contato import base_de_leitura, compras_para_escolher as escolher, db, respostas_guardadas
+from contato import acesso_do_piloto as acesso, base_de_leitura, compras_para_escolher as escolher, db, respostas_guardadas
 from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato import vetor_de_sentido as sentido
 from contato.lambdas import compras_banco
-from contato.mesmas_palavras import ACENTOS, CERTAS, SEM_TROCA, chave_da_resposta, mesmas_palavras, para_o_modelo
+from contato.mesmas_palavras import ACENTOS, CERTAS, SEM_TROCA, mesmas_palavras, para_o_modelo
 from scripts.acentos_da_base import acentos
 
 # Só o acento separa estas palavras. Até 27/12/2026 "macas hospitalares" ia ao modelo como "maçãs hospitalares", e a faca, como "faça".
@@ -141,14 +141,16 @@ def test_o_banco_da_a_mesma_chave_as_mesmas_palavras_e_outra_a_outra_pergunta(co
 
 
 def test_a_etiqueta_guardada_nao_e_perguntada_de_novo(con, monkeypatch):
+    acesso.semear_cadastro(con, acesso.carregar_cadastro())          # a função do banco só guarda para quem está no cadastro
+    quem = acesso.criar_usuario(con, prefeitura="contagem", email="central@teste.invalid", nome="Central", papel="central", senha_clara="c" * 20)
     segredo, perguntadas = "s" * 40, []
     fonte = tela.Fonte(lambda op, a, leitura_s=None: compras_banco.executar(con, op, a), disparar=lambda op, a: compras_banco.executar(con, op, a))
     monkeypatch.setattr(tela, "dizer_as_relacoes", lambda o, c: perguntadas.append(o) or {
         "relacao": {x["chave"]: "parecida" if len(perguntadas) == 1 else "nenhuma" for x in c}, "custo_usd": 0, "ms": 1})
 
     def etiqueta(texto):
-        lista = pagina.selar(segredo, {"u": 1, "x": texto, "q": [[A, "Cateter"]], "m": "escolheu"})
-        return json.loads(pagina._relacoes(tela, {"lista": lista}, fonte, 1, segredo)["body"])
+        lista = pagina.selar(segredo, {"u": quem, "x": texto, "q": [[A, "Cateter"]], "m": "escolheu"})
+        return json.loads(pagina._relacoes(tela, {"lista": lista}, fonte, quem, segredo)["body"])
     assert [etiqueta(f) for f in FORMAS] == [{A: "parecida"}] * len(FORMAS) and len(perguntadas) == 1
 
 
@@ -170,7 +172,7 @@ def test_as_compras_de_outros_orgaos_sao_as_mesmas_para_as_mesmas_palavras(monke
     monkeypatch.setattr(entrega, "sugerir", lambda objeto, *a, **k: buscas.append(objeto) or {
         "situacao": situacao[0], "compras": [{"chave": str(len(buscas))}], "custo_do_modelo_usd": 0.01})
     monkeypatch.setattr(entrega, "PROCURA_PADRAO", None)
-    pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, **e}, e.get("documento", "edital"), deposito)  # noqa: E731
+    pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, "prefeitura": "contagem", **e}, e.get("documento", "edital"), deposito)  # noqa: E731
     vistas = [pede(objeto=f, nomes=[f"nome {n}"]) for n, f in enumerate(FORMAS)]          # os nomes mudam a cada vez, e a resposta não
     assert len(buscas) == 1 and all(v["compras"] == [{"chave": "1"}] for v in vistas) and vistas[1]["de_onde"] == "resposta_guardada"
     for outro in ({"documento": "estudo_tecnico"}, {"forma": "dispensa"}, {"prova": True}):
