@@ -14,7 +14,7 @@ from typing import Any
 
 from contato import redator_fala, redator_posicoes, regras_por_tipo
 from contato.redator_conferencia import _NORMA_TECNICA, simples
-from contato.redator_leitura import _em_frases
+from contato.redator_leitura import _ABREVIADAS, _em_frases
 
 NOMES = {1: "regra do objeto vaga ou vencida", 2: "falta a medida que forma o preço", 3: "dotação dada como confirmada", 4: "linha do plano dada como prevista", 5: "alerta do programa sem destino",
          6: "fato de outra compra", 7: "frase cortada deixou a seguinte solta", 8: "conta das quantidades em branco", 9: "estudo sem nenhum valor", 10: "documentos dizem o contrário um do outro",
@@ -84,6 +84,24 @@ def partes_do_texto(texto: str) -> list[dict[str, Any]]:
         elif not bloco.lstrip().startswith("[Ao lado do texto"):
             partes[-1]["texto"] += "\n\n" + bloco
     return [p for p in partes if p["texto"].strip() or p["quadros"]]
+
+
+_COLADAS = (re.compile(r"\b[a-zà-ý]+[A-ZÀ-Ý][\wà-ý]*"), re.compile(r"[a-zà-ý]{2,}[.;:!?][A-Za-zÀ-ý][a-zà-ý]*"), re.compile(r"([A-Za-zÀ-ý]{2,})\. (?=[a-zà-ý]{2,})"))
+_SIGLAS = re.compile(r"d[BA]+|k[WVA]+h?|m[ALVW]h?|pH|kN|eSocial|gov|com|www|https?", re.IGNORECASE)
+_ENDERECO = re.compile(r"https?:|www\.|@|\.(?:gov|com|br|org|pdf|digital|php)\b")
+
+
+def pedacos_soltos(texto: str) -> list[str]:
+    """A frase cortada no meio e colada na outra: "conforme o mA assistência técnica", "da contratação.atação.", "12 meses. meses.". A sigla, o endereço da internet e a abreviatura não contam."""
+    saem = []
+    for padrao in _COLADAS:
+        for m in padrao.finditer(texto):
+            perto = re.search(r"\S*$", texto[:m.start()]).group(0) + re.match(r"\S*", texto[m.start():]).group(0)  # type: ignore[union-attr]
+            sigla = _SIGLAS.fullmatch(m.group(0)) and not re.search(r"\b(?:o|a|os|as|do|da|no|na|um|uma) $", texto[:m.start()])
+            abreviada = m.lastindex and _ABREVIADAS.search(m.group(1) + ".")
+            if not sigla and not abreviada and not _ENDERECO.search(perto):
+                saem.append(texto[max(0, m.start() - 40):m.end() + 25].strip())
+    return saem
 
 
 def usa_o_dado(dado: str, texto: str) -> bool:
@@ -157,6 +175,8 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
             achar(6, f, "fala de uma compra anterior sem o número dela", "Diga o número, o ano e a secretaria da compra anterior, se os fatos os trazem, ou tire a referência.")
         if f.primeira and _SOLTA.search(s) or (s.startswith("a classificacao e compativel") and not re.search(r"\d{2}\.\d{3}\.", corrido)):
             achar(7, f, "depende de uma frase que não está no texto", "Reescreva a frase para ela se entender sozinha.")
+        if soltos := pedacos_soltos(" | ".join(f.celulas) if f.celulas else f.texto):
+            achar(7, f, f'a frase está cortada no meio: "{soltos[0]}"', "Escreva a frase inteira, sem o pedaço de palavra que sobrou.")
         for campo in re.findall(r"\[falta:[^\]]*\]", s):
             if re.search(r"\bconta\b|calculo|quantidades?\b", campo):
                 achar(8, f, "a conta das quantidades está em branco")

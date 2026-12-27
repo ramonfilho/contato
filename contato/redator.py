@@ -504,6 +504,7 @@ class Redacao:
         grupos = {g["id"]: g for g in conferencia.por_parte([p.dados() for p in partes], [p.dados() for p in self.partes], self.lista, natureza=self.natureza)}
         pendentes, novos, por_ordem = dict(grupos), None, {p.ordem: p for p in partes}        # novos: os parágrafos que a volta anterior acrescentou. None na primeira
         for vez in range(REESCRITAS):
+            repetidos = redator_fim.com_conserto(self, partes)          # antes de numerar, porque ela já troca palavras no texto
             numeradas = leitura.frases(partes)
             alvo = [f for f in numeradas if not f.fixa and (novos is None or any(conferencia.simples(f.texto) in n for n in novos))]
             lida = self._ler(partes, numeradas, alvo, list(pendentes.values()))
@@ -511,7 +512,6 @@ class Redacao:
                 self.respostas_da_lei[g] = (pendentes.pop(g), frase)
             pendentes = {g: x for g, x in pendentes.items() if not x["opcional"]}
             motivos = {a.frase.n: f"sem fonte: {a.afirma}" for a in lida.sem_origem}
-            repetidos = redator_fim.com_conserto(self, partes)
             for f in alvo:
                 if diferente := [*ficha_da_compra.contradiz(f.texto, self.ficha, por_ordem[f.ordem].chave), *posicoes.contradiz(f.texto, self.posicoes)]:
                     motivos[f.n] = "; ".join(["contradiz a ficha da compra. O certo: " + " ".join(diferente), *([motivos[f.n]] if f.n in motivos else [])])

@@ -236,13 +236,23 @@ def ler(resposta: str, numeradas: Sequence[Frase], exigencias: Sequence[Mapping[
     return lida
 
 
+def _onde_esta(texto: str, f: Frase) -> tuple[int, int] | None:
+    """Onde a frase está no texto de agora. A posição guardada só vale enquanto ninguém mexeu no texto: em 27/12/2026 ela cortou frases no meio em 8 de 36 documentos."""
+    if texto[f.onde[0]:f.onde[0] + len(f.texto)] == f.texto:
+        return f.onde[0], max(f.onde[0] + len(f.texto), f.onde[1])
+    achadas = [m.start() for m in re.finditer(re.escape(f.texto), texto)]
+    return min(((a, a + len(f.texto)) for a in achadas), key=lambda x: abs(x[0] - f.onde[0]), default=None)
+
+
 def trocar(partes: Sequence[Escrita], trocas: Mapping[int, str], numeradas: Sequence[Frase]) -> None:
-    """Põe cada frase nova no lugar da antiga, da última para a primeira, para as posições não mudarem. Frase nova vazia tira a antiga."""
+    """Põe cada frase nova no lugar da antiga, da última para a primeira, para as posições não mudarem. Frase nova vazia tira a antiga. A antiga que não está mais no texto não é trocada."""
     por_ordem = {p.ordem: p for p in partes}
     for f in sorted((f for f in numeradas if f.n in trocas), key=lambda f: (f.ordem, f.onde), reverse=True):
         parte, nova = por_ordem[f.ordem], trocas[f.n].strip()
         if f.paragrafo:
-            inicio, fim = f.onde
+            if (onde := _onde_esta(parte.texto, f)) is None:
+                continue
+            inicio, fim = onde
             antes, depois = parte.texto[:inicio], parte.texto[fim:]
             parte.texto = antes + nova + depois if nova else re.sub(r"[ \t]+$", "", antes) + depois
         else:

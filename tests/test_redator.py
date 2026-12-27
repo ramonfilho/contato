@@ -6,6 +6,7 @@ import pytest
 from contato import modelo, redator
 from contato import redator_conferencia as c
 from contato import redator_leitura as l
+from contato import redator_vicios as v
 
 COMPRA = {"secretaria": "Secretaria Municipal de Saúde", "titulo": "Ração para os cães", "itens": [{"texto": "ração seca para cães", "quantidade": "2400", "unidade": "quilograma", "tipo": "material"}],
           "entrega": {"local": "Centro de Zoonoses", "prazo": "15 dias corridos"}, "linha_do_plano": "linha 214 do plano de 2027"}
@@ -138,3 +139,29 @@ def test_a_equipe_de_planejamento_e_o_sigilo_estao_no_estudo():
     assert redator.SIGILO in next(p for p in r.partes if p.chave == "viabilidade").frases
     r.compra = {**r.compra, "equipe": [{"area": "Área técnica", "nome": "Servidor Teste Dois", "cargo": "Engenheiro", "matricula": "1"}]}
     assert r._pelo_programa(fim) and "Área técnica: Servidor Teste Dois, Engenheiro, 1" in fim.texto and "[FALTA:" not in fim.texto
+
+
+# a frase cortada no meio e emendada na outra ("conforme o mA assistência técnica"), que saiu em 8 dos 36 documentos de 27/12/2026
+
+def test_a_frase_trocada_entra_no_lugar_mesmo_quando_o_texto_mudou_depois_da_numeracao():
+    parte = redator.Parte(1, "objeto", "Objeto", texto="O atestado é medida pela prova. A manutenção será feita conforme o manual. A assistência técnica fica em Contagem.")
+    numeradas = l.frases([parte])
+    parte.texto = parte.texto.replace("medida pela prova", "conferido na entrega, com a nota")
+    l.trocar([parte], {2: "A manutenção segue o manual do fabricante."}, numeradas)
+    assert parte.texto == "O atestado é conferido na entrega, com a nota. A manutenção segue o manual do fabricante. A assistência técnica fica em Contagem."
+
+
+def test_a_troca_de_palavra_de_graca_nao_corta_a_frase_que_a_leitura_corrige():
+    class ComFalaDoPrograma(Falso):
+        def escrever(self, sistema, entrada, *, tarefa):
+            r = super().escrever(sistema, entrada, tarefa=tarefa)
+            return redator.Resposta(r.texto.replace("A ração vai alimentar", "A medida pela prova é o peso, e a prova usa a ficha desta compra e a praxe de Contagem. A ração vai alimentar"), USO) if tarefa.startswith("redacao_escreve") else r
+    r, _, _ = escrever(ComFalaDoPrograma())
+    texto = next(p.texto for p in r.partes if p.ordem == 2)
+    assert v.pedacos_soltos(texto) == [] and "A doação não garantiria a quantidade." in texto and "15 dias corridos" in texto
+
+
+def test_o_programa_acha_a_frase_cortada_e_nao_acusa_a_sigla_nem_o_endereco():
+    for cortada in ("feitas conforme o mA assistência técnica será prestada", "antes da contratação.atação. Esse teste", "durante os 12 meses. meses. Sem eles", "no recebiNão se exige amostra", "no contrato.A secretaria"):
+        assert v.pedacos_soltos(cortada), cortada
+    assert v.pedacos_soltos("Ruído de 30 a 130 dBA, com pH 7. O art. 18 e o inc. IV valem em www.gov.br/compras.") == []
