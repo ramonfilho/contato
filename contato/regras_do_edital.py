@@ -1,0 +1,148 @@
+"""As contas do edital que saem de regra, sem modelo: a data da disputa, a participação da micro e pequena empresa em cada item e o índice que corrige o preço.
+
+Para que serve: a pessoa não escolhe nem calcula nada disso. Entrada: a natureza da compra, o dia da publicação, o valor de cada item e a secretaria.
+Regras: Decreto Municipal 973/2023, art. 18 (prazo em dias úteis, contado do primeiro dia útil depois da divulgação no PNCP) e art. 16 (esclarecimento e impugnação até 3 dias
+úteis antes). Lei Complementar 123/2006, art. 48, com a redação da Lei Complementar 238/2026, e Lei Complementar municipal 192/2015, art. 18. Decreto Municipal 299/2006 com a
+redação do Decreto 1.936/2020 (IPCA). Saída: datas, linhas de texto e tabela prontas para o edital. Como se prova: tests/test_regras_do_edital.py.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+
+BENS, SERVICO, SERVICO_ESPECIAL, OBRA = "material", "servico", "servico_especial", "obra"
+PRAZOS = {BENS: 8, SERVICO: 10, OBRA: 10, SERVICO_ESPECIAL: 25, "obra_especial": 25, "integrada": 60, "semi_integrada": 35}
+ABERTURA, FIM_DO_ACOLHIMENTO, INICIO_DO_ACOLHIMENTO = "09h30min", "09h29min", "09h00min"
+FIXOS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}  # feriados nacionais
+DE_CONTAGEM = {(8, 30)}                                   # aniversário da cidade
+SEM_EXPEDIENTE = {(12, 8), (12, 24), (12, 31)}           # sem expediente ou a confirmar com a prefeitura: não conta como dia útil, para o prazo nunca ficar curto
+LIMITE_ATE_2026 = 80_000.0
+# O art. 48, I, da LC 123/2006 passou a usar, de 01/01/2027 em diante, o valor do art. 75, I, da Lei 14.133/2021, que um decreto federal atualiza todo fim de ano.
+DO_ART_75_I = {2026: (130_984.20, "Decreto 12.807/2025")}
+COTA = 0.25
+IPCA = "Índice Nacional de Preços ao Consumidor Amplo (IPCA)"
+
+
+def pascoa(ano: int) -> date:
+    a, b, c = ano % 19, ano // 100, ano % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    i = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * i) // 451
+    return date(ano, (h + i - 7 * m + 114) // 31, (h + i - 7 * m + 114) % 31 + 1)
+
+
+def e_dia_util(d: date) -> bool:
+    if d.weekday() >= 5 or (d.month, d.day) in FIXOS | DE_CONTAGEM | SEM_EXPEDIENTE:
+        return False
+    # segunda e terça de Carnaval, Quarta de Cinzas, Sexta-feira Santa e Corpus Christi
+    return (d - pascoa(d.year)).days not in (-48, -47, -46, -2, 60)
+
+
+def somar_dias_uteis(d: date, n: int) -> date:
+    """O n-ésimo dia útil depois de `d`, ou antes, quando n é negativo. O próprio `d` não conta."""
+    passo = timedelta(days=1 if n > 0 else -1)
+    faltam = abs(n)
+    while faltam:
+        d += passo
+        faltam -= e_dia_util(d)
+    return d
+
+
+@dataclass(frozen=True)
+class Calendario:
+    publicacao: date
+    inicio_do_acolhimento: date
+    disputa: date
+    limite_da_impugnacao: date
+    dias_uteis: int
+    refeito: bool = False
+
+
+def calendario(liberada_em: date, natureza: str, *, refeito: bool = False) -> Calendario:
+    """O edital sai no PNCP no primeiro dia útil depois de `liberada_em`, e a disputa é no dia útil seguinte ao fim do prazo inteiro."""
+    publicacao = somar_dias_uteis(liberada_em, 1)
+    dias = PRAZOS[natureza]
+    disputa = somar_dias_uteis(publicacao, dias + 1)
+    return Calendario(publicacao, somar_dias_uteis(publicacao, 1), disputa, somar_dias_uteis(disputa, -3), dias, refeito)
+
+
+def por_extenso(d: date) -> str:
+    return d.strftime("%d/%m/%Y")
+
+
+def reais(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def limite_da_micro_empresa(publicacao: date) -> tuple[float, str, bool]:
+    """(o valor do item até o qual só micro e pequena empresa participa, de onde ele sai, se é o do ano da publicação)."""
+    if publicacao < date(2027, 1, 1):
+        return LIMITE_ATE_2026, "art. 48, inciso I, da Lei Complementar nº 123/2006", True
+    ano = max(a for a in DO_ART_75_I if a <= publicacao.year)
+    valor, decreto = DO_ART_75_I[ano]
+    return valor, f"art. 48, inciso I, da Lei Complementar nº 123/2006, com a redação da Lei Complementar nº 238/2026, e art. 75, inciso I, da Lei nº 14.133/2021, atualizado pelo {decreto}", ano == publicacao.year
+
+
+@dataclass(frozen=True)
+class Participacao:
+    regime: str                      # exclusivo, cota ou ampla
+    numero: str
+    quantidade: float | None
+    reservada: float | None
+
+
+def participacao(itens: Sequence[Mapping[str, Any]], natureza: str, publicacao: date) -> list[Participacao]:
+    """A regra sai do valor de cada item. Cota só em bem que se divide: 4 unidades ou mais, em número inteiro."""
+    limite, _, _ = limite_da_micro_empresa(publicacao)
+    sai = []
+    for n, i in enumerate(itens, 1):
+        total, q = i.get("total"), i.get("quantidade")
+        q = float(q) if q is not None else None
+        if total is None:
+            regime, reserva = "sem_valor", None
+        elif float(total) <= limite:
+            regime, reserva = "exclusivo", None
+        elif natureza == BENS and q is not None and q >= 4:
+            regime, reserva = "cota", float(int(q * COTA))
+        else:
+            regime, reserva = "ampla", None
+        sai.append(Participacao(regime, str(i.get("numero") or n), q, reserva))
+    return sai
+
+
+def _lista(numeros: Sequence[str]) -> str:
+    return numeros[0] if len(numeros) == 1 else ", ".join(numeros[:-1]) + " e " + numeros[-1]
+
+
+def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date) -> list[tuple[str, str]]:
+    limite, fonte, _ = limite_da_micro_empresa(publicacao)
+    por: dict[str, list[str]] = {}
+    for r in regras:
+        por.setdefault(r.regime, []).append(r.numero)
+
+    def itens(k: str) -> str:
+        return ("Para o item " if len(por[k]) == 1 else "Para os itens ") + _lista(por[k])
+    quem = "microempresas (ME), empresas de pequeno porte (EPP) e microempreendedores individuais (MEI)"
+    sai = []
+    if "exclusivo" in por:
+        sai.append(("2", f"{itens('exclusivo')}, de valor até {reais(limite)}, somente poderão participar {quem} do ramo pertinente ao objeto que atenderem a todas as exigências deste Edital e de seus Anexos, nos termos do {fonte}."))
+    if "cota" in por:
+        sai.append(("2", f"{itens('cota')}, fica reservada a {quem} a cota de até 25% (vinte e cinco por cento) da quantidade, nos termos do art. 48, inciso III, da Lei Complementar nº 123/2006, conforme a tabela da capa deste Edital. A parte restante é de ampla participação."))
+    if "ampla" in por:
+        sai.append(("2", f"{itens('ampla')}, a participação é ampla, para as empresas do ramo pertinente ao objeto que atenderem a todas as exigências, inclusive quanto à documentação, constantes deste Edital e de seus Anexos."))
+    if "sem_valor" in por:
+        sai.append(("2", f"{itens('sem_valor')}, a participação depende do valor estimado: [FALTA: o preço estimado de cada item]."))
+    return sai
+
+
+def intervalo_entre_lances(itens: Sequence[Mapping[str, Any]], criterio: str) -> str:
+    """O menor passo entre dois lances: 0,5% do que se disputa (o preço do item, ou o total na disputa global), arredondado para um valor que se lê."""
+    valores = [float(i["total"]) for i in itens if i.get("total")]
+    if not valores:
+        return ""
+    base = sum(valores) if criterio == "global" else min(valores)
+    alvo = base * 0.005
+    degraus = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
+    return reais(max([d for d in degraus if d <= alvo], default=0.01))
