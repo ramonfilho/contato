@@ -763,6 +763,7 @@ def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(com
     corpo = site.abrir(consulta)["body"]
     assert "Não encontramos compras parecidas em Contagem." in corpo and _etiquetas_de_contagem(corpo) == {} and "com o pedido" not in corpo
     assert '<li class="compra"' not in corpo and "data-relacoes" not in corpo
+    site.relacoes = None
     # com o modelo fora do ar na busca, pergunta-se das 3
     site.juiz("falha")
     corpo = site.abrir(consulta)["body"]
