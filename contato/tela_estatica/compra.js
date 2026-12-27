@@ -5,6 +5,33 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  // ---- as perguntas que mexem no preço chegam de 12 a 18 segundos depois de o pedido abrir. A página pergunta a cada 3, por até 1 minuto, e depois para. Ninguém espera por elas
+  var procuraMedidas = function (f, chegaram) {
+    var ate = Date.now() + 60000, vai = function () {
+      var pede = new URLSearchParams(), corta = new AbortController(); pede.set('acao', 'medidas');
+      ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
+      var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, 3000); } else { chegaram(''); } };
+      setTimeout(function () { corta.abort(); }, 10000);
+      fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
+        if (r.status === 202) { deNovo(); return null; }
+        return (r.ok ? r.text() : Promise.resolve('')).then(chegaram);
+      }).catch(deNovo);
+    };
+    setTimeout(vai, 1000);
+  };
+  // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
+  var depois = $('form[data-medidas-da-compra]');
+  if (depois) {
+    procuraMedidas(depois, function (html) {
+      var frase = $('[data-estado]', depois), abre = document.createElement('button');
+      frase.textContent = html ? 'Falta responder o que muda o preço. ' : '';
+      if (!html) { return; }
+      abre.type = 'button'; abre.className = 'abre'; abre.textContent = 'Ver as perguntas';
+      abre.addEventListener('click', function () { frase.insertAdjacentHTML('beforebegin', html); frase.outerHTML = '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="precos">Guardar as respostas</button></div>'; $('input[type="text"]', depois).focus(); });
+      frase.appendChild(abre);
+    });
+  }
+
   // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
   var completar = $('form[data-completar]');
   if (completar) {
@@ -38,7 +65,7 @@
     };
     // as perguntas que mexem no preço entram no fim da página só quando esse fim está fora da janela. Com ele à vista, a frase do pé avisa, e a pessoa abre quando quiser
     if (completar.hasAttribute('data-medidas')) {
-      var vezes = 0, chegou = '', aviso = document.createElement('span');
+      var chegou = '', aviso = document.createElement('span');
       estado.appendChild(aviso);
       var entra = function () { estado.insertAdjacentHTML('beforebegin', chegou); chegou = ''; aviso.textContent = ''; };
       var cabe = function () { if (chegou && estado.getBoundingClientRect().top > innerHeight) { entra(); } };
@@ -50,15 +77,7 @@
         abre.addEventListener('click', function () { entra(); $('[data-assunto="preco"] input', completar).focus(); });
         aviso.textContent = uma ? ' Uma pergunta muda o preço. ' : ' Algumas perguntas mudam o preço. '; aviso.appendChild(abre);
       };
-      var procura = function () {
-        var pede = new URLSearchParams(); pede.set('acao', 'medidas');
-        ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
-        fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin' }).then(function (r) {
-          if (r.status === 202 && ++vezes < 30) { setTimeout(procura, 3000); }
-          return r.status === 200 ? r.text() : '';
-        }).then(function (html) { chegou = html; cabe(); if (chegou) { avisa(); } }).catch(function () {});
-      };
-      setTimeout(procura, 1000);
+      procuraMedidas(completar, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
     }
     if (completar.hasAttribute('data-perguntar')) {
       var mexeu = {};
@@ -67,12 +86,12 @@
         completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
       });
       diz('O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
-      // quem confirma antes da resposta espera por ela no mesmo clique, e a compra segue com a linha conferida
-      var lendo = true, apertou = null, segue = function () { lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
+      // quem confirma antes da resposta espera por ela no mesmo clique, por até 8 segundos, e a compra segue com a linha conferida
+      var lendo = true, apertou = null, segue = function () { if (!lendo) { return; } lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
       completar.addEventListener('submit', function (e) {
         if (!lendo) { return; }
         e.preventDefault(); e.stopImmediatePropagation();
-        if (!apertou) { apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
+        if (!apertou) { setTimeout(segue, 8000); apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
       }, true);
       var envio = new URLSearchParams(); envio.set('acao', 'modelo');
       ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });

@@ -14,7 +14,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,8 @@ FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por
 SEM_LINHA_SUGERIDA = ("O sistema não achou no plano anual de contratações uma linha desta secretaria que sirva para esta compra, e a secretaria ainda não confirmou. Fora do plano, a compra precisa "
                       "antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, artigos 13 e 14).")
 NO_REGISTRO_DE_PRECOS = "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)."
+ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
+NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais"
 PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida quando o plano não ajuda. A tela diz que é sugestão
 CONFIRMAR = {"motivo": "confirmar o motivo, a data e a prioridade", "entrega": "confirmar a entrega", "variacao": "confirmar os tamanhos", "plano": "confirmar a linha do plano anual", "dotacao": "confirmar a dotação"}
@@ -457,18 +459,43 @@ def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item
                                                                     json.dumps(opcoes, ensure_ascii=False, default=float), origem[:500], pelo_modelo, confirmado, usuario_id, db.agora_iso()))
 
 
-def perguntas_do_preco(gravadas: list[dict[str, Any]]) -> dict[str, Any]:
-    """{"prontas": se a pesquisa do objeto já terminou, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas}. A compra simples não tem nenhuma."""
-    pesquisa = next((g["valor"] for g in gravadas if g["assunto"] == "objeto"), None)
-    return {"prontas": pesquisa is not None, "perguntas": medidas_do_preco.perguntas(pesquisa)}
+def perguntas_do_preco(gravadas: list[dict[str, Any]], criado_em: str = "") -> dict[str, Any]:
+    """{"prontas": se não há mais o que esperar, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas, "vistas": se a pessoa já respondeu ou seguiu com elas na tela}.
+    A compra simples não tem nenhuma. A espera acaba ESPERA_DA_PESQUISA segundos depois de o pedido abrir, e a pesquisa que chega mais tarde entra quando a página abrir de novo."""
+    dita = next((g for g in gravadas if g["assunto"] == "objeto"), None)
+    passou = bool(criado_em) and (datetime.fromisoformat(db.agora_iso()) - datetime.fromisoformat(criado_em)).total_seconds() > ESPERA_DA_PESQUISA
+    return {"prontas": dita is not None or passou, "perguntas": medidas_do_preco.perguntas(dita["valor"]) if dita else [], "vistas": bool(dita and dita["confirmado"])}
+
+
+def preco_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any]:
+    linha = v.execute("SELECT criado_em FROM processo WHERE id = %s", (processo_id,)).fetchone()
+    if linha is None:
+        raise ComplementoInvalido(FORA_DO_ALCANCE)
+    return perguntas_do_preco(_gravadas(v, processo_id), linha["criado_em"])
 
 
 def medidas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """Só as perguntas do preço, que a página busca a cada 3 segundos enquanto a pesquisa do objeto não termina."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        if v.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
-            raise ComplementoInvalido(FORA_DO_ALCANCE)
-        return perguntas_do_preco(_gravadas(v, processo_id))
+        return preco_do_banco(v, processo_id)
+
+
+def _pesquisa_respondida(pesquisa: dict[str, Any], precos: dict[str, Any]) -> dict[str, Any]:
+    """A pesquisa com o que a pessoa mudou. O campo que ela deixou como estava continua valendo pela sugestão, com a origem."""
+    ditas = {q["chave"]: q["resposta"] or q["sugestao"] for q in medidas_do_preco.perguntas(pesquisa)}
+    novas = {k: " ".join(str(r).split())[:200] for k, r in precos.items() if k in ditas}
+    return medidas_do_preco.responder(pesquisa, mudou) if (mudou := {k: r for k, r in novas.items() if r != ditas[k]}) else pesquisa
+
+
+def responder_medidas(con: db.Conexao, usuario_id: int, processo_id: int, *, precos: dict[str, Any]) -> dict[str, Any]:
+    """As respostas dadas na página da compra, quando a pesquisa terminou depois de a pessoa confirmar o pedido."""
+    p = _o_pedido(con, usuario_id, processo_id)
+    if not ainda_muda(p["etapa"]):
+        raise ComplementoInvalido(NAO_MUDA_MAIS)
+    if dita := next((g for g in p["gravadas"] if g["assunto"] == "objeto"), None):
+        with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+            _gravar(a, usuario_id, processo_id, "objeto", None, _pesquisa_respondida(dita["valor"], precos), [], dita["origem"], pelo_modelo=True, confirmado=True)
+    return medidas(con, usuario_id, processo_id)
 
 
 def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
@@ -507,7 +534,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                 p["gravadas"] = _gravadas(a, processo_id)
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: g["opcoes"][:QUANTAS_OPCOES - (0 if g["valor"].get("fora_do_plano") else 1)] for g in p["gravadas"]},
-            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}, "preco": perguntas_do_preco(p["gravadas"])}
+            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}, "preco": medidas(con, usuario_id, processo_id)}
 
 
 def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
@@ -601,7 +628,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
-        raise ComplementoInvalido("a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais")
+        raise ComplementoInvalido(NAO_MUDA_MAIS)
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
     novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, _motivo_conferido(motivo, p["outros_pedidos"], hoje)), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
     for v in variacoes:
@@ -621,9 +648,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
     novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
     if precos and (pesquisa := antes.get(("objeto", None))):
-        ditas = {q["chave"]: q["resposta"] or q["sugestao"] for q in medidas_do_preco.perguntas(pesquisa["valor"])}
-        if mudou := {k: " ".join(str(r).split())[:200] for k, r in precos.items() if k in ditas and " ".join(str(r).split())[:200] != ditas[k]}:
-            novos.append(("objeto", None, medidas_do_preco.responder(pesquisa["valor"], mudou)))
+        novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         for assunto, item_id, valor in novos:
             velho = antes.get((assunto, item_id))

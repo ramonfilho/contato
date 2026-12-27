@@ -163,7 +163,7 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
 /* o lugar da frase do pé fica guardado, e o texto que muda ali não mexe no botão */
 .filtros.completar{overflow-anchor:none}
-.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:3em}
+.completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
 @media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
 .completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}
 .filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}

@@ -12,12 +12,12 @@ from typing import Any
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES
+from contato.tela_da_compra import CHAVE_DA_MEDIDA, bloco_do_preco
 from contato.tela_visual import _e
 
 ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
-CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 34 e entre as 3 em 35, por 0,7 centavo de dólar e 1,5 s. A pergunta com o plano inteiro custava 4,3.
 # A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
@@ -78,19 +78,6 @@ def bloco_da_dotacao(c: dict) -> str:
     return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
             f'{_opcao("dotacao", "outra", "Outra dotação", not linhas and not atual.get("registro_de_precos"), 8)}{_campo("dotacao_outra", "Código da outra dotação", "", " maxlength=80")}'
             f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", bool(atual.get("registro_de_precos")), 9)}</fieldset>')
-
-
-def bloco_do_preco(preco: dict) -> str:
-    """De 0 a 3 perguntas sobre a medida que forma o preço, já respondidas com o que é mais comum (Decisão 318). A compra simples não mostra nada."""
-    def uma(q: dict) -> str:
-        nome, porque = f'medida_{q["chave"]}', " ".join(p for p in (q["por_que"], f'De onde veio: {q["origem"].rstrip(".")}.' if q["origem"] else "") if p)
-        return (f'<div class="br-input"><label for="{nome}">{_e(q["pergunta"])}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
-                f'aria-describedby="{nome}-ajuda"><p class="ajuda" id="{nome}-ajuda">{_e(porque)}</p></div>')
-    ditas = [q for q in preco["perguntas"] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])]
-    if not ditas:
-        return ""
-    return ('<fieldset data-assunto="preco"><legend>O que muda o preço</legend><p class="ajuda">Se você não mudar nada, vale o que já está escrito.</p>'
-            f'{"".join(uma(q) for q in ditas)}</fieldset>')
 
 
 def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
@@ -179,7 +166,12 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": ESFORCOS.get(k, "medium")} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
-    if metodo == "POST":
+    if metodo == "POST" and campos.get("acao") == "precos":                   # as perguntas que chegaram depois, respondidas na página da compra
+        retorno = fonte.responder_medidas(usuario_id, numero, do_formulario(campos).get("precos", {}))
+        if not retorno.get("recusado"):
+            return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=precos")
+        erro = "Nada foi gravado: " + retorno["recusado"] + "."
+    elif metodo == "POST":
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)
         if not retorno.get("recusado"):

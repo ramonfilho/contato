@@ -163,3 +163,25 @@ def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_a
     assert "O que muda o preço" not in corpo and " data-medidas" not in corpo and 'data-assunto="entrega"' in corpo and "Dotação orçamentária" in corpo
     chegou = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "medidas"}, sessao=saude)
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
+
+
+def test_a_espera_pelas_perguntas_acaba_e_as_que_chegam_depois_do_envio_ficam_na_pagina_da_compra(con, fonte, saude, pedido):  # noqa: F811
+    def compra():
+        return tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    assert " data-medidas" not in compra()                                                         # o pedido ainda não foi confirmado, e a pergunta sai na página Complete o pedido
+    enviado = _campos(corpo) | {"endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301"}
+    assert tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "confirmar", **enviado}, sessao=saude)["statusCode"] == 303
+    assert " data-medidas-da-compra" in compra() and "O sistema está vendo se alguma medida muda o preço." in compra()
+    antes = con.execute("SELECT criado_em FROM processo WHERE id = %s", (pedido,)).fetchone()["criado_em"]
+    con.execute("UPDATE processo SET criado_em = '2026-01-05T10:00:00+00:00' WHERE id = %s", (pedido,))
+    con.commit()
+    assert "data-medidas" not in compra() and " data-medidas" not in tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]      # a pesquisa que não veio não segura ninguém
+    con.execute("UPDATE processo SET criado_em = %s WHERE id = %s", (antes, pedido))
+    _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
+    assert compra().count('name="medida_') == 3 and "Guardar as respostas" in compra() and "data-medidas" not in compra()
+    r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "precos", **_campos(compra()), "medida_i1_pecas": "A empresa"}, sessao=saude)
+    assert r["statusCode"] == 303 and "feito=precos" in str(r["headers"])
+    quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
+    ditas = {m["chave"]: m["resposta"] for m in fonte.compra(quem, int(pedido))["objeto"]["medidas"]}
+    assert ditas["i1_pecas"] == "A empresa" and ditas["i1_visitas_por_mes"] == "" and 'name="medida_' not in compra()                # respondida uma vez, a página não pergunta de novo

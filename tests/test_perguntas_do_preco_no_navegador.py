@@ -47,8 +47,10 @@ def _abre(navegador, largura, c, medidas, modelo="", espera=False):  # noqa: F81
     def responde(rota):
         r, arquivo = rota.request, ESTATICA / rota.request.url.split("?")[0].rsplit("/", 1)[-1]
         if r.method == "POST":
-            quer = "medidas" if "acao=medidas" in r.post_data else "modelo"
-            solto["pedidos"].append(quer if solto["sim"] or quer == "modelo" else "cedo demais")
+            quer = next(q for q in ("medidas", "modelo", "confirmar") if f"acao={q}" in r.post_data)
+            solto["pedidos"].append("cedo demais" if quer == "medidas" and not solto["sim"] else quer)
+            if quer == "confirmar":
+                return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body="<h1>Seguiu</h1>")
             if quer == "medidas":
                 return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=medidas) if solto["sim"] else rota.fulfill(status=202, body="")
             if espera:
@@ -132,3 +134,14 @@ def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, la
     solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=respostas)
     p.locator("[data-estado]", has_text="estão prontos").wait_for()
     assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=plano]")
+
+
+def test_quem_confirma_segue_em_8_segundos_mesmo_quando_o_modelo_nao_responde(navegador):  # noqa: F811
+    c = _completo(False, [])
+    c["perguntas"] = {"plano": {}}
+    p, solto = _abre(navegador, 1280, c, "", espera=True)
+    p.click("[data-completar] .acoes button")
+    p.wait_for_timeout(1500)
+    assert "confirmar" not in solto["pedidos"] and "A página segue sozinha" in p.inner_text("[data-estado]")
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=9000)
+    assert solto["pedidos"].count("confirmar") == 1
