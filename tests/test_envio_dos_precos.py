@@ -4,9 +4,9 @@ from __future__ import annotations
 import pytest
 
 from contato import envio_dos_precos as envio
-from contato import precos_no_banco
+from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import banco, piloto, quem  # noqa: F401
-from tests.test_pesquisa_de_precos import preco
+from tests.test_pesquisa_de_precos import conta_todas_as_descricoes, preco  # noqa: F401
 
 
 def sem_espera(_segundos):
@@ -19,16 +19,16 @@ def memoria(tmp_path):
 
 
 def no_banco(con, falha_no=None):
-    """Grava no banco de teste pelas mesmas funções do ar. O lote de número `falha_no` é recusado sempre."""
+    """Grava no banco de teste pela mesma porta do ar, com as permissões de lá. O lote de número `falha_no` é recusado sempre."""
     feitos = []
 
     def pedir(op, argumentos):
-        if op == "base_de_precos.contar_palavras":
-            return precos_no_banco.contar_palavras(con, 100)
-        if falha_no is not None and len(feitos) + 1 == falha_no:
+        if op == "base_de_precos.gravar" and falha_no is not None and len(feitos) + 1 == falha_no:
             raise RuntimeError("tempo esgotado")
-        feitos.append(precos_no_banco.gravar(con, argumentos["pacote"]))
-        return feitos[-1]
+        resposta = compras_banco.executar(con, op, argumentos)
+        if op == "base_de_precos.gravar":
+            feitos.append(resposta)
+        return resposta
     return pedir, feitos
 
 
