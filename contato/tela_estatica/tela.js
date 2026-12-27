@@ -225,8 +225,9 @@
     // O clique que tira a pessoa do campo dispara a consulta da linha. O que muda a altura da página espera o botão do mouse soltar, senão o Abrir pedido foge do clique (no celular).
     var apertado = false, depois = [];
     var depoisDoClique = function (faz) { if (apertado) depois.push(faz); else faz(); };
-    window.addEventListener('pointerdown', function () { apertado = true; }, true);
-    ['pointerup', 'pointercancel'].forEach(function (gesto) { window.addEventListener(gesto, function () {
+    window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
+    ['pointerup', 'pointercancel', 'keydown', 'blur'].forEach(function (gesto) { window.addEventListener(gesto, function (e) {
+      if (gesto === 'blur' && e.target !== window) return;
       setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
     }, true); });
     // o texto comprido quebra em linhas, e o campo cresce com ele
@@ -641,9 +642,8 @@
       if (!qual) return;
       opcao(qual).checked = true;
       sozinha.value = opcao(qual).value;
-      semRecusa();
+      UI.tiraErro(opcao(qual));      // quem apertou o botão antes, sem escolha, tinha lido a frase no primeiro cartão
     }
-    function semRecusa() { cartoes.forEach(function (c) { opcao(c).setCustomValidity(''); }); }
     function acabou() { return Date.now() - inicio > 150000 || !falta(); }
     function perguntar() {
       if (!form.isConnected) return;
@@ -678,11 +678,9 @@
     if (sinal) aoEtiquetar = function () { if (raiz.isConnected) pintar(acabou()); };
     if (lista) {
       // o clique na compra que já está selecionada não muda nada na opção, mas é escolha da pessoa como qualquer outro. Abrir uma compra para ler não é
-      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('label, input')) { clicou.value = '1'; semRecusa(); } }); });
+      ['click', 'change'].forEach(function (qual) { lista.addEventListener(qual, function (e) { if (e.target.closest('label, input')) clicou.value = '1'; }); });
       // a barra de espaço na que já está selecionada também é escolha, e o navegador não avisa de outro jeito
       lista.addEventListener('keydown', function (e) { if (e.key === ' ' && e.target.matches('input')) clicou.value = '1'; });
-      // quem aperta o botão sem compra selecionada lê a frase da página, e não a do navegador
-      lista.addEventListener('invalid', function (e) { e.target.setCustomValidity(sinal.getAttribute('data-sem-escolha')); }, true);
       $('[data-mostrar]', sinal).addEventListener('click', function () {
         // cada uma entra no lugar de um dos cartões de lugares(). Os outros ficam onde estão
         var novas = paraOferecer(acabou()), saem = lugares().slice(-novas.length);

@@ -322,7 +322,7 @@ def test_a_espera_dos_outros_orgaos_muda_de_frase_com_o_tempo(pagina, processo, 
     pagina.site.juiz(None)                                                  # sem parecida em Contagem, a busca de fora sai sozinha
     pagina.regra_de_fora = lambda campos: "segura"
     pagina.abrir(processo)
-    espera, vistas = pagina.pg.locator("#de-fora .espera"), []
+    espera, vistas = pagina.pg.locator("#de-fora .espera span:not(.ui-conta)"), []
     playwright.expect(espera).to_be_visible()
     vistas.append(espera.inner_text())
     for _ in range(3):
@@ -369,7 +369,7 @@ def nos_processos(pagina, processo):  # noqa: F811
 def test_o_clique_mostra_a_espera_na_hora_e_a_frase_muda_com_o_tempo(nos_processos):
     nos_processos.no_clique = "nao_vem"
     nos_processos.link.click()
-    pg, frase = nos_processos.pg, nos_processos.pg.locator("#conteudo .espera")
+    pg, frase = nos_processos.pg, nos_processos.pg.locator("#conteudo .espera span:not(.ui-conta)")
     assert pg.inner_text("#conteudo h1") == "Compras parecidas" and frase.inner_text() == parecidas.FRASES_DA_ESPERA[0][1]
     assert pg.locator("table").count() == 0 and pg.evaluate("document.activeElement.id") == "conteudo"      # o leitor de tela segue para a espera
     vistas = [frase.inner_text()]
@@ -406,7 +406,7 @@ def test_a_busca_do_clique_que_nao_acabou_segue_na_pagina_descontando_o_que_ja_e
     monkeypatch.setattr(nos_processos.site.fonte, "tres_compras", busca)
     nos_processos.regra = lambda campos: "responde" if _so_palavras(campos) else "segura"
     nos_processos.link.click()
-    frase = nos_processos.pg.locator("#carregando .espera")
+    frase = nos_processos.pg.locator("#carregando .espera span:not(.ui-conta)")
     playwright.expect(frase).to_have_text(parecidas.FRASES_DA_ESPERA[1][1])
     nos_processos.passar(5.5)
     assert [_so_palavras(b) for b in nos_processos.buscas] == [False] and frase.inner_text() == parecidas.FRASES_DA_ESPERA[2][1]
@@ -616,7 +616,7 @@ def test_a_da_mesma_coisa_posta_na_lista_passa_na_frente_so_da_que_a_pagina_sele
 
 
 def test_o_botao_de_continuar_sem_escolha_diz_para_escolher_uma_compra(de_fora):
-    recusa = lambda: de_fora.pg.evaluate("() => { const o = document.querySelector('#de-fora li.compra input'); return [o === document.activeElement, o.validationMessage, o.form.checkValidity()]; }")  # noqa: E731
+    recusa = lambda: de_fora.pg.evaluate("() => { const o = document.querySelector('#de-fora li.compra input'); return [o === document.activeElement, (document.querySelector('#de-fora .ui-erro') || {innerText: ''}).innerText, o.form.checkValidity()]; }")  # noqa: E731
     assert _botao(de_fora) == "Escolha uma compra"
     de_fora.pg.click("#de-fora .acoes button")
     na_primeira, frase, vale = recusa()

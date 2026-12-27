@@ -74,9 +74,9 @@ def entrar(fonte, email, chave):
 
 
 def test_sem_sessao_a_pagina_inicial_e_a_do_sistema_levam_ao_login(fonte):
-    for rota in ("/", "/plano-anual"):
+    for rota, volta in (("/", ""), ("/plano-anual", "?volta=%2Fprefeituras%2Fcompras%2Fplano-anual")):      # depois de entrar, a pessoa cai na página que pediu
         r = tratar(fonte, rota)
-        assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/entrar"
+        assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/entrar" + volta
     assert "type=\"password\"" in tratar(fonte, "/entrar")["body"]
 
 
@@ -194,7 +194,8 @@ def test_senha_errada_e_email_desconhecido_recebem_a_mesma_resposta_sem_sessao(f
     r1, s1 = entrar(fonte, "saude@teste.invalid", "errada-teste-999")
     r2, s2 = entrar(fonte, "ninguem@teste.invalid", "errada-teste-999")
     assert (r1["statusCode"], r2["statusCode"]) == (401, 401) and s1 is None and s2 is None
-    assert r1["body"] == r2["body"] and "E-mail ou senha incorretos." in r1["body"]
+    # cada um recebe de volta o e-mail que escreveu, e mais nada muda
+    assert r1["body"].replace("saude@", "ninguem@") == r2["body"] and "E-mail ou senha incorretos." in r1["body"]
     assert "cookies" not in r1
 
 
@@ -209,7 +210,7 @@ def test_o_botao_sair_leva_o_token_da_sessao_e_sair_sem_ele_e_recusado_sem_derru
     """Um site de fora não derruba a sessão de ninguém: o formulário do botão Sair, na casca de toda página, leva o token da sessão."""
     _, sessao = entrar(fonte, "saude@teste.invalid", CHAVE_SAUDE)
     inicio = tratar(fonte, "/", sessao=sessao)["body"]
-    assert f'action="{BASE}/sair"><input type="hidden" name="token" value="{tela.token_do_formulario(SEGREDO, sessao)}">' in inicio
+    assert f'action="{BASE}/sair" data-ui-sair><input type="hidden" name="token" value="{tela.token_do_formulario(SEGREDO, sessao)}">' in inicio
     for corpo in (None, {"token": "0" * 64}, {"token": tela.token_do_formulario(SEGREDO, "outra-sessao")}):
         r = tratar(fonte, "/sair", "POST", corpo, sessao=sessao)
         assert r["statusCode"] == 403 and "Envio recusado" in r["body"] and not r.get("cookies")

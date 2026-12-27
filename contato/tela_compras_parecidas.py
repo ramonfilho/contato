@@ -405,7 +405,7 @@ class _Pagina:
         """O que se soube depois dos cartões, logo abaixo deles, no lugar de uma frase só (tela.js): ainda conferindo as outras, achou outra que tem, ou nenhuma tem. O
         data-seleciona diz que a pessoa não tem escolha que valha, e que a página pode selecionar uma quando a conferência acabar."""
         frases = " ".join(f'data-{qual}="{_e(frase.format(self.documento, n="{n}"))}"' for qual, frase in ACHOU.items())
-        return (f'<div data-sinal{" data-seleciona" if self.a_marca_e_a_sugerida else ""} data-sem-escolha="{_e(SEM_ESCOLHA)}" {frases}><div class="pilha" role="status">{self._lugar_da_frase()}'
+        return (f'<div data-sinal{" data-seleciona" if self.a_marca_e_a_sugerida else ""} {frases}><div class="pilha" role="status">{self._lugar_da_frase()}'
                 f'<p class="ajuda" data-quando="conferindo" hidden>{_e(CONFERINDO.format(self.documento))}</p>'
                 f'<p class="ajuda" data-quando="conferindo-mais" hidden>{_e(CONFERINDO_MAIS)}</p>'
                 '<p class="ajuda" data-quando="achou" data-quantas hidden></p>'
@@ -698,7 +698,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) 
         relacao = f' data-relacao="{_e(c["relacao"])}"' if c.get("relacao") else ""
         relacao += " data-com-documento" if tipo in (c["documentos"] or {}) else ""      # a de Contagem que pode servir de modelo, se nenhuma de fora servir
         saida += (
-            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
+            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}" data-falta="{_e(SEM_ESCOLHA)}"'
             f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
