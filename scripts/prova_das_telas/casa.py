@@ -10,13 +10,14 @@ import json
 import os
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -55,6 +56,27 @@ def _invocar(_funcao: str, pedido: dict, **_k):
     return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
 
 
+def _do_complemento(con: db.Conexao) -> None:
+    """O que a página Complete o pedido lê: o plano anual, o orçamento e as compras antigas que dizem onde entregar, em quanto tempo e com que dotação."""
+    for tipo, codigo, descricao, classe in (("material", 901, "CAMISETA, MATERIAL: MALHA FRIA, TIPO MANGA: CURTA, COR: BRANCA", "VESTUÁRIO E UNIFORMES"),
+                                            ("servico", 902, "MANUTENÇÃO E INSTALAÇÃO DE AR CONDICIONADO", "MANUTENÇÃO DE EQUIPAMENTOS")):
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, situacao, incluido_em) "
+                    "VALUES (%s, %s, %s, 2, %s, 2, %s, 'ativo', '2026-12-20')", (tipo, codigo, descricao, classe, classe))
+    orcamento_da_prefeitura.carregar(con)
+    with db.escrever(con):
+        ano, agora = int(db.agora_iso()[:4]), db.agora_iso()
+        for do_ano in (ano, ano + 1):
+            con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) VALUES (%s, %s, %s, 4, 460000, %s, %s)",
+                        (f"plano-{do_ano}", ALFA, do_ano, agora, agora))
+            for n, (classe, valor) in enumerate((("VESTUÁRIO E UNIFORMES", 120000), ("MANUTENÇÃO DE EQUIPAMENTOS", 240000), ("MATERIAL DE ESCRITÓRIO", 60000), ("GÊNEROS ALIMENTÍCIOS", 40000)), 101):
+                con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, lido_em) "
+                            "VALUES (%s, %s, %s, %s, 'SECRETARIA MUNICIPAL DE SAÚDE', %s, %s, %s, %s)", (f"plano-{do_ano}", n, ALFA, do_ano, classe, classe, valor, agora))
+        for l in con.execute("SELECT chave_origem FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall():
+            con.execute("INSERT INTO passado_da_compra (chave_compra, enderecos, prazo, forma, dotacoes, versao, lida_em) VALUES (%s, %s, %s, %s, %s, %s, %s)", (
+                l["chave_origem"], json.dumps([{"via": "Rua Dois", "numero": "225", "bairro": "Jardim Riacho das Pedras", "cep": "32250010", "vezes": 2}]), json.dumps({"dias": 10, "uteis": True}),
+                json.dumps({"partes": True, "cada_dias": 30}), json.dumps(["1113.10.301.0004.2062.339030"]), passado_das_compras.VERSAO, agora))
+
+
 def _semear(con: db.Conexao) -> dict[str, int]:
     """As pessoas e os dados inventados. Devolve os números que o telas.txt usa entre chaves."""
     acesso.semear_cadastro(con, acesso.carregar_cadastro())
@@ -71,12 +93,17 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    _do_complemento(con)
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 3):
         achado = fonte.encaixar([texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
-    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    # para a página Complete o pedido: um material que tem tamanho e um serviço, os dois da saúde
+    itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade"},
+             "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês"}}
+    da_saude = {nome: fonte.abrir_pedido(central, "saude", [item], f"prova-{nome}")["id"] for nome, item in itens.items()}
+    return {**da_saude, "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
 
 
 class Casa:
@@ -86,6 +113,8 @@ class Casa:
         self.vez, self.gravou, self.pedidos = threading.RLock(), False, []
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
+        # o modelo leva um segundo para responder, como na nuvem, e a página não fica parada esperando
+        tela.perguntar_ao_modelo = lambda perguntas, _modelo: time.sleep(1) or {"plano": "LINHAS: 101, 102", "dotacao": "DOTACOES: 1, 2, 3"}
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
