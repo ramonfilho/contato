@@ -363,7 +363,8 @@ def _pagina_de_volta(pedida: str, base: str) -> str:
     """A página em que a pessoa estava quando a sessão acabou, para ela cair lá depois de entrar. Só serve endereço destas telas, e nunca o de outro site nem a própria entrada."""
     if not pedida.startswith(f"{base}/") or len(pedida) > 600 or re.search(r"[^!-~]|\\|//|\.\.", pedida):
         return ""
-    return "" if re.match(re.escape(base) + r"/(entrar|sair|renovar|esqueci-a-senha|static|no-ar)\b", pedida) else pedida
+    primeira = re.split(r"[/?#]", pedida.removeprefix(f"{base}/"))[0]
+    return "" if primeira in ("entrar", "sair", "renovar", "esqueci-a-senha", "static", "no-ar") else pedida
 
 
 def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:

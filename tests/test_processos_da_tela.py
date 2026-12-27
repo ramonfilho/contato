@@ -68,10 +68,10 @@ def abrir(con, quem, secretaria, titulo, referencia="PED-001"):
 
 def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     saude, educacao, central = (sessao_de(fonte, q) for q in ("saude", "educacao", "central"))
-    abrir(con, "saude", "saude", "Compra de teste de luvas")
+    dela = abrir(con, "saude", "saude", "Compra de teste de luvas")["id"]
     abrir(con, "central", "educacao", "Merenda", "E-1")
-    minha = tratar(fonte, "/processos", sessao=saude, consulta="aberto=1")["body"]
-    assert "Processo aberto na etapa do pedido" in minha and "Compra de teste de luvas" in minha and "PED-001" in minha and "Merenda" not in minha
+    minha = tratar(fonte, "/processos", sessao=saude, consulta=f"aberto={dela}")["body"]
+    assert "Pedido PED-001 aberto." in minha and "Compra de teste de luvas" in minha and "PED-001" in minha and "Merenda" not in minha
     da_educacao = tratar(fonte, "/processos", sessao=educacao)["body"]
     assert "Compra de teste de luvas" not in da_educacao and "Merenda" in da_educacao
     do_central = tratar(fonte, "/processos", sessao=central)["body"]
