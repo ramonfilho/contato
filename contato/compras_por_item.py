@@ -140,13 +140,18 @@ def ja_lidos(con: db.Conexao) -> dict[str, int]:
 
 
 def _por_em(con: db.Conexao, lote: str, linhas: list[tuple[bool, int, bool, int, str]]) -> int:
-    """Grava as linhas do lote e o índice das palavras delas. Devolve quantas palavras entraram."""
+    """Grava as linhas do lote e o índice das palavras delas. Devolve quantas palavras entraram. O usuário do ar grava e troca, mas não apaga linha: a linha velha do lote dá lugar à nova,
+    a que sobra fica vazia, e a palavra que saiu fica sem linha nenhuma. A busca só chega a uma linha pelas palavras dela, e por isso nunca vê a que sobrou."""
+    velhas = [l["id"] for l in con.execute("SELECT id FROM compra_do_item WHERE lote = %s ORDER BY id", (lote,)).fetchall()]
     primeiro = con.execute("SELECT coalesce(max(id), 0) + 1 AS id FROM compra_do_item").fetchone()["id"]
+    numeros = [*velhas[:len(linhas)], *range(primeiro, primeiro + len(linhas) - len(velhas))]
     colunas = [list(c) for c in zip(*linhas, strict=True)] if linhas else [[], [], [], [], []]
-    con.execute("INSERT INTO compra_do_item (id, lote, servico, codigo, do_catalogo, orgaos, texto) SELECT %s + n - 1, %s, s, c, d, q, t "
-                "FROM unnest(%s::boolean[], %s::int[], %s::boolean[], %s::int[], %s::text[]) WITH ORDINALITY AS l(s, c, d, q, t, n)", (primeiro, lote, *colunas))
+    con.execute("INSERT INTO compra_do_item (id, lote, servico, codigo, do_catalogo, orgaos, texto) SELECT n, %s, s, c, d, q, t "
+                "FROM unnest(%s::int[], %s::boolean[], %s::int[], %s::boolean[], %s::int[], %s::text[]) AS l(n, s, c, d, q, t) "
+                "ON CONFLICT (id) DO UPDATE SET servico = EXCLUDED.servico, codigo = EXCLUDED.codigo, orgaos = EXCLUDED.orgaos, texto = EXCLUDED.texto", (lote, numeros, *colunas))
+    con.execute("UPDATE compra_do_item SET orgaos = 0, texto = '' WHERE id = ANY(%s)", (velhas[len(linhas):],))
     ditas, onde, pesos = [], [], []
-    for n, linha in enumerate(linhas, primeiro):
+    for n, linha in zip(numeros, linhas, strict=True):
         contagem = Counter(palavras(linha[4]))
         tamanho_do_texto = sum(contagem.values())
         for palavra, vezes in contagem.items():
@@ -154,7 +159,10 @@ def _por_em(con: db.Conexao, lote: str, linhas: list[tuple[bool, int, bool, int,
             onde.append(n)
             pesos.append(round(1000 * vezes * (K1 + 1) / (vezes + K1 * (1 - B + B * tamanho_do_texto / PALAVRAS_NO_TEXTO))))
     con.execute("INSERT INTO palavra_das_compras (palavra, lote, quantas, linhas, pesos) SELECT p, %s, count(*), array_agg(l ORDER BY l), array_agg(q ORDER BY l) "
-                "FROM unnest(%s::text[], %s::int[], %s::smallint[]) AS t(p, l, q) GROUP BY p", (lote, ditas, onde, pesos))
+                "FROM unnest(%s::text[], %s::int[], %s::smallint[]) AS t(p, l, q) GROUP BY p "
+                "ON CONFLICT (palavra, lote) DO UPDATE SET quantas = EXCLUDED.quantas, linhas = EXCLUDED.linhas, pesos = EXCLUDED.pesos", (lote, ditas, onde, pesos))
+    con.execute("UPDATE palavra_das_compras c SET quantas = 0, linhas = '{}', pesos = '{}' WHERE lote = %s AND quantas > 0 "
+                "AND NOT EXISTS (SELECT 1 FROM unnest(%s::text[]) AS n(p) WHERE n.p = c.palavra)", (lote, ditas))
     return len(ditas)
 
 
@@ -162,7 +170,8 @@ def gravar_o_mes(con: db.Conexao, lote: str, tamanho: int, linhas: list[tuple[bo
     """Troca o mês inteiro numa transação: quem está escolhendo um item vê o mês antigo ou o novo, nunca metade."""
     totais = [(s, c, q) for s, c, q, texto in linhas if texto is None]
     do_mes = [(s, c, False, q, texto) for s, c, q, texto in linhas if texto is not None]
-    novo = "INSERT INTO lote_das_compras_por_item (lote, tamanho, com_texto, servicos, codigos, orgaos) VALUES (%s, %s, %s, %s, %s, %s)"
+    novo = ("INSERT INTO lote_das_compras_por_item (lote, tamanho, com_texto, servicos, codigos, orgaos) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (lote) DO UPDATE SET "
+            "tamanho = EXCLUDED.tamanho, com_texto = EXCLUDED.com_texto, servicos = EXCLUDED.servicos, codigos = EXCLUDED.codigos, orgaos = EXCLUDED.orgaos, carregado_em = now()")
     servicos, codigos, orgaos = ([t[k] for t in totais] for k in range(3))
     with con.transaction():
         con.execute("SELECT pg_advisory_xact_lock(hashtext('compras_por_item'))")
@@ -175,7 +184,6 @@ def gravar_o_mes(con: db.Conexao, lote: str, tamanho: int, linhas: list[tuple[bo
         con.execute("WITH mudou AS (SELECT s, c, sum(q)::int AS q FROM (SELECT a.s, a.c, -a.q FROM lote_das_compras_por_item l, unnest(l.servicos, l.codigos, l.orgaos) AS a(s, c, q) WHERE l.lote = %s "
                     "UNION ALL SELECT * FROM unnest(%s::boolean[], %s::int[], %s::int[])) AS t(s, c, q) GROUP BY s, c HAVING sum(q) <> 0) "
                     "UPDATE compra_do_item i SET orgaos = i.orgaos + m.q FROM mudou m WHERE i.do_catalogo AND i.servico = m.s AND i.codigo = m.c", (lote, servicos, codigos, orgaos))
-        con.execute("DELETE FROM lote_das_compras_por_item WHERE lote = %s", (lote,))
         con.execute(novo, (lote, tamanho, len(do_mes), servicos, codigos, orgaos))
         ditas = _por_em(con, lote, do_mes)
     return {"itens": len(totais), "textos": len(do_mes), "itens_novos": len(descricoes), "palavras": ditas}

@@ -64,7 +64,7 @@ def test_o_mes_que_o_governo_refaz_troca_o_antigo_sem_somar_duas_vezes(con, tmp_
     assert compras.quantos_compraram(con, [(False, 1003), (True, 2001)]) == {(False, 1003): 2, (True, 2001): 0}
     assert compras.ja_lidos(con) == {"2026-10": 5, "2026-11": 12}
     assert con.execute("SELECT count(*) AS n FROM compra_do_item WHERE do_catalogo").fetchone()["n"] == 3
-    assert con.execute("SELECT count(*) AS n FROM compra_do_item WHERE NOT do_catalogo").fetchone()["n"] == 1      # só a do lote de outubro
+    assert con.execute("SELECT count(*) AS n FROM compra_do_item WHERE NOT do_catalogo AND texto <> ''").fetchone()["n"] == 1      # só a do lote de outubro
 
 
 def test_o_orgao_que_fica_de_fora_nao_entra_em_conta_nenhuma(con, tmp_path):  # noqa: F811
@@ -111,6 +111,16 @@ def test_o_pedido_em_duvida_mostra_tres_opcoes_com_a_mais_provavel_escolhida(con
     assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?', corpo) == [("1", " checked"), ("2", ""), ("3", "")] and visual.QUAL_DESTES in corpo
     monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "nao")
     assert "data-a-vista" not in _na_tela(fonte, monkeypatch, lambda *_, **__: {"itens": itens, "por": "pensando", "custo": 0.0, "a_vista": itens[:3]})["body"]
+
+
+def test_o_texto_velho_do_mes_trocado_nao_aparece_mais_e_a_linha_dele_e_reaproveitada(con, tmp_path):  # noqa: F811
+    """O usuário do ar não apaga linha: a troca grava por cima da linha velha e esvazia a que sobra."""
+    do_mes = lambda *textos: [[str(n), "M", "1003", "", f"{CANETA} {texto}"] for n, texto in enumerate(textos, 1)]
+    carregar(con, tmp_path, do_mes("lapiseira dourada", "borracha escolar"), tamanho=11)
+    assert compras.parecidas(con, "lapiseira dourada")[0][2].endswith(" lapiseira dourada")
+    carregar(con, tmp_path, do_mes("apontador vermelho"), tamanho=12)
+    assert not compras.parecidas(con, "lapiseira dourada") and not compras.parecidas(con, "borracha escolar") and compras.parecidas(con, "apontador")[0][2].endswith(" apontador vermelho")
+    assert sorted(l["texto"] for l in con.execute("SELECT texto FROM compra_do_item WHERE NOT do_catalogo").fetchall()) == ["", f"{CANETA.lower()} apontador vermelho"]
 
 
 def test_a_chegada_so_baixa_o_mes_que_mudou_e_pula_o_que_o_governo_nao_publicou(con, tmp_path, monkeypatch):  # noqa: F811

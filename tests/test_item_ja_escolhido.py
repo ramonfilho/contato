@@ -1,9 +1,10 @@
-"""O item já escolhido para um texto, guardado para todas as secretarias (contato/item_ja_escolhido.py), sem chamar modelo nenhum."""
+"""O item já escolhido para um texto, guardado para todas as secretarias da prefeitura (contato/item_ja_escolhido.py), sem chamar modelo nenhum."""
 import json
 import time
 
 import pytest
 
+from contato import acesso_do_piloto as acesso
 from contato import compras_por_item, escolha_do_item
 from contato import item_ja_escolhido as guardado
 from contato import juiz_da_base_de_leitura as juiz
@@ -47,22 +48,27 @@ def _da_hora(*itens, por="pensando", a_vista=()):
     return {"itens": list(itens), "a_vista": list(a_vista), "por": por, "custo": 0.005}
 
 
+def _pessoa(con, quem):  # noqa: F811
+    return con.execute("SELECT id, prefeitura_id FROM usuario WHERE email = %s", (f"{quem}@teste.invalid",)).fetchone()
+
+
 def _de_antes(*itens, a_vista=()):
     return {"itens": list(itens), "a_vista": list(a_vista), "duvida": bool(a_vista)}
 
 
 def test_a_pensada_antes_troca_a_da_hora_a_cortada_so_entra_na_lista_e_o_item_que_saiu_do_catalogo_nao_volta(con):  # noqa: F811
-    por = lambda texto, escolha: guardado.guardar(con, guardado.resposta(texto, escolha))["guardadas"]
-    primeiro = lambda texto: [i["codigo"] for i in guardado.ler(con, [texto]).get(texto, {"itens": []})["itens"]][:1]
-    assert por(COM_CPF, _da_hora(PAPEL, por="maioria")) == 1 and guardado.ler(con, [COM_CPF]) == {}
-    assert "529" not in "".join(guardado.por_pensar(con, 10)) and len(guardado.por_pensar(con, 10)) == 1
+    daqui = _pessoa(con, "saude")["prefeitura_id"]
+    por = lambda texto, escolha: guardado.guardar(con, guardado.resposta(texto, escolha), daqui)["guardadas"]
+    primeiro = lambda texto: [i["codigo"] for i in guardado.ler(con, [texto], daqui).get(texto, {"itens": []})["itens"]][:1]
+    assert por(COM_CPF, _da_hora(PAPEL, por="maioria")) == 1 and guardado.ler(con, [COM_CPF], daqui) == {}
+    assert "529" not in "".join(guardado.por_pensar(con, 10, daqui)) and len(guardado.por_pensar(con, 10, daqui)) == 1
     assert por("resma", _da_hora(PAPEL, por="direto")) == 1 and por("resma", _da_hora(CANETA)) == 1 and primeiro("RESMAS") == [1003]
     assert por("resma", _da_hora(PAPEL)) == 0 and por("resma", _da_hora(PAPEL, por="conta")) == 0 and primeiro("resma") == [1003]      # a primeira pensada responde por todos
     assert por("resma", _de_antes(PAPEL, TOALHA, a_vista=[PAPEL, TOALHA])) == 1 and por("resma", _da_hora(CANETA)) == 0 and primeiro("resma") == [1001]
-    assert [i["codigo"] for i in guardado.ler(con, ["resma"])["resma"]["a_vista"]] == [1001, 1002]
-    assert len(guardado.por_pensar(con, 10)) == 1      # quem foi pensado saiu da lista
+    assert [i["codigo"] for i in guardado.ler(con, ["resma"], daqui)["resma"]["a_vista"]] == [1001, 1002]
+    assert len(guardado.por_pensar(con, 10, daqui)) == 1      # quem foi pensado saiu da lista
     con.execute("UPDATE item_do_catalogo_federal SET situacao = 'inativo' WHERE codigo = 1002")
-    assert guardado.ler(con, ["resma"])["resma"]["a_vista"] == []
+    assert guardado.ler(con, ["resma"], daqui)["resma"]["a_vista"] == []
     con.execute("UPDATE item_do_catalogo_federal SET situacao = 'inativo' WHERE codigo = 1001")
     assert primeiro("resma") == [] and por("resma", _da_hora(CANETA)) == 1 and primeiro("resma") == [1003]
     con.execute("UPDATE resposta_guardada_do_modelo SET guardada_em = now() - interval '181 days'")
@@ -73,11 +79,32 @@ def test_a_pensada_antes_troca_a_da_hora_a_cortada_so_entra_na_lista_e_o_item_qu
 def test_resposta_fora_da_forma_nao_entra(con, estraga):  # noqa: F811
     (chave, r), = guardado.resposta("papel", _da_hora(PAPEL)).items()
     with pytest.raises(EntradaInvalida):
-        guardado.guardar(con, {chave: {**r, **estraga}})
+        guardado.guardar(con, {chave: {**r, **estraga}}, 1)
     with pytest.raises(EntradaInvalida):
-        guardado.guardar(con, {chave: {"grau": 0, "texto": COM_CPF}})
+        guardado.guardar(con, {chave: {"grau": 0, "texto": COM_CPF}}, 1)
     with pytest.raises(compras_banco.EventoInvalido):
-        compras_banco.executar(con, "item_ja_escolhido.guardar", {"respostas": {"abc": r}})
+        compras_banco.executar(con, "item_ja_escolhido.guardar", {"prefeitura": "contagem", "respostas": {"abc": r}})
+
+
+def test_duas_prefeituras_no_mesmo_banco_nao_dividem_a_resposta_do_mesmo_texto(con):  # noqa: F811
+    """O número da prefeitura entra na chave pela função do banco: a tela manda só a pessoa, e o programa do Mac, o nome curto."""
+    con.execute("INSERT INTO prefeitura (slug, nome) VALUES ('outra', 'Outra prefeitura')")
+    acesso.criar_usuario(con, prefeitura="outra", email="vizinha@teste.invalid", nome="Vizinha de teste", papel="central", senha_clara="uma senha comprida de teste 2712")
+    saude, educacao, vizinha = (_pessoa(con, quem)["id"] for quem in ("saude", "educacao", "vizinha"))
+    executar = lambda op, **args: compras_banco.executar(con, op, args)
+    guardar = lambda texto, escolha, **de_quem: executar("item_ja_escolhido.guardar", respostas=guardado.resposta(texto, escolha), **de_quem)["guardadas"]
+    tem = lambda pessoa: executar("pedido.guardado", usuario_id=pessoa, texto="Resmas")["guardado"]
+    na_linha = lambda pessoa: [i["item"] and i["item"]["codigo"] for i in executar("pedido.encaixar", usuario_id=pessoa, textos=["resma"])["encaixes"]]
+    assert guardar("resma", _da_hora(CANETA), usuario_id=saude) == 1
+    assert (tem(saude), tem(educacao), tem(vizinha)) == (True, True, False) and na_linha(educacao) == [1003] and na_linha(vizinha) != [1003]
+    assert guardar("resma", _de_antes(TOALHA), prefeitura="outra") == 1 and (na_linha(saude), na_linha(vizinha)) == ([1003], [1002])      # uma não troca a da outra
+    assert guardar("tinta", _da_hora(CANETA, por="conta"), usuario_id=vizinha) == 1      # o texto que falta pensar também é de cada uma
+    assert [executar("item_ja_escolhido.por_pensar", prefeitura=p, quantos=5)["textos"] for p in ("contagem", "outra")] == [[], ["tinta"]]
+    for op, args in (("pedido.guardado", {"usuario_id": 999999, "texto": "resma"}), ("pedido.guardado", {"texto": "resma"}), ("pedido.guardado", {"prefeitura": "contagem", "texto": "resma"}),
+                     ("item_ja_escolhido.por_pensar", {"prefeitura": "nenhuma", "quantos": 5}), ("item_ja_escolhido.guardar", {"respostas": guardado.resposta("resma", _da_hora(PAPEL))})):
+        with pytest.raises(compras_banco.EventoInvalido):
+            executar(op, **args)
+    assert executar("pedido.encaixar", textos=["resma"])["encaixes"][0]["texto"] == "resma"      # a tela velha, que não diz a pessoa, segue com a busca
 
 
 def _linha(fonte, secretaria, acao, texto):  # noqa: F811
@@ -106,7 +133,7 @@ def test_a_resposta_cortada_mostra_as_tres_nao_fica_guardada_e_o_texto_entra_na_
     monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
     monkeypatch.setattr(escolha_do_item, "escolher", lambda texto, *_, **__: pagas.append(texto) or _da_hora(CANETA, PAPEL, por="maioria", a_vista=[CANETA, PAPEL]))
     assert _linha(fonte, "saude", "escolher", "papel sulfite")["body"].count('type="radio"') == 2
-    assert compras_banco.executar(con, "item_ja_escolhido.por_pensar", {"quantos": 5}) == {"textos": ["papel sulfite"]}
+    assert compras_banco.executar(con, "item_ja_escolhido.por_pensar", {"prefeitura": "contagem", "quantos": 5}) == {"textos": ["papel sulfite"]}
     assert '<option value="material:1001" selected>' in _linha(fonte, "saude", "linha", "papel sulfite")["body"]
     assert _linha(fonte, "saude", "escolher", "papel sulfite")["statusCode"] == 200 and len(pagas) == 2
 
@@ -126,21 +153,21 @@ def test_o_programa_que_pensa_antes_pensa_cada_texto_uma_vez_continua_de_onde_pa
     assert rodar() == {"pensados": 1, "sem item": 0, "sem resposta": 1, "faltam": 1} and len(perguntas) == 4
     assert rodar()["pensados"] == 0 and len(perguntas) == 5      # o pronto não é pensado de novo, e o que falhou volta para a fila
     assert "Papel" not in saida.read_text() and json.loads(saida.read_text())["duvida"] is False
-    assert pensa_os_itens.carregar(saida, lambda op, args: compras_banco.executar(con, op, args)) == 1
-    assert [i["codigo"] for i in guardado.ler(con, ["papel a4"])["papel a4"]["itens"]][:2] == [1001, 1002]
+    assert pensa_os_itens.carregar(saida, "contagem", lambda op, args: compras_banco.executar(con, op, args)) == 1
+    assert [i["codigo"] for i in guardado.ler(con, ["papel a4"], _pessoa(con, "saude")["prefeitura_id"])["papel a4"]["itens"]][:2] == [1001, 1002]
 
 
 def test_o_usuario_do_ar_guarda_le_e_lista_sem_poder_apagar(con):  # noqa: F811
     from contato.lambdas import compras_migracao
-    papel = "teste_item_guardado"
+    papel, pessoa = "teste_item_guardado", _pessoa(con, "saude")["id"]
     compras_migracao.conceder(con, "senha-de-teste", papel)
     con.execute(f'SET ROLE "{papel}"')
     try:
         executar = lambda op, **args: compras_banco.executar(con, op, args)
         for escolha in (_da_hora(PAPEL, por="direto"), _da_hora(CANETA), _de_antes(TOALHA, PAPEL)):
-            assert executar("item_ja_escolhido.guardar", respostas=guardado.resposta("resma", escolha)) == {"guardadas": 1}
-        assert executar("item_ja_escolhido.por_pensar", quantos=5) == {"textos": []} and executar("pedido.guardado", texto="Resmas") == {"guardado": True}
-        assert executar("pedido.encaixar", textos=["RESMA"])["encaixes"][0]["item"]["codigo"] == 1002
+            assert executar("item_ja_escolhido.guardar", usuario_id=pessoa, respostas=guardado.resposta("resma", escolha)) == {"guardadas": 1}
+        assert executar("item_ja_escolhido.por_pensar", prefeitura="contagem", quantos=5) == {"textos": []} and executar("pedido.guardado", usuario_id=pessoa, texto="Resmas") == {"guardado": True}
+        assert executar("pedido.encaixar", usuario_id=pessoa, textos=["RESMA"])["encaixes"][0]["item"]["codigo"] == 1002
     finally:
         con.execute("RESET ROLE")
         con.execute(f'DROP OWNED BY "{papel}"')

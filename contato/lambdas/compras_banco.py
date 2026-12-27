@@ -823,6 +823,21 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"recusado": str(erro)}
 
 
+def _prefeitura_das_respostas(con: db.Conexao, argumentos: dict) -> int:
+    """O número, no banco, da prefeitura dona das respostas guardadas. A tela manda a pessoa, e a prefeitura sai do cadastro dela. O programa do Mac, que não tem pessoa, manda o nome curto."""
+    if "prefeitura" in argumentos:
+        with con.transaction():      # quem lê é a carga, como em secretaria_do_plano: a regra de acesso por linha só mostra a prefeitura a ela e a quem é de lá
+            con.execute("SELECT set_config('app.papel', 'carga', true)")
+            linha = con.execute("SELECT id FROM prefeitura WHERE slug = %s", (_texto(argumentos, "prefeitura"),)).fetchone()
+        numero = linha["id"] if linha else None
+    else:
+        quem = acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1))
+        numero = quem.prefeitura_id if quem else None
+    if numero is None:
+        raise EventoInvalido("quem pede a resposta guardada nao esta no cadastro")
+    return numero
+
+
 def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
@@ -1228,29 +1243,30 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"processos": processo_da_compra.listar(con, _inteiro(argumentos, "usuario_id", 1))}
     if op == "pedido.encaixar":
         textos = argumentos.get("textos")
-        if set(argumentos) != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
+        if set(argumentos) - {"usuario_id"} != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
                 isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
-            raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
+            raise EventoInvalido("pedido.encaixar recebe usuario_id e textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
         with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
             con.execute("SET LOCAL statement_timeout = 7500")
-            guardados = item_ja_escolhido.ler(con, textos)      # o texto que já tem item escolhido não procura de novo
+            # o texto que já tem item escolhido não procura de novo. A tela velha, no minuto entre a troca das duas funções, não diz a pessoa, e a busca segue sem o guardado
+            guardados = item_ja_escolhido.ler(con, textos, _prefeitura_das_respostas(con, argumentos)) if "usuario_id" in argumentos else {}
             return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"]} if (g := guardados.get(t))
                                  else encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
     if op == "pedido.guardado":      # a escolha ao vivo pergunta antes de chamar o modelo
-        if set(argumentos) != {"texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
-            raise EventoInvalido("pedido.guardado recebe so texto, de 1 a 500 caracteres")
-        return {"guardado": argumentos["texto"] in item_ja_escolhido.ler(con, [argumentos["texto"]])}
+        if set(argumentos) != {"usuario_id", "texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
+            raise EventoInvalido("pedido.guardado recebe usuario_id e texto, de 1 a 500 caracteres")
+        return {"guardado": argumentos["texto"] in item_ja_escolhido.ler(con, [argumentos["texto"]], _prefeitura_das_respostas(con, argumentos))}
     if op == "item_ja_escolhido.guardar":
-        if set(argumentos) != {"respostas"}:
-            raise EventoInvalido("item_ja_escolhido.guardar recebe so respostas")
+        if set(argumentos) not in ({"usuario_id", "respostas"}, {"prefeitura", "respostas"}):
+            raise EventoInvalido("item_ja_escolhido.guardar recebe respostas e usuario_id, ou prefeitura quando vem do programa do Mac")
         try:
-            return item_ja_escolhido.guardar(con, argumentos["respostas"])
+            return item_ja_escolhido.guardar(con, argumentos["respostas"], _prefeitura_das_respostas(con, argumentos))
         except respostas_guardadas.EntradaInvalida as erro:
             raise EventoInvalido(str(erro)) from None
     if op == "item_ja_escolhido.por_pensar":
-        if set(argumentos) != {"quantos"} or not 1 <= _inteiro(argumentos, "quantos", 1) <= 1000:
-            raise EventoInvalido("item_ja_escolhido.por_pensar recebe so quantos, de 1 a 1000")
-        return {"textos": item_ja_escolhido.por_pensar(con, argumentos["quantos"])}
+        if set(argumentos) != {"prefeitura", "quantos"} or not 1 <= _inteiro(argumentos, "quantos", 1) <= 1000:
+            raise EventoInvalido("item_ja_escolhido.por_pensar recebe prefeitura e quantos, de 1 a 1000")
+        return {"textos": item_ja_escolhido.por_pensar(con, argumentos["quantos"], _prefeitura_das_respostas(con, argumentos))}
     if op == "pedido.candidatos":      # o que o modelo lê para escolher o item da linha (contato/escolha_do_item.py)
         texto, nomes = argumentos.get("texto"), argumentos.get("nomes")
         if set(argumentos) != {"texto", "nomes"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(nomes, list) or len(
