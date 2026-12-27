@@ -46,11 +46,20 @@ name: Publicação
 on:
   push:
     branches: [main]
-    # Mudança só de documento ou de teste não muda o que roda na nuvem, e não publica.
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "tests/**"
+    # Mudança só de documento, de teste, do GitHub ou dos programas dos testes não muda o que roda na nuvem, e não publica.
+    # A ordem importa: a última linha que serve para o arquivo decide. Este arquivo volta no fim, porque a mudança nele se
+    # prova publicando. O que publica e o que não publica está em tests/test_o_que_dispara_a_publicacao.py.
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**"
+      - "!tests/**"
+      - "!.github/**"
+      - "!scripts/testes_de_navegador.py"
+      - "!scripts/pedacos_da_suite.py"
+      - "!scripts/instala_navegador.sh"
+      - "!scripts/prova_das_telas/**"
+      - ".github/workflows/publica.yml"
   workflow_dispatch:
 
 # Uma publicação por vez, na ordem em que os commits entraram. A que está rodando nunca é cancelada no meio do apply.

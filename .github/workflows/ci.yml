@@ -123,8 +123,8 @@ jobs:
       - name: pytest (em paralelo, com cobertura)
         shell: bash
         run: |
-          # o papel é do servidor inteiro, e dois trabalhadores que migram o banco na mesma hora tentavam criá-lo juntos
-          python -c "import os, psycopg; psycopg.connect(os.environ['CONTATO_TESTE_BANCO_URL'], autocommit=True).execute('CREATE ROLE compras_acesso NOLOGIN')"
+          # o papel e a extensão são do servidor inteiro, e dois trabalhadores que migram o banco na mesma hora tentavam criá-los juntos
+          python -c "import os, psycopg; psycopg.connect(os.environ['CONTATO_TESTE_BANCO_URL'], autocommit=True).execute('CREATE ROLE compras_acesso NOLOGIN; CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public')"
           python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= -p scripts.pedacos_da_suite --pedaco-da-suite ${{ matrix.pedaco }}/4 --durations=15
           if [ "${{ matrix.pedaco }}" = 1 ]; then
             python -m pytest -m em_serie --cov=contato --cov-append --cov-report=
