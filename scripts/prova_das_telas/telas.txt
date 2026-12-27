@@ -1,6 +1,6 @@
 # As telas que a prova sabe abrir, uma por linha:  perfil | nome da tela | endereço | passos antes de olhar | parte da tela
 #   perfil: central, saude ou educacao (contato/tela_do_piloto.py mostra a cada um o que é dele), ou ninguem, para quem ainda não entrou.
-#   endereço: {processo}, {outro_processo} e {da_saude} são números de dados inventados (casa.py, _semear).
+#   endereço: {processo}, {outro_processo}, {da_saude} e {na_etapa_2} a {na_etapa_9} são números de dados inventados (casa.py, _semear).
 #   passos, separados por >: clica <seletor>, escreve <seletor> = <texto>, tecla <Tab>, espera <seletor>, pausa <milissegundos>, "no celular" antes do passo que só existe na tela estreita.
 #   parte da tela: o seletor do pedaço que a prova olha e clica. Vazio é o conteúdo inteiro (main).
 # Tela nova ganha uma linha aqui. Quais telas rodam, quem diz é a mensagem do commit:  [telas: novo pedido, usuários]  ou  [telas]  para todas.
@@ -22,6 +22,30 @@ central | compras parecidas de outros órgãos | /compras-parecidas?processo={ou
 central | compras parecidas com o texto mudado | /compras-parecidas?processo={processo} | espera #lista li.compra > escreve form.procurar textarea = papel branco | form.procurar
 central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera text=Compra escolhida como modelo
 central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
+central | página da compra na etapa 2 modelo | /compra?processo={na_etapa_2}
+saude | página da compra na etapa 2 modelo pela secretaria | /compra?processo={na_etapa_2}
+central | página da compra na etapa 3 estudo técnico | /compra?processo={na_etapa_3}
+saude | página da compra na etapa 3 estudo técnico pela secretaria | /compra?processo={na_etapa_3}
+central | página da compra na etapa 4 preços | /compra?processo={na_etapa_4}
+saude | página da compra na etapa 4 preços pela secretaria | /compra?processo={na_etapa_4}
+central | página da compra na etapa 5 termo de referência | /compra?processo={na_etapa_5}
+saude | página da compra na etapa 5 termo de referência pela secretaria | /compra?processo={na_etapa_5}
+central | página da compra na etapa 6 requisição | /compra?processo={na_etapa_6}
+saude | página da compra na etapa 6 requisição pela secretaria | /compra?processo={na_etapa_6}
+central | página da compra na etapa 7 edital e minuta | /compra?processo={na_etapa_7}
+saude | página da compra na etapa 7 edital e minuta pela secretaria | /compra?processo={na_etapa_7}
+central | página da compra na etapa 8 parecer e autorização | /compra?processo={na_etapa_8}
+saude | página da compra na etapa 8 parecer e autorização pela secretaria | /compra?processo={na_etapa_8}
+central | página da compra na etapa 9 pronto para publicar | /compra?processo={na_etapa_9}
+saude | página da compra na etapa 9 pronto para publicar pela secretaria | /compra?processo={na_etapa_9}
+saude | página do documento pedido | /documento?processo={na_etapa_9}&tipo=pedido
+saude | página do documento estudo técnico | /documento?processo={na_etapa_9}&tipo=estudo_tecnico
+central | página do documento termo de referência | /documento?processo={na_etapa_9}&tipo=termo_de_referencia
+saude | página do documento requisição | /documento?processo={na_etapa_9}&tipo=requisicao
+central | página do documento edital | /documento?processo={na_etapa_9}&tipo=edital
+central | página do documento minuta do contrato | /documento?processo={na_etapa_9}&tipo=minuta_do_contrato
+central | página dos preços | /precos?processo={na_etapa_5}
+saude | página dos preços pela secretaria | /precos?processo={na_etapa_4}
 central | usuários | /usuarios
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]

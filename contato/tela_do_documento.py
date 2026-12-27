@@ -288,9 +288,8 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     # a barra que acompanha a leitura: some quando o fim do documento, com os mesmos botões, aparece na tela
     acompanha = (f'<div class="barra-da-leitura" data-barra><span class="qual"><strong>{_e(nome)}</strong> {marca}</span><div class="acoes-linha">{barra}{tc.botao_de_voltar(base, compra, de)}</div></div>'
                  if partes and (documento is None or documento["estado"] == "pronto") else "")
-    escrito = ""
-    if documento is not None and documento["redator"]:
-        escrito = f' · {_e(documento["redator"])}{", versão " + str(documento["versao"]) if documento["versao"] > 1 else ""}'
+    # o nome do programa que escreveu fica só no banco. No documento do pedido, `documento` é o estudo técnico, que não é o que a página mostra
+    escrito = f' · versão {documento["versao"]}' if documento is not None and tipo != "pedido" and documento["versao"] > 1 else ""
     miolo = (f'{aviso}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>{_e(nome)}</h1>{marca}</div>'
              f'<p class="sub">{_e(compra["processo"]["referencia"])}{escrito}</p>{alto}{_abas(base, compra, tipo, de)}{corpo}{acompanha}{fim}')
     if tipo == "pedido":

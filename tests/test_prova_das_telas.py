@@ -13,7 +13,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts/prova_das_telas/__main__.py")
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
-NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3}
+NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, **{f"na_etapa_{n}": n + 2 for n in range(2, 10)}}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
@@ -38,6 +38,11 @@ def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, qua
     todas = prova.telas(NUMEROS)
     escolhidas = prova.escolhidas(todas, None, mensagem)
     assert len(escolhidas) == (quantas or len(todas)) and escolhidas[0]["nome"] == primeira
+
+
+def test_a_pagina_da_compra_esta_na_lista_em_cada_etapa_e_nos_dois_perfis():
+    das_etapas = {(t["perfil"], t["endereco"]) for t in prova.escolhidas(prova.telas(NUMEROS), "página da compra", "")}
+    assert das_etapas == {(perfil, f"/compra?processo={n + 2}") for n in range(2, 10) for perfil in ("central", "saude")}
 
 
 def test_nome_que_nao_existe_para_com_a_lista_dos_que_existem():
