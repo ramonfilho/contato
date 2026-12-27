@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -458,7 +459,7 @@ def test_quem_volta_a_mexer_na_pagina_abre_o_caminho_antes_do_clique(nos_process
 
 def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
     nos_processos.link.click()
-    nos_processos.pg.click("text=Seguir sem modelo")
+    nos_processos.pg.click("text=Escrever sem modelo")
     playwright.expect(nos_processos.pg.locator("text=vai para")).to_be_visible()
     nos_processos.pg.goto(f"{RAIZ}{BASE}{nos_processos.da_compra}")
     nos_processos.pg.locator(".etapas a", has_text="Modelo").click()      # com o modelo escolhido, o caminho até ele é a etapa que já passou
@@ -490,6 +491,10 @@ def de_fora(pagina, processo, con):  # noqa: F811
     _de_fora_com(pagina.site, *TRES, reserva=((4, "igual", None, {}), (5, "igual", None, {})))
     pagina.abrir(processo)
     pagina.passar(0.5)
+    for _ in range(60):                                                                          # na máquina lenta do GitHub os cartões demoram a entrar
+        if len(_na_tela(pagina)) == 3:
+            break
+        time.sleep(0.05)
     assert _na_tela(pagina) == [[A, False, VENDO], [B, False, VENDO], [C, False, VENDO]] and len(pagina.site.adiantados) == 1
     return pagina
 
@@ -531,7 +536,7 @@ def _gravada(pagina):
 
 
 CONFERINDO, CONFERINDO_MAIS = (f.format("termo de referência") for f in (parecidas.CONFERINDO, parecidas.CONFERINDO_MAIS))
-NADA_SERVE, SO_CONTAGEM = (f"{frase} Seguir sem modelo" for frase in (parecidas.NADA_SERVE_NENHUMA, parecidas.SO_CONTAGEM_SERVE))      # a frase e o botão dela
+NADA_SERVE, SO_CONTAGEM = (f"{frase} Escrever sem modelo" for frase in (parecidas.NADA_SERVE_NENHUMA, parecidas.SO_CONTAGEM_SERVE))      # a frase e o botão dela
 ACHOU = {qual: frase.format("termo de referência", n=2) + " Pôr na lista" for qual, frase in parecidas.ACHOU.items()}
 LONGO = "Contratação de empresa especializada para o fornecimento parcelado de gêneros alimentícios, com entrega ponto a ponto nas unidades da rede municipal de ensino, conforme o termo de referência e os anexos dele"
 
@@ -975,6 +980,10 @@ def test_a_escolha_no_mesmo_instante_da_selecao_e_da_pessoa(de_fora, largura, qu
         de_fora.pg.mouse.move(caixa["x"] + 40, caixa["y"] + caixa["height"] / 2)
         de_fora.pg.mouse.down()
         _soltar(de_fora, 1)
+        for _ in range(40):                                                                      # na máquina lenta do GitHub a resposta demora a entrar na página
+            if _na_tela(de_fora)[0][1]:
+                break
+            time.sleep(0.05)
         assert [m for _, m, _ in _na_tela(de_fora)] == [True, False, False]                      # o gesto dela ainda não acabou
         de_fora.pg.mouse.up()
     else:
@@ -1128,6 +1137,6 @@ def test_a_frase_de_que_nada_serve_olha_tambem_as_de_contagem(pagina, processo, 
         _soltar(pagina, 1)
         assert _caixas(pagina) == antes
     assert _sinal(pagina) == frase
-    pagina.pg.click("#de-fora button:text-is('Seguir sem modelo')")
+    pagina.pg.click("#de-fora button:text-is('Escrever sem modelo'):visible")
     pagina.pg.wait_for_selector("text=vai para")
     assert con.execute("SELECT origem FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["origem"] == "sem_modelo"

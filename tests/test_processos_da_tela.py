@@ -68,7 +68,7 @@ def abrir(con, quem, secretaria, titulo, referencia="PED-001"):
 
 def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     saude, educacao, central = (sessao_de(fonte, q) for q in ("saude", "educacao", "central"))
-    abrir(con, "saude", "saude", "Compra de teste de luvas")
+    dela = abrir(con, "saude", "saude", "Compra de teste de luvas")["id"]
     abrir(con, "central", "educacao", "Merenda", "E-1")
     minha = tratar(fonte, "/processos", sessao=saude, consulta="aberto=1")["body"]
     assert "Compra de teste de luvas" in minha and "PED-001" in minha and "Etapa 2 de 9: <b>Modelo</b>" in minha and "Esperam você (1)" in minha and "Merenda" not in minha
@@ -76,7 +76,7 @@ def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     assert "Compra de teste de luvas" not in da_educacao and "Merenda" in da_educacao
     do_central = tratar(fonte, "/processos", sessao=central)["body"]
     # a da educação foi aberta pelo próprio setor de compras, e por isso também espera por ele
-    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Esperam você (1)" in do_central and "Estão com as secretarias (1)" in do_central
+    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Esperam você (1)" in do_central and "Estão com outras pessoas (1)" in do_central
     assert "PED-001 · " not in minha and "PED-001 · " in do_central
     assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=saude)["body"]
     assert "Compra de teste de luvas" not in tratar(fonte, "/", sessao=educacao)["body"]
