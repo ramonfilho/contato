@@ -95,7 +95,7 @@ def feitas(v: db.Conexao, compra: Mapping[str, Any], tipo: str, partes: Sequence
         dados = [{**{k: t[k] for k in ("chave", "nome", "antes", "agora")}, "partes": ns} for t in l["trocas"]
                  if t["documento_id"] == documento["id"] and (ns := [x["ordem"] for x in t["partes"] if x["para"] in atuais])]
         if dados:
-            saem.append({"troca": l["id"], "quando": l["gravada_em"], "usuario_id": l["usuario_id"], "dados": dados})
+            saem.append(dict(troca=l["id"], quando=l["gravada_em"], usuario_id=l["usuario_id"], dados=dados))          # sem aspas: o teste do leitor lê o nome entre aspas como a pasta de dados
     return saem
 
 

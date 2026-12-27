@@ -24,7 +24,7 @@ from typing import Any
 
 from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
 from contato.etapas_da_compra import NOMES_DOS_DADOS as NOMES
-from contato.redator_conferencia import _COM_UNIDADE, FALTA, simples
+from contato.redator_palavras import _COM_UNIDADE, FALTA, simples
 from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
 from contato.redator_trechos import raizes
 

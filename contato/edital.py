@@ -23,7 +23,7 @@ from contato import edital_conferencia as confere
 from contato import ficha_guardada, leitura_do_termo, modelo, redator
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
-from contato.redator_conferencia import FALTA, simples
+from contato.redator_palavras import FALTA, simples
 
 EDITAL, MINUTA = "edital", "minuta_do_contrato"
 redator.DAS_TAREFAS.setdefault("edital_le", (modelo.HAIKU, "low"))        # a única chamada: aponta onde o termo diz cada coisa, e não escreve nada

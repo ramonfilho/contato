@@ -24,7 +24,7 @@ from contato import (
     texto_do_edital,
 )
 from contato import redator_conferencia as conferencia
-from contato.redator_conferencia import simples
+from contato.redator_palavras import simples
 
 LIGACOES = Path(__file__).parent / "dados" / "exigencias_no_edital.json"
 DOCUMENTO = {"edital": "edital", "minuta_do_contrato": "contrato"}

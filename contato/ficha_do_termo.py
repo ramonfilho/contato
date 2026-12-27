@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from contato import redator_ficha
-from contato.redator_conferencia import simples
+from contato.redator_palavras import simples
 
 _N = r"\d{1,3}\s*(?:\([^)]{2,60}\)\s*)?(?:dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)"
 _PAGA = re.compile(rf"(?i)pagamento[^.;]{{0,170}}?(?:em at[eé]|no prazo (?:m[aá]ximo )?de(?: at[eé])?|prazo de(?: at[eé])?)\s+({_N},?\s*(?:contad\w+\s+(?:a partir\s+)?d[aeo]s?|ap[oó]s|a partir d[aeo]s?|depois d[aeo]s?)\s+[^.;,]{{4,110}})")

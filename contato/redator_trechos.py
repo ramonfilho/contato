@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from collections.abc import Sequence
 
-from contato.redator_conferencia import simples
+from contato.redator_palavras import simples
 
 PEDACO = 500                    # letras, no mínimo, de cada pedaço
 COMUNS = {"escrev", "parte", "quando", "sobre", "contra", "objeto", "compra", "texto", "deste", "desta", "fatos", "titulo", "ainda", "porque", "tambem", "outra", "outro",
