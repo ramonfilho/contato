@@ -356,9 +356,10 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         raise EntradaInvalida("processo fora do alcance do usuario") from None
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
-        if not etapas_da_compra.pode_escolher_o_modelo({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+        eu = {"id": usuario.id, "papel": usuario.papel}
+        if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
-        so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra)      # o modelo em que o estudo foi escrito continua guardado como era
+        so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
