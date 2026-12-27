@@ -448,12 +448,12 @@ def buscar(con: db.Conexao, *, objeto: Any, limite: Any = LIMITE_PADRAO_POR_GRUP
         else:
             contratos = 1 if e_contrato else 0
         por_compra[identidade] = linha_da_resposta(linha, grupo, nota, contratos)
-    ordem = lambda c: (-c["semelhanca"], _de_cabeca_para_baixo(c["data"]), c["chave_origem"])  # noqa: E731
+    ordem = lambda c: (-c["semelhanca"], _de_cabeca_para_baixo(c["data"]), c["chave_origem"])
     compras: list[dict[str, Any]] = []
     for grupo in GRUPOS:
         compras += sorted((c for c in por_compra.values() if c["grupo"] == grupo), key=ordem)[:limite]
     fim = time.perf_counter()
-    ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
+    ms = lambda a, b: round((b - a) * 1000, 1)
     return {
         "objeto": objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
         "palavras_do_pedido": {p: round(peso[p], leitura.CASAS) for p in sorted(pedido, key=lambda p: -peso[p])},

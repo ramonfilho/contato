@@ -18,14 +18,24 @@ import urllib.request
 
 import pytest
 
-from contato import base_de_leitura, nuvem, vetor_de_sentido as vs
+from contato import base_de_leitura, nuvem
 from contato import compras_para_escolher as escolher
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
+from contato import vetor_de_sentido as vs
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.lambdas import EventoInvalido, compras_banco
-from tests.test_base_de_leitura import MUNICIPIO, TR, _compra_com_partes, _parte, _texto, base, con, usuario  # noqa: F401
+from tests.test_base_de_leitura import (  # noqa: F401
+    MUNICIPIO,
+    TR,
+    _compra_com_partes,
+    _parte,
+    _texto,
+    base,
+    con,
+    usuario,
+)
 from tests.test_vetor_de_sentido import _grava_vetores, _unitario
 
 ESPERA_S = 20             # duas partes que corressem em fila ficariam presas até aqui, e o teste reprovaria
@@ -125,7 +135,7 @@ def test_o_pedido_sem_palavra_que_sirva_e_recusado_sem_segunda_tentativa(con, us
 
 
 def test_o_preparo_feito_por_outra_copia_da_funcao_nao_esconde_a_compra_que_entrou(con, usuario, base, monkeypatch):  # noqa: F811
-    executar = lambda op, **a: compras_banco.executar(con, op, {"usuario_id": usuario, **a})  # noqa: E731
+    executar = lambda op, **a: compras_banco.executar(con, op, {"usuario_id": usuario, **a})
     preparo = executar(PREPARAR, objeto="café torrado")
     nova = _compra_com_partes(con, MUNICIPIO, 30, "Aquisição de café em grão", _parte(TR, 1, [_texto(30)]))
     monkeypatch.setattr(compras_banco, "_compras", ComprasNaMemoria())

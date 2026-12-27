@@ -12,7 +12,8 @@ import pytest
 
 from carga_mapa import laco
 from carga_mapa import publicacao as leitor
-from contato import classificacao_do_contrato, config, criterio_da_classificacao as criterio, db, marca, prorrogacao, publicacao, situacao
+from contato import classificacao_do_contrato, config, db, marca, prorrogacao, publicacao, situacao
+from contato import criterio_da_classificacao as criterio
 from contato.lambdas import banco
 from tests.test_banco_restrito_carga import url_carga  # noqa: F401 - fixture do pytest
 from tests.test_lambdas import na_banco, url_dona  # noqa: F401 - fixtures do pytest

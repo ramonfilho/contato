@@ -198,30 +198,31 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 21- as doze da página da compra (27/12/2026, migração 0057). compra.listar e compra.ler dizem em que ponto cada compra está e de quem é a vez. compra.andar envia, aprova ou
    devolve com o motivo, e muda a etapa na mesma transação (contato/compra_em_andamento.py). compra.anotar guarda o responsável, o prazo e o número do SEI. As documento.*
    guardam o texto de cada documento por versão e por parte, e são também a porta do programa que escreve (contato/documentos_do_processo.py diz a ordem delas).
+22- as três do fim da compra (27/12/2026, migração 0064). compra.andar aceita também liberacao, com o que veio escrito no papel da CCOAF, do jurídico ou da autoridade, e
+   compra.arquivo devolve o arquivo anexado nela (contato/liberacoes_da_compra.py). documento.montar escreve a requisição por regra, sem modelo de linguagem
+   (contato/requisicao_no_banco.py). compra.deixar_pronta grava os números do edital, do processo e do pregão e refaz a data da disputa (contato/publicacao_da_compra.py).
 """
 from __future__ import annotations
 
 import datetime as dt
 import re
 import sys
+from collections.abc import Callable
 
 import psycopg
-from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
-    encaixe_no_catalogo,
-    compra_de_fora,
     busca_do_piloto,
     catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
-    compras_contratos,
+    compra_de_fora,
     compra_em_andamento,
+    compras_contratos,
     compras_para_escolher,
-    documentos_do_processo,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -229,19 +230,24 @@ from contato import (
     db,
     decisoes_no_banco,
     documentos_da_compra,
+    documentos_do_processo,
+    encaixe_no_catalogo,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
     leitura_do_piloto,
+    liberacoes_da_compra,
     modelo_de_documento,
     normas_por_artigo,
     numeros_em_duvida,
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
-    recusas_no_banco,
-    respostas_guardadas,
     processo_da_compra,
+    publicacao_da_compra,
+    recusas_no_banco,
+    requisicao_no_banco,
+    respostas_guardadas,
     secretaria_do_plano,
     toque,
     trava_do_leitor,
@@ -274,6 +280,7 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+OPERACOES += ("compra.arquivo", "compra.deixar_pronta", "documento.montar")   # as liberações, o Pronto para publicar e a requisição (migração 0064)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -782,14 +789,18 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
     "compra.listar": ({"usuario_id"}, {"pagina"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
-    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
+    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo", "liberacao"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
     "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias"}),
     "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
+    # as liberações que vêm de fora, a requisição montada por regra e o fim da compra (migração 0064)
+    "compra.arquivo": ({"usuario_id", "processo_id", "andamento_id"}, set()), "compra.deixar_pronta": ({"usuario_id", "processo_id", "campos"}, {"faltas"}),
+    "documento.montar": ({"usuario_id", "documento_id"}, set()),
 }
+DE_OUTRO_ARQUIVO = {"compra.arquivo": liberacoes_da_compra, "compra.deixar_pronta": publicacao_da_compra, "documento.montar": requisicao_no_banco}
 
 
 def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
@@ -797,12 +808,13 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     obrigatorios, opcionais = CAMPOS_DA_COMPRA[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
-    numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
-    resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
+    de_quem_e_qual = ("usuario_id", "processo_id", "documento_id", "andamento_id")
+    numeros = [_inteiro(argumentos, campo, 1) for campo in de_quem_e_qual if campo in obrigatorios]
+    resto = {k: v for k, v in argumentos.items() if k not in de_quem_e_qual}
     for campo in ("ordem", "sobre", "depois_de", "pagina"):
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
-    modulo = compra_em_andamento if op.startswith("compra.") else documentos_do_processo
+    modulo = DE_OUTRO_ARQUIVO.get(op) or (compra_em_andamento if op.startswith("compra.") else documentos_do_processo)
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido) as erro:

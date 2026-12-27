@@ -29,7 +29,6 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from contato import catalogo_federal as cf
-from contato import catalogo_federal_em_lotes as lotes
 from contato import catalogo_federal_fonte as fonte
 from contato import config, nuvem
 from contato.nova_tentativa import com_nova_tentativa
@@ -82,7 +81,7 @@ def _carregar_um(tipo: str, url: str, pedir: Pedir, abrir_url: Callable, restant
     aviso = fonte.aviso_de_atraso(modificado, agora)
     dia = agora.astimezone(fonte.FUSO_BRASILIA).date().isoformat()
     aberta = pedir("catalogo.abrir", {"tipo": tipo, "arquivo": nome, "dia": dia, "fonte_etag": etag,
-                                       "fonte_modificada_em": modificado.astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M") if modificado else None})
+                                       "fonte_modificada_em": modificado.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M") if modificado else None})
     if aberta["ja_carregada"]:
         return {"situacao": "ja_carregada", "carga_id": aberta["carga_id"], "aviso": aviso}
     carga_id, ja_gravados = aberta["carga_id"], set(aberta["lotes_gravados"])
@@ -161,7 +160,7 @@ def rotina(pedir: Pedir | None = None, abrir_url: Callable = None, restante_s: C
         abrir_url = urllib.request.urlopen
     inicio = time.monotonic()
     restante_s = restante_s or (lambda: 900 - (time.monotonic() - inicio))
-    agora = agora or dt.datetime.now(dt.timezone.utc)
+    agora = agora or dt.datetime.now(dt.UTC)
     resultados: dict[str, dict] = {}
     falhas: list[str] = []
     for tipo, url in enderecos:

@@ -289,10 +289,9 @@ def test_o_banco_grava_quem_abriu_e_ninguem_diz_que_foi_outro(banco):
     pedir(con, real), pedir(con, teste, "caneta")
     certo("processo.abrir", usuario_id=real, sistema=SISTEMA, secretaria="saude", referencia="2026/9", titulo="t")
     assert [l["aberto_por"] for l in con.execute("SELECT aberto_por FROM processo ORDER BY id").fetchall()] == [real, teste, real]
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        with acesso.acao_do_usuario(con, teste) as a:
-            a.execute("INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, criado_em, aberto_por) "
-                      "SELECT sistema_id, secretaria_id, 'X', 'X', criado_em, %s FROM processo LIMIT 1", (real,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), acesso.acao_do_usuario(con, teste) as a:
+        a.execute("INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, criado_em, aberto_por) "
+                  "SELECT sistema_id, secretaria_id, 'X', 'X', criado_em, %s FROM processo LIMIT 1", (real,))
 
 
 def test_tabela_nova_que_aponta_para_processo_ja_nasce_na_limpeza(banco):

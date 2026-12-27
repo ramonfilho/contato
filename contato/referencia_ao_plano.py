@@ -235,7 +235,7 @@ def texto_do_pdf(corpo: bytes) -> str:
 
 def paginas_do_texto(texto: str) -> list[str]:
     """As páginas do texto da pdfminer, que termina cada uma com \\f."""
-    return (texto[:-1] if texto.endswith("\f") else texto).split("\f")
+    return (texto.removesuffix("\f")).split("\f")
 
 
 def pagina_tem_texto(pagina: str) -> bool:
@@ -282,7 +282,9 @@ def paginas_escaneadas(corpo: bytes, paginas: list[int]) -> list[int]:
     """Das páginas sem texto de um PDF (números a partir de 1), as que mostram conteúdo. A que não dá para conferir conta como escaneada,
     porque ler uma página à toa custa segundos, e deixar de ler perde o texto sem aviso."""
     try:
-        from pdfminer.high_level import extract_pages      # o pacote da função de outros órgãos não leva a pdfminer (scripts/aws/requisitos_edital.txt)
+        from pdfminer.high_level import (
+            extract_pages,  # o pacote da função de outros órgãos não leva a pdfminer (scripts/aws/requisitos_edital.txt)
+        )
         layout = extract_pages(io.BytesIO(corpo), page_numbers=[p - 1 for p in paginas], laparams=None)
         return [p for p, pagina in zip(paginas, layout, strict=True) if _mostra_conteudo(pagina)]
     except Exception:  # noqa: BLE001 - a pdfminer não veio no pacote, ou leu o texto e recusou a conferência da imagem

@@ -19,7 +19,10 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
-from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
+from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
+    CHAVE,
+    con,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect, B, SEGREDO = playwright.expect, tela.BASE_PADRAO, "s" * 40
@@ -431,7 +434,7 @@ def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa,
 def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # noqa: F811
     p = Pessoa(casa, navegador, entra=False)
     p.abrir("/entrar")
-    teclas = lambda *quais: [p.pg.keyboard.press(t) for t in quais]  # noqa: E731
+    teclas = lambda *quais: [p.pg.keyboard.press(t) for t in quais]
     p.pg.keyboard.type("central@teste.invalid"), teclas("Tab"), p.pg.keyboard.type(CHAVE), teclas("Enter")
     p.pg.wait_for_url(re.compile(r"/compras/$"))
     p.abrir("/pedido")

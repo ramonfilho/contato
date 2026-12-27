@@ -1,0 +1,270 @@
+"""A requisição montada por regra, as três liberações que vêm de fora e o Pronto para publicar (migração 0064), pela função do banco, com o usuário restrito, como na nuvem."""
+from __future__ import annotations
+
+import base64
+import re
+from datetime import date
+
+import pytest
+
+from contato import (
+    etapas_da_compra,
+    liberacoes_da_compra,
+    pesquisa_de_precos,
+    redator_de_exemplo,
+    regras_da_publicacao,
+    regras_do_edital,
+    requisicao_da_compra,
+)
+from tests.test_compra_em_andamento import abrir, andar, banco, certo, escolher, escrever, ponto, quem  # noqa: F401
+from tests.test_compras_piloto import piloto  # noqa: F401
+
+HOJE = liberacoes_da_compra.hoje
+PDF = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer<<>>\n%%EOF"
+CAPA = ("EDITAL DE LICITAÇÃO Nº [FALTA: o número do edital]\nPROCESSO LICITATÓRIO Nº [FALTA: o número do processo]\nPREGÃO ELETRÔNICO Nº [FALTA: o número do pregão]\n"
+        "Pregoeiro(a): [FALTA: o nome do pregoeiro]\n\nO Município torna pública a abertura, no dia 01/02/2027, às 09h30min, da licitação na modalidade pregão eletrônico.")
+CALENDARIO = [["Critério de julgamento", "Menor preço"], *regras_do_edital.linhas_do_calendario(regras_do_edital.calendario(date(2026, 12, 28), "material"))]
+NUMEROS = {"numero_do_edital": "15/2027", "numero_do_processo": "201/2027", "numero_do_pregao": "9/2027", "processo_no_sei": "26.0.000001234-5", "pregoeiro": "Pregoeira de Teste"}
+
+
+@pytest.fixture
+def com_precos(monkeypatch):
+    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
+
+
+def documento(usuario, compra, tipo="requisicao"):
+    lido = certo("documento.ler", usuario_id=usuario, processo_id=compra, tipo=tipo)
+    return lido, {p["chave"]: p for p in lido["partes"]}
+
+
+def ate_a_requisicao(quem, termo="A despesa corre pela dotação 1.12.1.12.361.0014.2092.33903000.0101 do orçamento."):  # noqa: F811
+    compra = abrir(quem["saude"])
+    escolher(quem["saude"], compra)
+    for etapa, tipo, texto in (("estudo-tecnico", "estudo_tecnico", "O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito."), ("pesquisa-de-precos", None, ""),
+                               ("termo-de-referencia", "termo_de_referencia", termo)):
+        if tipo:
+            escrever(quem["saude"], compra, tipo, texto)
+        assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True
+        assert andar(quem["central"], compra, etapa, "aprovou", "compras")["feito"] is True
+    return compra
+
+
+def ate_a_ccoaf(quem):  # noqa: F811
+    compra = ate_a_requisicao(quem)
+    assert andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")["feito"] is True
+    assert andar(quem["central"], compra, "requisicao", "aprovou", "compras")["feito"] is True
+    return compra
+
+
+def liberar(quem, compra, de, resposta, **mais):  # noqa: F811
+    acao = liberacoes_da_compra.RESPOSTAS[de][resposta]
+    motivo = {"motivo": mais.pop("motivo")} if "motivo" in mais else {}
+    return andar(quem["central"], compra, "requisicao" if de == "orcamento" else "aprovacoes", acao, de, **motivo,
+                 liberacao={"resposta": resposta, "dia": mais.pop("dia", HOJE().isoformat()), **mais})
+
+
+def escrever_o_edital(quem, compra):  # noqa: F811
+    central = quem["central"]
+    for tipo, partes in (("edital", [("capa", "Capa", CAPA, [{"titulo": "Resumo", "cabeca": ["Item", "Regra"], "linhas": CALENDARIO}]), ("disputa", "A disputa", "O pregão é pelo menor preço.", [])]),
+                         ("minuta_do_contrato", [("capa", "Capa", "Contrato do processo licitatório nº [FALTA: o número do processo].", [])])):
+        d = certo("documento.comecar", usuario_id=central, processo_id=compra, tipo=tipo)
+        certo("documento.partes", usuario_id=central, documento_id=d["documento_id"], redator="Redator de teste", partes=[{"ordem": n, "chave": c, "titulo": t} for n, (c, t, _, _) in enumerate(partes, 1)])
+        for n, (_, _, texto, quadros) in enumerate(partes, 1):
+            certo("documento.gravar_parte", usuario_id=central, documento_id=d["documento_id"], ordem=n, estado="pronta", texto=texto, quadros=quadros)
+        certo("documento.terminar", usuario_id=central, documento_id=d["documento_id"])
+
+
+def ate_o_parecer(quem):  # noqa: F811
+    compra = ate_a_ccoaf(quem)
+    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="77/2026")["feito"] is True
+    escrever_o_edital(quem, compra)
+    assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
+    return compra
+
+
+def ate_os_numeros(quem):  # noqa: F811
+    compra = ate_o_parecer(quem)
+    assert liberar(quem, compra, "juridico", "favoravel", texto="Pela legalidade.")["feito"] is True
+    assert liberar(quem, compra, "autoridade", "autorizada", numero="31/2026")["feito"] is True
+    return compra
+
+
+# ---- a requisição
+
+def test_a_requisicao_nasce_pronta_quando_o_termo_e_aprovado(com_precos, quem):  # noqa: F811
+    compra = ate_a_requisicao(quem)
+    agora = ponto(quem["saude"], compra)
+    assert (agora["etapa"], agora["momento"], agora["vez"]) == ("requisicao", "conferir", "secretaria")
+    lido, partes = documento(quem["saude"], compra)
+    assert lido["documento"]["estado"] == "pronto" and lido["documento"]["faltas"] == 1                # só o prazo, que ninguém preencheu
+    assert list(partes) == ["pedido", "motivo", "itens", "dinheiro", "responsavel", "junto"]
+    assert "Secretaria Municipal de Saúde" in partes["pedido"]["texto"] and "Lei 14.133/2021" in partes["pedido"]["texto"]
+    assert partes["motivo"]["texto"].startswith("O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito.")
+    assert "Valor total estimado: R$ 21,00 (vinte e um reais)" in partes["itens"]["texto"]
+    assert partes["itens"]["quadros"][0]["linhas"] == [["1", "cadeira de rodas", "Sem código", "2", "unidade", "R$ 10,50", "R$ 21,00"]]
+    assert "- 1.12.1.12.361.0014.2092.33903000.0101" in partes["dinheiro"]["texto"] and "termo de referência" in partes["dinheiro"]["texto"]
+    assert partes["responsavel"]["texto"] == "Responsável: Sara Saúde.\n\nPrazo: [FALTA: o prazo da compra]."
+
+
+def test_as_exigencias_da_requisicao_estao_no_texto(com_precos, quem):  # noqa: F811
+    _, partes = documento(quem["saude"], ate_a_requisicao(quem))
+    aplicadas = {x["id"] for p in partes.values() for x in p["exigencias"]}
+    assert len(aplicadas) == 8 and all(x["texto"] and x["fonte"].startswith("Decreto ") for p in partes.values() for x in p["exigencias"])
+    for dito in ("mapa de preços", "termo de referência aprovado", "previsão de recursos", "checklist", "vai à CCOAF, preenchida por completo e assinada"):
+        assert dito in partes["junto"]["texto"]
+    compra = {"processo": {"secretaria": "S", "titulo": "Passagens aéreas", "referencia": "P-1", "criado_em": "2026-12-27T10:00:00", "aberta_pelo_central": False}, "campos": {}, "precos": None,
+              "itens": [{"id": 1, "texto": "passagem aérea nacional", "codigo": None, "quantidade": "3", "unidade": "unidade"}]}
+    viagem = requisicao_da_compra.partes(compra, [], [])
+    assert sum(len(p["exigencias"]) for p in viagem) == 12 and "autoridade máxima do órgão" in viagem[-1]["texto"]
+    assert "[FALTA: o motivo da compra]" in viagem[1]["texto"] and "[FALTA: o valor estimado da compra" in viagem[2]["texto"]
+
+
+def test_o_responsavel_e_o_prazo_da_pagina_entram_na_requisicao_e_a_correcao_da_pessoa_fica(com_precos, quem):  # noqa: F811
+    compra = ate_a_requisicao(quem)
+    _, partes = documento(quem["saude"], compra)
+    certo("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=2, texto="O motivo escrito pela pessoa.", sobre=partes["motivo"]["id"])
+    certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa="requisicao", campos={"responsavel": "Rita Responsável", "prazo": "2027-02-10"})
+    lido, partes = documento(quem["saude"], compra)
+    assert partes["responsavel"]["texto"] == "Responsável: Rita Responsável.\n\nPrazo: 10/02/2027." and lido["documento"]["faltas"] == 0
+    assert partes["motivo"]["texto"] == "O motivo escrito pela pessoa."
+    assert andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")["feito"] is True
+    certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa="requisicao", campos={"responsavel": "Outra Pessoa"})
+    assert "Rita" in documento(quem["saude"], compra)[1]["responsavel"]["texto"]                          # depois do envio o texto não muda
+
+
+def test_o_botao_de_escrever_de_novo_monta_a_requisicao_na_hora(com_precos, quem):  # noqa: F811
+    compra = ate_a_requisicao(quem)
+    novo = certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", de_novo=True)
+    assert novo["chamar"] is True and novo["versao"] == 2
+    requisicao_da_compra.escrever({"usuario_id": quem["saude"], "documento_id": novo["documento_id"]}, lambda op, campos: certo(op, **campos))
+    lido, partes = documento(quem["saude"], compra)
+    assert lido["documento"]["versao"] == 2 and lido["documento"]["estado"] == "pronto" and len(partes) == 6
+    de_novo = certo("documento.escrever_parte_de_novo", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=3)
+    assert de_novo["chamar"] is True and documento(quem["saude"], compra)[0]["documento"]["estado"] == "escrevendo"
+    assert certo("documento.montar", usuario_id=quem["saude"], documento_id=novo["documento_id"]) == {"terminou": True, "parar": False}
+    assert documento(quem["saude"], compra)[0]["documento"]["estado"] == "pronto"
+
+
+def test_o_texto_para_colar_no_sigma_traz_tudo_sem_tabela(com_precos, quem):  # noqa: F811
+    texto = requisicao_da_compra.texto_corrido(list(documento(quem["saude"], ate_a_requisicao(quem))[1].values()))
+    assert texto.startswith("REQUISIÇÃO DE COMPRA\n\n1. O PEDIDO\n") and "1 | cadeira de rodas | Sem código | 2 | unidade | R$ 10,50 | R$ 21,00" in texto
+    assert "[FALTA" not in texto and "(falta o prazo da compra)" in texto
+
+
+# ---- há dinheiro
+
+def test_o_edital_so_comeca_depois_do_sim_da_ccoaf_com_dia_e_numero(com_precos, quem):  # noqa: F811
+    compra = ate_a_ccoaf(quem)
+    assert ponto(quem["central"], compra)["falta"] == "Falta a CCOAF dizer se há dinheiro para a compra."
+    assert "recusado" in certo("documento.comecar", usuario_id=quem["central"], processo_id=compra, tipo="edital")
+    assert "número da resposta da CCOAF" in liberar(quem, compra, "orcamento", "ha_dinheiro")["recusado"]
+    amanha = date.fromordinal(HOJE().toordinal() + 1).isoformat()
+    assert "ainda não chegou" in liberar(quem, compra, "orcamento", "ha_dinheiro", numero="77/2026", dia=amanha)["recusado"]
+    assert "recusado" in andar(quem["saude"], compra, "requisicao", "aprovou", "orcamento")                       # quem registra é o setor de compras
+    assert ponto(quem["central"], compra)["momento"] == "orcamento"
+    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero=" 77/2026 ", dia="2026-12-20")["feito"] is True
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    sim = etapas_da_compra.liberacoes(lida)["orcamento"]
+    assert (sim["resposta"], sim["numero"], sim["dia"]) == ("ha_dinheiro", "77/2026", "2026-12-20") and etapas_da_compra.situar(lida)["etapa"] == "edital"
+    assert liberar(quem, compra, "orcamento", "ha_dinheiro", numero="77/2026")["feito"] is False                  # o segundo clique
+
+
+def test_sem_dinheiro_a_requisicao_volta_para_a_secretaria_com_o_motivo(com_precos, quem):  # noqa: F811
+    compra = ate_a_ccoaf(quem)
+    assert "motivo" in liberar(quem, compra, "orcamento", "nao_ha_dinheiro")["recusado"]
+    assert liberar(quem, compra, "orcamento", "nao_ha_dinheiro", motivo="A dotação não tem saldo.", numero="12/2026")["feito"] is True
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    volta = etapas_da_compra.situar(lida)
+    assert (volta["etapa"], volta["momento"], volta["vez"], volta["motivo"]) == ("requisicao", "corrigir", "secretaria", "A dotação não tem saldo.")
+    assert etapas_da_compra.devolvida_por_quem_libera(lida)["numero"] == "12/2026" and etapas_da_compra.liberacoes(lida) == {}
+    assert andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")["feito"] is True
+
+
+# ---- o parecer e a autorização
+
+def test_o_parecer_com_correcoes_volta_ao_edital_com_o_motivo_e_o_arquivo(com_precos, quem):  # noqa: F811
+    compra = ate_o_parecer(quem)
+    anexo = {"nome": "parecer 12.pdf", "base64": base64.b64encode(PDF).decode()}
+    assert "anexe o parecer" in liberar(quem, compra, "juridico", "favoravel")["recusado"]
+    assert liberar(quem, compra, "juridico", "com_correcoes", motivo="Falta o índice que corrige o preço.", numero="12/2026", arquivo=anexo)["feito"] is True
+    lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
+    volta, papel = etapas_da_compra.situar(lida), etapas_da_compra.devolvida_por_quem_libera(lida)
+    assert (volta["etapa"], volta["momento"], volta["motivo"]) == ("edital", "corrigir", "Falta o índice que corrige o preço.")
+    assert lida["papeis"][str(papel["id"])]["arquivo"] == "parecer 12.pdf" and "orcamento" in etapas_da_compra.liberacoes(lida)
+    baixado = certo("compra.arquivo", usuario_id=quem["saude"], processo_id=compra, andamento_id=papel["id"])
+    assert base64.b64decode(baixado["base64"]) == PDF and baixado["tipo"] == "application/pdf"
+    assert certo("compra.arquivo", usuario_id=quem["obras"], processo_id=compra, andamento_id=papel["id"]) is None      # a compra é de outra secretaria
+    assert andar(quem["central"], compra, "edital", "enviou", "compras")["feito"] is True
+    assert liberar(quem, compra, "autoridade", "autorizada")["feito"] is False                                       # o parecer novo vem antes
+    assert liberar(quem, compra, "juridico", "favoravel", arquivo=anexo)["feito"] is True
+    assert ponto(quem["central"], compra)["momento"] == "autoridade"
+
+
+def test_o_parecer_contrario_tambem_nao_deixa_seguir(com_precos, quem):  # noqa: F811
+    compra = ate_o_parecer(quem)
+    assert liberar(quem, compra, "juridico", "contrario", motivo="O objeto foi dividido para fugir do pregão.")["feito"] is True
+    lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
+    assert etapas_da_compra.situar(lida)["etapa"] == "edital" and etapas_da_compra.devolvida_por_quem_libera(lida)["resposta"] == "contrario"
+
+
+@pytest.mark.parametrize(("arquivo", "frase"), [
+    ({"nome": "parecer.pdf", "base64": base64.b64encode(b"MZ programa").decode()}, "PDF ou uma foto"), ({"nome": "parecer.pdf", "base64": "@@"}, "não chegou inteiro"),
+    ({"nome": "", "base64": base64.b64encode(PDF).decode()}, "PDF ou uma foto"), ({"nome": "p.pdf", "base64": base64.b64encode(PDF + b"0" * 4_000_000).decode()}, "4 MB")])
+def test_o_arquivo_que_nao_serve_e_recusado(arquivo, frase):
+    with pytest.raises(liberacoes_da_compra.LiberacaoInvalida, match=frase):
+        liberacoes_da_compra.ler_arquivo(arquivo)
+
+
+# ---- o pronto para publicar
+
+def test_o_fim_pede_so_os_numeros_e_refaz_a_data_da_disputa(com_precos, quem):  # noqa: F811
+    compra = ate_o_parecer(quem)
+    assert "ainda não saíram" in certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos=NUMEROS)["recusado"]
+    assert liberar(quem, compra, "juridico", "favoravel", texto="Pela legalidade.")["feito"] and liberar(quem, compra, "autoridade", "autorizada")["feito"]
+    agora = ponto(quem["central"], compra)
+    assert (agora["etapa"], agora["numero"], agora["momento"], agora["vez"]) == ("pronto", 9, "numeros", "compras")
+    assert "compras" in certo("compra.deixar_pronta", usuario_id=quem["saude"], processo_id=compra, campos=NUMEROS)["recusado"]
+    falta = certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos={k: v for k, v in NUMEROS.items() if k not in ("processo_no_sei", "numero_do_pregao")})
+    assert falta["recusado"] == "falta preencher o número do pregão, o número do processo no SEI"
+    assert "o nome do pregoeiro" in certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos={**NUMEROS, "pregoeiro": ""})["recusado"]
+    r = certo("compra.deixar_pronta", usuario_id=quem["central"], processo_id=compra, campos=NUMEROS)
+    disputa = regras_do_edital.calendario(HOJE(), "material").disputa
+    assert r["feito"] is True and r["dia_da_disputa"] == disputa.isoformat() and r["situacao"]["momento"] == "pronto"
+    capa = documento(quem["central"], compra, "edital")[1]["capa"]
+    assert "EDITAL DE LICITAÇÃO Nº 15/2027\nPROCESSO LICITATÓRIO Nº 201/2027\nPREGÃO ELETRÔNICO Nº 9/2027\nPregoeiro(a): Pregoeira de Teste" in capa["texto"]
+    assert f"no dia {disputa:%d/%m/%Y}, às" in capa["texto"] and "[FALTA" not in capa["texto"]
+    linhas = dict(capa["quadros"][0]["linhas"])
+    assert linhas["Abertura das propostas e sessão de lances"].startswith(f"{disputa:%d/%m/%Y}") and "prevista" not in linhas["Divulgação no Portal Nacional de Contratações Públicas"]
+    assert "nº 201/2027" in documento(quem["central"], compra, "minuta_do_contrato")[1]["capa"]["texto"]
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert lida["campos"]["pedido"]["processo_no_sei"] == NUMEROS["processo_no_sei"] and lida["campos"]["pronto"]["numero_do_edital"] == "15/2027"
+
+
+def test_mudar_um_numero_depois_troca_so_as_linhas_dele(com_precos, quem):  # noqa: F811
+    compra, central = ate_os_numeros(quem), quem["central"]
+    certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=NUMEROS)
+    assert certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos=NUMEROS)["feito"] is False          # nada mudou
+    minimo = regras_do_edital.calendario(HOJE(), "material").disputa
+    cedo = regras_do_edital.somar_dias_uteis(minimo, -1).isoformat()
+    assert "não pode abrir antes" in certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos={**NUMEROS, "dia_da_disputa": cedo})["recusado"]
+    depois = regras_do_edital.somar_dias_uteis(minimo, 3)
+    assert certo("compra.deixar_pronta", usuario_id=central, processo_id=compra, campos={**NUMEROS, "numero_do_processo": "202/2027", "dia_da_disputa": depois.isoformat()})["feito"] is True
+    capa = documento(central, compra, "edital")[1]["capa"]
+    assert "PROCESSO LICITATÓRIO Nº 202/2027" in capa["texto"] and "EDITAL DE LICITAÇÃO Nº 15/2027" in capa["texto"] and f"{depois:%d/%m/%Y}" in capa["texto"]
+    assert "nº 202/2027" in documento(central, compra, "minuta_do_contrato")[1]["capa"]["texto"]
+
+
+def test_a_falta_de_cada_nome_vai_para_o_campo_dela():
+    nomes = {"o número do edital": "numero_do_edital", "o número do processo": "numero_do_processo", "o número da concorrência": "numero_do_pregao", "o número do processo no SEI": "processo_no_sei",
+             "o nome do pregoeiro": "pregoeiro", "a data da sessão": "dia_da_disputa", "o endereço da entrega": None}
+    assert {n: regras_da_publicacao.campo_da_falta(n) for n in nomes} == nomes
+    escrita = [{"chave": "capa", "texto": CAPA.replace("[FALTA: o número do edital]", "88/2027").replace("[FALTA: o nome do pregoeiro]", "Ana")}]
+    assert regras_da_publicacao.ja_digitados(escrita) == {"numero_do_edital": "88/2027", "pregoeiro": "Ana"}
+
+
+def test_quem_registrou_e_em_nome_de_quem_fica_em_cada_passo(com_precos, quem):  # noqa: F811
+    compra = ate_os_numeros(quem)
+    lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
+    ditos = [(a["por"], a["acao"], lida["pessoas"][str(a["usuario_id"])]["nome"], bool(re.fullmatch(r"\d{4}-\d\d-\d\d", a["dia"] or ""))) for a in lida["andamentos"]]
+    assert ditos[-6:] == [("secretaria", "enviou", "Sara Saúde", False), ("compras", "aprovou", "Carla Central", False), ("orcamento", "aprovou", "Carla Central", True),
+                          ("compras", "enviou", "Carla Central", False), ("juridico", "aprovou", "Carla Central", True), ("autoridade", "aprovou", "Carla Central", True)]

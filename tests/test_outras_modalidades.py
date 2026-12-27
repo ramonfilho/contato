@@ -15,11 +15,11 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import armazem as arm  # noqa: E402
-from carga_mapa import evento, laco  # noqa: E402
-from carga_mapa import publicacao as leitor  # noqa: E402
-from tests.test_carga_mapa import PASTA, FonteFalsa, cliente_de  # noqa: E402
-from tests.test_publicacao import AGORA, item  # noqa: E402
+from carga_mapa import armazem as arm
+from carga_mapa import evento, laco
+from carga_mapa import publicacao as leitor
+from tests.test_carga_mapa import PASTA, FonteFalsa, cliente_de
+from tests.test_publicacao import AGORA, item
 
 RAIZ = Path(__file__).resolve().parent.parent
 NOMES = {6: "Pregão - Eletrônico", 7: "Pregão - Presencial", 4: "Concorrência - Eletrônica",
@@ -284,7 +284,7 @@ def test_o_dia_aberto_recusado_de_novo_continua_no_erro_da_rodada_do_leitor_de_h
     fonte, memoria = FontePorModalidade([], fora={7}), BancoQueAnota()
     marcar_completos(memoria)
     dia = f"dia {AGORA:%Y%m%d} "
-    fonte_de_um_dia = lambda url: fonte(url) if f"dataInicial={AGORA:%Y%m%d}&" in url or "codigoModalidadeContratacao=7&" not in url else (204, b"")  # noqa: E731
+    fonte_de_um_dia = lambda url: fonte(url) if f"dataInicial={AGORA:%Y%m%d}&" in url or "codigoModalidadeContratacao=7&" not in url else (204, b"")
     for _ in range(3):
         resultado, _, _ = rodada(fonte_de_um_dia, tmp_path, memoria)
         assert len(resultado["erros"]) == 1 and resultado["erros"][0].startswith("modalidade 7: ") and dia in resultado["erros"][0]

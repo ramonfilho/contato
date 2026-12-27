@@ -6,7 +6,6 @@ institucional e origem receita, e ordem fica nula). Nada aqui usa rede. Nenhum n
 porque o caminho do tmp_path leva o nome do teste e a guarda leria a palavra."""
 import datetime as dt
 
-
 from contato import db
 from contato.jobs import levantamento
 

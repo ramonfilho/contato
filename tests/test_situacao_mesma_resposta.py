@@ -13,8 +13,19 @@ from __future__ import annotations
 import pytest
 
 from contato import publicacao, situacao
-from tests.test_situacao import (AGORA, CHATBOT, CIDADES, OBJETO_DO_ROTULO, ORGAOS, PARES, cnpj,  # noqa: F401 - fixtures
-                                 com_a_lista, con, gravar_lido, pub)
+from tests.test_situacao import (  # noqa: F401 - fixtures
+    AGORA,
+    CHATBOT,
+    CIDADES,
+    OBJETO_DO_ROTULO,
+    ORGAOS,
+    PARES,
+    cnpj,
+    com_a_lista,
+    con,
+    gravar_lido,
+    pub,
+)
 from tests.test_situacao_classificacao import classifica
 from tests.test_situacao_qualquer_fonte import OUTRA_FONTE, da_outra_fonte, ligar, mudar
 

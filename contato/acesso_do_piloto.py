@@ -107,8 +107,7 @@ def hash_da_senha(texto: str) -> str:
         raise CadastroInvalido(f"a senha precisa ter pelo menos {TAMANHO_MINIMO_DA_SENHA} caracteres")
     sal = secrets.token_bytes(16)
     resumo = hashlib.scrypt(texto.encode(), salt=sal, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P, dklen=32)
-    return "scrypt${}${}${}${}${}".format(
-        _SCRYPT_N, _SCRYPT_R, _SCRYPT_P, base64.b64encode(sal).decode(), base64.b64encode(resumo).decode())
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${base64.b64encode(sal).decode()}${base64.b64encode(resumo).decode()}"
 
 
 def senha_confere(texto: str, guardado: str) -> bool:

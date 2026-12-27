@@ -31,9 +31,7 @@ CAMPOS_FORA = {
     "busca.buscar": {"termo": "o que ele digitou na busca"},
 }
 CODIGOS = frozenset(
-    "numero numero_da_compra processo linhas_da_mesma_compra linhas_da_escolha mostradas sugerida escolha_do_juiz proxima depois_de cnpj cnpjs cnpj_orgao "
-    "orgaos id_pca run_id hash_do_texto impressao_digital arquivo_sha256 md5_do_texto vetor vetores vetor_do_pedido link links link_do_portal "
-    "link_do_sistema_de_origem endereco codigo codigo_item naps dono versao_da_regra".split())
+    ["numero", "numero_da_compra", "processo", "linhas_da_mesma_compra", "linhas_da_escolha", "mostradas", "sugerida", "escolha_do_juiz", "proxima", "depois_de", "cnpj", "cnpjs", "cnpj_orgao", "orgaos", "id_pca", "run_id", "hash_do_texto", "impressao_digital", "arquivo_sha256", "md5_do_texto", "vetor", "vetores", "vetor_do_pedido", "link", "links", "link_do_portal", "link_do_sistema_de_origem", "endereco", "codigo", "codigo_item", "naps", "dono", "versao_da_regra"])
 # os números em dúvida já saem limpos de com_trecho (contato/numeros_em_duvida.py), que lê a página inteira em volta de cada um
 _JA_LIMPOS = frozenset(("numeros_em_duvida", "numeros_em_duvida_fora_do_trecho", "numeros_em_duvida_fora_dos_trechos"))
 _E_CODIGO = re.compile(r"[0-9a-f]{32}|[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|https?://\S+|[A-Za-z0-9+/=_\-]{200,}")

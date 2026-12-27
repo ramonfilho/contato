@@ -391,7 +391,7 @@ def test_o_catalogo_que_volta_ao_de_antes_com_a_busca_pela_metade_desfaz_o_que_a
     # o catálogo do pacote volta a ser o que o banco guarda como buscado, mas parte da base já está no outro
     volta = marca.refazer_se_o_catalogo_mudou(con, antes, paginas=2)
     assert (volta["mudou"], volta["caminho"], volta["fim"]) == (True, marca.CAMINHO_CURTO, True)
-    sem_a_hora = lambda linhas: sorted(linha[:4] for linha in linhas)  # noqa: E731
+    sem_a_hora = lambda linhas: sorted(linha[:4] for linha in linhas)
     assert sem_a_hora(marcas(con)) == sem_a_hora(de_antes)
     assert guardado(con, marca.CHAVE_DA_BUSCA_EM_CURSO) is None
     assert marca.refazer_se_o_catalogo_mudou(con, antes)["mudou"] is False

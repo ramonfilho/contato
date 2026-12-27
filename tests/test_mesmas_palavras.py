@@ -5,7 +5,8 @@ import unicodedata
 
 import pytest
 
-from contato import base_de_leitura, compras_para_escolher as escolher, db, respostas_guardadas
+from contato import base_de_leitura, db, respostas_guardadas
+from contato import compras_para_escolher as escolher
 from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
@@ -92,7 +93,7 @@ def test_os_modelos_recebem_o_mesmo_texto_e_o_objeto_da_compra_vai_como_esta():
 
 
 def test_a_primeira_resposta_vale_ate_vencer(con):
-    executar = lambda op, **a: compras_banco.executar(con, f"respostas_guardadas.{op}", a)  # noqa: E731
+    executar = lambda op, **a: compras_banco.executar(con, f"respostas_guardadas.{op}", a)
     x, y = "a" * 64, "b" * 64
     assert executar("ler", chaves=[x, y]) == {"respostas": {}}
     assert executar("guardar", respostas={x: {"escolha": A}}) == {"guardadas": 1} and executar("guardar", respostas={x: {"escolha": B}}) == {"guardadas": 0}
@@ -123,8 +124,8 @@ def test_o_modelo_que_muda_de_ideia_responde_uma_vez_so_as_mesmas_palavras(con):
     listas, vez = [[A, B]], itertools.count()
     respostas = [{"escolha": A}, {"escolha": None, "parecida": B}, {"escolha": None}]
     banco = _banco(con, listas)
-    guardar = lambda r: banco("respostas_guardadas.guardar", {"respostas": r})  # noqa: E731
-    busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guardar=guardar)  # noqa: E731
+    guardar = lambda r: banco("respostas_guardadas.guardar", {"respostas": r})
+    busca = lambda f: pagina.listar(banco, 1, tipo="edital", objeto=f, vetor=lambda _: (None, {}), julgar=lambda o, c: respostas[next(vez) % 3], guardar=guardar)
     vistas = [busca(f) for f in FORMAS]
     assert next(vez) == 1 and {(v["sugerida"], v["modelo_disse"], tuple(c["chave_compra"] for c in v["compras"])) for v in vistas} == {(A, "escolheu", (A, B))}
     assert "resposta_guardada" not in vistas[0]["medida"] and all(v["medida"]["resposta_guardada"] for v in vistas[1:])
@@ -145,7 +146,7 @@ def test_o_banco_da_a_mesma_chave_as_mesmas_palavras_e_outra_a_outra_pergunta(co
         prefeitura_id = 1
     monkeypatch.setattr(base_de_leitura, "candidatas_de_contagem", lambda *a, **k: [{"chave_compra": A, "objeto": "Cateter"}])
     monkeypatch.setattr(escolher, "_quem_pede", lambda *_: Quem)
-    chave = lambda objeto, pergunta="a" * 64: escolher.candidatas(con, 1, tipo="edital", objeto=objeto, com_o_cartao=False, pergunta=pergunta)["chave_da_resposta"]  # noqa: E731
+    chave = lambda objeto, pergunta="a" * 64: escolher.candidatas(con, 1, tipo="edital", objeto=objeto, com_o_cartao=False, pergunta=pergunta)["chave_da_resposta"]
     assert len({chave(f) for f in FORMAS}) == 1 and chave("oxigênio medicinal", "b" * 64) != chave("oxigênio medicinal") != chave("oxigênio")
     assert chave("macas hospitalares") == chave("MACAS  Hospitalares") != chave("maçãs hospitalares")     # a Saúde e a Educação não recebem a resposta uma da outra
     with pytest.raises(escolher.EntradaInvalida):
@@ -183,7 +184,7 @@ def test_as_compras_de_outros_orgaos_sao_as_mesmas_para_as_mesmas_palavras(monke
     monkeypatch.setattr(entrega, "sugerir", lambda objeto, *a, **k: buscas.append(objeto) or {
         "situacao": situacao[0], "compras": [{"chave": str(len(buscas))}], "custo_do_modelo_usd": 0.01})
     monkeypatch.setattr(entrega, "PROCURA_PADRAO", None)
-    pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, **e}, e.get("documento", "edital"), deposito)  # noqa: E731
+    pede = lambda **e: entrega.sugerir_ou_repetir({"op": entrega.OP_SUGERIR, **e}, e.get("documento", "edital"), deposito)
     vistas = [pede(objeto=f, nomes=[f"nome {n}"]) for n, f in enumerate(FORMAS)]          # os nomes mudam a cada vez, e a resposta não
     assert len(buscas) == 1 and all(v["compras"] == [{"chave": "1"}] for v in vistas) and vistas[1]["de_onde"] == "resposta_guardada"
     for outro in ({"documento": "estudo_tecnico"}, {"forma": "dispensa"}, {"prova": True}):

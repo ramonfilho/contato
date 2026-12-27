@@ -47,18 +47,17 @@ em `outra_esfera`, com origem, esfera, município e UF em cada compra e em cada 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import urllib.error
 import urllib.parse
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from contato import correcao_das_partes
+from contato import correcao_das_partes, referencia_ao_plano
 from contato import documentos_da_compra_leitor as leitor
 from contato import partes_do_documento_da_compra as partes
-from contato import referencia_ao_plano
 from contato.base_de_leitura import LIMIAR_DE_COMPRA_PARECIDA
 from contato.depois_do_texto_novo import MAXIMO_DO_TEXTO
 from contato.nome_do_arquivo_da_compra import documento_do_titulo
@@ -192,13 +191,13 @@ def _baixar_e_gravar(ctx: Contexto, compra: dict, tipo: str) -> bool:
     if not isinstance(lista, list):
         return False
     if contrato:   # a lista de arquivos do contrato não traz o id do tipo nem statusAtivo: o tipo é o nome "Contrato"
-        do_tipo = lambda a: partes.dobra(str(a.get("tipoDocumentoNome") or "")).strip() == "contrato"  # noqa: E731
+        do_tipo = lambda a: partes.dobra(str(a.get("tipoDocumentoNome") or "")).strip() == "contrato"
     else:
         # O termo de referência e o estudo técnico quase sempre vão dentro do PDF do edital (medido em 19/12/2026: 14 de 15 compras federais
         # de computadores só listavam um arquivo "Edital"), então o arquivo do edital também é lido, depois dos arquivos do tipo pedido.
         ids = TIPOS_NO_PORTAL[tipo] + (() if tipo == partes.EDITAL else TIPOS_NO_PORTAL[partes.EDITAL])
         # O termo e o estudo também saem com outro tipo ("Outros Documentos"), e aí o título é que diz (24/12/2026).
-        do_tipo = lambda a: a.get("statusAtivo", True) is not False and (a.get("tipoDocumentoId") in ids or documento_do_titulo(a.get("titulo")) == tipo)  # noqa: E731
+        do_tipo = lambda a: a.get("statusAtivo", True) is not False and (a.get("tipoDocumentoId") in ids or documento_do_titulo(a.get("titulo")) == tipo)
     escolhidos = sorted((a for a in lista if isinstance(a, dict) and do_tipo(a) and isinstance(a.get("sequencialDocumento"), int)),
                         key=lambda a: (ids.index(a["tipoDocumentoId"]) if not contrato and a.get("tipoDocumentoId") in ids else 0,
                                        a["sequencialDocumento"]))[:MAXIMO_DE_ARQUIVOS_POR_COMPRA]

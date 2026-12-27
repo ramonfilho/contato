@@ -489,7 +489,7 @@ def test_a_duvida_que_a_pessoa_devolve_como_duvida_nao_volta_no_arquivo_e_o_orga
 class _S3DeMentira:
     """O cliente do S3 na memória, com o que o ArmazemS3 usa: gravar, ler, listar em páginas e o erro de chave ausente."""
 
-    class exceptions:  # noqa: N801 - o nome é o do boto3
+    class exceptions:
         class NoSuchKey(Exception):
             pass
 
@@ -569,7 +569,7 @@ def test_ponta_a_ponta_a_duvida_sai_para_o_bucket_a_pessoa_responde_pelo_indice_
 
 def test_sem_duvida_aberta_nao_sai_email(tmp_path):
     enviados = []
-    vazio = lambda pedido: {"duvidas": [], "total": 0, "versao_do_criterio": VERSAO,  # noqa: E731
+    vazio = lambda pedido: {"duvidas": [], "total": 0, "versao_do_criterio": VERSAO,
                             "texto_do_criterio": "c", "proxima": None}
     saida = rodada.publicar_abertas(vazio, arm.ArmazemPasta(tmp_path), "2026-12-13", avisar=enviados.append)
     assert enviados == [] and saida["aviso"] == {"enviado": False, "motivo": "sem dúvida aberta"}
@@ -862,7 +862,7 @@ def test_o_pedido_de_token_e_assinado_com_a_chave_da_conta_e_so_pede_o_escopo_da
     google = _GoogleDeMentira()
     _planilha(google).abas()
     cabeca, corpo, assinatura = google.pedido_de_token.split(".")
-    aberto = lambda parte: base64.urlsafe_b64decode(parte + "=" * (-len(parte) % 4))  # noqa: E731
+    aberto = lambda parte: base64.urlsafe_b64decode(parte + "=" * (-len(parte) % 4))
     assert json.loads(aberto(cabeca)) == {"alg": "RS256", "typ": "JWT"}
     assert json.loads(aberto(corpo)) == {
         "iss": "robo@projeto-de-teste.iam.gserviceaccount.com", "scope": "https://www.googleapis.com/auth/spreadsheets",

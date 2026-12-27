@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 from carga_mapa import pncp
-from contato import banco_do_piloto as banco, compras_do_orgao, db, plano_anual, rotina_do_piloto
+from contato import banco_do_piloto as banco
+from contato import compras_do_orgao, db, plano_anual, rotina_do_piloto
 from contato.lambdas import compras_banco
 
 PASTA = Path(__file__).resolve().parent / "fixtures" / "portal_orgao"

@@ -8,7 +8,7 @@ o teto dos serviços libera o pedido e a parada do trabalho.
 import io
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,7 @@ TERRAFORM = (RAIZ / "carga_mapa" / "terraform" / "lote_modelo.tf").read_text(enc
 BALDE = "carga-mapa-111122223333"
 CFG = lote_modelo.Config(balde=BALDE, papel="arn:aws:iam::111122223333:role/carga-mapa-lote-modelo-bedrock",
                          perfil="us.anthropic.claude-haiku-4-5-20251001-v1:0")
-AGORA = datetime(2026, 12, 12, 19, 30, tzinfo=timezone.utc)
+AGORA = datetime(2026, 12, 12, 19, 30, tzinfo=UTC)
 ENTRADA = f"s3://{BALDE}/modelo/entrada/prova/lote.jsonl"
 SAIDA = f"s3://{BALDE}/modelo/saida/prova/"
 TRABALHO = "arn:aws:bedrock:us-east-1:111122223333:model-invocation-job/abc123"

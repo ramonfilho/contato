@@ -12,7 +12,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RAIZ / "scripts"))
-import checa_segredos as checa  # noqa: E402
+import checa_segredos as checa
 
 # Uma senha falsa com a forma de uma de verdade: 25 caracteres de letra e número, como as que o Terraform sorteia.
 FALSA = "Zq8" + "kP3" * 7 + "w"

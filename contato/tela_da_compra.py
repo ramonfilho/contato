@@ -337,7 +337,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
     numero, linhas, hoje = compra["processo"]["id"], "", agora().date().isoformat()
     por_etapa = {a["etapa"]: a for a in compra["andamentos"] if a["acao"] in ("aprovou", "enviou")}
     # na etapa que já acabou, o campo que ninguém preencheu some
-    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"  # noqa: E731
+    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"
     nomes = sorted({p["nome"] for p in compra["pessoas"].values()} | {cascata["usuario"]["nome"]})
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["etapa"] == "pronto", n == s["numero"] and s["etapa"] != "pronto"
@@ -468,7 +468,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
 
 
 def MOLDE_DO_MODELO() -> str:
-    from contato.tela_compras_parecidas import MOLDE_DA_ESPERA  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    from contato.tela_compras_parecidas import (
+        MOLDE_DA_ESPERA,  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    )
     return MOLDE_DA_ESPERA
 
 

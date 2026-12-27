@@ -80,9 +80,9 @@ from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem
 from contato import tela_visual as visual
-from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, ponta_do_corte, texto_sem_cpf
+from contato.tela_visual import _e, icone
 
 ROTA = "/compras-parecidas"
 VARIAVEL_FUNCAO_DE_FORA = "CONTATO_TELA_FUNCAO_EDITAL_DE_FORA"   # vazia: a busca em outros órgãos ainda não está ligada, e a página não a oferece
@@ -152,7 +152,7 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     primeiro nas "compras", e só a mesma coisa vem em "sugerida". Na medida, `ms_do_vetor` e `ms_do_preparo` correm juntos, `ms_do_banco` é só a lista,
     depois do vetor, e `ms_dos_cartoes` corre junto com `ms_do_modelo`."""
     from contato import juiz_da_base_de_leitura as juiz
-    ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
+    ms = lambda a, b: round((b - a) * 1000, 1)
     pronto, medida, preparo, decisao, disse = None, {}, None, {}, "nenhuma"
     fila = ThreadPoolExecutor(2)          # o vetor e, depois, o modelo. O modelo que demora não segura a página além do prazo
     inicio = t_preparo = time.perf_counter()
@@ -229,7 +229,7 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         if sem_o_modelo:
             print(para_o_log(f"[tela-do-piloto] outros orgaos sem o modelo: {para_o_log(resultado.get('motivo'))[:200]}"), file=sys.stderr, flush=True)
         so_proximas = resultado["situacao"] == "nenhuma"
-        servem = lambda compras, quantas=QUANTAS: [c for c in (compras or [])[:quantas] if formas_do_documento.serve(tipo, forma, c.get("forma"))]  # noqa: E731
+        servem = lambda compras, quantas=QUANTAS: [c for c in (compras or [])[:quantas] if formas_do_documento.serve(tipo, forma, c.get("forma"))]
         achadas = servem(resultado["primeiras_da_busca"] if sem_o_modelo else resultado.get("recusadas_pelo_juiz") if so_proximas else resultado["compras"])
         return {"situacao": "encontradas" if achadas else "nenhuma", "compras": [_cartao_de_fora(c) for c in achadas], "so_proximas": so_proximas,
                 "reserva": [_cartao_de_fora(c) for c in servem(resultado.get("reserva"), QUANTAS_DE_RESERVA)] if achadas else [],
@@ -745,7 +745,7 @@ def _conferir(tela: Any, campos: dict[str, str], usuario_id: int, segredo: str) 
     if not funcao or selo is None or selo.get("u") != usuario_id or not selo.get("k"):
         return tela._resposta(400, "{}", extra={"content-type": "application/json"})
     tem, escolha = conferidas(funcao, [*selo["k"], *selo["r"]], selo["t"], selo.get("f"), na_tela=selo["k"])
-    quantas = lambda compras: sum(tem.get(c[0]) is True for c in compras)  # noqa: E731
+    quantas = lambda compras: sum(tem.get(c[0]) is True for c in compras)
     basta = quantas(_iguais(selo["k"])) or quantas(selo["r"]) >= QUANTAS
     falta = any(c[0] not in tem for c in selo["k"]) or (not basta and any(c[0] not in tem for c in selo["r"]))
     if falta and re.fullmatch(r"\d{1,3}", campos.get("vez", "")) and int(campos["vez"]) % 2 == 1:

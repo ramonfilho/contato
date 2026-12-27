@@ -17,8 +17,14 @@ from contato import db, envio_de_fonte_fechada, prova_de_fonte_fechada, tce_mg, 
 from contato.jobs import carga_fonte_fechada as job
 from contato.prova_de_fonte_fechada import EloFaltando, prova
 from tests.fonte_fechada_apoio import BALDE, S3Falso, no_balde, pasta_de_download
-from tests.test_carga_fonte_fechada import (INVENTADA, _consulta, _rodada, banco_com_mapa, nuvem,  # noqa: F401 - fixtures
-                                            segunda_fonte)
+from tests.test_carga_fonte_fechada import (  # noqa: F401 - fixtures
+    INVENTADA,
+    _consulta,
+    _rodada,
+    banco_com_mapa,
+    nuvem,
+    segunda_fonte,
+)
 from tests.test_tce_mg import CNPJ_PREFEITURA, FIXTURE, IBGE, PACOTE
 
 DIA = "2027-01-08"

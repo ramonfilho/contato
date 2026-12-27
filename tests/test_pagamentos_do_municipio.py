@@ -27,7 +27,7 @@ PMMG = "16695025000197"
 
 def csv_do(texto: str, mes: str) -> str:
     """O CSV gravado, com a data da liberação no mês pedido, como o portal de verdade devolve."""
-    return re.sub(r'"(\d{2})/01/2025"(?=\r?$)', rf'"\g<1>/{mes}"', texto, flags=re.M)
+    return re.sub(r'"(\d{2})/01/2025"(?=\r?$)', rf'"\g<1>/{mes}"', texto, flags=re.MULTILINE)
 
 
 class Livewire:
@@ -493,7 +493,8 @@ def test_sem_o_registro_de_rodada_ela_le(dia_dos_pagamentos, monkeypatch, capsys
 def test_a_pergunta_ao_registro_roda_na_funcao_de_verdade_da_captacao(novo_banco_url, monkeypatch):
     """A consulta.ler de verdade, sobre o registro de rodada: só a rodada do dia, completa e de hoje, conta."""
     from contato import registro
-    from contato.lambdas import banco, compras_leitor as funcao
+    from contato.lambdas import banco
+    from contato.lambdas import compras_leitor as funcao
 
     con = db.conectar("venda", novo_banco_url())
     try:

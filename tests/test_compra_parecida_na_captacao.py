@@ -353,9 +353,8 @@ def test_a_consulta_que_passa_do_tempo_vira_busca_muito_longa_e_a_conexao_contin
     _publicacao(con, "11111111000111-1-000001/2026", "Limpeza e manutenção de piscina")
     monkeypatch.setattr(parecida, "TEMPO_MAXIMO_DA_CONSULTA_MS", 100)
     padrao = con.execute("SHOW statement_timeout").fetchone()[0]
-    with pytest.raises(parecida.BuscaMuitoLonga):
-        with parecida._so_pelo_indice(con):
-            con.execute("SELECT pg_sleep(2)")
+    with pytest.raises(parecida.BuscaMuitoLonga), parecida._so_pelo_indice(con):
+        con.execute("SELECT pg_sleep(2)")
     assert con.execute("SELECT 1 AS um").fetchone()["um"] == 1
     assert con.execute("SHOW statement_timeout").fetchone()[0] == padrao   # o SET LOCAL morreu com a transação
     monkeypatch.setattr(parecida, "TEMPO_MAXIMO_DA_CONSULTA_MS", 8000)
@@ -523,7 +522,7 @@ def test_sem_o_sinal_da_0029_a_busca_le_a_publicacao_pelo_indice_da_0028_com_o_m
         _publicacao(con, f"{n:014d}-1-{n:06d}/2026", objetos[n % 6] + f" lote {n}", data=f"2025-{n % 12 + 1:02d}-{n % 27 + 1:02d}",
                     esfera="MF"[n % 2])
     con.execute("ANALYZE publicacao")
-    sem_tempo = lambda r: {k: v for k, v in r.items() if k not in ("tempos_ms", "palavras_guardadas")}  # noqa: E731
+    sem_tempo = lambda r: {k: v for k, v in r.items() if k not in ("tempos_ms", "palavras_guardadas")}
     nova = parecida.buscar(con, objeto="limpeza e manutenção de piscina", limite=20)
     assert nova["palavras_guardadas"] is True and len(nova["compras"]) >= 6
     # O preenchimento terminou, mas os índices ainda não (o comentário do meio da migração): o caminho de antes.

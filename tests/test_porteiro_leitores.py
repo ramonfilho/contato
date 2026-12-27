@@ -6,23 +6,23 @@ import json
 import socket
 import sys
 import types
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
-import porteiro_leitores as porteiro  # noqa: E402
+import porteiro_leitores as porteiro
 
 sys.path.insert(0, str(RAIZ / "scripts" / "aws"))
-import etiqueta_fontes  # noqa: E402
+import etiqueta_fontes
 
 LACO = {"nome": "carga-mapa-laco-pncp", "expressao": "rate(15 minutes)", "fuso": "UTC", "funcao": "carga-mapa-laco-pncp"}
 PREGAO = {"nome": "carga-mapa-leitor-pregao", "expressao": "cron(47 * * * ? *)", "fuso": "UTC",
           "funcao": "carga-mapa-leitor-pregao"}
 # 13/12/2026 às 17:00:00 da hora universal, uma hora cheia, para o minuto do cron ficar fácil de ler.
-HORA_CHEIA = datetime(2026, 12, 13, 17, 0, 0, tzinfo=timezone.utc).timestamp()
+HORA_CHEIA = datetime(2026, 12, 13, 17, 0, 0, tzinfo=UTC).timestamp()
 
 
 def terminada(comecou_em_s, duracao_s=10.0):

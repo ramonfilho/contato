@@ -23,8 +23,8 @@ from typing import Any
 
 from contato import db, nuvem
 from contato import registro as registro_runs
-from contato.registro import PedidoInvalido, RegistroErro
 from contato.porta_do_cpf import para_o_log
+from contato.registro import PedidoInvalido, RegistroErro
 
 TIPOS = ("leitura", "redacao", "conferencia")
 PADRAO_PASSO = re.compile(r"^[a-z][a-z0-9_]{1,39}$")

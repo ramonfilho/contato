@@ -105,7 +105,7 @@ class _PorSaoPaulo(urllib.request.HTTPSHandler):
             resposta = urllib.response.addinfourl(io.BytesIO(corpo), cabecalhos, req.full_url, int(r["codigo"]))
         except RespostaNaoVeio:
             raise
-        except Exception as erro:  # noqa: BLE001 - a AWS recusou a chamada, ou a resposta veio quebrada: nada dela é usado
+        except Exception as erro:
             raise RespostaNaoVeio(f"a chamada da função de São Paulo falhou: {type(erro).__name__}: {str(erro)[:200]}") from erro
         resposta.msg = http.client.responses.get(resposta.code, "")
         return resposta

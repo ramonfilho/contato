@@ -220,7 +220,7 @@ def registrar_conferencia(con: db.Conexao, tipo: object, origem: object, situaca
         raise EntradaInvalida(f"origem tem de ser uma de {list(ORIGENS)}")
     if situacao not in SITUACOES_DA_CONFERENCIA:
         raise EntradaInvalida(f"situacao tem de ser uma de {list(SITUACOES_DA_CONFERENCIA)}")
-    quando = (agora or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    quando = (agora or dt.datetime.now(dt.UTC)).astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M:%S")
     con.execute("INSERT INTO conferencia_do_catalogo_federal (tipo, conferida_em, origem, situacao) VALUES (%s, %s, %s, %s)", (tipo, quando, origem, situacao))
     return {"tipo": tipo, "conferida_em": quando, "origem": origem, "situacao": situacao}
 
@@ -230,7 +230,7 @@ def _ultima_conferencia(con: db.Conexao, tipo: str) -> dict | None:
                         (tipo,)).fetchone()
     if linha is None:
         return None
-    utc = dt.datetime.strptime(linha["conferida_em"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    utc = dt.datetime.strptime(linha["conferida_em"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.UTC)
     brasilia = utc.astimezone(dt.timezone(dt.timedelta(hours=-3)))
     return {"conferida_em_utc": linha["conferida_em"], "conferida_em_brasilia": brasilia.strftime("%Y-%m-%d %H:%M:%S"),
             "dia_da_semana": ("segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo")[brasilia.weekday()],

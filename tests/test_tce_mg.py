@@ -22,7 +22,6 @@ import pytest
 
 from contato import db, tce_mg, termo_do_contrato
 from contato.envio_de_fonte_fechada import S3PeloAws
-from contato.fonte_fechada import ManifestoIncompleto
 from contato.lambdas import EventoInvalido, banco
 from tests.fonte_fechada_apoio import S3Falso, no_balde
 

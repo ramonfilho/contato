@@ -9,10 +9,10 @@ import json
 import shutil
 
 import pytest
+from test_compras_leitor import CLIENTE, CNPJ, HOJE
 
 from contato import compras_da_copia, compras_leitor, config, db, orgaos_do_cliente
 from contato.lambdas import EventoInvalido, compras_banco
-from test_compras_leitor import CLIENTE, CNPJ, HOJE
 
 IBGE = "3118601"
 MUNICIPAL = "22222222000101"   # um fundo municipal do Executivo que a lista não tem

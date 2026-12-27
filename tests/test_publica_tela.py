@@ -10,8 +10,16 @@ import time
 
 import pytest
 
-from tests.test_publica import (HORA0, RAIZ, Mundo, Resposta, _vez_da_contagem_do_teste,  # noqa: F401
-                                publica, rodada_do_leitor, rodadas_gh)
+from tests.test_publica import (  # noqa: F401
+    HORA0,
+    RAIZ,
+    Mundo,
+    Resposta,
+    _vez_da_contagem_do_teste,
+    publica,
+    rodada_do_leitor,
+    rodadas_gh,
+)
 from tests.test_publica_contagem import linhas
 from tests.vizinhos import TempoDoModulo
 
@@ -196,10 +204,9 @@ def test_a_vez_de_outro_programa_do_mac_tambem_avisa(monkeypatch):
 def test_depois_da_espera_nenhum_aviso_atrasado_aparece(monkeypatch):
     monkeypatch.setattr(publica, "AVISO_A_CADA_S", 0.02)
     saida = []
-    with pytest.raises(publica.Falha):
-        with publica.avisa_enquanto_espera("x", 10, saida.append):
-            time.sleep(0.1)
-            raise publica.Falha("parou")
+    with pytest.raises(publica.Falha), publica.avisa_enquanto_espera("x", 10, saida.append):
+        time.sleep(0.1)
+        raise publica.Falha("parou")
     quantos = len(saida)
     time.sleep(0.1)
     assert quantos >= 2 and len(saida) == quantos

@@ -50,7 +50,7 @@ class Pessoa:
         self.pg.set_default_timeout(12_000)
         self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}"))
         # a foto do Playwright põe uma folha de estilo na página, e a política do site a recusa: esse aviso só existe quando há foto
-        da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text  # noqa: E731
+        da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text
         self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" and not da_foto(m) else None)
         self.pg.goto(site.raiz + "/entrar")
         self.pg.fill("#email", f"{quem}@teste.invalid")

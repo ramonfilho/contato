@@ -70,8 +70,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from contato import comparacao_entre_fontes, contrato_entre_fontes
-from contato import config, criterio_da_classificacao, db
+from contato import comparacao_entre_fontes, config, contrato_entre_fontes, criterio_da_classificacao, db
 from contato.publicacao import PedidoInvalido
 
 LIMITE_MAXIMO = 500

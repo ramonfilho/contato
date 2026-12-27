@@ -24,8 +24,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import armazem as arm  # noqa: E402
-from carga_mapa import evento, laco, leitor_lento, pncp, publicacao  # noqa: E402
+from carga_mapa import armazem as arm
+from carga_mapa import evento, laco, leitor_lento, pncp, publicacao
 
 PAGINA = 10
 CHAMADAS_CORTADAS = 4  # as primeiras, em que a lista ainda muda

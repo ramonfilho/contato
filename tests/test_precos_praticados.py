@@ -62,18 +62,18 @@ def test_meses_de():
 
 
 def test_valor_anual_de_12_meses_fica_como_esta():
-    assert mod.valor_anual(Decimal("30000"), 12.0) == (Decimal("30000"), "12_meses")
+    assert mod.valor_anual(Decimal(30000), 12.0) == (Decimal(30000), "12_meses")
 
 
 def test_valor_anual_proporcional_a_vigencia():
     # R$ 15.000 em 6 meses viram R$ 30.000 por ano
-    assert mod.valor_anual(Decimal("15000"), 6.0) == (Decimal("30000.00"), "proporcional")
+    assert mod.valor_anual(Decimal(15000), 6.0) == (Decimal("30000.00"), "proporcional")
 
 
 def test_valor_anual_sem_vigencia_ou_sem_valor():
-    assert mod.valor_anual(Decimal("9000"), None) == (Decimal("9000"), "sem_vigencia")
+    assert mod.valor_anual(Decimal(9000), None) == (Decimal(9000), "sem_vigencia")
     assert mod.valor_anual(None, 12.0) == (None, "sem_valor")
-    assert mod.valor_anual(Decimal("0"), 12.0) == (None, "sem_valor")
+    assert mod.valor_anual(Decimal(0), 12.0) == (None, "sem_valor")
 
 
 def test_partes_compra_e_enderecos():
@@ -358,7 +358,7 @@ def test_resumo_um_ponto_por_fornecedor_e_quartil_inclusivo():
     ]
     r = mod.resumo(linhas, "whatsapp")
     assert r["n"] == 4 and r["contratos_lidos"] == 5
-    assert r["minimo"] == Decimal("20000") and r["maximo"] == Decimal("80000")
+    assert r["minimo"] == Decimal(20000) and r["maximo"] == Decimal(80000)
     # PERCENTILE do Excel em 20, 40, 60 e 80 mil: 35, 50 e 65 mil
     assert (r["p25"], r["mediana"], r["p75"]) == (Decimal("35000.00"), Decimal("50000.00"), Decimal("65000.00"))
     assert mod.resumo(linhas, "whatsapp", poder=None)["n"] == 5
@@ -366,7 +366,7 @@ def test_resumo_um_ponto_por_fornecedor_e_quartil_inclusivo():
 
 def test_resumo_de_um_ponto_e_de_nenhum():
     um = mod.resumo([linha_resumo(12345, "A", "2026-01-01")], "whatsapp")
-    assert um["p25"] == um["mediana"] == um["p75"] == Decimal("12345")
+    assert um["p25"] == um["mediana"] == um["p75"] == Decimal(12345)
     assert mod.resumo([], "voz") == {"sistema": "voz", "nome": "Voz (recepcionista por telefone)", "poder": "L",
                                      "n": 0, "contratos_lidos": 0, "pontos": []}
 

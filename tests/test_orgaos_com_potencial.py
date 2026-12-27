@@ -27,8 +27,17 @@ from contato import publicacao, situacao
 from contato.lambdas import EventoInvalido, banco
 from contato.publicacao import PedidoInvalido
 from tests.test_duvidas_da_classificacao import ID_DA_PLANILHA, PEM_DE_TESTE
-from tests.test_situacao import (AGORA, PARES, cnpj, com_a_lista, con, consultar,  # noqa: F401 - fixtures
-                                 gravar_lido, ler_o_periodo, pub)
+from tests.test_situacao import (  # noqa: F401 - fixtures
+    AGORA,
+    PARES,
+    cnpj,
+    com_a_lista,
+    con,
+    consultar,
+    gravar_lido,
+    ler_o_periodo,
+    pub,
+)
 
 RAIZ = Path(__file__).resolve().parents[1]
 NOMES = {"ouvidoria": "Ouvidoria, e-SIC e pesquisa", "atendimento": "Atendimento ao cidadão"}

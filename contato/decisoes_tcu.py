@@ -106,8 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         leituras = {x["key"]: x for x in (json.loads(l) for l in f if l.strip())}
     linhas, sem = monta_linhas(itens, leituras)
     with open(a.saida, "w", encoding="utf-8") as f:
-        for x in linhas:
-            f.write(json.dumps(x, ensure_ascii=False) + "\n")
+        f.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in linhas)
     print(f"{len(itens)} itens lidos, {len(linhas)} linhas, {len(sem)} sem leitura", file=sys.stderr)
     return 0
 

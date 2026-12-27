@@ -9,7 +9,7 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
-import caminho_do_leitor as caminho  # noqa: E402
+import caminho_do_leitor as caminho
 
 COMMIT = "1eea6b2" + "0" * 33
 

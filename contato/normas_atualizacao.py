@@ -82,11 +82,11 @@ _MESES = "janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|
 _NUM = r"\d{1,3}(?:\.\d{3})+|\d+"
 _DATA = (r"(?:\s*/\s*(?P<ano1>\d{4})|[,.]?\s+de\s+(?:\d{1,2}\s*[º°o]?\s+(?:de\s+)?(?:" + _MESES + r")\s+(?:de\s+)?)?(?P<ano2>\d{4}))")
 _REF = re.compile(r"\b(?P<tipo>Decreto-Lei|Decretos?|Dec\.|Leis?\s+Complementar(?:es)?|Leis?)\s+(?:(?P<esfera>Municipal|Federal|Estadual)\s+)?"
-                  r"(?:n[º°o]s?\.?\s*)?(?P<numero>" + _NUM + r")(?!\d)" + _DATA + r"?", re.I)
-_CONTINUA = re.compile(r"\s*(?:,\s*e|,|\s+e)\s+(?:n[º°o]s?\.?\s*)(?P<numero>" + _NUM + r")(?!\d)" + _DATA + r"?", re.I)
-_ALTERA_OU_REVOGA = re.compile(r"\b(altera|alteração|alteracao|revoga|acrescenta|acresce|dá nova redação|da nova redacao)", re.I)
-_RELACAO = re.compile(r"^\s*(alterad[oa]|revogad[oa])\s+pel[oa]\b", re.I)
-_TITULO = re.compile(r"^\s*(DECRETO|LEI COMPLEMENTAR|LEI)\s+N[º°O.]*\s*(" + _NUM + r")\b.*?\b(\d{4})\s*$", re.I)
+                  r"(?:n[º°o]s?\.?\s*)?(?P<numero>" + _NUM + r")(?!\d)" + _DATA + r"?", re.IGNORECASE)
+_CONTINUA = re.compile(r"\s*(?:,\s*e|,|\s+e)\s+(?:n[º°o]s?\.?\s*)(?P<numero>" + _NUM + r")(?!\d)" + _DATA + r"?", re.IGNORECASE)
+_ALTERA_OU_REVOGA = re.compile(r"\b(altera|alteração|alteracao|revoga|acrescenta|acresce|dá nova redação|da nova redacao)", re.IGNORECASE)
+_RELACAO = re.compile(r"^\s*(alterad[oa]|revogad[oa])\s+pel[oa]\b", re.IGNORECASE)
+_TITULO = re.compile(r"^\s*(DECRETO|LEI COMPLEMENTAR|LEI)\s+N[º°O.]*\s*(" + _NUM + r")\b.*?\b(\d{4})\s*$", re.IGNORECASE)
 
 
 class Bloqueio(Exception):
@@ -183,8 +183,8 @@ def _sem_tags(trecho: str) -> str:
 def le_lista(pagina_html: str) -> list[dict]:
     """Uma linha por norma da lista pública: tipo, número, ano, ementa e o id da página."""
     saida = []
-    for linha in re.findall(r"<tr[^>]*>(.*?)</tr>", pagina_html, flags=re.S):
-        celulas = [_sem_tags(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", linha, flags=re.S)]
+    for linha in re.findall(r"<tr[^>]*>(.*?)</tr>", pagina_html, flags=re.DOTALL):
+        celulas = [_sem_tags(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", linha, flags=re.DOTALL)]
         ident = re.search(r"/legislacao/view/(\d+)", linha)
         if len(celulas) < 4 or not ident or not re.fullmatch(r"\d+", celulas[1] or "") or not re.fullmatch(r"\d{4}", celulas[2] or ""):
             continue
@@ -241,7 +241,7 @@ def md_da_norma(dados: dict, tipo: str, ano: int, hoje: str) -> str:
     """A página da norma no formato dos arquivos de decretos_contagem/, que o contato/normas_corte.py corta depois de "Integra:"."""
     data = dados.get("data", "")
     dmy = f"{data[8:10]}/{data[5:7]}/{data[:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", data) else data
-    obs = [" ".join(linhas_do_html(p)) for p in re.findall(r"<p[^>]*>(.*?)</p>", dados["observacao_html"], flags=re.S)]
+    obs = [" ".join(linhas_do_html(p)) for p in re.findall(r"<p[^>]*>(.*?)</p>", dados["observacao_html"], flags=re.DOTALL)]
     obs = [x for x in obs if x] or linhas_do_html(dados["observacao_html"])
     partes = [f"# {tipo.capitalize()} {dados['numero']}/{ano}", "", f"Link: {NORMA.format(id=dados['id'])}",
               f"Baixado em {hoje} (consulta pública, sem login, pela varredura dos decretos)",
@@ -295,7 +295,7 @@ def normas_que_a_ementa_altera(ementa: str) -> list[dict]:
 def relacoes_da_observacao(observacao_html: str) -> list[dict]:
     """Cada parágrafo "Alterado pelo" ou "Revogado pelo" das Observações, com a norma citada e o id do link."""
     saida = []
-    for p in re.findall(r"<p[^>]*>(.*?)</p>", observacao_html or "", flags=re.S) or [observacao_html or ""]:
+    for p in re.findall(r"<p[^>]*>(.*?)</p>", observacao_html or "", flags=re.DOTALL) or [observacao_html or ""]:
         texto = " ".join(linhas_do_html(p))
         m = _RELACAO.match(texto)
         if not m:
@@ -347,7 +347,7 @@ def esta_na_base(ref: dict, base: dict) -> bool:
 def _partes_do_md(md: str) -> dict[str, str]:
     i_obs, i_em, i_int = md.find("Observações:"), md.find("\nEmenta:"), md.find("\nIntegra:")
     integra = md[i_int + 9:] if i_int >= 0 else ""
-    fim = re.search(r"^Voltar\s*$", integra, flags=re.M)
+    fim = re.search(r"^Voltar\s*$", integra, flags=re.MULTILINE)
     return {"observacoes": md[i_obs + 12:i_em] if 0 <= i_obs < i_em else "", "ementa": md[i_em + 8:i_int] if 0 <= i_em < i_int else "",
             "integra": integra[:fim.start()] if fim else integra}
 
@@ -620,7 +620,7 @@ def varrer(raiz: str | Path, cliente: Cliente, *, hoje: str, gravar: bool = True
             if caminho.suffix != ".md":
                 continue
             antigo = caminho.read_text(encoding="utf-8")
-            link = re.search(r"^Link:\s*\S*/legislacao/view/(\d+)", antigo, flags=re.M)
+            link = re.search(r"^Link:\s*\S*/legislacao/view/(\d+)", antigo, flags=re.MULTILINE)
             if not link:
                 rel["sem_link"].append(caminho.name)
                 continue

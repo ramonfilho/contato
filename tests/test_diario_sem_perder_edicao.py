@@ -64,7 +64,7 @@ def noites(tmp_path, monkeypatch):
         monkeypatch.setattr(da, "para_gravar", lambda novas: novas)
         monkeypatch.setattr(da, "baixa_csv_se_mudou", lambda estado, abre=None: (None, estado))
         monkeypatch.setattr(an, "classifica_e_grava", lambda pedir, novas, *a, **k: guardadas.extend(novas) or ({}, {"novas": len(novas)}, []))
-        pedir = lambda op, argumentos: {"decisoes": list(guardadas)} if op == "decisoes.chaves" else marcas(op, argumentos)  # noqa: E731
+        pedir = lambda op, argumentos: {"decisoes": list(guardadas)} if op == "decisoes.chaves" else marcas(op, argumentos)
         for n in range(quantas):
             diario.hoje = COMECO + dt.timedelta(days=n)
             # cada noite começa uns segundos antes da véspera, e o descanso de 7 dias acaba na oitava noite

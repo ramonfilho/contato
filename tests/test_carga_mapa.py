@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import armazem as arm  # noqa: E402
-from carga_mapa import evento, fontes, laco, pncp  # noqa: E402
+from carga_mapa import armazem as arm
+from carga_mapa import evento, fontes, laco, pncp
 
 PASTA = Path(__file__).resolve().parent.parent / "carga_mapa"
 AGORA = datetime(2026, 11, 13, 12, 30, 0)

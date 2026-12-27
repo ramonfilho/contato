@@ -8,7 +8,7 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
-import publica  # noqa: E402
+import publica
 
 FILA = "bash /Users/alguem/dados/roda_lote_fila.sh 17 18 400 decimo-oitavo-lote"
 

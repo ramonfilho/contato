@@ -31,7 +31,7 @@ CENTAVO = Decimal("0.01")
 
 # Ramon, 13/11/2026: "Cada sistema tem que deixar, no mínimo do mínimo 2 mil reais de lucro no caixa da empresa (já
 # descontado tudo)." O piso nunca usa menos do que isso, nem quando a célula da planilha estiver menor.
-LUCRO_MINIMO_MES = Decimal("2000")
+LUCRO_MINIMO_MES = Decimal(2000)
 
 SISTEMAS = ("whatsapp", "voz", "ouvidoria", "ata", "redacao", "assistente")
 NOMES = {
@@ -75,7 +75,7 @@ def centavos_para_cima(valor: Decimal) -> Decimal:
 def _decimal(texto) -> Decimal:
     try:
         return Decimal(str(texto))
-    except Exception as erro:  # noqa: BLE001 - qualquer texto que não é número vira o mesmo erro
+    except Exception as erro:
         raise PlanilhaInvalida(f"valor que não é número: {texto!r}") from erro
 
 

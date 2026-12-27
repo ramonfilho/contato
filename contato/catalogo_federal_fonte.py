@@ -42,10 +42,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Iterable, Iterator
-from typing import IO, Callable
+from typing import IO
 
 URL_BASE = "https://repositorio.dados.gov.br/seges/comprasgov/catalogo_cnbs/"
 URL_MATERIAIS = URL_BASE + "catmat.csv"
@@ -401,7 +401,7 @@ def baixar(url: str, destino: str | Path, tipo: str, abrir_url: Callable = urlli
             if len({e for e in (etag_antes, etag, etag_depois) if e}) > 1:
                 raise DownloadIncompleto(f"{url}: a fonte trocou o arquivo durante o download ({etag_antes} / {etag} / {etag_depois})")
             os.replace(parte, destino)
-            avisos = [a for a in (aviso_de_atraso(modificado, agora or dt.datetime.now(dt.timezone.utc)),) if a]
+            avisos = [a for a in (aviso_de_atraso(modificado, agora or dt.datetime.now(dt.UTC)),) if a]
             return Baixa(tipo, str(destino), resultado, modificado, etag, avisos)
         except FaixasIndisponiveis:
             parte.unlink(missing_ok=True)

@@ -22,8 +22,8 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import secrets
-from decimal import Decimal, InvalidOperation
 from collections.abc import Callable
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import psycopg

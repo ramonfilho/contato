@@ -33,7 +33,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-PALAVRAS_COMUNS = frozenset("de da do e a o que para em os as dos das com por uma um na no ao à ser se".split())
+PALAVRAS_COMUNS = frozenset(["de", "da", "do", "e", "a", "o", "que", "para", "em", "os", "as", "dos", "das", "com", "por", "uma", "um", "na", "no", "ao", "à", "ser", "se"])
 LIXO_MAXIMO = 0.3               # acima disso a página ou o texto é lixo (o texto de fonte Type 3 dá 0,5 a 0,6)
 GIROS = (180, 90, 270)          # as rotações tentadas depois de 0 grau
 LEGIBILIDADE_MINIMA = 0.15      # abaixo disso o texto novo não entra no lugar de um texto que existe

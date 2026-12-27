@@ -334,7 +334,7 @@ class Aba:
                            capture_output=True, text=True, encoding="utf-8", timeout=limite)
         if p.returncode != 0:
             raise AbaMorta("osascript falhou: " + p.stderr.strip()[:300])
-        saida = p.stdout[:-1] if p.stdout.endswith("\n") else p.stdout
+        saida = p.stdout.removesuffix("\n")
         cabeca, _, resto = saida.partition("|")
         self.ultimo_min = cabeca
         if cabeca == "min=false" and modo != "minimiza":  # a janela saiu do Dock e não voltou: um minimize de reserva

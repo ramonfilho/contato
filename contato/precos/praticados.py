@@ -320,7 +320,7 @@ def porte_do_fornecedor(compra: str | None, fornecedor_ni: str | None, pede: Ped
         return {"porte_erro": str(falha)}
     if not isinstance(itens, list):
         return {"porte_erro": erro or "a compra não tem itens"}
-    estimado = homologado = Decimal("0")
+    estimado = homologado = Decimal(0)
     porte, beneficio, desempate = None, False, False
     for item in [i for i in itens if i.get("temResultado")][:max_itens]:
         resultados, _ = pede(url_resultados(compra, item.get("numeroItem")))
@@ -330,8 +330,8 @@ def porte_do_fornecedor(compra: str | None, fornecedor_ni: str | None, pede: Ped
             porte = resultado.get("porteFornecedorNome") or porte
             beneficio = beneficio or bool(resultado.get("aplicacaoBeneficioMeEpp"))
             desempate = desempate or bool(resultado.get("aplicacaoCriterioDesempate"))
-            estimado += _numero(item.get("valorTotal")) or Decimal("0")
-            homologado += _numero(resultado.get("valorTotalHomologado")) or Decimal("0")
+            estimado += _numero(item.get("valorTotal")) or Decimal(0)
+            homologado += _numero(resultado.get("valorTotalHomologado")) or Decimal(0)
     saida = {"porte_fornecedor": porte, "beneficio_me_epp": beneficio, "desempate": desempate,
              "valor_estimado_itens": str(estimado) if estimado else None,
              "valor_homologado_itens": str(homologado) if homologado else None}

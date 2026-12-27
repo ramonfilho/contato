@@ -81,8 +81,8 @@ from __future__ import annotations
 
 import functools
 import math
-import time
 import re
+import time
 import unicodedata
 import zlib
 from collections import Counter
@@ -90,10 +90,19 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from contato import acesso_do_piloto, db, vetor_de_sentido
-from contato.compras_na_memoria import ESFERA_DE_CONTAGEM as ESFERA_DE_CONTAGEM, ComprasNaMemoria, palavra_que_conta as _palavra_que_conta
+from contato.compras_na_memoria import ESFERA_DE_CONTAGEM as ESFERA_DE_CONTAGEM
+from contato.compras_na_memoria import ComprasNaMemoria
+from contato.compras_na_memoria import palavra_que_conta as _palavra_que_conta
 from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
-from contato.partes_do_documento_da_compra import CONTRATO, EDITAL, ESTUDO_TECNICO, SEGURA, TERMO_DE_REFERENCIA, paginas_do_texto
+from contato.partes_do_documento_da_compra import (
+    CONTRATO,
+    EDITAL,
+    ESTUDO_TECNICO,
+    SEGURA,
+    TERMO_DE_REFERENCIA,
+    paginas_do_texto,
+)
 
 TIPOS_DA_REDACAO = (ESTUDO_TECNICO, TERMO_DE_REFERENCIA, EDITAL, CONTRATO)   # passo 3, passo 5 e passo 8 do fluxo da compra, e o contrato de órgão federal (só vem da busca fora)
 # Calibrado em 19/12/2026 com as 33 compras reais rotuladas antes (20 com parecida em Contagem, 13 sem), cada uma no texto do portal e
@@ -695,7 +704,7 @@ def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: 
     fora_de_outra = _fora_dos_trechos(con, conferidos_de_outra, trechos_de_outra)
     sentidos = [c["sentido"] for c in de_contagem if c["sentido"] is not None]
     fim = time.perf_counter()
-    ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
+    ms = lambda a, b: round((b - a) * 1000, 1)
     return {
         "tipo": tipo, "objeto": objeto,
         "sinal": {"contagem_tem_compra_parecida": bool(parecidas),

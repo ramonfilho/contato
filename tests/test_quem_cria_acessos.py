@@ -112,7 +112,7 @@ def test_quem_foi_bloqueado_para_na_hora_em_toda_operacao(con):
 
 
 def test_cada_um_ve_so_os_usuarios_de_que_cuida(con):
-    lista = lambda quem: {u["nome"]: u["muda"] for u in compras_banco.executar(con, "acesso.usuarios", {"usuario_id": _id(con, quem)})["usuarios"]}  # noqa: E731
+    lista = lambda quem: {u["nome"]: u["muda"] for u in compras_banco.executar(con, "acesso.usuarios", {"usuario_id": _id(con, quem)})["usuarios"]}
     assert lista("ana") == {"ana": False, "bia": False, "comum": True, "colega": True}
     assert lista("central") == {n: p[0] == "secretaria" for n, p in PESSOAS.items()}
 
@@ -161,7 +161,7 @@ def _pede(fonte, cookie, metodo="GET", corpo="", consulta="", rota="/usuarios"):
 def test_a_tela_mostra_a_cada_um_so_o_que_ele_pode_e_fecha_a_sessao_de_quem_perdeu_o_acesso(con):
     fonte = tela.fonte_direta(con)
     sessao = {n: tela.abrir_sessao(SEGREDO, _id(con, n)) for n in PESSOAS}
-    token = lambda n: tela.token_do_formulario(SEGREDO, sessao[n])  # noqa: E731
+    token = lambda n: tela.token_do_formulario(SEGREDO, sessao[n])
     central, ana = _pede(fonte, sessao["central"])["body"], _pede(fonte, sessao["ana"])["body"]
     assert "Secretaria, e cria os acessos dela" in central and "Deixar criar os acessos da secretaria" in central and "Tirar o poder de criar acessos" in central
     assert 'name="papel"' not in ana and "poder de criar" not in ana and "educacao@teste.invalid" not in ana and ana.count("Bloquear o acesso") == 2

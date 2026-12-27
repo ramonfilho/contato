@@ -50,7 +50,7 @@ def test_ouvidoria_na_dispensa_nao_tem_espaco_para_lance():
 
 def test_ouvidoria_fora_da_dispensa():
     r = mod.calcula("ouvidoria", "outros")
-    assert r["proposta_inicial"] == Decimal("117888.96") and r["valor_final_minimo"] == Decimal("69000")
+    assert r["proposta_inicial"] == Decimal("117888.96") and r["valor_final_minimo"] == Decimal(69000)
 
 
 def test_voz_na_dispensa_vende_um_posto_so():
@@ -88,10 +88,10 @@ def test_piso_acima_do_teto():
 
 
 def test_minimo_acima_do_estimado_do_orgao():
-    r = mod.calcula("assistente", "dispensa", valor_estimado=Decimal("45000"))
+    r = mod.calcula("assistente", "dispensa", valor_estimado=Decimal(45000))
     assert marcas(r) == ["minimo_acima_do_estimado"]
     assert "art. 59, III" in r["marcas"][0]["texto"]
-    assert marcas(mod.calcula("assistente", "dispensa", valor_estimado=Decimal("60000"))) == []
+    assert marcas(mod.calcula("assistente", "dispensa", valor_estimado=Decimal(60000))) == []
 
 
 def test_minimo_abaixo_do_primeiro_quartil_do_praticado():
@@ -122,8 +122,8 @@ def test_entrada_invalida():
 
 
 def test_proximo_lance():
-    assert mod.proximo_lance(Decimal("50000"), Decimal("36471.80")) == Decimal("49999.99")
-    assert mod.proximo_lance(Decimal("50000"), Decimal("36471.80"), Decimal("100")) == Decimal("49900.00")
+    assert mod.proximo_lance(Decimal(50000), Decimal("36471.80")) == Decimal("49999.99")
+    assert mod.proximo_lance(Decimal(50000), Decimal("36471.80"), Decimal(100)) == Decimal("49900.00")
     assert mod.proximo_lance(Decimal("36471.80"), Decimal("36471.80")) is None
     assert mod.proximo_lance(Decimal("36471.81"), Decimal("36471.80")) == Decimal("36471.80")
 

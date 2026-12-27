@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import recusa_do_portal as regra  # noqa: E402
-from contato import db  # noqa: E402
+from carga_mapa import recusa_do_portal as regra
+from contato import db
 
 DIA_1 = "2026-12-25T08:45:10-03:00"
 MOTIVO = "HTTP 403 ao pedir a compra"

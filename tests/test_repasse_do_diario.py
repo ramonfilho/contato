@@ -25,7 +25,15 @@ from contato import atualizacao_da_noite as an
 from contato import decisoes_atualizacao as da
 from contato import decisoes_doc_tce_mg as doc
 from contato import repasse_do_diario as rd
-from tests.test_atualizacao_da_noite import AMBIENTE, BALDE, HOJE, Banco, CsvFalso, S3Falso, semente  # noqa: F401 - semente é a fixture
+from tests.test_atualizacao_da_noite import (  # noqa: F401 - semente é a fixture
+    AMBIENTE,
+    BALDE,
+    HOJE,
+    Banco,
+    CsvFalso,
+    S3Falso,
+    semente,
+)
 from tests.test_decisoes_atualizacao import AMOSTRA
 from tests.test_normas_atualizacao import cliente as cliente_dos_decretos
 from tests.test_normas_atualizacao import paginas_do_portal
@@ -396,7 +404,7 @@ def test_a_noite_em_que_a_funcao_caiu_avisa_e_o_tcu_segue(semente, monkeypatch):
 # ---------- o Terraform ----------
 
 def test_a_funcao_nasce_em_sao_paulo_sem_permissao_relogio_endereco_nem_log():
-    assert re.findall(r'^resource "(\w+)"', FUNCAO_TF, flags=re.M) == ["aws_iam_role", "aws_lambda_function"]
+    assert re.findall(r'^resource "(\w+)"', FUNCAO_TF, flags=re.MULTILINE) == ["aws_iam_role", "aws_lambda_function"]
     assert 'regiao_sao_paulo     = "sa-east-1"' in FUNCAO_TF and "region        = local.regiao_sao_paulo" in FUNCAO_TF
     assert 'handler       = "contato.repasse_do_diario.handler"' in FUNCAO_TF and "memory_size   = 256" in FUNCAO_TF
     assert "permissions_boundary = local.teto_dos_servicos" in FUNCAO_TF

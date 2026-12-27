@@ -120,7 +120,7 @@ class FonteNoS3:
         caminho = "/" + urllib.parse.quote(f"{self.pasta}/{nome}")
         extras = {"x-amz-content-sha256": hashlib.sha256(b"").hexdigest(), **({"range": faixa} if faixa else {})}
         cab = nuvem._assinar(self.env["AWS_ACCESS_KEY_ID"], self.env["AWS_SECRET_ACCESS_KEY"], self.env.get("AWS_SESSION_TOKEN"), self.regiao,
-                             self.host, caminho, b"", dt.datetime.now(dt.timezone.utc), extras, servico="s3", metodo="GET")
+                             self.host, caminho, b"", dt.datetime.now(dt.UTC), extras, servico="s3", metodo="GET")
         con = getattr(self._minha, "con", None)
         if con is None:
             con = self._minha.con = self._abrir(self.host)
@@ -179,7 +179,7 @@ def ficha_em_bytes(listas: list[tuple[str, np.ndarray]], blocos: int) -> bytes:
 
 class Lista:
     """Uma lista de publicações de uma ficha. Só os blocos pedidos viram números."""
-    __slots__ = ("dados", "ini", "n", "blocos", "acumulado")
+    __slots__ = ("acumulado", "blocos", "dados", "ini", "n")
 
     def __init__(self, dados: bytes, ini: int, n: int, blocos: int) -> None:
         self.dados, self.ini, self.n, self.blocos, self.acumulado = dados, ini, n, blocos, None
@@ -471,7 +471,7 @@ def buscar(ix: Indice, *, objeto: Any, limite: Any = busca.LIMITE_PADRAO_POR_GRU
         por_grupo = {g: [(a, textos[a[1]]) for a in todas[:limite]] for g, todas in do_grupo.items()}
     compras = [busca.linha_da_resposta(texto_, busca.GRUPOS[g - 1], a[0], a[3]) for g, pares in por_grupo.items() for a, texto_ in pares]
     fim = time.perf_counter()
-    ms = lambda a, b: round((b - a) * 1000, 1)  # noqa: E731
+    ms = lambda a, b: round((b - a) * 1000, 1)
     return {"objeto": q.objeto, "limiar": leitura.LIMIAR_DE_COMPRA_PARECIDA, "primeiro_ano": primeiro_ano, "compras": compras,
             "palavras_do_pedido": {p: round(q.peso[p], leitura.CASAS) for p in sorted(q.palavras, key=lambda p: -q.peso[p])},
             "linhas_na_tabela": ix.linhas, "candidatas_lidas": lidas, "candidatas_cortadas": cortada, "indice_de": ix.ponteiro["lido_em"],
@@ -516,7 +516,7 @@ def buscar_por_nomes(ix: Indice, textos: list[str], *, limite: int, registro: st
         do_grupo[len(busca.GRUPOS)].clear()
     lidos: dict[int, dict[str, Any]] = {}
     por_grupo = _so_as_que_apontam_a_compra(ix, do_grupo, limite, [a[1] for a in [*as_proprias, *as_comuns]], lidos)
-    linha = lambda a: busca.linha_da_resposta(lidos[a[1]], busca.GRUPOS[a[2] - 1], a[0], a[3])  # noqa: E731
+    linha = lambda a: busca.linha_da_resposta(lidos[a[1]], busca.GRUPOS[a[2] - 1], a[0], a[3])
     ja = {a[1] for pares in por_grupo.values() for a, _ in pares}
     return {"compras": [linha(a) for pares in por_grupo.values() for a, _ in pares],
             **{nome: [linha(a) for a in quais if a[1] not in ja and _aponta_a_compra(lidos[a[1]])] for nome, quais in (("proprias", as_proprias), ("comuns", as_comuns))}}

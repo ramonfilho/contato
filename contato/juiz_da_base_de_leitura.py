@@ -44,8 +44,6 @@ from typing import Any
 from contato.mesmas_palavras import ACENTOS, chave_da_resposta, para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, texto_sem_cpf
 
-
-
 MODELO = "claude-haiku-5-5"
 HOST = "api.anthropic.com"
 URL = f"https://{HOST}/v1/messages"

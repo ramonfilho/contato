@@ -11,7 +11,11 @@ import pytest
 from contato import acesso_do_piloto as acesso
 from contato import db
 from contato.lambdas import compras_banco, compras_migracao
-from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401 - piloto é a fixture do banco com o usuário restrito
+from tests.test_compras_piloto import (  # noqa: F401 - piloto é a fixture do banco com o usuário restrito
+    _ao_app,
+    _url_do_app,
+    piloto,
+)
 from tests.test_processo_da_compra import AGORA, gravar_compra
 
 SENHA = "senha-de-teste-123"
@@ -232,9 +236,8 @@ def test_a_escrita_em_nome_de_um_usuario_nao_deixa_o_papel_nem_as_variaveis_para
         with acesso.acao_do_usuario(app, duas.central) as a:
             assert dict(a.execute(dentro_e_fora).fetchone()) == {"u": acesso.PAPEL_DE_LEITURA, "papel": "central", "quem": str(duas.central)}
         assert dict(app.execute(dentro_e_fora).fetchone()) == antes
-        with pytest.raises(ZeroDivisionError):
-            with acesso.acao_do_usuario(app, duas.central):
-                1 / 0  # noqa: B018
+        with pytest.raises(ZeroDivisionError), acesso.acao_do_usuario(app, duas.central):
+            1 / 0  # noqa: B018
         assert dict(app.execute(dentro_e_fora).fetchone()) == antes and not app.in_transaction
     finally:
         app.close()

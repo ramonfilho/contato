@@ -13,8 +13,16 @@ import time
 
 import pytest
 
-from tests.test_publica import (ANTES, DEPOIS, HORA0, RAIZ, Mundo, Resposta,  # noqa: F401
-                                _vez_da_contagem_do_teste, publica)
+from tests.test_publica import (  # noqa: F401
+    ANTES,
+    DEPOIS,
+    HORA0,
+    RAIZ,
+    Mundo,
+    Resposta,
+    _vez_da_contagem_do_teste,
+    publica,
+)
 
 
 def linhas(*execucoes):

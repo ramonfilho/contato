@@ -193,7 +193,7 @@ def resolver(con: db.Conexao, respostas: Any, *, agora: str | None = None) -> di
     # A conferência da gravação roda aqui em todas as respostas, antes de olhar a tabela, para a resposta fora da regra
     # recusar o pedido mesmo quando o par dela não está na tabela.
     for item in itens:
-        classificacao_do_contrato._conferida(item)  # noqa: SLF001 - a mesma regra da operação classificacoes.gravar
+        classificacao_do_contrato._conferida(item)
     anteriores = [dict(linha) for linha in con.execute(_ANTERIORES, {
         "fontes": [chave[0] for chave in chaves], "chaves": [chave[1] for chave in chaves],
         "produtos": [chave[2] for chave in chaves], "termos": [chave[3] for chave in chaves]})]

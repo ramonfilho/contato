@@ -234,7 +234,7 @@ def test_o_nome_com_cpf_e_comparado_ja_limpo_e_a_secretaria_so_ve_o_dela(con):
     _linhas(con, 1, 9)
     _contrato(con, 90, "Aula de canto", SAUDE, f"MARIA DO CARMO CANTORA {_cpf('11144477735')}", cnpj="11144477735")
     _contrato(con, 91, "Aula de dança", EDUCACAO, f"JOAO VIOLINO {_cpf('22255588846')}", cnpj="22255588846")
-    achados = lambda termo, email: [i["fornecedor"] for i in next(g for g in _buscar(con, termo, email)["grupos"] if g["tipo"] == "contrato")["itens"]]  # noqa: E731
+    achados = lambda termo, email: [i["fornecedor"] for i in next(g for g in _buscar(con, termo, email)["grupos"] if g["tipo"] == "contrato")["itens"]]
     assert achados("carmo cantora", "central@teste.invalid") == ["MARIA DO CARMO CANTORA"]
     assert achados("violinos", "central@teste.invalid") == ["JOAO VIOLINO"] and achados("violinos", "saude@teste.invalid") == []
     _contrato(con, 92, "Conserto de cadeiras", SAUDE, f"OFICINA DO BAIRRO {_cpf('33366699957')}")     # o número está só no nome

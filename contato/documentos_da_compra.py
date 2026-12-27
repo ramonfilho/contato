@@ -56,11 +56,19 @@ from contato import fila_da_leitura_de_imagem as fila
 from contato import qualidade_do_texto as qualidade
 from contato.codigo_html_no_texto import sem_codigo_html
 from contato.cpf_no_texto import sem_cpf
-from contato.partes_do_documento_da_compra import paginas_do_texto
 from contato.numeros_em_duvida import ForaDoFormato, conferir_o_formato
-from contato.referencia_ao_plano import (CITOU, ESCANEADO, FALHOU, FORMATO_NAO_LIDO, GRANDE_DEMAIS, NAO_CITOU,
-                                         SITUACOES_DO_ARQUIVO, pagina_tem_texto)
+from contato.partes_do_documento_da_compra import paginas_do_texto
 from contato.porta_do_cpf import corta_sem_cpf
+from contato.referencia_ao_plano import (
+    CITOU,
+    ESCANEADO,
+    FALHOU,
+    FORMATO_NAO_LIDO,
+    GRANDE_DEMAIS,
+    NAO_CITOU,
+    SITUACOES_DO_ARQUIVO,
+    pagina_tem_texto,
+)
 
 LIMITE_DE_PENDENTES = 500
 LIMITE_DAS_CITACOES = 100

@@ -111,7 +111,7 @@ def test_rodada_que_cai_no_meio_guarda_os_tokens_do_modelo_em_runs(pasta_dados, 
 def test_site_que_bloqueia_fica_marcado_e_a_rodada_seguinte_nao_tenta(pasta_dados, novo_banco_url, capsys):
     banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     argv = ["--instancia", "venda", "--banco", str(banco), "--max-orgaos", "1", "--sem-modelo", "--trabalhadores", "1"]
-    bloqueado = lambda rede, cidade: pp.Leitura(cidade=cidade, estado="bloqueado", motivo="403", padrao=1)  # noqa: E731
+    bloqueado = lambda rede, cidade: pp.Leitura(cidade=cidade, estado="bloqueado", motivo="403", padrao=1)
     assert carga_portal_prefeitura.main(argv, leitor=bloqueado) == 0
     assert '"bloqueados": {"403": 1}' in capsys.readouterr().out
     con = db.conectar("venda", banco)

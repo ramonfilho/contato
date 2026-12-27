@@ -33,7 +33,16 @@ from pathlib import Path
 
 from psycopg import sql
 
-from contato import acesso_do_piloto, config, db, exigencias_da_compra, modelo_de_documento, regra_no_texto_completado, resumo_e_artigo_das_decisoes, rotulos_das_decisoes
+from contato import (
+    acesso_do_piloto,
+    config,
+    db,
+    exigencias_da_compra,
+    modelo_de_documento,
+    regra_no_texto_completado,
+    resumo_e_artigo_das_decisoes,
+    rotulos_das_decisoes,
+)
 from contato.conexao_da_funcao import OCIOSA_NO_BANCO_S
 from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, operacao
 from contato.porta_do_cpf import para_o_log

@@ -445,7 +445,7 @@ def test_a_rotina_de_fora_da_rede_le_da_captacao_e_manda_gravar_na_funcao_do_pil
 
 def test_so_a_copia_gravada_e_conferida_muda_a_data_da_ultima_copia_boa(captacao, piloto, monkeypatch):
     contrato(captacao, A, "1")
-    rodar = lambda ao_piloto: compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))  # noqa: E731
+    rodar = lambda ao_piloto: compras_contratos.rotina("compras", pedir=pedir_de(captacao), pedir_ao_piloto=ao_piloto, par=(A, B))
     normal = ao_piloto_de(piloto)
     assert compras_contratos.ultima_copia(piloto) is None
     monkeypatch.setattr(db, "agora_iso", lambda *a, **k: "2026-12-21T23:52:00-03:00")

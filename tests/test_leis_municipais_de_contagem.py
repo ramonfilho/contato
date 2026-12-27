@@ -15,9 +15,8 @@ from collections import Counter
 import pytest
 
 from contato import atualizacao_da_noite as an
-from contato import db
+from contato import db, normas_corte
 from contato import normas_atualizacao as na
-from contato import normas_corte
 from contato import normas_por_artigo as npa
 from contato.lambdas import compras_banco
 from tests.test_atualizacao_da_noite import AMBIENTE, HOJE, Banco, CsvFalso, S3Falso, diario, semente  # noqa: F401

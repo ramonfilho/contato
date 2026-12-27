@@ -8,9 +8,8 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db, processo_da_compra
+from contato import db, processo_da_compra, tela_visual
 from contato import tela_do_piloto as tela
-from contato import tela_visual
 from contato.lambdas import compras_banco
 
 BASE = "/prefeituras/compras"

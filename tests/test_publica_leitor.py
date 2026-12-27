@@ -5,8 +5,16 @@ import json
 
 import pytest
 
-from tests.test_publica import (RELOGIO_DO_LEITOR, T0, Mundo, Resposta,  # noqa: F401
-                                _vez_da_contagem_do_teste, eventos, publica, rodada_do_leitor)
+from tests.test_publica import (  # noqa: F401
+    RELOGIO_DO_LEITOR,
+    T0,
+    Mundo,
+    Resposta,
+    _vez_da_contagem_do_teste,
+    eventos,
+    publica,
+    rodada_do_leitor,
+)
 
 DE_VERDADE = getattr(publica, "motivo_para_nao_chamar", None)
 CHAMADA = "rodada-que-o-programa-chamou"

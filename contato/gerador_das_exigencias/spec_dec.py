@@ -1,4 +1,5 @@
-from contato.gerador_das_exigencias.spec_lei import ETP, TR, PP, ED, CT
+from contato.gerador_das_exigencias.spec_lei import CT, ED, ETP, PP, TR
+
 D = []
 def novo(numero, ano):
     def x(art, disp, doc, frase, quando="sempre", cond=None, conf="texto", cmd=None, compl=None):

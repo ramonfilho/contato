@@ -9,7 +9,8 @@ import pytest
 
 from contato import entrega_do_edital_de_fora as de_fora
 from contato import juiz_da_base_de_leitura as juiz
-from contato import nuvem, tela_do_piloto as tela, toque
+from contato import nuvem, toque
+from contato import tela_do_piloto as tela
 from contato.lambdas import banco as captacao
 from contato.lambdas import compras_banco as banco
 

@@ -217,9 +217,7 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
             if atual is None and n == 1 and not suf:
                 novo = True
             elif atual is not None:
-                if suf and n == ultimo and (sufixo is None or suf > sufixo):
-                    novo = True
-                elif not suf and n == ultimo + 1:
+                if suf and n == ultimo and (sufixo is None or suf > sufixo) or not suf and n == ultimo + 1:
                     novo = True
                 elif tolerante and not suf and ultimo < n <= ultimo + SALTO_MAXIMO:
                     novo = True
@@ -263,9 +261,9 @@ def cortar(linhas: list[str], tolerante: bool = False) -> tuple[list[dict], list
 def situacao(registro: dict, da_norma: str | None) -> str | None:
     """vetado e revogado pelo caput do artigo, e senão a situação que a página da norma dá a todos os artigos."""
     resto = _ART.sub("", registro["linhas"][0], count=1).strip(" .")
-    if (re.fullmatch(r"\(?vetado\)?\.?", resto, re.I) or resto.lower().startswith("(vetado")) and len(registro["linhas"]) == 1:
+    if (re.fullmatch(r"\(?vetado\)?\.?", resto, re.IGNORECASE) or resto.lower().startswith("(vetado")) and len(registro["linhas"]) == 1:
         return "vetado"   # só o caput vetado não veta o artigo: o art. 21 da Lei 13.303 tem o parágrafo único em vigor
-    if (_GRUPO_REVOGADO.match(registro["linhas"][0]) or re.match(r"\(Revogad", resto, re.I) or re.fullmatch(r"Revogado\.?", resto)
+    if (_GRUPO_REVOGADO.match(registro["linhas"][0]) or re.match(r"\(Revogad", resto, re.IGNORECASE) or re.fullmatch(r"Revogado\.?", resto)
             or re.match(r"\(Artigo [^()]*\brevogad[oa]\b", resto)):
         return "revogado"
     return da_norma
@@ -298,11 +296,11 @@ def arquivos_federais(raiz: str | Path) -> list[Path]:
 
 
 # A nota de quem alterou o trecho, como a Câmara escreve: "(Parágrafo com redação dada pela Lei nº 14.770, de 22/12/2023)".
-_NOTA_DE_ALTERACAO = re.compile(r"\([^()]*\bpel[oa] (?:Lei|Medida Provisória|Emenda)\b[^()]*\)", re.I)
+_NOTA_DE_ALTERACAO = re.compile(r"\([^()]*\bpel[oa] (?:Lei|Medida Provisória|Emenda)\b[^()]*\)", re.IGNORECASE)
 # As outras notas da página, que não são texto da lei: "(Vide Decreto nº 12.807, de 29/12/2025)", "(Regulamento)", "(Vigência)", a do
 # parágrafo vetado e mantido pelo Congresso, e a do trecho vetado ("(VETADO na Lei nº 15.210...)" vale o mesmo que "(VETADO)").
-_OUTRA_NOTA = re.compile(r"\((?:Vide|Regulamento|Vigência|Promulgação|(?:Parágrafo|Inciso|Alínea|Artigo) vetad)[^()]*\)", re.I)
-_VETADO_NA_LEI = re.compile(r"\(VETADO\b[^()]*\)", re.I)
+_OUTRA_NOTA = re.compile(r"\((?:Vide|Regulamento|Vigência|Promulgação|(?:Parágrafo|Inciso|Alínea|Artigo) vetad)[^()]*\)", re.IGNORECASE)
+_VETADO_NA_LEI = re.compile(r"\(VETADO\b[^()]*\)", re.IGNORECASE)
 
 
 def conteudo_sem_forma(texto: str) -> str:
@@ -387,7 +385,7 @@ def cortar_a_pasta(raiz: str | Path) -> tuple[list[dict], list[dict]]:
                                           "motivo": 'a página não tem a linha "Integra:", o corte usou o arquivo desde o 8º caractere'}], norma)
             inicio = texto.find("Observações:")
             observacao = texto[inicio:texto.find("Ementa:")]
-            if re.search(r"^Revogad[oa] (?:em \S+ )?pel[oa]\b", observacao, re.M):   # "Revogado pelo Decreto", "Revogada em 30/12/2023 pela Lei"
+            if re.search(r"^Revogad[oa] (?:em \S+ )?pel[oa]\b", observacao, re.MULTILINE):   # "Revogado pelo Decreto", "Revogada em 30/12/2023 pela Lei"
                 da_norma = "revogado"
         tolerante = not any(_ALTERA.search(x) for x in linhas)
         cortados, recusadas = cortar(linhas, tolerante=tolerante)
@@ -428,8 +426,7 @@ def conferir_contra_original(registros: list[dict], raiz: str | Path) -> list[di
 def gravar(registros: list[dict], caminho: str | Path) -> None:
     parte = Path(str(caminho) + ".parte")
     with open(parte, "w", encoding="utf-8") as fo:
-        for r in registros:
-            fo.write(json.dumps(r, ensure_ascii=False) + "\n")
+        fo.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in registros)
     os.replace(parte, caminho)
 
 

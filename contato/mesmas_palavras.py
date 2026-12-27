@@ -27,8 +27,7 @@ from typing import Any
 ACENTOS = Path(__file__).resolve().parent / "acentos_da_base.json"
 # As palavras do arquivo que, sem acento, já são o nome de outra coisa: a baia não é a baía, o kit de faco não é "faço", e o forcado de quatro dentes não é "forçado". A forma de
 # verbo não conta ("fabrica", "medico"), porque num pedido ela é sempre o nome sem o acento. O arquivo foi lido inteiro em 27/12/2026, e quem o refaz lê as palavras novas.
-SEM_TROCA = frozenset(("are baia bobo caca copla diva epo faca faco forca forcado forcados forcas franca ira loucas macas manha marco max orca pais panama reles trancado trancados "
-                       "tripes").split())
+SEM_TROCA = frozenset(["are", "baia", "bobo", "caca", "copla", "diva", "epo", "faca", "faco", "forca", "forcado", "forcados", "forcas", "franca", "ira", "loucas", "macas", "manha", "marco", "max", "orca", "pais", "panama", "reles", "trancado", "trancados", "tripes"])
 # O acento mais comum da base, nestas, é o de um pedaço de palavra cortado no fim da linha ("ção") ou o de outra coisa (a carne chã).
 CERTAS = {"cao": "cão", "cha": "chá", "cos": "cós"}
 LETRAS_COLADAS = {0xFB01: "fi", 0xFB02: "fl"}      # o "fi" e o "fl" que o PDF desenha como uma letra só, no texto copiado dele

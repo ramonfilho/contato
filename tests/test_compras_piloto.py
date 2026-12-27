@@ -402,7 +402,8 @@ def _foto_do_cadastro(con) -> dict:
 
 
 def test_a_migracao_grava_o_cadastro_do_piloto_e_nenhum_usuario(piloto):
-    from contato import acesso_do_piloto as acesso, secretaria_do_plano
+    from contato import acesso_do_piloto as acesso
+    from contato import secretaria_do_plano
 
     dono, _ = piloto
     resposta = compras_migracao.handler({"op": "migrar"})

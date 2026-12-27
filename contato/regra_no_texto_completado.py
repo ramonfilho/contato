@@ -109,7 +109,7 @@ def gravar(con: db.Conexao, linhas: Sequence[dict[str, Any]], hoje: dt.date | No
     contagem = {"conferidas": len(novos), "mudadas": 0, "ja_certas": 0, "com_outro_rotulo": 0, "fora_do_banco": 0}
     with db.escrever(con):
         for x, novo in novos:
-            linha = con.execute(f"SELECT {', '.join(ROTULO)} FROM decisao_do_tribunal WHERE {onde}", _chave(x)).fetchone()  # noqa: S608
+            linha = con.execute(f"SELECT {', '.join(ROTULO)} FROM decisao_do_tribunal WHERE {onde}", _chave(x)).fetchone()
             atual = None if linha is None else {c: linha[c] for c in ROTULO}
             if atual is None:
                 contagem["fora_do_banco"] += 1

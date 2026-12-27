@@ -22,7 +22,12 @@ from contato import agendados, db, nova_tentativa, nuvem, registro
 from contato.agendados import Relogio, Rodada
 from contato.lambdas import EventoInvalido, banco
 from contato.lambdas import confere_agendados as conferencia
-from tests.test_lista_dos_agendados import FUNCAO_NOVA, RELOGIO_NOVO, copia, lista_dos_agendados  # noqa: F401 - copia é uma fixture
+from tests.test_lista_dos_agendados import (  # noqa: F401 - copia é uma fixture
+    FUNCAO_NOVA,
+    RELOGIO_NOVO,
+    copia,
+    lista_dos_agendados,
+)
 
 RAIZ = Path(__file__).resolve().parents[1]
 TERRAFORM = RAIZ / "carga_mapa" / "terraform"
@@ -131,7 +136,7 @@ def test_as_horas_paradas_sao_as_que_a_propria_funcao_le():
     a = POR_NOME[CONTRATOS_ANTIGOS]
     for minutos in range(0, 24 * 60, 5):
         quando = hora("18/01 00:00") + dt.timedelta(minutes=minutos)
-        assert agendados.parado(a, quando) == agendados.parado(a, quando.astimezone(dt.timezone.utc)) == leitor_lento.hora_parada(da_funcao, quando)
+        assert agendados.parado(a, quando) == agendados.parado(a, quando.astimezone(dt.UTC)) == leitor_lento.hora_parada(da_funcao, quando)
 
 
 # ---------- o horário ----------
@@ -335,13 +340,13 @@ class Aws:
         de = int(pedido.get("NextToken") or 0)
         return {campo: itens[de:de + 2], **({"NextToken": str(de + 2)} if de + 2 < len(itens) else {})}
 
-    def metrica(self, MetricDataQueries, StartTime, EndTime, NextToken=None):  # noqa: N803 - os nomes são os do boto3
+    def metrica(self, MetricDataQueries, StartTime, EndTime, NextToken=None):
         """A primeira página traz as chamadas, e a segunda os erros."""
         consulta = MetricDataQueries[1 if NextToken else 0]
         metrica = consulta["MetricStat"]["Metric"]
         assert consulta["MetricStat"]["Period"] == 300 and StartTime.minute % 5 == StartTime.second == 0
         valores = (self.erros if metrica["MetricName"] == "Errors" else self.chamadas).get(metrica["Dimensions"][0]["Value"], {})
-        dentro = {t.astimezone(dt.timezone.utc): v for t, v in valores.items() if StartTime <= t < EndTime}
+        dentro = {t.astimezone(dt.UTC): v for t, v in valores.items() if StartTime <= t < EndTime}
         return {"MetricDataResults": [{"Id": consulta["Id"], "Timestamps": list(dentro), "Values": list(dentro.values())}],
                 **({} if NextToken else {"NextToken": "2"})}
 

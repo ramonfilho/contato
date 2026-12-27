@@ -72,7 +72,7 @@ def test_o_cpf_mal_lido_some_do_trecho_e_das_duas_leituras(escrito):
 
 @pytest.mark.parametrize("escrito", MAL_LIDOS)
 def test_o_trecho_cortado_em_qualquer_ponto_do_cpf_mal_lido_nao_o_mostra(escrito):
-    for longe in range(0, 50):
+    for longe in range(50):
         for segunda in (f"Joana {escrito} " + "x" * longe + " termo 132/2026 fim", "termo 132/2026 " + "x" * longe + f" {escrito} fim"):
             achado = next(n for n in conferencia_dos_numeros.divergencias("CPF", segunda) if n["segunda"] == "132/2026")
             [n] = numeros_em_duvida.com_trecho(_conferencia("CPF", [achado]), "CPF")      # a primeira leitura da página tem a palavra
@@ -80,7 +80,7 @@ def test_o_trecho_cortado_em_qualquer_ponto_do_cpf_mal_lido_nao_o_mostra(escrito
 
 
 def test_a_ponta_do_trecho_so_perde_algarismos_na_pagina_que_tem_a_palavra_cpf():
-    ler = lambda trecho, com_cpf: numeros_em_duvida._trecho_guardado_sem_cpf(trecho, "7", com_cpf)  # noqa: E731
+    ler = lambda trecho, com_cpf: numeros_em_duvida._trecho_guardado_sem_cpf(trecho, "7", com_cpf)
     assert ler("IDA 45 67 fim, com 7 pacotes de 30 kg", True) == ("IDA •• •• fim, com 7 pacotes de 30 kg", False)
     assert ler("IDA 45 67 fim, com 7 pacotes de 30 kg", False) == ("IDA 45 67 fim, com 7 pacotes de 30 kg", False)
     assert ler("segundo a Lei 14133 vao 7 pacotes", True) == ("segundo a Lei 14133 vao 7 pacotes", False)

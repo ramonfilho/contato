@@ -20,16 +20,18 @@ import itertools
 import json
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from contato import base_de_leitura, juiz_da_base_de_leitura as juiz, nuvem, tela_do_piloto, vetor_de_sentido as vs
+from contato import base_de_leitura, nuvem, tela_do_piloto
+from contato import juiz_da_base_de_leitura as juiz
+from contato import vetor_de_sentido as vs
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_base_de_leitura import TR, base, con, usuario  # noqa: F401
-from tests.test_tela_velocidade import _Resposta, _com_resposta, na_lambda  # noqa: F401
+from tests.test_tela_velocidade import _com_resposta, _Resposta, na_lambda  # noqa: F401
 from tests.test_vetor_de_sentido import _grava_vetores, _Modelo, _unitario
 
 TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
@@ -134,7 +136,7 @@ def test_a_resposta_fora_do_formato_nao_conta_como_nenhuma(texto):
 
 def test_so_a_pagina_das_3_faz_a_pergunta_de_tres_respostas():
     pedidos = []
-    chamada = lambda chave, corpo: pedidos.append(corpo["system"]) or _resposta_do_modelo(_ficha("parecida 3"))  # noqa: E731
+    chamada = lambda chave, corpo: pedidos.append(corpo["system"]) or _resposta_do_modelo(_ficha("parecida 3"))
     r = juiz.julgar("mel", CANDIDATAS, CHAVE_FALSA, chamada=chamada, com_parecida=True)
     assert (r["veredito"], r["escolha"], r["parecida"]) == ("parecida", None, "c") and "RESULTADO: igual, parecida ou diferente" in pedidos[0]
     # a comparação vem antes do resultado, porque o pensamento está desligado
@@ -203,7 +205,7 @@ def test_os_nomes_da_coisa_saem_limpos_e_sem_repetir(texto, nomes):
 def test_os_nomes_que_mais_respostas_deram_ficam(monkeypatch):
     """25/12/2026: com uma resposta só, o nome mudava de uma vez para a outra, e as compras certas podiam nem entrar na lista que o modelo lê."""
     monkeypatch.setattr(juiz, "VOTOS_DOS_NOMES", 3)
-    um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"  # noqa: E731
+    um = lambda edital, popular, outro, comum: f"EDITAL: {edital}\nPOPULAR: {popular}\nOUTRO: {outro}\nCOMUM: {comum}"
     r = juiz.nomes_por_maioria("robô", CHAVE_FALSA, chamada=_vota(um("robô de limpeza", "robô", "limpador", "limpeza de fachadas"), um("robô limpador", "robô", "limpador", "faxina"),
                                                                   um("robô de limpeza", "aspirador", "robô", "limpeza de fachadas")))
     assert r["nomes"] == ["robô", "robô de limpeza", "limpador"] and r["comum"] == "limpeza de fachadas"      # três vezes, depois duas, e no empate a que veio mais na frente
@@ -359,7 +361,7 @@ def test_a_chamada_manda_a_chave_no_cabecalho_e_nunca_no_erro():
 def test_a_chave_e_lida_cifrada_uma_vez_por_container(monkeypatch):
     monkeypatch.setattr(juiz, "_chave", {})
     lidas = []
-    ler = lambda nome, decifrar: lidas.append((nome, decifrar)) or CHAVE_FALSA  # noqa: E731
+    ler = lambda nome, decifrar: lidas.append((nome, decifrar)) or CHAVE_FALSA
     assert juiz.chave_do_parametro("/contato/venda/x", ler) == CHAVE_FALSA
     assert juiz.chave_do_parametro("/contato/venda/x", ler) == CHAVE_FALSA and lidas == [("/contato/venda/x", True)]
 

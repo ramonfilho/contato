@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import functools
 import re
-import subprocess
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence

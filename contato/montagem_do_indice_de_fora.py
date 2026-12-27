@@ -288,7 +288,7 @@ def montar(con: Any, destino: Path, *, ritmo_mb_s: float = RITMO_MB_S, dormir: C
            primeiro_ano: int = busca.PRIMEIRO_ANO) -> dict[str, Any]:
     """Lê o banco pela conexão psycopg dada (linhas em tupla, em autocommit) e grava os três arquivos em destino."""
     t0 = time.perf_counter()
-    agora = dt.datetime.now(dt.timezone.utc)
+    agora = dt.datetime.now(dt.UTC)
     medida: dict[str, Any] = {}
     destino.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destino) as meses:

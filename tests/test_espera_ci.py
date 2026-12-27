@@ -13,7 +13,7 @@ PROGRAMA = RAIZ / "scripts" / "espera_ci.py"
 FINISH = RAIZ / "scripts" / "feature-finish.sh"
 
 sys.path.insert(0, str(RAIZ / "scripts"))
-import espera_ci  # noqa: E402
+import espera_ci
 
 LINK_CI = "https://github.com/ramonfilho/contato/actions/runs/43499924997/job/132142701319"
 LINK_REV = "https://github.com/ramonfilho/contato/actions/runs/43499924984/job/132142700781"

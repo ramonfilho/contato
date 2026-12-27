@@ -16,7 +16,16 @@ import pytest
 from contato import compras_para_escolher as escolher
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
-from tests.test_compras_para_escolher import TR, _de_fora, _mostradas, compras, con, processo, site, usuarios  # noqa: F401 - as fixtures da página
+from tests.test_compras_para_escolher import (  # noqa: F401 - as fixtures da página
+    TR,
+    _de_fora,
+    _mostradas,
+    compras,
+    con,
+    processo,
+    site,
+    usuarios,
+)
 from tests.test_tela_do_piloto import BASE, SEGREDO
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -275,7 +284,7 @@ def test_continuar_com_esta_fica_ao_lado_de_abrir_esta_compra(com_escolha, compr
     com_escolha.abrir(processo, mais)
     cartoes = com_escolha.pg.locator("#lista li.compra")
     playwright.expect(cartoes).to_have_count(3)
-    centro = lambda onde: (lambda c: c["y"] + c["height"] / 2)(onde.bounding_box())  # noqa: E731
+    centro = lambda onde: (lambda c: c["y"] + c["height"] / 2)(onde.bounding_box())
     for cartao in cartoes.all():
         abrir, seguir = cartao.locator("summary"), cartao.get_by_role("button", name="Continuar com esta")
         assert seguir.is_visible() and seguir.bounding_box()["x"] > abrir.bounding_box()["x"] + abrir.bounding_box()["width"] and abs(centro(abrir) - centro(seguir)) < 2
@@ -617,7 +626,7 @@ def test_a_da_mesma_coisa_posta_na_lista_passa_na_frente_so_da_que_a_pagina_sele
 
 
 def test_o_botao_de_continuar_sem_escolha_diz_para_escolher_uma_compra(de_fora):
-    recusa = lambda: de_fora.pg.evaluate("() => { const o = document.querySelector('#de-fora li.compra input'); return [o === document.activeElement, (document.querySelector('#de-fora .ui-erro') || {innerText: ''}).innerText, o.form.checkValidity()]; }")  # noqa: E731
+    recusa = lambda: de_fora.pg.evaluate("() => { const o = document.querySelector('#de-fora li.compra input'); return [o === document.activeElement, (document.querySelector('#de-fora .ui-erro') || {innerText: ''}).innerText, o.form.checkValidity()]; }")
     assert _botao(de_fora) == "Escolha uma compra"
     de_fora.pg.click("#de-fora .acoes button")
     na_primeira, frase, vale = recusa()
@@ -675,7 +684,7 @@ def test_a_escolha_da_pessoa_durante_a_conferencia_vale_ate_o_fim(de_fora, docum
 def test_o_botao_nao_sai_do_lugar_quando_o_sistema_acha_a_segunda_compra(de_fora, largura):
     """A terceira conferência de 25/12/2026: a frase crescia com ele já à vista, e o botão pulava de debaixo do mouse."""
     de_fora.pg.set_viewport_size({"width": largura, "height": 800})
-    onde = lambda: [round(x) for x in de_fora.pg.locator("[data-mostrar]").bounding_box().values()]  # noqa: E731
+    onde = lambda: [round(x) for x in de_fora.pg.locator("[data-mostrar]").bounding_box().values()]
     antes = _lugares(de_fora)
     de_fora.site.documentos = {A: False, B: False, C: False, D: True}
     de_fora.passar(3.5)
@@ -892,7 +901,7 @@ def test_quem_escolheu_antes_de_se_saber_ve_o_documento_na_pagina_da_escolha(de_
     de_fora.pg.locator("#de-fora li.compra label").first.click()
     assert _gravada(de_fora)["chave_compra"] == A
     de_fora.abrir(processo)
-    etiquetas = lambda: de_fora.pg.evaluate("() => [...document.querySelectorAll('[data-documento] [data-quando]')].filter(e => getComputedStyle(e).visibility === 'visible').map(e => e.innerText.trim())")  # noqa: E731
+    etiquetas = lambda: de_fora.pg.evaluate("() => [...document.querySelectorAll('[data-documento] [data-quando]')].filter(e => getComputedStyle(e).visibility === 'visible').map(e => e.innerText.trim())")
     assert etiquetas() == [VENDO]
     de_fora.site.documentos = {A: False}
     de_fora.passar(3.5)
@@ -944,7 +953,7 @@ def test_a_pagina_seleciona_assim_que_a_escolha_esta_decidida_e_nao_troca_mais_s
 
 
 def test_a_pagina_pergunta_mais_depressa_so_ate_a_escolha_e_o_preparo_segue_no_mesmo_passo(de_fora):
-    perguntas = lambda: de_fora.acoes.count("conferir")  # noqa: E731
+    perguntas = lambda: de_fora.acoes.count("conferir")
     de_fora.passar(6)                                                                            # 6,5 segundos desde os cartões
     antes = perguntas()
     assert antes in (3, 4) and len(de_fora.site.adiantados) == 2                                 # a cada 1,5 s, e o preparo pedido de novo só aos 6 s

@@ -45,7 +45,7 @@ O_REGISTRO_COMECOU = dt.datetime(2026, 12, 24, 2, tzinfo=db.FUSO)
 # Os nomes que só passam a ser gravados quando esta conferência entra no ar. A hora devida de antes de ela nascer não tem linha com eles.
 NOMES_NOVOS = frozenset({"carga-mapa-reserva-pncp hoje", "carga-mapa-compras-leitor plano.rotina mensal",
                          "carga-mapa-compras-leitor plano.rotina anual", "varredura_receita", "varredura_tse"})
-FUSOS = {"America/Sao_Paulo": db.FUSO, "UTC": dt.timezone.utc}
+FUSOS = {"America/Sao_Paulo": db.FUSO, "UTC": dt.UTC}
 
 # O nome no registro de rodada das operações da função do banco da captação que um relógio chama (contato/lambdas/banco.py).
 OPERACOES_DO_BANCO = {"contratos.comparar_entre_fontes": "carga-mapa-comparacao-entre-fontes", "batimento": "vazio"}

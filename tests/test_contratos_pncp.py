@@ -14,14 +14,21 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import armazem as arm  # noqa: E402
-from carga_mapa import compra, laco, pncp  # noqa: E402
-from carga_mapa import publicacao as leitor  # noqa: E402
-from contato import publicacao  # noqa: E402
-from contato.lambdas import banco  # noqa: E402
-from tests.test_carga_mapa import FonteFalsa, FonteQueAnda, FonteQueCai, FonteQueRepete, cliente_de, cliente_que_volta  # noqa: E402
-from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: E402, F401
-from tests.test_publicacao import AGORA, item, ler, marcar_completos, pecas, quantas  # noqa: E402
+from carga_mapa import armazem as arm
+from carga_mapa import compra, laco, pncp
+from carga_mapa import publicacao as leitor
+from contato import publicacao
+from contato.lambdas import banco
+from tests.test_carga_mapa import (
+    FonteFalsa,
+    FonteQueAnda,
+    FonteQueCai,
+    FonteQueRepete,
+    cliente_de,
+    cliente_que_volta,
+)
+from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: F401
+from tests.test_publicacao import AGORA, item, ler, marcar_completos, pecas, quantas
 
 CAMPO = pncp.CAMPO_HORA[pncp.ROTA_CONTRATOS]
 DIA = "2026-12-04"  # um dia fechado em 08/12/2026

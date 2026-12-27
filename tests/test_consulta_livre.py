@@ -95,7 +95,7 @@ def test_gravacao_disfarcada_de_leitura_e_recusada_pelo_banco_e_nao_grava(con):
         "SELECT 1 AS um INTO tabela_que_nao_pode_nascer",
         "SELECT * FROM schema_version FOR UPDATE",
     ):
-        with pytest.raises(Exception) as erro:  # noqa: PT011 - o tipo vem do Postgres e muda com a consulta
+        with pytest.raises(Exception) as erro:
             ler(con, sql)
         assert not isinstance(erro.value, AssertionError)
         assert not con.in_transaction

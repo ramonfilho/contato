@@ -13,12 +13,15 @@ import urllib.request
 import pytest
 
 from carga_mapa import pncp
-from contato import compras_leitor, db, documentos_da_compra, documentos_da_compra_leitor as leitor, plano_anual
+from contato import compras_leitor, db, documentos_da_compra, plano_anual
+from contato import documentos_da_compra_leitor as leitor
 from contato.fontes.pncp_assinatura import URL_COMPRA, url_arquivo
-from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
+from contato.lambdas import EventoInvalido, compras_banco
+from contato.lambdas import compras_leitor as lambda_leitor
 from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
-from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe, cliente as cliente_do_portal
+from tests.test_compras_leitor import CLIENTE, HOJE, SEM_LIMITE, Portal, PrazoDe
+from tests.test_compras_leitor import cliente as cliente_do_portal
 from tests.test_recusas_no_banco import passam_os_dias
 from tests.vizinhos import TempoDoModulo
 

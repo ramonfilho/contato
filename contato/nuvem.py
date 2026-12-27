@@ -96,7 +96,7 @@ def _ler_parametro_leve(nome: str, decifrar: bool) -> str | None:
     corpo = json.dumps({"Name": nome, "WithDecryption": decifrar}).encode("utf-8")
     try:
         cab = _assinar(os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ.get("AWS_SESSION_TOKEN"), regiao, host, "/", corpo,
-                       dt.datetime.now(dt.timezone.utc), {"content-type": "application/x-amz-json-1.1", "x-amz-target": "AmazonSSM.GetParameter"},
+                       dt.datetime.now(dt.UTC), {"content-type": "application/x-amz-json-1.1", "x-amz-target": "AmazonSSM.GetParameter"},
                        servico="ssm")
         with conexao(host) as con:
             con.sock.settimeout(TEMPO_CONEXAO_S)
@@ -232,7 +232,7 @@ def _invocar_leve(funcao: str, corpo: bytes, ambiente: dict[str, str] | None = N
     host = f"lambda.{regiao}.amazonaws.com"
     caminho = f"/2015-03-31/functions/{funcao}/invocations"
     cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
-                   dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": tipo})
+                   dt.datetime.now(dt.UTC), {"x-amz-invocation-type": tipo})
     try:
         with conexao(host) as con:
             con.sock.settimeout(leitura_s)  # a reserva é a mesma para todas as funções, e cada chamada diz quanto espera
@@ -296,7 +296,7 @@ def invocar_juntas(funcao: str, eventos: list[dict], leitura_s: float = TEMPO_LE
             conexoes.append(con)
             con.connect()
         pedidos = [(corpo, _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, caminho, corpo,
-                                    dt.datetime.now(dt.timezone.utc), {"x-amz-invocation-type": "RequestResponse"}))
+                                    dt.datetime.now(dt.UTC), {"x-amz-invocation-type": "RequestResponse"}))
                    for corpo in (json.dumps(evento).encode("utf-8") for evento in eventos)]
         for con, (corpo, cab) in zip(conexoes, pedidos, strict=True):
             con.request("POST", caminho, body=corpo, headers={**cab, "content-length": str(len(corpo))})
@@ -366,7 +366,7 @@ def _invocar_modelo_leve(modelo: str, corpo: bytes, ambiente: dict[str, str] | N
     caminho, assinado = caminho_do_modelo(modelo)
     extras = {"content-type": "application/json", "accept": "application/json"}
     cab = _assinar(env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env.get("AWS_SESSION_TOKEN"), regiao, host, assinado, corpo,
-                   dt.datetime.now(dt.timezone.utc), extras, servico="bedrock")
+                   dt.datetime.now(dt.UTC), extras, servico="bedrock")
     try:
         with conexao(host) as con:
             con.sock.settimeout(TEMPO_LEITURA_S)

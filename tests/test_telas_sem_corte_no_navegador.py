@@ -136,7 +136,7 @@ def test_no_pedido_a_letra_tem_16_pontos_e_nada_corta_nem_na_lista_que_abre(nave
     """Ramon, 26/12/2026: "A fonte da coluna item do catálogo federal, especialmente do dropdown em si, [...] estão pequenas demais"."""
     t = Telas(navegador, con, perfil, LARGURAS_DO_PEDIDO[largura])
     t.abrir("/pedido")
-    conferir = lambda: t.cortes() + t.pg.evaluate(LETRAS_E_CAMPOS)  # noqa: E731
+    conferir = lambda: t.cortes() + t.pg.evaluate(LETRAS_E_CAMPOS)
     assert conferir() == []
     if perfil == "central":
         t.pg.click("#pd-secretaria-campo")

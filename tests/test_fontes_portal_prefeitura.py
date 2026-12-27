@@ -391,7 +391,7 @@ def test_decodificar_respeita_o_charset_do_cabecalho_e_da_meta():
     assert pp.decodificar(corpo, {"content-type": "text/html; charset=iso-8859-1"}) == "<p>Educação</p>"
     meta = b'<html><head><meta charset="iso-8859-1"></head><p>Educa\xe7\xe3o</p>'
     assert "Educação" in pp.decodificar(meta, {})
-    assert pp.decodificar("<p>Educação</p>".encode("utf-8"), {}) == "<p>Educação</p>"
+    assert pp.decodificar("<p>Educação</p>".encode(), {}) == "<p>Educação</p>"
 
 
 def test_horario_publicado():

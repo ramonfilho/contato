@@ -11,7 +11,7 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
-import texto_do_portal as tp  # noqa: E402
+import texto_do_portal as tp
 
 BOM = "O prazo de entrega da proposta para a compra de material de limpeza é de cinco dias com o aviso da prefeitura. " * 5
 LIXO = "ejed sopiqsoas sogãeojadso soageyjuenb sop Jjued ejusuipusje eJed epenbape sieuw sjusueoltouods jeuojoeJsdo " * 5  # página de cabeça para baixo

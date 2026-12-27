@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from contato import pagamentos_do_municipio as pm
 from test_pagamentos_do_municipio import CSV, con, pedir  # noqa: F401 - fixtures
+
+from contato import pagamentos_do_municipio as pm
 
 PMMG = "POLÍCIA MILITAR DE MINAS GERAIS"
 D1, D2, D3 = dt.date(2026, 12, 18), dt.date(2026, 12, 23), dt.date(2026, 12, 24)

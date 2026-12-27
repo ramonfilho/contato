@@ -137,7 +137,7 @@ def test_o_limite_da_migracao_e_900_s_a_cli_espera_930_s_e_os_lotes_continuam_pa
     from types import SimpleNamespace
     raiz = Path(__file__).resolve().parents[1]
     funcao = (raiz / "carga_mapa" / "terraform" / "migracao.tf").read_text(encoding="utf-8")
-    assert re.search(r"^  timeout = 900$", funcao, re.M)
+    assert re.search(r"^  timeout = 900$", funcao, re.MULTILINE)
     publica = (raiz / ".github" / "workflows" / "publica.yml").read_text(encoding="utf-8")
     passo = publica[publica.index("- name: migração do banco (função na rede privada"):]
     assert "--cli-read-timeout 930 --payload '{\"op\": \"migrar\"}'" in passo[:600]

@@ -47,7 +47,7 @@ def test_grava_uma_vez_e_a_segunda_nao_muda_nada(con):  # noqa: F811
     dnb.gravar(con, [antiga(x) for x in alvo])
     assert rd.gravar(con, ROTULOS) == {"rotulos": 367, "mudadas": 5, "fora_do_banco": 362}
     for x in alvo:
-        gravada = con.execute(f"SELECT {', '.join(rd.ROTULO)} FROM decisao_do_tribunal WHERE numero = %s AND chave = %s",  # noqa: S608
+        gravada = con.execute(f"SELECT {', '.join(rd.ROTULO)} FROM decisao_do_tribunal WHERE numero = %s AND chave = %s",
                               (x["numero"], x["chave"])).fetchone()
         assert {c: gravada[c] for c in rd.ROTULO} == {c: x[c] for c in rd.ROTULO}
     assert rd.gravar(con, ROTULOS)["mudadas"] == 0
@@ -87,7 +87,7 @@ DAS_SETE = [x for x in ROTULOS if x["chave"] in CHAVES_0045]
 
 
 def _gravadas(con) -> dict:  # noqa: F811
-    linhas = con.execute(f"SELECT chave, {', '.join(rd.ROTULO)} FROM decisao_do_tribunal").fetchall()  # noqa: S608
+    linhas = con.execute(f"SELECT chave, {', '.join(rd.ROTULO)} FROM decisao_do_tribunal").fetchall()
     return {x["chave"]: {c: x[c] for c in rd.ROTULO} for x in linhas}
 
 

@@ -164,7 +164,7 @@ def com_rotulos(corpo: str) -> str:
     """Põe em cada célula o nome da coluna dela (data-th). No celular a linha da tabela vira um bloco, e o tela.css mostra esse nome em cima do valor."""
     def tabela_(achado: re.Match) -> str:
         cabeca, resto = achado[0].split("</thead>", 1)
-        nomes = [re.sub(r"<[^>]+>", "", th) for th in re.findall(r"<th\b[^>]*>(.*?)</th>", cabeca, re.S)]
+        nomes = [re.sub(r"<[^>]+>", "", th) for th in re.findall(r"<th\b[^>]*>(.*?)</th>", cabeca, re.DOTALL)]
 
         def linha(tr: re.Match) -> str:
             coluna = 0
@@ -175,8 +175,8 @@ def com_rotulos(corpo: str) -> str:
                 coluna += int(vao[1]) if vao else 1
                 return td[0] if td[1] == "th" or "data-th" in td[2] else f'<td data-th="{nome}"{td[2]}>'
             return re.sub(r"<(td|th)\b([^>]*)>", celula, tr[0])
-        return cabeca + "</thead>" + re.sub(r"<tr\b.*?</tr>", linha, resto, flags=re.S)
-    return re.sub(r"<table>.*?</table>", tabela_, corpo, flags=re.S)
+        return cabeca + "</thead>" + re.sub(r"<tr\b.*?</tr>", linha, resto, flags=re.DOTALL)
+    return re.sub(r"<table>.*?</table>", tabela_, corpo, flags=re.DOTALL)
 
 
 def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo: str = "", migalhas: list | None = None,
@@ -337,7 +337,7 @@ def item_da_linha(n: int, linha: dict) -> str:
     e, cpf = linha.get("encaixe"), f'<p class="ajuda" data-tem-cpf>{_e(LINHA_COM_CPF)}</p>' if tem_cpf(linha.get("texto", "")) else ""
     if e is None:
         return f'<input type="hidden" name="i_{n}" value="{_e(linha.get("item", ""))}">{cpf}'
-    escondido = lambda sim: "" if sim else " hidden"  # noqa: E731
+    escondido = lambda sim: "" if sim else " hidden"
     sem_item, nada = e["escolhido"] == SEM_ITEM, linha.get("nada", "")
     if e["opcoes"]:
         opcoes = ""

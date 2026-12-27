@@ -432,7 +432,7 @@ def test_o_edital_de_outra_forma_nao_conta_e_a_fila_segue(deposito, monkeypatch)
     portal, todas = PorForma(*range(1, 11)), [*CHAVES, *SETE]
     r = adiantar(deposito, portal, reserva=SETE, forma="pregao_eletronico")
     assert [int(k[17:23]) for k in r["feitas"]] == [1, 2, 3, 4, 5, 6] and set(r["feitas"].values()) == {"entregue"}
-    tem = lambda forma: entrega.conferidas(todas, forma=forma, deposito=deposito)["tem"]  # noqa: E731
+    tem = lambda forma: entrega.conferidas(todas, forma=forma, deposito=deposito)["tem"]
     assert [tem("pregao_eletronico")[k] for k in todas[:6]] == [False] * 3 + [True] * 3 and [tem("dispensa")[k] for k in todas[:6]] == [True] * 3 + [False] * 3
     assert set(tem(None).values()) == {True} and set(tem(None)) == set(todas[:6])
     # quem pede dispensa depois já tem as 3, sem ir ao portal, e o clique entrega o texto de qualquer uma

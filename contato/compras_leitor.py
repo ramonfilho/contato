@@ -44,7 +44,6 @@ from pathlib import Path
 from typing import Any
 
 from carga_mapa import pncp
-from contato.nova_tentativa import com_nova_tentativa
 from contato import (
     config,
     documentos_da_compra_leitor,
@@ -55,6 +54,7 @@ from contato import (
     recusas_no_banco,
     secretaria_do_plano,
 )
+from contato.nova_tentativa import com_nova_tentativa
 from contato.porta_do_cpf import para_o_log
 
 OP_PLANO = "plano_anual.gravar"
@@ -228,8 +228,8 @@ SINAIS_DE_VERIFICACAO = ("g-recaptcha", "h-captcha", "cf-challenge", "challenge-
 
 # O título de cada bloco da página ("Plano de Contratações Anual - 2026") e, logo depois, o endereço do arquivo.
 BLOCO_DO_PLANO = re.compile(
-    r'ptrans_titulo_nivel_transparencia[^>]*>\s*Plano de Contrata\S+ Anual\s*-\s*(\d{4})\s*</div>\s*<a\s+href="([^"]+)"', re.I)
-ATUALIZACAO_NO_NOME = re.compile(r"Atualiza\S+\s+(\d{1,2})_(\d{4})", re.I)
+    r'ptrans_titulo_nivel_transparencia[^>]*>\s*Plano de Contrata\S+ Anual\s*-\s*(\d{4})\s*</div>\s*<a\s+href="([^"]+)"', re.IGNORECASE)
+ATUALIZACAO_NO_NOME = re.compile(r"Atualiza\S+\s+(\d{1,2})_(\d{4})", re.IGNORECASE)
 
 Buscar = Callable[[str], tuple[int, bytes]]
 

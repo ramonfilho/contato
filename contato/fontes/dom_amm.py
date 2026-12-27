@@ -71,30 +71,13 @@ _LIGA = r"d[aeo]s?|e|d['’]"
 NOME = rf"(?:{_PALAVRA})(?:\s+(?:(?:{_LIGA})\s+)?(?:{_PALAVRA}|{_INICIAL})){{1,7}}"
 PADRAO_NOME = re.compile(NOME)
 # Palavras que nunca fazem parte de um nome: o verbo do ato, o cargo, o órgão, a pasta e o vocabulário do diário.
-PARADAS = set("""
-ART ARTIGO PORTARIA DECRETO LEI LEIS PREFEITO PREFEITA PREFEITURA MUNICIPAL MUNICIPIO SECRETARIO SECRETARIA SECRETARIAS
-CAMARA ESTADO MINAS GERAIS GABINETE PRESIDENTE DIRETOR DIRETORA COORDENADOR COORDENADORA RESOLVE DECRETA PUBLIQUE
-REGISTRE CUMPRA PUBLIQUESE REGISTRESE CUMPRASE NOMEAR NOMEIA NOMEADO NOMEADA EXONERAR EXONERA EXONERADO EXONERADA
-DESIGNAR DESIGNA DESIGNADO DESIGNADA FICA FICAM EMPOSSAR EMPOSSA CARGO CARGOS COMISSAO PROVIMENTO EFETIVO EFETIVA
-INTERINAMENTE INTERINO INTERINA SUBSTITUTO SUBSTITUTA ADJUNTO ADJUNTA EXECUTIVO EXECUTIVA NIVEL GRAU MATRICULA ANEXO
-COMPLEMENTAR ORGANICA PARECER CONTRATO EXTRATO AVISO EDITAL PREGAO LICITACAO PROCESSO ATA TERMO CONSELHO FUNDO SAAE
-REPRESENTANTE GESTOR GESTORA FISCAL ENGENHEIRO ENGENHEIRA ARQUITETO CONTADOR CONTADORA ADVOGADO PROCURADOR CONTROLADOR
-ASSESSOR ASSESSORA CHEFE TITULAR SUPLENTE MEMBRO MEMBROS SERVIDOR SERVIDORA SENHOR SENHORA PUBLICADO PUBLICACAO
-CONSIDERANDO REVOGAM REVOGASE DISPOSICOES CONTRARIO VIGOR DATA OBRAS SAUDE EDUCACAO ADMINISTRACAO FAZENDA GOVERNO
-SR SRA DR DRA PROF PROFA MG CPF RG CNPJ BRASIL REPUBLICA FEDERATIVA ORGAO RESPONSAVEL DIRETORIA DEPARTAMENTO SETOR
-PLANO EXPANSAO LICITACOES LICITA AMM DESENVOLVIMENTO SOCIAL LAZER JUVENTUDE ESPORTE ESPORTES CULTURA TURISMO MEIO
-AMBIENTE PLANEJAMENTO FINANCAS ASSISTENCIA ECONOMICO AGRICULTURA INFRAESTRUTURA TRANSPORTE TRANSPORTES SEGURANCA
-HABITACAO CONTABILIDADE GESTAO PESSOAS RECURSOS HUMANOS COMUNICACAO CONTROLE INTERNO EQUIPE TRABALHO REGISTRO
-LIMITACOES LEIA ONDE AUTORIA ASSINADO DIGITALMENTE ERRATA OUTRAS PROVIDENCIAS PARA EXERCER PUBLICA COMPARECEU
-REPRESENTANTES GOVERNAMENTAIS NAO MOBILIDADE TRANSITO SOCIEDADE CIVIL ENTIDADES TITULARES SUPLENTES CANDIDATO CANDIDATA
-AUSENTE PRESENTE NOMEACAO EXONERACAO DESIGNACAO FUNCAO
-""".split())
+PARADAS = set(["ART", "ARTIGO", "PORTARIA", "DECRETO", "LEI", "LEIS", "PREFEITO", "PREFEITA", "PREFEITURA", "MUNICIPAL", "MUNICIPIO", "SECRETARIO", "SECRETARIA", "SECRETARIAS", "CAMARA", "ESTADO", "MINAS", "GERAIS", "GABINETE", "PRESIDENTE", "DIRETOR", "DIRETORA", "COORDENADOR", "COORDENADORA", "RESOLVE", "DECRETA", "PUBLIQUE", "REGISTRE", "CUMPRA", "PUBLIQUESE", "REGISTRESE", "CUMPRASE", "NOMEAR", "NOMEIA", "NOMEADO", "NOMEADA", "EXONERAR", "EXONERA", "EXONERADO", "EXONERADA", "DESIGNAR", "DESIGNA", "DESIGNADO", "DESIGNADA", "FICA", "FICAM", "EMPOSSAR", "EMPOSSA", "CARGO", "CARGOS", "COMISSAO", "PROVIMENTO", "EFETIVO", "EFETIVA", "INTERINAMENTE", "INTERINO", "INTERINA", "SUBSTITUTO", "SUBSTITUTA", "ADJUNTO", "ADJUNTA", "EXECUTIVO", "EXECUTIVA", "NIVEL", "GRAU", "MATRICULA", "ANEXO", "COMPLEMENTAR", "ORGANICA", "PARECER", "CONTRATO", "EXTRATO", "AVISO", "EDITAL", "PREGAO", "LICITACAO", "PROCESSO", "ATA", "TERMO", "CONSELHO", "FUNDO", "SAAE", "REPRESENTANTE", "GESTOR", "GESTORA", "FISCAL", "ENGENHEIRO", "ENGENHEIRA", "ARQUITETO", "CONTADOR", "CONTADORA", "ADVOGADO", "PROCURADOR", "CONTROLADOR", "ASSESSOR", "ASSESSORA", "CHEFE", "TITULAR", "SUPLENTE", "MEMBRO", "MEMBROS", "SERVIDOR", "SERVIDORA", "SENHOR", "SENHORA", "PUBLICADO", "PUBLICACAO", "CONSIDERANDO", "REVOGAM", "REVOGASE", "DISPOSICOES", "CONTRARIO", "VIGOR", "DATA", "OBRAS", "SAUDE", "EDUCACAO", "ADMINISTRACAO", "FAZENDA", "GOVERNO", "SR", "SRA", "DR", "DRA", "PROF", "PROFA", "MG", "CPF", "RG", "CNPJ", "BRASIL", "REPUBLICA", "FEDERATIVA", "ORGAO", "RESPONSAVEL", "DIRETORIA", "DEPARTAMENTO", "SETOR", "PLANO", "EXPANSAO", "LICITACOES", "LICITA", "AMM", "DESENVOLVIMENTO", "SOCIAL", "LAZER", "JUVENTUDE", "ESPORTE", "ESPORTES", "CULTURA", "TURISMO", "MEIO", "AMBIENTE", "PLANEJAMENTO", "FINANCAS", "ASSISTENCIA", "ECONOMICO", "AGRICULTURA", "INFRAESTRUTURA", "TRANSPORTE", "TRANSPORTES", "SEGURANCA", "HABITACAO", "CONTABILIDADE", "GESTAO", "PESSOAS", "RECURSOS", "HUMANOS", "COMUNICACAO", "CONTROLE", "INTERNO", "EQUIPE", "TRABALHO", "REGISTRO", "LIMITACOES", "LEIA", "ONDE", "AUTORIA", "ASSINADO", "DIGITALMENTE", "ERRATA", "OUTRAS", "PROVIDENCIAS", "PARA", "EXERCER", "PUBLICA", "COMPARECEU", "REPRESENTANTES", "GOVERNAMENTAIS", "NAO", "MOBILIDADE", "TRANSITO", "SOCIEDADE", "CIVIL", "ENTIDADES", "TITULARES", "SUPLENTES", "CANDIDATO", "CANDIDATA", "AUSENTE", "PRESENTE", "NOMEACAO", "EXONERACAO", "DESIGNACAO", "FUNCAO"])
 # O "(A)" que algumas prefeituras põem antes do nome de quem assina ("(A) MARIA EXEMPLO").
-PREFIXO_GENERO = re.compile(r"^\(\s*[oa]\s*\)\s*", re.I)
-PADRAO_TRATAMENTO = re.compile(r"^(?:(?:o|a)\s+)?(?:Sr[aª]?\.?|Sr[ºª]\.?|Senhor[a]?|Dr[aª]?\.?|Prof[aª]?\.?)\s+", re.I)
+PREFIXO_GENERO = re.compile(r"^\(\s*[oa]\s*\)\s*", re.IGNORECASE)
+PADRAO_TRATAMENTO = re.compile(r"^(?:(?:o|a)\s+)?(?:Sr[aª]?\.?|Sr[ºª]\.?|Senhor[a]?|Dr[aª]?\.?|Prof[aª]?\.?)\s+", re.IGNORECASE)
 # A primeira letra solta do nome, que o editor de texto da prefeitura às vezes separa ("N EWTON MOURA").
 LETRA_SOLTA = re.compile(r"^([A-ZÀ-Ý]) (?=[A-ZÀ-Ý]{2,}\b)")
-PADRAO_MARCA_PESSOA = re.compile(r"(?:\bSr[aª]?\.?|\bSr[ºª]\.?|\bsenhor[a]?|\bservidor[a]?|\bDr[aª]?\.?)\s*$", re.I)
+PADRAO_MARCA_PESSOA = re.compile(r"(?:\bSr[aª]?\.?|\bSr[ºª]\.?|\bsenhor[a]?|\bservidor[a]?|\bDr[aª]?\.?)\s*$", re.IGNORECASE)
 
 # O cargo de gente: "Secretário(a) Municipal de PASTA", com ou sem "Municipal". No ato, "Secretaria" sem acento é o
 # órgão e não vira pessoa. Na assinatura, logo abaixo do nome, ela vale como cargo, porque muita prefeitura assina
@@ -114,67 +97,67 @@ PADRAO_CARGO_NO_ATO = re.compile(rf"[“\"]?{CARGO}")
 PADRAO_CARGO_SEM_PASTA = re.compile(rf"{_SECRETARIO}\s+(?i:municipal)\b(?!\s+{_DE}\s)")
 PADRAO_ORGAO = re.compile(rf"(?i:\bsecretaria\s+(?:municipal\s+)?){_DE}\s+")
 # O cargo que é de outra pessoa: "Assessor da Secretária", "Chefe de Gabinete do Secretário", "subordinado ao Secretário".
-GENITIVO = re.compile(r"(?:\b(?:d[oa]s?|pel[oa]s?|aos?)|(?<!\S)às?)\s*[“\"]?\s*$", re.I)
+GENITIVO = re.compile(r"(?:\b(?:d[oa]s?|pel[oa]s?|aos?)|(?<!\S)às?)\s*[“\"]?\s*$", re.IGNORECASE)
 # O cargo que a pessoa já tem: "Chefe de Gabinete, cumulativamente com as atribuições do cargo de Secretário de Governo".
-CUMULATIVO = re.compile(r"cumulativ\w*\s+com\b[^.;]*$", re.I)
+CUMULATIVO = re.compile(r"cumulativ\w*\s+com\b[^.;]*$", re.IGNORECASE)
 # Depois do aposto ("JOSÉ EXEMPLO, Secretário de Obras, para exercer a função de gestor"), o ato é outra função, e o
 # cargo do aposto é o que a pessoa já tem.
 FUNCAO = re.compile(
     r"\b(?:fun[çc][ãa]o|fun[çc][õo]es|gestor|gestora|fiscal|membro|membros|(?<!em )comiss[ãa]o|conselho|presid\w*|"
     r"coordena\w*|agente|pregoeir\w*|ordenador\w*|representa\w*|compor|integrar|respons[áa]vel|comit[êe]|equipe|grupo|"
-    r"respond\w*)\b", re.I)
+    r"respond\w*)\b", re.IGNORECASE)
 PASTA_RECUSADA = re.compile(
     r"^(?:C[âa]mara|Mesa|Presid|Comiss|Comit|Conselho|Junta|Cons[óo]rcio|Associa|Estado|Uni[ãa]o|Rep[úu]blica)"
-    r"|\bAdjunt|\bExecutiv", re.I)
+    r"|\bAdjunt|\bExecutiv", re.IGNORECASE)
 # Onde a pasta acaba dentro do ato: pontuação, aspas ou o começo do resto da frase.
 PADRAO_FIM_PASTA = re.compile(
     r"\s*[”\".;:()]|,\s+(?=[a-zà-ÿ0-9])|\s+(?:a partir|para o qual|para|enquanto|com|cumulativ\w*|interinamente|"
     r"em car[áa]ter|durante|n[íi]vel|fazendo|ficando|previsto|prevista|desta|deste|na presente|no per[íi]odo|"
     r"e d[áa] outras|do munic[íi]pio|da prefeitura|o senhor|a senhora|o sr|a sra|ao sr|à sra|lotad[oa]|s[íi]mbolo|"
-    r"c[óo]digo|matr[íi]cula|portador|inscrit)\b", re.I)
+    r"c[óo]digo|matr[íi]cula|portador|inscrit)\b", re.IGNORECASE)
 # O que vem grudado na pasta e não é dela: outra função, a cidade, o número do ato.
 PADRAO_CORTE_PASTA = re.compile(
     r"(?:\s*[;/(]|\s+[-–]\s|[\s,]+(?:e\s+)?(?:Gestor|Gestora|[ÓO]rg[ãa]o|Contratante|Ordenador|Ordenadora|Munic[íi]pio|"
     r"Prefeit\w*|Portaria|Decreto|Matr[íi]cula|Mat\.|CPF|Interin\w*|Substitut\w*|em exerc[íi]cio|Publicad\w*|Leia[- ]?se|www|"
     r"Titular)\b"
-    r"|\s+(?:de|do|da)\s+[^,;]*?/\s*MG\b).*$", re.I)
+    r"|\s+(?:de|do|da)\s+[^,;]*?/\s*MG\b).*$", re.IGNORECASE)
 VERBO = re.compile(
-    r"\b(?:nome(?:ar|ia|ado|ada|ados|adas)|exoner(?:ar|a|ado|ada|ados|adas)|design(?:ar|a|ado|ada|ados|adas))\b", re.I)
-EXONERA = re.compile(r"\bexoner(?:ar|a|ado|ada|ados|adas)\b", re.I)
-DESIGNA = re.compile(r"\bdesign", re.I)
-RESPONDE = re.compile(r"\brespond", re.I)
+    r"\b(?:nome(?:ar|ia|ado|ada|ados|adas)|exoner(?:ar|a|ado|ada|ados|adas)|design(?:ar|a|ado|ada|ados|adas))\b", re.IGNORECASE)
+EXONERA = re.compile(r"\bexoner(?:ar|a|ado|ada|ados|adas)\b", re.IGNORECASE)
+DESIGNA = re.compile(r"\bdesign", re.IGNORECASE)
+RESPONDE = re.compile(r"\brespond", re.IGNORECASE)
 # O que faz da oração uma cobertura por um período, e não um cargo: férias, licença, interino, substituto, "em
 # exercício", "durante o afastamento". "Em substituição a FULANO" sozinho é a troca do titular e continua nomeação.
 SUBSTITUICAO = re.compile(
     r"f[ée]rias|tempor[áa]ri|afastament|licen[çc]a|aus[êe]ncia|impediment|eventua|interin|em exerc[íi]cio|"
     r"\bsubstitut[oa]s?\b|\b(?:d[oa]|aos?)\s+titular\b|(?<!\S)às?\s+titular\b|no per[íi]odo (?:de|compreendido)|"
     r"at[ée] o retorno|enquanto durar|em substitui[çc][ãa]o(?=\s*(?:[,.;:)]|$|tempor|durante|aos?\s+titular|à\s+titular))",
-    re.I)
+    re.IGNORECASE)
 # Na exoneração, o que mostra que a pessoa só cobria o cargo e nunca foi titular.
-INTERINO = re.compile(r"interin|\bsubstitut[oa]\b|em exerc[íi]cio|\bem substitui", re.I)
+INTERINO = re.compile(r"interin|\bsubstitut[oa]\b|em exerc[íi]cio|\bem substitui", re.IGNORECASE)
 # O mesmo aviso numa linha só, logo abaixo do cargo da assinatura ("Secretário Municipal de Saúde" / "Interino").
-INTERINO_SOZINHO = re.compile(r"^\W*(?:interin|em exerc[íi]cio|substitut[oa]\b|em substitui)", re.I)
+INTERINO_SOZINHO = re.compile(r"^\W*(?:interin|em exerc[íi]cio|substitut[oa]\b|em substitui)", re.IGNORECASE)
 # Onde o corpo do ato começa: "RESOLVE", "DECRETA" (também com as letras espaçadas), "resolve nomear" ou o "Art. 1º".
 INICIO_CORPO = re.compile(
     r"^\W*(?:r\s*e\s*s\s*o\s*l\s*v\s*e|d\s*e\s*c\s*r\s*e\s*t\s*a)\b|\b(?:resolve|decreta)\W*$"
-    r"|\b(?:resolve|decreta)\s*[:,-]?\s*(?=nome|exoner|design)|^\W*art(?:igo)?\.?\s*1\s*[º°o]?(?!\d)", re.I)
+    r"|\b(?:resolve|decreta)\s*[:,-]?\s*(?=nome|exoner|design)|^\W*art(?:igo)?\.?\s*1\s*[º°o]?(?!\d)", re.IGNORECASE)
 # O cabeçalho de outro ato na mesma matéria ("PORTARIA Nº 12/2026"): dali até o próximo corpo vem título e ementa.
 CABECALHO_ATO = re.compile(
-    r"^\W*(?:p\s*o\s*r\s*t\s*a\s*r\s*i\s*a|d\s*e\s*c\s*r\s*e\s*t\s*o|resolu[çc][ãa]o|lei)\b.{0,40}?\d", re.I)
-EMENTA = re.compile(r"outras provid[êe]ncias|^\W*(?:disp[õo]e\s+sobre|ementa\b)", re.I)
+    r"^\W*(?:p\s*o\s*r\s*t\s*a\s*r\s*i\s*a|d\s*e\s*c\s*r\s*e\s*t\s*o|resolu[çc][ãa]o|lei)\b.{0,40}?\d", re.IGNORECASE)
+EMENTA = re.compile(r"outras provid[êe]ncias|^\W*(?:disp[õo]e\s+sobre|ementa\b)", re.IGNORECASE)
 # O nome que vem depois destas palavras é o de quem saiu ou do titular, e só vale quando a oração não tem outro.
-CORTE_NOME = re.compile(r"\b(?:em\s+substitui[çc][ãa]o|na\s+vaga|em\s+vaga|no\s+lugar|vag[oa]\s+(?:com|em|pela|por))", re.I)
+CORTE_NOME = re.compile(r"\b(?:em\s+substitui[çc][ãa]o|na\s+vaga|em\s+vaga|no\s+lugar|vag[oa]\s+(?:com|em|pela|por))", re.IGNORECASE)
 # "Município de São Lourenço", "Prefeitura de Abaeté": o que vem depois é lugar, e não gente.
-LUGAR = re.compile(r"(?:munic[íi]pio|prefeitura|c[âa]mara|estado|cidade|comarca|distrito)\b", re.I)
-CITA_CARGO = re.compile(r"\b(?:cargo|fun[çc][ãa]o|emprego)\b", re.I)
-MESMO_CARGO = re.compile(r"\b(?:mesmo|referido|citado|aludido)\s+cargo\b", re.I)
-SEM_EFEITO = re.compile(r"sem efeito", re.I)
-ONDE_SE_LE = re.compile(r"onde se l[êe]", re.I)
-LEIA_SE = re.compile(r"^leia[- ]?se\b", re.I)
-TITULO_LISTA_NOMEIA = re.compile(r"\bnome(?:ia|ar)\s+(?:os\s+|as\s+)?secret[áa]ri", re.I)
-PADRAO_A_PARTIR = re.compile(r"a partir de\s+(\d{1,2}º?\s+de\s+[a-zç]+\s+de\s+\d{4}|\d{1,2}/\d{1,2}/\d{4})", re.I)
+LUGAR = re.compile(r"(?:munic[íi]pio|prefeitura|c[âa]mara|estado|cidade|comarca|distrito)\b", re.IGNORECASE)
+CITA_CARGO = re.compile(r"\b(?:cargo|fun[çc][ãa]o|emprego)\b", re.IGNORECASE)
+MESMO_CARGO = re.compile(r"\b(?:mesmo|referido|citado|aludido)\s+cargo\b", re.IGNORECASE)
+SEM_EFEITO = re.compile(r"sem efeito", re.IGNORECASE)
+ONDE_SE_LE = re.compile(r"onde se l[êe]", re.IGNORECASE)
+LEIA_SE = re.compile(r"^leia[- ]?se\b", re.IGNORECASE)
+TITULO_LISTA_NOMEIA = re.compile(r"\bnome(?:ia|ar)\s+(?:os\s+|as\s+)?secret[áa]ri", re.IGNORECASE)
+PADRAO_A_PARTIR = re.compile(r"a partir de\s+(\d{1,2}º?\s+de\s+[a-zç]+\s+de\s+\d{4}|\d{1,2}/\d{1,2}/\d{4})", re.IGNORECASE)
 PADRAO_LINHA_DATA = re.compile(
-    r"\b(\d{1,2})º?\s+de\s+([a-zç]+)\s+(?:de\s+)?(\d{4})\.?$|\b(\d{1,2})/(\d{1,2})/(\d{4})\.?$", re.I)
+    r"\b(\d{1,2})º?\s+de\s+([a-zç]+)\s+(?:de\s+)?(\d{4})\.?$|\b(\d{1,2})/(\d{1,2})/(\d{4})\.?$", re.IGNORECASE)
 PADRAO_DOCUMENTO = re.compile(
     r"\b\d{3}\.\d{3}\.\d{3}[-‐]\d{2}\b|(?<![\d./-])\d{11}(?!\d|[./-]\d)"
     r"|\bR\.?G\.?\s*(?:n[º°o.]*\s*)?(?:[A-Z]{2}[-\s]?)?[\d.\-/]{5,}",
@@ -187,7 +170,7 @@ PADRAO_ENTIDADE_DA_CIDADE = re.compile(
 
 
 # A página da busca que diz que nada foi achado. Sem ela e sem a contagem, a página não é uma resposta da busca.
-SEM_RESULTADO = re.compile(r"busca-avancada__aviso|Nenhuma mat[ée]ria encontrada", re.I)
+SEM_RESULTADO = re.compile(r"busca-avancada__aviso|Nenhuma mat[ée]ria encontrada", re.IGNORECASE)
 
 
 class PaginaSemLista(ValueError):
@@ -239,7 +222,7 @@ def _iso(ano: int, mes: int, dia: int) -> str | None:
 
 def data_do_texto(trecho: str) -> str | None:
     """'1º de julho de 2026' ou '18/08/2026' para '2026-07-01' e '2026-08-18'. None quando não há data válida."""
-    m = re.search(r"(\d{1,2})º?\s+de\s+([a-zç]+)\s+(?:de\s+)?(\d{4})", trecho or "", re.I)
+    m = re.search(r"(\d{1,2})º?\s+de\s+([a-zç]+)\s+(?:de\s+)?(\d{4})", trecho or "", re.IGNORECASE)
     if m:
         mes = MESES.get(comum.sem_acento(m[2]).lower())
         return _iso(int(m[3]), mes, int(m[1])) if mes else None
@@ -260,7 +243,7 @@ def ler_cartoes(pagina_html: str) -> tuple[int | None, list[dict]]:
     cartoes = []
     for bloco in pagina_html.split('<li class="materia-card">')[1:]:
         def campo(padrao: str) -> str:
-            m = re.search(padrao, bloco, re.S)
+            m = re.search(padrao, bloco, re.DOTALL)
             return _limpo(m.group(1)) if m else ""
 
         codigo = campo(r"<code>(.*?)</code>")
@@ -283,15 +266,15 @@ def ler_materia(pagina_html: str, codigo: str) -> dict:
     fim = pagina_html.find("<footer", inicio)
     if inicio < 0 or fim < 0:
         raise ValueError(f"materia {codigo}: a pagina nao tem o bloco da materia")
-    corpo = re.sub(r"<(style|script)\b.*?</\1>", " ", pagina_html[inicio:fim], flags=re.S | re.I)
-    corpo = re.sub(r"<br\s*/?>|</(?:p|div|h\d|td|tr|li)>", "\n", corpo, flags=re.I)
+    corpo = re.sub(r"<(style|script)\b.*?</\1>", " ", pagina_html[inicio:fim], flags=re.DOTALL | re.IGNORECASE)
+    corpo = re.sub(r"<br\s*/?>|</(?:p|div|h\d|td|tr|li)>", "\n", corpo, flags=re.IGNORECASE)
     linhas = (_limpo(linha) for linha in corpo.split("\n"))
     texto = "\n".join(linha for linha in linhas if linha)
     texto = re.split(r"\nPublicado por:", texto)[0]
     cabecalho, rodape = pagina_html[:inicio], pagina_html[fim:]
 
     def campo(padrao: str, onde: str) -> str:
-        m = re.search(padrao, onde, re.S)
+        m = re.search(padrao, onde, re.DOTALL)
         return _limpo(m.group(1)) if m else ""
 
     return {
@@ -498,7 +481,7 @@ def nome_valido(texto: str) -> str | None:
 def _voto_genero(trecho: str) -> str | None:
     """A leitura de gênero de um cargo: 'a' para Secretária, 'o' para Secretário ou Secretario, e None para Secretaria
     sem acento (que é o órgão) e para Secretário(a)."""
-    m = re.search(r"\bsecret([áa])ri([oa])\b(\s*\(\s*[oa]\s*\))?", trecho, re.I)
+    m = re.search(r"\bsecret([áa])ri([oa])\b(\s*\(\s*[oa]\s*\))?", trecho, re.IGNORECASE)
     if m is None or m.group(3):
         return None
     if m.group(2).lower() == "o":

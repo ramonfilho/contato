@@ -15,15 +15,22 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import armazem as arm  # noqa: E402
-from carga_mapa import compra, laco, pncp, vez  # noqa: E402
-from carga_mapa import leitor_lento as lento  # noqa: E402
-from carga_mapa import publicacao as leitor  # noqa: E402
-from contato import classificacao_do_contrato as classificacao  # noqa: E402
-from contato import db  # noqa: E402
-from tests.test_carga_mapa import Corte, FonteFalsa, FonteQueAnda  # noqa: E402
-from tests.test_contratos_pncp import contrato  # noqa: E402
-from tests.test_duvidas_da_classificacao import CHAVES, HORA, _linha, con, linha_do_modelo, pedir_ao_banco  # noqa: E402, F401
+from carga_mapa import armazem as arm
+from carga_mapa import compra, laco, pncp, vez
+from carga_mapa import leitor_lento as lento
+from carga_mapa import publicacao as leitor
+from contato import classificacao_do_contrato as classificacao
+from contato import db
+from tests.test_carga_mapa import Corte, FonteFalsa, FonteQueAnda
+from tests.test_contratos_pncp import contrato
+from tests.test_duvidas_da_classificacao import (  # noqa: F401
+    CHAVES,
+    HORA,
+    _linha,
+    con,
+    linha_do_modelo,
+    pedir_ao_banco,
+)
 
 TERRAFORM = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
 INICIO = datetime(2026, 12, 14, 14, 0, 0)  # 14h de Brasília, fora das horas paradas

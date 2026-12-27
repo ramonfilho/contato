@@ -14,9 +14,12 @@ import pytest
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_tela_do_piloto import BASE, SEGREDO, consultar, entrar, pedido
-from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
+from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
+    CHAVE,
+    con,
+)
 
-PROIBIDO = re.compile(r"—|;|\bmarca\b|tente (de novo|novamente)|tentar (de novo|novamente)", re.I)
+PROIBIDO = re.compile(r"—|;|\bmarca\b|tente (de novo|novamente)|tentar (de novo|novamente)", re.IGNORECASE)
 
 
 @pytest.fixture
@@ -57,7 +60,7 @@ def test_nada_do_pacote_vem_de_fora_e_as_frases_seguem_a_regra_das_telas():
     for nome in ("interface.css", "interface.js", "interface-ajustes.js", "tela.js", "tela.css"):
         enderecos = set(re.findall(r"https?://[a-z0-9.]+", (pasta / nome).read_text(encoding="utf-8")))
         assert enderecos <= {"http://www.w3.org", "https://."}, (nome, enderecos)      # o nome do formato do desenho, que o navegador não abre, e o fim da frase "começando com https://."
-    frases = lambda texto: dict(re.findall(r"(\w+): '([^']+)'", texto))  # noqa: E731
+    frases = lambda texto: dict(re.findall(r"(\w+): '([^']+)'", texto))
     pacote = (pasta / "interface.js").read_text(encoding="utf-8")
     todas = {**frases(pacote[pacote.index("const textos = {"):pacote.index("const tempos = {")]), **frases((pasta / "interface-ajustes.js").read_text(encoding="utf-8"))}
     assert len(todas) > 80 and {k: v for k, v in todas.items() if PROIBIDO.search(v)} == {}
@@ -184,7 +187,7 @@ def test_a_mudanca_no_usuario_diz_o_nome_e_traz_o_desfazer(fonte, con):  # noqa:
     token = tela.token_do_formulario(SEGREDO, central)
     destino = abrir(fonte, "/usuarios", central, metodo="POST", corpo={"token": token, "acao": "mudar", "alvo": str(alvo), "muda": "bloquear"})["headers"]["location"]
     assert destino == f"{BASE}/usuarios?feito=bloquear&quem={alvo}"
-    aviso = re.search(r'<div data-ui-aviso="certo".*?</form></div>', abrir(fonte, "/usuarios", central, f"feito=bloquear&quem={alvo}")["body"], re.S)[0]
+    aviso = re.search(r'<div data-ui-aviso="certo".*?</form></div>', abrir(fonte, "/usuarios", central, f"feito=bloquear&quem={alvo}")["body"], re.DOTALL)[0]
     assert "O acesso de Rosa &lt;b&gt;Lima&lt;/b&gt; foi bloqueado." in aviso and 'name="muda" value="desbloquear">Desfazer</button>' in aviso and f'value="{token}"' in aviso
     senha = abrir(fonte, "/usuarios", central, f"feito=senha&quem={alvo}")["body"]
     assert "A senha de Rosa" in senha and ">Desfazer<" not in senha                              # a senha antiga não volta

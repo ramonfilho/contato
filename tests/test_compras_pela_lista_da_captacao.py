@@ -17,8 +17,15 @@ import pytest
 from carga_mapa import armazem as arm
 from carga_mapa import evento, laco, pncp
 from carga_mapa import publicacao as publicacao_pncp
-from contato import banco_do_piloto, compras_contratos, compras_da_copia, db, documentos_da_compra, orgaos_do_cliente
-from contato import publicacao
+from contato import (
+    banco_do_piloto,
+    compras_contratos,
+    compras_da_copia,
+    db,
+    documentos_da_compra,
+    orgaos_do_cliente,
+    publicacao,
+)
 from contato.lambdas import EventoInvalido, banco, compras_banco
 from tests.compras_apoio import itens_do_portal, linha_do_item
 
@@ -531,7 +538,7 @@ class _LambdaDoBanco:
     def __init__(self, antigo: bool) -> None:
         self.antigo, self.pedidos = antigo, []
 
-    def invoke(self, FunctionName, InvocationType, Payload):  # noqa: N803
+    def invoke(self, FunctionName, InvocationType, Payload):
         import io
         pedido = json.loads(Payload)
         self.pedidos.append(pedido)
