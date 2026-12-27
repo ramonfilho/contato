@@ -12,6 +12,7 @@ a lista de empresas e, dentro de cada uma, os contratos. Não há rota que grave
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
@@ -45,7 +46,7 @@ def _consulta(p: dict, **troca) -> str:
 
 
 def _cnpj(texto: str) -> str:
-    return f"{texto[:2]}.{texto[2:5]}.{texto[5:8]}/{texto[8:12]}-{texto[12:]}" if len(texto) == 14 and texto.isdigit() else texto
+    return f"{texto[:2]}.{texto[2:5]}.{texto[5:8]}/{texto[8:12]}-{texto[12:]}" if re.fullmatch(r"[0-9A-Z]{12}[0-9]{2}", texto) else texto
 
 
 def _dia(texto: str | None) -> str:

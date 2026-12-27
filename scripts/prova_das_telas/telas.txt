@@ -37,3 +37,8 @@ central | busca | /busca?q=papel
 central | busca sem resultado | /busca?q=zzzqqq
 central | busca vazia | /busca
 central | página que não existe | /nao-existe
+saude | pesquisa de preços | /precos?processo={nos_precos}&procura=1 | espera details.item-preco > pausa 300
+saude | pesquisa de preços com um item aberto | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica #lista-dos-precos details.item-preco:nth-of-type(1) summary > clica details.item-preco[open] details.pedir summary > pausa 300 | details.item-preco[open]
+saude | pesquisa de preços do serviço de um contrato só | /precos?processo={nos_precos}&procura=1&item=0 | espera details.item-preco > clica details.item-preco:has(.sem-comparacao) summary > espera .sem-comparacao > pausa 300 | details.item-preco:has(.sem-comparacao)
+saude | pesquisa de preços só com o que pede atenção | /precos?processo={nos_precos}&procura=1&atencao=1 | espera details.item-preco[data-atencao] | .area-tabela
+saude | pesquisa de preços na tabela para o processo | /precos?processo={nos_precos}&tabela=1 | espera #tabela-do-processo table | main

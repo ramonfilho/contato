@@ -90,6 +90,15 @@ def test_sem_o_modelo_a_pagina_pesquisa_sozinha_e_o_preparo_seguinte_poe_o_confe
     assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["conferido"] is True
 
 
+def test_duas_chamadas_do_preparo_ao_mesmo_tempo_nao_mudam_o_preco_que_ja_apareceu(banco, quem, compra):  # noqa: F811
+    preparar(quem, compra, modelo())
+    (antes,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    # a segunda chamada começou antes de a primeira terminar, e o modelo dela recusou tudo
+    r = certo("precos.guardar", usuario_id=quem["saude"], processo_id=compra, item_id=antes["item_id"], conferencia=[])
+    assert r == {"guardou": True, "valem": None, "pronto": True}
+    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"] == [antes] and antes["valem"] > 0
+
+
 def test_a_compra_que_passou_da_etapa_e_a_de_outra_secretaria_nao_mudam(quem, compra):  # noqa: F811
     preparar(quem, compra, modelo())
     item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
