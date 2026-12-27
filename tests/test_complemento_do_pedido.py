@@ -270,6 +270,7 @@ def test_o_pedido_sem_item_nao_derruba_a_conta():
 
 
 def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
+    from contato import complemento_do_pedido
     praxe = "Registro de preços para futura e eventual aquisição de ração para cães e gatos do canil municipal "
     um = complemento_do_pedido.texto_para_o_modelo([{"texto": praxe + "conforme as condições do edital " * 200, "descricao": None, "classe_nome": "ALIMENTOS PARA ANIMAIS"}])
     assert um.startswith("ração para cães e gatos") and um.endswith("ALIMENTOS PARA ANIMAIS") and len(um) <= complemento_do_pedido.LETRAS_DO_PEDIDO + 30
