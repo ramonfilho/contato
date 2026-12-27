@@ -115,3 +115,9 @@ def test_a_conta_das_quantidades_e_o_valor_preliminar():
     assert "2.400 vezes R$ 10,50, igual a R$ 25.200,00" in valor.texto(c)
     assert valor.quadro(c)["linhas"] == [["1", "2.400", "R$ 10,50", "R$ 25.200,00", "5"]]
     assert valor.texto(compra("ração")) is None
+
+
+def test_nao_pergunta_o_numero_que_o_pedido_ja_diz():
+    d = json.loads(resposta([]))
+    d["medidas"][0].update(nome="tamanho do botijão", pergunta="O botijão é de 13 kg ou de 45 kg?")
+    assert medidas.ler(json.dumps(d), [], compra("recarga de gás em cilindro P-45"))["medidas"] == []

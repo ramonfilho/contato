@@ -52,6 +52,21 @@ def _semelhanca(raizes: set[str], objeto: str) -> float:
     return len(raizes.intersection(trechos.raizes(objeto))) / max(1, len(raizes))
 
 
+def do_banco(con: Any, compra: Mapping[str, Any], limite: int = 4) -> list[Termo]:
+    """Os termos de Contagem do mesmo objeto, que já estão lidos no banco das compras."""
+    raizes = trechos.raizes(" ".join(palavras(compra)[:3]))
+    todas = con.execute("SELECT chave_origem, orgao, objeto, publicada_em FROM compra_publicada_do_orgao WHERE origem = 'contagem' AND objeto IS NOT NULL").fetchall()
+    if not any(_semelhanca(raizes, c[2]) >= PARECIDO for c in todas):       # o objeto de Contagem costuma dizer o grupo, e não o item
+        raizes = trechos.raizes(" ".join([p for p in re.findall(r"[a-z]{4,}", simples(str(compra.get("titulo") or ""))) if p not in _GERAIS][:2]))
+    boas = sorted((c for c in todas if _semelhanca(raizes, c[2]) >= PARECIDO), key=lambda c: str(c[3]), reverse=True)[:limite * 3]
+    saem: list[Termo] = []
+    for chave, orgao, _objeto, _quando in boas:
+        texto = "\n".join(l[0] for l in con.execute("SELECT texto FROM parte_do_documento_da_compra WHERE chave_compra = %s AND tipo = 'termo_de_referencia' AND vigente ORDER BY sequencial_documento, ordem", (chave,)).fetchall())
+        if len(texto) > 3_000 and len(saem) < limite:
+            saem.append(Termo(str(orgao), texto, contagem=True))
+    return saem
+
+
 def do_portal(compra: Mapping[str, Any], *, baixar: Callable[[str], bytes], texto: Callable[[str, str], str | None], relogio: Callable[[], float] = time.monotonic, ate: float = 60, limite: int = LIMITE,
               dormir: Callable[[float], None] = time.sleep) -> list[Termo]:
     """Os termos do mesmo objeto no portal nacional, um por órgão. `baixar` abre a busca, e `texto(chave, objeto)` traz o termo da compra (contato/entrega_do_edital_de_fora.py)."""

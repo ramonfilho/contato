@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 import urllib.request
 from pathlib import Path
+
+import psycopg
 
 from contato import entrega_do_edital_de_fora as entrega
 from contato import medidas_do_preco, modelo, objeto_regulado
@@ -19,8 +22,16 @@ from scripts.redator.pela_assinatura import PelaAssinatura
 
 
 def baixar(url: str) -> bytes:
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:      # noqa: S310  só o portal nacional
-        return r.read(8_000_000)
+    """O portal derruba a conexão de vez em quando. Até cinco tentativas, com pausa entre elas."""
+    for vez in range(5):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=30) as r:      # noqa: S310  só o portal nacional
+                return r.read(8_000_000)
+        except (ConnectionError, TimeoutError):
+            if vez == 4:
+                raise
+            time.sleep(3)
+    return b""
 
 
 def termo(chave: str, objeto: str) -> str | None:
@@ -36,15 +47,23 @@ def uma(pasta: Path, pedido: dict, em: Path, ate: float) -> dict:
     velhos = [(pasta / a).read_text(encoding="utf-8") for a in dict.fromkeys((pedido.get("antigo") or {}).values()) if a]
     inteiro = "\n".join(velhos)
     dela = [pesquisa.Termo("Município de Contagem" if _de_contagem(inteiro) else "órgão da compra que serviu de modelo", inteiro, contagem=_de_contagem(inteiro))] if velhos else []
+    if banco := os.environ.get("BANCO_DAS_COMPRAS"):
+        with psycopg.connect(banco) as con:
+            dela += pesquisa.do_banco(con, pedido["compra"])
     tempos, uso = {}, {}
     escritor = PelaAssinatura(ate, em / "respostas")
 
     def de_fora() -> list[pesquisa.Termo]:
-        inicio = time.monotonic()
-        try:
-            return pesquisa.do_portal(pedido["compra"], baixar=baixar, texto=termo, ate=50)
-        finally:
-            tempos["portal"] = round(time.monotonic() - inicio, 1)
+        guardados, inicio = em / "termos" / f"{pedido['id']}.json", time.monotonic()
+        if not guardados.exists() and os.environ.get("SEM_PORTAL"):
+            return []
+        if not guardados.exists():
+            lidos = pesquisa.do_portal(pedido["compra"], baixar=baixar, texto=termo, ate=80)
+            guardados.parent.mkdir(exist_ok=True)
+            guardados.write_text(json.dumps({"segundos": round(time.monotonic() - inicio, 1), "termos": [vars(t) for t in lidos]}, ensure_ascii=False), encoding="utf-8")
+        d = json.loads(guardados.read_text(encoding="utf-8"))
+        tempos["portal"] = d["segundos"]
+        return [pesquisa.Termo(**t) for t in d["termos"]]
 
     def perguntar(sistema: str, entrada: str) -> str:
         r = escritor.escrever(sistema, entrada, tarefa="redacao_pesquisa")
@@ -69,7 +88,9 @@ def main() -> None:
         if o.so and pedido["id"] not in o.so.split(","):
             continue
         if not arquivo.exists() and not o.resumo:
-            arquivo.write_text(json.dumps(uma(o.pasta, pedido, o.em, ate), ensure_ascii=False, indent=1), encoding="utf-8")
+            feita = uma(o.pasta, pedido, o.em, ate)
+            if not any("Pausa" in x for x in feita["pesquisa"]["faltou"]):       # sem tempo para o modelo nesta rodada: a seguinte usa os termos guardados
+                arquivo.write_text(json.dumps(feita, ensure_ascii=False, indent=1), encoding="utf-8")
         if arquivo.exists():
             d = json.loads(arquivo.read_text(encoding="utf-8"))
             q = medidas_do_preco.perguntas(d["pesquisa"])
