@@ -223,6 +223,7 @@ from contato import (
     pesquisa_de_precos,
     compras_para_escolher,
     documentos_do_processo,
+    empresas_consultadas,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -275,7 +276,8 @@ OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o qu
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
+              "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -792,11 +794,15 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
-    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo"}),
+    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
+    "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
     "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
     "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
     "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
     "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
+    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
+    "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
+    "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
 }
 
 
@@ -807,10 +813,10 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
     numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "item_id", "acao_id"):
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "item_id", "acao_id", "consulta_id", "so_item"):
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
-    modulo = compra_em_andamento if op.startswith("compra.") else pesquisa_de_precos if op.startswith("precos.") else documentos_do_processo
+    modulo = {"compra": compra_em_andamento, "precos": pesquisa_de_precos, "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:
