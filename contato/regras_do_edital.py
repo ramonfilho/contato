@@ -1,8 +1,8 @@
 """As contas do edital que saem de regra, sem modelo: a data da disputa, a participação da micro e pequena empresa em cada item e o índice que corrige o preço.
 
 Para que serve: a pessoa não escolhe nem calcula nada disso. Entrada: a natureza da compra, o dia da publicação, o valor de cada item e a secretaria.
-Regras: Decreto Municipal 973/2023, art. 18 (prazo em dias úteis, contado do primeiro dia útil depois da divulgação no PNCP) e art. 16 (esclarecimento e impugnação até 3 dias
-úteis antes). Lei Complementar 123/2006, art. 48, com a redação da Lei Complementar 238/2026, e Lei Complementar municipal 192/2015, art. 18. Decreto Municipal 299/2006 com a
+Regras: Decreto Municipal 973/2023, art. 18 (prazo em dias úteis, contado do primeiro dia útil depois da divulgação no PNCP) e art. 17 (esclarecimento e impugnação até 3 dias
+úteis antes), com os dias sem expediente de contato/feriados_de_contagem.py. Lei Complementar 123/2006, art. 48, com a redação da Lei Complementar 238/2026, e Lei Complementar municipal 192/2015, art. 18. Decreto Municipal 299/2006 com a
 redação do Decreto 1.936/2020 (IPCA). Saída: datas, linhas de texto e tabela prontas para o edital. Como se prova: tests/test_regras_do_edital.py.
 """
 from __future__ import annotations
@@ -13,12 +13,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
+from contato import feriados_de_contagem
+
 BENS, SERVICO, SERVICO_ESPECIAL, OBRA = "material", "servico", "servico_especial", "obra"
 PRAZOS = {BENS: 8, SERVICO: 10, OBRA: 10, SERVICO_ESPECIAL: 25, "obra_especial": 25, "integrada": 60, "semi_integrada": 35}
 ABERTURA, FIM_DO_ACOLHIMENTO, INICIO_DO_ACOLHIMENTO = "09h30min", "09h29min", "09h00min"
-FIXOS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}  # feriados nacionais
-DE_CONTAGEM = {(8, 30)}                                   # aniversário da cidade
-SEM_EXPEDIENTE = {(12, 8), (12, 24), (12, 31)}           # sem expediente ou a confirmar com a prefeitura: não conta como dia útil, para o prazo nunca ficar curto
 LIMITE_ATE_2026 = 80_000.0
 # O art. 48, I, da LC 123/2006 passou a usar, de 01/01/2027 em diante, o valor do art. 75, I, da Lei 14.133/2021, que um decreto federal atualiza todo fim de ano.
 DO_ART_75_I = {2026: (130_984.20, "Decreto 12.807/2025")}
@@ -26,28 +25,20 @@ COTA = 0.25
 IPCA = "Índice Nacional de Preços ao Consumidor Amplo (IPCA)"
 
 
-def pascoa(ano: int) -> date:
-    a, b, c = ano % 19, ano // 100, ano % 100
-    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
-    i = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
-    m = (a + 11 * h + 22 * i) // 451
-    return date(ano, (h + i - 7 * m + 114) // 31, (h + i - 7 * m + 114) % 31 + 1)
-
-
-def e_dia_util(d: date) -> bool:
-    if d.weekday() >= 5 or (d.month, d.day) in FIXOS | DE_CONTAGEM | SEM_EXPEDIENTE:
-        return False
-    # segunda e terça de Carnaval, Quarta de Cinzas, Sexta-feira Santa e Corpus Christi
-    return (d - pascoa(d.year)).days not in (-48, -47, -46, -2, 60)
+def e_dia_util(d: date, na_duvida: bool = False) -> bool:
+    """`na_duvida` é a resposta para o dia que só o decreto do ano decide (contato/feriados_de_contagem.py)."""
+    certos, duvida = feriados_de_contagem.sem_expediente(d.year)
+    return d.weekday() < 5 and d not in certos and (na_duvida or d not in duvida)
 
 
 def somar_dias_uteis(d: date, n: int) -> date:
-    """O n-ésimo dia útil depois de `d`, ou antes, quando n é negativo. O próprio `d` não conta."""
+    """O n-ésimo dia útil depois de `d`, ou antes, quando n é negativo. O próprio `d` não conta.
+    O dia em dúvida não conta para a frente, e o prazo das propostas nunca fica curto. Para trás ele conta, e ninguém perde um dia para impugnar."""
     passo = timedelta(days=1 if n > 0 else -1)
     faltam = abs(n)
     while faltam:
         d += passo
-        faltam -= e_dia_util(d)
+        faltam -= e_dia_util(d, na_duvida=n < 0)
     return d
 
 

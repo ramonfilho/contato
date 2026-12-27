@@ -15,3 +15,7 @@
 - A nuvem não repete a rodada que morreu. A página do documento vê que a escrita parou e chama o redator de novo.
 - O edital e a minuta do contrato saem pela mesma função (`edital.RedacaoDoEdital`), a partir do termo de referência que está no banco, com o tempo e o custo de cada chamada gravados.
 - Os números do edital, do processo e do pregão não seguram mais o parecer nem a autorização. Quem os pede é o "Pronto para publicar".
+- Os dias úteis do edital usam os dias sem expediente de Contagem com a fonte oficial de cada um (`contato/feriados_de_contagem.py`). Entrou o feriado municipal do Jubileu de Nossa Senhora
+  das Dores, na sexta antes da Sexta-feira da Paixão (19/03/2027), que faltava, e a Quinta-feira Santa. Saiu o dia 08/12, revogado em 2018. O decreto de 2027 ainda não foi publicado: até lá, a
+  emenda de feriado e o Dia do Servidor não contam para a data da disputa e contam para o limite da impugnação, e nenhum prazo fica curto.
+- `tests/test_percurso_dos_quatro_documentos.py` leva uma compra só do pedido aos quatro documentos, pelas páginas, com a função morrendo no meio, o crédito acabando e dois cliques juntos.
