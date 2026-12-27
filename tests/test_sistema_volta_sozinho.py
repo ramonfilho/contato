@@ -46,7 +46,7 @@ def test_a_pagina_que_volta_nao_pergunta_pela_busca_inteira(fora):
 
 
 @pytest.mark.parametrize(("rota", "campos", "volta", "verifica", "envio"), [
-    ("/pedido", {}, "/processos", "/processos", True), ("/usuarios", {}, "/usuarios", "/usuarios", True),
+    ("/pedido", {}, "/compras", "/compras", True), ("/usuarios", {}, "/usuarios", "/usuarios", True),
     ("/compras-parecidas", {"processo": "5", "tipo": "edital", "forma": "<x>", "acao": "escolher"}, "/compras-parecidas?processo=5&amp;tipo=edital",
      "/compras-parecidas?processo=5&amp;tipo=edital", True),
     ("/entrar", {"email": "a@b.invalid", "senha": "x"}, "/entrar", "/no-ar", False)])

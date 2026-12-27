@@ -1,0 +1,469 @@
+"""O pacote de interface nas telas do piloto, num navegador de verdade e sem janela (27/12/2026). O lado do servidor está em tests/test_pacote_de_interface.py.
+
+Entrada: a tela inteira num endereço deste computador, sobre o banco de teste, com demora ou queda postas de propósito.
+O que acontece: o teste clica e escreve como uma pessoa, e lê a tela, os pedidos que chegaram ao servidor e o que ficou gravado.
+Saída: um clique vale um envio, a espera aparece no botão, o erro sai embaixo do campo, o que foi escrito volta, e a pessoa volta para onde estava.
+Sem o Playwright ou sem o navegador instalado (é o caso da CI), o arquivo é pulado. Com CONTATO_TESTE_NAVEGADOR=webkit, roda no motor do Safari."""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
+from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
+from tests.test_telas_sem_corte_no_navegador import CHAVE, con  # noqa: F401 - o banco com as pessoas, o catálogo e as compras
+
+playwright = pytest.importorskip("playwright.sync_api")
+expect, B, SEGREDO = playwright.expect, tela.BASE_PADRAO, "s" * 40
+
+
+class Casa:
+    """O site no computador: `demora` segura cada página, `cai` derruba os próximos envios antes de gravar, e `grava_e_cai` grava e perde a resposta."""
+
+    def __init__(self, con):  # noqa: F811
+        self.fonte, self.demora, self.cai, self.grava_e_cai, self.pedidos = tela.fonte_direta(con), 0.0, 0, 0, []
+        casa, self.vez = self, threading.Lock()      # o Safari abre conexão sem pedir nada, e um servidor de uma linha só pararia nela. O banco atende um de cada vez
+
+        class Porta(BaseHTTPRequestHandler):
+            def _atende(self):
+                partes, metodo = urlsplit(self.path), self.command
+                corpo = self.rfile.read(int(self.headers.get("content-length") or 0)).decode()
+                evento = {"rawPath": partes.path, "rawQueryString": partes.query, "body": corpo, "requestContext": {"http": {"method": metodo}}, "headers": dict(self.headers.items()),
+                          "cookies": [c.strip() for c in (self.headers.get("cookie") or "").split(";") if c.strip()]}
+                campos = {k: v[0] for k, v in parse_qs(corpo).items()}
+                if "/static/" not in partes.path:
+                    casa.pedidos.append((metodo, partes.path.removeprefix(B), campos))
+                    time.sleep(casa.demora)
+                envio = metodo == "POST" and campos.get("acao") != "linha"
+                if envio and casa.cai:
+                    casa.cai -= 1
+                    r = tela._resposta(503, visual.pagina_que_volta(B, *tela._para_onde_volta(evento, B)))
+                else:
+                    with casa.vez:
+                        r = tela.tratar(evento, casa.fonte, SEGREDO, B)
+                    if envio and casa.grava_e_cai:
+                        casa.grava_e_cai -= 1
+                        r = tela._resposta(503, visual.pagina_que_volta(B, *tela._para_onde_volta(evento, B)))
+                dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
+                try:
+                    self.send_response(r["statusCode"])
+                    for k, v in [*r["headers"].items(), *(("set-cookie", c.replace("; Secure", "")) for c in r.get("cookies", [])), ("content-length", str(len(dados)))]:
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(dados)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            do_GET = do_POST = do_HEAD = _atende
+
+            def log_message(self, *_a):
+                pass
+        self.porta = ThreadingHTTPServer(("127.0.0.1", 0), Porta)
+        threading.Thread(target=self.porta.serve_forever, daemon=True).start()
+        self.raiz = f"http://127.0.0.1:{self.porta.server_port}{B}"
+
+    def quantos(self, metodo, rota, **campos):
+        return len([1 for m, r, c in self.pedidos if (m, r) == (metodo, rota) and all(c.get(k) == v for k, v in campos.items())])
+
+
+class Pessoa:
+    def __init__(self, casa, navegador, quem="central", entra=True, **contexto):  # noqa: F811
+        self.casa, self.erros = casa, []
+        self.ctx = navegador.new_context(**{"locale": "pt-BR", "viewport": {"width": 1280, "height": 800}, "reduced_motion": "reduce", **contexto})
+        self.aba()
+        if entra:
+            self.abrir("/entrar")
+            self.entrar(quem)
+
+    def aba(self):
+        self.pg = self.ctx.new_page()
+        self.pg.set_default_timeout(10_000)
+        self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+
+    def abrir(self, rota):
+        self.pg.goto(self.casa.raiz + rota)
+
+    def entrar(self, quem="central"):
+        self.pg.fill("#email", f"{quem}@teste.invalid")
+        self.pg.fill("#senha", CHAVE)
+        self.pg.click("form button[type=submit]")
+        self.pg.wait_for_url(lambda u: "/entrar" not in u)
+
+    def clicar(self, seletor, vezes=1):
+        """O mouse no meio do botão, sem esperar que ele aceite o clique."""
+        alvo = self.pg.locator(seletor)
+        alvo.scroll_into_view_if_needed()
+        c = alvo.bounding_box()
+        for _ in range(vezes):
+            self.pg.mouse.click(c["x"] + c["width"] / 2, c["y"] + c["height"] / 2)
+
+    def anota(self, seletor, quando=130):
+        """Guarda na aba como o elemento estava `quando` milissegundos depois do clique. Lê-se na página seguinte, com `anotado`."""
+        self.pg.evaluate("""([s, ms]) => document.addEventListener('click', () => setTimeout(() => { const e = document.querySelector(s), c = getComputedStyle(e);
+            sessionStorage.setItem('anotado', JSON.stringify([e.innerText.trim(), e.getAttribute('aria-disabled'), c.backgroundColor, !!e.querySelector('.ui-roda'),
+              document.querySelector('main').hasAttribute('data-ui-coberta')])); }, ms), { capture: true, once: true })""", [seletor, quando])
+
+    def anotado(self):
+        return self.pg.evaluate("JSON.parse(sessionStorage.getItem('anotado'))")
+
+    def escrever(self, n, texto, quantidade="2"):
+        self.pg.fill(f"#t_{n}", texto)
+        self.pg.fill(f"#n_{n}", quantidade)
+
+
+@pytest.fixture
+def casa(con):  # noqa: F811
+    aberta = Casa(con)
+    yield aberta
+    aberta.porta.shutdown()
+    aberta.porta.server_close()
+
+
+@pytest.fixture
+def pessoa(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador)
+    yield p
+    assert p.erros == []
+
+
+CINZA = "rgb(205, 212, 218)"
+LARGO = """() => { const w = document.documentElement.clientWidth; if (document.documentElement.scrollWidth <= w) return [];
+  const rola = e => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
+  return [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > w + 1 && !rola(e)).slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)).concat('a janela rola de lado'); }"""      # o que passa da janela
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A espera e o clique repetido (1, 2, 10 e 11 do catálogo).
+
+def test_cinco_cliques_em_entrar_mandam_um_envio_e_o_botao_fica_cinza_na_hora(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador, entra=False)
+    p.abrir("/entrar")
+    assert p.pg.evaluate("document.activeElement.id") == "email"                                 # o cursor já está no primeiro campo (19)
+    p.pg.fill("#email", "central@teste.invalid"), p.pg.fill("#senha", CHAVE)
+    casa.demora = 0.8
+    p.anota("form button[type=submit]")
+    p.clicar("form button[type=submit]", 5)
+    p.pg.wait_for_url(lambda u: "/entrar" not in u)
+    assert p.anotado()[:4] == ["Entrar", "true", CINZA, True] and casa.quantos("POST", "/entrar") == 1
+
+
+def test_o_clique_no_menu_responde_na_hora_cobre_a_pagina_de_cinza_e_vai_uma_vez_so(pessoa, casa):
+    casa.demora = 1.0
+    casa.pedidos.clear()
+    pessoa.anota("nav.lateral a[href$='/usuarios']", 600)
+    pessoa.clicar("nav.lateral a[href$='/usuarios']", 4)
+    pessoa.pg.wait_for_url("**/usuarios")
+    assert pessoa.anotado() == ["Usuários", "true", CINZA, True, True] and casa.quantos("GET", "/usuarios") == 1
+
+
+def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_uma_vez(casa, navegador, con):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    casa.demora = 0.6
+    p.clicar("button[value=abrir]", 4)
+    p.pg.wait_for_url("**/processos*")
+    gravado = con.execute("SELECT id, referencia FROM processo").fetchall()
+    assert len(gravado) == 1 and casa.quantos("POST", "/pedido", acao="abrir") == 1
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(f"Pedido {gravado[0]['referencia']} aberto. Ver as compras parecidas")
+    assert p.pg.locator(".ui-aviso a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}" and p.pg.url.endswith("/processos")
+    casa.demora = 0
+    p.pg.reload()
+    expect(p.pg.locator("h1")).to_have_text("Processos de compra")
+    assert p.pg.locator(".ui-aviso").count() == 0
+    p.abrir("/pedido")
+    assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O erro no campo (14, 15 e 16).
+
+def test_a_frase_do_erro_sai_quando_a_pessoa_deixa_o_campo_e_some_quando_ela_conserta(pessoa):
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.click("#u-email")
+    pg.keyboard.type("ana@contagem")
+    erro = pg.locator("#u-email ~ .ui-erro")
+    assert erro.count() == 0                                                                     # nunca enquanto ela escreve
+    pg.keyboard.press("Tab")
+    expect(erro).to_have_text(visual.AVISO_DO_EMAIL)
+    assert pg.locator("#u-email").get_attribute("aria-invalid") == "true" and pg.locator("#u-email").get_attribute("aria-describedby") == erro.get_attribute("id")
+    pg.click("#u-email")
+    pg.keyboard.press("End")
+    pg.keyboard.type(".mg.gov.br")
+    expect(erro).to_have_count(0)
+    pg.fill("#u-senha", "curta")
+    pg.keyboard.press("Tab")                                                                     # o primeiro Tab para no Mostrar, que ainda é do campo
+    assert pg.locator("form[aria-label='Novo usuário'] .ui-erro").count() == 0
+    pg.keyboard.press("Tab")
+    expect(pg.locator("form[aria-label='Novo usuário'] .ui-erro")).to_have_text("A senha precisa de pelo menos 10 caracteres.")
+
+
+def test_com_varios_erros_a_caixa_do_alto_leva_a_cada_campo(pessoa, casa):
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    casa.pedidos.clear()
+    pg.click("text=Cadastrar usuário")
+    linhas = pg.locator(".ui-resumo li a")
+    assert linhas.count() == 5 and casa.quantos("POST", "/usuarios") == 0
+    for n, campo in enumerate(("u-nome", "u-email", "u-secretaria-ui", "u-senha", "u-senha2")):
+        linhas.nth(n).click()
+        assert pg.evaluate("document.activeElement.id") == campo
+
+
+def test_o_erro_que_so_o_servidor_acha_volta_no_campo_com_o_resto_preenchido(pessoa):
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.evaluate("document.querySelectorAll('[data-email-cadastrado]').forEach(e => e.removeAttribute('data-email-cadastrado'))")      # outra pessoa cadastrou agora há pouco
+    pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "saude@teste.invalid"), pg.fill("#u-secretaria-ui", "saude"), pg.keyboard.press("Tab")
+    pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
+    pg.click("text=Cadastrar usuário")
+    expect(pg.locator("#u-email ~ .ui-erro")).to_have_text(visual.EMAIL_REPETIDO)
+    assert pg.locator(".br-message.danger").is_hidden() and pg.evaluate("document.activeElement.id") == "u-email"
+    assert (pg.input_value("#u-nome"), pg.input_value("#u-secretaria"), pg.input_value("#u-secretaria-ui")) == ("Ana", "saude", "Secretaria Municipal de Saúde")
+
+
+def test_a_senha_errada_devolve_o_email_e_poe_o_cursor_na_senha(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador, entra=False)
+    p.abrir("/entrar")
+    p.pg.fill("#email", "central@teste.invalid"), p.pg.fill("#senha", "errada-errada")
+    p.pg.click("form button[type=submit]")
+    expect(p.pg.locator(".br-message.danger")).to_be_visible()
+    assert (p.pg.input_value("#email"), p.pg.input_value("#senha"), p.pg.evaluate("document.activeElement.id")) == ("central@teste.invalid", "", "senha")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O que foi escrito não se perde (3, 16, 20, 21 e 46).
+
+def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    for n in range(1, 8):
+        if n > visual.LINHAS_QUE_ABREM:
+            p.pg.click("[data-mais-uma]")
+        p.escrever(n, f"bola futsal {n}" if n < 7 else "exame de 123.456.789-09", str(n))
+    p.pg.click("#i_1-campo")
+    p.pg.locator("#i_1-opcoes li", has_text=visual.NENHUM_DESTES).click()                        # a pessoa deixou a linha 1 sem item do catálogo
+    p.pg.fill("#u_2-ui", "metro cub")
+    p.pg.keyboard.press("Tab")
+    expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
+    p.pg.wait_for_timeout(900)
+    guardado = p.pg.evaluate("JSON.stringify(localStorage)")
+    assert "bola futsal 6" in guardado and "123.456.789-09" not in guardado                       # o CPF não fica guardado no computador
+    p.pg.close(), p.aba()
+    p.abrir("/pedido")
+    expect(p.pg.locator(".ui-rascunho")).to_contain_text("Recuperamos o rascunho de")
+    assert [p.pg.input_value(f"#t_{n}") for n in range(1, 8)] == [*(f"bola futsal {n}" for n in range(1, 7)), ""] and p.pg.input_value("#n_7") == "7"
+    expect(p.pg.locator("select#i_6")).to_have_count(1)
+    assert (p.pg.input_value("#i_1"), p.pg.input_value("#i_2"), p.pg.input_value("#u_2")) == (visual.SEM_ITEM, p.pg.input_value("#i_6"), "metro cúbico") and p.erros == []
+    p.pg.click("text=Sair")                                                                       # quem sai não deixa nada para a próxima pessoa
+    expect(p.pg.locator(".ui-faixa")).to_contain_text("Você saiu do sistema.")
+    assert "bola futsal" not in p.pg.evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")
+
+
+def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "7")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    casa.grava_e_cai = 1                                                                          # o banco gravou, e a resposta se perdeu
+    p.pg.click("button[value=abrir]")
+    p.pg.wait_for_url("**/processos")
+    assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1
+    p.pg.click("nav.lateral a[href$='/pedido']")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
+    p.pg.click("button[value=abrir]")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("aberto. Ver as compras parecidas")
+    numeros = {c["pagina"] for m, r, c in casa.pedidos if c.get("acao") == "abrir"}
+    assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1 and len(numeros) == 1
+
+
+def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.click("nav.lateral a[href$='/processos']")                                                # sem nada escrito não há pergunta
+    pg.wait_for_url("**/processos")
+    pessoa.abrir("/usuarios")
+    pg.fill("#u-nome", "Ana")
+    pg.click("nav.lateral a[href$='/processos']")
+    expect(pg.locator("dialog[open] h2")).to_have_text("Sair sem salvar?")
+    pg.keyboard.press("Escape")                                                                   # o Esc nunca descarta
+    assert pg.url.endswith("/usuarios") and pg.input_value("#u-nome") == "Ana"
+    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("dialog[open] >> text=Continuar editando")
+    assert pg.locator("dialog").count() == 0 and pg.input_value("#u-nome") == "Ana"
+    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("dialog[open] >> text=Descartar")
+    pg.wait_for_url("**/processos")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Os avisos e o desfazer (24, 25 e 27).
+
+def test_o_aviso_da_mudanca_desfaz_no_proprio_botao(pessoa, con):  # noqa: F811
+    pg, bloqueado = pessoa.pg, lambda: con.execute("SELECT acesso_bloqueado_em FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["acesso_bloqueado_em"]
+    con.execute("UPDATE usuario SET nome = 'Paulo' WHERE email = 'saude@teste.invalid'")
+    pessoa.abrir("/usuarios")
+    pg.locator("tr", has_text="saude@teste.invalid").locator("summary").click()
+    pg.click("text=Bloquear o acesso")
+    expect(pg.locator(".ui-aviso")).to_contain_text("O acesso de Paulo foi bloqueado.")
+    assert bloqueado()
+    pg.click(".ui-aviso >> text=Desfazer")
+    expect(pg.locator(".ui-aviso")).to_contain_text("O acesso de Paulo foi desbloqueado.")
+    assert not bloqueado()
+
+
+def test_o_aviso_de_certo_some_sozinho_e_a_faixa_de_erro_fica(pessoa):
+    pessoa.abrir("/usuarios")
+    pessoa.pg.evaluate("UI.aviso('Gravado.', { tempo: 700 }); UI.aviso('Falta o contrato.', { tipo: 'erro' })")
+    expect(pessoa.pg.locator(".ui-aviso")).to_have_count(1)
+    expect(pessoa.pg.locator(".ui-aviso")).to_have_count(0, timeout=3000)
+    assert pessoa.pg.locator(".ui-faixa").inner_text().strip() == "Falta o contrato."
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A senha, a sessão e a volta (22, 28, 45, 49 e 50).
+
+def test_mostrar_a_senha_mostra_e_o_envio_a_esconde_antes(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador, entra=False)
+    p.abrir("/entrar")
+    p.pg.fill("#email", "central@teste.invalid"), p.pg.fill("#senha", CHAVE)
+    botao = p.pg.locator(".ui-senha-botao")
+    assert botao.inner_text() == "Mostrar"
+    botao.click()
+    assert (botao.inner_text(), p.pg.get_attribute("#senha", "type"), p.pg.evaluate("document.activeElement.id")) == ("Esconder", "text", "senha")
+    p.pg.evaluate("window.addEventListener('submit', () => sessionStorage.setItem('tipo', document.getElementById('senha').type))")
+    p.pg.click("form button[type=submit]")
+    p.pg.wait_for_url(lambda u: "/entrar" not in u)
+    assert p.pg.evaluate("sessionStorage.getItem('tipo')") == "password"
+
+
+def test_a_janela_avisa_antes_do_fim_da_sessao_e_da_mais_tempo(casa, navegador, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(tela, "VALIDADE_SEGUNDOS", 62)
+    p = Pessoa(casa, navegador)
+    p.abrir("/usuarios")
+    p.pg.fill("#u-nome", "Ana")
+    expect(p.pg.locator("dialog[open] h2")).to_have_text("O seu tempo de acesso está acabando", timeout=6000)
+    monkeypatch.setattr(tela, "VALIDADE_SEGUNDOS", 3600)
+    for _ in range(12):                                                                           # o Tab nunca chega ao que está atrás da janela. No Safari ele pode parar na página, sem nada escolhido
+        p.pg.keyboard.press("Tab")
+        assert p.pg.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog')")
+    p.pg.click("dialog button.ui-principal")
+    expect(p.pg.locator("dialog")).to_have_count(0)
+    p.pg.wait_for_function("() => JSON.parse(localStorage.getItem('ui:fim')) - Date.now() > 3000000")
+    ate = json.loads(base64.urlsafe_b64decode(p.ctx.cookies()[0]["value"].split(".")[0]))["ate"]
+    assert ate - time.time() > 3000 and p.pg.input_value("#u-nome") == "Ana"
+    p.pg.fill("#u-nome", "")
+    p.pg.locator("tr", has_text="saude@teste.invalid").locator("summary").click()
+    p.pg.click("text=Bloquear o acesso")                                                          # o formulário aberto antes da renovação ainda vale
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("foi bloqueado")
+
+
+def test_a_sessao_que_acabou_leva_a_entrada_e_devolve_a_pagina_com_o_texto(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador, "saude")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal", "9")
+    expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
+    p.pg.wait_for_timeout(900)
+    p.ctx.clear_cookies()
+    p.pg.click("nav.lateral a[href$='/processos']")
+    expect(p.pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
+    p.entrar("saude")
+    assert p.pg.url.endswith("/processos")
+    p.abrir("/pedido")
+    expect(p.pg.locator("#t_1")).to_have_value("bola futsal")
+
+
+def test_voltar_pela_trilha_abre_a_lista_na_mesma_altura(casa, navegador):  # noqa: F811
+    p = Pessoa(casa, navegador, viewport={"width": 1280, "height": 420})
+    p.abrir("/usuarios")
+    p.pg.evaluate("window.scrollTo(0, 260)")
+    p.pg.wait_for_timeout(150)
+    p.pg.click("a.logo")                                                                          # o Início, pela barra do alto, que não sai da tela
+    p.pg.wait_for_url(re.compile(r"/compras/$"))
+    p.pg.evaluate("() => { const a = document.createElement('a'); a.href = document.querySelector(\"nav.lateral a[href$='/usuarios']\").href; a.setAttribute('data-ui-voltar', ''); "
+                  "a.textContent = 'voltar'; document.querySelector('main').prepend(a); a.click(); }")
+    p.pg.wait_for_url("**/usuarios")
+    p.pg.wait_for_function("() => window.scrollY > 200")
+    assert abs(p.pg.evaluate("window.scrollY") - 260) <= 2
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A internet, o teclado, o arquivo e o dia (9, 30, 51 e 53).
+
+def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa, casa):
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
+    casa.pedidos.clear()
+    pg.evaluate("() => { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => !window.caiu }); window.caiu = true; window.semRede = window.fetch;"
+                " window.fetch = (...a) => window.caiu ? Promise.reject(new TypeError('sem rede')) : window.semRede(...a); window.dispatchEvent(new Event('offline')); }")
+    expect(pg.locator(".ui-rede")).to_contain_text("A internet caiu. O que você escreveu continua aqui")
+    pg.click("text=Cadastrar usuário")
+    expect(pg.locator("form[aria-label='Novo usuário'] button.primary")).to_have_text("Esperando a internet voltar")
+    assert casa.quantos("POST", "/usuarios") == 0 and pg.input_value("#u-nome") == "Ana"
+    pg.evaluate("() => { window.caiu = false; window.dispatchEvent(new Event('online')); }")
+    expect(pg.locator(".ui-aviso")).to_contain_text("Ana foi cadastrado")
+    assert casa.quantos("POST", "/usuarios") == 1
+
+
+def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # noqa: F811
+    p = Pessoa(casa, navegador, entra=False)
+    p.abrir("/entrar")
+    teclas = lambda *quais: [p.pg.keyboard.press(t) for t in quais]  # noqa: E731
+    p.pg.keyboard.type("central@teste.invalid"), teclas("Tab"), p.pg.keyboard.type(CHAVE), teclas("Enter")
+    p.pg.wait_for_url(re.compile(r"/compras/$"))
+    p.abrir("/pedido")
+    p.pg.keyboard.type("EDUCACAO"), teclas("Enter", "Enter")
+    assert p.pg.input_value("#pd-secretaria") == "educacao" and p.pg.evaluate("document.activeElement.id") == "t_1"
+    p.pg.keyboard.type("bola futsal"), teclas("Enter"), p.pg.keyboard.type("3"), teclas("Enter")
+    p.pg.keyboard.type("caix"), teclas("Enter")                                                   # a unidade, escrevendo um pedaço do nome (9)
+    assert p.pg.input_value("#u_1") == "caixa"
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    p.pg.locator("button[value=abrir]").focus()
+    assert p.pg.evaluate("getComputedStyle(document.activeElement).outlineStyle") == "solid"
+    teclas("Enter")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("aberto.")
+    assert dict(con.execute("SELECT texto, unidade FROM item_do_pedido").fetchone()) == {"texto": "bola futsal", "unidade": "caixa"}
+
+
+def test_o_dia_se_escreve_em_portugues_mesmo_num_computador_em_ingles(casa, navegador, con):  # noqa: F811
+    con.execute("UPDATE usuario SET ve_custo = true WHERE email = 'central@teste.invalid'")
+    p = Pessoa(casa, navegador, locale="en-US")
+    p.abrir("/custo-ia")
+    p.pg.click("#c-de"), p.pg.keyboard.type("31022026"), p.pg.keyboard.press("Tab")
+    assert p.pg.input_value("#c-de") == "31/02/2026"                                              # as barras entram sozinhas
+    expect(p.pg.locator("#c-de ~ .ui-erro")).to_have_text(visual.ESCREVA_O_DIA)
+    p.pg.fill("#c-de", "")
+    p.pg.click("#c-de"), p.pg.keyboard.type("01/12/2020")
+    expect(p.pg.locator(".ui-erro")).to_have_count(0)
+    p.pg.click("text=Filtrar")
+    p.pg.wait_for_url("**de=01%2F12%2F2020**")
+    assert p.pg.input_value("#c-de") == "01/12/2020" and p.pg.locator("input[type=date]").count() == 0
+    with p.pg.expect_download() as baixado:
+        p.pg.click("text=Exportar para planilha")
+    assert baixado.value.suggested_filename == "custo-de-ia.csv"
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("Planilha gerada com")
+
+
+def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):
+    """O conferidor do pacote (botão sem nome, campo sem nome à vista, letra pequena), e a janela pela metade, que é o que o zoom de 200% faz."""
+    for rota in ("/", "/pedido", "/processos", "/usuarios", "/fornecedores", "/busca?q=papel"):
+        pessoa.pg.set_viewport_size({"width": 640, "height": 450})
+        pessoa.abrir(rota)
+        assert pessoa.pg.evaluate("UI.conferir()") == [], rota
+        assert pessoa.pg.evaluate(LARGO) == [], rota
+        pessoa.pg.set_viewport_size({"width": 1280, "height": 900})
+        pessoa.pg.evaluate("document.documentElement.style.fontSize = '200%'")
+        pessoa.pg.wait_for_timeout(100)
+        assert pessoa.pg.evaluate(LARGO) == [], rota
+        assert pessoa.pg.evaluate("parseFloat(getComputedStyle(document.querySelector('main p')).fontSize)") >= 28, rota      # a letra segue o tamanho escolhido no navegador

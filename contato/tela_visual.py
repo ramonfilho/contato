@@ -140,10 +140,10 @@ def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> st
             f'<link rel="preload" href="{estatico(base, "sora-400-latin.woff2")}" as="font" type="font/woff2" crossorigin>\n'
             f'<link rel="stylesheet" href="{estatico(base, "govbr.css")}">\n'
             f'<link rel="stylesheet" href="{estatico(base, "tema-bring.css")}">\n'
-            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n'
+            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n<link rel="stylesheet" href="{estatico(base, "compra.css")}">\n'
             # o pacote de interface vai sem defer: a página só aparece com ele ligado, e nenhum clique passa antes dele na internet lenta
             f'<script src="{estatico(base, "interface-ajustes.js")}"></script>\n<script src="{estatico(base, "interface.js")}"></script>\n'
-            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n</head>\n')
+            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n<script src="{estatico(base, "compra.js")}" defer></script>\n</head>\n')
 
 
 def aviso_certo(texto: str, acao: str = "", tira: str = "") -> str:
@@ -186,9 +186,8 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
         f'<li><a href="{_e(base)}/{_e(s["slug"])}"{CORRENTE if s["slug"] == ativo else ""}>{icone("list")}'
         f'<span>{_e(SISTEMAS_NA_NAVEGACAO[s["slug"]])}</span></a></li>'
         for s in c["sistemas"] if s["slug"] in SISTEMAS_NA_NAVEGACAO)
-    itens = (f'<li><a href="{_e(base)}/pedido"{CORRENTE if ativo == "pedido" else ""}>{icone("list")}<span>Novo pedido</span></a></li>'
-             + f'<li><a href="{_e(base)}/processos"{CORRENTE if ativo == "processos" else ""}>{icone("list")}<span>Processos de compra</span></a></li>'
-             + itens)
+    # "Tudo dentro da Compra" (Decisão 291): o menu tem um lugar só para as compras, e a compra nova começa lá
+    itens = f'<li><a href="{_e(base)}/compras"{CORRENTE if ativo in ("compras", "pedido") else ""}>{icone("list")}<span>Compras</span></a></li>' + itens
     if central or u.get("cria_acessos") is True:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
     if u.get("ve_custo") is True:
@@ -295,47 +294,6 @@ def pagina_de_erro(titulo: str, texto: str, base: str, cascata: dict | None = No
 # ---------------------------------------------------------------------------------------------------------
 # Início (a cascata).
 
-def tabela_de_processos(processos: list, central: bool, base: str | None = None) -> str:
-    """Com `base`, cada linha ganha o caminho para a página das compras parecidas do processo."""
-    linhas = "".join(
-        f'<tr><td>{_e(p["referencia"])}</td><td>{_e(p["titulo"])}</td><td>{_e(p["sistema"])}</td>'
-        + (f'<td>{_e(p["secretaria"])}</td>' if central else "")
-        + f'<td>{_e(p["etapa_nome"])}</td>'
-        + (f'<td><a href="{_e(base)}/compras-parecidas?processo={int(p["id"])}">Compras parecidas</a></td>' if base is not None else "")
-        + "</tr>" for p in processos)
-    return ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Processos de compra">'
-            '<table><caption>Processos de compra</caption><thead><tr><th scope="col">Referência</th><th scope="col">Título</th>'
-            '<th scope="col">Sistema</th>' + ('<th scope="col">Secretaria</th>' if central else "")
-            + '<th scope="col">Etapa</th>' + ('<th scope="col">Modelo</th>' if base is not None else "")
-            + f'</tr></thead><tbody>{linhas}</tbody></table></div></div>')
-
-
-SEM_PROCESSO = ("Nenhum processo de compra aberto.", "Abra o primeiro em Novo pedido.")
-
-
-def _novo_pedido(base: str) -> str:
-    """Toda compra começa no pedido (Decisão 259), e por isso a lista das compras aponta para ele."""
-    return f'<a class="br-button primary small" href="{_e(base)}/pedido">Novo pedido</a>'
-
-
-def pagina_inicial(c: dict, base: str, processos: list | None = None) -> str:
-    central = c["usuario"]["papel"] == "central"
-    prontos = [s for s in c["sistemas"] if s["slug"] in SISTEMAS_NA_NAVEGACAO]
-    cartoes = "".join(
-        f'<a class="br-card sistema" href="{_e(base)}/{_e(s["slug"])}"><div class="card-content"><h2>{_e(SISTEMAS_NA_NAVEGACAO[s["slug"]])}</h2>'
-        f'<p>{_e(s["descricao"])}</p></div><span class="ir">Abrir{icone("chevron")}</span></a>' for s in prontos)
-    lista = processos or []
-    if lista:
-        area = tabela_de_processos(lista[:10], central)
-    else:
-        area = estado_vazio(*SEM_PROCESSO)
-    corpo = (f'<h1>{_e(c["setor"]["nome"])}</h1>\n<p class="sub">{_e(c["prefeitura"]["nome"])}</p>\n'
-             + (f'<section aria-labelledby="h-sis"><h2 id="h-sis" class="sr-only">Sistemas</h2><div class="grade-sistemas">{cartoes}</div></section>\n' if cartoes else "")
-             + f'<section class="area-tabela" aria-labelledby="h-proc"><div class="barra-tabela"><h2 id="h-proc">Processos de compra</h2>{_novo_pedido(base)}</div>{area}</section>')
-    return pagina_com_casca(c["setor"]["nome"], corpo, base=base, cascata=c,
-                            migalhas=[(c["prefeitura"]["nome"], None), (c["setor"]["nome"], None)])
-
-
 LINHAS_DO_PEDIDO = 50                    # o teto de linhas da tela (Decisão 267), num lugar só. O banco aceita até processo_da_compra.MAXIMO_DE_ITENS_DO_PEDIDO
 LINHAS_QUE_ABREM = 5                     # quantas a página já traz. As outras nascem no botão Mais uma linha
 CONSULTAS_JUNTAS_DO_PEDIDO = 2           # quantas linhas a página consulta ao mesmo tempo. Cada consulta usa uma conexão do banco
@@ -416,9 +374,11 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     """O pedido em texto livre, numa tabela só. O tela.js consulta cada linha sozinha quando a pessoa sai do campo, e o item aparece na linha dela. Para trocar, a pessoa escolhe outro
     na lista ou procura outro nome, e o texto do pedido não muda. Sem JavaScript, os botões Encontrar no catálogo, Procurar e Mais uma linha enviam a página."""
     central = cascata["usuario"]["papel"] == "central"
-    aviso = faixa_de_erro(erro) if erro else (f'<div class="br-message info" role="status"><div class="icon">{icone("info")}</div><div class="content">'
+    # data-ui-erro na faixa: o formulário voltou do servidor sem ser gravado, e o rascunho não passa por cima do item que ele acabou de achar
+    aviso = faixa_de_erro(erro) if erro else (f'<div class="br-message info" role="status" data-ui-erro><div class="icon">{icone("info")}</div><div class="content">'
                                               f'<span class="message-title">{_e(aviso)}</span></div></div>' if aviso else "")
-    cpf = (f'<div class="br-message warning" role="alert" data-aviso-do-cpf{"" if any(tem_cpf(l["texto"]) for l in linhas) else " hidden"}><div class="icon">{icone("alert")}</div>'
+    # role="status", e não "alert": o pacote de interface lê o alerta como recusa do servidor, e o rascunho voltaria pela metade
+    cpf = (f'<div class="br-message warning" role="status" data-aviso-do-cpf{"" if any(tem_cpf(l["texto"]) for l in linhas) else " hidden"}><div class="icon">{icone("alert")}</div>'
            f'<div class="content"><span class="message-title">{_e(PEDIDO_COM_CPF[0])}</span><span>{_e(PEDIDO_COM_CPF[1])}</span></div></div>')
     por_n = {l["n"]: l for l in linhas}
     quantas = max(LINHAS_QUE_ABREM, valores.get("linhas", 0), *por_n)
@@ -453,20 +413,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
              '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
              f'{aviso}{cpf}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
     return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",
-                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Novo pedido", None)])
-
-
-def pagina_processos(*, base: str, cascata: dict, processos: list, aberto: int = 0, molde: str = "") -> str:
-    """Os processos que o usuário vê. `aberto` é o que ele acabou de abrir: o aviso diz o número e leva até ele. `molde` é o <template> da espera, que o tela.js mostra no clique em Compras parecidas (contato/tela_compras_parecidas.py, MOLDE_DA_ESPERA)."""
-    central = cascata["usuario"]["papel"] == "central"
-    novo = next((p for p in processos if aberto and int(p["id"]) == aberto), None)
-    aviso = aviso_certo(f'Pedido {novo["referencia"]} aberto.', f'<a href="{_e(base)}/compras-parecidas?processo={aberto}">Ver as compras parecidas</a>', "aberto") if novo else ""
-    area = tabela_de_processos(processos, central, base) if processos else estado_vazio(*SEM_PROCESSO)
-    corpo = (f'<div class="titulo-pagina"><h1>Processos de compra</h1></div>\n'
-             f'<p class="sub">{"Todos os processos da prefeitura." if central else "Os processos da sua secretaria."}</p>\n{aviso}\n'
-             f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Abertos ({numero_br(len(processos))})</h2>{_novo_pedido(base)}</div>{area}</section>{molde if processos else ""}')
-    return pagina_com_casca("Processos de compra", corpo, base=base, cascata=cascata, ativo="processos",
-                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Processos de compra", None)])
+                            migalhas=[("Compras", f"{base}/compras"), ("Novo pedido", None)])
 
 
 # ---------------------------------------------------------------------------------------------------------

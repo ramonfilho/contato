@@ -35,6 +35,7 @@ MAXIMO_DE_PARTES = 200
 TAMANHO_DO_TEXTO = 60_000
 TAMANHO_DOS_ANEXOS = 200_000            # quadros, avisos e exigências de uma parte, em letras de JSON
 PARADO_DEPOIS_DE_S = 120
+SEGUNDO_CLIQUE_S = 10
 COLUNAS_DA_PARTE = "id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em"
 # a parte de agora é a linha mais nova de cada ordem
 PARTES_DE_AGORA = f"SELECT DISTINCT ON (ordem) {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s ORDER BY ordem, id DESC"
@@ -73,7 +74,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, pelo_central)
         antes = compra["documentos"].get(tipo)
-        if antes is not None and (not de_novo or antes["estado"] == "escrevendo"):
+        # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
+        if antes is not None and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
         if not etapas_da_compra.pode_mexer_no_texto(usuario.papel, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
@@ -281,6 +283,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
     pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([p["usuario_id"] for p in lidas],)).fetchall()}
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
-    return {"compra": compra, "documento": {**documento, "segundos": _segundos(documento["comecou_em"], documento["terminou_em"]),
+    # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
+    escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
+    segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
+    return {"compra": compra, "documento": {**documento, "segundos": segundos,
                                             "parado": documento["estado"] == "escrevendo" and _segundos(sinal) >= PARADO_DEPOIS_DE_S},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}
