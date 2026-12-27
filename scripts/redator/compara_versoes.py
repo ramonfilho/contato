@@ -13,7 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from contato import redator
+from contato import redator, redator_ficha
 from scripts.redator.pela_assinatura import PelaAssinatura
 
 JUIZ = """Você avalia trechos de documentos de contratação pública. Para cada parte numerada há dois textos, X e Y, escritos para o mesmo pedido. Diga qual serve melhor ao servidor que vai assinar: responde ao que a parte pede, argumenta com o caso concreto, não inventa fato, não se contradiz e é claro. Texto maior não vale mais por ser maior.
@@ -37,7 +37,8 @@ def main() -> None:
 
         def corpo(p: dict) -> str:
             return p["texto"] + "".join("\n" + q["titulo"] + "\n" + "\n".join(" | ".join(l) for l in [q["cabeca"], *q["linhas"]]) for q in p["quadros"])
-        linhas = ["FATOS", *redator.fatos_da_compra(pedidos[doc.split("_")[0]]["compra"])]
+        ficha = json.loads((o.pasta / o.antes / "estado" / f"{doc.split('_')[0]}_estudo_tecnico.json").read_text(encoding="utf-8")).get("ficha")
+        linhas = ["FATOS", *redator.fatos_da_compra(pedidos[doc.split("_")[0]]["compra"]), *(["FICHA DA COMPRA (já decidida, e os dois textos podiam usar)", *redator_ficha.em_linhas(ficha)] if ficha else [])]
         for n in ordens:
             x, y = (antes, nova) if n % 2 else (nova, antes)
             linhas += ["", f"PARTE {n}: {antes[str(n)]['titulo']}", "TEXTO X", corpo(x[str(n)]), "TEXTO Y", corpo(y[str(n)])]

@@ -36,7 +36,7 @@ from contato.redator_conferencia import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"
-DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_escreve_leve": (MODELO, ESFORCO), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low")}      # as outras tarefas usam MODELO e ESFORCO
+DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low")}      # as outras tarefas usam MODELO e ESFORCO
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}
@@ -45,7 +45,7 @@ ASSINATURAS = {"responsavel_pela_elaboracao": "quem elaborou", "de_acordo_da_sup
 SO_DA_SAUDE = ("de_acordo_da_superintendencia", "ciente_da_subsecretaria")
 SEMPRE = {"estudo_tecnico": ("mapa_de_riscos",), "termo_de_referencia": ("garantia_do_objeto",)}
 PESADAS = ("levantamento_de_mercado", "requisitos", "execucao", "gestao_e_fiscalizacao", "obrigacoes", "selecao_do_fornecedor", "especificacoes", "documentos_de_habilitacao")
-# mudam pouco de uma compra para outra: quem escreve é o modelo menor, que recebe só os trechos que falam delas
+# mudam pouco de uma compra para outra: o modelo as escreve com esforço baixo, só com os trechos que falam delas (às cegas, empate de 17 a 18 com o esforço médio)
 LEVES = {"estudo_tecnico": ("objeto", "valor_estimado", "orcamento", "contratacoes_correlatas", "alinhamento_ao_plano_anual", "resultados", "providencias", "impactos_ambientais",
                             "gestao_e_fiscalizacao", "viabilidade"),
          "termo_de_referencia": ("garantia_do_objeto", "gestao_e_fiscalizacao", "medicao_e_pagamento", "selecao_do_fornecedor", "valor_estimado", "orcamento", "obrigacoes", "sancoes")}
