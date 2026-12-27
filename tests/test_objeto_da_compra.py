@@ -33,7 +33,7 @@ def test_cada_objeto_tem_a_norma_dele(texto, chave, norma):
 
 @pytest.mark.parametrize("texto", ["cadeira de escritório", "geladeira para vacinas usada", "caderno de desenho", "capacitação de professores"])
 def test_objeto_comum_nao_ganha_exigencia(texto):
-    assert not [o["chave"] for o in regulado.do_objeto(compra(texto)) if o["chave"] not in ("medicamento",)]
+    assert not regulado.exigencias(compra(texto))
 
 
 def test_a_autorizacao_do_exercito_vale_pelo_dia_da_assinatura():
@@ -184,3 +184,21 @@ def test_a_conta_das_quantidades_e_o_valor_preliminar():
 def test_nao_pergunta_o_numero_que_o_pedido_ja_diz():
     p = medidas.ler(json.dumps({"medidas": [{**MINUTOS, "pergunta": "São 44 horas por semana?"}, MINUTOS]}), compra("vigilante 44 horas"))
     assert [m["nome"] for m in p["medidas"]] == ["minutos por sessão"]
+
+
+@pytest.mark.parametrize(("texto", "exigencia"), [
+    ("capacete de segurança", "Certificado de Aprovação (CA)"), ("seguro da frota de veículos", "Autorização da seguradora"), ("gasolina comum", "Autorização da Agência Nacional do Petróleo"),
+    ("manutenção de ar-condicionado", "Plano de Manutenção, Operação e Controle (PMOC)"), ("seringa descartável 5 ml", "Registro ou notificação na Anvisa"), ("notebook 14 polegadas", "Homologação da Anatel"),
+    ("transporte escolar com condutor", "Tacógrafo no veículo"), ("cloro granulado para piscina", "Licença sanitária local"), ("dipirona 500 mg", "Teto de preço do medicamento"),
+    ("medição de ruído nas salas", "Método de medição do ruído"), ("barco autônomo para a represa", "Centro de operação"), ("corrida de rua de 5 km", "Atendimento médico no evento")])
+def test_as_exigencias_novas(texto, exigencia):
+    assert exigencia in [x["exigencia"] for x in regulado.exigencias(compra(texto))]
+
+
+@pytest.mark.parametrize("texto", ["curso de excel para servidores", "papel a4 75 g", "camiseta de malha", "serviço de limpeza predial", "mesa de escritório"])
+def test_objeto_comum_diz_que_nao_ha_exigencia(texto):
+    assert regulado.exigencias(compra(texto)) == [] and regulado.regras(compra(texto))["objeto_1"]["texto"].startswith("Nenhuma agência pede")
+
+
+def test_a_tinta_da_impressora_e_o_seguro_que_nao_e_seguro_ficam_fora():
+    assert regulado.exigencias(compra("tinta para impressora")) == [] and regulado.exigencias(compra("ambiente seguro para crianças")) == []
