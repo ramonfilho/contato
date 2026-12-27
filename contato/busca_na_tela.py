@@ -28,7 +28,7 @@ def parametros(consulta: dict[str, str]) -> dict:
     """q, tipo e página do endereço, já limpos. O que não é um tipo conhecido vira todos, e a página só vale com um tipo."""
     tipo, pagina = consulta.get("tipo", ""), consulta.get("pagina", "")
     tipo = tipo if tipo in TIPOS else ""
-    return {"q": consulta.get("q", "")[:80], "tipo": tipo,
+    return {"q": consulta.get("q", "")[:visual.TAMANHO_DA_BUSCA], "tipo": tipo,
             "pagina": int(pagina) if tipo and pagina.isdecimal() and pagina.isascii() and 1 <= int(pagina) <= PAGINA_MAXIMA else 1}
 
 

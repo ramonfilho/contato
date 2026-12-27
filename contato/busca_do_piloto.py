@@ -1,6 +1,6 @@
 """A busca geral do piloto de compras (item 12 do cartão do sistema 1), 18/12/2026.
 
-Entrada: o número do usuário que está logado e o texto digitado (de 2 a 80 caracteres).
+Entrada: o número do usuário que está logado e o texto digitado (de 2 a 500 caracteres, como no pedido).
 Processamento, em três passos:
 1- Dentro de `acesso_do_piloto.visao_do_usuario` (papel compras_acesso, com a regra de acesso por linha), lê as secretarias que
    esse usuário enxerga: todas para o setor central, só a dele para quem é de secretaria. Esse é o único lugar onde a permissão
@@ -53,7 +53,8 @@ from contato.porta_do_cpf import ponta_do_corte
 LIMITE_POR_GRUPO = 10           # quantos itens tem uma página
 PAGINA_MAXIMA = 100_000
 TAMANHO_MINIMO = 2
-TAMANHO_MAXIMO = 80
+TAMANHO_MAXIMO = 500            # o do pedido: o mesmo texto dá as mesmas compras parecidas nos dois lugares (27/12/2026)
+TAMANHO_DA_FRASE = 80
 NUMERO_E_ANO = "numero_da_compra || '/' || ano_da_compra::text"
 PLANO, SECRETARIA_DO_PLANO, COMPRA, CONTRATO = "item_do_plano_anual", "secretaria_do_item_do_plano", "compra_publicada_do_orgao", "contrato_do_cliente"
 # O que cada tabela guarda pronto para a busca (migração 0052), nesta ordem: em textos_da_busca, o campo sem acento e em minúscula, e em palavras_da_busca, as
@@ -92,6 +93,14 @@ def limpar(texto: Any) -> str:
     if not TAMANHO_MINIMO <= len(termo) <= TAMANHO_MAXIMO:
         raise TermoInvalido(f"o texto da busca tem de ter de {TAMANHO_MINIMO} a {TAMANHO_MAXIMO} caracteres")
     return termo
+
+
+def _comeco(digitado: str) -> str:
+    """O pedaço do texto que os grupos da página procuram: até 80 letras, sem cortar palavra no meio. Com as 500 de um pedido, a mesma busca levava 4 vezes mais (de 154 a 699 ms no meio,
+    na cópia da base de 27/12/2026). As compras parecidas da mesma página usam o texto inteiro (contato/parecidas_na_busca.py)."""
+    if len(digitado) <= TAMANHO_DA_FRASE:
+        return digitado
+    return digitado[:TAMANHO_DA_FRASE + 1].rpartition(" ")[0] or digitado[:TAMANHO_DA_FRASE]
 
 
 def _padrao(termo: str) -> str:
@@ -366,7 +375,8 @@ def _escolhidas_em(qual: str, chave: str) -> str:
 def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO,
            visao: Callable = acesso_do_piloto.visao_do_usuario, tipo: str | None = None, pagina: int = 1) -> dict:
     """`visao` só muda na prova desfeita (contato/isolamento_pelo_plano.py), que busca dentro da transação dela. A página que passa do fim vira a última."""
-    termo = limpar(texto)
+    digitado = limpar(texto)
+    termo = _comeco(digitado)
     if tipo is not None and tipo not in ROTULOS:
         raise TermoInvalido(f"tipo tem de ser um de {list(ROTULOS)}")
     if isinstance(pagina, bool) or not isinstance(pagina, int) or not 1 <= pagina <= PAGINA_MAXIMA or (tipo is None and pagina != 1):
@@ -502,7 +512,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
             return buscar(con, usuario_id, texto, limite, visao, tipo, max(1, -(-total // limite)))
         for g in grupos:
             g["itens"] = g["itens"] if g is do_tipo else []
-    return {"termo": termo, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "em_andamento": grupos[0], "grupos": grupos[1:]}
+    return {"termo": digitado, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "em_andamento": grupos[0], "grupos": grupos[1:]}
 
 
 def _titulo_do_documento(titulo: str | None) -> str | None:

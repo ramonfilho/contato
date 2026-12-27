@@ -41,6 +41,7 @@ from contato.porta_do_cpf import texto_sem_cpf
 VERSAO_ESTATICA = "1"
 # A regra do e-mail é a de acesso_do_piloto.PADRAO_EMAIL, e tests/test_campos_limpos.py exige que as duas sejam iguais. Ela é escrita aqui porque a
 # tela não carrega o acesso_do_piloto, que traz o cliente do banco. O tela.js confere por ela antes de enviar.
+TAMANHO_DA_BUSCA = 500                    # o mesmo do pedido (tela_compras_parecidas.TAMANHO_DO_TEXTO): a busca do alto que corta antes dá outras compras parecidas
 REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
 SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha inicial de novo nos dois campos."  # a do servidor: os campos voltam vazios
 CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
@@ -218,7 +219,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             f'<span class="orgao">{_e(c["prefeitura"]["nome"])}</span>\n'
             f'<form class="busca-geral" role="search" method="get" action="{_e(base)}/busca">'
             f'<label for="busca-geral">Buscar<span class="sr-only"> em tudo que você pode ver</span></label>'
-            f'<input id="busca-geral" name="q" type="search" placeholder="Ex.: oxigênio" value="{_e(busca)}" maxlength="80" autocomplete="off">'
+            f'<input id="busca-geral" name="q" type="search" placeholder="Ex.: oxigênio" value="{_e(busca)}" maxlength="{TAMANHO_DA_BUSCA}" autocomplete="off">'
             f'<button type="submit" class="br-button circle" aria-label="Buscar">{icone("search")}</button></form>\n'
             f'<div class="usuario"><span class="nome">{_e(u["nome"])}</span><span class="etiqueta-perfil">{_e(etiqueta)}</span>\n'
             f'<form method="post" action="{_e(base)}/sair" data-ui-sair><input type="hidden" name="token" value="{_e(c.get("token", ""))}">'

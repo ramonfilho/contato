@@ -156,3 +156,33 @@ def test_a_busca_que_cai_volta_503_para_a_pagina_pedir_de_novo_e_sem_javascript_
     b.fonte.tres_compras = caiu
     assert parecidas_na_busca.atender(tela, {"texto": "papel A4", "parte": "contagem", "pedaco": "1"}, b.fonte, 1, lambda: CASCATA, "")["statusCode"] == 503
     assert parecidas_na_busca.atender(tela, {"texto": "papel A4", "parte": "outra", "pedaco": "1"}, b.fonte, 1, lambda: CASCATA, "")["statusCode"] == 404
+
+
+# o texto de um pedido tem até 500 letras. A palavra que diz a coisa vem depois da letra 80, onde a busca do alto cortava
+LONGO = ("Contratação de empresa especializada para o fornecimento parcelado, conforme a demanda da secretaria, de postes de concreto armado de seção circular, com altura de nove metros, "
+         "para a troca dos que estão danificados na rede de iluminação das praças, das escolas e das unidades de saúde do município")
+
+
+@pytest.mark.parametrize("texto", [LONGO, LONGO + ", com entrega no almoxarifado central" * 12], ids=["inteiro", "maior que o limite"])
+def test_o_texto_comprido_da_as_mesmas_compras_na_busca_do_alto_e_no_pedido(con, monkeypatch, texto):
+    banca = Bancada(con, monkeypatch, 1, _de_mentira)
+    q = busca_na_tela.parametros({"q": texto})["q"]                                               # o que a página da busca faz com o endereço
+    na_pagina = html.unescape(re.search(r'name="texto" value="([^"]*)"', parecidas_na_busca.secao("", q, CASCATA))[1])
+    assert na_pagina == texto[:500]
+    da_busca, perguntas, _ = banca.vez(banca.na_busca, na_pagina)
+    do_pedido, de_novo, _ = banca.vez(banca.no_pedido, texto[:500])                               # o formulário do pedido tem o mesmo limite
+    assert da_busca == do_pedido and len(da_busca) == 2 and perguntas and de_novo == []
+
+
+def test_o_limite_do_texto_e_um_so_na_busca_do_alto_no_pedido_e_nas_compras_parecidas():
+    from contato import busca_do_piloto, processo_da_compra, tela_visual
+    assert {busca_do_piloto.TAMANHO_MAXIMO, processo_da_compra.TAMANHO_DO_TEXTO_DO_PEDIDO, pagina.TAMANHO_DO_TEXTO, tela_visual.TAMANHO_DA_BUSCA} == {500}
+    casca = tela_visual.pagina_com_casca("Busca", "", base="", cascata=CASCATA, busca=LONGO)
+    assert f'value="{html.escape(LONGO)}" maxlength="500"' in casca
+
+
+def test_os_grupos_da_pagina_procuram_o_comeco_do_texto_sem_cortar_palavra_no_meio():
+    from contato import busca_do_piloto
+    comeco = busca_do_piloto._comeco(LONGO)
+    assert LONGO.startswith(comeco + " ") and 60 < len(comeco) <= 80 and busca_do_piloto._comeco("poste de concreto") == "poste de concreto"
+    assert busca_do_piloto._comeco("x" * 200) == "x" * 80
