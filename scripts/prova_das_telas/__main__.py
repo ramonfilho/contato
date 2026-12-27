@@ -159,7 +159,7 @@ class Prova:
         alvo, saiu = pg.locator(f"[data-prova='{n}']"), []
         if not alvo.count():
             return f"sumiu quando a tela abriu de novo: {rotulo}"
-        alvo.scroll_into_view_if_needed(timeout=3000)
+        alvo.evaluate("e => e.scrollIntoView({ block: 'nearest' })")      # sem esperar a animação de entrada, que na máquina lenta demora
         pg.wait_for_timeout(60)
         x, y, coberto, ja = pg.evaluate(PONTO, n)
         if coberto == "alto":                           # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
