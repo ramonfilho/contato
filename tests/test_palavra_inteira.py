@@ -1,7 +1,7 @@
 """A regra da palavra inteira, que as duas buscas do sistema de compras usam (contato/palavra_inteira.py, 27/12/2026)."""
 import pytest
 
-from contato.palavra_inteira import em_ordem, mesma, parecida, que_contam
+from contato.palavra_inteira import em_ordem, formas_escritas, mesma, parecida, que_contam, sem_acento
 
 # os oito que o Ramon escreveu e os dez do Catálogo Federal em que a conta antiga, dos pedaços de três letras, dava 0,6 ou mais
 PARES = [("poste", "postal"), ("bota", "botão"), ("carta", "cartão"), ("cabo", "cabelo"), ("pena", "penal"), ("luva", "luminária"),
@@ -61,3 +61,12 @@ def test_a_linha_que_veio_pelo_sentido_fica_no_fim():
 
 def test_texto_sem_palavra_nao_muda_nada():
     assert em_ordem("...", ["a", "b"]) == ["a", "b"] and em_ordem("poste", []) == [] and em_ordem("poste", [None, "poste"], lambda t: t) == ["poste"]
+
+
+def test_as_formas_escritas_sao_as_que_a_regra_aceita_e_nunca_a_de_outra_palavra():
+    assert formas_escritas("poste") == ("poste", "postes") and formas_escritas("Postes")[0] == "postes" and "poste" in formas_escritas("Postes")
+    for uma, outra in (("cartão", "cartoes"), ("papéis", "papel"), ("extintores", "extintor"), ("animal", "animais"), ("homem", "homens"), ("mês", "meses"), ("rapaz", "rapazes"), ("azul", "azuis")):
+        assert outra in formas_escritas(uma), uma
+    for p in ("poste", "posto", "postal", "cartão", "papel", "maca", "mês", "pena", "a4"):
+        assert all(mesma(sem_acento(p), f) for f in formas_escritas(p))
+    assert set(formas_escritas("poste")).isdisjoint({"posto", "postos", "postal", "posterior"})

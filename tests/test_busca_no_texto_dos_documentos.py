@@ -155,6 +155,20 @@ def test_plural_e_singular_tambem_valem_nos_titulos_do_plano_das_compras_e_dos_c
 # ---------------------------------------------------------------------------------------------------------
 # 3- Erro de digitação pequeno
 
+def test_no_texto_dos_documentos_poste_nao_traz_posto_nem_marca_posterior(con):
+    """O radical do Postgres é o mesmo em "poste" e em "posto": quem procurava poste via o edital do posto de saúde e o do posto de combustível."""
+    _compra(con, "18715508000131-1-000901/2026", "Iluminação da praça", "901", "Secretaria de Obras")
+    _documento(con, "18715508000131-1-000901/2026", 1, "Edital da praça", "Em data posterior, no posto da obra, a empresa entrega 12 postes de concreto armado. " + "O posto fecha às 18 horas. " * 9)
+    _compra(con, "18715508000131-1-000902/2026", "Abastecimento da frota", "902", "Secretaria de Obras")
+    _documento(con, "18715508000131-1-000902/2026", 1, "Edital do combustível", "O posto de combustível fica a até 5 km. " * 20)
+    for digitado in ("poste", "postes", "POSTE de concreto"):
+        total, itens = _docs(con, "central@teste.invalid", digitado)
+        assert [i["titulo"] for i in itens] == ["Edital da praça"] and total == 1, digitado
+        (a, b), trecho = itens[0]["destaque"], itens[0]["trecho"]
+        assert trecho[a:b] in ("postes", "concreto"), trecho
+    assert {i["titulo"] for i in _docs(con, "central@teste.invalid", "posto")[1]} >= {"Edital da praça", "Edital do combustível"}
+
+
 @pytest.mark.parametrize("errado, certo", [("fotopolimerizvel", "fotopolimerizável"), ("medicamnto", "medicamento"), ("nutricionisa", "nutricionista"),
                                            ("cardapio", "cardápio"), ("licitnte", "licitante")])
 def test_erro_de_digitacao_pequeno_acha_o_documento_e_marca_como_aproximado(con, errado, certo):

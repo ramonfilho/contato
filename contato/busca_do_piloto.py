@@ -66,6 +66,7 @@ ACERTOS = ("exato", "forma", "aproximado")   # e "parcial", só na busca por nú
 SEMELHANCA_DA_PALAVRA = 0.5     # similarity mínima entre a palavra digitada e uma palavra dos documentos
 TAMANHO_MINIMO_DO_ERRO = 5      # palavra com menos letras que isto não ganha tolerância a erro, porque casaria com tudo
 VIZINHAS_POR_PALAVRA = 5        # quantas palavras parecidas, no máximo, entram na busca de cada palavra digitada
+POUCOS_DOCUMENTOS = 60          # até aqui a nota pode sair da lista inteira de palavras de cada documento, uns 63 KB cada uma
 TRECHO_ANTES = 110
 TRECHO_TOTAL = 280
 TAMANHO_DO_TITULO_GUARDADO = 120   # MAXIMO_DO_TITULO de contato/documentos_da_compra.py
@@ -145,12 +146,12 @@ def _so_pelos_indices(con: db.Conexao):
 
 
 def _vizinhas(con: db.Conexao, tokens: list[str]) -> dict[str, list[str]]:
-    """Para cada palavra digitada que nenhum documento tem (em nenhuma forma de singular ou plural), as palavras dos documentos que se
+    """Para cada palavra digitada que nenhum documento tem (no singular nem no plural), as palavras dos documentos que se
     parecem com ela (erro de digitação). Palavra curta, com número, ou que já aparece nos documentos, não entra."""
     achadas: dict[str, list[str]] = {}
     with _so_pelos_indices(con):
         em_nenhum = [p for p in dict.fromkeys(tokens) if len(p) >= TAMANHO_MINIMO_DO_ERRO and p.isalpha() and not con.execute(
-            "SELECT EXISTS (SELECT 1 FROM texto_do_documento_da_compra WHERE busca @@ to_tsquery('portuguese', normaliza_busca(%s))) AS tem", (p,)).fetchone()["tem"]]
+            "SELECT EXISTS (SELECT 1 FROM texto_do_documento_da_compra WHERE palavras @@ to_tsquery('simple', %s)) AS tem", (_inteiras([p]),)).fetchone()["tem"]]
     for palavra in em_nenhum:
         linhas = con.execute(
             f"SELECT palavra FROM palavra_dos_documentos WHERE length(palavra) BETWEEN %(a)s AND %(b)s "
@@ -161,30 +162,29 @@ def _vizinhas(con: db.Conexao, tokens: list[str]) -> dict[str, list[str]]:
     return achadas
 
 
+def _inteiras(tokens: list[str], vizinhas: dict[str, list[str]] | None = None) -> str:
+    """A consulta (to_tsquery) de cada palavra no singular ou no plural, e das parecidas com ela, no índice das palavras como foram escritas. "poste" acha "postes", e não "posto".
+    Só com palavra pequena ("de a") ela fica vazia, e não acha nada."""
+    contam = [t for t in tokens if t not in palavra_inteira.PEQUENAS]
+    return " & ".join("(" + " | ".join(dict.fromkeys(f for p in (t, *(vizinhas or {}).get(t, ())) for f in palavra_inteira.formas_escritas(p))) + ")" for t in contam)
+
+
 def _consultas_de_texto(tokens: list[str], vizinhas: dict[str, list[str]]) -> dict[str, str | None]:
-    """As consultas do Postgres (to_tsquery) que o texto dos documentos usa: `exato` e `forma` (as palavras digitadas, e a forma
-    singular ou plural delas) e `aproximado` (cada palavra, ou as parecidas com ela). Sem palavra nenhuma, todas são None."""
+    """As consultas do Postgres (to_tsquery) que o texto dos documentos usa: `exato` (as palavras digitadas), `formas` (elas no singular ou no plural), `aproximado`
+    (cada palavra, ou as parecidas com ela) e `radicais`, que só dá a nota. Sem palavra nenhuma, todas são None."""
     if not tokens:
-        return {"exato": None, "aproximado": None}
-    return {"exato": " & ".join(tokens),
-            "aproximado": " & ".join(f"({' | '.join([t, *vizinhas[t]])})" if t in vizinhas else t for t in tokens)}
+        return {"exato": None, "formas": None, "aproximado": None, "radicais": None}
+    return {"exato": " & ".join(tokens), "formas": _inteiras(tokens), "aproximado": _inteiras(tokens, vizinhas),
+            "radicais": " & ".join(f"({' | '.join([t, *vizinhas[t]])})" if t in vizinhas else t for t in tokens)}
 
 
-def _padrao_do_trecho(con: db.Conexao, tokens: list[str], vizinhas: dict[str, list[str]], nivel: int) -> str | None:
-    """A expressão regular (começo de palavra mais o resto dela) que acha, no texto sem acento, a palavra a mostrar no trecho: a digitada
-    no nível exato, o radical dela (menos a última letra) no nível de forma, e o radical mais as parecidas no aproximado."""
+def _padrao_do_trecho(tokens: list[str], vizinhas: dict[str, list[str]], nivel: int) -> str | None:
+    """A expressão regular que acha, no texto sem acento, a palavra a mostrar no trecho: no nível exato a digitada, no de forma também o singular e o plural dela, e no
+    aproximado também as parecidas."""
     if not tokens:
         return None
-    uteis = [t for t in tokens if len(t) >= 3] or tokens
-    if nivel == 0:
-        partes = uteis
-    else:
-        radicais = []
-        for t in uteis:
-            r = con.execute("SELECT ts_lexize('portuguese_stem', normaliza_busca(%s)) AS r", (t,)).fetchone()["r"]
-            radical = r[0] if r else t
-            radicais.append(radical[:-1] if len(radical) >= 6 else radical)
-        partes = radicais if nivel == 1 else [*radicais, *(w for t in uteis for w in vizinhas.get(t, []))]
+    uteis = [t for t in tokens if len(t) >= 3 and t not in palavra_inteira.PEQUENAS] or tokens
+    partes = dict.fromkeys(f for t in uteis for p in (t, *(vizinhas.get(t, ()) if nivel == 2 else ())) for f in (palavra_inteira.formas_escritas(p) if nivel else (p,)))
     return "(" + "|".join(re.escape(p) for p in partes) + ")"
 
 
@@ -200,15 +200,17 @@ def _com_acentos(alternativas: str) -> str:
 
 def _documentos(con: db.Conexao, parametros: dict[str, Any], visivel_compra: str) -> list[dict]:
     """Os documentos que têm as palavras, na ordem do nível e da nota (ts_rank com a norma 1, que divide pelo tamanho do documento). Quem tem as
-    palavras sai dos índices, e a nota, só dos baldes delas (migração 0052). A lista inteira de palavras de um documento só é lida se faltar o balde dele."""
-    achar = "to_tsquery('portuguese', normaliza_busca(%(aproximado)s))"
+    palavras sai do índice das palavras escritas, e a nota, só dos baldes do radical delas (migração 0052), porque ler a lista inteira de palavras de cada documento custa
+    caro no disco. A lista inteira só é lida quando falta o balde, ou quando o radical também é o de outra palavra ("posto", para "poste") e os documentos são até POUCOS_DOCUMENTOS."""
+    achar, inteiras = "to_tsquery('portuguese', normaliza_busca(%(radicais)s))", "to_tsquery('simple', %(aproximado)s)"
     tem_as_palavras = "SELECT chave_compra, sequencial_documento FROM texto_do_documento_da_compra WHERE"
     pedidas = con.execute("SELECT array_agg(DISTINCT p[1]) AS palavras, array_agg(DISTINCT balde_da_palavra(p[1])) AS baldes "
                           f"FROM regexp_matches({achar}::text, '''([^'']+)''', 'g') AS p", parametros).fetchone()
     return [dict(l) for l in con.execute(
-        f"WITH com_as_palavras AS MATERIALIZED ({tem_as_palavras} busca @@ {achar}), "
+        f"WITH com_as_palavras AS MATERIALIZED ({tem_as_palavras} palavras @@ {inteiras}), "
+        "com_as_palavras_n AS MATERIALIZED (SELECT count(*) AS n FROM com_as_palavras), "
         f"exatos AS MATERIALIZED ({tem_as_palavras} palavras @@ to_tsquery('simple', %(exato)s)), "
-        f"formas AS MATERIALIZED ({tem_as_palavras} busca @@ to_tsquery('portuguese', normaliza_busca(%(q)s))), "
+        f"formas AS MATERIALIZED ({tem_as_palavras} palavras @@ to_tsquery('simple', %(formas)s)), "
         "achados AS MATERIALIZED (SELECT a.chave_compra, a.sequencial_documento, "
         f"(ts_rank(string_agg(p.com_lugares, ' ')::tsvector, {achar}) / (ln((min(b.posicoes) + 1)::float8) / ln(2::float8)))::real AS peso "
         "FROM com_as_palavras a LEFT JOIN palavras_do_documento_por_balde b ON b.balde = ANY(%(baldes)s::smallint[]) "
@@ -218,8 +220,8 @@ def _documentos(con: db.Conexao, parametros: dict[str, Any], visivel_compra: str
         "SELECT a.chave_compra, a.sequencial_documento, d.titulo, d.tipo_nome, c.objeto, c.numero_da_compra, c.ano_da_compra, c.unidade, "
         "c.chave_origem, c.modalidade_nome, c.valor_estimado, c.valor_final, c.publicada_em, c.link_do_portal, "
         "CASE WHEN e.chave_compra IS NOT NULL THEN 0 WHEN f.chave_compra IS NOT NULL THEN 1 ELSE 2 END AS nivel, "
-        f"COALESCE(a.peso, (SELECT ts_rank(t.busca, {achar}, 1) FROM texto_do_documento_da_compra t "
-        "WHERE t.chave_compra = a.chave_compra AND t.sequencial_documento = a.sequencial_documento)) AS peso, count(*) OVER () AS total "
+        f"COALESCE(CASE WHEN (SELECT n FROM com_as_palavras_n) NOT BETWEEN 1 AND LEAST({POUCOS_DOCUMENTOS}, (SELECT count(*) - 1 FROM texto_do_documento_da_compra WHERE busca @@ {achar})) THEN a.peso END, (SELECT ts_rank(t.palavras, {inteiras}, 1) "
+        "FROM texto_do_documento_da_compra t WHERE t.chave_compra = a.chave_compra AND t.sequencial_documento = a.sequencial_documento)) AS peso, count(*) OVER () AS total "
         "FROM achados a "
         "JOIN documento_da_compra d ON d.chave_compra = a.chave_compra AND d.sequencial_documento = a.sequencial_documento "
         "JOIN compra_publicada_do_orgao c ON c.chave_origem = a.chave_compra "
@@ -239,7 +241,7 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
     for (chave, sequencial), padrao in por_chave.items():
         chaves.append(chave)
         sequenciais.append(sequencial)
-        regras.append(("\\m" + _com_acentos(padrao) + "[[:alnum:]]*") if padrao else "^")
+        regras.append(("\\m" + _com_acentos(padrao) + "\\M") if padrao else "^")
     brutos = con.execute(
         "SELECT x.chave, x.seq, GREATEST(p.pos - %(antes)s, 1) AS inicio, substr(d.texto, GREATEST(p.pos - %(antes)s, 1), %(total)s) AS janela, "
         "substr(d.texto, GREATEST(p.pos - %(antes)s - %(folga)s, 1), %(total)s + 2 * %(folga)s) AS com_folga, "
@@ -255,7 +257,7 @@ def _trechos(con: db.Conexao, linhas: list[dict], padroes: list[str | None]) -> 
         padrao = por_chave[(b["chave"], int(b["seq"]))]
         pula = int(b["inicio"]) - max(int(b["inicio"]) - FOLGA_DO_CPF, 1)   # quantos caracteres da folga vieram antes da janela
         limpo = " ".join(cpf_mal_lido_com_bolinhas(b["com_folga"])[pula:pula + len(b["janela"])].split())
-        achou = re.search(r"\b" + padrao + "[a-z0-9]*", _dobrar(limpo)) if padrao else None
+        achou = re.search(r"\b" + padrao + r"\b", _dobrar(limpo)) if padrao else None
         antes = "… " if int(b["inicio"]) > 1 else ""
         depois = " …" if int(b["inicio"]) - 1 + len(b["janela"]) < int(b["tamanho"]) else ""
         saida[(b["chave"], int(b["seq"]))] = {
@@ -387,7 +389,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                                   "rx_chave": (f"-0*{numero[0]}/" + (str(numero[1]) if numero[1] else "[0-9]{4}") + "$") if numero else None,
                                   "p": padrao, "ids": ids, "do_nome": _ids_pelo_nome(termo, secretarias),
                                   "unidades": _nomes_da_secretaria(unidades, secretarias), "nomes": _nomes_da_secretaria(nomes, secretarias),
-                                  "nomes_limpos": nomes_limpos(con), "chao": chao, "q": consultas["exato"]}
+                                  "nomes_limpos": nomes_limpos(con), "chao": chao}
     visivel_plano = "" if central else " AND s.secretaria_id = ANY(%(ids)s::int[])"
     visivel_compra = "" if central else (
         " AND (c.unidade = ANY(%(unidades)s::text[]) OR c.chave_origem IN ("
@@ -400,10 +402,10 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     documentos: list[dict] = []
     trechos: dict[tuple[str, int], dict] = {}
     if consultas["exato"] is not None:
-        parametros.update({"exato": consultas["exato"], "aproximado": consultas["aproximado"], **corte("documento")})
+        parametros.update({**consultas, **corte("documento")})
         with _so_pelos_indices(con):
             documentos = _documentos(con, parametros, visivel_compra)
-            trechos = {} if tipo not in (None, "documento") else _trechos(con, documentos, [_padrao_do_trecho(con, tokens, vizinhas, d["nivel"]) for d in documentos])
+            trechos = {} if tipo not in (None, "documento") else _trechos(con, documentos, [_padrao_do_trecho(tokens, vizinhas, d["nivel"]) for d in documentos])
 
     # --- o que a regra da palavra inteira escolhe, dos títulos que a pessoa pode ver
     em_andamento = _em_andamento(con, usuario_id, visao)

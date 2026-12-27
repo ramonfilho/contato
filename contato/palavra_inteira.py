@@ -69,6 +69,23 @@ def singulares(palavra: str) -> frozenset[str]:
     return frozenset(achados)
 
 
+# o fim do singular e os plurais possíveis dele, sem acento, para o índice de palavras do Postgres. O que a regra do singular não aceita sai em formas_escritas
+_PLURAIS = (("ao", ("oes", "aes", "aos")), ("al", ("ais", "ales")), ("el", ("eis",)), ("il", ("is", "eis")), ("ol", ("ois",)), ("ul", ("uis", "ules")), ("m", ("ns",)),
+            ("r", ("res",)), ("z", ("zes",)), ("n", ("ns", "nes")), ("s", ("ses",)))
+
+
+@lru_cache(maxsize=20_000)
+def formas_escritas(palavra: str) -> tuple[str, ...]:
+    """A palavra sem acento, no singular e no plural: as escritas que mesma() aceita. É o que se procura no índice de palavras dos documentos, que guarda tudo sem acento.
+    O radical do Postgres não serve ali, porque ele é o mesmo em "poste" e em "posto"."""
+    sem = sem_acento(palavra)
+    escritas = {sem}
+    for um in singulares(sem):
+        troca = next(((fim, plurais) for fim, plurais in _PLURAIS if um.endswith(fim)), None)
+        escritas |= {um, um + "s", *((um[:-len(troca[0])] + p for p in troca[1]) if troca else ())}
+    return (sem, *sorted(e for e in escritas if e != sem and len(e) > 1 and mesma(sem, e)))
+
+
 @lru_cache(maxsize=200_000)
 def mesma(digitada: str, outra: str) -> int:
     """2 quando é a mesma palavra, no singular ou no plural. 1 quando só o acento muda. 0 quando é outra palavra."""
