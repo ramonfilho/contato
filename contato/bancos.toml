@@ -521,7 +521,7 @@ tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras
 [[tabela]]
 banco = "compras-piloto"
 nome = "resposta_guardada_do_modelo"
-para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra. Guarda também, sem prazo, o item do Catálogo Federal já escolhido para cada texto de pedido, e o texto sem CPF dos que ainda faltam pensar até o fim."
+para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra. Guarda também, por 180 dias e separado por prefeitura, o item do Catálogo Federal já escolhido para cada texto de pedido, e o texto sem CPF dos que ainda faltam pensar até o fim."
 grava = ["sisc"]
 le = ["sisc"]
 codigo = ["contato/respostas_guardadas.py", "contato/item_ja_escolhido.py"]

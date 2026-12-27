@@ -13,25 +13,38 @@ from urllib.parse import parse_qs
 
 import pytest
 
+from contato import escolha_do_item
+from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do Chromium
-from tests.test_telas_sem_corte_no_navegador import CHAVE, Telas, con  # noqa: F401 - as fixtures das telas
+from tests.test_telas_sem_corte_no_navegador import (  # noqa: F401 - as fixtures das telas
+    CHAVE,
+    CURTA,
+    LONGA,
+    Telas,
+    con,
+)
 
 playwright = pytest.importorskip("playwright.sync_api")
 
 
 class Pedido(Telas):
-    """`regra(q)` diz o que fazer com a consulta de cada linha: "responde", "segura" (fica em `presas`) ou "cai" (503)."""
+    """`regra(q)` diz o que fazer com a consulta de cada linha: "responde", "segura" (fica em `presas`) ou "cai" (503). A escolha do modelo, que a página pede junto, fica em `escolhas`
+    pelo texto, e com `segura_a_escolha` ela só chega em soltar_as_escolhas."""
 
     def __init__(self, navegador, con):  # noqa: F811
         super().__init__(navegador, con, "saude", (1366, 768))
         self.regra, self.presas, self.consultas, self.juntas, self.mais_juntas, self.erros = lambda q: "responde", [], [], 0, 0, []
+        self.escolhas, self.segura_a_escolha, self.escolhas_presas = [], False, []
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
         self.abrir("/pedido")
 
     def _responder(self, rota):
         campos = {k: v[0] for k, v in parse_qs(rota.request.post_data or "").items()}
+        if campos.get("acao") == "escolher":
+            self.escolhas.append(campos["t"])
+            return self.escolhas_presas.append(rota) if self.segura_a_escolha else super()._responder(rota)
         if campos.get("acao") != "linha":
             if campos and rota.request.method == "POST":
                 self.enviado = campos
@@ -53,6 +66,14 @@ class Pedido(Telas):
     def soltar(self):
         self.juntas -= 1
         super()._responder(self.presas.pop(0))
+
+    def soltar_as_escolhas(self):
+        while self.escolhas_presas:
+            super()._responder(self.escolhas_presas.pop(0))
+
+    def escolher_na_lista(self, n, qual):
+        self.na_tela(n).click()
+        self.pg.locator(f"#i_{n}-opcoes li").nth(qual).click()
 
     def escrever(self, n, texto, quantidade="2"):
         self.pg.fill(f"#t_{n}", texto)
@@ -229,6 +250,50 @@ def test_a_linha_que_espera_para_refazer_solta_a_vaga_e_volta_quando_a_internet_
     t.pg.evaluate("window.dispatchEvent(new Event('online'))")
     for n in (1, 2):
         playwright.expect(t.na_tela(n)).to_be_visible()
+
+
+@pytest.fixture
+def modelo_de_mentira(monkeypatch):
+    """O modelo escolhe a BOLA FUTSAL (material:1) para "bola 4" e o filtro (material:2) para os outros textos, com as duas opções à vista. O resto do caminho é o do ar."""
+    itens = [{"tipo": "material", "codigo": 1, "descricao": CURTA}, {"tipo": "material", "codigo": 2, "descricao": "BOLA FUTSAL " + LONGA}]
+
+    def escolher(texto, *_, **__):
+        em_ordem = itens if "4" in texto else itens[::-1]
+        return {"itens": em_ordem, "a_vista": em_ordem, "por": "pensando", "custo": 0.005}
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "parametro")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", escolher)
+
+
+def test_a_escolha_do_modelo_chega_depois_da_sugestao_e_a_troca_da_pessoa_fica(tela_do_pedido, con, modelo_de_mentira):  # noqa: F811
+    """A linha que recebe a escolha (27/12/2026): a sugestão da busca fica na tela enquanto o modelo pensa, a escolha dele entra no lugar dela, e nada troca o que a pessoa escolheu."""
+    t = tela_do_pedido
+    t.segura_a_escolha = True
+    t.escrever(1, "bola futsal")
+    t.escrever(2, "bola 4")
+    t.pg.click("h1")
+    for n in (1, 2):
+        playwright.expect(t.item(n)).to_have_value("material:1")                         # a sugestão já está na linha, e o modelo ainda pensa
+    assert sorted(t.escolhas) == ["bola 4", "bola futsal"]
+    t.escolher_na_lista(2, 1)                                                            # na linha 2 a pessoa troca antes de o modelo responder
+    t.pg.click("h1")
+    t.soltar_as_escolhas()
+    playwright.expect(t.item(1)).to_have_value("material:2")                             # na linha 1 ninguém mexeu, e a escolha do modelo entra
+    playwright.expect(t.linha(1, "[data-a-vista] input:checked")).to_have_value("material:2")
+    assert t.item(2).input_value() == "material:2" and not t.linha(2, "[data-a-vista]").count()      # para "bola 4" o modelo disse material:1
+    t.linha(1, "[data-a-vista] label").nth(1).click()                                    # com a escolha na tela, a pessoa fica com a outra opção à vista
+    playwright.expect(t.item(1)).to_have_value("material:1")
+    playwright.expect(t.linha(1, "[data-trocou]")).to_have_text(visual.ITEM_TROCADO)
+    t.segura_a_escolha = True
+    t.pg.fill("#n_1", "7")
+    t.escrever(3, "Bolas  FUTSAL")                                                       # o mesmo texto da linha 1 já abre com o item escolhido, sem esperar o modelo
+    t.pg.click("h1")
+    playwright.expect(t.item(3)).to_have_value("material:2")
+    t.soltar_as_escolhas()
+    assert t.escolhas.count("bola futsal") == t.escolhas.count("bola 4") == 1            # a linha trocada não pergunta de novo
+    t.pg.click("button[value=abrir]")
+    playwright.expect(t.pg.locator("text=vai para")).to_be_visible()
+    assert _gravados(con) == [(1, "bola futsal"), (2, "bola 4"), (2, "Bolas FUTSAL")]
 
 
 def test_a_troca_so_acontece_no_procurar_e_o_texto_novo_larga_a_troca_velha(tela_do_pedido, con):  # noqa: F811

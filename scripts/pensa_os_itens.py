@@ -6,10 +6,11 @@ Saída: um arquivo com uma linha por texto {"chave": {"grau": 2, "itens", "a_vis
 
 Os passos, cada um retomável (rodar de novo continua de onde parou, e o que falhou volta para a fila):
 1- Os textos da prefeitura:   python3 scripts/pensa_os_itens.py textos --precos postgresql://127.0.0.1:5499/precos_2026_12_27 --cidade Contagem --arquivo textos.txt
-   ou os que faltam pensar:   python3 scripts/pensa_os_itens.py pendentes --arquivo textos.txt
+   ou os que faltam pensar:   python3 scripts/pensa_os_itens.py pendentes --prefeitura contagem --arquivo textos.txt
 2- Pensar, por alguns minutos: python3 scripts/pensa_os_itens.py pensar --arquivo textos.txt --saida pensados.jsonl --banco postgresql://127.0.0.1:5499/<cópia com o catálogo> --minutos 9
-3- Carregar:                   python3 scripts/pensa_os_itens.py carregar --saida pensados.jsonl              (na função do banco, pelo perfil da AWS que estiver no ambiente)
-                               python3 scripts/pensa_os_itens.py carregar --saida pensados.jsonl --banco ...  (numa cópia no Mac)"""
+3- Carregar:                   python3 scripts/pensa_os_itens.py carregar --prefeitura contagem --saida pensados.jsonl              (na função do banco, pelo perfil da AWS que estiver no ambiente)
+                               python3 scripts/pensa_os_itens.py carregar --prefeitura contagem --saida pensados.jsonl --banco ...  (numa cópia no Mac)
+A prefeitura é o nome curto dela no cadastro. O número dela entra na chave da resposta guardada, e o que se pensou para uma nunca serve a outra."""
 from __future__ import annotations
 
 import argparse
@@ -90,15 +91,15 @@ def pensar(textos: dict[str, str], banco: str, saida: Path, ate: float, ao_mesmo
     return {**conta, "faltam": len(falta) - conta["pensados"]}
 
 
-def carregar(saida: Path, chamar: Any) -> int:
+def carregar(saida: Path, prefeitura: str, chamar: Any) -> int:
     respostas = [(c, l[c]) for c, l in prontos(saida).items()]
-    return sum(chamar("item_ja_escolhido.guardar", {"respostas": dict(respostas[i:i + POR_VEZ])})["guardadas"] for i in range(0, len(respostas), POR_VEZ))
+    return sum(chamar("item_ja_escolhido.guardar", {"prefeitura": prefeitura, "respostas": dict(respostas[i:i + POR_VEZ])})["guardadas"] for i in range(0, len(respostas), POR_VEZ))
 
 
 def main() -> int:
     a = argparse.ArgumentParser()
     a.add_argument("passo", choices=("textos", "pendentes", "pensar", "carregar"))
-    for nome in ("--precos", "--cidade", "--banco", "--claude"):
+    for nome in ("--precos", "--cidade", "--prefeitura", "--banco", "--claude"):
         a.add_argument(nome)
     a.add_argument("--arquivo", type=Path)
     a.add_argument("--saida", type=Path)
@@ -106,15 +107,17 @@ def main() -> int:
     a.add_argument("--ao-mesmo-tempo", type=int, default=AO_MESMO_TEMPO)
     a.add_argument("--sorteio", type=int, default=0, help="só tantos textos, sorteados sempre do mesmo jeito")
     o = a.parse_args()
+    if o.passo in ("pendentes", "carregar") and not o.prefeitura:
+        a.error("falta --prefeitura, o nome curto do cadastro, como contagem")
     if o.passo in ("textos", "pendentes"):
-        textos = textos_da_cidade(o.precos, o.cidade) if o.passo == "textos" else nuvem.invocar(FUNCAO_DO_BANCO, {"op": "item_ja_escolhido.por_pensar", "quantos": 1000})["textos"]
+        textos = textos_da_cidade(o.precos, o.cidade) if o.passo == "textos" else nuvem.invocar(FUNCAO_DO_BANCO, {"op": "item_ja_escolhido.por_pensar", "prefeitura": o.prefeitura, "quantos": 1000})["textos"]
         diferentes = list(um_de_cada(textos).values())
         o.arquivo.write_text("\n".join(diferentes) + "\n", encoding="utf-8")
         print(f"{len(textos)} textos, {len(diferentes)} diferentes")
         return 0
     if o.passo == "carregar":
         con = db.abrir(o.banco) if o.banco else None
-        print("guardadas", carregar(o.saida, lambda op, args: compras_banco.executar(con, op, args) if con else nuvem.invocar(FUNCAO_DO_BANCO, {"op": op, **args})))
+        print("guardadas", carregar(o.saida, o.prefeitura, lambda op, args: compras_banco.executar(con, op, args) if con else nuvem.invocar(FUNCAO_DO_BANCO, {"op": op, **args})))
         return 0
     textos = um_de_cada(o.arquivo.read_text(encoding="utf-8").splitlines())
     if o.sorteio:

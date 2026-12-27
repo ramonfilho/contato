@@ -602,7 +602,7 @@ def test_vinte_linhas_vao_ao_banco_em_chamadas_ao_mesmo_tempo_e_cada_uma_volta_n
         agora = maximo = 0
         trava = threading.Lock()
 
-        def encaixar(self, textos):
+        def encaixar(self, usuario_id, textos):
             with self.trava:
                 Banco.agora += 1
                 Banco.maximo = max(Banco.maximo, Banco.agora)
@@ -612,6 +612,6 @@ def test_vinte_linhas_vao_ao_banco_em_chamadas_ao_mesmo_tempo_e_cada_uma_volta_n
             return [{"item": None, "alternativas": [], "texto": t} for t in textos]
 
     textos = [f"item numero {n}" for n in range(20)]
-    achados = tela._procurar(Banco(), [*textos, textos[0]])
+    achados = tela._procurar(Banco(), 1, [*textos, textos[0]])
     assert list(achados) == textos and all(e["texto"] == t for t, e in achados.items())
     assert Banco.maximo == tela.CONSULTAS_AO_MESMO_TEMPO and tela.TEXTOS_POR_CONSULTA <= 10

@@ -238,23 +238,23 @@ class Fonte:
     def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int) -> dict:
         return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem})
 
-    def encaixar(self, textos: list[str]) -> list[dict]:
+    def encaixar(self, usuario_id: int, textos: list[str]) -> list[dict]:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
-        return self._chamar("pedido.encaixar", {"textos": textos})["encaixes"]
+        return self._chamar("pedido.encaixar", {"usuario_id": usuario_id, "textos": textos})["encaixes"]
 
     def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
         """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
         return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
 
-    def item_guardado(self, texto: str) -> bool:
+    def item_guardado(self, usuario_id: int, texto: str) -> bool:
         """Se o mesmo texto já tem item escolhido (pedido.guardado). A consulta da linha (encaixar) já veio com ele."""
-        return self._chamar("pedido.guardado", {"texto": texto})["guardado"]
+        return self._chamar("pedido.guardado", {"usuario_id": usuario_id, "texto": texto})["guardado"]
 
-    def guardar_item(self, respostas: dict[str, dict]) -> None:
-        """Guarda a escolha para todas as secretarias, sem a página esperar. A falha só custa perguntar de novo."""
+    def guardar_item(self, usuario_id: int, respostas: dict[str, dict]) -> None:
+        """Guarda a escolha para todas as secretarias da prefeitura dela, sem a página esperar. A falha só custa perguntar de novo."""
         if self._disparar is not None:
             try:
-                self._disparar("item_ja_escolhido.guardar", {"respostas": respostas})
+                self._disparar("item_ja_escolhido.guardar", {"usuario_id": usuario_id, "respostas": respostas})
             except (FonteIndisponivel, nuvem.NuvemErro) as erro:
                 print(para_o_log(f"[tela-do-piloto] guardar o item: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
@@ -942,13 +942,13 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
         linha = {"texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": busca or texto}
-        _encaixar(fonte, [linha])
+        _encaixar(fonte, usuario_id, [linha])
         return _resposta(200, visual.item_da_linha(int(n), linha))
     if acao == "escolher":
         n, texto = campos.get("n", ""), escrito("t")
         if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
             return _resposta(400, "")
-        linha = _escolher_pelo_modelo(fonte, texto)
+        linha = _escolher_pelo_modelo(fonte, usuario_id, texto)
         return _resposta(200, visual.item_da_linha(int(n), linha)) if linha else _resposta(204, "")
     valores = {"secretaria": campos.get("secretaria", "") if central else "",
                "linhas": min(_inteiro(campos.get("linhas", ""), 0) + (acao == "mais"), visual.LINHAS_DO_PEDIDO)}
@@ -974,18 +974,18 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         return _resposta(codigo, visual.pagina_pedido(base=base, cascata=cascata, token=token, linhas=linhas, valores=valores, erro=erro, aviso=aviso))
 
     if acao == "mais":
-        _encaixar(fonte, [l for l in linhas if l["texto"]])
+        _encaixar(fonte, usuario_id, [l for l in linhas if l["texto"]])
         return pagina(200)
     if erro:
         return pagina(400, erro)
     if acao != "abrir":
-        _encaixar(fonte, linhas)
+        _encaixar(fonte, usuario_id, linhas)
         return pagina(200)
     # a_n é o texto que gerou a lista da linha. A linha sem item (visual.SEM_ITEM) também tem de ter sido mostrada assim
     a_conferir = [l for l in linhas if l["procura"] or ((l["busca"] or l["aplicada"]) and (l["busca"] or l["texto"]) != l["aplicada"])
                   or not re.fullmatch(rf"(material|servico):\d{{1,10}}|{visual.SEM_ITEM}", l["item"])]
     if a_conferir:
-        _encaixar(fonte, linhas)
+        _encaixar(fonte, usuario_id, linhas)
         quais = [str(l["n"]) for l in a_conferir]
         return pagina(200, aviso=f"Confira {'a linha ' + quais[0] if len(quais) == 1 else 'as linhas ' + ', '.join(quais[:-1]) + ' e ' + quais[-1]} e clique em "
                                  "Abrir pedido. Nada foi gravado ainda.")
@@ -1000,22 +1000,22 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
-def _procurar(fonte: Fonte, textos: list[str]) -> dict[str, dict]:
+def _procurar(fonte: Fonte, usuario_id: int, textos: list[str]) -> dict[str, dict]:
     """{texto: o encaixe dele no catálogo}, sem repetir texto."""
     unicos = list(dict.fromkeys(textos))
     partes = [unicos[i:i + TEXTOS_POR_CONSULTA] for i in range(0, len(unicos), TEXTOS_POR_CONSULTA)]
     if len(partes) < 2:
-        voltas = [fonte.encaixar(parte) for parte in partes]
+        voltas = [fonte.encaixar(usuario_id, parte) for parte in partes]
     else:
         with ThreadPoolExecutor(CONSULTAS_AO_MESMO_TEMPO) as fila:      # a primeira que falha sobe, como quando iam em fila
-            voltas = list(fila.map(fonte.encaixar, partes))
+            voltas = list(fila.map(lambda parte: fonte.encaixar(usuario_id, parte), partes))
     return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
 
 
 TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
 
 
-def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
+def _escolher_pelo_modelo(fonte: Fonte, usuario_id: int, texto: str) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
     a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None."""
     from contato import escolha_do_item, item_ja_escolhido
@@ -1025,7 +1025,7 @@ def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
         return None
     inicio = time.perf_counter()
     try:
-        if fonte.item_guardado(texto):
+        if fonte.item_guardado(usuario_id, texto):
             print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
             return None
         escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), juiz.chave_do_parametro(parametro),
@@ -1034,7 +1034,7 @@ def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
-    fonte.guardar_item(item_ja_escolhido.resposta(texto, escolha))
+    fonte.guardar_item(usuario_id, item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]
     return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
             "a_vista": _a_vista(escolha)}
@@ -1044,20 +1044,20 @@ def _a_vista(escolha: dict) -> list[dict]:
     return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("a_vista") or []
 
 
-def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
+def _encaixar(fonte: Fonte, usuario_id: int, linhas: list[dict]) -> None:
     """Põe em cada linha o item em que o texto dela se encaixa, ou o do nome que ela digitou em Procurar outro, com as alternativas. O item que ela já tinha
     escolhido continua, se está na lista e a lista saiu do mesmo texto, e a escolha de seguir sem item também. A troca que não acha nada deixa o item como estava, e a linha diz isso."""
-    achados = _procurar(fonte, [l["procura"] or l["busca"] or l["texto"] for l in linhas])
+    achados = _procurar(fonte, usuario_id, [l["procura"] or l["busca"] or l["texto"] for l in linhas])
     for l in linhas:
         if l["procura"] and _opcoes(achados[l["procura"]])[0]:
             l["busca"], l["procura"], l["antes"] = l["procura"], "", l["item"]
         elif l["procura"]:
             l["nada"] = l["procura"]
-    achados.update(_procurar(fonte, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
+    achados.update(_procurar(fonte, usuario_id, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
     # o item que o modelo escolheu pode não estar na lista da busca: a página que volta com erro o acha pelo código e o mantém
     de_fora = {l["n"]: l["item"] for l in linhas if "n" in l and l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
                and l["item"] not in _opcoes(achados[l["busca"] or l["texto"]])[1]}
-    pelo_codigo = _procurar(fonte, [i.partition(":")[2] for i in de_fora.values()]) if de_fora else {}
+    pelo_codigo = _procurar(fonte, usuario_id, [i.partition(":")[2] for i in de_fora.values()]) if de_fora else {}
     for l in linhas:
         texto = l["busca"] or l["texto"]
         opcoes, chaves = _opcoes(achados[texto])
