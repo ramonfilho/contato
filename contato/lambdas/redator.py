@@ -45,8 +45,10 @@ SILENCIO_S = 60                 # sem nenhum pedaço por esse tempo, a conexão 
 PARA_FECHAR_S = 30              # soltar a vez e chamar a etapa seguinte
 MINIMO_PARA_CHAMAR_S = 180      # com menos do que isso, a chamada nova fica para a etapa seguinte: 90 s de resposta, o silêncio e o fecho
 MAXIMO_DE_SAIDA = 64_000
+PAIS_DO_MODELO, AUMENTO_DO_PAIS = "us", 1.1        # o texto da compra é processado só nos Estados Unidos, e a Anthropic cobra 10% a mais por isso
 ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
+VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
 TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia", "edital_le": "conferencia"}
@@ -58,6 +60,10 @@ class SemTempo(Exception):
 
 class SemChave(Exception):
     """A chave não paga mais nada: a conta ficou sem crédito, ou a chave foi recusada. Só outra chave resolve, e o documento espera por ela."""
+
+
+class RespostaVazia(Exception):
+    """O modelo terminou sem dizer nada, VAZIAS_SEGUIDAS vezes na mesma pergunta. A etapa seguinte pergunta de novo: vazio nunca vale como "está tudo certo"."""
 
 
 class DocumentoParou(RuntimeError):
@@ -120,10 +126,14 @@ class EscritorDaChavePaga:
         self.caido = ""              # o que a última resposta do serviço disse, quando foi falha. A chamada que dá certo apaga
 
     def escrever(self, sistema: str, entrada: str, *, tarefa: str) -> redator.Resposta:
-        while True:
+        vazias = 0
+        while vazias < VAZIAS_SEGUIDAS:
             cliente = self.cliente
             try:
-                return self._uma_chamada(cliente, sistema, entrada, tarefa)
+                resposta = self._uma_chamada(cliente, sistema, entrada, tarefa)
+                if resposta.texto.strip():
+                    return resposta
+                vazias += 1              # aqui, e não em quem perguntou: a conferência e a correção leriam o vazio como "nada a mudar"
             except SemChave:
                 with self.trava:                     # as partes escritas ao mesmo tempo caem juntas, e só a primeira relê o cofre
                     if self.cliente is cliente:
@@ -131,6 +141,7 @@ class EscritorDaChavePaga:
                         if nova.api_key == cliente.api_key:
                             raise
                         self.cliente = nova
+        raise RespostaVazia(f"{tarefa}: o modelo devolveu {VAZIAS_SEGUIDAS} respostas vazias seguidas")
 
     def _uma_chamada(self, cliente: anthropic.Anthropic, sistema: str, entrada: str, tarefa: str) -> redator.Resposta:
         sobra = self.resta()
@@ -143,7 +154,7 @@ class EscritorDaChavePaga:
         pensa = {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
         try:
             with cliente.messages.stream(
-                    model=nome, max_tokens=MAXIMO_DE_SAIDA, output_config={"effort": esforco}, **pensa,
+                    model=nome, inference_geo=PAIS_DO_MODELO, max_tokens=MAXIMO_DE_SAIDA, output_config={"effort": esforco}, **pensa,
                     system=[{"type": "text", "text": sistema, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": entrada}]) as fluxo:
                 for _ in fluxo:
                     if time.monotonic() - comecou > limite:
@@ -162,15 +173,15 @@ class EscritorDaChavePaga:
             raise traduzido from None                # sem a cadeia: o erro da biblioteca carrega o pedido inteiro
         self.caido, uso = "", modelo.uso_da_resposta(mensagem.usage)
         texto = "".join(b.text for b in mensagem.content if b.type == "text")
-        if mensagem.stop_reason != "end_turn" or not texto.strip():
+        if mensagem.stop_reason != "end_turn":
             self._registrar(tarefa, inicio, uso, f"parada {mensagem.stop_reason}")
             raise DocumentoParou(f"{tarefa}: o modelo parou por {mensagem.stop_reason}")
-        self._registrar(tarefa, inicio, uso, None)
+        self._registrar(tarefa, inicio, uso, None if texto.strip() else "resposta vazia")
         return redator.Resposta(texto, uso, time.monotonic() - comecou)
 
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
         nome = redator.modelo_da(tarefa)[0]
-        rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, uso), "redator", {
+        rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, uso) * AUMENTO_DO_PAIS, "redator", {
             "tarefa": tarefa, "tipo": TIPOS[tarefa], "modelo": nome, "uso": modelo.tokens(uso), "inicio": inicio, **({"estado": "falhou", "erro": erro[:300]} if erro else {})})
         self.registro.gravar()                       # na hora, porque esta função pode morrer no meio do documento
 
@@ -324,9 +335,9 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         return {"situacao": "ninguem_espera"}
     except SemChave as motivo:
         return {"situacao": "sem_credito", "motivo": str(motivo)}
-    except (SemTempo, redator.ServicoForaDoAr) as motivo:
+    except (SemTempo, RespostaVazia, redator.ServicoForaDoAr) as motivo:
         # quem percebe primeiro que o tempo acabou é a chamada nova, e não a que falhou: o que diz se o serviço está caído é a última resposta dele
-        caido = (escritor.caido if escritor else "") or (str(motivo) if isinstance(motivo, redator.ServicoForaDoAr) else "")
+        caido = (escritor.caido if escritor else "") or ("" if isinstance(motivo, SemTempo) else str(motivo))
         continua = seguinte(caido or str(motivo))
         if caido:
             raise DocumentoParou(f"o serviço do modelo ficou fora do ar na etapa {etapa} do documento {documento_id} ({caido})"
@@ -358,11 +369,11 @@ def _pronto(banco: Banco, chamar: bool) -> dict[str, Any]:
     if ligado and chamar:
         for nome in dict.fromkeys((redator.MODELO, *(redator.modelo_da(t)[0] for t in TIPOS))):
             try:
-                uso = _cliente(lida["Value"]).messages.create(model=nome, max_tokens=16, messages=[{"role": "user", "content": "Responda: ok"}]).usage
+                uso = _cliente(lida["Value"]).messages.create(model=nome, inference_geo=PAIS_DO_MODELO, max_tokens=16, messages=[{"role": "user", "content": "Responda: ok"}]).usage
             except anthropic.APIError as erro:
                 return {**r, "situacao": "recusada", "motivo": gasto_da_chave.motivo_da_chave(getattr(erro, "status_code", None), erro.body) or f"{nome}: {type(erro).__name__}"}
             usado = modelo.uso_da_resposta(uso)
-            rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, usado), "conferência da chave", {"tarefa": "conferencia_da_chave", "tipo": "conferencia", "modelo": nome, "uso": modelo.tokens(usado), "inicio": db.agora_iso()})
+            rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, usado) * AUMENTO_DO_PAIS, "conferência da chave", {"tarefa": "conferencia_da_chave", "tipo": "conferencia", "modelo": nome, "uso": modelo.tokens(usado), "inicio": db.agora_iso()})
         _Registro(banco, passo="conferencia_da_chave", documento=None).gravar()
     return {**r, "situacao": "pronto" if ligado else "desligado"}
 

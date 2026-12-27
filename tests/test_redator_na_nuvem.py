@@ -49,7 +49,7 @@ class ModeloDeMentira:
 
             def do_POST(self):
                 corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-5", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
+                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-5", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
                 pedido = corpo["messages"][0]["content"]
                 with dono.trava:
                     dono.pedidos.append(pedido)
@@ -348,3 +348,63 @@ def test_o_edital_e_a_minuta_saem_pela_mesma_funcao_ao_mesmo_tempo_com_o_custo_g
     for e in eventos:
         lido = certo("documento.ler", usuario_id=central, processo_id=compra, tipo=e["tipo"])
         assert lido["documento"]["estado"] == "pronto" and len(lido["partes"]) > 5 and all(p["texto"] or p["quadros"] for p in lido["partes"])
+
+
+def test_a_rodada_que_tem_a_vez_nao_troca_a_parte_que_a_pessoa_corrigiu(caso):
+    caso.rodar()
+    dele, p = {k: caso.evento[k] for k in ("usuario_id", "documento_id")}, certo("documento.ler", **caso.compra)["partes"][2]
+    certo("documento.corrigir_parte", **caso.compra, ordem=p["ordem"], texto="Texto da pessoa.", sobre=p["id"])
+    certo("documento.pegar_a_vez", **dele, quem="viva", segundos=60)
+    for estado in ("escrevendo", "pronta"):
+        assert certo("documento.gravar_parte", **dele, ordem=p["ordem"], estado=estado, texto="Texto do sistema.", vez="viva") == {"gravada": False, "parar": False}
+    assert certo("documento.ler", **caso.compra)["partes"][2]["texto"] == "Texto da pessoa."
+
+
+QUAL_PERGUNTA = {"decidir": "Antes de escrever", "escrever": "DECISÕES", "conferir": "AS FRASES"}
+
+
+@pytest.mark.parametrize("qual", QUAL_PERGUNTA)
+def test_a_resposta_vazia_e_pedida_de_novo_na_mesma_rodada(caso, banco, monkeypatch, qual):  # noqa: F811
+    certa, vistas = resposta, []
+
+    def duas_vazias(pedido):
+        if pedido.startswith(QUAL_PERGUNTA[qual]):
+            vistas.append(pedido)
+            if vistas.count(pedido) <= 2:
+                return ""
+        return certa(pedido)
+    monkeypatch.setitem(globals(), "resposta", duas_vazias)
+    assert caso.rodar()["situacao"] == "pronto" and caso.seguintes == [] and vistas
+    falhas = [l["erro"] for l in banco.execute("SELECT erro FROM chamada_de_ia WHERE estado = 'falhou' AND custo_usd > 0").fetchall()]
+    assert falhas == ["resposta vazia"] * (2 * len(set(vistas)))          # a vazia custou, e a tela Custo de IA a mostra como falha
+
+
+@pytest.mark.parametrize("qual", QUAL_PERGUNTA)
+def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_conferido(caso, monkeypatch, qual):
+    certa, vistas = resposta, []
+
+    def sempre_vazia(pedido):
+        if pedido.startswith(QUAL_PERGUNTA[qual]):
+            vistas.append(pedido)
+            return ""
+        return certa(pedido)
+    monkeypatch.setitem(globals(), "resposta", sempre_vazia)
+    with pytest.raises(na_nuvem.DocumentoParou, match="3 respostas vazias"):
+        caso.rodar()
+    assert [e["etapa"] for e in caso.seguintes] == [2] and max(vistas.count(p) for p in vistas) == 3
+    if qual == "conferir":                 # o texto do modelo que ninguém conferiu não aparece como pronto. As partes que o programa monta não passam pela conferência
+        assert not [p for p in certo("documento.ler", **caso.compra)["partes"] if p["estado"] == "pronta" and "A secretaria precisa" in (p["texto"] or "")]
+    monkeypatch.setitem(globals(), "resposta", certa)
+    assert caso.rodar(evento=caso.seguintes[0])["situacao"] == "pronto"
+
+
+def test_a_conferencia_da_chave_pede_o_mesmo_pais_e_grava_os_dez_por_cento(caso, banco, monkeypatch):  # noqa: F811
+    pedidos, uso = [], SimpleNamespace(input_tokens=90_000, output_tokens=1000, cache_creation_input_tokens=0, cache_read_input_tokens=0, cache_creation=None)
+    monkeypatch.setattr(na_nuvem, "_cliente", lambda chave: SimpleNamespace(messages=SimpleNamespace(create=lambda **k: pedidos.append(k) or SimpleNamespace(usage=uso))))
+    monkeypatch.setattr(nuvem, "cliente", lambda servico: SimpleNamespace(get_parameter=lambda Name, WithDecryption: {"Parameter": {"Value": CHAVE, "Version": 4}}))
+    monkeypatch.setenv(na_nuvem.LIGADO, "1")
+    monkeypatch.setenv(na_nuvem.PARAMETRO_DA_CHAVE, "/o/nome/dela")
+    assert na_nuvem._pronto(na_nuvem.Banco("banco", invocar=caso.invocar), True)["situacao"] == "pronto"
+    assert {(k["model"], k["inference_geo"]) for k in pedidos} == {("claude-opus-5-5", "us"), ("claude-haiku-5-5", "us")}
+    gravado = {l["modelo"]: float(l["custo_usd"]) for l in banco.execute("SELECT modelo, custo_usd FROM chamada_de_ia WHERE tarefa = 'conferencia_da_chave'").fetchall()}
+    assert gravado == {nome: pytest.approx(modelo.custo_usd(nome, modelo.Uso(entrada=90_000, saida=1000)) * 1.1) for nome in ("claude-opus-5-5", "claude-haiku-5-5")}

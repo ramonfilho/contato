@@ -545,9 +545,9 @@ class Redacao:
             try:
                 lidas = _decisoes(self.perguntar(PEDIDO_DAS_DECISOES + ja_escrito, "redacao_decide"))
                 break
-            except ValueError:
-                if vez == 2:
-                    raise
+            except ValueError as erro:
+                if vez == 2:                 # como em _bloco: quem chama passa para a etapa seguinte
+                    raise ServicoForaDoAr(f"o modelo não decidiu em três vezes ({erro})") from None
 
         def so_as_boas(v: Any) -> Any:      # a frase com número ou nome de fora sai das decisões, para não ir a todas as partes
             if isinstance(v, list):
