@@ -157,6 +157,8 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .tabela-plano td.objeto{min-width:260px;font-weight:600}
 .tabela-plano :is([aria-label="Processos de compra"],[aria-label="Usuários da prefeitura"]) td:nth-child(2){overflow-wrap:anywhere;min-width:180px}
 .tabela-plano td.num,.tabela-plano th.num{text-align:right}
+/* o valor em reais e a conta não quebram no meio do número. No celular, em que a linha vira bloco, sobra lugar */
+@media(min-width:641px){.tabela-plano td.num{white-space:nowrap}}
 .tabela-plano th.num a{flex-direction:row-reverse}
 .tabela-plano tbody tr{transition:background .15s}
 .tabela-plano tbody tr:hover{background:var(--bring-bg)}
