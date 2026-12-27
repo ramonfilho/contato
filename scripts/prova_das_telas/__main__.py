@@ -162,11 +162,13 @@ class Prova:
             return f"sumiu quando a tela abriu de novo: {rotulo}"
         alvo.evaluate("e => e.scrollIntoView({ block: 'nearest' })")      # sem esperar a animação de entrada, que na máquina lenta demora
         pg.wait_for_timeout(60)
-        x, y, coberto, ja = pg.evaluate(PONTO, n)
-        if coberto == "alto":                           # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
-            pg.mouse.wheel(0, -160)
-            pg.wait_for_timeout(150)
+        for _ in range(5):
             x, y, coberto, ja = pg.evaluate(PONTO, n)
+            if coberto == "alto":                       # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
+                pg.evaluate("window.scrollBy({ top: -200, behavior: 'instant' })")
+            elif not coberto.startswith("HTML"):        # no começo de cada página o navegador mostra a passagem de uma para a outra, e nada recebe clique
+                break
+            pg.wait_for_timeout(250)
         if coberto == "aviso":                          # o aviso de certo passa por cima por 8 segundos, e tem o botão de fechar
             return ""
         if coberto:
