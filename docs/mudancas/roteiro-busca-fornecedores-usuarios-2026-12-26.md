@@ -23,8 +23,8 @@
 - **As mesmas palavras dão a mesma resposta na tela Compras parecidas** (commit próprio, porque muda o que o modelo recebe, e a publicação pede medida antes). Medido no ar em 26/12/2026,
   "oxigênio" e "Oxigênio" davam respostas diferentes por duas causas:
   1. **O texto.** O modelo do sentido separa a caixa e o acento. Só a maiúscula do começo trocava 3 das 20 compras que o modelo que escolhe lê, e a palavra toda em maiúscula, 13. O pedido vai
-     agora em minúscula e com um espaço entre as palavras (`contato/mesmas_palavras.py`). A palavra escrita com acento fica como a pessoa a escreveu, e a escrita sem ele ganha o que a base mais usa
-     nela (`contato/acentos_da_base.json`). Em 128 palavras soltas, a compra certa está entre as 3 em 44 com o acento devolvido, e em 34 sem ele.
+     agora em minúscula e com um espaço entre as palavras (`contato/mesmas_palavras.py`). A palavra escrita com acento fica como a pessoa a escreveu, e a escrita sem ele, ou com ele pela metade, ganha
+     o que a base mais usa nela (`contato/acentos_da_base.json`). Em 128 palavras soltas, a compra certa está entre as 3 em 44 com o acento devolvido, e em 34 sem ele.
   2. **O modelo muda de resposta.** Com a mesma palavra e a mesma lista, em 7 vezes ele disse igual em 2 e parecida em 5. A primeira resposta fica guardada por 30 dias (tabela
      `resposta_guardada_do_modelo`, migração 0055, `contato/respostas_guardadas.py`) e vale para as próximas, com as etiquetas dos cartões. A chave junta a pergunta, as palavras e as compras lidas:
      se a lista ou a pergunta muda, o modelo responde de novo. A resposta guardada também poupa perto de 1 segundo.

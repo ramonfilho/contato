@@ -50,7 +50,7 @@ def test_palavras_diferentes_nunca_viram_uma_so(uma, outra):
     assert [len(n) for n in nomes] == [1, 1] and nomes[0] != nomes[1]                     # e a resposta guardada de uma não serve à outra
 
 
-def test_o_pedido_so_ganha_acento_na_palavra_escrita_sem_nenhum():
+def test_o_pedido_so_ganha_o_acento_que_falta():
     arquivo = json.loads(ACENTOS.read_text(encoding="utf-8"))
     palavras = {sem: com for sem, com in arquivo.items() if sem.isalpha() and com.isalpha()}
     assert all(para_o_modelo(com) == com for com in palavras.values())
@@ -58,6 +58,8 @@ def test_o_pedido_so_ganha_acento_na_palavra_escrita_sem_nenhum():
     assert para_o_modelo("coleira para cao, cha mate e calca de cos alto") == "coleira para cão, chá mate e calça de cós alto"
     assert para_o_modelo("Tubo de 1½ e PAPEL de 75 g/m², nº 2, e milho em CONSERVA") == "tubo de 1½ e papel de 75 g/m², nº 2, e milho em conserva"
     assert para_o_modelo("\ufb01ta cirúrgica") == "fita cirúrgica"                         # o "fi" que o PDF desenha como uma letra só
+    assert para_o_modelo("LICITAÇAO dos orgãos, com manutençao") == "licitação dos órgãos, com manutenção"      # o acento pela metade
+    assert para_o_modelo("sabiás, maças e ítens") == "sabiás, maças e ítens"                # e o que a pessoa pôs nunca sai nem muda de lugar
 
 
 def test_quem_refaz_o_arquivo_de_acentos_le_as_palavras_novas():

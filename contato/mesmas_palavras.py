@@ -9,8 +9,8 @@ resposta guardada (contato/respostas_guardadas.py e contato/entrega_do_edital_de
 
 Há um texto só (para_o_modelo): o que os modelos leem é também o que dá nome à resposta guardada. Ele vai em minúscula e com um espaço entre as palavras.
 - A palavra escrita com acento fica como a pessoa a escreveu.
-- A escrita sem acento ganha o que a base mais usa nela, porque sem ele o modelo do sentido entende pior a palavra solta: em 128 palavras que estão no objeto de 1 a 4 compras,
-  uma delas está entre as 3 primeiras em 44 com o acento devolvido e em 34 sem ele.
+- A escrita sem acento, ou com ele pela metade ("licitaçao"), ganha o que a base mais usa nela, porque sem ele o modelo do sentido entende pior a palavra solta: em 128 palavras
+  que estão no objeto de 1 a 4 compras, uma delas está entre as 3 primeiras em 44 com o acento devolvido e em 34 sem ele.
 - A que, sem acento, já é o nome de outra coisa fica como está (SEM_TROCA). Em 26/12/2026 as macas viravam "maçãs", e a faca, "faça".
 O acento de cada palavra vem de contato/acentos_da_base.json, feito por scripts/acentos_da_base.py com os documentos e os objetos das compras de Contagem.
 """
@@ -45,10 +45,17 @@ def _acentos() -> dict[str, str]:
     return {**{sem: com for sem, com in json.loads(ACENTOS.read_text(encoding="utf-8")).items() if sem not in SEM_TROCA}, **CERTAS}
 
 
+def _com_o_acento_que_falta(escrita: str) -> str:
+    """A palavra com o acento da base, quando ela veio sem nenhum ou com ele pela metade ("licitaçao"). O acento que a pessoa pôs nunca sai nem muda."""
+    sem = mesmas_palavras(escrita)
+    com = _acentos().get(sem, "")
+    return com if len(com) == len(escrita) == len(sem) and all(letra in par for letra, par in zip(escrita, zip(com, sem))) else escrita
+
+
 def para_o_modelo(texto: str) -> str:
-    """O pedido como os modelos o leem. Só a palavra sem acento nenhum pode mudar, e o que não é letra (o ½, o m²) vai como veio."""
+    """O pedido como os modelos o leem. Só ganha acento a palavra a que ele falta, e o que não é letra (o ½, o m²) vai como veio."""
     limpo = " ".join(unicodedata.normalize("NFC", texto.translate(LETRAS_COLADAS)).lower().split())
-    return re.sub(r"[^\W\d_]{3,}", lambda p: _acentos().get(p[0], p[0]), limpo)
+    return re.sub(r"[^\W\d_]{3,}", lambda p: _com_o_acento_que_falta(p[0]), limpo)
 
 
 def chave_da_resposta(*partes: Any) -> str:
