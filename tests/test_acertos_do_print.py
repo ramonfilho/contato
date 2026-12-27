@@ -9,7 +9,7 @@ def test_a_compra_em_andamento_e_o_primeiro_resultado_e_so_para_quem_pode_ver(si
     for pessoa in ("saude", "central"):
         pagina = site.pagina(pessoa, "/busca", "q=cadeira+DE+rodas")
         assert "Compras em andamento (1)" in pagina and f'href="{BASE}/compra?processo={numero}">Cadeiras de rodas</a>' in pagina and "Etapa 2 de 9: Modelo" in pagina
-        assert "Ver as compras parecidas</button>" in pagina and 'name="texto" value="cadeira DE rodas"' in pagina
+        assert "data-parecidas" in pagina and "Ver as compras parecidas" not in pagina and 'name="texto" value="cadeira DE rodas"' in pagina
     assert "Cadeiras de rodas" not in site.pagina("obras", "/busca", "q=cadeira+de+rodas")
 
 

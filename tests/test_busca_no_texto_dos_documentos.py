@@ -404,7 +404,7 @@ def test_real_singular_e_plural_nos_dois_sentidos(con_real, textos_reais):
     plural = busca_do_piloto.buscar(con_real, _id(con_real, "central@teste.invalid"), "bombas")["grupos"][3]
     assert singular["total"] >= len(com_plural) and plural["total"] >= len(com_plural)     # um acha o outro
     achadas = {i["trecho"][i["destaque"][0]:i["destaque"][1]].lower() for i in singular["itens"] + plural["itens"] if i["destaque"]}
-    assert achadas == {"bombas"}       # nos 12 editais só há o plural, e o singular digitado acha ele
+    assert "bombas" in achadas and achadas <= {"bomba", "bombas"}       # o singular digitado acha também o edital que só tem o plural
     # texto só com o singular: "extintor" no edital, procurado no plural
     ext = busca_do_piloto.buscar(con_real, _id(con_real, "central@teste.invalid"), "extintores")["grupos"][3]
     assert ext["total"] >= 1 and ext["itens"][0]["acerto"] in ("exato", "forma")

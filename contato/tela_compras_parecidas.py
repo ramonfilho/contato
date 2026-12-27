@@ -789,11 +789,11 @@ def _relacoes(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, se
     return tela._resposta(200, json.dumps(ditas), extra={"content-type": "application/json"})
 
 
-def _os_nomes(tela: Any, campos: dict[str, str]) -> dict:
-    """Os nomes da coisa para a página que não veio de uma busca de Contagem, em JSON: o tela.js os guarda no formulário antes de a pessoa apertar o botão. Não passa
-    pelo banco."""
+def _os_nomes(tela: Any, campos: dict[str, str], fonte: Any) -> dict:
+    """Os nomes da coisa para a página que não veio de uma busca de Contagem, em JSON: o tela.js os guarda no formulário antes de a pessoa apertar o botão. Os que
+    o modelo já disse para estas palavras saem do que está guardado."""
     digitado = campos.get("texto", "")[:TAMANHO_DO_TEXTO]
-    nomes = tela.adiantar_os_nomes(_para_fora(digitado, digitado)) if os.environ.get(VARIAVEL_FUNCAO_DE_FORA) and len(digitado) >= 3 else None
+    nomes = tela.adiantar_os_nomes(_para_fora(digitado, digitado), fonte) if os.environ.get(VARIAVEL_FUNCAO_DE_FORA) and len(digitado) >= 3 else None
     return tela._resposta(200, json.dumps({"nomes": _nomes_no_campo(nomes(espera=True)) if nomes else ""}), extra={"content-type": "application/json"})
 
 
@@ -819,7 +819,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if campos.get("acao") == "conferir":
         return _conferir(tela, campos, usuario_id, segredo)
     if campos.get("acao") == "nomes":
-        return _os_nomes(tela, campos)
+        return _os_nomes(tela, campos, fonte)
     if campos.get("acao") == "relacoes":
         return _relacoes(tela, campos, fonte, usuario_id, segredo)
     inicio, entrada = time.monotonic(), campos if metodo == "POST" else consulta
@@ -828,7 +828,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     digitado, adiantada, nomes = campos.get("texto", "")[:TAMANHO_DO_TEXTO], None, None
     if campos.get("acao") == "buscar" and campos.get("so_palavras") != "1" and len(digitado) >= 3:
         adiantada = tela.adiantar_a_busca(_para_fora(digitado, digitado))
-        nomes = tela.adiantar_os_nomes(_para_fora(digitado, digitado)) if os.environ.get(VARIAVEL_FUNCAO_DE_FORA) else None
+        nomes = tela.adiantar_os_nomes(_para_fora(digitado, digitado), fonte) if os.environ.get(VARIAVEL_FUNCAO_DE_FORA) else None
     p = None
     if re.fullmatch(r"[1-9]\d{0,8}", numero) and (tipo is None or tipo in TIPOS) and (forma is None or forma in formas_do_documento.GRUPOS):
         p = fonte.pedido_para_escolher(usuario_id, int(numero), tipo, forma)
@@ -841,7 +841,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     no_clique = metodo == "GET" and consulta.get("lista") == "1" and p["estado"]["situacao"] == "perguntar" and len(texto) >= 3
     if no_clique:
         adiantada = tela.adiantar_a_busca(_para_fora(texto, texto))
-        nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None
+        nomes = tela.adiantar_os_nomes(_para_fora(texto, texto), fonte) if funcao_de_fora else None
     pg = _Pagina(base, segredo, usuario_id, ler_cascata(), p, texto, forma)
     pg.nomes = nomes or pg.nomes
     pg.ler_compra = functools.lru_cache(maxsize=1)(lambda: fonte.compra(usuario_id, pg.processo))

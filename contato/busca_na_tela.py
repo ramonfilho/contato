@@ -7,6 +7,7 @@ Quem usa: a rota /busca de contato/tela_do_piloto.py. Como se prova: tests/test_
 Entrada: q, tipo e pagina do endereço. O tipo e a página moram no endereço, e por isso o voltar do navegador e o link copiado abrem a mesma lista.
 O que acontece: sem tipo, cada tipo mostra a primeira página dele, e os números embaixo levam às outras. Com o tipo, a lista é só dele. A escolha do tipo traz
 quantos há de cada um, e o tela.js abre a lista na hora em que a pessoa escolhe. Sem JavaScript, o botão Ver faz isso.
+No fim da página vêm as compras parecidas, com a mesma procura do pedido (contato/parecidas_na_busca.py), e a página não espera por elas.
 Saída: o HTML da página.
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ from __future__ import annotations
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from contato import situacao_do_contrato
+from contato import parecidas_na_busca, situacao_do_contrato
 from contato import tela_visual as visual
 from contato.nome_da_compra import titulo_limpo
 
@@ -76,13 +77,6 @@ def _grupos(resultado: dict) -> list[dict]:
     return [*([resultado["em_andamento"]] if resultado.get("em_andamento") else []), *resultado["grupos"]]
 
 
-def _compras_parecidas(base: str, q: str, cascata: dict) -> str:
-    """O caminho para a mesma procura do pedido, em Contagem e em outros órgãos: a mesma palavra dá as mesmas compras, e a que já foi procurada sai do que está guardado."""
-    return (f'<section aria-labelledby="g-parecidas"><h2 id="g-parecidas">Compras parecidas</h2><div class="br-card"><p>Veja as compras mais parecidas com “{visual._e(q)}” em Contagem e em '
-            f'outros órgãos, na mesma procura do pedido.</p><form method="post" action="{visual._e(base)}/compras-parecidas"><input type="hidden" name="token" value="{visual._e(cascata.get("token", ""))}">'
-            f'<input type="hidden" name="texto" value="{visual._e(q)}"><button class="br-button secondary small" type="submit">Ver as compras parecidas</button></form></div></section>')
-
-
 def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
     """A busca geral: o que bate com o texto no plano anual, nas compras, nos contratos e nos documentos das compras, só do que a pessoa pode ver."""
     e, q, tipo = visual._e, p["q"], p["tipo"]
@@ -90,7 +84,7 @@ def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
         titulo, onde = ("Digite ao menos 2 letras.", "o texto dos editais.") if q else ("Digite o que procura.", "o texto dos editais de tudo que você pode ver.")
         area = visual.estado_vazio(titulo, f"A busca olha o objeto, a secretaria, o fornecedor, o número da compra e {onde}")
     elif not any(g["total"] for g in _grupos(resultado)):
-        area = visual.estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.") + _compras_parecidas(base, q, cascata)
+        area = visual.estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.") + parecidas_na_busca.secao(base, q, cascata)
     else:
         # a função de antes de 26/12/2026 não diz a página nem a data de fim do contrato, e manda até 25 de cada tipo: na publicação a tela troca uns 11 segundos antes dela
         grupos, por, qual_pagina = _grupos(resultado), resultado.get("por_pagina", 25), resultado.get("pagina", 1)
@@ -106,6 +100,6 @@ def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
             paginas = visual.paginas_numeradas(g["total"], qual_pagina, por, endereco, f"Páginas de {g['rotulo']}") if g["total"] > por else ""
             area += (f'<section aria-labelledby="g-{e(g["tipo"])}"><h2 id="g-{e(g["tipo"])}">{e(g["rotulo"])} ({visual.numero_br(g["total"])})</h2>'
                      f'<ul class="resultados">{"".join(_linha_do_resultado(i, base) for i in g["itens"])}</ul>{paginas}</section>')
-        area += "" if tipo else _compras_parecidas(base, q, cascata)
+        area += "" if tipo else parecidas_na_busca.secao(base, q, cascata)
     return visual.pagina_com_casca("Busca", f"<h1>Busca</h1>\n{area}", base=base, cascata=cascata, busca=q,
                                    migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Busca", None)])
