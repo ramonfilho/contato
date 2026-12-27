@@ -234,7 +234,7 @@ def dos_alertas(alertas: Sequence[str], partes: Sequence[Any]) -> list[dict[str,
     return saem
 
 
-def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
+def conferir(r: Any, fora_do_ar: type[Exception], sem_tempo: type[Exception] | None = None) -> dict[str, Any]:
     """Confere o documento inteiro, conserta e dá destino a tudo. Devolve o que entra no resumo. `fora_do_ar` é o erro do modelo que não atende."""
     comeco, partes = time.monotonic(), [p for p in r.partes if p.estado == "pronta"]
     guardadas = {p.ordem: json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False) for p in partes}
@@ -242,12 +242,23 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
     trocadas = de_graca(partes, antes)
     achados, final = _vicios(r, partes), {"rodou": True, "porque": "", "primeira": [], "segunda": []}
     lidos: list[tuple[Any, str, str]] = []
+
+    def grava() -> None:          # cada conserto vai na hora ao banco: a etapa seguinte lê o texto já consertado
+        for p in partes:
+            agora = json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False)
+            if agora != guardadas[p.ordem]:
+                r.gravar(p, p.exigencias)
+                guardadas[p.ordem] = agora
     try:
+        if r.resta() < SEGUNDOS and sem_tempo and getattr(r, "tem_outra_etapa", False):
+            grava()
+            raise sem_tempo("faltou tempo para a leitura do fim")
         if r.resta() < SEGUNDOS:
             raise fora_do_ar("faltou tempo para a leitura do fim")
         lidos = pedir(r, partes)
         final["primeira"] = [{"trecho": f.texto, "problema": p, "certo": c} for f, p, c in lidos]
         mudaram = _consertar(r, partes, achados, lidos)
+        grava()
         if mudaram and lidos and r.resta() > SEGUNDOS / 2:
             lidos = pedir(r, [p for p in partes if p.ordem in mudaram], [p for _, p, _ in lidos])
             final["segunda"] = [{"trecho": f.texto, "problema": p, "certo": c} for f, p, c in lidos]
@@ -260,9 +271,7 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
         if simples(f.texto) in simples(" ".join(x.texto for x in redator_leitura.frases([por_ordem[f.ordem]]))):          # a frase continua lá, com o problema
             por_ordem[f.ordem].avisos.append({"trecho": f.texto[:300], "porque": f"Confira: {problema}."})
     alertas = dos_alertas(r.alertas, partes)
-    for p in partes:
-        if json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False) != guardadas[p.ordem]:       # a parte que a conferência não tocou não é gravada de novo
-            r.gravar(p, p.exigencias)
+    grava()       # a parte que a conferência não tocou não é gravada de novo
     return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas, "tiradas_sem_fonte": tiradas,
             "leitura_final": {**final, "segundos": round(time.monotonic() - comeco, 1)}, "alertas": alertas}
 
@@ -272,16 +281,16 @@ _DA_PESSOA = ("Ninguém confirmou", "Nenhuma dotação", "Nenhuma linha", "O pla
 
 
 def so_o_que_e_da_pessoa(r: Any) -> list[dict[str, str]]:
-    """No máximo dois avisos no documento, e só do que depende da pessoa. O que o sistema fez, e de onde veio cada valor, sai das partes e volta numa lista só, que a tela pode mostrar fechada.
+    """No máximo dois avisos no documento, e só do que depende da pessoa. O que o sistema fez, e de onde veio cada valor, fica marcado (do_sistema), e a tela o mostra num bloco fechado.
     O critério é do Ramon, de 27/12/2026: "O SERVIDOR N TEM QUE FICAR LENDO NEM ESCOLHENDO NADA."."""
     prontas = [p for p in r.partes if p.estado == "pronta"]
     peso = lambda a: next((n for n, x in enumerate(_DA_PESSOA) if a["porque"].startswith(x)), None)          # noqa: E731
-    dela = sorted(((peso(a), p.ordem, n) for p in prontas for n, a in enumerate(p.avisos) if peso(a) is not None))[:NO_MAXIMO_POR_DOCUMENTO]
+    dela = sorted(((peso(a), p.ordem, n) for p in prontas for n, a in enumerate(p.avisos) if peso(a) is not None and not a.get("do_sistema")))[:NO_MAXIMO_POR_DOCUMENTO]
     ficam, saem = {(o, n) for _, o, n in dela}, []
     for p in prontas:
-        fora = [a for n, a in enumerate(p.avisos) if (p.ordem, n) not in ficam]
+        fora = [a for n, a in enumerate(p.avisos) if (p.ordem, n) not in ficam and not a.get("do_sistema")]
         if fora:
             saem += [{"onde": p.titulo, **a} for a in fora]
-            p.avisos = [a for n, a in enumerate(p.avisos) if (p.ordem, n) in ficam]
+            p.avisos = [a if (p.ordem, n) in ficam else {**a, "do_sistema": True} for n, a in enumerate(p.avisos)]
             r.gravar(p, p.exigencias)
     return saem

@@ -279,7 +279,7 @@ OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova c
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.preparar", "complemento.medidas",
               "complemento.do_mesmo_objeto", "complemento.descricoes_pagas", "complemento.guardar_objeto")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.desfazer_troca", "documento.devolver_o_termo", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.preliminar", "precos.candidatos", "precos.guardar", "precos.justificar_todas",
               "consultadas.pesquisa", "consultadas.um_item", "consultadas.anotar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
 OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
@@ -810,6 +810,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo", "devolve"}),
     "precos.justificar_todas": ({"usuario_id", "processo_id"}, set()),
     "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
+    "precos.preliminar": ({"usuario_id", "processo_id"}, set()),       # o valor que o estudo técnico escreve (contato/valor_preliminar.py)
     "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
     "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
     "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
@@ -832,9 +833,15 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos,
               "consultadas": empresas_consultadas}.get(op.partition(".")[0], documentos_do_processo)
     try:
-        return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+        r = getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+        if op in MUDAM_O_VALOR:
+            documentos_do_processo.valor_no_estudo(con, *numeros[:2])
+        return r
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:
         return {"recusado": str(erro)}
+
+
+MUDAM_O_VALOR = ("precos.guardar", "precos.anotar", "precos.justificar_todas", "complemento.confirmar")       # o estudo pronto acompanha o preço que chega depois
 
 
 def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:

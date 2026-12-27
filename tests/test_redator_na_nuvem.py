@@ -123,6 +123,10 @@ class CopiasDaFuncaoDoBanco:
                 self.livres.append(copia)
 
 
+def sem_o_modelo_dos_precos(chave, corpo):
+    raise ConnectionError("o modelo dos precos nao atende neste teste")
+
+
 class Relogio:
     """Os 15 minutos da função em 3 segundos: a espera e o tempo que resta andam 300 vezes mais depressa."""
     VEZES = 300
@@ -147,7 +151,7 @@ class Caso:
 
     def rodar(self, resta=lambda: 900.0, evento=None, dormir=None):
         return na_nuvem.escrever(evento or self.evento, banco=na_nuvem.Banco("banco", invocar=self.invocar), cliente=self.mentira.cliente, resta=resta,
-                                 chamar_a_seguinte=self.seguintes.append, dormir=dormir or self.pausas.append)
+                                 chamar_a_seguinte=self.seguintes.append, dormir=dormir or self.pausas.append, chamada=sem_o_modelo_dos_precos)
 
     def prontas(self):
         return {p["ordem"]: p["id"] for p in certo("documento.ler", **self.compra)["partes"] if p["estado"] == "pronta"}

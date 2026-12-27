@@ -138,15 +138,19 @@ def _indice(partes: list[dict[str, Any]]) -> str:
 
 def _relatorio(partes: list[dict[str, Any]]) -> str:
     """O que o sistema corrigiu sozinho e as exigências que ele aplicou. Os dois ficam fechados: ninguém é obrigado a ler."""
-    avisos = [(p["ordem"], a) for p in partes for a in p["avisos"]]
+    todos = [(p["ordem"], a) for p in partes for a in p["avisos"]]
+    da_pessoa, avisos = [x for x in todos if not x[1].get("do_sistema")], [x for x in todos if x[1].get("do_sistema")]
     vistas: dict[str, dict[str, Any]] = {}
     for p in partes:
         for x in p["exigencias"]:
             vistas.setdefault(x["id"], {**x, "partes": []})["partes"].append(p["ordem"])
     saida = ""
+    if da_pessoa:
+        linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in da_pessoa)
+        saida += f'<details class="bloco" open><summary>Confira antes de enviar ({len(da_pessoa)})</summary><ul class="relatorio">{linhas}</ul></details>'
     if avisos:
         linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in avisos)
-        saida += f'<details class="bloco"><summary>O que o sistema corrigiu sozinho ({len(avisos)})</summary><ul class="relatorio">{linhas}</ul></details>'
+        saida += f'<details class="bloco"><summary>De onde veio cada valor e o que o sistema corrigiu ({len(avisos)})</summary><ul class="relatorio">{linhas}</ul></details>'
     if vistas:
         linhas = "".join(f'<li>{_e(x["texto"])}<p>{_e(x["fonte"])}. Está na parte {_e(", ".join(map(str, sorted(set(x["partes"])))))}.</p></li>' for x in vistas.values())
         saida += f'<details class="bloco"><summary>Exigências aplicadas ({len(vistas)})</summary><ul class="relatorio">{linhas}</ul></details>'

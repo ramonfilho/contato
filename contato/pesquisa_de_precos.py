@@ -293,6 +293,28 @@ def resumo(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
                        "justificativa": i["justificativa"] or (i["justificativa_do_sistema"] if i["valem"] >= busca_de_precos.MINIMO else "")} for i in lista]}
 
 
+def preliminar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
+    """O valor que o estudo técnico escreve, no formato de contato/valor_preliminar.py. É a mesma conta da página da pesquisa: o item só tem valor quando nada falta nele.
+    `faltam` diz quantos itens o modelo ainda não conferiu. None quando a compra não existe ou é de outra secretaria."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        itens = _itens(v, processo_id)
+        lista = _montar(v, processo_id, itens) if itens else []
+    if not lista:
+        return None
+    saem = []
+    for i in lista:
+        publicos, empresas = [p for p in i["precos"] if p["usa"]], [c for c in i["cotacoes"] if c["usa"]]
+        usados, fechado = [*publicos, *empresas], i["falta"] is None
+        fontes = [FONTE_NA_JUSTIFICATIVA.get(p["fonte"], f"da fonte {p['fonte']}") for p in sorted(publicos, key=lambda p: p["fonte"] != TRIBUNAL)]
+        saem.append({"unitario": float(i["unitario"]) if fechado else None, "total": float(i["total"]) if fechado else None, "precos": len(usados), "publicos": len(publicos), "respostas": len(empresas),
+                     "antigos": sum(1 for p in publicos if p["antigo"]), "menor": min((p["vale"] for p in usados), default=None), "maior": max((p["vale"] for p in usados), default=None),
+                     "de": min((p["dia"] for p in usados), default=None), "ate": max((p["dia"] for p in usados), default=None), "compras": [str(p.get("compra") or "") for p in publicos][:11],
+                     "fontes": list(dict.fromkeys(fontes)), "motivo": i["sem_comparacao"] or ""})
+    quando = max((str(i["pesquisado_em"])[:10] for i in lista if i["pesquisado_em"]), default=_hoje().isoformat())
+    return {"feita_em": quando, "itens": saem, "faltam": sum(1 for i in lista if not i["conferido"]),
+            "total": float(sum((i["total"] for i in lista), Decimal("0.00"))) if all(i["falta"] is None for i in lista) else None}
+
+
 def o_que_impede(v: db.Conexao, processo_id: int, acao: str) -> str | None:
     lista = _montar(v, processo_id, _itens(v, processo_id))
     if any(i["falta"] == "sem_pesquisa" for i in lista) or not lista:

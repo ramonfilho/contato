@@ -80,6 +80,10 @@ class Parar(Exception):
     """O documento foi trocado por uma versão nova, ou a pessoa não pode mais escrever nele: o redator sai sem gravar mais nada."""
 
 
+class SemTempo(Exception):
+    """A função está acabando: o que falta fica para a etapa seguinte."""
+
+
 class ServicoForaDoAr(Exception):
     """O serviço do modelo falhou de um jeito que passa sozinho. `espera` é quanto ele pediu para esperar, em segundos."""
 
@@ -361,6 +365,8 @@ class Redacao:
     resta: Callable[[], float] = lambda: 1e9       # segundos até a função acabar
     dormir: Callable[[float], None] = time.sleep
     anotar: Callable[[str, Resposta | None, str | None], None] = lambda tarefa, resposta, erro: None
+    valor_que_chega: Callable[[], Mapping[str, Any] | None] | None = None      # espera os preços que ainda se conferem ao lado, e devolve compra["preliminar"]
+    tem_outra_etapa: bool = False       # sem tempo para a leitura do fim, a etapa seguinte a faz
     chamadas: int = 0
     quedas: int = 0
 
@@ -656,7 +662,7 @@ class Redacao:
     def _pelo_programa(self, parte: Parte) -> bool:
         """As assinaturas e as partes que são só regra (regras_por_tipo) não precisam do modelo. Quem elabora é a pessoa da conta. Quem aprova põe o nome quando assina."""
         if self.tipo == "estudo_tecnico" and parte.chave == "valor_estimado" and (conta := valor_preliminar.texto(self.compra)):
-            parte.texto, parte.quadros = conta, [valor_preliminar.quadro(self.compra)]
+            parte.texto, parte.quadros, parte.avisos = conta, [valor_preliminar.quadro(self.compra)], valor_preliminar.origem(self.compra)
             self._estado([parte], "pronta")
             return True
         if parte.chave not in ASSINATURAS:
@@ -749,10 +755,17 @@ class Redacao:
                 return self._acabar(bloco)
         raise ServicoForaDoAr(f"o modelo devolveu sem as partes {[p.ordem for p in faltam]}")
 
+    def _o_valor(self, parte: Parte) -> None:
+        """Os preços ainda se conferem ao lado: o resto do estudo se escreve, e esta parte sai quando eles chegam. O que não vier a tempo sai sem preço, e o banco troca a parte quando ele chegar."""
+        self._estado([parte], "escrevendo")
+        self.compra = {**self.compra, "preliminar": self.valor_que_chega() if self.valor_que_chega else None}
+        if not self._pelo_programa(parte):
+            self._bloco([parte])
+
     def _todos(self, tarefas: Sequence[Callable[[], None]]) -> None:
         """Corre as tarefas ao mesmo tempo. A falha de uma não para as outras, e a primeira falha sobe no fim. Parar sobe na hora."""
         erro: BaseException | None = None
-        with ThreadPoolExecutor(max_workers=self.ao_mesmo_tempo) as quadra:
+        with ThreadPoolExecutor(max_workers=self.ao_mesmo_tempo + bool(self.valor_que_chega)) as quadra:
             pendentes: set[Future] = {quadra.submit(t) for t in tarefas}
             while pendentes:
                 feitas, pendentes = wait(pendentes, return_when=FIRST_COMPLETED)
@@ -775,15 +788,16 @@ class Redacao:
         faltam = [p for p in self.partes if p.estado != "pronta"]
         if any(p.chave not in ASSINATURAS for p in faltam):
             self._decidir()
-        do_modelo = [p for p in faltam if not self._pelo_programa(p)]
+        espera = [p for p in faltam if p.chave == "valor_estimado" and self.valor_que_chega]
+        do_modelo = [p for p in faltam if p not in espera and not self._pelo_programa(p)]
         # o sistema é o mesmo em todas as partes e sai junto em todas: gravado antes no cache do modelo, cada chamada só o lê, por um vigésimo do preço
         if do_modelo and (aquecer := getattr(self.escritor, "aquecer", None)):
             for tarefa in {modelo_da(t): t for t in ("redacao_escreve_leve", "redacao_escreve")}.values():
                 aquecer(self.sistema, tarefa=tarefa)
-        self._todos([lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo])])
+        self._todos([*(lambda p=p: self._o_valor(p) for p in espera), *(lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo]))])
         self.ja_corrigiu = True
         self._um_aviso_por_valor()
-        do_fim = redator_fim.conferir(self, ServicoForaDoAr) if do_modelo and self.ficha else {}
+        do_fim = redator_fim.conferir(self, ServicoForaDoAr, SemTempo) if self.ficha else {}       # também na etapa que só achou partes prontas
         de_dentro = redator_fim.so_o_que_e_da_pessoa(self)
         cumpridas, sem_lugar = self.conferir_a_lei()
         fim = next((p for p in self.partes if p.chave in ("viabilidade", "objeto") and p.estado == "pronta"), None)

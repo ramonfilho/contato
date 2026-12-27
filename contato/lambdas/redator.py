@@ -52,6 +52,7 @@ PARA_FECHAR_S = 30              # soltar a vez e chamar a etapa seguinte
 MINIMO_PARA_CHAMAR_S = 180      # com menos do que isso, a chamada nova fica para a etapa seguinte: 90 s de resposta, o silêncio e o fecho
 MAXIMO_DE_SAIDA = 64_000
 PAIS_DO_MODELO, AUMENTO_DO_PAIS = "us", 1.1        # o texto da compra é processado só nos Estados Unidos, e a Anthropic cobra 10% a mais por isso
+ESPERA_DO_VALOR_S = 240         # quanto o estudo espera pelos preços que ainda se conferem ao lado dele
 ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
 VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e nenhuma parte ficou pronta: uns 15 minutos
@@ -66,8 +67,7 @@ TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao
 OPERACOES = ("redator.escrever", "redator.preparar", "redator.pronto", "redator.continuar", "redator.sem_credito")
 
 
-class SemTempo(Exception):
-    """O tempo da função acaba antes do documento: a etapa seguinte continua."""
+SemTempo = redator.SemTempo
 
 
 class SemChave(Exception):
@@ -366,8 +366,25 @@ def _regras_de_hoje(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     return {**redator.regras_da_compra(compra), **({"participacao": cota} if cota else {})}
 
 
+def _precos_ao_lado(banco: Banco, quem: Mapping[str, int], escritor: EscritorDaChavePaga, resta: Callable[[], float], dormir: Callable[[float], None],
+                    chamada: Callable[[str, dict], dict] | None) -> Callable[[], Any]:
+    """Termina de conferir os preços enquanto o estudo se escreve, por até ESPERA_DO_VALOR_S. Devolve a função que espera por eles e entrega o valor que o banco tem."""
+    ao_lado, ate, fila = banco.outra_entrada(), time.monotonic() + ESPERA_DO_VALOR_S, ThreadPoolExecutor(1)
+    sobra = lambda: min(resta(), ate - time.monotonic() + preparo_do_pedido.preparo_dos_precos.LIMITE_S + preparo_do_pedido.SOBRA_S)          # noqa: E731
+    andam = fila.submit(preparo_do_pedido.terminar_os_precos, lambda op, campos: ao_lado.op(op, **campos), quem, escritor.cliente.api_key, resta=sobra, chamada=chamada, dormir=dormir)
+    fila.shutdown(wait=False)
+
+    def valor() -> Any:
+        try:
+            andam.result()
+        except Exception as erro:            # sem o modelo dos preços, o estudo sai com o que o banco já tem
+            anotar(precos_do_estudo=type(erro).__name__)
+        return banco.op("precos.preliminar", **quem)
+    return valor
+
+
 def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], anthropic.Anthropic], resta: Callable[[], float],
-             chamar_a_seguinte: Callable[[dict], Any], dormir: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+             chamar_a_seguinte: Callable[[dict], Any], dormir: Callable[[float], None] = time.sleep, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
     numeros = {c: evento.get(c) for c in ("usuario_id", "processo_id", "documento_id")}
     tipo, etapa = evento.get("tipo"), evento.get("etapa", 1)
     if tipo not in NOMES or not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in [*numeros.values(), etapa]):
@@ -417,6 +434,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 return ficha_guardada.levar(gravadas(outro), ficha, mudancas)
             do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
             compra = {**ficha_guardada.na_compra(do_pedido, ficha), **({"equipe_guardada": guardada["equipe"]} if guardada.get("equipe") else {})}
+            compra["responsavel"] = compra.get("responsavel") or (compra.get("quem_elabora") or {}).get(tipo)
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
@@ -437,9 +455,14 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 elif ficha and (hoje := ficha_guardada.do_dia(ficha, de_hoje)) != ficha:          # o pedido ou os preços mudaram depois que ela foi guardada
                     ficha = guardar(hoje)
                     compra = ficha_guardada.na_compra(do_pedido, ficha)
+                espera = None
+                if tipo == "estudo_tecnico" and any(p["chave"] == "valor_estimado" and p["estado"] != "pronta" for p in lido["partes"] or [{"chave": "valor_estimado", "estado": "fila"}]):
+                    compra["preliminar"] = banco.op("precos.preliminar", **quem)
+                    if (compra["preliminar"] or {}).get("faltam"):
+                        espera = _precos_ao_lado(banco, quem, escritor, resta, dormir, chamada)
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
-                                          ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir)
+                                          ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS)
             if not lido["partes"]:
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})

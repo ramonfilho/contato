@@ -48,7 +48,7 @@ def test_a_frase_inventada_sai_e_o_resto_da_parte_fica_igual():
     r, resumo, gravadas = escrever(Falso())
     texto = r.partes[1].texto
     assert INVENTADA not in texto and "A doação não garantiria a quantidade." in texto and texto.startswith("A ração vai alimentar os cães do centro.")
-    assert any("ninguém informou que o centro recebe doações" in a["porque"] for a in resumo["feito_pelo_sistema"]) and sum(len(p.avisos) for p in r.partes) <= 2          # a pessoa só lê o que depende dela
+    assert any("ninguém informou que o centro recebe doações" in a["porque"] for a in resumo["feito_pelo_sistema"]) and sum(not a.get("do_sistema") for p in r.partes for a in p.avisos) <= 2          # a pessoa só lê o que depende dela, e o resto fica no bloco fechado
     assert all(estado == "pronta" for estado, _ in gravadas.values()) and not resumo["sem_lugar"]
     assert "77" not in r.decisoes["solucao"] and "Entrega parcelada." in r.decisoes["solucao"]
 

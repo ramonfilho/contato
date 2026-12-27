@@ -279,6 +279,25 @@ def dotacao(compra: Mapping[str, Any], natureza: str) -> tuple[str, dict[str, st
             "que vêm depois das assinaturas (Decreto Municipal nº 361/2021, art. 2º)."), {"trecho": codigo, "porque": f"Ninguém confirmou esta dotação. De onde veio: {d.get('origem') or ('sugestão do sistema' if d else 'o pedido')}"}
 
 
+def _do_plano(compra: Mapping[str, Any]) -> tuple[dict[str, Any], bool, set[str], set[str]]:
+    """(a linha do plano, se a sugerida serve, as palavras da secretaria que pede e as da linha)."""
+    p = (compra.get("pedido") or {}).get("linha_do_plano") or {}
+    quer = {x for x in re.findall(r"[a-z]{4,}", simples(str(compra.get("secretaria_nome") or compra.get("secretaria") or ""))) if x not in ("secretaria", "municipal")}
+    tem = set(re.findall(r"[a-z]{4,}", simples(str(p.get("secretaria") or ""))))
+    classe = {x[:5] for x in re.findall(r"[a-z]{4,}", simples(str(p.get("classe") or "")))} - {"mater", "equip", "servi", "diver", "outro", "geral", "gerai"}
+    total = float((compra.get("precos") or {}).get("total") or 0)
+    # a classe do bem diz o nome da coisa. A do serviço é larga ("serviços de saúde humana"), e não acha palavra igual no pedido de médicos
+    do_objeto = bool(classe & {x[:5] for x in _texto(compra).split()}) or str(p.get("classe") or "").upper().startswith(("SERVI", "OUTROS SERVI", "OUTROS ESPORTES E SERVI"))
+    serve = p.get("numero") and quer & tem and p.get("ano") == data_do_documento(compra).year and do_objeto and total <= float(p.get("valor") or 0)
+    return p, bool(serve), quer, tem
+
+
+def previsto_no_plano(compra: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A linha do plano anual que dá o valor previsto da compra sem preço público: a que alguém confirmou, ou a sugerida que serve. None sem linha, ou com a linha sem valor."""
+    p, serve, _, _ = _do_plano(compra)
+    return p if (serve or (p.get("confirmado") and p.get("numero"))) and float(p.get("valor") or 0) > 0 else None
+
+
 def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
     """(a frase, o aviso). Linha sugerida só entra quando é da mesma secretaria, do ano da assinatura, da mesma classe e cobre o valor."""
     p = (compra.get("pedido") or {}).get("linha_do_plano") or {}
@@ -288,13 +307,7 @@ def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
         l = compra["linha_do_plano"]
         dita = (l if isinstance(l, str) else ", ".join(f"{k} {v}" for k, v in l.items() if v)).rstrip(".")
         return f"A linha indicada do plano de contratações anual é esta: {dita}.", {"trecho": dita, "porque": "Ninguém confirmou esta linha do plano. De onde veio: o pedido"}
-    quer = {x for x in re.findall(r"[a-z]{4,}", simples(str(compra.get("secretaria_nome") or compra.get("secretaria") or ""))) if x not in ("secretaria", "municipal")}
-    tem = set(re.findall(r"[a-z]{4,}", simples(str(p.get("secretaria") or ""))))
-    classe = {x[:5] for x in re.findall(r"[a-z]{4,}", simples(str(p.get("classe") or "")))} - {"mater", "equip", "servi", "diver", "outro", "geral", "gerai"}
-    total = float((compra.get("precos") or {}).get("total") or 0)
-    # a classe do bem diz o nome da coisa. A do serviço é larga ("serviços de saúde humana"), e não acha palavra igual no pedido de médicos
-    do_objeto = bool(classe & {x[:5] for x in _texto(compra).split()}) or str(p.get("classe") or "").upper().startswith(("SERVI", "OUTROS SERVI", "OUTROS ESPORTES E SERVI"))
-    serve = p.get("numero") and quer & tem and p.get("ano") == data_do_documento(compra).year and do_objeto and total <= float(p.get("valor") or 0)
+    _, serve, quer, tem = _do_plano(compra)
     if serve:
         return (f"A linha indicada do plano de contratações anual de {p['ano']} é a {p['numero']}, {str(p['classe']).capitalize()}, da {p['secretaria']}.",
                 {"trecho": f"a {p['numero']}, {str(p['classe']).capitalize()}", "porque": f"Ninguém confirmou esta linha do plano. De onde veio: {p.get('origem') or 'sugestão do sistema'}"})
