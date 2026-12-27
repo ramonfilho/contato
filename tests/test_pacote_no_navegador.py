@@ -179,7 +179,7 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra" and "feito=" not in p.pg.url
     casa.demora = 0
     p.pg.reload()
-    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
+    expect(p.pg.locator("h1")).to_contain_text("Bola futsal")
     assert p.pg.locator(".ui-aviso").count() == 0
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta

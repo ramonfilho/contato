@@ -49,7 +49,8 @@ class Pessoa:
         self.ctx = navegador.new_context(viewport={"width": largura, "height": 800})
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(12_000)
-        self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}"))
+        # a troca de página com movimento, que o clique seguinte corta, não é erro da página
+        self.pg.on("pageerror", lambda e: None if "Transition was skipped" in str(e) else defeitos.append(f"{quem}: erro de script: {e}"))
         # a foto do Playwright põe uma folha de estilo na página, e a política do site a recusa: esse aviso só existe quando há foto
         da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text  # noqa: E731
         self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" and not da_foto(m) else None)
