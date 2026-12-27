@@ -6,7 +6,9 @@ contato/redator.py da nuvem, e só a chamada do modelo muda (scripts/redator/pel
 recomeça e só chama o que falta. Os pedidos correm ao mesmo tempo, e o termo espera o estudo dele.
 Saída: PASTA/<id>_<tipo>.txt (o documento), PASTA/estado/<id>_<tipo>.json (partes, exigências, campos, o que foi corrigido, chamadas e custo) e a tabela do --resumo.
 O tempo é o do botão: a reprise das respostas guardadas com 8 chamadas juntas, como na nuvem. O custo é o da chave paga, com o cache de 5 minutos.
-Uso: python -m scripts.redator.ensaio_no_mac PASTA --so c1,c2 [--segundos 105] [--resumo] [--tempo]
+Para medir uma troca de modelo com os mesmos pedidos: --troca redacao_escreve=claude-opus-5-5:low --em custo/escreve_low. Os documentos saem em PASTA/custo/escreve_low, e
+scripts/redator/compara_versoes.py compara as duas versões às cegas.
+Uso: python -m scripts.redator.ensaio_no_mac PASTA --so c1,c2 [--segundos 105] [--resumo]
 """
 from __future__ import annotations
 
@@ -39,13 +41,13 @@ def custo_na_chave(chamadas: list[dict]) -> float:
     return total
 
 
-def redacao(pasta: Path, pedido: dict, tipo: str, escritor: PelaAssinatura, ate: float, juntas: int) -> tuple[redator.Redacao, dict, list]:
+def redacao(pasta: Path, pedido: dict, tipo: str, escritor: PelaAssinatura, ate: float, juntas: int, em: Path) -> tuple[redator.Redacao, dict, list]:
     """(a redação pronta para correr, o estado que ela vai enchendo, as chamadas)."""
     estado: dict = {"partes": {}}
     chamadas: list[dict] = []
     trava = threading.Lock()
     antigo = (pedido.get("antigo") or {}).get(tipo)
-    estudo = (pasta / f"{pedido['id']}_estudo_tecnico.txt").read_text(encoding="utf-8") if tipo == "termo_de_referencia" else None
+    estudo = (em / f"{pedido['id']}_estudo_tecnico.txt").read_text(encoding="utf-8") if tipo == "termo_de_referencia" else None
     compra = {**pedido["compra"], **(pedido.get("no_termo") or {})} if tipo == "termo_de_referencia" else pedido["compra"]
 
     def gravar(parte: redator.Parte, exigencias: list) -> None:
@@ -74,19 +76,19 @@ def em_texto(estado: dict) -> str:
     return "\n\n".join(blocos) + "\n"
 
 
-def documento(pasta: Path, pedido: dict, tipo: str, ate: float) -> str:
-    r, estado, chamadas = redacao(pasta, pedido, tipo, PelaAssinatura(ate, pasta / "respostas"), ate, 5)
+def documento(pasta: Path, pedido: dict, tipo: str, ate: float, em: Path) -> str:
+    r, estado, chamadas = redacao(pasta, pedido, tipo, PelaAssinatura(ate, pasta / "respostas"), ate, 5, em)
     try:
         estado["resumo"] = r.escrever()
     except (Pausa, redator.ServicoForaDoAr) as erro:
         return f"parou ({type(erro).__name__} {str(erro)[:80]}), {sum(p['estado'] == 'pronta' for p in estado['partes'].values())} de {len(r.partes)} partes, {len(chamadas)} respostas"
     estado |= {"chamadas": chamadas, "custo": round(custo_na_chave(chamadas), 3), "decisoes": r.decisoes}
-    (pasta / "estado").mkdir(exist_ok=True)
-    (pasta / f"{pedido['id']}_{tipo}.txt").write_text(em_texto(estado), encoding="utf-8")
+    (em / "estado").mkdir(exist_ok=True)
+    (em / f"{pedido['id']}_{tipo}.txt").write_text(em_texto(estado), encoding="utf-8")
     inicio = time.monotonic()
-    redacao(pasta, pedido, tipo, PelaAssinatura(ate, pasta / "respostas", acelera=ACELERA), ate, 8)[0].escrever()
+    redacao(pasta, pedido, tipo, PelaAssinatura(ate, pasta / "respostas", acelera=ACELERA), ate, 8, em)[0].escrever()
     estado["segundos"] = round((time.monotonic() - inicio) * ACELERA)
-    (pasta / "estado" / f"{pedido['id']}_{tipo}.json").write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+    (em / "estado" / f"{pedido['id']}_{tipo}.json").write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
     return "pronto"
 
 
@@ -109,21 +111,28 @@ def main() -> None:
     a.add_argument("--segundos", type=int, default=105)
     a.add_argument("--so")
     a.add_argument("--resumo", action="store_true")
+    a.add_argument("--troca", default="", help="tarefa=modelo:esforço, separadas por vírgula")
+    a.add_argument("--em", default=".", help="pasta da saída, dentro da PASTA")
     o = a.parse_args()
     pedidos = [p for p in json.loads((o.pasta / "pedidos.json").read_text(encoding="utf-8")) if not o.so or p["id"] in o.so.split(",")]
     ate = time.monotonic() + o.segundos
+    for troca in filter(None, o.troca.split(",")):
+        tarefa, _, qual = troca.partition("=")
+        redator.DAS_TAREFAS[tarefa] = tuple(qual.split(":"))  # type: ignore[assignment]
+    saida_em = o.pasta / o.em
+    saida_em.mkdir(parents=True, exist_ok=True)
 
     def um(p: dict) -> None:
         for tipo in TIPOS:
-            if not (o.pasta / "estado" / f"{p['id']}_{tipo}.json").exists():
-                saida = documento(o.pasta, p, tipo, ate)
+            if not (saida_em / "estado" / f"{p['id']}_{tipo}.json").exists():
+                saida = documento(o.pasta, p, tipo, ate, saida_em)
                 print(p["id"], tipo, saida, flush=True)
                 if saida != "pronto":
                     return
     if not o.resumo:
         with ThreadPoolExecutor(2) as quadra:
             list(quadra.map(um, pedidos))
-    resumo(o.pasta, pedidos)
+    resumo(saida_em, pedidos)
 
 
 if __name__ == "__main__":
