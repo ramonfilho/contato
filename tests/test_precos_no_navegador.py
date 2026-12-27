@@ -371,11 +371,14 @@ def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa
     assert defeitos == [], "\n".join(defeitos)
 
 
-# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem
-CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(); canal.port1.onmessage = () => {
+# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem. O que a página deixou marcado
+# para o próximo quadro ela ainda acerta antes de pintar, e essa hora, que ninguém vê, não conta: na nuvem a medida caiu nela em 27/12/2026
+CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(), quadro = requestAnimationFrame.bind(window); let marcados = 0;
+  window.requestAnimationFrame = f => { marcados += 1; return quadro(t => { marcados -= 1; f(t); }); };
+  canal.port1.onmessage = () => {
   const e = document.elementFromPoint(x, y), dele = e && e.closest('.item-preco, button'), aberto = document.querySelector('.item-preco[open] .dentro-do-item'), conta = document.querySelector('[data-muda=conta]');
-  vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
-  requestAnimationFrame(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
+  if (!marcados) vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
+  quadro(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
 
 
 @pytest.mark.parametrize("onde", ["outro item", "o botão de enviar"])

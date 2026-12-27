@@ -5,7 +5,7 @@ from contato import exigencias_da_compra as base
 from contato import exigencias_da_compra_inteira as inteira
 from contato import passos_de_fora
 from tests.test_baixar_e_avisos_pela_tela import uma_conexao  # noqa: F401
-from tests.test_compra_em_andamento import abrir, ate, banco, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import abrir, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_documento_em_pdf import compra, parte
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
@@ -48,3 +48,12 @@ def test_a_pagina_da_compra_lembra_e_abre_as_exigencias_no_botao(site, quem):  #
     assert "Lembretes do que é feito fora do sistema" not in pagina and "exigencias=1#h-exigencias" in pagina and "Exigências da lei aplicadas" not in pagina
     aberta = site.pagina("saude", "/compra", f"processo={nova}&exigencias=1")
     assert "Exigências da lei aplicadas na compra inteira" in aberta and ">Fechar</a>" in aberta
+
+
+def test_o_item_de_informatica_do_catalogo_pede_o_parecer_da_tecnologia(site, quem, banco):  # noqa: F811
+    """O grupo do item sai do catálogo federal, lido com o usuário do ar (tests/usuario_do_ar.py)."""
+    banco.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                  "VALUES ('material', 3001, 'MICROCOMPUTADOR', 70, 'INFORMÁTICA - EQUIPAMENTOS, PEÇAS, ACESSÓRIOS E SUPRIMENTOS DE TIC', 'ativo', '2026-12-20')")
+    for codigo, texto, pede in ((3001, "microcomputador", True), (1001, "papel sulfite A4", False)):
+        nova = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": "material", "codigo": codigo, "quantidade": "2", "texto": texto, "unidade": "unidade"}])["id"]
+        assert ("Peça o parecer da Secretaria de Tecnologia da Informação" in site.pagina("saude", "/compra", f"processo={nova}")) is pede, texto
