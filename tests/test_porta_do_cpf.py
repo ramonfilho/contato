@@ -30,6 +30,12 @@ PESSOA = f"Joana CPF {CPF} e Rosa CPF: 123 IDA 45 67 de Teste"
 VAZOU = re.compile(r"123.?456.?789|123.?4a6|\b45 67\b|12345678911")
 CODIGO = (RAIZ / "contato/lambdas/compras_banco.py").read_text(encoding="utf-8")
 
+@pytest.fixture(autouse=True)
+def sem_a_trava_das_etapas(monkeypatch):
+    """Aqui se testa o movimento em si. Que ele só vale depois do edital pronto está em tests/test_compra_em_andamento.py."""
+    from contato import processo_da_compra as p
+    monkeypatch.setattr(p, "PRIMEIRA_ETAPA_FORA_DA_PAGINA", "pedido")
+
 
 def _limpo(saida) -> None:
     escrito = saida if isinstance(saida, str) else json.dumps(saida, ensure_ascii=False, default=str)
