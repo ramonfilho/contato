@@ -367,7 +367,7 @@ class Redacao:
         self.origens = ficha_da_compra.origens(self.ficha, self.compra, no_quadro=self.tipo == "estudo_tecnico")
         self.decisoes = {k: v for k, v in (ficha.get("decide") or {}).items() if k in ("objeto", "solucao", "divisao", "julgamento", "alternativas", "comum", "mercado")}
         da_ficha = ficha_da_compra.em_linhas(self.ficha)
-        self.fatos = conferencia.Fatos([*self.linhas, *da_ficha, *(f for p in self.partes for f in p.frases)], self.ano)
+        self.fatos = conferencia.Fatos(["O ano tem 365 dias e 52 semanas.", *self.linhas, *da_ficha, *(f for p in self.partes for f in p.frases)], self.ano)
         curtas = [f for f in self.linhas if not f.startswith(DO_ESTUDO)]       # o estudo inteiro só vai para quem procura a origem. Quem escreve recebe os trechos da parte
         self.sistema = _sistema(self.tipo, curtas, self.partes, da_ficha)
         fontes = ["Ficha desta compra, já decidida: " + " ".join(da_ficha), *(l.replace(SUGESTAO, "") for l in self.linhas)]

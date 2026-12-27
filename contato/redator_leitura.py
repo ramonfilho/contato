@@ -60,7 +60,7 @@ class Leitura:
 
 
 def _em_frases(texto: str, base: int) -> list[tuple[int, int]]:
-    cortes, inicio = [], 0
+    cortes, inicio, texto = [], 0, FALTA.sub(lambda m: "x" * len(m.group(0)), texto)       # o ponto dentro do campo não acaba a frase
     for m in _FIM.finditer(texto):
         if _ABREVIADAS.search(texto[inicio:m.start() + 1]):
             continue
