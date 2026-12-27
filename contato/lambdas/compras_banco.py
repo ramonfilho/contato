@@ -273,7 +273,7 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
-OPERACOES += ("complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.preparar")   # a entrega, os tamanhos, o plano e a dotação do pedido
+OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.preparar")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -1029,6 +1029,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"criado": False, "motivo": "email_repetido"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"criado": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "acesso.identificar_usuario":
+        if set(argumentos) != {"usuario_id", "alvo_id", "cargo", "matricula"}:
+            raise EventoInvalido("acesso.identificar_usuario recebe usuario_id, alvo_id, cargo e matricula")
+        try:
+            acesso_do_piloto.identificar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], cargo=argumentos["cargo"], matricula=argumentos["matricula"])
+            return {"mudou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
     if op == "acesso.nomear_aprovador":
         if not {"usuario_id", "alvo_id", "tipos"} <= set(argumentos) <= {"usuario_id", "alvo_id", "tipos", "secretaria"}:
             raise EventoInvalido("acesso.nomear_aprovador recebe usuario_id, alvo_id, tipos e, se quiser, secretaria")

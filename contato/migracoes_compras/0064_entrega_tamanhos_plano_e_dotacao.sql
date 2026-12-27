@@ -1,4 +1,4 @@
--- Migração 0065 do banco do piloto de compras (27/12/2026): a entrega, os tamanhos, a linha do plano anual e a dotação de cada pedido.
+-- Migração 0064 do banco do piloto de compras (27/12/2026): a entrega, os tamanhos, a linha do plano anual e a dotação de cada pedido.
 -- NÚMERO: a 0058 a 0064 são de outros pacotes em construção no mesmo dia. Esta não depende delas.
 -- Para que serve: sem o endereço, o número de entregas e os tamanhos, a empresa não consegue pôr preço. O sistema sugere cada um, diz de onde tirou, e a pessoa confirma ou troca.
 

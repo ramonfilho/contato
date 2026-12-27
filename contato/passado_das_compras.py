@@ -3,7 +3,7 @@
 Entrada: o texto do edital, do termo e do estudo de cada compra, que a leitura dos documentos já guarda em texto_do_documento_da_compra.
 Processamento: `do_texto` acha no texto o endereço onde o produto foi entregue, se a entrega foi de uma vez ou em partes, o prazo dela e as dotações escritas.
 Prazo de troca do que veio com defeito não é prazo de entrega, e endereço longe da palavra entrega não conta (é o da sessão, o do protocolo ou o da empresa).
-Saída: uma linha por compra em passado_da_compra (migração 0065). `atualizar` lê só a compra sem linha, ou com documento novo, e pode ser chamada até acabar.
+Saída: uma linha por compra em passado_da_compra (migração 0064). `atualizar` lê só a compra sem linha, ou com documento novo, e pode ser chamada até acabar.
 Quem usa: contato/complemento_do_pedido.py, que procura ali as compras da mesma secretaria e do mesmo tipo de item.
 """
 from __future__ import annotations

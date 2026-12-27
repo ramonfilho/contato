@@ -187,3 +187,28 @@ def test_a_tela_mostra_a_cada_um_so_o_que_ele_pode_e_fecha_a_sessao_de_quem_perd
     assert _pede(fonte, velha, rota="/processos")["statusCode"] == 303
     assert _pede(fonte, tela.abrir_sessao(SEGREDO, _id(con, "colega"), time.time() + 1), rota="/processos")["statusCode"] == 200
     assert not re.search(NOVA, _pede(fonte, sessao["ana"])["body"])
+
+
+def _cargo(con, nome):
+    return tuple(dict(con.execute("SELECT cargo, matricula FROM usuario WHERE email = %s", (f"{nome}@teste.invalid",)).fetchone()).values())
+
+
+def _identifica(con, quem, alvo, cargo="Agente administrativo", matricula="1234-5"):
+    return compras_banco.executar(con, "acesso.identificar_usuario", {"usuario_id": _id(con, quem), "alvo_id": _id(con, alvo), "cargo": cargo, "matricula": matricula})
+
+
+@pytest.mark.parametrize(("quem", "alvo"), [("central", "central"), ("central", "outro.central"), ("central", "ana"), ("ana", "ana"), ("ana", "bia"), ("ana", "comum")])
+def test_o_cargo_e_a_matricula_sao_gravados_por_quem_cuida_dos_usuarios(con, quem, alvo):
+    senha = _linha(con, alvo)["senha_hash"]
+    assert _identifica(con, quem, alvo, cargo="  Agente   administrativo ") == {"mudou": True}
+    assert _cargo(con, alvo) == ("Agente administrativo", "1234-5") and _linha(con, alvo)["senha_hash"] == senha
+    assert _identifica(con, quem, alvo, cargo="", matricula="") == {"mudou": True} and _cargo(con, alvo) == (None, None)
+
+
+@pytest.mark.parametrize(("quem", "alvo"), [("ana", "educacao"), ("ana", "central"), ("comum", "comum"), ("comum", "colega")])
+def test_o_cargo_e_a_matricula_ficam_fora_do_alcance_de_quem_nao_cuida(con, quem, alvo):
+    assert _identifica(con, quem, alvo)["mudou"] is False and _cargo(con, alvo) == (None, None)
+
+
+def test_a_matricula_grande_demais_e_recusada_com_o_limite(con):
+    assert _identifica(con, "central", "ana", matricula="9" * 31) == {"mudou": False, "motivo": "invalido", "texto": "a matrícula pode ter até 30 letras e números"}

@@ -80,8 +80,11 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
     ids = {c["processo"]["aberto_por"] for c in compras.values()}
     for c in compras.values():
         ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *([c["modelo"]] if c["modelo"] else []))}
+    # o responsável é um nome escrito na etapa: quando ele é de alguém que entra no sistema, o cargo e a matrícula vêm junto
+    nomes = sorted({x["valor"].strip().lower() for c in compras.values() for x in c.get("campos_gravados", ()) if x["campo"] == "responsavel" and x["valor"]})
     pessoas = {l["id"]: {k: l[k] for k in ("nome", "papel", "cargo", "matricula")} for l in con.execute(
-        "SELECT id, nome, papel, cargo, matricula FROM usuario WHERE id = ANY(%s)", ([i for i in ids if i is not None],)).fetchall()}
+        "SELECT id, nome, papel, cargo, matricula FROM usuario WHERE id = ANY(%(ids)s) OR lower(nome) = ANY(%(nomes)s) AND prefeitura_id IN (SELECT prefeitura_id FROM usuario WHERE id = ANY(%(ids)s))",
+        {"ids": [i for i in ids if i is not None], "nomes": nomes}).fetchall()}
     nomeados = aprovadores(con, [c["processo"]["secretaria_id"] for c in compras.values()])
     for c in compras.values():
         c["processo"]["aberta_pelo_central"] = pessoas.get(c["processo"]["aberto_por"], {}).get("papel") == "central"
@@ -144,7 +147,18 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
     for l in compra["campos_gravados"]:
         if l["valor"] is not None:
             campos.setdefault(l["etapa"], {})[l["campo"]] = l["valor"]
-    return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra)}
+    quem_elabora = {tipo: quem_faz(campos.get(etapa, {}).get("responsavel"), pessoas, compra["processo"]["aberto_por"]) for tipo, etapa in etapas_da_compra.ETAPA_DO_DOCUMENTO.items()}
+    return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "quem_elabora": quem_elabora, "desde": _mudou_em(compra)}
+
+
+def quem_faz(responsavel: str | None, pessoas: dict[int, dict[str, Any]], abriu: int | None) -> dict[str, str | None]:
+    """{"nome", "cargo", "matricula"} de quem elabora o documento, no formato que o redator recebe em `responsavel`: o responsável escrito na etapa, ou quem abriu a compra.
+    Nome escrito que não é de ninguém do sistema, ou que é de duas pessoas, sai sem o cargo, e o documento mostra a lacuna."""
+    if responsavel and responsavel.strip():
+        dele = [p for p in pessoas.values() if p["nome"].strip().lower() == responsavel.strip().lower()]
+        achado = dele[0] if len(dele) == 1 else {}
+        return {"nome": responsavel.strip(), "cargo": achado.get("cargo"), "matricula": achado.get("matricula")}
+    return {k: pessoas.get(abriu or 0, {}).get(k) for k in ("nome", "cargo", "matricula")}
 
 
 def _quem(usuario: acesso_do_piloto.Usuario) -> dict[str, Any]:

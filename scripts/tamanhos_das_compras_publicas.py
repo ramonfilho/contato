@@ -12,7 +12,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import UTC, datetime
 
 import psycopg
 
@@ -84,5 +84,5 @@ if __name__ == "__main__":
     for chave, um in tipos.items():
         print(chave, um["partes"], um["contratos"] or f"{um['compras']} compras de {um['orgaos']} órgãos, {um['de']} a {um['ate']}")
     if "--confere" not in sys.argv:
-        t.ARQUIVO.write_text(json.dumps({"feito_em": date.today().isoformat(), "fontes": "Portal Nacional de Contratações Públicas e Tribunal de Contas de Minas Gerais", "tipos": tipos},
+        t.ARQUIVO.write_text(json.dumps({"feito_em": datetime.now(tz=UTC).date().isoformat(), "fontes": "Portal Nacional de Contratações Públicas e Tribunal de Contas de Minas Gerais", "tipos": tipos},
                                         ensure_ascii=False, indent=1) + "\n", encoding="utf-8")

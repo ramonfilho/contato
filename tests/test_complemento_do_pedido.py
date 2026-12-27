@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 
 from contato import complemento_do_pedido as c
-from contato import orcamento_da_prefeitura, passado_das_compras, tamanhos_de_compras, tela_do_complemento
+from contato import compra_em_andamento, orcamento_da_prefeitura, passado_das_compras, tamanhos_de_compras, tela_do_complemento, usuarios_na_tela
 
 TEXTO = ("12.1 O prazo de entrega será de até 10 (dez) dias úteis. As entregas serão mensais. Os produtos deverão ser entregues na Diretoria de Logística, localizada na Rua Dois, "
          "nº 225, Bairro Jardim Riacho das Pedras, Contagem/MG, CEP: 32250-010. O produto recusado será trocado no local de entrega em até 5 dias úteis, na Rua Outra, 10. "
@@ -115,3 +115,22 @@ def test_o_formulario_vira_o_que_o_banco_confere():
                                               "v7q1": "", "plano": "outra", "plano_outra": "207", "dotacao": "registro"})
     assert lido["variacoes"] == [{"item_id": 7, "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}]}]
     assert lido["plano"] == {"numero": "207"} and lido["dotacao"] == {"registro_de_precos": True} and lido["entrega"]["prazo_uteis"] is False
+
+
+PESSOAS = {1: {"nome": "Ana Prado", "papel": "secretaria", "cargo": "Agente administrativo", "matricula": "1234-5"}, 2: {"nome": "Rui Melo", "papel": "central", "cargo": None, "matricula": None}}
+
+
+@pytest.mark.parametrize(("escrito", "abriu", "nome", "cargo"), [(None, 1, "Ana Prado", "Agente administrativo"), ("ana prado ", 2, "ana prado", "Agente administrativo"),
+                                                                ("Zeca Lima", 1, "Zeca Lima", None), (None, 2, "Rui Melo", None)])
+def test_quem_elabora_o_documento_leva_o_cargo_da_tela_usuarios(escrito, abriu, nome, cargo):
+    dito = compra_em_andamento.quem_faz(escrito, PESSOAS, abriu)
+    assert (dito["nome"], dito["cargo"]) == (nome, cargo) and set(dito) == {"nome", "cargo", "matricula"}
+
+
+def test_a_tela_usuarios_mostra_e_recebe_o_cargo_e_a_matricula():
+    ana = {"id": 7, "nome": "Ana Prado", "email": "ana@teste.invalid", "papel": "secretaria", "secretaria": "Saúde", "cargo": "Agente administrativo", "matricula": "1234-5", "muda": True}
+    cascata = {"prefeitura": {"nome": "Prefeitura"}, "setor": {"nome": "Setor de compras"}, "usuario": {"nome": "Rui", "papel": "central"},
+               "secretarias": [{"slug": "saude", "nome": "Saúde"}], "sistemas": [], "token": "t"}
+    html = usuarios_na_tela.pagina(base="/p", cascata=cascata, usuarios=[ana, {**ana, "id": 8, "cargo": None, "matricula": None}])
+    assert "Agente administrativo, matrícula 1234-5" in html and "Sem cargo e matrícula" in html
+    assert 'name="muda" value="identifica"' in html and html.count('name="cargo"') == html.count('name="matricula"') == 3

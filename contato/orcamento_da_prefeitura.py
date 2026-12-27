@@ -3,7 +3,7 @@
 Dotação é o código que diz de qual parte do orçamento sai o pagamento: a unidade, a função, o programa, a ação, a natureza da despesa e a fonte. A lei do orçamento é
 pública e traz a lista inteira no "Quadro de detalhamento da despesa por U.O.".
 Entrada: o texto do PDF da lei, tirado com `pdftotext -layout`. Processamento: cada linha do quadro vira uma dotação, com o nome da ação, que ocupa várias linhas à
-esquerda do código. Saída: a lista de dotações, gravada em contato/dados/dotacoes_de_contagem.json e carregada na tabela dotacao_do_orcamento (migração 0065).
+esquerda do código. Saída: a lista de dotações, gravada em contato/dados/dotacoes_de_contagem.json e carregada na tabela dotacao_do_orcamento (migração 0064).
 Para o orçamento do ano seguinte: baixar a lei em https://portal.contagem.mg.gov.br/portal/transparencia/151/loa---lei-orcamentaria-anual/ e rodar
 `python -m contato.orcamento_da_prefeitura <ano> <lei.txt> <total da lei em reais>`. O programa recusa a lista cuja soma não bate com o total.
 O saldo de cada dotação não é público: quem confirma se há dinheiro é a CCOAF.

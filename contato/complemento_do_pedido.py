@@ -4,7 +4,7 @@ Entrada: o pedido já aberto (a secretaria e os itens), as compras antigas de Co
 Processamento: cada assunto já nasce com a melhor sugestão e com a frase que diz de onde ela saiu. Os tamanhos saem de compras reais (contato/tamanhos_de_compras.py). A entrega e a dotação saem das compras antigas da mesma secretaria, e pesa
 mais a que compra coisa parecida e a mais nova. A linha do plano sai primeiro da classe do item no Catálogo Federal, e depois o modelo lê o plano inteiro e a corrige, porque
 em 6 de 15 compras medidas a linha era de outra secretaria. O modelo também escolhe entre as dotações. Ele responde só com número de linha e código que estão na lista.
-Saída: uma linha por assunto em complemento_do_pedido (migração 0065), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
+Saída: uma linha por assunto em complemento_do_pedido (migração 0064), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
 
 As operações pedido.complemento, pedido.o_modelo_disse e pedido.confirmar ficam na função do banco (contato/lambdas/compras_banco.py). Quem chama o modelo é a tela.
 """
@@ -26,8 +26,7 @@ QUANTAS_OPCOES = 3
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
 NOMES_DA_VARIACAO = ("tamanho", "cor", "modelo")
-SEM_PESO = frozenset("para com dos das uma por que sem sob aos nas nos registro precos futura eventual contratacao empresa especializada aquisicao fornecimento prestacao servicos "
-                     "servico atender necessidades secretaria municipal contagem municipio prefeitura demanda conforme".split())
+SEM_PESO = frozenset(["para", "com", "dos", "das", "uma", "por", "que", "sem", "sob", "aos", "nas", "nos", "registro", "precos", "futura", "eventual", "contratacao", "empresa", "especializada", "aquisicao", "fornecimento", "prestacao", "servicos", "servico", "atender", "necessidades", "secretaria", "municipal", "contagem", "municipio", "prefeitura", "demanda", "conforme"])
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
                  "artigos 13 e 14).")
 NO_REGISTRO_DE_PRECOS = "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)."
@@ -52,7 +51,7 @@ def semelhancas(pedido: str, textos: list[str]) -> list[float]:
     sacos, dele = [palavras(t) for t in textos], palavras(pedido)
     em_quantos = Counter(p for s in sacos for p in s)
     peso = {p: math.log(1 + len(sacos) / (1 + em_quantos[p])) for p in dele.union(*sacos)}
-    norma = lambda s: math.sqrt(sum(peso[p] ** 2 for p in s)) or 1.0  # noqa: E731
+    norma = lambda s: math.sqrt(sum(peso[p] ** 2 for p in s)) or 1.0
     return [sum(peso[p] ** 2 for p in s.intersection(dele)) / (norma(s) * norma(dele)) for s in sacos]
 
 
