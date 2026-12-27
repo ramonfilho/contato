@@ -30,7 +30,7 @@ VALEM: dict[str, tuple[str, list]] = {
     # serviço contínuo, reajuste e repactuação
     L + "25-par8-i-edital": ("continuado+!dedicacao", [{"re": r"reajust.{0,300}(?:ipca|indice nacional de precos)", "em": ["termo_de_contrato"]}]),
     L + "25-par8-ii-edital": ("dedicacao", ["os preços serão repactuados, com demonstração analítica da variação dos custos"]),
-    L + "107-caput-edital": ("continuado", ["o contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos"]),
+    L + "107-caput-edital": ("prorrogavel", ["o contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos"]),
     # serviço
     L + "47-par2-edital": ("servico+manutencao", [{"re": r"local|endereco|unidade|termo de referencia", "em": ["execucao"]}]),
     L + "48-paru-edital": ("servico", ["é vedado ao contratado contratar cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau"]),

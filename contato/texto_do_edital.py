@@ -3,7 +3,7 @@
 Para que serve: o edital de Contagem é quase todo texto padrão. O programa copia esse texto e só troca o que muda, sem passar pelo modelo.
 Entrada: contato/textos_do_edital/<família>.txt, os fatos (sim ou não) da compra, os campos e os blocos que vêm do termo aprovado.
 Formato do arquivo: "== chave | Título | condição" abre a seção, e cada linha é "nível#nome?condição|texto". Nível 1 a 4 é o item numerado, "a" é a alínea, "." é o parágrafo
-sem número e ">" é o lugar de um bloco. {campo} é trocado pelo valor e {item:nome} e {secao:chave} pelo número que o item ou a seção ganhou. A condição junta fatos com "+", e "!" nega.
+sem número e ">" é o lugar de um bloco. A linha "~|o que a prefeitura escrevia|a razão" vale para a de cima, que o sistema corrigiu, e a pessoa a lê na lista do que foi corrigido. {campo} é trocado pelo valor e {item:nome} e {secao:chave} pelo número que o item ou a seção ganhou. A condição junta fatos com "+", e "!" nega.
 Saída: as seções prontas, cada uma com o texto em parágrafos. Campo sem valor vira [FALTA: o que é]. Como se prova: tests/test_texto_do_edital.py.
 """
 from __future__ import annotations
@@ -30,6 +30,8 @@ class Linha:
     texto: str
     cond: str = ""
     id: str | None = None
+    era: str = ""                 # o que a prefeitura escrevia, quando o sistema corrigiu a frase
+    porque: str = ""
 
 
 @dataclass
@@ -51,7 +53,7 @@ def escrever_arquivo(fonte: str, secoes: Sequence[Secao]) -> str:
     sai = [f"# {x}" for x in fonte.split("\n")]
     for s in secoes:
         sai += ["", f"== {s.chave} | {s.titulo}" + (f" | {s.cond}" if s.cond else "")]
-        sai += [f"{x.nivel}{'#' + x.id if x.id else ''}{'?' + x.cond if x.cond else ''}|{x.texto}" for x in s.linhas]
+        sai += [f"{x.nivel}{'#' + x.id if x.id else ''}{'?' + x.cond if x.cond else ''}|{x.texto}" + (f"\n~|{x.era}|{x.porque}" if x.era else "") for x in s.linhas]
     return "\n".join(sai) + "\n"
 
 
@@ -68,6 +70,8 @@ def familia(nome: str) -> tuple[Secao, ...]:
             secoes.append(Secao(partes[0], partes[1], partes[2] if len(partes) == 3 else ""))
         elif not secoes:
             raise TextoInvalido(f"{nome}, linha {n}: parágrafo antes da primeira seção")
+        elif bruta.startswith("~|"):
+            _, secoes[-1].linhas[-1].era, secoes[-1].linhas[-1].porque = bruta.split("|")
         else:
             secoes[-1].linhas.append(ler_linha(bruta))
     return tuple(secoes)
@@ -87,6 +91,7 @@ class Pronta:
     titulo: str
     texto: str
     linhas: list[tuple[str, bool]]                    # (parágrafo já numerado, se veio do texto padrão)
+    corrigidas: list[dict[str, str]] = field(default_factory=list)         # a frase da prefeitura que o sistema trocou, a nova e a razão
 
 
 def _letra(n: int) -> str:
@@ -154,5 +159,6 @@ def montar(nome: str, fatos: Mapping[str, bool], campos: Mapping[str, str], bloc
     sai = []
     for (s, linhas), daqui in zip(escolhidas, marcas, strict=True):
         prontas = [(marca + _CAMPO.sub(campo, _ITEM.sub(item, x.texto)), padrao) for (x, padrao), marca in zip(linhas, daqui, strict=True)]
-        sai.append(Pronta(s.chave, s.titulo, "\n\n".join(t for t, _ in prontas), prontas))
+        sai.append(Pronta(s.chave, s.titulo, "\n\n".join(t for t, _ in prontas), prontas,
+                          [{"trecho": f"A prefeitura escrevia: “{x.era}” O edital diz: “{t}”"[:1900], "porque": x.porque} for (x, _), (t, _) in zip(linhas, prontas, strict=True) if x.era]))
     return sai

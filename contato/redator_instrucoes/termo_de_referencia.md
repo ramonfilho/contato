@@ -3,11 +3,11 @@ O objeto com a natureza dele, as quantidades que estão na tabela, o prazo do co
 ## justificativa
 A necessidade da secretaria, por que esta solução, por que estas quantidades e o que acontece sem a contratação. Diga que ela se fundamenta no estudo técnico preliminar desta contratação.
 ## especificacoes
-A especificação de cada item com qualidade, desempenho, compatibilidade, durabilidade e segurança, sem marca.
+A especificação de cada item com qualidade, desempenho, compatibilidade, durabilidade e segurança, sem marca. O sistema põe depois do seu texto o quadro com a medida e a forma de conferir de cada requisito: não liste as medidas.
 ## solucao
 A solução como um todo, contando o ciclo de vida do objeto: do recebimento ao descarte.
 ## requisitos
-Os requisitos da contratação: técnicos de cada item, de qualidade, durabilidade e segurança, de sustentabilidade, de garantia e de assistência. Descreva também a solução como um todo e o ciclo de vida do objeto. Diga se cabe subcontratação e se há exigência de amostra, com o motivo.
+Os requisitos da contratação: técnicos de cada item, de qualidade, durabilidade e segurança, de sustentabilidade, de garantia e de assistência. Quando não há parte de especificações, o sistema põe depois do seu texto o quadro com a medida e a forma de conferir de cada um: não liste as medidas. Descreva também a solução como um todo e o ciclo de vida do objeto. Diga se cabe subcontratação e se há exigência de amostra, com o motivo.
 ## execucao
 Como o objeto é entregue ou executado, do início ao fim: ordem de fornecimento ou de serviço, prazo, local, horário, transporte, recebimento provisório e definitivo, troca do que vier errado.
 ## local_e_condicoes_de_entrega
@@ -15,15 +15,15 @@ Local, prazo, horário e forma da entrega, e o recebimento provisório e o defin
 ## garantia_do_objeto
 A garantia, a troca do item com defeito e a assistência técnica, com quem paga o transporte.
 ## gestao_e_fiscalizacao
-Quem é o gestor e quem é o fiscal, o que cada um faz neste objeto, como registram falha e como cobram a correção. Se não houver parte própria de pagamento, diga aqui a medição e o pagamento.
+Quem é o gestor e quem é o fiscal, ou como são designados quando a ficha não traz o nome, o que cada um faz neste objeto, como registram falha e como cobram a correção. Se não houver parte própria de pagamento, diga aqui a medição e o pagamento.
 ## medicao_e_pagamento
 Como se mede o que foi entregue, o que se confere antes de pagar, o prazo e a forma do pagamento, e o reajuste.
 ## selecao_do_fornecedor
 A forma de seleção, o critério de julgamento e por que serve a este objeto, a habilitação só com o indispensável, e o tratamento da microempresa e da empresa de pequeno porte pela Lei Complementar 123/2006.
 ## valor_estimado
-O valor estimado com os preços dos fatos. Sem preço nos fatos, diga que o valor consta da pesquisa de preços, em documento separado, e abra um campo para o total.
+O valor estimado com os preços dos fatos. Sem preço nos fatos, diga que o valor consta da pesquisa de preços, em documento separado. Sem campo.
 ## orcamento
-A dotação orçamentária dos fatos. Sem ela, abra um campo.
+A dotação orçamentária dos fatos. Sem ela, use o campo desta parte.
 ## condicoes_gerais
 As condições gerais desta contratação que não cabem em outra parte.
 ## obrigacoes

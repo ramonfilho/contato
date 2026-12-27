@@ -9,23 +9,23 @@ Diga a secretaria que pede, o objeto e a base legal, em frases curtas.
 ## necessidade
 O problema a resolver, quem é atendido, como é hoje pelos fatos, o que acontece se nada for feito, e por que isso é interesse público neste caso.
 ## requisitos
-Os requisitos técnicos, de qualidade, de segurança, de garantia, de sustentabilidade e do fornecedor, cada um com o motivo. Requisito que restringe a disputa precisa de justificativa.
+O motivo dos requisitos: técnicos, de qualidade, de segurança, de garantia, de sustentabilidade e do fornecedor. Depois do seu texto o sistema põe o quadro dos requisitos da ficha, com a medida, a forma de conferir e a origem de cada um: não liste as medidas. Diga, por grupo, o que dá errado sem aquela exigência. Requisito que restringe a disputa precisa de justificativa.
 ## levantamento_de_mercado
 Compare de três a quatro alternativas reais (inclusive não contratar, comprar, alugar ou contratar como serviço, e usar o que já existe). Para cada uma, o que ela resolve, o custo ao longo do uso e o limite. Diga qual é a escolhida e por que ganha na técnica e no custo. Se o objeto é bem que pode ser alugado, compare a compra com a locação.
 ## solucao
 A solução inteira, do recebimento ao descarte: instalação, treinamento, manutenção, assistência técnica e reposição, no que couber.
 ## quantidades
-A memória de cálculo pelos fatos: de onde sai cada quantidade e como ela se liga ao uso. Quando o pedido não diz como a quantidade foi calculada, diga a conta que a sustenta (os fatores que se multiplicam) e abra um campo só, para a base do cálculo, sem afirmar que ela foi feita. Diga que documentos dão suporte à conta e entram no processo, e como a quantidade considera as contratações ligadas a esta, para não comprar duas vezes. A tabela dos itens entra sozinha depois do seu texto.
+A memória de cálculo pelos fatos: de onde sai cada quantidade e como ela se liga ao uso. Quando os fatos não dizem como ela foi calculada, diga a conta que a sustenta (os fatores que se multiplicam) e use o campo desta parte, sem afirmar que a conta foi feita. Diga que documentos dão suporte à conta e entram no processo, e como a quantidade considera as contratações ligadas a esta, para não comprar duas vezes. A tabela dos itens entra sozinha depois do seu texto.
 ## valor_estimado
-A conta preliminar com os preços dos fatos. Sem preço nos fatos, diga que o valor sai da pesquisa de preços do art. 23 da Lei 14.133/2021 e abra um campo para o valor.
+A conta preliminar com os preços dos fatos. Sem preço nos fatos, diga que o valor estimado, com os preços unitários e a memória de cálculo, vem da pesquisa de preços do art. 23 da Lei 14.133/2021, que é feita em seguida e entra como anexo deste estudo, e que a contratação só segue com ele. Sem campo.
 ## orcamento
-A despesa corre pela dotação dos fatos. Sem ela, abra um campo para a dotação orçamentária.
+A despesa corre pela dotação dos fatos. Sem ela, diga que a dotação é indicada no termo de referência, antes da reserva do orçamento. Sem campo.
 ## parcelamento
 Diga se a contratação é dividida e por quê, pela técnica, pelo custo e pela disputa.
 ## contratacoes_correlatas
 Diga as contratações que se ligam a esta ou de que ela depende, pelo tipo, sem número de contrato. Se não há, diga por que não há.
 ## alinhamento_ao_plano_anual
-Diga a linha do plano de contratações anual que está nos fatos. Sem ela, diga que a contratação deve constar do plano e abra um campo para o número da linha ou para a justificativa.
+Diga a linha do plano de contratações anual que está nos fatos. Sem ela, diga que a contratação deve constar do plano e use o campo desta parte.
 ## resultados
 Os resultados esperados em economia e em melhor uso de pessoal, material e dinheiro, ligados a esta compra e possíveis de verificar.
 ## providencias

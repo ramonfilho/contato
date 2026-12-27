@@ -77,7 +77,7 @@ def test_nenhum_texto_padrao_sai_com_quebra(nome):
     campos, tipo = {c: "campo" for c in te.campos_citados(nome)}, edital.MINUTA if nome == "minuta_pregao" else edital.EDITAL
     base = 1 if tipo == edital.MINUTA else 2
     for rp, garantia, dedicacao, consorcio, continuado, com_bloco in itertools.product((False, True), repeat=6):
-        fatos = {"rp": rp, "garantia_exigida": garantia, "dedicacao": dedicacao, "consorcio": consorcio, "continuado": continuado, "por_item": rp, "por_lote": not rp and garantia, "global": not rp and not garantia,
+        fatos = {"rp": rp, "garantia_exigida": garantia, "dedicacao": dedicacao, "consorcio": consorcio, "continuado": continuado, "prorrogavel": continuado, "exclusivo": not garantia, "beneficio": True, "sem_contrato": rp and not garantia, "regime_do_termo": consorcio, "por_item": rp, "por_lote": not rp and garantia, "global": not rp and not garantia,
                  "cota": garantia, "material": dedicacao, "servico": not dedicacao, "tr_habilitacao": consorcio, "tr_reserva": continuado, "tr_recebimento": consorcio, "tr_atraso": continuado, "multa_propria": rp}
         blocos = {b: [(str(edital.NIVEL_DO_BLOCO[tipo].get(b, base)), "Frase do termo.")] if com_bloco else [] for b in [*leitura_do_termo.BLOCOS, "participacao"]}
         for p in te.montar(nome, fatos, campos, blocos, faltas={}):

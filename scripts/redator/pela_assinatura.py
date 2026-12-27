@@ -20,7 +20,7 @@ from pathlib import Path
 
 from contato import modelo, redator
 
-VAGAS = threading.Semaphore(5)
+VAGAS = threading.Semaphore(int(os.environ.get("REDATOR_JUNTAS", "5")))         # chamadas ao mesmo tempo. Com o Mac cheio, REDATOR_JUNTAS=3
 DURAM = {"redacao_le": 22, "redacao_corrige": 16, "redacao_completa": 18}      # segundos que cada tarefa costuma levar no Mac. As outras, 38
 
 
@@ -57,7 +57,7 @@ class PelaAssinatura:
             try:
                 r = subprocess.run(["claude", "-p", "--model", qual, "--effort", esforco, "--system-prompt", sistema, "--tools", "", "--setting-sources", "",
                                     "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"],
-                                   input=entrada, capture_output=True, text=True, timeout=resta, cwd=self.vazia, env=ambiente)
+                                   input=entrada, capture_output=True, text=True, timeout=resta, cwd=self.vazia, env=ambiente, check=False)
             except subprocess.TimeoutExpired:
                 raise Pausa from None
             segundos = time.monotonic() - inicio

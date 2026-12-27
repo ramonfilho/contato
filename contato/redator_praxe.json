@@ -1,106 +1,148 @@
 {
  "de": "termos de referência das compras de Contagem no Portal Nacional",
- "termos": 542,
+ "termos": 568,
  "praxe": {
   "material": {
+   "amostra": {
+    "o_que": "prazo para a primeira colocada entregar a amostra",
+    "valor": "5 dias úteis",
+    "compras": 11,
+    "de": 20
+   },
    "correcao": {
     "o_que": "prazo para a contratada corrigir o serviço recusado",
     "valor": "5 dias úteis",
-    "compras": 120,
-    "de": 157
+    "compras": 119,
+    "de": 155
    },
    "definitivo": {
     "o_que": "prazo do recebimento definitivo",
     "valor": "10 dias úteis",
     "compras": 25,
-    "de": 53
+    "de": 56
    },
    "garantia": {
     "o_que": "garantia mínima do produto",
     "valor": "12 meses",
     "compras": 23,
-    "de": 70
+    "de": 72
    },
    "horario": {
     "o_que": "horário da entrega",
     "valor": "das 8 às 16 horas",
     "compras": 100,
-    "de": 143
+    "de": 145
    },
    "pagamento": {
     "o_que": "prazo de pagamento",
     "valor": "30 dias corridos",
-    "compras": 151,
-    "de": 228
+    "compras": 155,
+    "de": 230
    },
    "reajuste": {
     "o_que": "índice do reajuste, depois de um ano",
     "valor": "IPCA",
-    "compras": 162,
-    "de": 162
+    "compras": 166,
+    "de": 166
    },
    "troca": {
     "o_que": "prazo para a contratada trocar o item recusado ou com defeito",
     "valor": "5 dias úteis",
     "compras": 129,
-    "de": 221
+    "de": 228
+   },
+   "validade_restante": {
+    "o_que": "parte do prazo de validade que o produto ainda tem no dia da entrega",
+    "valor": "no mínimo 70% do prazo de validade",
+    "compras": 92,
+    "de": 108
    },
    "vigencia": {
     "o_que": "vigência do contrato",
     "valor": "12 meses",
-    "compras": 111,
-    "de": 196
+    "compras": 112,
+    "de": 202
    }
   },
   "servico": {
+   "amostra": {
+    "o_que": "prazo para a primeira colocada entregar a amostra",
+    "valor": "5 dias úteis",
+    "compras": 11,
+    "de": 20
+   },
    "correcao": {
     "o_que": "prazo para a contratada corrigir o serviço recusado",
     "valor": "5 dias úteis",
-    "compras": 40,
-    "de": 80
+    "compras": 43,
+    "de": 88
    },
    "definitivo": {
     "o_que": "prazo do recebimento definitivo",
     "valor": "5 dias úteis",
     "compras": 10,
-    "de": 37
+    "de": 38
    },
    "garantia": {
     "o_que": "garantia mínima do produto",
     "valor": "90 dias",
-    "compras": 24,
-    "de": 55
+    "compras": 26,
+    "de": 61
    },
    "horario": {
     "o_que": "horário da entrega",
     "valor": "das 8 às 16 horas",
-    "compras": 36,
-    "de": 67
+    "compras": 38,
+    "de": 68
    },
    "pagamento": {
     "o_que": "prazo de pagamento",
     "valor": "30 dias corridos",
-    "compras": 84,
-    "de": 174
+    "compras": 88,
+    "de": 188
    },
    "reajuste": {
     "o_que": "índice do reajuste, depois de um ano",
     "valor": "IPCA",
-    "compras": 118,
-    "de": 122
+    "compras": 131,
+    "de": 135
    },
    "troca": {
     "o_que": "prazo para a contratada trocar o item recusado ou com defeito",
     "valor": "5 dias úteis",
-    "compras": 40,
-    "de": 128
+    "compras": 43,
+    "de": 132
+   },
+   "validade_restante": {
+    "o_que": "parte do prazo de validade que o produto ainda tem no dia da entrega",
+    "valor": "no mínimo 70% do prazo de validade",
+    "compras": 15,
+    "de": 24
    },
    "vigencia": {
     "o_que": "vigência do contrato",
     "valor": "12 meses",
-    "compras": 108,
-    "de": 151
+    "compras": 114,
+    "de": 169
    }
+  }
+ },
+ "multas": {
+  "atraso": {
+   "texto": "Multa por atraso: 0,33% por dia sobre o valor da parte em atraso, até 9,9%, que correspondem a 30 dias.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  },
+  "fora_da_especificacao": {
+   "texto": "Multa por entregar ou executar fora da especificação: 5% sobre o valor da parcela descumprida.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  },
+  "outra_obrigacao": {
+   "texto": "Multa por descumprir outra obrigação do contrato: 3% sobre o valor total do contrato.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  },
+  "extincao": {
+   "texto": "Multa quando a contratada dá causa à extinção do contrato: 10% sobre o valor total do contrato.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
   }
  }
 }

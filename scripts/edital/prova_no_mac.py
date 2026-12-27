@@ -103,7 +103,7 @@ def resumo_em_linhas(resumos: dict, chamadas: list[dict], gasto: float) -> list[
     e, m = resumos[edital.EDITAL], resumos[edital.MINUTA]
     return [f"Do texto padrão: {e['padrao']:.0%} do edital montado e {m['padrao']:.0%} da minuta. Exigências cumpridas: {len(e['cumpridas'])} no edital e {len(m['cumpridas'])} na minuta.",
             f"Chamadas ao modelo: {len(chamadas)}, com {sum(i['segundos'] for i in chamadas):.0f} segundos e US$ {custo_na_chave(chamadas) if chamadas else 0:.3f}. O programa levou {gasto:.1f} segundos com a leitura guardada.",
-            f"Campos a preencher: {sorted(set(e['campos'] + m['campos']))}", f"Trocado por campo na conferência: {e['corrigidos'] + m['corrigidos']}", f"Edital e minuta divergem em: {m['divergem']}",
+            f"Campos a preencher: {sorted(set(e['campos'] + m['campos']))}", f"Trocado por campo na conferência: {e['corrigidos'] + m['corrigidos']}", f"Termo, edital e minuta divergem em: {m['divergem'] or e['divergem']}",
             f"Exigência sem lugar: {[i['id'] for i in e['sem_lugar'] + m['sem_lugar']]}",
             *(f"REPROVADO: {q['titulo']}, parágrafo {q['paragrafo']}, {q['porque']}: {q['trecho'][:120]}" for q in e["quebras"] + m["quebras"])]
 
@@ -124,7 +124,7 @@ def main() -> None:
             def parte(sequencial: int, ordem: int, chave: str = c["chave"]) -> str:
                 return con.execute("SELECT texto FROM parte_do_documento_da_compra WHERE vigente AND chave_compra = %s AND sequencial_documento = %s AND ordem = %s", (chave, sequencial, ordem)).fetchone()[0]
             objeto, valor = con.execute("SELECT objeto, valor_estimado FROM compra_publicada_do_orgao WHERE chave_origem = %s", (c["chave"],)).fetchone()
-            titulo = COLCHETE.sub("", objeto)
+            titulo = c.get("titulo") or COLCHETE.sub("", objeto)
             itens = c.get("itens") or [{"texto": titulo[:200], "quantidade": 1, "unidade": "unidade", "total": c.get("valor") or valor or None}]
             compra = {"titulo": titulo, "secretaria_nome": c["secretaria"], "itens": [{**i, "id": n, "tipo": c.get("tipo")} for n, i in enumerate(itens, 1)],
                       "precos": {"total": sum(i.get("total") or 0 for i in itens) or None, "itens": [{"item_id": n, "unitario": i.get("unitario"), "total": i.get("total")} for n, i in enumerate(itens, 1)]}}

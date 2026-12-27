@@ -181,7 +181,7 @@ def _prontas(casa, compra, tipo):
 
 def _nada_escrito_duas_vezes(casa, compra, tipo, antes, partida):
     """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. Só a parte 1 é gravada de novo: ela ganha o pé da lei no fim."""
-    pedidas = {int(n) for p in casa.mentira.pedidos[partida:] if p.startswith("DECISÕES") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
+    pedidas = {int(n) for p in casa.mentira.pedidos[partida:] if p.startswith("Escreva só as partes abaixo") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
     agora = _prontas(casa, compra, tipo)
     return bool(antes) and bool(pedidas) and pedidas.isdisjoint(antes) and {ordem for ordem, gravada in antes.items() if agora[ordem] != gravada} <= {1}
 

@@ -29,7 +29,7 @@ PARTE = "=== PARTE {} ===\nA secretaria precisa da cadeira de rodas para atender
 
 def resposta(pedido):
     """O que o modelo de mentira devolve: as decisões, o veredito de cada frase (e de cada exigência da lei) ou o texto das partes pedidas."""
-    if pedido.startswith("Antes de escrever"):
+    if "Monte a ficha técnica desta compra" in pedido:
         return DECISOES
     if pedido.startswith("AS FRASES") or "\nAS EXIGÊNCIAS" in pedido:
         frases = re.findall(r"(?m)^(\d+)\. ", pedido)
@@ -93,7 +93,7 @@ class ModeloDeMentira:
         threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
 
     def decisoes(self):
-        return sum(p.startswith("Antes de escrever") for p in self.pedidos)
+        return sum(p.startswith("FATOS DESTA COMPRA") for p in self.pedidos)
 
     def cliente(self):
         return anthropic.Anthropic(api_key=self.chave, base_url=f"http://127.0.0.1:{self.servidor.server_port}", max_retries=0, timeout=anthropic.Timeout(1.0, connect=1.0))
@@ -181,8 +181,8 @@ def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, cap
 
 
 def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_parou(caso, capsys):
-    """O modelo cai na quinta chamada e não volta mais. Quem percebe que o tempo acabou é a chamada nova, que nem sai: mesmo assim o aviso tem de acender."""
-    caso.mentira.falhas, relogio = {n: "529" for n in range(5, 4000)}, Relogio()
+    """O modelo cai com partes já prontas e não volta mais. Quem percebe que o tempo acabou é a chamada nova, que nem sai: mesmo assim o aviso tem de acender."""
+    caso.mentira.falhas, relogio = {n: "529" for n in range(16, 4000)}, Relogio()
     with pytest.raises(na_nuvem.DocumentoParou, match="respondeu 529.*etapa seguinte ja foi chamada"):          # o erro é o que o alarme conta
         caso.rodar(relogio.resta, dormir=relogio.dormir)
     assert relogio.resta() > 0                                            # saiu sozinha, antes de a nuvem cortar a função
@@ -190,7 +190,7 @@ def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_
     assert prontas and [e["etapa"] for e in caso.seguintes] == [2]
     caso.mentira.falhas, antes = {}, len(caso.mentira.pedidos)
     assert caso.rodar(evento=caso.seguintes[0])["situacao"] == "pronto"
-    pedidas = {int(n) for p in caso.mentira.pedidos[antes:] if p.startswith("DECISÕES") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
+    pedidas = {int(n) for p in caso.mentira.pedidos[antes:] if p.startswith("Escreva só as partes abaixo") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
     assert pedidas and pedidas.isdisjoint(prontas)
     assert certo("documento.ler", **caso.compra)["documento"]["terminou_em"]
 
@@ -360,7 +360,7 @@ def test_a_rodada_que_tem_a_vez_nao_troca_a_parte_que_a_pessoa_corrigiu(caso):
     assert certo("documento.ler", **caso.compra)["partes"][2]["texto"] == "Texto da pessoa."
 
 
-QUAL_PERGUNTA = {"decidir": "Antes de escrever", "escrever": "DECISÕES", "conferir": "AS FRASES"}
+QUAL_PERGUNTA = {"decidir": "FATOS DESTA COMPRA", "escrever": "Escreva só as partes abaixo", "conferir": "AS FRASES"}
 
 
 @pytest.mark.parametrize("qual", QUAL_PERGUNTA)
@@ -425,7 +425,7 @@ def test_o_documento_enviado_ou_aprovado_nao_recebe_mais_nada_da_rodada(caso, qu
     certo("documento.soltar_a_vez", **dele, quem="viva")
     feitas = len(caso.mentira.pedidos)                 # o pedido atrasado, com o documento já aprovado, termina sem erro e sem trocar o texto
     caso.rodar()
-    assert certo("documento.ler", **caso.compra)["partes"] == antes and not [p for p in caso.mentira.pedidos[feitas:] if p.startswith(("Antes de escrever", "DECISÕES"))]
+    assert certo("documento.ler", **caso.compra)["partes"] == antes and not [p for p in caso.mentira.pedidos[feitas:] if p.startswith(("FATOS DESTA COMPRA", "Escreva só as partes abaixo"))]
 
 
 def test_a_recusa_do_banco_para_a_rodada_na_primeira(caso, monkeypatch):

@@ -1,9 +1,9 @@
 """O edital e a minuta do contrato, montados a partir do termo de referência aprovado, dos preços e do pedido.
 
 Para que serve: o setor de compras aperta um botão e recebe os dois textos prontos. Entrada: a compra (compra.ler), as partes do termo (documento.ler) e quem faz a chamada do modelo.
-O que acontece: 1- contato/leitura_do_termo.py acha no termo o que é copiado e o que é preenchido, e o modelo só aponta o que o programa não achou; 2- contato/regras_do_edital.py
+O que acontece: 1- contato/leitura_do_termo.py acha no termo o que é copiado e o que é preenchido, e o modelo só aponta o que o programa não achou. Dela sai a ficha da compra (contato/ficha_do_termo.py), e é dela que os dois textos leem; 2- contato/regras_do_edital.py
 calcula a data da disputa, a participação da micro empresa e o intervalo dos lances; 3- o texto padrão da secretaria é preenchido e numerado (contato/texto_do_edital.py);
-4- contato/edital_conferencia.py confere a lei, o que não pode vir de outra compra e se os dois textos dizem a mesma coisa; 5- cada parte é gravada assim que fica pronta.
+4- contato/edital_conferencia.py confere a lei, o que não pode vir de outra compra e se o termo, o edital e a minuta dizem a mesma coisa; 5- cada parte é gravada assim que fica pronta.
 Escrever de novo uma parte só é o mesmo caminho: a parte que o banco já tem pronta não é tocada. Quem chama usa os mesmos nomes de redator.Redacao: partes e escrever().
 Saída: as partes gravadas e o resumo. Quem usa: a função do redator na nuvem e scripts/edital/prova_no_mac.py. Como se prova: tests/test_edital.py.
 """
@@ -17,7 +17,7 @@ from datetime import date
 from typing import Any
 
 from contato import edital_conferencia as confere
-from contato import leitura_do_termo, modelo, quebras_do_texto, redator
+from contato import ficha_do_termo, leitura_do_termo, modelo, quebras_do_texto, redator
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
 from contato.redator_conferencia import FALTA, simples
@@ -34,6 +34,9 @@ FAMILIAS = {"pregao_licitacao": {"quem": "Secretaria Municipal de Licitação e 
 REMETE_AO_TERMO = {"pregao_saude": ("obrigacoes_do_contratante", "obrigacoes_do_contratado", "execucao", "garantia", "gestao")}      # o edital da Saúde cita o termo em vez de copiar
 COM_MULTA_PROPRIA = ("pregao_saude", "concorrencia_obras")
 NIVEL_DO_BLOCO = {EDITAL: {"execucao": 1, "pagamento": 1, "garantia": 1, "gestao": 1, "multas": 3}, MINUTA: {"multas": 2}}
+BLOCO_DA_PARTE = {"habilitacao": ("qualificacao_tecnica",), "medicao_e_pagamento": ("pagamento",), "gestao_e_fiscalizacao": ("gestao",), "sancoes": ("multas",), "apresentacao_da_proposta": ("documentos_da_proposta",),
+                  "aceitabilidade_da_proposta_vencedora": ("documentos_da_proposta",), "termo_de_contrato": ("subcontratacao",), "responsabilidade_das_partes": ("obrigacoes_do_contratante", "obrigacoes_do_contratado"),
+                  "obrigacoes": ("obrigacoes_do_contratante", "obrigacoes_do_contratado")}          # de que bloco do termo sai cada parte, para o aviso cair na parte certa
 FALTAS = {"valor_total": "o valor estimado da compra, que vem da pesquisa de preços", "data_base": "a data do orçamento estimado", "dotacao": "a dotação orçamentária", "vigencia": "o prazo de vigência do contrato",
           "intervalo": "o intervalo mínimo entre os lances, que depende do valor estimado", "indice_de_obra": "o índice de reajuste da obra", "prazo_de_execucao": "o prazo de execução da obra",
           "servicos_relevantes": "os serviços de maior relevância do projeto", "servicos_relevantes_com_quantidade": "os serviços de maior relevância e a quantidade mínima de cada um",
@@ -98,14 +101,46 @@ def itens_com_valor(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
     for n, i in enumerate(compra.get("itens") or [], 1):
         p = por_id.get(i.get("id")) or (precos[n - 1] if not por_id and n <= len(precos) else {})
         sai.append({"numero": str(n), "texto": i.get("texto") or i.get("descricao") or "", "quantidade": i.get("quantidade"), "unidade": i.get("unidade") or "unidade", "codigo": i.get("codigo"),
-                    "unitario": p.get("unitario"), "total": p.get("total")})
+                    "unitario": p.get("unitario") or _unitario(p.get("total"), i.get("quantidade")), "total": p.get("total")})
     return sai
 
 
+def _unitario(total: Any, quantidade: Any) -> float | None:
+    """O preço de cada unidade, quando a pesquisa só trouxe o total e a conta fecha em centavos."""
+    if not total or not quantidade or float(quantidade) <= 0:
+        return None
+    preco = round(float(total) / float(quantidade), 2)
+    return preco if abs(preco * float(quantidade) - float(total)) < 0.01 else None
+
+
+CONSERTOS = (          # o que o termo escreve errado e o programa acerta ao copiar: (o trecho, o certo, a razão)
+    (re.compile(r"(?=[^\n]*(?:%|quantidade))([^\n]*art\. 67, )§ 9º"), r"\1§ 2º", "A quantidade mínima do atestado, de até 50%, está no § 2º do art. 67 da Lei 14.133/2021. O § 9º trata do atestado de quem pode ser subcontratado."),
+    (re.compile(r"(inciso VIII do caput do art\. 20)\.?$"), r"\1 do Decreto Municipal nº 847/2023.", "O termo citava o artigo sem dizer de que norma ele é."),
+    (re.compile(r"^\d{1,2}(?:\.\d{1,3})+\.?\s*[-–]?\s*(?=[A-ZÀ-Ýa-zà-ÿ]{2})"), "", ""),          # o segundo número, que era o do termo
+)
+
+
+def _acertar(texto: str) -> tuple[str, list[dict[str, str]]]:
+    avisos = []
+    for errado, certo, porque in CONSERTOS:
+        novo = errado.sub(certo, texto)
+        if novo != texto and porque:
+            avisos.append({"trecho": f"O termo escrevia: “{texto[:600]}” O edital diz: “{novo[:600]}”", "porque": porque})
+        texto = novo
+    return texto, avisos
+
+
 def _sem_pedaco(linhas: Sequence[tuple[str, str]], no_lugar: str) -> list[tuple[str, str]]:
-    """As linhas que vieram do termo, com os restos de tabela trocados por uma linha só, que diz onde o quadro está inteiro."""
+    """As linhas que vieram do termo, com a tabela desmontada trocada por uma frase só, que diz onde o quadro está inteiro."""
     ruins = {n for n, _ in quebras_do_texto.achar([m + t for m, (_, t) in zip(te.numerar(1, [n for n, _ in linhas]), linhas, strict=True)], com_quadro=True)}
-    return [(nivel, no_lugar if n in ruins else t) for n, (nivel, t) in enumerate(linhas, 1) if n not in ruins or n - 1 not in ruins]
+    ruins |= quebras_do_texto.desmontada([t for _, t in linhas])
+    sai: list[tuple[str, str]] = []
+    for n, (nivel, t) in enumerate(linhas, 1):
+        if n not in ruins:
+            sai.append((nivel, t))
+        elif (nivel, no_lugar) not in sai and no_lugar not in [x for _, x in sai]:
+            sai.append((nivel, no_lugar))
+    return sai
 
 
 @dataclass
@@ -129,6 +164,8 @@ class RedacaoDoEdital:
         self.familia = familia_da_compra(self.compra)
         self.natureza = natureza(self.compra)
         self.leitura = leitura_do_termo.pelo_programa(self.termo, self.compra)
+        self.ficha = ficha_do_termo.do_termo(self.leitura, self.compra)
+        self.corrigidos: dict[str, list[dict[str, str]]] = {}
         self.itens = itens_com_valor(self.compra)
         self.calendario = regras.calendario(self.hoje, self.natureza)
         self.nao_faz = o_que_nao_faz(self.tipo, self.compra, self.leitura, self.antigo)
@@ -140,11 +177,21 @@ class RedacaoDoEdital:
         if self.nao_faz:
             return [(FORA_DO_PREGAO, "O que o sistema faz nesta compra")]
         if self.tipo == MINUTA:
-            nomes = [(s.chave, s.titulo) for s in te.familia("minuta_pregao")]
-            return nomes + ([(s.chave, s.titulo) for s in te.familia("ata_pregao")] if rp else [])
+            return [(s.chave, s.titulo) for nome in self._anexos_do_contrato(rp) for s in te.familia(nome)]
         corpo = [(s.chave, s.titulo) for s in te.familia(self.familia) if te.vale(s.cond, self._fatos())]
         anexos = [(TERMO, "Anexos do edital")] + ([(s.chave, s.titulo) for s in te.familia("anexos_pregao")] if self.familia != "concorrencia_obras" else [])
         return [(CAPA, "Capa e resumo da licitação"), *corpo, (FECHO, "Data e assinaturas"), *anexos]
+
+    def _anexos_do_contrato(self, rp: bool) -> list[str]:
+        """Com o contrato trocado pela nota de empenho, o registro de preços leva só a ata."""
+        return ["ata_pregao"] if rp and self._diz("instrumento") else ["minuta_pregao", *(["ata_pregao"] if rp else [])]
+
+    def _diz(self, chave: str, campo: str = "valor") -> str:
+        return self.ficha["regras"].get(chave, {}).get(campo, "")
+
+    def participacao(self) -> list[regras.Participacao]:
+        conta = regras.participacao(self.itens, self.natureza, self.calendario.publicacao)
+        return regras.pelo_termo(conta, self._diz("participacao"), float(self._diz("participacao", "parte"))) if self._diz("participacao") else conta
 
     def _fatos(self) -> dict[str, bool]:
         f = {**self.leitura.fatos, **{f"tem.{b}": bool(self.leitura.blocos.get(b)) for b in leitura_do_termo.BLOCOS}}
@@ -153,9 +200,12 @@ class RedacaoDoEdital:
         f["por_lote"] = not f["global"] and "lote" in criterio
         f["por_item"] = not f["global"] and not f["por_lote"]
         f[self.natureza] = True
-        f["multa_propria"] = self.familia in COM_MULTA_PROPRIA
+        f["multa_propria"] = self.familia in COM_MULTA_PROPRIA and not self.leitura.blocos.get("multas")
         f["vigencia"] = "vigencia" in self.leitura.valores
-        f["cota"] = any(p.regime == "cota" for p in regras.participacao(self.itens, self.natureza, self.calendario.publicacao))
+        regimes = {p.regime for p in self.participacao()}
+        f["cota"], f["exclusivo"], f["beneficio"] = "cota" in regimes, "exclusivo" in regimes, bool(regimes.intersection(("cota", "exclusivo")))
+        f["sem_contrato"], f["prorrogavel"], f["regime_do_termo"] = bool(self._diz("instrumento")), bool(self._diz("prorrogacao")) and not self._diz("instrumento"), bool(self._diz("regime"))
+        f["planilha"] = bool(f.get("planilha") or f.get("dedicacao"))          # quem vende hora de gente mostra a conta dela
         total, ano = float((self.compra.get("precos") or {}).get("total") or 0), self.calendario.publicacao.year
         f["grande_vulto"] = total > GRANDE_VULTO
         limite, _ = regras.DO_ART_75_I[max(a for a in regras.DO_ART_75_I if a <= ano)]
@@ -172,6 +222,8 @@ class RedacaoDoEdital:
         alvo = "global" if f["global"] else "lote" if f["por_lote"] else "item"
         objeto = self._objeto()
         indice = _INDICE_DE_OBRA.search(self.antigo) if self.familia == "concorrencia_obras" else None
+        participam = [str(self.compra.get("secretaria_nome") or self.compra.get("secretaria") or ""), *self.ficha["participantes"]]
+        designa = "a ser designado pela autoridade máxima da secretaria antes da assinatura, conforme o art. 8º do Decreto Municipal nº 847/2023"
         fechou = [a["feito_em"] for a in self.compra.get("andamentos") or [] if a.get("etapa") == "pesquisa-de-precos" and a.get("acao") == "aprovou"]
         base = precos.get("data_base") or (fechou[-1] if fechou else "")          # sem data própria, vale o dia em que o setor de compras fechou a pesquisa de preços
         return {"objeto": objeto[:1].lower() + objeto[1:] if objeto[:2] != objeto[:2].upper() else objeto, "quem_licita": familia["quem"], "plataforma": familia["plataforma"],
@@ -180,7 +232,10 @@ class RedacaoDoEdital:
                 "valor_total": regras.reais_por_extenso(float(precos["total"])) if precos.get("total") else "", "intervalo": regras.intervalo_entre_lances(self.itens, "global" if f["global"] else "item"),
                 "data_base": regras.por_extenso(date.fromisoformat(str(base)[:10])) if re.match(r"\d{4}-\d\d-\d\d", str(base)) else str(base), "indice": regras.IPCA,
                 "indice_de_obra": indice.group(1).strip() if indice else "", "dotacao": str(self.compra.get("dotacao") or v.get("dotacao") or ""), "vigencia": v.get("vigencia") or "",
-                "prazo_de_execucao": v.get("prazo_de_entrega") or "", "capacidade_instalada": v.get("capacidade_instalada") or "", "gestor": entrega.get("gestor") or "", "fiscal": entrega.get("fiscal") or ""}
+                "prazo_de_execucao": v.get("prazo_de_entrega") or "", "capacidade_instalada": v.get("capacidade_instalada") or "", "gestor": self._diz("gestor", "texto") or str(entrega.get("gestor") or "") or designa, "fiscal": self._diz("fiscal", "texto") or str(entrega.get("fiscal") or "") or designa,
+                "garantia": self._diz("garantia_da_contratacao", "texto") or "até 5% do valor inicial do contrato, no percentual do Termo de Referência", "amostra": self._diz("amostra") or "no prazo e no lugar que o Termo de Referência marca",
+                "pagamento": self._diz("pagamento") or "30 (trinta) dias, contados da apresentação da nota fiscal", "regime_de_execucao": self._diz("regime"),
+                "participantes": f"{'Participam' if len(participam) > 1 else 'Participa'} a {' e a '.join(participam)}."}
 
     def _blocos(self) -> dict[str, list[tuple[str, str]]]:
         titulos = {b: next((p.titulo for p in self.leitura.paragrafos if p.n in ns), "") for b, ns in self.leitura.blocos.items() if ns}
@@ -191,10 +246,44 @@ class RedacaoDoEdital:
             onde = f"a seção “{titulos.get(b, '')}” do Termo de Referência" + (", Anexo I deste Edital" if self.tipo == EDITAL else "")
             if linhas and self.tipo == EDITAL and b in REMETE_AO_TERMO.get(self.familia, ()):
                 linhas = [(str(base), f"Conforme {onde}.")]
-            sai[b] = _sem_pedaco(linhas, f"Aqui vale o quadro que está n{onde}.")
-        if self.tipo == MINUTA and self.familia in COM_MULTA_PROPRIA:        # a minuta repete as multas que o texto padrão da secretaria fixa no edital
+            certas = [(nivel, _acertar(t)) for nivel, t in linhas if not re.search(r"\(NAO (?:EXIGENCIA|SE APLICA)\)|aqui estao alguns motivos", simples(t), re.IGNORECASE)]
+            self._anota(b, [a for _, (_, avisos) in certas for a in avisos])
+            sai[b] = _sem_pedaco([(nivel, t) for nivel, (t, _) in certas], f"O quadro desta parte está n{onde}.")
+            if len(sai[b]) < len(certas):
+                self._anota(b, [{"trecho": f"O quadro da seção “{titulos.get(b, '')}” do termo.", "porque": "O quadro chegou desmontado, com as colunas misturadas. No lugar dele, o texto diz onde o quadro está inteiro."}])
+        if self.tipo == MINUTA and self._fatos()["multa_propria"]:        # a minuta repete as multas que o texto padrão da secretaria fixa no edital
             sai["multas"] = [("2", x.texto) for s in te.familia(self.familia) if s.chave == "sancoes" for x in s.linhas if confere.fixa_multa(x.texto)]
-        sai["participacao"] = regras.linhas_da_participacao(regras.participacao(self.itens, self.natureza, self.calendario.publicacao), self.calendario.publicacao)
+        sai["qualificacao_tecnica"] = self._sem_repetir(sai["qualificacao_tecnica"])
+        sai["participacao"] = regras.linhas_da_participacao(self.participacao(), self.calendario.publicacao, float(self._diz("participacao", "parte") or 0))
+        return sai
+
+    def _anota(self, onde: str, avisos: Sequence[dict[str, str]]) -> None:
+        ja = self.corrigidos.setdefault(onde, [])
+        ja += [a for a in avisos if a not in ja]
+
+    def _sem_repetir(self, linhas: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+        """O termo pede o mesmo atestado em duas seções, e o edital pede uma vez. Com cota, a quantidade se mede pela parte que a empresa disputa."""
+        sai, vistos = [], set()
+        for nivel, t in linhas:
+            pct = re.search(r"\d+ ?%", t) if re.search(r"(?i)atestad|fornecimento anterior", t) else None
+            if pct and pct.group(0) in vistos:
+                continue
+            vistos.add(pct.group(0) if pct else "")
+            sai.append((nivel, t))
+        if any(vistos) and any(p.regime == "cota" for p in self.participacao()):
+            sai.append(("2", "Para quem disputa a cota reservada, a quantidade mínima do atestado é calculada sobre a quantidade da cota."))
+        return sai
+
+    def _do_termo_a_pessoa(self) -> list[dict[str, str]]:
+        """O que o termo diz e a pessoa precisa saber: a decisão que não bate com a conta, e a obrigação com duas respostas."""
+        sai = []
+        nomes = {"exclusivo": "só micro e pequena empresa", "cota": "com cota reservada", "ampla": "ampla", "sem_valor": "sem valor estimado"}
+        conta, vale = regras.participacao(self.itens, self.natureza, self.calendario.publicacao), self.participacao()
+        for a, b in zip(conta, vale, strict=True):
+            if a.regime != b.regime and a.regime != "sem_valor":
+                sai.append({"trecho": f"Item {b.numero}: participação {nomes[b.regime]}, como o termo aprovado decidiu. “{self._diz('participacao', 'texto')[:500]}”", "porque": f"Pela conta do valor e da quantidade, seria {nomes[a.regime]}. Vale o termo."})
+        for o_que, respostas, onde in self.ficha["contradicoes"]:
+            sai.append({"trecho": f"O termo dá {len(respostas)} respostas para {o_que}: {' e '.join(respostas)} (seção {onde}).", "porque": "O edital repete o termo. Com uma resposta só no termo, a empresa e o fiscal leem o mesmo."})
         return sai
 
     # --- as partes que o programa escreve sozinho ----------------------------------------------------------------------------------------------------------
@@ -214,8 +303,14 @@ class RedacaoDoEdital:
                   ["Tempo de disputa", "Dez minutos, com prorrogação automática quando houver lance nos últimos dois minutos"], ["Registro de preços", "Sim" if f["rp"] else "Não"],
                   ["Valor estimado", campos["valor_total"] or f"[FALTA: {FALTAS['valor_total']}]"], ["Intervalo mínimo entre os lances", campos["intervalo"] or f"[FALTA: {FALTAS['intervalo']}]"],
                   ["Plataforma da disputa", f"{familia['plataforma']} ({familia['site']})"], *regras.linhas_do_calendario(c)]
-        ps = regras.participacao(self.itens, self.natureza, c.publicacao)
-        diz = {"exclusivo": "Só micro e pequena empresa", "cota": "Ampla, com cota de até 25% para micro e pequena empresa", "ampla": "Ampla", "sem_valor": "Depende do valor estimado"}
+        ps = self.participacao()
+        if f["amostra"]:
+            resumo.append(["Amostra", f"Exigida da primeira colocada, {campos['amostra']}"])
+        if self.leitura.blocos.get("documentos_da_proposta"):
+            resumo.append(["Documentos com a proposta", "Os da seção “Apresentação da proposta e dos documentos de habilitação”"])
+        if f["garantia_exigida"]:
+            resumo.append(["Garantia da contratação", campos["garantia"][:1].upper() + campos["garantia"][1:]])
+        diz = {"exclusivo": "Só micro e pequena empresa", "cota": f"Ampla, com cota de {float(self._diz('participacao', 'parte') or 0.25):.0%} para micro e pequena empresa", "ampla": "Ampla", "sem_valor": "Depende do valor estimado"}
         itens = [[i["numero"], i["texto"], f"{redator._quantidade(i['quantidade'])} {i['unidade']}" if i["quantidade"] is not None else "", regras.reais(float(i["unitario"])) if i["unitario"] else "",
                   regras.reais(float(i["total"])) if i["total"] else "", diz[p.regime] + (f": {redator._quantidade(p.reservada)} reservadas" if p.reservada else "")] for i, p in zip(self.itens, ps, strict=True)]
         quadros = [{"titulo": "Resumo da licitação", "cabeca": ["O que é", "Neste edital"], "linhas": resumo}]
@@ -225,7 +320,7 @@ class RedacaoDoEdital:
 
     def _anexos(self) -> str:
         nomes = ["Anexo I: Termo de Referência, aprovado nesta mesma compra", "Anexo II: modelo de proposta comercial", "Anexo III: declaração unificada", "Anexo IV: declaração do porte da empresa",
-                 "Anexo V: minuta do contrato" + (" e da ata de registro de preços" if self.leitura.fatos["rp"] else "")]
+                 "Anexo V: " + ("minuta da ata de registro de preços" if self.leitura.fatos["rp"] and self._diz("instrumento") else "minuta do contrato" + (" e da ata de registro de preços" if self.leitura.fatos["rp"] else ""))]
         if self.familia == "concorrencia_obras":
             nomes = ["Anexo I: Projeto Básico e projetos de engenharia, aprovados nesta mesma compra", "Anexo II: planilha orçamentária e demais planilhas do projeto", "Anexo III: proposta de desconto e preço", "Anexo IV: minuta do contrato"]
         return "Fazem parte deste Edital, como se nele estivessem escritos:\n\n" + "\n\n".join("- " + n + "." for n in nomes)
@@ -247,12 +342,15 @@ class RedacaoDoEdital:
             prontas = te.montar(nome, fatos, campos, blocos, faltas=FALTAS, primeira=primeira)
             for p in prontas:
                 sai[p.chave] = (p.texto, [], p.linhas)
+                self._anota(p.chave, p.corrigidas)
             return primeira + len(prontas)
         if self.tipo == MINUTA:
-            proxima = entra("minuta_pregao", 1)
-            if fatos["rp"]:
-                entra("ata_pregao", proxima)
-            sai["objeto"] = (sai["objeto"][0], self._tabela_do_contrato(), sai["objeto"][2])
+            proxima = 1
+            for nome in self._anexos_do_contrato(fatos["rp"]):
+                proxima = entra(nome, proxima)
+            for chave, titulo in (("objeto", "Itens do contrato"), ("ata_partes", "Preços registrados")):
+                if chave in sai:
+                    sai[chave] = (sai[chave][0], [q | {"titulo": titulo} for q in self._tabela_do_contrato()], sai[chave][2])
             return sai
         texto, quadros = self._capa(campos)
         sai[CAPA] = (texto, quadros, [(t, False) for t in texto.split("\n\n")])
@@ -300,24 +398,41 @@ class RedacaoDoEdital:
             for p in faltam:
                 p.estado = "escrevendo"
             leitura_do_termo.completar(self.leitura, self.perguntar(leitura_do_termo.pedido(self.leitura, buracos), "edital_le", leitura_do_termo.INSTRUCOES), buracos)
+            self.ficha = ficha_do_termo.do_termo(self.leitura, self.compra)
         prontas = self.montar()
         self.padrao = {k: [x for x in v[2]] for k, v in prontas.items()}
         for p in faltam:
             p.texto, p.quadros, _ = prontas[p.chave]
         so_dela = confere.Origem(self.termo, self.compra, self.antigo, self.familia, self.hoje.year)
         achados = {p.ordem: so_dela.limpar(p, {t for t, padrao in prontas[p.chave][2] if padrao}) for p in faltam}
+        divergem = [] if self.nao_faz else confere.comparar_os_tres(self.ficha, self.tipo, self.partes, self.outro, self.itens, self.termo, self.leitura)
+        if not self.nao_faz:
+            self._anota(self.partes[0].chave, self._do_termo_a_pessoa())
+            self._segura(divergem, faltam)
+        for p in faltam:
+            achados[p.ordem] += [a for b in (p.chave, *BLOCO_DA_PARTE.get(p.chave, ())) for a in self.corrigidos.get(b, [])]
         lei, sem_lugar = ([], []) if self.nao_faz else confere.conferir_a_lei(self.tipo, self.familia, self.partes, self._fatos(), self.natureza)
+        if self.tipo == MINUTA and self.partes[0].chave.startswith("ata"):
+            sem_lugar = []                    # sem termo de contrato (art. 95), as cláusulas do art. 92 estão no edital e no termo, e a ata não as repete
         por: dict[int, list[dict[str, Any]]] = {}
         for e in lei:
             por.setdefault(e["onde"]["ordem"], []).append({k: e[k] for k in ("id", "texto", "fonte")})
         for p in faltam:
             p.avisos, p.exigencias, p.estado = achados[p.ordem], por.get(p.ordem, []), "pronta"
             self.gravar(p, p.exigencias)
-        divergem = [] if self.nao_faz else confere.comparar({self.tipo: [p.dados() | {"quadros": p.quadros} for p in self.partes], "outro": list(self.outro)}) if self.outro else []
         campos = [c for p in self.partes for c in FALTA.findall(p.texto + " ".join(str(c) for q in p.quadros for l in q["linhas"] for c in l))]
-        return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": lei, "sem_lugar": sem_lugar, "divergem": divergem, "quebras": confere.quebras(self.partes),
+        return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": lei, "sem_lugar": sem_lugar, "divergem": divergem, "reprovado": bool(divergem), "quebras": confere.quebras(self.partes),
                 "nao_faz": self.nao_faz[0] if self.nao_faz else None,
                 "corrigidos": sum(len(p.avisos) for p in self.partes), "faltas": len(campos), "campos": campos, "padrao": self.quanto_e_padrao()}
+
+    def _segura(self, divergem: Sequence[Mapping[str, str]], faltam: Sequence[redator.Parte]) -> None:
+        """O que ainda diverge vira um campo no texto, com os dois trechos. O campo segura o envio até alguém acertar. No edital ele fica na capa, e segura só a publicação."""
+        onde = self.partes[0] if self.tipo == EDITAL else self.partes[-1]
+        if onde not in faltam:
+            return
+        for d in divergem:
+            lados = " e ".join(f"{ {'termo': 'o termo', EDITAL: 'o edital', MINUTA: 'a minuta', 'pedido': 'o pedido'}.get(k, k)} diz {str(v)[:160]}" for k, v in d.items() if k not in ("o_que", "entre"))
+            onde.texto += f"\n\n[FALTA: acertar {d['o_que']}, porque {re.sub(r'[][]', '', lados)}]"
 
     def quanto_e_padrao(self) -> float:
         """A parte das letras que veio do texto padrão da prefeitura, sem os campos. O resto veio do termo, dos preços ou de uma regra."""
