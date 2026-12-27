@@ -5,8 +5,10 @@ import base64
 import re
 from datetime import date
 
+import psycopg
 import pytest
 
+from contato import acesso_do_piloto as acesso
 from contato import (
     etapas_da_compra,
     liberacoes_da_compra,
@@ -16,7 +18,7 @@ from contato import (
     regras_do_edital,
     requisicao_da_compra,
 )
-from tests.test_compra_em_andamento import abrir, andar, banco, certo, escolher, escrever, ponto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, andar, banco, certo, escolher, escrever, ponto, quem  # noqa: F401
 from tests.test_compras_piloto import piloto  # noqa: F401
 
 HOJE = liberacoes_da_compra.hoje
@@ -268,3 +270,31 @@ def test_quem_registrou_e_em_nome_de_quem_fica_em_cada_passo(com_precos, quem): 
     ditos = [(a["por"], a["acao"], lida["pessoas"][str(a["usuario_id"])]["nome"], bool(re.fullmatch(r"\d{4}-\d\d-\d\d", a["dia"] or ""))) for a in lida["andamentos"]]
     assert ditos[-6:] == [("secretaria", "enviou", "Sara Saúde", False), ("compras", "aprovou", "Carla Central", False), ("orcamento", "aprovou", "Carla Central", True),
                           ("compras", "enviou", "Carla Central", False), ("juridico", "aprovou", "Carla Central", True), ("autoridade", "aprovou", "Carla Central", True)]
+
+
+def test_o_banco_so_deixa_anexar_na_liberacao_que_a_pessoa_registrou(com_precos, banco, quem):  # noqa: F811
+    compra = ate_o_parecer(quem)
+    liberar(quem, compra, "juridico", "favoravel", texto="Pela legalidade.")
+    qual = etapas_da_compra.liberacoes(certo("compra.ler", usuario_id=quem["central"], processo_id=compra))["juridico"]["id"]
+    anexa = "INSERT INTO arquivo_da_liberacao (andamento_id, processo_id, nome, tipo, arquivo) VALUES (%s, %s, 'parecer.pdf', 'application/pdf', %s)"
+    for pessoa in ("saude", "obras"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), acesso.acao_do_usuario(banco, quem[pessoa]) as a:
+            a.execute(anexa, (qual, compra, PDF))
+    with acesso.acao_do_usuario(banco, quem["central"]) as a:
+        a.execute(anexa, (qual, compra, PDF))
+    with acesso.visao_do_usuario(banco, quem["obras"]) as v:
+        assert v.execute("SELECT count(*) AS n FROM arquivo_da_liberacao").fetchone()["n"] == 0
+    with pytest.raises(psycopg.errors.CheckViolation), acesso.acao_do_usuario(banco, quem["central"]) as a:        # a resposta tem de ser de quem libera
+        a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, resposta, dia, usuario_id, feito_em) VALUES (%s, 'aprovacoes', 'aprovou', 'juridico', 'ha_dinheiro', '2026-12-27', %s, 'x')",
+                  (compra, quem["central"]))
+
+
+def test_a_limpeza_do_dado_de_teste_leva_o_arquivo_do_parecer(com_precos, banco, quem, monkeypatch):  # noqa: F811
+    acesso.criar_usuario(banco, prefeitura="contagem", email="prova@teste.invalid", nome="Prova", papel="central", senha_clara=SENHA)
+    prova = certo("acesso.entrar", email="prova@teste.invalid", chave=SENHA)["usuario"]["id"]
+    da_prova = {"saude": prova, "central": prova, "obras": quem["obras"]}
+    compra = ate_o_parecer(da_prova)
+    liberar(da_prova, compra, "juridico", "favoravel", arquivo={"nome": "parecer.pdf", "base64": base64.b64encode(PDF).decode()})
+    assert banco.execute("SELECT count(*) AS n FROM arquivo_da_liberacao").fetchone()["n"] == 1
+    certo("dado_de_teste.apagar")
+    assert banco.execute("SELECT count(*) AS n FROM arquivo_da_liberacao").fetchone()["n"] == 0
