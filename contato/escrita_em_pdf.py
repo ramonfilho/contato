@@ -118,6 +118,7 @@ class Escrita:
     def __init__(self, *, linhas_do_alto: list[str], rascunho: bool = False, deitado: bool = False, brasao: bool = True) -> None:
         self.linhas_do_alto, self.rascunho, self.brasao, self.base_deitada = linhas_do_alto, rascunho, brasao, deitado
         self.paginas: list[dict[str, Any]] = []
+        self._ultimo: dict[str, Any] | None = None          # o último trecho escrito, que vai junto da assinatura quando ela cai na outra página
         self.pagina_nova(deitado)
 
     # ------------------------------------------------------------------------------------- a folha
@@ -143,6 +144,14 @@ class Escrita:
         if self.livre < altura and self.y > ALTO:
             self.pagina_nova()
 
+    def _guarda(self, refaz: Any, titulo: bool = False) -> None:
+        """O lugar em que o trecho começa e como escrevê-lo de novo. O título e o parágrafo que vem depois dele são um trecho só."""
+        if self._ultimo and self._ultimo["so_o_titulo"] and not titulo:
+            self._ultimo["refaz"].append(refaz)
+            self._ultimo["so_o_titulo"] = False
+        else:
+            self._ultimo = {"pagina": len(self.paginas), "ordens": len(self.folha["ops"]), "y": self.y, "refaz": [refaz], "so_o_titulo": titulo}
+
     def _retangulo(self, x: float, y: float, larga: float, alta: float, cor: str) -> None:
         self.folha["ops"].append(f"{cor} {_n(x)} {_n(self.folha['alta'] - y - alta)} {_n(larga)} {_n(alta)} re {'S' if cor.endswith('w') else 'f'}")
 
@@ -152,7 +161,7 @@ class Escrita:
         sobra, espaco, vao = cabe - larga * k, letras()[0].espaco, 0.0
         if alinha == "j" and len(palavras) > 1:
             vao = sobra / (len(palavras) - 1)
-            vao = vao if vao < corpo * 1.4 else 0.0          # antes de um endereço comprido, a linha fica curta em vez de esticada
+            vao = vao if vao < corpo * .75 else 0.0          # antes de um endereço comprido, a linha fica curta em vez de esticada
         elif alinha in "cd":
             x += sobra if alinha == "d" else sobra / 2
         onde, letra, texto, marcas, pos = f"1 0 0 1 {_n(x)} {_n(folha['alta'] - y - altura / 2 - corpo * .32)} Tm", None, [], [], x
@@ -179,6 +188,7 @@ class Escrita:
     # ------------------------------------------------------------------------------------- o texto
     def paragrafo(self, trechos: list[list[Trecho]], *, corpo: float = CORPO, recuo: float = 0, depois: float = 7, alinha: str = "j", ponto: bool = False) -> None:
         """`trechos` é uma lista por linha que o autor quebrou. Nunca sobra uma linha sozinha no pé nem no alto da página."""
+        self._guarda(lambda: self.paragrafo(trechos, corpo=corpo, recuo=recuo, depois=depois, alinha=alinha, ponto=ponto))
         altura, cabe, feitas = corpo * ENTRE, self.cabe - recuo, []
         for pedaco in trechos:
             quebradas = _linhas(_palavras(pedaco), cabe * 1000 / corpo)
@@ -205,6 +215,7 @@ class Escrita:
 
     def titulo(self, texto: str, corpo: float = 12, segue: float = 2 * CORPO * ENTRE) -> None:
         """Fica sempre na página do que vem depois dele. `segue` é a altura que precisa caber junto."""
+        self._guarda(lambda: self.titulo(texto, corpo, segue), titulo=True)
         linhas = _linhas(_palavras([(texto, True, False)]), self.cabe * 1000 / corpo)
         self.garante(6 + len(linhas) * corpo * ENTRE + 4 + segue)
         self.y += 6 if self.y > ALTO else 0
@@ -259,6 +270,25 @@ class Escrita:
         todas += [[[_palavras(t) for t in (c if isinstance(c, list) else [[(s, False, False)] for s in str("" if c is None else c).split("\n")])] for c in l] for l in linhas]
         return todas, colunas, self._medida_do_quadro(todas, colunas, self.base_deitada)
 
+    def _compoe(self, celulas: list[Any], corpo: float, largas: list[float], deitada: bool, tem_cabeca: bool) -> tuple[Any, ...]:
+        """As linhas de texto de cada célula, a altura de cada linha da tabela e quanto dela precisa caber junto no começo."""
+        altura, folga = corpo * 1.24, 3.4
+        prontas = [[[(p, l) for palavras in segmentos for p, l in _linhas(palavras, (largas[c] - 8) * 1000 / corpo)] for c, segmentos in enumerate(linha)] for linha in celulas]
+        alto = lambda linha: max([len(c) for c in linha], default=1) * altura + 2 * folga
+        cabecas = prontas[:1] if tem_cabeca else []
+        corpo_da_tabela = prontas[len(cabecas):]
+        da_cabeca = sum(map(alto, cabecas))
+        inteira = (LARGA if deitada else ALTA) - ALTO - PE - da_cabeca
+        # a tabela de até três linhas fica numa página só, e a maior começa com a primeira linha junto da cabeça
+        toda = sum(map(alto, corpo_da_tabela)) if len(corpo_da_tabela) <= 3 else 10 ** 6
+        comeco = da_cabeca + (toda if toda <= inteira * .45 else min(alto(corpo_da_tabela[0]), 90) if corpo_da_tabela else 0)
+        return altura, folga, prontas, alto, cabecas, corpo_da_tabela, inteira, comeco
+
+    def comeco_do_quadro(self, titulo: str, cabeca: list[Any], linhas: list[list[Any]]) -> float:
+        """A altura que o título de uma parte precisa ter livre depois dele, para não ficar numa página e a tabela na outra."""
+        celulas, _, (corpo, largas, deitada) = self._prepara(cabeca, linhas)
+        return self._compoe(celulas, corpo, largas, deitada, bool(cabeca))[-1] + (10 + 10.5 * ENTRE if titulo else 0)
+
     def quadro(self, titulo: str, cabeca: list[Any], linhas: list[list[Any]]) -> None:
         """A célula é um texto, ou uma lista de linhas de trechos quando há dado faltando nela."""
         if not cabeca and not linhas:
@@ -270,19 +300,14 @@ class Escrita:
             else:
                 self.paginas.pop()
                 self.pagina_nova(deitada)
-        altura, folga = corpo * 1.24, 3.4
-        prontas = [[[(p, l) for palavras in segmentos for p, l in _linhas(palavras, (largas[c] - 8) * 1000 / corpo)] for c, segmentos in enumerate(linha)] for linha in celulas]
+        altura, folga, prontas, alto, cabecas, corpo_da_tabela, inteira, comeco = self._compoe(celulas, corpo, largas, deitada, bool(cabeca))
         texto_de = [[str(l[c]) if c < len(l) and not isinstance(l[c], list) and l[c] is not None else "" for l in linhas] for c in range(colunas)]
         lados = ["d" if any(coluna) and all(_DINHEIRO.fullmatch(v) for v in coluna if v) else "e" for coluna in texto_de]
-        alto = lambda linha: max([len(c) for c in linha], default=1) * altura + 2 * folga
-        cabecas = prontas[:1] if cabeca else []
-        corpo_da_tabela = prontas[len(cabecas):]
-        da_cabeca = sum(map(alto, cabecas))
-        comeco = da_cabeca + (min(alto(corpo_da_tabela[0]), 90) if corpo_da_tabela else 0)
         if titulo:
             self.titulo(titulo, 10.5, comeco)
         else:
             self.garante(comeco)
+        self._ultimo = None
 
         def desenha(linha: list[Any], de: int, ate: int, negrito: bool) -> None:
             mais = max([min(len(c), ate) - de for c in linha], default=1)
@@ -298,12 +323,15 @@ class Escrita:
 
         for linha in cabecas:
             desenha(linha, 0, 10 ** 6, True)
-        inteira = self.folha["alta"] - ALTO - PE - da_cabeca
-        for linha in corpo_da_tabela:
+        for n, linha in enumerate(corpo_da_tabela):
             de, total = 0, max([len(c) for c in linha], default=1)
+            # a última linha não vai sozinha para a outra página: a penúltima vai com ela
+            junto = alto(corpo_da_tabela[-1]) if 0 < n == len(corpo_da_tabela) - 2 else 0
+            if alto(linha) + junto > inteira * .45:
+                junto = 0
             while True:
                 precisa = (total - de) * altura + 2 * folga
-                if precisa <= self.livre + .01:
+                if precisa + junto <= self.livre + .01:
                     desenha(linha, de, 10 ** 6, False)
                     break
                 cabem = int((self.livre - 2 * folga) // altura)
@@ -324,22 +352,31 @@ class Escrita:
     def assinaturas(self, dia: str, campos: list[dict[str, str]]) -> None:
         """Uma linha para assinar por pessoa, com o nome, a matrícula e o cargo embaixo. Dois por fileira quando são mais de dois. O conjunto não se parte entre páginas."""
         por_fileira = 2 if len(campos) > 2 else 1
-        fileiras = [campos[i:i + por_fileira] for i in range(0, len(campos), por_fileira)]
-        linhas_de = lambda c: [(c["rotulo"], True)] + [(x, False) for x in c["linhas"]]
-        alturas = [52 + max(len(linhas_de(c)) for c in f) * 14 for f in fileiras]
-        self.volta_a_folha()
-        self.garante(24 + sum(alturas))
-        self.y += 10
-        self.paragrafo([[(dia, False, False)]], alinha="c", depois=0)
         larga = 235.0 if por_fileira == 1 else 205.0
+        # o cargo comprido, como o de quem responde pelo Meio Ambiente, segue na linha de baixo em vez de ser cortado
+        em_linhas = lambda c: [(p, l) for texto, negrito in [(c["rotulo"], True)] + [(x, False) for x in c["linhas"]] for p, l in _linhas(_palavras([(texto, negrito, False)]), larga * 100)]
+        fileiras = [[em_linhas(c) for c in campos[i:i + por_fileira]] for i in range(0, len(campos), por_fileira)]
+        alturas = [52 + max(map(len, f)) * 14 for f in fileiras]
+        self.volta_a_folha()
+        precisa, u = 24 + sum(alturas), self._ultimo
+        if self.livre < precisa and self.y > ALTO:
+            # a assinatura não fica sozinha numa página: o último trecho vai com ela (Manual de Redação da Presidência da República, na parte do fecho)
+            if u and u["pagina"] == len(self.paginas) and u["y"] > ALTO:
+                del self.folha["ops"][u["ordens"]:]
+                self.pagina_nova()
+                for refaz in u["refaz"]:
+                    refaz()
+            self.garante(precisa)
+        self.y += 10
+        if dia:
+            self.paragrafo([[(dia, False, False)]], alinha="c", depois=0)
         for fileira, alta in zip(fileiras, alturas, strict=True):
             passo = self.cabe / len(fileira)
-            for n, campo in enumerate(fileira):
+            for n, linhas in enumerate(fileira):
                 x, y = ESQUERDA + passo * n + (passo - larga) / 2, self.y + 44
                 self.folha["ops"].append(f"0 G .6 w {_n(x)} {_n(self.folha['alta'] - y)} m {_n(x + larga)} {_n(self.folha['alta'] - y)} l S")
-                for m, (texto, negrito) in enumerate(linhas_de(campo)):
-                    for p, l in _linhas(_palavras([(texto, negrito, False)]), larga * 100)[:1]:
-                        self._linha(p, l, x, y + 3 + m * 14, 10, 14, larga, "c")
+                for m, (p, l) in enumerate(linhas):
+                    self._linha(p, l, x, y + 3 + m * 14, 10, 14, larga, "c")
             self.y += alta
 
     # ------------------------------------------------------------------------------------- o alto, o pé e o arquivo

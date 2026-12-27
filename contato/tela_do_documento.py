@@ -16,12 +16,14 @@ import json
 import os
 import re
 import sys
+from datetime import date
 from typing import Any
 
 from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.documento_em_pdf import blocos
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
 
@@ -72,15 +74,9 @@ def _linha_do_texto(texto: str) -> str:
 
 
 def em_paragrafos(texto: str) -> str:
-    """Parágrafo separado por linha vazia, e lista com "- ". O dado que falta sai pintado."""
-    saida = []
-    for bloco in re.split(r"\n\s*\n", (texto or "").strip()):
-        linhas = bloco.split("\n")
-        if linhas and all(l.startswith("- ") for l in linhas):
-            saida.append("<ul>" + "".join(f"<li>{_linha_do_texto(l[2:])}</li>" for l in linhas) + "</ul>")
-        elif bloco:
-            saida.append("<p>" + "<br>".join(map(_linha_do_texto, linhas)) + "</p>")
-    return "".join(saida)
+    """Os parágrafos e as listas, lidos do mesmo jeito que no PDF. O dado que falta sai pintado."""
+    return "".join("<ul>" + "".join(f"<li>{_linha_do_texto(l)}</li>" for l in linhas) + "</ul>" if lista else "<p>" + "<br>".join(map(_linha_do_texto, linhas)) + "</p>"
+                   for lista, linhas in blocos(texto))
 
 
 def _quadro(q: dict[str, Any]) -> str:
@@ -238,7 +234,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
               for i in compra["itens"]]
     modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
-    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f'{p["secretaria"]}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f'{p["secretaria"]}\n\nPedido {p["referencia"]}, aberto em {visual.data_br(date.fromisoformat(p["criado_em"][:10]))}, às {p["criado_em"][11:16]}, por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
             {**comum, "ordem": 3, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 

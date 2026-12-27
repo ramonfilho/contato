@@ -180,3 +180,51 @@ def test_o_mapa_de_precos_sai_com_o_texto_da_tabela_dos_precos():
     leitor = DaTela()
     leitor.feed(tabela.em_html(doc).split("</h2>", 1)[1].replace("h3>", "h2>"))
     assert do_documento(dados, [q[2] for q in doc["quadros"] if q[2]]).split() == "".join(leitor.texto).split()
+
+
+def test_o_item_de_lista_sem_o_traco_continua_na_lista_na_tela_e_no_papel():
+    texto = "As sanções são:\n- advertência;\n- multa;\nimpedimento de licitar;\n- declaração de inidoneidade.\n\nO recurso cabe em 15 dias."
+    assert documento_em_pdf.blocos(texto) == [(False, ["As sanções são:"]), (True, ["advertência;", "multa;", "impedimento de licitar;", "declaração de inidoneidade."]), (False, ["O recurso cabe em 15 dias."])]
+    assert tela_do_documento.em_paragrafos(texto).count("<li>") == 4
+    assert documento_em_pdf.blocos("") == [] and documento_em_pdf.blocos("uma\nduas") == [(False, ["uma", "duas"])]
+
+
+def test_a_assinatura_nao_fica_sozinha_na_pagina_e_o_cargo_comprido_sai_inteiro():
+    """O tamanho do texto varia de linha em linha, e em nenhum deles a última página tem só a assinatura."""
+    da_casa = "Secretaria Municipal de Meio Ambiente e Desenvolvimento Sustentável"
+    sozinhas, vistas = [], set()
+    for linhas in range(20, 60):
+        ps = [parte(1, "Objeto da compra", "\n\n".join(f"Parágrafo {n} do texto." for n in range(linhas))), parte(2, "Fim", "O último parágrafo do documento, com o fecho.")]
+        lidas = paginas(documento_em_pdf.pdf({"compra": compra(secretaria=da_casa, estudo_tecnico="pronto"), "partes": ps}, "estudo_tecnico", agora=DIA))
+        vistas.add(len(lidas))
+        if not lidas[-1].split("Contagem, ____")[0].strip():
+            sozinhas.append(linhas)
+        inteiro = " ".join(lidas)
+        assert "Secretário(a) Municipal de Meio Ambiente e Desenvolvimento Sustentável" in inteiro
+        # o trecho que mudou de página sai uma vez só, com o título dele
+        assert inteiro.count("O último parágrafo do documento, com o fecho.") == 1 and inteiro.count("2. Fim O último") == 1
+    assert sozinhas == [] and len(vistas) > 1
+
+
+def test_o_documento_do_pedido_diz_o_dia_e_nao_hoje():
+    texto = tela_do_documento._do_pedido(compra())[0]["texto"]
+    assert "aberto em 04/01/2027, às 08:00, por Ana Beatriz Moura." in texto
+
+
+def test_a_minuta_e_o_edital_tem_um_campo_de_assinatura_por_pessoa_e_nenhum_repetido():
+    fecho = "As partes assinam este contrato.\n\nContagem, ____ de ________________ de ________.\n\nCONTRATANTE: ________________\n\nCONTRATADA: ________________"
+    minuta = " ".join(paginas(documento_em_pdf.pdf({"compra": compra(minuta_do_contrato="pronto"), "partes": [parte(1, "FORO", fecho)]}, "minuta_do_contrato", agora=DIA)))
+    assert minuta.count("Contagem, ____") == 1 and minuta.count("Contratante") == 1 and minuta.count("Testemunha") == 2 and "CONTRATADA:" not in minuta
+    partes_ = [parte(1, "DATA E ASSINATURAS", "Contagem, na data da assinatura eletrônica.\n\nAutoridade competente, pelo art. 6º da Lei: ________________"),
+               parte(2, "ANEXO II: PROPOSTA", "Razão social: ______. CNPJ: ______.")]
+    edital = " ".join(paginas(documento_em_pdf.pdf({"compra": compra(edital="pronto"), "partes": partes_}, "edital", agora=DIA)))
+    assert edital.index("Autoridade competente") < edital.index("ANEXO II") and edital.count("Matrícula:") == 1 and "Contagem, ____" not in edital and "CNPJ: ______" in edital
+
+
+def test_a_ultima_linha_da_tabela_nao_fica_sozinha_na_outra_pagina():
+    for quantas in range(25, 45):
+        quadro = {"titulo": "Itens", "cabeca": ["Item", "Nome"], "linhas": [[n, f"linha{n}x"] for n in range(quantas)]}
+        lidas = paginas(documento_em_pdf.pdf({"compra": compra(estudo_tecnico="pronto"), "partes": [parte(1, "Objeto", "", quadro)]}, "estudo_tecnico", agora=DIA))
+        com = next(p for p in lidas if f"linha{quantas - 1}x" in p)
+        assert f"linha{quantas - 2}x" in com, quantas
+
