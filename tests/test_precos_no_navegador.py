@@ -316,8 +316,7 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
 RITMO_S = 1.0       # quanto o modelo falso demora em cada item. São 4 de cada vez, e os 50 chegam em uns 13 segundos
 
 
-def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa_do_lugar(navegador, site, monkeypatch):  # noqa: F811
-    """A página trocava de endereço sozinha quando os preços ficavam prontos. Agora ela fica: a pessoa abre um item, escreve a justificativa, e os outros preços entram em volta."""
+def _modelo_que_demora(monkeypatch) -> None:
     def do_item(pedido, chave, chamada=None):
         time.sleep(RITMO_S)
         return {"so_deste_contrato": False, "depende_de": "", "nomes": [], "custo_usd": 0.0}
@@ -326,6 +325,11 @@ def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa
     monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
     monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
         "respostas": [{"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""} for c in compras], "custo_usd": 0.0})
+
+
+def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa_do_lugar(navegador, site, monkeypatch):  # noqa: F811
+    """A página trocava de endereço sozinha quando os preços ficavam prontos. Agora ela fica: a pessoa abre um item, escreve a justificativa, e os outros preços entram em volta."""
+    _modelo_que_demora(monkeypatch)
     quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
     itens = [{"tipo": None, "codigo": None, "quantidade": str(ITENS[n % 16][1]), "texto": f"{ITENS[n % 16][0]} {n + 1}", "unidade": "unidade"} for n in range(50)]
     compra, defeitos, trocas = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], [], []
@@ -364,4 +368,42 @@ def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa
     trave.get_by_role("button", name="Usar esta justificativa").click()
     pg.get_by_text("Justificativa gravada.").first.wait_for()
     assert _aberto(trave) and escrito.strip() in trave.locator("textarea[name=texto]").input_value() and _a_vista(dela, trave) and procurando.count() == 0
+    assert defeitos == [], "\n".join(defeitos)
+
+
+# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem
+CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(); canal.port1.onmessage = () => {
+  const e = document.elementFromPoint(x, y), dele = e && e.closest('.item-preco, button'), aberto = document.querySelector('.item-preco[open] .dentro-do-item'), conta = document.querySelector('[data-muda=conta]');
+  vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
+  requestAnimationFrame(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
+
+
+@pytest.mark.parametrize("onde", ["outro item", "o botão de enviar"])
+def test_nada_se_mexe_debaixo_do_mouse_quando_o_preco_chega(navegador, site, monkeypatch, onde):  # noqa: F811
+    """Ela abre um item antes do preço dele e leva o mouse para outro lugar. O que há dentro do item chega, com mais de duas janelas de altura, e o que está debaixo do mouse não sai de lá."""
+    _modelo_que_demora(monkeypatch)
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    itens = [{"tipo": None, "codigo": None, "quantidade": "4", "texto": f"Trave de futsal com rede {n}", "unidade": "unidade"} for n in range(21, 33)]
+    compra, defeitos = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], []
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg = dela.pg
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    primeiro, alvo = _dentro(dela, "Trave de futsal com rede 21"), pg.get_by_role("button", name="Enviar ao setor de compras") if onde != "outro item" else _dentro(dela, "Trave de futsal com rede 23").locator("summary")
+    primeiro.locator("summary").first.click()
+    primeiro.get_by_text("aparecem aqui quando ficarem prontos").wait_for()
+    alvo.scroll_into_view_if_needed()
+    pg.wait_for_timeout(400)                                            # a página acaba de entrar
+    caixa = alvo.bounding_box()
+    ponto = [caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2]
+    pg.mouse.move(*ponto)
+    pg.evaluate(CADA_QUADRO, ponto)
+    primeiro.locator("textarea[name=texto]").wait_for(state="attached")
+    pg.locator("details.item-preco[data-procurando]").first.wait_for(state="detached")
+    pg.wait_for_timeout(400)
+    vistos = pg.evaluate("() => vistos")
+    alturas, frase = [v[1] for v in vistos], {round(v[3]) for v in vistos if v[3] is not None}
+    assert len({v[0] for v in vistos}) == 1 and vistos[0][0] and max(alturas) - min(alturas) <= 1, ({v[0] for v in vistos}, min(alturas), max(alturas))
+    assert primeiro.evaluate("e => e.offsetHeight") > 1600 and not any(v[2] for v in vistos)       # cresceu, e em nenhum quadro ficou vazio
+    assert len(frase) == 1, frase                                                                  # a contagem anda, e a frase dela não anda para o lado
     assert defeitos == [], "\n".join(defeitos)

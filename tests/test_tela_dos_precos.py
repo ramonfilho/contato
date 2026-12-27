@@ -125,7 +125,7 @@ def test_a_primeira_abertura_mostra_a_lista_inteira_e_os_precos_chegam_nela(comp
     assert len(itens) == 3 and r.count(">Procurando</span>") == 3 and "Estamos procurando os preços desta compra." in texto(r) and "Valor da compra: procurando os preços" in texto(r)
     assert re.search(r'<button[^>]*type="submit" disabled title="Estamos procurando[^>]*>Enviar ao setor de compras', r) and '" open>' not in r and "<noscript>" in r
     # quem acompanha não pesquisa nem grava nada
-    assert chega(dela, compra, itens) == {"itens": [], "partes": {"conta": "Procurando os preços."}, "faltam": 3}
+    assert chega(dela, compra, itens) == {"itens": [], "partes": {"conta": "Procurando os preços. 0 de 3 itens já estão prontos."}, "faltam": 3}
     assert banco.execute("SELECT count(*) AS n FROM precos_achados_do_item").fetchone()["n"] == 0
     # o fim da espera: o banco pesquisa o que falta, e a página recebe só o que ainda esperava, com o aviso, os botões da lista, o total e o envio
     fim = chega(dela, compra, itens[1:], procura=1)

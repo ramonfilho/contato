@@ -208,12 +208,27 @@
     var novo = molde.content.firstElementChild, item = document.getElementById(novo.id), celulas = todos('.celula', item);
     if (!item.hasAttribute('data-procurando')) return;
     todos('.celula', novo).forEach(function (celula, i) { celulas[i].innerHTML = celula.innerHTML; });      // a linha é a mesma: o foco e o clique que já começou nela continuam valendo
-    item.lastElementChild.replaceWith(novo.lastElementChild);
     item.removeAttribute('data-procurando');
     item.toggleAttribute('data-atencao', novo.hasAttribute('data-atencao'));
+    if (item.open) { trocaODentro(item, novo.lastElementChild); return; }
+    item.lastElementChild.replaceWith(novo.lastElementChild);
     chegou(item.lastElementChild);
-    if (item.open) chegaODentro(item);
   }
+  // o item que ela abriu antes da hora guarda a frase da espera até o que há dentro chegar, e aí troca de uma vez só
+  function trocaODentro(item, lugar) {
+    var url = lugar.getAttribute('data-dentro');
+    function poe() { item.lastElementChild.replaceWith(lugar); chegou(lugar); }
+    if (!url) { poe(); return; }      // com o último preço, o que há dentro já vem na mesma resposta
+    fetch(url, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+      return r.text();
+    }).then(function (html) {
+      lugar.innerHTML = html;
+      lugar.removeAttribute('data-dentro');
+      semSairDoLugar(poe);
+    }).catch(function () { semSairDoLugar(poe); chegaODentro(item); });      // a sessão que venceu e a rede que caiu ficam com o aviso de toda página
+  }
+  function oQueDiz(parte, dizia) { return todos('a, button', parte).filter(function (b) { return b.textContent.trim() === dizia; })[0]; }
   function trocaAParte(nome, html) {
     var parte = $('[data-muda="' + nome + '"]'), foco = document.activeElement;
     if (!parte || partes[nome] === html) return;
@@ -221,18 +236,30 @@
     var dizia = parte.contains(foco) && foco.textContent.trim();
     parte.innerHTML = html;
     chegou(parte);
-    var volta = dizia && todos('a, button', parte).filter(function (b) { return b.textContent.trim() === dizia; })[0];
+    var volta = dizia && oQueDiz(parte, dizia);
     if (volta) volta.focus({ preventScroll: true });
   }
-  // o que a pessoa está usando fica na mesma altura da janela quando algo cresce acima dele: o campo em que ela está, o item debaixo do mouse ou o primeiro que aparece
+  // o que a pessoa está usando fica na mesma altura da janela quando algo cresce acima dele: o campo em que ela escreve, o que está debaixo do mouse, o que tem o foco ou o primeiro
+  // item que aparece. O botão da parte que mudou é outro com o mesmo nome
   function semSairDoLugar(muda) {
-    function aparece(e) { var c = e.getBoundingClientRect(); return c.bottom > 0 && c.top < innerHeight; }
-    var foco = document.activeElement, guia = foco && foco.closest('.item-preco, #fim') && aparece(foco) ? foco : $('.item-preco:hover');
+    function alto(e) { return (e.matches('[data-muda]') && e.firstElementChild || e).getBoundingClientRect().top; }      // a parte que muda não tem caixa própria, e vale o começo do que há nela
+    function aparece(e) { return alto(e) < innerHeight && e.getBoundingClientRect().bottom > 0; }
+    var foco = document.activeElement, mouse = $('.item-preco:hover') || $('[data-muda] a:hover, [data-muda] button:hover') || $('[data-muda]:hover');
+    foco = foco && foco.closest('.item-preco, [data-muda]') && aparece(foco) ? foco : null;
+    var guia = foco && foco.matches('input, textarea, select') ? foco : mouse || foco;
     if (!guia && scrollY > 0) guia = todos('.item-preco').filter(aparece)[0];
-    var antes = guia && guia.getBoundingClientRect().top;
+    if (!guia) { muda(); return false; }
+    var parte = guia.closest('[data-muda]'), dizia = guia.textContent.trim(), antes = alto(guia), antesDaParte = parte && alto(parte);
+    function volta() {
+      var anda = alto(guia) - antes, cabe = document.documentElement.scrollHeight - innerHeight - scrollY;
+      if (anda > cabe) document.body.style.paddingBottom = (parseFloat(getComputedStyle(document.body).paddingBottom) || 0) + anda - cabe + 'px';      // a página curta não tinha para onde rolar
+      scrollBy(0, anda);
+    }
     muda();
-    if (guia && guia.isConnected) scrollBy(0, guia.getBoundingClientRect().top - antes);
-    return !!guia;
+    if (!guia.isConnected) guia = oQueDiz(parte, dizia) || (antes = antesDaParte, parte);
+    volta();
+    requestAnimationFrame(volta);      // o que chegou ainda monta as tabelas e os campos dele, e a janela só é pintada depois disto
+    return true;
   }
   function trazOsPrecos(fim) {
     var esperam = todos('.item-preco[data-procurando]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;

@@ -131,9 +131,10 @@ def filtro(base: str, compra: dict, de: str, itens: list[dict], so_atencao: bool
 
 
 def quantos_ja(pg: Pagina, itens: list[dict]) -> str:
-    """A frase ao lado da roda, que anda com os preços que chegam."""
+    """A frase ao lado da roda, que anda com os preços que chegam. O algarismo que falta vira um espaço da mesma largura, e a frase não anda para o lado."""
     ja = len(itens) - len(pg.procura)
-    return f'Procurando os preços. {ja} de {"1 item" if len(itens) == 1 else f"{len(itens)} itens"} {"já está pronto" if ja == 1 else "já estão prontos"}.' if ja else "Procurando os preços."
+    numero = str(ja).rjust(len(str(len(itens))), "\u2007")
+    return f'Procurando os preços. {numero} de {"1 item" if len(itens) == 1 else f"{len(itens)} itens"} {"já está pronto" if ja == 1 else "já estão prontos"}.'
 
 
 def barra(pg: Pagina, itens: list[dict], so_atencao: bool) -> str:
@@ -160,7 +161,7 @@ def lista(pg: Pagina, pesquisa: dict, *, abre: int | None, so_atencao: bool) -> 
     numero = pg.compra["processo"]["id"]
     chegando = (f' data-prepara="{tc.endereco(pg.base, tc.PRECOS, numero, prepara=1)}" data-chegaram="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, atencao=1 if so_atencao else None, chegaram=1)}"'
                 if pg.procura else "")
-    return (f'<section class="area-tabela" aria-labelledby="h-precos"{chegando}><div class="muda" data-muda="barra">{barra(pg, itens, so_atencao)}</div>'
+    return (f'<section class="area-tabela" aria-labelledby="h-precos"{chegando}><div data-muda="barra">{barra(pg, itens, so_atencao)}</div>'
             f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
 
 
@@ -574,8 +575,8 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa, procura)
     meio = lista(pg, pesquisa, abre=abre, so_atencao=so_atencao) if pesquisa else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
-             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div class="muda" data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{meio}'
-             f'<div class="muda" data-muda="fim">{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo, bool(procura))}</div>')
+             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p><div data-muda="alto">{aviso_do_alto(compra, quem, s, minha, pesquisa, bool(procura))}</div>{meio}'
+             f'<div data-muda="fim">{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo, bool(procura))}</div>')
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 
 

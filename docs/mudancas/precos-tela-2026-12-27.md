@@ -25,3 +25,6 @@
 - O banco também recusa o que chega fora da vez, e o que chega depois de a pesquisa ser enviada ou fechada (trava_da_pesquisa_de_precos, na migração 0061).
 - A página dos preços não abre mais de novo sozinha. A lista vem inteira na hora, e o preço de cada item entra na linha dele quando fica pronto, sem mexer no item aberto nem no que a pessoa
   escreve (`trazOsPrecos`, no `compra.js`). O total e o envio só aparecem com todos os preços. O item já conferido não muda quando duas chamadas do preparo andam juntas.
+- Enquanto os preços chegam, o que está debaixo do mouse não sai do lugar, nem quando o item aberto acima dele ganha os preços de dentro. Vale para outro item da lista e para o botão de enviar. O item aberto antes da hora guarda a frase da espera até o que há dentro chegar, e a frase da contagem não anda para o lado.
+- A página da compra tinha um botão apertado, o Preencher do responsável e do prazo, porque o estilo da página dos preços usava uma classe com o mesmo nome. O Chrome do GitHub acusou, e o estilo agora só vale para as partes que mudam na página dos preços.
+- A pergunta que a página dos preços faz sozinha, de 2 em 2 segundos, não entra no aviso de lentidão do lote 29.
