@@ -11,6 +11,7 @@ CONTATO_TELA_REDATOR_DE_EXEMPLO=1 só vale fora da nuvem: põe um texto de exemp
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -26,7 +27,9 @@ from contato.tela_visual import _e, icone
 
 VARIAVEL_DO_REDATOR = "CONTATO_TELA_FUNCAO_REDATOR"
 VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
-TAMANHO_DA_CORRECAO = 60_000 * 6 + 4096          # uma letra com acento ocupa 6 no envio
+# {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
+# ordem de gravações do redator, e volta com o documento pronto. A requisição entra aqui quando o pacote dela chegar
+MONTADOS_POR_REGRA: dict[str, str] = {}
 SEM_REDATOR = "O programa que escreve os documentos ainda não foi ligado neste sistema."
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 PARTES = {"fila": ("mudo", "clock", "Na espera"), "escrevendo": ("info", "refresh", "Escrevendo"), "conferindo": ("aviso", "search", "Conferindo"),
@@ -39,13 +42,16 @@ def exemplo_ligado() -> bool:
     return os.environ.get(VARIAVEL_DO_EXEMPLO) == "1" and not os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
 
 
-def redator_ligado() -> bool:
-    return bool(os.environ.get(VARIAVEL_DO_REDATOR)) or exemplo_ligado()
+def redator_ligado(tipo: str = "") -> bool:
+    return tipo in MONTADOS_POR_REGRA or bool(os.environ.get(VARIAVEL_DO_REDATOR)) or exemplo_ligado()
 
 
-def chamar_o_redator(usuario_id: int, compra_id: int, pedido: dict[str, Any]) -> None:
+def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[str, Any]) -> None:
     """Chama e volta. Se a chamada não sai, o documento fica à espera, e a pergunta da página chama de novo."""
     evento = {"op": "redator.escrever", "usuario_id": usuario_id, "processo_id": compra_id, "documento_id": pedido["documento_id"], "tipo": pedido["tipo"]}
+    if pedido["tipo"] in MONTADOS_POR_REGRA:
+        importlib.import_module(MONTADOS_POR_REGRA[pedido["tipo"]]).escrever(evento, fonte.chamar)
+        return
     if exemplo_ligado():
         from contato import redator_de_exemplo
         redator_de_exemplo.escrever_sem_esperar(evento)
@@ -239,7 +245,7 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
     compra, documento, partes = lido["compra"], lido["documento"], lido["partes"]
-    nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado()
+    nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
     s = etapas.situar(compra)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
     aviso = visual.aviso_certo(tc.AVISOS_DO_DOCUMENTO[consulta["feito"]], tira="feito") if consulta.get("feito") in tc.AVISOS_DO_DOCUMENTO else ""
@@ -289,10 +295,10 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
 def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: str, base: str, cascata: dict) -> dict:
     """O que mudou desde a última pergunta. Se a escrita parou no meio, chama o redator de novo aqui mesmo."""
     documento, compra = lido["documento"], lido["compra"]
-    if documento and documento["parado"] and redator_ligado():
+    if documento and documento["parado"] and redator_ligado(tipo):
         r = fonte.retomar_documento(usuario_id, compra["processo"]["id"], tipo)
         if r.get("chamar"):
-            chamar_o_redator(usuario_id, compra["processo"]["id"], r)
+            chamar_o_redator(fonte, usuario_id, compra["processo"]["id"], r)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": True, "pode": False}
     dados = {"terminou": documento is None or documento["estado"] == "pronto", "segundos": documento["segundos"] if documento else 0, "prontas": documento["prontas"] if documento else 0,
              "todas": documento["partes"] if documento else 0, "ultima": max([p["id"] for p in lido["partes"]], default=0),
@@ -316,14 +322,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
             extra = {"devolver": "1"} if acao == "devolveu" else {}
-        elif acao in ("escrever", "de_novo") and tipo in etapas.ETAPA_DO_DOCUMENTO and redator_ligado():
+        elif acao in ("escrever", "de_novo") and tipo in etapas.ETAPA_DO_DOCUMENTO and redator_ligado(tipo):
             # o edital e a minuta nascem juntos, e cada um é escrito por uma chamada
             for t in etapas.DOCUMENTOS[etapas.ETAPA_DO_DOCUMENTO[tipo]] if acao == "escrever" else (tipo,):
                 r = fonte.comecar_documento(usuario_id, numero, t, acao == "de_novo")
                 if "recusado" in r:
                     erro = "Este documento não pode ser escrito agora. A página mostra como a compra está."
                 elif r["chamar"]:
-                    chamar_o_redator(usuario_id, numero, r)
+                    chamar_o_redator(fonte, usuario_id, numero, r)
             if not erro:
                 return tela._redireciona(base, aqui)
         elif acao == "corrigir" and ordem.isdigit():
@@ -333,11 +339,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu#parte-{ordem}")
             erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
-        elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado():
+        elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado(tipo):
             r = fonte.parte_de_novo(usuario_id, numero, tipo, int(ordem))
             if "recusado" not in r:
                 if r["chamar"]:
-                    chamar_o_redator(usuario_id, numero, r)
+                    chamar_o_redator(fonte, usuario_id, numero, r)
                 return tela._redireciona(base, f"{aqui}#parte-{ordem}")
             erro = "Esta parte não pode ser escrita de novo agora. A página mostra como a compra está."
         else:

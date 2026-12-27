@@ -140,6 +140,11 @@ def com_quem(compra: dict, quem: dict, situacao: dict) -> str:
     return "Está com você" if etapas.e_a_vez_de(quem, compra, situacao) else f"Está com {nome_da_vez(compra, situacao)}"
 
 
+def nome_curto(titulo: str, cabem: int = 58) -> str:
+    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe. O inteiro está na página da compra e na dica do link."""
+    return titulo if len(titulo) <= cabem else titulo[:cabem].rsplit(" ", 1)[0].rstrip(",.") + "…"
+
+
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     """As 9 etapas no alto de toda página da compra, com a frase de quem está com a vez. A etapa que já passou, e a de agora, abrem a página delas."""
     s = etapas.situar(compra)
@@ -151,7 +156,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, pessoa, s)
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
-            f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(compra["processo"]["titulo"])}</a>'
+            f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}</span></div>')
 
 
@@ -391,7 +396,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             detalhe = (f'{ditos[estado]} por {quem_fez(compra, resposta["usuario_id"], resposta["por"] == etapas.SECRETARIA)}, {quando(resposta["feito_em"])}.' if estado in ditos and resposta
                        else f'Escrito {quando(d["terminou_em"])}.')
             if d["corrigidas"]:
-                detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} por vocês.'
+                detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.'
         linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1

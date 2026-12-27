@@ -49,6 +49,13 @@ def abrir(usuario, secretaria="saude"):
     return r["id"]
 
 
+def com_precos(usuario, compra):
+    """A pesquisa de preços só segue com o preço de cada item (contato/pesquisa_de_precos.py), e aqui três empresas respondem."""
+    for item in certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"]:
+        for empresa, valor in (("Empresa A", "100"), ("Empresa B", "110"), ("Empresa C", "120")):
+            certo("precos.anotar", usuario_id=usuario, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=empresa, valor=valor, dia=db.agora_iso()[:10])
+
+
 def escolher(usuario, compra):
     return certo("compras_para_escolher.escolher", usuario_id=usuario, processo_id=compra, tipo="estudo_tecnico", origem="sem_modelo", mostradas=[], texto_buscado="cadeira de rodas")
 
@@ -81,6 +88,8 @@ def ate(usuario_da_secretaria, central, compra, parada):
             return
         for tipo in tipos:
             escrever(usuario_da_secretaria, compra, tipo)
+        if etapa == "pesquisa-de-precos":
+            com_precos(usuario_da_secretaria, compra)
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(central, compra, etapa, "aprovou", "compras")["feito"] is True
     assert ponto(central, compra)["momento"] == "orcamento"
@@ -336,6 +345,7 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
     assert andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] is True and ponto(ana, compra)["etapa"] == "pesquisa-de-precos"
     # os preços e o termo continuam com o setor de compras, porque ela só foi nomeada para o estudo
+    com_precos(quem["saude"], compra)
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     assert andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")["feito"] is True
     escrever(quem["saude"], compra, "termo_de_referencia")

@@ -132,7 +132,7 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     for caixa in ("#u-aprova_estudo", "#u-aprova_termo"):
         central.pg.locator(f"label[for={caixa[1:]}]").click()
     central.confere("usuarios com quem aprova").clica("Cadastrar usuário")
-    central.pg.locator("tr", has_text="ana@teste.invalid").get_by_text("Estudo técnico e Termo de referência").first.wait_for()
+    central.pg.locator("tr", has_text="ana@teste.invalid").get_by_text("Aprova: Estudo técnico e termo de referência").first.wait_for()
     central.confere("usuario cadastrado")
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
