@@ -605,7 +605,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
         corpo = "".join(f'<tr><td>{_e(rotulo_do_passo(l["passo"]))}</td><td>{_e(l["documento"])}</td><td>{_e(rotulo_do_tipo(l["tipo"]))}</td>'
                         f'<td>{_e(rotulo_do_modelo(l["modelo"]))}</td><td class="num">{numero_br(l["chamadas"])}</td><td class="num">{numero_br(l["sem_pagar"])}</td>'
                         f'<td class="num">{dolares(l["usd"], 4)}</td><td class="num">{reais_com_casas(l["brl"], 4)}</td></tr>' for l in pagina_itens)
-        area = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Tabela de custo de IA">'
+        area = ('<div class="br-table tabela-plano tabela-do-custo"><div class="responsive" tabindex="0" role="region" aria-label="Tabela de custo de IA">'
                 '<table><caption>Custo de IA por passo, documento, tipo e modelo</caption><thead><tr><th scope="col">Passo</th>'
                 '<th scope="col">Documento</th><th scope="col">Tipo</th><th scope="col">Modelo</th><th scope="col" class="num">Chamadas</th><th scope="col" class="num">Sem pagar</th>'
                 '<th scope="col" class="num">Custo (US$)</th>'
