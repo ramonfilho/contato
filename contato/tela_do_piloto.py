@@ -283,6 +283,9 @@ class Fonte:
             except (FonteIndisponivel, nuvem.NuvemErro) as erro:
                 print(para_o_log(f"[tela-do-piloto] registro de acesso: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
+    def registro_de_acesso(self, usuario_id: int, filtros: dict) -> dict:
+        return self._chamar("registro_de_acesso.ler", {"usuario_id": usuario_id, **{k: v for k, v in filtros.items() if v not in (None, "")}})
+
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
         A página só abre depois desta leitura, e por isso ela tem prazo curto: a que passa dele vira FonteIndisponivel, e a página abre buscando."""
@@ -1045,7 +1048,8 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 
 # rota: (o módulo, o tamanho máximo do envio)
-PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
+PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
+                     "/acessos": ("tela_dos_acessos", 4_096)}
 
 
 TAMANHO_DO_MAIOR_ENVIO = max(TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS, *(tamanho for _, tamanho in PAGINAS_DA_COMPRA.values()))

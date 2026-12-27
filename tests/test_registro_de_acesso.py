@@ -169,3 +169,26 @@ def test_a_falha_ao_gravar_nao_derruba_a_pagina_e_sobe_na_funcao_do_banco(con, m
     with pytest.raises(RuntimeError):
         compras_banco.handler({"op": "registro_de_acesso.gravar", "pedido": "x"})
     assert compras_banco.handler({"op": "ping"})["ok"] is False
+
+
+# ---------------------------------------------------------------------------------------------------------------- a página Registro de acesso
+
+def test_a_pagina_mostra_filtra_e_baixa_para_quem_administra_e_nao_existe_para_o_usuario_comum(con):
+    _pede(con, "/usuarios", "central", "POST", {"acao": "mudar", "muda": "bloquear", "alvo": str(_id(con, "educacao"))})
+    _pede(con, "/entrar", metodo="POST", campos={"email": "comum@teste.invalid", "senha": "errada"}, endereco="<script>")
+    r = _pede(con, "/acessos", "central")
+    assert r["statusCode"] == 200 and "Bloqueou o acesso de educacao" in r["body"] and ENDERECO in r["body"] and "não informado" in r["body"]
+    assert "Tentou entrar e não conseguiu: senha ou e-mail errado" in r["body"] and ">Registro de acesso</span>" in r["body"]
+    so_ela = _pede(con, "/acessos", "central", consulta=f"o_que=nao-entrou&pessoa={_id(con, 'comum')}&de=01%2F01%2F2026")
+    assert "Bloqueou o acesso" not in so_ela["body"] and "1 a 1 de 1" in so_ela["body"]
+    arquivo = _pede(con, "/acessos", "ana", consulta="baixar=1")
+    assert "attachment" in arquivo["headers"]["content-disposition"] and "comum" in arquivo["body"] and "educacao" not in arquivo["body"]
+    assert _linhas(con)[-1]["o_que"] == "baixou" and _linhas(con)[-1]["pagina"] == "acessos"
+    for quem in ("comum",):
+        assert _pede(con, "/acessos", quem)["statusCode"] == 404 and "Registro de acesso" not in _pede(con, "/compras", quem)["body"]
+
+
+def test_a_pagina_vazia_e_o_filtro_errado_nao_quebram(con):
+    r = _pede(con, "/acessos", "central", consulta="o_que=espiou&de=ontem&ate=2026-02-31&pagina=x&pessoa=1%20or%201&compra=%25")
+    assert r["statusCode"] == 200 and "Nada encontrado com esses filtros." in r["body"]
+    assert _pede(con, "/acessos", "central", "POST", {})["statusCode"] == 404
