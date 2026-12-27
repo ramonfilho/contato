@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import hashlib
 import json
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
@@ -70,8 +71,8 @@ def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[
     """Procura e guarda o preço dos itens dados. Devolve quantos itens foram pesquisados."""
     for i in itens:
         achados = busca_de_precos.achar(a, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]))
-        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, precos, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s)",
-                  (processo_id, i["id"], json.dumps(_com_nomes(a, achados), ensure_ascii=False), db.agora_iso(), usuario_id))
+        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s, %s)",
+                  (processo_id, i["id"], _como_esta(i), json.dumps(_com_nomes(a, achados), ensure_ascii=False), db.agora_iso(), usuario_id))
     return len(itens)
 
 
@@ -86,6 +87,11 @@ def _ainda_pesquisa(con: db.Conexao, usuario_id: int, processo_id: int) -> Any:
     return pergunta
 
 
+def _como_esta(item: dict) -> str:
+    """O item como ele está agora. A pesquisa guarda isto, e quando o texto, a unidade ou a quantidade muda, só a daquele item deixa de valer e é refeita."""
+    return hashlib.md5("|".join((_texto(item), item["unidade"] or "", f"{float(item['quantidade']):g}")).encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
 def _texto(item: dict) -> str:
     return " ".join(t for t in (item["texto"], item["descricao"]) if t)
 
@@ -96,8 +102,9 @@ def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, 
         itens = _itens(v, processo_id)
         if not itens:
             return None
-        prontos = {l["item_id"] for l in v.execute("SELECT DISTINCT item_id FROM precos_achados_do_item WHERE processo_id = %s AND conferido", (processo_id,)).fetchall()}
-    novos = [i for i in itens if i["id"] not in prontos]
+        prontos = {(l["item_id"], l["item_como_estava"]) for l in v.execute("SELECT DISTINCT item_id, item_como_estava FROM precos_achados_do_item WHERE processo_id = %s AND conferido",
+                                                                           (processo_id,)).fetchall()}
+    novos = [i for i in itens if (i["id"], _como_esta(i)) not in prontos]
     if novos:
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -121,9 +128,10 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
     return {"candidatos": [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]}
 
 
-def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None) -> dict[str, Any]:
+def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True) -> dict[str, Any]:
     """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, porque}, e `sem_comparacao` é por que o serviço feito para um contrato só não
-    tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso."""
+    tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso.
+    `final` falso é a primeira vez: com menos de três preços, e alguma compra recusada, o item fica guardado e continua na lista do preparo, que tenta de novo. `pronto` diz se ele saiu dela."""
     if not isinstance(conferencia, (list, tuple)) or len(conferencia) > CONFERENCIA_MAXIMA:
         raise PesquisaInvalida("A conferência não chegou inteira.")
     pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
@@ -135,9 +143,11 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         if not sem_comparacao:
             linhas = busca_de_precos.pelos_numeros(a, [int(c["id"]) for c in conferencia])
             achados = busca_de_precos.escolher_conferidos([{**linhas[c["id"]], **c} for c in conferencia if c["id"] in linhas], _hoje(), float(item["quantidade"]))
-        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, precos, conferido, sem_comparacao, pesquisados_em, usuario_id) VALUES (%s, %s, %s, true, %s, %s, %s)",
-                  (processo_id, item_id, json.dumps(_com_nomes(a, achados), ensure_ascii=False), sem_cpf(sem_comparacao)[:600] if sem_comparacao else None, db.agora_iso(), usuario_id))
-    return {"guardou": True, "valem": sum(l["usa"] for l in achados)}
+        valem = sum(l["usa"] for l in achados)
+        pronto = bool(final or sem_comparacao or valem >= busca_de_precos.MINIMO or all(c["veredito"] != "outro" for c in conferencia))
+        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                  (processo_id, item_id, _como_esta(item), json.dumps(_com_nomes(a, achados), ensure_ascii=False), pronto, sem_cpf(sem_comparacao)[:600] if sem_comparacao else None, db.agora_iso(), usuario_id))
+    return {"guardou": True, "valem": valem, "pronto": pronto}
 
 
 def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.date) -> dict[str, Any]:
@@ -191,14 +201,15 @@ def _explica(valem: int, antigos: int) -> str:
 
 
 def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict]) -> list[dict[str, Any]]:
-    achados = {l["item_id"]: dict(l) for l in v.execute(
-        "SELECT DISTINCT ON (item_id) item_id, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE processo_id = %s ORDER BY item_id, id DESC", (processo_id,)).fetchall()}
+    achados = {(l["item_id"], l["item_como_estava"]): dict(l) for l in v.execute(
+        "SELECT DISTINCT ON (item_id, item_como_estava) item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE processo_id = %s "
+        "ORDER BY item_id, item_como_estava, id DESC", (processo_id,)).fetchall()}
     acoes: dict[int, list[dict]] = {}
     for l in v.execute("SELECT a.*, (SELECT x.nome FROM anexo_da_cotacao x WHERE x.acao_id = a.id) AS anexo FROM acao_na_pesquisa_de_precos a "
                        "WHERE a.processo_id = %s ORDER BY a.id", (processo_id,)).fetchall():
         acoes.setdefault(l["item_id"], []).append(dict(l))
     hoje = _hoje()
-    return [_do_item(i, achados.get(i["id"]), acoes.get(i["id"], ()), hoje) for i in itens]
+    return [_do_item(i, achados.get((i["id"], _como_esta(i))), acoes.get(i["id"], ()), hoje) for i in itens]
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:

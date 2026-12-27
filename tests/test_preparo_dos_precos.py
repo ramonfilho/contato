@@ -16,16 +16,19 @@ def no_banco(op, argumentos):
     return certo(op, **argumentos)
 
 
-def modelo(tipo=COMUM, outro=()):
+def modelo(tipo=COMUM, outro=(), pensando_aceita=False, vezes=None):
     """Responde como o modelo: o tipo do item, e "outro" para as compras cuja linha tem uma das palavras dadas."""
+    vezes = [] if vezes is None else vezes
+
     def chamada(_chave, corpo):
         texto = corpo["messages"][0]["content"]
         if "Compras:" not in texto:
             resposta = tipo
         else:
             linhas = texto.split("Compras:\n")[1].splitlines()
-            resposta = "\n".join(l.split(".")[0] + (": OUTRO é infantil, o item é de adulto" if any(p in l for p in outro) else ": OUTRA UNIDADE item 1 cadeira, compra 2 cadeiras" if "COM 2 CADEIRAS" in l else ": MESMO")
-                                 for l in linhas)
+            resposta = "\n".join(l.split(".")[0] + (": é infantil, o item é de adulto = OUTRO" if any(p in l for p in outro) and not (corpo["thinking"]["type"] == "adaptive" and pensando_aceita)
+                                                      else ": item 1 cadeira, compra 2 cadeiras = OUTRA UNIDADE" if "COM 2 " in l else ": nada = MESMO") for l in linhas)
+            vezes.append(corpo["thinking"]["type"])
         return {"stop_reason": "end_turn", "content": [{"type": "text", "text": resposta}], "usage": {"input_tokens": 2000, "output_tokens": 200}}
     return chamada
 
@@ -80,3 +83,43 @@ def test_a_compra_que_passou_da_etapa_e_a_de_outra_secretaria_nao_mudam(quem, co
     assert andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")["feito"] is True
     assert certo("precos.guardar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], conferencia=[]) == {"guardou": False}
     assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["unitario"] == item["unitario"]
+
+
+def test_com_menos_de_tres_precos_o_modelo_pensa_e_fica_o_resultado_melhor(quem, compra):  # noqa: F811
+    vezes = []
+    # sem pensar ele recusa tudo, e pensando aceita: vale a segunda vez
+    assert preparar(quem, compra, modelo(outro=("CADEIRA",), pensando_aceita=True, vezes=vezes))["prontos"] == 1
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    assert vezes == ["disabled", "adaptive"] and item["valem"] >= 3 and item["conferido"] is True
+
+
+def test_a_segunda_vez_que_nao_melhora_deixa_a_primeira_e_o_item_sai_da_lista(quem, compra):  # noqa: F811
+    vezes = []
+    assert preparar(quem, compra, modelo(outro=("CADEIRA",), vezes=vezes)) | {"custo_usd": 0} == {"prontos": 1, "faltam": 0, "custo_usd": 0}
+    assert vezes == ["disabled", "adaptive"] and certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
+
+
+def test_sem_tempo_para_pensar_o_item_volta_na_chamada_seguinte_e_a_pagina_ja_mostra_o_que_ha(quem, compra, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 99.0)
+    r = preparar(quem, compra, modelo(outro=("INFANTIL", "COM 2", "500", "520", "540")))
+    assert r["prontos"] == 1            # três preços iguais bastam, e nada fica para depois
+    outra = abrir(quem)
+    r = preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))
+    assert (r["prontos"], r["faltam"]) == (0, 1)
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=outra)["itens"]
+    assert item["falta"] == "sem_preco" and item["conferido"] is False and len(item["precos"]) == 5
+    monkeypatch.setattr(preparo_dos_precos, "PENSAR_PRECISA_DE_S", 12.0)
+    assert preparar(quem, outra, modelo(outro=("CADEIRA",), pensando_aceita=True))["prontos"] == 1
+
+
+def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
+    preparar(quem, compra, modelo())
+    assert certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"] == []
+    (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
+    banco.execute("INSERT INTO item_do_pedido (processo_id, texto, descricao, quantidade, unidade) SELECT processo_id, 'Cadeira de rodas de banho', descricao, quantidade, unidade "
+                  "FROM item_do_pedido WHERE id = %s", (item["item_id"],))
+    assert [i["texto"][:25] for i in certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"]] == ["Cadeira de rodas de banho"]
+    assert preparar(quem, compra, modelo())["prontos"] == 1
+    banco.execute("UPDATE item_do_pedido SET quantidade = quantidade + 1 WHERE id = %s", (item["item_id"],))
+    banco.commit()
+    assert [i["item_id"] for i in certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"]] == [item["item_id"]]
