@@ -28,6 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
+from contato import entre_documentos
 from contato import (exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
                      sobra_de_outra_compra, valor_preliminar)
 from contato import redator_conferencia as conferencia
@@ -655,6 +656,8 @@ class Redacao:
             if pronta is None:
                 return False
             parte.texto, parte.quadros, parte.avisos, parte.bases = pronta["texto"], pronta["quadros"], pronta["avisos"], []
+            if parte.chave == "valor_estimado" and (porque := entre_documentos.frase_do_valor(self.compra)):
+                parte.texto += f"\n\n{porque}"
             self._tabelas(parte)
             self._avisar_da_praxe(parte)
             self._responder_a_lei(parte)
@@ -777,6 +780,7 @@ class Redacao:
         self._um_aviso_por_valor()
         do_fim = redator_fim.conferir(self, ServicoForaDoAr) if do_modelo and self.ficha else {}
         redator_fim.sem_campo(self)
+        segura = redator_fim.entre_os_documentos(self)
         de_dentro = redator_fim.so_o_que_e_da_pessoa(self)
         cumpridas, sem_lugar = self.conferir_a_lei()
         fim = next((p for p in self.partes if p.chave in ("viabilidade", "objeto") and p.estado == "pronta"), None)
@@ -788,7 +792,7 @@ class Redacao:
         campos = [c for p in self.partes for c in conferencia.FALTA.findall(p.texto + " ".join(str(c) for q in p.quadros for l in q["linhas"] for c in l))]
         return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": cumpridas, "sem_lugar": sem_lugar,
                 "corrigidos": sum(len(p.avisos) for p in self.partes), "faltas": len(campos), "campos": campos, "ficha": self.ficha,
-                "cortes": [vars(c) for c in self.cortes], "contradicoes": ficha_da_compra.comparar({p.titulo: p.texto for p in self.partes}, self.ficha) if self.ficha else [], "sem_leitura": self.sem_leitura, "feito_pelo_sistema": de_dentro, **do_fim}
+                "cortes": [vars(c) for c in self.cortes], "contradicoes": ficha_da_compra.comparar({p.titulo: p.texto for p in self.partes}, self.ficha) if self.ficha else [], "sem_leitura": self.sem_leitura, "feito_pelo_sistema": de_dentro, "segura": segura, **do_fim}
 
     def conferir_a_lei(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """(cumpridas, sem lugar): o que a leitura confirmou em cada parte, mais as que valem para o documento inteiro."""

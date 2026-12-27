@@ -176,6 +176,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     centro = busca_de_precos.meio(valem)
     unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
+    dias = [str(p["dia"])[:10] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     antigos = sum(1 for p in precos.values() if p["usa"] and p["antigo"])
     falta = ("sem_preco" if unitario is None else "justificativa" if len(valem) < busca_de_precos.MINIMO and not justificativa.strip() else None) if achado else "sem_pesquisa"
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
@@ -184,7 +185,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     sem_comparacao, poucos = (achado or {}).get("sem_comparacao"), len(valem) < busca_de_precos.MINIMO
     o_que_fazer = PECA_DE_NOVO if poucos and any(not c["usa"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or (poucos and sem_comparacao)) else ""
     return {"item_id": item["id"], "texto": item["texto"], "descricao": item["descricao"], "quantidade": item["quantidade"], "unidade": item["unidade"] or "unidade",
-            "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
+            "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario, "faixa": {"menor": min(valem), "maior": max(valem), "de": min(dias), "ate": max(dias)} if valem else {},
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
             "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer,
             "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica(len(valem), antigos, sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
@@ -248,7 +249,7 @@ def resumo(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     if not any(i["pesquisado_em"] for i in lista):
         return None
     return {"total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")),
-            "itens": [{"item_id": i["item_id"], "unitario": i["unitario"], "total": i["total"], "precos": i["valem"], "falta": i["falta"],
+            "itens": [{"item_id": i["item_id"], "unitario": i["unitario"], "total": i["total"], "precos": i["valem"], "falta": i["falta"], **i["faixa"],
                        "justificativa": i["justificativa"] or (i["justificativa_do_sistema"] if i["valem"] >= busca_de_precos.MINIMO else "")} for i in lista]}
 
 

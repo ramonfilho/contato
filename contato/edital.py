@@ -20,7 +20,7 @@ from typing import Any
 
 from contato import anexo_do_termo as anexo
 from contato import edital_conferencia as confere
-from contato import ficha_guardada, leitura_do_termo, modelo, problemas_do_edital, redator, regras_do_termo
+from contato import entre_documentos, ficha_guardada, leitura_do_termo, modelo, problemas_do_edital, redator, regras_do_termo, regras_por_tipo
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
 from contato.redator_conferencia import FALTA, simples
@@ -154,7 +154,11 @@ class RedacaoDoEdital:
         self.corrigidos: dict[str, list[dict[str, str]]] = {}
         self.do_termo: dict[str, Any] = {}          # as regras que só o termo diz (contato/regras_do_termo.py). Vazio enquanto ninguém leu: o edital não escreve regra nenhuma delas
         self.itens = itens_com_valor(self.compra)
-        self.calendario = regras.calendario(self.hoje, self.natureza)
+        # o edital nunca aceita preço acima do maior que a pesquisa achou: o que passa baixa até ele, e a diferença para o termo segura o documento
+        self.acima = entre_documentos.acima_da_pesquisa(self.compra)
+        self.compra = entre_documentos.com_o_teto(self.compra)
+        # o edital sai depois do termo: com a data dele, o limite da microempresa é o mesmo nos dois (R$ 80 mil até 31/12/2026, e outro em 2027)
+        self.calendario = regras.calendario(max(self.hoje, regras_por_tipo.data_do_documento(self.compra)) if self.compra.get("data_do_documento") else self.hoje, self.natureza)
         self._le_a_ficha()
         self.nao_faz = o_que_nao_faz(self.tipo, self.compra, self.leitura, self.antigo)
         self.partes = [redator.Parte(n, chave, titulo) for n, (chave, titulo) in enumerate(self._plano(), 1)]
@@ -510,7 +514,7 @@ class RedacaoDoEdital:
             p.texto, p.quadros, _ = prontas[p.chave]
         so_dela = confere.Origem(self.termo_com_a_ficha, self.compra, self.antigo, self.familia, self.hoje.year)
         achados = {p.ordem: [] if p.chave.startswith(anexo.PREFIXO) else so_dela.limpar(p, {t for t, padrao in prontas[p.chave][2] if padrao}) for p in faltam}
-        divergem = [] if self.nao_faz else confere.comparar_os_tres(self.ficha, self.tipo, self.partes, self.outro, self.itens, self.termo, self.leitura)
+        divergem = [] if self.nao_faz else confere.comparar_os_tres(self.ficha, self.tipo, self.partes, self.outro, self.itens, self.termo, self.leitura) + entre_documentos.no_edital(self.acima, self.participacao(), self.termo)
         if not self.nao_faz:
             self._anota(self.partes[0].chave, self._do_termo_a_pessoa())
             self._segura(divergem, faltam)

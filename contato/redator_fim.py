@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import (
+    entre_documentos,
     redator_conferencia,
     redator_corte,
     redator_fala,
@@ -24,6 +25,7 @@ from contato import (
     redator_posicoes,
     redator_trechos,
     redator_vicios,
+    regras_por_tipo,
 )
 from contato.redator_conferencia import FALTA, simples
 
@@ -281,6 +283,22 @@ def sem_campo(r: Any) -> int:
             quantos += len(campos)
             r.gravar(p, p.exigencias)
     return quantos
+
+
+def entre_os_documentos(r: Any) -> list[str]:
+    """O estudo e o termo da mesma compra dizem o mesmo valor, quantidade, prazo, local, quem disputa e subcontratação. O que tem um certo só entra na hora, e o resto segura o documento."""
+    prontas = [p for p in r.partes if p.estado == "pronta"]
+    if not prontas or not r.ficha or r.natureza == "obra":
+        return []
+    guardadas = {p.ordem: p.texto for p in prontas}
+    regra = regras_por_tipo.participacao(r.compra, r.natureza)
+    achadas = entre_documentos.conferir(r.tipo, r.compra, prontas, r.natureza, regra)
+    achadas += [entre_documentos.Divergencia("subcontratação", v.parte, v.trecho, v.porque, v.certo) for v in _vicios(r, prontas) if v.numero == 10 and v.certo and v.porque.startswith("subcontrata")]
+    sobra = entre_documentos.consertar(prontas, achadas)
+    entre_documentos.segurar(prontas, sobra)
+    for p in (p for p in prontas if p.texto != guardadas[p.ordem]):
+        r.gravar(p, p.exigencias)
+    return [d.porque for d in sobra]
 
 
 NO_MAXIMO_POR_DOCUMENTO = 2

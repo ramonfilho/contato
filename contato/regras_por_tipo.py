@@ -122,7 +122,8 @@ def data_do_documento(compra: Mapping[str, Any]) -> date:
 
 def _participacao(compra: Mapping[str, Any], tipo: str) -> dict[str, Any]:
     """Uma frase só: exclusiva, com cota ou aberta, com o motivo, pelo limite que vale na data do documento."""
-    quando, itens, precos = data_do_documento(compra), compra["itens"], (compra.get("precos") or {}).get("itens") or []
+    # enquanto a pesquisa não existe, vale o valor preliminar do estudo: assim o estudo e o termo dizem a mesma coisa de quem pode disputar
+    quando, itens, precos = data_do_documento(compra), compra["itens"], (compra.get("precos") or compra.get("preliminar") or {}).get("itens") or []
     limite, fonte, _ = regras_do_edital.limite_da_micro_empresa(quando)
     if len(precos) != len(itens):
         precos = [{}] * len(itens)
@@ -149,6 +150,11 @@ def _participacao(compra: Mapping[str, Any], tipo: str) -> dict[str, Any]:
     linhas.append("Em todos os casos valem o desempate e o prazo para regularizar documento fiscal dos arts. 42 a 45 da Lei Complementar nº 123/2006.")
     regime = next((r for r in ("exclusivo", "cota", "ampla") if r in regimes), "")
     return {"texto": " ".join(linhas), "origem": f"{fonte}, na data do documento ({quando:%d/%m/%Y})", "da_lei": True, **({"valor": regime, "parte": regras_do_edital.COTA, "o_que": "participação da micro empresa"} if regime else {})}
+
+
+def participacao(compra: Mapping[str, Any], natureza: str) -> str:
+    """A frase de quem pode disputar cada item, pelo valor que a compra tem agora."""
+    return str(_participacao(compra, tipo_da_compra(compra, natureza))["texto"])
 
 
 def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], natureza: str) -> dict[str, dict[str, Any]]:
