@@ -1,0 +1,142 @@
+"""A mesma palavra, ou só parecida? A regra das duas buscas do sistema de compras: a do alto da página e a do item no Novo pedido (27/12/2026).
+
+Para que serve: quem digitava "poste" recebia primeiro serviço postal e correios. A busca media a semelhança por pedaços de três letras (word_similarity, do pg_trgm), e
+"poste" com "postal" dá 0,67, acima do corte de 0,6. E "poste de concreto" trazia asfalto e jazigo, porque a palavra "concreto" sozinha já passava no mesmo corte.
+O que consome: nada, nem banco. Entrada: o que a pessoa digitou e as linhas achadas, com o texto de cada uma. Saída: as linhas na ordem da regra, sem as que não valem.
+A regra:
+1- A palavra inteira vem na frente. O plural e o acento contam como a mesma palavra ("poste" e "postes", "descartavel" e "descartável"), e a de acento igual ao digitado vem antes
+   da outra ("maca" antes de "maçã").
+2- A parecida por letras é só erro de digitação ("posti", "concretto"), e só aparece quando nenhuma linha tem a palavra inteira.
+3- A linha com todas as palavras vem antes. Nas outras, a palavra rara vale mais que a comum, e a linha em que só bate a palavra comum sai.
+Quem usa: contato/busca_do_piloto.py. Como se prova: tests/test_palavra_inteira.py.
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Iterable
+from functools import lru_cache
+from typing import Any, TypeVar
+
+Linha = TypeVar("Linha")
+_COM_ACENTO, _SEM_ACENTO = "áàâãäéèêëíìîïóòôõöúùûüçñ", "aaaaaeeeeiiiiooooouuuucn"
+_TIRA_O_ACENTO = str.maketrans(_COM_ACENTO, _SEM_ACENTO)
+_PALAVRA = re.compile(rf"[a-z0-9{_COM_ACENTO}]+")
+PEQUENAS = frozenset("a o as os um uma uns umas de do da dos das em no na nos nas e ou com sem para pra por pelo pela pelos pelas ao aos".split())
+_PLURAL_EM_AES = {"pães": "pão", "cães": "cão", "capitães": "capitão", "alemães": "alemão", "escrivães": "escrivão", "tabeliães": "tabelião", "guardiães": "guardião"}
+_PLURAL_EM_AES |= {k.translate(_TIRA_O_ACENTO): v.translate(_TIRA_O_ACENTO) for k, v in _PLURAL_EM_AES.items()}
+# o fim do plural e o do singular. A ordem importa: vale o primeiro que servir
+_FINS = (("ões", ("ão",)), ("oes", ("ao",)), ("ais", ("al",)), ("éis", ("el",)), ("eis", ("el", "il")), ("óis", ("ol",)), ("ois", ("ol",)), ("uis", ("ul",)), ("ns", ("m",)))
+MINIMO_DO_ERRO = 4          # palavra com menos letras não ganha tolerância a erro, porque casaria com tudo
+DUAS_LETRAS_A_PARTIR_DE = 8
+PARTE_QUE_BASTA = 0.5       # quanto do peso das palavras digitadas a linha precisa ter
+
+
+def sem_acento(palavra: str) -> str:
+    return palavra.lower().translate(_TIRA_O_ACENTO)
+
+
+def palavras(texto: str) -> list[str]:
+    """As palavras do texto, em minúscula e com o acento que têm."""
+    return _PALAVRA.findall(texto.lower())
+
+
+def que_contam(texto: str) -> list[str]:
+    """As palavras digitadas que dizem o que se procura, sem repetir: "poste DE concreto" são duas. Se só há palavra pequena, valem elas."""
+    todas = list(dict.fromkeys(palavras(texto)))
+    return [p for p in todas if p not in PEQUENAS] or todas
+
+
+@lru_cache(maxsize=100_000)
+def singulares(palavra: str) -> frozenset[str]:
+    """O singular possível da palavra, que pode ser mais de um ("bases" é de "base", "gases" é de "gás"). Duas palavras são a mesma quando têm um em comum."""
+    if len(palavra) < 4 or not palavra.endswith("s") or not palavra.isalpha():
+        return frozenset((palavra,))
+    if palavra in _PLURAL_EM_AES:
+        return frozenset((palavra, _PLURAL_EM_AES[palavra]))
+    achados = {palavra, palavra[:-1]}
+    for fim, troca in _FINS:
+        if palavra.endswith(fim) and len(palavra) > len(fim) + 1:
+            return frozenset((palavra, *(palavra[:-len(fim)] + t for t in troca)))
+    if palavra[-3:] in ("res", "zes", "ses", "nes", "les"):
+        achados.add(palavra[:-2])
+    if palavra.endswith("is"):
+        achados.add(palavra[:-1] + "l")
+    return frozenset(achados)
+
+
+@lru_cache(maxsize=200_000)
+def mesma(digitada: str, outra: str) -> int:
+    """2 quando é a mesma palavra, no singular ou no plural. 1 quando só o acento muda. 0 quando é outra palavra."""
+    if not singulares(digitada).isdisjoint(singulares(outra)):
+        return 2
+    return int(not singulares(sem_acento(digitada)).isdisjoint(singulares(sem_acento(outra))))
+
+
+def _letras_trocadas(a: str, b: str, teto: int) -> int:
+    """Quantas letras trocadas, a mais, a menos ou fora do lugar separam as duas. Acima do teto, devolve teto + 1."""
+    if abs(len(a) - len(b)) > teto:
+        return teto + 1
+    antes: list[int] = []
+    linha = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        antes2, antes, linha = antes, linha, [i]
+        for j, y in enumerate(b, 1):
+            custo = min(antes[j] + 1, linha[j - 1] + 1, antes[j - 1] + (x != y))
+            if i > 1 and j > 1 and x == b[j - 2] and a[i - 2] == y:
+                custo = min(custo, antes2[j - 2] + 1)
+            linha.append(custo)
+        if min(linha) > teto:
+            return teto + 1
+    return linha[-1]
+
+
+@lru_cache(maxsize=200_000)
+def parecida(digitada: str, outra: str) -> bool:
+    """Erro de digitação: começa com a mesma letra e tem uma letra trocada, a mais, a menos ou fora do lugar. São duas a partir de 8 letras."""
+    a, b = sem_acento(digitada), sem_acento(outra)
+    if len(a) < MINIMO_DO_ERRO or len(b) < MINIMO_DO_ERRO or a[0] != b[0] or not a.isalpha() or not b.isalpha():
+        return False
+    teto = 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1
+    return any(_letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
+
+
+def _juntas(digitadas: list[str], do_texto: list[str]) -> bool:
+    """As palavras digitadas aparecem no texto uma ao lado da outra e na mesma ordem, sem contar as pequenas."""
+    n = len(digitadas)
+    return any(all(mesma(d, t) for d, t in zip(digitadas, do_texto[i:i + n])) for i in range(len(do_texto) - n + 1))
+
+
+def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], str | None] = str, *, achadas: Iterable[str] = (),
+             fica: Callable[[Linha], Any] | None = None) -> list[Linha]:
+    """As linhas na ordem da regra, e sem as que não valem. Entre duas que empatam, vale a ordem em que vieram.
+    `texto` diz onde procurar em cada linha. `achadas` são as palavras digitadas que outro lugar da mesma página já tem inteiras, e que por isso não aceitam parecida.
+    `fica` diz que a linha não sai mesmo sem palavra nenhuma, e vai para o fim: é para a que veio pelo sentido, e não pelas letras."""
+    todas = list(linhas)
+    procuradas = que_contam(digitado)
+    if not procuradas:
+        return todas
+    textos = [palavras(texto(linha) or "") for linha in todas]
+    vocabulario = {p for t in textos for p in t}
+    em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
+    # para cada palavra digitada, as do texto que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem as linhas nem o outro lugar têm a inteira
+    valem: list[dict[str, int]] = []
+    for p in procuradas:
+        inteiras = {v: m for v in vocabulario if (m := mesma(p, v))}
+        valem.append(inteiras or ({} if p in em_outro_lugar else {v: 1 for v in vocabulario if parecida(p, v)}))
+    tem = [[max((v.get(p, 0) for p in t), default=0) for v in valem] for t in textos]
+    quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
+    pesos = [math.log(1 + (len(todas) + 1) / q) if q else 0.0 for q in quantas]
+    # a palavra que nenhuma linha tem pesa como a mais rara: sem isso, a linha só com a palavra comum pareceria resposta inteira
+    total = sum(p or max([*pesos, 1.0]) for p in pesos)
+    notas = [sum(p for p, m in zip(pesos, t) if m) for t in tem]
+    corte = total * PARTE_QUE_BASTA if any(n >= total * PARTE_QUE_BASTA for n in notas) else 0.0
+    escolhidas: list[tuple[tuple[bool, bool, float, int, int], Linha]] = []
+    for i, (linha, t, nota) in enumerate(zip(todas, tem, notas)):
+        if nota > 0 and nota >= corte:
+            inteira = all(t)
+            junta = inteira and _juntas(procuradas, [p for p in textos[i] if p not in PEQUENAS])
+            escolhidas.append(((not inteira, not junta, -round(nota, 6), -sum(t), i), linha))
+        elif fica is not None and fica(linha):
+            escolhidas.append(((True, True, 1.0, 0, i), linha))
+    return [linha for _, linha in sorted(escolhidas, key=lambda e: e[0])]
