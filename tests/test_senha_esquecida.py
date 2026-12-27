@@ -144,12 +144,56 @@ def test_a_tela_responde_igual_para_quem_nao_tem_cadastro(equipe, caixa):
         iguais(lambda nome: _pedido(equipe, nome))
     _passam(equipe, 2)
     assert iguais(lambda nome: _pedido(equipe, nome))["statusCode"] == 429 and len(caixa) == 6
-    _passam(equipe, 16)
-    caixa.fora = True
-    fora = iguais(lambda nome: _pedido(equipe, nome))
-    assert paginas.EMAIL_NAO_SAIU in fora["body"] and paginas.QUEM_AJUDA in fora["body"] and "de novo" not in fora["body"]
-    caixa.fora = False
-    assert iguais(lambda nome: _pedido(equipe, nome))["statusCode"] == 200 and len(caixa) == 8          # o que não saiu não faz esperar
+
+
+class Recusa(Exception):
+    """A recusa como a AWS devolve: o motivo em `response`, e uma frase que traz o e-mail da pessoa."""
+
+    def __init__(self, motivo, para):
+        super().__init__(f"An error occurred ({motivo}): the address {para} failed the check")
+        self.response = {"Error": {"Code": motivo}}
+
+
+@pytest.mark.parametrize("so_a_pessoa", [True, False], ids=["so-a-pessoa", "todo-mundo"])
+@pytest.mark.parametrize("motivo", ["MessageRejected", "BadRequestException", "SendingPausedException", "TooManyRequestsException", "AccessDeniedException", "ConnectionError"])
+def test_a_recusa_do_servico_de_email_nao_diz_quem_tem_cadastro_e_a_equipe_e_avisada(equipe, caixa, monkeypatch, capsys, motivo, so_a_pessoa):
+    """No modo de teste da AWS o e-mail da pessoa é recusado e a caixa de teste aceita. Nada do que se faz depois do pedido pode sair diferente para quem tem cadastro."""
+    aceito, tentados = _pedido(equipe, "central"), {}
+
+    def servico(remetente, para, assunto, texto):
+        tentados.setdefault("ninguem" if para == paginas.CAIXA_DE_TESTE else para.partition("@")[0], []).append(re.search(r"^\d{6}$", texto, re.M).group())
+        if para != paginas.CAIXA_DE_TESTE or not so_a_pessoa:
+            raise ConnectionError(f"nao deu para {para}") if motivo == "ConnectionError" else Recusa(motivo, para)
+        return "numero-da-mensagem"
+    monkeypatch.setattr(envio_de_email, "pela_aws", servico)
+
+    def iguais(faz):
+        a, b = ({**r, "body": r["body"].replace(f"{nome}@", "alguem@")} for nome in ("comum", "ninguem") for r in [faz(nome)])
+        assert a == b                                                                  # a resposta inteira: status, cabeçalhos, cookies e corpo
+        return a
+    erra = lambda nome: _troca(equipe, nome, _errado(tentados[nome][-1]))              # noqa: E731
+    pedidos = [iguais(lambda nome: _pedido(equipe, nome)), iguais(lambda nome: _pedido(equipe, nome))]           # o segundo é o clique repetido
+    assert pedidos[0] == pedidos[1] == {**aceito, "body": aceito["body"].replace("central@", "alguem@")}         # a mesma página de quando o e-mail sai
+    assert [paginas.CODIGO_ERRADO in iguais(erra)["body"] for _ in range(4)] == [True] * 4 and paginas.MUITOS_ERROS in iguais(erra)["body"]
+    for esperado in (200, 200, 429):
+        _passam(equipe, 2)
+        pedidos.append(iguais(lambda nome: _pedido(equipe, nome)))
+        assert pedidos[-1]["statusCode"] == esperado
+    for pagina in pedidos:
+        assert paginas.QUEM_AJUDA in pagina["body"] and not re.search(r"tent(e|ar)\b|de novo|novamente|outra vez|(peça|pedir) outro", pagina["body"], re.I)
+    assert len(tentados["comum"]) == len(tentados["ninguem"]) == 3 and _entra(equipe, "comum", CHAVE)
+    guardado = "SELECT count(*) AS pedidos, sum(erros) AS erros, count(usado_em) AS usados FROM codigo_da_senha WHERE pessoa = %s"
+    assert len({tuple(equipe.execute(guardado, (senha_esquecida._resumo("pessoa", f"{nome}@teste.invalid"),)).fetchone()) for nome in ("comum", "ninguem")}) == 1
+    falhas = "SELECT count(*) AS n FROM registro_de_acesso WHERE usuario_id = %s AND detalhe = 'email-nao-saiu'"
+    assert equipe.execute(falhas, (_id(equipe, "comum"),)).fetchone()["n"] == 3           # é onde a equipe vê quem ficou sem o código
+
+    linhas, emails = [(1000.0 + n, x) for n, x in enumerate(capsys.readouterr().err.splitlines())], []
+    monkeypatch.setenv(aviso_de_lentidao.VARIAVEL_DO_TOPICO, "arn:de:mentira")
+    aviso_de_lentidao.conferir(agora=lambda: 1200.0, mandar=lambda *email: emails.append(email),
+                               ler=lambda grupos, frases, inicio, fim: [x for x in linhas if inicio <= x[0] < fim and any(f in x[1] for f in frases)])
+    [(assunto, corpo)] = emails
+    quantos = 3 if so_a_pessoa else 6
+    assert assunto == aviso_de_lentidao.ASSUNTO_RECUSA and f"recusou {quantos} e-mails" in corpo and f"{motivo} ({quantos})" in corpo and "@" not in corpo
 
 
 def test_quem_errou_uma_vez_acerta_na_segunda_e_o_erro_na_senha_nao_gasta_o_codigo(equipe, caixa):

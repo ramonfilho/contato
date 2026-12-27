@@ -4,7 +4,8 @@ Para que serve: "Quem esqueceu a senha, troca a própria senha." (Ramon, 27/12/2
 (contato/senha_esquecida.py) e o envio (contato/envio_de_email.py). Como se prova: tests/test_senha_esquecida.py.
 
 A resposta é a mesma para o e-mail que existe e o que não existe, também no tempo e na falha: quando ninguém recebe o código, a mesma mensagem vai para a caixa de teste da AWS,
-que aceita tudo e não chega a pessoa nenhuma. O código é sorteado aqui, vai no e-mail e não fica guardado: o banco recebe só a assinatura dele."""
+que aceita tudo e não chega a pessoa nenhuma. O serviço pode recusar só a pessoa e aceitar a caixa de teste. Por isso a recusa não muda a página, os limites nem o pedido guardado,
+e quem fica sabendo é a equipe, por e-mail (contato/aviso_de_lentidao.py). O código é sorteado aqui, vai no e-mail e não fica guardado: o banco recebe só a assinatura dele."""
 from __future__ import annotations
 
 import re
@@ -58,16 +59,18 @@ def pagina_do_pedido(base: str, email: str = "", erro: str = "", no_campo: bool 
 
 
 def pagina_do_codigo(base: str, email: str = "", erro: str = "", campo: str = "", pediu: bool = False) -> str:
-    """As senhas e o código nunca voltam para o formulário. `campo` é o que o servidor recusou."""
+    """As senhas e o código nunca voltam para o formulário. `campo` é o que o servidor recusou. `pediu` é a página de quem acabou de pedir o código: ela serve também a quem o serviço
+    de e-mail recusou, e por isso não garante que o código chega nem manda pedir outro."""
     no_campo = lambda nome: f' data-ui-erro="{_e(erro)}"' if erro and campo == nome else ""  # noqa: E731
-    aviso = (f"<p>Se <strong>{_e(email)}</strong> tiver cadastro, o código chega em até 2 minutos. Ele vale por {VALE_MINUTOS} minutos e uma vez só.</p>" if pediu else
+    aviso = (f"<p>Se <strong>{_e(email)}</strong> tiver cadastro, o código costuma chegar em até 2 minutos. Ele vale por {VALE_MINUTOS} minutos e uma vez só.</p>" if pediu and not erro else
              "<p>Escreva o código de 6 números que chegou no seu e-mail e crie a senha nova.</p>")
+    outro = "" if pediu else f', <a href="{_e(base)}{ROTA}">peça outro código</a>'
     return _cartao("Crie a senha nova", base, erro, bool(campo),
                    f'{aviso}\n<form method="post" action="{_e(base)}{ROTA_DO_CODIGO}" autocomplete="off">\n{_campo_do_email(email, no_campo("email"))}'
                    '<div class="br-input"><label for="codigo">Código de 6 números</label><input id="codigo" name="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" '
                    f'maxlength="12" data-errado="{_e(SEIS_NUMEROS)}"{no_campo("codigo")} required></div>\n{duas_senhas("n", "Senha nova", no_campo("senha2"), no_campo("senha"))}\n'
                    '<button class="br-button primary block" type="submit">Trocar a senha</button>\n</form>\n'
-                   f'<p>O código não chegou? Olhe o lixo eletrônico, <a href="{_e(base)}{ROTA}">peça outro código</a> ou {QUEM_AJUDA}.</p>')
+                   f'<p>O código não chegou? Olhe o lixo eletrônico{outro} ou {QUEM_AJUDA}.</p>')
 
 
 def atender(tela: Any, evento: dict, metodo: str, rota: str, fonte: Any, segredo: str, base: str, endereco: str | None) -> dict:
@@ -97,15 +100,15 @@ def _pedir(tela: Any, fonte: Any, base: str, email: str, campos: dict[str, str],
     retorno = fonte.pedir_codigo(email, endereco, assina(codigo))
     conta = retorno.get("conta")
     if retorno.get("resultado") == "muitos":
-        return volta(429, pagina_do_codigo(base, email, MUITOS_PEDIDOS), "muitos-pedidos-de-codigo", conta)
+        return volta(429, pagina_do_codigo(base, email, MUITOS_PEDIDOS, pediu=True), "muitos-pedidos-de-codigo", conta)
+    pagina = pagina_do_codigo(base, email, pediu=True)
     if retorno.get("resultado") == "mandar":
         para = retorno.get("para") or {"nome": "", "email": CAIXA_DE_TESTE, "prefeitura": "prefeitura"}
         try:
             envio_de_email.enviar(para["email"], ASSUNTO, texto_do_email(codigo, para, datetime.now(timezone(timedelta(hours=-3)))))
-        except envio_de_email.EmailNaoSaiu:
-            fonte.codigo_nao_saiu(email, assina(codigo))
-            return volta(200, pagina_do_pedido(base, email, EMAIL_NAO_SAIU), "email-nao-saiu", conta, "falhou")
-    return volta(200, pagina_do_codigo(base, email, pediu=True), "pediu-o-codigo", conta, "abriu")
+        except envio_de_email.EmailNaoSaiu:      # só o registro de acesso muda: qualquer outra diferença diria quem tem cadastro
+            return volta(200, pagina, "email-nao-saiu", conta, "falhou")
+    return volta(200, pagina, "pediu-o-codigo", conta, "abriu")
 
 
 def _trocar(tela: Any, fonte: Any, base: str, email: str, campos: dict[str, str], assina: Any, endereco: str | None) -> dict:

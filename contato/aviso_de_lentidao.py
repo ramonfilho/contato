@@ -14,6 +14,9 @@ quietos, ele manda um e-mail. A lentidão que continua não manda outro. A crise
 página lenta solta de antes não a calar. Até onde ele leu e até quando ele cala vão na linha "[aviso-de-lentidao]" do registro da própria função, e a chamada
 seguinte começa por ela: a leitura ou o envio que falha não anota nada, e o toque seguinte manda. A publicação, que chama a função fora de hora, não repete o e-mail.
 Saída: o e-mail, em português, com quantas páginas, quais e a pior. Se a leitura ou o envio falhar, a mesma linha diz o motivo, e as cópias continuam acordadas.
+
+O código da senha esquecida que o serviço de e-mail recusou sai pelo mesmo caminho (27/12/2026). A tela não pode dizer que falhou, porque isso diria quem tem cadastro, e só este
+aviso conta à equipe. Ele lê as linhas "[envio-de-email] nao saiu" (contato/envio_de_email.py), com o silêncio dele: a lentidão não cala a recusa, nem a recusa a lentidão.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from contato.envio_de_email import NAO_SAIU
 from contato.porta_do_cpf import para_o_log
 
 # O Ramon não aceita mais de 3 segundos de espera. A pessoa espera o tempo da função mais o caminho até ela: em 574 pedidos de 27/12/2026 o caminho levou 0,16 s
@@ -52,6 +56,7 @@ TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compr
 TELAS |= {"/esqueci-a-senha": "Esqueci a senha", "/esqueci-a-senha/codigo": "Crie a senha nova"}      # contato/tela_da_senha_esquecida.py
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"
+ASSUNTO_RECUSA = "Sistema de compras de Contagem sem mandar e-mail de senha esquecida"
 BRASILIA = timezone(timedelta(hours=-3))
 
 
@@ -107,6 +112,19 @@ def email(linhas: list[str], inicio: float, fim: float) -> tuple[str, str]:
     return ASSUNTO_LENTO if lentas else ASSUNTO_CHEIO, "\n\n".join(partes)
 
 
+def email_da_recusa(linhas: list[str], inicio: float, fim: float) -> tuple[str, str]:
+    """O assunto e o texto de quando o serviço de e-mail recusou o código da senha esquecida."""
+    de, ate = (datetime.fromtimestamp(t, BRASILIA) for t in (inicio, fim))
+    motivos = collections.Counter(x[x.index(NAO_SAIU) + len(NAO_SAIU):].strip() for x in linhas).most_common()
+    quantos = "1 e-mail" if len(linhas) == 1 else f"{len(linhas)} e-mails"
+    return ASSUNTO_RECUSA, "\n\n".join([
+        f"O serviço de e-mail da AWS recusou {quantos} com o código da senha esquecida entre {de:%H:%M} e {ate:%H:%M} de {de:%d/%m/%Y}. "
+        f"O motivo que ele deu: {', '.join(f'{motivo} ({n})' for motivo, n in motivos)}.",
+        "Quem pediu está sem o código e não sabe que o envio falhou. A página é igual para todo mundo, para ninguém descobrir por ela quem tem cadastro, e manda procurar quem cuida dos acessos.",
+        "O Registro de acesso diz quem foi. O conserto é no serviço de e-mail da AWS, que se chama SES.",
+        "Se continuar assim, este e-mail não se repete. Ele volta a sair quando acontecer de novo depois de 30 minutos sem recusa."])
+
+
 def _crise(linhas: list[str]) -> bool:
     return any(ESPERA in x for x in linhas) or sum(MARCA in x for x in linhas) >= MUITAS
 
@@ -127,17 +145,29 @@ def conferir(agora: Callable[[], float] = time.time, ler: Callable[[Sequence[str
     try:
         antes = _de_antes(ler((MEU_REGISTRO,), (MINHA,), hora - MEMORIA_S, hora))
         inicio = max(antes.get("lido_ate", fim - JANELA_S), fim - QUIETO_S)
-        novas = sorted(ler(REGISTROS, (MARCA, ESPERA), inicio, fim)) if inicio < fim else []
+        lidas = sorted(ler(REGISTROS, (MARCA, ESPERA, NAO_SAIU), inicio, fim)) if inicio < fim else []
+        recusas, novas = [x for x in lidas if NAO_SAIU in x[1]], [x for x in lidas if NAO_SAIU not in x[1]]
         linhas, cala, cala_a_crise = [x for _, x in novas], antes.get("cala_ate", 0.0), antes.get("cala_a_crise_ate", 0.0)
         crise = _crise(linhas)
         mandou = bool(novas) and (novas[0][0] >= cala or crise and novas[0][0] >= cala_a_crise)
+        cala_a_recusa = antes.get("cala_a_recusa_ate", 0.0)
+        mandou_a_recusa = bool(recusas) and recusas[0][0] >= cala_a_recusa
+        # um e-mail só por toque, com os dois assuntos quando os dois acontecem: o envio que falha pela metade repetiria o que já saiu
+        falas = []
+        if mandou_a_recusa:
+            falas.append(email_da_recusa([x for _, x in recusas], inicio, fim))
         if mandou:
-            mandar(*email(linhas, inicio, fim))
+            falas.append(email(linhas, inicio, fim))
+        if falas:
+            mandar(falas[0][0], "\n\n".join(corpo for _, corpo in falas))
         if novas:                    # só depois do envio: o que falhou não cala ninguém
             cala = novas[-1][0] + QUIETO_S
             cala_a_crise = cala if crise else cala_a_crise
+        if recusas:
+            cala_a_recusa = recusas[-1][0] + QUIETO_S
         resultado: dict[str, Any] = {"lentas": sum(MARCA in x for x in linhas), "esperas": sum(ESPERA in x for x in linhas), "mandou": mandou,
-                                     "lido_ate": max(inicio, fim), "cala_ate": cala, "cala_a_crise_ate": cala_a_crise}
+                                     "lido_ate": max(inicio, fim), "cala_ate": cala, "cala_a_crise_ate": cala_a_crise,
+                                     "recusas": len(recusas), "mandou_a_recusa": mandou_a_recusa, "cala_a_recusa_ate": cala_a_recusa}
     except Exception as erro:  # noqa: BLE001 - a falha vai ao registro, e o próximo toque lê desde onde este parou
         resultado = {"erro": para_o_log(f"{type(erro).__name__}: {erro}")[:200]}
     print(f"{MINHA} {json.dumps(resultado, ensure_ascii=False)}", flush=True)

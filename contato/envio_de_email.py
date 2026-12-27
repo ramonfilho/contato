@@ -10,6 +10,7 @@ import sys
 
 VARIAVEL_DO_REMETENTE = "CONTATO_TELA_REMETENTE"
 NOME = "Sistema de compras"
+NAO_SAIU = "[envio-de-email] nao saiu:"      # a linha do registro que vira e-mail para a equipe (contato/aviso_de_lentidao.py)
 
 
 class EmailNaoSaiu(RuntimeError):
@@ -37,5 +38,5 @@ def enviar(para: str, assunto: str, texto: str, caminho=None) -> str:
         return (caminho or pela_aws)(os.environ[VARIAVEL_DO_REMETENTE].strip(), para, assunto, texto)
     except Exception as erro:  # noqa: BLE001 - qualquer falha do serviço é a mesma coisa para quem espera o código
         tipo = str((getattr(erro, "response", None) or {}).get("Error", {}).get("Code") or type(erro).__name__)
-        print(f"[envio-de-email] nao saiu: {tipo[:60]}", file=sys.stderr, flush=True)
+        print(f"{NAO_SAIU} {tipo[:60]}", file=sys.stderr, flush=True)
         raise EmailNaoSaiu(tipo) from None

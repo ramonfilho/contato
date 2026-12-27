@@ -239,9 +239,6 @@ class Fonte:
         """Quem esqueceu a senha pede o código. O banco diz a quem mandar, e a tela nunca mostra se havia alguém."""
         return self._chamar("senha.pedir", {"email": email, "endereco": endereco, "assinatura": assinatura})
 
-    def codigo_nao_saiu(self, email: str, assinatura: str) -> None:
-        self._chamar("senha.nao_saiu", {"email": email, "assinatura": assinatura})
-
     def trocar_com_codigo(self, email: str, assinatura: str, nova: str) -> dict:
         return self._chamar("senha.trocar", {"email": email, "assinatura": assinatura, "nova": nova})
 

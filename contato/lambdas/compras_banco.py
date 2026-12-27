@@ -284,7 +284,7 @@ OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "d
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
-OPERACOES += ("senha.pedir", "senha.nao_saiu", "senha.trocar")   # quem esqueceu a senha: o pedido do código, o e-mail que não saiu e a troca (contato/senha_esquecida.py, migração 0068)
+OPERACOES += ("senha.pedir", "senha.trocar")   # quem esqueceu a senha: o pedido do código e a troca (contato/senha_esquecida.py, migração 0068)
 OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
@@ -854,7 +854,7 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
         return {"recusado": str(erro)}
 
 
-CAMPOS_DA_SENHA = {"senha.pedir": {"email", "endereco", "assinatura"}, "senha.nao_saiu": {"email", "assinatura"}, "senha.trocar": {"email", "assinatura", "nova"}}
+CAMPOS_DA_SENHA = {"senha.pedir": {"email", "endereco", "assinatura"}, "senha.trocar": {"email", "assinatura", "nova"}}
 
 
 def senha_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:

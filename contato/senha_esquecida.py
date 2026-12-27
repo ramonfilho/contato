@@ -5,7 +5,7 @@ Entra: o e-mail digitado, o endereço de rede e a assinatura do código, que a t
 confere a assinatura e troca a senha. Sai: para quem mandar o e-mail, ou se a senha mudou.
 Quem usa: contato/tela_da_senha_esquecida.py, pela função do banco (operações senha.*). Como se prova: tests/test_senha_esquecida.py.
 
-O e-mail que não é de ninguém passa pelas mesmas contas e grava a mesma linha. A conta apagada e a bloqueada por quem administra são tratadas assim também. A conta da Bring, que
+O e-mail que não é de ninguém passa pelas mesmas contas e grava a mesma linha. O que o serviço de e-mail recusou também: a conta diferente diria quem tem cadastro. A conta apagada e a bloqueada por quem administra são tratadas assim também. A conta da Bring, que
 ninguém mais pode trocar, troca a própria senha por aqui, como todas."""
 from __future__ import annotations
 
@@ -41,8 +41,7 @@ def _resumo(tipo: str, texto: str) -> str:
 
 def _passou(con: db.Conexao, coluna: str, valor: str, limites: tuple[tuple[int, int], ...], agora: dt.datetime) -> bool:
     contas = " OR ".join(f"count(*) FILTER (WHERE pedido_em > %(agora)s::timestamptz - INTERVAL '{minutos} minutes') >= {quantos}" for minutos, quantos in limites)
-    so_os_que_sairam = " AND saiu" if coluna == "pessoa" else ""      # o e-mail que não saiu não gasta a vez da pessoa
-    return con.execute(f"SELECT {contas} AS passou FROM codigo_da_senha WHERE {coluna} = %(valor)s{so_os_que_sairam}", {"agora": agora, "valor": valor}).fetchone()["passou"]
+    return con.execute(f"SELECT {contas} AS passou FROM codigo_da_senha WHERE {coluna} = %(valor)s", {"agora": agora, "valor": valor}).fetchone()["passou"]
 
 
 def pedir(con: db.Conexao, *, email: str, endereco: str | None, assinatura: str, agora: dt.datetime | None = None) -> dict[str, Any]:
@@ -59,7 +58,7 @@ def pedir(con: db.Conexao, *, email: str, endereco: str | None, assinatura: str,
         con.execute("SELECT set_config('app.prefeitura_id', %s, true)", (str(onde),))
         prefeitura = con.execute("SELECT nome FROM prefeitura WHERE id = %s", (onde,)).fetchone()
         conta = {"conta": dela["id"]} if dela else {}
-        ultimo = con.execute("SELECT 1 FROM codigo_da_senha WHERE pessoa = %s AND saiu AND usado_em IS NULL AND erros < %s AND pedido_em > %s",
+        ultimo = con.execute("SELECT 1 FROM codigo_da_senha WHERE pessoa = %s AND usado_em IS NULL AND erros < %s AND pedido_em > %s",
                              (pessoa, ERROS_POR_CODIGO, agora - dt.timedelta(seconds=SEGUNDOS_ENTRE_PEDIDOS))).fetchone()
         muitos = _passou(con, "pessoa", pessoa, LIMITE_DA_PESSOA, agora), _passou(con, "endereco", lugar or "", LIMITE_DO_ENDERECO, agora)
         if ultimo or any(muitos):
@@ -67,13 +66,6 @@ def pedir(con: db.Conexao, *, email: str, endereco: str | None, assinatura: str,
         con.execute("INSERT INTO codigo_da_senha (pessoa, endereco, usuario_id, assinatura, pedido_em, vence_em) VALUES (%s, %s, %s, %s, %s, %s)",
                     (pessoa, lugar, dela["id"] if dela else None, assinatura, agora, agora + dt.timedelta(minutes=VALE_MINUTOS)))
     return {"resultado": "mandar", "para": {"nome": dela["nome"], "email": dela["email"], "prefeitura": prefeitura["nome"] if prefeitura else "prefeitura"} if dela else None, **conta}
-
-
-def nao_saiu(con: db.Conexao, *, email: str, assinatura: str) -> dict[str, bool]:
-    """O serviço de e-mail recusou: o código não vale, e a pessoa pode pedir outro na mesma hora."""
-    with db.escrever(con):
-        con.execute("UPDATE codigo_da_senha SET saiu = FALSE WHERE pessoa = %s AND assinatura = %s", (_resumo("pessoa", _chave(email)), assinatura))
-    return {"anotou": True}
 
 
 def trocar(con: db.Conexao, *, email: str, assinatura: str, nova: str, agora: dt.datetime | None = None) -> dict[str, Any]:
@@ -84,7 +76,7 @@ def trocar(con: db.Conexao, *, email: str, assinatura: str, nova: str, agora: dt
     if not isinstance(nova, str) or len(nova) < acesso.TAMANHO_MINIMO_DA_SENHA:
         raise acesso.CadastroInvalido(f"a senha precisa ter pelo menos {acesso.TAMANHO_MINIMO_DA_SENHA} caracteres")
     with db.escrever(con):
-        linha = con.execute("SELECT id, usuario_id, assinatura, pedido_em, erros, saiu AND usado_em IS NULL AND vence_em > %s AS vale FROM codigo_da_senha WHERE pessoa = %s "
+        linha = con.execute("SELECT id, usuario_id, assinatura, pedido_em, erros, usado_em IS NULL AND vence_em > %s AS vale FROM codigo_da_senha WHERE pessoa = %s "
                             "ORDER BY id DESC LIMIT 1 FOR UPDATE", (agora, _resumo("pessoa", chave))).fetchone()
         conta = {"conta": linha["usuario_id"]} if linha and linha["usuario_id"] else {}
         if linha is None or not linha["vale"]:
