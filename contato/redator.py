@@ -268,8 +268,8 @@ def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], lista: Sequence[Mapping[
     for p in bloco:
         linhas += ["", f"PARTE {p.ordem}: {p.titulo}", orientacoes(tipo).get(p.chave, "Escreva o que esta parte pede pelo título, para este objeto.")]
         if campo := (campos or {}).get(p.chave):
-            linhas += [f"Campo desta parte, uma vez só: [FALTA: {campo}]" + (", dizendo nele os números que faltam nela. Se os fatos já mostram de onde sai cada quantidade, não abra o campo."
-                                                                             if p.chave == "quantidades" else "")]
+            linhas += ["Campo desta parte, uma vez só. Ele diz os números que a pessoa tem de trazer, como neste exemplo de outra compra: [FALTA: a conta das quantidades, com o número de alunos de cada escola e o "
+                       "consumo de cada aluno por mês]. Se os fatos já mostram de onde sai cada quantidade, não abra o campo." if p.chave == "quantidades" else f"Campo desta parte, uma vez só: [FALTA: {campo}]"]
         pede = [f"- {e['exigencia']} ({conferencia.fonte_da_lei(e)})" for e in lista
                 if any(re.search(padrao, e["chave"]) and p.chave == secoes[0] for padrao, secoes, _ in conferencia._REGRAS)]
         if pede:
@@ -547,6 +547,9 @@ class Redacao:
                     l[n], mais = conferencia.limpar(c, self.fatos, self.so_dela)
                     trocados += mais
         parte.avisos += [{"trecho": p.trecho[:300], "porque": f"O sistema tirou: {p.porque}."} for p in trocados]
+        campo = self.campos.get(parte.chave) if parte.chave != "quantidades" else None        # a conta das quantidades é o modelo que diz se falta
+        if campo and not FALTA.search(parte.texto):           # o dado que falta não some do documento quando o modelo esquece o campo dele
+            parte.texto += f"\n\nFalta informar: [FALTA: {campo}]."
 
     def _avisar_da_praxe(self, parte: Parte) -> None:
         """O valor que ninguém informou já está no texto, e aqui ganha ao lado o aviso de onde ele veio."""

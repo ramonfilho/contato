@@ -125,6 +125,9 @@ def test_a_frase_com_campo_que_nao_existe_sai_e_a_sugestao_com_fonte_fica():
     p.texto = "A entrega é única. O peso é de [FALTA: o peso de cada saco]. A troca sai em [FALTA: o prazo da troca. Sugestão: 5 dias úteis]."
     r._limpar(p)
     assert p.texto == "A entrega é única. A troca sai em 5 dias úteis."
+    r.campos = {p.chave: "o endereço da entrega"}
+    r._limpar(p)
+    assert p.texto.endswith("Falta informar: [FALTA: o endereço da entrega].")
 
 
 def test_a_equipe_de_planejamento_e_o_sigilo_estao_no_estudo():
