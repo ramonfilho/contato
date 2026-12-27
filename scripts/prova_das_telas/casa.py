@@ -21,6 +21,7 @@ from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from contato.preparo_dos_precos import frase_sem_comparacao
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -76,7 +77,27 @@ def _semear(con: db.Conexao) -> dict[str, int]:
         achado = fonte.encaixar([texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
-    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    return {"nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+
+
+def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
+    """A compra dos 16 itens do material esportivo com os preços inventados, mais um serviço feito para um contrato só, que vai ao pedido às empresas."""
+    from tests import test_compra_em_andamento as caminho
+    from tests.test_pesquisa_de_precos import carregar
+    from tests.test_precos_no_navegador import ITENS, precos_de_exemplo
+    carregar(con, *precos_de_exemplo())
+    quem = {n: con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@prova.invalid",)).fetchone()["id"] for n in ("saude", "central")}
+    servico = "Manutenção preventiva dos elevadores do hospital, com as peças"
+    itens = [{"tipo": None, "codigo": None, "quantidade": str(q), "texto": t, "unidade": "unidade"} for t, q in (*((nome, n) for nome, n, _ in ITENS), (servico, 12))]
+    compra = fonte.abrir_pedido(quem["saude"], "saude", itens, "provaprecos")["id"]
+    guardado, caminho.certo = caminho.certo, lambda op, **campos: fonte._chamar(op, campos)
+    try:
+        caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    finally:
+        caminho.certo = guardado
+    do_servico = next(i["item_id"] for i in fonte.precos(quem["saude"], compra)["itens"] if i["texto"] == servico)
+    fonte._chamar("precos.guardar", {"usuario_id": quem["saude"], "processo_id": compra, "item_id": do_servico, "sem_comparacao": frase_sem_comparacao("O número de elevadores e de peças")})
+    return compra
 
 
 class Casa:

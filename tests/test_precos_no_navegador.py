@@ -16,7 +16,7 @@ import zipfile
 
 import pytest
 
-from contato import acesso_do_piloto, db, pesquisa_de_precos
+from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos
 from contato.lambdas import compras_banco
 from tests import test_compra_em_andamento as caminho
 from tests.site_da_compra_apoio import CHAVE, Site
@@ -36,19 +36,19 @@ SEM_PRECO = "Xilofortex"       # nome inventado, que não existe nem na base int
 PROPOSTA = b"%PDF-1.4\r\nproposta da empresa\r\n%%EOF\r\n"
 
 
+def precos_de_exemplo() -> list:
+    """Quatro preços de cada item, e só dois da trave, que assim pede a justificativa. A prova das telas (scripts/prova_das_telas/casa.py) usa os mesmos."""
+    todos = [(nome, valor * vezes) for nome, _, valor in ITENS for vezes in (0.92, 1.0, 1.05, 1.1)[: 2 if nome.startswith("Trave") else 4]]
+    return [preco(n, round(valor, 2), descricao=nome.upper(), dias=20 + n) for n, (nome, valor) in enumerate(todos, 1)]
+
+
 @pytest.fixture
 def site(novo_banco_url, monkeypatch):
     url = os.environ.get("CONTATO_BANCO_DOS_PRECOS") or novo_banco_url()
     con = db.conectar("compras", url, pasta_migracoes=compras_banco.PASTA)
     if not os.environ.get("CONTATO_BANCO_DOS_PRECOS"):
         db.migrar(con, compras_banco.PASTA)
-        n = 0
-        precos = []
-        for nome, _, valor in ITENS:
-            for vezes in (0.92, 1.0, 1.05, 1.1)[: 2 if nome.startswith("Trave") else 4]:
-                n += 1
-                precos.append(preco(n, round(valor * vezes, 2), descricao=nome.upper(), dias=20 + n))
-        carregar(con, *precos)
+        carregar(con, *precos_de_exemplo())
     if not con.execute("SELECT 1 FROM usuario LIMIT 1").fetchone():
         acesso_do_piloto.semear_cadastro(con, acesso_do_piloto.carregar_cadastro())
         semear_catalogo(con)
@@ -83,7 +83,7 @@ def _total(p) -> str:
     return re.search(r"R\$ [\d.]+,\d\d", p.pg.locator(".valor-da-compra").inner_text())[0]
 
 
-@pytest.mark.parametrize("largura", [1280, 1800])
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
 def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(navegador, site, largura):  # noqa: F811
     compra, defeitos = _na_etapa_dos_precos(site), []
     dela, central = Pessoa(navegador, site, "saude", largura, defeitos), Pessoa(navegador, site, "central", largura, defeitos)
@@ -95,7 +95,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     dela.confere("lista dos preços")
     linhas = pg.locator("details.item-preco")
     assert linhas.count() == 17 and pg.get_by_role("button", name="Enviar ao setor de compras").is_disabled()
-    fora_do_lugar = pg.evaluate("""() => { const x = e => e.getBoundingClientRect(), topo = [...document.querySelectorAll('.cabeca-precos span')].map(x), ruins = [];
+    fora_do_lugar = [] if largura < 1000 else pg.evaluate("""() => { const x = e => e.getBoundingClientRect(), topo = [...document.querySelectorAll('.cabeca-precos span')].map(x), ruins = [];
         for (const s of document.querySelectorAll('.item-preco > summary')) {
             if (x(s.querySelector('.seta')).right > x(s.querySelector('.nome')).left) ruins.push('seta em cima do nome');
             [...s.querySelectorAll('.nome, .celula')].forEach((c, n) => { if (Math.abs(x(c).left - topo[n].left) > 2 || Math.abs(x(c).right - topo[n].right) > 2) ruins.push('coluna ' + n); });
@@ -115,7 +115,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
         assert re.search(r"\d{2}/\d{2}/\d{4}", item.locator(".tabela-dos-precos tbody tr").first.inner_text()), nome
     dela.confere("todos os itens abertos")
     espremidas = pg.eval_on_selector_all("details[open] .tabela-dos-precos th", "l => [...new Set(l.filter(t => t.offsetWidth && t.offsetWidth < 84).map(t => t.textContent + ' com ' + t.offsetWidth))]")
-    assert espremidas == [] and pg.locator(".cabeca-precos span").first.bounding_box()["width"] > 200
+    assert espremidas == [] and (largura < 1000 or pg.locator(".cabeca-precos span").first.bounding_box()["width"] > 200)
     # tira um preço com o motivo, e põe de volta
     bola, antes = _dentro(dela, ITENS[0][0]), _total(dela)
     bola.get_by_text("Tirar da conta").first.click()
@@ -160,7 +160,7 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
     forma.get_by_role("button", name="Anotar a resposta").click()
     sem.get_by_text("Anexe a proposta da empresa.").first.wait_for()
-    for nome, dados, dito in (("proposta.docx", b"PK", "Escolha um PDF ou uma foto em PNG ou JPG."), ("grande.pdf", b"0" * 4_000_001, "O arquivo passa de 4 MB. Escolha um menor."), ("proposta.pdf", PROPOSTA, "proposta.pdf (1 KB)")):
+    for nome, dados, dito in (("proposta.docx", b"PK", "Escolha um PDF ou uma foto em PNG ou JPG."), ("grande.pdf", b"0" * 4_000_001, "O arquivo tem 4,1 MB, e o limite é de 4 MB. Escolha um menor."), ("proposta.pdf", PROPOSTA, "proposta.pdf (1 KB)")):
         with pg.expect_file_chooser() as escolha:
             forma.get_by_text("Escolher o arquivo").click()
         escolha.value.set_files({"name": nome, "mimeType": "application/octet-stream", "buffer": dados})
@@ -205,3 +205,64 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
     dela.espera("A pesquisa de preços está fechada.").confere("fechada").volta_para("Voltar para Compras", "/compras$")
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+
+
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
+def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(navegador, site, largura, monkeypatch):  # noqa: F811
+    """O preparo com o modelo falso: duas chamadas caem e a página chama de novo sozinha. Depois o serviço mostra a frase, o prazo muda no texto e a resposta entra com o arquivo."""
+    monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz_dos_precos, "do_item", lambda pedido, chave, chamada=None: {
+        "so_deste_contrato": "Manutenção" in pedido["texto"], "depende_de": "O número de elevadores", "nomes": [], "custo_usd": 0.0})
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
+        "respostas": [{"id": c["id"], "veredito": "outro" if "GUIZO" in c["descricao"] else "mesmo", "cabem": None, "porque": "bola com guizo, para cegos" if "GUIZO" in c["descricao"] else ""}
+                      for c in compras], "custo_usd": 0.0})
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    itens = [{"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in (("Bola de futsal oficial", "16"), ("Manutenção dos elevadores", "12"))]
+    compra, defeitos = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], []
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    dela = Pessoa(navegador, site, "saude", largura, defeitos)
+    pg, quedas = dela.pg, []
+
+    def cai(rota):
+        quedas.append(rota.request.url)
+        rota.fulfill(status=503, body="") if len(quedas) < 3 else rota.continue_()
+    pg.route(re.compile(r"/precos\?.*prepara=1"), cai)
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    pg.get_by_text("A pesquisa está demorando mais do que o comum. A página abre sozinha quando ela terminar.").wait_for()
+    assert not re.search("de novo|outra vez|novamente", pg.locator("main").inner_text())
+    pg.locator("details.item-preco").first.wait_for(timeout=20_000)                  # ninguém clicou em nada
+    assert len(quedas) == 3 and pg.locator("details.item-preco").count() == 2
+    defeitos[:] = [d for d in defeitos if "status of 503" not in d]                   # as duas quedas são deste teste
+    bola, servico = _dentro(dela, "Bola de futsal oficial"), _dentro(dela, "Manutenção dos elevadores")
+    if not _aberto(bola):
+        bola.locator("summary").first.click()
+    bola.locator(".mais-precos > summary", has_text="de fora da conta").click()
+    bola.get_by_text("É outro item: bola com guizo, para cegos.").first.wait_for()
+    assert _aberto(servico) and "Este serviço é feito para um contrato só" in servico.inner_text() and servico.locator("textarea.texto-do-pedido").is_visible()
+    dela.confere("o serviço de um contrato só")
+    # o último dia da resposta muda dentro do texto
+    prazo, texto = servico.locator("[data-prazo-do-pedido]"), servico.locator("textarea.texto-do-pedido")
+    antes = prazo.input_value()
+    assert f"até {antes}." in texto.input_value()
+    prazo.fill("")
+    prazo.press_sequentially("29012027")
+    servico.get_by_role("button", name="Copiar o pedido").click()
+    assert prazo.input_value() == "29/01/2027" and "até 29/01/2027." in texto.input_value() and antes not in texto.input_value()
+    # a resposta com o arquivo no limite, pelo mesmo botão
+    forma = servico.locator("form[enctype]")
+    forma.locator("input[name=empresa]").fill("Elevadores Contagem Ltda")
+    forma.locator("input[name=valor]").fill("1.480,00")
+    forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
+    forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA + b"0" * (4_000_000 - len(PROPOSTA))})
+    forma.locator("[data-nome]", has_text="proposta.pdf (4,0 MB)").wait_for()
+    forma.get_by_role("button", name="Anotar a resposta").click()
+    pg.wait_for_url(re.compile("feito=cotou"))
+    servico = _dentro(dela, "Manutenção dos elevadores")
+    servico.get_by_text("1 resposta de empresa").wait_for()
+    baixa = dela.ctx.request.get(servico.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
+    assert len(baixa.body()) == 4_000_000 and "R$ 1.480,00" in servico.inner_text()
+    dela.confere("a resposta do serviço")
+    assert not defeitos, "\n".join(dict.fromkeys(defeitos))
+    if fotos := os.environ.get("CONTATO_FOTOS_DOS_PRECOS"):
+        pg.screenshot(path=f"{fotos}/servico_{largura}.png", full_page=True)

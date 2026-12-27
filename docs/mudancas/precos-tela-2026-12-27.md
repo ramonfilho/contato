@@ -8,3 +8,8 @@
   quem não respondeu. A migração é a 0061. A 0059 é da vez do redator e a 0060 é da segurança, e os testes completam as duas até elas chegarem.
 - A pesquisa sai em planilha e em tabela para colar no processo (`contato/tabela_dos_precos.py`), com os oito conteúdos do art. 3º do decreto.
 - O roteador da tela lê envio com arquivo de até 4 MB, só em `/precos`.
+- Os preços começam a ser procurados quando o pedido vira compra, sem ninguém esperar, e a página deles continua o preparo (`contato/preparo_dos_precos.py`). A chamada que
+  cai é feita de novo pelo `compra.js`, e nenhuma frase pede à pessoa para tentar outra vez.
+- O serviço feito para um contrato só mostra a frase no lugar da lista de preços e abre direto no pedido às empresas.
+- O decreto 826/2023 não diz quantos dias a empresa tem para responder (art. 5º, § 2º, I): o pedido vem com 5 dias úteis, e a pessoa troca o dia num campo. O arquivo da
+  proposta é obrigatório, porque o decreto pede proposta formal (art. 5º, § 2º, II) e os documentos que dão suporte ao valor (art. 3º, VII).
