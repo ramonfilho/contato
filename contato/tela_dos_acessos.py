@@ -16,7 +16,8 @@ from contato import tela_visual as visual
 ROTA = "/acessos"
 _e = visual._e
 MUDOU_NA_CONTA = {"criado": "Criou a conta de {}", "senha": "Trocou a senha de {}", "bloquear": "Bloqueou o acesso de {}", "desbloquear": "Desbloqueou o acesso de {}",
-                  "dar": "Deixou {} criar acessos", "tirar": "Tirou de {} o poder de criar acessos", "aprova": "Mudou o que {} aprova", "apagar": "Apagou a conta de {}"}
+                  "dar": "Deixou {} criar acessos", "tirar": "Tirou de {} o poder de criar acessos", "aprova": "Mudou o que {} aprova", "apagar": "Apagou a conta de {}",
+                  "tirou": "Tirou dos documentos o nome que tinha ficado de {}", "deixou": "Deixou nos documentos o nome que tinha ficado de {}"}
 PORQUES = {"senha-ou-email-errado": "senha ou e-mail errado", "senha-errada-cinco-vezes": "bloqueio de 15 minutos depois de cinco senhas erradas",
            "senha-atual-errada": "errou a senha atual", "senha-fora-da-regra": "a senha nova não servia",
            "acesso-bloqueado": "o acesso está bloqueado", "acesso-fechado": "o acesso foi bloqueado ou a senha foi trocada"}

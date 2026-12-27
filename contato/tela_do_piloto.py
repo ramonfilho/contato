@@ -324,6 +324,9 @@ class Fonte:
     def apagar_conta(self, usuario_id: int, alvo_id: int) -> dict:
         return self._chamar("acesso.apagar_conta", {"usuario_id": usuario_id, "alvo_id": alvo_id})
 
+    def nomes_que_ficaram(self, usuario_id: int, decisao: dict | None = None) -> dict:
+        return self._chamar("acesso.decidir_o_que_ficou" if decisao else "acesso.nomes_que_ficaram", {"usuario_id": usuario_id, **(decisao or {})})
+
     def teste(self, usuario_id: int, o_que: str, dados: dict | None = None) -> dict:
         return self._chamar(f"teste.{o_que}", {"usuario_id": usuario_id, **(dados or {})})
 
@@ -928,14 +931,28 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         if lista.get("listou") is False:            # o poder foi tirado agora há pouco, e a cascata guardada ainda não sabe
             fonte.esquecer_cascata(usuario_id)
             return nao_ha()
-        return _resposta(codigo, usuarios_na_tela.pagina(base=base, cascata=cascata, usuarios=lista.get("usuarios", []), token=cascata["token"], **mais))
+        return _resposta(codigo, usuarios_na_tela.pagina(base=base, cascata=cascata, usuarios=lista.get("usuarios", []), ficaram=lista.get("nomes_que_ficaram", 0), token=cascata["token"], **mais))
+
+    def dos_nomes(codigo: int = 200, **mais: Any) -> dict:
+        lidos = fonte.nomes_que_ficaram(usuario_id)
+        return _resposta(codigo, usuarios_na_tela.pagina_dos_nomes(base=base, cascata=cascata, nomes=lidos["nomes"], token=cascata["token"], **mais)) if lidos.get("listou") else nao_ha()
 
     if metodo == "GET":
         consulta = _consulta(evento)
+        if consulta.get("conferir") == "1":
+            return dos_nomes(feito=consulta.get("feito", "")) if central else nao_ha()
         return pagina(feito=consulta.get("feito", ""), quem=_inteiro(consulta.get("quem", ""), 0, 0, 10 ** 9))
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
+    if campos.get("acao") == "nome" and central:
+        alvo, quantos = campos.get("alvo", ""), campos.get("quantos", "")
+        if campos.get("decisao") not in ("tirar", "deixar") or not re.fullmatch(r"[1-9]\d{0,8}", alvo) or not re.fullmatch(r"\d{1,6}", quantos):
+            return dos_nomes(400, erro=usuarios_na_tela.NADA_MUDOU)
+        feito = "tirou" if campos["decisao"] == "tirar" else "deixou"
+        if fonte.nomes_que_ficaram(usuario_id, {"conta_id": int(alvo), "quantos": int(quantos), "sai": feito == "tirou"}).get("mudou") is not True:
+            return dos_nomes(409, erro=usuarios_na_tela.TRECHOS_MUDARAM)
+        return {**_redireciona(base, f"/usuarios?conferir=1&feito={feito}"), "registro": {"detalhe": f"{feito}-{int(alvo)}"}}
     aprova = [tipo for campo, tipo, _ in usuarios_na_tela.APROVA if campos.get(campo)]
     if campos.get("acao") == "mudar":
         muda, alvo = campos.get("muda", ""), campos.get("alvo", "")

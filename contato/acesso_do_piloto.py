@@ -270,7 +270,7 @@ def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]
 def apagar_conta(con: db.Conexao, quem_id: int, alvo_id: int) -> dict[str, Any]:
     """Apaga de verdade a conta de um usuário: o nome, o e-mail, a senha e o que mais disser quem ele é saem do banco, e no lugar do nome ficam o cargo e a secretaria.
     A linha fica, porque o histórico das compras aponta para ela. O alcance é o mesmo de mudar_usuario: a conta do setor de compras e a de fora do alcance levam
-    AcessoNegado. Não há volta. `nos_textos` falso quer dizer que o nome pode ter ficado escrito em algum documento (nome de uma palavra só, ou igual ao de outra conta)."""
+    AcessoNegado. Não há volta. `nos_textos` falso quer dizer que o nome ficou escrito em algum documento (nome de uma palavra só, ou que aparece no de outra conta), e espera em nomes_que_ficaram."""
     quem = quem_cuida(con, quem_id)
     if isinstance(alvo_id, bool) or not isinstance(alvo_id, int):
         raise CadastroInvalido("o usuario que sai tem de vir pelo numero")
@@ -282,6 +282,34 @@ def apagar_conta(con: db.Conexao, quem_id: int, alvo_id: int) -> dict[str, Any]:
             raise AcessoNegado("usuario fora do alcance de quem pede")
         a.execute("RESET ROLE")          # o alcance já foi conferido pela regra do banco, e quem apaga é a função do dono (migração 0060)
         return a.execute("SELECT apagar_conta(%s, %s) AS r", (alvo_id, db.agora_iso())).fetchone()["r"]
+
+
+def _quem_ve_tudo(con: db.Conexao, quem_id: int) -> Usuario:
+    quem = quem_cuida(con, quem_id)
+    if quem.papel != "central":      # os trechos são de compras de todas as secretarias
+        raise AcessoNegado("so o setor de compras confere os nomes que ficaram")
+    return quem
+
+
+def quantos_nomes_ficaram(con: db.Conexao, quem_id: int) -> int:
+    """Quantos nomes de contas apagadas esperam alguém do setor de compras. Para os outros perfis, zero."""
+    quem = quem_cuida(con, quem_id)
+    return con.execute("SELECT count(*) AS n FROM usuario WHERE prefeitura_id = %s AND nome_que_ficou IS NOT NULL", (quem.prefeitura_id,)).fetchone()["n"] if quem.papel == "central" else 0
+
+
+def nomes_que_ficaram(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
+    """Os nomes de contas apagadas que continuam escritos nas compras, cada um com todos os trechos em que aparece (migração 0060)."""
+    nomes: dict[int, dict[str, Any]] = {}
+    for l in con.execute("SELECT conta, nome, compra, trecho FROM nomes_que_ficaram(%s)", (_quem_ve_tudo(con, quem_id).prefeitura_id,)).fetchall():
+        nomes.setdefault(l["conta"], {"conta": l["conta"], "nome": l["nome"], "trechos": []})["trechos"].append({"compra": l["compra"], "trecho": l["trecho"]})
+    return list(nomes.values())
+
+
+def decidir_o_que_ficou(con: db.Conexao, quem_id: int, conta_id: int, *, quantos: int, sai: bool) -> bool:
+    """Tira o nome de todos os trechos que a pessoa viu, ou o deixa. Falso quando os trechos mudaram desde então, e aí nada é gravado."""
+    quem = _quem_ve_tudo(con, quem_id)
+    with db.escrever(con):
+        return con.execute("SELECT decidir_o_que_ficou(%s, %s, %s, %s) AS r", (quem.prefeitura_id, conta_id, quantos, sai)).fetchone()["r"]
 
 
 def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, papel: str, senha_clara: str,

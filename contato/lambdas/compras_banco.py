@@ -279,6 +279,7 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+OPERACOES += ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou")   # o nome de conta apagada que continua nos textos: a pessoa vê os trechos e decide
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
 OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
@@ -821,7 +822,7 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
 
 # operação: (campos obrigatórios, campos opcionais). As três primeiras são de quem é da Bring, e as duas últimas, da rotina diária (contato/lambdas/confere_agendados.py)
 CAMPOS_DO_TESTE = {"teste.estado": ({"usuario_id"}, set()), "teste.marcar": ({"usuario_id"}, {"terminou_em", "contratou_em"}), "teste.apagar": ({"usuario_id", "palavra"}, {"vistos", "tirar"}),
-                   "teste.do_dia": (set(), set()), "teste.avisado": ({"prefeitura_id", "terminou_em"}, set())}
+                   "teste.do_dia": (set(), set()), "teste.avisado": ({"prefeitura_id", "terminou_em", "codigo", "mensagem"}, set())}
 
 
 def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
@@ -832,7 +833,9 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     if op == "teste.do_dia":
         return {"sairam_do_registro": registro_de_acesso.limpar(con), "avisar": dados_do_teste.a_avisar(con)}
     if op == "teste.avisado":
-        return dados_do_teste.avisado(con, _inteiro(argumentos, "prefeitura_id", 1), _dia(argumentos, "terminou_em"))
+        if not all(isinstance(argumentos[c], str) and 8 <= len(argumentos[c].strip()) <= 200 for c in ("codigo", "mensagem")):
+            raise EventoInvalido("teste.avisado: o codigo do envio e o numero da mensagem sao textos de 8 a 200 letras")
+        return dados_do_teste.avisado(con, _inteiro(argumentos, "prefeitura_id", 1), _dia(argumentos, "terminou_em"), codigo=argumentos["codigo"], mensagem=argumentos["mensagem"])
     resto = {k: _dia(argumentos, k) if k.endswith("_em") else v for k, v in argumentos.items() if k != "usuario_id"}
     try:
         return getattr(dados_do_teste, op.partition(".")[2])(con, _inteiro(argumentos, "usuario_id", 1), **resto)
@@ -1072,7 +1075,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.usuarios recebe so usuario_id")
         try:
-            return {"listou": True, "usuarios": acesso_do_piloto.usuarios_da_prefeitura(con, argumentos["usuario_id"])}
+            return {"listou": True, "usuarios": acesso_do_piloto.usuarios_da_prefeitura(con, argumentos["usuario_id"]),
+                    "nomes_que_ficaram": acesso_do_piloto.quantos_nomes_ficaram(con, argumentos["usuario_id"])}
         except acesso_do_piloto.AcessoNegado:
             return {"listou": False, "motivo": "negado"}
     if op == "acesso.criar_usuario":
@@ -1106,6 +1110,17 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido(str(erro)) from None
     if op.startswith("teste."):
         return teste_executar(con, op, argumentos)
+    if op in ("acesso.nomes_que_ficaram", "acesso.decidir_o_que_ficou"):
+        decide = op == "acesso.decidir_o_que_ficou"
+        if set(argumentos) != {"usuario_id", *(("conta_id", "quantos", "sai") if decide else ())} or decide and not isinstance(argumentos["sai"], bool):
+            raise EventoInvalido(f"{op} recebe usuario_id" + (", conta_id, quantos e sai, que e verdadeiro ou falso" if decide else ""))
+        quem = _inteiro(argumentos, "usuario_id", 1)
+        try:
+            if not decide:
+                return {"listou": True, "nomes": acesso_do_piloto.nomes_que_ficaram(con, quem)}
+            return {"mudou": acesso_do_piloto.decidir_o_que_ficou(con, quem, _inteiro(argumentos, "conta_id", 1), quantos=_inteiro(argumentos, "quantos", 0), sai=argumentos["sai"])}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou" if decide else "listou": False, "motivo": "negado"}
     if op == "acesso.apagar_conta":
         if set(argumentos) != {"usuario_id", "alvo_id"}:
             raise EventoInvalido("acesso.apagar_conta recebe so usuario_id e alvo_id")

@@ -6,9 +6,9 @@ import re
 import psycopg
 import pytest
 
-from contato import dados_do_teste, tela_dos_dados_do_teste
+from contato import dados_do_teste, db, tela_dos_dados_do_teste
 from contato import tela_do_piloto as tela
-from contato.lambdas import compras_banco, confere_agendados
+from contato.lambdas import EventoInvalido, compras_banco, confere_agendados
 from tests.test_apagar_conta import NOME, _outra_conta, _tudo, compra, pessoa  # noqa: F401 - a compra com o nome da pessoa em todo lugar
 from tests.test_registro_de_acesso import _id, _pede, con  # noqa: F401 - a mesma prefeitura de teste
 
@@ -26,7 +26,7 @@ def _grava(con, acao, dias=0, **mais):  # noqa: F811
 
 
 def _rotina(con, emails):  # noqa: F811
-    return confere_agendados.do_dia_do_piloto("banco", lambda a, c: emails.append((a, c)), lambda f, e: {"ok": True, "resultado": compras_banco.executar(con, e.pop("op"), e)})
+    return confere_agendados.do_dia_do_piloto("banco", lambda a, c: emails.append((a, c)) or {"MessageId": f"mensagem-{len(emails)}"}, lambda f, e: {"ok": True, "resultado": compras_banco.executar(con, e.pop("op"), e)})
 
 
 def _aviso_saiu(con, ha_dias=7):  # noqa: F811
@@ -80,9 +80,8 @@ def test_sem_o_aviso_ou_antes_dos_sete_dias_dele_nada_sai_por_nenhum_caminho(bri
     r = _grava(bring, "apagar", palavra="APAGAR")                                                                      # o envio direto, sem a página ter oferecido
     assert r["statusCode"] == 400 and por_que in r["body"]
     assert por_que in compras_banco.executar(bring, "teste.apagar", {"usuario_id": central, "palavra": "APAGAR"})["recusado"]      # a operação do banco, sem a tela
-    bring.execute("UPDATE fim_do_teste SET confirmado_por = %s, confirmado_em = now()", (central,))
     with pytest.raises(psycopg.errors.RaiseException, match="falta o fim do teste, o aviso"):                          # a função, chamada direto no banco
-        bring.execute("SELECT apagar_dados_do_teste(%s, 'x')", (bring.execute("SELECT prefeitura_id FROM fim_do_teste").fetchone()["prefeitura_id"],))
+        bring.execute("SELECT apagar_dados_do_teste(%s, %s, 'x')", (bring.execute("SELECT prefeitura_id FROM fim_do_teste").fetchone()["prefeitura_id"], central))
     assert _tudo(bring) == antes and bring.execute("SELECT apagado_em FROM fim_do_teste").fetchone()["apagado_em"] is None
     if avisado is None:
         with pytest.raises(psycopg.errors.CheckViolation):                                                             # e a tabela não aceita dizer que saiu
@@ -116,7 +115,8 @@ def test_mudar_o_fim_do_teste_pede_outro_aviso_e_o_do_dia_velho_nao_conta(bring,
     velho = bring.execute("SELECT prefeitura_id, terminou_em FROM fim_do_teste").fetchone()
     _grava(bring, "terminou", dias=40)
     # o e-mail do dia velho estava saindo quando o dia mudou: a anotação dele chega depois e não vale para o dia novo
-    assert compras_banco.executar(bring, "teste.avisado", {"prefeitura_id": velho["prefeitura_id"], "terminou_em": velho["terminou_em"].isoformat()}) == {"marcou": False}
+    assert compras_banco.executar(bring, "teste.avisado", {"prefeitura_id": velho["prefeitura_id"], "terminou_em": velho["terminou_em"].isoformat(),
+                                                           "codigo": "codigo-do-dia-velho", "mensagem": "mensagem-1"}) == {"marcou": False}
     assert "sem ele nada sai" in _grava(bring, "apagar", palavra="APAGAR")["body"] and _contas_vivas(bring) > 1
     assert _rotina(bring, [])["avisos_do_teste"] == 1
 
@@ -127,9 +127,8 @@ def test_com_contrato_nada_sai_nem_pela_funcao_do_banco(bring, pessoa):  # noqa:
     _aviso_saiu(bring)
     assert _grava(bring, "contratou")["statusCode"] == 303
     assert "assinou contrato" in _grava(bring, "apagar", palavra="APAGAR")["body"] and _rotina(bring, [])["avisos_do_teste"] == 0
-    bring.execute("UPDATE fim_do_teste SET confirmado_por = 1, confirmado_em = now()")
     with pytest.raises(psycopg.errors.RaiseException):
-        bring.execute("SELECT apagar_dados_do_teste(1, 'x')")
+        bring.execute("SELECT apagar_dados_do_teste(1, %s, 'x')", (_id(bring, "central"),))
     assert _contas_vivas(bring) == antes and "Nada sai." in _pede(bring, "/dados-do-teste", "central")["body"]
 
 
@@ -184,3 +183,56 @@ def test_o_digitado_igual_ao_da_bring_so_sai_dos_textos_se_foi_marcado(bring, pe
     assert _grava(bring, "apagar", palavra="APAGAR", visto_0="Marcos Teles")["statusCode"] == 303
     assert "Praça Marcos Teles." in bring.execute("SELECT texto FROM parte_do_documento").fetchone()["texto"]
     assert bring.execute("SELECT valor FROM campo_da_compra WHERE campo = 'responsavel' AND etapa = 'edital'").fetchone()["valor"] == "[nome retirado]"
+
+
+def _como_o_aplicativo(con, sql_, *valores):  # noqa: F811
+    """O mesmo comando com o usuário da função do banco, que não é o dono das tabelas."""
+    con.execute("DO $$ BEGIN CREATE ROLE app_do_fim_do_teste; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$")
+    with db.escrever(con):
+        esquema = con.execute("SELECT quote_ident(current_schema()) AS e").fetchone()["e"]
+        con.execute(f"GRANT USAGE ON SCHEMA {esquema} TO app_do_fim_do_teste; GRANT SELECT, INSERT, UPDATE ON fim_do_teste TO app_do_fim_do_teste; GRANT SELECT ON prefeitura TO app_do_fim_do_teste")
+        con.execute("SET LOCAL ROLE app_do_fim_do_teste")
+        return con.execute(sql_, valores).rowcount
+
+
+@pytest.mark.parametrize("campos", ["avisado_em = now(), aviso_mensagem = 'inventada-1'", "aviso_codigo = 'x'", "confirmado_por = 1, confirmado_em = now()", "apagou = '{}'"])
+def test_o_usuario_do_aplicativo_nao_escreve_o_aviso_nem_a_confirmacao_na_tabela(bring, campos):
+    _grava(bring, "terminou", dias=40)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="funcoes do dono"):
+        _como_o_aplicativo(bring, f"UPDATE fim_do_teste SET {campos}")      # noqa: S608 - texto fixo deste teste
+    assert _como_o_aplicativo(bring, "UPDATE fim_do_teste SET contratou_em = current_date") == 1      # o que é dele ele escreve
+
+
+def test_o_aviso_so_conta_com_o_codigo_da_rodada_e_o_numero_do_email(bring, pessoa):  # noqa: F811
+    _grava(bring, "terminou", dias=40)
+    e = compras_banco.executar(bring, "teste.do_dia", {})["avisar"][0]
+    pedido = {"prefeitura_id": e["prefeitura_id"], "terminou_em": e["terminou_em"], "codigo": e["codigo"], "mensagem": "mensagem-1"}
+    for falta in ("codigo", "mensagem"):
+        with pytest.raises(EventoInvalido):
+            compras_banco.executar(bring, "teste.avisado", {k: v for k, v in pedido.items() if k != falta})
+        with pytest.raises(EventoInvalido):
+            compras_banco.executar(bring, "teste.avisado", {**pedido, falta: "  "})
+    assert compras_banco.executar(bring, "teste.avisado", {**pedido, "codigo": "um-codigo-inventado"}) == {"marcou": False}
+    guardado = bring.execute("SELECT aviso_codigo, avisado_em FROM fim_do_teste").fetchone()
+    assert guardado["avisado_em"] is None and e["codigo"] not in guardado["aviso_codigo"]      # o banco só guarda o resumo
+    assert compras_banco.executar(bring, "teste.avisado", pedido) == {"marcou": True}
+    assert compras_banco.executar(bring, "teste.avisado", pedido) == {"marcou": False} and compras_banco.executar(bring, "teste.do_dia", {})["avisar"] == []
+
+
+def test_o_email_que_nao_saiu_nao_vira_aviso(bring):
+    _grava(bring, "terminou", dias=40)
+    chama = lambda f, e: {"ok": True, "resultado": compras_banco.executar(bring, e.pop("op"), e)}  # noqa: E731
+    for resposta in (None, {}, {"MessageId": ""}):
+        with pytest.raises(RuntimeError, match="nao devolveu o numero"):
+            confere_agendados.do_dia_do_piloto("banco", lambda a, c, r=resposta: r, chama)
+    assert bring.execute("SELECT avisado_em FROM fim_do_teste").fetchone()["avisado_em"] is None
+
+
+def test_antes_do_dia_do_aviso_e_com_contrato_ninguem_ganha_codigo(bring):
+    _grava(bring, "terminou", dias=22)
+    prefeitura = bring.execute("SELECT prefeitura_id FROM fim_do_teste").fetchone()["prefeitura_id"]
+    assert bring.execute("SELECT abrir_aviso_do_teste(%s) AS c", (prefeitura,)).fetchone()["c"] is None
+    bring.execute("UPDATE fim_do_teste SET terminou_em = terminou_em - 1")
+    assert bring.execute("SELECT abrir_aviso_do_teste(%s) AS c", (prefeitura,)).fetchone()["c"]
+    bring.execute("UPDATE fim_do_teste SET contratou_em = current_date")
+    assert bring.execute("SELECT abrir_aviso_do_teste(%s) AS c", (prefeitura,)).fetchone()["c"] is None

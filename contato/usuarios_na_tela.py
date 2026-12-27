@@ -9,7 +9,7 @@ A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). 
 from __future__ import annotations
 
 from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
-                                 numero_br, pagina_com_casca)
+                                 numero_br, pagina_com_casca, estado_vazio)
 
 COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
 PERFIS = {"central": "Central de compras", "secretaria": "Secretaria", COM_O_PODER: "Secretaria, e cria os acessos dela"}
@@ -24,7 +24,7 @@ FEITO = {"criado": "{} foi cadastrado e já pode entrar com a senha inicial que 
          "senha": "A senha de {} foi trocada. A antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
 # A conta apagada não volta e sai da lista, e por isso o aviso não diz o nome nem tem Desfazer. As duas chaves são o que a tela põe no endereço da volta
 APAGADA = {"apagou": "A conta foi apagada. No lugar do nome ficam o cargo e a secretaria, e as compras continuam com o histórico inteiro.",
-           "apagou-menos-textos": "A conta foi apagada. O nome pode continuar escrito em algum documento, porque ele tem uma palavra só ou é igual ao de outra conta. Procure por ele na Busca."}
+           "apagou-menos-textos": "A conta foi apagada. O nome continua escrito em algum documento, porque ele tem uma palavra só ou aparece no nome de outra conta. O setor de compras confere os trechos em Nomes que ficaram."}
 PALAVRA_DE_APAGAR, FALTA_A_PALAVRA = "APAGAR", "A conta não foi apagada. Escreva APAGAR no campo para confirmar."
 DESFAZ = {"dar": "tirar", "tirar": "dar", "bloquear": "desbloquear", "desbloquear": "bloquear"}      # o botão Desfazer do aviso: a mudança contrária
 MINIMO_DA_SENHA = 10             # o mesmo do banco (acesso_do_piloto.TAMANHO_MINIMO_DA_SENHA), que a tela não importa para não carregar o banco na partida
@@ -100,7 +100,7 @@ def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: st
     return aviso_certo(FEITO[feito].format(u["nome"]), desfaz, "feito quem")
 
 
-def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "") -> str:
+def pagina(*, base: str, cascata: dict, usuarios: list, ficaram: int = 0, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "") -> str:
     """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista. `campo_errado` é o campo que o servidor recusou, e a frase sai embaixo dele."""
     v, central = valores or {}, cascata["usuario"]["papel"] == "central"
     dela = cascata["secretarias"][0]["nome"] if cascata["secretarias"] else ""
@@ -138,7 +138,35 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
               f'<tbody>{linhas}</tbody></table></div></div>')
     quem = cascata["prefeitura"]["nome"] if central else dela
     corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n'
-             f'{aviso}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
+             f'{aviso}{chamada_dos_nomes(ficaram, base)}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
              f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Cadastrados ({numero_br(len(usuarios))})</h2></div>{tabela}</section>')
     return pagina_com_casca("Usuários", corpo, base=base, cascata=cascata, ativo=USUARIOS,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Usuários", None)])
+
+
+NOME_TIRADO, NOME_DEIXADO = "O nome saiu dos documentos.", "O nome ficou nos documentos, e não aparece mais nesta lista."
+TRECHOS_MUDARAM = "Os trechos mudaram desde que você abriu a página, e nada foi gravado. Confira de novo."
+
+
+def chamada_dos_nomes(quantos: int, base: str) -> str:
+    """O aviso na tela Usuários de que há nome de conta apagada esperando alguém conferir."""
+    if not quantos:
+        return ""
+    quem = "O nome de 1 conta apagada continua" if quantos == 1 else f"Os nomes de {quantos} contas apagadas continuam"
+    return f'<p class="ajuda">{quem} em documentos. <a href="{_e(base)}/{USUARIOS}?conferir=1">Conferir os nomes que ficaram</a></p>'
+
+
+def pagina_dos_nomes(*, base: str, cascata: dict, nomes: list, token: str, erro: str = "", feito: str = "") -> str:
+    """Cada nome que ficou, com todos os trechos, e as duas saídas. Nada sai dos documentos sem alguém ver os trechos aqui."""
+    recado = faixa_de_erro(erro) if erro else aviso_certo(NOME_TIRADO if feito == "tirou" else NOME_DEIXADO, "", "feito") if feito in ("tirou", "deixou") else ""
+    blocos = "".join(
+        f'<section class="bloco" aria-label="{_e(n["nome"])}"><h2>{_e(n["nome"])}</h2><ul>' + "".join(f'<li>Compra {_e(t["compra"])}: {_e(t["trecho"])}</li>' for t in n["trechos"])
+        + f'</ul><form method="post" action="{_e(base)}/{USUARIOS}" aria-label="Decidir sobre o nome {_e(n["nome"])}"><input type="hidden" name="token" value="{_e(token)}">'
+          f'<input type="hidden" name="acao" value="nome"><input type="hidden" name="alvo" value="{n["conta"]}"><input type="hidden" name="quantos" value="{len(n["trechos"])}"><div class="acoes">'
+          '<button class="br-button primary" type="submit" name="decisao" value="tirar">Tirar destes trechos</button>'
+          '<button class="br-button secondary" type="submit" name="decisao" value="deixar">Deixar como está</button></div></form></section>' for n in nomes)
+    corpo = ('<div class="cabeca"><div><h1>Nomes que ficaram</h1><p class="sub">São nomes de contas apagadas que continuam em documentos, porque têm uma palavra só ou aparecem no nome de outra conta. '
+             'Leia os trechos. Se eles falam da pessoa que saiu, tire o nome. Se falam de outra pessoa ou de outra coisa, deixe.</p></div></div>'
+             + recado + (blocos or estado_vazio("Nenhum nome para conferir.", "Quando uma conta for apagada e o nome dela ficar em algum documento, ele aparece aqui.",
+                                                      f'<a class="br-button secondary" href="{_e(base)}/{USUARIOS}">Voltar para Usuários</a>')))
+    return pagina_com_casca("Nomes que ficaram", corpo, base=base, cascata=cascata, ativo="usuarios", migalhas=[("Início", f"{base}/"), ("Usuários", f"{base}/{USUARIOS}"), ("Nomes que ficaram", None)])

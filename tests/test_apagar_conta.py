@@ -1,10 +1,10 @@
 """Apagar uma conta de verdade (migração 0060): sai tudo o que diz quem é a pessoa, e o histórico das compras fica com o cargo e a secretaria."""
 import json
 
+import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import db
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 from tests.test_registro_de_acesso import CHAVE, _pede, _id, con  # noqa: F401 - a mesma prefeitura de teste
@@ -76,7 +76,8 @@ def test_o_nome_igual_ao_de_outra_conta_viva_fica_nos_textos_e_a_tela_avisa(con,
     acesso.criar_usuario(con, prefeitura=acesso.carregar_cadastro()["prefeitura"]["slug"], email="xara@teste.invalid", nome=NOME, papel="secretaria", senha_clara=CHAVE, secretaria="educacao")
     r = _pede(con, "/usuarios", "central", "POST", {"acao": "mudar", "muda": "apagar", "alvo": str(pessoa), "palavra": "APAGAR"})
     assert r["headers"]["location"].endswith("feito=apagou-menos-textos") and NOME in con.execute("SELECT texto FROM parte_do_documento").fetchone()["texto"]
-    assert "Procure por ele na Busca" in _pede(con, "/usuarios", "central", consulta="feito=apagou-menos-textos")["body"]
+    aviso = _pede(con, "/usuarios", "central", consulta="feito=apagou-menos-textos")["body"]
+    assert "O setor de compras confere os trechos" in aviso and "O nome de 1 conta apagada continua" in aviso and "conferir=1" in aviso
 
 
 def _outra_conta(con, nome, email, secretaria="educacao", prefeitura=None):  # noqa: F811
@@ -109,6 +110,8 @@ def test_o_nome_que_esta_dentro_do_de_outra_pessoa_nao_estraga_o_dela(con, pesso
     maior = _outra_conta(con, NOME + " Prado", "prado@teste.invalid")
     con.execute("UPDATE parte_do_documento SET texto = texto || %s", (f" Confere: {NOME} Prado.",))
     assert _apaga(con, pessoa)["nos_textos"] is False and f"{NOME} Prado." in _texto(con)
+    lista = acesso.nomes_que_ficaram(con, _id(con, "central"))      # só os trechos dele, e nunca o nome inteiro da outra
+    assert [n["nome"] for n in lista] == [NOME] and lista[0]["trechos"]
     # a do nome maior sai com o cargo dela, porque o nome inteiro é só dela
     assert _apaga(con, maior)["nos_textos"] is True and "Confere: Professor, Secretaria" in _texto(con) and "Prado" not in _texto(con)
 
@@ -117,3 +120,65 @@ def test_a_pessoa_de_mesmo_nome_em_outra_prefeitura_nao_segura_o_nome(con, pesso
     fora = con.execute("INSERT INTO prefeitura (slug, nome) VALUES ('outra', 'Outra') RETURNING id").fetchone()["id"]
     _outra_conta(con, NOME, "fora@teste.invalid", prefeitura=fora)
     assert _apaga(con, pessoa)["nos_textos"] is True and NOME not in _texto(con) and "Diretor de compras, Secretaria" in _texto(con)
+
+
+def _decide(con, conta, decisao, quantos=None, quem="central"):  # noqa: F811
+    lista = {n["conta"]: n for n in acesso.nomes_que_ficaram(con, _id(con, "central"))}
+    quantos = len(lista[conta]["trechos"]) if quantos is None else quantos
+    return _pede(con, "/usuarios", quem, "POST", {"acao": "nome", "alvo": str(conta), "quantos": str(quantos), "decisao": decisao})
+
+
+def test_o_nome_que_ficou_aparece_com_os_trechos_e_so_sai_quando_a_pessoa_tira(con, pessoa, compra):  # noqa: F811
+    """Com a conta do nome maior viva, ou depois de ela sair, o nome de quem saiu antes não fica escondido nos textos."""
+    maior = _outra_conta(con, NOME + " Prado", "prado@teste.invalid")
+    con.execute("UPDATE parte_do_documento SET texto = texto || %s", (f" Confere: {NOME} Prado.",))
+    _apaga(con, pessoa)
+    pagina = _pede(con, "/usuarios", "central", consulta="conferir=1")["body"]
+    assert "Tirar destes trechos" in pagina and "Assina:" in pagina and NOME in _texto(con)      # ver não tira nada
+    r = _decide(con, pessoa, "tirar")
+    assert r["statusCode"] == 303
+    texto = _texto(con)
+    assert "[nome retirado], matrícula" in texto and f"Confere: {NOME} Prado." in texto and "São OUTRO" in texto      # o da outra pessoa continua inteiro
+    assert acesso.nomes_que_ficaram(con, _id(con, "central")) == [] and "Nenhum nome para conferir" in _pede(con, "/usuarios", "central", consulta="conferir=1&feito=tirou")["body"]
+    _apaga(con, maior)
+    assert "Prado" not in _texto(con)
+
+
+def test_o_nome_menor_continua_na_lista_depois_que_a_conta_maior_sai(con, pessoa, compra):  # noqa: F811
+    maior = _outra_conta(con, NOME + " Prado", "prado@teste.invalid")
+    _apaga(con, pessoa)
+    _apaga(con, maior)
+    assert NOME in _texto(con) and [n["conta"] for n in acesso.nomes_que_ficaram(con, _id(con, "central"))] == [pessoa]
+    assert _decide(con, pessoa, "deixar")["statusCode"] == 303 and NOME in _texto(con)
+    assert acesso.quantos_nomes_ficaram(con, _id(con, "central")) == 0
+
+
+def test_o_trecho_que_mudou_depois_que_a_pagina_abriu_segura_a_decisao(con, pessoa, compra):  # noqa: F811
+    _outra_conta(con, NOME, "outro@teste.invalid")
+    _apaga(con, pessoa)
+    antes = _texto(con)
+    r = _decide(con, pessoa, "tirar", quantos=1)
+    assert r["statusCode"] == 409 and "Os trechos mudaram" in r["body"] and _texto(con) == antes
+
+
+def test_quem_nao_e_do_setor_de_compras_nao_ve_nem_decide(con, pessoa, compra):  # noqa: F811
+    _outra_conta(con, NOME, "outro@teste.invalid")
+    _apaga(con, pessoa)
+    antes = _texto(con)
+    for quem in ("ana", "comum"):
+        assert _pede(con, "/usuarios", quem, consulta="conferir=1")["statusCode"] == 404 and _decide(con, pessoa, "tirar", quem=quem)["statusCode"] in (400, 403, 404)
+        assert compras_banco.executar(con, "acesso.nomes_que_ficaram", {"usuario_id": _id(con, quem)}) == {"listou": False, "motivo": "negado"}
+        assert compras_banco.executar(con, "acesso.decidir_o_que_ficou", {"usuario_id": _id(con, quem), "conta_id": pessoa, "quantos": 1, "sai": True}) == {"mudou": False, "motivo": "negado"}
+    assert "conferir=1" not in _pede(con, "/usuarios", "ana")["body"] and _texto(con) == antes
+
+
+def test_o_nome_que_nao_aparece_em_texto_nenhum_nao_fica_guardado(con, pessoa):  # noqa: F811
+    _outra_conta(con, NOME, "outro@teste.invalid")
+    assert _apaga(con, pessoa)["nos_textos"] is True and con.execute("SELECT count(*) AS n FROM usuario WHERE nome_que_ficou IS NOT NULL").fetchone()["n"] == 0
+
+
+def test_o_banco_recusa_reabrir_a_conta_apagada(con, pessoa):  # noqa: F811
+    _apaga(con, pessoa)
+    for campos in ("acesso_bloqueado_em = NULL", "senha_hash = 'outra'"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            con.execute(f"UPDATE usuario SET {campos} WHERE id = %s", (pessoa,))      # noqa: S608 - texto fixo deste teste

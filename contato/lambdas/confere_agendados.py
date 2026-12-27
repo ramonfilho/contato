@@ -188,8 +188,10 @@ def do_dia_do_piloto(funcao: str, publicar: Callable[[str, str], Any], invocar: 
         return r["resultado"]
     dia = pedir("teste.do_dia")
     for e in dia["avisar"]:
-        publicar(*dados_do_teste.aviso(e))
-        pedir("teste.avisado", prefeitura_id=e["prefeitura_id"], terminou_em=e["terminou_em"])
+        saiu = publicar(*dados_do_teste.aviso(e))
+        if not isinstance(saiu, dict) or not saiu.get("MessageId"):
+            raise RuntimeError("o servico de e-mail nao devolveu o numero do aviso, e ele nao foi anotado")
+        pedir("teste.avisado", prefeitura_id=e["prefeitura_id"], terminou_em=e["terminou_em"], codigo=e["codigo"], mensagem=saiu["MessageId"])
     return {"sairam_do_registro": dia["sairam_do_registro"], "avisos_do_teste": len(dia["avisar"])}
 
 

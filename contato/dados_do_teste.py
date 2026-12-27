@@ -64,7 +64,7 @@ def a_conferir(con: db.Conexao, usuario_id: int) -> list[dict[str, Any]]:
 
 
 def marcar(con: db.Conexao, usuario_id: int, *, terminou_em: dt.date | None = None, contratou_em: dt.date | None = None) -> dict[str, Any]:
-    """Grava o último dia do teste ou o dia do contrato. Mudar o fim do teste faz o aviso sair de novo na data certa."""
+    """Grava o último dia do teste ou o dia do contrato. Mudar o fim do teste faz o aviso sair de novo na data certa, e quem desfaz o velho é o banco."""
     prefeitura = _quem_e_da_bring(con, usuario_id).prefeitura_id
     if (terminou_em is None) == (contratou_em is None):
         raise SaidaRecusada("diga o dia do fim do teste ou o dia do contrato")
@@ -74,7 +74,7 @@ def marcar(con: db.Conexao, usuario_id: int, *, terminou_em: dt.date | None = No
             raise SaidaRecusada("as contas e os nomes do teste já saíram")
         if terminou_em is not None:
             con.execute("INSERT INTO fim_do_teste (prefeitura_id, terminou_em) VALUES (%s, %s) ON CONFLICT (prefeitura_id) DO UPDATE "
-                        "SET terminou_em = EXCLUDED.terminou_em, avisado_em = NULL", (prefeitura, terminou_em))
+                        "SET terminou_em = EXCLUDED.terminou_em", (prefeitura, terminou_em))
         elif saiu is None:      # contratou no meio do teste: o teste acabou no dia do contrato
             con.execute("INSERT INTO fim_do_teste (prefeitura_id, terminou_em, contratou_em) VALUES (%s, %s, %s)", (prefeitura, contratou_em, contratou_em))
         else:
@@ -99,23 +99,26 @@ def apagar(con: db.Conexao, usuario_id: int, *, palavra: str, vistos: list[str] 
         raise SaidaRecusada("ainda não chegou o dia em que as contas podem sair")
     if {n["nome"] for n in a_conferir(con, usuario_id)} - set(vistos or []):
         raise SaidaRecusada("falta conferir os nomes da lista desta página")
-    with db.escrever(con):
-        con.execute("UPDATE fim_do_teste SET confirmado_por = %s, confirmado_em = now() WHERE prefeitura_id = %s", (quem.id, quem.prefeitura_id))
-        con.execute("SELECT apagar_dados_do_teste(%s, %s, %s)", (quem.prefeitura_id, db.agora_iso(), [n for n in tirar or [] if n in (vistos or [])]))
+    with db.escrever(con):      # a função do banco escreve quem confirmou, confere tudo de novo e tira
+        con.execute("SELECT apagar_dados_do_teste(%s, %s, %s, %s)", (quem.prefeitura_id, quem.id, db.agora_iso(), [n for n in tirar or [] if n in (vistos or [])]))
     return _estado(con, quem.prefeitura_id)
 
 
 def a_avisar(con: db.Conexao) -> list[dict[str, Any]]:
-    """As prefeituras cujo aviso é para hoje ou já passou da hora, sem contrato, sem aviso ainda e com as contas no banco."""
+    """As prefeituras cujo aviso é para hoje ou já passou da hora, sem contrato, sem aviso ainda e com as contas no banco. Cada uma vem com o código do envio, que só vale
+    para esta rodada: sem ele ninguém anota o aviso."""
     linhas = con.execute("SELECT prefeitura_id FROM fim_do_teste WHERE contratou_em IS NULL AND avisado_em IS NULL AND apagado_em IS NULL AND terminou_em + %s <= %s ORDER BY 1",
                          (DIAS_ATE_SAIR - DIAS_DE_AVISO, _hoje())).fetchall()
-    return [{"prefeitura_id": l["prefeitura_id"], **_estado(con, l["prefeitura_id"])} for l in linhas]
+    with db.escrever(con):
+        codigos = {l["prefeitura_id"]: con.execute("SELECT abrir_aviso_do_teste(%s) AS codigo", (l["prefeitura_id"],)).fetchone()["codigo"] for l in linhas}
+    return [{"prefeitura_id": p, "codigo": codigo, **_estado(con, p)} for p, codigo in codigos.items() if codigo]
 
 
-def avisado(con: db.Conexao, prefeitura_id: int, terminou_em: dt.date) -> dict[str, bool]:
-    """O e-mail saiu: o aviso não se repete, a não ser que o fim do teste mude. Se ele mudou enquanto o e-mail saía, o aviso era do dia velho e não conta."""
-    return {"marcou": con.execute("UPDATE fim_do_teste SET avisado_em = now() WHERE prefeitura_id = %s AND terminou_em = %s AND avisado_em IS NULL",
-                                  (prefeitura_id, terminou_em)).rowcount == 1}
+def avisado(con: db.Conexao, prefeitura_id: int, terminou_em: dt.date, *, codigo: str, mensagem: str) -> dict[str, bool]:
+    """O e-mail saiu: `codigo` é o que a rodada recebeu em a_avisar, e `mensagem`, o número que o serviço de e-mail devolveu. O aviso não se repete, a não ser que o fim do
+    teste mude. Se ele mudou enquanto o e-mail saía, o aviso era do dia velho e não conta."""
+    with db.escrever(con):
+        return {"marcou": con.execute("SELECT anotar_aviso_do_teste(%s, %s, %s, %s) AS marcou", (prefeitura_id, terminou_em, codigo, mensagem)).fetchone()["marcou"]}
 
 
 def aviso(e: dict[str, Any]) -> tuple[str, str]:
