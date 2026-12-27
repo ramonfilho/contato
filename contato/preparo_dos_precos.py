@@ -27,10 +27,10 @@ PENSAR_PRECISA_DE_S = 12.0  # com menos do que isso, a segunda vez fica para a c
 
 
 def frase_sem_comparacao(depende_de: str) -> str:
-    """O que a página e o documento dizem do serviço feito para um contrato só."""
+    """Por que o serviço feito para um contrato só não tem preço comparável. A frase vai para o processo, e por isso só diz o motivo: o que a pessoa faz agora é `o_que_fazer`, da página."""
     depende = depende_de.strip(" .").rstrip(",")
     de_que = f"o preço muda com o tamanho do trabalho ({depende[0].lower() + depende[1:]})" if depende else "o preço muda com o tamanho do trabalho"
-    return f"Este serviço é feito para um contrato só: {de_que}. Não há preço comparável nas compras de outros órgãos. Peça o preço a pelo menos três empresas."
+    return f"Este serviço é feito para um contrato só: {de_que}. Não há preço comparável nas compras de outros órgãos."
 
 
 def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: int, processo_id: int, chave: str, chamada: Callable[[str, dict], dict] | None = None,

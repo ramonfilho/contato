@@ -1,10 +1,14 @@
 """O preparo da pesquisa de preços antes de a pessoa abrir a página (contato/preparo_dos_precos.py), com o banco de teste e o modelo falso."""
 from __future__ import annotations
 
+import datetime as dt
+import json
+import re
+
 import pytest
 
+from contato import acesso_do_piloto, pesquisa_de_precos, preparo_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
-from contato import preparo_dos_precos
 from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
 
@@ -58,12 +62,22 @@ def test_so_o_mesmo_item_da_o_valor_e_o_outro_fica_com_o_motivo(quem, compra):  
     assert preparar(quem, compra, None) == {"prontos": 0, "faltam": 0, "custo_usd": 0.0}
 
 
-def test_o_servico_de_um_contrato_so_vai_direto_ao_pedido_a_tres_empresas(quem, compra):  # noqa: F811
+def test_o_servico_de_um_contrato_so_vai_direto_ao_pedido_a_tres_empresas(banco, quem, compra):  # noqa: F811
     assert preparar(quem, compra, modelo(SO))["prontos"] == 1
     (item,) = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"]
     assert item["precos"] == [] and item["unitario"] is None and item["falta"] == "sem_preco"
     assert item["sem_comparacao"].startswith("Este serviço é feito para um contrato só: o preço muda com o tamanho do trabalho (número de cadeiras e o estado delas).")
-    assert "três empresas" in item["sem_comparacao"] and "art. 5º, IV" in item["justificativa_do_sistema"]
+    # a justificativa só diz por que não há preço comparável, e o pedido às empresas é a instrução da página
+    assert item["justificativa_do_sistema"] == item["sem_comparacao"] and item["o_que_fazer"] == "Peça o preço a pelo menos três empresas."
+    base = dict(usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", dia=dt.date.today().isoformat())
+    for n, valor in enumerate(("900.00", "1000.00", "1100.00"), 1):
+        (item,) = certo("precos.anotar", **base, empresa=f"Oficina {n}", valor=valor)["itens"]
+        assert item["justificativa_do_sistema"].endswith("Por isso o valor vem do preço pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023.")
+        assert item["o_que_fazer"] == ("" if n == 3 else "Peça o preço a pelo menos três empresas.")
+    with acesso_do_piloto.visao_do_usuario(banco, quem["saude"]) as v:      # o que os documentos da compra recebem
+        (do_documento,) = pesquisa_de_precos.resumo(v, compra)["itens"]
+    assert do_documento["justificativa"].startswith("Este serviço é feito para um contrato só") and float(do_documento["unitario"]) == 1000.0
+    assert not re.search(r"\bpeça\b", json.dumps([do_documento, item["precos"], item["cotacoes"]], ensure_ascii=False, default=str), re.IGNORECASE)
 
 
 def test_sem_o_modelo_a_pagina_pesquisa_sozinha_e_o_preparo_seguinte_poe_o_conferido_no_lugar(quem, compra):  # noqa: F811

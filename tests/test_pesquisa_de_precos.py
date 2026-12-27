@@ -85,7 +85,8 @@ def test_sem_preco_segura_o_envio_ate_a_cotacao_ou_a_justificativa(banco, quem):
     assert certo("precos.anexo", usuario_id=quem["obras"], processo_id=compra, acao_id=cotacao["id"]) is None
     assert "PDF" in certo("precos.anotar", **base, acao="cotou", empresa="Casa", valor="1", dia=HOJE.isoformat(), anexo={"nome": "a.exe", "base64": "TVo="})["recusado"]
     velha = certo("precos.anotar", **base, acao="cotou", empresa="Outra", valor="1", dia=(HOJE - dt.timedelta(days=200)).isoformat())["itens"][0]["cotacoes"][1]
-    assert velha["usa"] is False and "seis meses" in velha["motivo"]
+    assert velha["usa"] is False and "seis meses" in velha["motivo"] and "Peça" not in velha["motivo"]      # o motivo vai para o processo
+    assert "Peça o preço de novo" in certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"][0]["o_que_fazer"]
     r = certo("precos.anotar", **base, acao="justificou", texto="Só há dois fornecedores.")
     assert r["faltam"] == 0
 

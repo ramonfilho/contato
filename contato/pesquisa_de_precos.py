@@ -26,7 +26,9 @@ from contato.cpf_no_texto import sem_cpf
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
 ANEXO_MAXIMO = 4_000_000    # bytes
 TIPOS_DO_ANEXO = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd8\xff": "image/jpeg"}
-SEM_PRECO = "Nenhuma compra pública parecida apareceu na base. Peça o preço a pelo menos três empresas."
+# o que a página manda a pessoa fazer. Não entra na justificativa nem no motivo de um preço, porque os dois vão para o processo
+PECA_AS_EMPRESAS = "Peça o preço a pelo menos três empresas."
+PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo."
 CONFERENCIA_MAXIMA = 100    # preços por item: a busca manda 60
 FORA_DA_HORA = "Os preços desta compra não mudam agora: ou a etapa dos preços ainda não chegou, ou a pesquisa já foi enviada ou fechada, ou a vez é de outro setor."
 
@@ -167,7 +169,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
         elif x["acao"] == "cotou":
             velha = (hoje - x["dia"]).days > VALE_A_COTACAO
             cotacoes[x["id"]] = {"id": x["id"], "empresa": x["empresa"], "preco": float(x["valor"]), "vale": float(x["valor"]), "dia": x["dia"].isoformat(), "usa": not velha,
-                                 "motivo": "A resposta tem mais de seis meses. Peça o preço de novo." if velha else "", "anexo": x["anexo"], "fonte": "Resposta da empresa"}
+                                 "motivo": "A resposta tem mais de seis meses, que é o prazo do art. 5º, IV, do decreto 826/2023." if velha else "", "anexo": x["anexo"], "fonte": "Resposta da empresa"}
         elif x["acao"] == "desfez_a_cotacao":
             cotacoes.pop(x["preco_id"], None)
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
@@ -178,15 +180,18 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
     vendeu = {p["cnpj"]: {"empresa": p["empresa"], "cnpj": p["cnpj"], "cidade": p["cidade"], "dia": p["dia"], "preco": p["preco"]}
               for p in sorted(precos.values(), key=lambda p: p["dia"]) if p.get("cnpj")}
+    sem_comparacao, poucos = (achado or {}).get("sem_comparacao"), len(valem) < busca_de_precos.MINIMO
+    o_que_fazer = PECA_DE_NOVO if poucos and any(not c["usa"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or (poucos and sem_comparacao)) else ""
     return {"item_id": item["id"], "texto": item["texto"], "descricao": item["descricao"], "quantidade": item["quantidade"], "unidade": item["unidade"] or "unidade",
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
-            "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": (achado or {}).get("sem_comparacao"),
-            "justificativa_do_sistema": _sem_comparar(achado["sem_comparacao"]) if (achado or {}).get("sem_comparacao") else _explica(len(valem), antigos), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
+            "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer,
+            "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica(len(valem), antigos), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
 
 
-def _sem_comparar(motivo: str) -> str:
-    return f"{motivo} Por isso o preço foi pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023."
+def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
+    """A justificativa do serviço feito para um contrato só. O pedido às empresas só aparece como fato, depois que uma delas respondeu."""
+    return f"{motivo} Por isso o valor vem do preço pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023." if empresa_respondeu else motivo
 
 
 def _explica(valem: int, antigos: int) -> str:
