@@ -391,7 +391,7 @@ def test_o_modelo_de_um_documento_aprovado_nao_muda(quem):
     assert "recusado" in troca(quem["saude"], "estudo_tecnico") and "recusado" in troca(quem["central"], "estudo_tecnico")
     andar(quem["central"], compra, "estudo-tecnico", "aprovou", "compras")
     modelo = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"]
-    assert all("recusado" in troca(quem["saude"], tipo) for tipo in ("estudo_tecnico", "termo_de_referencia"))     # nem o do termo, que ainda não é a hora
+    assert "recusado" in troca(quem["saude"], "estudo_tecnico") and "recusado" not in troca(quem["saude"], "termo_de_referencia")     # o do termo ainda pode ser escolhido
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
     # na vez do termo, a escolha nova vale só para ele, e o modelo do estudo aprovado continua o mesmo

@@ -358,8 +358,7 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         if not etapas_da_compra.pode_escolher_o_modelo({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
             raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
-        # com o estudo técnico já aprovado, a escolha nova vale só para o documento da vez: o modelo em que o estudo foi escrito continua guardado como era
-        so_o_documento = so_o_documento or etapas_da_compra.situar(compra)["numero"] > etapas_da_compra.ORDEM["estudo-tecnico"] + 1
+        so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
