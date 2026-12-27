@@ -396,7 +396,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             detalhe = (f'{ditos[estado]} por {quem_fez(compra, resposta["usuario_id"], resposta["por"] == etapas.SECRETARIA)}, {quando(resposta["feito_em"])}.' if estado in ditos and resposta
                        else f'Escrito {quando(d["terminou_em"])}.')
             if d["corrigidas"]:
-                detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} por vocês.'
+                detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.'
         linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1

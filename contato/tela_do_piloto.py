@@ -148,6 +148,10 @@ class Fonte:
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
 
+    def chamar(self, op: str, argumentos: dict) -> Any:
+        """Uma operação da função do banco, para quem escreve um documento pela ordem do contrato (contato/documentos_do_processo.py)."""
+        return self._chamar(op, argumentos)
+
     def entrar(self, email: str, chave: str) -> dict:
         if not self._guardar:
             return self._chamar("acesso.entrar", {"email": email, "chave": chave})
