@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
-from contato import modelo_de_documento
+from contato import modelo_de_documento, redator_fala
 
 FALTA = re.compile(r"\[FALTA:[^\]\n]{2,300}\]")
 # Os números que a lei fixa e que o texto pode dizer sem estarem no pedido, com a unidade em que ela os diz e o artigo.
@@ -44,6 +44,7 @@ _ARTIGO = re.compile(r"(?i)\b(?:arts?\.?|artigos?|incisos?|inc\.|al[ií]neas?|§
 _NUMERO = re.compile(r"(?<![\w\[])\d[\d.]*(?:,\d+)?(?![\w])")
 _DATA = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-](?:19|20)?\d\d\b|\b\d{1,2}[º°]?\s+de\s+(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|"
                    r"outubro|novembro|dezembro)(?:\s+de\s+(?:19|20)\d\d)?\b", re.IGNORECASE)
+_CODIGO = re.compile(r"(?<![\d.])\d{1,10}(?:\.\d{1,10}){3,}(?![\d.]*\d)(?!-\d)")          # dotação e natureza da despesa: 10.302.0021.2120.3.3.90.34.00 não é a data 3.3.90 com um 34 sobrando
 _NUMERO_DE_PROCESSO = re.compile(r"\b\d{1,6}\s*/\s*(?:19|20)\d\d\b")
 _CONTATO = re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+|\(\s*\d\d\s*\)\s*\d{4,5}-?\d{4}|\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b")
 _NORMA_TECNICA = re.compile(r"\b(?:ABNT\s*)?(?:NBR|ISO|IEC|ASTM|NR|INMETRO)(?:[\s/]*(?:NBR|ISO|IEC|n[º°o.]*))*[\s-]*\d[\d.:-]*", re.IGNORECASE)
@@ -64,8 +65,7 @@ _FORMA = (
     (re.compile(r"\*\*|^#{1,6}\s|```|^\s*\|", re.MULTILINE), "marca de formatação que não existe na tela"),
     (re.compile(r"\[(?:n|data|valor|nome|contrato|contato|endere[cç]o|assinatura)\]"), "marca do texto antigo que ficou no texto novo"),
     (re.compile(r"_{3,}|\bX{2,}\b|\.{4,}|\(\s*\.\.\.\s*\)|<[^>\n]{2,60}>|\{\{?\w+\}?\}"), "lacuna sem dizer o que falta"),
-    (re.compile(r"(?i)compra (?:antiga|parecida|anterior que serviu)|documento (?:antigo|que serviu)|texto (?:antigo|de refer[eê]ncia fornecido)|"
-                r"modelo de linguagem|intelig[eê]ncia artificial escreveu|conforme (?:a ficha|os fatos)|na ficha\b"), "o texto fala do jeito como foi escrito"),
+    (redator_fala.INTERNA, "o texto fala do jeito como foi escrito"),
 )
 
 _SEM_NOME = re.compile(r"(?i)\[FALTA:\s*(?:(?:o|a|os|as|um|uma)\s+)?(?:texto|n[uú]mero|data|hora|hor[aá]rio|valor|nome|e-?mail|telefone|matr[ií]cula|cargo|cpf|prazo|percentual|dados?|quantidade|"
@@ -238,6 +238,10 @@ def problemas(texto: str, fatos: Fatos, antigo: Antigo | None = None) -> list[Pr
                 achar("nome", m.group(0), "nome próprio que só existe na compra que serviu de modelo")
     # números: primeiro as datas e os números de processo inteiros, depois cada número que sobra fora das citações de lei e de item
     limpo = _tapar(corpo, _LEI, _NORMA_TECNICA, _CONTATO)
+    for m in _CODIGO.finditer(limpo):
+        if not fatos.tem(m.group(0)):
+            achar("numero", m.group(0), "dotação ou código da despesa que não está no pedido")
+    limpo = _tapar(limpo, _CODIGO)
     for padrao, porque in ((_DATA, "data que não está no pedido"), (_NUMERO_DE_PROCESSO, "número de processo, contrato ou ata que não está no pedido")):
         for m in padrao.finditer(limpo):
             if not fatos.tem(m.group(0)):

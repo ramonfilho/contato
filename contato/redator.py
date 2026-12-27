@@ -30,6 +30,7 @@ from typing import Any, Protocol
 
 from contato import exigencias_da_compra, modelo, modelo_de_documento
 from contato import redator_conferencia as conferencia
+from contato import redator_corte as corte
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
 from contato import redator_trechos as trechos
@@ -365,6 +366,7 @@ class Redacao:
         self.respostas_da_lei: dict[str, tuple[dict[str, Any], leitura.Frase]] = {}      # por grupo de exigência
         self.sem_resposta: dict[str, tuple[dict[str, Any], str]] = {}
         self.sem_leitura = 0
+        self.cortes: list[corte.Corte] = []       # toda frase que a última barreira tocou, inteira e com o motivo
 
     def _usar(self, ficha: dict[str, Any]) -> None:
         """Com a ficha pronta: o que cada chamada recebe, e o que a conferência aceita como sabido."""
@@ -535,19 +537,33 @@ class Redacao:
     def _limpar(self, parte: Parte) -> None:
         """A última barreira. A frase que depois das correções ainda traz invenção ou campo que não existe sai do texto. A que responde à lei fica, e o que falta nela vira campo."""
         responde, numeradas, saem = {f.texto for _, f in self.respostas_da_lei.values()}, leitura.frases([parte]), {}
-        for f in numeradas:
+        ficam: list[str] = []
+        for f, depois in zip(numeradas, [*numeradas[1:], None], strict=True):
+            if f.n in saem:           # já saiu com a frase de que dependia
+                continue
             sobra = [] if f.fixa else self._campo_a_mais(parte, f.texto)
             nova = f.texto
             for c in sobra:
                 sugere = c.partition("Sugestão:")[2].strip(" ]")
                 nova = nova.replace(c, sugere if sugere and not conferencia.problemas(sugere, self.fatos, self.so_dela) else "")
-            if not f.fixa and f.texto not in responde and (conferencia.problemas(nova, self.fatos, self.so_dela) or (sobra and "Sugestão:" not in f.texto)):
+            achados = [] if f.fixa or not f.paragrafo else conferencia.problemas(nova, self.fatos, self.so_dela)
+            if achados:
+                junto = depois.texto if depois is not None and depois.paragrafo == f.paragrafo and not depois.fixa else ""
+                c = corte.decidir(parte.titulo, nova, achados, junto, f.texto in responde)
+                self.cortes.append(c)
+                parte.avisos.append(corte.aviso(c))
+                nova = c.ficou
+                ficam += [nova] if nova and f.texto not in responde else []
+                if c.seguinte is not None and depois is not None:
+                    saem[depois.n] = c.seguinte
+            elif sobra and f.texto not in responde and "Sugestão:" not in f.texto:
                 nova = "" if f.paragrafo else conferencia.limpar(nova, self.fatos, self.so_dela)[0]
+                parte.avisos.append({"trecho": f.texto, "porque": "O sistema tirou esta frase, porque pedia à pessoa um dado que não é ela que informa."})
             if nova != f.texto:
                 saem[f.n] = " ".join(nova.split())
-                parte.avisos.append({"trecho": f.texto[:300], "porque": "O sistema tirou: a frase trazia dado que ninguém informou."})
         leitura.trocar([parte], saem, numeradas)
-        parte.texto, trocados = conferencia.limpar(parte.texto, self.fatos, self.so_dela)
+        da_parte = conferencia.Fatos([*self.fatos.textos, *ficam], self.ano) if ficam else self.fatos        # a frase que ficou na dúvida já tem o aviso dela, e não vira campo
+        parte.texto, trocados = conferencia.limpar(parte.texto, da_parte, self.so_dela)
         for q in (q for q in parte.quadros if not q["titulo"].startswith(leitura.DO_PROGRAMA)):
             for l in q["linhas"]:
                 for n, c in enumerate(l):
@@ -712,7 +728,7 @@ class Redacao:
         campos = [c for p in self.partes for c in conferencia.FALTA.findall(p.texto + " ".join(str(c) for q in p.quadros for l in q["linhas"] for c in l))]
         return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": cumpridas, "sem_lugar": sem_lugar,
                 "corrigidos": sum(len(p.avisos) for p in self.partes), "faltas": len(campos), "campos": campos, "ficha": self.ficha,
-                "contradicoes": ficha_da_compra.comparar({p.titulo: p.texto for p in self.partes}, self.ficha) if self.ficha else [], "sem_leitura": self.sem_leitura}
+                "cortes": [vars(c) for c in self.cortes], "contradicoes": ficha_da_compra.comparar({p.titulo: p.texto for p in self.partes}, self.ficha) if self.ficha else [], "sem_leitura": self.sem_leitura}
 
     def conferir_a_lei(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """(cumpridas, sem lugar): o que a leitura confirmou em cada parte, mais as que valem para o documento inteiro."""
