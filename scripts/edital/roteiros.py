@@ -91,9 +91,10 @@ SAUDE = {
                ("A", 94): "1|" + DOTACAO[2:], ("A", 95): "1|" + VALOR,
                ("A", 105): "1|O arquivo da Proposta Comercial Inicial, conforme o modelo do Anexo II deste Edital, com o {preco_da_proposta}, deverá ser anexado no campo próprio do sistema eletrônico, até a data e o horário marcados para a abertura das propostas.",
                ("A", 269): QUALIFICACAO, **{("A", i): None for i in range(270, 275)}, ("A", 320): OBRIGACOES, ("A", 321): None, **{("A", i): None for i in range(341, 345)}, ("A", 341): EXECUCAO, ("A", 436): GARANTIA,
-               ("A", 428): "1|O prazo de vigência do contrato será de {vigencia}, contado da data de assinatura de cada instrumento contratual, na forma do Termo de Referência, Anexo I deste Edital.",
+               ("A", 428): ["1?vigencia|O prazo de vigência do contrato será de {vigencia}, contado da data de assinatura de cada instrumento contratual, na forma do Termo de Referência, Anexo I deste Edital.",
+                              "1?!vigencia|O prazo de vigência da contratação é o estabelecido no Termo de Referência, Anexo I deste Edital."],
                ("A", 434): ["1|O valor do contrato é fixo e irreajustável no prazo de um ano contado da data do orçamento estimado, que é {data_base}. Após esse período, poderá ser reajustado pelo índice IPCA.", "1" + REAJUSTE[2][1:]],
-               ("A", 435): [".|Da subcontratação", ">|subcontratacao", "1?!tem.subcontratacao|O contrato não poderá ser objeto de cessão, subcontratação ou transferência.", "1" + PARENTE[1:]],
+               ("A", 435): ["1|Da subcontratação", ">|subcontratacao", "2?!tem.subcontratacao|O contrato não poderá ser objeto de cessão, subcontratação ou transferência.", PARENTE],
                ("A", 474): ANEXOS, **{("A", i): None for i in range(475, 483)}},
 }
 OBRAS = {
@@ -212,7 +213,7 @@ LICITACAO["acrescimos"] = {**DOS_DOIS, "recursos_orcamentarios": ["1?!rp|A dota�
 SAUDE["acrescimos"] = {**DOS_DOIS, "medicao_e_pagamento": [VARIAVEL, ANTECIPADO], "responsabilidade_das_partes": [SEM_PARENTE],
                        "habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA, VISTORIA, ATESTADO_DE_CONSORCIO], "ata_de_registro_de_precos": [*DO_REGISTRO, *DO_REGISTRO_NA_SAUDE, POR_GRUPO, UMA_SO], "abertura_da_sessao_e_lances": [INTERVALO]}
 LICITACAO["antes"] = {"reabertura_da_sessao_publica": ["1|A sessão pública poderá ser reaberta:"]}      # no PDF, esta linha sai acima do título da seção
-LICITACAO["consertos"] = [(r"sem prejuízo são demais sanções", "sem prejuízo das demais sanções"), (r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
+LICITACAO["consertos"] = [(r"^(?:Se A Mesma Empresa|Havendo Vencedores Distintos) .*", lambda m: m.group(0).capitalize()), (r"sem prejuízo são demais sanções", "sem prejuízo das demais sanções"), (r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
                           (r"Constituição Federal de 1998", "Constituição Federal de 1988"), (r"devassálo", "devassá-lo"), (r"(?:deste )?Decreto do Decreto Municipal", "Decreto Municipal"),
                           (r"do disposto no art\. 35 Decreto", "do disposto no art. 35 do Decreto"), (r" do Título 8,", ","), (r"conforme Anexo IV deste Edital", "conforme o Anexo III deste Edital"),
                           (r"\(Anexo IV deste edital\)", "(Anexo III deste Edital)"), (r"próprias em 2026 e", "próprias do exercício em que cada contratação for feita, e")]

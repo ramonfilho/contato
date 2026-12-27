@@ -487,7 +487,8 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|Referida Nota está substituindo o contrato, aplicando-se à relação de negócios ali estabelecida as disposições da Lei nº 14.133/2021;
 1|A contratada se vincula à sua proposta e às previsões contidas no edital e seus anexos;
 1|A contratada reconhece que as hipóteses de rescisão são aquelas previstas no artigo 137 da Lei nº 14.133/2021 e reconhece os direitos da Administração previstos nos artigos 138 e 139 da mesma Lei
-1|O prazo de vigência do contrato será de {vigencia}, contado da data de assinatura de cada instrumento contratual, na forma do Termo de Referência, Anexo I deste Edital.
+1?vigencia|O prazo de vigência do contrato será de {vigencia}, contado da data de assinatura de cada instrumento contratual, na forma do Termo de Referência, Anexo I deste Edital.
+1?!vigencia|O prazo de vigência da contratação é o estabelecido no Termo de Referência, Anexo I deste Edital.
 1|Previamente à contratação a Administração realizará consultas para identificar possível suspensão temporária de participação em licitação, no âmbito do órgão ou entidade, proibição de contratar com o Poder Público, bem como ocorrências impeditivas indiretas, observado o disposto no art. 29, da Instrução Normativa nº 03/2018, e nos termos do art. 6º, III, da Lei nº 10.522/2002, consulta prévia ao CADIMP.
 1|Na assinatura do contrato, será exigida a comprovação das condições de habilitação consignadas neste Edital, as quais deverão ser mantidas pelo licitante durante a vigência do contrato.
 1|Na hipótese de irregularidade, o contratado deverá regularizar a sua situação perante o cadastro no prazo de até 05 (cinco) dias úteis, sob pena de aplicação das penalidades previstas no edital e anexos.
@@ -495,10 +496,10 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|Do reajuste
 1|O valor do contrato é fixo e irreajustável no prazo de um ano contado da data do orçamento estimado, que é {data_base}. Após esse período, poderá ser reajustado pelo índice IPCA.
 1?dedicacao|Nos custos de mão de obra com dedicação exclusiva não se aplica o reajuste por índice: os preços serão repactuados, com demonstração analítica da variação dos custos, depois de um ano contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias.
-.|Da subcontratação
+1|Da subcontratação
 >|subcontratacao
-1?!tem.subcontratacao|O contrato não poderá ser objeto de cessão, subcontratação ou transferência.
-1|É vedada a subcontratação de pessoa física ou jurídica que mantenha, ou cujos dirigentes mantenham, vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021).
+2?!tem.subcontratacao|O contrato não poderá ser objeto de cessão, subcontratação ou transferência.
+2|É vedada a subcontratação de pessoa física ou jurídica que mantenha, ou cujos dirigentes mantenham, vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021).
 1?continuado|Por ser o objeto de natureza contínua, o contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos, desde que a autoridade competente ateste que as condições e os preços permanecem vantajosos para a Administração (art. 107 da Lei nº 14.133/2021).
 1?matriz|A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência, que diz as hipóteses de alteração do contrato para restabelecer o equilíbrio econômico-financeiro, as de extinção e os seguros obrigatórios, e integra o contrato (arts. 22 e 92, inciso IX, da Lei nº 14.133/2021).
 

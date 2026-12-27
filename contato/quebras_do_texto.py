@@ -23,6 +23,7 @@ _CITA_ITEM = re.compile(r"(?i)\b(?:sub)?ite(?:m|ns)\s+\d{1,2}(?:\.\d{1,3})*\.?(?
 _TRACO = re.compile(r"^\s*[-–]\s")
 _DE_LISTA = re.compile(r"^\s*(?:[a-zA-Z]{1,2}\)|[a-z]\.\s|[IVXL]{1,6}\s*[-–.)]\s|[-–•●▪❖]\s)")
 _ALINEA = re.compile(r"^\s*([a-z]{1,2})\)\s*")
+_FRASE_NO_CAMPO = re.compile(r"(?i)\b(?:ser[aá]|vig[eê]ncia|prazo|valor) de (?:a|o) [a-zà-ÿ]")            # "será de a vigência contratual encontra-se": entrou uma frase onde cabia um valor
 _SOLTO = re.compile(r"^[\d\s.,/º°%()-]*$")
 
 
@@ -101,6 +102,8 @@ def achar(textos: Sequence[str], *, com_quadro: bool = False) -> list[tuple[int,
             sai.append((n, "começa no meio de uma frase"))
         if corta(corpo) or (corpo.endswith(",") and abriu is None and not a and not _DE_LISTA.match(textos[n] if n < len(textos) else "")):
             sai.append((n, "a frase está cortada no fim"))
+        if _FRASE_NO_CAMPO.search(corpo):
+            sai.append((n, "tem uma frase onde cabia um valor"))
         if corpo.endswith(":"):
             abriu = ultimo or [0]
             if n == len(textos) and not com_quadro and "a seguir" not in corpo:

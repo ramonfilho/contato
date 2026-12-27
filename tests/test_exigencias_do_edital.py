@@ -101,3 +101,14 @@ def test_o_titulo_do_assunto_nao_se_repete_e_o_ponto_nao_dobra():
     termo = [{"chave": "subcontratacao", "titulo": "Subcontratação", "quadros": [], "texto": "Subcontratação\n\nNão será admitida a subcontratação, nem por meio de prepostos.;"}]
     lido = leitura_do_termo.pelo_programa(termo, {"titulo": "Compra"})
     assert leitura_do_termo.linhas_do_bloco(lido, "subcontratacao", 2) == [("2", "Não será admitida a subcontratação, nem por meio de prepostos.")]
+
+
+def test_o_item_da_lista_traz_a_frase_que_a_abre_e_o_campo_so_aceita_duracao():
+    termo = [{"chave": "obrigacoes_da_contratada", "titulo": "Obrigações", "quadros": [], "texto": "8.3. São expressamente vedadas à contratada:\n\n8.3.1. A veiculação de publicidade sobre o contrato;\n\n"
+              "8.3.2. A subcontratação total ou parcial do objeto.\n\n8.4. A vigência contratual fica vinculada ao recebimento definitivo do objeto."}]
+    lido = leitura_do_termo.pelo_programa(termo, {"titulo": "Compra"})
+    assert leitura_do_termo.linhas_do_bloco(lido, "subcontratacao", 2) == [("2", "São expressamente vedadas à contratada:"), ("3", "A subcontratação total ou parcial do objeto.")]
+    leitura_do_termo.completar(lido, '{"valores": {"vigencia": {"p": 4, "trecho": "A vigência contratual fica vinculada ao recebimento definitivo do objeto"}}}', ["vigencia"])
+    assert "vigencia" not in lido.valores
+    solto = [{"chave": "condicoes", "titulo": "Condições", "quadros": [], "texto": "A subcontratação total ou parcial do objeto a que se refere este termo."}]
+    assert "subcontratacao" not in leitura_do_termo.pelo_programa(solto, {"titulo": "Compra"}).blocos

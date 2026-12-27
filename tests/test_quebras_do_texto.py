@@ -57,6 +57,11 @@ def test_a_conferencia_acha_cada_tipo_de_quebra():
     assert quebras_do_texto.achar(["2.1. São critérios de desempate:", "2.1.1. disputa final;", "2.1.2. sorteio.", "2.2. Conforme a lei.", "a) primeira;", "b) segunda."]) == []
 
 
+def test_a_frase_onde_cabia_um_valor_e_achada():
+    assert quebras_do_texto.achar(["21.1. O prazo de vigência do contrato será de a vigência contratual encontra-se vinculada."]) == [(1, "tem uma frase onde cabia um valor")]
+    assert quebras_do_texto.achar(["21.1. No caso de a contratada não cumprir o prazo, cabe multa."]) == []
+
+
 def test_o_pdf_de_contagem_nao_quebra_mais_o_numero_da_lei():
     texto = ("18.1. Comete infração administrativa o fornecedor que cometer quaisquer das infrações previstas no art. 155 da Lei nº\n14.133, de 2021, quais sejam:\n\n18.1.1. Dar causa à inexecução;\n\n"
              "18.2. O fiscal verifica o disposto no item\n1\n\n18.3. Os limites valem para o gerenciador e para os\nAssinado por 2 pessoas: MARIA DA SILVA e JOSE DE SOUZA\nparticipantes.")

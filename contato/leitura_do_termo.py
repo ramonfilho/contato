@@ -33,6 +33,7 @@ _OBJETO = re.compile(r"(?i)(?:objeto[^.:]{0,90}?(?:é|consiste\s+(?:em|na|no)|a\
 _DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,4}){3,8}(?:[.\s-]+\d{4,10}){0,3}\b")
 _TITULO = re.compile(r"^[^.;:]{3,90}:?$")
 _MARCA = re.compile(r"^\s*(?:(\d{1,2}(?:\.\d{1,3})*)\s*\.?\s+(?=\S)|([a-z])\s*[).]\s+|([IVXL]{1,6})\s*[-–.)]\s+|([-•●▪])\s*)")
+_ABRE = re.compile(r"\b(?:sao|e|sera|serao|deve\w*|pode\w*|compete\w*|cabe\w*|obriga|veda\w*|constitu\w*|compreend\w*|inclu\w*|segue\w*|seguintes?)\b")          # a frase que abre lista tem verbo, e o título não
 _REF = re.compile(r"(?i)\b((?:sub)?ite(?:m|ns)\s+\d{1,2}(?:\.\d{1,3})*(?:(?:\s*,\s*|\s+e\s+)\d{1,2}(?:\.\d{1,3})+)*)(?!\s*(?:d[aeo]s?|dest[ae]|dess[ae])\s)")
 
 
@@ -85,9 +86,21 @@ def _marcados(ps: Sequence[Paragrafo], padrao: str, chaves: Sequence[str] = (), 
     return [p.n for p in ps if (not chaves or p.chave in chaves) and re.search(padrao, simples(p.texto)) and not (fora and re.search(fora, simples(p.texto)))]
 
 
+def _abertura(ps: Sequence[Paragrafo], n: int) -> int | None:
+    """O parágrafo que abre a lista de que o parágrafo n é um item: "É vedado à contratada:". Sem ele, o item sozinho perde o sentido."""
+    for p in reversed(ps[max(0, n - 16):n - 1]):
+        if p.chave != ps[n - 1].chave:
+            return None
+        if p.texto.rstrip().endswith(":"):
+            return p.n if ps[n - 1].nivel >= p.nivel else None
+        if not re.search(r"[;,](?:\s*(?:e|ou),?)?$", p.texto.rstrip()):
+            return None
+    return None
+
+
 def _com_a_lista(ps: Sequence[Paragrafo], ns: Sequence[int]) -> list[int]:
-    """Os parágrafos achados e, quando um deles termina em dois pontos, os itens da lista que ele abre."""
-    sai = list(ns)
+    """Os parágrafos achados e, quando um deles termina em dois pontos, os itens da lista que ele abre. O que é item de uma lista traz a frase que a abre."""
+    sai = [*ns, *(a for n in ns if (a := _abertura(ps, n)) is not None)]
     for n in ns:
         if ps[n - 1].texto.rstrip().endswith(":"):
             dono = ps[n - 1]
@@ -149,6 +162,8 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
         l.blocos["qualificacao_tecnica"] = _com_a_lista(ps, q)
     if "subcontratacao" not in l.blocos and (q := _marcados(ps, r"subcontrat", fora=r"obrigac")):
         l.blocos["subcontratacao"] = _com_a_lista(ps, q[:4])
+        if not re.search(r"\bnao\b|vedad|admit|permit|poder|autoriz|proib", simples(" ".join(ps[n - 1].texto for n in l.blocos["subcontratacao"]))):
+            del l.blocos["subcontratacao"]                    # "a subcontratação total ou parcial do objeto" sozinho não diz se pode
     if "garantia" not in l.blocos and (q := _marcados(ps, r"garantia (?:da|de|do) (?:contratacao|contrato|execucao)|garantia contratual|arts?\.? 96", fora=r"garantia (?:do produto|dos produtos|do objeto)")):
         l.blocos["garantia"] = _com_a_lista(ps, q[:6])
     tudo = simples(" ".join(p.texto for p in ps))
@@ -222,6 +237,8 @@ def completar(l: Leitura, resposta: str, faltam: Sequence[str]) -> Leitura:
     for nome, v in (lido.get("valores") or {}).items():
         if nome in faltam and nome in VALORES and isinstance(v, dict) and v.get("p") in por:
             trecho = re.sub(r"\s+", " ", str(v.get("trecho") or "")).strip(" .")
+            if nome in ("vigencia", "prazo_de_entrega"):              # o campo entra depois de "será de", e só cabe a duração
+                trecho = m.group(1) if (m := re.search(rf"(?i){_N}", trecho)) else ""
             if trecho and simples(trecho) in simples(por[v["p"]].texto):
                 l.valores[nome] = (trecho, v["p"])
                 l.pelo_modelo.append(nome)
@@ -254,7 +271,7 @@ def linhas_do_bloco(l: Leitura, bloco: str, base: int) -> list[tuple[str, str]]:
             t = _REF.sub(r"\1 do Termo de Referência", t)
         if p.nivel == 9:
             sai.append(("a", t))
-        elif _TITULO.match(t) and not t.endswith(".") and not quebras.corta(t.rstrip(": ")):       # "A contratada se obriga a:" abre a lista, e não é título
+        elif _TITULO.match(t) and not t.endswith(".") and not quebras.corta(t.rstrip(": ")) and not (t.endswith(":") and _ABRE.search(simples(t))):       # "A contratada se obriga a:" abre a lista, e não é título
             sai.append((".", t.rstrip(":")))
         else:
             sai.append((str(min(4, base + p.nivel - menor)), t[:1].upper() + t[1:]))

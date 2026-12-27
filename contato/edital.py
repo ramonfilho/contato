@@ -154,6 +154,7 @@ class RedacaoDoEdital:
         f["por_item"] = not f["global"] and not f["por_lote"]
         f[self.natureza] = True
         f["multa_propria"] = self.familia in COM_MULTA_PROPRIA
+        f["vigencia"] = "vigencia" in self.leitura.valores
         f["cota"] = any(p.regime == "cota" for p in regras.participacao(self.itens, self.natureza, self.calendario.publicacao))
         total, ano = float((self.compra.get("precos") or {}).get("total") or 0), self.calendario.publicacao.year
         f["grande_vulto"] = total > GRANDE_VULTO
