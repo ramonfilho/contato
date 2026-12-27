@@ -250,7 +250,9 @@ def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]
     with visao_do_usuario(con, quem_id) as v:
         return [dict(l) for l in v.execute(
             "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria, u.cria_acessos, u.acesso_bloqueado_em AS bloqueado_em, "
-            "u.papel = 'secretaria' AND (%s OR NOT u.cria_acessos) AS muda "
+            "u.papel = 'secretaria' AND (%s OR NOT u.cria_acessos) AS muda, "
+            "ARRAY(SELECT a.tipo FROM aprovador_do_documento a WHERE a.usuario_id = u.id AND a.retirado_em IS NULL ORDER BY a.tipo) AS aprova, "
+            "(SELECT x.nome FROM aprovador_do_documento a JOIN secretaria x ON x.id = a.secretaria_id WHERE a.usuario_id = u.id AND a.retirado_em IS NULL LIMIT 1) AS aprova_em "
             "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id", (quem.papel == "central",)).fetchall()]
 
 
@@ -284,6 +286,31 @@ def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, p
                 (quem.prefeitura_id, email, nome, senha_guardada, papel, secretaria_id, cria_acessos)).fetchone()["id"]
     except psycopg.errors.UniqueViolation:
         raise EmailJaCadastrado("ja existe usuario com este e-mail") from None
+
+
+DOCUMENTOS_QUE_ALGUEM_APROVA = ("estudo_tecnico", "termo_de_referencia")
+
+
+def nomear_aprovador(con: db.Conexao, quem_id: int, alvo_id: int, *, tipos: list[str], secretaria: str | None = None) -> None:
+    """Diz o que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada (lista vazia). O usuário de secretaria aprova só os da secretaria dele, e o do setor de
+    compras, os da `secretaria` escolhida. Nomeia quem cuida dos usuários: o central, qualquer pessoa, e quem tem o poder na secretaria, só a gente dela."""
+    quem = _quem_cuida(usuario_por_id(con, quem_id))
+    if not isinstance(tipos, list) or set(tipos) - set(DOCUMENTOS_QUE_ALGUEM_APROVA):
+        raise CadastroInvalido(f"a pessoa aprova so estes documentos: {DOCUMENTOS_QUE_ALGUEM_APROVA}")
+    alvo = usuario_por_id(con, alvo_id) if isinstance(alvo_id, int) and not isinstance(alvo_id, bool) else None
+    if alvo is None or alvo.prefeitura_id != quem.prefeitura_id or (quem.papel != "central" and alvo.secretaria_id != quem.secretaria_id):
+        raise AcessoNegado("usuario fora do alcance de quem pede")
+    with acao_do_usuario(con, quem_id) as a:
+        linha = {"id": alvo.secretaria_id} if alvo.papel == "secretaria" else a.execute("SELECT id FROM secretaria WHERE slug = %s", (secretaria,)).fetchone()
+        if linha is None:
+            raise CadastroInvalido("escolha a secretaria dos documentos que a pessoa aprova")
+        agora = db.agora_iso()
+        # quem é do setor de compras aprova por uma secretaria de cada vez: escolher outra troca a de antes
+        a.execute("UPDATE aprovador_do_documento SET retirado_em = %s WHERE usuario_id = %s AND retirado_em IS NULL AND (secretaria_id <> %s OR tipo <> ALL(%s))",
+                  (agora, alvo.id, linha["id"], tipos))
+        for tipo in dict.fromkeys(tipos):
+            a.execute("INSERT INTO aprovador_do_documento (usuario_id, secretaria_id, tipo, nomeado_por, nomeado_em) VALUES (%s, %s, %s, %s, %s) "
+                      "ON CONFLICT (secretaria_id, tipo, usuario_id) WHERE retirado_em IS NULL DO NOTHING", (alvo.id, linha["id"], tipo, quem.id, agora))
 
 
 def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: bool | None = None, bloqueado: bool | None = None,

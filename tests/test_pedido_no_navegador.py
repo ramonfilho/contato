@@ -7,6 +7,7 @@ Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pul
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
 from urllib.parse import parse_qs
 
@@ -127,7 +128,9 @@ def test_abrir_antes_de_a_ultima_linha_responder_espera_mostra_o_item_e_nao_grav
     t.soltar()
     playwright.expect(t.item(2)).to_have_value("material:2")
     playwright.expect(estado).to_have_text(visual.CONFIRA_O_PEDIDO)
-    t.pg.click("button.primary[value=abrir]")                                        # o clique repetido, com o item recém-chegado, não conta
+    abrir = t.pg.locator("button.primary[value=abrir]")
+    assert abrir.inner_text() == visual.PROCURANDO_O_ITEM and abrir.get_attribute("aria-disabled") == "true"      # a espera aparece no próprio botão
+    abrir.click(force=True)                                                         # o clique repetido, com o item recém-chegado, não conta
     assert _gravados(con) == []
     t.pg.wait_for_timeout(1100)
     t.pg.click("button.primary[value=abrir]")
@@ -177,10 +180,10 @@ def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con
     t.pg.fill("#n_1", "2")
     playwright.expect(t.na_tela(1)).to_be_visible()
     t.pg.press("#n_1", "Enter")
-    assert onde() == "u_1"
-    t.pg.press("#u_1", "Enter")
+    assert onde() == "u_1-ui"                                                            # a unidade se escolhe escrevendo, na lista do pacote de interface
+    t.pg.press("#u_1-ui", "Enter")
     assert onde() == "t_2" and _gravados(con) == [] and not hasattr(t, "enviado")
-    t.pg.press("#u_5", "Enter")
+    t.pg.press("#u_5-ui", "Enter")
     assert onde() == "Mais uma linha"
     t.pg.keyboard.press("Enter")
     assert onde() == "t_6" and not hasattr(t, "enviado")
@@ -387,17 +390,18 @@ def test_com_mais_de_uma_secretaria_a_pessoa_escolhe_e_sem_nenhuma_o_pedido_nao_
     pg.keyboard.type("desenvolvimento")
     assert pg.locator("#pd-secretaria-opcoes li:visible").count() == 4 and pg.input_value("#pd-secretaria") == ""
     pg.keyboard.press("Tab")
-    assert (recado.inner_text(), campo.input_value()) == (visual.VARIAS_SECRETARIAS, "desenvolvimento")
+    erro = pg.locator(".campo-select .ui-erro")                                          # embaixo do campo, quando a pessoa sai dele
+    assert (erro.inner_text(), campo.input_value()) == (visual.VARIAS_SECRETARIAS, "desenvolvimento")
     pg.fill("#t_1", "bola futsal"), pg.fill("#n_1", "2")
     playwright.expect(pg.locator("#i_1-campo")).to_be_visible()
     pg.click("button.primary[value=abrir]")
-    assert campo.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_ESCOLHER_A_SECRETARIA, True]
+    assert campo.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.VARIAS_SECRETARIAS, True] and _gravados(con) == []
     campo.fill("prefeitura de betim")
     assert recado.inner_text() == visual.NENHUMA_SECRETARIA and pg.locator("#pd-secretaria-opcoes").is_hidden()
     campo.fill("desenvolvimento")
     pg.keyboard.press("ArrowDown")
     pg.keyboard.press("Enter")                                                           # a segunda da lista, pelo teclado. O Enter escolhe e não sai do campo
-    assert pg.input_value("#pd-secretaria") == "desenvolvimento-social-e-seguranca-alimentar" and recado.inner_text() == ""
+    assert pg.input_value("#pd-secretaria") == "desenvolvimento-social-e-seguranca-alimentar" and recado.inner_text() == "" and erro.count() == 0
     assert campo.evaluate("c => c === document.activeElement && c.checkValidity()")
     pg.keyboard.press("Enter")
     assert pg.evaluate("document.activeElement.id") == "t_1"
@@ -419,6 +423,7 @@ SEM_TINTA = """(codigos) => {
   return codigos.filter((_, i) => !tinta[i]); }"""
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="a tinta de cada caractere depende das letras do computador, e a lista foi medida no Mac")
 def test_todo_caractere_que_nao_deixa_tinta_na_tela_e_limpo(tela_do_pedido, con):  # noqa: F811
     """O navegador desenha cada caractere que existe, um por um. O que não pinta nenhum ponto tem de sair na limpeza, sem lista escrita à mão."""
     t = tela_do_pedido
@@ -491,10 +496,14 @@ def test_o_cadastro_com_campo_faltando_nao_sai_da_pagina_e_as_senhas_continuam(n
 
     def recusa(campo, aviso, repetida):
         t.pg.click("text=Cadastrar usuário")
-        lido = t.pg.evaluate("c => [document.activeElement.id, document.getElementById(c).validationMessage]", campo)
-        assert lido[0] == campo and (lido[1] == aviso if aviso else lido[1]), lido
+        # a frase fica embaixo do campo. Com um erro só, o cursor vai para ele, e com vários a caixa do alto lista todos, com o caminho para cada campo
+        frases = t.pg.locator("form[aria-label='Novo usuário'] .ui-erro").all_inner_texts()
+        assert aviso in frases and t.pg.locator(".ui-resumo li:not(.ui-corrigido)").count() == (len(frases) if len(frases) > 1 else 0), frases
+        if len(frases) > 1:
+            t.pg.click(f".ui-resumo a:has-text('{aviso}')")
+        assert t.pg.evaluate("document.activeElement.id") in (campo, campo + "-ui")
         assert (t.pg.input_value("#u-senha"), t.pg.input_value("#u-senha2"), enviados) == (CHAVE, repetida, [])
-    recusa("u-nome", None, CHAVE + "x")                                                # a frase é a do navegador, a de campo obrigatório vazio
+    recusa("u-nome", "Preencha o campo Nome.", CHAVE + "x")
     t.pg.fill("#u-nome", "Novo")
     recusa("u-secretaria", visual.FALTA_A_SECRETARIA, CHAVE + "x")
     t.pg.select_option("#u-secretaria", "saude")
@@ -519,16 +528,16 @@ def test_clicar_num_campo_nao_mostra_aviso_nenhum_e_o_exportar_mostra_o_dele(nav
     for rota in ("/entrar", "/usuarios", "/pedido", "/processos", "/custo-ia"):
         t.cookie = "" if rota == "/entrar" else cookie
         t.abrir(rota)
-        for campo in t.pg.locator("form input:visible, form select:visible, form textarea:visible").all():
+        for campo in t.pg.locator("form input:visible, form select:not(.ui-fora):visible, form textarea:visible").all():
             campo.click()
             if campo.get_attribute("aria-expanded") == "true":      # a lista que abriu passa por cima do campo seguinte
                 t.pg.keyboard.press("Escape")
             vistos.add(campo.get_attribute("id"))
-            assert t.pg.locator(".avisos .aviso").count() == 0, (rota, campo.get_attribute("id"))
-            assert campo.evaluate("c => c.validity.customError") is False
-    assert vistos >= {"email", "senha", "u-nome", "u-email", "u-secretaria", "u-senha", "u-senha2"}
+            assert t.pg.locator(".ui-aviso").count() == 0, (rota, campo.get_attribute("id"))
+    assert vistos >= {"email", "senha", "u-nome", "u-email", "u-secretaria-ui", "u-senha", "u-senha2"}
     t.pg.click("a.exportar")
-    [recado] = t.pg.locator(".avisos .aviso").all_inner_texts()
+    playwright.expect(t.pg.locator(".ui-aviso")).to_have_count(1)                      # o aviso entra quando a planilha chega
+    [recado] = t.pg.locator(".ui-aviso").all_inner_texts()
     assert recado.startswith("Planilha gerada com ")
 
 
@@ -539,6 +548,8 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     procuras = [a for texto in re.findall(r"(?:\$|todos|matches)\('([^']*)'", codigo) for a in re.findall(r"\[(data-[a-z-]+)", texto)]
     assert len(set(procuras)) > 10
     assert {a for a in procuras if procuras.count(a) > 1} == {
+        "data-volta",        # a página que espera o sistema voltar: marca o envio que caiu e pergunta se já pode abrir
+        "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras
         "data-lista",        # o formulário da lista que ainda não veio, na página aberta e na resposta
@@ -584,17 +595,17 @@ def test_a_quantidade_vazia_no_meio_de_50_linhas_para_na_linha_dela_e_o_clique_s
     t.pg.click(abrir)
     falta = t.pg.locator("#n_25")
     playwright.expect(falta).to_be_focused()
-    assert falta.evaluate("c => c.validationMessage") == visual.FALTA_A_QUANTIDADE and falta.evaluate(A_VISTA)      # embaixo da barra do alto e da linha dos títulos
+    assert falta.evaluate("c => c.validationMessage") == visual.FALTA_A_QUANTIDADE.format(n=25) and falta.evaluate(A_VISTA)      # embaixo da barra do alto e da linha dos títulos
     assert not hasattr(t, "enviado") and len(t.consultas) == 50 and all(t.na_tela(n).is_visible() for n in (1, 25, 50))
     for ruim in ("dez", "0", "0,0", "-3"):
         falta.fill(ruim)
         t.pg.click(abrir)
-        assert falta.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_A_QUANTIDADE, True], ruim
+        assert falta.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_A_QUANTIDADE.format(n=25), True], ruim
     t.pg.fill("#t_50", "")
     falta.fill("1,5")
     assert falta.evaluate("c => c.validity.valid")
     t.pg.click(abrir)
-    assert t.pg.locator("#t_50").evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_O_TEXTO, True] and _gravados(con) == []
+    assert t.pg.locator("#t_50").evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_O_TEXTO.format(n=50), True] and _gravados(con) == []
     t.pg.fill("#n_50", "")
     t.pg.click(abrir)
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()

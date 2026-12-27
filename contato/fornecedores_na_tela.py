@@ -130,7 +130,7 @@ def _lugar_dos_outros(emp: dict, base: str) -> str:
 def pagina_da_empresa(*, base: str, cascata: dict, emp: dict, dados: dict) -> str:
     e = visual._e
     corpo = (f'<div class="titulo-pagina"><h1>{e(emp["nome"])}</h1></div>\n<p class="sub">CNPJ {e(_cnpj(emp["cnpj"]))}</p>\n'
-             f'{outros_orgaos(emp, dados)}\n<p><a class="br-button secondary" href="{e(base)}/{ROTA}?q={e(emp["cnpj"])}">Voltar para a empresa</a></p>')
+             f'{outros_orgaos(emp, dados)}\n<p><a class="br-button secondary" href="{e(base)}/{ROTA}?q={e(emp["cnpj"])}" data-ui-voltar>Voltar para a empresa</a></p>')
     return visual.pagina_com_casca(emp["nome"], corpo, base=base, cascata=cascata, ativo=ROTA,
                                    migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Fornecedores", f"{base}/{ROTA}"), (emp["nome"], None)])
 

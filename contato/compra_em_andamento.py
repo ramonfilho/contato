@@ -1,0 +1,235 @@
+"""A compra em andamento, do pedido até o edital pronto para publicar: o que a página da compra lê e o que ela grava (27/12/2026).
+
+Entrada: o usuário que age, a compra (o id do processo) e o que ele faz com ela: envia, aprova, devolve com o motivo, preenche o responsável, o prazo e o número do SEI.
+Processamento: em que ponto a compra está, e de quem é a vez, sai de contato/etapas_da_compra.py, a mesma conta da tela. A ação que não cabe naquele ponto não grava nada,
+e por isso o segundo clique, ou o de outra pessoa no mesmo documento, não aprova duas vezes. A ação e a mudança de etapa entram na mesma transação.
+Saída: a compra inteira para a página (`ler`), a lista das compras com o ponto de cada uma (`listar`), e o que foi gravado.
+
+Toda leitura e toda escrita acontecem em nome do usuário, com a regra de acesso por linha do banco (acesso_do_piloto.py): a compra de outra secretaria responde igual à
+que não existe. As tabelas são das migrações 0014, 0035, 0044 e 0057, e as operações compra.* ficam na função do banco (contato/lambdas/compras_banco.py).
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from contato import acesso_do_piloto, db, etapas_da_compra, pesquisa_de_precos
+from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
+
+LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
+POR_PAGINA = 20
+TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
+FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
+SO_O_CENTRAL = "so o setor de compras fecha o valor e registra as aprovacoes"
+SO_QUEM_APROVA = "só quem foi nomeado para aprovar este documento aprova ou devolve"
+SO_QUEM_FAZ = "esta parte da compra é de outro setor"
+# (momento, ação, de quem é): o que cabe em cada ponto. O resto não grava nada
+CABE = {("conferir", "enviou", "secretaria"), ("corrigir", "enviou", "secretaria"), ("aprovar", "aprovou", "compras"), ("aprovar", "devolveu", "compras"),
+        ("aprovar", "aprovou", "aprovador"), ("aprovar", "devolveu", "aprovador"),
+        ("orcamento", "aprovou", "orcamento"), ("orcamento", "devolveu", "orcamento"), ("juridico", "aprovou", "juridico"), ("juridico", "devolveu", "juridico"),
+        ("autoridade", "aprovou", "autoridade"), ("autoridade", "devolveu", "autoridade")}
+CABE_NO_EDITAL = {("conferir", "enviou", "compras"), ("corrigir", "enviou", "compras")}
+
+
+class CompraInvalida(ValueError):
+    """Pedido que a regra da compra recusa: fora do alcance, sem o motivo, ou de quem não faz aquela parte."""
+
+
+def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, Any]]:
+    """As compras que o usuário vê, com o que é preciso para dizer o ponto de cada uma. Sem `ids`, as LIMITE_DA_LISTA mais novas."""
+    onde, valores = ("WHERE p.id = ANY(%s)", (ids,)) if ids is not None else ("", ())
+    compras: dict[int, dict[str, Any]] = {l["id"]: {
+        "processo": dict(l), "movimentos": [], "ultimo_movimento": 0, "andamentos": [], "modelo": None, "documentos": {}, "precos": None} for l in v.execute(
+        f"SELECT {acesso_do_piloto.COLUNAS_DO_PROCESSO}, p.aberto_por, p.secretaria_id FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} {onde} "
+        "ORDER BY p.criado_em DESC, p.id DESC LIMIT %s", (*valores, LIMITE_DA_LISTA)).fetchall()}
+    if not compras:
+        return compras
+    todas = (list(compras),)
+    for l in v.execute("SELECT id, processo_id, tipo, de_etapa, para_etapa, motivo, usuario_id, feito_em FROM movimento_do_processo WHERE processo_id = ANY(%s) ORDER BY id",
+                       todas).fetchall():
+        compra = compras[l["processo_id"]]
+        compra["movimentos"].append(dict(l))
+        compra["ultimo_movimento"] = l["id"]
+    for l in v.execute("SELECT id, processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em FROM andamento_da_compra WHERE processo_id = ANY(%s) ORDER BY id",
+                       todas).fetchall():
+        compras[l["processo_id"]]["andamentos"].append(dict(l))
+    # a escolha que vale é a mais nova para a compra inteira. A de um documento só não troca o modelo da compra
+    for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
+                       "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
+        compras[l["processo_id"]]["modelo"] = dict(l)
+    documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0, "corrigidas": 0} for l in v.execute(
+        "SELECT DISTINCT ON (processo_id, tipo) id, processo_id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em FROM documento_do_processo "
+        "WHERE processo_id = ANY(%s) ORDER BY processo_id, tipo, versao DESC", todas).fetchall()}
+    # a lista só precisa das partes do documento da etapa de agora: contar as de todos os documentos levava meio segundo com mil compras
+    etapa_de = {i: etapas_da_compra.etapa_na_tela(c["processo"]["etapa"], c["modelo"] is not None) for i, c in compras.items()}
+    a_contar = [i for i, d in documentos.items() if ids is not None or etapas_da_compra.ETAPA_DO_DOCUMENTO[d["tipo"]] == etapa_de[d["processo_id"]]]
+    for l in v.execute(
+            "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
+            "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
+            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), a_contar)).fetchall():
+        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "corrigidas", "ultima")})
+    for d in documentos.values():
+        d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
+        compras[d["processo_id"]]["documentos"][d["tipo"]] = d
+    return compras
+
+
+def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Os nomes de quem mexeu, lidos depois da visão do usuário: o papel que a regra de acesso usa não lê o cadastro. Só entram os números que ela deixou passar."""
+    ids = {c["processo"]["aberto_por"] for c in compras.values()}
+    for c in compras.values():
+        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *([c["modelo"]] if c["modelo"] else []))}
+    pessoas = {l["id"]: {"nome": l["nome"], "papel": l["papel"]} for l in con.execute(
+        "SELECT id, nome, papel FROM usuario WHERE id = ANY(%s)", ([i for i in ids if i is not None],)).fetchall()}
+    nomeados = aprovadores(con, [c["processo"]["secretaria_id"] for c in compras.values()])
+    for c in compras.values():
+        c["processo"]["aberta_pelo_central"] = pessoas.get(c["processo"]["aberto_por"], {}).get("papel") == "central"
+        c["aprovadores"] = nomeados.get(c["processo"]["secretaria_id"], {})
+    return pessoas
+
+
+def aprovadores(con: db.Conexao, secretarias: list[int]) -> dict[int, dict[str, list[dict[str, Any]]]]:
+    """{secretaria: {documento: [{id, nome}]}} de quem foi nomeado e ainda entra no sistema. Quem está bloqueado não segura a compra: ela volta ao setor de compras."""
+    saida: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    for l in con.execute(f"SELECT a.secretaria_id, a.tipo, a.usuario_id AS id, usuario.nome FROM aprovador_do_documento a JOIN usuario ON usuario.id = a.usuario_id "
+                         f"WHERE a.secretaria_id = ANY(%s) AND a.retirado_em IS NULL AND {acesso_do_piloto.BLOQUEADO_EM} IS NULL ORDER BY usuario.nome, a.usuario_id", (secretarias,)).fetchall():
+        saida.setdefault(l["secretaria_id"], {}).setdefault(l["tipo"], []).append({"id": l["id"], "nome": l["nome"]})
+    return saida
+
+
+def _mudou_em(compra: dict[str, Any]) -> str:
+    """A hora do último acontecimento, para a lista dizer desde quando a compra está com quem está."""
+    return max([compra["processo"]["criado_em"], *(m["feito_em"] for m in compra["movimentos"]), *(a["feito_em"] for a in compra["andamentos"]),
+                *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else [])])
+
+
+def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, Any]:
+    """As compras que o usuário vê, com o ponto de cada uma: primeiro as que esperam por ele, depois as que estão com outro setor, e no fim as prontas para publicar.
+    Dentro de cada grupo, a que mudou por último vem na frente."""
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        compras = _das_compras(v, None)
+    _quem_abriu(con, compras)
+    todas = []
+    for c in compras.values():
+        situacao = etapas_da_compra.situar(c)
+        grupo = "prontas" if situacao["etapa"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
+        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
+                      "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
+                      "grupo": grupo})
+    todas.sort(key=lambda c: c["desde"], reverse=True)
+    todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
+    paginas = max(1, -(-len(todas) // POR_PAGINA))
+    pagina = min(max(1, pagina), paginas)
+    return {"compras": todas[(pagina - 1) * POR_PAGINA:pagina * POR_PAGINA], "pagina": pagina, "por": POR_PAGINA, "total": len(todas),
+            "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
+
+
+def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
+    """A compra inteira para a página dela, ou None quando ela não existe ou é de outra secretaria."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        compra = _das_compras(v, [processo_id]).get(processo_id)
+        if compra is None:
+            return None
+        compra["itens"] = [dict(l) for l in v.execute(
+            "SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+        compra["campos_gravados"] = [dict(l) for l in v.execute(
+            "SELECT DISTINCT ON (etapa, campo) etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC",
+            (processo_id,)).fetchall()]
+        compra["precos"] = pesquisa_de_precos.resumo(v, processo_id)
+    pessoas = _quem_abriu(con, {processo_id: compra})
+    campos: dict[str, dict[str, str]] = {}
+    for l in compra["campos_gravados"]:
+        if l["valor"] is not None:
+            campos.setdefault(l["etapa"], {})[l["campo"]] = l["valor"]
+    return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra)}
+
+
+def _quem(usuario: acesso_do_piloto.Usuario) -> dict[str, Any]:
+    return {"id": usuario.id, "papel": usuario.papel}
+
+
+def do_cadastro(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+    """O que a compra precisa saber do cadastro de usuários: se quem abriu é do setor de compras, e quem aprova. É lido antes da gravação, porque o papel dela não lê o
+    cadastro, e a regra de acesso do banco confere o aprovador de novo na hora de gravar."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        achado = v.execute("SELECT aberto_por, secretaria_id FROM processo WHERE id = %s", (processo_id,)).fetchone()
+    if achado is None:
+        raise CompraInvalida(FORA_DO_ALCANCE)
+    dono = con.execute("SELECT papel FROM usuario WHERE id = %s", (achado["aberto_por"],)).fetchone()
+    return {"aberta_pelo_central": dono is not None and dono["papel"] == "central", "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
+
+
+def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -> dict[str, Any]:
+    """A compra dentro da transação que vai gravar, com a trava já segura: é este retrato que diz se a ação cabe."""
+    compra = _das_compras(a, [processo_id]).get(processo_id)
+    if compra is None:
+        raise CompraInvalida(FORA_DO_ALCANCE)
+    compra["processo"]["aberta_pelo_central"], compra["aprovadores"] = cadastro["aberta_pelo_central"], cadastro["aprovadores"]
+    return compra
+
+
+def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, acao: str, por: str, motivo: str | None = None) -> dict[str, Any]:
+    """Envia, aprova ou devolve, e muda a etapa quando é a hora. Volta feito=False, sem gravar, quando a compra já não está naquele ponto: foi o segundo clique, ou outra
+    pessoa andou com ela antes. `por` é de quem é a resposta. O setor de compras que faz a parte da secretaria grava por=secretaria, e o usuário diz quem apertou."""
+    if (acao == "devolveu") != isinstance(motivo, str) or (motivo is not None and not 1 <= len(motivo.strip()) <= TAMANHO_DO_MOTIVO):
+        raise CompraInvalida(f"a devolucao leva o motivo, de 1 a {TAMANHO_DO_MOTIVO} caracteres, e as outras acoes nao levam")
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    if por not in ("secretaria", "aprovador") and usuario.papel != "central":
+        raise CompraInvalida(SO_O_CENTRAL)
+    cadastro = do_cadastro(con, usuario_id, processo_id)
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        compra = ler_para_gravar(a, processo_id, cadastro)
+        ponto = etapas_da_compra.situar(compra)
+        minhas = etapas_da_compra.faz_a_parte_de(_quem(usuario), compra)
+        if por == "secretaria" and por not in minhas:
+            raise CompraInvalida(SO_QUEM_FAZ)
+        # com alguém nomeado, só ele responde pelo documento. Sem ninguém, responde o setor de compras
+        if ponto["etapa"] == etapa and ponto["momento"] == "aprovar" and por in ("compras", "aprovador") and (por != ponto["vez"] or por not in minhas):
+            raise CompraInvalida(SO_QUEM_APROVA)
+        if ponto["etapa"] != etapa or (ponto["momento"], acao, por) not in (CABE_NO_EDITAL if etapa == "edital" else CABE):
+            return {"feito": False, "situacao": ponto}
+        if etapa == "edital" and (faltam := sum(compra["documentos"][t]["faltas"] for t in etapas_da_compra.DOCUMENTOS["edital"])):
+            raise CompraInvalida(f"o edital e a minuta ainda tem {faltam} dado{'s' if faltam > 1 else ''} para preencher")
+        if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
+            raise CompraInvalida(impede)
+        a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                  (processo_id, etapa, acao, por, motivo.strip() if motivo else None, compra["ultimo_movimento"], usuario_id, db.agora_iso()))
+        volta_ao_edital = acao == "devolveu" and etapa == "aprovacoes"
+        fechou = (acao == "aprovou" and (por in ("compras", "aprovador") and etapa != "requisicao" or por in ("orcamento", etapas_da_compra.DAS_APROVACOES[-1]))) or (acao == "enviou" and etapa == "edital")
+        if volta_ao_edital:
+            _mover_em(a, usuario_id, processo_id, "devolucao", "edital", motivo.strip())
+        elif fechou:
+            proxima = etapas_da_compra.PROXIMA[etapa]
+            _mover_em(a, usuario_id, processo_id, "avanco", etapas_da_compra.PARA_O_BANCO.get(proxima, proxima), None)
+        depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
+    return {"feito": True, "situacao": depois}
+
+
+def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any) -> dict[str, Any]:
+    """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha."""
+    if etapa not in etapas_da_compra.ORDEM or not isinstance(campos, dict) or not campos or set(campos) - set(TAMANHO_DOS_CAMPOS):
+        raise CompraInvalida(f"os campos da compra sao {sorted(TAMANHO_DOS_CAMPOS)}, em uma das 9 etapas")
+    limpos: dict[str, str | None] = {}
+    for campo, valor in campos.items():
+        if valor is not None and (not isinstance(valor, str) or len(valor.strip()) > TAMANHO_DOS_CAMPOS[campo]):
+            raise CompraInvalida(f"{campo} tem de ser um texto de ate {TAMANHO_DOS_CAMPOS[campo]} caracteres")
+        limpos[campo] = (valor or "").strip() or None
+    if limpos.get("prazo"):
+        try:
+            date.fromisoformat(limpos["prazo"])
+        except ValueError:
+            raise CompraInvalida("o prazo tem de ser um dia do calendario") from None
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
+            raise CompraInvalida(FORA_DO_ALCANCE)
+        gravados = {l["campo"]: l["valor"] for l in a.execute(
+            "SELECT DISTINCT ON (campo) campo, valor FROM campo_da_compra WHERE processo_id = %s AND etapa = %s ORDER BY campo, id DESC", (processo_id, etapa)).fetchall()}
+        mudaram = [c for c, valor in limpos.items() if valor != gravados.get(c)]
+        for campo in mudaram:
+            a.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, %s, %s, %s, %s, %s)",
+                      (processo_id, etapa, campo, limpos[campo], usuario_id, db.agora_iso()))
+    return {"mudaram": mudaram}
