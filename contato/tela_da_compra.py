@@ -255,9 +255,10 @@ def _linha_da_compra(c: dict, base: str, central: bool) -> str:
     mini = "".join(f'<i class="{"feita" if n < s["numero"] or s["etapa"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
     esta = f'{_e(com_quem_na_lista(c))} {avisos.ha(avisos.dias(c["vez_desde"]))}' if c["grupo"] != "prontas" else f'Pronta desde {quando(c["desde"])}'
     minha = c["grupo"] == "minhas"
+    passou = ' <strong class="passou">Passou do prazo.</strong>' if avisos.atraso(c["prazo"]) else ""      # o dia e a etapa já estão no aviso do alto, e a frase inteira não se repete
     return (f'<li class="linha-compra{" minha" if minha else ""}"><div class="nome"><strong>{_e(c["titulo"])}</strong><span>{_e(c["referencia"])}{" · " + _e(c["secretaria"]) if central else ""}</span></div>'
             f'<div class="onde"><span class="mini-etapas" aria-hidden="true">{mini}</span><span>Etapa {s["numero"]} de 9: <b>{_e(s["nome"])}</b></span></div>'
-            f'<p class="falta">{esta}. {_e(s["falta"])}{do_prazo(c["prazo"], s)}</p>'
+            f'<p class="falta">{esta}. {_e(s["falta"])}{passou}</p>'
             f'<a class="br-button {"primary" if minha else "secondary"} small" href="{endereco(base, COMPRA, c["id"], de="compras")}">Abrir a compra</a></li>')
 
 
@@ -355,7 +356,7 @@ def _responder(base: str, cascata: dict, compra: dict, s: dict, devolvendo: bool
 
 def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenchendo: str) -> str:
     """As 9 etapas, com a situação de cada uma, com quem está, o responsável e o prazo. A pessoa preenche os dois aqui mesmo."""
-    numero, linhas, hoje = compra["processo"]["id"], "", agora().date().isoformat()
+    numero, linhas = compra["processo"]["id"], ""
     por_etapa = {a["etapa"]: a for a in compra["andamentos"] if a["acao"] in ("aprovou", "enviou")}
     # na etapa que já acabou, o campo que ninguém preencheu some
     dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"
@@ -375,7 +376,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
             dono = "Você" if etapas.e_a_vez_de(cascata["usuario"], compra, s) else nome_da_vez(compra, s)
             dono = dono[0].upper() + dono[1:]
         prazo = campos.get("prazo", "")
-        atrasado = da_vez and prazo and prazo < hoje
+        atrasado = da_vez and avisos.atraso(prazo)
         dito = f'{visual.data_br(date.fromisoformat(prazo))}{" (passou)" if atrasado else ""}' if prazo else ""
         aberto = preenchendo == slug
         tem = bool(campos.get("responsavel") or prazo)

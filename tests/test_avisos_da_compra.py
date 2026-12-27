@@ -41,7 +41,8 @@ def test_o_alto_da_lista_avisa_o_devolvido_o_que_passou_do_prazo_e_a_mais_antiga
                    linha(5, "outras", 5, prazo_ha=0), linha(6, "prontas", 40, prazo_ha=30)])
     bloco = html[html.index("avisos-de-prazo"):html.index("</section>", html.index("avisos-de-prazo"))]
     texto = sem_marcas("<p " + bloco)
-    assert "3 compras esperam por você. A mais antiga é Café &lt;b&gt;, que está com você há 9 dias." in texto
+    assert "Avisos Outras 2 compras esperam por você. A mais antiga é Café &lt;b&gt;, que está com você há 9 dias." in texto      # a devolvida já tem a linha dela
+    assert texto.count("Compra 3") == texto.count("Compra 4") == texto.count("Café") == 1
     assert "Devolvido Compra 3 A pesquisa de preços voltou para corrigir. Está com você há 2 dias. Motivo: Falta o preço do item 2" in texto
     assert "Passou do prazo Compra 4 Está com a secretaria há 5 dias. O prazo da etapa Preços era 17/01/2027 e passou há 3 dias." in texto
     assert "Compra 5" not in texto and "Compra 6" not in texto            # o prazo que vence hoje ainda não passou, e a compra pronta não tem mais prazo
@@ -53,6 +54,28 @@ def test_sem_nada_parado_nao_ha_bloco_de_avisos_e_mais_de_cinco_ficam_no_botao_f
     assert "avisos-de-prazo" not in pagina([linha(1, "minhas", 0), linha(2, "outras", 3, prazo_ha=-2)])
     html = pagina([linha(n, "outras", 5, prazo_ha=n) for n in range(1, 9)])
     assert "<summary>Mais 3</summary>" in html and html.index("Compra 8") < html.index("<details>")      # a que passou há mais tempo vem primeiro
+
+
+def test_a_compra_que_tem_aviso_nao_aparece_de_novo_na_frase_da_espera():
+    das_avisadas = [linha(1, "minhas", 9, prazo_ha=8), linha(2, "minhas", 4, momento="corrigir", motivo="Falta o preço", prazo_ha=3)]      # a devolvida que também passou do prazo tem uma linha só
+    lista = avisos.da_lista(das_avisadas)
+    assert [c["id"] for c in lista["avisos"]] == [2, 1] and lista["espera"] is None
+    assert "Outra compra espera por você há 6 dias." in sem_marcas(pagina([*das_avisadas, linha(3, "minhas", 6)]))
+    assert "Uma compra espera por você há 6 dias." in sem_marcas(pagina([linha(3, "minhas", 6)]))
+
+
+@pytest.mark.parametrize(("prazo", "sai"), [
+    ("2027-01-12", "2027-01-13"),        # terça, e avisa na quarta
+    ("2027-01-15", "2027-01-18"),        # sexta, e avisa na segunda
+    ("2027-01-16", "2027-01-19"),        # sábado: vale até a segunda, e avisa na terça
+    ("2026-12-30", "2027-01-04"),        # depois dele vêm o ponto facultativo, o feriado e o fim de semana
+    ("2027-03-18", "2027-03-22"),        # o feriado municipal é na sexta, 19/03
+    ("2027-10-08", "2027-10-13"),        # a segunda antes do feriado de 12/10 só o decreto do ano decide
+])
+def test_o_aviso_sai_no_primeiro_dia_util_depois_do_prazo_e_nao_antes(monkeypatch, prazo, sai):
+    for dia in (date.fromisoformat(prazo) + timedelta(days=n) for n in range(-3, 15)):
+        monkeypatch.setattr(avisos, "hoje", lambda dia=dia: dia)
+        assert avisos.atraso(prazo) == ((dia - date.fromisoformat(prazo)).days if dia >= date.fromisoformat(sai) else 0), dia
 
 
 def test_o_sistema_escrever_um_documento_nao_zera_os_dias_com_a_pessoa():

@@ -46,7 +46,7 @@ SEM_PAGINA = ("/static/", "/no-ar", "/renovar")
 OUTRA = "Outra página"        # a que ainda não tem nome aqui. O endereço dela não vai ao registro, porque pode trazer texto da pessoa
 TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
          "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
-         "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/precos": "Pesquisa de preços",
+         "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/documento/baixar": "Documento em PDF", "/precos": "Pesquisa de preços",
          "/completar": "Complete o pedido", "/liberacoes": "Liberações", "/publicar": "Pronto para publicar"}
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"

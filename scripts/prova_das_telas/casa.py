@@ -97,7 +97,7 @@ def _com_os_papeis(con: db.Conexao, fonte: tela.Fonte) -> dict[str, int]:
     finally:
         caminho.certo = guardado
     agora = datetime.now(UTC)
-    fonte._chamar("compra.anotar", {"usuario_id": saude, "processo_id": devolvida, "etapa": "termo-de-referencia", "campos": {"prazo": (agora - timedelta(days=2)).date().isoformat()}})
+    fonte._chamar("compra.anotar", {"usuario_id": saude, "processo_id": devolvida, "etapa": "termo-de-referencia", "campos": {"prazo": (agora - timedelta(days=14)).date().isoformat()}})
     for linha in con.execute("SELECT id, feito_em FROM andamento_da_compra WHERE processo_id = %s", (devolvida,)).fetchall():
         antes = datetime.fromisoformat(str(linha["feito_em"])) - timedelta(days=4)
         con.execute("UPDATE andamento_da_compra SET feito_em = %s WHERE id = %s", (antes.isoformat(), linha["id"]))

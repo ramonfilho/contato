@@ -6,7 +6,7 @@ import io
 import re
 import threading
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -90,9 +90,36 @@ def test_os_avisos_da_lista_seguem_a_compra(site, quem, monkeypatch):  # noqa: F
     site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "pesquisa-de-precos", "responsavel": "Ana", "prazo": (avisos.hoje() + timedelta(days=1)).strftime("%d/%m/%Y")})
     assert "Passou do prazo" not in site.pagina("central", "/compras")
     hoje = avisos.hoje()
-    monkeypatch.setattr(avisos, "hoje", lambda: hoje + timedelta(days=4))
+    monkeypatch.setattr(avisos, "hoje", lambda: hoje + timedelta(days=15))        # duas semanas depois já houve um dia útil, seja qual for o dia em que o teste roda
     da_secretaria, do_setor = site.pagina("saude", "/compras"), site.pagina("central", "/compras")
-    assert "Devolvido" in da_secretaria and "Está com você há 4 dias. Motivo: Falta o preço do item 2. O prazo da etapa Preços era" in da_secretaria and "e passou há 3 dias." in da_secretaria
-    assert "Passou do prazo" in do_setor and "Está com a secretaria há 4 dias." in do_setor and "Motivo:" not in do_setor
+    assert "Devolvido" in da_secretaria and "Está com você há 15 dias. Motivo: Falta o preço do item 2. O prazo da etapa Preços era" in da_secretaria and "e passou há 14 dias." in da_secretaria
+    assert "Passou do prazo" in do_setor and "Está com a secretaria há 15 dias." in do_setor and "Motivo:" not in do_setor
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     assert "Devolvido" not in site.pagina("saude", "/compras")            # a compra andou, e o aviso some sozinho
+
+
+def test_tres_compras_com_prazos_diferentes_avisam_uma_vez_cada_no_primeiro_dia_util_depois(site, quem, monkeypatch):  # noqa: F811
+    """O prazo da terça avisa na quarta, o da sexta avisa na segunda, e o do sábado vale até a segunda e avisa na terça. A lista é aberta em cada um dos 14 dias, pela secretaria e pelo setor de compras."""
+    dia, compras, avisadas = [date(2027, 1, 11)], {}, {"saude": {}, "central": {}}
+    monkeypatch.setattr(avisos, "hoje", lambda: dia[0])
+    for prazo in ("12/01/2027", "15/01/2027", "16/01/2027"):
+        compras[prazo] = compra = abrir(quem["saude"])
+        ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+        assert site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "pesquisa-de-precos", "responsavel": "Ana", "prazo": prazo})["statusCode"] == 303
+    com_precos(quem["saude"], compras["12/01/2027"])
+    for n in range(14):
+        dia[0] = date(2027, 1, 11) + timedelta(days=n)
+        if n == 9:                                              # na quarta, 20/01, a etapa da primeira acaba, e o aviso dela some e não volta
+            andar(quem["saude"], compras["12/01/2027"], "pesquisa-de-precos", "enviou", "secretaria")
+            andar(quem["central"], compras["12/01/2027"], "pesquisa-de-precos", "aprovou", "compras")
+        for pessoa, vistas in avisadas.items():
+            bloco = re.search(r'<section class="bloco avisos-de-prazo".*?</section>', site.pagina(pessoa, "/compras"), re.DOTALL)
+            abre = re.findall(r"/compra\?processo=(\d+)", bloco[0] if bloco else "")
+            assert len(abre) == len(set(abre)), (pessoa, dia[0])
+            for prazo, compra in compras.items():
+                if str(compra) in abre:
+                    vistas.setdefault(prazo, []).append(dia[0].day)
+                # a página da compra e a tabela das etapas dizem o mesmo que a lista
+                assert ("(passou)" in site.pagina(pessoa, "/compra", f"processo={compra}")) == (str(compra) in abre), (pessoa, prazo, dia[0])
+    for vistas in avisadas.values():
+        assert vistas == {"12/01/2027": [13, 14, 15, 16, 17, 18, 19], "15/01/2027": list(range(18, 25)), "16/01/2027": list(range(19, 25))}
