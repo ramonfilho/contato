@@ -63,19 +63,27 @@ def _cartao(c: dict[str, Any], relacao: str | None) -> str:
     de_quem = " - ".join(x for x in (c.get("orgao"), c.get("onde")) if x) if c.get("orgao") else c.get("secretaria") or ""
     partes = [x for x in (de_quem, parecidas._valor(c), f"Compra {numero}", parecidas._forma(c)) if x]
     etiqueta = parecidas._etiqueta(*DA_RELACAO[relacao]) if relacao in DA_RELACAO else ""
-    return f'<li class="br-card resultado">{titulo}<p>{e(" · ".join(partes))}</p>{f"<p>{etiqueta}</p>" if etiqueta else ""}</li>'
+    da_lista = f' data-chave="{e(c["chave_compra"])}"' + (f' data-relacao="{relacao}"' if relacao in DA_RELACAO else "")
+    return f'<li class="br-card resultado"{da_lista}>{titulo}<p>{e(" · ".join(partes))}</p>{f"<p>{etiqueta}</p>" if etiqueta else ""}</li>'
 
 
-def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], so_proximas: bool, atributo: str = "") -> str:
+def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], so_proximas: bool, atributo: str = "", no_fim: str = "") -> str:
     aviso = NENHUMA[parte] if not compras else SO_PROXIMAS if so_proximas else ""
     cartoes = "".join(_cartao(c, relacoes.get(c["chave_compra"])) for c in compras)
     return (f'<div class="parecidas-da-busca"{atributo}><h3>{PARTES[parte][0]}</h3>{f"<p>{aviso}</p>" if aviso else ""}'
-            + (f'<ul class="resultados">{cartoes}</ul>' if cartoes else "") + '</div>')
+            + (f'<ul class="resultados">{cartoes}</ul>' if cartoes else "") + f'{no_fim}</div>')
 
 
-def _de_contagem(fonte: Any, usuario_id: int, texto: str, secretaria: str | None) -> str:
-    lista = fonte.tres_compras(usuario_id, DOCUMENTO, texto, secretaria)
+def _de_contagem(fonte: Any, usuario_id: int, texto: str, secretaria: str | None, em_partes: bool = False, na_tela: list[str] | None = None, tem_igual: bool = False) -> str:
+    """Com `em_partes`, as compras com a palavra procurada voltam na hora, e o data-completar diz ao tela.js para pedir as que têm outro nome da coisa, como no pedido. Esse pedido
+    traz em `na_tela` as que já estão nela."""
+    lista = fonte.tres_compras(usuario_id, DOCUMENTO, texto, secretaria, **({"em_partes": True} if em_partes else {}), **({"na_tela": na_tela} if na_tela else {}))
     print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {json.dumps(lista['medida'])}"), flush=True)
+    if lista.get("falta_completar"):
+        return _lista("contagem", lista["compras"], lista["relacoes"], False, " data-completar", f'<p class="espera" role="status">{visual.icone("search")}<span>{visual._e(parecidas.COMPLETANDO)}</span></p>')
+    if na_tela:
+        tem_igual = tem_igual or "igual" in lista["relacoes"].values()
+        return _lista("contagem", lista["compras"], lista["relacoes"], False, " data-sem-fora" if tem_igual and len(lista["compras"]) == parecidas.QUANTAS else "")
     completa = len(lista["compras"]) == parecidas.QUANTAS and lista["modelo_disse"] not in ("parecida", "nenhuma")
     return _lista("contagem", lista["compras"], parecidas._ja_ditas(lista), lista["modelo_disse"] == "nenhuma", " data-sem-fora" if completa else "")
 
@@ -97,9 +105,11 @@ def atender(tela: Any, campos: dict[str, str], fonte: Any, usuario_id: int, ler_
     if parte not in PARTES or len(texto) < 3 or (parte == "fora" and not _funcao_de_fora()):
         return tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
     limpo = parecidas._para_fora(texto, texto)
+    na_tela = [k for k in campos.get("na_tela", "").split() if parecidas.CHAVE_DA_COMPRA.match(k)][:parecidas.QUANTAS]
     suas = cascata["secretarias"] if cascata["usuario"]["papel"] != "central" else []
     try:
-        lista = _de_fora(tela, fonte, limpo) if parte == "fora" else _de_contagem(fonte, usuario_id, limpo, suas[0]["slug"] if len(suas) == 1 else None)
+        lista = _de_fora(tela, fonte, limpo) if parte == "fora" else _de_contagem(
+            fonte, usuario_id, limpo, suas[0]["slug"] if len(suas) == 1 else None, campos.get("pedaco") == "1" and not na_tela, na_tela, campos.get("tem_igual") == "1")
     except tela.FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         lista = _lista(parte, [], {}, False) if "palavra que a busca entenda" in str(erro) else None

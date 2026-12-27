@@ -251,10 +251,10 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False, adiantada: Any = None, nomes: Any = None) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, nomes: Any = None, em_partes: bool = False, na_tela: list[str] | None = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
         vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
-        que adiantar_a_busca devolveu para este mesmo objeto."""
+        que adiantar_a_busca devolveu para este mesmo objeto. Com `em_partes`, a lista volta sem esperar os outros nomes da coisa, e o pedido com `na_tela` a completa."""
         from contato import tela_compras_parecidas
         nomes = nomes or adiantar_os_nomes(objeto, self)      # os da busca em outros órgãos, guardados na mesma tabela
         if so_palavras:
@@ -262,7 +262,7 @@ class Fonte:
                                                  forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes)
         adiantada = adiantada or adiantar_a_busca(objeto)
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes)
+                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes, em_partes=em_partes, na_tela=na_tela)
 
     def respostas_guardadas(self, chaves: list[str]) -> dict[str, dict]:
         """O que o modelo já respondeu a estas mesmas perguntas. Se o banco não diz, a tela pergunta ao modelo, como na primeira vez."""
@@ -1194,6 +1194,7 @@ def adiantar_os_nomes(objeto: str, fonte: Any = None) -> Callable[..., dict[str,
 
     def chegaram(espera: bool = False) -> dict[str, Any] | None:
         return todos.result() if espera or todos.done() else None
+    chegaram.prontos = todos.done      # se já se sabe, também quando o modelo não disse nenhum
     return chegaram
 
 

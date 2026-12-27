@@ -127,6 +127,7 @@ CORTE_DO_OBJETO_DO_JUIZ = 400
 NENHUMA = "nenhuma"
 # Até PEDIDO_CURTO palavras, o que a pessoa digitou também é um nome da coisa (contato/nomes_da_coisa.py). No pedido comprido valem só os que o modelo disse.
 PEDIDO_CURTO = 4
+DOS_OUTROS_NOMES = 6                     # o lugar das compras com os outros nomes na lista que já tem as do nome digitado
 TITULO_ANTES_DO_ITEM = 85                # a relação lê 150 letras da compra, e o item achado tem de caber nelas
 MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
@@ -574,7 +575,7 @@ def _numeradas(escolhidas: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return f'{titulo[:TITULO_ANTES_DO_ITEM]} Nos itens dela: {c["item"]}' if "item" in c else titulo[:CORTE_DO_OBJETO_DO_JUIZ]
     return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": lido(c),
              "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c["sentido"]), "nota": _arredonda(c["nota"]), "linhas_da_mesma_compra": c["linhas"],
-             **{k: c[k] for k in ("bate_por", "item") if k in c}} for i, c in enumerate(escolhidas, 1)]
+             **{k: c[k] for k in ("bate_por", "digitada", "item") if k in c}} for i, c in enumerate(escolhidas, 1)]
 
 
 def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None) -> list[dict[str, Any]]:
@@ -588,23 +589,38 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
     return _numeradas(sorted(pelas_palavras + pelo_sentido[:quantas - len(pelas_palavras)], key=_pela_nota))
 
 
-def _candidatas_pelos_nomes(con: db.Conexao, de_contagem: list[dict[str, Any]], objeto: str, nomes: list[str], quantas: int | None) -> list[dict[str, Any]]:
-    """As compras que têm no título ou nos itens um dos nomes da coisa (contato/nomes_da_coisa.py). O nome diz quem entra, e o sentido ordena dentro de cada jeito de entrar. Sem
-    nome nenhum do modelo, o que a pessoa digitou vale como nome."""
+def _candidatas_pelos_nomes(con: db.Conexao, de_contagem: list[dict[str, Any]], objeto: str, nomes: list[str] | None, quantas: int | None,
+                            nenhuma_digitada: bool = False) -> list[dict[str, Any]]:
+    """As compras que têm no título ou nos itens um dos nomes da coisa (contato/nomes_da_coisa.py). O nome diz quem entra, e o sentido ordena dentro de cada jeito de entrar.
+    As que têm o nome inteiro que a pessoa digitou vêm na frente, com `digitada`, e são as mesmas com e sem os outros nomes: a tela mostra essas primeiro e completa com as outras.
+    Com `nomes` None, o modelo ainda não disse os outros, e só elas voltam. Com a lista vazia ele não disse nenhum, e vale também a que tem parte do que a pessoa digitou.
+    Com `nenhuma_digitada`, a tela já soube que nenhuma tem o que ela digitou, e os documentos não são lidos outra vez por essa palavra."""
     distintas, curto = {c["chave_compra"]: c for c in _distintas(de_contagem)}, _pedido_curto(objeto)
     textos = {k: sem_preambulo(c["objeto"] or "") for k, c in distintas.items()}
+    da_linha = {k: c["chave_compra"] for c in distintas.values() for k in c["linhas"]}
     no_catalogo = _no_catalogo(con, curto) if curto else []
-    nomes = nomes_da_coisa.que_valem(objeto, nomes, list(textos.values()), no_catalogo) if curto else nomes
-    porque = nomes_da_coisa.no_titulo(objeto, nomes, textos, no_catalogo, com_o_digitado=bool(curto) or not nomes)
-    itens: dict[str, str] = {}
-    if sum(p == nomes_da_coisa.PALAVRA for p in porque.values()) < nomes_da_coisa.BASTAM_PELO_TITULO:
-        da_linha = {k: c["chave_compra"] for c in distintas.values() for k in c["linhas"]}
-        for linha, item in nomes_da_coisa.nos_itens(con, [*([objeto] if curto else []), *nomes], da_linha).items():
-            if porque.get(da_linha[linha]) != nomes_da_coisa.PALAVRA:
-                itens.setdefault(da_linha[linha], cpf_mal_lido_com_bolinhas(sem_cpf(item)))
-    porque.update(dict.fromkeys(itens, nomes_da_coisa.ITENS))
-    achadas = [{**distintas[k], "bate_por": p, **({"item": itens[k]} if k in itens else {})} for k, p in porque.items()]
-    return _numeradas(sorted(achadas, key=lambda c: (nomes_da_coisa.ORDEM.index(c["bate_por"]), *_pela_nota(c)))[:quantas or CANDIDATAS_DO_JUIZ])
+    pelo_digitado = nomes_da_coisa.no_titulo(objeto, [], textos, no_catalogo, com_o_digitado=True)
+    porque, itens = {k: p for k, p in pelo_digitado.items() if p == nomes_da_coisa.PALAVRA}, {}
+
+    def pelos_itens(quais: list[str]) -> None:
+        if quais and sum(p == nomes_da_coisa.PALAVRA for p in porque.values()) < nomes_da_coisa.BASTAM_PELO_TITULO:
+            for linha, item in nomes_da_coisa.nos_itens(con, quais, da_linha).items():
+                if porque.get(da_linha[linha]) != nomes_da_coisa.PALAVRA and da_linha[linha] not in itens:
+                    porque[da_linha[linha]], itens[da_linha[linha]] = nomes_da_coisa.ITENS, cpf_mal_lido_com_bolinhas(sem_cpf(item))
+    pelos_itens([objeto] if curto and not nenhuma_digitada else [])
+    digitadas = set(porque)
+    if nomes is not None:
+        nomes = nomes_da_coisa.que_valem(objeto, nomes, list(textos.values()), no_catalogo) if curto else nomes
+        pelos_nomes = nomes_da_coisa.no_titulo(objeto, nomes, textos, no_catalogo, com_o_digitado=False)
+        porque.update({k: p for k, p in pelos_nomes.items() if p == nomes_da_coisa.PALAVRA and k not in digitadas})
+        pelos_itens(nomes)
+        for k, p in {**(pelo_digitado if curto or not nomes else {}), **pelos_nomes}.items():
+            porque.setdefault(k, p)
+    achadas = sorted(({**distintas[k], "bate_por": p, "digitada": k in digitadas, **({"item": itens[k]} if k in itens else {})} for k, p in porque.items()),
+                     key=lambda c: (not c["digitada"], nomes_da_coisa.ORDEM.index(c["bate_por"]), *_pela_nota(c)))
+    quantas, na_frente = quantas or CANDIDATAS_DO_JUIZ, [c for c in achadas if c["digitada"]]
+    lugar_das_outras = min(DOS_OUTROS_NOMES, max(0, quantas - len(na_frente))) if na_frente else quantas
+    return _numeradas(na_frente[:quantas] + [c for c in achadas if not c["digitada"]][:lugar_das_outras])
 
 
 def _vetor_conferido(vetor_do_pedido: str | None) -> Any:
@@ -649,11 +665,11 @@ def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria
 
 def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
                            serve: Callable[[Any], bool] | None = None, guardada: ComprasNaMemoria | None = None,
-                           preparo: dict[str, Any] | None = None, nomes: list[str] | None = None) -> list[dict[str, Any]]:
+                           preparo: dict[str, Any] | None = None, nomes: list[str] | None = None, nenhuma_digitada: bool = False) -> list[dict[str, Any]]:
     """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
     entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
     montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas.
-    `nomes` são os nomes da coisa que o modelo disse: só entra a compra que tem um deles, ou o que a pessoa digitou, no título ou nos itens.
+    `nomes` são os nomes da coisa que o modelo disse: só entra a compra que tem um deles, ou o que a pessoa digitou, no título ou nos itens. Com None, só o que ela digitou.
     Com `preparo` (preparar_candidatas), a semelhança pelas palavras já vem pronta, e a memória só é conferida no banco quando não é a mesma."""
     vetor, guardada = _vetor_conferido(vetor_do_pedido), guardada or ComprasNaMemoria()
     if preparo is None or preparo["versao"] != guardada.versao:
@@ -667,7 +683,7 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
             compra["semelhanca"] = preparo["palavras"].get(compra["chave_compra"], 0.0)
     de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
     _dar_sentido(de_contagem, vetor)
-    return _candidatas_pelos_nomes(con, de_contagem, objeto, nomes or [], quantas)
+    return _candidatas_pelos_nomes(con, de_contagem, objeto, nomes, quantas, nenhuma_digitada)
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,

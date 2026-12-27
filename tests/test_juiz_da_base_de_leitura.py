@@ -688,26 +688,27 @@ def _uma_a_uma(respostas):
 
 
 @pytest.mark.parametrize(("respostas", "relacao"), [
-    (["parecida"], "parecida"), (["diferente", "diferente"], "nenhuma"), (["igual", "igual"], "igual"), (["diferente", "parecida"], "parecida"), (["igual", "parecida"], "parecida"),
-    (["igual", "diferente"], "parecida"), ([None, "diferente", "diferente"], "nenhuma"), ([None, "parecida"], "parecida"), (["diferente", None, None], None), ([None, None, None], None)])
+    (["parecida", "parecida"], "parecida"), (["diferente", "diferente"], "nenhuma"), (["igual", "igual"], "igual"), (["diferente", "parecida"], "parecida"), (["igual", "parecida"], "parecida"),
+    (["igual", "diferente"], "parecida"), ([None, "diferente", "diferente"], "nenhuma"), ([None, "parecida", "parecida"], "parecida"), ([None, None, None, None], None)])
 def test_a_relacao_da_compra_de_contagem_na_duvida_e_parecida(respostas, relacao):
-    """26/12/2026: o erro que importa é esconder uma que serve. "Sem relação" pede duas respostas iguais, e a que ficou com uma só não ganha etiqueta."""
-    chamada, perguntas = _uma_a_uma({"café": respostas, "chá": ["parecida"]})
+    """26/12/2026: o erro que importa é esconder uma que serve. "Sem relação" pede duas respostas iguais, e a que ficou com uma só não ganha etiqueta. As duas saem
+    juntas (27/12/2026), porque a página espera por elas antes de mostrar a lista, e a que falha é pedida de novo uma vez."""
+    chamada, perguntas = _uma_a_uma({"café": respostas, "chá": ["parecida", "parecida"]})
     r = juiz.relacoes("café em pó", [{"chave": "a", "objeto": "café"}, {"chave": "b", "objeto": "chá"}], CHAVE_FALSA, chamada=chamada, prazo_s=5)
-    assert r["relacao"] == {**({"a": relacao} if relacao else {}), "b": "parecida"} and len(perguntas) == len(respostas) + 1
-    assert r["custo_usd"] == pytest.approx(0.00015 * (sum(x is not None for x in respostas) + 1))
+    assert r["relacao"] == {**({"a": relacao} if relacao else {}), "b": "parecida"} and len(perguntas) == len(respostas) + 2
+    assert r["custo_usd"] == pytest.approx(0.00015 * (sum(x is not None for x in respostas) + 2))
 
 
 def test_cada_compra_de_contagem_vai_sozinha_na_pergunta_que_escolhe_as_3():
     """Com duas na mesma pergunta, a resposta seguia o lugar da compra na lista: 40 de 62 etiquetas mudavam quando a ordem trocava."""
     compridas = {n: f"{n} {'x' * 400}" for n in ("café", "chá", "obra")}
-    chamada, perguntas = _uma_a_uma({n: ["parecida"] for n in compridas})
+    chamada, perguntas = _uma_a_uma({n: ["parecida", "parecida"] for n in compridas})
     juiz.relacoes("café " + "y" * 600, [{"chave": n, "objeto": texto} for n, texto in compridas.items()], CHAVE_FALSA, chamada=chamada, prazo_s=5)
-    assert sorted(q for q, _ in perguntas) == ["café", "chá", "obra"]
+    assert sorted(q for q, _ in perguntas) == ["café", "café", "chá", "chá", "obra", "obra"]
     for qual, corpo in perguntas:
         assert corpo == juiz.corpo(("café " + "y" * 600)[:juiz.LETRAS_DO_PEDIDO_NA_RELACAO], [{"numero": 1, "chave_compra": qual, "objeto": compridas[qual][:juiz.LETRAS_DA_COMPRA_NA_RELACAO]}], juiz.SISTEMA_COM_PARECIDA)
     with pytest.raises(juiz.ErroDoJuiz):
-        juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=_uma_a_uma({"café": [None] * 3})[0], prazo_s=5)
+        juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=_uma_a_uma({"café": [None] * 4})[0], prazo_s=5)
     with pytest.raises(juiz.ErroDoJuiz):      # passado o prazo, nenhuma pergunta sai
         juiz.relacoes("café", [{"chave": "a", "objeto": "café"}], CHAVE_FALSA, chamada=lambda *a: pytest.fail("perguntou"), prazo_s=-1)
     # palavra por palavra a de antes: a etiqueta não muda a escolha

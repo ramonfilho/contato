@@ -593,6 +593,41 @@
     fetch(form.action, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) { nomes.value = d.nomes; }).catch(function () {}).then(depois);
   }
 
+  // Um pedido que cai é refeito a cada 2 s, por até 18 s. `ler` recebe a resposta que veio.
+  function pedirAteVir(endereco, dados, ler) {
+    var inicio = Date.now();
+    return (function pedir() {
+      return fetch(endereco, { method: 'POST', body: dados, credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('resposta ' + r.status);
+        return ler(r);
+      }).catch(function (erro) {
+        if (Date.now() - inicio > 18000 || String(erro.message) === 'resposta 400') throw erro;
+        return new Promise(function (volta) { setTimeout(volta, 2000); }).then(pedir);
+      });
+    })();
+  }
+  // A lista chega na hora só com as compras que têm o nome digitado, e se completa com as que têm outro nome da coisa. As novas entram no fim dela, e o que está na tela não muda.
+  // O que vem depois (o aviso e a busca em outros órgãos) só se sabe com a lista inteira, e entra abaixo dela.
+  function completarLista(depois) {
+    var form = $('#lista form[data-completar]'), cartoes = $('#lista ol.compras-parecidas');
+    if (!form || !cartoes) { depois(); return; }
+    var daLista = cartoes.closest('form'), secao = form.parentNode;
+    var filhos = function (html) { return Array.prototype.slice.call(new DOMParser().parseFromString(html, 'text/html').body.children); };
+    form.elements.lista.value = daLista.elements.lista.value;
+    function entrar(d) {
+      if (!form.isConnected) return;      // uma busca nova já trocou a lista
+      semEmpurrar(cartoes.lastElementChild, function () {
+        filhos(d.cartoes).forEach(function (cartao) { cartoes.appendChild(cartao); });
+        if (d.lista) daLista.elements.lista.value = d.lista;
+        form.remove();
+        filhos(d.depois).reverse().forEach(function (e) { secao.after(e); });
+      });
+      depois();
+    }
+    pedirAteVir(form.action, new URLSearchParams(new FormData(form)), function (r) { return r.json(); }).then(entrar, function () { entrar({ cartoes: '', depois: '' }); });
+  }
+  function seguirDaLista() { completarLista(function () { ligarDeFora($('#de-fora'), pedirRelacoes); }); }
+
   // A etiqueta de cada compra de Contagem que a busca ainda não disse: a mesma coisa que o pedido, parecida ou sem relação. A pergunta sai por último, para não tomar o lugar da
   // busca de outros órgãos, e a resposta só mostra a etiqueta no lugar já guardado dela: nada anda, e nada muda de seleção. Se não vier, o cartão fica como está.
   var aoEtiquetar = null;      // refaz a frase de baixo das compras de fora, que depende das de Contagem
@@ -744,7 +779,7 @@
     seguir();
   }
   todos('form[data-conferir]').forEach(function (form) { conferirDocumentos(form.parentNode); });
-  ligarDeFora($('#de-fora'), pedirRelacoes);
+  seguirDaLista();
 
   // Compras parecidas de Contagem: a página abre com a frase de espera, e a lista entra no lugar quando a busca responde. As frases e os
   // segundos de cada uma vêm da página (FRASES_DA_ESPERA). Nada aqui diz que a busca falhou.
@@ -794,7 +829,7 @@
           if (!$('#lista input[name="escolha"]:checked, #lista details[open]')) {
             pronto(pagina);
             UI.aviso(espera.getAttribute('data-chegou'));
-            ligarDeFora($('#de-fora'), pedirRelacoes);
+            seguirDaLista();
             return;
           }
           semEmpurrar($('.recado-da-busca', $('#lista')), function () {
@@ -804,7 +839,7 @@
             ver.textContent = espera.getAttribute('data-ver');
             ver.addEventListener('click', function () {
               pronto(pagina);
-              ligarDeFora($('#de-fora'), pedirRelacoes);
+              seguirDaLista();
             });
             dizer('data-chegou').appendChild(ver);
           });
@@ -813,7 +848,7 @@
       }
       if (pagina) pronto(pagina); else if (nada) nada();
       esperando(false);
-      if (pagina) { ligarDeFora($('#de-fora'), pedirRelacoes); return; }
+      if (pagina) { seguirDaLista(); return; }
       pedirBusca(form, marca, pronto, null, true);
       dizer('data-continua');
     }
@@ -983,7 +1018,20 @@
           var novo = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
           if (!novo) throw new Error('sem o pedaco');
           clearTimeout(corte); pararFrases();
-          lugar.replaceWith(novo); seguir(novo.hasAttribute('data-sem-fora'));
+          lugar.replaceWith(novo);
+          if (!novo.hasAttribute('data-completar')) { seguir(novo.hasAttribute('data-sem-fora')); return; }
+          // como no pedido: as que têm outro nome da coisa entram no fim, e os outros órgãos esperam a lista inteira
+          var naTela = todos('li[data-chave]', novo).map(function (li) { return li.getAttribute('data-chave'); });
+          dados.set('na_tela', naTela.join(' '));
+          if ($('li[data-relacao="igual"]', novo)) dados.set('tem_igual', '1');
+          pedirAteVir(lugar.action, dados, function (r) { return r.text(); }).then(function (html) {
+            var inteira = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
+            semEmpurrar($('ul', novo).lastElementChild, function () {
+              todos('li[data-chave]', inteira).forEach(function (li) { if (naTela.indexOf(li.getAttribute('data-chave')) < 0) $('ul', novo).appendChild(li); });
+              $('.espera', novo).remove();
+            });
+            seguir(inteira.hasAttribute('data-sem-fora'));
+          }).catch(function () { $('.espera', novo).remove(); seguir(false); });
         }).catch(function () {
           if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
           seguir(false);
