@@ -71,6 +71,7 @@ def test_sem_redator_ligado_o_botao_fica_apagado_e_diz_por_que(site, quem, monke
     escolher(quem["saude"], compra)
     onde = f"processo={compra}&tipo=estudo_tecnico"
     pagina = site.pagina("saude", "/documento", onde)
+    assert pagina.count("data-de-volta") == 1 and "Voltar para a compra" in pagina      # a página que ainda não tem texto também tem a volta
     assert doc.SEM_REDATOR in pagina and re.search(r'type="submit" disabled>Escrever o estudo técnico</button>', pagina)
     r = site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})
     assert r["statusCode"] == 400 and "Escrevendo" not in r["body"]
@@ -156,7 +157,6 @@ def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(s
     # sem preço nenhum, a pesquisa não se envia
     terceira = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], terceira, "pesquisa-de-precos")
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", lambda v, processo_id: None)
     assert re.search(r'type="submit" disabled>Enviar ao setor de compras</button>', site.pagina("saude", "/precos", f"processo={terceira}"))
     assert "recusado" in andar(quem["saude"], terceira, "pesquisa-de-precos", "enviou", "secretaria")       # nem por envio direto
     monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra, pesquisa_de_precos, redator_de_exemplo
+from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra
 from contato.lambdas import compras_banco, compras_migracao
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401
 from tests.test_pedido_pelo_catalogo import semear_catalogo
@@ -26,7 +26,6 @@ def certo(op, **campos):
 @pytest.fixture
 def banco(piloto, monkeypatch):  # noqa: F811
     dono, papel = piloto
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)      # sem preço, a compra não passa desta etapa
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     for email, nome, papel_, secretaria in (("central@x.example", "Carla Central", "central", None), ("saude@x.example", "Sara Saúde", "secretaria", "saude"),
@@ -48,6 +47,13 @@ def abrir(usuario, secretaria="saude"):
         {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
     assert r["aberto"] is True, r
     return r["id"]
+
+
+def com_precos(usuario, compra):
+    """A pesquisa de preços só segue com o preço de cada item (contato/pesquisa_de_precos.py), e aqui três empresas respondem."""
+    for item in certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"]:
+        for empresa, valor in (("Empresa A", "100"), ("Empresa B", "110"), ("Empresa C", "120")):
+            certo("precos.anotar", usuario_id=usuario, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=empresa, valor=valor, dia=db.agora_iso()[:10])
 
 
 def escolher(usuario, compra):
@@ -82,6 +88,8 @@ def ate(usuario_da_secretaria, central, compra, parada):
             return
         for tipo in tipos:
             escrever(usuario_da_secretaria, compra, tipo)
+        if etapa == "pesquisa-de-precos":
+            com_precos(usuario_da_secretaria, compra)
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(central, compra, etapa, "aprovou", "compras")["feito"] is True
     assert ponto(central, compra)["momento"] == "orcamento"
@@ -337,6 +345,7 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
     assert andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] is True and ponto(ana, compra)["etapa"] == "pesquisa-de-precos"
     # os preços e o termo continuam com o setor de compras, porque ela só foi nomeada para o estudo
+    com_precos(quem["saude"], compra)
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     assert andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")["feito"] is True
     escrever(quem["saude"], compra, "termo_de_referencia")

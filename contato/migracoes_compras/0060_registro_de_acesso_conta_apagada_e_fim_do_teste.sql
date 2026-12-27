@@ -327,6 +327,11 @@ END
 $c$;
 CREATE OR REPLACE TRIGGER guarda_do_fim_do_teste BEFORE INSERT OR UPDATE ON fim_do_teste FOR EACH ROW EXECUTE FUNCTION guarda_do_fim_do_teste();
 
+-- A página Dados do teste e o e-mail dos sete dias dizem a secretaria de cada conta, e a regra da 0004 só a mostra a uma pessoa do sistema. A rotina do dia roda sem pessoa.
+-- Esta deixa ler, e só ler, as secretarias da prefeitura que o programa diz (acesso_do_piloto.leitura_do_sistema). O nome da prefeitura já sai pela regra da 0004.
+CREATE POLICY le_no_fim_do_teste ON secretaria FOR SELECT TO compras_acesso
+  USING (compras_variavel('app.papel') = 'fim_do_teste' AND prefeitura_id = compras_variavel('app.prefeitura_id')::integer);
+
 -- O aviso em dois passos, para ele nunca ser dado como enviado sem e-mail. O primeiro entrega um código novo a quem vai mandar, e guarda só o resumo dele. O segundo anota o
 -- aviso com esse código e com o número que o serviço de e-mail devolveu. Antes do dia do aviso, com contrato ou depois da saída, nenhum código é dado.
 CREATE FUNCTION abrir_aviso_do_teste(prefeitura INTEGER) RETURNS TEXT

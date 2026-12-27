@@ -301,7 +301,7 @@ div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{di
 .comeco{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;width:100%;margin:0;padding:14px;background:var(--bring-bg);border-radius:10px;font-family:inherit;font-size:.875rem;line-height:1.5}
 .de-fora{margin:16px 0;display:flow-root}.de-fora .espera{display:flex;gap:10px;align-items:center;font-weight:600;min-height:48px;margin:0}.de-fora [hidden]{display:none}
 .carregando{margin:16px 0}.carregando .espera{display:flex;gap:10px;align-items:center;font-weight:600}.carregando[hidden],#lista[hidden]{display:none}
-.lista-antiga{margin:0 0 16px;font-weight:600}.lista-antiga[hidden]{display:none}
+:is(.lista-antiga,.recado-da-busca){margin:0 0 16px;font-weight:600}.recado-da-busca{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;min-height:32px}.lista-antiga[hidden]{display:none}
 .outros-orgaos{margin:16px 0 0;display:grid;gap:10px;justify-items:start}.outros-orgaos>.br-table{width:100%}.outros-orgaos .espera{display:flex;gap:10px;align-items:center;font-weight:600}.outros-orgaos [hidden]{display:none}
 .cartoes-por-vir{display:grid;gap:12px}.cartoes-por-vir i{display:block;height:96px;border-radius:10px;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
 @media(prefers-reduced-motion:no-preference){.cartoes-por-vir i{animation:brilho 1.4s linear infinite}}
@@ -350,6 +350,8 @@ form[data-ui-protege] .br-input label{display:flex;align-items:flex-end;min-heig
 .compra>.ui-erro{grid-column:2;margin:0}
 @media(max-width:360px){.br-tag.sit{gap:4px;padding:2px 7px 2px 5px;letter-spacing:-.02em}}
 .ui-escolha-seta{font:inherit}
+/* a lista de escolha de verdade fica escondida atrás do campo de escrever. No motor do Safari do Linux, o nome comprido escolhido nela esticava a página */
+select.ui-fora{font-size:0!important}
 td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-escolha-seta{width:28px}
 .busca-geral,.busca-geral input{min-width:0}
 .topo>:is(.menu-botao,.logo),.topo .usuario .sair{flex-shrink:0}
@@ -378,3 +380,5 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* o nome de uma secretaria tem até 85 letras: no cadastro ela ocupa a linha inteira, e no celular o nome que não cabe sai embaixo do campo */
 .filtros>.br-input:has(#u-secretaria){grid-column:1/-1}
 .nome-inteiro:empty{display:none!important}
+/* o nome inteiro nunca alarga a coluna em que o campo está: na tabela de usuários, ela crescia na saída do campo e o botão fugia para o lado (27/12/2026) */
+.nome-inteiro{width:0;min-width:100%}

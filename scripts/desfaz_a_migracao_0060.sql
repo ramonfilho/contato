@@ -11,6 +11,7 @@ BEGIN
   END IF;
   RAISE WARNING 'enquanto a 0060 estiver fora, o registro de acesso nao grava e a linha com mais de 6 meses nao sai';
 END $c$;
+DROP POLICY le_no_fim_do_teste ON secretaria;
 DROP TRIGGER guarda_do_fim_do_teste ON fim_do_teste;
 DROP FUNCTION guarda_do_fim_do_teste();
 DROP FUNCTION abrir_aviso_do_teste(INTEGER);

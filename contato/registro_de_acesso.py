@@ -140,7 +140,10 @@ def gravar(con: db.Conexao, linha: Mapping[str, Any]) -> dict[str, bool]:
     if linha.get("usuario_id") is not None:
         conta = con.execute("SELECT id, prefeitura_id, secretaria_id FROM usuario WHERE id = %s", (linha["usuario_id"],)).fetchone()
     if conta is None:       # a tentativa com e-mail fora do cadastro é da prefeitura, quando só há uma: quem administra precisa ver que alguém está tentando
-        uma = con.execute("SELECT min(id) AS id FROM prefeitura HAVING count(*) = 1").fetchone()
+        from contato import acesso_do_piloto  # só aqui: quem grava é a função do banco
+
+        with acesso_do_piloto.leitura_do_sistema(con, "carga") as v:
+            uma = v.execute("SELECT min(id) AS id FROM prefeitura HAVING count(*) = 1").fetchone()
         conta = {"id": linha.get("usuario_id"), "prefeitura_id": uma["id"] if uma else None, "secretaria_id": None}
     entrou = con.execute(
         "INSERT INTO registro_de_acesso (pedido, quando, prefeitura_id, secretaria_id, usuario_id, endereco, o_que, pagina, processo_id, detalhe, resposta) "

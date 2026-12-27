@@ -231,6 +231,7 @@ TEMPO_MAXIMO_S = {
     "carga-mapa-comparacao-entre-fontes": 15,
     "carga_pncp_assinatura": 3600,        # o serviço derruba a tarefa do fluxo diário com 1 hora
     "carga_fonte_fechada": 3 * 3600,      # teto_fontes_fechadas_horas
+    "chegada_dos_precos": 3600,           # o timeout do comando, em carga_mapa/fluxos/carga_tce_mg.yaml.tftpl
     "carga_fontes": 6 * 3600,             # teto_receita_horas, o maior dos fluxos que a chamam
     "carga_cidades_dos_consorcios": 6 * 3600,  # roda dentro da carga da Receita
     "varredura_receita": 6 * 3600,        # teto_receita_horas: a varredura inteira, do download à última carga (carga_mapa/fontes.py)

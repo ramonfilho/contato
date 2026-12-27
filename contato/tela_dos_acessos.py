@@ -97,8 +97,9 @@ def pagina(*, base: str, cascata: dict, lido: dict[str, Any], p: dict[str, str])
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
 
 
-def pagina_dos_meses(*, base: str, cascata: dict, meses: list[dict[str, Any]], p: dict[str, str]) -> str:
-    """Um arquivo por mês, e o mês grande em partes, porque um arquivo com tudo não cabe na resposta da nuvem."""
+def pagina_dos_meses(*, base: str, cascata: dict, meses: list[dict[str, Any]], p: dict[str, str], inteiro: bool = False) -> str:
+    """Um arquivo por mês, e o mês grande em partes, porque um arquivo com tudo não cabe na resposta da nuvem. `inteiro` diz que os filtros não acharam nada e que as
+    planilhas são do registro inteiro."""
     endereco = lambda **mais: f"{_e(base)}{ROTA}" + _e("?" + urlencode({k: v for k, v in {**p, **mais}.items() if v}))  # noqa: E731
     itens = ""
     for m in meses:
@@ -107,8 +108,9 @@ def pagina_dos_meses(*, base: str, cascata: dict, meses: list[dict[str, Any]], p
         itens += f'<li>{nome.capitalize()}, {visual.numero_br(m["linhas"])} {"linha" if m["linhas"] == 1 else "linhas"} ' + " ".join(
             f'<a class="br-button secondary" href="{endereco(baixar="1", mes=m["mes"], parte=str(n))}" data-ui-baixa data-aviso="Planilha gerada.">{visual.icone("download")} '
             f'Baixar {nome}{f", parte {n} de {partes}" if partes > 1 else ""}</a>' for n in range(1, partes + 1)) + "</li>"
-    corpo = ('<div class="cabeca"><div><h1>Baixar o registro de acesso</h1><p class="sub">Cada mês é uma planilha. Os filtros que você escolheu continuam valendo.</p></div>'
-             f'<a class="br-button secondary" href="{endereco()}">Voltar ao registro</a></div>' + (f"<ul>{itens}</ul>" if itens else visual.estado_vazio("Nada para baixar com esses filtros.", "Mude um filtro e tente outra vez.")))
+    corpo = ('<div class="cabeca"><div><h1>Baixar o registro de acesso</h1><p class="sub">'
+             + ("Com os filtros que você escolheu não há nenhuma linha. Estas são as planilhas do registro inteiro." if inteiro else "Cada mês é uma planilha. Os filtros que você escolheu continuam valendo.") + '</p></div>'
+             f'<a class="br-button secondary" href="{endereco()}">Voltar ao registro</a></div>' + (f"<ul>{itens}</ul>" if itens else visual.estado_vazio("O registro ainda não tem nenhuma linha.", "Cada acesso ao sistema entra aqui sozinho.")))
     return visual.pagina_com_casca("Baixar o registro de acesso", corpo, base=base, cascata=cascata, ativo="acessos",
                                    migalhas=[("Início", f"{base}/"), ("Registro de acesso", f"{base}{ROTA}"), ("Baixar", None)])
 
@@ -137,7 +139,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         fonte.esquecer_cascata(usuario_id)
         return nao_ha
     if meses and "meses" in lido:
-        return tela._resposta(200, pagina_dos_meses(base=base, cascata=cascata, meses=lido["meses"], p=p))
+        if inteiro := not lido["meses"] and any(p.values()):      # os filtros não acham nada: a página mostra sozinha o registro inteiro
+            p = dict.fromkeys(p, "")
+            lido = fonte.registro_de_acesso(usuario_id, {"meses": True})
+        return tela._resposta(200, pagina_dos_meses(base=base, cascata=cascata, meses=lido.get("meses", []), p=p, inteiro=inteiro))
     if tudo:
         return tela._resposta(200, planilha(lido["linhas"], {x["id"]: x["nome"] for x in lido["pessoas"]}, tela._csv_seguro), extra={
             "content-type": "text/csv; charset=utf-8", "content-disposition": f'attachment; filename="registro-de-acesso-{mes}{f"-parte-{parte}" if parte > 1 else ""}.csv"'})
