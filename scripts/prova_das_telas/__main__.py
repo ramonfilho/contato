@@ -54,6 +54,7 @@ OLHA = r"""(raiz) => {
   els.forEach(e => { const r = corta(e, e.getBoundingClientRect()), c = getComputedStyle(e);
     if ((r.right > w + 1 || r.left < -1) && r.right - r.left > 2 && !e.closest('.lateral')) ruim.push('sai da janela: ' + nome(e));
     if (e.matches('button, .br-button, .br-tag, label, h1, h2, th, summary') && /hidden|clip/.test(c.overflowX) && e.scrollWidth > e.clientWidth + 1) ruim.push('texto cortado de lado: ' + nome(e));
+    if (e.matches('input:not([type=search])') && e.value && e.scrollWidth > e.clientWidth + 1 && !(e.closest('.br-input') || e.parentElement).querySelector('.nome-inteiro:not(:empty)')) ruim.push('texto cortado no campo: ' + nome(e));
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });
@@ -167,11 +168,13 @@ class Prova:
             return f"sumiu quando a tela abriu de novo: {rotulo}"
         alvo.evaluate("e => e.scrollIntoView({ block: 'nearest' })")      # sem esperar a animação de entrada, que na máquina lenta demora
         pg.wait_for_timeout(60)
-        x, y, coberto, ja = pg.evaluate(PONTO, n)
-        if coberto == "alto":                           # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
-            pg.mouse.wheel(0, -160)
-            pg.wait_for_timeout(150)
+        for _ in range(5):
             x, y, coberto, ja = pg.evaluate(PONTO, n)
+            if coberto == "alto":                       # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
+                pg.evaluate("window.scrollBy({ top: -200, behavior: 'instant' })")
+            elif not coberto.startswith("HTML"):        # no começo de cada página o navegador mostra a passagem de uma para a outra, e nada recebe clique
+                break
+            pg.wait_for_timeout(250)
         if coberto == "aviso":                          # o aviso de certo passa por cima por 8 segundos, e tem o botão de fechar
             return ""
         if coberto:

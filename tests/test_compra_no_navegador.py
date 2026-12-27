@@ -164,9 +164,15 @@ def _escolhe_a_secretaria(p):
 def _segue_sem_modelo(p):
     p.clica("Escolher o modelo")
     p.pg.wait_for_url(re.compile("/compras-parecidas"))
+    # escrever sem modelo vem depois das compras que existem, e está na janela sem a pessoa rolar a página
+    p.pg.locator(".compras-parecidas .compra").first.wait_for()
+    sem_modelo = p.pg.get_by_role("button", name="Escrever sem modelo").first.bounding_box()
+    assert p.pg.evaluate("window.scrollY") == 0 and sem_modelo["y"] + sem_modelo["height"] <= 800, sem_modelo
+    ordem = p.pg.eval_on_selector_all(".compras-parecidas .compra, .rodape-da-escolha", "l => l.map(e => e.className)")
+    assert len(ordem) >= 2 and "rodape-da-escolha" in ordem[-1] and not any("rodape-da-escolha" in o for o in ordem[:-1]), ordem
     p.confere("modelo").volta_para("Voltar para a compra", r"/compra\?processo=")
     p.clica("Modelo", dentro=".etapas", exato=False)
-    p.clica("Seguir sem modelo")
+    p.clica("Escrever sem modelo")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 
