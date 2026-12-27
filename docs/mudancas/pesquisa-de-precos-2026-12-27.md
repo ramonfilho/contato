@@ -12,3 +12,5 @@
 - A chegada diária dos preços novos (`contato/jobs/chegada_dos_precos.py`) roda às 21:00 no contêiner das fontes fechadas, depois da carga que já existia, e está no Terraform
   (`carga_mapa/fluxos/carga_tce_mg.yaml.tftpl` e `carga_mapa/terraform/fontes.tf`). Ela lê o pacote do Tribunal que já está no S3 e os três últimos meses do Portal, só quando mudaram, e a
   falha manda o mesmo e-mail das outras cargas. A rodada que não aconteceu sai na conferência diária dos programas agendados.
+- A conta do valor: o preço abaixo de um real multiplica com quatro casas (500.000 comprimidos a R$ 0,0240 são R$ 12.000, e davam R$ 10.000), e o mesmo vale para o antigo posto de volta, para o descarte dos
+  extremos e para o preço repetido do mesmo órgão. O valor enviado não muda mais com o passar dos dias. A justificativa separa o que veio das compras públicas do que veio das empresas.

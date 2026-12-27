@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from contato import acesso_do_piloto, busca_de_precos as busca, preparo_dos_precos, precos_do_tribunal
+from contato import acesso_do_piloto, busca_de_precos as busca, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal
 from contato import juiz_da_base_de_leitura as juiz
-from tests.test_compra_em_andamento import andar, banco, certo, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
 from tests.test_preparo_dos_precos import modelo, no_banco
 
@@ -97,3 +97,62 @@ def test_o_item_que_mudou_com_o_modelo_fora_do_ar_e_pesquisado_pela_pagina(banco
     assert preparo_dos_precos.preparar(no_banco, quem["saude"], compra, "chave", fora_do_ar)["faltam"] == 1
     item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
     assert (item["conferido"], float(item["unitario"])) == (False, 62.0) and andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")["feito"] is True
+
+
+def recusar_o_antigo(quem, compra, item_id):  # noqa: F811
+    """A conferência aceita os três primeiros e recusa o 4, que é antigo e fica guardado sem valor até a pessoa pôr de volta."""
+    respostas = [{"id": n, "nota": 0.9, "veredito": "outro" if n == 4 else "mesmo", "cabem": None, "porque": ""} for n in range(1, 5)]
+    assert certo("precos.guardar", usuario_id=quem["saude"], processo_id=compra, item_id=item_id, conferencia=respostas)["valem"] == 3
+
+
+def test_o_preco_abaixo_de_um_real_multiplica_com_quatro_casas(banco, quem):  # noqa: F811
+    """500.000 comprimidos a R$ 0,0240 são R$ 12.000. Com o centavo antes da conta, eram R$ 10.000."""
+    carregar(banco, *(preco(n, v, descricao="DIPIRONA 500 MG COMPRIMIDO") for n, v in enumerate((0.0238, 0.0240, 0.0242), 1)), preco(4, 0.0236, dias=800, descricao="DIPIRONA 500 MG COMPRIMIDO"))
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude",
+              itens=[{"tipo": None, "codigo": None, "quantidade": "500000", "texto": "dipirona 500 mg comprimido", "unidade": "unidade"}])
+    ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
+    pesquisa = certo("precos.ler", usuario_id=quem["saude"], processo_id=r["id"])
+    assert float(pesquisa["itens"][0]["unitario"]) == 0.024 and float(pesquisa["total"]) == 12000.0
+    # o antigo que a pessoa põe de volta também entra com quatro casas
+    recusar_o_antigo(quem, r["id"], pesquisa["itens"][0]["item_id"])
+    volta = certo("precos.anotar", usuario_id=quem["saude"], processo_id=r["id"], item_id=pesquisa["itens"][0]["item_id"], acao="pos", preco_id=4)["itens"][0]
+    assert 0.0236 < next(p["vale"] for p in volta["precos"] if p["id"] == 4) < 0.04
+
+
+def test_dois_precos_do_mesmo_orgao_abaixo_de_um_real_nao_viram_um_so_e_o_descarte_nao_usa_meio_centavo():
+    assert len(conta(linha(1, 0.0240, orgao=7), linha(2, 0.0210, orgao=7), linha(3, 0.0240, orgao=7))) == 2
+    usa = {k: l["usa"] for k, l in conta(linha(1, 0.0100), linha(2, 0.0102), linha(3, 0.0101), linha(4, 0.0100), linha(5, 0.0180)).items()}
+    assert usa == {1: True, 2: True, 3: True, 4: True, 5: False}
+
+
+def test_o_valor_enviado_nao_muda_quando_a_resposta_da_empresa_faz_seis_meses(banco, quem, monkeypatch):  # noqa: F811
+    carregar(banco, preco(1, 500.0), preco(2, 600.0))
+    compra, etapa = abrir(quem), "pesquisa-de-precos"
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
+    r = certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", empresa="Casa do Hospital", valor="900.00", dia=HOJE.isoformat())
+    assert float(r["total"]) == 1200.0 and andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True
+    monkeypatch.setattr(pesquisa_de_precos, "_hoje", lambda: HOJE + dt.timedelta(days=200))
+    assert float(certo("precos.ler", usuario_id=quem["central"], processo_id=compra)["total"]) == 1200.0
+    # devolvida, a pesquisa abre de novo, e a resposta de 200 dias saiu da conta
+    assert andar(quem["central"], compra, etapa, "devolveu", "compras", motivo="Confira.")["feito"] is True
+    assert float(certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["total"]) == 1100.0
+
+
+def test_o_antigo_posto_de_volta_guarda_o_valor_do_dia_e_o_ipca_novo_nao_mexe_nele(banco, quem, monkeypatch):  # noqa: F811
+    carregar(banco, *(preco(n, 500.0 + n) for n in range(1, 4)), preco(4, 400.0, dias=500))
+    compra = abrir(quem)
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
+    recusar_o_antigo(quem, compra, item["item_id"])
+    r = certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="pos", preco_id=4)
+    vale = next(p["vale"] for p in r["itens"][0]["precos"] if p["id"] == 4)
+    indice = busca._ipca()
+    monkeypatch.setattr(busca, "_ipca", lambda: {m: v * (2 if m == max(indice) else 1) for m, v in indice.items()})
+    assert next(p["vale"] for p in certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["precos"] if p["id"] == 4) == vale > 400.0
+
+
+def test_a_justificativa_nao_chama_de_compra_publica_a_resposta_da_empresa(banco, quem):  # noqa: F811
+    compra = abrir(quem)
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
+    r = certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", empresa="Casa do Hospital", valor="900.00", dia=HOJE.isoformat())["itens"][0]
+    assert "não achou preço do mesmo produto" in r["justificativa_do_sistema"] and "1 empresa respondeu ao pedido de preço da prefeitura." in r["justificativa_do_sistema"]
+    assert "achou só 1 preço do mesmo produto na mesma unidade. O valor" in pesquisa_de_precos._explica(1, 0) and "achou só 1 preço" in pesquisa_de_precos._explica(2, 0, 1)

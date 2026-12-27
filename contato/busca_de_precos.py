@@ -88,6 +88,11 @@ def correcao(de: dt.date, ate: dt.date) -> dict[str, Any]:
     return {"de": comeco, "ate": ultimo, "indice_de": indice[comeco], "indice_ate": indice[ultimo], "vezes": max(indice[ultimo] / indice[comeco], 1.0)}
 
 
+def da_moeda(valor: float) -> float:
+    """O preço de uma unidade em centavos, e o que vale menos de um real com quatro casas. 500.000 comprimidos a R$ 0,0240 são R$ 12.000, e com o centavo antes da conta seriam R$ 10.000."""
+    return round(valor, 2 if valor >= 1 else 4)
+
+
 def meio(valores: Sequence[float]) -> float | None:
     s = sorted(valores)
     if not s:
@@ -211,7 +216,7 @@ def _sem_repetir(linhas: Sequence[dict]) -> list[dict]:
     """O mesmo órgão com o mesmo preço é uma compra só, escrita em mais de um contrato."""
     vistos, saida = set(), []
     for l in linhas:
-        chave = (l["orgao_id"], round(l["preco"], 2))
+        chave = (l["orgao_id"], da_moeda(l["preco"]))
         if chave not in vistos:
             vistos.add(chave)
             saida.append(l)
@@ -231,7 +236,7 @@ def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date, ha_tres_no
 def _com_a_conta(l: dict, hoje: dt.date, um_ano: dt.date) -> dict:
     conta = correcao(l["dia"], hoje) if l["dia"] <= um_ano else None
     vale = l["preco"] / (l.get("cabem") or 1) * (conta["vezes"] if conta else 1)
-    return {**l, "antigo": conta is not None, "conta": conta, "vale": round(vale, 2 if vale >= 1 else 4), "usa": True, "motivo": ""}
+    return {**l, "antigo": conta is not None, "conta": conta, "vale": da_moeda(vale), "usa": True, "motivo": ""}
 
 
 def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[list[dict], float]:
@@ -252,7 +257,7 @@ def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[
 
 
 def _reais(valor: float) -> str:
-    return "R$ " + f"{valor:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+    return "R$ " + f"{valor:,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
 def _descartar(precos: Sequence[dict]) -> None:
@@ -261,12 +266,13 @@ def _descartar(precos: Sequence[dict]) -> None:
         return
     valores = [l["vale"] for l in precos]
     media, desvio = statistics.fmean(valores), statistics.stdev(valores)
+    folga = MEIO_CENTAVO if media >= 1 else MEIO_CENTAVO / 100      # abaixo de um real a conta tem quatro casas, e meio centavo é uma parte grande do preço
     if desvio <= VARIA_POUCO * media:
         return
     for l in precos:
-        if l["vale"] > media + desvio + MEIO_CENTAVO:
+        if l["vale"] > media + desvio + folga:
             l["usa"], l["motivo"] = False, f"Preço excessivamente elevado: passa de {_reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
-        elif l["vale"] < media - desvio - MEIO_CENTAVO:
+        elif l["vale"] < media - desvio - folga:
             l["usa"], l["motivo"] = False, f"Preço inexequível: fica abaixo de {_reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
 
 

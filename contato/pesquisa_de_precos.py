@@ -163,8 +163,8 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             p = precos[x["preco_id"]]
             p.update(usa=x["acao"] == "pos", mexido=True, motivo=x["texto"] or "")
             if p["usa"] and p["vale"] is None:      # o antigo que a pessoa põe entra corrigido, como manda o art. 5º, § 3º
-                conta = busca_de_precos.correcao(dt.date.fromisoformat(p["dia"]), hoje) if p["antigo"] else None
-                p.update(conta=conta, vale=round(p["preco"] * (conta["vezes"] if conta else 1), 2))
+                conta = busca_de_precos.correcao(dt.date.fromisoformat(p["dia"]), dt.date.fromisoformat(x["feita_em"][:10])) if p["antigo"] else None
+                p.update(conta=conta, vale=float(x["valor"]) if x["valor"] else busca_de_precos.da_moeda(p["preco"] * (conta["vezes"] if conta else 1)))
         elif x["acao"] == "justificou":
             justificativa = x["texto"] or ""
         elif x["acao"] == "cotou":
@@ -175,7 +175,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             cotacoes.pop(x["preco_id"], None)
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     centro = busca_de_precos.meio(valem)
-    unitario = None if centro is None else _centavos(centro)
+    unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
     antigos = sum(1 for p in precos.values() if p["usa"] and p["antigo"])
     falta = ("sem_preco" if unitario is None else "justificativa" if len(valem) < busca_de_precos.MINIMO and not justificativa.strip() else None) if achado else "sem_pesquisa"
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
@@ -187,7 +187,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
             "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer,
-            "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica(len(valem), antigos), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
+            "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica(len(valem), antigos, sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
 
 
 def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
@@ -195,18 +195,22 @@ def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
     return f"{motivo} Por isso o valor vem do preço pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023." if empresa_respondeu else motivo
 
 
-def _explica(valem: int, antigos: int) -> str:
+def _explica(valem: int, antigos: int, respostas: int = 0) -> str:
     """A justificativa que o decreto pede, já escrita: a do preço antigo entra sozinha, e a de menos de três preços a pessoa confirma."""
     if valem and valem < busca_de_precos.MINIMO:
-        return (f"A pesquisa nas compras públicas de Minas Gerais, do último ano e dos anteriores, achou só {valem} {'preço' if valem == 1 else 'preços'} do mesmo produto na mesma "
-                "unidade. O valor segue com o que foi achado, pelo art. 6º, § 6º, do decreto 826/2023.")
+        publicos = valem - respostas
+        achou = f"achou só {publicos} {'preço' if publicos == 1 else 'preços'}" if publicos else "não achou preço"
+        empresas = f" {respostas} {'empresa respondeu' if respostas == 1 else 'empresas responderam'} ao pedido de preço da prefeitura." if respostas else ""
+        return (f"A pesquisa nas compras públicas de Minas Gerais, do último ano e dos anteriores, {achou} do mesmo produto na mesma unidade.{empresas} "
+                "O valor segue com o que foi achado, pelo art. 6º, § 6º, do decreto 826/2023.")
     if antigos:
         return (f"O último ano não tem três compras do mesmo produto na base. Por isso {'entrou uma compra mais antiga' if antigos == 1 else f'entraram {antigos} compras mais antigas'}, com o valor "
                 "corrigido pelo IPCA, pelo art. 5º, § 3º, do decreto 826/2023.")
     return ""
 
 
-def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict]) -> list[dict[str, Any]]:
+def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """`mais` é a ação que ainda não foi gravada, para saber o valor que ela deixa."""
     achados = {(l["item_id"], l["item_como_estava"]): dict(l) for l in v.execute(
         "SELECT DISTINCT ON (item_id, item_como_estava) item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE processo_id = %s "
         "ORDER BY item_id, item_como_estava, id DESC", (processo_id,)).fetchall()}
@@ -214,8 +218,10 @@ def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict]) -> list[dict
     for l in v.execute("SELECT a.*, (SELECT x.nome FROM anexo_da_cotacao x WHERE x.acao_id = a.id) AS anexo FROM acao_na_pesquisa_de_precos a "
                        "WHERE a.processo_id = %s ORDER BY a.id", (processo_id,)).fetchall():
         acoes.setdefault(l["item_id"], []).append(dict(l))
-    hoje = _hoje()
-    return [_do_item(i, achados.get((i["id"], _como_esta(i))), acoes.get(i["id"], ()), hoje) for i in itens]
+    # o valor que saiu da mão da secretaria fica como estava no dia do envio: a resposta de empresa não vence depois dele
+    enviou = v.execute("SELECT acao, feito_em FROM andamento_da_compra WHERE processo_id = %s AND etapa = 'pesquisa-de-precos' AND acao <> 'aprovou' ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
+    hoje = dt.date.fromisoformat(enviou["feito_em"][:10]) if enviou and enviou["acao"] == "enviou" else _hoje()
+    return [_do_item(i, achados.get((i["id"], _como_esta(i))), [*acoes.get(i["id"], ()), *([mais] if mais else [])], hoje) for i in itens]
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
@@ -300,6 +306,9 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
             raise PesquisaInvalida(FORA_DA_HORA)
         if a.execute("SELECT 1 FROM item_do_pedido WHERE id = %s AND processo_id = %s", (item_id, processo_id)).fetchone() is None:
             raise PesquisaInvalida("Este item não é desta compra.")
+        if acao == "pos":      # guarda o valor do dia em que o preço voltou: o IPCA de um mês publicado depois não mexe nele
+            posto = {"acao": "pos", "preco_id": preco_id, "texto": None, "valor": None, "feita_em": db.agora_iso()}
+            valor = next((p["vale"] for p in _montar(a, processo_id, [_o_item(a, processo_id, item_id)], posto)[0]["precos"] if p["id"] == preco_id), None)
         acao_id = a.execute(
             "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, preco_id, texto, empresa, valor, dia, usuario_id, feita_em) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
