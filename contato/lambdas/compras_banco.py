@@ -201,28 +201,29 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import gzip
+import json
 import re
 import sys
+from collections.abc import Callable
 
 import psycopg
-from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
-    encaixe_no_catalogo,
-    compra_de_fora,
     busca_do_piloto,
     catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
-    compras_contratos,
+    compra_de_fora,
     compra_em_andamento,
-    pesquisa_de_precos,
+    compras_contratos,
     compras_para_escolher,
-    documentos_do_processo,
+    compras_por_item,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -230,9 +231,12 @@ from contato import (
     db,
     decisoes_no_banco,
     documentos_da_compra,
+    documentos_do_processo,
+    encaixe_no_catalogo,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
+    item_ja_escolhido,
     leitura_do_piloto,
     modelo_de_documento,
     normas_por_artigo,
@@ -240,9 +244,10 @@ from contato import (
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
+    pesquisa_de_precos,
+    processo_da_compra,
     recusas_no_banco,
     respostas_guardadas,
-    processo_da_compra,
     secretaria_do_plano,
     toque,
     trava_do_leitor,
@@ -266,11 +271,12 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "compras_por_item.ja_lidos", "compras_por_item.descricoes", "compras_por_item.gravar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
+OPERACOES += ("pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
@@ -817,6 +823,21 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"recusado": str(erro)}
 
 
+def _prefeitura_das_respostas(con: db.Conexao, argumentos: dict) -> int:
+    """O número, no banco, da prefeitura dona das respostas guardadas. A tela manda a pessoa, e a prefeitura sai do cadastro dela. O programa do Mac, que não tem pessoa, manda o nome curto."""
+    if "prefeitura" in argumentos:
+        with con.transaction():      # quem lê é a carga, como em secretaria_do_plano: a regra de acesso por linha só mostra a prefeitura a ela e a quem é de lá
+            con.execute("SELECT set_config('app.papel', 'carga', true)")
+            linha = con.execute("SELECT id FROM prefeitura WHERE slug = %s", (_texto(argumentos, "prefeitura"),)).fetchone()
+        numero = linha["id"] if linha else None
+    else:
+        quem = acesso_do_piloto.usuario_por_id(con, _inteiro(argumentos, "usuario_id", 1))
+        numero = quem.prefeitura_id if quem else None
+    if numero is None:
+        raise EventoInvalido("quem pede a resposta guardada nao esta no cadastro")
+    return numero
+
+
 def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
@@ -1222,12 +1243,45 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"processos": processo_da_compra.listar(con, _inteiro(argumentos, "usuario_id", 1))}
     if op == "pedido.encaixar":
         textos = argumentos.get("textos")
-        if set(argumentos) != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
+        if set(argumentos) - {"usuario_id"} != {"textos"} or not isinstance(textos, list) or not 1 <= len(textos) <= 10 or not all(
                 isinstance(t, str) and 1 <= len(t.strip()) <= 500 for t in textos):
-            raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
+            raise EventoInvalido("pedido.encaixar recebe usuario_id e textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
         with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
             con.execute("SET LOCAL statement_timeout = 7500")
-            return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+            # o texto que já tem item escolhido não procura de novo. A tela velha, no minuto entre a troca das duas funções, não diz a pessoa, e a busca segue sem o guardado
+            guardados = item_ja_escolhido.ler(con, textos, _prefeitura_das_respostas(con, argumentos)) if "usuario_id" in argumentos else {}
+            return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"]} if (g := guardados.get(t))
+                                 else encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+    if op == "pedido.guardado":      # a escolha ao vivo pergunta antes de chamar o modelo
+        if set(argumentos) != {"usuario_id", "texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
+            raise EventoInvalido("pedido.guardado recebe usuario_id e texto, de 1 a 500 caracteres")
+        return {"guardado": argumentos["texto"] in item_ja_escolhido.ler(con, [argumentos["texto"]], _prefeitura_das_respostas(con, argumentos))}
+    if op == "item_ja_escolhido.guardar":
+        if set(argumentos) not in ({"usuario_id", "respostas"}, {"prefeitura", "respostas"}):
+            raise EventoInvalido("item_ja_escolhido.guardar recebe respostas e usuario_id, ou prefeitura quando vem do programa do Mac")
+        try:
+            return item_ja_escolhido.guardar(con, argumentos["respostas"], _prefeitura_das_respostas(con, argumentos))
+        except respostas_guardadas.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "item_ja_escolhido.por_pensar":
+        if set(argumentos) != {"prefeitura", "quantos"} or not 1 <= _inteiro(argumentos, "quantos", 1) <= 1000:
+            raise EventoInvalido("item_ja_escolhido.por_pensar recebe prefeitura e quantos, de 1 a 1000")
+        return {"textos": item_ja_escolhido.por_pensar(con, argumentos["quantos"], _prefeitura_das_respostas(con, argumentos))}
+    if op == "pedido.candidatos":      # o que o modelo lê para escolher o item da linha (contato/escolha_do_item.py)
+        texto, nomes = argumentos.get("texto"), argumentos.get("nomes")
+        if set(argumentos) != {"texto", "nomes"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(nomes, list) or len(
+                nomes) > encaixe_no_catalogo.NOMES_POR_PEDIDO or not all(isinstance(n, str) and 1 <= len(n.strip()) <= 80 for n in nomes):
+            raise EventoInvalido("pedido.candidatos recebe so texto (1 a 500 caracteres) e nomes (ate 8, de 1 a 80 caracteres)")
+        with leitura_do_piloto.transacao_so_leitura(con):
+            con.execute("SET LOCAL statement_timeout = 7500")
+            return {"itens": compras_por_item.finalistas(con, texto.strip(), [n.strip() for n in nomes])}
+    if op == "compras_por_item.ja_lidos":      # a chegada dos meses do arquivo aberto do governo (contato/jobs/chegada_das_compras_por_item.py)
+        return {"meses": compras_por_item.ja_lidos(con)}
+    if op == "compras_por_item.descricoes":
+        return {"itens": [(s, c, d) for (s, c), d in compras_por_item.descricoes_do_catalogo(con, [(bool(s), int(c)) for s, c in argumentos["itens"]]).items()]}
+    if op == "compras_por_item.gravar":
+        linhas = json.loads(gzip.decompress(base64.b64decode(argumentos["linhas"])))
+        return compras_por_item.gravar_o_mes(con, argumentos["mes"], int(argumentos["tamanho"]), [(bool(s), int(c), int(q), t) for s, c, q, t in linhas])
     if op == "pedido.abrir":
         pagina = argumentos.get("pagina", "")
         if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:

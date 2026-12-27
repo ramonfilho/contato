@@ -327,6 +327,32 @@
       } else doItem(linha).innerHTML = frase(linha, 'data-sem-resposta');
       linha.semResposta = true;
     };
+    // A escolha do modelo sai junto com a consulta da linha e chega em seguida. Ela troca a sugestão se a pessoa ainda não mexeu no item: nem escolheu outro, nem está com o foco nele, nem
+    // procurou por outro nome. Se ela falha ou demora, fica a sugestão que já está, sem aviso.
+    var trocarPelaEscolha = function (linha) {
+      if (!linha.escolha || linha.pedindo) return;
+      depoisDoClique(function () {
+        var html = linha.escolha;
+        linha.escolha = '';
+        if (html && !linha.pedindo && !linha.mexeu && linha.escolhendo === texto(linha) && !campo(linha, 'b').value && !doItem(linha).contains(document.activeElement)) porItem(linha, html);
+      });
+    };
+    var pedirEscolha = function (linha) {
+      var q = texto(linha), controle = new AbortController();
+      if (linha.escolhendo === q) return;
+      linha.escolhendo = q;
+      linha.escolha = '';
+      linha.mexeu = false;
+      setTimeout(function () { controle.abort(); }, 4000);
+      fetch(pedido.action, { method: 'POST', credentials: 'same-origin', signal: controle.signal,
+        body: new URLSearchParams({ t: q, token: $('[name="token"]', pedido).value, acao: 'escolher', n: linha.getAttribute('data-linha') }) }).then(function (r) {
+        return r.status === 200 && !r.redirected ? r.text() : '';
+      }).then(function (html) {
+        if (linha.escolhendo !== q) return;
+        linha.escolha = html;
+        trocarPelaEscolha(linha);
+      }).catch(function () {});
+    };
     var consultar = function (linha) {
       var q = pergunta(linha), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 8000);
       correndo += 1;
@@ -338,10 +364,12 @@
         linha.pedindo = null;
         correndo -= 1;
         if (mudou) pedirItem(linha);
+        trocarPelaEscolha(linha);
         andar();
       }
       if (!q) { acabar(function () {}); return; }
       if (linha.pedindo !== q) { linha.pedindo = q; linha.tentativas = 0; }
+      if (!linha.item && !linha.procura && !campo(linha, 'b').value) pedirEscolha(linha);
       var dados = new URLSearchParams(q);
       dados.append('token', $('[name="token"]', pedido).value);
       dados.append('acao', 'linha');
@@ -455,7 +483,14 @@
     });
     // a escolha na lista também é troca, e a última opção segue sem item do catálogo
     pedido.addEventListener('change', function (e) {
+      if (e.target.matches('[data-a-vista] input')) {      // uma das três opções à vista: a lista passa para ela
+        var lista = $('[name^="i_"]', e.target.closest('td'));
+        lista.value = e.target.value;
+        lista.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
       if (!e.target.matches('[name^="i_"]')) return;
+      e.target.closest('tr').mexeu = true;
       var lugar = e.target.closest('td'), semItem = e.target.value.indexOf(':') < 0, trocou = $('[data-trocou]', lugar);
       $('[data-segue-com-o-texto]', lugar).hidden = !semItem;
       trocou.hidden = semItem;

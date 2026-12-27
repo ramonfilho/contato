@@ -521,10 +521,10 @@ tabelas_conferidas = ["compras-piloto.leitura_de_documentos_da_compra", "compras
 [[tabela]]
 banco = "compras-piloto"
 nome = "resposta_guardada_do_modelo"
-para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra."
+para_que = "Guarda por 30 dias o que o modelo respondeu na tela Compras parecidas, para as mesmas palavras darem a mesma resposta. Tem só o resumo da pergunta e chaves de compra. Guarda também, por 180 dias e separado por prefeitura, o item do Catálogo Federal já escolhido para cada texto de pedido, e o texto sem CPF dos que ainda faltam pensar até o fim."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/respostas_guardadas.py"]
+codigo = ["contato/respostas_guardadas.py", "contato/item_ja_escolhido.py"]
 por_que_nova = "Nenhuma tabela guardava a resposta do modelo por pergunta: chamada_de_ia guarda o custo, sem a resposta, e a escolha da compra parecida é da pessoa, por processo."
 tabelas_conferidas = ["compras-piloto.chamada_de_ia", "compras-piloto.escolha_da_compra_parecida", "compras-piloto.identidade_do_banco_e_ponto_de_parada_de_cada_fonte"]
 
@@ -1174,3 +1174,33 @@ grava = ["crm"]
 le = ["crm"]
 por_que_nova = "Já existia quando o mapa nasceu. O motivo não foi levantado."
 antes_do_mapa = true
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "lote_das_compras_por_item"
+para_que = "Cada mês do arquivo aberto das compras homologadas que já entrou, com o tamanho do arquivo e quantos órgãos compraram cada item."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_por_item.py"]
+por_que_nova = "É o que diz se um mês mudou na origem e o que descontar quando ele é trocado. Nenhuma tabela guarda isso."
+tabelas_conferidas = ["compras-piloto.item_do_catalogo_federal", "compras-piloto.item_ativo_do_catalogo"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "compra_do_item"
+para_que = "Como os órgãos do país descreveram a compra de cada item do Catálogo Federal, e quantos o compraram. Sem nome de órgão nem de empresa."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_por_item.py"]
+por_que_nova = "O Catálogo só tem a descrição oficial. A pessoa pede com outras palavras, e as compras já feitas ligam as duas."
+tabelas_conferidas = ["compras-piloto.item_do_catalogo_federal", "compras-piloto.item_ativo_do_catalogo"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "palavra_das_compras"
+para_que = "Em que linhas de compra_do_item cada palavra está, com o peso dela, para a escolha do item responder em décimos de segundo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compras_por_item.py"]
+por_que_nova = "Somar as palavras lendo as linhas passa de um segundo no banco pequeno. A lista pronta por palavra lê só o que o pedido escreveu."
+tabelas_conferidas = ["compras-piloto.item_do_catalogo_federal", "compras-piloto.item_ativo_do_catalogo"]

@@ -331,6 +331,9 @@ def tem_cpf(texto: str) -> bool:
     return texto_sem_cpf(texto) != texto
 
 
+QUAL_DESTES = "Qual destes é o que você precisa?"
+
+
 def item_da_linha(n: int, linha: dict) -> str:
     """O que vai na coluna do item: a lista com o item encaixado e as alternativas, o caminho para procurar outro e, em a_n, o texto que gerou a lista. Quando o catálogo não tem o
     que a linha pede, o aviso de que o pedido segue com o texto dela. Antes da consulta, só o item que a pessoa já tinha escolhido, para a consulta o manter."""
@@ -349,6 +352,12 @@ def item_da_linha(n: int, linha: dict) -> str:
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
+    if linha.get("a_vista"):      # falta informação no pedido: até três itens diferentes ficam à vista, com o mais provável já escolhido
+        radios = ""
+        for o in linha["a_vista"]:
+            valor = f'{o["tipo"]}:{o["codigo"]}'
+            radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(o["descricao"])}</label>'
+        item = f'<fieldset class="a-vista" data-a-vista><legend>{_e(QUAL_DESTES)}</legend>{radios}</fieldset>{item}'
     trocou = "antes" in linha
     confirmacao = (f'<p class="trocou" role="status" data-trocou{escondido(trocou)}>{icone("check", "ic mini")}'
                    f'<span>{_e(MESMO_ITEM if trocou and linha["antes"] == e["escolhido"] else ITEM_TROCADO)}</span></p>' if e["opcoes"] else "")
