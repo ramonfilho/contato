@@ -70,10 +70,11 @@ def escrever_sem_esperar(evento: dict[str, Any]) -> None:
 
 def precos_de_exemplo(a: Any, usuario_id: int, processo_id: int, itens: Any, hoje: dt.date) -> int:
     """No lugar de pesquisa_de_precos.pesquisar, no site de teste, que não tem a base dos preços: três preços inventados por item. A conta e a trava do envio são as de verdade."""
+    from contato import pesquisa_de_precos
     for i in itens:
         precos = [{"id": n, "preco": preco, "vale": preco, "usa": True, "motivo": "", "antigo": False, "conta": None, "dia": (hoje - dt.timedelta(days=30 * n)).isoformat(),
                    "unidade": i["unidade"] or "unidade", "quantidade": 100.0, "compra": f"contrato {n}/2026", "descricao": i["texto"], "fonte": "Exemplo", "semelhanca": 1.0,
                    "orgao": f"Prefeitura de exemplo {n}", "cidade": "Betim", "uf": "MG", "empresa": f"Empresa de exemplo {n}", "cnpj": f"{n:014d}"} for n, preco in ((1, 10.0), (2, 10.5), (3, 11.0))]
-        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, precos, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s)",
-                  (processo_id, i["id"], json.dumps(precos, ensure_ascii=False), db.agora_iso(), usuario_id))
+        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s, %s)",
+                  (processo_id, i["id"], pesquisa_de_precos._como_esta(i), json.dumps(precos, ensure_ascii=False), db.agora_iso(), usuario_id))
     return len(itens)
