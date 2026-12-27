@@ -5,15 +5,20 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import anthropic
 import pytest
 
+from contato import config, db, modelo, nuvem
+from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
-from tests.test_compra_em_andamento import abrir, banco, certo, escolher, piloto, quem  # noqa: F401
+from contato import tela_do_piloto as tela
+from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO, _pedido, _sessao
+from tests.test_compra_em_andamento import SENHA, abrir, banco, certo, escolher, piloto, quem  # noqa: F401
 
 CHAVE = "chave-de-mentira-que-nao-pode-aparecer"
 DECISOES = json.dumps({"objeto": "cadeira de rodas", "solucao": "comprar", "divisao": "por item", "julgamento": "menor preço", "vigencia": "[FALTA: a vigência]",
@@ -23,7 +28,7 @@ PARTE = "=== PARTE {} ===\nA secretaria precisa da cadeira de rodas para atender
 
 class ModeloDeMentira:
     def __init__(self):
-        self.pedidos, self.falhas, self.sempre, self.trava = [], {}, None, threading.Lock()      # falhas: o número da chamada e o que dá errado nela
+        self.pedidos, self.falhas, self.sempre, self.trava = [], {}, lambda: None, threading.Lock()      # falhas: o número da chamada e o que dá errado nela
         dono = self
 
         class Atende(BaseHTTPRequestHandler):
@@ -36,7 +41,7 @@ class ModeloDeMentira:
                 pedido = corpo["messages"][0]["content"]
                 with dono.trava:
                     dono.pedidos.append(pedido)
-                    falha = dono.falhas.get(len(dono.pedidos)) or dono.sempre
+                    falha = dono.falhas.get(len(dono.pedidos)) or dono.sempre()
                 numero = falha in ("529", "429", "401")
                 self.send_response(int(falha) if numero else 200)
                 self.send_header("content-type", "application/json" if numero else "text/event-stream")
@@ -76,28 +81,72 @@ class ModeloDeMentira:
         return anthropic.Anthropic(api_key=CHAVE, base_url=f"http://127.0.0.1:{self.servidor.server_port}", max_retries=0, timeout=anthropic.Timeout(1.0, connect=1.0))
 
 
+class CopiasDaFuncaoDoBanco:
+    """Como na nuvem: cada pedido que corre ao mesmo tempo ocupa uma cópia da função do banco, e cada cópia tem a própria conexão. Com uma conexão só, dois pedidos juntos
+    entram na transação um do outro, o que na nuvem não acontece."""
+
+    def __init__(self):
+        self.todas, self.livres, self.trava, self.fio = [], [], threading.Lock(), threading.local()
+
+    def abrir(self, instancia, espera_s=None):
+        with self.trava:
+            if not self.livres:
+                self.todas.append(ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia)))))
+                self.livres.append(self.todas[-1])
+            self.fio.copia = self.livres.pop()
+        return self.fio.copia.abrir(espera_s)
+
+    def soltar(self):
+        copia, self.fio.copia = getattr(self.fio, "copia", None), None
+        if copia is not None:
+            copia.soltar()
+            with self.trava:
+                self.livres.append(copia)
+
+
+class Relogio:
+    """Os 15 minutos da função em 3 segundos: a espera e o tempo que resta andam 300 vezes mais depressa."""
+    VEZES = 300
+
+    def __init__(self):
+        self.comecou = time.monotonic()
+
+    def resta(self):
+        return 900.0 - (time.monotonic() - self.comecou) * self.VEZES
+
+    def dormir(self, segundos):
+        time.sleep(segundos / self.VEZES)
+
+
 class Caso:
-    def __init__(self, mentira, evento):
-        self.mentira, self.evento, self.seguintes, self.pausas, self.trava = mentira, evento, [], [], threading.Lock()
+    def __init__(self, mentira, copias, evento):
+        self.mentira, self.copias, self.evento, self.seguintes, self.pausas = mentira, copias, evento, [], []
         self.compra = {k: evento[k] for k in ("usuario_id", "processo_id", "tipo")}
 
     def invocar(self, funcao, pedido):
-        with self.trava:                      # na nuvem cada chamada tem o próprio ambiente
-            return json.loads(json.dumps(compras_banco.handler(pedido), default=float))   # como a nuvem devolve o número com casas
+        return json.loads(json.dumps(compras_banco.handler(pedido), default=float))   # como a nuvem devolve o número com casas
 
-    def rodar(self, resta=lambda: 900.0, evento=None):
+    def rodar(self, resta=lambda: 900.0, evento=None, dormir=None):
         return na_nuvem.escrever(evento or self.evento, banco=na_nuvem.Banco("banco", invocar=self.invocar), cliente=self.mentira.cliente, resta=resta,
-                                 chamar_a_seguinte=self.seguintes.append, dormir=self.pausas.append)
+                                 chamar_a_seguinte=self.seguintes.append, dormir=dormir or self.pausas.append)
+
+    def prontas(self):
+        return {p["ordem"]: p["id"] for p in certo("documento.ler", **self.compra)["partes"] if p["estado"] == "pronta"}
 
 
 @pytest.fixture
 def caso(quem, monkeypatch):  # noqa: F811
     monkeypatch.setattr(na_nuvem, "ESPIA_A_CADA_S", 1.1)          # a hora do banco anda de segundo em segundo
+    copias = CopiasDaFuncaoDoBanco()
+    monkeypatch.setattr(compras_banco, "_abrir", copias.abrir)
+    monkeypatch.setattr(compras_banco, "_soltar", copias.soltar)
     mentira, compra = ModeloDeMentira(), abrir(quem["saude"])
     escolher(quem["saude"], compra)
     doc = certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")
-    yield Caso(mentira, {"op": "redator.escrever", "usuario_id": quem["saude"], "processo_id": compra, "documento_id": doc["documento_id"], "tipo": "estudo_tecnico"})
+    yield Caso(mentira, copias, {"op": "redator.escrever", "usuario_id": quem["saude"], "processo_id": compra, "documento_id": doc["documento_id"], "tipo": "estudo_tecnico"})
     mentira.servidor.shutdown()
+    for copia in copias.todas:
+        copia.fechar()
 
 
 def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, capsys):
@@ -113,16 +162,26 @@ def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, cap
     assert CHAVE not in "".join(capsys.readouterr())
 
 
-def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_parou(caso):
-    caso.mentira.falhas = {n: "529" for n in range(5, 400)}
-    with pytest.raises(na_nuvem.DocumentoParou, match="etapa seguinte ja foi chamada"):          # o erro é o que o alarme conta
-        caso.rodar(resta=lambda: 125.0 if len(caso.pausas) > 12 else 900.0 if len(caso.pausas) < 12 else 61.0)
-    prontas = {p["ordem"] for p in certo("documento.ler", **caso.compra)["partes"] if p["estado"] == "pronta"}
+def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_parou(caso, capsys):
+    """O modelo cai na quinta chamada e não volta mais. Quem percebe que o tempo acabou é a chamada nova, que nem sai: mesmo assim o aviso tem de acender."""
+    caso.mentira.falhas, relogio = {n: "529" for n in range(5, 4000)}, Relogio()
+    with pytest.raises(na_nuvem.DocumentoParou, match="respondeu 529.*etapa seguinte ja foi chamada"):          # o erro é o que o alarme conta
+        caso.rodar(relogio.resta, dormir=relogio.dormir)
+    assert relogio.resta() > 0                                            # saiu sozinha, antes de a nuvem cortar a função
+    prontas = caso.prontas()
     assert prontas and [e["etapa"] for e in caso.seguintes] == [2]
     caso.mentira.falhas, antes = {}, len(caso.mentira.pedidos)
     assert caso.rodar(evento=caso.seguintes[0])["situacao"] == "pronto"
     pedidas = {int(n) for p in caso.mentira.pedidos[antes:] if p.startswith("DECISÕES") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
     assert pedidas and pedidas.isdisjoint(prontas)
+    assert certo("documento.ler", **caso.compra)["documento"]["terminou_em"]
+
+
+def test_fora_do_ar_por_uns_minutos_volta_na_mesma_rodada_sem_aviso_nenhum(caso):
+    relogio = Relogio()
+    caso.mentira.sempre = lambda: "529" if len(caso.mentira.pedidos) > 4 and relogio.resta() > 480 else None          # cai na quinta chamada e volta aos 7 minutos
+    assert caso.rodar(relogio.resta, dormir=relogio.dormir) == {"situacao": "pronto", "etapa": 1}
+    assert not caso.seguintes and certo("chamadas_de_ia.relatorio")["total"]["falharam"] > 0
 
 
 def test_o_documento_que_nao_cabe_no_tempo_segue_em_outra_etapa_sem_erro(caso):
@@ -134,20 +193,43 @@ def test_o_documento_que_nao_cabe_no_tempo_segue_em_outra_etapa_sem_erro(caso):
 
 
 def _juntos(*tarefas):
-    saidas = [None] * len(tarefas)
-    fios = [threading.Thread(target=lambda n=n, t=t: saidas.__setitem__(n, t())) for n, t in enumerate(tarefas)]
-    for f in fios:
-        f.start()
-    for f in fios:
-        f.join(60)
-    return saidas
+    """Todas começam no mesmo instante, e o erro de uma aparece no teste em vez de sumir com o fio."""
+    largada = threading.Barrier(len(tarefas))
+
+    def corre(tarefa):
+        largada.wait(10)
+        return tarefa()
+    with ThreadPoolExecutor(len(tarefas)) as fios:
+        return [f.result(60) for f in [fios.submit(corre, t) for t in tarefas]]
 
 
 def test_dois_servidores_e_dois_pedidos_iguais_dao_um_documento_so(caso):
-    situacoes = [s["situacao"] for s in _juntos(caso.rodar, caso.rodar)]
-    assert "pronto" in situacoes and caso.mentira.decisoes() == 1          # a segunda rodada não pagou nada
-    feitos = _juntos(*[lambda: certo("documento.comecar", **caso.compra, de_novo=True)] * 2)
+    assert "pronto" in [s["situacao"] for s in _juntos(caso.rodar, caso.rodar)]
+    assert caso.mentira.decisoes() == 1 and len(set(caso.mentira.pedidos)) == len(caso.mentira.pedidos)          # a segunda rodada não pagou nada, e nada foi pago duas vezes
+    lido = certo("documento.ler", **caso.compra)
+    assert [p["ordem"] for p in lido["partes"]] == list(range(1, len(lido["partes"]) + 1)) and all(p["estado"] == "pronta" for p in lido["partes"])
+    assert len(caso.copias.todas) <= 5                                    # as duas rodadas, com a renovação da vez de cada uma: metade das 10 conexões fica para as telas
+    feitos = _juntos(*[lambda: certo("documento.comecar", **caso.compra, de_novo=True)] * 2)          # o segundo clique em "escrever de novo"
     assert len({f["documento_id"] for f in feitos}) == 1 and sorted(f["chamar"] for f in feitos) == [False, True]
+
+
+def test_a_tela_custo_de_ia_mostra_o_custo_de_cada_documento(caso, banco, quem):  # noqa: F811
+    """Dois documentos, um com uma chamada interrompida no meio: cada um é uma linha com o nome dele, e o custo é o que o banco guardou, com a interrompida dentro."""
+    caso.mentira.falhas, outra = {3: "corta"}, abrir(quem["saude"])
+    escolher(quem["saude"], outra)
+    doc = certo("documento.comecar", usuario_id=quem["saude"], processo_id=outra, tipo="estudo_tecnico")
+    caso.rodar()
+    caso.rodar(evento={**caso.evento, "processo_id": outra, "documento_id": doc["documento_id"]})
+    banco.execute("UPDATE usuario SET ve_custo = TRUE WHERE email = 'central@x.example'")
+    fonte = tela.fonte_direta(banco)
+    corpo = tela.tratar(_pedido("/custo-ia", _sessao(fonte, "central@x.example", SENHA)), fonte, SEGREDO, BASE)["body"]
+    gasto = {l["documento"]: l for l in banco.execute("SELECT documento, SUM(custo_usd) AS usd, COUNT(*) AS n, COUNT(*) FILTER (WHERE estado = 'falhou' AND custo_usd > 0) AS caidas "
+                                                      "FROM chamada_de_ia GROUP BY documento").fetchall()}
+    assert set(gasto) == {f"Estudo técnico preliminar da compra {n}, versão 1" for n in (caso.evento["processo_id"], outra)} and sum(g["caidas"] for g in gasto.values()) == 1
+    linhas = [[re.sub(r"<[^>]+>|\xa0", " ", c).strip() for c in re.findall(r"<td.*?</td>", l)] for l in re.findall(r"<tr><td.*?</tr>|<tr data.*?</tr>", corpo)]
+    for nome, g in gasto.items():
+        assert ["Estudo técnico", nome, "Redação", "claude-opus-5-5", str(g["n"]), f"US$ {float(g['usd']):.4f}".replace(".", ",")] in [l[:6] for l in linhas]
+    assert "1 falhou." in corpo and "com custo zero" not in corpo
 
 
 def test_a_vez_de_quem_morreu_vence_e_a_de_quem_esta_vivo_nao(caso):
@@ -159,7 +241,7 @@ def test_a_vez_de_quem_morreu_vence_e_a_de_quem_esta_vivo_nao(caso):
 
 
 def test_a_chave_recusada_para_sem_repetir_e_sem_mostrar_a_chave(caso, capsys):
-    caso.mentira.sempre = "401"
+    caso.mentira.sempre = lambda: "401"
     with pytest.raises(na_nuvem.DocumentoParou, match="401") as erro:
         caso.rodar()
     assert len(caso.mentira.pedidos) == 1 and not caso.seguintes and CHAVE not in str(erro.value) + "".join(capsys.readouterr())
@@ -172,3 +254,32 @@ def test_nasce_desligada_com_alarme_e_sem_a_chave(monkeypatch):
     tf = (Path(__file__).parent.parent / "carga_mapa" / "terraform" / "compras_redator.tf").read_text(encoding="utf-8")
     assert re.search(r'variable "redator_ligado" \{.*?default\s+= false', tf, re.S) and "timeout       = 900" in tf
     assert "aws_sns_topic.alerta.arn" in tf and "aws_ssm_parameter" not in tf
+
+
+def test_a_funcao_inteira_como_a_nuvem_chama_e_a_etapa_seguinte_sai_por_ela_mesma(caso, monkeypatch):
+    """A entrada de verdade (handler), com o nome das outras funções e o da chave no ambiente. Só o caminho até a AWS e o endereço do modelo são de mentira."""
+    pedidas = []
+
+    def aws(funcao, corpo, ambiente=None, leitura_s=0, tipo="RequestResponse"):
+        if funcao == "a-propria-funcao":
+            pedidas.append((tipo, json.loads(corpo)))
+            return b"", False
+        assert funcao == "a-do-banco" and tipo == "RequestResponse"
+        return json.dumps(compras_banco.handler(json.loads(corpo)), default=float).encode(), False
+
+    class Contexto:
+        def __init__(self, segundos):
+            self.segundos = segundos
+
+        def get_remaining_time_in_millis(self):
+            return self.segundos * 1000
+    monkeypatch.setattr(nuvem, "_invocar_leve", aws)
+    monkeypatch.setattr(nuvem, "ler_parametro", lambda nome, decifrar=False: CHAVE if (nome, decifrar) == ("/o/nome/dela", True) else None)
+    monkeypatch.setattr(modelo, "URL_API", f"http://127.0.0.1:{caso.mentira.servidor.server_port}")
+    for nome, valor in {na_nuvem.LIGADO: "1", na_nuvem.FUNCAO_BANCO: "a-do-banco", na_nuvem.PARAMETRO_DA_CHAVE: "/o/nome/dela", "AWS_LAMBDA_FUNCTION_NAME": "a-propria-funcao"}.items():
+        monkeypatch.setenv(nome, valor)
+    assert na_nuvem.handler({"op": "redator.pronto"}, Contexto(900))["situacao"] == "pronto"
+    assert na_nuvem.handler(caso.evento, Contexto(100)) == {"ok": True, "op": "redator.escrever", "situacao": "continua", "etapa": 2}
+    assert pedidas == [("Event", {**caso.evento, "etapa": 2})] and not caso.mentira.pedidos
+    assert na_nuvem.handler(pedidas[0][1], Contexto(900))["situacao"] == "pronto"
+    assert certo("documento.ler", **caso.compra)["documento"]["terminou_em"] and len(pedidas) == 1

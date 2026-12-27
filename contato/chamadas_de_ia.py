@@ -5,7 +5,7 @@ hora de início, estado e erro), mais o contexto que só o piloto tem: o passo d
 Processamento: RegistroDoPiloto tem a mesma cara do Registro de contato/registro.py, então `modelo.chamar(..., registro=)`
 grava aqui sem mudar uma linha do gateway. O passo e o documento vêm de quem chama, e o tipo (leitura, redacao ou
 conferencia) vem da tarefa, escrita na configuração da instância em [modelo.tarefas.<nome>] (modelo.tarefas_da_instancia).
-Saída: uma linha em chamada_de_ia por chamada (as que falharam também, com custo zero), o gasto do dia (que o teto
+Saída: uma linha em chamada_de_ia por chamada (as que falharam também, com o que gastaram até ali), o gasto do dia (que o teto
 diário da instância lê) e o relatório de custo por tipo, por modelo e por passo.
 
 Nada aqui leva o nome de uma cidade ou de um órgão: o documento é um texto livre que o sistema escolhe (o identificador
@@ -127,7 +127,7 @@ def relatorio(con: db.Conexao, desde: str | None = None, ate: str | None = None,
     Saída: {"total": {...}, "por_tipo": [...], "por_modelo": [...], "por_passo": [...], "por_linha": [...]}, cada linha com
     chamadas, as que falharam, os tokens e o custo em dólares, da mais cara para a mais barata. "por_linha" tem uma linha por
     passo, documento, tipo e modelo (documento vazio vira "(sem documento)"), e a soma das linhas é o total. Chamada que
-    falhou entra com custo zero. "opcoes" traz os passos, tipos e modelos que existem no período, para os filtros da tela."""
+    falhou entra com o que gastou até ali, que pode ser zero. "opcoes" traz os passos, tipos e modelos que existem no período, para os filtros da tela."""
     desde, ate = _dia("desde", desde), _dia("ate", ate)
     passo, tipo, modelo = (_filtro_de_texto("passo", passo), _filtro_de_texto("tipo", tipo, TIPOS), _filtro_de_texto("modelo", modelo))
     base, parametros = "WHERE " + SEM_SIMULACAO, []

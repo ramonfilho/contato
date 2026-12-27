@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
+from contato import etapas_da_compra
 from contato import tela_exemplo as ex
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO
 from contato.codigo_html_no_texto import sem_codigo_html
@@ -673,12 +674,12 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
     cartoes = (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">{dolares(total["usd"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'
-               f'<p class="ajuda">{numero_br(total["falharam"])} falharam, com custo zero.</p></div>'
+               f'<p class="ajuda">{numero_br(total["falharam"])} {"falhou" if total["falharam"] == 1 else "falharam"}.</p></div>'
                + "".join(f'<div class="resumo"><p class="rotulo">{_e(rotulo_do_tipo(t["tipo"]))}</p><p class="grande valor">{reais_com_casas(t["brl"])}</p>'
                          f'<p class="ajuda">{numero_br(t["chamadas"])} chamadas</p></div>' for t in por_tipo))
     corpo = ('<div class="titulo-pagina"><h1>Custo de IA</h1></div>\n'
              f'<section class="resumos" aria-label="Total do período">{cartoes}</section>\n'
-             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} Chamada que falhou entra com custo zero.</p>\n'
+             f'<p class="sub">{_e(nota_do_dolar(cotacoes))} A chamada que falhou entra com o que gastou até ali, que pode ser zero.</p>\n'
              f'{filtros}\n<section class="area-tabela" aria-labelledby="h-c"><div class="barra-tabela"><h2 id="h-c">Chamadas</h2>{exportar}</div>{area}</section>')
     return pagina_com_casca("Custo de IA", corpo, base=base, cascata=cascata, ativo=CUSTO_IA,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Custo de IA", None)])
@@ -692,7 +693,9 @@ def rotulo_do_tipo(tipo: str) -> str:
 
 
 def rotulo_do_passo(passo: str) -> str:
-    """O nome do passo como gente lê: ler_plano vira "Ler plano"."""
+    """O nome do passo como gente lê: o redator grava o tipo do documento, que tem nome próprio (Estudo técnico), e ler_plano vira "Ler plano"."""
+    if passo in etapas_da_compra.NOMES_DOS_DOCUMENTOS:
+        return etapas_da_compra.NOMES_DOS_DOCUMENTOS[passo][0]
     texto = passo.replace("_", " ")
     return texto[:1].upper() + texto[1:]
 

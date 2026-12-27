@@ -88,7 +88,9 @@ resource "aws_lambda_function" "compras_redator" {
   depends_on = [aws_cloudwatch_log_group.compras_redator, aws_iam_role_policy.compras_redator]
 }
 
-# A rodada que morreu é repetida pela própria nuvem até 2 vezes, e continua da parte em que parou. Com as vagas da conta ocupadas, o pedido espera até 1 hora.
+# A rodada que morreu é repetida pela própria nuvem até 2 vezes, e continua da parte em que parou.
+# Vagas: cada documento sendo escrito ocupa uma das 1.000 execuções ao mesmo tempo que a conta permite (lida em 27/12/2026, e o maior uso em 14 dias foi de 296).
+# Quem falta primeiro é a conexão do banco: o usuário das funções tem 10, e por isso cada documento grava uma parte de cada vez (contato/lambdas/redator.py, Banco).
 resource "aws_lambda_function_event_invoke_config" "compras_redator" {
   function_name                = aws_lambda_function.compras_redator.function_name
   maximum_event_age_in_seconds = 3600
