@@ -150,9 +150,10 @@ BEGIN
     do_nome := padrao_do_nome(antes ->> 'nome');
   END IF;
   IF btrim(COALESCE(antes ->> 'matricula', '')) <> '' THEN      -- só o número escrito depois da palavra matrícula: sozinho ele pode ser o código de um item
-    da_matricula := '(?<=matr[ií]cula[^[:alnum:]]{0,12}(n[^[:alnum:]]{0,4})?)' || regexp_replace(btrim(antes ->> 'matricula'), '([^[:alnum:]])', '\\\1', 'g');
+    da_matricula := '(?<=matr[ií]cula[^[:alnum:]]{0,12}(n[^0-9]{0,4})?)' || regexp_replace(btrim(antes ->> 'matricula'), '([^[:alnum:]])', '\\\1', 'g');
   END IF;
-  mudados := tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[regexp_replace(antes ->> 'email', '([^[:alnum:]])', '\\\1', 'g'), da_matricula, do_nome], no_lugar);
+  mudados := tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[regexp_replace(antes ->> 'email', '([^[:alnum:]])', '\\\1', 'g'), do_nome], no_lugar)
+             || tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[da_matricula], '[retirada]');
 
   FOR c IN SELECT a.attname AS coluna, a.attnotnull AS obrigatoria FROM pg_attribute a
            WHERE a.attrelid = 'usuario'::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''

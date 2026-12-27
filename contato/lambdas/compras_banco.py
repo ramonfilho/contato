@@ -275,6 +275,7 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
@@ -1064,6 +1065,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return registro_de_acesso.gravar(con, argumentos)
         except registro_de_acesso.RegistroInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op == "acesso.apagar_conta":
+        if set(argumentos) != {"usuario_id", "alvo_id"}:
+            raise EventoInvalido("acesso.apagar_conta recebe so usuario_id e alvo_id")
+        try:
+            r = acesso_do_piloto.apagar_conta(con, argumentos["usuario_id"], argumentos["alvo_id"])
+            return {"mudou": r["apagou"], "no_lugar": r.get("no_lugar"), "nos_textos": r.get("nos_textos")}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
     if op == "registro_de_acesso.ler":
         return registro_de_acesso_ler(con, argumentos)
     if op == "acesso.mudar_usuario":

@@ -283,6 +283,9 @@ class Fonte:
             except (FonteIndisponivel, nuvem.NuvemErro) as erro:
                 print(para_o_log(f"[tela-do-piloto] registro de acesso: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
+    def apagar_conta(self, usuario_id: int, alvo_id: int) -> dict:
+        return self._chamar("acesso.apagar_conta", {"usuario_id": usuario_id, "alvo_id": alvo_id})
+
     def registro_de_acesso(self, usuario_id: int, filtros: dict) -> dict:
         return self._chamar("registro_de_acesso.ler", {"usuario_id": usuario_id, **{k: v for k, v in filtros.items() if v not in (None, "")}})
 
@@ -884,6 +887,15 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     aprova = [tipo for campo, tipo, _ in usuarios_na_tela.APROVA if campos.get(campo)]
     if campos.get("acao") == "mudar":
         muda, alvo = campos.get("muda", ""), campos.get("alvo", "")
+        if muda == "apagar" and re.fullmatch(r"[1-9]\d{0,8}", alvo):
+            if campos.get("palavra", "").upper() != usuarios_na_tela.PALAVRA_DE_APAGAR:
+                return pagina(400, erro=usuarios_na_tela.FALTA_A_PALAVRA)
+            retorno = fonte.apagar_conta(usuario_id, int(alvo))
+            if retorno.get("mudou") is not True:
+                return pagina(403, erro=usuarios_na_tela.FORA_DO_ALCANCE)
+            fonte.esquecer_cascata(int(alvo))
+            feito = "apagou" if retorno.get("nos_textos") else "apagou-menos-textos"
+            return {**_redireciona(base, f"/usuarios?feito={feito}"), "registro": {"detalhe": f"apagar-{int(alvo)}"}}
         if muda not in usuarios_na_tela.MUDANCAS or not re.fullmatch(r"[1-9]\d{0,8}", alvo):
             return pagina(400, erro=usuarios_na_tela.NADA_MUDOU)
         if muda == "senha" and (not campos.get("senha") or campos.get("senha") != campos.get("senha2")):

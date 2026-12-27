@@ -22,6 +22,10 @@ FEITO = {"criado": "{} foi cadastrado e já pode entrar com a senha inicial que 
          "aprova": "Gravado o que {} aprova. Já vale para as compras em andamento.",
          "bloquear": "O acesso de {} foi bloqueado. Para voltar a entrar, é preciso desbloquear.", "desbloquear": "O acesso de {} foi desbloqueado.",
          "senha": "A senha de {} foi trocada. A antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
+# A conta apagada não volta e sai da lista, e por isso o aviso não diz o nome nem tem Desfazer. As duas chaves são o que a tela põe no endereço da volta
+APAGADA = {"apagou": "A conta foi apagada. No lugar do nome ficam o cargo e a secretaria, e as compras continuam com o histórico inteiro.",
+           "apagou-menos-textos": "A conta foi apagada. O nome pode continuar escrito em algum documento, porque ele tem uma palavra só ou é igual ao de outra conta. Procure por ele na Busca."}
+PALAVRA_DE_APAGAR, FALTA_A_PALAVRA = "APAGAR", "A conta não foi apagada. Escreva APAGAR no campo para confirmar."
 DESFAZ = {"dar": "tirar", "tirar": "dar", "bloquear": "desbloquear", "desbloquear": "bloquear"}      # o botão Desfazer do aviso: a mudança contrária
 SENHA_CURTA = "A senha precisa de pelo menos 10 caracteres."
 NADA_MUDOU = "Nada foi mudado. Escolha o que você quer mudar no usuário."
@@ -70,11 +74,17 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> 
             + "".join(f'<button class="br-button secondary small" type="submit" name="muda" value="{valor}">{texto}</button>' for valor, texto in botoes)
             + f'</div></form><form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
               f'<input type="hidden" name="muda" value="senha">{_duas_senhas("m" + str(int(u["id"])), "Nova senha")}'
-              '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></details>')
+              '<button class="br-button secondary small" type="submit">Trocar a senha</button></form>'
+              f'<form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Apagar a conta de {_e(u["nome"])}">{escondidos}<input type="hidden" name="muda" value="apagar">'
+              f'<div class="br-input"><label for="m{n}-palavra">Para apagar a conta, escreva {PALAVRA_DE_APAGAR}</label><input id="m{n}-palavra" name="palavra" type="text" maxlength="10" autocapitalize="characters" required>'
+              '<p class="ajuda">A conta não volta. O nome, o e-mail e a senha saem do sistema, e as compras ficam com o cargo e a secretaria no lugar do nome.</p></div>'
+              '<button class="br-button secondary small" type="submit">Apagar a conta</button></form></details>')
 
 
 def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: str) -> str:
     """O aviso da mudança que acabou de ser gravada, com o nome da pessoa e o botão que desfaz. O nome sai da lista que esta pessoa pode ver, e nunca do endereço."""
+    if feito in APAGADA:
+        return aviso_certo(APAGADA[feito], "", "feito quem")
     u = next((u for u in usuarios if quem and int(u["id"]) == quem), None)
     if feito not in FEITO or not u:
         return ""

@@ -258,7 +258,24 @@ def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]
             "u.papel = 'secretaria' AND (%s OR NOT u.cria_acessos) AS muda, "
             "ARRAY(SELECT a.tipo FROM aprovador_do_documento a WHERE a.usuario_id = u.id AND a.retirado_em IS NULL ORDER BY a.tipo) AS aprova, "
             "(SELECT x.nome FROM aprovador_do_documento a JOIN secretaria x ON x.id = a.secretaria_id WHERE a.usuario_id = u.id AND a.retirado_em IS NULL LIMIT 1) AS aprova_em "
-            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id", (quem.papel == "central",)).fetchall()]
+            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id WHERE u.apagada_em IS NULL ORDER BY lower(u.nome), u.id", (quem.papel == "central",)).fetchall()]
+
+
+def apagar_conta(con: db.Conexao, quem_id: int, alvo_id: int) -> dict[str, Any]:
+    """Apaga de verdade a conta de um usuário: o nome, o e-mail, a senha e o que mais disser quem ele é saem do banco, e no lugar do nome ficam o cargo e a secretaria.
+    A linha fica, porque o histórico das compras aponta para ela. O alcance é o mesmo de mudar_usuario: a conta do setor de compras e a de fora do alcance levam
+    AcessoNegado. Não há volta. `nos_textos` falso quer dizer que o nome pode ter ficado escrito em algum documento (nome de uma palavra só, ou igual ao de outra conta)."""
+    quem = quem_cuida(con, quem_id)
+    if isinstance(alvo_id, bool) or not isinstance(alvo_id, int):
+        raise CadastroInvalido("o usuario que sai tem de vir pelo numero")
+    alcance = "TRUE" if quem.papel == "central" else "secretaria_id = %(dela)s AND NOT cria_acessos AND id <> %(quem)s"
+    with acao_do_usuario(con, quem_id) as a:
+        dele = a.execute(f"SELECT id FROM usuario WHERE id = %(alvo)s AND papel = 'secretaria' AND apagada_em IS NULL AND {alcance}",
+                         {"alvo": alvo_id, "dela": quem.secretaria_id, "quem": quem.id}).fetchone()
+        if dele is None:
+            raise AcessoNegado("usuario fora do alcance de quem pede")
+        a.execute("RESET ROLE")          # o alcance já foi conferido pela regra do banco, e quem apaga é a função do dono (migração 0060)
+        return a.execute("SELECT apagar_conta(%s, %s) AS r", (alvo_id, db.agora_iso())).fetchone()["r"]
 
 
 def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, papel: str, senha_clara: str,
