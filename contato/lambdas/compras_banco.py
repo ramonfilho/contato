@@ -204,24 +204,23 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sys
+from collections.abc import Callable
 
 import psycopg
-from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
-    encaixe_no_catalogo,
-    compra_de_fora,
     busca_do_piloto,
     catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
-    compras_contratos,
+    compra_de_fora,
     compra_em_andamento,
+    compras_contratos,
     compras_para_escolher,
-    documentos_do_processo,
+    compras_por_item,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -229,6 +228,8 @@ from contato import (
     db,
     decisoes_no_banco,
     documentos_da_compra,
+    documentos_do_processo,
+    encaixe_no_catalogo,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
@@ -239,9 +240,9 @@ from contato import (
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
+    processo_da_compra,
     recusas_no_banco,
     respostas_guardadas,
-    processo_da_compra,
     secretaria_do_plano,
     toque,
     trava_do_leitor,
@@ -1219,7 +1220,7 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("pedido.candidatos recebe so texto (1 a 500 caracteres) e nomes (ate 8, de 1 a 80 caracteres)")
         with leitura_do_piloto.transacao_so_leitura(con):
             con.execute("SET LOCAL statement_timeout = 7500")
-            return {"itens": encaixe_no_catalogo.para_o_modelo(con, texto.strip(), [n.strip() for n in nomes])}
+            return {"itens": compras_por_item.finalistas(con, texto.strip(), [n.strip() for n in nomes])}
     if op == "pedido.abrir":
         pagina = argumentos.get("pagina", "")
         if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:

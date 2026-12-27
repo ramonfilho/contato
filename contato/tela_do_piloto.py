@@ -993,6 +993,9 @@ def _procurar(fonte: Fonte, textos: list[str]) -> dict[str, dict]:
     return achados
 
 
+TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # a chave: com "sim", o pedido em que falta informação mostra três opções à vista. O Ramon ainda vai responder se aceita (27/12/2026)
+
+
 def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
     a pessoa segue com a sugestão da busca, que já está na tela."""
@@ -1001,18 +1004,15 @@ def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro or texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
         return None
-    lidos: list[dict] = []
-
-    def buscar(nomes: list[str]) -> list[dict]:
-        lidos.extend(fonte.candidatos(texto, nomes))
-        return lidos
     try:
-        escolhidos = escolha_do_item.escolher(texto, buscar, juiz.chave_do_parametro(parametro))["itens"]
+        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), juiz.chave_do_parametro(parametro))
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
-    opcoes = {f"{o['tipo']}:{o['codigo']}": o for o in [*escolhidos, *(i for i in lidos if i["da_busca"])]}
-    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": list(opcoes.values()), "escolhido": next(iter(opcoes))}}
+    print(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)}))
+    primeiro = escolha["itens"][0]
+    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
+            "a_vista": escolha["em_duvida"] and os.environ.get(TRES_OPCOES_A_VISTA) == "sim"}
 
 
 def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
