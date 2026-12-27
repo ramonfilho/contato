@@ -21,7 +21,7 @@ def test_nada_da_compra_ancora_ficou_no_texto_padrao(nome):
     assert not re.search(r"(?i)equ[ií]deo|\bração\b|curral|caf[eé] mo[ií]do|limpeza destinad|bacia de deten|ferrugem|assinado por|informe o c[oó]digo", texto)
     assert not re.search(r"\b\d{3}\.\d{3}\.\d{3}-\d\d\b|R\$ ?\d", texto), "CPF ou valor de uma compra"
     assert not re.search(r"(?i)matr[ií]cula\s*(?:n?[º°o.:]*\s*)\d", texto), "matrícula de uma pessoa"
-    assert not re.search(r"\b(?:0?\d{1,3})/2026\b", texto), "número de processo de 2026"
+    assert not re.search(r"(?<![\d.])\d{1,3}/2026\b", texto), "número de processo de 2026"
     assert not re.search(r"(?i)\b(?:no|do|ao) (?:neste|deste)", texto)
 
 

@@ -189,6 +189,7 @@ a|Documentos complementares, quando for o caso, previstos nos anexos deste Edita
 2|O Pregoeiro solicitará ao licitante melhor classificado que, no prazo de 4 (quatro) horas, envie a proposta adequada ao último lance ofertado após a negociação realizada, acompanhada, se for o caso, dos documentos complementares, quando necessários à confirmação daqueles exigidos neste Edital e já apresentados.
 1|Nos casos em que a proposta ou o lance de menor valor, não for aceitável ou se a licitante desatender às exigências de habilitação, o Pregoeiro examinará a proposta ou o lance subsequente, verificando sua aceitabilidade e procedendo a sua habilitação, na ordem de classificação, e assim sucessivamente, até a apuração de um lance que atenda ao Edital. Também neste caso poderá o Pregoeiro negociar com a licitante para a obtenção de melhor preço.
 1|Após a negociação do preço, o Pregoeiro iniciará a fase de aceitação e julgamento da proposta.
+1|O intervalo mínimo de diferença entre os lances, que incidirá tanto em relação aos lances intermediários quanto em relação à proposta que cobrir a melhor oferta, será de {intervalo}.
 
 == aceitabilidade_da_proposta_vencedora | Aceitabilidade da proposta vencedora
 1|Encerrada a etapa de negociação, o Pregoeiro examinará a proposta classificada em primeiro lugar quanto à adequação ao objeto e à compatibilidade do preço em relação ao máximo estipulado para contratação neste Edital e em seus anexos.
@@ -284,6 +285,9 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 2|Nos itens não exclusivos a Microempresas e Empresas de Pequeno Porte, em havendo inabilitação, haverá nova verificação, pelo sistema, da eventual ocorrência do empate ficto, previsto nos artigos 44 e 45 da LC nº 123/2006, seguindo-se a disciplina antes estabelecida para aceitação da proposta subsequente.
 2|Constatado o atendimento às exigências de habilitação fixadas no Edital, o licitante será declarado vencedor.
 2|A Administração Pública Municipal consultará ao CADIN antes da celebração dos respectivos Contratos Administrativos, quando houver a destinação e utilização de recursos federais para a sua respectiva execução, conforme artigo 6.º da Lei 10.522/02, alterada pela Lei 14.973/24.
+2|Não serão exigidos coeficientes nem índices econômicos na habilitação econômico-financeira, salvo os que o Termo de Referência pedir com a justificativa (art. 69 da Lei nº 14.133/2021).
+2|A empresa estrangeira que não funcione no País apresentará documentos equivalentes, inicialmente em tradução livre. Se for a vencedora, apresentará a tradução juramentada e o apostilamento ou a consularização para assinar o contrato ou a ata de registro de preços (art. 70, parágrafo único, da Lei nº 14.133/2021 e art. 38 do Decreto Municipal nº 973/2023).
+2|A sociedade cooperativa apresentará demonstrativo de atuação em regime cooperado, com repartição de receitas e despesas entre os cooperados (art. 16, inciso II, da Lei nº 14.133/2021).
 
 == recursos_e_contrarrazoes | Recursos e contrarrazões
 1|Declarado o vencedor e decorrida a fase de regularização fiscal e trabalhista da licitante qualificada como Microempresa ou Empresa de Pequeno Porte, se for o caso, deverá o licitante interessado manifestar, imediatamente, a sua intenção de recorrer, em campo próprio do sistema.
@@ -347,6 +351,15 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|É facultado à Gestora da Ata convocar os licitantes remanescentes quando o convocado não assinar a ARP no prazo e condições determinados neste Edital.
 1|Para ciência dos interessados e efeitos legais, a publicação do extrato da ARP no Diário Oficial do Município – DOC, será providenciada e correrá por conta da Secretaria Municipal de Saúde.
 1|A presente Ata de Registro de Preços terá vigência por 12 (doze) meses, contados a partir da publicação de seu extrato no DOC, podendo ser prorrogado por igual período, nos termos do Decreto 18.242/2023.
+1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (art. 82, inciso I, da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
+1|A quantidade mínima a ser cotada é a quantidade total de cada item, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
+1|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação, conforme a minuta da ata.
+1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital.
+1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 16, inciso XII, do Decreto Municipal nº 846/2023).
+1|Será permitido o registro de mais de um fornecedor, desde que aceitem cotar o objeto em preço igual ao do licitante vencedor, assegurada a preferência de contratação na ordem de classificação (art. 82, inciso VII, da Lei nº 14.133/2021).
+1|É vedado ao órgão ou à entidade participar de mais de uma ata de registro de preços com o mesmo objeto, no prazo de validade daquela de que já participa, salvo quando a ata tiver registrado quantitativo inferior ao máximo previsto no edital e na exceção do Decreto Municipal nº 846/2023 (art. 82, inciso VIII, da Lei nº 14.133/2021 e art. 16, inciso VIII, do decreto).
+1|Será formado cadastro de reserva com os licitantes que aceitarem cotar o objeto com preço igual ao do vencedor, na ordem de classificação, e com os que mantiverem a proposta original (art. 16, inciso XIII, do Decreto Municipal nº 846/2023).
 
 == aquisicao_e_da_contratacao | Aquisição e contratação | rp
 1|O licitante vencedor terá até 05 (cinco) dias contados da homologação para assinar a Ata de Registro de Preços junto à Gestora da Ata e 05 (cinco) dias úteis após a convocação, para assinatura do Contrato.

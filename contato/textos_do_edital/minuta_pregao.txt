@@ -11,6 +11,9 @@
 == objeto | Objeto
 1|A presente contratação tem por objeto {objeto}, nas condições do Termo de Referência e do Edital, com a finalidade ali descrita.
 1|Os itens, as quantidades e os preços são os da tabela desta cláusula.
+1?material|A forma de fornecimento é a do Termo de Referência, conforme as ordens de fornecimento emitidas pela Administração.
+1?!material|O regime de execução é o de empreitada por preço unitário, salvo se o Termo de Referência fixar outro.
+1|O prazo de garantia mínima do objeto e as condições de manutenção e de assistência técnica são os do Termo de Referência, respeitada a garantia legal da Lei nº 8.078/1990.
 1|Vinculam-se a esta Contratação, independentemente de transcrição:
 2|Edital de licitação e à proposta do licitante vencedor, nos termos do inciso II, do art. 92, da Lei nº 14.133/2021;
 2|Termo de Referência e demais elementos do processo da licitação.
@@ -42,7 +45,7 @@
 
 == reajuste | Reajuste
 1|Os valores deste contrato poderão ser reajustados depois do interregno mínimo de um ano, contado da data-base do orçamento estimado, que é {data_base}, conforme o art. 92, § 3º, da Lei nº 14.133/2021.
-1|O reajuste será feito pelo {indice}, que poderá ser modificado, na renovação, por outro índice mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.
+1|O reajuste será feito pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA), que poderá ser modificado, na renovação, por outro índice mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.
 1|Nos reajustes subsequentes ao primeiro, o interregno mínimo de um ano, será contado a partir dos efeitos financeiros do último reajuste.
 1|No caso de atraso ou não divulgação do(s) índice (s) de reajustamento, o contratante pagará ao contratado a importância calculada pela última variação conhecida, liquidando a diferença correspondente tão logo seja(m) divulgado(s) o(s) índice(s) definitivo(s).
 1|Nas aferições finais, o(s) índice(s) utilizado(s) para reajuste será (ao), obrigatoriamente, o(s) definitivo(s).

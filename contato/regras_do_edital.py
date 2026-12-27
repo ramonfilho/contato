@@ -76,6 +76,45 @@ def reais(v: float) -> str:
     return "R$ " + f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+_UNIDADES = ["", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove"]
+_DEZENAS = ["", "", "vinte", "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta", "noventa"]
+_CENTENAS = ["", "cento", "duzentos", "trezentos", "quatrocentos", "quinhentos", "seiscentos", "setecentos", "oitocentos", "novecentos"]
+
+
+def _ate_mil(n: int) -> str:
+    if n == 100:
+        return "cem"
+    partes = [_CENTENAS[n // 100]] if n >= 100 else []
+    n %= 100
+    partes += [_UNIDADES[n]] if 0 < n < 20 else [x for x in (_DEZENAS[n // 10], _UNIDADES[n % 10]) if x]
+    return " e ".join(partes)
+
+
+def inteiro_por_extenso(n: int) -> str:
+    if n == 0:
+        return "zero"
+    grupos = []
+    for tamanho, um, varios in ((10**9, "bilhão", "bilhões"), (10**6, "milhão", "milhões"), (1000, "mil", "mil"), (1, "", "")):
+        q, n = divmod(n, tamanho)
+        if q:
+            grupos.append((q, "mil" if tamanho == 1000 and q == 1 else f"{_ate_mil(q)} {um if q == 1 else varios}".strip()))
+    texto = grupos[0][1]
+    for k, (q, g) in enumerate(grupos[1:], 1):
+        texto += (" e " if k == len(grupos) - 1 and (q < 100 or q % 100 == 0) else ", ") + g
+    return texto
+
+
+def reais_por_extenso(v: float) -> str:
+    centavos = round(v * 100)
+    inteiro, resto = divmod(centavos, 100)
+    partes = []
+    if inteiro:
+        partes.append(inteiro_por_extenso(inteiro) + (" de" if inteiro % 10**6 == 0 else "") + (" real" if inteiro == 1 else " reais"))
+    if resto:
+        partes.append(inteiro_por_extenso(resto) + (" centavo" if resto == 1 else " centavos"))
+    return f"{reais(v)} ({' e '.join(partes) or 'zero real'})"
+
+
 def limite_da_micro_empresa(publicacao: date) -> tuple[float, str, bool]:
     """(o valor do item até o qual só micro e pequena empresa participa, de onde ele sai, se é o do ano da publicação)."""
     if publicacao < date(2027, 1, 1):

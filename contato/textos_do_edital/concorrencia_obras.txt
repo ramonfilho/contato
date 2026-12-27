@@ -60,6 +60,7 @@
 2|Que cumpre com a reserva de cargos prevista em lei para pessoa com deficiência ou para reabilitado da Previdência Social e que atendam às regras de acessibilidade previstas na legislação, conforme disposto no art. 93 da Lei nº 8.213/1991.
 1|A declaração falsa relativa ao cumprimento de qualquer condição sujeitará o licitante às sanções previstas em lei e neste Edital.
 1|As Propostas ficarão disponíveis no sistema eletrônico para acesso aos demais licitantes.
+1|As planilhas orçamentárias do Projeto Básico têm Anotação ou Registro de Responsabilidade Técnica (ART ou RRT) do autor (art. 19 do Decreto Municipal nº 902/2023).
 
 == abertura_da_sessao_e_lances | Abertura da sessão, classificação das propostas e lances
 1|A abertura da sessão pública desta licitação, conduzida pelo(a) Agente de Contratação, ocorrerá na data, hora e sítio eletrônico indicados no preâmbulo deste Edital.
@@ -228,6 +229,8 @@ a|O acréscimo previsto da alínea “g” não se aplica aos consórcios compos
 2|Os consorciados deverão comprometer-se a apresentar, antes da assinatura do contrato eventualmente decorrente da licitação, o instrumento de constituição do consórcio, aprovado por quem tenha competência em cada uma das empresas para autorizar a alienação de bens do ativo fixo, e registrado no órgão oficial competente. Dito instrumento deverá observar, além dos dispositivos legais, as cláusulas deste Edital, especialmente as constantes deste subitem.
 2|Fica impedida a participação de sociedade consorciada, na mesma licitação, através de mais de um consórcio ou isoladamente.
 2|Os consórcios indicarão o seu representante, por carta de credenciamento, comprovando a delegação de poderes para assinatura e rubrica dos documentos integrantes da habilitação e proposta, quando estas não forem assinadas por Diretor (es).
+2|A empresa estrangeira que não funcione no País apresentará documentos equivalentes, inicialmente em tradução livre. Se for a vencedora, apresentará a tradução juramentada e o apostilamento ou a consularização para assinar o contrato ou a ata de registro de preços (art. 70, parágrafo único, da Lei nº 14.133/2021 e art. 38 do Decreto Municipal nº 973/2023).
+2|A sociedade cooperativa apresentará demonstrativo de atuação em regime cooperado, com repartição de receitas e despesas entre os cooperados (art. 16, inciso II, da Lei nº 14.133/2021).
 
 == preco_de_referencia | Preço de referência, valor estimado e fonte orçamentária
 1|Valor de referência total: {valor_total}, com data-base em {data_base}, conforme a planilha e os demais anexos.
@@ -287,6 +290,17 @@ a|adjudicar e celebrar o contrato nas condições ofertadas pelos licitantes rem
 3|Autorizar, excepcional e justificadamente, a prorrogação do prazo previsto no item {item:con10_1_1_1} deste Edital, respeitado o prazo de vigência da ata, quando solicitada pelo órgão ou entidade não participante.
 3|Exercer as demais competências constantes do Decreto Municipal n. 846/2023.
 1|Demais disposições pertinentes constam do Anexo VIII deste Edital.
+1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (art. 82, inciso I, da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
+1|A quantidade mínima a ser cotada é a quantidade total de cada item, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
+1|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação, conforme a minuta da ata.
+1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital.
+1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 16, inciso XII, do Decreto Municipal nº 846/2023).
+1|Será permitido o registro de mais de um fornecedor, desde que aceitem cotar o objeto em preço igual ao do licitante vencedor, assegurada a preferência de contratação na ordem de classificação (art. 82, inciso VII, da Lei nº 14.133/2021).
+1|É vedado ao órgão ou à entidade participar de mais de uma ata de registro de preços com o mesmo objeto, no prazo de validade daquela de que já participa, salvo quando a ata tiver registrado quantitativo inferior ao máximo previsto no edital e na exceção do Decreto Municipal nº 846/2023 (art. 82, inciso VIII, da Lei nº 14.133/2021 e art. 16, inciso VIII, do decreto).
+1|Será formado cadastro de reserva com os licitantes que aceitarem cotar o objeto com preço igual ao do vencedor, na ordem de classificação, e com os que mantiverem a proposta original (art. 16, inciso XIII, do Decreto Municipal nº 846/2023).
+1|É vedada a contratação de mais de uma empresa para a execução do mesmo serviço na mesma localidade, no âmbito do mesmo órgão ou entidade (art. 16, inciso XIV, do Decreto Municipal nº 846/2023).
+1|O licitante mais bem classificado será convocado para assinar a ata de registro de preços no prazo de 5 (cinco) dias úteis, prorrogável uma vez, por igual período, quando a justificativa for aceita (art. 20 do Decreto Municipal nº 846/2023).
 
 == pecas_integrantes_do_contrato | Peças integrantes do contrato
 .|Este Edital de Licitação e a Proposta de Preços oferecida pela contratada constituirão peças integrantes ao contrato, independentemente de transcrição no instrumento respectivo.
@@ -434,6 +448,7 @@ a|adjudicar e celebrar o contrato nas condições ofertadas pelos licitantes rem
 1|Não será admitida a subcontratação, salvo prévio e expresso consentimento da SEMOBS e que não constitua o escopo principal do objeto, restrita ao percentual máximo de 30% (trinta por cento) do contrato, devendo a empresa indicada pela CONTRATADA, antes do início da realização dos serviços, apresentar documentação que comprove sua habilitação jurídica, regularidade fiscal e a qualificação técnica necessária, nos termos previstos no Edital.
 1|É vedada a subcontratação dos serviços considerados para efeito de atestação da capacidade técnicooperacional e técnico-profissional.
 1|A subcontratação não exclui as responsabilidades assumidas pela CONTRATADA no contrato firmado com o Município de Contagem.
+1|É vedada a subcontratação de pessoa física ou jurídica que mantenha vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que atue na licitação, na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021).
 
 == sancoes | Penalidades
 1|O atraso injustificado na execução do contrato sujeita o Contratado às seguintes multas de mora:

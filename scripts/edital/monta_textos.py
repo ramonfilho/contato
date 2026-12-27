@@ -82,6 +82,7 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
                 s.linhas.append(linha)
                 if numero:
                     antigos.setdefault((doc, numero), linha)
+        s.linhas += [te.ler_linha(x) for x in r.get("acrescimos", {}).get(chave, ())]
         secoes.append(s)
     for s in secoes:                         # o que sobrou da compra âncora dentro de um parágrafo que é padrão no resto
         for linha in s.linhas:

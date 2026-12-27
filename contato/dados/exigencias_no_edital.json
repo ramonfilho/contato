@@ -1,0 +1,2108 @@
+{
+ "decreto-1365-2024-art-22-paru-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-24-caput-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é leilão de bens inservíveis"
+  }
+ },
+ "decreto-1365-2024-art-24-paru-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-3-par1-iii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-5-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-iii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-iv-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-par2-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-v-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-vi-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-vii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-6-viii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-8-par1-i-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-8-par1-ii-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1365-2024-art-8-par1-iii-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "decreto-1998-2026-art-7-par1-contrato": {
+  "palavras": [
+   {
+    "t": "Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida",
+    "se": "!tem.multas"
+   }
+  ]
+ },
+ "decreto-1998-2026-art-7-par3-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato não é de valor irrisório"
+  }
+ },
+ "decreto-1998-2026-art-7-par3-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato não é de valor irrisório",
+   "obras": "contrato não é de valor irrisório"
+  }
+ },
+ "decreto-299-2006-art-1-caput-contrato": {
+  "palavras": [
+   {
+    "t": "O reajuste será feito pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA)",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-299-2006-art-1-paru-contrato": {
+  "palavras": [
+   {
+    "t": "o interregno mínimo de um ano, será contado a partir dos efeitos financeiros",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-299-2006-art-2-caput-contrato": {
+  "palavras": [
+   {
+    "t": "que poderá ser modificado, na renovação, por outro índice mais vantajoso",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-826-2023-art-9-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "orçamento estimado não é sigiloso",
+   "obras": "orçamento não sigiloso; maior desconto e engenharia"
+  }
+ },
+ "decreto-846-2023-art-10-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por item, não por grupo",
+   "obras": "julgamento não é por grupo de itens"
+  }
+ },
+ "decreto-846-2023-art-16-i-edital": {
+  "palavras": [
+   {
+    "t": "A quantidade máxima de cada item que poderá ser contratada",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-ii-edital": {
+  "palavras": [
+   {
+    "t": "A quantidade mínima a ser cotada é a quantidade total de cada item",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-iii-edital": {
+  "palavras": [
+   {
+    "t": "Não serão admitidos preços diferentes para o mesmo item em razão do local",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-iv-edital": {
+  "palavras": [
+   {
+    "t": "o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-ix-edital": {
+  "palavras": [
+   {
+    "t": "O registro do fornecedor será cancelado quando ele descumprir as condições da ata",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-v-edital": {
+  "palavras": [
+   {
+    "t": "O critério de julgamento será o de MENOR VALOR TOTAL DO ITEM",
+    "se": ""
+   },
+   {
+    "t": "O critério de julgamento adotado será o menor preço por item",
+    "se": ""
+   },
+   {
+    "t": "O critério de julgamento das propostas será o de MAIOR DESCONTO",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-vi-edital": {
+  "palavras": [
+   {
+    "t": "o gerenciador procederá a atualização do preço registrado, de acordo com a realidade",
+    "se": "rp"
+   },
+   {
+    "t": "A revalidação poderá ser realizada através de pesquisa de preços ao mercado",
+    "se": "rp"
+   },
+   {
+    "t": "Conduzir as alterações ou as atualizações dos preços registrados",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-vii-edital": {
+  "palavras": [
+   {
+    "t": "desde que aceitem cotar o objeto em preço igual ao do licitante vencedor",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-viii-edital": {
+  "palavras": [
+   {
+    "t": "salvo na ocorrência de ata que tenha registrado quantitativo inferior ao máximo previsto",
+    "se": "rp"
+   },
+   {
+    "t": "participar de mais de uma ata de registro de preços com o mesmo objeto",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-x-edital": {
+  "palavras": [
+   {
+    "t": "A Ata de Registro de Preços terá vigência de 01(um) ano, podendo ser prorrogada",
+    "se": "rp"
+   },
+   {
+    "t": "A presente Ata de Registro de Preços terá vigência por 12 (doze) meses",
+    "se": "rp"
+   },
+   {
+    "t": "O prazo de vigência da ata de registro de preços será de 1 (um) ano",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-xi-edital": {
+  "palavras": [
+   {
+    "t": "O descumprimento da ata de registro de preços sujeita o fornecedor às sanções",
+    "se": "rp"
+   },
+   {
+    "t": "as penalidades decorrentes do descumprimento do pactuado na ata de registro de preços",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-xii-edital": {
+  "palavras": [
+   {
+    "t": "até cinquenta por cento dos quantitativos de cada item por órgão",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-xiii-edital": {
+  "palavras": [
+   {
+    "t": "o registro dos licitantes ou fornecedores que aceitarem cotar os bens, obras ou serviços",
+    "se": "rp"
+   },
+   {
+    "t": "cadastro de reserva com os licitantes que aceitarem cotar o objeto com preço igual",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-16-xiv-edital": {
+  "palavras": [
+   {
+    "t": "contratação de mais de uma empresa para a execução do mesmo serviço",
+    "se": "rp"
+   }
+  ],
+  "fora": {
+   "pregao": "registro de preços não é de serviços"
+  }
+ },
+ "decreto-846-2023-art-20-caput-edital": {
+  "palavras": [
+   {
+    "t": "será convocado para assinar a ata de registro de preços, no prazo de máximo",
+    "se": "rp"
+   },
+   {
+    "t": "05 (cinco) dias contados da homologação para assinar a Ata de Registro",
+    "se": "rp"
+   },
+   {
+    "t": "assinar a ata de registro de preços no prazo de 5 (cinco) dias úteis",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-36-caput-edital": {
+  "palavras": [
+   {
+    "t": "O prazo de vigência da contratação é o estabelecido no Termo de Referência",
+    "se": ""
+   },
+   {
+    "t": "contados da data de assinatura de cada instrumento contratual",
+    "se": ""
+   },
+   {
+    "t": "Os Contratos decorrentes da Ata terão seu prazo de execução e vigência definidos",
+    "se": "rp"
+   }
+  ]
+ },
+ "decreto-846-2023-art-9-paru-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "total a ser comprado está indicado",
+   "obras": "registro de preços com valor total indicado"
+  }
+ },
+ "decreto-855-2023-art-10-caput-declaracoes-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-10-caput-habilitacao-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-10-caput-minuta-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-10-caput-qualificacao-tecnica-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-10-caput-regras-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-10-caput-valores-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-24-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-25-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-31-paru-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-32-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-33-paru-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "decreto-855-2023-art-41-caput-fornecedor-ficha-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento em mercados fluidos",
+   "obras": "não é credenciamento em mercados fluidos"
+  }
+ },
+ "decreto-855-2023-art-41-caput-fornecedor-menor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento em mercados fluidos",
+   "obras": "não é credenciamento em mercados fluidos"
+  }
+ },
+ "decreto-855-2023-art-41-caput-fornecedor-pedido-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento em mercados fluidos",
+   "obras": "não é credenciamento em mercados fluidos"
+  }
+ },
+ "decreto-902-2023-art-10-paru-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é obra em contratação integrada",
+   "obras": "não é contratação integrada ou semi-integrada"
+  }
+ },
+ "decreto-902-2023-art-12-par5-edital": {
+  "palavras": [
+   {
+    "t": "A licitante deverá adotar os percentuais de tributos no BDI estritamente compatíveis",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "decreto-902-2023-art-15-caput-edital": {
+  "palavras": [
+   {
+    "t": "sendo desclassificadas todas as propostas com preços unitários e total acima dos valores estipulados",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "decreto-902-2023-art-15-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia",
+   "obras": "regime de empreitada por preços unitários"
+  }
+ },
+ "decreto-902-2023-art-15-par2-edital": {
+  "palavras": [
+   {
+    "t": "com preços unitários e total acima dos valores estipulados na planilha orçamentária",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "decreto-902-2023-art-15-par4-edital": {
+  "palavras": [
+   {
+    "t": "deverá incidir linearmente sobre os preços de todos os itens do orçamento estimado",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "decreto-902-2023-art-19-caput-edital": {
+  "palavras": [
+   {
+    "t": "As planilhas orçamentárias do Projeto Básico têm Anotação ou Registro de Responsabilidade Técnica",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "decreto-973-2023-art-10-caput-edital": {
+  "palavras": [
+   {
+    "t": "Descrição detalhada do objeto, contendo as informações similares à especificação do Termo de Referência",
+    "se": ""
+   },
+   {
+    "t": "as exigências contidas neste Edital e em seus Anexos quanto às especificações do objeto",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-10-par2-edital": {
+  "palavras": [
+   {
+    "t": "O julgamento por maior desconto terá como referência o preço global fixado no edital",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "julgamento por menor preço, não maior desconto"
+  }
+ },
+ "decreto-973-2023-art-12-v-julgamento-edital": {
+  "palavras": [
+   {
+    "t": "examinará a proposta classificada em primeiro lugar quanto à adequação ao objeto",
+    "se": ""
+   },
+   {
+    "t": "realizará a verificação da conformidade da proposta classificada em primeiro lugar quanto à adequação",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-12-v-modo-de-disputa-edital": {
+  "palavras": [
+   {
+    "t": "Será adotado para o envio de lances na licitação o modo de disputa aberto",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-13-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "orçamento estimado não é sigiloso",
+   "obras": "orçamento estimado não é sigiloso"
+  }
+ },
+ "decreto-973-2023-art-13-par3-edital": {
+  "palavras": [
+   {
+    "t": "observadas as exigências deste Edital, seus anexos e o valor estimado",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "julgamento por menor preço, não maior desconto"
+  }
+ },
+ "decreto-973-2023-art-17-caput-edital": {
+  "palavras": [
+   {
+    "t": "deverão ser feitos EXCLUSIVAMENTE por FORMA ELETRÔNICA no sistema https://licitar.digital/.",
+    "se": ""
+   },
+   {
+    "t": "DEVERÃO ser feitos EXCLUSIVAMENTE por FORMA ELETRÔNICA no sistema www.portaldecompraspublicas.com.br",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-19-par2-fornecedor-habilitacao-edital": {
+  "palavras": [
+   {
+    "t": "Que cumpre os requisitos para a habilitação definidos no Edital",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-19-par2-fornecedor-proposta-edital": {
+  "palavras": [
+   {
+    "t": "a proposta apresentada está em conformidade com as exigências editalícias",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-23-caput-edital": {
+  "palavras": [
+   {
+    "t": "o modo de disputa aberto, em que os licitantes apresentarão lances públicos e sucessivos",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-23-par1-edital": {
+  "palavras": [
+   {
+    "t": "O intervalo mínimo de diferença entre os lances, que incidirá tanto em relação",
+    "se": ""
+   },
+   {
+    "t": "O intervalo mínimo de diferença de percentuais entre os lances, deverá ser de 0,25%",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-30-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital não pede amostra nem prova de conceito",
+   "obras": "não há amostra nem prova de conceito"
+  }
+ },
+ "decreto-973-2023-art-30-par2-edital": {
+  "palavras": [
+   {
+    "t": "deverá ser encaminhada no prazo de 04 (quatro) HORAS a contar da solicitação",
+    "se": ""
+   },
+   {
+    "t": "no prazo de 4 (quatro) horas, envie a proposta adequada ao último lance ofertado",
+    "se": ""
+   },
+   {
+    "t": "no prazo de 2 (dois) dias úteis, envie a proposta ajustada ao último lance",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-32-caput-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Planilha de Orçamento, conforme ANEXO II, devendo os preços estarem grafados em reais",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "procedimento não exige planilha de custos e BDI"
+  }
+ },
+ "decreto-973-2023-art-37-par1-edital": {
+  "palavras": [
+   {
+    "t": "A habilitação do licitante será verificada por meio do PORTAL DE COMPRAS PUBLICAS",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não aceita registro cadastral no lugar dos documentos"
+  }
+ },
+ "decreto-973-2023-art-38-caput-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "não funcione no País apresentará documentos equivalentes, inicialmente em tradução livre",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-38-paru-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "apresentará a tradução juramentada e o apostilamento ou a consularização para assinar o contrato",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-40-par5-edital": {
+  "palavras": [
+   {
+    "t": "em formato digital no prazo de 4 (quatro) horas, prorrogável por igual período",
+    "se": ""
+   },
+   {
+    "t": "via sistema, no prazo de não inferior a 2 (duas) horas sob pena de inabilitação",
+    "se": ""
+   },
+   {
+    "t": "acompanhada, se for o caso, dos documentos complementares, bem como dos Documentos de Habilitação",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-41-caput-edital": {
+  "palavras": [
+   {
+    "t": "Os documentos exigidos para a habilitação serão enviados por meio do sistema",
+    "se": ""
+   },
+   {
+    "t": "exclusivamente por meio do sistema eletrônico, os documentos de habilitação exigidos no edital",
+    "se": ""
+   },
+   {
+    "t": "a Licitante classificada em primeiro lugar deverá encaminhar, via sistema, os documentos de habilitação",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-44-par1-edital": {
+  "palavras": [
+   {
+    "t": "As razões do recurso deverão ser apresentadas em momento único, pelo sistema eletrônico",
+    "se": ""
+   },
+   {
+    "t": "Serão desconsiderados pelo Agente de Contratação os recursos interpostos fora do sistema eletrônico",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-49-caput-edital": {
+  "palavras": [
+   {
+    "t": "para assinar o Termo de Contrato ou aceitar instrumento equivalente, conforme o caso",
+    "se": ""
+   },
+   {
+    "t": "no prazo máximo de 10 (dez) dias úteis, prestar garantia à execução e firmar",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-8-caput-edital": {
+  "palavras": [
+   {
+    "t": "O cadastro deverá ser feito na Plataforma Licitar Digital, no sítio https://licitar.digital/;",
+    "se": ""
+   },
+   {
+    "t": "O cadastro deverá ser feito no Portal de Compras Públicas, no sítio",
+    "se": ""
+   }
+  ]
+ },
+ "decreto-973-2023-art-9-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "habilitação ocorre após o julgamento das propostas",
+   "obras": "habilitação ocorre depois do julgamento das propostas"
+  }
+ },
+ "lei-14133-2021-art-105-caput-edital": {
+  "palavras": [
+   {
+    "t": "O prazo de vigência da contratação é o estabelecido no Termo de Referência",
+    "se": ""
+   },
+   {
+    "t": "O prazo de vigência do contrato será de 12 (doze) meses",
+    "se": ""
+   },
+   {
+    "t": "O prazo de vigência do contrato é de",
+    "se": "!rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-107-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é serviço ou fornecimento contínuo",
+   "obras": "obra, não serviço ou fornecimento contínuo"
+  }
+ },
+ "lei-14133-2021-art-122-par3-edital": {
+  "palavras": [
+   {
+    "t": "É vedada a subcontratação de pessoa física ou jurídica que mantenha vínculo",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "subcontratação não admitida"
+  }
+ },
+ "lei-14133-2021-art-14-iv-edital": {
+  "palavras": [
+   {
+    "t": "vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-140-par3-contrato": {
+  "palavras": [
+   {
+    "t": "O recebimento, a liquidação e o pagamento seguem as condições",
+    "se": "!tem.pagamento"
+   }
+  ]
+ },
+ "lei-14133-2021-art-144-caput-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "remuneração não varia com o desempenho"
+  }
+ },
+ "lei-14133-2021-art-144-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "remuneração não varia com desempenho",
+   "obras": "remuneração não varia com desempenho"
+  }
+ },
+ "lei-14133-2021-art-145-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não há pagamento antecipado",
+   "obras": "não há pagamento antecipado"
+  }
+ },
+ "lei-14133-2021-art-15-i-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "compromisso de constituição do consórcio, devidamente subscrito pelos consorciados, discriminando a empresa líder",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "consórcio vedado neste edital"
+  }
+ },
+ "lei-14133-2021-art-15-ii-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "devidamente subscrito pelos consorciados, discriminando a empresa líder, bem como a participação",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "consórcio vedado neste edital"
+  }
+ },
+ "lei-14133-2021-art-15-par1-edital": {
+  "palavras": [
+   {
+    "t": "será exigido o acréscimo de 10% (dez por cento) sobre o valor",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "consórcio vedado neste edital"
+  }
+ },
+ "lei-14133-2021-art-15-par3-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "antes da assinatura do contrato eventualmente decorrente da licitação, o instrumento de constituição do consórcio",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "consórcio vedado neste edital"
+  }
+ },
+ "lei-14133-2021-art-156-par3-contrato": {
+  "palavras": [
+   {
+    "t": "As multas podem ser somadas até o limite de 30% (trinta por cento)",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-16-ii-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "A sociedade cooperativa apresentará demonstrativo de atuação em regime cooperado",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-162-caput-contrato": {
+  "palavras": [
+   {
+    "t": "Multa moratória de 1% (um por cento) por dia de atraso injustificado",
+    "se": "!tem.multas"
+   }
+  ]
+ },
+ "lei-14133-2021-art-17-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "habilitação ocorre após o julgamento das propostas",
+   "obras": "habilitação ocorre depois do julgamento das propostas"
+  }
+ },
+ "lei-14133-2021-art-17-par3-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital não pede amostra nem prova de conceito",
+   "obras": "não há amostra nem prova de conceito"
+  }
+ },
+ "lei-14133-2021-art-18-vi-edital": {
+  "palavras": [
+   {
+    "t": "ANEXO V – MINUTA DO CONTRATO;",
+    "se": ""
+   },
+   {
+    "t": "Anexo V: minuta do contrato",
+    "se": "!obra"
+   },
+   {
+    "t": "Anexo IV: minuta do contrato",
+    "se": "obra"
+   },
+   {
+    "t": "assinar o contrato, conforme ANEXO IV, integrante deste Edital",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-22-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital sem matriz de alocação de riscos",
+   "obras": "edital sem matriz de alocação de riscos"
+  }
+ },
+ "lei-14133-2021-art-22-par2-i-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital sem matriz de alocação de riscos"
+  }
+ },
+ "lei-14133-2021-art-22-par2-ii-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital sem matriz de alocação de riscos"
+  }
+ },
+ "lei-14133-2021-art-22-par2-iii-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital sem matriz de alocação de riscos"
+  }
+ },
+ "lei-14133-2021-art-22-par3-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é grande vulto nem contratação integrada",
+   "obras": "não é grande vulto nem contratação integrada/semi-integrada"
+  }
+ },
+ "lei-14133-2021-art-22-par4-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "regime não é integrada nem semi-integrada",
+   "obras": "não é contratação integrada ou semi-integrada"
+  }
+ },
+ "lei-14133-2021-art-23-par6-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é obra em contratação integrada",
+   "obras": "não é contratação integrada ou semi-integrada"
+  }
+ },
+ "lei-14133-2021-art-24-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "orçamento estimado não é sigiloso",
+   "obras": "orçamento estimado não é sigiloso"
+  }
+ },
+ "lei-14133-2021-art-24-paru-edital": {
+  "palavras": [
+   {
+    "t": "observadas as exigências deste Edital, seus anexos e o valor estimado",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "julgamento por menor preço, não maior desconto"
+  }
+ },
+ "lei-14133-2021-art-25-caput-convocacao-edital": {
+  "palavras": [
+   {
+    "t": "A abertura da presente licitação dar-se-á em sessão pública, por meio de sistema eletrônico",
+    "se": ""
+   },
+   {
+    "t": "A licitante vencedora será convocada pela SEMOBS para, no prazo de 10",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-entrega-edital": {
+  "palavras": [
+   {
+    "t": "O prazo, o local e as condições de entrega ou de execução",
+    "se": "!tem.execucao"
+   },
+   {
+    "t": "o objeto do contrato será recebido pela SEMOBS, nos termos do art. 140",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-fiscalizacao-e-gestao-edital": {
+  "palavras": [
+   {
+    "t": "A gestão e a fiscalização do contrato seguem o Decreto Municipal nº 847/2023",
+    "se": "!tem.gestao"
+   },
+   {
+    "t": "A execução do contrato deverá ser acompanhada e fiscalizada pelo fiscal do contrato",
+    "se": ""
+   },
+   {
+    "t": "O Secretário Municipal de Obras irá designar através de ato, o gestor e o fiscal",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-habilitacao-edital": {
+  "palavras": [
+   {
+    "t": "Os licitantes deverão encaminhar, nos termos deste Edital, a documentação relacionada nos itens",
+    "se": ""
+   },
+   {
+    "t": "A habilitação do licitante será verificada por meio do PORTAL DE COMPRAS PUBLICAS",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-julgamento-edital": {
+  "palavras": [
+   {
+    "t": "O critério de julgamento será o de MENOR VALOR TOTAL DO ITEM",
+    "se": ""
+   },
+   {
+    "t": "o Pregoeiro examinará a proposta classificada em primeiro lugar quanto à adequação ao objeto",
+    "se": ""
+   },
+   {
+    "t": "O julgamento das propostas será realizado em conformidade com a Lei Federal",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-objeto-edital": {
+  "palavras": [
+   {
+    "t": "O objeto da presente licitação é a escolha da proposta mais vantajosa para",
+    "se": ""
+   },
+   {
+    "t": "O objeto do presente edital é",
+    "se": ""
+   },
+   {
+    "t": "conforme o Projeto Básico, Anexo I deste Edital",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-pagamento-edital": {
+  "palavras": [
+   {
+    "t": "O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência",
+    "se": "!tem.pagamento"
+   },
+   {
+    "t": "O pagamento será efetuado exclusivamente por crédito em conta corrente indicada pelo contratado",
+    "se": ""
+   },
+   {
+    "t": "As medições serão pagas em prazo não superior a 30 (trinta) dias",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-penalidades-edital": {
+  "palavras": [
+   {
+    "t": "Serão aplicadas ao responsável pelas infrações administrativas previstas na Lei nº 14.133 de 2021",
+    "se": ""
+   },
+   {
+    "t": "caracterizará o descumprimento total da obrigação assumida e o sujeitará às penalidades legalmente estabelecidas",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-caput-recursos-edital": {
+  "palavras": [
+   {
+    "t": "O recurso de que trata o caput deste item será dirigido à autoridade",
+    "se": ""
+   },
+   {
+    "t": "O Licitante terá o prazo de 03 (três) dias úteis para interpor recurso",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-par4-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação de grande vulto",
+   "obras": "não é contratação de grande vulto"
+  }
+ },
+ "lei-14133-2021-art-25-par7-edital": {
+  "palavras": [
+   {
+    "t": "mediante aplicação do Índice Nacional de Preços ao Consumidor Amplo — IPCA",
+    "se": "rp"
+   },
+   {
+    "t": "irreajustável no prazo de um ano contado da data do orçamento",
+    "se": ""
+   },
+   {
+    "t": "após o decurso do prazo de 12 (doze) meses contados da data-base do orçamento",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-25-par8-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "objeto não é serviço contínuo",
+   "obras": "obra, não serviço contínuo"
+  }
+ },
+ "lei-14133-2021-art-25-par8-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não há serviço com dedicação exclusiva",
+   "obras": "obra, não serviço contínuo com mão de obra"
+  }
+ },
+ "lei-14133-2021-art-30-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não concurso",
+   "obras": "modalidade concorrência, não concurso"
+  }
+ },
+ "lei-14133-2021-art-30-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não concurso",
+   "obras": "modalidade concorrência, não concurso"
+  }
+ },
+ "lei-14133-2021-art-30-iii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não concurso",
+   "obras": "modalidade concorrência, não concurso"
+  }
+ },
+ "lei-14133-2021-art-31-par2-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "lei-14133-2021-art-31-par2-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "lei-14133-2021-art-31-par2-iii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "lei-14133-2021-art-31-par2-iv-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "lei-14133-2021-art-31-par2-v-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não leilão",
+   "obras": "modalidade concorrência, não leilão"
+  }
+ },
+ "lei-14133-2021-art-32-par1-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não diálogo competitivo",
+   "obras": "modalidade concorrência, não diálogo competitivo"
+  }
+ },
+ "lei-14133-2021-art-32-par1-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não diálogo competitivo",
+   "obras": "modalidade concorrência, não diálogo competitivo"
+  }
+ },
+ "lei-14133-2021-art-32-par1-viii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "modalidade pregão, não diálogo competitivo",
+   "obras": "modalidade concorrência, não diálogo competitivo"
+  }
+ },
+ "lei-14133-2021-art-34-caput-edital": {
+  "palavras": [
+   {
+    "t": "As especificações do objeto encontram-se no Termo de Referência, Anexo I deste Edital",
+    "se": ""
+   },
+   {
+    "t": "As especificações do objeto encontram-se no item 1 do termo de referência",
+    "se": ""
+   },
+   {
+    "t": "as exigências contidas neste Edital e em seus Anexos quanto às especificações do objeto",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-34-par2-edital": {
+  "palavras": [
+   {
+    "t": "O julgamento por maior desconto terá como referência o preço global fixado no edital",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "julgamento por menor preço, não maior desconto"
+  }
+ },
+ "lei-14133-2021-art-35-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-36-caput-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço, não técnica e preço",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-37-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-39-par1-i-a-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço, não retorno econômico",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-39-par1-i-b-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço, não retorno econômico",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-39-par1-ii-fornecedor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço, não retorno econômico",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-39-par2-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por menor preço, não retorno econômico",
+   "obras": "julgamento por maior desconto"
+  }
+ },
+ "lei-14133-2021-art-41-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital não exige amostra nem prova de conceito",
+   "obras": "obra de engenharia, não fornecimento de bens"
+  }
+ },
+ "lei-14133-2021-art-42-par3-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não há exame de amostras",
+   "obras": "não há exame de amostras"
+  }
+ },
+ "lei-14133-2021-art-44-a-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é equipamento para o SUS",
+   "obras": "não é compra de equipamento para SUS"
+  }
+ },
+ "lei-14133-2021-art-46-par4-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "sem desapropriação nem contratação integrada",
+   "obras": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-i-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "sem desapropriação nem contratação integrada",
+   "obras": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-ii-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "sem desapropriação nem contratação integrada",
+   "obras": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-iii-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-iii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "sem desapropriação nem contratação integrada",
+   "obras": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-iv-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-iv-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "sem desapropriação nem contratação integrada",
+   "obras": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-v-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-46-par4-v-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "sem desapropriação nem contratação integrada",
+   "obras": "não é contratação integrada com desapropriação"
+  }
+ },
+ "lei-14133-2021-art-47-par2-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é serviço de manutenção ou assistência técnica",
+   "obras": "obra, não manutenção e assistência técnica"
+  }
+ },
+ "lei-14133-2021-art-48-paru-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é serviço terceirizado",
+   "obras": "não é serviço terceirizado"
+  }
+ },
+ "lei-14133-2021-art-52-par4-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "licitação não é internacional",
+   "obras": "licitação não é internacional"
+  }
+ },
+ "lei-14133-2021-art-56-par5-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "deverá encaminhar, via sistema, a proposta de preços ajustada ao último lance ofertado",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "lei-14133-2021-art-59-par3-edital": {
+  "palavras": [
+   {
+    "t": "sendo desclassificadas todas as propostas com preços unitários e total acima dos valores",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "lei-14133-2021-art-59-par5-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Será exigida garantia adicional do licitante vencedor cuja proposta for inferior a 85%",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "lei-14133-2021-art-6-xxvii-a-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato sem matriz de riscos"
+  }
+ },
+ "lei-14133-2021-art-6-xxvii-b-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato sem matriz de riscos"
+  }
+ },
+ "lei-14133-2021-art-6-xxvii-c-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato sem matriz de riscos"
+  }
+ },
+ "lei-14133-2021-art-63-iv-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Que cumpre com a reserva de cargos prevista em lei para pessoa com deficiência",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-63-par1-edital": {
+  "palavras": [
+   {
+    "t": "Deverá conter ainda declaração de que a proposta econômica compreende a integralidade dos custos",
+    "se": ""
+   },
+   {
+    "t": "suas propostas econômicas compreendem a integralidade dos custos para atendimento dos direitos trabalhistas",
+    "se": ""
+   },
+   {
+    "t": "sua proposta econômica compreende a integralidade dos custos para atendimento dos direitos trabalhistas",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-63-par3-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "edital não exige atestado de conhecimento do local",
+   "obras": "edital não exige atestar conhecimento do local"
+  }
+ },
+ "lei-14133-2021-art-65-caput-edital": {
+  "palavras": [
+   {
+    "t": "em relação à habilitação jurídica, à regularidade fiscal e trabalhista, à qualificação econômico-financeira",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-67-par11-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "ser juntada ao atestado ou à certidão cópia do instrumento de constituição do consórcio",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "consórcio vedado e sem atestados técnicos"
+  }
+ },
+ "lei-14133-2021-art-67-par7-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "deverão apresentar, no momento da assinatura do contrato, a solicitação de registro",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não há exigência de registro profissional"
+  }
+ },
+ "lei-14133-2021-art-68-i-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Prova de inscrição no Cadastro Nacional de Pessoas Jurídicas ou no Cadastro",
+    "se": ""
+   },
+   {
+    "t": "Prova de inscrição no Cadastro Nacional de Pessoa Jurídica - CNPJ",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-68-ii-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Prova de inscrição no cadastro de contribuintes estadual e/ou municipal, relativo ao domicílio",
+    "se": ""
+   },
+   {
+    "t": "Prova de inscrição no cadastro de contribuinte, estadual ou municipal, se houver",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-68-iii-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Prova de regularidade com a Fazenda Estadual e/ou Municipal do domicílio ou sede",
+    "se": ""
+   },
+   {
+    "t": "Prova de regularidade com a Fazenda Federal, por meio de Certidão Negativa",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-68-iv-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Prova de regularidade com o Fundo de Garantia do Tempo de Serviço (FGTS);",
+    "se": ""
+   },
+   {
+    "t": "Prova de Regularidade de Situação perante o Fundo de Garantia por Tempo de Serviço",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-68-v-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "Prova de inexistência de débitos inadimplidos perante a Justiça do Trabalho",
+    "se": ""
+   },
+   {
+    "t": "Certidão Negativa de Débitos Trabalhistas (CNDT) expedida pela Justiça do Trabalho",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-68-vi-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "declaração de que não emprega menor de 18 anos em trabalho noturno",
+    "se": ""
+   },
+   {
+    "t": "Que não emprega menor de 18 anos em trabalho noturno, perigoso ou insalubre",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-69-caput-edital": {
+  "palavras": [
+   {
+    "t": "Não serão exigidos coeficientes nem índices econômicos na habilitação econômico-financeira",
+    "se": ""
+   },
+   {
+    "t": "Índice de Liquidez Corrente (ILC), cujo índice deverá ser igual ou superior a 1,30",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-70-ii-edital": {
+  "palavras": [
+   {
+    "t": "É dever do licitante atualizar previamente as comprovações constantes do PORTAL DE COMPRAS PUBLICAS",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "não aceita registro cadastral no lugar dos documentos"
+  }
+ },
+ "lei-14133-2021-art-70-paru-fornecedor-edital": {
+  "palavras": [
+   {
+    "t": "A empresa estrangeira que não funcione no País apresentará documentos equivalentes",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-79-par1-iii-condicoes-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "lei-14133-2021-art-79-par1-iii-valor-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "lei-14133-2021-art-79-par1-vi-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é credenciamento",
+   "obras": "não é credenciamento"
+  }
+ },
+ "lei-14133-2021-art-80-par3-i-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é pré-qualificação",
+   "obras": "não é pré-qualificação"
+  }
+ },
+ "lei-14133-2021-art-80-par3-ii-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é pré-qualificação",
+   "obras": "não é pré-qualificação"
+  }
+ },
+ "lei-14133-2021-art-81-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não usa estudos ou projetos ressarcíveis",
+   "obras": "projetos não feitos por terceiro autorizado"
+  }
+ },
+ "lei-14133-2021-art-82-i-edital": {
+  "palavras": [
+   {
+    "t": "A quantidade máxima de cada item que poderá ser contratada",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-ii-edital": {
+  "palavras": [
+   {
+    "t": "A quantidade mínima a ser cotada é a quantidade total de cada item",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-iii-edital": {
+  "palavras": [
+   {
+    "t": "Não serão admitidos preços diferentes para o mesmo item em razão do local",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-iv-edital": {
+  "palavras": [
+   {
+    "t": "o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-ix-edital": {
+  "palavras": [
+   {
+    "t": "o órgão ou entidade gerenciadora deverá proceder o cancelamento da ata de registro de preços",
+    "se": "rp"
+   },
+   {
+    "t": "O registro do fornecedor será cancelado quando ele descumprir as condições da ata",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-par1-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "julgamento por item, não por grupo",
+   "obras": "julgamento não é por grupo de itens"
+  }
+ },
+ "lei-14133-2021-art-82-par4-edital": {
+  "palavras": [],
+  "fora": {
+   "pregao": "total a ser comprado está indicado",
+   "obras": "registro de preços com valor total indicado"
+  }
+ },
+ "lei-14133-2021-art-82-v-edital": {
+  "palavras": [
+   {
+    "t": "O critério de julgamento será o de MENOR VALOR TOTAL DO ITEM",
+    "se": ""
+   },
+   {
+    "t": "O critério de julgamento será o de MENOR PREÇO POR ITEM",
+    "se": ""
+   },
+   {
+    "t": "O critério de julgamento das propostas será o de MAIOR DESCONTO",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-vi-edital": {
+  "palavras": [
+   {
+    "t": "Os preços registrados poderão ser alterados em decorrência de eventual redução dos preços",
+    "se": "rp"
+   },
+   {
+    "t": "A pesquisa de preços, a critério da Gestora da Ata poderá ser repetida",
+    "se": "rp"
+   },
+   {
+    "t": "Conduzir as alterações ou as atualizações dos preços registrados",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-vii-edital": {
+  "palavras": [
+   {
+    "t": "A ata poderá ser registrada com mais de um fornecedor ou prestador de serviço",
+    "se": "rp"
+   },
+   {
+    "t": "registro de mais de um fornecedor, desde que aceitem cotar o objeto",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-82-viii-edital": {
+  "palavras": [
+   {
+    "t": "Fica vedado a participação do órgão ou entidade em mais de uma ata",
+    "se": "rp"
+   },
+   {
+    "t": "vedado ao órgão ou à entidade participar de mais de uma ata de registro",
+    "se": "rp"
+   }
+  ]
+ },
+ "lei-14133-2021-art-89-par1-ato-contrato": {
+  "palavras": [
+   {
+    "t": "homologado e autorizado pelo ato de ____/____/________",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-89-par1-finalidade-contrato": {
+  "palavras": [
+   {
+    "t": "Termo de Referência e do Edital, com a finalidade ali descrita",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-89-par1-partes-contrato": {
+  "palavras": [
+   {
+    "t": "neste ato representada por seu titular, ________________, doravante denominado CONTRATANTE",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-89-par1-processo-contrato": {
+  "palavras": [
+   {
+    "t": "firmam este contrato em decorrência do Processo Licitatório nº ____/____",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-89-par1-sujeicao-contrato": {
+  "palavras": [
+   {
+    "t": "e se sujeitam à Lei nº 14.133/2021 e às cláusulas seguintes",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-90-caput-edital": {
+  "palavras": [
+   {
+    "t": "O adjudicatário terá o prazo de 05 (cinco) dias úteis, contados a partir",
+    "se": ""
+   },
+   {
+    "t": "O adjudicatário terá o prazo de 5 (cinco) dias úteis, contados",
+    "se": ""
+   },
+   {
+    "t": "no prazo de 10 (dez) dias úteis, contados da data do recebimento da convocação",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-90-par3-edital": {
+  "palavras": [
+   {
+    "t": "O prazo de validade da proposta não será inferior a 90 (noventa) dias",
+    "se": ""
+   },
+   {
+    "t": "O prazo de validade da proposta não será inferior a 90 DIAS",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-i-contrato": {
+  "palavras": [
+   {
+    "t": "A presente contratação tem por objeto",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-ii-contrato": {
+  "palavras": [
+   {
+    "t": "Edital de licitação e à proposta do licitante vencedor",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-iii-contrato": {
+  "palavras": [
+   {
+    "t": "Os casos omissos serão decididos pelo CONTRATANTE, segundo as disposições contidas",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-iv-contrato": {
+  "palavras": [
+   {
+    "t": "O regime de execução é o de empreitada por preço unitário",
+    "se": "!material"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-ix-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato sem matriz de riscos"
+  }
+ },
+ "lei-14133-2021-art-92-par1-contrato": {
+  "palavras": [
+   {
+    "t": "Fica eleito o foro da Comarca de Contagem para dirimir as dúvidas",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-par2-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "lei-14133-2021-art-92-par3-contrato": {
+  "palavras": [
+   {
+    "t": "contado da data-base do orçamento estimado, que é",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-par4-i-contrato": {
+  "palavras": [
+   {
+    "t": "poderão ser reajustados depois do interregno mínimo de um ano",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-par4-ii-contrato": {
+  "palavras": [
+   {
+    "t": "os preços serão repactuados, com demonstração analítica da variação dos custos",
+    "se": "dedicacao"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-par5-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "não é obra nem serviço de engenharia"
+  }
+ },
+ "lei-14133-2021-art-92-v-contrato": {
+  "palavras": [
+   {
+    "t": "o valor devido será corrigido pelo IPCA entre a data final",
+    "se": "!tr_atraso"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-vi-contrato": {
+  "palavras": [
+   {
+    "t": "O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência",
+    "se": "!tem.pagamento"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-vii-contrato": {
+  "palavras": [
+   {
+    "t": "O prazo, o local e as condições de entrega ou de execução",
+    "se": "!tem.execucao"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-viii-contrato": {
+  "palavras": [
+   {
+    "t": "estão programadas em dotação orçamentária própria, prevista no orçamento do Município",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-x-contrato": {
+  "palavras": [
+   {
+    "t": "e o pedido será respondido em até 30 (trinta) dias",
+    "se": "dedicacao"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xi-contrato": {
+  "palavras": [
+   {
+    "t": "O pedido de restabelecimento do equilíbrio econômico-financeiro será respondido em até 90 (noventa) dias",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xii-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "garantia da contratação não exigida"
+  }
+ },
+ "lei-14133-2021-art-92-xiii-contrato": {
+  "palavras": [
+   {
+    "t": "O prazo de garantia mínima do objeto e as condições de manutenção",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xiv-contrato": {
+  "palavras": [
+   {
+    "t": "Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado",
+    "se": "!tem.multas"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xix-contrato": {
+  "palavras": [
+   {
+    "t": "por algum dos motivos previstos no artigo 137 da Lei nº 14.133/21",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xv-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "objeto sem importação"
+  }
+ },
+ "lei-14133-2021-art-92-xvi-contrato": {
+  "palavras": [
+   {
+    "t": "manterá, durante toda a execução do contrato, as condições de habilitação",
+    "se": "!tr_habilitacao"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xvii-contrato": {
+  "palavras": [
+   {
+    "t": "a reserva de cargos prevista em lei para pessoa com deficiência",
+    "se": "!tr_reserva"
+   }
+  ]
+ },
+ "lei-14133-2021-art-92-xviii-contrato": {
+  "palavras": [
+   {
+    "t": "A execução do contrato deverá ser acompanhada e fiscalizada pelos servidores indicados",
+    "se": ""
+   }
+  ]
+ },
+ "lei-14133-2021-art-95-par1-contrato": {
+  "palavras": [],
+  "fora": {
+   "pregao": "contrato não substituído por outro instrumento"
+  }
+ },
+ "lei-14133-2021-art-96-caput-edital": {
+  "palavras": [
+   {
+    "t": "deverá ser exigida garantia à execução de 5% (cinco por cento) do valor contratado",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "garantia da contratação não exigida"
+  }
+ },
+ "lei-14133-2021-art-96-par3-edital": {
+  "palavras": [
+   {
+    "t": "O prazo acima será estendido para 1 (um) mês, quando a Licitante vencedora optar",
+    "se": ""
+   }
+  ],
+  "fora": {
+   "pregao": "garantia da contratação não exigida"
+  }
+ }
+}
