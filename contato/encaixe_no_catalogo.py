@@ -291,10 +291,11 @@ def _enxuto(item: dict) -> dict:
 # Catálogo chama a coisa, e a busca abaixo procura cada nome junto com o resto do pedido: o nome acha a família, e as medidas, as cores e as outras
 # palavras do pedido escolhem que variações dela o modelo lê (27/12/2026: em 3 dos 10 pedidos perdidos no ensaio de 22/12 a família certa estava entre
 # os 50 itens, e a medida ou a cor pedida tinha ficado de fora).
-NOMES_POR_PEDIDO = 5
+NOMES_POR_PEDIDO = 8
 VARIACOES_POR_NOME = 8
 LINHAS_POR_NOME_DO_MODELO = 24
 CANDIDATOS_DO_MODELO = 100
+SERVICOS_DO_MODELO = 120         # o nome do serviço é largo e curto, e a palavra que o pedido usa quase nunca está nele: o modelo lê todos os da mesma ação
 PALAVRAS_COM_O_MODELO = 14
 PESO_DO_NOME_DITO = 1.5
 _PNEU = re.compile(r"(\d{2,3})/(\d{2,3})\s*(?:aro|r|x|-)?\s*(\d{2})(?!\d)")
@@ -340,7 +341,8 @@ def _do_nome(con: db.Conexao, nome: str, texto: str, resumo: bool) -> list[dict]
     termos = (termos[:PALAVRAS_COM_O_MODELO - min(len(medidas), 6)] + medidas)[:PALAVRAS_COM_O_MODELO]
     for indice in (i for i in fortes if i < len(termos)):
         pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
-        linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo, VARIACOES_POR_NOME, LINHAS_POR_NOME_DO_MODELO)
+        linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo, VARIACOES_POR_NOME,
+                         SERVICOS_DO_MODELO if servico else LINHAS_POR_NOME_DO_MODELO)
         if linhas:
             return linhas
     return []
@@ -357,7 +359,7 @@ def para_o_modelo(con: db.Conexao, texto: str, nomes: list[str]) -> list[dict[st
     saida: dict[tuple[str, int], dict] = {}
     for posicao in range(max((len(f) for f in filas), default=0)):
         for fila in filas:
-            if posicao < len(fila) and len(saida) < CANDIDATOS_DO_MODELO:
+            if posicao < len(fila) and len(saida) < CANDIDATOS_DO_MODELO + (SERVICOS_DO_MODELO if fila[posicao]["tipo"] == "servico" else 0):
                 saida.setdefault((fila[posicao]["tipo"], fila[posicao]["codigo"]), fila[posicao])
     faltam = [(i["tipo"], i["codigo"]) for i in ([primeiro["item"]] if primeiro["item"] else []) + primeiro["alternativas"] if (i["tipo"], i["codigo"]) not in saida]
     linhas = con.execute("SELECT tipo, codigo, descricao, classe_nome AS classe FROM item_do_catalogo_federal WHERE (tipo, codigo) IN "

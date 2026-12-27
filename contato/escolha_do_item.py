@@ -27,7 +27,8 @@ from contato.porta_do_cpf import texto_sem_cpf
 MODELO = juiz.MODELO
 FAMILIAS = Path(__file__).resolve().parent / "familias_do_catalogo.txt"
 PRAZO_S = 6.0                 # a pessoa não espera: depois disso a resposta não muda mais a linha
-MAXIMO_DE_NOMES = 5
+MAXIMO_DE_NOMES = 8
+VEZES_DOS_NOMES = 2           # duas respostas ao mesmo tempo, porque uma às vezes esquece o nome que o Catálogo usa
 VOTOS = 3                     # nos 120 pedidos, um voto acerta de 94 a 98 pelo código exato, e a maioria de três acerta 100, com 0,1 s a mais
 ESCOLHIDOS = 10
 MAX_TOKENS_DOS_NOMES = 120
@@ -44,6 +45,7 @@ Como o Catálogo dá nome às coisas:
 - Remédio é o princípio ativo, e não o nome da caixa: Tylenol é paracetamol. O sal entra no fim.
 - Alimento fresco é o grupo: banana é fruta, alface é verdura in natura, cenoura é legume in natura, acém é carne bovina in natura, muçarela é queijo.
 - Sigla vai por extenso.
+- Pedido com uma ação (lavagem, conserto, instalação, aluguel, transporte, impressão) é serviço, mesmo quando começa pelo nome de um bem: a ação vem na frente, e o bem depois.
 - Serviço começa pela palavra "serviço", e depois vem a ação que o Catálogo usa: serviço manutenção de ar condicionado, serviço locação de veículos, serviço confecção de faixas. No Catálogo os serviços são largos. Quem pede hora, diária ou quilômetro de uma máquina ou de um veículo está pedindo um serviço: locação de máquinas, locação de veículos ou transporte rodoviário, e não a máquina.
 - Peça de veículo ou de equipamento é o nome da peça. A marca e o modelo do veículo ficam fora.
 
@@ -77,9 +79,9 @@ O primeiro número é o item que vai para a compra, e os outros são as opções
 
 Como escolher, nesta ordem:
 1. O item é a mesma coisa que o pedido pede: o próprio produto, e não uma peça, um acessório, um insumo ou a embalagem dele. Quem pede um serviço recebe um item de serviço, e quem pede um material recebe um material. Hora, diária ou quilômetro de máquina ou de veículo é locação.
-2. O que a pessoa escreveu manda. Compare uma por uma a medida, a capacidade, a dose, a concentração, a tensão, o material, a cor, o tipo e a forma. Fica na frente o item que bate com mais coisas escritas no pedido. A mesma medida em outra unidade é igual: 50 cm são 500 mm, 1 litro são 1.000 ml, 1 g são 1.000 mg.
+2. O que a pessoa escreveu manda. Compare uma por uma a medida, a capacidade, a dose, a concentração, a tensão, o material, a cor, o tipo, o uso e a forma. Fica na frente o item que bate com mais coisas escritas no pedido. A mesma medida em outra unidade é igual: 50 cm são 500 mm, 1 litro são 1.000 ml, 1 g são 1.000 mg.
 3. Item com uma medida, dose ou capacidade diferente da pedida fica atrás do item da mesma coisa que não diz a medida.
-4. Característica que o item traz e o pedido não escreveu só pesa contra ele quando muda o produto ou o uso, como o modelo feito para um ambiente especial, para uso veterinário ou para outro público. Entre dois itens iguais no resto, prefira o mais simples e o mais comum numa prefeitura.
+4. Característica que o item traz e o pedido não escreveu só pesa contra ele quando muda o produto ou o uso, como o modelo feito para um ambiente especial, para uso veterinário ou para outro público. Entre dois itens iguais no resto, prefira o mais simples e o mais comum numa prefeitura. O tipo que quase todo mundo compra é o que a pessoa quer quando não diz o tipo.
 5. Quando o pedido é genérico, prefira o item genérico da coisa.
 6. Use a classe da família para não trocar de produto por causa de uma palavra igual: folha de papel não é folha de porta, e cabo de vassoura não é cabo elétrico.
 7. Nas outras opções, ponha primeiro as que também servem para o pedido, com a medida certa, e depois as variações mais próximas. Quando você tiver dúvida entre duas famílias, ponha pelo menos dois itens de cada uma."""
@@ -182,11 +184,17 @@ def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], ch
             return [], 0.0
         return na_ordem(resposta, itens), gasto
 
-    try:
-        resposta, custo = perguntar(corpo_dos_nomes(texto))
-        ditos = nomes(resposta)
-    except EscolhaIndisponivel:
-        ditos = []                       # sem os nomes, a busca pelo texto do pedido ainda dá o que escolher
+    def dizer_os_nomes(corpo: dict[str, Any]) -> tuple[str, float]:
+        try:
+            return perguntar(corpo)
+        except EscolhaIndisponivel:
+            return "", 0.0
+
+    corpo = corpo_dos_nomes(texto)
+    with ThreadPoolExecutor(VEZES_DOS_NOMES) as fila:
+        respostas = list(fila.map(lambda _: dizer_os_nomes(corpo), range(VEZES_DOS_NOMES)))
+    custo = sum(gasto for _, gasto in respostas)
+    ditos = nomes("\n".join(resposta for resposta, _ in respostas))      # sem nome nenhum, a busca pelo texto do pedido ainda dá o que escolher
     itens = buscar(ditos)
     if not itens:
         raise EscolhaIndisponivel("nenhum item para escolher")
