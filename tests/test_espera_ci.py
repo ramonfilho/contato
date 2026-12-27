@@ -177,4 +177,4 @@ def test_o_check_do_rascunho_nao_libera_nem_reprova_o_pedido_que_ficou_pronto():
     assert espera_ci.classifica(rascunho + [check("lint", "CI", "pass")]) == "rodando"
     pronto = [check(espera_ci.EXIGIDO, "CI", "pass")]
     assert espera_ci.classifica(rascunho + pronto) == "verde"
-    assert espera_ci.separa(rascunho + pronto)[0] == pronto
+    assert espera_ci.separa(rascunho + pronto, "CI")[0] == pronto
