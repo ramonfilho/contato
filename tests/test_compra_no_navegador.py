@@ -140,6 +140,18 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
+def _tres_empresas_respondem(site):
+    """A pesquisa de preços só segue com o preço de cada item (contato/pesquisa_de_precos.py)."""
+    con = db.conectar("compras", site.url, pasta_migracoes=compras_banco.PASTA)
+    de = {"usuario_id": con.execute("SELECT id FROM usuario WHERE email LIKE 'central@%'").fetchone()["id"], "processo_id": con.execute("SELECT max(id) AS id FROM processo").fetchone()["id"]}
+    for item in compras_banco.compra_executar(con, "precos.ler", de)["itens"]:
+        for empresa, valor in (("Empresa A", "100"), ("Empresa B", "110"), ("Empresa C", "120")):
+            r = compras_banco.compra_executar(con, "precos.anotar", {**de, "item_id": item["item_id"], "acao": "cotou", "empresa": empresa, "valor": valor, "dia": db.agora_iso()[:10]})
+            assert "recusado" not in (r or {}), r
+    con.commit()
+    con.close()
+
+
 def _abre_a_compra(p, central):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
@@ -283,7 +295,10 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
 
     # os preços
     _abre_da_lista(dela).clica("Conferir os preços", vai="/precos")
-    dela.confere("precos").clica("Enviar ao setor de compras")
+    dela.confere("precos")
+    _tres_empresas_respondem(site)
+    dela.pg.reload()
+    dela.clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
     _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos")
     central.confere("precos para fechar").clica("Fechar o valor")
