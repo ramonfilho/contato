@@ -137,7 +137,7 @@
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
 .lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) auto}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
 .linha-compra{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{display:none}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
+@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
 .linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
 /* o arquivo anexado e o texto de copiar */
 .campo-do-arquivo{grid-column:1/-1;display:grid;gap:6px}.campo-do-arquivo .rotulo{font-weight:600}.campo-do-arquivo input:focus-visible+.acoes-linha label{outline:3px solid #C2850C;outline-offset:2px}

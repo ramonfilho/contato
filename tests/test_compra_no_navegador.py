@@ -28,9 +28,11 @@ CORTES = """() => {
   const saida = [], largura = document.documentElement.clientWidth;
   if (document.documentElement.scrollWidth > largura + 1) saida.push('a pagina passa da janela em ' + (document.documentElement.scrollWidth - largura) + ' pontos');
   const rola = (e) => { for (let p = e.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowX)) return true; return false; };
+  // o que só quem ouve a tela recebe: no celular, o cabeçalho das tabelas e o nome das etapas ficam numa caixa de um ponto
+  const soParaOuvir = (e) => { for (let p = e; p && p.id !== 'conteudo'; p = p.parentElement) { const q = p.getBoundingClientRect(); if (q.width <= 1 && q.height <= 1) return true; } return false; };
   document.querySelectorAll('#conteudo *').forEach((e) => {
     const c = e.getBoundingClientRect(), s = getComputedStyle(e);
-    if (!c.width || !c.height || s.visibility === 'hidden' || e.closest('svg') || e.closest('.sr-only') || e.closest('[hidden]') || rola(e)) return;
+    if (!c.width || !c.height || s.visibility === 'hidden' || e.closest('svg') || e.closest('.sr-only') || e.closest('[hidden]') || soParaOuvir(e) || rola(e)) return;
     if (c.right > largura + 1 || c.left < -1) saida.push(e.tagName + '.' + e.className + ' sai da janela');
     const caixa = e.parentElement.closest('.bloco,.proximo,.aprovar,.texto,.linha-compra,.fim-do-documento,.barra-da-leitura,.etapas,.fita,.area-tabela');
     if (caixa && c.right > caixa.getBoundingClientRect().right + 1) saida.push(e.tagName + ' passa da caixa: ' + e.textContent.trim().slice(0, 40));
