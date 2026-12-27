@@ -287,7 +287,8 @@ def _relogio():
     return passar
 
 
-def test_login_e_pagina_inicial_chamam_o_banco_uma_vez_so(con):
+def test_login_e_pagina_inicial_chamam_o_banco_uma_vez_so(con, monkeypatch):
+    monkeypatch.setattr(tela.time, "time", lambda parado=time.time(): parado)      # a página diz os segundos que faltam da sessão, e a comparação do fim é byte a byte
     contador = Contador(con)
     guardada = tela.Fonte(contador, 60)
     r, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
