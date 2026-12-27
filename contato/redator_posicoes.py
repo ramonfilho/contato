@@ -49,7 +49,7 @@ ASSUNTOS: tuple[Assunto, ...] = (
         {"inclusa": "O preço já inclui as peças. Não há orçamento nem pagamento à parte por peça trocada.",
          "a_parte": "A peça é paga à parte, só a que for trocada, com orçamento aprovado antes pelo fiscal. O preço do serviço não a inclui."}),
     Assunto("subcontratacao", "subcontratação", {
-        "permite_parte": r"subcontrat\w+ (?:total|integral)|(?:total|integral)\w*[^.;]{0,20}subcontrat\w+",
+        "permite_parte": r"subcontrat\w+ (?:total|integral)(?! ou parcial)|(?:total|integral)\w*[^.;]{0,20}subcontrat\w+",
         "veda": r"(?:nao (?:e |sera )?(?:admit\w+|permit\w+|autoriz\w+|cabe\w*)|ved\w+|proib\w+)[^.;]{0,50}\bsubcontrat\w+|\bsubcontrat\w+[^.;]{0,50}(?:nao (?:e |sera )?(?:admit\w+|permit\w+|autoriz\w+)|vedad\w+|proibid\w+)",
         "permite": r"(?:admit\w+|permit\w+|autoriz\w+|pode\w*)[^.;]{0,50}\bsubcontrat\w+|\bsubcontrat\w+[^.;]{0,50}(?:admitid\w+|permitid\w+|autorizad\w+)"},
         {"veda": "Não se admite subcontratação do objeto.", "permite_parte": "A subcontratação de parte do objeto é admitida, com autorização do gestor. A total é vedada.", "permite": "A subcontratação de parte do objeto é admitida, com autorização do gestor."}),

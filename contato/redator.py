@@ -28,12 +28,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import (exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, regras_do_edital, regras_por_tipo, sobra_de_outra_compra,
-                     valor_preliminar)
+from contato import (exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
+                     sobra_de_outra_compra, valor_preliminar)
 from contato import redator_conferencia as conferencia
 from contato import redator_corte as corte
 from contato import redator_ficha as ficha_da_compra
-from contato import redator_fim
 from contato import redator_leitura as leitura
 from contato import redator_posicoes as posicoes
 from contato import redator_trechos as trechos

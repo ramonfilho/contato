@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 from contato import redator_fala
 from contato.redator_conferencia import _COM_UNIDADE, Problema
@@ -49,7 +50,7 @@ def sem_o_pedaco(frase: str, trecho: str) -> str | None:
             return frase[:m.start()] + frase[m.end():]
     fim = len(frase.rstrip(" .;:"))
     cortes = [0, *(m.start() for m in re.finditer(r",(?=\s)", frase)), fim]
-    for a, b in zip(cortes, cortes[1:], strict=False):
+    for a, b in pairwise(cortes):
         if a <= onde.start() < b and a > 0:
             resto = frase[:a] + (frase[b:] if b < fim else frase[fim:])
             if len(resto.split()) >= 6 and _VERBO.search(frase[:a]):
@@ -82,6 +83,11 @@ def decidir(onde: str, frase: str, achados: Sequence[Problema], seguinte: str = 
     if _PRONOME.match(seguinte):      # a de depois não se entende sem esta: saem as duas, e as duas ficam registradas
         return Corte(onde, frase, "", porque, "")
     return Corte(onde, frase, "", porque)
+
+
+def depende(seguinte: str) -> bool:
+    """A frase só se entende com a de antes."""
+    return bool(_LIGACAO.match(seguinte) or _PRONOME.match(seguinte))
 
 
 def aviso(c: Corte) -> dict[str, str]:
