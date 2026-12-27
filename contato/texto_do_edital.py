@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 
 PASTA = Path(__file__).with_name("textos_do_edital")
@@ -55,7 +55,7 @@ def escrever_arquivo(fonte: str, secoes: Sequence[Secao]) -> str:
     return "\n".join(sai) + "\n"
 
 
-@lru_cache(maxsize=None)
+@cache
 def familia(nome: str) -> tuple[Secao, ...]:
     secoes: list[Secao] = []
     for n, bruta in enumerate((PASTA / f"{nome}.txt").read_text(encoding="utf-8").splitlines(), 1):

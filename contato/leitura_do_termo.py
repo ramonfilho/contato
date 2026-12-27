@@ -165,7 +165,7 @@ def pedido(l: Leitura, faltam: Sequence[str]) -> str:
 
 def completar(l: Leitura, resposta: str, faltam: Sequence[str]) -> Leitura:
     """Põe na leitura o que o modelo apontou, depois de conferir que o parágrafo existe e que o trecho está nele."""
-    m = re.search(r"\{.*\}", resposta, re.S)
+    m = re.search(r"\{.*\}", resposta, re.DOTALL)
     try:
         lido = json.loads(m.group(0)) if m else {}
     except ValueError:

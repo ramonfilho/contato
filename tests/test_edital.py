@@ -80,7 +80,7 @@ def test_nada_da_compra_antiga_passa():
 
 
 def test_os_numeros_moram_so_na_capa_e_os_valores_vem_prontos():
-    e, resumo, _ = rodar(edital.EDITAL)
+    e, _resumo, _ = rodar(edital.EDITAL)
     capa = texto(e, "capa")
     assert "[FALTA: o número do edital]" in capa and "[FALTA: o número do processo]" in capa and "[FALTA: o número do pregão]" in capa
     fora = [c for p in e.partes if p.chave != "capa" for c in redator.FALTA.findall(p.texto)]
@@ -98,9 +98,14 @@ def test_o_indice_ja_vem_como_o_decreto_manda():
         assert "Amplo (IPCA)" in t and "1.936/2020" in t and "outro" in t and "20/12/2026" in t
 
 
+def test_a_data_base_e_o_dia_em_que_a_pesquisa_de_precos_fechou():
+    compra = {**COMPRA, "precos": {k: v for k, v in COMPRA["precos"].items() if k != "data_base"}, "andamentos": [{"etapa": "pesquisa-de-precos", "acao": "aprovou", "feito_em": "2027-01-11T10:00:00Z"}]}
+    assert "que é 11/01/2027" in texto(rodar(edital.EDITAL, compra)[0], "termo_de_contrato")
+
+
 def test_cada_exigencia_da_lei_tem_o_artigo_e_o_lugar():
     e, resumo, _ = rodar(edital.EDITAL)
-    m, da_minuta, _ = rodar(edital.MINUTA)
+    _m, da_minuta, _ = rodar(edital.MINUTA)
     assert resumo["sem_lugar"] == [] and da_minuta["sem_lugar"] == []
     assert len(resumo["cumpridas"]) >= 40 and len(da_minuta["cumpridas"]) >= 20
     for c in resumo["cumpridas"] + da_minuta["cumpridas"]:

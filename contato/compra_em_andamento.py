@@ -218,7 +218,7 @@ def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, 
     """A última autorização saiu hoje: a capa ganha a data da disputa contada de hoje, em outra linha, e o resto dela fica como a pessoa deixou."""
     capa = documento and a.execute("SELECT ordem, chave, titulo, texto, quadros, avisos, exigencias FROM parte_do_documento WHERE documento_id = %s AND chave = %s ORDER BY id DESC LIMIT 1",
                                    (documento["id"], etapas_da_compra.CAPA_DO_EDITAL)).fetchone()
-    nova = capa and regras_do_edital.refazer_a_data(capa, date.fromisoformat(db.agora_iso()[:10]))
+    nova = capa and regras_do_edital.refazer_a_data(dict(capa), date.fromisoformat(db.agora_iso()[:10]))
     if nova:
         a.execute("INSERT INTO parte_do_documento (processo_id, documento_id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em) "
                   "VALUES (%s, %s, %s, %s, %s, 'pronta', %s, %s, %s, %s, 'sistema', %s, %s)",

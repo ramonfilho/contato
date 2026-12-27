@@ -118,7 +118,8 @@ class RedacaoDoEdital:
         alvo = "global" if f["global"] else "lote" if f["por_lote"] else "item"
         objeto = v.get("objeto") or str(self.compra.get("titulo") or "").strip(" .")
         indice = _INDICE_DE_OBRA.search(self.antigo) if self.familia == "concorrencia_obras" else None
-        base = precos.get("data_base") or precos.get("fechada_em") or ""
+        fechou = [a["feito_em"] for a in self.compra.get("andamentos") or [] if a.get("etapa") == "pesquisa-de-precos" and a.get("acao") == "aprovou"]
+        base = precos.get("data_base") or (fechou[-1] if fechou else "")          # sem data própria, vale o dia em que o setor de compras fechou a pesquisa de preços
         return {"objeto": objeto[:1].lower() + objeto[1:] if objeto[:2] != objeto[:2].upper() else objeto, "quem_licita": familia["quem"], "plataforma": familia["plataforma"],
                 "secretaria": str(self.compra.get("secretaria_nome") or self.compra.get("secretaria") or ""), "criterio": f"menor preço {'global' if f['global'] else 'por ' + alvo}",
                 "preco_da_proposta": "menor valor global, com os valores unitários e totais dos itens" if f["global"] else f"menor valor unitário e total do {alvo}",

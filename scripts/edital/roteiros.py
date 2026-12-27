@@ -32,12 +32,12 @@ MULTAS = [">|multas", "3?!tem.multas|Multa moratória de 1% (um por cento) por d
           "3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo.",
           "3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total.",
           "3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente."]
-REAJUSTE = ["2|Dentro do prazo de vigência do contrato e mediante solicitação do contratado, os preços poderão ser reajustados depois de um ano, contado da data-base do orçamento estimado, "
-            "que é {data_base}, pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA), conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.",
-            "2|O índice poderá ser modificado, na renovação do contrato, por outro mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, "
-            "conforme o art. 2º do Decreto Municipal nº 299/2006.",
-            "2?dedicacao|Nos custos de mão de obra com dedicação exclusiva não se aplica o reajuste por índice: os preços serão repactuados, com demonstração analítica da variação dos custos, depois de um ano "
-            "contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias."]
+REAJUSTE = [("2|Dentro do prazo de vigência do contrato e mediante solicitação do contratado, os preços poderão ser reajustados depois de um ano, contado da data-base do orçamento estimado, "
+            "que é {data_base}, pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA), conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020."),
+            ("2|O índice poderá ser modificado, na renovação do contrato, por outro mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, "
+            "conforme o art. 2º do Decreto Municipal nº 299/2006."),
+            ("2?dedicacao|Nos custos de mão de obra com dedicação exclusiva não se aplica o reajuste por índice: os preços serão repactuados, com demonstração analítica da variação dos custos, depois de um ano "
+            "contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias.")]
 SUBCONTRATACAO = [">|subcontratacao", "2?!tem.subcontratacao|Não será admitida a subcontratação do objeto."]
 GARANTIA = [">|garantia", "1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.", "1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021."]
 GESTAO = [">|gestao", "1?!tem.gestao|A gestão e a fiscalização do contrato seguem o Decreto Municipal nº 847/2023 e o Termo de Referência, Anexo I deste Edital."]
