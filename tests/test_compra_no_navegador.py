@@ -166,7 +166,7 @@ def _escolhe_a_secretaria(p):
 
 
 def _o_servico_segue_sem_modelo(p):
-    """Nenhuma compra de Contagem no banco de teste serve de modelo para a limpeza predial, e a página diz isso e deixa seguir."""
+    """As compras de Contagem no banco de teste são de papel, e nenhuma serve de modelo para a limpeza predial. A pessoa segue sem modelo."""
     p.clica("Escolher o modelo", vai="/compras-parecidas")
     p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
     p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
@@ -350,6 +350,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
     central.clica("Gravar e deixar pronto para publicar")
     central.espera("O edital está pronto para publicar.").espera("26.0.000001234-5").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
+    assert "Feito hoje" in dela.pg.inner_text("#etapa-pronto")            # a última etapa diz a hora, como as outras
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
     dela.clica("Pedido", dentro=".etapas", exato=False, vai="tipo=pedido")
     dela.espera("O pedido está pronto desde que foi aberto").espera("A compra está na etapa 9 de 9").confere("pedido no fim")

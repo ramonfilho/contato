@@ -117,7 +117,7 @@
 .do-documento{width:100%;border-collapse:collapse;font-size:15px}
 .do-documento caption{text-align:left;font-weight:600;padding:0 0 6px}
 .do-documento th{background:var(--bring-soft);text-align:left;padding:9px 11px;font-weight:600}
-.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:anywhere}
+.do-documento td.valor{white-space:nowrap}.do-documento td{border-top:1px solid var(--bring-soft);padding:8px 11px;vertical-align:top;overflow-wrap:anywhere}
 .indice{position:sticky;top:130px;background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:14px 10px 12px;max-height:calc(100vh - 230px);overflow:auto}
 .indice h2{font-size:15px;padding:0 8px 8px;margin:0}
 .indice ol{list-style:none;margin:0;padding:0}
@@ -182,8 +182,8 @@
 @media(max-width:760px){.etapas li>a>span,.etapas li>span>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
 .linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
 /* o arquivo anexado e o texto de copiar */
-.para-copiar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:space-between;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
-.para-copiar p{margin:0;flex:1 1 320px}
+.para-copiar{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px 28px;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
+.para-copiar>div{display:grid;gap:8px;align-content:space-between}.para-copiar p{margin:0}
 /* as três liberações e o Pronto para publicar */
 .o-que-entra{max-width:80ch;margin:8px 0 16px}
 .liberacoes{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:12px}

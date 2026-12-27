@@ -86,7 +86,8 @@ def em_paragrafos(texto: str) -> str:
 
 def _quadro(q: dict[str, Any]) -> str:
     cabeca = "".join(f'<th scope="col">{_e(c)}</th>' for c in q["cabeca"])
-    linhas = "".join("<tr>" + "".join(f"<td>{_e('' if c is None else c)}</td>" for c in l) + "</tr>" for l in q["linhas"])
+    celula = lambda c: f"<td{' class=valor' if str(c).startswith('R$ ') else ''}>{_e('' if c is None else c)}</td>"      # noqa: E731 - o valor em reais não quebra em duas linhas
+    linhas = "".join("<tr>" + "".join(map(celula, l)) + "</tr>" for l in q["linhas"])
     return f'<div class="quadro" tabindex="0" role="region" aria-label="{_e(q["titulo"])}"><table class="do-documento"><caption>{_e(q["titulo"])}</caption><thead><tr>{cabeca}</tr></thead><tbody>{linhas}</tbody></table></div>'
 
 
@@ -204,10 +205,10 @@ def _para_o_sigma(partes: list[dict[str, Any]]) -> str:
         return (f'<textarea class="sr-only" id="{id_}" readonly tabindex="-1" aria-hidden="true">{_e(texto)}</textarea><div class="acoes-linha"><button class="br-button secondary" type="button" '
                 f'data-copia="{id_}" data-copiado="{copiado}">{icone("copiar")}<span>{botao}</span></button><span class="quieto" role="status"></span></div>')
     previsao = requisicao_da_compra.previsao_corrida(partes)
-    return ('<div class="para-copiar"><p>A requisição oficial é feita no Sigma, o sistema da prefeitura. Copie este texto e cole lá.</p>'
+    return ('<div class="para-copiar"><div><p>A requisição oficial é feita no Sigma, o sistema da prefeitura. Copie este texto e cole lá.</p>'
             + copiar("texto-do-sigma", requisicao_da_compra.texto_corrido(partes), "Copiar o texto", "Texto copiado. Agora é só colar no Sigma.")
-            + ("<p>A previsão de recursos, na parte 7, vai assinada junto com ela.</p>" + copiar("texto-da-previsao", previsao, "Copiar a previsão de recursos", "Previsão copiada. Agora é só colar no SEI.") if previsao else "")
-            + "</div>")
+            + ("</div><div><p>A previsão de recursos, na parte 7, vai assinada junto com ela.</p>" + copiar("texto-da-previsao", previsao, "Copiar a previsão de recursos", "Previsão copiada. Agora é só colar no SEI.") if previsao else "")
+            + "</div></div>")
 
 
 def _abas(base: str, compra: dict, tipo: str, de: str) -> str:
