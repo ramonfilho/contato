@@ -136,12 +136,12 @@ def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, Mapping
     return saem
 
 
-def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any]) -> list[tuple[str, str, str]]:
-    """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou."""
+def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any], no_quadro: bool = False) -> list[tuple[str, str, str]]:
+    """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou. `no_quadro`: o quadro dos requisitos já diz a origem de cada um."""
     d = ficha.get("decide") or {}
     g = {"exigencia": "garantia", **d["garantia"]} if d.get("garantia") else {}
     return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor")),
-            *((r["medida"], r["exigencia"], r["origem"]) for r in [*(d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO))]
+            *((r["medida"], r["exigencia"], r["origem"]) for r in [*([] if no_quadro else d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO))]
 
 
 def _sabidos(texto: str) -> set[str]:
