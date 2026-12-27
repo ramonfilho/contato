@@ -24,6 +24,10 @@ import time
 
 VERDE, VERMELHA, SEM_CI, TETO, ERRO_GH = 0, 1, 2, 3, 4
 CAMPOS = "name,workflow,bucket,state,link"
+# Os nomes do trabalho final da CI. No rascunho ele tem outro nome, e esse check continua na lista do commit depois que
+# o pedido fica pronto: ele não conta, e sem o check exigido pela proteção a CI ainda não terminou.
+EXIGIDO = "pytest (Python 3.11, cobertura mínima 60%)"
+DO_RASCUNHO = "pytest do rascunho (só no Python 3.13)"
 FALHA = {"fail", "cancel"}
 RODANDO = {"pending"}
 
@@ -58,7 +62,9 @@ def le_checks(pr, repo, gh="gh"):
 
 def separa(checks, workflow):
     """Os checks da CI de um lado e os de qualquer outro workflow do outro."""
-    ci = [c for c in checks if c.get("workflow") == workflow]
+    # fora também o trabalho de matriz pulado no rascunho, que aparece com o ${{ }} sem preencher
+    ci = [c for c in checks if c.get("workflow") == workflow
+          and c.get("name") != DO_RASCUNHO and "${{" not in (c.get("name") or "")]
     outros = [c for c in checks if c.get("workflow") != workflow]
     return ci, outros
 
@@ -68,12 +74,14 @@ def classifica(checks, workflow="CI"):
 
     Check pulado (skipping) conta como passado, como no próprio gh."""
     ci, _ = separa(checks, workflow)
+    so_do_rascunho = (any(c.get("workflow") == workflow and c.get("name") == DO_RASCUNHO for c in checks)
+                      and not any(c.get("name") == EXIGIDO for c in ci))
     if not ci:
-        return "sem_ci"
+        return "rodando" if so_do_rascunho else "sem_ci"
     baldes = {c.get("bucket") for c in ci}
     if baldes & FALHA:
         return "vermelha"
-    if baldes & RODANDO:
+    if baldes & RODANDO or so_do_rascunho:
         return "rodando"
     return "verde"
 

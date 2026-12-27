@@ -59,6 +59,18 @@ data "aws_iam_policy_document" "compras_copia" {
       "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_edital_de_fora}",
     ]
   }
+
+  # O aviso de lentidão (contato/aviso_de_lentidao.py, 27/12/2026): lê só o registro da tela, o do banco e o desta função, onde anota até quando cala, e manda o e-mail pelo tópico que já existe.
+  statement {
+    sid       = "LeOQueFicouLento"
+    actions   = ["logs:FilterLogEvents"]
+    resources = [for g in [aws_cloudwatch_log_group.compras_tela, aws_cloudwatch_log_group.compras_banco, aws_cloudwatch_log_group.compras_copia] : "${g.arn}:*"]
+  }
+  statement {
+    sid       = "MandaOAvisoDeLentidao"
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.alerta.arn]
+  }
 }
 
 resource "aws_iam_role" "compras_copia" {
@@ -94,6 +106,7 @@ resource "aws_lambda_function" "compras_copia" {
     variables = {
       CONTATO_INSTANCIA         = "compras"
       CONTATO_FUNCAO_DO_SENTIDO = local.nome_compras_sentido
+      CONTATO_TOPICO_DO_ALERTA  = aws_sns_topic.alerta.arn # o aviso de lentidão (contato/aviso_de_lentidao.py)
     }
   }
 

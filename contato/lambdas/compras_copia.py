@@ -14,7 +14,8 @@ preencher), e manda gravar na função do banco. Desde a Decisão 118 o vetor sa
 o papel desta função pode chamar (compras_copia.tf), em vez do Titan V2 do Bedrock, que tinha cota 0. Essa parte roda mesmo quando a cópia
 falha, e o erro dela sobe junto no fim.
 De 5 em 5 minutos o relógio a chama com {"op": "copias_do_sentido.acordar"}, e a publicação também: ela só manda os toques que mantêm 5 cópias acordadas
-das funções que o servidor espera (contato/copias_do_sentido.py), sem copiar nada.
+das funções que o servidor espera (contato/copias_do_sentido.py), sem copiar nada. No mesmo toque ela confere se alguma página
+passou de 3 segundos nos últimos 5 minutos e manda o e-mail (contato/aviso_de_lentidao.py).
 Duas operações à mão, pela API da Lambda com a permissão do IAM (nenhuma tem endereço público):
 - {"op": "vetor_de_sentido.preencher"}: só a parte dos vetores, para a primeira carga e para refazer depois de uma falha;
 - {"op": "vetor_de_sentido.calcular", "textos": [...], "tipo": "query" ou "passage"}: os vetores de até 64 textos, sem gravar nada, para
@@ -29,7 +30,7 @@ import os
 import sys
 
 from carga_mapa import rodada
-from contato import compras_contratos, config, copias_do_sentido, nuvem, vetor_de_sentido
+from contato import aviso_de_lentidao, compras_contratos, config, copias_do_sentido, nuvem, vetor_de_sentido
 from contato.guarda import sem_senha
 from contato.lambdas import falha, ok
 from contato.nova_tentativa import registro_na_captacao
@@ -67,6 +68,7 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     op = evento.get("op") if isinstance(evento, dict) else None
     if op == OP_ACORDAR:                     # a recusa da AWS sobe como erro, para acender o alarme desta função. A AWS não repete a chamada (compras_copia.tf)
+        aviso_de_lentidao.conferir()         # antes dos toques, para a recusa da AWS não calar o aviso. Ele nunca levanta
         return ok(op, copias_do_sentido.acordar())
     if op == OP_CALCULAR:
         try:

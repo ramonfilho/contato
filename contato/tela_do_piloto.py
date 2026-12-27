@@ -73,7 +73,7 @@ from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das fu
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
-from contato import toque
+from contato import aviso_de_lentidao, toque
 from contato.porta_do_cpf import para_o_log
 
 def __getattr__(nome: str) -> Any:
@@ -1394,6 +1394,19 @@ def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
     return base + destino, f"{base}/no-ar" if destino == "/entrar" else None, rota not in ("/entrar", "/sair")
 
 
+def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
+    """A página que passa do limite vira uma linha no registro, e dela sai o e-mail (contato/aviso_de_lentidao.py)."""
+    if segundos <= aviso_de_lentidao.LIMITE_S or not isinstance(evento, dict):
+        return
+    try:
+        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda e o preparo dos preços
+        por_tras = {"pedaco", "prepara"}.intersection(_consulta(evento))
+        acao = "outros_orgaos" if por_tras else _formulario(evento).get("acao", "")
+    except Exception:  # noqa: BLE001 - o pedido que não se lê não esconde a demora
+        acao = ""
+    aviso_de_lentidao.anotar("/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/"), acao, segundos)
+
+
 def handler(evento: object, contexto: object = None) -> dict:
     """O pedido e, no fim dele, o custo do que ele perguntou ao modelo, numa ida só ao banco e sem esperar a gravação."""
     try:
@@ -1436,8 +1449,11 @@ def _atender(evento: object) -> dict:
     if not repasse_confere(evento if isinstance(evento, dict) else {}, os.environ.get(VARIAVEL_REPASSE, "")):
         print("[tela-do-piloto] pedido sem o cabecalho do repasse", file=sys.stderr, flush=True)
         return {"statusCode": 403, "headers": {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, "body": "Acesso negado."}
+    inicio = time.monotonic()
     try:
         return tratar(evento if isinstance(evento, dict) else {}, _fonte_do_container(funcao), segredo, base)
     except FonteIndisponivel as erro:
         print(para_o_log(f"[tela-do-piloto] {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         return _resposta(503, visual.pagina_que_volta(base, *_para_onde_volta(evento, base)))
+    finally:                                     # a página de espera também conta: quem esperou por ela foi a pessoa
+        _anotar_a_lenta(evento, base, time.monotonic() - inicio)
