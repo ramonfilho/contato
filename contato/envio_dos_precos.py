@@ -63,7 +63,15 @@ class Memoria:
 
     def lembrar(self, lote: Iterable[tuple[int, int, Preco]]) -> None:
         with self.con:
+            self.con.execute("PRAGMA user_version = 1")       # a contagem das palavras ficou velha, e continua devida mesmo que o programa caia antes dela
             self.con.executemany("INSERT INTO mandado (id, resumo) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET resumo = excluded.resumo", ((i, r) for i, r, _ in lote))
+
+    def falta_contar(self) -> bool:
+        return self.con.execute("PRAGMA user_version").fetchone()[0] == 1
+
+    def contou(self) -> None:
+        with self.con:
+            self.con.execute("PRAGMA user_version = 0")
 
 
 def _mandar(pedir: Callable[[str, dict], Any], lote: list[tuple[int, int, Preco]], espera: Callable[[float], None]) -> int:
@@ -113,9 +121,10 @@ def enviar(pedir: Callable[[str, dict], Any], memoria: Memoria, precos: Iterable
                 break
     if segue and lote:
         fechar(lote)
-    if conta["novos"]:
+    if memoria.falta_contar():
         try:
             pedir("base_de_precos.contar_palavras", {})
+            memoria.contou()
         except Exception as erro:  # noqa: BLE001 - os preços já estão gravados: a contagem se refaz na próxima
             conta["parou"] = conta["parou"] or f"a contagem das palavras falhou: {type(erro).__name__}"
     return conta
