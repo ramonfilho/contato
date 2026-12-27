@@ -10,3 +10,4 @@
 - O orçamento das empresas chega na etapa dos preços e entra na pesquisa de preços e no termo de referência. O estudo aprovado continua dizendo que o valor dele era previsão.
 - A leitura do fim roda também na etapa que só achou partes prontas, e cada conserto dela vai na hora ao banco.
 - A página separa o que a pessoa confere do bloco fechado "De onde veio cada valor e o que o sistema corrigiu".
+- No celular, o valor em reais da tabela do documento não quebra mais no meio do número: a célula fica inteira e a tabela rola dentro do quadro dela.

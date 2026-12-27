@@ -97,9 +97,17 @@ def em_paragrafos(texto: str) -> str:
     return "".join(saida)
 
 
+VALOR = re.compile(r"R\$\s?[\d.]+(,\d+)?")      # o valor em reais não quebra no meio do número no celular: a tabela rola dentro do quadro dela
+
+
+def _celula(c: Any) -> str:
+    texto = "" if c is None else str(c)
+    return f'<td class="valor">{_e(texto)}</td>' if VALOR.fullmatch(texto) else f"<td>{_e(texto)}</td>"
+
+
 def _quadro(q: dict[str, Any]) -> str:
     cabeca = "".join(f'<th scope="col">{_e(c)}</th>' for c in q["cabeca"])
-    linhas = "".join("<tr>" + "".join(f"<td>{_e('' if c is None else c)}</td>" for c in l) + "</tr>" for l in q["linhas"])
+    linhas = "".join("<tr>" + "".join(map(_celula, l)) + "</tr>" for l in q["linhas"])
     return f'<div class="quadro" tabindex="0" role="region" aria-label="{_e(q["titulo"])}"><table class="do-documento"><caption>{_e(q["titulo"])}</caption><thead><tr>{cabeca}</tr></thead><tbody>{linhas}</tbody></table></div>'
 
 

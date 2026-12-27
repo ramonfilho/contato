@@ -202,3 +202,13 @@ def test_escrever_sem_modelo_vem_depois_das_compras_que_existem(site, quem):  # 
     compra = abrir(quem["saude"])
     pagina = site.pagina("saude", "/compras-parecidas", f"processo={compra}")
     assert pagina.index('id="lista"') < pagina.index("Nenhuma serve? O sistema também escreve") < pagina.index(">Escrever sem modelo</button>") and "Voltar para a compra" in pagina
+
+
+def test_o_valor_em_reais_da_tabela_nao_quebra_no_meio_do_numero():
+    """Em 390 de largura o total saía "R$ 1.85" numa linha e "8,56" na outra. A tabela já rola dentro do quadro dela, e a célula do valor fica inteira."""
+    from pathlib import Path
+
+    from contato import tela_do_documento
+    html = tela_do_documento._quadro({"titulo": "Valor", "cabeca": ["Item", "Total"], "linhas": [["1", "R$ 1.858,56"], ["2", "a cotar"], ["3", None]]})
+    assert '<td class="valor">R$ 1.858,56</td>' in html and "<td>a cotar</td>" in html and "<td>3</td><td></td>" in html
+    assert ".do-documento td.valor{white-space:nowrap}" in (Path(tela_do_documento.__file__).parent / "tela_estatica" / "compra.css").read_text(encoding="utf-8")

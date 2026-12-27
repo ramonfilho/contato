@@ -196,6 +196,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
             forma.get_by_text("Escolher o arquivo").click()
         escolha.value.set_files({"name": nome, "mimeType": "application/octet-stream", "buffer": dados})
         forma.locator("[data-nome]", has_text=dito).wait_for()
+        # a frase do campo volta 30 ms depois do clique, para o botão não fugir do mouse (interface.js, mouseSolto), e só o robô clica de novo antes disso. A espera é no relógio da página
+        pg.evaluate("() => new Promise((ok) => setTimeout(ok, 60))")
     forma.get_by_role("button", name="Tirar o arquivo").click()
     forma.locator("[data-nome]", has_text="Nenhum arquivo escolhido.").wait_for()
     forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
@@ -215,8 +217,10 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     sem = _dentro(dela, SEM_PRECO)
     assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
     avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
-    assert len(avisados) == 2
+    assert avisados and len(set(avisados)) <= 2      # o motor do Chrome não escreve a queda
     defeitos[:] = [d for d in defeitos if d not in avisados]
+    # a conta exata é a do servidor, que é nossa: um envio recusado e uma resposta perdida. A do console é do navegador, e numa conexão já usada o motor do Chrome reenvia sozinho, sem escrever nada
+    assert [(metodo, codigo) for metodo, _, codigo, *_ in site.recusados] == [("POST", 400)]
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
     assert baixa.body() == PROPOSTA
