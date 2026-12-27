@@ -1,4 +1,6 @@
-"""As três perguntas do preço chegam depois de a página abrir e não empurram o botão que está debaixo do mouse (27/12/2026). Roda no motor do Safari e no do Chrome, com o compra.js de verdade."""
+"""As três perguntas do preço na página Complete o pedido de verdade: sem nenhuma, com uma e com três, com e sem sugestão, prontas ao abrir ou chegando depois sem empurrar nada (27/12/2026).
+
+Roda no motor do Safari e no do Chrome, no celular e no computador, com o HTML, o CSS e o JavaScript da página. O modelo do plano e da dotação também responde depois, e não mexe no botão."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,37 +8,127 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("playwright.sync_api")
-from contato import tela_do_complemento  # noqa: E402
+from contato import medidas_do_preco, tela_do_complemento  # noqa: E402
 from tests import medidas_de_mentira  # noqa: E402
 from tests.test_espera_no_navegador import navegador  # noqa: E402,F401 - a fixture do navegador
 
-PAGINA = """<!doctype html><meta charset="utf-8"><title>x</title><form data-completar data-medidas method="post" action="/completar"><input type="hidden" name="token" value="t">
-<input type="hidden" name="processo" value="1"><fieldset data-assunto="dotacao" style="height:200px"><legend>Dotação</legend></fieldset><p data-estado></p>
-<div class="acoes"><button type="submit">Confirmar e seguir</button></div></form><script src="/compra.js"></script>"""
+ESTATICA = Path(tela_do_complemento.__file__).parent / "tela_estatica"
+TIPOS = {".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
+TODAS = medidas_do_preco.perguntas(medidas_de_mentira.PESQUISA)
+QUAIS = {"nenhuma": [], "uma com sugestão": TODAS[:1], "uma sem sugestão": TODAS[2:], "três": TODAS}
+LINHAS = [{"numero": n, "classe": c, "secretaria": s} for n, c, s in ((491, "SERVIÇOS DE MANUTENÇÃO DE AR CONDICIONADO", "Secretaria Municipal de Saúde"), (12, "MANUTENÇÃO PREDIAL", "Secretaria Municipal de Educação"))]
+DOTACOES = [{"codigo": f"1131.10.301.0043.2164.3390390{n}.150000", "nome_da_acao": nome, "natureza": "serviço de empresa"} for n, nome in enumerate(("manutenção das unidades básicas de saúde", "atividades administrativas da saúde"))]
 
 
-def test_as_perguntas_esperam_o_mouse_sair_do_botao(navegador):  # noqa: F811
-    p, pedidos = navegador.new_page(viewport={"width": 1280, "height": 800}), []
-    bloco = tela_do_complemento.bloco_do_preco({"prontas": True, "perguntas": medidas_de_mentira.perguntas(medidas_de_mentira.PESQUISA)})
+
+class _Tudo(dict):
+    """O campo que a moldura lê e este teste não usa sai vazio."""
+    def __missing__(self, nome):
+        return _Tudo()
+
+    def __str__(self):
+        return ""
+
+
+def _completo(prontas: bool, perguntas: list, extra: str = "") -> dict:
+    return {"itens": [], "secretaria": "Secretaria Municipal de Saúde", "outros_pedidos": [], "perguntas": {}, "opcoes": {"plano": LINHAS[1:], "dotacao": DOTACOES[1:], "entrega": ["Rua Um, 10, Centro"]},
+            "preco": {"prontas": prontas, "perguntas": perguntas}, "pedido": {
+                "motivo": {"motivo": "A secretaria precisa da manutenção para manter o atendimento." + extra, "data": "2027-03-27", "prioridade": "média", "vinculo": "", "origem": "A data é uma sugestão."},
+                "entrega": {"endereco": "Avenida João César de Oliveira, 2.415, Eldorado", "partes": 12, "cada_dias": 30, "prazo_dias": 5, "servico": True, "origem": "O endereço das últimas compras."},
+                "variacoes": [], "linha_do_plano": {**LINHAS[0], "origem": "A linha é da secretaria que pede e do mesmo assunto." + extra}, "dotacao": {**DOTACOES[0], "origem": "A mesma das compras antigas." + extra}}}
+
+
+def _abre(navegador, largura, c, medidas, modelo="", espera=False):  # noqa: F811
+    """A página, com a casa de mentira que responde às duas perguntas tardias. `espera` segura a resposta até o teste soltar."""
+    p = navegador.new_page(viewport={"width": largura, "height": 844 if largura < 700 else 800}, reduced_motion="reduce")
+    solto = {"sim": not espera, "pedidos": []}
+    html = tela_do_complemento.pagina(base="", cascata=_Tudo(token="t", setor={"nome": "Setor de compras"}, prefeitura={"nome": "Prefeitura de Contagem"}, usuario=_Tudo(id=1, email="a@prova.invalid", nome="Ana", papel="pedidos", secretaria="saude")), compra=_Tudo(processo=_Tudo(id=1, referencia="1/2026", etapa="pedido", secretaria="saude"), itens=[], andamentos=[], campos={}, campos_gravados={}, documentos={}, modelo=None, pessoas={}, precos={}), c=c)
 
     def responde(rota):
-        if rota.request.method == "POST":
-            pedidos.append(rota.request.post_data)
-            return rota.fulfill(status=202, body="") if len(pedidos) == 1 else rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=bloco)
-        if rota.request.url.endswith("compra.js"):
-            return rota.fulfill(content_type="text/javascript; charset=utf-8", body=(Path(tela_do_complemento.__file__).parent / "tela_estatica" / "compra.js").read_text(encoding="utf-8"))
-        return rota.fulfill(content_type="text/html; charset=utf-8", body=PAGINA)
+        r, arquivo = rota.request, ESTATICA / rota.request.url.split("?")[0].rsplit("/", 1)[-1]
+        if r.method == "POST":
+            quer = "medidas" if "acao=medidas" in r.post_data else "modelo"
+            solto["pedidos"].append(quer if solto["sim"] or quer == "modelo" else "cedo demais")
+            if quer == "medidas":
+                return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=medidas) if solto["sim"] else rota.fulfill(status=202, body="")
+            if espera:
+                solto["rota"] = rota                                    # quem solta é o teste, com o mouse já no botão
+                return None
+            return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=modelo)
+        if arquivo.suffix in TIPOS and arquivo.is_file():
+            return rota.fulfill(content_type=TIPOS[arquivo.suffix], body=arquivo.read_bytes())
+        return rota.fulfill(content_type="text/html; charset=utf-8", body=html) if r.resource_type == "document" else rota.fulfill(status=404, body="")
     p.route("**/*", responde)
-    p.goto("http://prova.invalid/completar")
-    p.hover("button")
-    antes = p.locator("button").bounding_box()["y"]
-    for _ in range(80):
-        if len(pedidos) >= 2:
+    p.goto("http://prova.invalid/completar?processo=1")
+    p.wait_for_selector("[data-completar]")
+    return p, solto
+
+
+ONDE = """() => [...document.querySelectorAll('[data-completar]>[data-assunto]:not([data-assunto=preco]),[data-completar] .acoes button,[data-completar] .acoes a')]
+  .map(e => [e.dataset.assunto || e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.bottom > 0 && r.top < innerHeight).map(([n, r]) => [n, Math.round(r.left), Math.round(r.top)])"""
+
+
+@pytest.mark.parametrize("quais", QUAIS)
+def test_prontas_ao_abrir_a_pagina_ja_traz_as_perguntas(navegador, quais):  # noqa: F811
+    p, solto = _abre(navegador, 1280, _completo(True, QUAIS[quais]), "")
+    campos = p.locator("[data-assunto=preco] input")
+    assert [campos.nth(n).input_value() for n in range(campos.count())] == [q["sugestao"] for q in QUAIS[quais]]
+    assert p.locator("[data-assunto=preco]").count() == (1 if QUAIS[quais] else 0)
+    p.wait_for_timeout(1300)
+    assert "medidas" not in solto["pedidos"]
+
+
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
+@pytest.mark.parametrize("quais", QUAIS)
+def test_as_perguntas_que_chegam_depois_nao_empurram_nada(navegador, largura, quais):  # noqa: F811
+    bloco = tela_do_complemento.bloco_do_preco({"prontas": True, "perguntas": QUAIS[quais]})
+    p, solto = _abre(navegador, largura, _completo(False, []), bloco, espera=True)
+    p.evaluate("document.querySelector('.acoes').scrollIntoView({ block: 'center' })")      # o pior lugar: a pessoa já está no botão
+    p.hover("[data-completar] .acoes button")
+    antes = p.evaluate(ONDE)
+    solto["sim"] = True
+    for _ in range(60):
+        if "medidas" in solto["pedidos"]:
             break
         p.wait_for_timeout(100)
-    p.wait_for_timeout(700)
-    assert len(pedidos) == 2 and "acao=medidas" in pedidos[0]                              # a que respondeu 202 é perguntada de novo
-    assert p.locator("[data-assunto=preco]").count() == 0 and p.locator("button").bounding_box()["y"] == antes
-    p.mouse.move(400, 60)
-    p.wait_for_selector("[data-assunto=preco]", timeout=5000)
-    assert p.locator("[data-assunto=preco] input").count() == 3 and p.input_value("#medida_i1_visitas_por_mes") == "1 visita"
+    p.wait_for_timeout(300)
+    assert p.evaluate(ONDE) == antes and p.locator("[data-assunto=preco]").count() == 0
+    if not QUAIS[quais]:
+        assert p.locator(".abre").count() == 0
+        return
+    p.click(".abre")                                                                         # quem quer responder abre pela frase do pé, e o cursor já vai ao primeiro campo
+    campos = p.locator("[data-assunto=preco] input")
+    assert campos.count() == len(QUAIS[quais]) and p.evaluate("document.activeElement.name").startswith("medida_") and p.locator(".abre").count() == 0
+    assert [campos.nth(n).input_value() for n in range(campos.count())] == [q["sugestao"] for q in QUAIS[quais]]
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_com_o_pe_fora_da_janela_as_perguntas_entram_sozinhas_e_nada_a_vista_muda(navegador, largura):  # noqa: F811
+    p, solto = _abre(navegador, largura, _completo(False, []), tela_do_complemento.bloco_do_preco({"prontas": True, "perguntas": TODAS}), espera=True)
+    antes = p.evaluate(ONDE)
+    for _ in range(40):
+        if solto["pedidos"]:
+            break
+        p.wait_for_timeout(100)
+    assert solto["pedidos"] == ["cedo demais"]                                               # a pesquisa ainda não terminou, e a página pergunta de novo 3 segundos depois
+    solto["sim"] = True
+    p.wait_for_selector("[data-assunto=preco]", state="attached", timeout=6000)
+    assert p.evaluate(ONDE) == antes and p.locator("[data-assunto=preco] input").count() == 3
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, largura):  # noqa: F811
+    c = _completo(True, [])
+    novo = _completo(True, [], " O sistema comparou com as compras de 2026 e achou a mesma escolha em três compras parecidas desta secretaria, que foram publicadas no portal nacional.")
+    respostas = tela_do_complemento.bloco_do_motivo(novo) + tela_do_complemento.bloco_do_plano(novo) + tela_do_complemento.bloco_da_dotacao(novo)
+    c["perguntas"] = {"plano": {}}
+    p, solto = _abre(navegador, largura, c, "", espera=True)
+    p.evaluate("document.querySelector('.acoes').scrollIntoView({ block: 'center' })")
+    p.hover("[data-completar] .acoes button")
+
+    def onde():
+        return round(p.locator("[data-completar] .acoes").bounding_box()["y"])              # a linha dos botões: o botão com o mouse em cima sobe 3 pontos sozinho
+    antes = onde()
+    solto["rota"].fulfill(status=200, content_type="text/html; charset=utf-8", body=respostas)
+    p.locator("[data-estado]", has_text="estão prontos").wait_for()
+    assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=plano]")

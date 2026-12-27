@@ -153,6 +153,13 @@ def _abre_a_compra(p, central):
     for n in (1, 2):
         p.pg.locator(f"[name=i_{n}]").first.wait_for(state="attached")
     p.clica("Abrir pedido")
+    p.pg.wait_for_url(re.compile(r"/completar\?processo="))
+    p.confere("complete o pedido")
+    if not p.pg.input_value("#endereco"):
+        p.pg.fill("#endereco", "Rua Dois, 225, Centro")
+    if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
+        p.pg.get_by_label("É registro de preços", exact=False).check()
+    p.clica("Confirmar e seguir")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
 

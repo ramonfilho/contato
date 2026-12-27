@@ -10,8 +10,6 @@ As operações pedido.complemento, pedido.o_modelo_disse e pedido.confirmar fica
 """
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 import math
 import re
@@ -21,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, db, etapas_da_compra, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
@@ -459,15 +457,10 @@ def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item
                                                                     json.dumps(opcoes, ensure_ascii=False, default=float), origem[:500], pelo_modelo, confirmado, usuario_id, db.agora_iso()))
 
 
-def _medidas() -> Any:
-    """As perguntas que mexem no preço (Decisão 318) são de contato/medidas_do_preco.py, do pacote do redator. Enquanto ele não está junto, a página não mostra a parte."""
-    return importlib.import_module("contato.medidas_do_preco") if importlib.util.find_spec("contato.medidas_do_preco") else None
-
-
 def perguntas_do_preco(gravadas: list[dict[str, Any]]) -> dict[str, Any]:
     """{"prontas": se a pesquisa do objeto já terminou, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas}. A compra simples não tem nenhuma."""
-    pesquisa, medidas_do_preco = next((g["valor"] for g in gravadas if g["assunto"] == "objeto"), None), _medidas()
-    return {"prontas": pesquisa is not None or medidas_do_preco is None, "perguntas": medidas_do_preco.perguntas(pesquisa)[:3] if medidas_do_preco and pesquisa else []}
+    pesquisa = next((g["valor"] for g in gravadas if g["assunto"] == "objeto"), None)
+    return {"prontas": pesquisa is not None, "perguntas": medidas_do_preco.perguntas(pesquisa)}
 
 
 def medidas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
@@ -627,7 +620,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     if not dotacao.get("registro_de_precos") and not codigo:
         raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
     novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
-    if precos and (pesquisa := antes.get(("objeto", None))) and (medidas_do_preco := _medidas()):
+    if precos and (pesquisa := antes.get(("objeto", None))):
         ditas = {q["chave"]: q["resposta"] or q["sugestao"] for q in medidas_do_preco.perguntas(pesquisa["valor"])}
         if mudou := {k: " ".join(str(r).split())[:200] for k, r in precos.items() if k in ditas and " ".join(str(r).split())[:200] != ditas[k]}:
             novos.append(("objeto", None, medidas_do_preco.responder(pesquisa["valor"], mudou)))

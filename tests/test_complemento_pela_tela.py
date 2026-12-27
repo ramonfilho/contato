@@ -137,12 +137,7 @@ def _pesquisou(con, processo, pesquisa):  # noqa: F811
     con.commit()
 
 
-@pytest.fixture
-def medidas(monkeypatch):
-    monkeypatch.setattr(complemento_do_pedido, "_medidas", lambda: medidas_de_mentira)
-
-
-def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_mexer(con, fonte, saude, pedido, medidas):  # noqa: F811
+def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_mexer(con, fonte, saude, pedido):  # noqa: F811
     pede = {"token": tok(saude), "processo": pedido, "acao": "medidas"}
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert " data-medidas" in corpo and "O que muda o preço" not in corpo
@@ -162,14 +157,9 @@ def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_
     assert ditas["i1_visitas_por_mes"] == ("1 visita", "") and ditas["i1_pecas"] == ("", "A empresa")
 
 
-def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_apaga_as_sugestoes(con, fonte, saude, pedido, medidas):  # noqa: F811
+def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_apaga_as_sugestoes(con, fonte, saude, pedido):  # noqa: F811
     _pesquisou(con, pedido, medidas_de_mentira.SIMPLES)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "O que muda o preço" not in corpo and " data-medidas" not in corpo and 'data-assunto="entrega"' in corpo and "Dotação orçamentária" in corpo
     chegou = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "medidas"}, sessao=saude)
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
-
-
-def test_sem_o_pacote_do_redator_a_pagina_nao_espera_as_perguntas(fonte, saude, pedido, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(complemento_do_pedido, "_medidas", lambda: None)
-    assert " data-medidas" not in tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
