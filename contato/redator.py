@@ -40,7 +40,7 @@ from contato.redator_conferencia import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"
-DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.SONNET, "low")}      # as outras tarefas usam MODELO e ESFORCO
+DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low")}      # as outras tarefas usam MODELO e ESFORCO
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}
@@ -363,6 +363,7 @@ class Redacao:
         self.mascarado = conferencia.mascarar(self.antigo)[:TEXTO_ANTIGO] if self.antigo else ""
         self.decisoes: dict[str, Any] = {}
         self.alertas: list[str] = []
+        self.ja_corrigiu = False          # os problemas repetidos já passaram pela correção de cada bloco
         self.posicoes: dict[str, dict[str, str]] = {}
         if self.ficha:
             self._usar(self.ficha)
@@ -498,9 +499,12 @@ class Redacao:
                 self.respostas_da_lei[g] = (pendentes.pop(g), frase)
             pendentes = {g: x for g, x in pendentes.items() if not x["opcional"]}
             motivos = {a.frase.n: f"sem fonte: {a.afirma}" for a in lida.sem_origem}
+            repetidos = redator_fim.com_conserto(self, partes)
             for f in alvo:
                 if diferente := [*ficha_da_compra.contradiz(f.texto, self.ficha, por_ordem[f.ordem].chave), *posicoes.contradiz(f.texto, self.posicoes)]:
                     motivos[f.n] = "; ".join(["contradiz a ficha da compra. O certo: " + " ".join(diferente), *([motivos[f.n]] if f.n in motivos else [])])
+                if certo := repetidos.get(conferencia.simples(f.texto)):
+                    motivos[f.n] = "; ".join([*certo, *([motivos[f.n]] if f.n in motivos else [])])
                 if sobra := self._campo_a_mais(por_ordem[f.ordem], f.texto):
                     motivos[f.n] = "; ".join([(f"o campo {' e o campo '.join(sobra)} não existe, porque não é a pessoa que preenche isso: escreva a frase sem ele e sem número, pela condição ou pela prova, com o que a "
                                               "ficha já decidiu, ou tire a frase"), *([motivos[f.n]] if f.n in motivos else [])])
@@ -724,6 +728,7 @@ class Redacao:
             for tarefa in {modelo_da(t): t for t in ("redacao_escreve_leve", "redacao_escreve")}.values():
                 aquecer(self.sistema, tarefa=tarefa)
         self._todos([lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo])])
+        self.ja_corrigiu = True
         self._um_aviso_por_valor()
         do_fim = redator_fim.conferir(self, ServicoForaDoAr) if do_modelo and self.ficha else {}
         cumpridas, sem_lugar = self.conferir_a_lei()

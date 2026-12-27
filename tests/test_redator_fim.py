@@ -41,7 +41,7 @@ def _redacao(partes, respostas=(), trocas=None, alertas=(), resta=1e9, **mais):
         return {f.n: trocas[f.texto] for f in numeradas if f.n in motivos and f.texto in (trocas or {})}
     r = SimpleNamespace(tipo="estudo_tecnico", natureza="material", ficha={"regras": {"prazo": {"texto": "Prazo da entrega: 15 dias.", "origem": "pedido"}}, "decide": {"alertas": list(alertas)}}, compra={}, estudo=None,
                         partes=partes, alertas=list(alertas), posicoes={}, linhas=["Prazo: 15 dias. Valor de R$ 100,00."], fatos=conferencia.Fatos(["Prazo: 15 dias. Valor de R$ 100,00."], 2026), so_dela=None,
-                        resta=lambda: resta, perguntar=perguntar, _corrigir=corrigir, gravar=lambda p, e: r.gravadas.append(p.ordem), pedidos=[], gravadas=[], motivos={}, **mais)
+                        resta=lambda: resta, perguntar=perguntar, _corrigir=corrigir, gravar=lambda p, e: r.gravadas.append(p.ordem), pedidos=[], gravadas=[], motivos={}, ja_corrigiu=False, **mais)
     return r
 
 
@@ -76,7 +76,7 @@ def test_a_troca_de_palavra_nao_gasta_modelo_e_a_coluna_da_origem_vai_para_a_tel
 def test_a_leitura_do_fim_conserta_e_le_de_novo_uma_vez_so_o_que_mudou():
     ruim, boa = "A empresa entrega em 15 dias o que ninguém fabrica.", "A empresa entrega em 15 dias."
     partes = [_parte(1, "objeto", "OBJETO", "O valor é de R$ 100,00."), _parte(2, "execucao", "EXECUÇÃO", ruim)]
-    linhas = "\n".join(f"{n} | problema número {n} da lista | {boa}" for n in (2, 1, 3, 4, 5, 6, 7))
+    linhas = "\n".join(f"{n} | problema número {n} da lista | {boa if n == 2 else 'a pessoa confere'}" for n in (2, 1, 3, 4, 5, 6, 7))
     r = _redacao(partes, respostas=[linhas, "nada"], trocas={ruim: boa})
     resumo = redator_fim.conferir(r, redator.ServicoForaDoAr)
     assert [t for t, _, _ in r.pedidos] == [redator_fim.TAREFA] * 2 and "OBJETO" not in r.pedidos[1][1] and "JÁ ACEITO\n- Prazo da entrega: 15 dias." in r.pedidos[0][2]
@@ -90,6 +90,17 @@ def test_o_conserto_que_traz_dado_novo_nao_entra_e_a_pessoa_ve_o_problema():
     r = _redacao(partes, respostas=["1 | o prazo não tem medida | a entrega é em 45 dias"], trocas={ruim: "A entrega é em até 45 dias corridos."})
     redator_fim.conferir(r, redator.ServicoForaDoAr)
     assert ruim in partes[0].texto and any(a["porque"] == "Confira: o prazo não tem medida." and a["trecho"] == ruim for a in partes[0].avisos)
+
+
+def test_a_frase_pronta_entra_direto_e_o_recado_vai_para_a_correcao():
+    assert redator_fim.pronta("A contratada descarrega o produto sem custo à parte.", "Também será preciso pessoal.")
+    assert not redator_fim.pronta("Retirar as frases 63 a 67, que tratam do atestado.", "A contratada apresenta atestado.")
+    assert not redator_fim.pronta("Serão desclassificadas as propostas do art. 59.", "Serão desclassificadas as propostas que:")
+    ruim, boa = "Também será preciso pessoal para descarregar os sacos.", "A contratada descarrega os sacos sem custo à parte."
+    partes = [_parte(1, "providencias", "PROVIDÊNCIAS", f"{ruim} O valor é de R$ 100,00.")]
+    r = _redacao(partes, respostas=[f"1 | a descarga é da contratada | {boa}"])
+    redator_fim.conferir(r, redator.ServicoForaDoAr)
+    assert partes[0].texto.startswith(boa) and r.motivos == {}
 
 
 @pytest.mark.parametrize(("respostas", "resta"), [([redator.ServicoForaDoAr("cheio")], 1e9), ([], 10)])

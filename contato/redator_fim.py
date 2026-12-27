@@ -40,6 +40,14 @@ _DO_ASSUNTO = ((r"\bplano\b|\blinha \d|\bpca\b", ("alinhamento_ao_plano_anual", 
                (r"\blista\b|\betapas?\b|\bquant", ("quantidades", "requisitos", "especificacoes", "execucao")), (r"\bgarantia\b", ("garantia_do_objeto", "requisitos")))
 
 
+_RECADO = re.compile(r"(?i)^(?:retir|tir[ae]|remov|troc|substitu|escrev|exclu|acrescent|inclu[ai]|corrij|diga|cite|defin[ai]|informe|apag|junt[ae]|mov[ae])\w*\b|\bfrases? \d")
+
+
+def pronta(certo: str, frase: str) -> bool:
+    """O que a leitura propôs já é a frase nova, e não um recado sobre ela: aí ela entra direto, sem outra chamada ao modelo."""
+    return bool(certo) and certo.endswith((".", ";", ":")) and not _RECADO.search(certo) and len(certo.split()) >= 5 and frase.endswith(":") == certo.endswith(":")
+
+
 def trocar(numero: int, texto: str) -> str:
     """O conserto que é só troca de palavra: o mesmo sempre, de graça, e vale também na frase fixa da prefeitura."""
     if numero == 20:
@@ -86,6 +94,16 @@ def _vicios(r: Any, partes: Sequence[Any]) -> list[redator_vicios.Vicio]:
     return redator_vicios.ler(_documento(partes), tipo=r.tipo, natureza=r.natureza, ficha=ficha, compra=r.compra, outro=redator_vicios.partes_do_texto(r.estudo or ""))
 
 
+def com_conserto(r: Any, partes: Sequence[Any]) -> dict[str, list[str]]:
+    """{a frase, sem acento: os motivos com o certo ao lado}, dos problemas repetidos que a correção sabe resolver. A troca de palavra sai antes, de graça."""
+    de_graca(partes, _vicios(r, partes))
+    saem: dict[str, list[str]] = {}
+    for v in _vicios(r, partes):
+        if v.certo and v.trecho:
+            saem.setdefault(simples(v.trecho), []).append(f"{v.porque}. O certo: {v.certo}")
+    return saem
+
+
 def de_graca(partes: Sequence[Any], achados: Sequence[redator_vicios.Vicio]) -> int:
     """Troca as palavras que o programa sabe trocar, no texto e nas tabelas, e passa para a tela a coluna que não é do documento. Devolve quantas trocas fez."""
     n = 0
@@ -115,11 +133,13 @@ def aceito(r: Any) -> list[str]:
 def pedir(r: Any, partes: Sequence[Any], de_novo: Sequence[str] = ()) -> list[tuple[redator_leitura.Frase, str, str]]:
     """Uma leitura: (a frase, o problema, como fica), no máximo cinco. A frase fixa da prefeitura não vai, porque quem a muda é o jurídico."""
     numeradas = redator_leitura.frases(partes)
-    fatos = [x for x in r.linhas if not x.startswith("Estudo técnico preliminar desta mesma compra:")]
+    confirmada = ((r.compra.get("pedido") or {}).get("dotacao") or {}).get("confirmado")
+    fatos = [x if confirmada else trocar(3, x) for x in r.linhas if not x.startswith("Estudo técnico preliminar desta mesma compra:")]
     sistema = "\n".join([SISTEMA, "", "FATOS", *(f"- {f}" for f in fatos), "", "JÁ ACEITO", *(f"- {a}" for a in aceito(r))])
     entrada = redator_leitura.entrada(partes, [f for f in numeradas if not f.fixa])
     if de_novo:
-        entrada = "Estas partes foram consertadas agora. Veja se sobrou problema, inclusive o que o conserto criou. Os de antes eram:\n" + "\n".join(f"- {x}" for x in de_novo) + "\n\n" + entrada
+        entrada = ("Estas partes foram consertadas agora. Aponte só o problema de antes que continua e o que o conserto criou. Não procure outros. Se está tudo resolvido, responda só: nada. "
+                   "Os de antes eram:\n" + "\n".join(f"- {x}" for x in de_novo) + "\n\n" + entrada)
     por_numero, saem = {f.n: f for f in numeradas}, []
     for m in re.finditer(r"(?m)^\W*(\d+)\s*\|\s*([^|\n]{8,}?)\s*\|\s*(\S[^\n]*)$", r.perguntar(entrada, TAREFA, sistema)):
         f = por_numero.get(int(m.group(1)))
@@ -133,8 +153,8 @@ def _consertar(r: Any, partes: Sequence[Any], achados: Sequence[redator_vicios.V
     numeradas = redator_leitura.frases(partes)
     do_modelo = {f.n: f"{problema}. O certo: {certo}" for f, problema, certo in lidos if certo}
     com_certo: dict[str, list[str]] = {}
-    for v in achados:
-        if v.certo and v.trecho:
+    for v in achados:       # o que a correção da escrita já recusou uma vez não volta para ela: vira aviso
+        if v.certo and v.trecho and not r.ja_corrigiu:
             com_certo.setdefault(simples(v.trecho), []).append(f"{v.porque}. O certo: {v.certo}")
     motivos: dict[int, str] = {}
     for f in (f for f in numeradas if not f.fixa and f.paragrafo):
@@ -146,7 +166,9 @@ def _consertar(r: Any, partes: Sequence[Any], achados: Sequence[redator_vicios.V
     if not motivos:
         return set()
     # o conserto não pode trazer dado novo: se trouxe, vale a frase de antes, e o que sobrou vira aviso
-    trocas = {n: t for n, t in r._corrigir(partes, numeradas, motivos).items() if not (t and redator_conferencia.problemas(t, r.fatos, r.so_dela))}
+    prontas = {f.n: certo for f, _, certo in lidos if pronta(certo, f.texto) and motivos.get(f.n) == do_modelo.get(f.n)}
+    ao_modelo = {n: m for n, m in motivos.items() if n not in prontas}
+    trocas = {n: t for n, t in {**(r._corrigir(partes, numeradas, ao_modelo) if ao_modelo else {}), **prontas}.items() if not (t and redator_conferencia.problemas(t, r.fatos, r.so_dela))}
     por_n, por_ordem = {f.n: f for f in numeradas}, {p.ordem: p for p in partes}
     for n, nova in trocas.items():
         por_que = motivos[n].partition(". O certo:")[0]
