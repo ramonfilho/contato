@@ -287,6 +287,16 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
     return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": any(t["documento_id"] == documento["id"] for t in trocas)}
 
 
+def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, chave: str, sobre: int, duvida: bool = False) -> dict[str, Any]:
+    """Um clique e a parte passa a dizer o valor de agora deste dado. `sobre` é a linha que a pessoa tinha na tela: se a parte mudou depois, nada é trocado."""
+    usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        _, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
+        if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre):
+            return {"trocada": False}
+        return {"trocada": troca_do_dado.no_clique(a, processo_id, documento["id"], usuario_id, atual, chave, duvida) is not None}
+
+
 def desfazer_troca(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, troca: int) -> dict[str, Any]:
     """Um clique e as partes que o sistema trocou neste documento voltam ao texto de antes. A que a pessoa corrigiu continua com o que ela escreveu."""
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
@@ -377,13 +387,14 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
             saem.append({**d, "quem": pessoas.get(m["usuario_id"], "") if m["por"] == "pessoa" else "", "quando": m["quando"], "onde": m["onde"]})
         return saem
     # o que este documento ainda diz do jeito antigo. O aprovado não muda sozinho: a página mostra. O Anexo I do edital é o termo aprovado, e aparece pelo termo
-    diferente = com_quem(ficha_guardada.diferencas([p for p in lidas if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])], ficha, mudancas))
+    prontas = [p for p in lidas if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
+    diferente, duvida = com_quem(ficha_guardada.diferencas(prontas, ficha, mudancas)), com_quem(ficha_guardada.duvidas(prontas, ficha, mudancas))
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
     # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
     escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
                                             "parado": documento["estado"] == "escrevendo" and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
-                                            "diferente": diferente, "o_termo_diz": com_quem(no_termo),
+                                            "diferente": diferente, "duvida": duvida, "o_termo_diz": com_quem(no_termo),
                                             "trocou": [{k: t[k] for k in ("troca", "quando", "dados")} for t in trocou]},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}

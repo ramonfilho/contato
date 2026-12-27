@@ -527,7 +527,7 @@ def trocar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any], mudou:
     for m in mudou:
         if m["chave"] not in valores(ficha):
             continue
-        novas = [_com(p, [l for l in _da_parte(p, ficha, [m], m["chave"]) if l.certo]) for p in saem]
+        novas = [p if p.get("por") == "pessoa" else _com(p, [l for l in _da_parte(p, ficha, [m], m["chave"]) if l.certo]) for p in saem]
         if onde := [n["ordem"] for v, n in zip(saem, novas) if ((v.get("texto") or ""), v.get("quadros")) != (n.get("texto") or "", n.get("quadros"))]:
             feitas.append({**{k: m[k] for k in ("chave", "nome", "antes", "agora")}, "partes": onde})
             saem = novas

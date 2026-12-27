@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from contato import etapas_da_compra as etapas
@@ -167,18 +168,39 @@ def _aviso_do_documento(compra: dict, tipo: str, documento: dict, estado: str, p
     return tc.recado("warning" if faltas else "success", f'Escrito em {tc.tempo_falado(documento["segundos"])}.', falta + segue, '<a class="br-button secondary small" href="#" data-primeira-falta>Ir para o dado que falta</a>' if faltas else "")
 
 
-def _o_que_ficou_diferente(documento: dict, estado: str) -> str:
-    """O que este documento ainda diz do jeito antigo, depois que alguém corrigiu o dado em outro. O aprovado e o enviado não mudam sozinhos, e a página só diz."""
-    linhas = []
-    for d in documento.get("diferente") or []:
-        quem = f' por {_e(d["quem"])}' if d["quem"] else ""
-        onde = _lista(d["partes"])
-        linhas.append(f'<b>{_e(d["nome"])}</b>: aqui está “{_e(d["aqui"])}”, {onde}. Agora vale “{_e(d["agora"])}”, '
-                      f'{"mudado" if quem else "que mudou"}{quem} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}.')
-    if not linhas:
-        return ""
-    fecho = {"aprovado": "O documento aprovado não muda sozinho.", "enviado": "O documento enviado não muda sozinho."}.get(estado, "Para trocar, use Escrever de novo nessa parte.")
-    return tc.recado("warning", f'{"Um dado ficou diferente" if len(linhas) == 1 else f"{len(linhas)} dados ficaram diferentes"} neste documento.', "<br>".join([*linhas, fecho]))
+def _o_que_ficou_diferente(documento: dict, estado: str, trocar: Callable[[dict, dict, bool], str] | None = None) -> str:
+    """O que este documento ainda diz do jeito antigo, depois que alguém corrigiu o dado. O que uma pessoa escreveu e a frase que pode ser de outro assunto não mudam sozinhos: a página
+    mostra a frase, e `trocar` faz o botão que troca com um clique. O aprovado e o enviado só aparecem."""
+    def linhas(dados: list[dict], duvida: bool) -> list[str]:
+        saem = []
+        for d in dados:
+            quem = f' por {_e(d["quem"])}' if d["quem"] else ""
+            dito = (f'<b>{_e(d["nome"])}</b>: aqui está “{_e(d["aqui"])}”, {_lista(d["partes"])}. Agora vale “{_e(d["agora"])}”, '
+                    f'{"mudado" if quem else "que mudou"}{quem} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}.')
+            lugares: dict[int, list[str]] = {}
+            for t in d.get("trechos") or [] if trocar else []:
+                lugares.setdefault(t["parte"], []).append(t["frase"])
+            saem.append(f'<div class="dado-a-trocar">{dito}' + "".join(f'<div class="trecho">Parte {n}: {" ".join(f"“{_e(f)}”" for f in fs)}{trocar(d, {"parte": n}, duvida)}</div>' for n, fs in lugares.items()) + "</div>")
+        return saem
+    certos, saida = linhas(documento.get("diferente") or [], False), ""
+    if certos:
+        sem_botao = trocar and any(not d.get("trechos") for d in documento["diferente"])
+        fecho = {"aprovado": "O documento aprovado não muda sozinho.", "enviado": "O documento enviado não muda sozinho."}.get(estado, "Para trocar, use Escrever de novo nessa parte." if sem_botao or not trocar else "")
+        saida = tc.recado("warning", f'{"Um dado ficou diferente" if len(certos) == 1 else f"{len(certos)} dados ficaram diferentes"} neste documento.', "".join(certos) + fecho)
+    if trocar and (duvidas := linhas(documento.get("duvida") or [], True)):
+        saida += tc.recado("info", "Confira se esta frase também muda." if len(duvidas) == 1 else "Confira se estas frases também mudam.", "O valor é o antigo, mas a frase pode ser de outro assunto. O sistema não troca sem você mandar." + "".join(duvidas))
+    return f'<div id="a-trocar">{saida}</div>' if saida else ""
+
+
+def _botao_de_trocar(contexto: dict, partes: list[dict]) -> Callable[[dict, dict, bool], str]:
+    linhas = {p["ordem"]: p["id"] for p in partes}
+
+    def botao(d: dict, onde: dict, duvida: bool) -> str:
+        n = onde["parte"]
+        campos = tc.escondidos(contexto["cascata"], contexto["compra"], contexto["de"], acao="trocar_dado", tipo=contexto["tipo"], ordem=n, chave=d["chave"], sobre=linhas.get(n, 0), duvida="sim" if duvida else "nao")
+        return (f'<form method="post" action="{_e(contexto["base"])}{tc.DOCUMENTO}">{campos}<button class="br-button secondary small" type="submit" '
+                f'aria-label="Trocar {_e(d["nome"].lower())} na parte {n}">Trocar por “{_e(d["agora"][:60])}”</button></form>')
+    return botao
 
 
 def _lista(ns: list[int]) -> str:
@@ -307,7 +329,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
     s = etapas.situar(compra)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
-    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else ""
+    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else visual.aviso_certo("O texto de antes voltou.", tira="feito") if consulta.get("feito") == "desfez" else visual.aviso_certo("O dado foi trocado nesta parte.", tira="feito") if consulta.get("feito") == "trocou" else ""
     alto, fim, barra, corpo, estado = "", "", "", "", "aprovado"
     if tipo == "pedido":
         partes = _do_pedido(compra)
@@ -330,7 +352,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
                 alto = _andamento(documento, partes, base, cascata, compra, tipo, de, pode)
             else:
                 alto = (_aviso_do_documento(compra, tipo, documento, estado, contexto["pode"]) + _o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de)
-                        + (_o_que_o_sistema_trocou(documento, base, cascata, compra, tipo, de) if contexto["pode"] else "") + _o_que_ficou_diferente(documento, estado))
+                        + (_o_que_o_sistema_trocou(documento, base, cascata, compra, tipo, de) if contexto["pode"] else "") + _o_que_ficou_diferente(documento, estado, _botao_de_trocar(contexto, partes) if contexto["pode"] else None))
                 compra["documentos"][tipo] = {**(compra["documentos"].get(tipo) or {}), "o_termo_diz": documento.get("o_termo_diz")}
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
@@ -405,6 +427,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu{'&dados=' + dados if dados else ''}#{'trocou' if r.get('trocou') else f'parte-{ordem}'}")
             erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
+        elif acao == "trocar_dado" and ordem.isdigit():
+            r = fonte.trocar_dado(usuario_id, numero, tipo, int(ordem), campos.get("chave", ""), sobre, campos.get("duvida") == "sim")
+            if r.get("trocada"):
+                return tela._redireciona(base, f"{aqui}&feito=trocou#parte-{ordem}")
+            erro = "Esta parte mudou depois que você abriu a página, e nada foi trocado. O texto de agora está aqui."
         elif acao == "desfazer":
             r = fonte.desfazer_troca(usuario_id, numero, tipo, tela._inteiro(campos.get("troca", ""), 0, 0, 10 ** 9))
             if r.get("voltaram"):

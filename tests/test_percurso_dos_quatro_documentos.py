@@ -322,6 +322,12 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     # aprovado de novo, a compra volta direto ao edital. O Anexo I é o termo de agora, e o corpo e a minuta ganharam o que a secretaria mudou
     assert certo("compra.ler", usuario_id=casa.ids["central"], processo_id=compra)["processo"]["etapa"] == "edital"
     assert _anexo_i(lido(casa, compra, "edital")["partes"]) == _do_termo(casa, compra)
+    # o que uma pessoa escreveu à mão não muda sozinho: a página mostra a frase, e um clique troca
+    corrige(central, casa, compra, "edital", "24 meses", "30 meses")
+    corrige(central, casa, compra, "minuta_do_contrato", "30 meses", "24 meses")
+    assert "30 meses" in textos(casa, compra, "edital") and "Trocar por “24 meses”" in central.ve("/documento", f"processo={compra}&tipo=edital")
+    central.aperta("/documento", f"processo={compra}&tipo=edital", "Trocar por “24 meses”")
+    assert "30 meses" not in textos(casa, compra, "edital") and "Trocar por" not in central.ve("/documento", f"processo={compra}&tipo=edital")
     for tipo in ("edital", "minuta_do_contrato"):
         assert re.search(r"vigência[^.]{0,60} 24 meses", textos(casa, compra, tipo)) and not re.search(r"vigência[^.]{0,60} 18 meses", textos(casa, compra, tipo)), tipo
         d = lido(casa, compra, tipo)["documento"]

@@ -133,7 +133,17 @@ def test_a_troca_volta_com_um_clique_e_o_termo_aprovado_volta_a_secretaria_antes
     assert certo("documento.devolver_o_termo", usuario_id=central, processo_id=compra) == {"feito": True} == {**certo("documento.devolver_o_termo", usuario_id=central, processo_id=compra), "feito": True}
     lida = certo("compra.ler", usuario_id=secretaria, processo_id=compra)
     assert lida["processo"]["etapa"] == "termo-de-referencia" and "“30 dias corridos”, e agora vale “20 dias úteis”" in lida["andamentos"][-1]["motivo"]
-    assert all("30 dias corridos" not in t for t in textos("termo_de_referencia")) and [d["partes"] for t in ler("termo_de_referencia")["documento"]["trocou"] for d in t["dados"]] == [[2, 3]]
+    # a parte 2 é do sistema e muda sozinha. A 3 a secretaria corrigiu à mão: o sistema mostra a frase, e ela troca com um clique, que também se desfaz
+    lido = ler("termo_de_referencia")
+    assert [d["partes"] for t in lido["documento"]["trocou"] for d in t["dados"]] == [[2]] and "30 dias corridos" in textos("termo_de_referencia")[2]
+    assert [(d["chave"], d["trechos"]) for d in lido["documento"]["diferente"]] == [("pagamento", [{"parte": 3, "frase": paga}])] and lido["documento"]["duvida"] == []
+    clique = {"usuario_id": secretaria, "processo_id": compra, "tipo": "termo_de_referencia", "ordem": 3, "chave": "pagamento", "sobre": lido["partes"][2]["id"]}
+    assert certo("documento.trocar_dado", **{**clique, "sobre": lido["partes"][0]["id"]}) == {"trocada": False} == certo("documento.trocar_dado", **{**clique, "chave": "vigencia"}), "outra linha, ou outro dado"
+    assert "trocada" not in str(chamar("documento.trocar_dado", **{**clique, "usuario_id": central})), "a vez é da secretaria"
+    assert certo("documento.trocar_dado", **clique) == {"trocada": True} and certo("documento.trocar_dado", **clique) == {"trocada": False}, "o segundo clique não faz nada"
+    lido = ler("termo_de_referencia")
+    assert all("30 dias corridos" not in t for t in textos("termo_de_referencia")) and lido["documento"]["diferente"] == [] and lido["partes"][2]["por"] == "pessoa"
+    assert [d["partes"] for t in lido["documento"]["trocou"] for d in t["dados"]] == [[2], [3]]
     for usuario, acao, por in ((secretaria, "enviou", "secretaria"), (central, "aprovou", "compras")):
         assert andar(usuario, compra, "termo-de-referencia", acao, por)["feito"] is True
     assert certo("compra.ler", usuario_id=central, processo_id=compra)["processo"]["etapa"] == "edital" and textos("edital")[2:] == textos("termo_de_referencia")

@@ -3,7 +3,8 @@
 Para que serve: ninguém procura o mesmo prazo em cinco partes. A página diz em uma linha o que foi trocado e onde, com um clique para desfazer.
 Entrada: a ficha da compra com o que acabou de mudar (contato/ficha_guardada.py) e as partes gravadas dos documentos.
 O que acontece:
-1- a correção de uma parte leva o valor novo às outras partes do documento que ainda não foi enviado. O edital e a minuta vão no mesmo envio, e por isso mudam juntos;
+1- a correção de uma parte leva o valor novo às outras partes do documento que ainda não foi enviado. O edital e a minuta vão no mesmo envio, e por isso mudam juntos. A parte que uma
+   pessoa escreveu e a frase que pode ser de outro assunto não mudam sozinhas: a página mostra o lugar, e um clique troca (`no_clique`);
 2- cada parte trocada é uma linha nova em parte_do_documento, e a coluna `trocas` da ficha guarda a linha de antes e a de depois. Desfazer põe a de antes de volta, e só na parte que
    ninguém mexeu depois;
 3- o Anexo I do edital é o termo aprovado, letra por letra. Ninguém corrige o anexo. Quando um dado muda depois da aprovação, `o_termo_diz_outra_coisa` diz qual, e o edital não segue
@@ -68,6 +69,21 @@ def no_que_vai_junto(a: db.Conexao, quem: Mapping[str, Any], compra: Mapping[str
     juntos = [compra["documentos"][t]["id"] for t in etapas_da_compra.DOCUMENTOS[etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo]]
               if compra["documentos"].get(t) and etapas_da_compra.pode_mexer_no_texto(quem, compra, t)]
     return [t for d in juntos for t in no_documento(a, compra["processo"]["id"], d, quem["id"], ficha, mudou)]
+
+
+def no_clique(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, atual: Mapping[str, Any], chave: str, duvida: bool) -> int | None:
+    """A pessoa mandou trocar o dado numa parte que o sistema não troca sozinho: a que alguém escreveu à mão, ou a frase que pode ser de outro assunto. Volta a linha nova da parte, e o
+    Desfazer vale para ela também. None quando não há mais o que trocar ali."""
+    ficha, mudancas = ler_ficha(a, processo_id)
+    if not ficha or not (dela := [m for m in mudancas if m["chave"] == chave]):
+        return None
+    nova = ficha_guardada.trocar_aqui(atual, ficha, mudancas, chave, not duvida)
+    if (atual["texto"] or "", atual["quadros"]) == (nova["texto"], nova["quadros"]):
+        return None
+    para = inserir_parte(a, processo_id, documento_id, usuario_id, atual["por"], nova)
+    feita = {"chave": chave, "nome": ficha_guardada.nome(chave), "antes": dela[-1]["antes"], "agora": ficha_guardada.valores(ficha)[chave]}
+    inserir_ficha(a, processo_id, documento_id, usuario_id, "pessoa", ficha, [], [{**feita, "documento_id": documento_id, "partes": [{"ordem": atual["ordem"], "de": atual["id"], "para": para}]}])
+    return para
 
 
 def feitas(v: db.Conexao, compra: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
