@@ -450,7 +450,7 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
     if assunto == "entrega":
         partes = f"em {valor['partes']} partes, uma a cada {valor['cada_dias']} dias, e cada parte chega" if valor["partes"] > 1 else "de uma vez só, e chega"
         dias = f"{valor['prazo_dias']} dia{'s' if valor['prazo_dias'] > 1 else ''} {'úteis' if valor['prazo_uteis'] else 'corridos'}"
-        return f"A entrega será {'em ' + valor['endereco'] if valor['endereco'] else 'em [FALTA: o endereço da entrega]'}, {partes} em até {dias} depois da ordem de fornecimento."
+        return f"A entrega será neste endereço: {valor['endereco'] or '[FALTA: o endereço da entrega]'}, {partes} em até {dias} depois da ordem de fornecimento."
     if assunto == "variacao":
         partes = [f"{_numero_br(x['quantidade'])} de {valor['nome']} {x['nome']}" for x in valor["partes"]]
         return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else ""

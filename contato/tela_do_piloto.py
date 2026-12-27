@@ -101,6 +101,7 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
+TEMPO_DO_COMPLEMENTO_S = 20.0            # quanto o modelo tem para achar a linha do plano e a dotação. A página já está aberta, e a pessoa não espera por ele
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
@@ -217,6 +218,16 @@ class Fonte:
 
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+
+    def complemento(self, usuario_id: int, compra_id: int) -> dict:
+        """A entrega, os tamanhos, a linha do plano e a dotação do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
+        return self._chamar("complemento.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str]) -> dict:
+        return self._chamar("complemento.o_modelo_disse", {"usuario_id": usuario_id, "processo_id": compra_id, "respostas": respostas})
+
+    def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
+        return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
@@ -960,7 +971,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                       "unidade": l["unidade"] or None})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
-        return _redireciona(base, f"/compra?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
+        return _redireciona(base, f"/completar?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}")
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
@@ -1008,7 +1019,8 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 
 # rota: (o módulo, o tamanho máximo do envio)
-PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
+PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
+                    "/completar": ("tela_do_complemento", 65_536)}
 
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -1157,6 +1169,27 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     if not parametro:
         raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
     return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
+
+
+def perguntar_ao_modelo(perguntas: dict[str, tuple[str, str]], modelo: str) -> dict[str, str]:
+    """{nome: a resposta} de cada pergunta (a instrução e o texto), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com a
+    sugestão que já tinha."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        return {}
+    chave = juiz.chave_do_parametro(parametro)
+
+    def uma(pergunta: tuple[str, str]) -> str:
+        pedido = {"model": modelo, "max_tokens": 300, "system": pergunta[0], "thinking": {"type": "disabled"}, "messages": [{"role": "user", "content": pergunta[1]}]}
+        try:
+            return juiz._texto_da_resposta(juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S))
+        except juiz.ErroDoJuiz as erro:
+            print(f"[tela-do-piloto] complemento sem modelo: {erro}", file=sys.stderr, flush=True)
+            return ""
+    with ThreadPoolExecutor(max_workers=2) as fila:
+        ditas = dict(zip(perguntas, fila.map(uma, perguntas.values()), strict=True))
+    return {nome: dita for nome, dita in ditas.items() if dita}
 
 
 def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:

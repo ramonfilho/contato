@@ -16,7 +16,7 @@ from typing import Any
 
 from contato import db
 
-VERSAO = "1"                                  # muda quando a regra de leitura muda, e então todas as compras são lidas de novo
+VERSAO = "2"                                  # muda quando a regra de leitura muda, e então todas as compras são lidas de novo
 _VIA = r"(?:Rua|RUA|rua|R\.|Avenida|AVENIDA|avenida|Av\.?|AV\.?|Pra[çc]a|PRA[ÇC]A|Rodovia|RODOVIA|Alameda|Travessa|Estrada|Via|VIA)"
 ENDERECO = re.compile(rf"\b({_VIA}\s+(?!de\s+entrega)[A-ZÀ-Ú0-9][^,;:\n]{{2,60}}?(?:,|\s-|\s–|\s)\s*(?:[Nn][º°o.]*\s*)?(\d{{1,5}}(?:\.\d{{3}})?|[Ss]/[Nn][º°]?))\b([^;\n]{{0,110}})")
 CEP = re.compile(r"CEP\s*:?\s*(\d{2}\.?\d{3}\s*-?\s*\d{3})", re.IGNORECASE)
@@ -28,7 +28,8 @@ FALA_DO_PRAZO = re.compile(r"prazo[^.]{0,60}\bentreg|entreg[^.]{0,90}\b(?:prazo|
 DE_UMA_VEZ = re.compile(r"entrega\s+(?:ser[áa]\s+)?(?:[úu]nica|integral|imediata|total)|(?:de|em)\s+uma\s+(?:s[óo]|[úu]nica)\s+(?:vez|entrega|parcela|remessa)|parcela\s+[úu]nica\s+de\s+entrega", re.IGNORECASE)
 EM_PARTES = re.compile(r"entregas?\s+(?:ser[ãáa]o?\s+)?(?:de\s+forma\s+)?parcelad|(?:forma|maneira)\s+parcelada|entregues?[^.]{0,40}parceladamente|(?:conforme|de acordo com)\s+a\s+(?:demanda|necessidade)", re.IGNORECASE)
 PERIODOS = {"semanal": 7, "quinzenal": 15, "mensal": 30, "bimestral": 60, "trimestral": 90, "semestral": 180}
-PERIODO = re.compile(rf"entregas?[^.]{{0,60}}\b({'|'.join(PERIODOS)})(?:mente|is)?\b|\b({'|'.join(PERIODOS)})(?:mente)?\b[^.]{{0,40}}entreg", re.IGNORECASE)
+_RAIZES = "|".join(p[:-1] for p in PERIODOS)      # mensal, mensais e mensalmente
+PERIODO = re.compile(rf"entregas?[^.]{{0,60}}\b({_RAIZES})(?:l|is|lmente)\b|\b({_RAIZES})(?:l|is|lmente)\b[^.]{{0,40}}entreg", re.IGNORECASE)
 FALA_DE_DOTACAO = re.compile(r"dota[çc][õãoa]", re.IGNORECASE)
 CODIGO = re.compile(r"(?<!\d)\d[\d.\s/–-]{18,48}\d")
 DOTACAO = re.compile(r"^(1\d{3})(0[1-9]|1\d|2[0-8])(\d{3})(\d{4})(\d{4})([34][1-6]\d{2}\d{2})")
@@ -85,7 +86,7 @@ def prazo(texto: str) -> dict[str, Any] | None:
 def forma(texto: str) -> dict[str, Any] | None:
     """De uma vez ou em partes, com o intervalo em dias quando o texto diz: {partes: bool, cada_dias}."""
     uma, partes = len(DE_UMA_VEZ.findall(texto)), len(EM_PARTES.findall(texto))
-    periodos = Counter((a or b).lower() for a, b in PERIODO.findall(texto))
+    periodos = Counter((a or b).lower() + 'l' for a, b in PERIODO.findall(texto))
     if not (uma or partes or periodos):
         return None
     if uma > partes and not periodos:

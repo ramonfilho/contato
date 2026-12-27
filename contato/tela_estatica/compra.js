@@ -5,6 +5,35 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
+  var completar = $('form[data-completar]');
+  if (completar) {
+    var valor = function (t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')) || 0; };
+    var somar = function () {
+      todos('[data-total]', completar).forEach(function (f) {
+        var soma = todos('[data-parte]', f).reduce(function (s, i) { return s + valor(i.value); }, 0), total = valor(f.getAttribute('data-total'));
+        $('[data-soma]', f).textContent = soma === total ? 'O total fecha com o pedido: ' + f.getAttribute('data-total') + '.'
+          : soma === 0 ? 'Sem quantidades, o item segue sem divisão.' : 'A soma deu ' + String(soma).replace('.', ',') + ', e o pedido é de ' + f.getAttribute('data-total') + '.';
+      });
+    };
+    completar.addEventListener('input', somar); somar();
+    if (completar.hasAttribute('data-perguntar')) {
+      var mexeu = {}, estado = $('[data-estado]', completar);
+      completar.addEventListener('change', function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
+      estado.textContent = 'O sistema está lendo o plano anual inteiro para conferir a linha e a dotação. Você já pode confirmar.';
+      var envio = new URLSearchParams(); envio.set('acao', 'modelo');
+      ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        var caixa = document.createElement('div'); caixa.innerHTML = html;
+        todos('[data-assunto]', caixa).forEach(function (novo) {
+          var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
+          if (velho) { if (!mexeu[nome]) { velho.replaceWith(novo); } }
+        });
+        estado.textContent = html ? 'A linha do plano e a dotação foram conferidas.' : '';
+      }).catch(function () { estado.textContent = ''; });
+    }
+  }
+
   // ---- abrir e fechar no lugar: corrigir uma parte, devolver com o motivo, preencher o responsável e o prazo
   function mostra(id, abre) {
     var forma = document.getElementById(id), parte = forma && forma.closest('.parte');

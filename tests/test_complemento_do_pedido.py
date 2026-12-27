@@ -1,0 +1,85 @@
+"""O complemento do pedido: a entrega, os tamanhos, a linha do plano e a dotação (contato/complemento_do_pedido.py e contato/passado_das_compras.py). Sem banco: as regras puras."""
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from contato import complemento_do_pedido as c
+from contato import orcamento_da_prefeitura, passado_das_compras, tela_do_complemento
+
+TEXTO = ("12.1 O prazo de entrega será de até 10 (dez) dias úteis. As entregas serão mensais. Os produtos deverão ser entregues na Diretoria de Logística, localizada na Rua Dois, "
+         "nº 225, Bairro Jardim Riacho das Pedras, Contagem/MG, CEP: 32250-010. O produto recusado será trocado no local de entrega em até 5 dias úteis, na Rua Outra, 10. "
+         "Dotação orçamentária: 1123.12.361.0004.2062.33903000.01500000")
+
+
+def test_o_texto_antigo_diz_o_endereco_o_prazo_a_forma_e_a_dotacao():
+    lido = passado_das_compras.do_texto(TEXTO)
+    assert [(e["via"], e["numero"], e["bairro"], e["cep"]) for e in lido["enderecos"]] == [("Rua Dois", "225", "Jardim Riacho das Pedras", "32250010")]
+    assert lido["prazo"] == {"dias": 10, "uteis": True}
+    assert lido["forma"] == {"partes": True, "cada_dias": 30}
+    assert lido["dotacoes"] == ["1123.12.361.0004.2062.339030"]
+
+
+def _antiga(**mais):
+    lido = passado_das_compras.do_texto(TEXTO)
+    return {"chave": "18715508000131-1-000208/2026", "objeto": "Aquisição de café moído", "publicada_em": "2026-10-01", **lido, **mais}
+
+
+def test_a_entrega_sai_da_compra_parecida_e_diz_de_qual():
+    antigas = c.com_peso("café torrado e moído", [_antiga()], date(2026, 12, 27))
+    valor, _, origem = c.sugerir_entrega(antigas, antigas)
+    assert (valor["partes"], valor["cada_dias"], valor["prazo_dias"], valor["prazo_uteis"]) == (12, 30, 10, True)
+    assert "208/2026" in origem and valor["endereco"].startswith("Rua Dois, 225, Bairro Jardim")
+
+
+@pytest.mark.parametrize("quantidade", [2, 7, 40, 333])
+def test_a_divisao_por_tamanho_fecha_com_a_quantidade(quantidade):
+    item = {"texto": "camiseta", "descricao": None, "tipo": "material", "quantidade": Decimal(quantidade)}
+    assert sum(int(p["quantidade"]) for p in c.sugerir_variacao(item)[0]["partes"]) == quantidade
+
+
+@pytest.mark.parametrize("texto", ["luva tamanho M", "papel sulfite A4", "bota nº 42"])
+def test_o_item_que_nao_varia_nao_e_dividido(texto):
+    assert c.sugerir_variacao({"texto": texto, "descricao": None, "tipo": "material", "quantidade": Decimal(10)}) is None
+
+
+def test_a_soma_errada_e_recusada_com_os_dois_numeros():
+    with pytest.raises(c.ComplementoInvalido, match="deu 10, e o pedido é de 40"):
+        c._variacao_conferida({"texto": "camiseta", "quantidade": Decimal(40)}, {"nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}]})
+
+
+LINHAS = [{"ano": 2026, "numero": n, "classe_codigo": "1", "classe": k, "secretaria": s, "secretaria_slug": s, "valor": 10.0}
+          for n, k, s in ((207, "CAFÉ, CHÁ E CHOCOLATE", "educacao"), (208, "CAFÉ, CHÁ E CHOCOLATE", "administracao"), (15, "GRÁFICA", "obras"))]
+
+
+def test_a_linha_do_modelo_passa_para_a_da_secretaria_que_pede():
+    assert [l["numero"] for l in c.linhas_do_modelo("LINHAS: 208, 15, 9999", LINHAS, "educacao")] == [207, 15]
+    assert c.linhas_do_modelo("LINHAS: nenhuma", LINHAS, "educacao") == []
+    assert c.linhas_do_modelo("não sei", LINHAS, "educacao") is None
+
+
+def test_a_dotacao_da_compra_antiga_vem_na_frente():
+    antigas = c.com_peso("café", [_antiga()], date(2026, 12, 27))
+    dotacoes, origem = c.sugerir_dotacao("café", antigas, [])
+    assert dotacoes[0]["codigo"] == "1123.12.361.0004.2062.339030" and "208/2026" in origem
+
+
+def test_o_que_falta_confirmar_leva_o_aviso_no_documento():
+    entrega = {"endereco": "Rua Dois, 225", "partes": 1, "cada_dias": None, "prazo_dias": 10, "prazo_uteis": True}
+    pedido = c.no_formato([{"assunto": "entrega", "item_id": None, "valor": entrega, "origem": "x", "confirmado": False, "usuario_id": 1, "gravado_em": "2026-12-27"}], [])
+    assert c.para_o_documento(pedido)[0]["texto"].endswith("[FALTA: confirmar a entrega]")
+
+
+def test_o_orcamento_guardado_fecha_com_o_total_da_lei():
+    import json
+    linhas = json.loads(orcamento_da_prefeitura.ARQUIVO.read_text(encoding="utf-8"))["anos"]["2026"]
+    assert (len(linhas), sum(l[-1] for l in linhas)) == (1305, 4257571297)
+
+
+def test_o_formulario_vira_o_que_o_banco_confere():
+    lido = tela_do_complemento.do_formulario({"endereco": "Rua Dois, 225", "partes": "4", "cada_dias": "30", "prazo_dias": "10", "v7": "tamanho", "v7n0": "P", "v7q0": "10", "v7n1": "M",
+                                              "v7q1": "", "plano": "outra", "plano_outra": "207", "dotacao": "registro"})
+    assert lido["variacoes"] == [{"item_id": 7, "nome": "tamanho", "partes": [{"nome": "P", "quantidade": "10"}]}]
+    assert lido["plano"] == {"numero": "207"} and lido["dotacao"] == {"registro_de_precos": True} and lido["entrega"]["prazo_uteis"] is False
