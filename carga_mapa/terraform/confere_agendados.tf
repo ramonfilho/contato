@@ -64,6 +64,13 @@ data "aws_iam_policy_document" "confere_agendados" {
     resources = ["arn:aws:airflow-serverless:${var.regiao}:${local.conta}:workflow/${var.prefixo}-*"]
   }
 
+  # Sem decifrar: esta função não tem permissão na chave do cofre, e só o dia da troca interessa.
+  statement {
+    sid       = "LeODiaDaTrocaDaChaveDoModelo"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${local.chave_do_redator}"]
+  }
+
   statement {
     sid       = "MandaOEmail"
     actions   = ["sns:Publish"]
@@ -104,6 +111,8 @@ resource "aws_lambda_function" "confere_agendados" {
     variables = {
       CONTATO_INSTANCIA        = "compras"
       CONTATO_TOPICO_DO_ALERTA = aws_sns_topic.alerta.arn
+      # o nome do parâmetro da chave da Anthropic, nunca o valor: a função só lê o dia em que ele foi trocado (contato/gasto_da_chave.py)
+      CONTATO_PARAMETRO_DA_CHAVE_DO_MODELO = local.chave_do_redator
     }
   }
 

@@ -107,7 +107,9 @@ MAX_TOKENS_COM_PARECIDA = 600    # as cinco linhas têm uns 190 tokens, e 1 em 1
 PRECOS = Path(__file__).resolve().parent / "precos_modelo.json"
 NUMERO = re.compile(r"\b(\d{1,2})\b")
 
-_chave: dict[str, str] = {}     # a chave lida uma vez por container, só na memória, nunca em saída
+_chave: dict[str, str] = {}     # a chave que esta cópia da função leu, só na memória, nunca em saída
+_lida_em: dict[str, float] = {}
+VALE_POR_S, QUEM_AQUECE_RELE_S = 600, 200       # trocar o valor no cofre basta: em 10 minutos toda cópia já usa o novo, e quem relê é o toque, e não a pessoa
 
 
 class ErroDoJuiz(RuntimeError):
@@ -236,7 +238,7 @@ def _abrir(requisicao: urllib.request.Request, timeout: float) -> io.BytesIO:
 def aquecer(parametro: str) -> None:
     """Lê a chave e abre as conexões das VOTOS perguntas antes de elas saírem."""
     from contato import nuvem
-    chave_do_parametro(parametro)
+    chave_do_parametro(parametro, vale_por_s=QUEM_AQUECE_RELE_S)
     nuvem.abrir_antes(HOST, VOTOS)
 
 
@@ -259,19 +261,23 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
     if not isinstance(dado, dict):
         raise ErroDoJuiz("a resposta nao e um objeto JSON")
+    from carga_mapa import rodada  # só aqui: a partida da tela não paga a importação
+    rodada.anotar_gasto_da_chave(custo_em_dolar(dado.get("usage") or {}), "escolha das compras")
     return dado
 
 
-def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None) -> str:
-    """A chave da Anthropic, lida do SSM uma vez por container e guardada só na memória."""
-    if nome not in _chave:
+def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None, vale_por_s: float = VALE_POR_S) -> str:
+    """A chave da Anthropic, lida do SSM e guardada só na memória, por até `vale_por_s`. Se a releitura falha, vale a que já estava."""
+    if nome not in _chave or time.monotonic() - _lida_em.setdefault(nome, time.monotonic()) > vale_por_s:
         if ler is None:
             from contato import nuvem  # só aqui: o teste passa um leitor falso
             ler = nuvem.ler_parametro
         try:
             _chave[nome] = ler(nome, decifrar=True)
         except Exception as erro:  # noqa: BLE001 - a mensagem do leitor já vem sem o valor
-            raise ErroDoJuiz(f"chave nao lida: {para_o_log(erro)[:200]}") from None
+            if nome not in _chave:
+                raise ErroDoJuiz(f"chave nao lida: {para_o_log(erro)[:200]}") from None
+        _lida_em[nome] = time.monotonic()
     return _chave[nome]
 
 

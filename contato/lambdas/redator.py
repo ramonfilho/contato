@@ -22,17 +22,20 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 import anthropic
 import httpx2
 
-from contato import chamadas_de_ia, db, modelo, nuvem, redator
+from carga_mapa import rodada
+from contato import chamadas_de_ia, db, gasto_da_chave, modelo, nuvem, redator
 from contato import registro as registro_runs
 from contato.porta_do_cpf import para_o_log
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
 FUNCAO_DE_FORA, LIGADO = "CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA", "CONTATO_REDATOR_LIGADO"
+TOPICO_DO_ALERTA = "CONTATO_TOPICO_DO_ALERTA"                # o aviso de que o crédito da chave está acabando (contato/gasto_da_chave.py)
 VALIDADE_DA_VEZ_S, RENOVA_A_CADA_S, ESPIA_A_CADA_S = 90, 25, 10
 TEMPO_DA_CHAMADA_S = 300        # a chamada mais longa medida no ensaio levou perto de 60 s
 SILENCIO_S = 60                 # sem nenhum pedaço por esse tempo, a conexão morreu: o serviço manda sinal enquanto pensa
@@ -141,6 +144,7 @@ class EscritorDaChavePaga:
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
         campos = {"tarefa": tarefa, "modelo": redator.MODELO, "uso": modelo.tokens(uso), "custo": modelo.custo_usd(redator.MODELO, uso), "lote": False, "itens": 0 if erro else 1,
                   "inicio": inicio, "novo_run_id": registro_runs.novo_run_id(), **({"estado": "falhou", "erro": erro[:300]} if erro else {})}
+        rodada.anotar_gasto_da_chave(campos["custo"], "redator")
         try:
             self.registro.gravar(**campos)
         except Exception as falha:                   # o texto pago não se perde porque a linha do custo não entrou: ela fica no registro da função
@@ -323,6 +327,18 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
         banco.op("ping")
         _cliente()
         return {"ok": True, "op": op, "situacao": "pronto"}
+    try:
+        return {"ok": True, "op": op, **_rodada(evento, contexto, banco)}
+    finally:
+        if os.environ.get(TOPICO_DO_ALERTA):
+            try:
+                anotar(gasto_da_chave=gasto_da_chave.conferir(lambda servico, tentativas=1: nuvem.cliente(servico), os.environ[TOPICO_DO_ALERTA], os.environ[PARAMETRO_DA_CHAVE],
+                                                              datetime.now(timezone.utc)))
+            except Exception as erro:               # a conferência de todo dia soma de novo, e o documento já está no banco
+                anotar(gasto_sem_conferir=type(erro).__name__)
+
+
+def _rodada(evento: dict, contexto: Any, banco: Banco) -> dict[str, Any]:
     comecou, total = time.monotonic(), (contexto.get_remaining_time_in_millis() / 1000 if contexto is not None else 900.0)
-    return {"ok": True, "op": op, **escrever(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou),
-                                             chamar_a_seguinte=lambda e: nuvem.disparar(os.environ["AWS_LAMBDA_FUNCTION_NAME"], e))}
+    return escrever(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou),
+                    chamar_a_seguinte=lambda e: nuvem.disparar(os.environ["AWS_LAMBDA_FUNCTION_NAME"], e))

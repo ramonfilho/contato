@@ -217,3 +217,15 @@ def registrada(programa: str | Callable[[object], str | None], contar: Callable[
 def soma(resultado: Mapping, *campos: str) -> int:
     """A soma dos campos inteiros de um resultado. O campo que não veio conta zero."""
     return sum(int(resultado.get(campo) or 0) for campo in campos)
+
+
+ESPACO_DO_GASTO, GASTO, AVISO, CHAVE_DO_GASTO = "carga-mapa", "GastoNaChaveUSD", "AvisoDoGastoNaChaveUSD", "anthropic"
+
+
+def anotar_gasto_da_chave(usd: float, quem: str, metrica: str = GASTO) -> None:
+    """Uma linha no registro da função a cada chamada paga na chave da Anthropic, que a própria AWS transforma em métrica (Embedded Metric Format). Quem soma e avisa é
+    contato/gasto_da_chave.py. Fora da nuvem não escreve nada. Está aqui porque este arquivo entra em todos os pacotes e na imagem dos leitores."""
+    if usd > 0 and os.environ.get("AWS_EXECUTION_ENV"):
+        print(json.dumps({"_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{"Namespace": ESPACO_DO_GASTO, "Dimensions": [["chave"]],
+                                                                                                "Metrics": [{"Name": metrica, "Unit": "None"}]}]},
+                          "chave": CHAVE_DO_GASTO, metrica: usd, "quem": quem}), flush=True)

@@ -722,7 +722,7 @@ def test_a_permissao_e_so_de_leitura_e_de_envio_ao_topico_do_alerta():
     politica = re.search(r'data "aws_iam_policy_document" "confere_agendados" \{(.+?)\n\}', TF, re.DOTALL).group(1)
     acoes = set(re.findall(r'"([a-z-]+:[A-Za-z]+)"', politica))
     assert acoes == {"logs:CreateLogStream", "logs:PutLogEvents", "lambda:InvokeFunction", "cloudwatch:GetMetricData", "scheduler:ListSchedules",
-                     "airflow-serverless:ListWorkflows", "airflow-serverless:ListWorkflowRuns", "sns:Publish"}
+                     "airflow-serverless:ListWorkflows", "airflow-serverless:ListWorkflowRuns", "sns:Publish", "ssm:GetParameter"}          # o dia da troca da chave, sem decifrar
     invoca = politica[politica.index('"lambda:InvokeFunction"'):]
     assert "resources = [local.arn_da_funcao_banco]" in invoca[:120] and "resources = [aws_sns_topic.alerta.arn]" in politica
 
