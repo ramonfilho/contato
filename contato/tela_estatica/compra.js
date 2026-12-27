@@ -39,7 +39,7 @@
   });
 
   // ---- voltar: a página de onde a pessoa veio abre na mesma altura. O pacote de interface guarda um lugar por endereço, e só vale o da mesma compra e do mesmo documento
-  todos('a[data-volta]').forEach(function (a) {
+  todos('a[data-de-volta]').forEach(function (a) {
     var lugar;
     try { lugar = (JSON.parse(sessionStorage.getItem('ui:lugares')) || {})[a.pathname]; } catch (erro) { return; }
     if (!lugar || !lugar.url) return;

@@ -123,7 +123,7 @@ def voltar(base: str, compra: dict, de: str) -> tuple[str, str]:
 
 def botao_de_voltar(base: str, compra: dict, de: str) -> str:
     texto, destino = voltar(base, compra, de)
-    return f'<a class="br-button" href="{destino}" data-volta>{icone("back")}<span>{_e(texto)}</span></a>'
+    return f'<a class="br-button" href="{destino}" data-de-volta>{icone("back")}<span>{_e(texto)}</span></a>'
 
 
 def nome_do_setor(compra: dict, vez: str | None) -> str:

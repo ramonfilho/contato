@@ -91,11 +91,11 @@ class Pessoa:
 
     def volta_para(self, texto, endereco):
         """O Voltar leva à página de onde a pessoa veio."""
-        self.pg.locator("a[data-volta]").first.wait_for(state="attached")
-        dito = self.pg.locator("a[data-volta]").first.inner_text().strip()
+        self.pg.locator("a[data-de-volta]").first.wait_for(state="attached")
+        dito = self.pg.locator("a[data-de-volta]").first.inner_text().strip()
         if dito != texto:
             self.defeitos.append(f"{self.quem}: o botão diz {dito} em vez de {texto}")
-        self.pg.locator("#fim a[data-volta], .rodape-da-escolha a[data-volta]").first.click()
+        self.pg.locator("#fim a[data-de-volta], .rodape-da-escolha a[data-de-volta]").first.click()
         self.pg.wait_for_url(re.compile(endereco))
         return self
 

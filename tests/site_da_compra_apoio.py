@@ -52,7 +52,7 @@ class Site:
                 except tela.FonteIndisponivel as erro:
                     r = {"statusCode": 503, "headers": {"content-type": "text/plain"}, "body": str(erro)}
                 if r["statusCode"] >= 400:
-                    dono.recusados.append((metodo, self.path, r["statusCode"]))
+                    dono.recusados.append((metodo, self.path, r["statusCode"], self.headers.get("referer", ""), self.headers.get("sec-fetch-dest", ""), self.headers.get("accept", "")[:30]))
                 dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
                 self.send_response(r["statusCode"])
                 for nome, valor in r["headers"].items():
