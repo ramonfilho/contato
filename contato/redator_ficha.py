@@ -39,7 +39,8 @@ PEDIDO = """Monte a ficha técnica desta compra, que as partes do estudo e do te
 "alternativas": ["a alternativa e por que perde ou ganha"],
 "garantia": {"medida": "12 meses", "origem": "compra anterior, praxe ou usual"},
 "amostra": {"exige": false, "motivo": "uma frase", "teste": "o que se mede e o resultado que aprova"},
-"requisitos": [{"exigencia": "validade na entrega", "medida": "no mínimo 12 meses", "confere": "data impressa na embalagem", "origem": "compra anterior"}]}
+"requisitos": [{"exigencia": "validade na entrega", "medida": "no mínimo 12 meses", "confere": "data impressa na embalagem", "origem": "compra anterior"}],
+"alertas": ["uma frase por coisa que nos fatos está errada, é de outra secretaria ou de outro objeto, ou falta para a empresa cotar"]}
 
 Os requisitos, de 6 a 14, são o que a empresa precisa saber para cotar e o fiscal para recusar:
 - Toda medida é um número com unidade, uma norma com o número dela ou uma prova com o resultado que aprova. Palavra vaga não é medida (com folga, recente, reduzido, adequado, de qualidade).
