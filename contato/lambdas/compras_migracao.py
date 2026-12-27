@@ -48,6 +48,10 @@ PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado p
 # Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Um teto maior também não atende
 # mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
 TETO_DE_CONEXOES = 10
+# As funções do dono que o usuário restrito pode rodar. Ele não tem permissão de apagar em tabela nenhuma, e cada função confere sozinha o que pode sair:
+# a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e os dados de um teste que acabou sem contrato.
+FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "apagar_conta(INTEGER, TEXT)",
+                   "o_que_sai_do_teste(INTEGER)", "apagar_dados_do_teste(INTEGER, TEXT)")
 
 
 def _url_do_dono(instancia: str) -> str:
@@ -92,10 +96,9 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
                 .format(schema, nome))
     con.execute(sql.SQL("ALTER DEFAULT PRIVILEGES IN SCHEMA {} GRANT USAGE, SELECT ON SEQUENCES TO {}")
                 .format(schema, nome))
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_dado_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste() TO {}").format(nome))  # migração 0037: só apaga o que traz o marcador de teste
-    if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_decisao_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_decisao_de_teste() TO {}").format(nome))  # migração 0047: só a decisão com chave TESTE-
+    for funcao in FUNCOES_DO_DONO:
+        if con.execute("SELECT to_regprocedure(quote_ident(current_schema()) || '.' || %s) IS NOT NULL AS existe", (funcao,)).fetchone()["existe"]:
+            con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION {} TO {}").format(sql.SQL(funcao), nome))
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()
     if leitura:  # o papel nasce na migracao 0004, e o usuario restrito troca para ele em cada leitura em nome de um usuario
         con.execute(sql.SQL("GRANT {} TO {}").format(sql.Identifier(PAPEL_DE_LEITURA), nome))

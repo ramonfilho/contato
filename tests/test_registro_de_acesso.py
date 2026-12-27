@@ -1,0 +1,171 @@
+"""O registro de acesso (migração 0060): cada pedido deixa uma linha com nome fixo, sem senha e sem texto digitado, e só quem administra os acessos lê."""
+import datetime as dt
+import json
+import time
+import uuid
+from urllib.parse import urlencode
+
+import psycopg
+import pytest
+
+from contato import acesso_do_piloto as acesso
+from contato import db, nuvem
+from contato import registro_de_acesso as registro
+from contato import tela_do_piloto as tela
+from contato.lambdas import compras_banco
+
+CHAVE, SEGREDO, BASE = "chave-de-teste-longa", "s" * 40, "/prefeituras/compras"
+PESSOAS = {"central": ("central", None, False), "ana": ("secretaria", "saude", True), "comum": ("secretaria", "saude", False), "educacao": ("secretaria", "educacao", False)}
+ENDERECO = "203.0.113.7"
+
+
+@pytest.fixture
+def con(banco_url):
+    conexao = db.conectar("compras", banco_url, pasta_migracoes=compras_banco.PASTA)
+    acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
+    for nome, (papel, secretaria, poder) in PESSOAS.items():
+        n = acesso.criar_usuario(conexao, prefeitura=acesso.carregar_cadastro()["prefeitura"]["slug"], email=f"{nome}@teste.invalid", nome=nome, papel=papel, senha_clara=CHAVE, secretaria=secretaria)
+        conexao.execute("UPDATE usuario SET cria_acessos = %s WHERE id = %s", (poder, n))
+    yield conexao
+    conexao.close()
+
+
+def _id(con, nome):
+    return con.execute("SELECT id FROM usuario WHERE email = %s", (f"{nome}@teste.invalid",)).fetchone()["id"]
+
+
+def _pede(con, rota, quem=None, metodo="GET", campos=None, consulta="", endereco=ENDERECO, fonte=None):
+    evento = {"requestContext": {"http": {"method": metodo}}, "rawPath": BASE + rota, "rawQueryString": consulta, "headers": {"x-visitante-bring": endereco, "sec-fetch-site": "same-origin"}}
+    if quem is not None:
+        sessao = tela.abrir_sessao(SEGREDO, _id(con, quem))
+        evento["cookies"] = [f"{tela.COOKIE}={sessao}"]
+        if campos is not None:
+            campos = {"token": tela.token_do_formulario(SEGREDO, sessao), **campos}
+    if campos is not None:
+        evento["body"] = urlencode(campos)
+    return tela.tratar(evento, fonte or tela.fonte_direta(con), SEGREDO, BASE)
+
+
+def _linhas(con):
+    return [dict(l) for l in con.execute("SELECT o_que, pagina, detalhe, usuario_id, prefeitura_id, secretaria_id, host(endereco) AS endereco, processo_id, resposta FROM registro_de_acesso ORDER BY id").fetchall()]
+
+
+def test_entrar_abrir_mudar_e_sair_deixam_uma_linha_cada_com_quem_quando_e_de_onde(con):
+    assert _pede(con, "/entrar", metodo="POST", campos={"email": "central@teste.invalid", "senha": CHAVE})["statusCode"] == 303
+    assert "registro" not in _pede(con, "/compras", "central")
+    r = _pede(con, "/usuarios", "central", "POST", {"acao": "mudar", "muda": "bloquear", "alvo": str(_id(con, "educacao"))})
+    assert r["statusCode"] == 303 and "registro" not in r
+    _pede(con, "/sair", "central", "POST", {})
+    linhas = _linhas(con)
+    assert [(l["o_que"], l["pagina"]) for l in linhas] == [("entrou", "entrada"), ("abriu", "compras"), ("mudou", "usuarios"), ("saiu", "saida")]
+    assert linhas[2]["detalhe"] == f"bloquear-{_id(con, 'educacao')}"
+    assert {(l["usuario_id"], l["endereco"], l["prefeitura_id"]) for l in linhas} == {(_id(con, "central"), ENDERECO, 1)}
+    assert abs(con.execute("SELECT extract(epoch FROM now() - max(quando)) AS s FROM registro_de_acesso").fetchone()["s"]) < 60
+
+
+def test_a_senha_errada_aparece_na_conta_certa_e_nada_do_que_foi_digitado_fica_no_banco(con):
+    for _ in range(6):
+        _pede(con, "/entrar", metodo="POST", campos={"email": "comum@teste.invalid", "senha": "uma-senha-secreta"})
+    _pede(con, "/entrar", metodo="POST", campos={"email": "ninguem@fora.invalid", "senha": "outra-senha-secreta"})
+    linhas = _linhas(con)
+    assert {l["o_que"] for l in linhas} == {"nao-entrou"} and [l["detalhe"] for l in linhas].count("senha-errada-cinco-vezes") >= 1
+    assert linhas[0]["usuario_id"] == _id(con, "comum") and linhas[-1]["usuario_id"] is None and linhas[-1]["prefeitura_id"] == 1
+    tudo = json.dumps([dict(l) for l in con.execute("SELECT to_jsonb(r) AS r FROM registro_de_acesso r").fetchall()])
+    assert "-secreta" not in tudo and "ninguem" not in tudo and "invalid" not in tudo
+
+
+def test_o_que_a_pessoa_digita_no_endereco_nao_entra_e_a_compra_que_ela_nao_ve_fica_como_recusada(con):
+    _pede(con, "/maria-da-silva", "comum")
+    _pede(con, "/busca", "comum", consulta="q=remedio+para+joao")
+    _pede(con, "/compra", "comum", consulta="processo=999")
+    linhas = _linhas(con)
+    assert [(l["o_que"], l["pagina"], l["processo_id"]) for l in linhas] == [("recusado", "outra", None), ("abriu", "busca", None), ("recusado", "compra", 999)]
+
+
+@pytest.mark.parametrize("campo, valor", [("pagina", "Maria da Silva"), ("detalhe", "texto digitado"), ("o_que", "espiou")])
+def test_o_proprio_banco_recusa_texto_digitado(con, campo, valor):
+    linha = {"pagina": "compras", "detalhe": "edital", "o_que": "abriu", campo: valor}
+    with pytest.raises(psycopg.errors.CheckViolation):
+        con.execute("INSERT INTO registro_de_acesso (pedido, quando, o_que, pagina, detalhe, resposta) VALUES (gen_random_uuid(), now(), %(o_que)s, %(pagina)s, %(detalhe)s, 200)", linha)
+
+
+def test_quem_nao_entrou_e_o_pedaco_da_pagina_nao_deixam_linha(con):
+    _pede(con, "/compras")
+    _pede(con, "/entrar")
+    _pede(con, "/static/tela.css", "comum")
+    assert _linhas(con) == []
+    base = {"metodo": "GET", "rota": "/documento", "campos": {}, "dito": None, "usuario_id": 1, "endereco": "", "quando": time.time()}
+    assert registro.do_pedido(**base, consulta={"pedaco": "1"}, resposta={"statusCode": 200, "headers": {}}) is None
+    assert registro.do_pedido(**base, consulta={}, resposta={"statusCode": 200, "headers": {"content-type": "application/json; charset=utf-8"}}) is None
+
+
+@pytest.mark.parametrize("campos, resposta, esperado", [
+    ({"acao": "aprovou", "tipo": "edital", "processo": "7"}, {"statusCode": 303, "headers": {}}, ("aprovou", "edital", 7)),
+    ({"acao": "devolveu", "etapa": "estudo-tecnico", "processo": "7"}, {"statusCode": 303, "headers": {}}, ("devolveu", "estudo-tecnico", 7)),
+    ({"acao": "aprovou", "etapa": "Maria", "processo": "x"}, {"statusCode": 400, "headers": {}}, ("recusado", None, None)),
+    ({"acao": "anotar"}, {"statusCode": 303, "headers": {"location": "/compras-parecidas?processo=12"}}, ("mudou", None, 12)),
+    ({}, {"statusCode": 200, "headers": {"content-disposition": "attachment; filename=x.csv"}}, ("baixou", None, None)),
+    ({}, {"statusCode": 503, "headers": {}}, ("falhou", None, None))])
+def test_o_que_aconteceu_sai_da_resposta(campos, resposta, esperado):
+    linha = registro.do_pedido(metodo="POST", rota="/documento", consulta={}, campos=campos, resposta=resposta, dito=None, usuario_id=3, endereco="nada", quando=1.0)
+    assert (linha["o_que"], linha.get("detalhe"), linha.get("processo_id")) == esperado and "endereco" not in linha
+
+
+def _grava(con, **mais):
+    return compras_banco.executar(con, "registro_de_acesso.gravar", {"pedido": str(uuid.uuid4()), "quando": time.time(), "o_que": "abriu", "pagina": "compras", "resposta": 200, **mais})
+
+
+def test_a_mesma_linha_mandada_duas_vezes_entra_uma_vez_e_a_hora_longe_e_recusada(con):
+    pedido = str(uuid.uuid4())
+    assert [_grava(con, pedido=pedido, usuario_id=_id(con, "comum"))["gravou"] for _ in range(2)] == [True, False]
+    for errado in ({"quando": time.time() + 3600}, {"pagina": "Maria"}, {"senha": "x"}):
+        with pytest.raises(compras_banco.EventoInvalido):
+            _grava(con, **errado)
+
+
+def _le(con, quem, **filtros):
+    return compras_banco.executar(con, "registro_de_acesso.ler", {"usuario_id": _id(con, quem), **filtros})
+
+
+def test_o_central_ve_a_prefeitura_quem_cria_acessos_ve_a_secretaria_e_o_comum_nao_ve_nada(con):
+    for nome in PESSOAS:
+        _grava(con, usuario_id=_id(con, nome), endereco=ENDERECO)
+    con.execute("INSERT INTO prefeitura (slug, nome) VALUES ('outra', 'Outra')")
+    con.execute("INSERT INTO registro_de_acesso (pedido, quando, prefeitura_id, o_que, pagina, resposta) SELECT gen_random_uuid(), now(), id, 'abriu', 'compras', 200 FROM prefeitura WHERE slug = 'outra'")
+    assert {l["nome"] for l in _le(con, "central")["linhas"]} == set(PESSOAS)
+    assert {l["nome"] for l in _le(con, "ana")["linhas"]} == {"ana", "comum"}
+    assert _le(con, "comum") == {"leu": False, "motivo": "negado"}
+    with acesso.visao_do_usuario(con, _id(con, "comum")) as v:
+        assert v.execute("SELECT count(*) AS n FROM registro_de_acesso").fetchone()["n"] == 0
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        with acesso.acao_do_usuario(con, _id(con, "central")) as a:
+            a.execute("DELETE FROM registro_de_acesso")
+
+
+def test_os_filtros_a_pagina_de_50_e_a_limpeza_dos_6_meses(con):
+    for _ in range(60):
+        _grava(con, usuario_id=_id(con, "comum"))
+    _grava(con, usuario_id=_id(con, "educacao"), o_que="baixou", pagina="plano-anual")
+    r = _le(con, "central")
+    assert (r["total"], r["paginas"], len(r["linhas"])) == (61, 2, 50) and len(_le(con, "central", pagina=2)["linhas"]) == 11
+    assert [l["nome"] for l in _le(con, "central", o_que="baixou")["linhas"]] == ["educacao"]
+    assert _le(con, "central", pessoa=_id(con, "educacao"))["total"] == 1 and len(_le(con, "central", tudo=True)["linhas"]) == 61
+    hoje = dt.datetime.now(tela.FUSO_DO_BRASIL).date()
+    assert _le(con, "central", de=hoje.isoformat(), ate=hoje.isoformat())["total"] == 61
+    assert _le(con, "central", ate=(hoje - dt.timedelta(days=1)).isoformat())["total"] == 0 and _le(con, "central", compra="DFD")["total"] == 0
+    con.execute("UPDATE registro_de_acesso SET quando = now() - interval '6 months 1 day' WHERE o_que = 'baixou'")
+    assert registro.limpar(con) == 1 and _le(con, "central")["total"] == 60
+
+
+def test_a_falha_ao_gravar_nao_derruba_a_pagina_e_sobe_na_funcao_do_banco(con, monkeypatch, capsys):
+    direta = tela.fonte_direta(con)
+
+    def cai(op, argumentos):
+        raise nuvem.NuvemErro("fora do ar")
+    fonte = tela.Fonte(direta._chamar, disparar=cai)
+    assert _pede(con, "/compras", "comum", fonte=fonte)["statusCode"] == 200 and "registro de acesso" in capsys.readouterr().err
+    monkeypatch.setattr(compras_banco, "instancia_do_ambiente", lambda: compras_banco.INSTANCIA)
+    monkeypatch.setattr(compras_banco, "_abrir", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("banco fora")))
+    with pytest.raises(RuntimeError):
+        compras_banco.handler({"op": "registro_de_acesso.gravar", "pedido": "x"})
+    assert compras_banco.handler({"op": "ping"})["ok"] is False

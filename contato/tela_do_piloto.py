@@ -73,7 +73,7 @@ from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das fu
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
-from contato import toque
+from contato import registro_de_acesso, toque
 from contato.porta_do_cpf import para_o_log
 
 def __getattr__(nome: str) -> Any:
@@ -269,6 +269,15 @@ class Fonte:
                 self._disparar("respostas_guardadas.guardar", {"respostas": respostas})
             except (FonteIndisponivel, nuvem.NuvemErro) as erro:
                 print(para_o_log(f"[tela-do-piloto] guardar as respostas: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+
+    def registrar(self, linha: dict) -> None:
+        """Manda gravar uma linha do registro de acesso, sem a página esperar. A falha não derruba a página de ninguém: ela aparece no log, e a nuvem repete sozinha
+        a gravação que recebeu e falhou."""
+        if self._disparar is not None:
+            try:
+                self._disparar("registro_de_acesso.gravar", linha)
+            except (FonteIndisponivel, nuvem.NuvemErro) as erro:
+                print(para_o_log(f"[tela-do-piloto] registro de acesso: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
@@ -618,19 +627,48 @@ ACESSO_BLOQUEADO = "O seu acesso está bloqueado. Fale com quem cuida dos acesso
 
 def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, agora: float | None = None, plano: Any = None,
            buscar_cotacao: Any = None) -> dict:
+    """Por aqui passa todo pedido, e cada um deixa uma linha no registro de acesso (contato/registro_de_acesso.py), já com a resposta pronta. O módulo da página que quer
+    dizer melhor o que houve põe na resposta a chave "registro", com o_que e detalhe em nome fixo, e ela sai daqui antes de a resposta voltar."""
+    comecou = time.time() if agora is None else agora
     try:
-        return _tratar(evento, fonte, segredo, base, agora, plano, buscar_cotacao)
+        resposta = _tratar(evento, fonte, segredo, base, agora, plano, buscar_cotacao)
     except SemAcesso as erro:
         print(para_o_log(f"[tela-do-piloto] sessao fechada: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
-        return _redireciona(base, "/entrar", [_cookie("", base, 0)])
+        resposta = {**_redireciona(base, "/entrar", [_cookie("", base, 0)]), "registro": {"o_que": "recusado", "detalhe": "acesso-fechado"}}
+    except FonteIndisponivel:
+        _registrar(evento, fonte, segredo, base, agora, comecou, _resposta(503, ""))      # o pedido pode ter chegado ao banco antes de a resposta se perder
+        raise
+    _registrar(evento, fonte, segredo, base, agora, comecou, resposta)
+    resposta.pop("registro", None)
+    return resposta
+
+
+SEM_REGISTRO = ("/static/", "/no-ar", "/renovar")       # as peças da página, a espera do sistema voltar e a sessão que se renova sozinha
+
+
+def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | None, comecou: float, resposta: dict) -> None:
+    metodo, rota = _metodo_e_rota(evento, base)
+    if rota.startswith(SEM_REGISTRO):
+        return
+    quem = usuario_da_sessao(segredo, _cookie_do_pedido(evento), agora)
+    if rota == "/entrar":       # quem entrou é a sessão que acabou de abrir, e nunca a que já estava no navegador
+        abertas = [c.partition("=")[2].partition(";")[0] for c in resposta.get("cookies", []) if c.startswith(COOKIE + "=")]
+        quem = usuario_da_sessao(segredo, abertas[0], agora) if abertas else None
+    campos = _formulario(evento, TAMANHO_DO_MAIOR_ENVIO) if metodo == "POST" else {}
+    linha = registro_de_acesso.do_pedido(metodo=metodo, rota=rota, consulta=_consulta(evento), campos=campos, resposta=resposta, dito=resposta.get("registro"),
+                                         usuario_id=quem, endereco=_cabecalho(evento, registro_de_acesso.CABECALHO_DO_VISITANTE), quando=comecou)
+    if linha is not None:
+        fonte.registrar(linha)
+
+
+def _metodo_e_rota(evento: dict, base: str) -> tuple[str, str]:
+    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
+    return metodo, "/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/")
 
 
 def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | None, plano: Any, buscar_cotacao: Any) -> dict:
     plano = plano or _Plano()
-    metodo = (evento.get("requestContext", {}).get("http", {}).get("method") or evento.get("httpMethod") or "GET").upper()
-    caminho_pedido = str(evento.get("rawPath") or "/")
-    caminho_pedido = caminho_pedido.removeprefix(base)
-    rota = "/" + caminho_pedido.strip("/")
+    metodo, rota = _metodo_e_rota(evento, base)
     sessao = _cookie_do_pedido(evento)
     usuario_id = usuario_da_sessao(segredo, sessao, agora)
 
@@ -652,9 +690,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         if retorno.get("entrou") is True:
             volta = _pagina_de_volta(campos.get("volta", ""), base)
             return _redireciona(base, volta.removeprefix(base) or "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], agora), base, VALIDADE_SEGUNDOS)])
-        codigo, aviso = {"bloqueada": (429, "Acesso bloqueado por 15 minutos."), "acesso_bloqueado": (403, ACESSO_BLOQUEADO)}.get(
-            retorno.get("motivo"), (401, "E-mail ou senha incorretos."))
-        return _resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base)))
+        codigo, aviso, porque = {"bloqueada": (429, "Acesso bloqueado por 15 minutos.", "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
+            retorno.get("motivo"), (401, "E-mail ou senha incorretos.", "senha-ou-email-errado"))
+        return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base))),
+                "registro": {"detalhe": porque}}
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
     if rota == "/esqueci-a-senha" and metodo == "GET":
@@ -843,7 +882,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
             return pagina(400 if retorno.get("motivo") == "invalido" else 403,
                           erro="Dado fora da regra: " + str(retorno.get("texto")) + "." if retorno.get("texto") else usuarios_na_tela.FORA_DO_ALCANCE)
         fonte.esquecer_cascata(int(alvo))
-        return _redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}")
+        return {**_redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}"), "registro": {"detalhe": f"{muda}-{int(alvo)}"}}
     valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria")}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
@@ -860,7 +899,8 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                **({"cria_acessos": True} if com_o_poder else {})})
     if retorno.get("criado") is True:
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
-        return _redireciona(base, f"/usuarios?feito=criado&quem={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}")
+        novo = _inteiro(str(retorno.get("id") or ""), 0, 0, 10 ** 9)
+        return {**_redireciona(base, f"/usuarios?feito=criado&quem={novo}"), "registro": {"detalhe": f"criado-{novo}"}}
     if retorno.get("motivo") == "negado":
         return nao_ha()
     if retorno.get("motivo") == "email_repetido":
@@ -991,6 +1031,9 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 # rota: (o módulo, o tamanho máximo do envio)
 PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
+
+
+TAMANHO_DO_MAIOR_ENVIO = max(TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS, *(tamanho for _, tamanho in PAGINAS_DA_COMPRA.values()))
 
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:

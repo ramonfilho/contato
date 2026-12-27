@@ -242,6 +242,11 @@ def _quem_cuida(quem: Usuario | None) -> Usuario:
     return quem
 
 
+def quem_cuida(con: db.Conexao, quem_id: int) -> Usuario:
+    """Quem pede, se cuida dos usuários. O registro de acesso usa a mesma regra."""
+    return _quem_cuida(usuario_por_id(con, quem_id))
+
+
 def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
     """Os usuários de quem cuida deles (nome, e-mail, perfil, secretaria, se cria acessos e se está bloqueado, nunca a senha), em ordem de nome: os da prefeitura
     para o central e os da própria secretaria para quem tem o poder. `muda` diz se quem pede pode mudar aquele usuário. O usuário comum leva AcessoNegado, e o

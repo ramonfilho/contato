@@ -8,10 +8,10 @@ from contato.lambdas import compras_banco
 from tests import migracoes_reservadas
 
 
-def test_a_sequencia_vai_de_1_a_57_sem_salto_nem_repeticao():
+def test_a_sequencia_vai_de_1_a_60_sem_salto_nem_repeticao():
     numeros = [int(arquivo.name[:4]) for arquivo in compras_banco.PASTA.glob("*.sql")] + migracoes_reservadas.faltam()  # a reservada entra com a PR dela
-    assert sorted(numeros) == list(range(1, 58))
-    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 58))
+    assert sorted(numeros) == list(range(1, 61))
+    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 61))
 
 
 def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
@@ -22,8 +22,8 @@ def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
     assert nomes[34] == "0034_palavras_do_objeto_guardadas_na_compra.sql"
 
 
-def test_banco_na_versao_31_so_recebe_da_0032_a_0057(novo_banco_url, tmp_path):
-    """O banco do ar está na 31 (a do modelo). A pasta de 1 a 31 leva um banco novo até lá, e a pasta de 1 a 57 aplica só da 0032 à 0057."""
+def test_banco_na_versao_31_so_recebe_da_0032_a_0060(novo_banco_url, tmp_path):
+    """O banco do ar está na 31 (a do modelo). A pasta de 1 a 31 leva um banco novo até lá, e a pasta de 1 a 60 aplica só da 0032 à 0060."""
     ate_31 = tmp_path / "ate_31"
     ate_31.mkdir()
     for arquivo in compras_banco.PASTA.glob("*.sql"):
@@ -33,7 +33,7 @@ def test_banco_na_versao_31_so_recebe_da_0032_a_0057(novo_banco_url, tmp_path):
     try:
         assert db.versao_atual(con) == 31
         aplicadas = db.migrar(con, compras_banco.PASTA)
-        assert aplicadas == [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57] and db.versao_atual(con) == 57
+        assert aplicadas == [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60] and db.versao_atual(con) == 60
         assert db.migrar(con, compras_banco.PASTA) == []
     finally:
         con.close()

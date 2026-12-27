@@ -240,6 +240,7 @@ from contato import (
     pagamentos_do_municipio,
     partes_no_banco,
     recusas_no_banco,
+    registro_de_acesso,
     respostas_guardadas,
     processo_da_compra,
     secretaria_do_plano,
@@ -274,6 +275,7 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -809,6 +811,28 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"recusado": str(erro)}
 
 
+def registro_de_acesso_ler(con: db.Conexao, argumentos: dict) -> dict:
+    """As linhas do registro que quem administra os acessos pode ver. Quem não administra recebe leu=False, e a tela responde como página que não existe."""
+    filtros = {"pessoa", "o_que", "de", "ate", "compra", "pagina", "tudo"}
+    if not {"usuario_id"} <= set(argumentos) <= {"usuario_id"} | filtros:
+        raise EventoInvalido(f"registro_de_acesso.ler recebe usuario_id e, se quiser, {sorted(filtros)}")
+    pedidos = {k: v for k, v in argumentos.items() if k in filtros and v not in (None, "")}
+    for campo in ("pessoa", "pagina"):
+        if campo in pedidos:
+            pedidos[campo] = _inteiro(pedidos, campo, 1)
+    for campo in ("de", "ate"):
+        if campo in pedidos:
+            pedidos[campo] = _dia(pedidos, campo)
+    if "compra" in pedidos and (not isinstance(pedidos["compra"], str) or len(pedidos["compra"]) > 80) or not isinstance(pedidos.get("tudo", False), bool):
+        raise EventoInvalido("registro_de_acesso.ler: a compra e um texto de ate 80 letras, e tudo e verdadeiro ou falso")
+    try:
+        return {"leu": True, **registro_de_acesso.ler(con, _inteiro(argumentos, "usuario_id", 1), **pedidos)}
+    except acesso_do_piloto.AcessoNegado:
+        return {"leu": False, "motivo": "negado"}
+    except registro_de_acesso.RegistroInvalido as erro:
+        raise EventoInvalido(str(erro)) from None
+
+
 def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
@@ -1035,6 +1059,13 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"nomeou": False, "motivo": "negado"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"nomeou": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "registro_de_acesso.gravar":
+        try:
+            return registro_de_acesso.gravar(con, argumentos)
+        except registro_de_acesso.RegistroInvalido as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "registro_de_acesso.ler":
+        return registro_de_acesso_ler(con, argumentos)
     if op == "acesso.mudar_usuario":
         mudancas = {"cria_acessos": "cria_acessos", "bloqueado": "bloqueado", "senha": "senha_clara"}
         if len(argumentos) != 3 or not {"usuario_id", "alvo_id"} <= set(argumentos) <= {"usuario_id", "alvo_id", *mudancas}:
@@ -1340,6 +1371,8 @@ def handler(evento: object, contexto: object = None) -> dict:
     except Exception as erro:  # noqa: BLE001 - toda falha volta como resposta, sem senha
         resposta = falha(op, erro)
         print(para_o_log(f"[compras-banco] {resposta['op']}: {resposta['erro']}"), file=sys.stderr, flush=True)
+        if op == "registro_de_acesso.gravar" and not isinstance(erro, EventoInvalido):
+            raise RuntimeError(resposta["erro"]) from None     # a tela não espera esta gravação. Só o erro que sobe faz a nuvem tentar de novo sozinha
         return resposta
     finally:
         _soltar()
