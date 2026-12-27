@@ -46,7 +46,15 @@ def abrir(usuario, secretaria="saude"):
     r = certo("pedido.abrir", usuario_id=usuario, secretaria=secretaria, itens=[
         {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
     assert r["aberto"] is True, r
+    com_precos(usuario, r["id"])
     return r["id"]
+
+
+def com_precos(usuario, compra):
+    """A pesquisa de preços só segue com o preço de cada item (contato/pesquisa_de_precos.py), e aqui três empresas respondem."""
+    for item in certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"]:
+        for empresa, valor in (("Empresa A", "100"), ("Empresa B", "110"), ("Empresa C", "120")):
+            certo("precos.anotar", usuario_id=usuario, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=empresa, valor=valor, dia=db.agora_iso()[:10])
 
 
 def escolher(usuario, compra):
