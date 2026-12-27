@@ -410,8 +410,8 @@ def test_a_virada_do_ano_nao_muda_a_cota_do_que_ja_esta_escrito(monkeypatch):
 
     def cota(**comecos):
         return na_nuvem._regras_de_hoje({"documentos": {tipo: {"comecou_em": f"{dia}T22:30:00-03:00"} for tipo, dia in comecos.items()}})["participacao"]["valor"]
-    assert cota(estudo_tecnico="2026-12-29") == cota(estudo_tecnico="2026-12-30") == "cota"                    # às 22:30 do dia 30 a nuvem já está no dia 31, e o edital sairia em 2027
-    assert cota(estudo_tecnico="2026-12-31") == cota(estudo_tecnico="2027-01-04") == "exclusivo"
+    assert cota(estudo_tecnico="2026-12-29") == "cota"                                                         # às 22:30 do dia 29 o relógio da nuvem já diz dia 30
+    assert cota(estudo_tecnico="2026-12-30") == cota(estudo_tecnico="2027-01-04") == "exclusivo"               # 31/12 não é dia útil em Contagem: quem começa no dia 30 publica em 04/01/2027
     assert cota(estudo_tecnico="2026-12-29", termo_de_referencia="2027-01-04") == "exclusivo"                  # o termo novo segue a data dele, e o estudo reaberto depois não volta a regra
     assert cota(estudo_tecnico="2026-12-29", edital="2027-01-04") == "cota"                                    # o edital confere o limite por conta própria
 
