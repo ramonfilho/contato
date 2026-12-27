@@ -105,6 +105,11 @@ class ModeloDeMentira:
         return anthropic.Anthropic(api_key=self.chave, base_url=f"http://127.0.0.1:{self.servidor.server_port}", max_retries=0, timeout=anthropic.Timeout(1.0, connect=1.0))
 
 
+def _com_a_conta(url, *conta):
+    """O mesmo banco e o mesmo esquema, com outra conta: o usuário e a senha de teste dele."""
+    return psycopg.conninfo.make_conninfo(**{**psycopg.conninfo.conninfo_to_dict(url), **dict(zip(("user", "password"), conta, strict=True))})
+
+
 class CopiasDaFuncaoDoBanco:
     """Como na nuvem: cada pedido que corre ao mesmo tempo ocupa uma cópia da função do banco, e cada cópia tem a própria conexão. Com uma conexão só, dois pedidos juntos
     entram na transação um do outro, o que na nuvem não acontece. Cada cópia entra com um usuário igual ao do ar, criado pela mesma função que cria o de lá
@@ -120,11 +125,11 @@ class CopiasDaFuncaoDoBanco:
         with self.trava:
             if self.dono is None:
                 self.url, admin = db.url_da_config(config.carregar(instancia)), psycopg.conninfo.conninfo_to_dict(url_admin_teste())
-                self.dono = (instancia, psycopg.conninfo.make_conninfo(self.url, user=admin.get("user") or getpass.getuser(), password=admin.get("password")))
+                self.dono = (instancia, _com_a_conta(self.url, admin.get("user") or getpass.getuser(), admin.get("password")))
                 with contextlib.closing(db.conectar_restrito(*self.dono)) as con:
                     compras_migracao.conceder(con, self.SENHA_DO_AR, self.papel)
             if not self.livres:
-                do_ar = psycopg.conninfo.make_conninfo(self.url, user=self.papel, password=self.SENHA_DO_AR)
+                do_ar = _com_a_conta(self.url, self.papel, self.SENHA_DO_AR)
                 self.todas.append(ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, do_ar)))
                 self.livres.append(self.todas[-1])
             self.fio.copia = self.livres.pop()
@@ -504,7 +509,7 @@ def test_na_terceira_chamada_sem_parte_nova_sai_um_aviso_so(monkeypatch):
 def test_o_banco_de_mentira_entra_com_o_usuario_do_ar_e_nao_com_o_dono(caso):
     """Se esta conexão voltar a ser a do dono, a falta de permissão só aparece no ar."""
     assert caso.rodar()["situacao"] == "pronto"
-    with contextlib.closing(db.conectar_restrito("compras", psycopg.conninfo.make_conninfo(caso.copias.url, user=caso.copias.papel, password=caso.copias.SENHA_DO_AR))) as con:
+    with contextlib.closing(db.conectar_restrito("compras", _com_a_conta(caso.copias.url, caso.copias.papel, caso.copias.SENHA_DO_AR))) as con:
         r = con.execute("SELECT session_user AS quem, (SELECT rolsuper FROM pg_roles WHERE rolname = session_user) AS manda_em_tudo, "
                         "(SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tableowner = session_user) AS e_dono_de").fetchone()
     assert (r["quem"], r["manda_em_tudo"], r["e_dono_de"]) == (caso.copias.papel, False, 0)
