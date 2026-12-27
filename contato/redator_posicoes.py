@@ -13,7 +13,7 @@ from typing import Any
 
 from contato.redator_conferencia import FALTA, simples
 
-_NAO = r"(?:nao (?:se |sera |serao |ha |e |sao |cabe |havera )?(?:\w+ )?(?:exig\w+|pede\w*|solicit\w+|necessari\w+|requer\w*|previst\w+|preve\w*)|dispens\w+|sem (?:a )?exig\w+|desnecessari\w+|deixa de exigir)"
+_NAO = r"(?:nao (?:se |sera |serao |ha |e |sao |cabe |havera )?(?:\w+ )?(?:exig\w+|pede\w*|solicit\w+|necessari\w+|requer\w*|previst\w+|preve\w*)|\bdispens\w+|sem (?:a )?exig\w+|desnecessari\w+|deixa de exigir)"
 _PEDE = r"(?:exig\w+|apresent\w+|comprov\w+|entreg\w+|solicit\w+|devera\w*|convoc\w+)"
 _ATESTADO = r"(?:atestados?|(?:capacidade|qualificacao|aptidao) tecnica|experiencia anterior|qualificacao tecnico-operacional|qualificacao economico-financeira ou tecnica)"
 _DA_DISPUTA = r"(?:primeir[ao]s? (?:colocad|classificad)\w+|licitantes?|vencedor\w*|pregoeir\w+|propostas?|antes da (?:adjudicacao|habilitacao|homologacao|contratacao))"
@@ -86,7 +86,7 @@ def _briga(a: str, b: str) -> bool:
     return a != b and {a, b} != {"permite", "permite_parte"}
 
 
-_HIPOTESE = re.compile(r"^(?:sem (?:essa|esta|ela|ele|isso|o|a)\b|com isso\b)|\b(?:poderia\w*|haveria|ficaria\w*|exigiria\w*|deixaria\w*|nao precisa\w*)\b")
+_HIPOTESE = re.compile(r"^(?:sem (?:essa|esta|ela|ele|isso|o|a)\b|com isso\b)|\b(?:poderia\w*|haveria|ficaria\w*|exigiria\w*|deixaria\w*|nao precisa\w*)\b|\bnao ha orcamento nem\b")
 
 
 def ditas(frases: Iterable[str]) -> dict[str, dict[str, list[str]]]:
