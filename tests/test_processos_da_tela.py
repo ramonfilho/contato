@@ -76,7 +76,7 @@ def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     assert "Compra de teste de luvas" not in da_educacao and "Merenda" in da_educacao
     do_central = tratar(fonte, "/processos", sessao=central)["body"]
     # a da educação foi aberta pelo próprio setor de compras, e por isso também espera por ele
-    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Esperam você (1)" in do_central and "Estão com as secretarias (1)" in do_central
+    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Esperam você (1)" in do_central and "Estão com outras pessoas (1)" in do_central
     assert "PED-001 · " not in minha and "PED-001 · " in do_central
     assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=saude)["body"]
     assert "Compra de teste de luvas" not in tratar(fonte, "/", sessao=educacao)["body"]
