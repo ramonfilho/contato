@@ -416,7 +416,7 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
             '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="abrir">Abrir pedido</button>'
             '<noscript><button class="br-button secondary" type="submit" name="acao" value="encaixar" formnovalidate>Encontrar no catálogo</button></noscript></div></form>')
     corpo = ('<div class="titulo-pagina"><h1>Novo pedido</h1></div>\n'
-             '<p class="sub">O pedido aberto aparece em Processos de compra.</p>\n'
+             '<p class="sub">O pedido aberto aparece em Compras.</p>\n'
              f'{aviso}{cpf}\n<section class="area-tabela" aria-label="Pedido">{form}</section>')
     return pagina_com_casca("Novo pedido", corpo, base=base, cascata=cascata, ativo="pedido",
                             migalhas=[("Compras", f"{base}/compras"), ("Novo pedido", None)])

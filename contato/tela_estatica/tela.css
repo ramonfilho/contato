@@ -371,7 +371,8 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .filtros>.br-input:has(#u-secretaria){grid-column:1/-1}
 .nome-inteiro:empty{display:none!important}
 /* as listas: os filtros em cima, as etiquetas do que está ligado, a tabela do pacote e o pé com as páginas */
-.filtros.da-lista{margin-bottom:12px}.filtros.da-lista .acoes{grid-column:auto}.filtros.da-lista .campo-texto{min-width:0}
+/* 200 pontos é a largura em que Mudou por último cabe inteiro no campo da ordem */
+.filtros.da-lista{margin-bottom:12px;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr))}.filtros.da-lista .acoes{grid-column:auto}.filtros.da-lista .campo-texto{min-width:0}
 .pe-da-lista{margin-top:12px}.pe-da-lista .rodape-tabela{margin:0}
 @media(max-width:640px){.filtros.da-lista{grid-template-columns:minmax(0,1fr);padding:14px;gap:10px}.filtros.da-lista>*{grid-column:1/-1}}
 /* no motor do Safari, a opção mais comprida que o campo contava na largura da página. A folga de 5 de cada lado é do contorno de quem usa o teclado */
@@ -382,7 +383,8 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .area-tabela .ui-tabela{font-size:.9375rem}.ui-tabela td>.ajuda{margin:4px 0 0}
 /* só o e-mail quebra no meio da palavra: nas outras colunas, Secretaria saía Secretari e a */
 .ui-tabela td{overflow-wrap:break-word}.ui-tabela td[data-email-cadastrado]{overflow-wrap:anywhere;min-width:9rem}
-.fora-da-busca .br-checkbox input{margin-right:8px}
+/* a caixa de marcar do que a pessoa aprova tem o mesmo tamanho no cadastro e no Mudar, com folga do texto */
+.o-que-aprova .br-checkbox{display:flex;gap:8px;align-items:center}.o-que-aprova .br-checkbox input{flex:none;width:20px;height:20px;margin:0}.o-que-aprova .br-checkbox label{margin:0}
 /* o painel aberto tem largura certa: o nome comprido que aparece debaixo do campo não muda as colunas da tabela */
 @media(min-width:75.01rem){.ui-tabela .muda-usuario[open]{width:280px}}
 /* entre o celular e o computador, a tabela da lista não cabe com o Mudar aberto: cada linha vira um bloco de três colunas, em vez de rolar para o lado */

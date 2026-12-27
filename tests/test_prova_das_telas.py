@@ -99,6 +99,7 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
     ('<p style="width:700px">Largo demais</p>', "a página rola de lado: "),
     ('<button style="width:40px;overflow:hidden;white-space:nowrap">Um texto comprido</button>', 'texto cortado de lado: button "Um texto comprido"'),
     ('<p style="font-size:11px">Miúdo</p>', 'letra de 11px: p "Miúdo"'),
+    ('<select style="width:90px"><option>Mudou por último</option></select>', 'texto cortado na lista de escolha: "Mudou por último"'),
     ('<div style="position:relative;height:30px"><span>Um</span><span style="position:absolute;left:0">Por cima</span></div>', 'um por cima do outro: span "Um" e span "Por cima"'),
 ])
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
