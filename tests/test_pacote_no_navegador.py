@@ -487,7 +487,7 @@ def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navega
             assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota
 
 
-@pytest.mark.parametrize("largura", [390, 1280])
+@pytest.mark.parametrize("largura", [390, 1280, 1440, 1920])      # de 1440 em diante, o nome alargava a coluna da tabela, e o botão fugia também para o lado
 def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(casa, navegador, largura):  # noqa: F811
     """27/12/2026: a saída do campo punha o nome inteiro da secretaria embaixo dele, o botão descia 25 pontos no meio do clique, e no motor do Safari o clique em Salvar o que aprova não chegava."""
     p = Pessoa(casa, navegador, viewport={"width": largura, "height": 900}, reduced_motion="reduce")
@@ -503,8 +503,8 @@ def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(
         return round(c["x"] + c["width"] / 2), round(c["y"] + c["height"] / 2)
     antes = meio()
     p.pg.keyboard.type("previdencia")
-    if largura == 1280:      # na coluna Mudar da tabela, a lista aberta fica na frente do botão: a pessoa escolhe a secretaria com o mouse e vai ao botão
-        painel.get_by_role("option").click()
+    if p.pg.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('[role=listbox], [role=option]')", list(antes)):
+        painel.get_by_role("option").click()      # a lista aberta fica na frente do botão: a pessoa escolhe a secretaria com o mouse e vai ao botão
         antes = meio()
     p.pg.mouse.move(*antes)
     p.pg.evaluate("document.addEventListener('click', e => sessionStorage.setItem('clicou', e.target.closest('button') ? 'no botão' : 'fora'), true)")

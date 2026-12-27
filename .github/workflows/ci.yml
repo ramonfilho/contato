@@ -10,7 +10,10 @@
 #   lint     - ruff com o conjunto mínimo (E9, F63, F7, F82): só o que quebra em execução
 #              (arquivo que não compila, comparação sempre falsa, return fora de lugar, nome
 #              nunca definido).
-#   test     - a suíte inteira duas vezes, no Python 3.11 (a versão do pyenv do Mac) e no 3.13 (a de
+#   navegador - os testes tests/test_*_no_navegador.py nos motores do Safari e do Chrome, só no pedido de junção pronto.
+#   test     - no pedido de junção em rascunho a suíte roda só no Python 3.13, o da nuvem (desde 27/12/2026, porque as
+#              duas rodadas de cada commit de rascunho enchiam as 20 vagas da conta). No pedido pronto, na main e na
+#              etiqueta: a suíte inteira duas vezes, no Python 3.11 (a versão do pyenv do Mac) e no 3.13 (a de
 #              toda função e contêiner da nuvem), sem credencial nenhuma, com cobertura mínima de
 #              60%. Só no 3.11, a releitura das 6h às 11h subiu em 25/12/2026 com um erro que só
 #              aparece do 3.12 em diante, e nenhum teste o viu. O passo usa `shell: bash` para ligar o pipefail: sem ele
@@ -22,6 +25,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]  # o ready_for_review roda tudo quando o rascunho fica pronto
   push:
     branches: [main]
     tags: ["v*"]
@@ -71,7 +75,8 @@ jobs:
     strategy:
       fail-fast: false  # a falha numa versão não esconde o resultado da outra
       matrix:
-        python: ["3.11", "3.13"]  # a do Mac e a da nuvem (tests/test_python_da_nuvem.py)
+        # a do Mac e a da nuvem (tests/test_python_da_nuvem.py). O rascunho roda só a da nuvem
+        python: ${{ fromJSON(github.event.pull_request.draft && '["3.13"]' || '["3.11", "3.13"]') }}
     # O Postgres de teste (fase 1 do porte, 05/11/2026): o mesmo papel do scripts/postgres_teste.sh no Mac, sem
     # senha (trust) porque o container morre com o job. tests/conftest.py lê a URL em CONTATO_TESTE_BANCO_URL.
     services:
@@ -128,13 +133,71 @@ jobs:
           path: coverage.xml
           retention-days: 14
 
-  # O nome é o que a proteção da linha principal exige, e por isso ele não muda. O trabalho só fica verde quando a suíte passa nas duas versões, e assim a
-  # falha só no Python da nuvem também barra. O always() é preciso: trabalho pulado conta como aprovado na proteção.
+  # A suíte de cima não tem navegador e pula estes testes. Aqui eles rodam de verdade no pedido pronto, e a falha deles
+  # barra a junção pelo trabalho final.
+  navegador:
+    name: testes de navegador no ${{ matrix.motor }}
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        motor: [webkit, chromium]  # o motor do Safari e o do Chrome
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: contato_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
+      CONTATO_TESTE_NAVEGADOR: ${{ matrix.motor }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install -e . playwright==1.62.0
+      - run: python -m playwright install --with-deps ${{ matrix.motor }}
+      # o test_pacote_de_interface vai sozinho primeiro porque cria no Postgres o papel que os outros usam. O grep
+      # reprova o teste pulado por navegador que não abriu, que de outro jeito ficaria verde
+      - name: testes de navegador
+        shell: bash
+        run: |
+          python -m pytest -q --tb=short tests/test_pacote_de_interface.py
+          python -m pytest -q -rs -n 2 --dist loadfile --tb=short tests/test_*_no_navegador.py tests/test_prova_das_telas.py | tee navegador.out
+          ! grep -E "sem o navegador do Playwright|could not import 'playwright" navegador.out
+
+  # O nome é o que a proteção da linha principal exige, e por isso ele não muda. No pedido pronto, na main e na etiqueta o
+  # trabalho só fica verde com a suíte nas duas versões (e, no pedido, com os testes de navegador). O rascunho tem outro
+  # nome de propósito: o nome exigido não existe nele, e ao ficar pronto a junção espera a rodada inteira em vez de
+  # aproveitar o verde de uma versão só. O always() é preciso: trabalho pulado conta como aprovado na proteção.
   as-duas-versoes:
-    name: pytest (Python 3.11, cobertura mínima 60%)
-    needs: test
+    name: ${{ github.event.pull_request.draft && 'pytest do rascunho (só no Python 3.13)' || 'pytest (Python 3.11, cobertura mínima 60%)' }}
+    needs: [test, navegador]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: a suíte passou no Python 3.11 e no 3.13
-        run: test "${{ needs.test.result }}" = "success"
+      - name: a suíte e os testes de navegador que este evento pede passaram
+        env:
+          SUITE: ${{ needs.test.result }}
+          NAVEGADOR: ${{ needs.navegador.result }}
+          RASCUNHO: ${{ github.event.pull_request.draft == true }}
+          EVENTO: ${{ github.event_name }}
+        run: |
+          echo "suíte: $SUITE, navegador: $NAVEGADOR, rascunho: $RASCUNHO, evento: $EVENTO"
+          # a rodada do rascunho cortada porque o pedido ficou pronto não é falha
+          if [ "$RASCUNHO" = true ]; then test "$SUITE" = success || test "$SUITE" = cancelled; exit; fi
+          test "$SUITE" = success
+          if [ "$EVENTO" = pull_request ]; then test "$NAVEGADOR" = success; fi

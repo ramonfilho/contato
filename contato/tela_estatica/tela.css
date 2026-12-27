@@ -399,3 +399,5 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 }
 /* a tabela larga rola dentro da moldura dela, e a seta da ordem não estica a página */
 .ui-rola{position:relative}.ui-ordena .ui-icone{overflow:hidden}
+/* o nome inteiro nunca alarga a coluna em que o campo está: na tabela de usuários, ela crescia na saída do campo e o botão fugia para o lado (27/12/2026) */
+.nome-inteiro{width:0;min-width:100%}

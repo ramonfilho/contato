@@ -547,7 +547,7 @@ class _Pagina:
 
 # a busca que passou de 20 segundos: o sistema segue procurando sozinho, e a página diz o que está acontecendo, no alto da lista
 CONTINUA_PROCURANDO = "A busca está demorando, e o sistema continua procurando."
-PAROU_DE_PROCURAR = "O sistema procurou por 40 segundos, e a busca não respondeu. O seu pedido está guardado."
+PAROU_DE_PROCURAR = "As compras deste pedido ainda não chegaram. O seu pedido está guardado."
 SEGUE_COM_A_LISTA = "Você pode seguir com as compras desta lista."
 MUDOU_O_TEXTO = "Você mudou o texto. As compras desta lista são as da procura anterior."
 FORA_SEM_RESPOSTA = "O sistema pediu as compras de outros órgãos mais de uma vez, e elas não chegaram. O seu pedido está guardado."
