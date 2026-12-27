@@ -50,3 +50,8 @@ def test_o_preco_que_chega_depois_troca_so_a_parte_do_valor(caso):  # noqa: F811
     agora = _parte(caso)
     assert agora["id"] != antes["id"] and "depende do tamanho deste serviço" in agora["texto"]
     assert {o for o, x in caso.conteudos().items() if x[0] != outras[o]} == {agora["ordem"]}
+
+
+def test_o_usuario_do_ar_abre_a_pagina_complete_o_pedido(quem):  # noqa: F811
+    """A leitura do cadastro valia só dentro de uma transação, e com o usuário restrito a página recusava a prefeitura (contato/secretaria_do_plano.py)."""
+    assert "pedido" in certo("complemento.ler", usuario_id=quem["saude"], processo_id=abrir(quem["saude"]))

@@ -57,13 +57,14 @@ def linhas_como_dicionarios(linhas: Sequence[plano_pdf.LinhaDoPdf]) -> list[dict
 
 def cadastro_da_prefeitura(con: db.Conexao, prefeitura: str) -> list[dict]:
     """As secretarias do cadastro (id, nome, apelidos). Dentro da transação, diz à regra de acesso por linha que quem lê é a carga."""
-    con.execute("SELECT set_config('app.papel', 'carga', true)")
-    linha = con.execute("SELECT id FROM prefeitura WHERE slug = %s", (prefeitura,)).fetchone()
-    if linha is None:
-        raise EntradaInvalida(f"prefeitura {prefeitura!r} fora do cadastro")
-    return [{"id": int(s["id"]), "slug": s["slug"], "nome": s["nome"], "apelidos": json.loads(s["apelidos"])}
-            for s in con.execute("SELECT id, slug, nome, apelidos FROM secretaria WHERE prefeitura_id = %s ORDER BY id",
-                                 (linha["id"],)).fetchall()]
+    with con.transaction():          # a marca de leitura só vale dentro de uma transação: sem ela, o usuário do ar lê zero prefeituras
+        con.execute("SELECT set_config('app.papel', 'carga', true)")
+        linha = con.execute("SELECT id FROM prefeitura WHERE slug = %s", (prefeitura,)).fetchone()
+        if linha is None:
+            raise EntradaInvalida(f"prefeitura {prefeitura!r} fora do cadastro")
+        return [{"id": int(s["id"]), "slug": s["slug"], "nome": s["nome"], "apelidos": json.loads(s["apelidos"])}
+                for s in con.execute("SELECT id, slug, nome, apelidos FROM secretaria WHERE prefeitura_id = %s ORDER BY id",
+                                     (linha["id"],)).fetchall()]
 
 
 def gravar(con: db.Conexao, *, prefeitura: str, id_pca: str, linhas: Sequence[plano_pdf.LinhaDoPdf],

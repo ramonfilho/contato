@@ -57,7 +57,7 @@ def _do_item(n: int, i: Mapping[str, Any], x: Mapping[str, Any]) -> str:
     if not x["unitario"]:
         motivo, achou = str(x.get("motivo") or "").strip().rstrip("."), x["precos"]
         if motivo:
-            return f"Item {n}, {i['texto']}: não há preço público que sirva de comparação. {motivo}."
+            return f"Item {n}, {i['texto']}: {'' if 'preço comparável' in motivo else 'não há preço público que sirva de comparação. '}{motivo}."
         return f"Item {n}, {i['texto']}: a busca nas compras públicas " + (f"achou só {achou} {'preço' if achou == 1 else 'preços'} do mesmo item, e o valor pede três." if achou else
                                                                           "não achou preço do mesmo item na mesma unidade.")
     publicos, respostas, um = x.get("publicos", x["precos"]), x.get("respostas", 0), regras_do_edital.preco(x["unitario"])
@@ -86,7 +86,7 @@ def texto(compra: Mapping[str, Any]) -> str | None:
     saem += [_do_item(n, i, x) for n, (i, x) in enumerate(zip(compra["itens"], p["itens"], strict=True), start=1)]
     if len(tem) < len(p["itens"]):
         saem.append(f"O valor {'dos itens sem preço' if tem else 'desta contratação'} sai dos orçamentos pedidos a pelo menos três empresas, na pesquisa de preços do art. 23 da Lei 14.133/2021 e do Decreto municipal "
-                    "826/2023. Quando os orçamentos chegam, o valor entra nesta parte e no quadro.")
+                    "826/2023. Os orçamentos e o valor fechado ficam nessa pesquisa, que entra no processo antes do termo de referência.")
     if tem:
         fontes, frases = list(dict.fromkeys(f for x in tem for f in x.get("fontes") or ())), []
         if fontes:
