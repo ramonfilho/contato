@@ -94,8 +94,6 @@ def conceder(con: db.Conexao, senha: str, papel: str = PAPEL_RESTRITO) -> list[s
                 .format(schema, nome))
     if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_dado_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
         con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste() TO {}").format(nome))  # migração 0037: só apaga o que traz o marcador de teste
-    if con.execute("SELECT to_regprocedure('apagar_dado_de_teste(text)') IS NOT NULL").fetchone()[0]:
-        con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_dado_de_teste(TEXT) TO {}").format(nome))  # migração 0057: o mesmo, de uma prova só
     if con.execute("SELECT 1 FROM pg_proc WHERE proname = 'apagar_decisao_de_teste' AND pronamespace = current_schema()::regnamespace").fetchone():
         con.execute(sql.SQL("GRANT EXECUTE ON FUNCTION apagar_decisao_de_teste() TO {}").format(nome))  # migração 0047: só a decisão com chave TESTE-
     leitura = con.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PAPEL_DE_LEITURA,)).fetchone()

@@ -60,11 +60,11 @@ data "aws_iam_policy_document" "compras_copia" {
     ]
   }
 
-  # O aviso de lentidão (contato/aviso_de_lentidao.py, 27/12/2026): lê só o registro da tela e o do banco, e manda o e-mail pelo tópico que já existe.
+  # O aviso de lentidão (contato/aviso_de_lentidao.py, 27/12/2026): lê só o registro da tela, o do banco e o desta função, onde anota até quando cala, e manda o e-mail pelo tópico que já existe.
   statement {
     sid       = "LeOQueFicouLento"
     actions   = ["logs:FilterLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.compras_tela.arn}:*", "${aws_cloudwatch_log_group.compras_banco.arn}:*"]
+    resources = [for g in [aws_cloudwatch_log_group.compras_tela, aws_cloudwatch_log_group.compras_banco, aws_cloudwatch_log_group.compras_copia] : "${g.arn}:*"]
   }
   statement {
     sid       = "MandaOAvisoDeLentidao"

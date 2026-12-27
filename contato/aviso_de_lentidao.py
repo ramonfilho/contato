@@ -9,10 +9,11 @@ Como se prova: tests/test_aviso_de_lentidao.py.
 
 Entrada: as linhas "[pagina-lenta]" que a tela escreve quando um pedido em que a pessoa espera passa de LIMITE_S, e as "[conexao] o teto estava cheio" que a função
 do banco escreve quando a consulta espera vaga (contato/conexao_da_funcao.py).
-O que acontece: a cada chamada ele olha os últimos 5 minutos fechados no relógio. Se houve página lenta ou espera por vaga, e nos 30 minutos anteriores não
-houve nenhuma das duas, ele manda um e-mail. A lentidão que continua não manda outro, e a que volta depois de 30 minutos quietos manda.
-Saída: o e-mail, em português, com quantas páginas, quais e a pior. Se a leitura ou o envio falhar, a linha "[aviso-de-lentidao]" diz o motivo, e as cópias
-continuam acordadas.
+O que acontece: a cada chamada ele lê o que foi anotado desde a última leitura que deu certo. Se há página lenta ou espera por vaga, e os 30 minutos de antes foram
+quietos, ele manda um e-mail. A lentidão que continua não manda outro. A crise (alguém esperou vaga, ou MUITAS páginas lentas de uma vez) tem o silêncio dela, para a
+página lenta solta de antes não a calar. Até onde ele leu e até quando ele cala vão na linha "[aviso-de-lentidao]" do registro da própria função, e a chamada
+seguinte começa por ela: a leitura ou o envio que falha não anota nada, e o toque seguinte manda. A publicação, que chama a função fora de hora, não repete o e-mail.
+Saída: o e-mail, em português, com quantas páginas, quais e a pior. Se a leitura ou o envio falhar, a mesma linha diz o motivo, e as cópias continuam acordadas.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -31,13 +32,22 @@ from contato.porta_do_cpf import para_o_log
 # na metade e até 0,26 em 9 de cada 10.
 LIMITE_S = 2.7
 JANELA_S, QUIETO_S = 300, 1800
-MARCA, ESPERA = "[pagina-lenta]", "o teto estava cheio: esperou"
+FOLGA_S = 20                  # a linha leva alguns segundos para aparecer na leitura do CloudWatch
+MEMORIA_S = QUIETO_S + 600    # até onde se procura a última linha dele
+MUITAS = 5                    # páginas lentas entre um toque e outro que já são uma crise, mesmo sem ninguém esperar vaga no banco
+CONEXAO_S, LEITURA_S, PRAZO_S = 3, 8, 20    # o CloudWatch que não responde prendia a função por mais de 172 s, com as cópias esperando o toque
+MARCA, ESPERA, MINHA = "[pagina-lenta]", "o teto estava cheio: esperou", "[aviso-de-lentidao]"
 VARIAVEL_DO_TOPICO = "CONTATO_TOPICO_DO_ALERTA"
 REGISTROS = ("/aws/lambda/carga-mapa-compras-tela", "/aws/lambda/carga-mapa-compras-banco")
+MEU_REGISTRO = "/aws/lambda/carga-mapa-compras-copia"
 # o que a página pergunta sozinha, com a pessoa já usando o que está na tela
 POR_TRAS = frozenset({"conferir", "nomes", "relacoes", "de_fora", "outros_orgaos"})
-TELAS = {"/entrar": "Entrada", "/inicio": "Início", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
-         "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários"}
+SEM_PAGINA = ("/static/", "/no-ar", "/renovar")
+OUTRA = "Outra página"        # a que ainda não tem nome aqui. O endereço dela não vai ao registro, porque pode trazer texto da pessoa
+TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compra", "/pedido": "Novo pedido", "/compras-parecidas": "Compras parecidas",
+         "/fornecedores": "Fornecedores", "/busca": "Busca geral", "/usuarios": "Usuários", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
+         "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/precos": "Pesquisa de preços",
+         "/completar": "Complete o pedido", "/liberacoes": "Liberações", "/publicar": "Pronto para publicar"}
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"
 BRASILIA = timezone(timedelta(hours=-3))
@@ -45,34 +55,42 @@ BRASILIA = timezone(timedelta(hours=-3))
 
 def anotar(rota: str, acao: str, segundos: float) -> None:
     """A tela chama depois de cada pedido. Só o nome da tela vai ao registro: o texto que a pessoa procurou fica fora."""
-    if segundos > LIMITE_S and rota in TELAS and acao not in POR_TRAS:
-        print(f"{MARCA} {json.dumps({'tela': TELAS[rota], 's': round(segundos, 2)}, ensure_ascii=False)}", flush=True)
+    if segundos > LIMITE_S and acao not in POR_TRAS and not rota.startswith(SEM_PAGINA):
+        print(f"{MARCA} {json.dumps({'tela': TELAS.get(rota, OUTRA), 's': round(segundos, 2)}, ensure_ascii=False)}", flush=True)
 
 
-def _ler_do_registro(inicio: float, fim: float) -> list[tuple[float, str]]:
+def _cliente(servico: str) -> Any:
+    """Desiste em segundos e não repete sozinho. Quem tenta de novo é o toque seguinte."""
     import boto3  # só existe na nuvem
-    registro, linhas = boto3.client("logs"), []
-    for grupo in REGISTROS:
+    from botocore.config import Config
+    return boto3.client(servico, config=Config(connect_timeout=CONEXAO_S, read_timeout=LEITURA_S, retries={"total_max_attempts": 1, "mode": "standard"}))
+
+
+def _ler_do_registro(grupos: Sequence[str], frases: Sequence[str], inicio: float, fim: float) -> list[tuple[float, str]]:
+    """As linhas com uma das frases, de `inicio` até antes de `fim`. Passado o PRAZO_S, valem as que já vieram: bastam para avisar."""
+    registro, linhas, limite = _cliente("logs"), [], time.monotonic() + PRAZO_S
+    for grupo in grupos:
         for pagina in registro.get_paginator("filter_log_events").paginate(logGroupName=grupo, startTime=int(inicio * 1000), endTime=int(fim * 1000) - 1,
-                                                                           filterPattern=f'?"{MARCA}" ?"{ESPERA}"'):
+                                                                           filterPattern=" ".join(f'?"{f}"' for f in frases)):
             linhas += [(e["timestamp"] / 1000, e["message"]) for e in pagina["events"]]
+            if time.monotonic() > limite:
+                return linhas
     return linhas
 
 
 def _mandar(assunto: str, corpo: str) -> None:
-    import boto3  # só existe na nuvem
-    boto3.client("sns").publish(TopicArn=os.environ[VARIAVEL_DO_TOPICO], Subject=assunto, Message=corpo)
+    _cliente("sns").publish(TopicArn=os.environ[VARIAVEL_DO_TOPICO], Subject=assunto, Message=corpo)
 
 
 def _virgula(segundos: float) -> str:
     return f"{segundos:.1f}".replace(".", ",")
 
 
-def email(linhas: list[str], inicio: float) -> tuple[str, str]:
-    """O assunto e o texto do aviso, com o que foi anotado nos 5 minutos que começam em `inicio`."""
+def email(linhas: list[str], inicio: float, fim: float) -> tuple[str, str]:
+    """O assunto e o texto do aviso, com o que foi anotado de `inicio` a `fim`."""
     lentas = [json.loads(x[x.index(MARCA) + len(MARCA):]) for x in linhas if MARCA in x]
     esperas = [float(m[1]) for x in linhas if (m := re.search(re.escape(ESPERA) + r" ([\d.]+) s", x))]
-    de, ate = (datetime.fromtimestamp(t, BRASILIA) for t in (inicio, inicio + JANELA_S))
+    de, ate = (datetime.fromtimestamp(t, BRASILIA) for t in (inicio, fim))
     como = "ficou lento" if lentas else "chegou perto do limite de uso"
     partes = [f"O sistema de compras de Contagem {como} entre {de:%H:%M} e {ate:%H:%M} de {de:%d/%m/%Y}."]
     if lentas:
@@ -83,25 +101,42 @@ def email(linhas: list[str], inicio: float) -> tuple[str, str]:
         quantas = "1 consulta esperou" if len(esperas) == 1 else f"{len(esperas)} consultas esperaram"
         partes.append(f"{quantas} uma vaga no banco de dados, porque todas estavam ocupadas. A maior espera foi de {_virgula(max(esperas))} segundos.")
     partes.append("Tem mais gente usando do que o sistema atende de uma vez." if esperas else "Nenhuma consulta esperou vaga no banco, então a causa provável é uma consulta pesada.")
-    partes.append("Se continuar assim, este e-mail não se repete. Ele volta a sair quando acontecer de novo depois de 30 minutos normais.")
+    partes.append(f"Se continuar assim, este e-mail não se repete. Ele volta a sair {'' if _crise(linhas) else 'se piorar, ou '}quando acontecer de novo depois de 30 minutos normais.")
     return ASSUNTO_LENTO if lentas else ASSUNTO_CHEIO, "\n\n".join(partes)
 
 
-def conferir(agora: Callable[[], float] = time.time, ler: Callable[[float, float], list[tuple[float, str]]] = _ler_do_registro,
+def _crise(linhas: list[str]) -> bool:
+    return any(ESPERA in x for x in linhas) or sum(MARCA in x for x in linhas) >= MUITAS
+
+
+def _de_antes(minhas: list[tuple[float, str]]) -> dict[str, float]:
+    """O que a última leitura que deu certo anotou: até onde leu, e até quando cala a lentidão e a crise."""
+    ditos = [json.loads(x[x.index(MINHA) + len(MINHA):]) for _, x in sorted(minhas) if MINHA in x]
+    return next((d for d in reversed(ditos) if "lido_ate" in d), {})
+
+
+def conferir(agora: Callable[[], float] = time.time, ler: Callable[[Sequence[str], Sequence[str], float, float], list[tuple[float, str]]] = _ler_do_registro,
              mandar: Callable[[str, str], None] = _mandar) -> dict[str, Any]:
     """Nunca levanta: quem chama também acorda as cópias, e o aviso não pode derrubar esse trabalho."""
     if VARIAVEL_DO_TOPICO not in os.environ:
         return {"aviso": "sem o tópico no ambiente"}
-    fim = agora() // JANELA_S * JANELA_S
-    inicio = fim - JANELA_S
+    hora = agora()
+    fim = hora - FOLGA_S
     try:
-        linhas = ler(inicio - QUIETO_S, fim)
-        novas = [x for t, x in linhas if t >= inicio]
-        mandou = bool(novas) and len(novas) == len(linhas)
+        antes = _de_antes(ler((MEU_REGISTRO,), (MINHA,), hora - MEMORIA_S, hora))
+        inicio = max(antes.get("lido_ate", fim - JANELA_S), fim - QUIETO_S)
+        novas = sorted(ler(REGISTROS, (MARCA, ESPERA), inicio, fim)) if inicio < fim else []
+        linhas, cala, cala_a_crise = [x for _, x in novas], antes.get("cala_ate", 0.0), antes.get("cala_a_crise_ate", 0.0)
+        crise = _crise(linhas)
+        mandou = bool(novas) and (novas[0][0] >= cala or crise and novas[0][0] >= cala_a_crise)
         if mandou:
-            mandar(*email(novas, inicio))
-        resultado: dict[str, Any] = {"nos_5_minutos": len(novas), "nos_30_antes": len(linhas) - len(novas), "mandou": mandou}
-    except Exception as erro:  # noqa: BLE001 - a falha vai ao registro, e o próximo toque tenta de novo
+            mandar(*email(linhas, inicio, fim))
+        if novas:                    # só depois do envio: o que falhou não cala ninguém
+            cala = novas[-1][0] + QUIETO_S
+            cala_a_crise = cala if crise else cala_a_crise
+        resultado: dict[str, Any] = {"lentas": sum(MARCA in x for x in linhas), "esperas": sum(ESPERA in x for x in linhas), "mandou": mandou,
+                                     "lido_ate": max(inicio, fim), "cala_ate": cala, "cala_a_crise_ate": cala_a_crise}
+    except Exception as erro:  # noqa: BLE001 - a falha vai ao registro, e o próximo toque lê desde onde este parou
         resultado = {"erro": para_o_log(f"{type(erro).__name__}: {erro}")[:200]}
-    print(f"[aviso-de-lentidao] {json.dumps(resultado, ensure_ascii=False)}", flush=True)
+    print(f"{MINHA} {json.dumps(resultado, ensure_ascii=False)}", flush=True)
     return resultado

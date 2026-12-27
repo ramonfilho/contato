@@ -1181,8 +1181,9 @@ def _anotar_a_lenta(evento: object, base: str, segundos: float) -> None:
     if segundos <= aviso_de_lentidao.LIMITE_S or not isinstance(evento, dict):
         return
     try:
-        # os contratos em outros órgãos chegam depois, com a empresa já aberta na tela
-        acao = "outros_orgaos" if _consulta(evento).get("pedaco") == "1" else _formulario(evento).get("acao", "")
+        # o que a página busca sozinha, com o resto já aberto: os contratos em outros órgãos, a escrita que anda e o preparo dos preços
+        por_tras = {"pedaco", "prepara"}.intersection(_consulta(evento))
+        acao = "outros_orgaos" if por_tras else _formulario(evento).get("acao", "")
     except Exception:  # noqa: BLE001 - o pedido que não se lê não esconde a demora
         acao = ""
     aviso_de_lentidao.anotar("/" + str(evento.get("rawPath") or "/").removeprefix(base).strip("/"), acao, segundos)

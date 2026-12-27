@@ -298,24 +298,3 @@ def test_tabela_nova_que_aponta_para_processo_ja_nasce_na_limpeza(banco):
     assert f"{p_real['referencia']} (anexo_novo)" in chamar("dado_de_teste.apagar")["erro"]
     con.execute("UPDATE anexo_novo SET quem = %s WHERE processo_id = %s", (real, p_real["id"]))
     assert certo("dado_de_teste.apagar")["anexo_novo"] == 1 and con.execute("SELECT processo_id FROM anexo_novo").fetchone()[0] == p_real["id"]
-
-
-def test_a_limpeza_de_uma_prova_tira_so_os_usuarios_dela(banco):
-    """27/12/2026: a medida de carga precisava sair sem levar a Maria, o acesso de teste que o Ramon tinha criado."""
-    con, _, _ = banco
-    _, _, _, p_teste = abrir_processos(con)                                      # o processo TESTE-1, de saude@teste.invalid
-    da_carga = acesso.criar_usuario(con, prefeitura="contagem", email="carga-a1@teste.invalid", nome="Carga", papel="central", senha_clara=SENHA)
-    p_carga = certo("processo.abrir", usuario_id=entrar("carga-a1@teste.invalid"), sistema=SISTEMA, secretaria="saude", referencia="TESTE-CARGA-1", titulo="carga")["id"]
-    assert da_carga
-    antes = {tuple(l) for l in con.execute("SELECT id, email FROM usuario WHERE email NOT LIKE 'carga-%'").fetchall()}
-    apagou = certo("dado_de_teste.apagar", prova="carga-")
-    assert apagou["usuario"] == 1 and apagou["processo"] == 1
-    assert {tuple(l) for l in con.execute("SELECT id, email FROM usuario").fetchall()} == antes, "mexeu em usuario de fora da prova"
-    assert [l[0] for l in con.execute("SELECT id FROM processo WHERE id IN (%s, %s)", (p_teste, p_carga)).fetchall()] == [p_teste]
-    assert certo("dado_de_teste.apagar", prova="carga-")["usuario"] == 0
-
-
-@pytest.mark.parametrize("prova", ["", "abc", "%", "carga_", "Carga-", 7])
-def test_a_prova_sem_nome_que_sirva_e_recusada_antes_do_banco(banco, prova):
-    r = compras_banco.handler({"op": "dado_de_teste.apagar", "prova": prova})
-    assert r["ok"] is False and "o começo do e-mail" in r["erro"]
