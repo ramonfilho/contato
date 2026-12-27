@@ -24,8 +24,11 @@
     });
     if (completar.hasAttribute('data-perguntar')) {
       var mexeu = {}, estado = $('[data-estado]', completar);
-      completar.addEventListener('change', function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
-      estado.textContent = 'O sistema está comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.';
+      // quem está escrevendo quando a resposta chega não perde o que escreveu
+      ['input', 'change'].forEach(function (quando) {
+        completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
+      });
+      estado.textContent = 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.';
       // quem confirma antes da resposta espera por ela no mesmo clique, e a compra segue com a linha conferida
       var lendo = true, apertou = null, segue = function () { lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
       completar.addEventListener('submit', function (e) {
@@ -41,7 +44,7 @@
           var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
           if (velho) { if (!mexeu[nome]) { velho.replaceWith(novo); } }
         });
-        estado.textContent = html ? 'A linha do plano e a dotação foram conferidas.' : '';
+        estado.textContent = html ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : '';
       }).catch(function () { estado.textContent = ''; }).then(segue);
     }
   }
