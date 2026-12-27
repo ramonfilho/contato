@@ -125,7 +125,7 @@ def test_as_contas_do_terraform_dao_o_que_a_nuvem_mostra(lista):
     assert {"carga_fontes", "carga_pncp_assinatura", "carga-mapa-reserva-pncp"} <= set(diario["chama"])
     assert diario["sem_esperar"] == ["montagem_do_indice_de_fora"]
     assert (mensal["horario"], mensal["chama"], mensal["sem_esperar"]) == ("cron(0 9 16 * ? *)", *[["varredura_receita", "varredura_tse"]] * 2)
-    assert (fechadas["horario"], fechadas["sem_esperar"]) == ("cron(0 0 * * ? *)", ["carga_fonte_fechada"])
+    assert (fechadas["horario"], fechadas["sem_esperar"]) == ("cron(0 0 * * ? *)", ["carga_fonte_fechada", "chegada_dos_precos"])
 
 
 def test_o_programa_novo_entra_sozinho(copia, lista):
