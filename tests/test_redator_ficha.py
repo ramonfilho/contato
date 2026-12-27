@@ -62,7 +62,9 @@ def test_a_frase_que_diz_diferente_da_ficha_e_achada():
         assert f.contradiz(ruim, FICHA), ruim
     for boa in ("O recebimento definitivo será feito pelo gestor do contrato, em até 10 dias úteis.", "O pagamento sai em até 30 dias corridos, contados da apresentação da nota fiscal.",
                 "O produto terá garantia de 6 anos.", "A contratada só apresenta a nota fiscal depois do recebimento definitivo.", "As sanções se aplicam quando houver descumprimento.",
-                "O defeito constatado na memória do lote é registrado pela parte 6.", "A multa por atraso é de 0,33% por dia.", "O item recusado será trocado em até 5 dias úteis.", "A fiscalização acompanha a entrega."):
+                "O defeito constatado na memória do lote é registrado pela parte 6.", "A multa por atraso é de 0,33% por dia.", "O item recusado será trocado em até 5 dias úteis.", "A fiscalização acompanha a entrega.",
+                "Só depois do recebimento definitivo pelo gestor a contratada apresenta a nota fiscal, que será paga em até 30 dias corridos, contados da sua apresentação.",
+                "O recebimento definitivo será feito pelo gestor do contrato, em até 10 dias úteis depois do recebimento provisório, por termo detalhado."):
         assert not f.contradiz(boa, FICHA), boa
 
 

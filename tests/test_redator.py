@@ -55,8 +55,10 @@ def test_a_frase_inventada_sai_e_o_resto_da_parte_fica_igual():
 
 def test_o_prazo_da_praxe_entra_com_o_aviso_e_o_do_pedido_nao():
     r, _, _ = escrever(Falso())
-    porques = [a["porque"] for a in r.partes[1].avisos if a["trecho"] == "5 dias úteis"]
-    assert len(porques) == 1 and "Contagem mais usa" in porques[0] and all(a["trecho"] != "15 dias corridos" for a in r.partes[1].avisos)
+    todos = [a for p in r.partes for a in p.avisos]
+    porques = [a["porque"] for a in todos if a["trecho"] == "5 dias úteis"]
+    assert len(porques) == 1 and "Contagem mais usa" in porques[0]          # uma vez só no documento, e não em cada parte
+    assert all(a["trecho"] != "15 dias corridos" for a in todos)
 
 
 def test_a_queda_no_meio_espera_e_tenta_de_novo_sozinha():
@@ -115,3 +117,23 @@ def test_a_compra_de_outra_cidade_nao_e_fonte_do_que_se_diz_da_secretaria():
     de_fora._decidir()
     assert "TEXTO DA COMPRA ESCOLHIDA" in daqui.sistema_da_leitura and "TEXTO DA COMPRA ESCOLHIDA" not in de_fora.sistema_da_leitura
     assert "O canil" in "".join(de_fora._trechos(de_fora.partes[:1], leve=False))
+
+
+def test_a_frase_com_campo_que_nao_existe_sai_e_a_sugestao_com_fonte_fica():
+    r, _, _ = escrever(Falso())
+    p = r.partes[1]
+    p.texto = "A entrega é única. O peso é de [FALTA: o peso de cada saco]. A troca sai em [FALTA: o prazo da troca. Sugestão: 5 dias úteis]."
+    r._limpar(p)
+    assert p.texto == "A entrega é única. A troca sai em 5 dias úteis."
+    r.campos = {p.chave: "o endereço da entrega"}
+    r._limpar(p)
+    assert p.texto.endswith("Falta informar: [FALTA: o endereço da entrega].")
+
+
+def test_a_equipe_de_planejamento_e_o_sigilo_estao_no_estudo():
+    r = redator.Redacao("estudo_tecnico", {**COMPRA, "responsavel": {"nome": "Servidora Teste", "cargo": "Analista", "matricula": "0"}}, Falso(), lambda p, e: None)
+    fim = next(p for p in r.partes if p.chave == "responsavel_pela_elaboracao")
+    assert r._pelo_programa(fim) and "Decreto municipal 832/2023" in fim.texto and "Servidora Teste" in fim.texto and fim.texto.count("[FALTA:") == 1
+    assert redator.SIGILO in next(p for p in r.partes if p.chave == "viabilidade").frases
+    r.compra = {**r.compra, "equipe": [{"area": "Área técnica", "nome": "Servidor Teste Dois", "cargo": "Engenheiro", "matricula": "1"}]}
+    assert r._pelo_programa(fim) and "Área técnica: Servidor Teste Dois, Engenheiro, 1" in fim.texto and "[FALTA:" not in fim.texto

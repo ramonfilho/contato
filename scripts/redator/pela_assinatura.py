@@ -37,7 +37,7 @@ class PelaAssinatura:
 
     def escrever(self, sistema: str, entrada: str, *, tarefa: str) -> redator.Resposta:
         qual, esforco = self.trocado if self.trocado and self.so_a in (None, tarefa) else redator.modelo_da(tarefa)
-        arquivo = self.guardadas / (hashlib.sha256("\x00".join((qual, esforco, sistema, entrada)).encode()).hexdigest()[:24] + ".json")
+        arquivo = self.guardadas / (hashlib.sha256(f"{qual}\x00{esforco}\x00{sistema}\x00{entrada}".encode()).hexdigest()[:24] + ".json")
         if not arquivo.exists():
             if self.acelera is not None:
                 raise Pausa

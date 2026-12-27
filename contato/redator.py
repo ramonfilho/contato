@@ -268,8 +268,8 @@ def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], lista: Sequence[Mapping[
     for p in bloco:
         linhas += ["", f"PARTE {p.ordem}: {p.titulo}", orientacoes(tipo).get(p.chave, "Escreva o que esta parte pede pelo título, para este objeto.")]
         if campo := (campos or {}).get(p.chave):
-            linhas += [f"Campo desta parte, uma vez só: [FALTA: {campo}]" + (", dizendo nele os números que faltam nela. Se os fatos já mostram de onde sai cada quantidade, não abra o campo."
-                                                                             if p.chave == "quantidades" else "")]
+            linhas += ["Campo desta parte, uma vez só. Ele diz os números que a pessoa tem de trazer, como neste exemplo de outra compra: [FALTA: a conta das quantidades, com o número de alunos de cada escola e o "
+                       "consumo de cada aluno por mês]. Se os fatos já mostram de onde sai cada quantidade, não abra o campo." if p.chave == "quantidades" else f"Campo desta parte, uma vez só: [FALTA: {campo}]"]
         pede = [f"- {e['exigencia']} ({conferencia.fonte_da_lei(e)})" for e in lista
                 if any(re.search(padrao, e["chave"]) and p.chave == secoes[0] for padrao, secoes, _ in conferencia._REGRAS)]
         if pede:
@@ -364,10 +364,10 @@ class Redacao:
         em_aberto = list(dict.fromkeys(m.strip("[]").removeprefix("FALTA:").strip() for m in FALTA.findall(self.estudo or "")))
         self.ficha = {**ficha, "em_aberto": em_aberto}
         self.campos = ficha_da_compra.campos(self.tipo, self.compra, {p.chave for p in self.partes}, self.natureza)
-        self.origens = ficha_da_compra.origens(self.ficha, self.compra)
+        self.origens = ficha_da_compra.origens(self.ficha, self.compra, no_quadro=self.tipo == "estudo_tecnico")
         self.decisoes = {k: v for k, v in (ficha.get("decide") or {}).items() if k in ("objeto", "solucao", "divisao", "julgamento", "alternativas", "comum", "mercado")}
         da_ficha = ficha_da_compra.em_linhas(self.ficha)
-        self.fatos = conferencia.Fatos([*self.linhas, *da_ficha, *(f for p in self.partes for f in p.frases)], self.ano)
+        self.fatos = conferencia.Fatos(["O ano tem 365 dias e 52 semanas.", *self.linhas, *da_ficha, *(f for p in self.partes for f in p.frases)], self.ano)
         curtas = [f for f in self.linhas if not f.startswith(DO_ESTUDO)]       # o estudo inteiro só vai para quem procura a origem. Quem escreve recebe os trechos da parte
         self.sistema = _sistema(self.tipo, curtas, self.partes, da_ficha)
         fontes = ["Ficha desta compra, já decidida: " + " ".join(da_ficha), *(l.replace(SUGESTAO, "") for l in self.linhas)]
@@ -438,8 +438,8 @@ class Redacao:
         """Os campos da frase que esta parte não pode abrir: a pessoa só preenche o que só a prefeitura sabe, uma vez, na parte certa."""
         pode = trechos.raizes(self.campos.get(parte.chave, ""))
         if parte.chave == "quantidades":
-            pode |= trechos.raizes("cálculo consumo número quantos quantidade média base memória previstos atendidos usada reserva")
-        return [c for c in FALTA.findall(texto) if not pode & trechos.raizes(c)]
+            pode |= trechos.raizes("cálculo consumo quantos quantidade média base memória previstos atendidos usada reserva")
+        return [c for c in FALTA.findall(texto) if not (pode - {"prazo", "numero"}) & trechos.raizes(c)]          # "prazo" sozinho não diz qual
 
     def _completar(self, partes: Sequence[Parte], numeradas: Sequence[leitura.Frase], faltam: Mapping[str, str], grupos: Mapping[str, Mapping[str, Any]],
                    so_julga: bool = False) -> list[str]:
@@ -486,8 +486,8 @@ class Redacao:
                 if diferente := ficha_da_compra.contradiz(f.texto, self.ficha, por_ordem[f.ordem].chave):
                     motivos[f.n] = "; ".join(["contradiz a ficha da compra. O certo: " + " ".join(diferente), *([motivos[f.n]] if f.n in motivos else [])])
                 if sobra := self._campo_a_mais(por_ordem[f.ordem], f.texto):
-                    motivos[f.n] = "; ".join([f"o campo {' e o campo '.join(sobra)} não existe, porque não é a pessoa que preenche isso: escreva a frase sem ele e sem número, pela condição ou pela prova, com o que a "
-                                              "ficha já decidiu, ou tire a frase", *([motivos[f.n]] if f.n in motivos else [])])
+                    motivos[f.n] = "; ".join([(f"o campo {' e o campo '.join(sobra)} não existe, porque não é a pessoa que preenche isso: escreva a frase sem ele e sem número, pela condição ou pela prova, com o que a "
+                                              "ficha já decidiu, ou tire a frase"), *([motivos[f.n]] if f.n in motivos else [])])
                 if achados := conferencia.problemas(f.texto, self.fatos, self.so_dela):
                     motivos[f.n] = "; ".join([*(f'"{p.trecho}": {p.porque}' for p in achados), *([motivos[f.n]] if f.n in motivos else [])])
             if not motivos and not pendentes:
@@ -547,6 +547,9 @@ class Redacao:
                     l[n], mais = conferencia.limpar(c, self.fatos, self.so_dela)
                     trocados += mais
         parte.avisos += [{"trecho": p.trecho[:300], "porque": f"O sistema tirou: {p.porque}."} for p in trocados]
+        campo = self.campos.get(parte.chave) if parte.chave != "quantidades" else None        # a conta das quantidades é o modelo que diz se falta
+        if campo and not FALTA.search(parte.texto):           # o dado que falta não some do documento quando o modelo esquece o campo dele
+            parte.texto += f"\n\nFalta informar: [FALTA: {campo}]."
 
     def _avisar_da_praxe(self, parte: Parte) -> None:
         """O valor que ninguém informou já está no texto, e aqui ganha ao lado o aviso de onde ele veio."""
@@ -557,6 +560,16 @@ class Redacao:
             padrao = rf"(?<!\w){re.escape(numero)}\s*(?:\([^)]*\)\s*)?{re.escape(unidade)}"
             if re.search(padrao, corrido) and not re.search(padrao, dito) and all(v != x["trecho"] for x in parte.avisos):
                 parte.avisos.append({"trecho": v, "porque": f"Ninguém informou: {o_que}. De onde veio: {origem}."})
+
+    def _um_aviso_por_valor(self) -> None:
+        """A origem de cada valor se diz uma vez no documento, na primeira parte que o usa: a pessoa não lê o mesmo aviso em dez partes."""
+        ditos: set[tuple[str, str]] = set()
+        for p in self.partes:
+            ficam = [a for a in p.avisos if not a["porque"].startswith("Ninguém informou") or (a["trecho"], a["porque"]) not in ditos]
+            ditos |= {(a["trecho"], a["porque"]) for a in p.avisos}
+            if len(ficam) < len(p.avisos):
+                p.avisos = ficam
+                self.gravar(p, p.exigencias)
 
     def _tabelas(self, parte: Parte) -> None:
         """As tabelas que o programa monta com os números do pedido: nenhum passa pelo modelo."""
@@ -681,6 +694,7 @@ class Redacao:
             for tarefa in {modelo_da(t): t for t in ("redacao_escreve_leve", "redacao_escreve")}.values():
                 aquecer(self.sistema, tarefa=tarefa)
         self._todos([lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo])])
+        self._um_aviso_por_valor()
         cumpridas, sem_lugar = self.conferir_a_lei()
         fim = next((p for p in self.partes if p.chave in ("viabilidade", "objeto") and p.estado == "pronta"), None)
         tem = {i["id"] for p in self.partes for i in p.exigencias}

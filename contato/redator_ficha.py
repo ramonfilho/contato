@@ -20,8 +20,9 @@ from contato.redator_conferencia import _COM_UNIDADE, _ENDERECO, FALTA, simples
 
 _TEMPO = r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias? corridos|dias?|horas|meses|anos?)"
 _LONGE = r"[^.;]{0,80}?"
+_SO_DELE = r"(?:(?!nota|\bpag|troc|substitu|garantia)[^.;]){0,80}?"          # sem passar para outro assunto da mesma frase
 PRAZOS = {       # chave da regra: como a frase fala dela, sem acento
-    "definitivo": r"(?:recebid\w+ definitivamente|recebimento definitivo)" + _LONGE + r"(?:prazo|em ate|no maximo)" + _LONGE + _TEMPO,
+    "definitivo": r"(?:recebid\w+ definitivamente|recebimento definitivo)" + _SO_DELE + r"(?:prazo|em ate|no maximo)" + _SO_DELE + _TEMPO,
     "troca": r"(?:substitu\w+|troca\w*|reposicao)" + _LONGE + r"(?:prazo|em ate|no maximo)" + _LONGE + _TEMPO,
     "pagamento": r"\bpagamento\b" + _LONGE + r"(?:prazo|em ate|no maximo)" + _LONGE + _TEMPO,
     "vigencia": r"(?:vigencia do contrato|prazo de vigencia)" + _LONGE + _TEMPO,
@@ -76,7 +77,8 @@ def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], nature
     onde, entrega = simples(str(p["entrega"].get("local") or "")), p["entrega"]
     if tipo == "estudo_tecnico":
         ditos = _sabidos(f"{entrega.get('motivo') or ''} {compra.get('titulo') or ''}")
-        if not all(_sabidos(str(i["quantidade"]).partition(".")[0]) <= ditos for i in compra["itens"]) and not p["variacoes"]:       # 60 coletes para 60 guardas: a conta já está no pedido
+        inteiras = [str(i["quantidade"]).partition(".")[0] for i in compra["itens"]]
+        if not all(q == "1" or _sabidos(q) <= ditos for q in inteiras) and not p["variacoes"]:       # um serviço só, ou 60 coletes para 60 guardas: a conta já está no pedido
             saem["quantidades"] = "a conta das quantidades"
         if not p["plano"]:
             saem["alinhamento_ao_plano_anual"] = "a linha do plano de contratações anual ou, se a compra não está nele, a aprovação do secretário de Planejamento"
@@ -136,12 +138,12 @@ def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, Mapping
     return saem
 
 
-def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any]) -> list[tuple[str, str, str]]:
-    """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou."""
+def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any], no_quadro: bool = False) -> list[tuple[str, str, str]]:
+    """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou. `no_quadro`: o quadro dos requisitos já diz a origem de cada um."""
     d = ficha.get("decide") or {}
     g = {"exigencia": "garantia", **d["garantia"]} if d.get("garantia") else {}
     return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor")),
-            *((r["medida"], r["exigencia"], r["origem"]) for r in [*(d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO))]
+            *((r["medida"], r["exigencia"], r["origem"]) for r in [*([] if no_quadro else d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO))]
 
 
 def _sabidos(texto: str) -> set[str]:
@@ -258,7 +260,7 @@ def contradiz(frase: str, ficha: Mapping[str, Any], chave: str = "") -> list[str
     s = re.sub(r"\b(?:notas?|documentos?|cupom) fisca(?:l|is)\b", "nota", s)       # a nota não é o fiscal
     if re.search(r"(?:recebimento definitivo|definitivamente|termo definitivo)[^.;]{0,60}\b(?:pel[oa]|d[oa]|ao)s? (?:servidor )?fisca|fisca\w+[^.;]{0,50}(?:recebimento definitivo|definitivamente)", s) and "gestor" not in s:
         saem.append(r["definitivo"]["texto"])
-    if re.search(r"(?:recebimento provisorio|provisoriamente)[^.;]{0,60}\b(?:pel[oa]|d[oa]|ao)s? gestor|gestor\w*[^.;]{0,50}(?:recebimento provisorio|provisoriamente)", s) and "fisca" not in s:
+    if re.search(r"(?:recebimento provisorio|provisoriamente)[^.;]{0,60}\b(?:pel[oa]|d[oa]|ao)s? gestor|gestor\w*[^.;]{0,50}(?:recebimento provisorio|provisoriamente)", s) and "fisca" not in s and "definitiv" not in s:
         saem.append(r["provisorio"]["texto"])
     if re.search(r"\bpagamento\b[^.;]{0,140}\bdias\b[^.;]{0,40}(?:contad\w+|a partir|apos|depois)[^.;]{0,40}(?:atest\w+|recebimento|liquidac\w+)", s) and "nota" not in s:
         saem.append(r["pagamento"]["texto"])

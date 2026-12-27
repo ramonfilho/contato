@@ -37,7 +37,8 @@ def main() -> None:
 
         def corpo(p: dict) -> str:
             return p["texto"] + "".join("\n" + q["titulo"] + "\n" + "\n".join(" | ".join(l) for l in [q["cabeca"], *q["linhas"]]) for q in p["quadros"])
-        ficha = json.loads((o.pasta / o.antes / "estado" / f"{doc.split('_')[0]}_estudo_tecnico.json").read_text(encoding="utf-8")).get("ficha")
+        ficha, outra = (json.loads((o.pasta / x / "estado" / f"{doc.split('_')[0]}_estudo_tecnico.json").read_text(encoding="utf-8")).get("ficha") for x in (o.antes, o.nova))
+        ficha = ficha if ficha == outra else None         # cada versão com a sua ficha: o juiz só recebe os fatos, para não dar razão à dona da ficha que ele leu
         linhas = ["FATOS", *redator.fatos_da_compra(pedidos[doc.split("_")[0]]["compra"]), *(["FICHA DA COMPRA (já decidida, e os dois textos podiam usar)", *redator_ficha.em_linhas(ficha)] if ficha else [])]
         for n in ordens:
             x, y = (antes, nova) if n % 2 else (nova, antes)
