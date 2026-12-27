@@ -1,6 +1,7 @@
 """A tela de processos de compra do piloto (/processos) e a página inicial sem o Plano anual (20/12/2026), num banco de teste.
 Quem vê o quê é a regra de acesso por linha do Postgres, e não o Python da tela. Usuários e senhas são fictícios."""
 import base64
+import re
 from urllib.parse import urlencode
 
 import psycopg
@@ -60,33 +61,48 @@ def sessao_de(fonte, quem):
     return cookie.split(";")[0].split("=", 1)[1]
 
 
-def formulario(**extra):
-    return {"sistema": "gestao-de-contratos", "secretaria": "", "referencia": "PED-001", "titulo": "Compra de teste de luvas", **extra}
+def abrir(con, quem, secretaria, titulo, referencia="PED-001"):
+    pessoa = acesso.autenticar(con, f"{quem}@teste.invalid", CHAVES[quem]).id
+    return processo_da_compra.abrir(con, pessoa, sistema="edital-com-ia", secretaria=secretaria, referencia=referencia, titulo=titulo)
 
 
-def test_a_secretaria_abre_processo_pela_tela_e_o_ve_outra_secretaria_nao_e_o_central_ve(fonte, con):
+def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     saude, educacao, central = (sessao_de(fonte, q) for q in ("saude", "educacao", "central"))
-    r = tratar(fonte, "/processos", "POST", formulario(secretaria="educacao"), sessao=saude)  # a secretaria forjada no formulário é ignorada
-    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/processos?aberto=1"
-    linha = con.execute("SELECT s.slug FROM processo p JOIN secretaria s ON s.id = p.secretaria_id WHERE p.referencia = 'PED-001'").fetchone()
-    assert linha["slug"] == "saude"
+    abrir(con, "saude", "saude", "Compra de teste de luvas")
+    abrir(con, "central", "educacao", "Merenda", "E-1")
     minha = tratar(fonte, "/processos", sessao=saude, consulta="aberto=1")["body"]
-    assert "Processo aberto na etapa do pedido" in minha and "Compra de teste de luvas" in minha and "PED-001" in minha
-    assert "Compra de teste de luvas" not in tratar(fonte, "/processos", sessao=educacao)["body"]
+    assert "Processo aberto na etapa do pedido" in minha and "Compra de teste de luvas" in minha and "PED-001" in minha and "Merenda" not in minha
+    da_educacao = tratar(fonte, "/processos", sessao=educacao)["body"]
+    assert "Compra de teste de luvas" not in da_educacao and "Merenda" in da_educacao
     do_central = tratar(fonte, "/processos", sessao=central)["body"]
-    assert "Compra de teste de luvas" in do_central and ">Secretaria</th>" in do_central and "Saúde" in do_central
+    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and ">Secretaria</th>" in do_central and "Saúde" in do_central
     assert ">Secretaria</th>" not in minha
-    inicial = tratar(fonte, "/", sessao=saude)["body"]
-    assert "Compra de teste de luvas" in inicial
+    assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=saude)["body"]
     assert "Compra de teste de luvas" not in tratar(fonte, "/", sessao=educacao)["body"]
     assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=central)["body"]
 
 
-def test_o_central_abre_processo_em_qualquer_secretaria_e_a_secretaria_so_ve_o_dela(fonte):
-    central, educacao = sessao_de(fonte, "central"), sessao_de(fonte, "educacao")
-    assert tratar(fonte, "/processos", "POST", formulario(secretaria="educacao", referencia="E-1", titulo="Merenda"), sessao=central)["statusCode"] == 303
-    assert "Merenda" in tratar(fonte, "/processos", sessao=educacao)["body"]
-    assert "Merenda" not in tratar(fonte, "/processos", sessao=sessao_de(fonte, "saude"))["body"]
+@pytest.mark.parametrize("quem", ["saude", "central"])
+def test_toda_compra_comeca_no_pedido_e_o_formulario_abrir_processo_saiu(fonte, con, quem):
+    """Decisão 259. O Início e a lista apontam para Novo pedido, com e sem compra aberta, e o envio da página de antes não abre nada."""
+    s = sessao_de(fonte, quem)
+    for _ in range(2):
+        for rota in ("/", "/processos"):
+            corpo = tratar(fonte, rota, sessao=s)["body"]
+            assert "Abrir processo" not in corpo and '<a class="br-button primary small" href="/prefeituras/compras/pedido">Novo pedido</a>' in corpo
+            assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair"]
+            assert ("Abra o primeiro em Novo pedido." in corpo) == (con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0)
+        abrir(con, "central", "saude", "Luvas") if con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 else None
+    velho = tratar(fonte, "/processos", "POST", {"sistema": "edital-com-ia", "secretaria": "saude", "referencia": "P-2", "titulo": "Da página de antes"}, sessao=s)
+    assert velho["statusCode"] == 405 and con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 1
+    assert "processo.abrir_pela_tela" not in compras_banco.OPERACOES and tratar(fonte, "/processos")["statusCode"] == 303      # sem sessão leva ao login
+
+
+@pytest.mark.parametrize("quem", ["saude", "central"])
+def test_o_inicio_nao_lista_as_secretarias(fonte, quem):
+    corpo = tratar(fonte, "/", sessao=sessao_de(fonte, quem))["body"]
+    assert "Secretarias" not in corpo and "Secretaria Municipal de Obras" not in corpo and "lista-simples" not in corpo
+    assert corpo.count("Secretaria Municipal de Saúde") == (1 if quem == "saude" else 0)      # só a etiqueta de quem entrou, no alto
 
 
 def test_quem_impoe_a_separacao_e_o_postgres_e_nao_o_python_da_tela(con):
@@ -117,27 +133,3 @@ def test_o_plano_anual_sai_do_menu_da_pagina_inicial_e_da_rota_para_os_dois_perf
     monkeypatch.setattr(tela_visual, "SISTEMAS_NA_NAVEGACAO", {"plano-anual": "Plano anual"})
     s = sessao_de(fonte, "saude")
     assert "Plano anual" in tratar(fonte, "/", sessao=s)["body"] and tratar(fonte, "/plano-anual", sessao=s)["statusCode"] == 200
-
-
-def test_processo_repetido_ou_dado_fora_da_regra_volta_ao_formulario(fonte, con):
-    saude = sessao_de(fonte, "saude")
-    assert tratar(fonte, "/processos", "POST", formulario(), sessao=saude)["statusCode"] == 303
-    repetido = tratar(fonte, "/processos", "POST", formulario(), sessao=saude)
-    assert repetido["statusCode"] == 400 and "ja tem um processo com essa referencia" in repetido["body"]
-    assert tratar(fonte, "/processos", "POST", formulario(sistema="plano-anual", referencia="P-2"), sessao=saude)["statusCode"] == 400
-    assert tratar(fonte, "/processos", "POST", formulario(sistema="nao-existe", referencia="P-3"), sessao=saude)["statusCode"] == 400
-    assert tratar(fonte, "/processos", "POST", formulario(titulo="  ", referencia="P-4"), sessao=saude)["statusCode"] == 400
-    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 1
-    central = sessao_de(fonte, "central")
-    assert tratar(fonte, "/processos", "POST", formulario(referencia="P-5"), sessao=central)["statusCode"] == 400  # central sem secretaria
-    assert tratar(fonte, "/processos")["statusCode"] == 303   # sem sessão leva ao login
-
-
-def test_abrir_processo_sem_o_token_da_sessao_e_recusado_e_nada_e_aberto(fonte, con):
-    saude = sessao_de(fonte, "saude")
-    pagina = tratar(fonte, "/processos", sessao=saude)["body"]
-    assert f'name="token" value="{tela.token_do_formulario(SEGREDO, saude)}"' in pagina
-    for corpo in (formulario(), {**formulario(), "token": "0" * 64}, {**formulario(), "token": tela.token_do_formulario(SEGREDO, "outra")}):
-        r = tratar(fonte, "/processos", "POST", corpo, sessao=saude, sem_token=True)
-        assert r["statusCode"] == 403 and "Envio recusado" in r["body"]
-    assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0

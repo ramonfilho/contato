@@ -100,9 +100,10 @@ PRAZO_DA_TROCA_S = 3.0                   # o Trocar relê as compras antes de a 
 PRAZO_DO_CLIQUE_S = 5.0                  # quanto o clique espera a página já com a lista. Em 192 buscas de 24/12/2026, 1,7 s na mediana e 2,3 s em 95% delas
 PRAZO_MINIMO_DO_MODELO_S = 1.0
 PRAZO_DO_PREPARO_S = 8.0                 # a conexão do banco espera até 6 s quando o teto dele está cheio. Passando disso, a busca faz tudo numa chamada só
-# As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189.
+# As frases da espera: de quantos segundos em diante, e o texto. A primeira é a da Decisão 189. As duas buscas começam por UM_MOMENTO, e nenhuma escreve o começo por conta própria
+UM_MOMENTO = "Um momento, estamos procurando compras parecidas"
 FRASES_DA_ESPERA = (
-    (0, "Momento, estamos procurando compras parecidas. Isso pode levar alguns segundos."),
+    (0, f"{UM_MOMENTO}. Isso pode levar alguns segundos."),
     (5, "Esta busca está levando mais tempo que o normal. Continuamos procurando."),
     (10, "Ainda procurando as compras mais parecidas com o seu pedido."),
     (15, "Só mais alguns segundos."),
@@ -562,9 +563,10 @@ SO_CONTAGEM_SERVE = "Nenhuma compra de outro órgão serve de modelo para este p
 NADA_SERVE = "".join(f'<p class="ajuda nada-serve" data-quando="{quando}" hidden>{_e(frase)}</p>' for quando, frase in (("nada", NADA_SERVE_NENHUMA), ("so-contagem", SO_CONTAGEM_SERVE)))
 SEGUIR_SEM_MODELO = '<button class="br-button secondary small mostrar" type="submit" form="fora-sem-modelo" data-quando="nada so-contagem" hidden>Seguir sem modelo</button>'
 # o botão de continuar das compras de fora, com e sem compra selecionada, e o que o navegador diz a quem o aperta sem escolher
+CONTINUAR_COM_ESTA = "Continuar com esta"      # em cada cartão, ao lado de Abrir esta compra: quem já sabe qual quer não precisa abrir (26/12/2026)
 CONTINUAR, ESCOLHA_UMA, SEM_ESCOLHA = "Continuar com a selecionada", "Escolha uma compra", "Escolha uma compra para continuar."
 RELIDA = "relida"                        # a lista do Trocar: o que o modelo disse não fica gravado, só a sugerida
-ESPERA_DE_FORA = "Um momento: estamos procurando compras parecidas em outros órgãos."
+ESPERA_DE_FORA = f"{UM_MOMENTO} em outros órgãos."
 # a frase muda nos mesmos segundos da espera de Contagem
 FRASES_DA_ESPERA_DE_FORA = ((0, ESPERA_DE_FORA), FRASES_DA_ESPERA[1], (10, "Ainda procurando compras parecidas em outros órgãos."), FRASES_DA_ESPERA[3])
 
@@ -679,7 +681,7 @@ def _cartoes_por_vir(tipo: str) -> str:
     linhas = "<span>Prefeitura Municipal de Conceição do Mato Dentro - Conceição do Mato Dentro - MG</span><span>00000/2026 · Concorrência eletrônica, registro de preços · R$ 000.000.000,00 (estimado)</span>"
     etiquetas = _etiquetas({"chave_compra": "", "documentos": None, "relacao": "igual"}, tipo).replace("data-documento", "data-vazia")
     cartao = (f'<li class="vazia"><input type="radio" disabled><label><strong>&nbsp;<br>&nbsp;</strong>{linhas}</label>{etiquetas}'
-              '<span class="abrir">Abrir esta compra</span></li>')
+              f'<div class="do-cartao"><span class="abrir">Abrir esta compra</span><span class="br-button secondary small">{CONTINUAR_COM_ESTA}</span></div></li>')
     return f'<ol class="compras-parecidas">{_so_o_lugar(cartao) * QUANTAS}</ol>'
 
 
@@ -697,10 +699,9 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) 
             f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
-            f'<details name="{grupo}"><summary><span class="abre">Abrir esta compra</span><span class="fecha">Voltar para a lista</span></summary>'
-            f'<div class="aberta">{_aberta(c, tipo)}'
-            f'<button class="br-button primary small" type="submit" name="seguir_com" value="{_e(c["chave_compra"])}" formnovalidate>Continuar com esta</button>'
-            "</div></details></li>")
+            f'<div class="do-cartao"><details name="{grupo}"><summary><span class="abre">Abrir esta compra</span><span class="fecha">Voltar para a lista</span></summary>'
+            f'<div class="aberta">{_aberta(c, tipo)}</div></details>'
+            f'<button class="br-button secondary small" type="submit" name="seguir_com" value="{_e(c["chave_compra"])}" formnovalidate>{CONTINUAR_COM_ESTA}</button></div></li>')
     return f'<ol class="compras-parecidas">{saida}</ol>'
 
 
