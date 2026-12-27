@@ -349,7 +349,7 @@ form[data-ui-protege] .br-input label{display:flex;align-items:flex-end;min-heig
 @media(max-width:640px){.busca-geral input::placeholder{color:transparent}}
 .compra>.ui-erro{grid-column:2;margin:0}
 @media(max-width:360px){.br-tag.sit{gap:4px;padding:2px 7px 2px 5px;letter-spacing:-.02em}}
-.ui-escolha-seta{font:inherit}
+.ui-escolha-seta{font:inherit}.ui-escolha-seta,.ui-escolha-seta .ui-icone{overflow:hidden}
 td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-escolha-seta{width:28px}
 .busca-geral,.busca-geral input{min-width:0}
 .topo>:is(.menu-botao,.logo),.topo .usuario .sair{flex-shrink:0}
