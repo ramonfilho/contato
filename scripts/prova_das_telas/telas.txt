@@ -33,6 +33,8 @@ saude | minha senha | /minha-senha
 saude | minha senha com a atual errada | /minha-senha | escreve #s-atual = nao-e-esta > escreve #s-senha = senha-inventada-1 > escreve #s-senha2 = senha-inventada-1 > clica main form button[type=submit] > pausa 800
 saude | minha senha trocada | /minha-senha?feito=trocada | espera .ui-aviso | main, .ui-avisos
 central | registro de acesso | /acessos
+central | baixar o registro de acesso | /acessos?baixar=meses
+central | nomes que ficaram | /usuarios?conferir=1
 saude | registro de acesso da secretaria | /acessos
 central | registro de acesso sem resultado | /acessos?compra=zzzqqq
 central | dados do teste | /dados-do-teste
