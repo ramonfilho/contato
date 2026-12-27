@@ -368,3 +368,16 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* o nome de uma secretaria tem até 85 letras: no cadastro ela ocupa a linha inteira, e no celular o nome que não cabe sai embaixo do campo */
 .filtros>.br-input:has(#u-secretaria){grid-column:1/-1}
 .nome-inteiro:empty{display:none!important}
+/* as listas: os filtros em cima, as etiquetas do que está ligado, a tabela do pacote e o pé com as páginas */
+.filtros.da-lista{margin-bottom:12px}.filtros.da-lista .acoes{grid-column:auto}.filtros.da-lista .campo-texto{min-width:0}
+.pe-da-lista{margin-top:12px}.pe-da-lista .rodape-tabela{margin:0}
+@media(max-width:640px){.filtros.da-lista{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px;gap:10px 12px}.filtros.da-lista>:is(.campo-texto,.acoes){grid-column:1/-1}}
+@media(max-width:360px){.filtros.da-lista{grid-template-columns:minmax(0,1fr)}}
+/* no motor do Safari, a opção mais comprida que o campo contava na largura da página. A folga de 5 de cada lado é do contorno de quem usa o teclado */
+.filtros.da-lista>*{min-width:0}.filtros.da-lista .campo-select{overflow-x:clip;padding-inline:5px;margin-inline:-5px}.filtros.da-lista select{max-width:100%;text-overflow:ellipsis}
+.filtros.da-lista .campo-select:has(#f-secretaria){grid-column:span 2}
+@media(max-width:640px){.filtros.da-lista .campo-select:has(#f-secretaria){grid-column:1/-1}}
+.fora-da-busca{width:auto;padding:0;text-align:inherit}.fora-da-busca .br-input input{width:100%;height:40px}
+.area-tabela .ui-tabela{font-size:.9375rem}.ui-tabela td{overflow-wrap:anywhere}.ui-tabela td>.ajuda{margin:4px 0 0}
+/* a lista de escolha de verdade fica escondida atrás do campo de escrever. No motor do Safari do Linux, o nome comprido escolhido nela esticava a página: a letra zero tira a largura dele */
+select.ui-fora{font-size:0!important}

@@ -781,7 +781,7 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 
 
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
-    "compra.listar": ({"usuario_id"}, {"pagina"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
+    "compra.listar": ({"usuario_id"}, {"pagina", "por", "filtro"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
     "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
     "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
@@ -799,9 +799,12 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
     numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
-    for campo in ("ordem", "sobre", "depois_de", "pagina"):
+    for campo in ("ordem", "sobre", "depois_de", "pagina", *(("por",) if op == "compra.listar" else ())):      # em compra.andar, `por` é o papel de quem age
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
+    if "filtro" in resto and not (isinstance(resto["filtro"], dict) and set(resto["filtro"]) <= set(compra_em_andamento.FILTROS_DA_LISTA)
+                                  and all(isinstance(v, str) for v in resto["filtro"].values())):
+        raise EventoInvalido("filtro tem de trazer só textos, em " + ", ".join(compra_em_andamento.FILTROS_DA_LISTA))
     modulo = compra_em_andamento if op.startswith("compra.") else documentos_do_processo
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)

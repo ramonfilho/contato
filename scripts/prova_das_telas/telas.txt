@@ -15,6 +15,10 @@ saude | novo pedido com itens | /pedido | escreve #t_1 = papel sulfite a4 > escr
 saude | novo pedido procurando outro item | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica tr[data-linha='1'] summary > pausa 100
 central | novo pedido com erros | /pedido | escreve #t_1 = papel sulfite a4 > escreve #t_2 = arroz tipo 1 > tecla Tab > espera #i_2-campo > clica button[value=abrir] > espera .ui-resumo
 central | compras | /compras
+central | compras com filtros | /compras?secretaria=saude&busca=pedido&ordem=nome
+central | compras na segunda página | /compras?pagina=2
+central | compras sem resultado | /compras?busca=zzzqqq
+saude | compras da secretaria | /compras
 central | compra com o aviso do pedido aberto | /compra?processo={processo}&feito=aberta | espera .ui-aviso | main, .ui-avisos
 central | compras parecidas | /compras-parecidas?processo={processo} | espera #lista li.compra > pausa 400
 central | compras parecidas com uma aberta | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .compra summary > pausa 200
@@ -23,6 +27,8 @@ central | compras parecidas com o texto mudado | /compras-parecidas?processo={pr
 central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo
 central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
 central | usuários | /usuarios
+central | usuários com filtro e ordem | /usuarios?usuarios-busca=servidor&usuarios-ordem=0&usuarios-dir=desc&usuarios-pagina=2 | | main section:last-of-type
+central | usuários sem resultado | /usuarios?usuarios-busca=zzzqqq | | main section:last-of-type
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios

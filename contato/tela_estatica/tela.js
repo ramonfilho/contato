@@ -47,6 +47,8 @@
     var p = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(texto), d = p && new Date(p[3], p[2] - 1, p[1]);
     return !!d && d.getDate() === Number(p[1]) && d.getMonth() === p[2] - 1;
   }
+  // lidos antes de o pacote de interface dividir a lista em páginas: o e-mail que está na página 3 também conta
+  var emails = todos('[data-email-cadastrado]').map(function (u) { return u.textContent; });
   todos('form').forEach(function (form) {
     var campos = todos('[data-erro], [minlength]', form);
     if (!campos.length) return;
@@ -59,7 +61,7 @@
       if (c.hasAttribute('data-dia')) certo = diaQueExiste(valor);
       if (c.hasAttribute('data-email')) {
         certo = new RegExp(c.getAttribute('data-email')).test(valor.toLowerCase());
-        if (todos('[data-email-cadastrado]').some(function (u) { return u.textContent === valor.toLowerCase(); })) return c.getAttribute('data-email-repetido');
+        if (emails.indexOf(valor.toLowerCase()) >= 0) return c.getAttribute('data-email-repetido');
       }
       return certo ? '' : c.getAttribute('data-erro');
     };
@@ -206,6 +208,22 @@
     mostrar();
   }
   todos('.campo-select select[data-em-lista]').forEach(emLista);
+
+  // Quem muda uma linha da lista (bloquear, trocar a senha) volta para ela como estava: a busca, os filtros, a ordem e a página ficam no endereço, e o do envio vem sem eles.
+  todos('table[data-ui-tabela][id]').forEach(function (tabela) {
+    var chave = 'lista:' + location.pathname + '#' + tabela.id, meus = function () {
+      return Array.from(new URLSearchParams(location.search)).filter(function (p) { return p[0].indexOf(tabela.id + '-') === 0; });
+    }, guardados = [];
+    try { guardados = JSON.parse(sessionStorage.getItem(chave)) || []; sessionStorage.removeItem(chave); } catch (e) { /* o navegador não deixa guardar */ }
+    if (guardados.length && !meus().length) {
+      var aqui = new URL(location.href);
+      guardados.forEach(function (p) { aqui.searchParams.set(p[0], p[1]); });
+      history.replaceState(history.state, '', aqui.href);
+    }
+    document.addEventListener('submit', function (e) {
+      if (e.target.closest('#' + tabela.id)) try { sessionStorage.setItem(chave, JSON.stringify(meus())); } catch (x) { /* o navegador não deixa guardar */ }
+    }, true);
+  });
 
   // O nome comprido que não cabe no campo de uma linha, como o de uma secretaria no celular, aparece inteiro embaixo dele. Quem ouve a tela já ouve o campo.
   document.addEventListener('ui:pronto', function () {
