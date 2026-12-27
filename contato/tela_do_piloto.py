@@ -109,6 +109,7 @@ CABECALHOS = {
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
+    "strict-transport-security": "max-age=31536000",      # por um ano o navegador nem tenta o endereço sem cifra. Sem includeSubDomains: os outros sites decidem por si
     "content-security-policy": ("default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; "
                                 "form-action 'self'; frame-ancestors 'none'"),
 }
