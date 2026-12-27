@@ -37,7 +37,10 @@ NIVEL_DO_BLOCO = {EDITAL: {"execucao": 1, "pagamento": 1, "garantia": 1, "gestao
 FALTAS = {"valor_total": "o valor estimado da compra, que vem da pesquisa de preços", "data_base": "a data do orçamento estimado", "dotacao": "a dotação orçamentária", "vigencia": "o prazo de vigência do contrato",
           "intervalo": "o intervalo mínimo entre os lances, que depende do valor estimado", "indice_de_obra": "o índice de reajuste da obra", "prazo_de_execucao": "o prazo de execução da obra",
           "servicos_relevantes": "os serviços de maior relevância do projeto", "servicos_relevantes_com_quantidade": "os serviços de maior relevância e a quantidade mínima de cada um",
-          "gestor": "o nome do gestor do contrato", "fiscal": "o nome do fiscal do contrato", "objeto": "o objeto da licitação"}
+          "capacidade_instalada": "como a unidade vai operar o equipamento, com a equipe, a sala, a energia e a manutenção", "gestor": "o nome do gestor do contrato", "fiscal": "o nome do fiscal do contrato", "objeto": "o objeto da licitação"}
+GRANDE_VULTO = 200_000_000.0                  # o art. 6º, XXII. O decreto federal só sobe esse número, e com o da lei a exigência nunca escapa
+_DO_SUS = re.compile(r"\b(?:tomograf|ressonancia|raios?[- ]x|ultrass|mamograf|eletrocardiog|ecocardiog|endoscop|desfibrilador|ventilador(?:es)? pulmonar|hemodialise|monitor(?:es)? multiparametr|"
+                     r"equipamentos? (?:medic|hospitalar|biomedic|odontolog|de diagnostico|de terapia|de fisioterapia))")
 _INDICE_DE_OBRA = re.compile(r"(?i)[ií]ndices?\s+(?:constantes\s+)?d[aoe]s?\s+((?:FGV|INCC|SINAPI|SICRO|DNIT)[^.;]{0,80})")
 
 
@@ -67,7 +70,7 @@ def itens_com_valor(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 def _sem_pedaco(linhas: Sequence[tuple[str, str]], no_lugar: str) -> list[tuple[str, str]]:
     """As linhas que vieram do termo, com os restos de tabela trocados por uma linha só, que diz onde o quadro está inteiro."""
-    ruins = {n for n, _ in quebras_do_texto.achar([t for _, t in linhas], com_quadro=True)}
+    ruins = {n for n, _ in quebras_do_texto.achar([m + t for m, (_, t) in zip(te.numerar(1, [n for n, _ in linhas]), linhas, strict=True)], com_quadro=True)}
     return [(nivel, no_lugar if n in ruins else t) for n, (nivel, t) in enumerate(linhas, 1) if n not in ruins or n - 1 not in ruins]
 
 
@@ -107,7 +110,7 @@ class RedacaoDoEdital:
         return [(CAPA, "Capa e resumo da licitação"), *corpo, (FECHO, "Data e assinaturas"), *anexos]
 
     def _fatos(self) -> dict[str, bool]:
-        f = dict(self.leitura.fatos)
+        f = {**self.leitura.fatos, **{f"tem.{b}": bool(self.leitura.blocos.get(b)) for b in leitura_do_termo.BLOCOS}}
         criterio = simples((self.leitura.valores.get("criterio") or ("",))[0])
         f["global"] = bool(re.search(r"global|grupo", criterio))
         f["por_lote"] = not f["global"] and "lote" in criterio
@@ -115,14 +118,21 @@ class RedacaoDoEdital:
         f[self.natureza] = True
         f["multa_propria"] = self.familia in COM_MULTA_PROPRIA
         f["cota"] = any(p.regime == "cota" for p in regras.participacao(self.itens, self.natureza, self.calendario.publicacao))
+        total, ano = float((self.compra.get("precos") or {}).get("total") or 0), self.calendario.publicacao.year
+        f["grande_vulto"] = total > GRANDE_VULTO
+        limite, _ = regras.DO_ART_75_I[max(a for a in regras.DO_ART_75_I if a <= ano)]
+        f["equipamento_sus"] = self.familia == "pregao_saude" and self.natureza == regras.BENS and total > limite / 2 and bool(_DO_SUS.search(simples(self._objeto())))      # o inciso II é metade do I
         return f
+
+    def _objeto(self) -> str:
+        return (self.leitura.valores.get("objeto") or ("",))[0] or str(self.compra.get("titulo") or "").strip(" .")
 
     # --- os valores ------------------------------------------------------------------------------------------------------------------------------------
     def _campos(self) -> dict[str, str]:
         f, v, familia = self._fatos(), {k: x[0] for k, x in self.leitura.valores.items()}, FAMILIAS[self.familia]
         precos, entrega = self.compra.get("precos") or {}, self.compra.get("entrega") or {}
         alvo = "global" if f["global"] else "lote" if f["por_lote"] else "item"
-        objeto = v.get("objeto") or str(self.compra.get("titulo") or "").strip(" .")
+        objeto = self._objeto()
         indice = _INDICE_DE_OBRA.search(self.antigo) if self.familia == "concorrencia_obras" else None
         fechou = [a["feito_em"] for a in self.compra.get("andamentos") or [] if a.get("etapa") == "pesquisa-de-precos" and a.get("acao") == "aprovou"]
         base = precos.get("data_base") or (fechou[-1] if fechou else "")          # sem data própria, vale o dia em que o setor de compras fechou a pesquisa de preços
@@ -132,7 +142,7 @@ class RedacaoDoEdital:
                 "valor_total": regras.reais_por_extenso(float(precos["total"])) if precos.get("total") else "", "intervalo": regras.intervalo_entre_lances(self.itens, "global" if f["global"] else "item"),
                 "data_base": regras.por_extenso(date.fromisoformat(str(base)[:10])) if re.match(r"\d{4}-\d\d-\d\d", str(base)) else str(base), "indice": regras.IPCA,
                 "indice_de_obra": indice.group(1).strip() if indice else "", "dotacao": str(self.compra.get("dotacao") or v.get("dotacao") or ""), "vigencia": v.get("vigencia") or "",
-                "prazo_de_execucao": v.get("prazo_de_entrega") or "", "gestor": entrega.get("gestor") or "", "fiscal": entrega.get("fiscal") or ""}
+                "prazo_de_execucao": v.get("prazo_de_entrega") or "", "capacidade_instalada": v.get("capacidade_instalada") or "", "gestor": entrega.get("gestor") or "", "fiscal": entrega.get("fiscal") or ""}
 
     def _blocos(self) -> dict[str, list[tuple[str, str]]]:
         titulos = {b: next((p.titulo for p in self.leitura.paragrafos if p.n in ns), "") for b, ns in self.leitura.blocos.items() if ns}

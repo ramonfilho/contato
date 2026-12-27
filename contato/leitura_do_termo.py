@@ -85,6 +85,20 @@ def _marcados(ps: Sequence[Paragrafo], padrao: str, chaves: Sequence[str] = (), 
     return [p.n for p in ps if (not chaves or p.chave in chaves) and re.search(padrao, simples(p.texto)) and not (fora and re.search(fora, simples(p.texto)))]
 
 
+def _com_a_lista(ps: Sequence[Paragrafo], ns: Sequence[int]) -> list[int]:
+    """Os parágrafos achados e, quando um deles termina em dois pontos, os itens da lista que ele abre."""
+    sai = list(ns)
+    for n in ns:
+        if ps[n - 1].texto.rstrip().endswith(":"):
+            dono = ps[n - 1]
+            for p in ps[n:n + 15]:
+                if p.chave != dono.chave or p.nivel <= dono.nivel and not (p.nivel == dono.nivel and re.search(r"(?:;|; ?(?:e|ou))$", ps[p.n - 2].texto) and ps[p.n - 2].n != dono.n) \
+                        and not (p.n == n + 1 and p.texto.rstrip().endswith((";", "; e", "; ou"))):
+                    break
+                sai.append(p.n)
+    return sorted(set(sai))
+
+
 def _obrigacoes(ps: Sequence[Paragrafo]) -> dict[str, list[int]]:
     """A seção única das obrigações, repartida pelo subtítulo de cada lado."""
     sai: dict[str, list[int]] = {"obrigacoes_do_contratante": [], "obrigacoes_do_contratado": []}
@@ -101,6 +115,23 @@ def _obrigacoes(ps: Sequence[Paragrafo]) -> dict[str, list[int]]:
     return {k: v for k, v in sai.items() if v}
 
 
+_NEGA = re.compile(r"\b(?:nao|nem|sem|dispensa\w*|substitui\w*|vedad\w+|desnecessari\w+)\b[^.;:]{0,70}$")
+_PROVA = r"(?:amostras?\b(?! (?:biolog|clinic|laborator|de (?:sangue|material|agua|solo)))|prova de conceito|exame de conformidade)"
+PEDE_NO_TERMO = {          # o fato que faz entrar no edital a cláusula que a lei manda ele prever (as cláusulas estão em scripts/edital/roteiros.py)
+    "amostra": rf"exigid[ao]s? (?:a |as |da |de )?{_PROVA}|(?:entreg|apresent|envi|submet)\w+ (?:a |as |uma |sua |de |da |a uma )?{_PROVA}|prova de conceito",
+    "vistoria": r"(?:licitante|proponente|interessad\w+)[^.]{0,90}vistoria|vistoria[^.]{0,90}(?:licitante|proponente|interessad)|vistoria previa|visita tecnica",
+    "remuneracao_variavel": r"remuneracao variavel|instrumento de medicao de resultados?|\bimr\b",
+    "pagamento_antecipado": r"pagamento antecipado|antecipacao (?:de|do|parcial do) pagamento",
+    "matriz": r"matriz de (?:alocacao de |alocacao dos )?riscos?",
+    "planilha": r"(?:proposta|licitante|proponente)[^.]{0,120}planilhas? de (?:custos?|composicao|formacao)|planilhas? de (?:custos?|composicao|formacao)[^.]{0,120}(?:proposta|licitante|proponente|encargos sociais)",
+    "engenharia": r"servicos? (?:comum |comuns )?de engenharia"}
+
+
+def pede(ps: Sequence[Paragrafo], padrao: str) -> bool:
+    """O termo pede aquilo em algum parágrafo. "Não será exigida amostra" não é pedir."""
+    return any(not _NEGA.search(t[:m.start()]) for t in (simples(p.texto) for p in ps if not quebras.titulo(p.texto)) for m in re.finditer(padrao, t))
+
+
 def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]) -> Leitura:
     ps = paragrafos(partes)
     l = Leitura(ps)
@@ -112,14 +143,14 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
     for k, v in _obrigacoes(ps).items():
         l.blocos.setdefault(k, v)
     if multas := _marcados(ps, r"\bmulta\b.*\d+\s*%|\d+\s*%.*\bmulta\b", fora=r"cumulad|art\. ?125|clausula penal do"):
-        l.blocos["multas"] = multas
+        l.blocos["multas"] = _com_a_lista(ps, multas)
     if "qualificacao_tecnica" not in l.blocos and (q := _marcados(ps, r"atestado|qualificacao tecnica|licenca sanitaria|alvara|autorizacao de funcionamento|registro (?:do produto|na anvisa|no conselho|no crea|no mapa)",
                                                                   ("selecao_do_fornecedor", "documentos_de_habilitacao", "requisitos"))):
-        l.blocos["qualificacao_tecnica"] = q
+        l.blocos["qualificacao_tecnica"] = _com_a_lista(ps, q)
     if "subcontratacao" not in l.blocos and (q := _marcados(ps, r"subcontrat", fora=r"obrigac")):
-        l.blocos["subcontratacao"] = q[:4]
+        l.blocos["subcontratacao"] = _com_a_lista(ps, q[:4])
     if "garantia" not in l.blocos and (q := _marcados(ps, r"garantia (?:da|de|do) (?:contratacao|contrato|execucao)|garantia contratual|arts?\.? 96", fora=r"garantia (?:do produto|dos produtos|do objeto)")):
-        l.blocos["garantia"] = q[:6]
+        l.blocos["garantia"] = _com_a_lista(ps, q[:6])
     tudo = simples(" ".join(p.texto for p in ps))
     for nome, padrao, grupo in (("vigencia", _VIGENCIA, 1), ("prazo_de_entrega", _ENTREGA, 1)):
         for p in ps:
@@ -150,10 +181,14 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
                "continuado": bool(re.search(r"(?:natureza|servicos?|fornecimento|carater) (?:continu|de forma continua)", tudo)) and not re.search(r"nao (?:e|possui|tem|se trata)[^.]{0,40}continu", tudo),
                "consorcio": not vedado,
                "tr_habilitacao": bool(re.search(r"manter[^.]{0,140}(?:condicoes de )?(?:habilitacao|qualificacao)", tudo)), "tr_reserva": bool(re.search(r"reserva[s]? de cargos", tudo)),
-               "garantia_exigida": bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
+               "garantia_exigida": any("%" in x and re.search(r"garantia", x) and re.search(r"art\.? ?96|modalidades? de garantia", x) and re.search(r"\bdevera (?:apresentar|prestar)|sera exigida", x) for x in (simples(p.texto) for p in ps))
+               or bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
                and not re.search(r"nao (?:sera|havera|ha|se)[^.]{0,30}(?:exig|exigencia)[^.]{0,30}garantia (?:da|de|contratual)|nao havera exigencia (?:da|de) garantia", tudo),
                "tr_recebimento": bool(re.search(r"recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)", tudo)),
-               "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo))}
+               "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo)), **{fato: pede(ps, padrao) for fato, padrao in PEDE_NO_TERMO.items()}}
+    l.fatos["manutencao"] = bool(re.search(r"manutencao|assistencia tecnica", simples(" ".join([str(compra.get("titulo") or ""), l.valores.get("objeto", ("",))[0]]))))
+    if p := next((p for p in ps if re.search(r"capacidade instalada|plano de atendimento|requisitos (?:necessarios )?(?:a|de|para a) operacao", simples(p.texto))), None):
+        l.valores["capacidade_instalada"] = (p.texto.rstrip(" .;"), p.n)
     return l
 
 

@@ -39,10 +39,12 @@
 >|pagamento
 1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência.
 1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento.
-2|Não haverá antecipação de pagamento.
+2?!pagamento_antecipado|Não haverá antecipação de pagamento.
 1|Cessão de crédito
 2|Não será admitida a cessão fiduciária de direitos creditícios com instituição financeira, para execução do objeto contratado.
 1?!tr_recebimento|O recebimento provisório e o recebimento definitivo do objeto seguem os prazos e os métodos do art. 24 do Decreto Municipal nº 847/2023.
+1?remuneracao_variavel|A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade, os critérios de sustentabilidade e os prazos definidos no Termo de Referência (art. 144 da Lei nº 14.133/2021).
+1?pagamento_antecipado|Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência, onde ele está justificado (art. 145, § 1º, da Lei nº 14.133/2021).
 
 == reajuste | Reajuste
 1|Os valores deste contrato poderão ser reajustados depois do interregno mínimo de um ano, contado da data-base do orçamento estimado, que é {data_base}, conforme o art. 92, § 3º, da Lei nº 14.133/2021.
@@ -120,6 +122,7 @@ a|poderá a Administração optar pela extinção do contrato e, nesse caso, ado
 1|A CONTRATADA é obrigada a aceitar, nas mesmas condições contratuais, os acréscimos ou supressões que se fizerem necessários, até o limite de 25% (vinte e cinco por cento) do valor inicial atualizado do contrato.
 1|As alterações contratuais deverão ser promovidas mediante celebração de termo aditivo, submetido à prévia aprovação da consultoria jurídica do CONTRATANTE, salvo nos casos de justificada necessidade de antecipação de seus efeitos, hipótese em que a formalização do aditivo deverá ocorrer no prazo máximo de 01 (um) mês (art. 132 da Lei nº 14.133, de 2021).
 1|Registros que não caracterizam alteração do contrato podem ser realizados por simples apostila, dispensada a celebração de termo aditivo, na forma do art. 136 da Lei nº 14.133, de 2021.
+1?matriz|A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência, que diz as hipóteses de alteração do contrato para restabelecer o equilíbrio econômico-financeiro, as de extinção e os seguros obrigatórios, e integra o contrato (arts. 22 e 92, inciso IX, da Lei nº 14.133/2021).
 
 == assinatura_digital | Assinatura digital
 1|Em conformidade com o Decreto Municipal nº. 1857 de 19/10/2020, o presente instrumento poderá ser firmado através de certificado digital, emitido por autoridade certificadora credenciada à ICP-Brasil, garantida a validade das Cláusulas.

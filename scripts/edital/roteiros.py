@@ -40,6 +40,11 @@ REAJUSTE = [("2|Dentro do prazo de vigência do contrato e mediante solicitaçã
             "contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias.")]
 SUBCONTRATACAO = [">|subcontratacao", "2?!tem.subcontratacao|Não será admitida a subcontratação do objeto."]
 GARANTIA = [">|garantia", "1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.", "1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021."]
+PARENTE = ("2|É vedada a subcontratação de pessoa física ou jurídica que mantenha, ou cujos dirigentes mantenham, vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente "
+           "do órgão contratante ou com agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente em linha reta, "
+           "colateral ou por afinidade, até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021).")
+ANEXOS = [".|Anexo I: Termo de Referência;", ".|Anexo II: modelo de proposta comercial;", ".|Anexo III: declaração unificada;", ".|Anexo IV: declaração do porte da empresa;",
+          ".?!rp|Anexo V: minuta do contrato.", ".?rp|Anexo V: minuta do contrato e da ata de registro de preços."]
 GESTAO = [">|gestao", "1?!tem.gestao|A gestão e a fiscalização do contrato seguem o Decreto Municipal nº 847/2023 e o Termo de Referência, Anexo I deste Edital."]
 
 LICITACAO = {
@@ -65,7 +70,7 @@ LICITACAO = {
                ("A", 246): "2|Cadastro Municipal de Impedidos de Licitar e Contratar com a Administração Pública - CADIMP, no endereço https://cadimp.contagem.mg.gov.br/cadimp/cadimpp;",
                **{("A", i): None for i in (247, 248, 249)}, ("A", 294): QUALIFICACAO, ("A", 295): None, ("A", 296): None, **{("A", i): None for i in range(352, 380)}, ("A", 352): OBRIGACOES,
                **{("A", i): None for i in range(380, 446)}, ("A", 380): PAGAMENTO, ("A", 405): EXECUCAO, **{("A", i): None for i in range(465, 486)}, ("A", 465): MULTAS, ("A", 467): None,
-               ("A", 551): REAJUSTE, ("A", 562): SUBCONTRATACAO, ("A", 563): None, ("A", 564): None, **{("A", i): None for i in range(565, 605)}, ("A", 565): GARANTIA, ("A", 570): GESTAO},
+               ("A", 551): REAJUSTE, ("A", 562): [*SUBCONTRATACAO, PARENTE], ("A", 628): ANEXOS, **{("A", i): None for i in range(629, 633)}, ("A", 563): None, ("A", 564): None, **{("A", i): None for i in range(565, 605)}, ("A", 565): GARANTIA, ("A", 570): GESTAO},
 }
 SAUDE = {
     "fonte": "Texto padrão do edital de pregão da Secretaria Municipal de Saúde.\nÂncora: pregão eletrônico 026/2026, publicado em 03/11/2026. As seções do registro de preços são do pregão 027/2026, de 22/10/2026.",
@@ -80,12 +85,16 @@ SAUDE = {
                ("R", 343, 349, "ata_de_registro_de_precos", "Ata de registro de preços", "rp"), ("R", 350, 353, "aquisicao_e_da_contratacao", "Aquisição e contratação", "rp"), ("R", 354, 361, "contrato_e_dos_precos", "Contrato e preços", "rp"),
                ("R", 362, 367, "adesao_a_ata_de_registro_de_precos", "Adesão à ata de registro de preços", "rp"), ("R", 368, 372, "revalidacao_de_precos", "Revalidação de preços", "rp"),
                ("A", 346, 349, "aquisicao_e_da_contratacao", "Aquisição e contratação", "!rp"), ("A", 350, 419, "sancoes", "Sanções administrativas e crimes em licitações e contratos", ""),
-               ("A", 420, 437, "termo_de_contrato", "Termo de contrato ou instrumento equivalente", ""), ("A", 436, 437, "garantia_de_execucao", "Garantia da contratação", ""),
+               ("A", 420, 436, "termo_de_contrato", "Termo de contrato ou instrumento equivalente", ""), ("A", 436, 437, "garantia_de_execucao", "Garantia da contratação", ""),
                ("A", 438, 450, "gestao_e_fiscalizacao", "Gestão e fiscalização", ""), ("A", 451, 490, "disposicoes_gerais", "Disposições gerais", "")],
     "trocas": {("A", 23): PREGOEIRO, ("A", 27): "1|O objeto do presente edital é {objeto}, conforme as especificações do Termo de Referência, Anexo I deste Edital.", ("A", 28): [*DIVISAO, CRITERIO], ("A", 46): RESPONSAVEIS, ("A", 48): PRECOS,
                ("A", 94): "1|" + DOTACAO[2:], ("A", 95): "1|" + VALOR,
                ("A", 105): "1|O arquivo da Proposta Comercial Inicial, conforme o modelo do Anexo II deste Edital, com o {preco_da_proposta}, deverá ser anexado no campo próprio do sistema eletrônico, até a data e o horário marcados para a abertura das propostas.",
-               ("A", 269): QUALIFICACAO, **{("A", i): None for i in range(270, 275)}, ("A", 320): OBRIGACOES, ("A", 321): None, **{("A", i): None for i in range(341, 345)}, ("A", 341): EXECUCAO, ("A", 436): GARANTIA},
+               ("A", 269): QUALIFICACAO, **{("A", i): None for i in range(270, 275)}, ("A", 320): OBRIGACOES, ("A", 321): None, **{("A", i): None for i in range(341, 345)}, ("A", 341): EXECUCAO, ("A", 436): GARANTIA,
+               ("A", 428): "1|O prazo de vigência do contrato será de {vigencia}, contado da data de assinatura de cada instrumento contratual, na forma do Termo de Referência, Anexo I deste Edital.",
+               ("A", 434): ["1|O valor do contrato é fixo e irreajustável no prazo de um ano contado da data do orçamento estimado, que é {data_base}. Após esse período, poderá ser reajustado pelo índice IPCA.", "1" + REAJUSTE[2][1:]],
+               ("A", 435): [".|Da subcontratação", ">|subcontratacao", "1?!tem.subcontratacao|O contrato não poderá ser objeto de cessão, subcontratação ou transferência.", "1" + PARENTE[1:]],
+               ("A", 474): ANEXOS, **{("A", i): None for i in range(475, 483)}},
 }
 OBRAS = {
     "fonte": "Texto padrão do edital de concorrência da Secretaria Municipal de Obras e Serviços Urbanos.\nÂncora: concorrência eletrônica 023/2026, publicada em 30/09/2026. As seções do registro de preços são da concorrência 020/2026, de 05/11/2026.",
@@ -129,6 +138,7 @@ MINUTA = {
                ("A", 35): [">|execucao", "1?!tem.execucao|O prazo, o local e as condições de entrega ou de execução são os do Termo de Referência."], ("A", 81): [x.replace("2", "1", 1) if x[0] == "2" else x for x in SUBCONTRATACAO],
                ("A", 83): "1|O valor total da contratação é de R$ ________________, conforme a proposta vencedora e os preços unitários da tabela da cláusula do objeto, limitado ao valor estimado no Edital, de {valor_total}.",
                ("A", 86): [">|pagamento", "1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência.", PAGAMENTO[2]],
+               ("A", 124): "2?!pagamento_antecipado|Não haverá antecipação de pagamento.",
                ("A", 128): "1|Os valores deste contrato poderão ser reajustados depois do interregno mínimo de um ano, contado da data-base do orçamento estimado, que é {data_base}, conforme o art. 92, § 3º, da Lei nº 14.133/2021.",
                ("A", 129): "1|O reajuste será feito pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA), que poderá ser modificado, na renovação, por outro índice mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.",
                ("A", 135): ["1|O reajuste será realizado por apostilamento.", "1?dedicacao|" + REAJUSTE[2].split("|", 1)[1], "1|O pedido de restabelecimento do equilíbrio econômico-financeiro será respondido em até 90 (noventa) dias."],
@@ -143,7 +153,7 @@ MINUTA = {
                ("A", 271): [".|Contagem, ____ de ________________ de ________.", ".|CONTRATANTE: ________________", ".|CONTRATADA: ________________"]},
 }
 # O que a lei pede e o texto da prefeitura não tem. São frases do sistema, e cada uma cita a regra de onde vem.
-ESTRANGEIRA = "2|A empresa estrangeira que não funcione no País apresentará documentos equivalentes, inicialmente em tradução livre. Se for a vencedora, apresentará a tradução juramentada e o apostilamento ou a consularização para assinar o contrato ou a ata de registro de preços (art. 70, parágrafo único, da Lei nº 14.133/2021 e art. 38 do Decreto Municipal nº 973/2023)."
+ESTRANGEIRA = "2|A empresa estrangeira que não funcione no País apresentará documentos equivalentes, inicialmente em tradução livre. Se for a vencedora, apresentará a tradução juramentada e o apostilamento ou a consularização para assinar o contrato ou a ata de registro de preços e, quando o Termo de Referência pedir registro em entidade profissional, a solicitação desse registro no Brasil (arts. 67, § 7º, e 70, parágrafo único, da Lei nº 14.133/2021 e art. 38 do Decreto Municipal nº 973/2023)."
 COOPERATIVA = "2|A sociedade cooperativa apresentará demonstrativo de atuação em regime cooperado, com repartição de receitas e despesas entre os cooperados (art. 16, inciso II, da Lei nº 14.133/2021)."
 SEM_INDICES = "2|Não serão exigidos coeficientes nem índices econômicos na habilitação econômico-financeira, salvo os que o Termo de Referência pedir com a justificativa (art. 69 da Lei nº 14.133/2021)."
 DO_REGISTRO = ["1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (art. 82, inciso I, da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).",
@@ -155,6 +165,38 @@ DO_REGISTRO = ["1|A quantidade máxima de cada item que poderá ser contratada �
 DO_REGISTRO_NA_SAUDE = ["1|Será permitido o registro de mais de um fornecedor, desde que aceitem cotar o objeto em preço igual ao do licitante vencedor, assegurada a preferência de contratação na ordem de classificação (art. 82, inciso VII, da Lei nº 14.133/2021).",
                         "1|É vedado ao órgão ou à entidade participar de mais de uma ata de registro de preços com o mesmo objeto, no prazo de validade daquela de que já participa, salvo quando a ata tiver registrado quantitativo inferior ao máximo previsto no edital e na exceção do Decreto Municipal nº 846/2023 (art. 82, inciso VIII, da Lei nº 14.133/2021 e art. 16, inciso VIII, do decreto).",
                         "1|Será formado cadastro de reserva com os licitantes que aceitarem cotar o objeto com preço igual ao do vencedor, na ordem de classificação, e com os que mantiverem a proposta original (art. 16, inciso XIII, do Decreto Municipal nº 846/2023)."]
+# Cláusulas que só entram quando o termo ou a compra pede (o fato está em contato/leitura_do_termo.py e em edital.py). A lei manda o edital prever cada uma.
+AMOSTRA = ("1?amostra|O licitante provisoriamente vencedor apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito, no prazo, nas condições e pelos critérios objetivos do Termo de Referência, "
+           "Anexo I deste Edital, que diz quem fará a análise. A reprovação ou a falta da amostra desclassifica a proposta, e o seguinte na ordem de classificação é convocado (arts. 17, § 3º, 41, inciso II, e 42, § 3º, "
+           "da Lei nº 14.133/2021 e art. 30, § 1º, do Decreto Municipal nº 973/2023).")
+PLANILHA = ("1?planilha|A planilha com os quantitativos e os custos unitários, e com o detalhamento das bonificações e despesas indiretas (BDI) e dos encargos sociais, será enviada pelo sistema com os valores readequados à "
+            "proposta vencedora (art. 32 do Decreto Municipal nº 973/2023).")
+EM_CONSORCIO = ["1?consorcio|Será admitida a participação de empresas em consórcio, observadas as seguintes regras do art. 15 da Lei nº 14.133/2021:",
+                "2?consorcio|O consórcio apresentará o compromisso público ou particular de constituição, com a assinatura de todas as consorciadas, com a indicação da empresa líder, que o representará perante a Administração.",
+                "2?consorcio|Na habilitação técnica, vale a soma dos quantitativos de cada consorciada. Na econômico-financeira, vale a soma dos valores de cada consorciada.",
+                "2?consorcio|Quando o Termo de Referência exigir valor mínimo na habilitação econômico-financeira, o consórcio comprovará esse valor com acréscimo de 10% (dez por cento), salvo o consórcio formado só por microempresas e empresas de pequeno porte.",
+                "2?consorcio|A empresa consorciada não poderá participar da mesma licitação em outro consórcio nem de forma isolada.",
+                "2?consorcio|As consorciadas respondem solidariamente pelos atos praticados em consórcio, na licitação e na execução do contrato.",
+                "2?consorcio|O consórcio vencedor promoverá a sua constituição e o seu registro antes da celebração do contrato, nos termos do compromisso apresentado."]
+VISTORIA = ("2?vistoria|A vistoria do local, quando o Termo de Referência a pedir, poderá ser substituída por declaração formal, assinada pelo responsável técnico do licitante, de que ele tem conhecimento pleno das condições e das "
+            "peculiaridades da contratação (art. 63, §§ 2º e 3º, da Lei nº 14.133/2021).")
+ATESTADO_DE_CONSORCIO = ("2?tem.qualificacao_tecnica|O atestado emitido em favor de consórcio que não disser o percentual de participação do licitante virá com a cópia do instrumento de constituição do consórcio "
+                         "(art. 67, § 11, da Lei nº 14.133/2021).")
+VARIAVEL = ("1?remuneracao_variavel|A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade, os critérios de sustentabilidade e os prazos definidos no Termo de Referência "
+            "(art. 144 da Lei nº 14.133/2021).")
+ANTECIPADO = "1?pagamento_antecipado|Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência, onde ele está justificado (art. 145, § 1º, da Lei nº 14.133/2021)."
+RISCOS = ("1?matriz|A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência, que diz as hipóteses de alteração do contrato para restabelecer o equilíbrio econômico-financeiro, "
+          "as de extinção e os seguros obrigatórios, e integra o contrato (arts. 22 e 92, inciso IX, da Lei nº 14.133/2021).")
+CONTINUO = ("1?continuado|Por ser o objeto de natureza contínua, o contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos, desde que a autoridade competente ateste que as condições e os "
+            "preços permanecem vantajosos para a Administração (art. 107 da Lei nº 14.133/2021).")
+DO_SUS = "1?equipamento_sus|A capacidade instalada para a operação do equipamento, ou o plano de atendimento aos requisitos da operação dele, é a seguinte (art. 44-A, § 1º, da Lei nº 14.133/2021): {capacidade_instalada}."
+SEGURO = "1?garantia_exigida|O contratado que optar pelo seguro-garantia terá o prazo de 1 (um) mês, contado da data de homologação da licitação e anterior à assinatura do contrato, para apresentar a apólice (art. 96, § 3º, da Lei nº 14.133/2021)."
+POR_GRUPO = ("1?!por_item|No julgamento por grupo de itens, o preço unitário de cada item não poderá passar do preço unitário estimado para ele na capa deste Edital, e este é o critério de aceitabilidade dos preços unitários "
+             "(art. 82, § 1º, da Lei nº 14.133/2021 e art. 10 do Decreto Municipal nº 846/2023).")
+UMA_SO = "1?servico|É vedada a contratação de mais de uma empresa para a execução do mesmo serviço na mesma localidade, no âmbito do mesmo órgão ou entidade (art. 16, inciso XIV, do Decreto Municipal nº 846/2023)."
+SEM_PARENTE = ("1|Durante a vigência do contrato ou documento equivalente, é vedado ao contratado contratar cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau, de dirigente do órgão ou entidade "
+               "contratante ou de agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato (art. 48, parágrafo único, da Lei nº 14.133/2021).")
+DOS_DOIS = {"condicoes_de_participacao": EM_CONSORCIO, "aceitabilidade_da_proposta_vencedora": [AMOSTRA, PLANILHA], "termo_de_contrato": [CONTINUO, RISCOS], "garantia_de_execucao": [SEGURO], "objeto": [DO_SUS]}
 INTERVALO = "1|O intervalo mínimo de diferença entre os lances, que incidirá tanto em relação aos lances intermediários quanto em relação à proposta que cobrir a melhor oferta, será de {intervalo}."
 OBRAS["acrescimos"] = {"documentos_de_habilitacao_e_seu_julgamento": [ESTRANGEIRA, COOPERATIVA], "apresentacao_da_proposta": ["1|As planilhas orçamentárias do Projeto Básico têm Anotação ou Registro de Responsabilidade Técnica (ART ou RRT) do autor (art. 19 do Decreto Municipal nº 902/2023)."],
                        "registro_de_precos": [*DO_REGISTRO, *DO_REGISTRO_NA_SAUDE,
@@ -162,15 +204,19 @@ OBRAS["acrescimos"] = {"documentos_de_habilitacao_e_seu_julgamento": [ESTRANGEIR
                                               "1|O licitante mais bem classificado será convocado para assinar a ata de registro de preços no prazo de 5 (cinco) dias úteis, prorrogável uma vez, por igual período, quando a justificativa for aceita (art. 20 do Decreto Municipal nº 846/2023)."],
                        "subcontratacao_do_contrato": ["1|É vedada a subcontratação de pessoa física ou jurídica que mantenha vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que atue na licitação, na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021)."]}
 RECEBIMENTO = "1?!tr_recebimento|O recebimento provisório e o recebimento definitivo do objeto seguem os prazos e os métodos do art. 24 do Decreto Municipal nº 847/2023."
-MINUTA["acrescimos"] = {"medicao_e_pagamento": [RECEBIMENTO]}
-LICITACAO["acrescimos"] = {"recursos_orcamentarios": ["1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento."],
-                           "medicao_e_pagamento": [RECEBIMENTO], "habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "registro_de_precos": DO_REGISTRO}
-SAUDE["acrescimos"] = {"habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "ata_de_registro_de_precos": [*DO_REGISTRO, *DO_REGISTRO_NA_SAUDE], "abertura_da_sessao_e_lances": [INTERVALO]}
+MINUTA["acrescimos"] = {"medicao_e_pagamento": [RECEBIMENTO, VARIAVEL, ANTECIPADO], "alteracoes": [RISCOS]}
+LICITACAO["acrescimos"] = {**DOS_DOIS, "recursos_orcamentarios": ["1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento."],
+                           "medicao_e_pagamento": [RECEBIMENTO, VARIAVEL, ANTECIPADO], "habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA, VISTORIA, ATESTADO_DE_CONSORCIO], "registro_de_precos": [*DO_REGISTRO, POR_GRUPO]}
+SAUDE["acrescimos"] = {**DOS_DOIS, "medicao_e_pagamento": [VARIAVEL, ANTECIPADO], "responsabilidade_das_partes": [SEM_PARENTE],
+                       "habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA, VISTORIA, ATESTADO_DE_CONSORCIO], "ata_de_registro_de_precos": [*DO_REGISTRO, *DO_REGISTRO_NA_SAUDE, POR_GRUPO, UMA_SO], "abertura_da_sessao_e_lances": [INTERVALO]}
 LICITACAO["antes"] = {"reabertura_da_sessao_publica": ["1|A sessão pública poderá ser reaberta:"]}      # no PDF, esta linha sai acima do título da seção
 LICITACAO["consertos"] = [(r"sem prejuízo são demais sanções", "sem prejuízo das demais sanções"), (r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
                           (r"Constituição Federal de 1998", "Constituição Federal de 1988"), (r"devassálo", "devassá-lo"), (r"(?:deste )?Decreto do Decreto Municipal", "Decreto Municipal"),
-                          (r"do disposto no art\. 35 Decreto", "do disposto no art. 35 do Decreto"), (r" do Título 8,", ",")]
-SAUDE["consertos"] = [(r"do disposto no item 1$", "do disposto no item 15.3."), (r"encontram-se no item 1 do termo de referência, anexo a este Edital", "encontram-se no Termo de Referência, Anexo I deste Edital"),
+                          (r"do disposto no art\. 35 Decreto", "do disposto no art. 35 do Decreto"), (r" do Título 8,", ","), (r"conforme Anexo IV deste Edital", "conforme o Anexo III deste Edital"),
+                          (r"\(Anexo IV deste edital\)", "(Anexo III deste Edital)"), (r"próprias em 2026 e", "próprias do exercício em que cada contratação for feita, e")]
+SAUDE["consertos"] = [(r"conforme Anexo IV deste edital", "conforme o Anexo III deste Edital"), (r"nos termos do Anexo X deste Edital", "nos termos do Anexo V deste Edital"),
+                      (r"nos termos do Decreto 18\.242/2023", "nos termos do art. 84 da Lei nº 14.133/2021 e do Decreto Municipal nº 846/2023"),       # o 18.242 é de Belo Horizonte
+                      (r"do disposto no item 1$", "do disposto no item 15.3."), (r"encontram-se no item 1 do termo de referência, anexo a este Edital", "encontram-se no Termo de Referência, Anexo I deste Edital"),
                       (r"^os documentos comprobatórios da regularidade fiscal, será assegurado", "Havendo restrição nos documentos comprobatórios da regularidade fiscal, será assegurado"), (r"\s+\)", ")")]
 OBRAS["consertos"] = [(r"assumidos\., nos termos do § 3º, art\. 90 da Lei Federal 14\.133/2021$", "assumidos, nos termos do art. 90, § 3º, da Lei Federal nº 14.133/2021."),
                       (r"^ILC = _Ativo Circulante_ Passivo Circulante$", "ILC = Ativo Circulante / Passivo Circulante."),

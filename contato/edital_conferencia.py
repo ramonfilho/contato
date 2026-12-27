@@ -61,8 +61,8 @@ def conferir_a_lei(tipo: str, familia: str, partes: Sequence[Any], fatos: Mappin
         l = ligacoes().get(e["chave"])
         if l is None or grupo_da(familia) in l.get("fora", {}):
             continue
-        valem = [q for q in l["palavras"] if texto_do_edital.vale(q["se"], fatos)]
-        if l["palavras"] and not valem:                  # todas as respostas moram em trechos que este edital não tem, como o registro de preços
+        valem, se = [q for q in l["palavras"] if texto_do_edital.vale(q["se"], fatos)], l.get("no_pregao") if grupo_da(familia) == "pregao" else None
+        if (se is not None and not texto_do_edital.vale(se, fatos)) or (se is None and l["palavras"] and not valem):      # não vale para esta compra, como a regra do consórcio que o termo proibiu
             continue
         item = {"id": e["chave"], "texto": e["exigencia"], "fonte": conferencia.fonte_da_lei(e)}
         achado = next(((p, n, t) for q in valem for p, n, t, s in textos if _responde(q, p["chave"], s)), None)
