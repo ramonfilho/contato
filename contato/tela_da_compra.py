@@ -200,10 +200,10 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
             destino = "para o parecer" if a["etapa"] == "edital" else "para aprovação" if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") else "ao setor de compras"
             oque = {"enviou": f"Enviou {nome} {destino}", "aprovou": f"Aprovou {nome}", "devolveu": f"Devolveu {nome}"}[a["acao"]]
         saida.append({"em": a["feito_em"], "oque": oque, "quem": quem_fez(compra, a["usuario_id"], a["por"] == etapas.SECRETARIA), "motivo": a["motivo"] or ""})
-    rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI"}
+    rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI", "nome": "Nome da compra"}
     for c in compra["campos_gravados"]:
-        valor = visual.data_br(date.fromisoformat(c["valor"])) if c["campo"] == "prazo" and c["valor"] else c["valor"] or "apagado"
-        onde = "" if c["campo"] == "processo_no_sei" else f' da etapa {etapas.NOMES[c["etapa"]]}'
+        valor = visual.data_br(date.fromisoformat(c["valor"])) if c["campo"] == "prazo" and c["valor"] else c["valor"] or ("o do pedido" if c["campo"] == "nome" else "apagado")
+        onde = "" if c["campo"] in ("processo_no_sei", "nome") else f' da etapa {etapas.NOMES[c["etapa"]]}'
         saida.append({"em": c["gravado_em"], "oque": f'{rotulos[c["campo"]]}{onde}: {valor}', "quem": quem_fez(compra, c["usuario_id"])})
     # na mesma hora, o que veio depois no caminho fica em cima
     return [x for _, x in sorted(enumerate(saida), key=lambda par: (par[1]["em"], par[0]), reverse=True)]
@@ -408,6 +408,15 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
     return f'<section class="bloco" aria-labelledby="h-docs"><h2 id="h-docs">Documentos</h2><ul class="documentos-da-compra">{linhas}</ul></section>'
 
 
+def _trocar_o_nome(base: str, cascata: dict, compra: dict, abre: bool) -> str:
+    """O nome sai sozinho do que foi pedido. Quem quer outro escreve aqui, e o campo vazio volta para o do pedido."""
+    dado = compra["campos"].get("pedido", {}).get("nome", "")
+    return (f'<a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"], preencher="nome")}#nome" data-abre="campos-nome">Trocar o nome</a></div>'
+            f'<form class="campos-da-etapa" id="campos-nome" method="post" action="{_e(base)}{COMPRA}"{"" if abre else " hidden"}>{escondidos(cascata, compra, "", acao="anotar", etapa="pedido")}'
+            f'<div class="br-input"><label for="c-nome">Nome da compra</label><input id="c-nome" name="nome" type="text" maxlength="90" value="{_e(dado or compra["processo"]["titulo"])}" autocomplete="off"></div>'
+            '<div class="acoes-linha"><button class="br-button secondary small" type="submit">Salvar o nome</button></div></form>')
+
+
 def _sei(base: str, cascata: dict, compra: dict, abre: bool) -> str:
     """O processo e a assinatura oficiais ficam no SEI, e aqui fica o número de lá (Decisão 279)."""
     numero = compra["campos"].get("pedido", {}).get("processo_no_sei", "")
@@ -459,7 +468,8 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     agora_ = _responder(base, cascata, compra, s, consulta.get("devolver") == "1") if responde else _proximo_passo(base, cascata, compra, s, minha)
     preenchendo = consulta.get("preencher", "")
     corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
-             f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
+             f'<div class="cabeca-compra" id="nome"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}'
+             f'{_trocar_o_nome(base, cascata, compra, preenchendo == "nome")}'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
              f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}</div>'
@@ -510,7 +520,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if metodo == "POST":
         etapa = campos.get("etapa", "")
         if campos.get("acao") == "anotar":
-            valores: dict[str, str] = {k: campos[k] for k in ("responsavel", "processo_no_sei") if k in campos}
+            valores: dict[str, str] = {k: campos[k] for k in ("responsavel", "processo_no_sei", "nome") if k in campos}
             if "prazo" in campos:
                 dia = tela._data(campos["prazo"]) if campos["prazo"] else None
                 erro = visual.ESCREVA_O_DIA if campos["prazo"] and dia is None else ""
@@ -518,7 +528,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 r = fonte.anotar(usuario_id, numero, etapa, valores)
                 erro = f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else ""
-            feito, onde = "anotou", "sei" if "processo_no_sei" in campos else f"etapa-{etapa}"
+            feito, onde = "anotou", "sei" if "processo_no_sei" in campos else "nome" if "nome" in campos else f"etapa-{etapa}"
         else:
             feito, erro = responder(tela, fonte, usuario_id, numero, campos)
             onde = "conteudo"
@@ -527,5 +537,5 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     compra = fonte.compra(usuario_id, numero)
     if compra is None:
         return nao_achou(tela, base, cascata)
-    volta = {"devolver": "1"} if campos.get("acao") == "devolveu" else {"preencher": "sei" if "processo_no_sei" in campos else campos.get("etapa", "")} if campos else {}
+    volta = {"devolver": "1"} if campos.get("acao") == "devolveu" else {"preencher": "sei" if "processo_no_sei" in campos else "nome" if "nome" in campos else campos.get("etapa", "")} if campos else {}
     return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, consulta={**consulta, **volta}, aviso=AVISOS.get(consulta.get("feito", ""), ""), erro=erro))
