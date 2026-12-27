@@ -157,6 +157,7 @@ def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(s
     terceira = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], terceira, "pesquisa-de-precos")
     assert re.search(r'type="submit" disabled>Enviar ao setor de compras</button>', site.pagina("saude", "/precos", f"processo={terceira}"))
+    assert "recusado" in andar(quem["saude"], terceira, "pesquisa-de-precos", "enviou", "secretaria")       # nem por envio direto
     monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
     assert "Valor da compra: <strong>R$ 21,00</strong>" in site.pagina("saude", "/precos", f"processo={terceira}")
 

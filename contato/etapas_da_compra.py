@@ -137,7 +137,8 @@ def pode_escolher_o_modelo(quem: dict[str, Any], compra: dict[str, Any], tipo: s
     etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if etapa == "modelo":
         return SECRETARIA in faz_a_parte_de(quem, compra)
-    return ORDEM[etapa] < ORDEM[ETAPA_DO_DOCUMENTO[tipo]] or pode_mexer_no_texto(quem, compra, tipo)
+    adiante = ORDEM[etapa] < ORDEM[ETAPA_DO_DOCUMENTO[tipo]] and quem_escreve(tipo) in faz_a_parte_de(quem, compra)
+    return adiante or pode_mexer_no_texto(quem, compra, tipo)
 
 
 def o_estudo_ja_saiu_da_mao(compra: dict[str, Any]) -> bool:
