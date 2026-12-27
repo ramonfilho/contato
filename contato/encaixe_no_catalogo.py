@@ -49,15 +49,11 @@ PESO_NO_COMECO_DO_NOME = 1.5
 PESO_DE_SERVICO = 2.0
 ACENTOS = str.maketrans(catalogo_federal.ACENTOS, catalogo_federal.SEM_ACENTOS)
 PALAVRAS_SEM_ITEM = frozenset(
-    "a o as os um uma uns umas de da do das dos em no na nos nas para por com sem e ou que ao aos pelo pela pelos pelas "
-    "preciso precisamos precisa quero queremos necessito necessitamos solicito solicitamos pedir pedido comprar compra adquirir "
-    "aquisicao favor ter ser seja sao mais menos cerca unidade unidades unid und un pecas peca fornecimento fornecer "
-    "material materiais produto produtos item itens uso tipo modelo nome aplicacao cor qualidade novo nova novos novas".split())
-SINAL_DE_SERVICO = frozenset("servico servicos contratacao contratar empresa especializada especializado prestacao".split())
-EMBALAGENS = frozenset("resma resmas pacote pacotes frasco frascos fardo fardos galao galoes embalagem embalagens cartela cartelas "
-                       "duzia duzias".split())
-EMBALAGENS_DEPOIS_DE_NUMERO = frozenset("caixa caixas cx rolo rolos lata latas kit kits jogo jogos".split())
-UNIDADES = frozenset("litro litros metro metros quilo quilos grama gramas mililitro mililitros polegada polegadas volts watts".split())
+    ["a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas", "para", "por", "com", "sem", "e", "ou", "que", "ao", "aos", "pelo", "pela", "pelos", "pelas", "preciso", "precisamos", "precisa", "quero", "queremos", "necessito", "necessitamos", "solicito", "solicitamos", "pedir", "pedido", "comprar", "compra", "adquirir", "aquisicao", "favor", "ter", "ser", "seja", "sao", "mais", "menos", "cerca", "unidade", "unidades", "unid", "und", "un", "pecas", "peca", "fornecimento", "fornecer", "material", "materiais", "produto", "produtos", "item", "itens", "uso", "tipo", "modelo", "nome", "aplicacao", "cor", "qualidade", "novo", "nova", "novos", "novas"])
+SINAL_DE_SERVICO = frozenset(["servico", "servicos", "contratacao", "contratar", "empresa", "especializada", "especializado", "prestacao"])
+EMBALAGENS = frozenset(["resma", "resmas", "pacote", "pacotes", "frasco", "frascos", "fardo", "fardos", "galao", "galoes", "embalagem", "embalagens", "cartela", "cartelas", "duzia", "duzias"])
+EMBALAGENS_DEPOIS_DE_NUMERO = frozenset(["caixa", "caixas", "cx", "rolo", "rolos", "lata", "latas", "kit", "kits", "jogo", "jogos"])
+UNIDADES = frozenset(["litro", "litros", "metro", "metros", "quilo", "quilos", "grama", "gramas", "mililitro", "mililitros", "polegada", "polegadas", "volts", "watts"])
 _PALAVRA = re.compile(r"[a-z0-9]+")
 _NUMERO_E_UNIDADE = re.compile(r"(\d+)([a-z]+)")
 _SEM_ACENTO_SQL = f"'{catalogo_federal.ACENTOS}', '{catalogo_federal.SEM_ACENTOS}'"
@@ -259,6 +255,22 @@ def _so_a_palavra_inteira(escrita: str, linhas: list[dict], ler_mais: Callable[[
     return palavra_inteira.em_ordem(escrita, inteiras, lambda l: l["descricao"])[:LINHAS_POR_BUSCA] or linhas
 
 
+def produto_antes(texto: str, itens: list[dict]) -> list[dict]:
+    """Quem escreve só o nome de uma coisa ("poste", "cadeira") quer a coisa: os materiais que se chamam assim vêm primeiro, depois os outros materiais, e o serviço feito com ela no fim.
+    Com medida, com ação ou com mais de duas palavras, a ordem fica como veio."""
+    ditas, servico = _palavras_com_peso(texto)
+    if servico or not 1 <= len(ditas) <= 2 or any(p[0].isdigit() for p, _ in ditas):
+        return itens
+    coisa = ditas[0][0].rstrip("s")
+
+    def lugar(item: dict) -> int:
+        if item["tipo"] == "servico":
+            return 2
+        nome = _PALAVRA.findall(item["descricao"].partition(",")[0].lower().translate(ACENTOS))
+        return 0 if nome and nome[0].rstrip("s") == coisa else 1
+    return sorted(itens, key=lugar) if any(lugar(i) == 0 for i in itens) else itens
+
+
 def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     """O item do catálogo em que o texto livre se encaixa, com as alternativas. Veja a descrição do módulo."""
     if texto.strip().isdigit() and int(texto.strip()) < 2**31:
@@ -266,6 +278,7 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     ordem, confianca_alta, palavras = _em_ordem(con, texto)
     if not ordem:
         return {"texto": texto, "item": None, "alternativas": [], "palavras": palavras}
+    ordem = produto_antes(texto, ordem)
     return {"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
             "palavras": palavras, "confianca": "alta" if confianca_alta else "baixa"}
 

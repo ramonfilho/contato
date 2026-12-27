@@ -278,4 +278,4 @@ def finalistas(con: db.Conexao, texto: str, nomes: list[str] | None = None) -> l
     """Os FINALISTAS de maior nota, do mais para o menos provável. O primeiro é a sugestão que fica quando nenhum modelo responde."""
     pesos = PESOS_COM_NOMES if nomes else PESOS
     lista = [{**{k: v for k, v in c.items() if k != "contas"}, "nota": round(sum(pesos.get(k, 0.0) * v for k, v in c["contas"].items()), 3)} for c in candidatos(con, texto, nomes)]
-    return sorted(lista, key=lambda i: (-i["nota"], i["codigo"]))[:FINALISTAS]
+    return encaixe_no_catalogo.produto_antes(texto, sorted(lista, key=lambda i: (-i["nota"], i["codigo"])))[:FINALISTAS]

@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from contato import compras_por_item as compras
-from contato import escolha_do_item
+from contato import encaixe_no_catalogo, escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -94,7 +94,7 @@ def _na_tela(fonte, monkeypatch, resposta):  # noqa: F811
 
 def test_a_escolha_do_modelo_chega_pronta_para_a_linha_e_a_falha_nao_diz_nada(con, fonte, tmp_path, monkeypatch):  # noqa: F811
     carregar(con, tmp_path, BIC)
-    escolhe = lambda texto, finalistas, chave: {"itens": finalistas([]), "por": "direto", "custo": 0.004, "em_duvida": True}
+    escolhe = lambda texto, finalistas, chave: {"itens": finalistas([]), "por": "direto", "custo": 0.004, "a_vista": []}
     saida = _na_tela(fonte, monkeypatch, escolhe)
     assert saida["statusCode"] == 200 and '<option value="material:1003" selected>' in saida["body"] and "data-a-vista" not in saida["body"]
 
@@ -104,13 +104,13 @@ def test_a_escolha_do_modelo_chega_pronta_para_a_linha_e_a_falha_nao_diz_nada(co
     assert (saida["statusCode"], saida["body"]) == (204, "")
 
 
-def test_com_a_chave_ligada_o_pedido_em_duvida_mostra_tres_opcoes_com_a_mais_provavel_escolhida(con, fonte, tmp_path, monkeypatch):  # noqa: F811
+def test_o_pedido_em_duvida_mostra_tres_opcoes_com_a_mais_provavel_escolhida(con, fonte, tmp_path, monkeypatch):  # noqa: F811
     carregar(con, tmp_path, BIC)
-    monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "sim")
     itens = [{"tipo": "material", "codigo": c, "descricao": f"COISA {c}"} for c in (1, 2, 3, 4)]
-    corpo = _na_tela(fonte, monkeypatch, lambda *_: {"itens": itens, "por": "pensando", "custo": 0.0, "em_duvida": True})["body"]
+    corpo = _na_tela(fonte, monkeypatch, lambda *_: {"itens": itens, "por": "pensando", "custo": 0.0, "a_vista": itens[:3]})["body"]
     assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?', corpo) == [("1", " checked"), ("2", ""), ("3", "")] and visual.QUAL_DESTES in corpo
-    assert "data-a-vista" not in _na_tela(fonte, monkeypatch, lambda *_: {"itens": itens, "por": "pensando", "custo": 0.0, "em_duvida": False})["body"]
+    monkeypatch.setenv(tela.TRES_OPCOES_A_VISTA, "nao")
+    assert "data-a-vista" not in _na_tela(fonte, monkeypatch, lambda *_: {"itens": itens, "por": "pensando", "custo": 0.0, "a_vista": itens[:3]})["body"]
 
 
 def test_a_chegada_so_baixa_o_mes_que_mudou_e_pula_o_que_o_governo_nao_publicou(con, tmp_path, monkeypatch):  # noqa: F811
@@ -124,3 +124,10 @@ def test_a_chegada_so_baixa_o_mes_que_mudou_e_pula_o_que_o_governo_nao_publicou(
     na_origem["2026-12"] = 10
     chegada.rodada(pedir, "2026-10", "2026-12")
     assert baixados == ["2026-11", "2026-12", "2026-12"] and compras.quantos_compraram(con, [(False, 1003)]) == {(False, 1003): 4}
+
+
+@pytest.mark.parametrize(("texto", "ordem"), [("poste", [2, 3, 1]), ("Postes", [2, 3, 1]), ("transporte de poste até a obra", [1, 2, 3]), ("poste 9 m", [1, 2, 3]), ("helicóptero", [1, 2, 3])])
+def test_quem_escreve_so_o_nome_da_coisa_ve_a_coisa_antes_do_servico_feito_com_ela(texto, ordem):
+    itens = [{"tipo": "servico", "codigo": 1, "descricao": "TRANSPORTE DE POSTES"}, {"tipo": "material", "codigo": 2, "descricao": "POSTE CONCRETO, ALTURA: 9 M"},
+             {"tipo": "material", "codigo": 3, "descricao": "ABRAÇADEIRA, APLICAÇÃO: POSTE"}]
+    assert [i["codigo"] for i in encaixe_no_catalogo.produto_antes(texto, itens)] == ordem

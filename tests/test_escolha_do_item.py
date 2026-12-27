@@ -35,15 +35,15 @@ def codigos(saida):
 
 def test_vale_a_resposta_de_quem_pensou_e_os_nomes_trazem_mais_opcoes():
     saida = escolher(Modelo(direto="11"))
-    assert codigos(saida)[:3] == [22, 33, 11] and 55 in codigos(saida) and (saida["por"], saida["em_duvida"]) == ("pensando", True)
-    assert not escolher(Modelo())["em_duvida"]
+    assert codigos(saida)[:3] == [22, 33, 11] and 55 in codigos(saida) and saida["por"] == "pensando"
+    assert not escolher(Modelo())["a_vista"]      # as duas respostas concordam: aparece um item só
 
 
 @pytest.mark.parametrize("modelo", [Modelo(direto="11, 22", pensando=None), Modelo(direto="11, 22", demora=(0, 0, 1.0))])
 def test_quem_pensa_demais_ou_falha_da_lugar_a_resposta_direta_no_prazo(modelo):
     comeco = time.perf_counter()
     saida = escolher(modelo, prazo_s=0.3)
-    assert (codigos(saida)[0], saida["por"], saida["em_duvida"]) == (11, "direto", True) and time.perf_counter() - comeco < 0.6
+    assert (codigos(saida)[0], saida["por"]) == (11, "direto") and time.perf_counter() - comeco < 0.6
 
 
 def test_sem_resposta_nenhuma_fica_o_primeiro_da_conta_e_sem_item_nenhum_a_linha_nao_muda():
@@ -75,3 +75,14 @@ def test_a_escolha_mais_cara_possivel_custa_menos_de_um_centavo():
     dos_nomes = escolha.corpo_dos_nomes("z" * 200)
     total += escolha._custo(escolha.MODELO, {"input_tokens": len(dos_nomes["system"][0]["text"]) // 3, "output_tokens": escolha.MAX_TOKENS_DOS_NOMES})
     assert total < 0.0125      # no texto cheio. O pedido comum, com a descrição no tamanho do meio do Catálogo, fica perto de 0,8 centavo (medida no registro da mudança)
+
+
+def test_as_tres_a_vista_mudam_a_compra_e_tres_tamanhos_do_mesmo_nao_aparecem():
+    itens = [{"tipo": "material", "codigo": n, "descricao": d} for n, d in enumerate([
+        "POSTE, MATERIAL: CONCRETO, ALTURA: 9 M", "POSTE, MATERIAL: CONCRETO, ALTURA: 11 M", "POSTE, MATERIAL: AÇO, ALTURA: 9 M", "POSTE, MATERIAL: AÇO, ALTURA: 7 M", "POSTE, MATERIAL: MADEIRA"])]
+    assert [i["codigo"] for i in escolha.diferentes(itens)] == [0, 2, 4] and escolha.diferentes(itens[:2]) == []
+
+
+def test_na_duvida_o_mais_provavel_vem_primeiro_entre_os_que_ficam_a_vista():
+    saida = escolher(Modelo(direto="33", pensando="22, 11"))
+    assert [i["codigo"] for i in saida["a_vista"]] == [22, 33, 55] and saida["itens"][0]["codigo"] == 22

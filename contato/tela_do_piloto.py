@@ -993,7 +993,7 @@ def _procurar(fonte: Fonte, textos: list[str]) -> dict[str, dict]:
     return achados
 
 
-TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # a chave: com "sim", o pedido em que falta informação mostra três opções à vista. O Ramon ainda vai responder se aceita (27/12/2026)
+TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo
 
 
 def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
@@ -1012,7 +1012,7 @@ def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
     print(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)}))
     primeiro = escolha["itens"][0]
     return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
-            "a_vista": escolha["em_duvida"] and os.environ.get(TRES_OPCOES_A_VISTA) == "sim"}
+            "a_vista": [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha["a_vista"]}
 
 
 def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:

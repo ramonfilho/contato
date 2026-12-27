@@ -352,9 +352,9 @@ def item_da_linha(n: int, linha: dict) -> str:
                 f'<p class="ajuda" data-segue-com-o-texto{escondido(sem_item)}>{_e(SEGUE_COM_O_TEXTO)}</p>')
     else:
         item = f'<p class="ajuda">{_e(NAO_ACHAMOS)}</p><input type="hidden" name="i_{n}" value="{SEM_ITEM}">'
-    if linha.get("a_vista") and len(e["opcoes"]) > 1:      # falta informação no pedido: as três mais prováveis ficam à vista, com a primeira já escolhida
+    if linha.get("a_vista"):      # falta informação no pedido: até três itens diferentes ficam à vista, com o mais provável já escolhido
         radios = ""
-        for o in e["opcoes"][:3]:
+        for o in linha["a_vista"]:
             valor = f'{o["tipo"]}:{o["codigo"]}'
             radios += f'<label><input type="radio" name="v_{n}" value="{_e(valor)}"{" checked" if valor == e["escolhido"] else ""}> {_e(o["descricao"])}</label>'
         item = f'<fieldset class="a-vista" data-a-vista><legend>{_e(QUAL_DESTES)}</legend>{radios}</fieldset>{item}'

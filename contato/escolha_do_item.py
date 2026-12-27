@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import juiz_da_base_de_leitura as juiz
+from contato.compras_por_item import palavras
 from contato.porta_do_cpf import texto_sem_cpf
 
 MODELO = juiz.MODELO                        # o barato, que diz os nomes
@@ -36,6 +37,7 @@ MAX_TOKENS_DIRETO = 60
 MAX_TOKENS_PENSANDO = 280      # o que ele pensa conta aqui: o teto segura o tempo e o custo da pergunta mais cara
 LETRAS_DA_DESCRICAO = 220
 LETRAS_DO_EXEMPLO = 60
+UNIDADES = frozenset(["mm", "cm", "ml", "kg", "mg", "lt", "litro", "metro", "grama", "polegada", "pol", "kgf", "mpa", "kv", "kva", "cv", "hp"])
 
 ANTES_DAS_FAMILIAS = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Uma busca por palavras vai procurar cada nome que você escrever, e a primeira palavra do nome é a que ela exige.
 
@@ -130,9 +132,21 @@ def na_ordem(resposta: str, itens: list[dict[str, Any]]) -> list[dict[str, Any]]
     return [por_codigo[c] for c in dict.fromkeys(re.findall(r"\d+", resposta)) if c in por_codigo]
 
 
+def diferentes(itens: list[dict[str, Any]], quantos: int = 3) -> list[dict[str, Any]]:
+    """Os primeiros da lista que mudam a compra de verdade: poste de concreto, de aço e de madeira, e não três tamanhos do mesmo (Decisão 319, 27/12/2026).
+    Cada um diz uma coisa que os outros não dizem, sem contar números e medidas. Vazio quando não há pelo menos dois assim: a linha fica com um item só, como sempre."""
+    ditas: list[tuple[dict[str, Any], set[str]]] = []
+    for item in itens:
+        dele = {p for p in palavras(item["descricao"]) if not p[0].isdigit() and p not in UNIDADES} | {item["tipo"]}
+        if all(dele - outro and outro - dele for _, outro in ditas):
+            ditas.append((item, dele))
+    return [i for i, _ in ditas[:quantos]] if len(ditas) > 1 else []
+
+
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, direto ou conta), "em_duvida": as duas respostas não concordam, "custo": em dólar}.
+    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, direto ou conta), "a_vista": até três itens
+    diferentes de verdade, quando falta informação no pedido e as duas respostas do modelo não concordam, ou nenhum quando concordam, "custo": em dólar}.
     finalistas(nomes) devolve os do banco, em ordem, com os nomes que o modelo barato disse ou sem nenhum."""
     chamada = chamada or juiz.chamar
     ate = time.perf_counter() + prazo_s
@@ -170,5 +184,6 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
     escolhidos = pensados or diretos or itens[:1]
     todos = {(i["tipo"], i["codigo"]): i for i in reversed([*escolhidos[:3], *diretos[:2], *com_nomes[:6], *itens])}
     ordem = dict.fromkeys((i["tipo"], i["codigo"]) for i in [*escolhidos[:3], *diretos[:2], *com_nomes[:6], *itens])
-    return {"itens": [todos[c] for c in ordem][:OPCOES], "por": "pensando" if pensados else "direto" if diretos else "conta", "custo": sum(gastos),
-            "em_duvida": not (pensados and diretos and pensados[0] is diretos[0])}
+    escolha = [todos[c] for c in ordem][:OPCOES]
+    em_duvida = not (pensados and diretos and pensados[0] is diretos[0])
+    return {"itens": escolha, "a_vista": diferentes(escolha) if em_duvida else [], "por": "pensando" if pensados else "direto" if diretos else "conta", "custo": sum(gastos)}
