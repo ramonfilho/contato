@@ -6,7 +6,7 @@ Entrada: o texto que a pessoa escreveu numa linha do pedido.
 Processamento:
 1- O modelo barato diz com que nomes o Catálogo chama aquilo, com a lista das famílias maiores do Catálogo na frente (familias_do_catalogo.txt).
 2- O banco procura cada nome junto com o resto do pedido e devolve até uns 70 itens (encaixe_no_catalogo.para_o_modelo).
-3- O modelo põe em ordem os 10 que melhor atendem o pedido. O primeiro é o escolhido.
+3- O modelo põe em ordem os 10 que melhor atendem o pedido, em três respostas ao mesmo tempo. O escolhido é o que duas delas põem em primeiro.
 Saída: os itens na ordem do modelo. A tela junta com os que ela já mostrava (contato/tela_do_piloto.py).
 Falha: qualquer erro ou demora vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava, sem aviso nenhum.
 Tempo: a sugestão da busca aparece na hora em que a pessoa sai do campo. A do modelo chega depois, em até PRAZO_S, enquanto ela escreve a linha seguinte.
@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -26,27 +28,45 @@ MODELO = juiz.MODELO
 FAMILIAS = Path(__file__).resolve().parent / "familias_do_catalogo.txt"
 PRAZO_S = 6.0                 # a pessoa não espera: depois disso a resposta não muda mais a linha
 MAXIMO_DE_NOMES = 5
+VOTOS = 3                     # nos 120 pedidos, um voto acerta de 94 a 98 pelo código exato, e a maioria de três acerta 100, com 0,1 s a mais
 ESCOLHIDOS = 10
 MAX_TOKENS_DOS_NOMES = 120
 MAX_TOKENS_DA_ESCOLHA = 400
 TAMANHO_DO_ITEM = 420
 
-SISTEMA_DOS_NOMES = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Uma busca por palavras vai procurar cada nome que você escrever, e a primeira palavra do nome é a que ela exige.
+ANTES_DAS_FAMILIAS = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Uma busca por palavras vai procurar cada nome que você escrever, e a primeira palavra do nome é a que ela exige.
 
-Responda só com os nomes, um por linha, do mais provável para o menos provável, de 2 a 5 linhas, sem número, sem explicação e sem repetir o pedido.
-
+As famílias do Catálogo com mais itens:
+"""
+DEPOIS_DAS_FAMILIAS = """
 Como o Catálogo dá nome às coisas:
 - O nome é técnico e genérico, no singular, com a coisa em primeiro lugar e sem marca. Band-aid é curativo, durex é fita adesiva, cotonete é haste flexível, geladeira é refrigerador, datashow é projetor multimídia, chapinha é prancha alisadora.
 - Remédio é o princípio ativo, e não o nome da caixa: Tylenol é paracetamol. O sal entra no fim.
 - Alimento fresco é o grupo: banana é fruta, alface é verdura in natura, cenoura é legume in natura, acém é carne bovina in natura, muçarela é queijo.
-- Sigla vai por extenso. Quando a coisa tem dois nomes técnicos comuns, escreva um em cada linha, com primeiras palavras diferentes.
-- Serviço começa por "serviço", e depois vem a ação que o Catálogo usa: serviço manutenção de ar condicionado, serviço locação de veículos, serviço confecção de faixas. No Catálogo os serviços são largos: quem pede hora, diária ou quilômetro de uma máquina ou de um veículo está pedindo locação de máquinas ou locação de veículos, e não o nome da máquina.
+- Sigla vai por extenso.
+- Serviço começa pela palavra "serviço", e depois vem a ação que o Catálogo usa: serviço manutenção de ar condicionado, serviço locação de veículos, serviço confecção de faixas. No Catálogo os serviços são largos. Quem pede hora, diária ou quilômetro de uma máquina ou de um veículo está pedindo um serviço: locação de máquinas, locação de veículos ou transporte rodoviário, e não a máquina.
 - Peça de veículo ou de equipamento é o nome da peça. A marca e o modelo do veículo ficam fora.
-- Se o nome certo estiver na lista abaixo, copie da lista.
-- Não escreva medida, cor nem quantidade: a busca já usa as do pedido.
 
-As famílias do Catálogo com mais itens:
-"""
+Como responder:
+- Escreva sempre de 3 a 5 nomes, um por linha, do mais provável para o menos provável, e nada mais.
+- Cada linha começa por uma palavra diferente, porque a busca exige a primeira. Pense em como a indústria, a norma técnica e o comércio chamam a mesma coisa.
+- Se uma família da lista é a coisa pedida, copie o nome dela. A lista não tem todas.
+- Não copie o pedido e não escreva medida, cor, marca nem quantidade: a busca já usa as do pedido.
+
+Pedido: CHAPINHA PROFISSIONAL BIVOLT
+prancha alisadora
+alisador cabelo
+modelador cabelo
+
+Pedido: 200 KM RODADO DE VAN COM MOTORISTA
+serviço locação de veículos
+serviço transporte rodoviário de passageiros
+serviço fretamento de van
+
+Pedido: DATASHOW 3000 LUMENS
+projetor multimídia
+equipamento projeção
+data show"""
 
 SISTEMA_DA_ESCOLHA = f"""Você escolhe o item do Catálogo Federal, a lista oficial de materiais e serviços do governo, que atende o pedido de compra de um servidor de prefeitura. Você recebe o pedido, do jeito que a pessoa escreveu, e uma lista numerada de itens, separados por família, com a classe de cada família.
 
@@ -76,7 +96,7 @@ def _corpo(sistema: str, pergunta: str, max_tokens: int) -> dict[str, Any]:
 
 
 def corpo_dos_nomes(texto: str) -> dict[str, Any]:
-    return _corpo(SISTEMA_DOS_NOMES + FAMILIAS.read_text(encoding="utf-8"), f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
+    return _corpo(ANTES_DAS_FAMILIAS + FAMILIAS.read_text(encoding="utf-8") + DEPOIS_DAS_FAMILIAS, f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
 
 
 def corpo_da_escolha(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
@@ -120,9 +140,22 @@ def nomes(resposta: str) -> list[str]:
 def na_ordem(resposta: str, itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Os itens dos números que o modelo respondeu, na ordem dele. Número fora da lista não conta."""
     _, ordem = lista(itens)
-    _, achou, numerados = resposta.rpartition("Itens:")      # a linha da análise também tem números
-    numeros = [int(n) for n in re.findall(r"\d+", numerados if achou else "")]
+    depois = re.split(r"(?i)\bitens\W*:", resposta)[-1] if re.search(r"(?i)\bitens\W*:", resposta) else resposta.splitlines()[-1]
+    numeros = [int(n) for n in re.findall(r"\d+", depois)]      # a linha da análise também tem números, e não conta
     return [ordem[n - 1] for n in dict.fromkeys(numeros) if 1 <= n <= len(ordem)][:ESCOLHIDOS]
+
+
+def pela_maioria(votos: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Os itens das respostas numa lista só: na frente o que duas ou mais puseram em primeiro, e os outros pela soma das posições."""
+    chave = lambda i: (i["tipo"], i["codigo"])  # noqa: E731
+    primeiros = Counter(chave(v[0]) for v in votos if v)
+    pontos: Counter = Counter()
+    itens = {}
+    for voto in votos:
+        for posicao, item in enumerate(voto):
+            pontos[chave(item)] += ESCOLHIDOS - posicao
+            itens[chave(item)] = item
+    return [itens[c] for c in sorted(itens, key=lambda c: (-primeiros[c] if primeiros[c] >= 2 else 0, -pontos[c], c))][:ESCOLHIDOS]
 
 
 def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
@@ -132,24 +165,36 @@ def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], ch
     ate = time.perf_counter() + prazo_s
     custo = 0.0
 
-    def perguntar(corpo: dict[str, Any]) -> str:
-        nonlocal custo
+    def perguntar(corpo: dict[str, Any]) -> tuple[str, float]:
         falta = ate - time.perf_counter()
         if falta <= 0:
             raise EscolhaIndisponivel("o prazo acabou")
         try:
             dado = chamada(chave, corpo, tempo=falta)
-            resposta = juiz._texto_da_resposta(dado)
+            return juiz._texto_da_resposta(dado), juiz.custo_em_dolar(dado.get("usage") or {})
         except juiz.ErroDoJuiz as erro:
             raise EscolhaIndisponivel(str(erro)) from None
-        custo += juiz.custo_em_dolar(dado.get("usage") or {})
-        return resposta
 
-    ditos = nomes(perguntar(corpo_dos_nomes(texto)))
+    def votar(corpo: dict[str, Any], itens: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+        try:
+            resposta, gasto = perguntar(corpo)
+        except EscolhaIndisponivel:
+            return [], 0.0
+        return na_ordem(resposta, itens), gasto
+
+    try:
+        resposta, custo = perguntar(corpo_dos_nomes(texto))
+        ditos = nomes(resposta)
+    except EscolhaIndisponivel:
+        ditos = []                       # sem os nomes, a busca pelo texto do pedido ainda dá o que escolher
     itens = buscar(ditos)
     if not itens:
         raise EscolhaIndisponivel("nenhum item para escolher")
-    escolhidos = na_ordem(perguntar(corpo_da_escolha(texto, itens)), itens)
+    corpo = corpo_da_escolha(texto, itens)
+    with ThreadPoolExecutor(VOTOS) as fila:
+        votos = list(fila.map(lambda _: votar(corpo, itens), range(VOTOS)))
+    escolhidos = pela_maioria([v for v, _ in votos])
+    custo += sum(gasto for _, gasto in votos)
     if not escolhidos:
         raise EscolhaIndisponivel("o modelo não escolheu item nenhum")
     return {"itens": escolhidos, "nomes": ditos, "custo": custo}
