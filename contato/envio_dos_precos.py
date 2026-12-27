@@ -8,7 +8,7 @@ O que acontece: lê os preços das duas fontes, tira os que já foram iguais, ju
 depois que o banco confirma. Se um lote falha, o programa para, e rodar de novo continua dali. A gravação é pela chave, então o lote repetido não duplica nada.
 Saída: {"lidos", "novos", "lotes", "parou"}. Com lotes mandados, a contagem das palavras (que dá o peso de cada uma na busca) é refeita no fim.
 
-Nada aqui se agenda sozinho. Uso, sempre com o ensaio numa cópia antes:
+O dia a dia na nuvem é contato/jobs/chegada_dos_precos.py, que chama este programa. À mão, sempre com o ensaio numa cópia antes:
   python -m contato.envio_dos_precos --memoria M.db --tribunal PASTA --anos 2026 --portal PASTA --meses 2026-11 2026-12 --ensaio postgresql://127.0.0.1:5499/copia
   a primeira carga: --anos 2022 2023 2024 2025 2026 --meses 2023-10 2026-12        o dia a dia: --do-dia (este ano e o anterior, e os 3 últimos meses do Portal, baixados se mudaram)
   no ar: --funcao NOME_DA_FUNCAO --perfil PERFIL no lugar de --ensaio
@@ -22,7 +22,7 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +48,7 @@ class Memoria:
     def __init__(self, caminho: str | Path) -> None:
         self.con = sqlite3.connect(caminho)
         self.con.execute("CREATE TABLE IF NOT EXISTS mandado (id INTEGER PRIMARY KEY, resumo INTEGER NOT NULL)")
+        self.con.execute("CREATE TABLE IF NOT EXISTS fonte (nome TEXT PRIMARY KEY, marca TEXT NOT NULL)")
 
     def novos(self, precos: Iterable[Preco]) -> Iterator[tuple[int, int, Preco]]:
         vistos: set[int] = set()
@@ -63,7 +64,23 @@ class Memoria:
 
     def lembrar(self, lote: Iterable[tuple[int, int, Preco]]) -> None:
         with self.con:
+            self.con.execute("PRAGMA user_version = 1")       # a contagem das palavras ficou velha, e continua devida mesmo que o programa caia antes dela
             self.con.executemany("INSERT INTO mandado (id, resumo) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET resumo = excluded.resumo", ((i, r) for i, r, _ in lote))
+
+    def marcas(self) -> dict[str, str]:
+        """De cada arquivo ou pacote que já entrou inteiro, a marca de quando entrou: o tamanho dele no Portal, ou a data do pacote do Tribunal."""
+        return dict(self.con.execute("SELECT nome, marca FROM fonte"))
+
+    def marcar(self, marcas: Mapping[str, str]) -> None:
+        with self.con:
+            self.con.executemany("INSERT INTO fonte (nome, marca) VALUES (?, ?) ON CONFLICT (nome) DO UPDATE SET marca = excluded.marca", marcas.items())
+
+    def falta_contar(self) -> bool:
+        return self.con.execute("PRAGMA user_version").fetchone()[0] == 1
+
+    def contou(self) -> None:
+        with self.con:
+            self.con.execute("PRAGMA user_version = 0")
 
 
 def _mandar(pedir: Callable[[str, dict], Any], lote: list[tuple[int, int, Preco]], espera: Callable[[float], None]) -> int:
@@ -113,9 +130,10 @@ def enviar(pedir: Callable[[str, dict], Any], memoria: Memoria, precos: Iterable
                 break
     if segue and lote:
         fechar(lote)
-    if conta["novos"]:
+    if memoria.falta_contar():
         try:
             pedir("base_de_precos.contar_palavras", {})
+            memoria.contou()
         except Exception as erro:  # noqa: BLE001 - os preços já estão gravados: a contagem se refaz na próxima
             conta["parou"] = conta["parou"] or f"a contagem das palavras falhou: {type(erro).__name__}"
     return conta
@@ -130,7 +148,22 @@ def das_fontes(tribunal: Path | None, anos: Iterable[int], portal: Path | None, 
         yield from precos_do_portal.ler(portal, mes)
 
 
-def _meses_do_dia(hoje: dt.date) -> tuple[str, str]:
+def pela_funcao(funcao: str, perfil: str | None = None) -> Callable[[str, dict], Any]:
+    """Quem fala com o banco do ar: a função dele na nuvem, que é a única porta."""
+    import boto3
+
+    from carga_mapa import compra
+    cliente = boto3.Session(profile_name=perfil, region_name="us-east-1").client("lambda")
+
+    def pedir(op: str, argumentos: dict) -> Any:
+        certo, resultado = compra.pedir(cliente, funcao, {"op": op, **argumentos})
+        if not certo:
+            raise EnvioParou(str(resultado))
+        return resultado
+    return pedir
+
+
+def meses_do_dia(hoje: dt.date) -> tuple[str, str]:
     n = hoje.year * 12 + hoje.month - MESES_DO_DIA
     return f"{n // 12}-{n % 12 + 1:02d}", hoje.strftime("%Y-%m")
 
@@ -153,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     anos, meses = o.anos, precos_do_portal.meses(*o.meses) if o.meses else []
     if o.do_dia:
         anos = [hoje.year - 1, hoje.year]
-        meses = precos_do_portal.baixar(o.portal, *_meses_do_dia(hoje)) if o.portal else []
+        meses = precos_do_portal.baixar(o.portal, *meses_do_dia(hoje)) if o.portal else []
     if o.ensaio:
         from contato import db
         if not re.search(r"@?(127\.0\.0\.1|localhost)\b", o.ensaio):
@@ -163,16 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         def pedir(op: str, argumentos: dict) -> Any:
             return precos_no_banco.gravar(con, argumentos["pacote"]) if op == "base_de_precos.gravar" else precos_no_banco.contar_palavras(con)
     else:
-        import boto3
-
-        from carga_mapa import compra
-        cliente = boto3.Session(profile_name=o.perfil, region_name="us-east-1").client("lambda")
-
-        def pedir(op: str, argumentos: dict) -> Any:
-            certo, resultado = compra.pedir(cliente, o.funcao, {"op": op, **argumentos})
-            if not certo:
-                raise EnvioParou(str(resultado))
-            return resultado
+        pedir = pela_funcao(o.funcao, o.perfil)
     conta = enviar(pedir, Memoria(o.memoria), das_fontes(o.tribunal, anos, o.portal, meses), no_maximo=o.no_maximo, avisar=lambda t: print(t, flush=True))
     print(json.dumps(conta, ensure_ascii=False))
     return 1 if conta["parou"] else 0

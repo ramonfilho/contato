@@ -53,7 +53,8 @@ OPERACOES_DO_BANCO = {"contratos.comparar_entre_fontes": "carga-mapa-comparacao-
 TOQUES = {"toque", "copias_do_sentido.acordar"}
 GRAVAM_RODADA = registro.PROGRAMAS | set(OPERACOES_DO_BANCO.values())
 # As partes da carga que só está certa com todas certas, como o e-mail as chama.
-PARTES = {"varredura_receita": "a parte da Receita", "varredura_tse": "a parte do TSE"}
+PARTES = {"varredura_receita": "a parte da Receita", "varredura_tse": "a parte do TSE", "carga_fonte_fechada": "a carga dos arquivos do Mac",
+          "chegada_dos_precos": "a chegada dos preços ao sistema de compras"}
 
 # O nome e a serventia de cada programa, em português simples. O programa novo que não está aqui sai com o nome e a descrição do Terraform.
 TEXTOS = {
@@ -109,7 +110,7 @@ TEXTOS = {
         "Atualiza o cadastro dos órgãos públicos, pela Receita Federal, e o dos eleitos, pelo Tribunal Superior Eleitoral."),
     "carga-mapa-fontes-fechadas": (
         "Carga das fontes fechadas",
-        "Põe no banco os arquivos que o Mac baixa dos sites que só abrem pelo navegador, como o do Tribunal de Contas de Minas."),
+        "Põe no banco os arquivos que o Mac baixa dos sites que só abrem pelo navegador, como o do Tribunal de Contas de Minas, e manda ao sistema de compras os preços novos."),
     "contato-venda-batimento": (
         "Batimento do banco de compras do Brasil", "Confirma uma vez por dia que esse banco responde e grava."),
 }

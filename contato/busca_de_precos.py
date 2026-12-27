@@ -43,6 +43,7 @@ POR_PROCURA = 250
 MESES_DE_UMA_VEZ = 3       # a procura lê os 3 meses mais novos, e só quando não bastam lê os 9 de antes, e depois os 27
 CONFERE_NOVOS, CONFERE_ANTIGOS = 40, 20   # quantos preços do último ano, e quantos de antes, vão ao modelo pequeno
 NOTA_PARA_CONFERIR = 0.3
+TIRA_AS_RARAS = 4          # quantas procuras um item sem nenhum achado faz, cada uma sem a palavra mais rara da anterior
 PESO_DO_OUTRO_NOME = 0.6   # quanto vale a semelhança com um outro nome do item, perto da semelhança com o texto dele
 LONGE = 30                 # da 31ª palavra em diante a descrição fala do detalhe, e não do produto
 NOME_NO_LUGAR = (1, 0.9, 0.75)   # a nota quando o nome do produto é a primeira palavra da descrição, a segunda ou vem depois
@@ -85,6 +86,11 @@ def correcao(de: dt.date, ate: dt.date) -> dict[str, Any]:
     ultimo = max((m for m in meses if m < ate.strftime("%Y-%m")), default=meses[0])
     comeco = max(min(de.strftime("%Y-%m"), ultimo), meses[0])
     return {"de": comeco, "ate": ultimo, "indice_de": indice[comeco], "indice_ate": indice[ultimo], "vezes": max(indice[ultimo] / indice[comeco], 1.0)}
+
+
+def da_moeda(valor: float) -> float:
+    """O preço de uma unidade em centavos, e o que vale menos de um real com quatro casas. 500.000 comprimidos a R$ 0,0240 são R$ 12.000, e com o centavo antes da conta seriam R$ 10.000."""
+    return round(valor, 2 if valor >= 1 else 4)
 
 
 def meio(valores: Sequence[float]) -> float | None:
@@ -210,19 +216,19 @@ def _sem_repetir(linhas: Sequence[dict]) -> list[dict]:
     """O mesmo órgão com o mesmo preço é uma compra só, escrita em mais de um contrato."""
     vistos, saida = set(), []
     for l in linhas:
-        chave = (l["orgao_id"], round(l["preco"], 2))
+        chave = (l["orgao_id"], da_moeda(l["preco"]))
         if chave not in vistos:
             vistos.add(chave)
             saida.append(l)
     return saida
 
 
-def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date) -> str:
+def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date, ha_tres_novos: bool) -> str:
     if quer and unidade(l["unidade"]) not in (quer, None):
         return f"A unidade é outra: {(l['unidade'] or '').lower()}, e o pedido é por {quer}."
     if l["nota"] < corte:
         return "Há outros preços de um produto mais parecido com o pedido."
-    if l["dia"] <= um_ano:
+    if l["dia"] <= um_ano and ha_tres_novos:
         return "A compra tem mais de um ano, e já há três preços do último ano."
     return "Já há preços bastantes do mesmo produto."
 
@@ -230,7 +236,7 @@ def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date) -> str:
 def _com_a_conta(l: dict, hoje: dt.date, um_ano: dt.date) -> dict:
     conta = correcao(l["dia"], hoje) if l["dia"] <= um_ano else None
     vale = l["preco"] / (l.get("cabem") or 1) * (conta["vezes"] if conta else 1)
-    return {**l, "antigo": conta is not None, "conta": conta, "vale": round(vale, 2 if vale >= 1 else 4), "usa": True, "motivo": ""}
+    return {**l, "antigo": conta is not None, "conta": conta, "vale": da_moeda(vale), "usa": True, "motivo": ""}
 
 
 def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[list[dict], float]:
@@ -251,7 +257,7 @@ def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[
 
 
 def _reais(valor: float) -> str:
-    return "R$ " + f"{valor:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+    return "R$ " + f"{valor:,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
 def _descartar(precos: Sequence[dict]) -> None:
@@ -260,12 +266,13 @@ def _descartar(precos: Sequence[dict]) -> None:
         return
     valores = [l["vale"] for l in precos]
     media, desvio = statistics.fmean(valores), statistics.stdev(valores)
+    folga = MEIO_CENTAVO if media >= 1 else MEIO_CENTAVO / 100      # abaixo de um real a conta tem quatro casas, e meio centavo é uma parte grande do preço
     if desvio <= VARIA_POUCO * media:
         return
     for l in precos:
-        if l["vale"] > media + desvio + MEIO_CENTAVO:
+        if l["vale"] > media + desvio + folga:
             l["usa"], l["motivo"] = False, f"Preço excessivamente elevado: passa de {_reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
-        elif l["vale"] < media - desvio - MEIO_CENTAVO:
+        elif l["vale"] < media - desvio - folga:
             l["usa"], l["motivo"] = False, f"Preço inexequível: fica abaixo de {_reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
 
 
@@ -280,10 +287,10 @@ def escolher(linhas: Sequence[dict], hoje: dt.date, quer: str | None, quantidade
     ordem = _sem_repetir(sorted(linhas, key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal())))
     mesma = [l for l in ordem if unidade(l["unidade"]) in (quer, None)] if quer else ordem
     saida, corte = _que_servem(mesma, hoje, um_ano) if mesma else ([], SEMELHANCA_MINIMA)
-    dentro = {l["id"] for l in saida}
+    dentro, ha_tres_novos = {l["id"] for l in saida}, sum(l["usa"] and not l["antigo"] for l in saida) >= MINIMO      # é o que a frase do motivo diz
     fora = [l for l in ordem if l["id"] not in dentro and l["texto_igual"] >= SEMELHANCA_MINIMA]
     for l in fora[:MOSTRA_FORA]:
-        saida.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": _motivo(l, quer, corte, um_ano)})
+        saida.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": _motivo(l, quer, corte, um_ano, ha_tres_novos)})
     return saida
 
 
@@ -291,11 +298,28 @@ def _de_antes(hoje: dt.date) -> dt.date:
     return hoje - dt.timedelta(days=365 * (1 + ANOS_ANTIGOS))
 
 
+def _sem_a_mais_rara(pesos: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
+    """As palavras do item sem a mais rara delas, fora a primeira, que é o nome do produto."""
+    rara = max(range(1, len(pesos)), key=lambda k: pesos[k][1])
+    return [p for k, p in enumerate(pesos) if k != rara]
+
+
 def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = ()) -> list[dict]:
     """Os preços que o modelo pequeno vai conferir, do mais parecido ao menos: os do último ano e, depois, os antigos. A unidade não separa ninguém aqui, porque quem converte
-    é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura."""
-    um_ano, pesos = hoje - dt.timedelta(days=365), palavras(con, texto)
-    saida = []
+    é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura.
+    A palavra que nenhuma compra tem junto do nome ("kit vegano"), ou que veio com erro de digitação, zerava a procura. Sem nenhum achado, a mais rara sai e a procura recomeça."""
+    pesos = palavras(con, texto)
+    for _ in range(TIRA_AS_RARAS):
+        saida = _parecidos(con, texto, pesos, hoje, nomes)
+        if saida or len(pesos) < 3:
+            break
+        pesos = _sem_a_mais_rara(pesos)
+    return saida
+
+
+def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: dt.date, nomes: Sequence[str]) -> list[dict]:
+    um_ano = hoje - dt.timedelta(days=365)
+    saida: list[dict] = []
     for de, ate, quantos in ((um_ano, hoje, CONFERE_NOVOS), (_de_antes(hoje), um_ano, CONFERE_ANTIGOS)):
         achados = candidatos(con, pesos, de, ate, texto)
         for nome in nomes:
@@ -333,8 +357,8 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
     if antigos and sum(l["usa"] for l in valem) < MINIMO:
         valem = [*novos, *antigos]
         _descartar(valem)
-    dentro = {l["id"] for l in valem}
-    sobram = [{**l, "usa": False, "motivo": "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] else "Já há preços bastantes do mesmo produto."}
+    dentro, ha_tres_novos = {l["id"] for l in valem}, sum(l["usa"] and not l["antigo"] for l in valem) >= MINIMO      # é o que a frase do motivo diz
+    sobram = [{**l, "usa": False, "motivo": "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."}
               for l in mesmas if l["id"] not in dentro]
     return [*valem, *sobram, *sorted(fora, key=lambda l: -l["nota"])[:MOSTRA_OUTROS]]
 

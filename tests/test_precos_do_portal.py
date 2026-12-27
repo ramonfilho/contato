@@ -48,6 +48,6 @@ def test_so_baixa_o_arquivo_que_mudou(tmp_path, monkeypatch):
         headers = {"Content-Length": "4"}
     pedidos = []
     monkeypatch.setattr(portal, "_abrir", lambda url, so_cabecalho=False: pedidos.append(so_cabecalho) or Resposta(b"zip!"))
-    assert portal.baixar(tmp_path, "2026-05", "2026-05", espera=lambda s: None) == ["2026-05"] and pedidos == [True, False, True, False]
+    assert portal.baixar(tmp_path, "2026-05", "2026-05", espera=lambda s: None) == ["2026-05"] and pedidos == [True, True, False, False]
     pedidos.clear()
     assert portal.baixar(tmp_path, "2026-05", "2026-05", espera=lambda s: None) == [] and pedidos == [True, True]
