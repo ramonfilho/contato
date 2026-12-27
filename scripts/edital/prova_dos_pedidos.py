@@ -26,7 +26,7 @@ def main() -> None:
         estado = json.loads((o.do_redator / "estado" / f"{p['id']}_termo_de_referencia.json").read_text(encoding="utf-8"))
         partes, ficha = estado["partes"], estado.get("ficha")          # a ficha que o estudo decidiu, como o banco a guarda
         termo = sorted(partes.values(), key=lambda x: x["ordem"])
-        compra = {**p["compra"], **(p.get("no_termo") or {})}
+        compra = {**p["compra"], **({"precos": p["precos"]} if p.get("precos") else p.get("no_termo") or {})}          # o preço é o da pesquisa (ensaio_no_mac --banco)
         for i in (compra.get("precos") or {}).get("itens") or []:
             i.setdefault("pesquisado_em", o.pesquisa)          # no sistema, a pesquisa de preços grava o dia em que cada preço foi achado
         _docs, resumos, chamadas, gasto = rodar(o.pasta, f"pedido_{p['id']}", compra, termo, date.fromisoformat(o.hoje), True, ficha)

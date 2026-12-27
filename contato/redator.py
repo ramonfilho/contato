@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import entre_documentos
+from contato import entre_documentos, medidas_do_preco
 from contato import (exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
                      sobra_de_outra_compra, valor_preliminar)
 from contato import redator_conferencia as conferencia
@@ -713,6 +713,9 @@ class Redacao:
         else:                                # como em _bloco: quem chama passa para a etapa seguinte
             raise ServicoForaDoAr("o modelo não decidiu em três vezes")
         decide = sobra_de_outra_compra.limpar(pesquisa_do_objeto.fechar(decide, self.compra), velhos, "\n".join(curtas))
+        decide["requisitos"], impossiveis = ficha_da_compra.acertar_os_requisitos(decide.get("requisitos") or [])
+        feitas = len(medidas_do_preco.perguntas(self.compra.get("objeto")))          # as da página do pedido contam no mesmo teto de três
+        decide["perguntar"] = [*impossiveis, *(decide.get("perguntar") or []), *ficha_da_compra.sem_medida(decide["requisitos"], self.compra)][:max(1, medidas_do_preco.MAXIMO - feitas)]
         decide["mercado"] = valor_preliminar.mercado(self.compra)          # como é o mercado quem diz é a consulta de preços, com a data, e nunca o modelo
         self._usar(self.guardar_ficha({"regras": regras, "decide": decide}))
 

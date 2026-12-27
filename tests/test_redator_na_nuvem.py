@@ -50,7 +50,7 @@ class ModeloDeMentira:
 
             def do_POST(self):
                 corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-5", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
+                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-6", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
                 pedido = corpo["messages"][0]["content"]
                 with dono.trava:
                     dono.pedidos.append(pedido)
@@ -411,9 +411,9 @@ def test_a_conferencia_da_chave_pede_o_mesmo_pais_e_grava_os_dez_por_cento(caso,
     monkeypatch.setenv(na_nuvem.LIGADO, "1")
     monkeypatch.setenv(na_nuvem.PARAMETRO_DA_CHAVE, "/o/nome/dela")
     assert na_nuvem._pronto(na_nuvem.Banco("banco", invocar=caso.invocar), True)["situacao"] == "pronto"
-    assert {(k["model"], k["inference_geo"]) for k in pedidos} == {("claude-opus-5-5", "us"), ("claude-haiku-5-5", "us")}
+    assert {(k["model"], k["inference_geo"]) for k in pedidos} == {("claude-opus-5-6", "us"), ("claude-haiku-5-5", "us")}
     gravado = {l["modelo"]: float(l["custo_usd"]) for l in banco.execute("SELECT modelo, custo_usd FROM chamada_de_ia WHERE tarefa = 'conferencia_da_chave'").fetchall()}
-    assert gravado == {nome: pytest.approx(modelo.custo_usd(nome, modelo.Uso(entrada=90_000, saida=1000)) * 1.1) for nome in ("claude-opus-5-5", "claude-haiku-5-5")}
+    assert gravado == {nome: pytest.approx(modelo.custo_usd(nome, modelo.Uso(entrada=90_000, saida=1000)) * 1.1) for nome in ("claude-opus-5-6", "claude-haiku-5-5")}
 
 
 def test_o_documento_enviado_ou_aprovado_nao_recebe_mais_nada_da_rodada(caso, quem):  # noqa: F811

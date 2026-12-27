@@ -81,3 +81,33 @@ def test_o_trecho_traz_a_parte_que_fala_do_assunto():
     texto = "\n".join([*(f"O parágrafo {n} trata da entrega dos coletes no almoxarifado e da conferência do lote.{' ' * 400}." for n in range(20)), "A multa por atraso segue a sanção da lei." + " " * 480 + "."])
     achado = t.trecho(texto, [t.raizes("sanções, multa e advertência")], 1200)
     assert "multa por atraso" in achado and len(achado) < 2000
+
+
+# o número técnico sem fonte: espessura, camadas, capacidade, autonomia (as três leituras de 27/12/2026)
+
+def _com_requisito(exigencia, medida, fonte):
+    pedido = {"objeto": "Compra.", "solucao": "Compra com entrega.", "divisao": "item único", "requisitos": [{"exigencia": exigencia, "medida": medida, "confere": "na entrega", "decidido": True}]}
+    return f.ler(json.dumps(pedido), {"a compra parecida": fonte}, ultima=True)
+
+
+@pytest.mark.parametrize("exigencia,medida", [("Autonomia do barco", "4 horas de uso contínuo"), ("Capacidade de lixo", "300 litros"), ("Camadas do painel", "10 camadas de aramida"), ("Espessura do painel", "5 mm")])
+def test_o_numero_tecnico_sem_fonte_vira_pergunta_e_o_da_compra_parecida_fica_com_a_origem(exigencia, medida):
+    lida = _com_requisito(exigencia, medida, "Compra de 10 barcos em 4 lotes, com 300 pessoas e 5 galpões.")
+    assert lida["requisitos"] == [] and (lida["perguntar"][0]["exigencia"], lida["perguntar"][0]["sugestao"]) == (exigencia, medida)
+    lida = _com_requisito(exigencia, medida, f"{exigencia}: no mínimo {medida}.")
+    assert lida["requisitos"][0]["origem"] == "a compra parecida" and lida["perguntar"] == []
+
+
+def test_a_medida_repetida_a_marca_e_a_que_nao_cabe_no_mundo_saem():
+    linhas = [("Camadas de Kevlar", "10 camadas"), ("Gramatura do tecido", "201 g/m²"), ("Espessura do painel", "0,45 mm"), ("Teor mínimo de proteína bruta", "22 a 26%"), ("Composição", "proteína bruta no mínimo 26%"),
+              ("Tamanho de cada bloco", "20 g por bloco"), ("Tamanho do bloco", "20 g por bloco")]
+    ficam, perguntas = f.acertar_os_requisitos([{"exigencia": e, "medida": m, "confere": "na entrega", "origem": "pedido por dois ou mais órgãos" if e == "Composição" else "a compra parecida"} for e, m in linhas])
+    textos = " ".join(x["exigencia"] + " " + x["medida"] for x in ficam)
+    assert "Kevlar" not in textos and "aramida" in textos and "0,45" not in textos and perguntas[0]["exigencia"] == "Espessura do painel"
+    assert textos.count("20 g") == 1 and "22 a 26%" not in textos and "no mínimo 26%" in textos
+
+
+def test_o_item_que_nenhum_requisito_mede_vira_pergunta():
+    compra = {"itens": [{"texto": "raticida em bloco parafinado", "tipo": "material"}, {"texto": "porta-isca com chave", "tipo": "material"}]}
+    ditos = [{"exigencia": "Princípio ativo e teor do raticida em bloco parafinado", "medida": "Flocoumafen 0,005%"}, {"exigencia": "Fechamento do porta-isca", "medida": "trancado, abre com a chave"}]
+    assert [x["exigencia"] for x in f.sem_medida(ditos, compra)] == ["tamanho e material de porta-isca com chave"]

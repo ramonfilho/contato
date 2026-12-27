@@ -1,7 +1,8 @@
 """O ensaio do redator no Mac, pela assinatura, sem gastar a chave paga: escreve o estudo e o termo de cada pedido e guarda tudo em arquivo.
 
-Entrada: PASTA/pedidos.json, uma lista de {"id", "grupo", "compra", "no_termo", "antigo": {"estudo_tecnico": caminho ou null, "termo_de_referencia": ...}}. O caminho é
-de um texto dentro da PASTA, e "no_termo" é o que a compra ganha entre um documento e outro (os preços). O que acontece: cada documento corre com o mesmo
+Entrada: PASTA/pedidos.json, uma lista de {"id", "grupo", "compra", "antigo": {"estudo_tecnico": caminho ou null, "termo_de_referencia": ...}}. O caminho é de um texto dentro
+da PASTA. O preço do termo vem do caminho de verdade: --banco aponta a cópia do banco, e com_a_pesquisa faz a mesma busca e a mesma conta da pesquisa de preços. O preço
+digitado no pedido ("no_termo") não vale mais: em 27/12/2026 ele pôs um valor no termo que o estudo não tinha. O que acontece: cada documento corre com o mesmo
 contato/redator.py da nuvem, e só a chamada do modelo muda (scripts/redator/pela_assinatura.py). As respostas ficam em PASTA/respostas: a rodada cortada no meio
 recomeça e só chama o que falta. Os pedidos correm ao mesmo tempo, e o termo espera o estudo dele.
 Saída: PASTA/<id>_<tipo>.txt (o documento), PASTA/estado/<id>_<tipo>.json (partes, exigências, campos, o que foi corrigido, chamadas e custo) e a tabela do --resumo.
@@ -13,14 +14,20 @@ Uso: python -m scripts.redator.ensaio_no_mac PASTA --so c1,c2 [--segundos 105] [
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
-from contato import modelo, redator
+import psycopg
+from psycopg.rows import dict_row
+
+from contato import busca_de_precos, modelo, pesquisa_de_precos, redator, valor_preliminar
 from scripts.redator.pela_assinatura import Pausa, PelaAssinatura
 
 TIPOS = ("estudo_tecnico", "termo_de_referencia")
@@ -46,6 +53,17 @@ def custo_na_chave(chamadas: list[dict]) -> float:
     return total
 
 
+def com_a_pesquisa(con: Any, compra: dict, hoje: dt.date) -> dict:
+    """A compra com o que a pesquisa de preços grava entre o estudo e o termo: a mesma busca e a mesma conta (contato/pesquisa_de_precos.py), sem ação nenhuma da pessoa."""
+    itens = []
+    for n, i in enumerate(compra["itens"], start=1):
+        achados = busca_de_precos.achar(con, i.get("descricao") or i["texto"], i.get("unidade"), hoje, float(i["quantidade"]))
+        item = {"id": n, "texto": i["texto"], "descricao": i.get("descricao"), "quantidade": Decimal(str(i["quantidade"])), "unidade": i.get("unidade")}
+        x = pesquisa_de_precos._do_item(item, {"precos": pesquisa_de_precos._com_nomes(con, achados)}, [], hoje)
+        itens.append({"item_id": None, "unitario": float(x["unitario"]) if x["unitario"] else None, "total": float(x["total"]) if x["total"] else None, "precos": x["valem"], "falta": x["falta"], "pesquisado_em": hoje.isoformat(), **x["faixa"]})
+    return {**compra, "precos": {"total": round(sum(i["total"] for i in itens), 2) if all(i["total"] for i in itens) else None, "itens": itens}}
+
+
 def redacao(pasta: Path, pedido: dict, tipo: str, escritor: PelaAssinatura, ate: float, juntas: int, em: Path, base: dict | None = None) -> tuple[redator.Redacao, dict, list]:
     """(a redação pronta para correr, o estado que ela vai enchendo, as chamadas). Com `base`, as partes dela que não se refazem já entram no estado."""
     estado: dict = {"partes": dict(base["partes"]) if base else {}}
@@ -56,7 +74,7 @@ def redacao(pasta: Path, pedido: dict, tipo: str, escritor: PelaAssinatura, ate:
     estudo = ((pasta if base else em) / f"{pedido['id']}_estudo_tecnico.txt").read_text(encoding="utf-8") if tipo == "termo_de_referencia" else None
     do_estudo = json.loads(((pasta if base else em) / "estado" / f"{pedido['id']}_estudo_tecnico.json").read_text(encoding="utf-8")) if estudo else {}
     outros = [(pasta / a).read_text(encoding="utf-8") for t, a in (pedido.get("antigo") or {}).items() if a and t != tipo]
-    compra = {**pedido["compra"], **(pedido.get("no_termo") or {})} if tipo == "termo_de_referencia" else pedido["compra"]
+    compra = {**pedido["compra"], **({"precos": pedido["precos"]} if pedido.get("precos") else {})} if tipo == "termo_de_referencia" else pedido["compra"]
 
     def gravar(parte: redator.Parte, exigencias: list) -> None:
         with trava:
@@ -136,8 +154,21 @@ def main() -> None:
     a.add_argument("--em", default=".", help="pasta da saída, dentro da PASTA")
     a.add_argument("--refaz", default="", help="escreve de novo só estas partes (pela chave, ou leves), e o resto vem da versão da PASTA")
     a.add_argument("--tipos", default=",".join(TIPOS))
+    a.add_argument("--banco", default="", help="a cópia do banco dos preços. Faz a pesquisa de verdade de cada pedido, grava em pedidos.json e acaba")
+    a.add_argument("--hoje", type=dt.date.fromisoformat, default=dt.date.today(), help="o dia da pesquisa de preços")
     o = a.parse_args()
     pedidos = [p for p in json.loads((o.pasta / "pedidos.json").read_text(encoding="utf-8")) if not o.so or p["id"] in o.so.split(",")]
+    if o.banco:
+        todos = json.loads((o.pasta / "pedidos.json").read_text(encoding="utf-8"))
+        with psycopg.connect(o.banco, row_factory=dict_row) as con:
+            con.read_only = True
+            for p in (p for p in todos if p["id"] in {x["id"] for x in pedidos}):
+                p["compra"]["preliminar"] = valor_preliminar.estimar(con, p["compra"], o.hoje)
+                p["precos"] = com_a_pesquisa(con, p["compra"], o.hoje)["precos"]
+                p.pop("no_termo", None)
+                print(p["id"], "estudo", p["compra"]["preliminar"]["total"], "termo", p["precos"]["total"], [(i["unitario"], i["precos"], i.get("menor"), i.get("maior")) for i in p["precos"]["itens"]])
+        (o.pasta / "pedidos.json").write_text(json.dumps(todos, ensure_ascii=False, indent=1), encoding="utf-8")
+        return
     ate = time.monotonic() + o.segundos
     for troca in filter(None, o.troca.split(",")):
         tarefa, _, qual = troca.partition("=")

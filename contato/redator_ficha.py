@@ -149,6 +149,75 @@ def _com_unidade(texto: str) -> set[tuple[str, str]]:
     return {(m.group(1).replace(".", ""), simples(m.group(2))[:3]) for m in _COM_UNIDADE.finditer(texto)}
 
 
+# o número que mede o produto e forma o preço: ele vem de compra parecida, norma ou catálogo, com a origem guardada, ou vira pergunta à pessoa
+_TECNICA = re.compile(r"\b(?:espessura|camadas?|gramatura|capacidade|autonomia|potencia|pressao|densidade|teor|concentracao|resistencia|tensao|vazao|velocidade|alcance|dimens\w+|comprimento|largura|"
+                      r"altura|diametro|volume|temperatura|absorcao|rendimento|forca|peso)\b")
+_MARCAS = {"kevlar": "aramida", "twaron": "aramida", "velcro": "fecho de contato", "isopor": "poliestireno expandido", "lycra": "elastano"}
+_VAGAS = {"minim", "maxim", "taman", "medid", "cada", "produ", "exigi"}
+_PESO_DA_ORIGEM = ("^o? ?pedido d", "lei|rdc|decreto|portaria|norma|nbr", "dois ou mais", "contagem|parecida", "proposta neste")
+
+
+def _e_tecnica(exigencia: Any, medida: Any) -> bool:
+    return bool(re.search(r"\d", str(medida))) and bool(_TECNICA.search(simples(f"{exigencia} {medida}")))
+
+
+def _a_fonte_diz(medida: str, exigencia: str, texto: str) -> bool:
+    """Cada número está na fonte perto da palavra que ele mede: o 10 da quantidade não prova 10 camadas."""
+    s, palavras = simples(texto), {x[:6] for x in re.findall(r"[a-z]{5,}", simples(f"{exigencia} {medida}"))}
+
+    def perto(n: str) -> bool:
+        return any(any(p in s[max(0, m.start() - 90):m.end() + 90] for p in palavras) for m in re.finditer(rf"(?<![\d.,]){re.escape(n)}(?!\d|[.,]\d)", s))
+    return all(perto(n) for n in re.findall(r"\d+(?:[.,]\d+)*", simples(medida)))
+
+
+def _raizes(texto: str) -> set[str]:
+    return {x[:5] for x in re.findall(r"[a-z]{4,}", simples(texto))} - _VAGAS
+
+
+def _mesma_medida(a: Mapping[str, str], b: Mapping[str, str]) -> bool:
+    ra, rb, ua, ub = _raizes(a["exigencia"]), _raizes(b["exigencia"]), _com_unidade(a["medida"]), _com_unidade(b["medida"])
+    if ua.intersection(ub) and ra.intersection(rb):
+        return True
+    juntas = _raizes(a["exigencia"] + " " + a["medida"]).intersection(_raizes(b["exigencia"] + " " + b["medida"]))
+    return bool({u for _, u in ua}.intersection(u for _, u in ub)) and (bool(ra and rb and (ra <= rb or rb <= ra)) or len(juntas) >= 2)
+
+
+def acertar_os_requisitos(requisitos: Sequence[Mapping[str, str]]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """(os que ficam, os que viram pergunta). A mesma medida entra uma vez, pela melhor origem e com a matéria no lugar da marca. O que não cabe no mundo sai: 10 camadas de 201 g/m² em 0,45 mm."""
+    def peso(r: Mapping[str, str]) -> tuple[int, int]:
+        return next((n for n, p in enumerate(_PESO_DA_ORIGEM) if re.search(p, simples(r["origem"]))), 9), -len(r["medida"])
+
+    def sem_marca(t: str) -> str:
+        return re.sub(r"(?i)\b(" + "|".join(_MARCAS) + r")\b", lambda m: _MARCAS[m.group(1).lower()], t)
+    ficam: list[dict[str, str]] = []
+    for r in requisitos:
+        limpo = {**r, **{k: sem_marca(str(r[k])) for k in ("exigencia", "medida", "confere")}}
+        igual = next((n for n, a in enumerate(ficam) if _mesma_medida(a, limpo)), None)
+        if igual is None:
+            ficam.append(limpo)
+        else:
+            ficam[igual] = min((ficam[igual], limpo), key=peso)
+
+    def medida(padrao: str) -> float:
+        achada = next((m for r in ficam if (m := re.search(padrao, simples(f"{r['exigencia']} {r['medida']}")))), None)
+        return float(achada.group(1).replace(",", ".")) if achada else 0.0
+    camadas, gramas, espessura = medida(r"(\d+) camadas"), medida(r"(\d+(?:,\d+)?) g/m"), medida(r"espessura\D{0,40}(\d+(?:,\d+)?) ?mm")
+    nao_cabe = bool(espessura) and camadas * gramas / (espessura * 1000) > 2          # em g/cm³, e nenhuma fibra pesa isso
+    fora = [r for r in ficam if nao_cabe and "espessura" in simples(r["exigencia"] + r["medida"])]
+    return [r for r in ficam if r not in fora], [{"exigencia": r["exigencia"], "sugestao": "", "porque": "a medida não cabe com as camadas e a gramatura"} for r in fora]
+
+
+def sem_medida(requisitos: Sequence[Mapping[str, str]], compra: Mapping[str, Any]) -> list[dict[str, str]]:
+    """O item de produto que nenhum requisito mede vira pergunta: o porta-isca do raticida saiu sem tamanho nem material."""
+    saem = []
+    for i in compra["itens"]:
+        nome = re.split(r"\b(?:com|sem|para|em|de uso)\b", simples(i["texto"]))[0].strip()
+        dele = [r for r in requisitos if len(compra["itens"]) == 1 or nome in simples(f"{r['exigencia']} {r['medida']}")]
+        if str(i.get("tipo") or "material") == "material" and not any(_e_tecnica(r["exigencia"], r["medida"]) or re.search(r"taman|material|composi", simples(r["exigencia"])) for r in dele):
+            saem.append({"exigencia": f"tamanho e material de {i['texto']}", "sugestao": "", "porque": "sem isso qualquer um serve, e o preço não se compara"})
+    return saem
+
+
 class SemFonte(ValueError):
     """A resposta traz número que não está em fonte nenhuma: `numeros` são as medidas em que ele está."""
 
@@ -184,23 +253,28 @@ def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[
         dita = FALTA.sub(lambda m: m.group(0).partition("Sugestão:")[2].strip(" ]"), str(dita or ""))       # o campo que o modelo abriu mesmo assim fica só com o valor
         return " ".join(dita.split()).strip(" .,;")
 
-    def origem(dita: str) -> str | None:
+    lida["perguntar"] = []
+
+    def origem(dita: str, o_que: str = "") -> str | None:
         """A primeira origem que, com as anteriores, tem todos os números da medida, e pelo menos um deles com a mesma unidade."""
         numeros, pares, junto = _sabidos(dita), _com_unidade(dita), ""
         if not numeros:
             return DO_ESTUDO
         for nome, texto in fontes.items():
             junto += "\n" + texto
-            if not numeros - _sabidos(junto) and (not pares or pares.intersection(_com_unidade(junto))):
+            if not numeros - _sabidos(junto) and (not pares or pares.intersection(_com_unidade(junto))) and (not o_que or _a_fonte_diz(dita, o_que, junto)):
                 return nome
         return None
 
     def requisito(r: Mapping[str, Any]) -> dict[str, str] | None:
         dita, confere = limpa(r.get("medida")), limpa(r.get("confere"))
-        de = origem(dita) if dita else None
+        tecnica = _e_tecnica(r.get("exigencia"), dita)
+        de = origem(dita, str(r.get("exigencia")) if tecnica else "") if dita else None
+        if de is None and tecnica:          # a pessoa responde, com o valor que o sistema proporia ao lado
+            lida["perguntar"].append({"exigencia": str(r["exigencia"]).rstrip("."), "sugestao": dita, "porque": "nenhuma compra parecida, norma ou catálogo traz esse número"})
         if origem(confere) is None:
             confere = "documento do fabricante e conferência no recebimento"
-        if de is None and r.get("decidido") and not _DO_PRODUTO.search(simples(dita)) and not _CITA_NORMA.search(simples(dita)):
+        if de is None and r.get("decidido") and not tecnica and not _DO_PRODUTO.search(simples(dita)) and not _CITA_NORMA.search(simples(dita)):
             de = DECIDIDO
         if de is None:
             sem_fonte.append(dita)
