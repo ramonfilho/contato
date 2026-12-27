@@ -152,6 +152,10 @@ class Caso:
     def prontas(self):
         return {p["ordem"]: p["id"] for p in certo("documento.ler", **self.compra)["partes"] if p["estado"] == "pronta"}
 
+    def conteudos(self):
+        """{ordem: (a linha do banco, o que está escrito nela)}. A conferência do fim grava de novo só a parte em que mexe."""
+        return {p["ordem"]: (p["id"], [p["texto"], p["quadros"], p["avisos"]]) for p in certo("documento.ler", **self.compra)["partes"] if p["estado"] == "pronta"}
+
 
 @pytest.fixture
 def caso(quem, monkeypatch):  # noqa: F811
@@ -277,14 +281,15 @@ def test_o_credito_acaba_no_meio_e_o_documento_continua_da_parte_em_que_parou_co
         return normal()
     mentira.sempre = acaba_depois_da_primeira_parte
     assert caso.rodar() == {"situacao": "sem_credito", "motivo": "o crédito acabou"}
-    antes = caso.prontas()
+    antes, escrito = caso.prontas(), caso.conteudos()
     assert antes and not caso.seguintes and certo("documento.ler", **caso.compra)["documento"]["estado"] == "escrevendo"
     assert caso.rodar()["situacao"] == "sem_credito" and caso.prontas() == antes            # a página chamou de novo, e nada se perdeu nem foi gravado
     parados = certo("documento.parados")
     assert [d["documento_id"] for d in parados] == [caso.evento["documento_id"]] and set(parados[0]) == {"usuario_id", "processo_id", "documento_id", "tipo"}
     mentira.chave = "a-chave-da-outra-conta"
     assert caso.rodar(evento={"op": "redator.escrever", **parados[0]})["situacao"] == "pronto"
-    assert {o for o, i in antes.items() if caso.prontas()[o] != i} <= {1} and certo("documento.parados") == []        # só a parte 1 é gravada de novo: ela ganha o pé da lei no fim
+    agora = caso.conteudos()
+    assert {o for o, (i, texto) in escrito.items() if agora[o][0] != i and agora[o][1] == texto} <= {1} and certo("documento.parados") == []        # só a parte 1 é gravada de novo: ela ganha o pé da lei no fim
 
 
 def test_a_chave_nova_que_entra_no_meio_da_rodada_vale_na_hora(caso):

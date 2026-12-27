@@ -21,7 +21,7 @@ from pathlib import Path
 from contato import modelo, redator
 
 VAGAS = threading.Semaphore(int(os.environ.get("REDATOR_JUNTAS", "5")))         # chamadas ao mesmo tempo. Com o Mac cheio, REDATOR_JUNTAS=3
-DURAM = {"redacao_le": 22, "redacao_corrige": 16, "redacao_completa": 18}      # segundos que cada tarefa costuma levar no Mac. As outras, 38
+DURAM = {"redacao_le": 22, "redacao_corrige": 16, "redacao_completa": 18, "redacao_le_o_fim": 30}      # segundos que cada tarefa costuma levar no Mac. As outras, 38
 
 
 class Pausa(Exception):

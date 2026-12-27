@@ -176,7 +176,7 @@ def envia_e_aprova(casa, compra, tipo):
 
 
 def _prontas(casa, compra, tipo):
-    return {p["ordem"]: p["id"] for p in lido(casa, compra, tipo)["partes"] if p["estado"] == "pronta"}
+    return {p["ordem"]: (p["id"], [p["texto"], p["quadros"], p["avisos"]]) for p in lido(casa, compra, tipo)["partes"] if p["estado"] == "pronta"}
 
 
 def copia_a_ficha(pedido, sistema):
@@ -209,11 +209,11 @@ def _do_termo(casa, compra):
 
 
 def _nada_escrito_duas_vezes(casa, compra, tipo, antes, partida):
-    """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. Só a parte 1 é gravada de novo: ela ganha o pé da lei no fim."""
+    """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. A conferência do fim grava de novo só a parte em que mexe, e a parte 1 ganha o pé da lei."""
     # o pedido da parte que tem trecho do estudo começa por ele, e a ordem de escrever vem depois
     pedidas = {int(n) for p in casa.mentira.pedidos[partida:] for n in re.findall(r"(?m)^PARTE (\d+): ", p.partition("Escreva só as partes abaixo")[2])}
     agora = _prontas(casa, compra, tipo)
-    return bool(antes) and bool(pedidas) and pedidas.isdisjoint(antes) and {ordem for ordem, gravada in antes.items() if agora[ordem] != gravada} <= {1}
+    return bool(antes) and bool(pedidas) and pedidas.isdisjoint(antes) and {o for o, (linha, escrito) in antes.items() if agora[o][0] != linha and agora[o][1] == escrito} <= {1}
 
 
 def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):

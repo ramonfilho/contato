@@ -81,7 +81,7 @@ def test_a_leitura_do_fim_conserta_e_le_de_novo_uma_vez_so_o_que_mudou():
     resumo = redator_fim.conferir(r, redator.ServicoForaDoAr)
     assert [t for t, _, _ in r.pedidos] == [redator_fim.TAREFA] * 2 and "OBJETO" not in r.pedidos[1][1] and "JÁ ACEITO\n- Prazo da entrega: 15 dias." in r.pedidos[0][2]
     assert partes[1].texto == boa and len(resumo["leitura_final"]["primeira"]) <= redator_fim.NO_MAXIMO and resumo["leitura_final"]["segunda"] == []
-    assert sorted(set(r.gravadas)) == [1, 2]
+    assert sorted(set(r.gravadas)) == [2]          # a parte que ninguém mexeu não ganha linha nova no banco
 
 
 def test_o_conserto_que_traz_dado_novo_nao_entra_e_a_pessoa_ve_o_problema():
