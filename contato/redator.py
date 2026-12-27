@@ -40,7 +40,7 @@ from contato.redator_conferencia import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"
-DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": (modelo.HAIKU, "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low")}      # as outras tarefas usam MODELO e ESFORCO
+DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": ("claude-sonnet-5-6", "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low")}      # as outras tarefas usam MODELO e ESFORCO
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}

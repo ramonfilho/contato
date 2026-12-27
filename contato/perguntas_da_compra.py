@@ -73,12 +73,17 @@ def _quantos(c: Mapping[str, Any], compra: Mapping[str, Any]) -> float:
     return float(compra["itens"][c["item"] - 1]["quantidade"]) / (c["cada_um"] * c["vezes_no_ano"])
 
 
+def _boas(consumo: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [c for c in consumo if 1 <= c["item"] <= len(compra["itens"]) and _quantos(c, compra) >= 1.5]
+
+
 def da_quantidade(consumo: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]) -> dict[str, Any] | None:
     """A conta da quantidade ao contrário: do que se pediu e do que cada um gasta sai quantos a compra atende. É uma pergunta só, com todos os itens."""
-    boas = [c for c in consumo if 1 <= c["item"] <= len(compra["itens"]) and _quantos(c, compra) >= 1.5]
+    boas = _boas(consumo, compra)
     if not boas:
         return None
-    ditos = [f"{numero(round(_quantos(c, compra)))} {c['quem']} ({c['como']} cada um)" for c in boas]
+    iguais = len({c["quem"] for c in boas}) < len(boas)
+    ditos = [f"{numero(round(_quantos(c, compra)))} {c['quem']}{' no item ' + str(c['item']) if iguais else ''} ({c['como']} cada um)" for c in boas]
     pedidos = [f"{numero(float(compra['itens'][c['item'] - 1]['quantidade']))} {compra['itens'][c['item'] - 1].get('unidade') or 'unidades'} no ano" for c in boas]
     return _nova(CONTA, "conta da quantidade", f"Quantos {_juntos(list(dict.fromkeys(c['quem'] for c in boas)))} esta compra atende, e quanto cada um usa?",
                  "A quantidade pedida precisa fechar com quem usa.", _juntos(ditos), f"conta do sistema, a partir de {_juntos(pedidos)}", assunto="uso")
@@ -174,15 +179,15 @@ def contas(compra: Mapping[str, Any], do_pedido: Sequence[str]) -> list[str]:
     def valor(texto: str) -> float:
         achado = re.search(r"\d+(?:,\d+)?", texto)
         return float(achado.group(0).replace(",", ".")) if achado else 0.0
-    for c in compra["objeto"].get("consumo") or []:
-        achado = re.search(rf"(\d[\d.]*)\s+{re.escape(simples(c['quem']).split()[0][:5])}\w*[^()]*\(([^)]*)\)", simples(dita))
-        if not achado or not 1 <= c["item"] <= len(compra["itens"]) or not valor(c["como"]) or not valor(achado.group(2)):
+    boas, ditas = _boas(compra["objeto"].get("consumo") or [], compra), re.findall(r"(\d[\d.]*)\s+[^()\d]+(?:\d[^()]*)?\(([^)]*)\)", dita)
+    for c, (quantos, gasto) in zip(boas, ditas, strict=False) if len(boas) == len(ditas) else ():
+        if not valor(c["como"]) or not valor(gasto):
             continue
-        i, n = compra["itens"][c["item"] - 1], float(achado.group(1).replace(".", ""))
-        total, q = n * c["cada_um"] * valor(achado.group(2)) / valor(c["como"]) * c["vezes_no_ano"], float(i["quantidade"])
+        i, n = compra["itens"][c["item"] - 1], float(quantos.replace(".", ""))
+        total, q = n * c["cada_um"] * valor(gasto) / valor(c["como"]) * c["vezes_no_ano"], float(i["quantidade"])
         vezes = "nos 365 dias do ano" if c["vezes_no_ano"] == 365 else f"{numero(c['vezes_no_ano'])} vezes no ano"
         fecho = f"O pedido é de {numero(q)}" + ("" if abs(total - q) <= 0.2 * q else f", e a diferença de {numero(abs(round(total - q)))} precisa ser explicada")
-        saem[c["item"]] = f"Conta do item {c['item']}, dita pela secretaria: {numero(n)} {c['quem']}, {c['como'] if valor(achado.group(2)) == valor(c['como']) else achado.group(2).strip()}, {vezes}, são {numero(round(total))} {i.get('unidade') or 'unidades'}. {fecho}."
+        saem[c["item"]] = f"Conta do item {c['item']}, dita pela secretaria: {numero(n)} {c['quem']}, {c['como'] if valor(gasto) == valor(c['como']) else gasto.strip()}, {vezes}, são {numero(round(total))} {i.get('unidade') or 'unidades'}. {fecho}."
     if not saem:
         return [f"Conta da quantidade, dita pela secretaria: {dita.rstrip('.')}.", *do_pedido]
     return [next((saem.pop(n) for n in list(saem) if linha.startswith(f"Conta do item {n}:")), linha) for linha in do_pedido] + list(saem.values())

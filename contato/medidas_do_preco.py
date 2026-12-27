@@ -39,7 +39,7 @@ PEDIDO = """Liste o que o fornecedor precisa saber para dar preço nesta compra 
 - "peso": 3 quando muda o preço pela metade ou mais, 2 quando muda uns 20%, 1 quando muda pouco.
 - "sugestao" é a resposta mais provável para uma prefeitura nesta compra, curta e pronta para confirmar com um clique: um valor só, com a unidade, possível de fabricar ou de cumprir e coerente com as outras medidas.
 - "so_dela" é true quando só esta prefeitura sabe o dado: quantos dias em cada escola, o que vem no kit, a área do prédio, o que fazer no recesso. É false quando é padrão de mercado.
-- "consumo" é só do que se gasta com o uso, como comida, fralda, veneno e produto de limpeza. "quem" é quem usa ou onde se usa, no plural. "cada_um" é quanto cada um gasta por vez, na unidade do item, e "como" diz o mesmo
+- "consumo" é obrigatório para o que se gasta com o uso, como comida, fralda, veneno e produto de limpeza, com uma linha por item. "quem" é quem usa ou onde se usa, no plural. "cada_um" é quanto cada um gasta por vez, na unidade do item, e "como" diz o mesmo
   para uma pessoa ler. O que dura, o serviço e a locação ficam fora, com a lista vazia.
 - "validade" é a do produto que vence, em meses, contada da fabricação. O que não vence fica fora.
 - Não entra o que o pedido já diz nem a conta que sai dele, nem tamanho de roupa, cor, prazo de entrega, pagamento, validade, multa, documento, licença, registro ou norma. Isso o sistema já resolve.
@@ -115,13 +115,15 @@ def ler(resposta: str, compra: Mapping[str, Any]) -> dict[str, Any]:
             continue
         if ditos.intersection(_numeros(simples(f"{x['nome']} {x['pergunta']}"))):       # pergunta por um número que o pedido já diz
             continue
+        if re.search(r"\bentregas?\b|\bvalidade\b|quantidade de (?:caes|gatos|idosos|pessoas)", simples(str(x["nome"]))):          # as entregas, a validade e quem usa saem da conta do programa
+            continue
         if simples(str(x["nome"])) in {simples(m["nome"]) for m in saem}:          # a mesma medida em dois itens se pergunta uma vez
             continue
         item, nome = x["item"] if isinstance(x.get("item"), int) and 1 <= x["item"] <= len(compra["itens"]) else 1, " ".join(str(x["nome"]).split())
         saem.append({"chave": f"i{item}_" + "_".join(re.findall(r"[a-z0-9]+", simples(nome)))[:50], "item": item, "nome": nome, "peso": int(x.get("peso") or 1), "pergunta": str(x["pergunta"]).strip(),
                      "por_que": str(x["por_que"]).strip(), "assunto": simples(str(x.get("assunto") or "")), **({"sugestao": " ".join(str(x["sugestao"]).split()).strip(" .")[:120], "origem": ESTIMATIVA, "fonte": "estimativa"} if x.get("sugestao") else {"sugestao": "", "origem": "", "fonte": ""}), "resposta": "", "so_dela": x.get("so_dela") is True, "procura": str(x.get("procura") or nome)[:120],
                      **{k: [str(y)[:40] for y in x.get(k) or [] if str(y).strip()][:5] if isinstance(x.get(k), list) else [] for k in ("unidade", "opcoes")}})
-    consumo = [{"item": c["item"], "quem": str(c["quem"]).strip(), "cada_um": float(c["cada_um"]), "vezes_no_ano": int(c["vezes_no_ano"]), "como": str(c["como"]).strip()} for c in _lista(d, "consumo", ("quem", "cada_um", "vezes_no_ano", "como"))
+    consumo = [{"item": c["item"], "quem": str(c["quem"]).strip(), "cada_um": float(c["cada_um"]), "vezes_no_ano": int(c["vezes_no_ano"]), "como": re.sub(r"\b(por (?:dia|semana|m[êe]s|vez|aplica\w+)) por .*$", r"\1", str(c["como"]).strip())} for c in _lista(d, "consumo", ("quem", "cada_um", "vezes_no_ano", "como"))
                if float(c["cada_um"]) > 0 and int(c["vezes_no_ano"]) > 0 and _numeros(str(c["como"]))]
     validade = [{"item": v["item"], "meses": int(v["meses"])} for v in _lista(d, "validade", ("meses",))]
     return {"simples": bool(d.get("simples")), "medidas": sorted(saem, key=lambda x: -x["peso"]), "consumo": consumo, "validade": validade}
