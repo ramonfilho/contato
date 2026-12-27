@@ -93,6 +93,7 @@ BASE_PADRAO = "/prefeituras/compras"
 COOKIE = "sessao_compras"
 VALIDADE_SEGUNDOS = 8 * 3600
 TAMANHO_MAXIMO_DO_CORPO = 4096
+ROTA_COM_ARQUIVO, ARQUIVO_MAXIMO = "/precos", 4_000_000      # bytes. A AWS recusa envio de mais de 6 MB, e o arquivo vai ao banco em base64, um terço maior
 TAMANHO_DA_LISTA_DAS_COMPRAS = 8192      # a lista assinada das compras de outros órgãos volta no formulário com até 15 delas. A maior de 400 listas teve 4.177 (25/12/2026)
 # quatro textos de até 500 letras por linha do pedido, e uma letra com acento ocupa 6 no envio
 TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
@@ -213,6 +214,10 @@ class Fonte:
     def precos(self, usuario_id: int, compra_id: int) -> dict | None:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada."""
         return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
+        """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
+        return self._chamar("precos.anexo", {"usuario_id": usuario_id, "processo_id": compra_id, "acao_id": cotacao_id})
 
     def anotar_consulta(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
         """Anota a empresa que recebeu o pedido de preço, ou desfaz a anotação (contato/empresas_consultadas.py)."""
@@ -452,7 +457,30 @@ def _campos(bruto: str) -> dict[str, str]:
     return {k: v[0] if k in CAMPOS_CRUS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
 
 
+def _formulario_com_arquivo(evento: dict) -> dict[str, str]:
+    """O envio que leva um arquivo, como a proposta da empresa em /precos. Os campos saem limpos como nos outros formulários. O arquivo sai em <campo>_nome e <campo>_base64, e o que
+    passa do tamanho sai só com o nome e com <campo>_grande, para a página dizer o que houve."""
+    corpo = base64.b64decode(evento.get("body") or "") if evento.get("isBase64Encoded") else str(evento.get("body") or "").encode("utf-8", errors="replace")
+    limite = re.search(r'boundary="?([^";,\s]{1,70})"?', _cabecalho(evento, "content-type"), re.IGNORECASE)
+    campos: dict[str, str] = {}
+    for parte in (b"\r\n" + corpo).split(b"\r\n--" + limite[1].encode())[1:-1] if limite else ():
+        cabecalho, _, dados = parte.partition(b"\r\n\r\n")
+        nome = re.search(rb';\s*name="([^"]{1,60})"', cabecalho)
+        if nome is None:
+            continue
+        campo, arquivo = nome[1].decode("ascii", errors="ignore"), re.search(rb';\s*filename="([^"]*)"', cabecalho)
+        if arquivo is None:
+            texto = dados[:TAMANHO_MAXIMO_DO_CORPO].decode("utf-8", errors="replace")
+            campos.setdefault(campo, texto if campo in CAMPOS_CRUS else limpo(texto))
+        elif arquivo[1] and dados:
+            campos[f"{campo}_nome"] = limpo(arquivo[1].decode("utf-8", errors="replace").replace("\\", "/").rsplit("/", 1)[-1])[-160:]
+            campos[f"{campo}_grande" if len(dados) > ARQUIVO_MAXIMO else f"{campo}_base64"] = "1" if len(dados) > ARQUIVO_MAXIMO else base64.b64encode(dados).decode("ascii")
+    return campos
+
+
 def _formulario(evento: dict, maximo: int = TAMANHO_MAXIMO_DO_CORPO) -> dict[str, str]:
+    if _cabecalho(evento, "content-type").lower().startswith("multipart/form-data"):
+        return _formulario_com_arquivo(evento) if str(evento.get("rawPath") or "").rstrip("/").endswith(ROTA_COM_ARQUIVO) else {}
     corpo = evento.get("body") or ""
     if evento.get("isBase64Encoded"):
         corpo = base64.b64decode(corpo).decode("utf-8", errors="replace")

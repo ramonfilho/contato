@@ -84,6 +84,31 @@
       forma.elements.valor.focus({ preventScroll: true });
     }
   });
+  // o arquivo da proposta: o nome aparece, dá para tirar, e o que não serve nem sai da página
+  function escolheu(caixa, frase) {
+    var campo = $('input[type=file]', caixa), arquivo = campo.files[0], nome = $('[data-nome]', caixa), tira = $('[data-tira-arquivo]', caixa);
+    if (arquivo && !frase) {
+      if (arquivo.size > 4000000) frase = caixa.getAttribute('data-grande');
+      else if (!/\.(pdf|png|jpe?g)$/i.test(arquivo.name)) frase = caixa.getAttribute('data-outro-tipo');
+      if (frase) { campo.value = ''; arquivo = null; }
+    }
+    if (!caixa.vazio) caixa.vazio = nome.textContent;
+    nome.textContent = arquivo ? arquivo.name + ' (' + (arquivo.size < 1e6 ? Math.max(1, Math.round(arquivo.size / 1000)) + ' KB' : (arquivo.size / 1e6).toFixed(1).replace('.', ',') + ' MB') + ')' : frase || caixa.vazio;
+    caixa.classList.toggle('com-arquivo', !!arquivo);
+    caixa.classList.toggle('com-erro', !!frase);
+    tira.hidden = !arquivo;
+  }
+  todos('[data-arquivo]').forEach(function (caixa) {
+    var campo = $('input[type=file]', caixa);
+    caixa.vazio = $('[data-nome]', caixa).textContent;
+    campo.addEventListener('change', function () { escolheu(caixa); });
+    $('[data-tira-arquivo]', caixa).addEventListener('click', function () {
+      campo.value = '';
+      escolheu(caixa);
+      campo.focus();
+    });
+    if (campo.files.length) escolheu(caixa);
+  });
   // o envio de dentro de um item leva o filtro junto, e a lista volta como estava
   document.addEventListener('submit', function (e) {
     var filtra = $('[data-so-atencao][aria-pressed=true]');

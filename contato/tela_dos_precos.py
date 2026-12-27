@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
@@ -24,6 +24,7 @@ from contato.tela_visual import _e, icone
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
 PROCURANDO = "Estamos procurando os preços desta compra."
 SEM_RESPOSTA = "Os preços não chegaram. Abra a página de novo para procurar outra vez."
+TIPOS_DO_ARQUIVO = (".pdf", ".png", ".jpg", ".jpeg")
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
 
@@ -126,10 +127,12 @@ def formulario(pg: Pagina, item: dict, acao: str, dentro: str, classe: str = "",
             f'{tc.escondidos(pg.cascata, pg.compra, pg.de, acao=acao, item=item["item_id"], **campos)}{dentro}</form>')
 
 
-def _origem(p: dict) -> str:
+def _origem(base: str, compra: dict, p: dict) -> str:
     """De que compra veio o preço: o produto como foi vendido, quem comprou, o número da compra e a quantidade."""
     if "anexo" in p:
-        return "<strong>Resposta ao pedido de preço da prefeitura</strong>"
+        destino = tc.endereco(base, tc.PRECOS, compra["processo"]["id"], anexo=p["id"])
+        arquivo = f'<a href="{destino}" data-ui-baixa data-aviso="Arquivo baixado.">{icone("download")}<span>{_e(p["anexo"])}</span></a>' if p["anexo"] else ""
+        return f"<strong>Resposta ao pedido de preço da prefeitura</strong>{arquivo}"
     onde = ", ".join(x for x in (p.get("cidade"), p.get("uf")) if x)
     linhas = [f'{p.get("orgao") or "Órgão sem nome na base"}{f" ({onde})" if onde else ""}', p.get("compra") or ""]
     if p.get("quantidade"):
@@ -169,7 +172,7 @@ def _acao_do_preco(pg: Pagina, item: dict, p: dict) -> str:
 
 def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> str:
     linhas = "".join(
-        f'<tr{"" if p["usa"] else " class=fora"}><td class="origem">{_origem(p)}</td><td>{_e(p.get("empresa") or "Sem o nome na base")}<span>{_e(cnpj_escrito(p.get("cnpj") or ""))}</span></td>'
+        f'<tr{"" if p["usa"] else " class=fora"}><td class="origem">{_origem(pg.base, pg.compra, p)}</td><td>{_e(p.get("empresa") or "Sem o nome na base")}<span>{_e(cnpj_escrito(p.get("cnpj") or ""))}</span></td>'
         f'<td>{dia_br(p["dia"])}</td><td>{_e(p["fonte"])}</td><td class="num">{_valor(p)}</td><td>{_na_conta(p)}</td>{f"<td>{_acao_do_preco(pg, item, p)}</td>" if pg.pode else ""}</tr>'
         for p in precos)
     colunas = "".join(f'<th scope="col"{" class=num" if c == "Preço" else ""}>{c}</th>' for c in ("Compra de origem", "Empresa que vendeu", "Data", "Fonte", "Preço", "Na conta", *(["Mudar"] if pg.pode else [])))
@@ -312,6 +315,14 @@ def outra_empresa(pg: Pagina, item: dict) -> str:
             + formulario(pg, item, "consultou", f'{campos}<button class="br-button secondary" type="submit">Pôr na lista</button>', classe="campos-em-linha") + "</details>")
 
 
+def _campo_do_arquivo(id_: str) -> str:
+    """A escolha do arquivo. O campo do navegador fala a língua do computador, e por isso quem aparece é o botão. O compra.js mostra o nome e deixa tirar."""
+    return (f'<div class="campo-do-arquivo" data-arquivo data-grande="O arquivo passa de 4 MB. Escolha um menor." data-outro-tipo="Escolha um PDF ou uma foto em PNG ou JPG."><span class="rotulo" id="{id_}-rotulo">'
+            f'Proposta da empresa, em PDF, PNG ou JPG, de até 4 MB</span><input class="sr-only" id="{id_}" name="arquivo" type="file" accept="{",".join(TIPOS_DO_ARQUIVO)}" required '
+            f'data-falta="Anexe a proposta da empresa." aria-labelledby="{id_}-rotulo"><div class="acoes-linha"><label class="br-button secondary" for="{id_}">Escolher o arquivo</label>'
+            '<span data-nome role="status">Nenhum arquivo escolhido.</span><button class="br-button small" type="button" data-tira-arquivo hidden>Tirar o arquivo</button></div></div>')
+
+
 def resposta(pg: Pagina, item: dict) -> str:
     """O lugar de anotar o preço que a empresa mandou. A resposta entra na mesma tabela dos preços achados."""
     n, escrito = item["item_id"], pg.do_item(item, "cotou")
@@ -322,7 +333,8 @@ def resposta(pg: Pagina, item: dict) -> str:
               + _campo(f"valor-{n}", "valor", "Preço de uma unidade, em reais", escrito.get("valor", ""), "Escreva o preço de uma unidade.", ' maxlength="20" inputmode="decimal" placeholder="0,00"')
               + _campo_do_dia(f"dia-{n}", "Data da proposta", escrito.get("dia", ""), "Escreva a data da proposta."))
     return (f'<h4 id="resposta-{n}">Anotar a resposta de uma empresa</h4>' + formulario(
-        pg, item, "cotou", f'{campos}{sugestoes}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha"))
+        pg, item, "cotou", f'{campos}{_campo_do_arquivo(f"arquivo-{n}")}{sugestoes}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha",
+        extra=' enctype="multipart/form-data"'))
 
 
 def pedir(pg: Pagina, item: dict) -> str:
@@ -378,6 +390,11 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, papel: str, cam
         if not valor:
             return "Escreva o preço de uma unidade, como 1.234,56. Nada foi gravado ainda."
         mais["valor"] = str(valor)
+        if campos.get("arquivo_grande"):
+            return "O arquivo passa de 4 MB. Mande um menor. Nada foi gravado ainda."
+        if not campos.get("arquivo_base64"):
+            return "Anexe a proposta da empresa, em PDF, PNG ou JPG. Nada foi gravado ainda."
+        mais["anexo"] = {"nome": campos["arquivo_nome"], "base64": campos["arquivo_base64"]}
     if acao in ("tirou", "pos", "desfez_a_cotacao"):
         mais["preco_id"] = inteiro(campos.get("preco_id", "").removeprefix("-"))
         if mais["preco_id"] is None:
@@ -453,6 +470,17 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 
 
+def para_baixar(tela: Any, nome: str, tipo: str, em_base64: str) -> dict:
+    """Um arquivo como resposta. O nome vai duas vezes no cabeçalho, porque só a segunda forma aceita acento."""
+    simples = re.sub(r'[^A-Za-z0-9._ -]', "_", nome)
+    r = tela._resposta(200, em_base64, extra={"content-type": tipo, "content-disposition": f"attachment; filename=\"{simples}\"; filename*=UTF-8''{quote(nome)}"})
+    return {**r, "isBase64Encoded": True}
+
+
+def baixar_a_proposta(tela: Any, anexo: dict | None) -> dict | None:
+    return para_baixar(tela, anexo["nome"], anexo["tipo"], anexo["base64"]) if anexo else None
+
+
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
     cascata, entrada = ler_cascata(), campos if metodo == "POST" else consulta
     numero, de = tc.numero_da_compra(entrada), entrada.get("de", "")
@@ -472,6 +500,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         feito, erro = tc.responder(tela, fonte, usuario_id, numero, campos)
         if not erro:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
+    if metodo == "GET" and (qual := inteiro(consulta.get("anexo"))):
+        return baixar_a_proposta(tela, fonte.anexo_da_cotacao(usuario_id, numero, qual)) or tc.nao_achou(tela, base, cascata)
     compra = compra or fonte.compra(usuario_id, numero)
     if compra is None:
         return tc.nao_achou(tela, base, cascata)

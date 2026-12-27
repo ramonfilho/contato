@@ -1,6 +1,7 @@
 """A página da pesquisa de preços (contato/tela_dos_precos.py), pela mesma porta da nuvem e em cima do banco de teste: a pesquisa, a conta e as travas são as de verdade."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import html
 import json
@@ -33,6 +34,16 @@ class Pessoa:
 
     def manda(self, compra: int, **campos: object) -> dict:
         return self.pede("POST", "/precos", urlencode({"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", **campos}))
+
+
+    def responde(self, compra: int, arquivo: tuple[str, bytes] | None = ("proposta.pdf", b"%PDF-1.4 proposta"), **campos: object) -> dict:
+        """A resposta da empresa, com o arquivo, como o navegador manda: multipart, que a AWS entrega em base64."""
+        limite, todos = "----Teste123", {"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", "acao": "cotou", **campos}
+        corpo = b"".join(f'--{limite}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in todos.items())
+        nome, dados = arquivo or ("", b"")
+        corpo += f'--{limite}\r\nContent-Disposition: form-data; name="arquivo"; filename="{nome}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + dados + f"\r\n--{limite}--\r\n".encode()
+        return tela.tratar({"rawPath": BASE + "/precos", "rawQueryString": "", "cookies": [f"{tela.COOKIE}={self.sessao}"], "body": base64.b64encode(corpo).decode(), "isBase64Encoded": True,
+                            "headers": {"content-type": f"multipart/form-data; boundary={limite}"}, "requestContext": {"http": {"method": "POST"}}}, self.fonte, SEGREDO, BASE)
 
 
 def texto(pagina: str) -> str:
@@ -177,7 +188,7 @@ def test_o_pedido_de_preco_vem_pronto_com_quem_ja_vendeu_e_a_resposta_entra_na_c
     aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="Ortopedia Betim", dia=hoje))
     muleta = item(dela.abre(compra), "muleta axilar")
     assert "Empresas consultadas (2)" in texto(muleta) and texto(muleta).count("Não respondeu") == 2 and "Consultada" in texto(muleta)
-    aviso_e_volta(dela.manda(compra, acao="cotou", item=numero, empresa="Ortopedia Betim", valor="1.095,50", dia=hoje))
+    aviso_e_volta(dela.responde(compra, item=numero, empresa="Ortopedia Betim", valor="1.095,50", dia=hoje))
     muleta = item(dela.abre(compra), "muleta axilar")
     assert texto(muleta).count("Não respondeu") == 1 and f"Respondeu em {hoje}" in texto(muleta) and "R$ 1.095,50" in texto(muleta) and 'data-rotulo="Preços que valem">3<' in muleta
     assert "Resposta ao pedido de preço da prefeitura" in texto(muleta) and "Resolvido" in texto(muleta)
@@ -192,10 +203,26 @@ def test_a_resposta_recusada_volta_com_o_que_foi_escrito(compra, dela, central):
     assert "Peça o preço às empresas" in texto(andador)
     for campos, frase in (({"valor": "12,50", "dia": "amanhã"}, "Escreva o dia, o mês e o ano"), ({"valor": "doze", "dia": "01/12/2026"}, "Escreva o preço de uma unidade"),
                           ({"valor": "12,50", "dia": "01/12/2999"}, "não pode ser depois de hoje")):
-        r = dela.manda(compra, acao="cotou", item=numero, empresa="Ortopedia Betim", **campos)
+        r = dela.responde(compra, item=numero, empresa="Ortopedia Betim", **campos)
         voltou = item(r["body"], "andador articulado")
         assert r["statusCode"] == 400 and frase in texto(r["body"]) and 'value="Ortopedia Betim"' in voltou and " open>" in voltou.split("<summary>")[0]
     escolhida = item(dela.abre(compra, item=numero, empresa="Casa do Andador"), "andador articulado")
     assert re.search(rf'id="empresa-{numero}"[^>]*value="Casa do Andador"', escolhida)
     do_central = item(central.abre(compra), "andador articulado")
     assert "Empresas consultadas" in texto(do_central) and "<form" not in do_central
+
+
+def test_a_proposta_anexada_volta_igual_e_o_que_nao_serve_diz_por_que(compra, dela, quem):  # noqa: F811
+    numero = re.search(r'id="item-(\d+)"', item(dela.abre(compra), "andador articulado"))[1]
+    hoje, dados = dt.date.today().strftime("%d/%m/%Y"), b"%PDF-1.4\r\n--\r\n\x00\xff\r\n\r\nfim\r\n"
+    for arquivo, frase in ((None, "Anexe a proposta da empresa"), (("x.pdf", b"%PDF" + b"0" * 4_000_000), "O arquivo passa de 4 MB"), (("x.docx", b"PK\x03\x04"), "precisa ser um PDF ou uma foto")):
+        r = dela.responde(compra, arquivo, item=numero, empresa="Casa do Andador", valor="250", dia=hoje)
+        assert r["statusCode"] == 400 and frase in texto(r["body"]) and 'value="Casa do Andador"' in r["body"]
+    aviso_e_volta(dela.responde(compra, ("C:\\\\pasta\\\\Orçamento nº 12.pdf", dados), item=numero, empresa="Casa do Andador", valor="250", dia=hoje))
+    pagina = item(dela.abre(compra), "andador articulado")
+    assert "Orçamento nº 12.pdf" in texto(pagina) and "Falta justificar" in texto(pagina)
+    baixa = re.search(r'href="[^"]*?(/precos\?[^"]*anexo=\d+)"', pagina)[1].replace("&amp;", "&")
+    r = dela.pede("GET", baixa)
+    assert r["statusCode"] == 200 and base64.b64decode(r["body"]) == dados and r["headers"]["content-type"] == "application/pdf" and "Or%C3%A7amento" in r["headers"]["content-disposition"]
+    assert Pessoa(quem["obras"]).pede("GET", baixa)["statusCode"] == 404                       # a outra secretaria não baixa
+    assert dela.pede("POST", "/compra", "x", **{"content-type": "multipart/form-data; boundary=a"})["statusCode"] in (400, 403)      # só a página dos preços recebe arquivo
