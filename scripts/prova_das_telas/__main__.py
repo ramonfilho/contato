@@ -122,6 +122,12 @@ class Prova:
                 except Exception:  # noqa: BLE001 - a página trocou no meio
                     self.pg.wait_for_timeout(200)
         if self.pg:
+            if self.motor == "chromium":                # na rodada 52167320342 a prova parou 35 minutos na troca de perfil, em 390 e em 1280: a aba se fechava com uma troca de página pela metade
+                try:
+                    self.pg.wait_for_timeout(400)
+                    self.pg.wait_for_load_state()
+                except Exception:  # noqa: BLE001 - a página trocou no meio
+                    pass
             self.pg.close()
         self.de_quem = perfil
         novo = perfil not in self.gente
