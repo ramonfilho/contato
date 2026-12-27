@@ -27,6 +27,7 @@ import json
 import os
 import threading
 import time
+import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timezone
@@ -55,7 +56,7 @@ VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e ne
 VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
-TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa", "redacao_pesquisa")}, "redacao_le": "conferencia", "redacao_le_o_fim": "conferencia", "edital_le": "conferencia"}
+TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa", "redacao_pesquisa")}, "redacao_le": "conferencia", "redacao_le_o_fim": "conferencia", "edital_le": "conferencia", "edital_regras": "conferencia", "edital_regras_de_novo": "conferencia"}
 
 
 class SemTempo(Exception):
@@ -276,6 +277,13 @@ def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
         return ""
 
 
+def _pagina_oficial(endereco: str) -> str:
+    """Uma página da Câmara ou do Planalto, com até 6 segundos de espera. A que não vier deixa o edital com a projeção e o aviso."""
+    with urllib.request.urlopen(urllib.request.Request(endereco, headers={"User-Agent": "Mozilla/5.0 (Macintosh)", "Accept": "text/html,*/*", "Accept-Language": "pt-BR"}), timeout=6) as r:
+        bruto = r.read()
+    return bruto.decode("utf-8", "replace") if b"utf-8" in bruto[:3000].lower() else bruto.decode("latin-1")
+
+
 def _regras_de_hoje(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     """As linhas da ficha que saem do pedido, do que Contagem mais usa e, depois da pesquisa de preços, a cota de microempresa pelo valor de cada item."""
     natureza = edital.natureza(compra)
@@ -339,6 +347,8 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
             escritor = EscritorDaChavePaga(cliente, registro, resta)
             if tipo in edital.NOMES:
+                if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):          # o valor do ano sai por decreto no fim de dezembro, e o edital usa o oficial assim que ele aparece
+                    regras_do_edital.busca_o_ato(regras_do_edital.calendario(date.today(), edital.natureza(compra)).publicacao.year, _pagina_oficial)
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
                                                  outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, resta=resta, dormir=dormir)
             else:

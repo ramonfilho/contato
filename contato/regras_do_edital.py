@@ -7,13 +7,15 @@ redação do Decreto 1.936/2020 (IPCA). Saída: datas, linhas de texto e tabela 
 """
 from __future__ import annotations
 
+import html
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
 from contato import feriados_de_contagem
+from contato.redator_conferencia import simples
 
 BENS, SERVICO, SERVICO_ESPECIAL, OBRA = "material", "servico", "servico_especial", "obra"
 PRAZOS = {BENS: 8, SERVICO: 10, OBRA: 10, SERVICO_ESPECIAL: 25, "obra_especial": 25, "integrada": 60, "semi_integrada": 35}
@@ -141,6 +143,70 @@ def reais_por_extenso(v: float) -> str:
     return f"{reais(v)} ({' e '.join(partes) or 'zero real'})"
 
 
+LETRA_DA_MULTA = "O art. 8º do Decreto Municipal nº 1.998/2026 diz: “O atraso injustificado na entrega de material ou execução de serviços sujeitará o contratado à multa de mora de 0,5% (cinco décimos por cento) por dia de atraso, recaindo o cálculo sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) do contrato ou do instrumento equivalente.” O art. 7º, § 1º, que deixa a multa entre 0,5% e 30% do contrato, é a regra geral, e o do atraso é o art. 8º."
+POR_DIA = re.compile(r"(\d{1,2}(?:,\d+)?) ?%(?: \([^)]*\))?[^.;]{0,30}(?:por|ao|a cada) dia")
+_ARTIGO = {"registro": "o", "fornecimento": "o", "credenciamento": "o", "servico": "o", "servicos": "os", "aquisicao": "a", "contratacao": "a", "prestacao": "a", "execucao": "a", "locacao": "a", "compra": "a", "concessao": "a"}
+
+
+def com_artigo(objeto: str) -> str:
+    """"aquisição de ração" -> "a aquisição de ração". O objeto que já traz o artigo, ou que começa por outra palavra, fica como está."""
+    artigo = _ARTIGO.get(simples(objeto.partition(" ")[0]))
+    return f"{artigo} {objeto}" if artigo else objeto
+
+
+def sem_o_registro(objeto: str) -> str:
+    """O objeto da ata, que já diz "o registro de preços para"."""
+    return re.sub(r"(?i)^(?:o )?registro\s+de\s+pre[cç]os?\s+para\s+(?:a )?", "", objeto)
+
+
+def quantos(numero: str, unidade: str) -> str:
+    """"2.400" e "quilograma" -> "2.400 quilogramas". A sigla (kg, un) e a unidade que já está no plural ficam como estão."""
+    nome, _, resto = unidade.strip().partition(" ")
+    chao = simples(nome)
+    if numero in ("0", "1") or len(nome) < 3 or nome.isupper() or re.search(r"[²³\d./]", nome) or chao.endswith("s") and chao != "mes":
+        return f"{numero} {unidade}".strip()
+    nome = nome[:-2] + "ões" if nome.endswith("ão") else nome[:-1] + "ns" if chao.endswith("m") else nome[:-1] + "is" if chao.endswith("al") else "meses" if chao == "mes" else nome + ("es" if chao[-1] in "rz" else "s")
+    return f"{numero} {nome}{' ' + resto if resto else ''}"
+
+
+def aviso_do_limite(publicacao: date) -> dict[str, str] | None:
+    """O que a tela diz enquanto o ato do ano não saiu: o número que o sistema usa ainda é uma projeção."""
+    valor, _, saiu = limite_da_micro_empresa(publicacao)
+    return None if saiu else {"trecho": f"O limite da compra só para micro e pequena empresa em {publicacao.year} ainda é uma projeção: {reais(valor)}.",
+                              "porque": f"O valor oficial sai por ato federal até 31/12/{publicacao.year - 1} (Lei nº 14.133/2021, art. 182). O sistema troca o número quando o ato sair, e a capa precisa ser escrita de novo antes de publicar."}
+
+
+PAGINA_DA_LEI = "https://www2.camara.leg.br/legin/fed/lei/2021/lei-14133-1-abril-2021-791222-normaatualizada-pl.html"
+PAGINA_DO_DECRETO = "https://www.planalto.gov.br/ccivil_03/_ato{de}-{ate}/{ano}/decreto/d{numero}.htm"
+_NOTA_DO_75 = re.compile(r"Art\. 75\..{0,700}?\(Vide Decreto n[º°]\s*([\d.]+), de (\d{1,2})[º°]?/(\d{1,2})/(\d{4})\)")
+_INCISO_I = re.compile(r"(?i)art\.?\s*75,\s*(?:caput\s*,?\s*)?inciso\s+I\b(?!I).{0,120}?R\$\s*([\d.]+,\d\d)")
+
+
+def _limpa(pagina: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(strike|script|style).*?</\1>", " ", pagina))))
+
+
+def busca_o_ato(ano: int, baixar: Callable[[str], str]) -> bool:
+    """Procura, nas páginas oficiais, o decreto que fixa os valores da Lei 14.133 para `ano`, e passa a usar o valor dele. Falha, página fora do ar ou decreto antigo deixam a projeção.
+    `baixar(endereco)` devolve o texto da página. A nota do art. 75 na página da Câmara diz o número do decreto, e o valor sai do texto dele no Planalto."""
+    if ano in DO_ART_75_I:
+        return True
+    try:
+        nota = _NOTA_DO_75.search(_limpa(baixar(PAGINA_DA_LEI)))
+        if not nota or int(nota.group(4)) != ano - 1:
+            return False
+        de = 2023 + 4 * ((ano - 1 - 2023) // 4)
+        valor = _INCISO_I.search(_limpa(baixar(PAGINA_DO_DECRETO.format(de=de, ate=de + 3, ano=ano - 1, numero=nota.group(1).replace(".", "")))))
+    except (OSError, ValueError):
+        return False
+    novo = float(valor.group(1).replace(".", "").replace(",", ".")) if valor else 0.0
+    ultimo = DO_ART_75_I[max(DO_ART_75_I)][0]
+    if not ultimo < novo < ultimo * 1.25:          # fora disso a leitura pegou outro número da tabela
+        return False
+    DO_ART_75_I[ano] = (novo, f"Decreto nº {nota.group(1)}/{nota.group(4)}")
+    return True
+
+
 def valor_do_art_75_i(ano: int) -> tuple[float, str, bool]:
     """(o valor do art. 75, I, naquele ano, o ato que o fixou, se o ato já saiu). Sem o ato, o valor é o último corrigido pelo índice da lei."""
     ultimo = max(a for a in DO_ART_75_I if a <= max(ano, min(DO_ART_75_I)))
@@ -169,7 +235,7 @@ class Participacao:
     reservada: float | None
 
 
-def participacao(itens: Sequence[Mapping[str, Any]], natureza: str, publicacao: date) -> list[Participacao]:
+def participacao(itens: Sequence[Mapping[str, Any]], natureza: str, publicacao: date, parte: float = COTA) -> list[Participacao]:
     """A regra sai do valor de cada item. Cota só em bem que se divide: 4 unidades ou mais, em número inteiro."""
     limite, _, _ = limite_da_micro_empresa(publicacao)
     sai = []
@@ -181,7 +247,7 @@ def participacao(itens: Sequence[Mapping[str, Any]], natureza: str, publicacao: 
         elif float(total) <= limite:
             regime, reserva = "exclusivo", None
         elif natureza == BENS and q is not None and q >= 4:
-            regime, reserva = "cota", float(int(q * COTA))
+            regime, reserva = "cota", float(int(q * parte))
         else:
             regime, reserva = "ampla", None
         sai.append(Participacao(regime, str(i.get("numero") or n), q, reserva))
@@ -202,6 +268,12 @@ def _lista(numeros: Sequence[str]) -> str:
     return numeros[0] if len(numeros) == 1 else ", ".join(numeros[:-1]) + " e " + numeros[-1]
 
 
+def _o_limite_em_projecao(ano: int) -> str:
+    """Enquanto o ato do ano não sai, o texto diz o último valor oficial, o ato dele e que a lei manda atualizar. A projeção nunca entra como se fosse oficial."""
+    valor, ato = DO_ART_75_I[max(a for a in DO_ART_75_I if a < ano)]
+    return f"o limite de {reais(valor)} do {ato}, com a atualização da lei para {ano}"
+
+
 def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date, parte: float = COTA) -> list[tuple[str, str]]:
     limite, fonte, saiu = limite_da_micro_empresa(publicacao)
     por: dict[str, list[str]] = {}
@@ -213,7 +285,7 @@ def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date, par
     quem = "microempresas (ME), empresas de pequeno porte (EPP) e microempreendedores individuais (MEI)"
     sai = []
     if "exclusivo" in por:
-        sai.append(("2", f"{itens('exclusivo')}, de valor até {reais(limite) if saiu else 'o limite da lei'}, somente poderão participar {quem} do ramo pertinente ao objeto que atenderem a todas as exigências deste Edital e de seus Anexos, nos termos do {fonte}."))
+        sai.append(("2", f"{itens('exclusivo')}, de valor até {reais(limite) if saiu else _o_limite_em_projecao(publicacao.year)}, somente poderão participar {quem} do ramo pertinente ao objeto que atenderem a todas as exigências deste Edital e de seus Anexos, nos termos do {fonte}."))
     if "cota" in por:
         sai.append(("2", f"{itens('cota')}, fica reservada a {quem} a cota de {_por_cento(parte)} da quantidade, nos termos do art. 48, inciso III, da Lei Complementar nº 123/2006, em linha própria da tabela da capa deste Edital, com julgamento próprio. A cota principal é de ampla participação."))
     if "ampla" in por:

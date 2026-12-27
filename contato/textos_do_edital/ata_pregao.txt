@@ -3,7 +3,7 @@
 
 == ata_partes | Ata: partes, objeto e preços registrados
 .|ATA DE REGISTRO DE PREÇOS Nº ____/____. No dia ____ de ________________ de ________, o Município de Contagem, por meio da {quem_licita}, órgão gerenciador deste registro de preços, com sede na Praça Presidente Tancredo Neves, nº 200, Bairro Camilo Alves, Contagem/MG, inscrito no CNPJ sob o nº 18.715.508/0001-31, registra os preços da empresa vencedora da licitação, ________________, inscrita no CNPJ sob o nº ________________.
-1|A presente ata tem por objeto o registro de preços para {objeto}, conforme o Edital e o Termo de Referência, que a integram.
+1|A presente ata tem por objeto o registro de preços para {objeto_da_ata}, conforme o Edital e o Termo de Referência, que a integram.
 1|O preço registrado, as especificações do objeto, as quantidades de cada item, os fornecedores e as demais condições das propostas são os da tabela desta ata.
 1|A listagem do cadastro de reserva referente ao presente registro de preços consta como anexo desta ata.
 1|O órgão gerenciador é a {quem_licita}. {participantes}.

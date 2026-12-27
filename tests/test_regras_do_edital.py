@@ -72,7 +72,7 @@ def test_a_participacao_sai_do_valor_de_cada_item():
     assert [p.regime for p in de_2027] == ["exclusivo", "cota", "ampla", "sem_valor"] and de_2027[1].reservada == 250
     assert [p.regime for p in r.participacao(itens[:3], r.SERVICO, date(2027, 1, 5))] == ["exclusivo", "ampla", "ampla"]
     linhas = [t for _, t in r.linhas_da_participacao(de_2027, date(2027, 1, 5))]
-    assert linhas[0].startswith("Para o item 1, de valor até o limite da lei, somente") and "[FALTA: o preço estimado de cada item]" in linhas[-1]
+    assert linhas[0].startswith("Para o item 1, de valor até o limite de R$ 130.984,20 do Decreto nº 12.807/2025, com a atualização da lei para 2027, somente") and "[FALTA: o preço estimado de cada item]" in linhas[-1]
 
 
 def test_o_intervalo_dos_lances():

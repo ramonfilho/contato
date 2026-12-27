@@ -58,7 +58,7 @@ def test_dois_prazos_no_termo_viram_um_no_edital():
     termo = [dict(p) for p in TERMO]
     termo[1] = {**termo[1], "texto": termo[1]["texto"] + "\n\nO produto recusado será trocado no prazo de 2 dias úteis.\n\nA substituição do item recusado será feita no prazo de 5 dias úteis."}
     texto = next(p.texto for p in _escreve(edital.EDITAL, termo, COMPRA).partes if p.chave == "execucao")
-    assert "Vale o maior, de 5 dias úteis." in texto
+    assert "prevalece o prazo de 5 dias úteis" in texto
 
 
 def test_o_limite_antigo_do_termo_perde_para_a_lei_do_dia_da_publicacao():
@@ -66,4 +66,4 @@ def test_o_limite_antigo_do_termo_perde_para_a_lei_do_dia_da_publicacao():
     compra = {**COMPRA, "itens": [{"id": 1, "texto": "Colete balístico", "quantidade": 60, "unidade": "unidade", "tipo": "material"}], "precos": {"total": 132000.0, "itens": [{"item_id": 1, "unitario": 2200.0, "total": 132000.0}]}}
     assert [p.regime for p in _escreve(edital.EDITAL, termo, compra).participacao()] == ["exclusivo"]
     velho = edital.RedacaoDoEdital(edital.EDITAL, compra, None, lambda p, e: None, termo=termo, hoje=date(2026, 12, 15))
-    assert [p.regime for p in velho.participacao()] == ["ampla"]
+    assert [p.regime for p in velho.participacao()] == ["cota"]          # negar a exclusividade não é negar a cota de 25% (LC 123, art. 48, III)
