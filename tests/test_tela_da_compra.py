@@ -138,21 +138,21 @@ def test_o_que_e_montado_por_regra_volta_pronto_no_mesmo_clique(site, quem, banc
     assert r["statusCode"] == 303 and "Escrito em" in site.pagina("saude", "/documento", f"processo={compra}&tipo=requisicao")
 
 
-def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(site, quem, monkeypatch):  # noqa: F811
+def test_das_liberacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(site, quem, monkeypatch):  # noqa: F811
     compra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], compra, "aprovacoes")
-    pagina = site.pagina("central", "/compra", f"processo={compra}")
-    assert "Falta registrar a aprovação do jurídico" in pagina and pagina.count("&de=aprovacoes") >= 7
+    pagina = site.pagina("central", "/liberacoes", f"processo={compra}")
+    assert "Registrar o parecer favorável" in pagina and pagina.count("&de=aprovacoes") >= 5
     for tipo in ("pedido", *etapas_da_compra.ETAPA_DO_DOCUMENTO):
         aberto = site.pagina("central", "/documento", f"processo={compra}&tipo={tipo}&de=aprovacoes")
-        assert "Voltar para as aprovações" in aberto and f'href="{BASE}/compra?processo={compra}#responder"' in aberto and "Falta enviar" not in aberto
-    assert "A compra está na etapa 8 de 9: Aprovações." in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
+        assert "Voltar para as liberações" in aberto and f'href="{BASE}/liberacoes?processo={compra}"' in aberto and "Falta enviar" not in aberto
+    assert "A compra está na etapa 8 de 9: Parecer e autorização." in site.pagina("saude", "/documento", f"processo={compra}&tipo=estudo_tecnico")
     # o texto do edital com dado faltando não segue, e o botão fica apagado
     outra = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], outra, "edital")
     for tipo in ("edital", "minuta_do_contrato"):
         escrever(quem["central"], outra, tipo, "Na sala [FALTA: o número da sala].")
-    assert re.search(r'type="submit" disabled>Mandar para as aprovações</button>', site.pagina("central", "/documento", f"processo={outra}&tipo=edital"))
+    assert re.search(r'type="submit" disabled>Mandar para o parecer</button>', site.pagina("central", "/documento", f"processo={outra}&tipo=edital"))
     # sem preço nenhum, a pesquisa não se envia
     terceira = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], terceira, "pesquisa-de-precos")

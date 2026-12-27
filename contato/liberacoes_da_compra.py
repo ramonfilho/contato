@@ -14,7 +14,7 @@ from datetime import date
 from typing import Any
 
 from contato import acesso_do_piloto, db
-from contato.processo_da_compra import TAMANHO_DO_MOTIVO, ProcessoInvalido
+from contato.processo_da_compra import ProcessoInvalido
 
 # de quem é: {a resposta: a ação que ela é no andamento da compra}. A primeira é o sim
 RESPOSTAS = {"orcamento": {"ha_dinheiro": "aprovou", "nao_ha_dinheiro": "devolveu"},
@@ -87,15 +87,6 @@ def conferir(por: str, acao: str, liberacao: Any, motivo: str | None) -> dict[st
     if texto and motivo and texto == motivo.strip():
         texto = None                                    # o motivo já guarda o mesmo texto
     return {"resposta": resposta, "dia": dia.isoformat(), "numero": numero, "texto": texto, "arquivo": arquivo}
-
-
-def motivo_do_texto(texto: str) -> str:
-    """O parecer inteiro pode ser maior que o motivo. O motivo, que a página mostra, vai até a última frase que cabe, e o texto fica inteiro ao lado."""
-    texto = texto.strip()
-    if len(texto) <= TAMANHO_DO_MOTIVO:
-        return texto
-    cabe = texto[:TAMANHO_DO_MOTIVO]
-    return cabe[:max(cabe.rfind(". ") + 1, cabe.rfind("\n"))].strip() or cabe.strip()
 
 
 def guardar_arquivo(a: db.Conexao, andamento_id: int, processo_id: int, arquivo: dict[str, Any] | None) -> None:

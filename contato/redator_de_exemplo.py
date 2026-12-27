@@ -27,7 +27,9 @@ PARTES: dict[str, list[tuple[str, str]]] = {
                             ("O pagamento", "O pagamento sai em até 30 dias depois do recebimento definitivo."),
                             ("Quem acompanha o contrato", "A secretaria indica um gestor e um fiscal."), ("As sanções", "O atraso e a falta de entrega seguem os artigos 155 a 163 da Lei 14.133/2021.")],
     "requisicao": [("O pedido formal", "A secretaria pede a compra dos itens do quadro abaixo."), ("O motivo", "O motivo é o do estudo técnico já aprovado.")],
-    "edital": [("A disputa", "O pregão é eletrônico, pelo menor preço por item."), ("A sessão", "A sessão pública será em [FALTA: a data da sessão], pela plataforma da prefeitura."),
+    "edital": [("Capa", "EDITAL DE LICITAÇÃO Nº [FALTA: o número do edital]\nPROCESSO LICITATÓRIO Nº [FALTA: o número do processo]\nPREGÃO ELETRÔNICO Nº [FALTA: o número do pregão]\n"
+                        "Pregoeiro(a): [FALTA: o nome do pregoeiro]\n\nO Município de Contagem compra os itens do quadro abaixo."),
+               ("A disputa", "O pregão é eletrônico, pelo menor preço por item."), ("A sessão", "A sessão pública será em [FALTA: a data da sessão], pela plataforma da prefeitura."),
                ("Quem pode participar", "Participam as empresas do ramo que atendam às exigências deste edital."), ("Os documentos da empresa", "A empresa vencedora envia os documentos de habilitação no prazo da plataforma.")],
     "minuta_do_contrato": [("As partes", "O contrato é entre o Município de Contagem e a empresa vencedora."), ("O prazo", "O contrato vale por 12 meses."), ("O preço", "O preço é o da proposta vencedora, sem reajuste nos primeiros 12 meses.")]}
 
@@ -38,7 +40,7 @@ def escrever(evento: dict[str, Any], chamar: Callable[..., Any], pausa_s: float 
         raise RuntimeError("o redator de exemplo nao roda na nuvem")
     de_quem, qual, tipo = evento["usuario_id"], evento["documento_id"], evento["tipo"]
     lista = chamar("documento.partes", {"usuario_id": de_quem, "documento_id": qual, "redator": NOME,
-                                        "partes": [{"ordem": n, "chave": f"exemplo-{n}", "titulo": titulo} for n, (titulo, _) in enumerate(PARTES[tipo], 1)]})
+                                        "partes": [{"ordem": n, "chave": "capa" if titulo == "Capa" else f"exemplo-{n}", "titulo": titulo} for n, (titulo, _) in enumerate(PARTES[tipo], 1)]})
     if lista.get("parar") or "recusado" in lista:
         return "parou" if lista.get("parar") else "recusado"
     itens = chamar("compra.ler", {"usuario_id": de_quem, "processo_id": evento["processo_id"]})["itens"]

@@ -1,4 +1,4 @@
-/* As páginas de uma compra (contato/tela_da_compra.py, tela_do_documento.py e tela_dos_precos.py). Sem este arquivo tudo continua funcionando pelos endereços: ele abre no
+/* As páginas de uma compra (contato/tela_da_compra.py, tela_do_documento.py, tela_dos_precos.py, tela_das_liberacoes.py e tela_do_publicar.py). Sem este arquivo tudo continua funcionando pelos endereços: ele abre no
    lugar o que o servidor abriria noutra página, mostra a escrita acontecendo e guarda a altura da página de onde a pessoa veio. */
 (function () {
   'use strict';
@@ -67,6 +67,77 @@
   if (barra && fim && 'IntersectionObserver' in window) {
     new IntersectionObserver(function (vistos) { barra.classList.toggle('no-fim', vistos[0].isIntersecting); }, { rootMargin: '0px 0px -40px 0px' }).observe(fim);
   }
+
+  // ---- copiar um texto que está na página, fora da vista
+  document.addEventListener('click', function (e) {
+    var copia = e.target.closest('[data-copia]');
+    if (!copia) return;
+    var texto = document.getElementById(copia.getAttribute('data-copia')), diz = copia.parentNode.querySelector('[role=status]');
+    texto.focus({ preventScroll: true });
+    texto.select();
+    if (!document.execCommand('copy') && navigator.clipboard) navigator.clipboard.writeText(texto.value);
+    copia.focus({ preventScroll: true });
+    diz.textContent = copia.getAttribute('data-copiado');
+  });
+  // o arquivo da proposta: o nome aparece, dá para tirar, e o que não serve nem sai da página
+  function escolheu(caixa, frase) {
+    var campo = $('input[type=file]', caixa), arquivo = campo.files[0], nome = $('[data-nome]', caixa), tira = $('[data-tira-arquivo]', caixa);
+    if (arquivo && !frase) {
+      if (arquivo.size > 4000000) frase = caixa.getAttribute('data-grande');
+      else if (!/\.(pdf|png|jpe?g)$/i.test(arquivo.name)) frase = caixa.getAttribute('data-outro-tipo');
+      if (frase) { campo.value = ''; arquivo = null; }
+    }
+    if (!caixa.vazio) caixa.vazio = nome.textContent;
+    nome.textContent = arquivo ? arquivo.name + ' (' + (arquivo.size < 1e6 ? Math.max(1, Math.round(arquivo.size / 1000)) + ' KB' : (arquivo.size / 1e6).toFixed(1).replace('.', ',') + ' MB') + ')' : frase || caixa.vazio;
+    caixa.classList.toggle('com-arquivo', !!arquivo);
+    caixa.classList.toggle('com-erro', !!frase);
+    tira.hidden = !arquivo;
+  }
+  todos('[data-arquivo]').forEach(function (caixa) {
+    var campo = $('input[type=file]', caixa);
+    caixa.vazio = $('[data-nome]', caixa).textContent;
+    campo.addEventListener('change', function () { escolheu(caixa); });
+    $('[data-tira-arquivo]', caixa).addEventListener('click', function () {
+      campo.value = '';
+      escolheu(caixa);
+      campo.focus();
+    });
+    if (campo.files.length) escolheu(caixa);
+  });
+
+  // ---- o registro de uma liberação: o botão diz o que vai ser gravado, e fica apagado, com o motivo ao lado, enquanto falta o que aquela resposta precisa
+  todos('form[data-liberar]').forEach(function (forma) {
+    var botao = $('button[type=submit]', forma), diz = $('[data-o-que-falta]', forma), caixa = $('[data-caixa-do-texto]', forma);
+    var valor = function (nome) { var c = forma.elements[nome]; return c ? (c.type === 'file' ? c.files.length : c.value.trim()) : ''; };
+    var de = { numero: 'numero', texto: 'texto_da_liberacao', arquivo: 'arquivo' };
+    function olha() {
+      var r = $('input[name=resposta]:checked', forma), pede = r.getAttribute('data-pede'), rotulo = r.getAttribute('data-rotulo');
+      var falta = (pede && !pede.split('|').some(function (p) { return valor(de[p]); })) || !valor('dia');
+      botao.textContent = r.getAttribute('data-botao');
+      botao.disabled = !!falta;
+      diz.textContent = falta ? (valor('dia') ? r.getAttribute('data-dica') : 'Escreva o dia.') : '';
+      caixa.hidden = !rotulo;
+      if (rotulo) $('label', caixa).textContent = rotulo;
+    }
+    forma.addEventListener('input', olha);
+    forma.addEventListener('change', olha);
+    forma.addEventListener('click', function (e) { if (e.target.closest('[data-tira-arquivo]')) setTimeout(olha, 0); });
+    olha();
+  });
+  // ---- os números do fim: o botão acende quando todos estão escritos e alguma coisa mudou
+  todos('form[data-acende]').forEach(function (forma) {
+    var botao = $('button[type=submit]', forma), diz = $('[data-o-que-falta]', forma), campos = todos('input:not([type=hidden])', forma);
+    var agora = function () { return campos.map(function (c) { return c.value.trim(); }).join('|'); }, primeira = agora(), jaGravado = !!$('[data-fecha]', forma);
+    function olha() {
+      var vazio = campos.filter(function (c) { return !c.value.trim(); })[0], igual = jaGravado && agora() === primeira;
+      botao.disabled = !!vazio || igual;
+      diz.textContent = vazio ? vazio.getAttribute('data-falta') || 'Escreva o dia da disputa.' : '';
+    }
+    forma.addEventListener('input', olha);
+    forma.addEventListener('change', olha);
+    forma.addEventListener('reset', function () { setTimeout(olha, 0); });
+    olha();
+  });
 
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
   var painel = $('[data-escrita]');
