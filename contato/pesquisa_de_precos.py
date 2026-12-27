@@ -17,17 +17,24 @@ from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from contato import acesso_do_piloto, busca_de_precos, db
+from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra
 from contato.cpf_no_texto import sem_cpf
 
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
 ANEXO_MAXIMO = 4_000_000    # bytes
 TIPOS_DO_ANEXO = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 SEM_PRECO = "Nenhuma compra pública parecida apareceu na base. Peça o preço a pelo menos três empresas."
+FORA_DA_HORA = "Os preços desta compra não mudam agora: ou a etapa dos preços ainda não chegou, ou a pesquisa já foi enviada ou fechada, ou a vez é de outro setor."
 
 
 class PesquisaInvalida(ValueError):
     """O pedido foge da regra da pesquisa. A frase vai para a pessoa."""
+
+
+def _andamento() -> Any:
+    """compra_em_andamento já importa este arquivo, então a volta só pode ser na hora do uso."""
+    from contato import compra_em_andamento
+    return compra_em_andamento
 
 
 def _centavos(valor: float | Decimal) -> Decimal:
@@ -129,8 +136,12 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             return None
         prontos = {l["item_id"] for l in v.execute("SELECT DISTINCT item_id FROM precos_achados_do_item WHERE processo_id = %s", (processo_id,)).fetchall()}
     if novos := [i for i in itens if i["id"] not in prontos]:
+        cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-            pesquisar(a, usuario_id, processo_id, novos, _hoje())
+            ponto = etapas_da_compra.situar(_andamento().ler_para_gravar(a, processo_id, cadastro))
+            # abrir a página de uma compra que já passou desta etapa não muda o valor dela
+            if etapas_da_compra.ORDEM[ponto["etapa"]] <= etapas_da_compra.ORDEM["pesquisa-de-precos"] and ponto["momento"] != "aprovar":
+                pesquisar(a, usuario_id, processo_id, novos, _hoje())
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lista = _montar(v, processo_id, itens)
     return {"itens": lista, "total": sum((i["total"] for i in lista if i["total"] is not None), Decimal("0.00")), "faltam": sum(1 for i in lista if i["falta"])}
@@ -192,7 +203,13 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
         empresa = sem_cpf(empresa.strip())[:160]
     else:
         empresa = valor = quando = None
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if not etapas_da_compra.pode_mexer_nos_precos(_andamento()._quem(usuario), _andamento().ler_para_gravar(a, processo_id, cadastro)):
+            raise PesquisaInvalida(FORA_DA_HORA)
         if a.execute("SELECT 1 FROM item_do_pedido WHERE id = %s AND processo_id = %s", (item_id, processo_id)).fetchone() is None:
             raise PesquisaInvalida("Este item não é desta compra.")
         acao_id = a.execute(

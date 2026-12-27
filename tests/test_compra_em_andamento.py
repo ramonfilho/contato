@@ -46,7 +46,6 @@ def abrir(usuario, secretaria="saude"):
     r = certo("pedido.abrir", usuario_id=usuario, secretaria=secretaria, itens=[
         {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
     assert r["aberto"] is True, r
-    com_precos(usuario, r["id"])
     return r["id"]
 
 
@@ -89,6 +88,8 @@ def ate(usuario_da_secretaria, central, compra, parada):
             return
         for tipo in tipos:
             escrever(usuario_da_secretaria, compra, tipo)
+        if etapa == "pesquisa-de-precos":
+            com_precos(usuario_da_secretaria, compra)
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(central, compra, etapa, "aprovou", "compras")["feito"] is True
     assert ponto(central, compra)["momento"] == "orcamento"
@@ -344,6 +345,7 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
     assert andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] is True and ponto(ana, compra)["etapa"] == "pesquisa-de-precos"
     # os preços e o termo continuam com o setor de compras, porque ela só foi nomeada para o estudo
+    com_precos(quem["saude"], compra)
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     assert andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")["feito"] is True
     escrever(quem["saude"], compra, "termo_de_referencia")

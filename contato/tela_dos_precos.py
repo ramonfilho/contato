@@ -51,12 +51,6 @@ def inteiro(texto: str | None) -> int | None:
     return int(texto) if texto and texto.isascii() and texto.isdecimal() and len(texto) < 16 else None
 
 
-def pode_mexer(quem: dict, compra: dict) -> bool:
-    """Os preços mudam enquanto a pesquisa está com quem a faz, antes de enviar ou depois de devolvida."""
-    s = etapas.situar(compra)
-    return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir") and etapas.e_a_vez_de(quem, compra, s)
-
-
 # ---------------------------------------------------------------------------------------------------------
 # A lista dos itens.
 
@@ -371,7 +365,7 @@ FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta."
 
 def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, campos: dict[str, str]) -> str:
     """Grava o que a pessoa fez num item. Devolve a frase do erro, ou nada quando gravou. Fora da vez dela, nada muda: o preço que o setor de compras confere não pode mexer."""
-    if not pode_mexer(quem, compra):
+    if not etapas.pode_mexer_nos_precos(quem, compra):
         return NAO_E_A_VEZ
     acao, item, numero = campos["acao"], inteiro(campos.get("item")), compra["processo"]["id"]
     if acao == "justificou_todas":
@@ -467,7 +461,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     minha, passou = da_vez and etapas.e_a_vez_de(quem, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
     if pesquisa:
-        meio = lista(Pagina(base, cascata, compra, de, pode_mexer(quem, compra), escrito or {}, abre, empresa), pesquisa, abre=abre, so_atencao=so_atencao)
+        meio = lista(Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(quem, compra), escrito or {}, abre, empresa), pesquisa, abre=abre, so_atencao=so_atencao)
     else:
         meio = procurando(base, compra, de) if da_vez or passou else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
