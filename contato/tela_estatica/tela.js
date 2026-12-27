@@ -207,6 +207,22 @@
   }
   todos('.campo-select select[data-em-lista]').forEach(emLista);
 
+  // O nome comprido que não cabe no campo de uma linha, como o de uma secretaria no celular, aparece inteiro embaixo dele. Quem ouve a tela já ouve o campo.
+  document.addEventListener('ui:pronto', function () {
+    todos('.br-input :is(.ui-escolha-campo, .lista-que-abre > input), .br-input > input:disabled').forEach(function (campo) {
+      var inteiro = document.createElement('p'), ver = function () {
+        inteiro.textContent = campo.value && campo.scrollWidth > campo.clientWidth + 1 ? campo.value : '';
+      };
+      inteiro.className = 'ajuda nome-inteiro';
+      inteiro.setAttribute('aria-hidden', 'true');
+      (campo.closest('.ui-escolha, .lista-que-abre') || campo).after(inteiro);
+      if (campo.form) campo.form.addEventListener('change', function () { setTimeout(ver, 0); });
+      window.addEventListener('resize', ver);
+      if (document.fonts) document.fonts.ready.then(ver);
+      ver();
+    });
+  });
+
   // Pedido: quem sai do campo do texto dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao mesmo tempo, e a linha lenta não segura a seguinte. A que falha é
   // refeita 2 vezes. Se não volta, o Abrir pedido procura o item no servidor, que o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a
   // pessoa confere o item e clica de novo. A troca do item só acontece quando ela pede, no botão Procurar, no Enter ou na lista, e o texto do pedido não muda.
