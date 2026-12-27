@@ -35,6 +35,12 @@ def atraso(prazo: str | None) -> int:
     return max(0, (hoje() - date.fromisoformat(prazo)).days) if prazo else 0
 
 
+def com_ponto(texto: str) -> str:
+    """O motivo é escrito por uma pessoa, muitas vezes sem o ponto do fim, e outra frase vem depois dele."""
+    texto = texto.strip()
+    return texto if texto[-1:] in ".!?" else f"{texto}."
+
+
 def do_prazo(prazo: str | None, nome_da_etapa: str) -> str:
     if not (passou := atraso(prazo)):
         return ""
@@ -55,7 +61,7 @@ def bloco(avisos: list[dict[str, Any]], espera: dict[str, Any] | None, *, abre: 
     def linha(c: dict[str, Any]) -> str:
         s, frases, selo = c["situacao"], [], etiqueta("erro", "back", "Devolvido")
         if c["grupo"] == "minhas" and s["momento"] == "corrigir":
-            frases = [f'{s["falta"]} Está com você {ha(dias(c["vez_desde"]))}.', f'Motivo: {s["motivo"]}' if s["motivo"] else ""]
+            frases = [f'{s["falta"]} Está com você {ha(dias(c["vez_desde"]))}.', f'Motivo: {com_ponto(s["motivo"])}' if s["motivo"] else ""]
         else:
             selo = etiqueta("erro", "clock", "Passou do prazo")
             frases = [f'{com(c)} {ha(dias(c["vez_desde"]))}.']

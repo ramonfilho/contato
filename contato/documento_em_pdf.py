@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
+from contato import tabela_dos_precos
 from contato.escrita_em_pdf import CORPO, ENTRE, Escrita, Trecho
 
 FUSO = dt.timezone(dt.timedelta(hours=-3))
@@ -139,17 +139,8 @@ def pdf(lido: dict[str, Any], tipo: str, *, prefeitura: str = "Prefeitura Munici
     return _monta(lido["compra"], tipo, lido["partes"], prefeitura=prefeitura, agora=agora)
 
 
-def _escrito(valor: Any) -> str:
-    """Igual a tabela_dos_precos._escrito, que monta a página e a planilha dos preços."""
-    if isinstance(valor, Decimal):
-        return "R$ " + f"{valor:,.{2 if valor == round(valor, 2) else 4}f}".translate(str.maketrans(",.", ".,"))
-    if isinstance(valor, float):
-        return f"{valor:,.4f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
-    return valor.strftime("%d/%m/%Y") if isinstance(valor, dt.date) else "" if valor is None else str(valor)
-
-
 def mapa(compra: dict[str, Any], tabela: dict[str, Any], *, prefeitura: str = "Prefeitura Municipal de Contagem", agora: dt.datetime | None = None) -> bytes:
     """A pesquisa de preços, em folhas deitadas. `tabela` é {titulo, quadros: [(titulo, frases, colunas, linhas)]}, a mesma que a página e a planilha dos preços mostram."""
-    partes = [{"ordem": n, "titulo": titulo, "texto": "\n\n".join(frases), "quadros": [{"titulo": "", "cabeca": colunas, "linhas": [[_escrito(c) for c in l] for l in linhas]}] if colunas else []}
+    partes = [{"ordem": n, "titulo": titulo, "texto": "\n\n".join(frases), "quadros": [{"titulo": "", "cabeca": colunas, "linhas": [[tabela_dos_precos._escrito(c) for c in l] for l in linhas]}] if colunas else []}
               for n, (titulo, frases, colunas, linhas) in enumerate(tabela["quadros"], 1)]
     return _monta(compra, MAPA, partes, prefeitura=prefeitura, agora=agora, deitado=True)

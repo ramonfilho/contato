@@ -8,18 +8,16 @@ Saída: o PDF, ou um .zip com os PDFs numerados na ordem do processo. O document
 from __future__ import annotations
 
 import base64
-import importlib
 import io
 import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from urllib.parse import quote
 
 from contato import documento_em_pdf as papel
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
-from contato import tela_do_documento
+from contato import tela_do_documento, tela_dos_precos
 
 TODOS = "todos"
 
@@ -29,17 +27,11 @@ def prefeitura_no_papel(cascata: dict) -> str:
     return f'Prefeitura Municipal de {re.sub(r"^(prefeitura (municipal )?(de|do|da) )", "", nome, flags=re.IGNORECASE)}'
 
 
-def _tela_dos_precos() -> Any:
-    """A página que monta a tabela da pesquisa. Sem ela neste sistema, o mapa de preços não aparece para baixar."""
-    pagina = importlib.import_module("contato.tela_dos_precos")
-    return pagina if hasattr(pagina, "tabela_do_processo") else None
-
-
 def prontos(compra: dict) -> list[str]:
     """O que o botão de baixar todos leva agora, na ordem do processo."""
     def vai(tipo: str) -> bool:
         if tipo == papel.MAPA:
-            return bool(compra["precos"]) and _tela_dos_precos() is not None and not papel.e_rascunho(compra, tipo)
+            return bool(compra["precos"]) and not papel.e_rascunho(compra, tipo)
         return tipo == "pedido" or (tipo in compra["documentos"] and not papel.e_rascunho(compra, tipo))
     return [tipo for tipo in papel.NA_ORDEM if vai(tipo)]
 
@@ -47,9 +39,8 @@ def prontos(compra: dict) -> list[str]:
 def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> bytes | None:
     numero, prefeitura = compra["processo"]["id"], prefeitura_no_papel(cascata)
     if tipo == papel.MAPA:
-        pagina = _tela_dos_precos()
-        pesquisa = fonte.precos(usuario_id, numero) if pagina and compra["precos"] else None
-        return papel.mapa(compra, pagina.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None
+        pesquisa = fonte.precos(usuario_id, numero) if compra["precos"] else None
+        return papel.mapa(compra, tela_dos_precos.tabela_do_processo(cascata, compra, pesquisa), prefeitura=prefeitura) if pesquisa else None
     if tipo == "pedido":
         return papel.pdf({"compra": compra, "partes": tela_do_documento._do_pedido(compra)}, tipo, prefeitura=prefeitura)
     lido = fonte.documento(usuario_id, numero, tipo)
@@ -59,11 +50,7 @@ def _um(fonte: Any, usuario_id: int, compra: dict, cascata: dict, tipo: str) -> 
 
 
 def arquivo(tela: Any, nome: str, tipo: str, dados: bytes) -> dict:
-    """O nome vai duas vezes no cabeçalho, porque só a segunda forma aceita acento."""
-    simples = re.sub(r"[^A-Za-z0-9._ -]", "_", nome)
-    r = tela._resposta(200, base64.b64encode(dados).decode("ascii"),
-                       extra={"content-type": tipo, "content-disposition": f"attachment; filename=\"{simples}\"; filename*=UTF-8''{quote(nome)}"})
-    return {**r, "isBase64Encoded": True}
+    return tela_dos_precos.para_baixar(tela, nome, tipo, base64.b64encode(dados).decode("ascii"))
 
 
 def juntos(pdfs: list[tuple[str, bytes]]) -> bytes:
