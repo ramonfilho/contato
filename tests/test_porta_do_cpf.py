@@ -199,7 +199,7 @@ def test_o_modelo_nao_le_o_cpf_do_pedido_nem_das_compras(cpf, monkeypatch):
     pagina.buscar_de_fora(texto, "funcao", "edital", None, modelo)
     assert len(enviados) == 4
     for enviado in enviados:
-        assert "café para Joana" in json.dumps(enviado, ensure_ascii=False)
+        assert "café para joana" in json.dumps(enviado, ensure_ascii=False).lower()
         _limpo(enviado)
 
 

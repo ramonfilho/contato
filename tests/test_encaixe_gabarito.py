@@ -58,3 +58,26 @@ def test_o_encaixe_nao_piora_no_gabarito_nem_na_lista_separada(con):
     assert errados <= ERROS_CONHECIDOS and certos >= 49 and no_item >= 44
     certos, no_item, _ = _mede(con, LISTA_SEPARADA)
     assert certos >= 40 and no_item >= 33
+
+
+# Itens reais do Catálogo. Entre as primeiras palavras dos 14.576 nomes de material, só estas três se separam apenas pelo acento.
+QUASE_IGUAIS = [
+    (389340, "MAÇA, MATERIAL: PVC , PESO: 150 G, COMPRIMENTO: 45 CM, APLICAÇÃO: RECREAÇÃO", "MAÇA"),
+    (607935, "MACA DE RESGATE, MATERIAL: POLIETILENO , TIPO: PRANCHA , TAMANHO: ADULTO M", "MACA DE RESGATE"),
+    (256114, "MAÇÃ IN NATURA, ESPÉCIE: ARGENTINA", "MAÇÃ IN NATURA"),
+    (332551, "MAÇÃ IN NATURA, TIPO: NACIONAL , ESPÉCIE: FUJI", "MAÇÃ IN NATURA"),
+    (352306, "CÔCO SECO, APRESENTAÇÃO: SEM CASCA", "CÔCO SECO"),
+    (900001, "CAMINHAO BASCULANTE, NOME: CAMINHAO BASCULANTE", "CAMINHAO BASCULANTE")]
+
+
+def test_entre_palavras_que_so_o_acento_separa_vale_a_que_a_pessoa_escreveu(con):
+    """Até 27/12/2026, "maçã" e "maca" eram encaixadas na MAÇA de PVC da ginástica."""
+    for codigo, descricao, nome in QUASE_IGUAIS:
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, pdm_nome, grupo_codigo, grupo_nome, situacao, incluido_em) "
+                    "VALUES ('material', %s, %s, %s, 1, 'GRUPO', 'ativo', '2026-12-27') ON CONFLICT DO NOTHING", (codigo, descricao, nome))
+    acha = lambda texto: encaixe_no_catalogo.encaixar(con, texto)  # noqa: E731
+    for texto, codigo in (("maçã", 256114), ("MAÇÃS", 256114), ("ma\u0063\u0327a\u0303", 256114), ("maçã nacional", 332551), ("maca", 607935), ("Macas", 607935), ("maca de resgate", 607935),
+                          ("maça", 389340), ("coco", 352306), ("côco", 352306), ("caminhão basculante", 900001)):      # o nome sem acento nenhum continua valendo
+        achado = acha(texto)
+        assert (achado["item"]["codigo"], achado["confianca"]) == (codigo, "alta"), texto
+    assert 389340 not in [i["codigo"] for i in acha("maçã")["alternativas"][:1]]

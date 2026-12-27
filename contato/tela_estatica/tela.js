@@ -43,7 +43,7 @@
     var campos = todos('[data-erro]', form);
     if (!campos.length) return;
     var erro = function (c) {
-      var certo = c.value !== '' || form.elements.papel.value !== c.getAttribute('data-exigida-por');
+      var certo = c.value !== '' || !form.elements.papel || (c.getAttribute('data-exigida-por') || '').split(' ').indexOf(form.elements.papel.value) < 0;
       if (c.hasAttribute('data-igual-a')) certo = c.value === form.elements[c.getAttribute('data-igual-a')].value;
       if (c.hasAttribute('data-email')) {
         var email = limpo(c.value).toLowerCase();
@@ -200,6 +200,12 @@
   }
 
   // Retorno das ações: o aviso curto depois de exportar. data-aviso é só deste uso, e a frase de recusa de um campo fica em data-erro.
+  // a lista abre na hora em que a pessoa escolhe o tipo. No voltar do navegador, a escolha volta a ser a da lista que está na tela
+  todos('select[data-abre-ao-escolher]').forEach(function (s) {
+    s.addEventListener('change', function () { s.form.submit(); });
+    window.addEventListener('pageshow', function () { s.form.reset(); });
+  });
+
   function aviso(texto) {
     var lugar = $('.avisos'); if (!lugar) return;
     var el = document.createElement('div'); el.className = 'aviso'; el.textContent = texto; lugar.appendChild(el);

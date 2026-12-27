@@ -17,7 +17,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
 
-from contato import nuvem
+from contato import nuvem, situacao_do_contrato
 from contato import tela_visual as visual
 from contato.porta_do_cpf import para_o_log
 
@@ -65,17 +65,6 @@ def _reais(valor) -> str:
     return visual.reais(Decimal(str(valor))) if valor is not None else "sem valor"
 
 
-def _situacao(c: dict) -> str:
-    rotulos = [c["situacao"]] if c.get("situacao") else []
-    if c.get("rescindido"):
-        rotulos.append("rescindido")
-    if c.get("cancelada"):
-        rotulos.append("cancelado")
-    if c.get("aditivos"):
-        rotulos.append(f"{c['aditivos']} aditivo(s)")
-    return ", ".join(rotulos) or "sem situação"
-
-
 def _contrato(c: dict) -> str:
     e = visual._e
     objeto = (f'<a href="{e(c["link"])}" rel="noopener" target="_blank">{e(c["objeto"])}{visual.icone("external", "ic mini")}</a>'
@@ -83,7 +72,7 @@ def _contrato(c: dict) -> str:
     return (f'<tr><td>{objeto}<br><span class="ajuda">Contrato {e(c["numero"])}</span></td>'
             f'<td>{e(c["secretaria"] or "Sem secretaria identificada")}</td>'
             f'<td class="num">{e(_reais(c["valor"]))}</td><td>{e(_dia(c["assinado_em"]))}</td><td>{e(_dia(c["vigencia_fim"]))}</td>'
-            f'<td>{e(_situacao(c))}</td></tr>')
+            f'<td>{e(situacao_do_contrato.em_palavras(c, c["vigencia_fim"]))}</td></tr>')
 
 
 def buscar_em_outros_orgaos(funcao: str, emp: dict, invocar: Callable[..., Any] | None = None) -> dict:
@@ -110,7 +99,7 @@ def _contrato_de_fora(c: dict) -> str:
     onde = " - ".join(str(c[k]) for k in ("municipio", "uf") if c.get(k))
     return (f'<tr><td>{e(c["orgao"] or "Órgão não informado")}<br><span class="ajuda">{e(onde)}</span></td><td>{objeto}</td>'
             f'<td class="num">{e(_reais(c["valor_final"]))}</td><td>{e(_dia(c["assinada_em"]))}</td><td>{e(_dia(c["fim"]))}</td>'
-            f'<td>{e(_situacao(c))}</td></tr>')
+            f'<td>{e(situacao_do_contrato.em_palavras(c, c["fim"]))}</td></tr>')
 
 
 def outros_orgaos(emp: dict, dados: dict) -> str:
@@ -161,20 +150,7 @@ def _empresa(emp: dict, base: str, de_fora: bool) -> str:
 
 
 def _paginacao(dados: dict, p: dict, base: str) -> str:
-    total, pagina, paginas = dados["total"], dados["pagina"], dados["paginas"]
-    e, ic = visual._e, visual.icone
-    de, ate = (pagina - 1) * POR_PAGINA + 1, min(total, pagina * POR_PAGINA)
-
-    def alvo(n: int) -> str:
-        return f'{e(base)}/{ROTA}{e(_consulta(p, pagina=n))}'
-
-    ant = (f'<li><a class="br-button circle" href="{alvo(pagina - 1)}" aria-label="Página anterior">{ic("back")}</a></li>' if pagina > 1 else
-           f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Página anterior">{ic("back")}</button></li>')
-    prox = (f'<li><a class="br-button circle" href="{alvo(pagina + 1)}" aria-label="Próxima página">{ic("chevron")}</a></li>' if pagina < paginas else
-            f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Próxima página">{ic("chevron")}</button></li>')
-    return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{visual.numero_br(de)} a {visual.numero_br(ate)} de '
-            f'{visual.numero_br(total)} empresas</p><nav class="br-pagination" aria-label="Paginação"><ul>{ant}'
-            f'<li><span class="page active" aria-current="page">{pagina}</span></li>{prox}</ul></nav></div>')
+    return visual.paginas_numeradas(dados["total"], dados["pagina"], POR_PAGINA, lambda n: f"{base}/{ROTA}{_consulta(p, pagina=n)}", "Páginas de empresas")
 
 
 def pagina(*, base: str, cascata: dict, p: dict, dados: dict, de_fora: bool = False) -> str:
@@ -202,7 +178,7 @@ def pagina(*, base: str, cascata: dict, p: dict, dados: dict, de_fora: bool = Fa
         area = f'<ul class="resultados">{lista}</ul>{_paginacao(dados, p, base)}'
     corpo = (f'<div class="titulo-pagina"><h1>Fornecedores</h1></div>\n'
              f'<p class="sub">As empresas que já venderam para a prefeitura, com os contratos de cada uma.</p>\n'
-             f'{_atualizado(dados.get("atualizado_em"))}'
+             f'{_atualizado(dados.get("atualizado_em"))}<p class="sub">{e(situacao_do_contrato.DE_ONDE_SAI)}</p>\n'
              f'{resumos}\n{fora}{filtros}\n<section class="area-tabela" aria-labelledby="h-f"><div class="barra-tabela">'
              f'<h2 id="h-f">Empresas ({visual.numero_br(dados["total"])})</h2></div>{area}</section>')
     return visual.pagina_com_casca("Fornecedores", corpo, base=base, cascata=cascata, ativo=ROTA,

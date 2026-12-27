@@ -84,7 +84,7 @@ def con(novo_banco_url):
 
 
 def _buscar(con, termo, email="central@teste.invalid"):
-    return busca.buscar(con, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"], termo)
+    return busca.buscar(con, con.execute("SELECT id FROM usuario WHERE email = %s", (email,)).fetchone()["id"], termo, limite=25)
 
 
 def _total(resposta, tipo):
@@ -126,6 +126,8 @@ def _paginas_abertas(con, termo):
 
 def test_com_o_dobro_dos_documentos_achados_a_busca_abre_as_mesmas_paginas(con):
     """A tela mostra 25 documentos, e só o texto deles é aberto. A nota dos outros sai dos baldes, e quem tem a palavra sai do índice."""
+    # a limpeza automática do Postgres lê a tabela inteira, e a conta das páginas soma a leitura dela: em 27/12/2026 ela passou no meio, e deu 1.844 no lugar de 100
+    con.execute("ALTER TABLE texto_do_documento_da_compra SET (autovacuum_enabled = false, toast.autovacuum_enabled = false)")
     _linhas(con, 1, 61)
     _documentos(con, 1, 31)
     con.execute("ANALYZE")
