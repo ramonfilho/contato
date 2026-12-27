@@ -18,8 +18,8 @@ ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
-# Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 33 e entre as 3 em 35, por 0,72 centavo de dólar e 2 s, igual à pergunta com o plano inteiro, que custava 4,3. Com o modelo pequeno, em primeiro em 29.
-# A dotação, em 70 compras: em primeiro em 33 e entre as 3 em 43 com o pequeno, por 0,04 centavo. O maior dava 34 e 45, por 0,43, e os dois juntos passavam de 1 centavo por pedido.
+# Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 34 e entre as 3 em 35, por 0,7 centavo de dólar e 1,5 s. A pergunta com o plano inteiro custava 4,3.
+# A dotação, em 70 compras e seis rodadas: em primeiro de 31 a 34 e entre as 3 de 44 a 47 com o modelo pequeno, por 0,06 centavo. O maior dava 34 e 45, por 0,43, e o pedido passava de 1 centavo.
 MODELOS = {"plano": "claude-sonnet-5-6", "dotacao": "claude-haiku-5-5", "motivo": "claude-haiku-5-5"}
 ESFORCOS = {"plano": "low"}               # nas 66 compras da medida, o esforço baixo acerta o mesmo que o médio, em 1,5 segundo no lugar de 2,1, e custa menos
 

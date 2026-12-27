@@ -233,6 +233,7 @@ DO_BARCO = [{"ano": 2027, "numero": n, "classe_codigo": "1", "classe": k, "secre
     ([0, 1], set(), None, [491, 60], "Nenhuma linha do plano de 2027 compra a mesma coisa que o pedido."),                     # o drone não compra o barco
     ([1, 0], {"EMBARCAÇÕES"}, None, [60, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),            # a linha é de outra secretaria
     ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, None, [60, 12], "Esta secretaria não tem linha com este assunto no plano de 2027."),   # a genérica da secretaria não toma o lugar
+    ([2, 0], {"OUTROS"}, None, [12, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),                 # a classe do que não coube em nenhuma não serve de sugestão
     ([0, 1], {"AERONAVES TELEGUIADAS"}, 491, [60], "Esta secretaria tem no plano de 2027 uma linha com o assunto do pedido."),
 ])
 def test_a_primeira_linha_e_sempre_da_secretaria_e_do_assunto(ordem, servem, numero, abaixo, frase):
