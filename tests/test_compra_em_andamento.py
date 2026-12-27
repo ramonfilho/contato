@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra, pesquisa_de_precos, redator_de_exemplo
+from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra
 from contato.lambdas import compras_banco, compras_migracao
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401
 from tests.test_pedido_pelo_catalogo import semear_catalogo
@@ -26,7 +26,6 @@ def certo(op, **campos):
 @pytest.fixture
 def banco(piloto, monkeypatch):  # noqa: F811
     dono, papel = piloto
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)      # sem preço, a compra não passa desta etapa
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     for email, nome, papel_, secretaria in (("central@x.example", "Carla Central", "central", None), ("saude@x.example", "Sara Saúde", "secretaria", "saude"),
