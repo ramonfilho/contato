@@ -4,6 +4,7 @@
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var trocaSozinha = window.trocaSozinha || function (troca) { troca(); };      // do tela.js: a troca que ninguém pediu espera o clique da pessoa
 
   // ---- abrir e fechar no lugar: corrigir uma parte, devolver com o motivo, preencher o responsável e o prazo
   function mostra(id, abre) {
@@ -201,7 +202,7 @@
     var frase = $('[data-frase]', procura);
     preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) {
       frase.textContent = prontos ? frase.getAttribute('data-andou').replace('{n}', prontos) : frase.getAttribute('data-demora');
-    }, function () { location.replace(procura.getAttribute('data-procura-os-precos') + location.hash); });
+    }, function () { trocaSozinha(function () { location.replace(procura.getAttribute('data-procura-os-precos') + location.hash); }); });
   } else if (adianta) {
     // a compra aberta já deixa os preços prontos, sem espera nem aviso. Depois de prontos, esta aba não pergunta de novo
     var endereco = adianta.getAttribute('data-adianta-os-precos'), jaFoi = false;
@@ -276,7 +277,7 @@
       progresso.max = Math.max(1, d.todas);
       progresso.value = d.prontas;
       // a lista das partes acabou de chegar, ou a escrita terminou: a página abre de novo, inteira, com os botões da hora
-      if (d.terminou || !d.partes.every(poe)) return location.reload();
+      if (d.terminou || !d.partes.every(poe)) return trocaSozinha(function () { location.reload(); });
       setTimeout(pergunta, 2000);
     }).catch(function () {
       falhas += 1;                                    // sem internet, ou o sistema voltando: a escrita segue no servidor, e a página só pergunta mais devagar
