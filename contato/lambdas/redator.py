@@ -158,7 +158,7 @@ class EscritorDaChavePaga:
         limite, comecou, inicio = min(TEMPO_DA_CHAMADA_S, sobra - SILENCIO_S - PARA_FECHAR_S), time.monotonic(), db.agora_iso()
         sistema, entrada = texto_sem_cpf(sistema), texto_sem_cpf(entrada)          # o que vem do banco já chega limpo. Aqui a regra vale para tudo o que sai para o modelo
         fluxo, (nome, esforco) = None, redator.modelo_da(tarefa)
-        pensa = {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
+        pensa = {"thinking": {"type": "disabled"}} if tarefa in redator.SEM_PENSAR else {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
         try:
             with cliente.messages.stream(
                     model=nome, inference_geo=PAIS_DO_MODELO, max_tokens=MAXIMO_DE_SAIDA, output_config={"effort": esforco}, **pensa,

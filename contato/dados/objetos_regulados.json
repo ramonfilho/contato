@@ -128,6 +128,78 @@
   "r622": {
    "nome": "RDC 622/2022 da Anvisa",
    "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000622&seqAto=000&valorAno=2022&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "cfm2012": {
+   "nome": "Resolução CFM 2.012/2013",
+   "url": "https://sistemas.cfm.org.br/normas/arquivos/resolucoes/BR/2013/2012_2013.pdf"
+  },
+  "clt": {
+   "nome": "Consolidação das Leis do Trabalho, com a redação da Lei 6.514/1977",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1970-1979/lei-6514-22-dezembro-1977-366528-publicacaooriginal-1-pl.html"
+  },
+  "conama1": {
+   "nome": "Resolução CONAMA 1/1990",
+   "url": "https://conama.mma.gov.br/?option=com_sisconama&task=arquivo.download&id=98"
+  },
+  "ctb": {
+   "nome": "Código de Trânsito Brasileiro (Lei 9.503/1997)",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1997/lei-9503-23-setembro-1997-372348-publicacaooriginal-1-pl.html"
+  },
+  "del73": {
+   "nome": "Decreto-Lei 73/1966",
+   "url": "https://www2.camara.gov.br/legin/fed/declei/1960-1969/decreto-lei-73-21-novembro-1966-374590-publicacaooriginal-1-pe.html"
+  },
+  "l10711": {
+   "nome": "Lei 10.711/2003",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2003/lei-10711-5-agosto-2003-403353-publicacaooriginal-1-pl.html"
+  },
+  "l10742": {
+   "nome": "Lei 10.742/2003",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2003/lei-10742-6-outubro-2003-497717-publicacaooriginal-1-pl.html"
+  },
+  "l11762": {
+   "nome": "Lei 11.762/2008",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2008/lei-11762-1-agosto-2008-578802-publicacaooriginal-101674-pl.html"
+  },
+  "l11771": {
+   "nome": "Lei 11.771/2008",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2008/lei-11771-17-setembro-2008-580751-publicacaooriginal-103604-pl.html"
+  },
+  "l11788": {
+   "nome": "Lei 11.788/2008",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2008/lei-11788-25-setembro-2008-581200-publicacaooriginal-104017-pl.html"
+  },
+  "l12232": {
+   "nome": "Lei 12.232/2010",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2010/lei-12232-29-abril-2010-606101-publicacaooriginal-126688-pl.html"
+  },
+  "l13589": {
+   "nome": "Lei 13.589/2018",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2018/lei-13589-4-janeiro-2018-786057-publicacaooriginal-154702-pl.html"
+  },
+  "l14133": {
+   "nome": "Lei 14.133/2021",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2021/lei-14133-1-abril-2021-791222-publicacaooriginal-162591-pl.html"
+  },
+  "l14442": {
+   "nome": "Lei 14.442/2022",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2022/lei-14442-2-setembro-2022-793187-publicacaooriginal-166035-pl.html"
+  },
+  "l4595": {
+   "nome": "Lei 4.595/1964",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1960-1969/lei-4595-31-dezembro-1964-353886-publicacaooriginal-1-pl.html"
+  },
+  "l9478": {
+   "nome": "Lei 9.478/1997",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1997/lei-9478-6-agosto-1997-365401-publicacaooriginal-1-pl.html"
+  },
+  "l9610": {
+   "nome": "Lei 9.610/1998",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1998/lei-9610-19-fevereiro-1998-365399-publicacaooriginal-1-pl.html"
+  },
+  "lgpd": {
+   "nome": "Lei 13.709/2018",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2018/lei-13709-14-agosto-2018-787077-publicacaooriginal-156212-pl.html"
   }
  },
  "objetos": [
@@ -260,6 +332,15 @@
      "artigo": "art. 4º",
      "trecho": "A AE é exigida para o exercício das atividades descritas no art. 3º",
      "se": "controlad|psicotropic|entorpecent|clonazepam|diazepam|morfina|fentanil|midazolam|fenobarbital|metilfenidato"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Teto de preço do medicamento",
+     "medida": "preço até o teto da Câmara de Regulação do Mercado de Medicamentos (CMED) para venda ao governo",
+     "confere": "consulta à lista de preços da CMED no dia da proposta",
+     "norma": "l10742",
+     "artigo": "art. 4º",
+     "trecho": "As empresas produtoras de medicamentos deverão observar, para o ajuste e determinação de seus preços, as regras definidas nesta Lei"
     }
    ],
    "nao_exige": []
@@ -329,6 +410,15 @@
      "artigo": "art. 40",
      "trecho": "As formas de apresentação permitidas para rodenticida são",
      "se": "raticid|rodenticid"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Licença sanitária local",
+     "medida": "licença em vigor da vigilância sanitária do município ou do estado onde a empresa funciona",
+     "confere": "cópia da licença na habilitação",
+     "norma": "l6360",
+     "artigo": "art. 51",
+     "trecho": "licenciamento, pela autoridade local, dos estabelecimentos industriais ou comerciais"
     }
    ],
    "nao_exige": []
@@ -424,6 +514,24 @@
      "norma": "n205",
      "artigo": "item 2.4",
      "trecho": "PLANO OPERACIONAL"
+    },
+    {
+     "de": "pessoal",
+     "exigencia": "Operador da embarcação",
+     "medida": "operador habilitado, com o nome dele entregue antes do uso",
+     "confere": "habilitação do operador",
+     "norma": "n205",
+     "artigo": "item 1.2.25",
+     "trecho": "aquaviário tripulante da Seção de Convés que exerce as funções de controle adequadas ao Nível de Controle"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Centro de operação",
+     "medida": "centro de operação remota de onde o operador vigia e assume o comando da embarcação",
+     "confere": "visita ao centro de operação antes do uso",
+     "norma": "n205",
+     "artigo": "item 2.5",
+     "trecho": "Centro de Operação Remota (COR)"
     }
    ],
    "nao_exige": [
@@ -526,6 +634,15 @@
      "norma": "l9503",
      "artigo": "art. 67, IV",
      "trecho": "prévio recolhimento do valor correspondente aos custos operacionais"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Atendimento médico no evento",
+     "medida": "equipe médica, ambulância e posto de atendimento no tamanho que o público do evento pede",
+     "confere": "plano de atendimento médico entregue antes da prova",
+     "norma": "cfm2012",
+     "artigo": "art. 1º",
+     "trecho": "garantir assistência médica dentre seus dispositivos de segurança, deverá ter serviço médico"
     }
    ],
    "nao_exige": [
@@ -665,6 +782,24 @@
      "norma": "l9503",
      "artigo": "art. 138",
      "trecho": "ser habilitado na categoria D"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Faixa de escolar no veículo",
+     "medida": "faixa horizontal amarela de 40 centímetros, à meia altura, nas laterais e na traseira, com a palavra ESCOLAR",
+     "confere": "vistoria do veículo antes do início",
+     "norma": "ctb",
+     "artigo": "art. 136, III",
+     "trecho": "pintura de faixa horizontal na cor amarela, com quarenta centímetros de largura"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Tacógrafo no veículo",
+     "medida": "registrador inalterável de velocidade e tempo funcionando",
+     "confere": "vistoria do veículo e leitura do registro",
+     "norma": "ctb",
+     "artigo": "art. 136, IV",
+     "trecho": "equipamento registrador instantâneo inalterável de velocidade e tempo"
     }
    ],
    "nao_exige": []
@@ -781,6 +916,419 @@
      "trecho": "EQUIPAMENTOS DE PROTEÇÃO INDIVIDUAL"
     }
    ]
+  },
+  {
+   "chave": "ruido",
+   "nome": "medição de ruído",
+   "regulador": "Conselho Nacional do Meio Ambiente",
+   "quando": "\\bruidos?\\b|barulho|decibel|sonometr|dosimetr",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Método de medição do ruído",
+     "medida": "medição pela NBR 10.151, com os níveis aceitáveis da NBR 10.152",
+     "confere": "relatório da medição com o método e o aparelho calibrado",
+     "norma": "conama1",
+     "artigo": "itens II e VI",
+     "trecho": "10.151"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "epi",
+   "nome": "equipamento de proteção individual",
+   "regulador": "Ministério do Trabalho e Emprego",
+   "quando": "\\bepis?\\b|protecao individual|capacetes?|botinas?|luvas? de (?:seguranca|protecao|raspa)|oculos de (?:seguranca|protecao)|protetor auricular",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Certificado de Aprovação (CA)",
+     "medida": "número do CA válido em cada modelo",
+     "confere": "consulta do CA na entrega",
+     "norma": "clt",
+     "artigo": "art. 167",
+     "trecho": "só poderá ser posto à venda ou utilizado com a indicação do Certificado de Aprovação"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "seguro",
+   "nome": "seguro",
+   "regulador": "Superintendência de Seguros Privados",
+   "quando": "\\bseguros? (?:de|do|da|dos|contra|predia|patrimonia|vida|veicul|total)|apolice|\\bseguradora",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da seguradora",
+     "medida": "autorização da Superintendência de Seguros Privados para o ramo contratado",
+     "confere": "consulta à situação da seguradora",
+     "norma": "del73",
+     "artigo": "art. 78",
+     "trecho": "só poderão operar em seguros para os quais tenham a necessária autorização"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "banco",
+   "nome": "serviço bancário",
+   "regulador": "Banco Central do Brasil",
+   "quando": "servicos? bancari|instituic(?:ao|oes) financeira|folha de pagamento.{0,40}banc|arrecadacao.{0,40}banc",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização do Banco Central",
+     "medida": "instituição autorizada a funcionar pelo Banco Central do Brasil",
+     "confere": "consulta à lista de instituições autorizadas",
+     "norma": "l4595",
+     "artigo": "art. 18",
+     "trecho": "poderão funcionar no País mediante prévia autorização do Banco Central"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "combustivel",
+   "nome": "combustível",
+   "regulador": "Agência Nacional do Petróleo, Gás Natural e Biocombustíveis",
+   "quando": "combustive(?:l|is)|gasolina|\\bdiesel\\b|\\betanol\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da Agência Nacional do Petróleo",
+     "medida": "posto ou distribuidor autorizado",
+     "confere": "consulta ao cadastro de revendedores",
+     "norma": "l9478",
+     "artigo": "art. 8º, XV",
+     "trecho": "autorizar as atividades relacionadas com o abastecimento nacional de combustíveis"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "ar_condicionado",
+   "nome": "ar-condicionado",
+   "regulador": "Lei federal",
+   "quando": "ar[- ]condicionado|climatiz",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Plano de Manutenção, Operação e Controle (PMOC)",
+     "medida": "plano dos sistemas de climatização do prédio, cumprido em cada visita",
+     "confere": "plano e registro das visitas",
+     "norma": "l13589",
+     "artigo": "art. 1º",
+     "trecho": "devem dispor de um Plano de Manutenção, Operação e Controle",
+     "se": "manutenc|limpeza|instalac|servico"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "elevador",
+   "nome": "elevador",
+   "regulador": "Conselho Regional de Engenharia e Agronomia",
+   "quando": "\\belevador(?:es)?\\b|plataforma elevatoria",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Registro no conselho de engenharia",
+     "medida": "registro em vigor da empresa no CREA",
+     "confere": "certidão de registro na habilitação",
+     "norma": "l5194",
+     "artigo": "art. 59",
+     "trecho": "só poderão iniciar suas atividades depois de promoverem o competente registro nos Conselhos Regionais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "estagio",
+   "nome": "agente de integração de estágio",
+   "regulador": "Lei federal",
+   "quando": "\\bestagi(?:o|os|ario|arios)\\b|agente de integracao",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Seguro contra acidentes pessoais do estagiário",
+     "medida": "apólice com valores de mercado, com o número no termo de compromisso",
+     "confere": "cópia da apólice antes do início",
+     "norma": "l11788",
+     "artigo": "art. 9º, IV",
+     "trecho": "contratar em favor do estagiário seguro contra acidentes pessoais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "viagem",
+   "nome": "agenciamento de viagens",
+   "regulador": "Ministério do Turismo",
+   "quando": "passage(?:m|ns) (?:aerea|rodoviaria|terrestre)s?|agenciamento de viage|agencia de viage|hospedagem",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Cadastro no Ministério do Turismo",
+     "medida": "cadastro em vigor no Cadastur",
+     "confere": "consulta ao Cadastur",
+     "norma": "l11771",
+     "artigo": "art. 22",
+     "trecho": "estão obrigados ao cadastro no Ministério do Turismo"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "tinta",
+   "nome": "tinta imobiliária e escolar",
+   "regulador": "Lei federal",
+   "quando": "\\btintas?\\b(?! para (?:impress|cartuch))|verniz(?:es)?|esmalte sintetico",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Limite de chumbo",
+     "medida": "até 0,06% de chumbo em peso",
+     "confere": "laudo ou declaração do fabricante na entrega",
+     "norma": "l11762",
+     "artigo": "art. 2º",
+     "trecho": "0,06% (seis centésimos por cento) de chumbo"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "muda",
+   "nome": "mudas e sementes",
+   "regulador": "Ministério da Agricultura e Pecuária",
+   "quando": "\\bmudas? (?:de|para|frutifer|nativ|ornament)|\\bsementes?\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Inscrição no Registro Nacional de Sementes e Mudas",
+     "medida": "inscrição em vigor no Renasem",
+     "confere": "consulta ao Renasem",
+     "norma": "l10711",
+     "artigo": "art. 8º",
+     "trecho": "ficam obrigadas à inscrição no Renasem"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "show",
+   "nome": "evento com música",
+   "regulador": "Lei federal",
+   "quando": "\\bshows?\\b|sonorizacao|apresentac(?:ao|oes) (?:artistica|musica)|\\bbandas? music|trio eletrico",
+   "menos": "",
+   "exige": [
+    {
+     "de": "municipio",
+     "exigencia": "Direito autoral da música",
+     "medida": "autorização do escritório que arrecada o direito autoral (ECAD), antes do evento",
+     "confere": "comprovante antes do evento",
+     "norma": "l9610",
+     "artigo": "art. 68",
+     "trecho": "Sem prévia e expressa autorização do autor ou titular, não poderão ser utilizadas"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "produto_para_saude",
+   "nome": "material e equipamento de saúde",
+   "regulador": "Agência Nacional de Vigilância Sanitária",
+   "quando": "materia(?:l|is) (?:medic|hospital|odontolog)|insumos? (?:medic|hospital|odontolog)|equipamentos? (?:medic|hospital|odontolog)|seringas?|agulhas?|cateter|curativos?|autoclave|luvas? (?:cirurgica|de procedimento)|fraldas?",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Registro ou notificação na Anvisa",
+     "medida": "número em vigor de cada produto",
+     "confere": "consulta do número na entrega",
+     "norma": "l6360",
+     "artigo": "art. 12",
+     "trecho": "antes de registrado no Ministério da Saúde",
+     "se": "materia|insumo|equipamento|seringa|agulha|cateter|curativo|autoclave|luva"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Autorização de funcionamento da Anvisa",
+     "medida": "autorização em vigor para a atividade da empresa",
+     "confere": "consulta da autorização na habilitação",
+     "norma": "l6360",
+     "artigo": "art. 50",
+     "trecho": "funcionamento das empresas de que trata esta Lei dependerá de autorização"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "publicidade",
+   "nome": "publicidade",
+   "regulador": "Lei federal",
+   "quando": "servicos? de publicidade|agencia de (?:propaganda|publicidade)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Certificado de qualificação da agência",
+     "medida": "certificado de qualificação técnica de funcionamento em vigor",
+     "confere": "cópia do certificado",
+     "norma": "l12232",
+     "artigo": "art. 4º",
+     "trecho": "certificado de qualificação técnica de funcionamento"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "vale_alimentacao",
+   "nome": "vale-alimentação",
+   "regulador": "Lei federal",
+   "quando": "(?:vale|auxilio|cartao)[- ]?(?:alimentacao|refeicao)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Sem desconto sobre o valor",
+     "medida": "taxa de administração sem deságio",
+     "confere": "leitura da proposta",
+     "norma": "l14442",
+     "artigo": "art. 3º, I",
+     "trecho": "qualquer tipo de deságio ou imposição de descontos sobre o valor contratado"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "computador",
+   "nome": "computador e aparelho com rede sem fio",
+   "regulador": "Agência Nacional de Telecomunicações",
+   "quando": "computador|notebooks?|tablets?|celular|smartphone|roteador|radio comunicador|\\bdrones?\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Homologação da Anatel",
+     "medida": "número da homologação no aparelho que tem rede sem fio",
+     "confere": "leitura do selo na entrega",
+     "norma": "l9472",
+     "artigo": "art. 162, § 2º",
+     "trecho": "sem certificação expedida ou aceita pela Agência"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "imovel",
+   "nome": "locação de imóvel",
+   "regulador": "Lei federal",
+   "quando": "locacao d[eo] (?:um )?imove",
+   "menos": "",
+   "exige": [
+    {
+     "de": "municipio",
+     "exigencia": "Avaliação prévia do imóvel",
+     "medida": "avaliação do preço, do estado e do custo das adaptações",
+     "confere": "laudo no processo",
+     "norma": "l14133",
+     "artigo": "art. 51",
+     "trecho": "avaliação prévia do bem, do seu estado de conservação, dos custos de adaptações"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "sistema",
+   "nome": "sistema de informática",
+   "regulador": "Lei federal",
+   "quando": "\\bsoftwares?\\b|licencas? de uso|sistemas? (?:informatizad|de gestao|web|integrad)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Proteção de dados pessoais",
+     "medida": "medidas de segurança para os dados pessoais que o sistema guarda",
+     "confere": "documento das medidas antes do uso",
+     "norma": "lgpd",
+     "artigo": "art. 46",
+     "trecho": "devem adotar medidas de segurança, técnicas e administrativas aptas a proteger os dados pessoais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "curso",
+   "nome": "curso e capacitação",
+   "regulador": "",
+   "quando": "\\bcursos?\\b|capacitacao|palestras?|oficinas? de ",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "grafica",
+   "nome": "impressão gráfica",
+   "regulador": "",
+   "quando": "servicos? grafic|material grafic|materiais grafic|\\bbanners?\\b|panfletos?|folders?|adesivos?",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "papelaria",
+   "nome": "papelaria de escritório",
+   "regulador": "",
+   "quando": "papel (?:a4|sulfite)|canetas?|grampead|material de (?:expediente|escritorio)|materiais de (?:expediente|escritorio)",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "limpeza",
+   "nome": "limpeza com mão de obra",
+   "regulador": "",
+   "quando": "servicos? de (?:limpeza|conservacao|asseio)(?! urbana| de (?:caixa|fossa|ar))",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "uniforme",
+   "nome": "uniforme",
+   "regulador": "",
+   "quando": "\\buniformes?\\b|camisetas?|fardamento",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "movel",
+   "nome": "móvel de escritório",
+   "regulador": "",
+   "quando": "(?:mesas?|cadeiras?|armarios?|estac(?:ao|oes)) (?:de|para) (?:escritorio|trabalho|reuniao)|cadeiras? giratoria|mobiliario de escritorio|moveis de escritorio",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
   }
  ],
  "trocadas": [
