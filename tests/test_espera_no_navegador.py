@@ -23,6 +23,19 @@ from tests.test_tela_do_piloto import BASE, SEGREDO
 playwright = pytest.importorskip("playwright.sync_api")
 RAIZ = "https://tela.invalid"
 VARIAVEL_DO_NAVEGADOR = "CONTATO_TESTE_NAVEGADOR"      # chromium, webkit ou firefox
+# Marca cada pergunta que a página faz ao servidor com um número, e guarda as que ela ainda não leu. O teste olha essa lista antes de adiantar o relógio.
+PERGUNTAS_ABERTAS = """(() => {
+  const buscar = window.fetch, abertas = window.perguntasAbertas = new Set();
+  window.umPasso = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
+  window.fetch = (onde, como) => {
+    const numero = String(Math.random()), cabecalhos = new Headers(como && como.headers);
+    cabecalhos.set('x-pergunta', numero);
+    abertas.add(numero);
+    const resposta = buscar(onde, { ...como, headers: cabecalhos });
+    resposta.then(r => r.clone().text()).catch(() => {}).then(umPasso).then(umPasso).then(() => abertas.delete(numero));
+    return resposta;
+  };
+})()"""
 
 
 @pytest.fixture
@@ -47,11 +60,8 @@ class Pagina:
         self.outras, self.acoes = {}, []
         self.pg = navegador.new_context(locale="pt-BR").new_page()
         self.pg.clock.install()
+        self.pg.add_init_script(PERGUNTAS_ABERTAS)
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
-        self.no_caminho = set()                  # as chamadas da página que ainda não tiveram resposta
-        self.pg.on("request", lambda chamada: self.no_caminho.add(chamada))
-        for fim in ("requestfinished", "requestfailed"):
-            self.pg.on(fim, lambda chamada: self.no_caminho.discard(chamada))
         self.pg.route("**/*", self._responder)
 
     def _responder(self, rota):
@@ -91,16 +101,30 @@ class Pagina:
         self.pg.goto(f"{RAIZ}{BASE}/compras-parecidas?processo={processo}&tipo={TR}{mais}")
 
     def passar(self, segundos):
-        """Adianta o relógio de meio em meio segundo, e ele só anda de novo quando a resposta de cada chamada chegou. Numa máquina lenta ela chegava com o relógio já na frente, a pergunta
-        seguinte da página atrasava, e o teste lia a tela antes dela (Chrome do GitHub, 27/12/2026). A chamada que o teste segura não conta."""
-        volta = "() => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); })"
-        for _ in range(int(segundos * 2)):
-            self.pg.clock.run_for(500)
-            self.pg.evaluate(volta)
-            limite = time.monotonic() + 1
-            while self.no_caminho - {r.request for r in self.presas} and time.monotonic() < limite:
-                self.pg.evaluate(volta)
-            self.pg.evaluate(volta)
+        """Adianta o relógio da página de meio em meio segundo, e só depois de ela ler o que tinha perguntado. O relógio fica parado enquanto isso: antes, o tempo que a máquina do
+        GitHub gastava entre um passo e outro contava como tempo da página, e a mesma página passava ou falhava conforme a máquina (27/12/2026)."""
+        agora = lambda: self.pg.evaluate("Date.now()")  # noqa: E731
+        fim = agora() + int(segundos * 1000)
+        for folga in (100, 400, 1500):
+            try:
+                self.pg.clock.pause_at((agora() + folga) / 1000)
+                break
+            except playwright.Error:      # a máquina levou mais do que a folga para responder, e o relógio já tinha passado do ponto
+                continue
+        self._ler_as_respostas()
+        while (falta := fim - agora()) > 0:
+            self.pg.clock.run_for(min(500, falta))
+            self._ler_as_respostas()
+        self.pg.clock.resume()
+
+    def _ler_as_respostas(self):
+        """Espera a página ler as respostas que estão a caminho. A que o teste segura fica de fora."""
+        for _ in range(1500):
+            abertas = set(self.pg.evaluate("async () => { await umPasso(); return [...perguntasAbertas]; }"))
+            if not abertas - {rota.request.headers.get("x-pergunta") for rota in self.presas}:
+                return
+            self.pg.wait_for_timeout(2)
+        raise AssertionError("a página perguntou, e a resposta não chegou")
 
     def procurar(self, texto):
         self.pg.fill("#cp-texto", texto)
