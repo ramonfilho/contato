@@ -674,7 +674,9 @@ class Redacao:
             if self.tipo == "estudo_tecnico":
                 guardada = str(self.compra.get("equipe_guardada") or "")          # a do último estudo desta secretaria: a pessoa só a escreve uma vez
                 equipe = [f"{e.get('area') or 'Integrante'}: {', '.join(str(e[c]) for c in ('nome', 'cargo', 'matricula') if e.get(c))}" for e in self.compra.get("equipe") or []]
-                quem = [EQUIPE if equipe else EQUIPE_A_DESIGNAR, *quem, *(equipe or [f"{INTEGRANTES} {guardada or '[FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]'}"])]
+                # sem a equipe guardada, a linha em branco é a mesma de quem assina: a pessoa a escreve uma vez, e o próximo estudo da secretaria já nasce com ela
+                em_branco = "\n".join(f"- {area}: ____________________, cargo ____________________, matrícula __________" for area in ("Área técnica", "Área de contratação"))
+                quem = [EQUIPE if equipe else EQUIPE_A_DESIGNAR, *quem, *(equipe or [f"{INTEGRANTES}{' ' if guardada and chr(10) not in guardada else chr(10)}{guardada or em_branco}"])]
                 if guardada and not equipe:
                     parte.avisos = [{"trecho": guardada[:300], "porque": "Ninguém confirmou esta equipe. De onde veio: o último estudo técnico desta secretaria"}]
             parte.texto = "\n\n".join([*quem, regras_por_tipo.lugar_de_assinar(" ")] if self.natureza != "obra" else quem).replace("\n\n \n\n", "\n\n")

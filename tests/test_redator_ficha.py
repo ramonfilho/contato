@@ -32,7 +32,7 @@ def test_o_numero_da_compra_parecida_passa_com_a_origem_e_o_sem_fonte_vira_prova
 def test_so_se_pergunta_o_que_a_prefeitura_sabe_e_uma_vez_em_cada_documento():
     estudo, termo = {"quantidades", "alinhamento_ao_plano_anual", "orcamento", "execucao"}, {"objeto", "execucao", "orcamento"}
     assert set(f.campos("estudo_tecnico", COMPRA, estudo, "material")) == {"quantidades", "alinhamento_ao_plano_anual"}
-    assert f.campos("termo_de_referencia", COMPRA, termo, "material") == {"orcamento": "a dotação orçamentária", "execucao": "o endereço da entrega"}
+    assert f.campos("termo_de_referencia", COMPRA, termo, "material") == {"orcamento": "a dotação orçamentária"}
     novo = {**COMPRA, "pedido": {"entrega": {"texto": "A entrega será neste endereço: Rua Um, 10.", "endereco": "Rua Um, 10", "partes": 4, "cada_dias": 30, "prazo_dias": 10, "prazo_uteis": True, "origem": "a última compra", "confirmado": True},
                                  "dotacao": {"texto": "A despesa corre pela dotação 1.2.3.", "origem": "a dotação da última compra", "confirmado": False}, "linha_do_plano": {"texto": "Linha 7 do plano de 2026.", "confirmado": True}, "variacoes": []}}
     assert f.campos("termo_de_referencia", novo, termo, "material") == {} and set(f.campos("estudo_tecnico", novo, estudo, "material")) == {"quantidades"}

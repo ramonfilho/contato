@@ -90,8 +90,8 @@ def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], nature
     else:
         if not p["dotacao"]:
             saem["orcamento"] = "a dotação orçamentária"
-        faltam = [*(["o endereço da entrega" if natureza == "material" else "o endereço da execução"] if not entrega["endereco"] and not _VARIOS.search(onde)
-                    and not _ENDERECO.search(str(entrega.get("local") or "")) else []), *(["o prazo da entrega"] if natureza == "material" and not entrega.get("prazo") else [])]
+        # o endereço que ninguém disse não vira campo: o texto manda a empresa ao lugar pelo nome, no endereço que a ordem indicar, e a tela avisa a pessoa
+        faltam = ["o prazo da entrega"] if natureza == "material" and not entrega.get("prazo") else []
         if faltam:
             saem[next((c for c in ("local_e_condicoes_de_entrega", "execucao") if c in chaves), "objeto")] = " e ".join(faltam)
     return {c: x for c, x in saem.items() if c in chaves}
@@ -111,7 +111,11 @@ def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, Mapping
         a = praxe.get(assunto) or {}
         v = str(a.get("valor") or senao)
         por(chave, texto.format(v), f"o que Contagem mais usa ({a['compras']} de {a['de']} termos de referência)" if a else "valor usual em Contagem", v, str(a.get("o_que") or chave))
-    por("local", "Local: " + (f"{onde}, {entrega['endereco']}" if onde and entrega["endereco"] else entrega["endereco"] or onde or "o da secretaria que pede") + ".", PEDIDO_DELA)
+    if entrega["endereco"] or _VARIOS.search(simples(onde)) or _ENDERECO.search(onde):
+        por("local", "Local: " + (f"{onde}, {entrega['endereco']}" if onde and entrega["endereco"] else entrega["endereco"] or onde) + ".", PEDIDO_DELA)
+    else:
+        no = f"no endereço que a ordem de {'fornecimento' if bem else 'serviço'} indicar"
+        por("local", f"Local: {onde or 'o da secretaria que pede'}, em Contagem/MG, {no}.", "o pedido não diz o endereço", no, "endereço")
     if entrega.get("prazo"):
         por("prazo", f"Prazo {'da entrega' if bem else 'da execução'}: {entrega['prazo']}.", PEDIDO_DELA)
     elif bem:

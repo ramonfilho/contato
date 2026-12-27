@@ -300,7 +300,9 @@ def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
                 {"trecho": f"a {p['numero']}, {str(p['classe']).capitalize()}", "porque": f"Ninguém confirmou esta linha do plano. De onde veio: {p.get('origem') or 'sugestão do sistema'}"})
     ano = data_do_documento(compra).year
     if p.get("numero") and quer & tem and p.get("ano") != ano:          # só se conhece o plano de outro ano: dizer que a compra não está no deste seria inventar
-        return f"A linha desta contratação no plano de contratações anual de {ano} é a [FALTA: a linha do plano deste ano ou, se a compra não está nele, a aprovação do secretário de Planejamento].", None
+        return (f"A linha desta contratação no plano de contratações anual de {ano} é indicada na requisição. Se ela não constar do plano, a requisição segue com a aprovação do Secretário Municipal de "
+                "Planejamento e Gestão, como pede o art. 14, parágrafo único, do Decreto Municipal nº 1.316/2024."), {
+                    "trecho": "é indicada na requisição", "porque": f"O plano de {ano} ainda não foi lido. No de {p['ano']}, a linha mais parecida é a {p['numero']}."}
     return ("Esta contratação não consta do plano de contratações anual. Ela segue com a justificativa deste estudo, a revisão do plano e a aprovação do Secretário Municipal de Planejamento e Gestão, como pede o "
             "art. 14, parágrafo único, do Decreto Municipal nº 1.316/2024."), {"trecho": "não consta do plano de contratações anual", "porque": "Nenhuma linha do plano desta secretaria serve para o objeto, o ano e o valor da compra. Se houver uma, confirme no pedido."}
 
@@ -360,8 +362,10 @@ def parte_pronta(documento: str, chave: str, compra: Mapping[str, Any], natureza
         return clausulas(parte, compra, natureza, ficha)
     if chave == "orcamento":
         frase, aviso = dotacao(compra, natureza)
-        textos = [frase or ("A dotação é indicada no termo de referência, antes da reserva do orçamento." if documento == "estudo_tecnico" else "A despesa corre pela dotação [FALTA: a dotação orçamentária].")]
-        avisos = [aviso] if aviso else []
+        na_requisicao = "é indicada na requisição desta compra, que acompanha o processo"
+        textos = [frase or f"A dotação orçamentária {na_requisicao}. Ela depende da análise da Câmara de Coordenação Orçamentária e Administração Financeira (CCOAF) e da reserva do valor, que vêm depois das "
+                  "assinaturas (Decreto Municipal nº 361/2021, art. 2º)."]
+        avisos = [aviso] if aviso else [] if frase else [{"trecho": na_requisicao, "porque": "Nenhuma dotação deste tipo de gasto foi achada para a secretaria. Se você souber qual é, escreva no pedido."}]
     elif chave == "alinhamento_ao_plano_anual":
         frase, aviso = plano(compra)
         textos, avisos = [frase], [aviso] if aviso else []

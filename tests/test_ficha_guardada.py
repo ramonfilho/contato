@@ -104,7 +104,7 @@ def test_a_equipe_de_planejamento_se_escreve_uma_vez_por_secretaria(banco, quem)
         banco.execute("INSERT INTO parte_do_documento (processo_id, documento_id, ordem, chave, titulo, texto, estado, por, usuario_id, gravada_em) VALUES (%s, %s, 90, 'responsavel_pela_elaboracao', 'Quem assina', %s, "
                       "'pronta', 'pessoa', %s, '2026-12-27T00:00:00Z')", (compra, d["documento_id"], f"Este estudo é da equipe.\n\nIntegrantes da área técnica e da área de contratação: {integrantes}\n\nAssinatura: ____", usuario))
         return compra
-    primeira = estudo(quem["saude"], "[FALTA: o nome, o cargo e a matrícula]")
+    primeira = estudo(quem["saude"], "\n- Área técnica: ____________________, cargo ____________________, matrícula __________")
     segunda = estudo(quem["saude"], "Servidora Teste Cinco, enfermeira, matrícula 1\nServidor Teste Seis, agente de contratação, matrícula 2")
     assert certo("documento.ler_ficha", usuario_id=quem["saude"], processo_id=primeira)["equipe"] == "Servidora Teste Cinco, enfermeira, matrícula 1\nServidor Teste Seis, agente de contratação, matrícula 2"
     assert "equipe" not in certo("documento.ler_ficha", usuario_id=quem["saude"], processo_id=segunda)          # a própria compra não se copia

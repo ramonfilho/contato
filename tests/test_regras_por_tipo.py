@@ -118,4 +118,4 @@ def test_o_que_ninguem_confirmou_nunca_sai_como_certo():
     assert "A despesa corre pela dotação 1211.18.542.0031.1022.33903000." in redator.fatos_da_compra(certa)
     # o plano de outro ano não prova que a compra está fora do plano deste
     de_antes = compra(rt.MATERIAL, pedido={"linha_do_plano": {"numero": "10", "ano": 2026, "secretaria": "Secretaria Municipal de Meio Ambiente", "classe": "Ração", "valor": 1000.0}})
-    assert "[FALTA: a linha do plano deste ano" in rt.plano(de_antes)[0] and "não consta" not in rt.plano(de_antes)[0]
+    assert "é indicada na requisição" in rt.plano(de_antes)[0] and "não consta do" not in rt.plano(de_antes)[0] and "FALTA" not in rt.plano(de_antes)[0]

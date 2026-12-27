@@ -133,7 +133,7 @@ def test_a_frase_com_campo_que_nao_existe_sai_e_a_sugestao_com_fonte_fica():
 def test_a_equipe_de_planejamento_e_o_sigilo_estao_no_estudo():
     r = redator.Redacao("estudo_tecnico", {**COMPRA, "responsavel": {"nome": "Servidora Teste", "cargo": "Analista", "matricula": "0"}}, Falso(), lambda p, e: None)
     fim = next(p for p in r.partes if p.chave == "responsavel_pela_elaboracao")
-    assert r._pelo_programa(fim) and "Decreto municipal 832/2023" in fim.texto and "Servidora Teste" in fim.texto and fim.texto.count("[FALTA:") == 1
+    assert r._pelo_programa(fim) and "Decreto municipal 832/2023" in fim.texto and "Servidora Teste" in fim.texto and "[FALTA:" not in fim.texto and "- Área técnica: ____" in fim.texto
     assert redator.SIGILO in next(p for p in r.partes if p.chave == "viabilidade").frases
     r.compra = {**r.compra, "equipe": [{"area": "Área técnica", "nome": "Servidor Teste Dois", "cargo": "Engenheiro", "matricula": "1"}]}
     assert r._pelo_programa(fim) and "Área técnica: Servidor Teste Dois, Engenheiro, 1" in fim.texto and "[FALTA:" not in fim.texto

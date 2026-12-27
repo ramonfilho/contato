@@ -33,7 +33,7 @@ from contato.compra_em_andamento import CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
 from contato.troca_do_dado import COLUNAS_DA_PARTE, PARTES_DE_AGORA
 
-EQUIPE_ESCRITA = r"Integrantes da área técnica e da área de contratação: [^\[\s]"          # a pessoa já escreveu a equipe no lugar do campo (contato/redator.py, INTEGRANTES)
+EQUIPE_ESCRITA = r"Integrantes da área técnica e da área de contratação:\s*[^\[_\s][^\[_]*"          # a pessoa já escreveu a equipe no lugar do campo (contato/redator.py, INTEGRANTES)
 ESTADOS = ("fila", "escrevendo", "conferindo", "corrigindo", "pronta")
 MAXIMO_DE_PARTES = 200
 TAMANHO_DO_TEXTO = 60_000
@@ -326,10 +326,10 @@ def ler_ficha(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         # a equipe de planejamento se escreve uma vez por secretaria: o estudo seguinte já nasce com a do último, sem tabela nova
         da_secretaria = v.execute(
             "SELECT p.texto FROM parte_do_documento p JOIN documento_do_processo d ON d.id = p.documento_id JOIN processo o ON o.id = d.processo_id "
-            "WHERE p.chave = 'responsavel_pela_elaboracao' AND d.tipo = 'estudo_tecnico' AND o.id <> %s AND o.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.texto ~ %s "
+            "WHERE p.chave = 'responsavel_pela_elaboracao' AND d.tipo = 'estudo_tecnico' AND o.id <> %s AND o.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND EXISTS (SELECT 1 FROM regexp_split_to_table(p.texto, E'\\n\\n') x WHERE x ~ ('^' || %s || '$')) "
             "ORDER BY p.id DESC LIMIT 1", (processo_id, processo_id, EQUIPE_ESCRITA)).fetchone()
-    equipe = da_secretaria and re.search(EQUIPE_ESCRITA + r"[^\n]*(?:\n(?!\n)[^\n]+)*", da_secretaria["texto"])
-    return {"ficha": ficha, "mudancas": [{k: m[k] for k in ("chave", "nome", "antes", "agora")} for m in mudancas], **({"equipe": equipe.group(0).partition(":")[2].strip()} if equipe else {})}
+    equipe = da_secretaria and next((p for p in da_secretaria["texto"].split("\n\n") if re.fullmatch(EQUIPE_ESCRITA, p)), "")
+    return {"ficha": ficha, "mudancas": [{k: m[k] for k in ("chave", "nome", "antes", "agora")} for m in mudancas], **({"equipe": equipe.partition(":")[2].strip()} if equipe else {})}
 
 
 def guardar_ficha(con: db.Conexao, usuario_id: int, documento_id: int, *, ficha: Any, vez: str | None = None) -> dict[str, Any]:
