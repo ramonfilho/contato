@@ -25,6 +25,7 @@ from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
 QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
+OUTROS_ASSUNTOS, ITENS_LIDOS, LETRAS_DO_NOME = 16, 8, 120      # medido em 35 compras: com 300 letras, 12 assuntos ou nome de assunto com 40 letras, a certa em primeiro cai de 34 para 30
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 OPCOES_DA_DOTACAO = 24                 # em 70 compras a certa está entre as 24 em 57, e entre as 14 em 51
 RESTO = re.compile(r"^(todos os )?outros$|^todos os outros|n\.? ?c\.? ?p\.?$|^itens diversos$", re.IGNORECASE)      # a classe do que não coube em nenhuma outra não diz que compra a mesma coisa
@@ -217,6 +218,27 @@ def texto_do_pedido(itens: list[dict[str, Any]]) -> str:
     return ". ".join(" ".join(p for p in (i["texto"], i["descricao"], i.get("classe_nome")) if p) for i in itens)
 
 
+def _sem_abertura(texto: str) -> str:
+    """O nome da coisa, sem a abertura de praxe: "Registro de preços para futura e eventual aquisição de ração para cães" vira "ração para cães"."""
+    ditas = texto.split()
+    while len(ditas) > 1 and palavras(ditas[0]) <= SEM_PESO:              # a palavra curta (de, e, a) não tem nenhuma, e sai também
+        ditas.pop(0)
+    return " ".join(ditas)
+
+
+def _corta(texto: str, letras: int) -> str:
+    """Até `letras`, sem partir palavra."""
+    return texto if len(texto) <= letras else texto[:letras + 1].rsplit(" ", 1)[0].rstrip(" ,.")
+
+
+def texto_para_o_modelo(itens: list[dict[str, Any]]) -> str:
+    """O pedido em até LETRAS_DO_PEDIDO letras, mais as classes. O que decide fica: cada um dos primeiros ITENS_LIDOS itens aparece com o nome dele, sem a abertura de praxe, e a classe do catálogo nunca é cortada."""
+    lidos = itens[:ITENS_LIDOS]
+    cada = LETRAS_DO_PEDIDO // max(1, len(lidos))
+    nome = lambda i: _corta(" ".join(p for p in (_sem_abertura(i["texto"]), i.get("descricao")) if p), cada)
+    return ". ".join(" ".join(p for p in (nome(i), i.get("classe_nome")) if p) for i in lidos) + (f". E mais {len(itens) - ITENS_LIDOS} itens" if len(itens) > ITENS_LIDOS else "")
+
+
 def tipo_do_pedido(itens: list[dict[str, Any]]) -> str | None:
     """"material" ou "servico" quando o pedido inteiro é de um tipo só, ou nada."""
     tipos = {i["tipo"] for i in itens}
@@ -292,7 +314,7 @@ def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]],
     pedido, as compras parecidas e os assuntos do outro tipo que elas ou as palavras do pedido apontam.
     A linha dentro do assunto é regra (`linhas_do_modelo`), e por isso o modelo recebe perto de 100 assuntos em vez das 580 linhas. A pergunta caiu de 4,3 para 0,7 centavo de dólar.
     `citadas` são as compras antigas que escreveram a linha do plano no edital: {objeto, classe}. As mais parecidas com o pedido entram como exemplo."""
-    assuntos, texto = assuntos_do_plano(linhas), texto_do_pedido(itens)[:LETRAS_DO_PEDIDO]
+    assuntos, texto = assuntos_do_plano(linhas), texto_para_o_modelo(itens)
     numero, de_nome = {a: n for n, a in enumerate(assuntos, 1)}, {_nome_igual(a): a for a in assuntos}
     exemplos: list[tuple[str, str]] = []
     for igual, k in sorted(((s, k) for k, s in enumerate(semelhancas(texto, [x["objeto"] or "" for x in citadas]))), reverse=True):
@@ -302,8 +324,9 @@ def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]],
     curto = lambda a: (re.sub(r"^SERVIÇOS DE ", "", " ".join(a.split())) if tipo == "servico" else " ".join(a.split()))[:LETRAS_DO_ASSUNTO].capitalize()
     bloco = lambda quais: "\n".join(f"{numero[a]} {curto(a)}" for a in quais)
     do_tipo = [a for a in assuntos if tipos.get(a, tipo) == tipo]
-    apontados = {a for _, a in exemplos}.union(a for a in assuntos if palavras(a).intersection(palavras(texto)))
-    outros = bloco(a for a in assuntos if a in apontados and a not in do_tipo)
+    dos_exemplos, do_pedido = {a for _, a in exemplos}, palavras(texto)
+    em_comum = {a: len(palavras(a).intersection(do_pedido)) + 9 * (a in dos_exemplos) for a in assuntos if a not in do_tipo}      # primeiro os das compras parecidas, depois os que têm mais palavras do pedido
+    outros = bloco(sorted(sorted((a for a, n in em_comum.items() if n), key=lambda a: -em_comum[a])[:OUTROS_ASSUNTOS]))
     dela = sorted({numero[l["classe"]] for l in linhas if l["secretaria_slug"] == slug and l["classe"]})
     partes = [f"OUTROS ASSUNTOS QUE PODEM SERVIR\n{outros}" if outros else "",
               "COMO A PREFEITURA JÁ CLASSIFICOU\n" + "\n".join(f"- {objeto} => {numero[assunto]}" for objeto, assunto in exemplos) if exemplos else "",
@@ -327,7 +350,7 @@ def pergunta_da_dotacao(pedido: str, opcoes: list[dict[str, Any]], antigas: list
         if usou and len(passado) < COMPRAS_DA_DOTACAO:
             passado.append(f"- {' '.join((a['objeto'] or '').split())[:180]} => {', '.join(usou)}")
     return {"sistema": SISTEMA_DA_DOTACAO, "texto": f"AS DOTAÇÕES\n{lista or 'nenhuma'}\n\nCOMPRAS ANTIGAS DA SECRETARIA E AS DOTAÇÕES QUE USARAM\n{chr(10).join(passado) or 'nenhuma'}"
-                                                   f"\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{pedido[:LETRAS_DO_PEDIDO]}"}
+                                                   f"\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{pedido}"}
 
 
 SISTEMA_DO_MOTIVO = """Você trabalha na secretaria que pede uma compra na Prefeitura de Contagem. Escreva o motivo da compra para o documento que abre o processo, em até 2 frases e 300 letras: \
@@ -340,7 +363,7 @@ Comece com "A secretaria precisa de". Escreva em português simples, sem travess
 def pergunta_do_motivo(itens: list[dict[str, Any]], antigas: list[dict[str, Any]], secretaria: str) -> dict[str, str]:
     parecidas = [f"- {' '.join((a['objeto'] or '').split())[:260]}" for a in antigas if a["semelhanca"] >= 0.15][:3]
     antes = "COMPRAS ANTIGAS PARECIDAS DA SECRETARIA\n" + "\n".join(parecidas) + "\n\n" if parecidas else ""
-    return {"sistema": SISTEMA_DO_MOTIVO, "texto": f"{antes}O PEDIDO\nSecretaria que pede: {secretaria}\n{', '.join(i['texto'] for i in itens[:8])}"}
+    return {"sistema": SISTEMA_DO_MOTIVO, "texto": f"{antes}O PEDIDO\nSecretaria que pede: {secretaria}\n{', '.join(_corta(_sem_abertura(i['texto']), LETRAS_DO_NOME) for i in itens[:ITENS_LIDOS])}"}
 
 
 def motivo_do_modelo(resposta: str, itens: list[dict[str, Any]]) -> str | None:
@@ -516,7 +539,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
         lei = [dict(l) for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE ano = %s ORDER BY ordem", (ano_da_lei,)).fetchall()
                if orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == p["secretaria"]]
         dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, OPCOES_DA_DOTACAO, tipo_do_pedido(p["itens"]))
-        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], p["secretaria"], compras_que_citam(con), tipos_dos_assuntos(con)), "dotacao": pergunta_da_dotacao(texto, dotacoes, antigas, p["nome"]),
+        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], p["secretaria"], compras_que_citam(con), tipos_dos_assuntos(con)), "dotacao": pergunta_da_dotacao(texto_para_o_modelo(p["itens"]), dotacoes, antigas, p["nome"]),
                      "motivo": pergunta_do_motivo(p["itens"], antigas, p["nome"])}
         if not ditos - {"objeto"}:                      # a pesquisa das medidas pode terminar antes de a página abrir
             with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:

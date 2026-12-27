@@ -267,3 +267,13 @@ def test_o_ano_do_plano_e_o_da_assinatura():
 
 def test_o_pedido_sem_item_nao_derruba_a_conta():
     assert c.pergunta_do_plano([], DO_BARCO, "Saúde", "saude", [], {})["texto"] and c.sugerir_motivo([], {}, date(2027, 1, 4))[0]["motivo"]
+
+
+def test_o_objeto_comprido_vai_ao_modelo_cortado_com_o_nome_e_a_classe():
+    praxe = "Registro de preços para futura e eventual aquisição de ração para cães e gatos do canil municipal "
+    um = complemento_do_pedido.texto_para_o_modelo([{"texto": praxe + "conforme as condições do edital " * 200, "descricao": None, "classe_nome": "ALIMENTOS PARA ANIMAIS"}])
+    assert um.startswith("ração para cães e gatos") and um.endswith("ALIMENTOS PARA ANIMAIS") and len(um) <= complemento_do_pedido.LETRAS_DO_PEDIDO + 30
+    muitos = [{"texto": f"item{n} " + "descrição longa " * 90, "descricao": None, "classe_nome": f"CLASSE {n}", "quantidade": "1"} for n in range(12)]
+    dito = complemento_do_pedido.texto_para_o_modelo(muitos)
+    assert all(f"item{n} " in dito and f"CLASSE {n}" in dito for n in range(8)) and dito.endswith("E mais 4 itens") and len(dito) < 700
+    assert len(complemento_do_pedido.pergunta_do_motivo(muitos, [], "Saúde")["texto"]) < 1200
