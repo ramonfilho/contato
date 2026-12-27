@@ -265,7 +265,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "pagamentos_do_municipio.gravar", "pagamentos_do_municipio.ligar", "pagamentos_do_municipio.sem_cnpj",
              "catalogo.abrir", "catalogo.gravar", "catalogo.fechar", "catalogo.estado", "catalogo.buscar", "catalogo.conferir",
              "leitura.pagina", "trava_do_leitor.pegar", "trava_do_leitor.soltar", "processo.abrir", "processo.avancar", "processo.devolver",
-             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
+             "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "pedido.candidatos", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
@@ -1212,6 +1212,14 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
             con.execute("SET LOCAL statement_timeout = 7500")
             return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+    if op == "pedido.candidatos":      # o que o modelo lê para escolher o item da linha (contato/escolha_do_item.py)
+        texto, nomes = argumentos.get("texto"), argumentos.get("nomes")
+        if set(argumentos) != {"texto", "nomes"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(nomes, list) or len(
+                nomes) > encaixe_no_catalogo.NOMES_POR_PEDIDO or not all(isinstance(n, str) and 1 <= len(n.strip()) <= 80 for n in nomes):
+            raise EventoInvalido("pedido.candidatos recebe so texto (1 a 500 caracteres) e nomes (ate 8, de 1 a 80 caracteres)")
+        with leitura_do_piloto.transacao_so_leitura(con):
+            con.execute("SET LOCAL statement_timeout = 7500")
+            return {"itens": encaixe_no_catalogo.para_o_modelo(con, texto.strip(), [n.strip() for n in nomes])}
     if op == "pedido.abrir":
         pagina = argumentos.get("pagina", "")
         if set(argumentos) - {"pagina"} != {"usuario_id", "secretaria", "itens"} or not isinstance(pagina, str) or len(pagina) > 64:
