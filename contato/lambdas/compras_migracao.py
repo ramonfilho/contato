@@ -44,10 +44,11 @@ CAMPOS_DO_USUARIO = {"prefeitura", "email", "nome", "papel", "secretaria", "senh
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 PAPEL_RESTRITO = "compras_app"
 PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado pela migracao 0004
-# O teto fica em 10 (conta de 23/12/2026). O db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
+# O teto passou de 10 para 40 em 27/12/2026 (Decisão 306): na imitação do banco no Mac, 120 pessoas em uso normal passam com 40, e travam com 10.
+# FALTA MEDIR A MEMÓRIA antes de publicar, porque a conta de 23/12/2026, que segurava o teto em 10, continua valendo: O db.t4g.micro tem 1 GB, e nos 5 dias medidos a memória livre foi de 107 MB na mediana e 63 MB no pior minuto.
 # Cada conexão que já fez uma busca gasta uns 3 MB, e as subidas de 4 ou mais conexões custaram até 6 MB cada uma. Um teto maior também não atende
 # mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
-TETO_DE_CONEXOES = 10
+TETO_DE_CONEXOES = 40
 
 
 def _url_do_dono(instancia: str) -> str:

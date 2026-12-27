@@ -28,7 +28,7 @@ from contato import db
 
 ESPERA_S = 6.0                # a página espera a lista por até 20 s, e a função do banco tem 30 s
 PAUSA_INICIAL_S, PAUSA_MAXIMA_S = 0.05, 0.4
-PODEM_FICAR = 5
+PODEM_FICAR = 15              # eram 5 até 27/12/2026 (Decisão 306): com mais gente junta, cada página pagava 13 ms do processador do banco para abrir a sua
 PARADA_NO_MAXIMO_S = 390
 OCIOSA_NO_BANCO_S = 420
 CONFERE_DEPOIS_DE_S = 30

@@ -8,7 +8,7 @@
 #
 # | Métrica                 | Metade do tempo | O pior da semana                             | Limite                     |
 # | CPU média               | até 4,4%        | 87%, com 2 períodos seguidos acima de 30%    | 30% em 3 de 4 períodos     |
-# | Conexões (máximo)       | até 1           | 10 com recusa em 21/12, e 12 em 23/12        | 9 em 2 de 3 períodos       |
+# | Conexões (máximo)       | até 1           | 10 com recusa em 21/12, e 12 em 23/12        | 30 em 2 de 3 períodos      |
 # | Crédito de CPU (saldo)  | 288, o teto     | 280, depois de encher em 20/12               | abaixo de 200              |
 # | Memória livre (máximo)  | 116 MB          | 75 MB                                        | abaixo de 65 MB, 5 min     |
 # | Crédito de disco        | 99%             | 94%                                          | abaixo de 70%              |
@@ -42,19 +42,19 @@ resource "aws_cloudwatch_metric_alarm" "banco_compras_cpu_alta" {
   }
 }
 
-# As conexões em 9 ou mais (o máximo do período) em 2 de 3 períodos. O usuário das funções (compras_app) tem teto de 10, e o alarme liga com 1 de
-# folga. O pacote 404 deixa 5 abertas o tempo todo e prevê 6 ou 7 com 3 pessoas no Novo pedido, o que não liga. A métrica conta também o dono, na
+# As conexões em 30 ou mais (o máximo do período) em 2 de 3 períodos. O usuário das funções (compras_app) tem teto de 40 desde 27/12/2026 (Decisão 306), e até
+# 15 ficam abertas entre uma página e outra, o que não liga. A métrica conta também o dono, na
 # migração, e por isso já chegou a 12. A recusa de conexão tem alarme próprio (alerta.tf, compras_banco_conexao_recusada), que avisa na hora. Este mostra o banco perto do teto.
 resource "aws_cloudwatch_metric_alarm" "banco_compras_conexoes_altas" {
   alarm_name          = "${var.prefixo}-banco-compras-conexoes-altas"
-  alarm_description   = "O banco compras-piloto teve 9 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. O teto do usuario das funcoes e 10."
+  alarm_description   = "O banco compras-piloto teve 30 conexoes abertas ou mais em 2 dos ultimos 3 periodos de 5 minutos. O teto do usuario das funcoes e 40."
   namespace           = "AWS/RDS"
   metric_name         = "DatabaseConnections"
   statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 3
   datapoints_to_alarm = 2
-  threshold           = 9
+  threshold           = 30
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerta.arn]

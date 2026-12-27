@@ -136,7 +136,7 @@ def test_a_conexao_que_caiu_sem_a_funcao_saber_e_trocada_e_a_boa_continua(copias
 
 def test_a_conexao_atravessa_o_intervalo_entre_um_toque_e_outro():
     assert 300 < cf.PARADA_NO_MAXIMO_S < cf.OCIOSA_NO_BANCO_S       # o relógio toca de 5 em 5 minutos (compras_toque.tf)
-    assert cf.PODEM_FICAR == copias_do_sentido.COPIAS <= compras_migracao.TETO_DE_CONEXOES / 2
+    assert copias_do_sentido.COPIAS <= cf.PODEM_FICAR <= compras_migracao.TETO_DE_CONEXOES / 2
 
 
 def _abertas(url):
