@@ -22,16 +22,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
+from contato.etapas_da_compra import NOMES_DOS_DADOS as NOMES
 from contato.redator_conferencia import _COM_UNIDADE, FALTA, simples
 from contato.redator_ficha import PEDIDO_DELA, PRAZOS
 from contato.redator_trechos import raizes
 
-NOMES = {"prazo": "Prazo da entrega", "local": "Local da entrega", "provisorio": "Quem faz o recebimento provisório", "definitivo": "Recebimento definitivo", "troca": "Prazo da troca do item recusado",
-         "pagamento": "Prazo do pagamento", "vigencia": "Vigência do contrato", "reajuste": "Índice do reajuste", "garantia": "Garantia do produto", "amostra": "Amostra", "horario": "Horário da entrega",
-         "participacao": "Participação de microempresa", "multa_atraso": "Multa por atraso", "multa_fora_da_especificacao": "Multa por entregar fora da especificação",
-         "multa_outra_obrigacao": "Multa por descumprir outra obrigação", "multa_extincao": "Multa na extinção do contrato", "dotacao": "Dotação orçamentária", "plano": "Linha do plano anual"}
 CORRIGIDO = "corrigido por uma pessoa"
-REQUISITO = "requisito:"
+REQUISITO = "requisito:"          # a medida de um requisito tem o nome que o estudo deu a ela
 _TEMPO = re.compile(r"(?<![àa]s )(\d{1,3})\s*(?:\([^)]{2,60}\)\s*)?(dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)\b", re.IGNORECASE)
 _POR_CENTO = re.compile(r"(\d{1,3}(?:,\d+)?)\s*(?:\([^)]{2,60}\)\s*)?(%)")
 _HORARIO = re.compile(r"\b(das \d{1,2}(?::\d{2}|h\d{0,2})?\s*(?:horas?)?\s*[àa]s \d{1,2}(?::\d{2}|h\d{0,2})?(?:\s*horas?)?)()(?!\w)", re.IGNORECASE)
@@ -400,14 +397,16 @@ def levar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, 
 
 
 def diferencas(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """O que este documento ainda diz do jeito antigo: [{chave, nome, aqui, agora, ordem, titulo}], uma vez por dado."""
+    """O que este documento ainda diz do jeito antigo: [{chave, nome, aqui, agora, partes}], uma vez por dado, com o número de cada parte."""
     if not ficha or not mudancas:
         return []
     agora, saem = valores(ficha), {}
     eram = velhos(mudancas, ficha)
 
     def por(k: str, aqui: str, p: Mapping[str, Any]) -> None:
-        saem.setdefault(k, {"chave": k, "nome": nome(k), "aqui": aqui, "agora": agora[k], "ordem": p.get("ordem"), "titulo": p.get("titulo")})
+        d = saem.setdefault(k, {"chave": k, "nome": nome(k), "aqui": aqui, "agora": agora[k], "partes": []})
+        if p.get("ordem") not in d["partes"]:
+            d["partes"].append(p.get("ordem"))
     for i, _, k, d, _ in _velhos_no_texto(partes, ficha, mudancas):
         por(k, d.bruto, partes[i])
     for p in partes:

@@ -30,7 +30,7 @@ from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO
 from tests.test_compra_em_andamento import andar, banco, certo, com_precos, escrever, piloto, quem  # noqa: F401
-from tests.test_redator_na_nuvem import CHAVE, CopiasDaFuncaoDoBanco, ModeloDeMentira, _juntos
+from tests.test_redator_na_nuvem import CHAVE, PARTE, CopiasDaFuncaoDoBanco, ModeloDeMentira, _juntos, resposta
 
 CHAVE_NOVA, REDATOR, BANCO, COFRE = "a-chave-da-outra-conta", "a-do-redator", "a-do-banco", "/o/nome/dela"
 QUATRO = {"estudo_tecnico": "saude", "termo_de_referencia": "saude", "edital": "central", "minuta_do_contrato": "central"}
@@ -117,11 +117,11 @@ class Pessoa:
         assert r["statusCode"] == 200, (rota, consulta, r["statusCode"])
         return html.unescape(r["body"])
 
-    def aperta(self, rota, consulta, botao, **escrito):
-        """Acha o botão aceso com esse nome, manda o formulário dele e volta o endereço para onde a página foi."""
+    def aperta(self, rota, consulta, botao, no_formulario="", **escrito):
+        """Acha o botão aceso com esse nome, manda o formulário dele e volta o endereço para onde a página foi. `no_formulario` escolhe um entre os iguais."""
         for cabeca, miolo in re.findall(r"<form([^>]*)>(.*?)</form>", self.ve(rota, consulta), re.S):
             for atributos, dito in re.findall(r"<button([^>]*)>(.*?)</button>", miolo, re.S):
-                if re.sub(r"<svg.*?</svg>|<[^>]+>", "", dito, flags=re.S).strip() != botao or " disabled" in atributos or 'method="post"' not in cabeca:
+                if re.sub(r"<svg.*?</svg>|<[^>]+>", "", dito, flags=re.S).strip() != botao or " disabled" in atributos or 'method="post"' not in cabeca or no_formulario not in cabeca:
                     continue
                 campos = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', miolo) + re.findall(r'name="([^"]+)" value="([^"]*)"', atributos))
                 r = self._pede("POST", re.search(r'action="([^"]+)"', cabeca)[1].removeprefix(BASE), campos={**campos, **escrito})
@@ -179,6 +179,27 @@ def _prontas(casa, compra, tipo):
     return {p["ordem"]: p["id"] for p in lido(casa, compra, tipo)["partes"] if p["estado"] == "pronta"}
 
 
+def copia_a_ficha(pedido, sistema):
+    """O modelo de mentira deste percurso: a parte dos requisitos, ou a do pagamento, diz o pagamento e a vigência com os valores que recebeu na ficha, como o de verdade faz."""
+    valor = lambda padrao: re.search(padrao, sistema)[1]          # noqa: E731
+    if "Escreva só as partes abaixo" not in pedido:
+        return resposta(pedido)
+    frase = (f"\n\nO pagamento será feito em até {valor(r'Pagamento: em até ([^,]+),')}, contados da apresentação da nota fiscal.\n\n"
+             f"A vigência do contrato será de {valor(r'Vigência do contrato: ([^,]+),')}, contados da assinatura.")
+    return "\n".join(PARTE.format(n) + (frase if re.search("REQUISITOS|PAGAMENTO", titulo) else "") for n, titulo in re.findall(r"PARTE (\d+): ([^\n]*)", pedido))
+
+
+def corrige(pessoa, casa, compra, tipo, de, para):
+    """A pessoa abre a caixa da parte que diz `de`, troca por `para` e salva. Volta a página como ela fica depois."""
+    p = next(p for p in lido(casa, compra, tipo)["partes"] if de in (p["texto"] or ""))
+    destino = pessoa.aperta("/documento", f"processo={compra}&tipo={tipo}", "Salvar", f'id="corrigir-{p["ordem"]}"', texto_da_parte=p["texto"].replace(de, para))
+    return pessoa.ve(*destino.partition("#")[0].split("?"))
+
+
+def textos(casa, compra, tipo):
+    return "\n".join((p["texto"] or "") + str(p["quadros"]) for p in lido(casa, compra, tipo)["partes"])
+
+
 def _nada_escrito_duas_vezes(casa, compra, tipo, antes, partida):
     """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. Só a parte 1 é gravada de novo: ela ganha o pé da lei no fim."""
     pedidas = {int(n) for p in casa.mentira.pedidos[partida:] if p.startswith("Escreva só as partes abaixo") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
@@ -189,6 +210,8 @@ def _nada_escrito_duas_vezes(casa, compra, tipo, antes, partida):
 def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     mentira, aws, saude, central = casa.mentira, casa.aws, casa.saude, casa.central
     lidas_pelo_modelo = lambda desde: sum(p.startswith("AS FRASES") for p in mentira.pedidos[desde:])          # noqa: E731 - uma por parte escrita
+
+    mentira.responde = copia_a_ficha
 
     # o pedido e a escolha do modelo
     destino = saude.aperta("/pedido", "", "Abrir pedido", t_1="cadeira de rodas", n_1="2", u_1="", a_1="cadeira de rodas", i_1="nenhum")
@@ -208,6 +231,12 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     antes, partida = _prontas(casa, compra, "estudo_tecnico"), len(mentira.pedidos)
     saude.acompanha(compra, "estudo_tecnico")
     assert aws.rodadas[0].saida is None and len(aws.rodadas) > 1 and _nada_escrito_duas_vezes(casa, compra, "estudo_tecnico", antes, partida)
+    assert mentira.decisoes() == 1                       # a rodada que retomou usa a ficha guardada, e não decide outra vez
+
+    # a pessoa corrige o prazo do contrato no estudo: a página diz que os próximos já saem com ele
+    assert "A vigência do contrato será de 12 meses" in textos(casa, compra, "estudo_tecnico")
+    pagina = corrige(saude, casa, compra, "estudo_tecnico", "será de 12 meses", "será de 18 meses")
+    assert "Os próximos documentos já saem com o que você mudou (vigência do contrato)." in pagina and "ficou diferente" not in pagina
     envia_e_aprova(casa, compra, "estudo_tecnico")
     com_precos(casa.ids["saude"], compra)
     envia_e_aprova(casa, compra, None)
@@ -225,6 +254,8 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     assert _na_funcao(aws, {"op": "redator.continuar"})["documentos"] == 1
     saude.acompanha(compra, "termo_de_referencia")
     assert _nada_escrito_duas_vezes(casa, compra, "termo_de_referencia", antes, partida)
+    termo = textos(casa, compra, "termo_de_referencia")
+    assert mentira.decisoes() == 1 and "A vigência do contrato será de 18 meses" in termo and "12 meses" not in termo
     envia_e_aprova(casa, compra, "termo_de_referencia")
 
     # a requisição e a resposta do orçamento têm página própria em outra frente: aqui elas só precisam existir para a compra andar
@@ -240,6 +271,18 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     assert sorted(r.pedido["tipo"] for r in aws.rodadas[partida:]) == ["edital", "minuta_do_contrato"]
     for tipo in ("edital", "minuta_do_contrato"):
         central.acompanha(compra, tipo)
+
+    # o prazo corrigido no estudo está nos dois, e o dado corrigido aqui muda a ficha, sem mexer no que já foi aprovado: a página dele diz o que ficou diferente
+    aprovado = textos(casa, compra, "termo_de_referencia")
+    for tipo in ("edital", "minuta_do_contrato"):
+        assert re.search(r"vigência[^.]{0,60} 18 meses", textos(casa, compra, tipo)) and not re.search(r"vigência[^.]{0,60} 12 meses", textos(casa, compra, tipo)), tipo
+    assert "ficou diferente" not in saude.ve("/documento", f"processo={compra}&tipo=termo_de_referencia")
+    pagina = corrige(central, casa, compra, "edital", "30 dias corridos", "20 dias corridos")
+    assert "(prazo do pagamento)" in pagina
+    assert textos(casa, compra, "termo_de_referencia") == aprovado and "em até 30 dias corridos, contados da apresentação" in aprovado
+    for tipo in ("estudo_tecnico", "termo_de_referencia"):
+        pagina = saude.ve("/documento", f"processo={compra}&tipo={tipo}")
+        assert "Um dado ficou diferente neste documento." in pagina and "aqui está “30 dias corridos”" in pagina and "Agora vale “20 dias corridos”" in pagina and "O documento aprovado não muda sozinho." in pagina
 
     # os quatro prontos, inteiros, um de cada, com o custo de cada um gravado
     for rodada in aws.rodadas:

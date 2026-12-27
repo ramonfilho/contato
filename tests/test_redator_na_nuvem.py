@@ -40,6 +40,7 @@ def resposta(pedido):
 class ModeloDeMentira:
     def __init__(self):
         self.chave, self.sem_credito = CHAVE, set()             # as chaves de contas sem crédito
+        self.responde = lambda pedido, sistema: resposta(pedido)          # quem quer outro texto troca esta função
         self.pedidos, self.falhas, self.sempre, self.trava = [], {}, lambda: None, threading.Lock()      # falhas: o número da chamada e o que dá errado nela
         dono = self
 
@@ -77,7 +78,7 @@ class ModeloDeMentira:
                 if falha == "demora":
                     time.sleep(1.5)
                     return
-                texto = resposta(pedido)
+                texto = dono.responde(pedido, corpo["system"][0]["text"])
                 manda("content_block_start", index=0, content_block={"type": "text", "text": ""})
                 manda("content_block_delta", index=0, delta={"type": "text_delta", "text": texto[: len(texto) // 2]})
                 if falha == "corta":

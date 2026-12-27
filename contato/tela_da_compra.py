@@ -476,9 +476,6 @@ AVISOS = {"aberta": "Pedido {} aberto.", "modelo": "Modelo escolhido.", "enviou"
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
 
 
-AVISOS_DO_DOCUMENTO = {"corrigiu": "Correção gravada."}
-
-
 def numero_da_compra(entrada: dict[str, str]) -> int | None:
     n = entrada.get("processo", "")
     return int(n) if re.fullmatch(r"[1-9]\d{0,8}", n) else None

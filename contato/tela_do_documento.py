@@ -167,6 +167,28 @@ def _aviso_do_documento(compra: dict, tipo: str, documento: dict, estado: str, p
     return tc.recado("warning" if faltas else "success", f'Escrito em {tc.tempo_falado(documento["segundos"])}.', falta + segue, '<a class="br-button secondary small" href="#" data-primeira-falta>Ir para o dado que falta</a>' if faltas else "")
 
 
+def _o_que_ficou_diferente(documento: dict, estado: str) -> str:
+    """O que este documento ainda diz do jeito antigo, depois que alguém corrigiu o dado em outro. O aprovado e o enviado não mudam sozinhos, e a página só diz."""
+    linhas = []
+    for d in documento.get("diferente") or []:
+        quem = f' por {_e(d["quem"])}' if d["quem"] else ""
+        partes = [f'<a href="#parte-{n}">{n}</a>' for n in d["partes"]]
+        onde = f'na parte {partes[0]}' if len(partes) == 1 else f'nas partes {", ".join(partes[:-1])} e {partes[-1]}'
+        linhas.append(f'<b>{_e(d["nome"])}</b>: aqui está “{_e(d["aqui"])}”, {onde}. Agora vale “{_e(d["agora"])}”, '
+                      f'{"mudado" if quem else "que mudou"}{quem} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}.')
+    if not linhas:
+        return ""
+    fecho = {"aprovado": "O documento aprovado não muda sozinho.", "enviado": "O documento enviado não muda sozinho."}.get(estado, "Para trocar, use Escrever de novo nessa parte.")
+    return tc.recado("warning", f'{"Um dado ficou diferente" if len(linhas) == 1 else f"{len(linhas)} dados ficaram diferentes"} neste documento.', "<br>".join([*linhas, fecho]))
+
+
+def _aviso_da_correcao(consulta: dict[str, str]) -> str:
+    """Depois de salvar: a correção foi gravada e, quando ela tocou um dado da compra, os documentos seguintes já saem com ele."""
+    nomes = {**etapas.NOMES_DOS_DADOS, etapas.MEDIDA: etapas.NOME_DA_MEDIDA}
+    dados = [nomes[k] for k in consulta.get("dados", "").split(",") if k in nomes]
+    return "Correção gravada." + (f' Os próximos documentos já saem com o que você mudou ({", ".join(d[:1].lower() + d[1:] for d in dados)}).' if dados else "")
+
+
 def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvendo: bool) -> tuple[str, str, str]:
     """(o título do fim do documento, os botões do fim, os mesmos botões na barra). Vazio quando a pessoa não tem o que fazer aqui."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
@@ -249,7 +271,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
     nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
     s = etapas.situar(compra)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
-    aviso = visual.aviso_certo(tc.AVISOS_DO_DOCUMENTO[consulta["feito"]], tira="feito") if consulta.get("feito") in tc.AVISOS_DO_DOCUMENTO else ""
+    aviso = visual.aviso_certo(_aviso_da_correcao(consulta), tira="feito") if consulta.get("feito") == "corrigiu" else ""
     alto, fim, barra, corpo, estado = "", "", "", "", "aprovado"
     if tipo == "pedido":
         partes = _do_pedido(compra)
@@ -271,7 +293,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
             if documento["estado"] == "escrevendo":
                 alto = _andamento(documento, partes, base, cascata, compra, tipo, de, pode)
             else:
-                alto = _aviso_do_documento(compra, tipo, documento, estado, contexto["pode"])
+                alto = _aviso_do_documento(compra, tipo, documento, estado, contexto["pode"]) + _o_que_ficou_diferente(documento, estado)
                 titulo, botoes, barra = _acoes(base, cascata, compra, tipo, de, consulta.get("devolver") == "1")
                 de_novo = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button" type="submit"{"" if ligado else " disabled"} '
                            'data-ui-pergunta="Escrever tudo de novo?" data-texto="O sistema começa este documento do zero. O texto de agora, com as suas correções, fica guardado." data-sim="Escrever de novo">Escrever tudo de novo</button></form>'
@@ -340,7 +362,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             digitado, extra = campos.get("texto_da_parte", ""), {"corrigir": ordem}
             r = fonte.corrigir_parte(usuario_id, numero, tipo, int(ordem), digitado, sobre) if digitado else {"recusado": "a parte precisa de um texto"}
             if r.get("gravada"):
-                return tela._redireciona(base, f"{aqui}&feito=corrigiu#parte-{ordem}")
+                # o nome do dado viaja pela chave dele, e a medida do quadro de requisitos, que tem nome livre, vai como "medida"
+                dados = ",".join(dict.fromkeys(m["chave"] if m["chave"] in etapas.NOMES_DOS_DADOS else etapas.MEDIDA for m in r.get("mudou_na_ficha") or []))
+                return tela._redireciona(base, f"{aqui}&feito=corrigiu{'&dados=' + dados if dados else ''}#parte-{ordem}")
             erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
         elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado(tipo):
