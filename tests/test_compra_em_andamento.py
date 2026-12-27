@@ -134,7 +134,7 @@ def test_cada_perfil_so_faz_a_parte_dele(quem):
     assert certo("compra.ler", usuario_id=quem["obras"], processo_id=compra) is None
     assert "recusado" in andar(quem["obras"], compra, "estudo-tecnico", "enviou", "secretaria")
     assert "recusado" in certo("compra.anotar", usuario_id=quem["obras"], processo_id=compra, etapa="edital", campos={"responsavel": "X"})
-    assert [c["id"] for c in certo("compra.listar", usuario_id=quem["obras"])] == []
+    assert certo("compra.listar", usuario_id=quem["obras"])["compras"] == []
 
 
 def test_o_setor_de_compras_faz_as_duas_partes_na_compra_que_ele_abriu(quem):
@@ -282,10 +282,11 @@ def test_o_responsavel_o_prazo_e_o_numero_do_sei_ficam_guardados(quem):
 
 def test_a_lista_diz_de_quem_e_a_vez(quem):
     da_saude, das_obras = abrir(quem["saude"]), abrir(quem["central"], "obras")
-    minhas = lambda quem_: {c["id"]: c["minha"] for c in certo("compra.listar", usuario_id=quem_)}  # noqa: E731
+    minhas = lambda quem_: {c["id"]: c["grupo"] == "minhas" for c in certo("compra.listar", usuario_id=quem_)["compras"]}  # noqa: E731
     assert minhas(quem["saude"]) == {da_saude: True}
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
+    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {"compras": None, "pagina": 1, "por": 20, "total": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
     andar(quem["saude"], da_saude, "estudo-tecnico", "enviou", "secretaria")

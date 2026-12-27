@@ -1,0 +1,97 @@
+/* As páginas de uma compra (contato/tela_da_compra.py, tela_do_documento.py e tela_dos_precos.py). Sem este arquivo tudo continua funcionando pelos endereços: ele abre no
+   lugar o que o servidor abriria noutra página, mostra a escrita acontecendo e guarda a altura da página de onde a pessoa veio. */
+(function () {
+  'use strict';
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+  // ---- abrir e fechar no lugar: corrigir uma parte, devolver com o motivo, preencher o responsável e o prazo
+  function mostra(id, abre) {
+    var forma = document.getElementById(id), parte = forma && forma.closest('.parte');
+    if (!forma) return false;
+    forma.hidden = !abre;
+    if (parte) $('.miolo', parte).hidden = abre;
+    todos('[data-abre="' + id + '"]').forEach(function (b) { b.setAttribute('aria-expanded', String(abre)); });
+    if (abre) {
+      var campo = $('textarea, input:not([type=hidden])', forma);
+      forma.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (campo) campo.focus({ preventScroll: true });
+    }
+    return true;
+  }
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var abre = e.target.closest('[data-abre]'), fecha = e.target.closest('[data-fecha]');
+    if (abre) {
+      var alvo = document.getElementById(abre.getAttribute('data-abre'));
+      if (alvo && mostra(alvo.id, alvo.hidden || !!abre.closest('.barra-da-leitura'))) e.preventDefault();
+    } else if (fecha) {
+      var forma = document.getElementById(fecha.getAttribute('data-fecha'));
+      forma.reset();
+      mostra(forma.id, false);
+      var quem = $('[data-abre="' + forma.id + '"]');
+      if (quem) quem.focus();
+    } else if (e.target.closest('[data-primeira-falta]')) {
+      e.preventDefault();
+      var falta = $('.falta-dado');
+      if (falta) { falta.scrollIntoView({ block: 'center', behavior: 'smooth' }); falta.tabIndex = -1; falta.focus({ preventScroll: true }); }
+    }
+  });
+
+  // ---- voltar: a página de onde a pessoa veio abre na mesma altura. O pacote de interface guarda um lugar por endereço, e só vale o da mesma compra e do mesmo documento
+  todos('a[data-de-volta]').forEach(function (a) {
+    var lugar;
+    try { lugar = (JSON.parse(sessionStorage.getItem('ui:lugares')) || {})[a.pathname]; } catch (erro) { return; }
+    if (!lugar || !lugar.url) return;
+    var pedido = new URL(a.href).searchParams, guardado = new URL(lugar.url).searchParams, serve = true;
+    pedido.forEach(function (valor, nome) { if (guardado.get(nome) !== valor) serve = false; });
+    if (serve) a.setAttribute('data-ui-voltar', '');
+  });
+
+  // ---- a barra que acompanha a leitura some quando os mesmos botões aparecem no fim do documento
+  var barra = $('[data-barra]'), fim = $('#fim');
+  if (barra && fim && 'IntersectionObserver' in window) {
+    new IntersectionObserver(function (vistos) { barra.classList.toggle('no-fim', vistos[0].isIntersecting); }, { rootMargin: '0px 0px -40px 0px' }).observe(fim);
+  }
+
+  // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
+  var painel = $('[data-escrita]');
+  if (!painel) return;
+  var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
+  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), falhas = 0;
+  function anda() {
+    var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
+    relogio.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  setInterval(anda, 1000);
+  function poe(parte) {
+    var velha = document.getElementById('parte-' + parte.ordem);
+    if (!velha) return false;
+    var molde = document.createElement('template');
+    molde.innerHTML = parte.html;
+    velha.replaceWith(molde.content);
+    var item = $('.indice a[href="#parte-' + parte.ordem + '"]');
+    if (item) item.parentNode.className = $('#parte-' + parte.ordem).className.replace('parte ', '');
+    return true;
+  }
+  function pergunta() {
+    fetch(painel.getAttribute('data-escrita') + '&depois_de=' + ultima, { credentials: 'same-origin', headers: { accept: 'application/json' } }).then(function (r) {
+      if (!r.ok || r.redirected) throw new Error(r.status);
+      return r.json();
+    }).then(function (d) {
+      falhas = 0;
+      desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
+      ultima = Math.max(ultima, d.ultima);
+      conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
+      progresso.max = Math.max(1, d.todas);
+      progresso.value = d.prontas;
+      // a lista das partes acabou de chegar, ou a escrita terminou: a página abre de novo, inteira, com os botões da hora
+      if (d.terminou || !d.partes.every(poe)) return location.reload();
+      setTimeout(pergunta, 2000);
+    }).catch(function () {
+      falhas += 1;                                    // sem internet, ou o sistema voltando: a escrita segue no servidor, e a página só pergunta mais devagar
+      setTimeout(pergunta, Math.min(15000, 2000 * falhas));
+    });
+  }
+  setTimeout(pergunta, 1000);
+})();
