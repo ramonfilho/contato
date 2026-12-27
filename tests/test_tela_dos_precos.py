@@ -7,6 +7,8 @@ import html
 import io
 import json
 import re
+import shutil
+import subprocess
 import threading
 import zipfile
 from decimal import Decimal
@@ -735,3 +737,28 @@ def test_o_arquivo_baixado_guarda_o_acento_do_nome(compra, dela):
     aviso_e_volta(dela.responde(compra, ("Proposta da Ortopedia São João.pdf", b"%PDF-1.4 x"), item=n, empresa="Ortopedia", valor="10,00", dia=HOJE_BR))
     baixa = html.unescape(re.search(r'href="([^"]*anexo=\d+)"', dela.abre(compra, item=n))[1])
     assert dela.pede("GET", baixa.removeprefix(BASE))["headers"]["content-disposition"].startswith("attachment; filename*=UTF-8''Proposta%20da%20Ortopedia%20S%C3%A3o%20Jo%C3%A3o.pdf")
+
+ESPERA = """
+const fs = require('fs'), vm = require('vm'), respostas = JSON.parse(process.argv[2]), nada = () => {};
+let chamadas = 0, abriu = 0, esperou = 0;
+const frase = { getAttribute: () => '{n}' }, procura = { getAttribute: (a) => a, querySelector: () => frase };
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
+  document: { querySelector: (s) => s === '[data-procura-os-precos]' ? procura : null, querySelectorAll: () => [], getElementById: () => null, addEventListener: nada },
+  window: { addEventListener: nada }, location: { hash: '', replace: () => { abriu += 1; } },
+  setTimeout: (faz, ms) => { esperou += ms || 0; setImmediate(faz); },
+  fetch: () => { const r = respostas[chamadas]; chamadas += 1; return Promise.resolve({ ok: r !== 'cai', redirected: false, json: () => Promise.resolve(r) }); },
+});
+setTimeout(() => console.log(JSON.stringify([chamadas, abriu, esperou])), 150);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sem o node para rodar o compra.js")
+@pytest.mark.parametrize(("respostas", "certo_"), [
+    (["cai", "cai", {"prontos": 2, "faltam": 0}], [3, 1, 6000]),                          # duas quedas, e a terceira chamada sai sozinha
+    (["cai", "cai", "cai"], [3, 1, 6000]),                                                 # na terceira queda a página abre com a pesquisa do próprio banco
+    ([{"prontos": 1, "faltam": 1}, {"prontos": 1, "faltam": 0}], [2, 1, 0]),                # enquanto anda, uma chamada atrás da outra
+    ([{"prontos": 0, "faltam": 2}, {"prontos": 0, "faltam": 2}], [2, 1, 1000]),             # o modelo fora do ar: a espera antiga, de 3 segundos, passava do limite de uma consulta
+])
+def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_abre_a_pagina(respostas, certo_):
+    r = subprocess.run(["node", "-e", ESPERA, str(RAIZ / "contato/tela_estatica/compra.js"), json.dumps(respostas)], capture_output=True, text=True, timeout=20, check=False)
+    assert r.stdout and json.loads(r.stdout) == certo_, r.stderr[-600:]
