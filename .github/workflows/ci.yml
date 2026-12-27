@@ -69,14 +69,15 @@ jobs:
       - run: ruff check --select E9,F63,F7,F82 contato tests
 
   test:
-    name: suíte no Python ${{ matrix.python }}
+    name: suíte no Python ${{ matrix.python }}, pedaço ${{ matrix.pedaco }} de 4
     runs-on: ubuntu-latest
-    timeout-minutes: 30  # a rodada boa leva de 7 a 15. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
+    timeout-minutes: 20  # o pedaço bom leva perto de 5. Em 25/12/2026 um teste parado segurou a fila por 35 minutos, porque não havia limite
     strategy:
       fail-fast: false  # a falha numa versão não esconde o resultado da outra
       matrix:
         # a do Mac e a da nuvem (tests/test_python_da_nuvem.py). O rascunho roda só a da nuvem
         python: ${{ fromJSON(github.event.pull_request.draft && '["3.13"]' || '["3.11", "3.13"]') }}
+        pedaco: [1, 2, 3, 4]  # a divisão e a conferência da soma moram em scripts/pedacos_da_suite.py
     # O Postgres de teste (fase 1 do porte, 05/11/2026): o mesmo papel do scripts/postgres_teste.sh no Mac, sem
     # senha (trust) porque o container morre com o job. tests/conftest.py lê a URL em CONTATO_TESTE_BANCO_URL.
     services:
@@ -117,21 +118,24 @@ jobs:
       # primeira (--cov-append) e confere o piso na soma. Desde 19/12/2026 (PR 202) os trabalhadores pegam os arquivos na
       # ordem da coleta (--no-loadscope-reorder), e o tests/conftest.py põe os arquivos mais lentos no começo. O
       # --durations=15 deixa no log os testes mais demorados, para a próxima medição.
-      - name: pytest (em paralelo, com cobertura, piso 60%)
+      # Desde 27/12/2026 a suíte vai em 4 pedaços, cada um numa máquina. A cobertura mínima de 60% é conferida no trabalho final,
+      # na soma dos pedaços de cada versão, junto com a conta que mostra que nenhum teste ficou de fora.
+      - name: pytest (em paralelo, com cobertura)
         shell: bash
         run: |
-          python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= --durations=15 | tee pytest.out
-          python -m pytest -m em_serie --cov=contato --cov-append --cov-report=term --cov-report=xml --cov-fail-under=60 | tee -a pytest.out
-      - name: cobertura no resumo do job
-        if: always()
-        run: |
-          { echo '## Cobertura'; echo; echo '```'; grep -E '^(TOTAL|Name)' pytest.out || true; grep -E '^contato/' pytest.out | sort -k4 -n || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python -m pytest -n auto --dist loadfile --no-loadscope-reorder -m "not em_serie" --cov=contato --cov-report= -p scripts.pedacos_da_suite --pedaco-da-suite ${{ matrix.pedaco }}/4 --durations=15
+          if [ "${{ matrix.pedaco }}" = 1 ]; then
+            python -m pytest -m em_serie --cov=contato --cov-append --cov-report=
+          fi
+          mkdir pedaco
+          mv .coverage "pedaco/cobertura-${{ matrix.python }}-${{ matrix.pedaco }}"
+          mv pedaco_da_suite.json "pedaco/suite-${{ matrix.python }}-${{ matrix.pedaco }}.json"
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
-          name: coverage-xml-${{ matrix.python }}
-          path: coverage.xml
-          retention-days: 14
+          name: pedaco-${{ matrix.python }}-${{ matrix.pedaco }}
+          path: pedaco
+          overwrite: true  # a rodada refeita grava por cima
+          retention-days: 3
 
   # A suíte de cima não tem navegador e pula estes testes. Aqui eles rodam de verdade no pedido, e a falha deles
   # barra a junção pelo trabalho final.
@@ -220,3 +224,38 @@ jobs:
           if [ "$RASCUNHO" = true ]; then [[ "$SUITE" =~ ^(success|cancelled)$ && "$NAVEGADOR" =~ ^(success|cancelled)$ ]]; exit; fi
           test "$SUITE" = success
           if [ "$EVENTO" = pull_request ]; then test "$NAVEGADOR" = success; fi
+      # Só roda com a suíte verde. A rodada de rascunho cortada não tem o que somar
+      - uses: actions/checkout@v7
+        if: needs.test.result == 'success'
+      - uses: actions/setup-python@v7
+        if: needs.test.result == 'success'
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v7
+        if: needs.test.result == 'success'
+        with:
+          pattern: pedaco-*
+          path: pedacos
+          merge-multiple: true
+      - name: a soma dos pedaços é a suíte inteira, e a cobertura passa de 60% em cada versão
+        if: needs.test.result == 'success'
+        shell: bash
+        env:
+          VERSOES: ${{ github.event.pull_request.draft && '3.13' || '3.11 3.13' }}
+        run: |
+          pip install -q "$(grep '^coverage==' requirements.txt)"
+          python scripts/pedacos_da_suite.py pedacos $VERSOES
+          for v in $VERSOES; do
+            coverage combine -q --data-file=".coverage.$v" pedacos/cobertura-$v-*
+            coverage xml -q --data-file=".coverage.$v" -o "coverage-$v.xml"
+            abaixo=; coverage report --data-file=".coverage.$v" --sort=cover --fail-under=60 > cobertura.txt || abaixo=1
+            { echo "## Cobertura no Python $v"; echo; echo '```'; cat cobertura.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "Python $v: $(grep '^TOTAL' cobertura.txt)"; [ -z "$abaixo" ]
+          done
+      - uses: actions/upload-artifact@v7
+        if: needs.test.result == 'success'
+        with:
+          name: coverage-xml
+          path: coverage-*.xml
+          overwrite: true
+          retention-days: 14
