@@ -22,6 +22,7 @@ from contato import etapas_da_compra as etapas
 from contato import nuvem
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.nome_da_compra import titulo_limpo
 from contato.porta_do_cpf import para_o_log
 from contato.tela_visual import _e, icone
 
@@ -240,9 +241,9 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
 def _do_pedido(compra: dict) -> list[dict[str, Any]]:
     """O documento do pedido sai do que já está gravado. Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto."""
     p, m = compra["processo"], compra["modelo"]
-    linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
+    linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{titulo_limpo(i["descricao"])} (item {i["codigo"]})' if i["codigo"] else "Sem item no Catálogo Federal"]
               for i in compra["itens"]]
-    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
+    modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{titulo_limpo(m["objeto"])}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
     return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f'{p["secretaria"]}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
             {**comum, "ordem": 2, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
