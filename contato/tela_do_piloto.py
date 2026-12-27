@@ -1009,7 +1009,7 @@ def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
     try:
         escolhidos = escolha_do_item.escolher(texto, buscar, juiz.chave_do_parametro(parametro))["itens"]
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
-        print(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__}))      # nunca o texto do pedido
+        print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     opcoes = {f"{o['tipo']}:{o['codigo']}": o for o in [*escolhidos, *(i for i in lidos if i["da_busca"])]}
     return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": list(opcoes.values()), "escolhido": next(iter(opcoes))}}
