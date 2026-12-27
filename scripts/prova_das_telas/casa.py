@@ -90,6 +90,10 @@ class Casa:
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)
+        molde.execute("ALTER SCHEMA public OWNER TO CURRENT_USER")
+        from tests.usuario_do_ar import UsuarioDoAr
+        self.ar = UsuarioDoAr(lambda _esquema: self._url())
+        compras_banco._executar = self.ar.nas_operacoes(compras_banco._executar)
         molde.close()
         self.con = None
         self.volta_ao_comeco(sempre=True)
@@ -125,8 +129,10 @@ class Casa:
             self._administra(f"CREATE DATABASE {self.banco} TEMPLATE {self.banco}_molde")
             self.con, self.gravou = db.abrir(self._url()), False
             self.fonte = tela.fonte_direta(self.con)
+            self.ar.prontos.clear()
 
     def fecha(self) -> None:
+        print('operações com o usuário do ar:', sum(self.ar.chamadas.values()), dict(sorted(self.ar.chamadas.items())), flush=True)
         self.porta.shutdown()
         self.con.close()
         for fim in ("", "_molde"):

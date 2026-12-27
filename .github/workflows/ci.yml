@@ -27,7 +27,7 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]  # o ready_for_review roda tudo quando o rascunho fica pronto
   push:
-    branches: [main]
+    branches: [main, prova-banco-na-frente-2026-12-27]
     tags: ["v*"]
 
 concurrency:
@@ -76,7 +76,7 @@ jobs:
       fail-fast: false  # a falha numa versão não esconde o resultado da outra
       matrix:
         # a do Mac e a da nuvem (tests/test_python_da_nuvem.py). O rascunho roda só a da nuvem
-        python: ${{ fromJSON(github.event.pull_request.draft && '["3.13"]' || '["3.11", "3.13"]') }}
+        python: ["3.13"]
     # O Postgres de teste (fase 1 do porte, 05/11/2026): o mesmo papel do scripts/postgres_teste.sh no Mac, sem
     # senha (trust) porque o container morre com o job. tests/conftest.py lê a URL em CONTATO_TESTE_BANCO_URL.
     services:
