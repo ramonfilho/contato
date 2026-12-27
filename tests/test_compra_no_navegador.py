@@ -12,6 +12,7 @@ import os
 import re
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -79,7 +80,8 @@ class Pessoa:
         self.defeitos.extend(f"{self.quem}, {self.largura}, {onde}: {c}" for c in cortes)
         for href in self.pg.eval_on_selector_all("#conteudo a[href]", "l => l.map(a => a.href)"):
             caminho = href.split("#")[0]
-            if caminho in self.vistos or caminho == self.pg.url.split("#")[0]:
+            # o teste não sai para a internet: o portal nacional não atende a máquina do GitHub, e o link para ele esperava 30 segundos até cair
+            if caminho in self.vistos or caminho == self.pg.url.split("#")[0] or urlsplit(caminho).netloc != urlsplit(self.pg.url).netloc:
                 continue
             self.vistos.add(caminho)
             r = self.ctx.request.get(caminho, max_redirects=0)
