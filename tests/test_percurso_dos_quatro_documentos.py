@@ -151,7 +151,6 @@ def casa(quem, monkeypatch):  # noqa: F811
                               # os tempos da nuvem, encurtados: a vez de quem morreu vence em 90 s, e a página chama de novo depois de 120 s sem notícia
                               (na_nuvem, "VALIDADE_DA_VEZ_S", 3), (na_nuvem, "RENOVA_A_CADA_S", 0.5), (na_nuvem, "ESPIA_A_CADA_S", 1.1), (documentos_do_processo, "PARADO_DEPOIS_DE_S", 4)):
         monkeypatch.setattr(alvo, nome, valor)
-    monkeypatch.setattr(na_nuvem.redator.time, "sleep", time.sleep)
     for nome, valor in {documento.VARIAVEL_DO_REDATOR: REDATOR, na_nuvem.LIGADO: "1", na_nuvem.FUNCAO_BANCO: BANCO, na_nuvem.PARAMETRO_DA_CHAVE: COFRE, na_nuvem.TOPICO_DO_ALERTA: "topico",
                         gasto.VARIAVEL_DO_GRUPO: "/aws/lambda/redator", "AWS_LAMBDA_FUNCTION_NAME": REDATOR}.items():
         monkeypatch.setenv(nome, valor)
