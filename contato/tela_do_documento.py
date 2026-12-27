@@ -283,7 +283,8 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
         segue = "o pedido e as exigências da lei, porque esta compra segue sem modelo" if m and m["origem"] == "sem_modelo" else "o pedido e a compra escolhida como modelo"
         return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.'
                 f'{"" if ligado else " " + SEM_REDATOR}</p></div><form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="escrever", tipo=tipo)}'
-                f'<button class="br-button primary" type="submit"{"" if ligado else " disabled"}>Escrever {oque}</button></form></section>')
+                f'<button class="br-button primary" type="submit"{"" if ligado else " disabled"}>Escrever {oque}</button></form></section>'
+                f'<div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
     espera = (f'Ele começa depois {DEPOIS_DE[etapa]}.' if etapas.ORDEM[s["etapa"]] < etapas.ORDEM[etapa]
               else f'Quem manda escrever é {"o setor de compras" if etapas.quem_escreve(tipo) == etapas.COMPRAS else "a secretaria"}.')
     return f'<section class="vazio">{icone("clock", "ic grande")}<h2>Este documento ainda não começou.</h2><p>{espera}</p>{tc.botao_de_voltar(base, compra, de)}</section>'
