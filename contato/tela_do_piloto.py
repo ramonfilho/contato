@@ -1026,14 +1026,14 @@ def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
     inicio = time.perf_counter()
     try:
         if fonte.item_guardado(texto):
-            print(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0}))
+            print(para_o_log(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0})))
             return None
         escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), juiz.chave_do_parametro(parametro),
                                            prazo_s=escolha_do_item.PRAZO_S - (time.perf_counter() - inicio))
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
-    print(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)}))
+    print(para_o_log(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)})))
     fonte.guardar_item(item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]
     return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},

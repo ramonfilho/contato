@@ -127,3 +127,20 @@ def test_o_programa_que_pensa_antes_pensa_cada_texto_uma_vez_continua_de_onde_pa
     assert "Papel" not in saida.read_text() and json.loads(saida.read_text())["duvida"] is False
     assert pensa_os_itens.carregar(saida, lambda op, args: compras_banco.executar(con, op, args)) == 1
     assert [i["codigo"] for i in guardado.ler(con, ["papel a4"])["papel a4"]["itens"]][:2] == [1001, 1002]
+
+
+def test_o_usuario_do_ar_guarda_le_e_lista_sem_poder_apagar(con):  # noqa: F811
+    from contato.lambdas import compras_migracao
+    papel = "teste_item_guardado"
+    compras_migracao.conceder(con, "senha-de-teste", papel)
+    con.execute(f'SET ROLE "{papel}"')
+    try:
+        executar = lambda op, **args: compras_banco.executar(con, op, args)
+        for escolha in (_da_hora(PAPEL, por="direto"), _da_hora(CANETA), _de_antes(TOALHA, PAPEL)):
+            assert executar("item_ja_escolhido.guardar", respostas=guardado.resposta("resma", escolha)) == {"guardadas": 1}
+        assert executar("item_ja_escolhido.por_pensar", quantos=5) == {"textos": []} and executar("pedido.guardado", texto="Resmas") == {"guardado": True}
+        assert executar("pedido.encaixar", textos=["RESMA"])["encaixes"][0]["item"]["codigo"] == 1002
+    finally:
+        con.execute("RESET ROLE")
+        con.execute(f'DROP OWNED BY "{papel}"')
+        con.execute(f'DROP ROLE "{papel}"')

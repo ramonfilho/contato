@@ -114,7 +114,7 @@ def test_os_candidatos_do_modelo_saem_so_para_leitura_e_com_o_mesmo_limite_de_te
     monkeypatch.setattr(encaixe_no_catalogo, "para_o_modelo", lambda c, t, n: vistos.append(
         (c.execute("SHOW statement_timeout").fetchone()[0], c.execute("SHOW transaction_read_only").fetchone()[0], t, n)) or [])
     assert compras_banco.executar(con, "pedido.candidatos", {"texto": " papel ", "nomes": ["papel sulfite "]}) == {"itens": []}
-    assert vistos == [("7500ms", "on", "papel", ["papel sulfite"])]
+    assert vistos == [("7500ms", "on", "papel", []), ("7500ms", "on", "papel", ["papel sulfite"])]      # sem os nomes, e depois com eles
 
 
 @pytest.mark.parametrize("argumentos", [{"texto": "papel"}, {"texto": "", "nomes": []}, {"texto": "papel", "nomes": ["x" * 81]}, {"texto": "papel", "nomes": ["a"] * 9},
