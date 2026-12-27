@@ -41,7 +41,7 @@ PEDIDO = """Monte a ficha técnica desta compra, que as partes do estudo e do te
 
 Os requisitos, de 6 a 14, são o que a empresa precisa saber para cotar e o fiscal para recusar:
 - Toda medida é um número com unidade, uma norma com o número dela ou uma prova com o resultado que aprova. Palavra vaga não é medida (com folga, recente, reduzido, adequado, de qualidade).
-- Número só entra quando está nos fatos, na compra anterior ou no que Contagem mais usa. As exigências técnicas da compra anterior passam para cá com os números dela: validade, garantia, norma, teste, embalagem, composição. Item que protege a vida nunca sai com exigência menor que a dela. Quando o item é parecido e o uso é outro, só passa o número que também serve a este uso.
+- Número só entra quando está nos fatos, na compra anterior ou no que Contagem mais usa. As exigências técnicas da compra anterior passam para cá com os números dela: validade, garantia, norma, teste, embalagem, composição. Item que protege a vida nunca sai com exigência menor que a dela. Quando o item é parecido e o uso é outro, o número dela entra do mesmo jeito, e o requisito leva também "outro_uso": true, para a pessoa ver de onde ele veio.
 - Quando nenhum deles traz o número, não escreva o que você sabe de memória, nem abra campo: a medida é a prova, dita de um jeito que duas pessoas chegam ao mesmo resultado. Assim: "o peso que a ficha técnica do fabricante declara, conferido na balança"; "laudo de laboratório independente que mostre menos esforço na lombar com o equipamento do que sem ele"; "registro em vigor no órgão que regula o produto, com o número impresso na embalagem".
 - "confere" diz como se mede aquilo: laudo, certificado, rótulo, pesagem, ensaio.
 - O teste da amostra diz o que a pessoa faz com ela e o que se vê quando ela passa. Só peça amostra quando o papel não basta para saber se o item serve.
@@ -55,13 +55,16 @@ def do_pedido(compra: Mapping[str, Any]) -> dict[str, Any]:
     """A entrega, o plano, a dotação e os tamanhos: do Novo pedido (compra["pedido"], com o texto pronto, a origem e o confirmado) ou dos campos antigos da compra."""
     novo, entrega = compra.get("pedido") or {}, dict(compra.get("entrega") or {})
     e = novo.get("entrega") or {}
-    entrega["endereco"] = e.get("endereco") or entrega.get("endereco")
-    if e.get("prazo_dias"):
+    # o endereço que a pessoa ainda não confirmou é o da última compra da secretaria, e pode ser de outro lugar: com o lugar já dito no pedido, ele não entra
+    if e.get("endereco") and (e.get("confirmado") or not entrega.get("local")):
+        entrega["endereco"] = e["endereco"]
+    entrega.setdefault("endereco", None)
+    if e.get("prazo_dias") and (e.get("confirmado") or not entrega.get("prazo")):
         entrega["prazo"] = f"{e['prazo_dias']} dias {'úteis' if e.get('prazo_uteis') else 'corridos'}, contados da ordem de fornecimento"
     if e.get("partes"):
         entrega["entregas"] = "entrega única" if int(e["partes"]) == 1 else f"{e['partes']} partes" + (f", uma a cada {e['cada_dias']} dias" if e.get("cada_dias") else "")
     sugeridos = [(n, x["texto"], x.get("origem") or "sugestão do sistema") for n, x in
-                 (("local e o prazo da entrega", e), ("linha do plano anual", novo.get("linha_do_plano") or {}), ("dotação orçamentária", novo.get("dotacao") or {}),
+                 (("endereço e prazo da entrega", e if entrega["endereco"] and entrega["endereco"] == e.get("endereco") else {}), ("linha do plano anual", novo.get("linha_do_plano") or {}), ("dotação orçamentária", novo.get("dotacao") or {}),
                   *((f"{v.get('nome') or 'tamanho'} de cada peça", v) for v in novo.get("variacoes") or [])) if x.get("texto") and not x.get("confirmado")]
     return {"entrega": entrega, "plano": (novo.get("linha_do_plano") or {}).get("texto") or compra.get("linha_do_plano"),
             "dotacao": (novo.get("dotacao") or {}).get("texto") or compra.get("dotacao"), "variacoes": [v["texto"] for v in novo.get("variacoes") or [] if v.get("texto")], "sugeridos": sugeridos}
@@ -72,7 +75,9 @@ def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], nature
     p, saem = do_pedido(compra), {}
     onde, entrega = simples(str(p["entrega"].get("local") or "")), p["entrega"]
     if tipo == "estudo_tecnico":
-        saem["quantidades"] = "a conta das quantidades"
+        ditos = _sabidos(f"{entrega.get('motivo') or ''} {compra.get('titulo') or ''}")
+        if not all(_sabidos(str(i["quantidade"]).partition(".")[0]) <= ditos for i in compra["itens"]) and not p["variacoes"]:       # 60 coletes para 60 guardas: a conta já está no pedido
+            saem["quantidades"] = "a conta das quantidades"
         if not p["plano"]:
             saem["alinhamento_ao_plano_anual"] = "a linha do plano de contratações anual ou, se a compra não está nele, a aprovação do secretário de Planejamento"
     else:
@@ -195,6 +200,8 @@ def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[
         if de is None:
             sem_fonte.append(dita)
             dita, de = f"comprovada por {confere[:1].lower() + confere[1:]}" if confere else "", DO_ESTUDO
+        elif r.get("outro_uso") and de not in (PEDIDO_DELA, DO_ESTUDO):
+            de += ", feita para outro uso"
         return {"exigencia": str(r["exigencia"]).rstrip("."), "medida": dita, "confere": confere, "origem": de} if dita else None
     lida["requisitos"] = [x for r in lida["requisitos"] if isinstance(r, dict) and r.get("exigencia") and not _sabidos(str(r["exigencia"])) - sabidos and (x := requisito(r))][:14]
     g = requisito({"exigencia": "garantia", "medida": (lida.get("garantia") or {}).get("medida") if isinstance(lida.get("garantia"), dict) else "", "confere": "o termo de garantia do fabricante"})

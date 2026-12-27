@@ -541,7 +541,7 @@ class Redacao:
                 parte.avisos.append({"trecho": f.texto[:300], "porque": "O sistema tirou: a frase trazia dado que ninguém informou."})
         leitura.trocar([parte], saem, numeradas)
         parte.texto, trocados = conferencia.limpar(parte.texto, self.fatos, self.so_dela)
-        for q in parte.quadros:
+        for q in (q for q in parte.quadros if not q["titulo"].startswith(leitura.DO_PROGRAMA)):
             for l in q["linhas"]:
                 for n, c in enumerate(l):
                     l[n], mais = conferencia.limpar(c, self.fatos, self.so_dela)
