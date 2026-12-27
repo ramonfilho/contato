@@ -89,7 +89,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from contato import acesso_do_piloto, db, vetor_de_sentido
+from contato import acesso_do_piloto, db, palavra_inteira, vetor_de_sentido
 from contato.compras_na_memoria import ESFERA_DE_CONTAGEM as ESFERA_DE_CONTAGEM, ComprasNaMemoria, palavra_que_conta as _palavra_que_conta
 from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
@@ -125,6 +125,10 @@ CANDIDATAS_DO_JUIZ = 10
 PELAS_PALAVRAS_DO_JUIZ = 3
 CORTE_DO_OBJETO_DO_JUIZ = 400
 NENHUMA = "nenhuma"
+# O pedido curto (27/12/2026): quem digita "poste" quer a compra que diz poste. O sentido sozinho punha os Correios na frente, porque para ele "poste" e "postal" são perto, e o
+# radical do Postgres junta "poste" e "posto". Até PEDIDO_CURTO palavras, as compras que têm a palavra inteira vêm antes, e as do sentido completam a lista.
+PEDIDO_CURTO = 4
+PELA_PALAVRA_INTEIRA = 10
 MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
 LIMITE_MAXIMO_DE_TRECHOS = 40
@@ -537,7 +541,14 @@ def _pela_nota(c: dict[str, Any]) -> tuple:
     return c["nota"] is None, -(c["nota"] or 0.0), -c["semelhanca"], c["chave_compra"]
 
 
-def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None) -> list[dict[str, Any]]:
+def _com_a_palavra(objeto: str | None, distintas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """As compras que têm a palavra do pedido curto, na ordem de contato/palavra_inteira.py, e entre iguais a do sentido. No pedido comprido, nenhuma."""
+    if not objeto or not 1 <= len(palavra_inteira.que_contam(objeto)) <= PEDIDO_CURTO:
+        return []
+    return palavra_inteira.em_ordem(objeto, sorted(distintas, key=_pela_nota), lambda c: sem_preambulo(c["objeto"] or ""))[:PELA_PALAVRA_INTEIRA]
+
+
+def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None, objeto: str | None = None) -> list[dict[str, Any]]:
     """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. São `quantas`,
     ou CANDIDATAS_DO_JUIZ. As linhas da mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em
     `linhas_da_mesma_compra`. A nota de sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira."""
@@ -550,7 +561,11 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
             if compra[campo] is not None and (primeira[campo] is None or compra[campo] > primeira[campo]):
                 primeira[campo] = compra[campo]
     distintas = _juntar_republicacoes(list(juntas.values()))          # na ordem das palavras, que é a de entrada no dict
-    if com_vetor:
+    na_frente = _com_a_palavra(objeto, distintas)[:quantas]
+    if na_frente:
+        ja_entraram = {c["chave_compra"] for c in na_frente}
+        escolhidas = na_frente + [c for c in (sorted(distintas, key=_pela_nota) if com_vetor else distintas) if c["chave_compra"] not in ja_entraram][:quantas - len(na_frente)]
+    elif com_vetor:
         pelas_palavras = distintas[:min(PELAS_PALAVRAS_DO_JUIZ, quantas)]
         ja_entraram = {c["chave_compra"] for c in pelas_palavras}
         pelo_sentido = [c for c in sorted(distintas, key=_pela_nota) if c["chave_compra"] not in ja_entraram]
@@ -622,7 +637,7 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
             compra["semelhanca"] = preparo["palavras"].get(compra["chave_compra"], 0.0)
     de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
     _dar_sentido(de_contagem, vetor)
-    return _candidatas_do_juiz(de_contagem, vetor is not None, quantas)
+    return _candidatas_do_juiz(de_contagem, vetor is not None, quantas, objeto)
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,

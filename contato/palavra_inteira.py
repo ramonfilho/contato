@@ -132,6 +132,14 @@ def parecida(digitada: str, outra: str) -> bool:
     return b.startswith(a) or any(_letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
 
 
+def _as_parecidas(digitada: str, vocabulario: Iterable[str]) -> dict[str, int]:
+    """As palavras a uma ou duas letras da digitada. A que só começa com ela vale quando nenhuma está tão perto: "post" é "poste", e não "postais"."""
+    todas = [v for v in vocabulario if parecida(digitada, v)]
+    a = sem_acento(digitada)
+    perto = [v for v in todas if any(_letras_trocadas(a, y, 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1) <= (2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1) for y in singulares(sem_acento(v)))]
+    return dict.fromkeys(perto or todas, 1)
+
+
 def _juntas(digitadas: list[str], do_texto: list[str]) -> bool:
     """As palavras digitadas aparecem no texto uma ao lado da outra e na mesma ordem, sem contar as pequenas."""
     n = len(digitadas)
@@ -185,7 +193,7 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
     vocabulario = {p for t in textos for p in t}
     em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
     # para cada palavra digitada, as do texto que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem as linhas nem o outro lugar têm a inteira
-    valem = [inteiras or ({} if p in em_outro_lugar else {v: 1 for v in vocabulario if parecida(p, v)}) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, vocabulario))]
+    valem = [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, vocabulario)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, vocabulario))]
     tem = _o_que_tem(textos, valem)
     quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
     pesos = [math.log(1 + (len(todas) + 1) / q) * (PESO_DA_PRIMEIRA if i == 0 else 1) if q else 0.0 for i, q in enumerate(quantas)]
