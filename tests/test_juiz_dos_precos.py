@@ -32,7 +32,7 @@ def do_item(tipo, depende="nada", nomes="papel a4"):
 
 def test_a_conta_da_outra_unidade_e_do_programa_e_os_tamanhos_precisam_estar_escritos():
     compras = [compra(1, "PAPEL A4 PACOTE COM 500 FOLHAS", "PC"), compra(2, "PAPEL A4 CAIXA COM 5.000 FOLHAS"), compra(3, "PAPEL A4", "RESMA"), compra(4, "PAPEL A3"), compra(5, "PAPEL A4")]
-    resposta = ("1: OUTRA UNIDADE item 5.000 folhas, compra 500 folhas\n2: MESMO\n3: OUTRA UNIDADE item 5000 folhas, compra 400 folhas\n4: OUTRO tamanho A3, o item é A4")
+    resposta = ("ITEM: papel A4\n1: item 5.000 folhas, compra 500 folhas = OUTRA UNIDADE\n2: nada = MESMO\n3: item 5000 folhas, compra 400 folhas = OUTRA UNIDADE\n4: tamanho A3, o item é A4 = OUTRO")
     um, dois, tres, quatro, cinco = precos.ler_resposta(resposta, CAIXA, compras)
     assert (um["veredito"], um["cabem"]) == ("outra_unidade", 0.1) and um["porque"] == "uma unidade do item tem 5.000 folhas, e uma da compra tem 500 folhas"
     assert (dois["veredito"], dois["cabem"]) == ("mesmo", None)
@@ -40,7 +40,7 @@ def test_a_conta_da_outra_unidade_e_do_programa_e_os_tamanhos_precisam_estar_esc
     assert tres["veredito"] == "outro" and "não diz quanto vem" in tres["porque"]
     assert (quatro["veredito"], quatro["porque"]) == ("outro", "tamanho A3, o item é A4")
     # a compra que o modelo pulou não entra por descuido
-    assert cinco["veredito"] == "outro"
+    assert cinco is None        # a compra que o modelo pulou, e que `conferir` pergunta de novo
 
 
 @pytest.mark.parametrize(("dito", "item", "da_compra", "cabem"), [
@@ -49,18 +49,18 @@ def test_a_conta_da_outra_unidade_e_do_programa_e_os_tamanhos_precisam_estar_esc
     ("item 1 quilo, compra 0,5 quilo", {"texto": "café em pó", "unidade": "kg", "quantidade": 10}, compra(1, "CAFE PACOTE DE 0,5 KG"), 0.5),
 ])
 def test_a_conversao_de_medida_conhecida(dito, item, da_compra, cabem):
-    (r,) = precos.ler_resposta(f"1: OUTRA UNIDADE {dito}", item, [da_compra])
+    (r,) = precos.ler_resposta(f"1: {dito} = OUTRA UNIDADE", item, [da_compra])
     assert (r["veredito"], r["cabem"]) == ("outra_unidade", cabem)
 
 
 def test_o_modelo_nao_ve_o_preco_de_nenhuma_compra():
-    chamada, pedidos = falso("1: MESMO")
+    chamada, pedidos = falso("1: nada = MESMO")
     precos.conferir(CAIXA, [{**compra(1, "PAPEL A4"), "preco": 199.77, "vale": 199.77}], "chave", chamada)
     assert "199" not in str(pedidos) and pedidos[0]["thinking"] == {"type": "disabled"}
 
 
 def test_as_compras_vao_em_blocos_e_cada_resposta_fica_na_compra_certa():
-    chamada, pedidos = falso("\n".join(f"{k}: {'MESMO' if k == 3 else 'OUTRO outra medida'}" for k in range(1, 21)))
+    chamada, pedidos = falso("\n".join(f"{k}: {'nada = MESMO' if k == 3 else 'outra medida = OUTRO'}" for k in range(1, 21)))
     r = precos.conferir(CAIXA, [compra(n, "PAPEL A4") for n in range(100, 145)], "chave", chamada)
     assert len(pedidos) == 3 and [x["id"] for x in r["respostas"]] == list(range(100, 145))
     assert [x["id"] for x in r["respostas"] if x["veredito"] == "mesmo"] == [102, 122, 142]
@@ -68,7 +68,7 @@ def test_as_compras_vao_em_blocos_e_cada_resposta_fica_na_compra_certa():
 
 
 def test_o_bloco_que_falha_e_pedido_de_novo_e_a_segunda_falha_para_tudo():
-    chamada, pedidos = falso(juiz.ErroDoJuiz("HTTP 529"), "1: MESMO")
+    chamada, pedidos = falso(juiz.ErroDoJuiz("HTTP 529"), "1: nada = MESMO")
     assert precos.conferir(CAIXA, [compra(1, "PAPEL A4")], "chave", chamada)["respostas"][0]["veredito"] == "mesmo" and len(pedidos) == 2
     with pytest.raises(juiz.ErroDoJuiz):
         precos.conferir(CAIXA, [compra(1, "PAPEL A4")], "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0])
@@ -85,3 +85,31 @@ def test_o_servico_de_um_contrato_so_sai_pela_maioria_de_tres():
 def test_com_uma_resposta_so_de_tres_o_tipo_do_item_nao_e_decidido():
     with pytest.raises(juiz.ErroDoJuiz):
         precos.do_item(CAIXA, "chave", falso(juiz.ErroDoJuiz("x"), do_item("comum"), juiz.ErroDoJuiz("x"))[0])
+
+
+def test_a_compra_que_o_modelo_pulou_e_perguntada_de_novo_sozinha():
+    chamada, pedidos = falso("1: nada = MESMO\n3: 18.000 BTUs = OUTRO", "1: nada = MESMO")
+    r = precos.conferir(CAIXA, [compra(k, f"PAPEL {k}") for k in (1, 2, 3)], "chave", chamada)["respostas"]
+    assert [x["veredito"] for x in r] == ["mesmo", "mesmo", "outro"] and [x["id"] for x in r] == [1, 2, 3]
+    assert len(pedidos) == 2 and "PAPEL 2" in pedidos[1]["messages"][0]["content"] and "PAPEL 1" not in pedidos[1]["messages"][0]["content"]
+    # pulada nas duas vezes, ela não entra
+    r = precos.conferir(CAIXA, [compra(1, "PAPEL"), compra(2, "PAPEL")], "chave", falso("1: nada = MESMO", "sem saber")[0])["respostas"]
+    assert r[1]["veredito"] == "outro" and "não respondeu" in r[1]["porque"]
+
+
+def test_a_primeira_vez_nao_pensa_e_a_segunda_pensa_em_blocos_menores():
+    chamada, pedidos = falso("\n".join(f"{k}: nada = MESMO" for k in range(1, 21)))
+    precos.conferir(CAIXA, [compra(k, "PAPEL") for k in range(1, 21)], "chave", chamada)
+    assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "disabled"} and "output_config" not in pedidos[0]
+    assert precos.MAX_TOKENS_PENSANDO * 3 * 0.5 / 1e6 < 0.0061          # três blocos no teto da resposta ainda cabem no centavo do item
+
+
+def test_a_segunda_vez_pensa_so_sobre_o_que_foi_recusado_e_nao_tira_o_que_foi_aceito():
+    compras = [compra(k, f"PAPEL {k}") for k in range(1, 4)]
+    primeira = precos.conferir(CAIXA, compras, "chave", falso("1: nada = MESMO\n2: tripé = OUTRO\n3: A3 = OUTRO")[0])
+    chamada, pedidos = falso("1: nada = MESMO\n2: item A4, compra A3 = OUTRO")
+    r = precos.pensar_de_novo(CAIXA, compras, primeira, "chave", chamada, tempo=15)
+    assert [x["veredito"] for x in r["respostas"]] == ["mesmo", "mesmo", "outro"] and r["respostas"][2]["porque"] == "item A4, compra A3" and r["custo_usd"] > primeira["custo_usd"]
+    assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "adaptive"} and pedidos[0]["output_config"] == {"effort": "low"} and "PAPEL 1" not in pedidos[0]["messages"][0]["content"]
+    # o modelo caiu na segunda vez: fica a primeira
+    assert precos.pensar_de_novo(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0]) == primeira

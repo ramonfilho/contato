@@ -106,8 +106,8 @@ def test_os_programas_de_conteiner_e_de_fluxo_usam_o_nome_do_registro():
     # o fluxo que espera as tarefas é julgado pela AWS. O que só sobe o contêiner é julgado pelo que roda dentro dele.
     julgam = {a["nome"]: agendados.programas_que_julgam(a) for a in LISTA if "chama" in a}
     assert {"carga-mapa-diario": [], MENSAL: ["varredura_receita", "varredura_tse"],
-            "carga-mapa-fontes-fechadas": ["carga_fonte_fechada"]}.items() <= julgam.items()
-    assert set(agendados.PARTES) == set(fontes.NO_REGISTRO.values()) <= registro.PROGRAMAS
+            "carga-mapa-fontes-fechadas": ["carga_fonte_fechada", "chegada_dos_precos"]}.items() <= julgam.items()
+    assert set(fontes.NO_REGISTRO.values()) <= set(agendados.PARTES) <= registro.PROGRAMAS
 
 
 def test_cada_relogio_tem_no_registro_um_nome_so_dele():
@@ -473,7 +473,15 @@ def test_o_fluxo_que_espera_as_tarefas_e_o_que_so_sobe_o_conteiner(roda):
     assert {nome: s for nome, s in resultado["situacoes"].items() if s != "certo"} == {
         "carga-mapa-diario": "falhou", "carga-mapa-fontes-fechadas": "falhou", MENSAL: "nao_rodou"}
     assert "Rodou, e terminou com erro.\n   A última rodada certa foi em 17/01/2027, às 06:00." in resultado["corpo"]
-    assert "Devia ter rodado em 17/01/2027, às 21:00. Rodou, e não chegou ao fim." in resultado["corpo"]
+    assert "Devia ter rodado em 17/01/2027, às 21:00. A carga dos arquivos do Mac não chegou ao fim." in resultado["corpo"]
+
+
+def test_a_chegada_dos_precos_que_nao_rodou_no_mesmo_conteiner_sai_no_e_mail(roda):
+    aws, no_registro = _tudo_certo()
+    del no_registro["chegada_dos_precos"]
+    resultado = roda(aws, no_registro)
+    assert {nome for nome, s in resultado["situacoes"].items() if s != "certo"} == {"carga-mapa-fontes-fechadas"}
+    assert "às 21:00. A chegada dos preços ao sistema de compras não chegou ao fim." in resultado["corpo"]
 
 
 # ---------- os cinco achados da conferência independente de 24/12/2026, pela entrada da função ----------
