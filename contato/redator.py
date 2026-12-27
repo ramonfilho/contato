@@ -409,9 +409,13 @@ class Redacao:
         return True
 
     def _decidir(self) -> None:
+        if self.decisoes:
+            return
+        prontas = [f"{p.titulo}\n{p.texto}" for p in self.partes if p.estado == "pronta" and p.chave not in ASSINATURAS]
+        ja_escrito = "\n\nPARTES JÁ ESCRITAS DESTE DOCUMENTO (as decisões têm de combinar com elas)\n" + "\n\n".join(prontas) if prontas else ""
         for vez in range(3):
             try:
-                self.decisoes = _decisoes(self.perguntar(PEDIDO_DAS_DECISOES, "redacao_decide"))
+                self.decisoes = _decisoes(self.perguntar(PEDIDO_DAS_DECISOES + ja_escrito, "redacao_decide"))
                 break
             except ValueError:
                 if vez == 2:

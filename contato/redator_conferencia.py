@@ -24,13 +24,13 @@ from typing import Any
 from contato import modelo_de_documento
 
 FALTA = re.compile(r"\[FALTA:[^\]\n]{2,300}\]")
-# Os números que a lei fixa e que o texto pode dizer sem estarem no pedido, cada um com o artigo.
+# Os números que a lei fixa e que o texto pode dizer sem estarem no pedido, com a unidade em que ela os diz e o artigo.
 NUMEROS_DA_LEI = {
-    25: "Lei 14.133/2021, art. 125 (acréscimo ou supressão) e LC 123/2006, art. 48, III (cota reservada)",
-    50: "Lei 14.133/2021, art. 125 (reforma de edifício ou de equipamento)",
-    80000: "LC 123/2006, art. 48, I (exclusividade para micro e pequena empresa)",
-    10: "Lei 14.133/2021, art. 107 (prorrogação decenal) e LC 123/2006, art. 44 (empate ficto)",
-    5: "Lei 14.133/2021, art. 105 e 106 (prazo em anos) e LC 123/2006, art. 44, § 2º (empate no pregão)",
+    (25, "%"): "Lei 14.133/2021, art. 125 (acréscimo ou supressão) e LC 123/2006, art. 48, III (cota reservada)",
+    (50, "%"): "Lei 14.133/2021, art. 125 (reforma de edifício ou de equipamento)",
+    (10, "%"): "LC 123/2006, art. 44, § 1º (empate ficto)", (5, "%"): "LC 123/2006, art. 44, § 2º (empate no pregão)",
+    (5, "ano"): "Lei 14.133/2021, arts. 105 e 106", (10, "ano"): "Lei 14.133/2021, art. 107 (prorrogação decenal)",
+    (80000, "R$"): "LC 123/2006, art. 48, I (exclusividade para micro e pequena empresa)",
 }
 LEIS_CONHECIDAS = frozenset({
     "14133", "123", "13709", "12305", "12846", "8078", "4320", "101", "12527", "10406", "8429", "9605", "6938", "12187", "11462", "8666",
@@ -93,6 +93,14 @@ class Problema:
     tipo: str      # numero, nome, lugar, contato, norma ou forma
     trecho: str
     porque: str
+
+
+def _da_lei(v: float, texto: str, inicio: int, fim: int) -> bool:
+    """O número é um dos que a lei fixa, na unidade em que ela o diz."""
+    depois, antes = texto[fim:fim + 30].lower().lstrip(), texto[max(0, inicio - 4):inicio]
+    depois = re.sub(r"^\([^)]{2,30}\)\s*", "", depois)
+    unidade = "R$" if "R$" in antes else "%" if depois.startswith(("%", "por cento")) else "ano" if re.match(r"\(?anos?\b", depois) else ""
+    return (int(v), unidade) in NUMEROS_DA_LEI and v == int(v)
 
 
 def _tapar(texto: str, *padroes: re.Pattern) -> str:
@@ -172,6 +180,8 @@ def mascarar(texto: str) -> str:
             onde.append(m.group(0))
             return f"\x01{chr(0xE000 + len(onde) - 1)}\x01"
         linha = _CONTATO.sub("[contato]", linha)
+        linha = _NOME.sub(lambda m, l=linha: "[nome]" if simples(m.group(0)) not in _nomes_genericos()
+                          and re.search(r"(?i)\b(?:fisca(?:l|is)|gestor(?:a|es)?|servidor(?:a|es)?|sra?\.|dra?\.|titular|suplente|secret[aá]ri[oa]|diretora?)\b[^.;]{0,40}$", l[:m.start()]) else m.group(0), linha)
         linha = _LEI.sub(lambda m: guardar(m) if re.sub(r"\D", "", m.group(1)) in LEIS_CONHECIDAS else "[n]", linha)
         linha = re.sub(r"(?i)\b(?:art\.|artigos?|incisos?|§)\s*\d+[º°]?(?:-[A-Z])?", guardar, linha)
         linha = _ENDERECO.sub("[endereço]", linha)
@@ -226,13 +236,14 @@ def problemas(texto: str, fatos: Fatos, antigo: Antigo | None = None) -> list[Pr
     limpo = _tapar(limpo, _ARTIGO)
     for m in _NUMERO.finditer(limpo):
         v = valor(m.group(0))
-        if v is None or v in fatos.numeros or v in NUMEROS_DA_LEI or (v < 10 and v == int(v) and m.start() not in com_unidade):
+        if v is None or v in fatos.numeros or _da_lei(v, limpo, m.start(), m.end()) or (v < 10 and v == int(v) and m.start() not in com_unidade):
             continue
         fim = min(len(limpo), m.end() + 18)
         achar("numero", limpo[m.start():fim].split("\n")[0], "número que não está no pedido, no texto fixo de Contagem nem na lei")
-    for m in _EXTENSO.finditer(simples(limpo)):
+    corrido = simples(limpo)
+    for m in _EXTENSO.finditer(corrido):
         v = float(_POR_EXTENSO[re.sub(r"\s+", " ", m.group(1))])
-        if v > 1 and v not in fatos.numeros and v not in NUMEROS_DA_LEI:
+        if v > 1 and v not in fatos.numeros and not _da_lei(v, corrido, m.start(1), m.end(1)):
             achar("numero", m.group(0), "número por extenso que não está no pedido, no texto fixo de Contagem nem na lei")
     return achados
 
