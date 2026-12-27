@@ -20,11 +20,13 @@ Só a biblioteca padrão: este arquivo vai na imagem dos leitores do Portal, na 
 """
 from __future__ import annotations
 
+import collections
 import functools
 import json
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -222,10 +224,41 @@ def soma(resultado: Mapping, *campos: str) -> int:
 ESPACO_DO_GASTO, GASTO, CHAVE_DO_GASTO = "carga-mapa", "GastoNaChaveUSD", "anthropic"
 
 
-def anotar_gasto_da_chave(usd: float, quem: str) -> None:
-    """O ponto único por onde passa toda chamada paga na chave da Anthropic (tests/test_toda_chamada_paga_e_anotada.py): uma linha no registro da função, que a própria AWS
-    transforma em métrica (Embedded Metric Format). Quem soma e avisa é contato/gasto_da_chave.py. Fora da nuvem não escreve nada. Está aqui porque este arquivo entra em todos os pacotes e na imagem dos leitores."""
+CHAMADAS_POR_IDA = 100             # cada linha tem uns 400 caracteres, e o pedido sem espera aceita 256 KB
+_chamadas: collections.deque[dict] = collections.deque(maxlen=5000)       # o que já foi pago e ainda não foi ao banco. O teto é para o programa que roda no Mac e nunca grava
+_trava_das_chamadas = threading.Lock()
+
+
+def anotar_gasto_da_chave(usd: float, quem: str, chamada: Mapping[str, Any] | None) -> None:
+    """O ponto único por onde passa toda chamada paga na chave da Anthropic (tests/test_toda_chamada_paga_e_anotada.py). Está aqui porque este arquivo entra em todos os pacotes
+    e na imagem dos leitores. Faz duas coisas:
+    1- uma linha no registro da função, que a própria AWS transforma em métrica (Embedded Metric Format). Quem soma e avisa do crédito é contato/gasto_da_chave.py. Fora da nuvem não escreve;
+    2- a linha da tabela chamada_de_ia, que a tela Custo de IA lê. `chamada` traz tarefa, tipo, modelo, uso (os tokens) e inicio, e na que falhou também estado e erro. Ela espera
+    aqui, e quem atendeu o pedido chama gravar_chamadas no fim. É None só em quem guarda o custo em outro banco, com o motivo escrito no teste."""
     if usd > 0 and os.environ.get("AWS_EXECUTION_ENV"):
         print(json.dumps({"_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{"Namespace": ESPACO_DO_GASTO, "Dimensions": [["chave"]],
                                                                                                 "Metrics": [{"Name": GASTO, "Unit": "None"}]}]},
                           "chave": CHAVE_DO_GASTO, GASTO: usd, "quem": quem}), flush=True)
+    if chamada is not None:
+        linha = {"custo": float(usd), "lote": False, "itens": 0 if chamada.get("estado") == "falhou" else 1, "novo_run_id": uuid.uuid4().hex, **chamada}
+        with _trava_das_chamadas:
+            _chamadas.append(linha)
+
+
+def gravar_chamadas(enviar: Callable[[dict], Any], passo: str, documento: str | None = None) -> int:
+    """Manda ao banco, numa ida só, o que anotar_gasto_da_chave juntou. `enviar` recebe o pedido da operação chamadas_de_ia.gravar_varias, e `passo` é a parte do sistema que pediu.
+    O número de cada linha nasce na anotação, e por isso mandar de novo não soma duas vezes. A falha nunca derruba quem pediu: as linhas voltam para a espera e vão no próximo pedido."""
+    with _trava_das_chamadas:
+        linhas = [{"passo": passo, "documento": documento, **l} for l in _chamadas]
+        _chamadas.clear()
+    foram = 0
+    for i in range(0, len(linhas), CHAMADAS_POR_IDA):
+        try:
+            enviar({"op": "chamadas_de_ia.gravar_varias", "linhas": linhas[i:i + CHAMADAS_POR_IDA]})
+        except Exception as erro:  # noqa: BLE001 - o texto pago não se perde porque a linha do custo não entrou
+            with _trava_das_chamadas:
+                _chamadas.extendleft(reversed(linhas[i:]))
+            print(json.dumps({"custo_sem_registro": len(linhas) - i, "passo": passo, "motivo": type(erro).__name__}), flush=True)
+            break
+        foram += len(linhas[i:i + CHAMADAS_POR_IDA])
+    return foram

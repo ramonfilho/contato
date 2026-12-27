@@ -254,7 +254,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
-OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
+OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
@@ -971,6 +971,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return prova_ler(con, argumentos)
     if op == "chamadas_de_ia.gravar":
         return chamadas_de_ia.gravar(con, argumentos)
+    if op == "chamadas_de_ia.gravar_varias":
+        if set(argumentos) != {"linhas"}:
+            raise EventoInvalido("chamadas_de_ia.gravar_varias recebe so o campo linhas")
+        return chamadas_de_ia.gravar_varias(con, argumentos["linhas"])
     if op == "chamadas_de_ia.gasto_hoje":
         _sem_argumentos(op, argumentos)
         return chamadas_de_ia.gasto_hoje(con)
@@ -981,8 +985,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "chamadas_de_ia.relatorio":
         if not set(argumentos) <= {"desde", "ate", "passo", "tipo", "modelo"}:
             raise EventoInvalido("chamadas_de_ia.relatorio recebe so desde, ate, passo, tipo e modelo, todos opcionais")
-        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"),
-                                        argumentos.get("tipo"), argumentos.get("modelo"))
+        return {**chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"), argumentos.get("tipo"), argumentos.get("modelo")),
+                "cotacoes": cotacao_dolar.ler_gravadas(con)}       # na mesma ida, para a tela não esperar outra
     if op == "cotacao_dolar.ler":
         _sem_argumentos(op, argumentos)
         return cotacao_dolar.ler_gravadas(con)

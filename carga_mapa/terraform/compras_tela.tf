@@ -72,6 +72,18 @@ data "aws_iam_policy_document" "compras_tela" {
     actions   = ["ssm:GetParameter"]
     resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
   }
+  # A tela Custo de IA mostra quanto sobra do crédito da chave (contato/gasto_da_chave.py, situacao), pela mesma soma que manda os e-mails: a versão da chave, o parâmetro sem
+  # segredo do crédito e a métrica do gasto. A leitura de métrica não aceita recurso mais estreito que "*".
+  statement {
+    sid       = "LeOCreditoDaChave"
+    actions   = ["ssm:GetParameter"]
+    resources = local.chave_e_credito
+  }
+  statement {
+    sid       = "SomaOGastoDaChave"
+    actions   = ["cloudwatch:GetMetricData"]
+    resources = ["*"]
+  }
 }
 
 resource "aws_iam_role" "compras_tela" {
@@ -117,6 +129,8 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_FUNCAO_REDATOR = var.redator_ligado ? local.nome_compras_redator : ""
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
+      # o nome do parâmetro da chave que o redator usa, para a tela Custo de IA dizer quanto sobra do crédito
+      CONTATO_TELA_PARAMETRO_DO_CREDITO = local.chave_do_redator
     }
   }
 

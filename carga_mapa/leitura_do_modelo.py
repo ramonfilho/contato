@@ -963,7 +963,7 @@ def _chama(clientes: Callable[[str], object], cfg: Config) -> Callable[[rota_do_
                     definitivo=True) from None
         resposta = rota_do_modelo.chama_anthropic(guardado["chave"], pedido)
         uso = resposta.get("usage") or {}
-        rodada.anotar_gasto_da_chave(rota_do_modelo.custo_medido(da_rota, uso.get("input_tokens") or 0, uso.get("output_tokens") or 0), "leitura dos contratos")
+        rodada.anotar_gasto_da_chave(rota_do_modelo.custo_medido(da_rota, uso.get("input_tokens") or 0, uso.get("output_tokens") or 0), "leitura dos contratos", None)   # o custo fica no banco da captação
         return resposta
     return chamar
 

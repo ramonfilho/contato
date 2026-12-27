@@ -33,8 +33,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import chamadas_de_ia, db, edital, gasto_da_chave, modelo, nuvem, redator
-from contato import registro as registro_runs
+from contato import db, edital, gasto_da_chave, modelo, nuvem, redator
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -103,13 +102,14 @@ class Banco:
         raise DocumentoParou(f"{op}: {para_o_log(motivo)[:300]}")
 
 
-class _Registro(chamadas_de_ia.RegistroDoPilotoPelaLambda):
-    def __init__(self, banco: Banco, **contexto: Any):
-        super().__init__(banco.funcao, tipos=TIPOS, **contexto)
-        self.banco = banco
+class _Registro:
+    """A linha de custo de cada chamada, pelo ponto único (carga_mapa/rodada.py). O passo é o tipo do documento. A que não entrou espera na memória e vai com a seguinte."""
 
-    def _op(self, op: str, **argumentos: Any) -> Any:
-        return self.banco.op(op, **argumentos)
+    def __init__(self, banco: Banco, *, passo: str, documento: str | None):
+        self.banco, self.passo, self.documento = banco, passo, documento
+
+    def gravar(self) -> None:
+        rodada.gravar_chamadas(lambda evento: self.banco.op(evento["op"], linhas=evento["linhas"]), self.passo, self.documento)
 
 
 class EscritorDaChavePaga:
@@ -170,13 +170,9 @@ class EscritorDaChavePaga:
 
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
         nome = redator.modelo_da(tarefa)[0]
-        campos = {"tarefa": tarefa, "modelo": nome, "uso": modelo.tokens(uso), "custo": modelo.custo_usd(nome, uso), "lote": False, "itens": 0 if erro else 1,
-                  "inicio": inicio, "novo_run_id": registro_runs.novo_run_id(), **({"estado": "falhou", "erro": erro[:300]} if erro else {})}
-        rodada.anotar_gasto_da_chave(campos["custo"], "redator")
-        try:
-            self.registro.gravar(**campos)
-        except Exception as falha:                   # o texto pago não se perde porque a linha do custo não entrou: ela fica no registro da função
-            anotar(custo_sem_registro=campos, documento=self.registro.documento, motivo=type(falha).__name__)
+        rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, uso), "redator", {
+            "tarefa": tarefa, "tipo": TIPOS[tarefa], "modelo": nome, "uso": modelo.tokens(uso), "inicio": inicio, **({"estado": "falhou", "erro": erro[:300]} if erro else {})})
+        self.registro.gravar()                       # na hora, porque esta função pode morrer no meio do documento
 
 
 def _uso_ate_aqui(fluxo: Any) -> modelo.Uso:
@@ -365,7 +361,9 @@ def _pronto(banco: Banco, chamar: bool) -> dict[str, Any]:
                 uso = _cliente(lida["Value"]).messages.create(model=nome, max_tokens=16, messages=[{"role": "user", "content": "Responda: ok"}]).usage
             except anthropic.APIError as erro:
                 return {**r, "situacao": "recusada", "motivo": gasto_da_chave.motivo_da_chave(getattr(erro, "status_code", None), erro.body) or f"{nome}: {type(erro).__name__}"}
-            rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, modelo.uso_da_resposta(uso)), "conferência da chave")
+            usado = modelo.uso_da_resposta(uso)
+            rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, usado), "conferência da chave", {"tarefa": "conferencia_da_chave", "tipo": "conferencia", "modelo": nome, "uso": modelo.tokens(usado), "inicio": db.agora_iso()})
+        _Registro(banco, passo="conferencia_da_chave", documento=None).gravar()
     return {**r, "situacao": "pronto" if ligado else "desligado"}
 
 

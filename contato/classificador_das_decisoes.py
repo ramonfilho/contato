@@ -39,6 +39,7 @@ Linha de comando (chamada real e cobrada):
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import sys
 import threading
@@ -53,7 +54,7 @@ from pathlib import Path
 
 from carga_mapa import rodada
 from contato import decisoes_tribunais as dtr
-from contato.porta_do_cpf import para_o_log, texto_sem_cpf
+from contato.porta_do_cpf import para_o_log, pedido_sem_cpf, texto_sem_cpf
 
 MODOS = ("desligada", "regra", "regra_e_par")
 MODELO_BARATO = "claude-haiku-5-5"
@@ -151,8 +152,29 @@ def pedido(texto: str, modelo: str) -> dict:
             "messages": [{"role": "user", "content": f"<decisao>\n{texto_sem_cpf(texto)}\n</decisao>"}]}
 
 
+FUSO = dt.timezone(dt.timedelta(hours=-3))
+
+
 def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, tempo: float = TEMPO_DA_CHAMADA_S) -> dict:
-    """Uma chamada pela Messages API. O erro traz o status e o tipo, nunca o cabeçalho com a chave."""
+    """Uma chamada pela Messages API, com o custo anotado. A que falhou também vira linha, sem custo. Quem roda o programa grava (carga_mapa/rodada.py, gravar_chamadas)."""
+    chamada = {"tarefa": "classificacao_da_decisao", "tipo": "leitura", "modelo": str(corpo.get("model")), "inicio": dt.datetime.now(FUSO).isoformat(timespec="seconds")}
+    dado, falha = {}, {"estado": "falhou"}
+    try:
+        dado = _responder(chave, pedido_sem_cpf(corpo), abre, tempo)
+        falha = {}
+        return dado
+    except ErroDoModelo as erro:
+        falha["erro"] = str(erro)[:300]
+        raise
+    finally:
+        uso = dado.get("usage") or {}
+        rodada.anotar_gasto_da_chave(custo_em_dolar(dado, corpo["model"])[2] if dado else 0.0, "classificação das decisões", {**chamada, "uso": {
+            nome: int(uso.get(campo) or 0) for nome, campo in (("entrada", "input_tokens"), ("saida", "output_tokens"), ("cache_lidos", "cache_read_input_tokens"),
+                                                              ("cache_escritos", "cache_creation_input_tokens"))}, **falha})
+
+
+def _responder(chave: str, corpo: Mapping, abre: Callable, tempo: float) -> dict:
+    """O erro traz o status e o tipo, nunca o cabeçalho com a chave."""
     if not chave:
         raise ErroDoModelo("a chave veio vazia", definitivo=True)
     requisicao = urllib.request.Request(URL, data=json.dumps(corpo, ensure_ascii=False).encode("utf-8"), method="POST",
@@ -172,7 +194,6 @@ def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, t
         raise ErroDoModelo(f"Anthropic: {type(erro).__name__}") from None
     if not isinstance(dado, dict):
         raise ErroDoModelo("Anthropic: a resposta não é um objeto JSON")
-    rodada.anotar_gasto_da_chave(custo_em_dolar(dado, corpo["model"])[2], "classificação das decisões")
     return dado
 
 
