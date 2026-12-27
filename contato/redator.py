@@ -41,6 +41,7 @@ DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": (modelo.HAIKU, "l
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}
+SEM_PENSAR = frozenset({"redacao_pesquisa"})      # a página espera por ela. Pensando antes, o modelo pequeno gastava perto de 2.000 tokens para uma resposta de 300 (27/12/2026)
 ASSINATURAS = {"responsavel_pela_elaboracao": "quem elaborou", "de_acordo_da_superintendencia": "a superintendência", "ciente_da_subsecretaria": "a subsecretaria",
                "aprovacao_do_ordenador": "quem ordena a despesa"}
 SO_DA_SAUDE = ("de_acordo_da_superintendencia", "ciente_da_subsecretaria")
