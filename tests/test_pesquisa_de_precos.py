@@ -55,6 +55,9 @@ def test_a_contagem_das_palavras_se_refaz_sem_apagar_que_o_usuario_do_ar_nao_pod
     # as duas descrições mudaram: a palavra que sumiu da base volta ao 1, o mesmo peso da que a tabela não tem
     carregar(banco, preco(1, 500.0, descricao="MESA DE BANHO"), preco(2, 600.0, descricao="MESA DE JANTAR"))
     assert vezes() == {"cadeir": 1, "rod": 1, "banh": 1, "mes": 2, "jant": 1}
+    # a palavra que a tabela já tem troca de número
+    carregar(banco, preco(3, 700.0, descricao="MESA DE BANHO"))
+    assert vezes() == {"cadeir": 1, "rod": 1, "banh": 2, "mes": 3, "jant": 1}
 
 
 def test_o_sistema_acha_os_precos_sozinho_e_da_o_preco_do_meio(banco, quem):  # noqa: F811
