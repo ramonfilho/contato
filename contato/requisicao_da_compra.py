@@ -120,7 +120,7 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
         if sem_preco:
             valor += f' {"O item" if len(sem_preco) == 1 else "Os itens"} {", ".join(map(str, sem_preco))} ainda {"está" if len(sem_preco) == 1 else "estão"} sem preço: [FALTA: o preço que falta].'
     sei, linha_do_plano = compra["campos"].get("pedido", {}).get("processo_no_sei"), _dito((compra.get("pedido") or {}).get("linha_do_plano"))
-    pedido = [f'Quem pede: {p["secretaria"]}.', f'O que se pede: {p["titulo"]}.', f'Pedido {p["referencia"]}, aberto em {"/".join(reversed(p["criado_em"][:10].split("-")))}.']
+    pedido = [f'Quem pede: {p["secretaria"]}.', f'O que se pede: {re.sub(r"^Pedido de ", "", p["titulo"])}.', f'Pedido {p["referencia"]}, aberto em {"/".join(reversed(p["criado_em"][:10].split("-")))}.']
     pedido += [f"Processo no SEI: {sei}."] if sei else []
     pedido += [f"Linha do plano anual: {linha_do_plano}"] if linha_do_plano else []
     pedido += ["Esta compra segue a Lei 14.133/2021, do começo ao fim. A requisição é emitida no Sigma, com este texto."]
