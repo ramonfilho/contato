@@ -16,7 +16,7 @@ from typing import Any
 
 from contato import db
 
-VERSAO = "2"                                  # muda quando a regra de leitura muda, e então todas as compras são lidas de novo
+VERSAO = "3"                                  # muda quando a regra de leitura muda, e então todas as compras são lidas de novo
 _VIA = r"(?:Rua|RUA|rua|R\.|Avenida|AVENIDA|avenida|Av\.?|AV\.?|Pra[çc]a|PRA[ÇC]A|Rodovia|RODOVIA|Alameda|Travessa|Estrada|Via|VIA)"
 ENDERECO = re.compile(rf"\b({_VIA}\s+(?!de\s+entrega)[A-ZÀ-Ú0-9][^,;:\n]{{2,60}}?(?:,|\s-|\s–|\s)\s*(?:[Nn][º°o.]*\s*)?(\d{{1,5}}(?:\.\d{{3}})?|[Ss]/[Nn][º°]?))\b([^;\n]{{0,110}})")
 CEP = re.compile(r"CEP\s*:?\s*(\d{2}\.?\d{3}\s*-?\s*\d{3})", re.IGNORECASE)
@@ -54,7 +54,9 @@ def enderecos(texto: str) -> list[dict[str, str]]:
     for m in ENTREGA.finditer(texto):
         trecho = texto[m.start():m.start() + 330].replace("\n", " ")
         achado = ENDERECO.search(trecho)
-        if achado is None or achado.start() > 260 or NAO_E_ENTREGA.search(trecho[:achado.start()]):
+        # a frase começa antes da palavra entrega: "o produto recusado será trocado no local de entrega, na Rua Outra, 10"
+        da_frase = re.split(r"[.;]\s", texto[max(0, m.start() - 120):m.start()].replace("\n", " "))[-1]
+        if achado is None or achado.start() > 260 or NAO_E_ENTREGA.search(da_frase + trecho[:achado.start()]):
             continue
         via, numero, resto = _limpo(achado.group(1).rsplit(achado.group(2), 1)[0]), achado.group(2).replace(".", ""), achado.group(3)
         via = re.sub(r"[\s,–-]+[Nn]?[º°o.]*$", "", via)
