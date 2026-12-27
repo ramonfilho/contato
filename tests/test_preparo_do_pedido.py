@@ -67,7 +67,7 @@ class Caso:
 
 
 def test_a_pesquisa_fica_no_banco_e_a_pagina_e_o_redator_leem_dali(caso):
-    assert certo("complemento.medidas", **caso.quem) == {"prontas": False, "perguntas": []} and caso.objeto() is None
+    assert certo("complemento.medidas", **caso.quem) == {"prontas": False, "perguntas": [], "vistas": False} and caso.objeto() is None
     assert caso.rodar()["situacao"] == "preparado"
     gravada = caso.objeto()
     assert gravada["medidas"] and "guardadas" not in gravada and not gravada["faltou"]

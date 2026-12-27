@@ -11,24 +11,25 @@ A pesquisa do objeto (contato/pesquisa_do_objeto.py) roda na função do redator
 """
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 import math
 import re
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, db, etapas_da_compra, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, db, etapas_da_compra, medidas_do_preco, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.porta_do_cpf import resposta_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
 QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
+OUTROS_ASSUNTOS, ITENS_LIDOS, LETRAS_DO_NOME = 16, 8, 120      # medido em 35 compras: com 300 letras, 12 assuntos ou nome de assunto com 40 letras, a certa em primeiro cai de 34 para 30
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 OPCOES_DA_DOTACAO = 24                 # em 70 compras a certa está entre as 24 em 57, e entre as 14 em 51
 RESTO = re.compile(r"^(todos os )?outros$|^todos os outros|n\.? ?c\.? ?p\.?$|^itens diversos$", re.IGNORECASE)      # a classe do que não coube em nenhuma outra não diz que compra a mesma coisa
@@ -44,6 +45,8 @@ FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por
 SEM_LINHA_SUGERIDA = ("O sistema não achou no plano anual de contratações uma linha desta secretaria que sirva para esta compra, e a secretaria ainda não confirmou. Fora do plano, a compra precisa "
                       "antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, artigos 13 e 14).")
 NO_REGISTRO_DE_PRECOS = "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)."
+ESPERA_DA_PESQUISA = 120                # segundos. A pesquisa das medidas leva de 12 a 18 depois de o pedido abrir, e a que não veio até aqui não segura mais a página
+NAO_MUDA_MAIS = "a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais"
 PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida quando o plano não ajuda. A tela diz que é sugestão
 CONFIRMAR = {"motivo": "confirmar o motivo, a data e a prioridade", "entrega": "confirmar a entrega", "variacao": "confirmar os tamanhos", "plano": "confirmar a linha do plano anual", "dotacao": "confirmar a dotação"}
@@ -210,7 +213,7 @@ def data_da_compra(linha: dict[str, Any], hoje: date) -> tuple[str, str]:
     depois, dita = (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).isoformat(), str(linha.get("data") or "")[:10]
     if dita >= hoje.isoformat():
         return dita, f"A data é a que o plano anual traz na linha {linha['numero']}."
-    return depois, ("A data que o plano traz já passou, e por isso a" if dita else "A") + f" sugestão é de {DIAS_ATE_A_COMPRA} dias a partir de hoje."
+    return depois, ("A data que o plano traz já passou, e por isso a" if dita else "A") + f" data sugerida é daqui a {DIAS_ATE_A_COMPRA} dias."
 
 
 def sugerir_motivo(itens: list[dict[str, Any]], linha: dict[str, Any], hoje: date) -> tuple[dict[str, Any], list[Any], str]:
@@ -221,6 +224,27 @@ def sugerir_motivo(itens: list[dict[str, Any]], linha: dict[str, Any], hoje: dat
 
 def texto_do_pedido(itens: list[dict[str, Any]]) -> str:
     return ". ".join(" ".join(p for p in (i["texto"], i["descricao"], i.get("classe_nome")) if p) for i in itens)
+
+
+def _sem_abertura(texto: str) -> str:
+    """O nome da coisa, sem a abertura de praxe: "Registro de preços para futura e eventual aquisição de ração para cães" vira "ração para cães"."""
+    ditas = texto.split()
+    while len(ditas) > 1 and palavras(ditas[0]) <= SEM_PESO:              # a palavra curta (de, e, a) não tem nenhuma, e sai também
+        ditas.pop(0)
+    return " ".join(ditas)
+
+
+def _corta(texto: str, letras: int) -> str:
+    """Até `letras`, sem partir palavra."""
+    return texto if len(texto) <= letras else texto[:letras + 1].rsplit(" ", 1)[0].rstrip(" ,.")
+
+
+def texto_para_o_modelo(itens: list[dict[str, Any]]) -> str:
+    """O pedido em até LETRAS_DO_PEDIDO letras, mais as classes. O que decide fica: cada um dos primeiros ITENS_LIDOS itens aparece com o nome dele, sem a abertura de praxe, e a classe do catálogo nunca é cortada."""
+    lidos = itens[:ITENS_LIDOS]
+    cada = LETRAS_DO_PEDIDO // max(1, len(lidos))
+    nome = lambda i: _corta(" ".join(p for p in (_sem_abertura(i["texto"]), i.get("descricao")) if p), cada)
+    return ". ".join(" ".join(p for p in (nome(i), i.get("classe_nome")) if p) for i in lidos) + (f". E mais {len(itens) - ITENS_LIDOS} itens" if len(itens) > ITENS_LIDOS else "")
 
 
 def tipo_do_pedido(itens: list[dict[str, Any]]) -> str | None:
@@ -298,7 +322,7 @@ def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]],
     pedido, as compras parecidas e os assuntos do outro tipo que elas ou as palavras do pedido apontam.
     A linha dentro do assunto é regra (`linhas_do_modelo`), e por isso o modelo recebe perto de 100 assuntos em vez das 580 linhas. A pergunta caiu de 4,3 para 0,7 centavo de dólar.
     `citadas` são as compras antigas que escreveram a linha do plano no edital: {objeto, classe}. As mais parecidas com o pedido entram como exemplo."""
-    assuntos, texto = assuntos_do_plano(linhas), texto_do_pedido(itens)[:LETRAS_DO_PEDIDO]
+    assuntos, texto = assuntos_do_plano(linhas), texto_para_o_modelo(itens)
     numero, de_nome = {a: n for n, a in enumerate(assuntos, 1)}, {_nome_igual(a): a for a in assuntos}
     exemplos: list[tuple[str, str]] = []
     for igual, k in sorted(((s, k) for k, s in enumerate(semelhancas(texto, [x["objeto"] or "" for x in citadas]))), reverse=True):
@@ -308,8 +332,9 @@ def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]],
     curto = lambda a: (re.sub(r"^SERVIÇOS DE ", "", " ".join(a.split())) if tipo == "servico" else " ".join(a.split()))[:LETRAS_DO_ASSUNTO].capitalize()
     bloco = lambda quais: "\n".join(f"{numero[a]} {curto(a)}" for a in quais)
     do_tipo = [a for a in assuntos if tipos.get(a, tipo) == tipo]
-    apontados = {a for _, a in exemplos}.union(a for a in assuntos if palavras(a).intersection(palavras(texto)))
-    outros = bloco(a for a in assuntos if a in apontados and a not in do_tipo)
+    dos_exemplos, do_pedido = {a for _, a in exemplos}, palavras(texto)
+    em_comum = {a: len(palavras(a).intersection(do_pedido)) + 9 * (a in dos_exemplos) for a in assuntos if a not in do_tipo}      # primeiro os das compras parecidas, depois os que têm mais palavras do pedido
+    outros = bloco(sorted(sorted((a for a, n in em_comum.items() if n), key=lambda a: -em_comum[a])[:OUTROS_ASSUNTOS]))
     dela = sorted({numero[l["classe"]] for l in linhas if l["secretaria_slug"] == slug and l["classe"]})
     partes = [f"OUTROS ASSUNTOS QUE PODEM SERVIR\n{outros}" if outros else "",
               "COMO A PREFEITURA JÁ CLASSIFICOU\n" + "\n".join(f"- {objeto} => {numero[assunto]}" for objeto, assunto in exemplos) if exemplos else "",
@@ -333,7 +358,7 @@ def pergunta_da_dotacao(pedido: str, opcoes: list[dict[str, Any]], antigas: list
         if usou and len(passado) < COMPRAS_DA_DOTACAO:
             passado.append(f"- {' '.join((a['objeto'] or '').split())[:180]} => {', '.join(usou)}")
     return {"sistema": SISTEMA_DA_DOTACAO, "texto": f"AS DOTAÇÕES\n{lista or 'nenhuma'}\n\nCOMPRAS ANTIGAS DA SECRETARIA E AS DOTAÇÕES QUE USARAM\n{chr(10).join(passado) or 'nenhuma'}"
-                                                   f"\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{pedido[:LETRAS_DO_PEDIDO]}"}
+                                                   f"\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{pedido}"}
 
 
 SISTEMA_DO_MOTIVO = """Você trabalha na secretaria que pede uma compra na Prefeitura de Contagem. Escreva o motivo da compra para o documento que abre o processo, em até 2 frases e 300 letras: \
@@ -346,7 +371,7 @@ Comece com "A secretaria precisa de". Escreva em português simples, sem travess
 def pergunta_do_motivo(itens: list[dict[str, Any]], antigas: list[dict[str, Any]], secretaria: str) -> dict[str, str]:
     parecidas = [f"- {' '.join((a['objeto'] or '').split())[:260]}" for a in antigas if a["semelhanca"] >= 0.15][:3]
     antes = "COMPRAS ANTIGAS PARECIDAS DA SECRETARIA\n" + "\n".join(parecidas) + "\n\n" if parecidas else ""
-    return {"sistema": SISTEMA_DO_MOTIVO, "texto": f"{antes}O PEDIDO\nSecretaria que pede: {secretaria}\n{', '.join(i['texto'] for i in itens[:8])}"}
+    return {"sistema": SISTEMA_DO_MOTIVO, "texto": f"{antes}O PEDIDO\nSecretaria que pede: {secretaria}\n{', '.join(_corta(_sem_abertura(i['texto']), LETRAS_DO_NOME) for i in itens[:ITENS_LIDOS])}"}
 
 
 def motivo_do_modelo(resposta: str, itens: list[dict[str, Any]]) -> str | None:
@@ -389,11 +414,24 @@ def _do_ano(con: db.Conexao, tabela: str, ano: int) -> int | None:
     return ano if ano in anos else max(anos, default=None)
 
 
+@contextmanager
+def _como_carga(con: db.Conexao) -> Iterator[None]:
+    """A leitura em que o usuário do ar enxerga o cadastro da prefeitura inteiro. A regra de acesso por linha esconde a prefeitura e as secretarias de quem não diz quem é, e o que se diz
+    só vale até o fim da transação. Sem ela, a página não abria no ar, e as linhas do plano vinham sem secretaria."""
+    con.execute("BEGIN READ ONLY")
+    try:
+        con.execute("SELECT set_config('app.papel', 'carga', true)")
+        yield
+    finally:
+        con.execute("COMMIT")
+
+
 def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
-    return [dict(l) for l in con.execute(
-        "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
-        "se.slug AS secretaria_slug, p.valor_total AS valor, p.data_desejada AS data FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
-        "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
+    with _como_carga(con):
+        return [dict(l) for l in con.execute(
+            "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
+            "se.slug AS secretaria_slug, p.valor_total AS valor, p.data_desejada AS data FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
+            "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
 
 
 def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
@@ -408,11 +446,12 @@ def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
 
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(as da secretaria, todas), com o que cada uma diz da entrega e da dotação. A secretaria sai do nome da unidade que comprou e, sem ele, da dotação escrita no edital."""
-    cadastro = secretaria_do_plano.cadastro_da_prefeitura(con, prefeitura)
-    slugs = {l["id"]: l["slug"] for l in con.execute("SELECT id, slug FROM secretaria").fetchall()}
-    todas = [dict(l) for l in con.execute(
-        "SELECT c.chave_origem AS chave, c.objeto, c.publicada_em, c.unidade, p.enderecos, p.prazo, p.forma, p.dotacoes FROM passado_da_compra p "
-        "JOIN compra_publicada_do_orgao c ON c.chave_origem = p.chave_compra").fetchall()]
+    with _como_carga(con):
+        cadastro = secretaria_do_plano.cadastro_da_prefeitura(con, prefeitura)
+        slugs = {l["id"]: l["slug"] for l in con.execute("SELECT id, slug FROM secretaria").fetchall()}
+        todas = [dict(l) for l in con.execute(
+            "SELECT c.chave_origem AS chave, c.objeto, c.publicada_em, c.unidade, p.enderecos, p.prazo, p.forma, p.dotacoes FROM passado_da_compra p "
+            "JOIN compra_publicada_do_orgao c ON c.chave_origem = p.chave_compra").fetchall()]
     da_unidade: dict[str | None, str | None] = {}
     for a in todas:
         if a["unidade"] not in da_unidade:
@@ -465,23 +504,43 @@ def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item
                                                                     json.dumps(opcoes, ensure_ascii=False, default=float), origem[:500], pelo_modelo, confirmado, usuario_id, db.agora_iso()))
 
 
-def _medidas() -> Any:
-    """As perguntas que mexem no preço (Decisão 318) são de contato/medidas_do_preco.py, do pacote do redator. Enquanto ele não está junto, a página não mostra a parte."""
-    return importlib.import_module("contato.medidas_do_preco") if importlib.util.find_spec("contato.medidas_do_preco") else None
+def perguntas_do_preco(gravadas: list[dict[str, Any]], criado_em: str = "") -> dict[str, Any]:
+    """{"prontas": se não há mais o que esperar, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas, "vistas": se a pessoa já respondeu ou seguiu com elas na tela}.
+    A compra simples não tem nenhuma. A espera acaba ESPERA_DA_PESQUISA segundos depois de o pedido abrir, e a pesquisa que chega mais tarde entra quando a página abrir de novo."""
+    dita = next((g for g in gravadas if g["assunto"] == "objeto"), None)
+    passou = bool(criado_em) and (datetime.fromisoformat(db.agora_iso()) - datetime.fromisoformat(criado_em)).total_seconds() > ESPERA_DA_PESQUISA
+    return {"prontas": dita is not None or passou, "perguntas": medidas_do_preco.perguntas(dita["valor"]) if dita else [], "vistas": bool(dita and dita["confirmado"])}
 
 
-def perguntas_do_preco(gravadas: list[dict[str, Any]]) -> dict[str, Any]:
-    """{"prontas": se a pesquisa do objeto já terminou, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas}. A compra simples não tem nenhuma."""
-    pesquisa, medidas_do_preco = next((g["valor"] for g in gravadas if g["assunto"] == "objeto"), None), _medidas()
-    return {"prontas": pesquisa is not None or medidas_do_preco is None, "perguntas": medidas_do_preco.perguntas(pesquisa)[:3] if medidas_do_preco and pesquisa else []}
+def preco_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any]:
+    linha = v.execute("SELECT criado_em FROM processo WHERE id = %s", (processo_id,)).fetchone()
+    if linha is None:
+        raise ComplementoInvalido(FORA_DO_ALCANCE)
+    return perguntas_do_preco(_gravadas(v, processo_id), linha["criado_em"])
 
 
 def medidas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """Só as perguntas do preço, que a página busca a cada 3 segundos enquanto a pesquisa do objeto não termina."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
-        if v.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
-            raise ComplementoInvalido(FORA_DO_ALCANCE)
-        return perguntas_do_preco(_gravadas(v, processo_id))
+        return preco_do_banco(v, processo_id)
+
+
+def _pesquisa_respondida(pesquisa: dict[str, Any], precos: dict[str, Any]) -> dict[str, Any]:
+    """A pesquisa com o que a pessoa mudou. O campo que ela deixou como estava continua valendo pela sugestão, com a origem."""
+    ditas = {q["chave"]: q["resposta"] or q["sugestao"] for q in medidas_do_preco.perguntas(pesquisa)}
+    novas = {k: " ".join(str(r).split())[:200] for k, r in precos.items() if k in ditas}
+    return medidas_do_preco.responder(pesquisa, mudou) if (mudou := {k: r for k, r in novas.items() if r != ditas[k]}) else pesquisa
+
+
+def responder_medidas(con: db.Conexao, usuario_id: int, processo_id: int, *, precos: dict[str, Any]) -> dict[str, Any]:
+    """As respostas dadas na página da compra, quando a pesquisa terminou depois de a pessoa confirmar o pedido."""
+    p = _o_pedido(con, usuario_id, processo_id)
+    if not ainda_muda(p["etapa"]):
+        raise ComplementoInvalido(NAO_MUDA_MAIS)
+    if dita := next((g for g in p["gravadas"] if g["assunto"] == "objeto"), None):
+        with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+            _gravar(a, usuario_id, processo_id, "objeto", None, _pesquisa_respondida(dita["valor"], precos), [], dita["origem"], pelo_modelo=True, confirmado=True)
+    return medidas(con, usuario_id, processo_id)
 
 
 def _da_pesquisa(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
@@ -549,7 +608,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
         lei = [dict(l) for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE ano = %s ORDER BY ordem", (ano_da_lei,)).fetchall()
                if orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == p["secretaria"]]
         dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, OPCOES_DA_DOTACAO, tipo_do_pedido(p["itens"]))
-        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], p["secretaria"], compras_que_citam(con), tipos_dos_assuntos(con)), "dotacao": pergunta_da_dotacao(texto, dotacoes, antigas, p["nome"]),
+        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], p["secretaria"], compras_que_citam(con), tipos_dos_assuntos(con)), "dotacao": pergunta_da_dotacao(texto_para_o_modelo(p["itens"]), dotacoes, antigas, p["nome"]),
                      "motivo": pergunta_do_motivo(p["itens"], antigas, p["nome"])}
         if not ditos - {"objeto"}:                      # a pesquisa das medidas pode terminar antes de a página abrir
             with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -567,7 +626,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                 p["gravadas"] = _gravadas(a, processo_id)
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
     return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: g["opcoes"][:QUANTAS_OPCOES - (0 if g["valor"].get("fora_do_plano") else 1)] for g in p["gravadas"]},
-            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}, "preco": perguntas_do_preco(p["gravadas"])}
+            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}, "preco": medidas(con, usuario_id, processo_id)}
 
 
 def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
@@ -661,7 +720,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
-        raise ComplementoInvalido("a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais")
+        raise ComplementoInvalido(NAO_MUDA_MAIS)
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
     novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, _motivo_conferido(motivo, p["outros_pedidos"], hoje)), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
     for v in variacoes:
@@ -680,10 +739,8 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     if not dotacao.get("registro_de_precos") and not codigo:
         raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
     novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
-    if precos and (pesquisa := antes.get(("objeto", None))) and (medidas_do_preco := _medidas()):
-        ditas = {q["chave"]: q["resposta"] or q["sugestao"] for q in medidas_do_preco.perguntas(pesquisa["valor"])}
-        if mudou := {k: " ".join(str(r).split())[:200] for k, r in precos.items() if k in ditas and " ".join(str(r).split())[:200] != ditas[k]}:
-            novos.append(("objeto", None, medidas_do_preco.responder(pesquisa["valor"], mudou)))
+    if precos and (pesquisa := antes.get(("objeto", None))):
+        novos.append(("objeto", None, _pesquisa_respondida(pesquisa["valor"], precos)))        # quem seguiu com as perguntas na tela já as viu, e a página da compra não pergunta de novo
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         for assunto, item_id, valor in novos:
             velho = antes.get((assunto, item_id))

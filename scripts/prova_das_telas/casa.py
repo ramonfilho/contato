@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, complemento_do_pedido, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -136,7 +136,6 @@ def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
 
 class Casa:
     def __init__(self) -> None:
-        complemento_do_pedido._medidas = lambda: medidas_de_mentira
         migracoes_reservadas.completar_nos_testes()      # o ramo que espera o número de outro ramo também sobe a casa, como nos testes
         self.servidor = os.environ["CONTATO_TESTE_BANCO_URL"]
         self.banco = f"prova_das_telas_{os.getpid()}"

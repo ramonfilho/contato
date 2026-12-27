@@ -237,8 +237,12 @@ class Fonte:
     def medidas_do_preco(self, usuario_id: int, compra_id: int) -> dict:
         return self._chamar("complemento.medidas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
+    def responder_medidas(self, usuario_id: int, compra_id: int, precos: dict[str, str]) -> dict:
+        return self._chamar("complemento.responder_medidas", {"usuario_id": usuario_id, "processo_id": compra_id, "precos": precos})
+
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
+
     def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None) -> dict | None:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada.
         Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
@@ -694,7 +698,7 @@ def credito_da_chave() -> dict[str, Any] | None:
     try:
         return gasto_da_chave.situacao(nuvem.LeituraLeve, parametro, datetime.now(FUSO_DO_BRASIL))
     except Exception as erro:  # noqa: BLE001 - a página do custo abre mesmo sem o crédito
-        print(para_o_log(json.dumps({"credito_sem_leitura": type(erro).__name__})), file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] sobra do credito sem leitura: {type(erro).__name__}"), file=sys.stderr, flush=True)
         return None
 
 

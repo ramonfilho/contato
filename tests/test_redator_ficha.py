@@ -78,3 +78,25 @@ def test_o_trecho_traz_a_parte_que_fala_do_assunto():
     texto = "\n".join([*(f"O parágrafo {n} trata da entrega dos coletes no almoxarifado e da conferência do lote.{' ' * 400}." for n in range(20)), "A multa por atraso segue a sanção da lei." + " " * 480 + "."])
     achado = t.trecho(texto, [t.raizes("sanções, multa e advertência")], 1200)
     assert "multa por atraso" in achado and len(achado) < 2000
+
+
+FALTA_DO_VALOR = (       # como o modelo disse nas provas de 25 a 27/12/2026, em 7 dos 118 alertas
+    "Os fatos não trazem o valor da pesquisa de preços, então ainda não se sabe se o item fica exclusivo para microempresa, empresa de pequeno porte e microempreendedor individual (limite de R$ 80.000,00).",
+    "Os fatos não trazem o valor estimado de cada item, e sem ele não dá para definir se o item é exclusivo para microempresa.",
+    "Falta a pesquisa de preços, que decide se o item é exclusivo de ME, EPP e MEI ou se tem participação ampla com cota de 25%.",
+    "Não há valor estimado nos fatos. A pesquisa de preços decide se o item é exclusivo de ME, EPP e MEI ou se tem participação ampla com cota de 25%.",
+    "A participação exclusiva ou ampla depende do valor do item na pesquisa de preços, que ainda não está nos fatos.")
+DE_VERDADE = (
+    "Os valores do seguro, da caução e da operação de trânsito dependem da autoridade de trânsito, e o termo deve dizer se a empresa os inclui no preço.",
+    "Falta dizer se as peças estão dentro do preço mensal ou se são pagas à parte, por demanda e com orçamento prévio, como era na compra anterior. Isso muda a cotação.",
+    "A dotação sugerida é de Acolhimento Institucional, mas este serviço é executado na residência do idoso.")
+
+
+def test_a_falta_do_valor_nao_vira_aviso_porque_o_preco_chega_depois_da_ficha():
+    """27/12/2026: a ficha do mapa de ruído dizia que não havia valor, o preço chegou depois do estudo, e o termo saiu com R$ 138.500,00 e o aviso de que faltava o valor."""
+    todos = [*FALTA_DO_VALOR, *DE_VERDADE]
+    assert f.alertas({"alertas": todos}) == list(DE_VERDADE) and f.alertas({}) == []
+    assert f.ler(json.dumps({**json.loads(RESPOSTA), "alertas": todos}), FONTES, ultima=True)["alertas"] == list(DE_VERDADE)       # a ficha nova já nasce sem ele
+    velha = {**FICHA, "decide": {**FICHA["decide"], "alertas": todos}}                                                              # e a que está guardada com ele não o leva ao termo
+    termo = redator.Redacao("termo_de_referencia", COMPRA, None, lambda p, e: None, estudo="O objeto é a compra de coletes.", ficha=velha)
+    assert termo.alertas == list(DE_VERDADE) and "pesquisa de preços, então" not in str(termo.sistema) and "autoridade de trânsito" in str(termo.sistema)

@@ -173,8 +173,8 @@ def _abre_a_compra(p, central, site):
         p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
         p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
         return
-    p.clica("Confirmar e seguir")
-    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    # a compra sem pergunta do preço, ou com a pesquisa ainda aberta, também vai direto à escolha do modelo
+    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=").volta_para("Voltar para a compra", r"/compra\?processo=")
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
 
 
@@ -224,11 +224,20 @@ def _escreve(p, botao):
     p.confere("documento escrito")
 
 
+def _grava(p, ordem, botao):
+    """Clica e espera chegar à tela a gravação nova da parte, que tem outro número. O endereço e o "Escrito em" não servem de sinal, porque a página de antes já os tem, e o clique
+    seguinte caía nela com o envio ainda no caminho."""
+    onde = f"#parte-{ordem} .ferramentas [name=sobre]"
+    velha = p.pg.input_value(onde)
+    p.pg.click(botao)
+    p.pg.wait_for_function("([onde, velha]) => { const e = document.querySelector(onde); return e && e.value !== velha; }", arg=[onde, velha], timeout=30_000)
+    p.pg.wait_for_load_state()
+
+
 def _corrige(p, ordem, texto):
     p.pg.click(f"#parte-{ordem} [data-abre]")
     p.pg.fill(f"#texto-{ordem}", texto)
-    p.pg.click(f"#corrigir-{ordem} button[type=submit]")
-    p.pg.wait_for_url(re.compile("feito=|/documento"))
+    _grava(p, ordem, f"#corrigir-{ordem} button[type=submit]")
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
@@ -282,7 +291,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
-    dela.pg.click("#parte-2 .ferramentas button")
+    _grava(dela, 2, "#parte-2 .ferramentas button")
     dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")

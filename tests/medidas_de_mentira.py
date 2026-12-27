@@ -14,12 +14,3 @@ PESQUISA = {"simples": False, "origem": "Quatro termos de referência de outros 
     _medida("i1_pecas", "Quem paga as peças?", "Com a peça dentro do preço, a empresa cobra mais por mês.", "", ""),
     _medida("i1_cor", "Qual é a cor?", "A cor não muda o preço.", "", "", 1)]}
 SIMPLES = {"simples": True, "origem": "O pedido já diz tudo.", "medidas": []}
-
-
-def perguntas(pesquisa: dict[str, Any] | None) -> list[dict[str, Any]]:
-    p = pesquisa or {}
-    return [] if p.get("simples") else [{k: m[k] for k in ("chave", "item", "pergunta", "por_que", "sugestao", "origem", "resposta")} for m in p.get("medidas") or [] if m["peso"] >= 2][:3]
-
-
-def responder(pesquisa: dict[str, Any], respostas: dict[str, str]) -> dict[str, Any]:
-    return {**pesquisa, "medidas": [{**m, "resposta": respostas[m["chave"]]} if m["chave"] in respostas else m for m in pesquisa["medidas"]]}

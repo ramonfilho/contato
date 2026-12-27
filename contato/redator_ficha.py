@@ -171,6 +171,15 @@ class SemFonte(ValueError):
         self.medidas = medidas
 
 
+_DO_VALOR, _QUE_FALTA = re.compile(r"\b(?:pesquisa de precos|valor(?:es)? estimad\w+)\b"), re.compile(r"\b(?:nao (?:traz\w*|ha|esta\w*|consta\w*)|falta\w*|depende\w*)\b")
+
+
+def alertas(decide: Mapping[str, Any]) -> list[str]:
+    """Os alertas que valem em todos os documentos. O da falta do valor sai: a ficha é decidida com o estudo, antes dos preços, e o termo a lê com o valor já fechado. Se há valor, de onde
+    ele veio e quem pode disputar, o programa diz na parte de cada um, com o que o banco tem na hora."""
+    return [str(a) for a in decide.get("alertas") or [] if not (_DO_VALOR.search(dito := simples(str(a))) and _QUE_FALTA.search(dito))]
+
+
 def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[str, Any]:
     """O que o modelo decidiu, com a origem de cada medida dita pelo programa. `fontes` é o texto de cada origem, da mais forte para a mais fraca. A medida com número
     que não está em nenhuma volta para o modelo (SemFonte), e na `ultima` vez ela vira a prova que a confere."""
@@ -224,6 +233,8 @@ def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[
         a["teste"] = boas(a["teste"]) or "a amostra cumpre as medidas do quadro de requisitos"
     if [x for x in sem_fonte if x] and not ultima:
         raise SemFonte([x for x in sem_fonte if x])
+    if lida.get("alertas"):
+        lida["alertas"] = alertas(lida)
     return lida
 
 
