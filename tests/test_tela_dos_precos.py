@@ -128,7 +128,7 @@ def test_o_item_mostra_de_que_compra_veio_cada_preco_e_por_que_o_resto_nao_vale(
     dito = texto(cadeira)
     assert "4 preços que valem" in dito and "PREFEITURA DE BETIM 1 (Betim, MG)" in dito and "contrato 1/2026" in dito and "Comprou 10 UNIDADE" in dito
     assert "EMPRESA 1" in dito and "00.000.000/0000-01" in dito and "Tribunal de Contas de Minas" in dito and re.search(r"\d{2}/\d{2}/\d{4}", dito)
-    assert "2 preços ficaram de fora da conta" in dito and "maior que o dobro" in dito and "unidade é outra" in dito
+    assert "2 preços ficaram de fora da conta" in dito and "Preço excessivamente elevado: passa de R$" in dito and "unidade é outra" in dito, dito[-900:]
 
 
 def test_tirar_pede_o_motivo_refaz_a_conta_e_por_de_volta_desfaz(compra, dela):

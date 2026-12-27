@@ -1,5 +1,5 @@
 -- Migração do banco do piloto de compras (27/12/2026): as empresas consultadas na pesquisa de preços.
--- O NÚMERO 0059 VALE SÓ NESTE RAMO. A numeração não aceita salto, e a 0059 e a 0060 são de outros pacotes: na junção este arquivo passa a ser a 0061.
+-- A 0059 é a da vez do redator e a 0060 é a da segurança, que chegam pelos pacotes delas. Até lá os testes completam as duas (tests/migracoes_reservadas.py).
 --
 -- Para que serve: o decreto municipal 826/2023 (art. 5º, § 2º, IV) pede, no processo, a relação das empresas que foram consultadas e não mandaram o preço.
 -- Cada linha é o que a pessoa fez: anotou a empresa que recebeu o pedido, ou desfez a anotação. Nada é apagado nem trocado, como nas outras tabelas da pesquisa.
