@@ -106,3 +106,15 @@ def test_a_data_sai_do_plano_e_a_que_passou_vira_90_dias():
     assert complemento_do_pedido.data_da_compra({"numero": 7, "data": "2027-03-10"}, date(2027, 1, 4)) == ("2027-03-10", "A data é a que o plano anual traz na linha 7.")
     dia, frase = complemento_do_pedido.data_da_compra({"numero": 7, "data": "2027-01-01"}, date(2027, 1, 4))
     assert dia == "2027-04-04" and "já passou" in frase
+
+
+def test_da_pesquisa_de_precos_em_diante_os_dados_nao_mudam_mais():
+    assert [e for e in (None, "pedido", "modelo", "estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "conferencia", "requisicao", "edital", "contrato")
+            if complemento_do_pedido.ainda_muda(e)] == [None, "pedido", "modelo", "estudo-tecnico"]
+
+
+def test_o_banco_recusa_confirmar_depois_dos_precos(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(complemento_do_pedido, "ainda_muda", lambda _etapa: False)
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    r = tratar(fonte, "/completar", "POST", _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "registro"}, sessao=saude)
+    assert r["statusCode"] == 400 and "estes dados não mudam mais" in r["body"]

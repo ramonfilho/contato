@@ -19,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from contato import acesso_do_piloto, db, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
+from contato import acesso_do_piloto, db, etapas_da_compra, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
@@ -385,6 +385,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
                            "WHERE p.id = %s", (processo_id,)).fetchone()
         itens = [dict(l) for l in v.execute("SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
         gravadas = _gravadas(v, processo_id)
+        etapa = v.execute("SELECT para_etapa FROM movimento_do_processo WHERE processo_id = %s AND para_etapa IS NOT NULL ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
         outros = [dict(l) for l in v.execute(
             "SELECT p.referencia, (SELECT string_agg(i.texto, ', ' ORDER BY i.id) FROM item_do_pedido i WHERE i.processo_id = p.id) AS itens FROM processo p "
             "WHERE p.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.id <> %s ORDER BY p.id DESC LIMIT 30", (processo_id, processo_id)).fetchall()]
@@ -395,7 +396,7 @@ def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
         ([i["tipo"] for i in itens], [i["codigo"] for i in itens])).fetchall()}
     for i in itens:
         i.update({c: classes.get((i["tipo"], i["codigo"]), {}).get(c) for c in ("classe_nome", "grupo_nome")})
-    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros]}
+    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas, "etapa": etapa["para_etapa"] if etapa else None, "outros_pedidos": [{**o, "itens": (o["itens"] or "")[:60]} for o in outros]}
 
 
 def _gravadas(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
@@ -507,6 +508,12 @@ def _variacao_conferida(item: dict[str, Any], v: dict[str, Any]) -> dict[str, An
     return {"nome": v["nome"], "partes": partes}
 
 
+def ainda_muda(etapa: str | None) -> bool:
+    """Os dados do pedido mudam até o estudo técnico. Da pesquisa de preços em diante, os documentos já saíram com eles."""
+    na_tela = etapas_da_compra.DO_BANCO.get(etapa or "", etapa)
+    return etapas_da_compra.ORDEM.get(na_tela or "", 0) < etapas_da_compra.ORDEM["pesquisa-de-precos"]
+
+
 def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: date) -> dict[str, Any]:
     motivo, dia, vinculo = " ".join(str(m.get("motivo") or "").split()), str(m.get("data") or "")[:10], str(m.get("vinculo") or "").strip()
     if not 10 <= len(motivo) <= 1000:
@@ -527,6 +534,8 @@ def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: dat
 def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dict[str, Any], entrega: dict[str, Any], variacoes: list[dict[str, Any]], plano: dict[str, Any], dotacao: dict[str, Any]) -> dict[str, Any]:
     """Grava o que a pessoa conferiu, tudo de uma vez. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
+    if not ainda_muda(p["etapa"]):
+        raise ComplementoInvalido("a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais")
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
     novos: list[tuple[str, int | None, dict[str, Any]]] = [("motivo", None, _motivo_conferido(motivo, p["outros_pedidos"], hoje)), ("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
     for v in variacoes:
