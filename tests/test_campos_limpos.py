@@ -148,11 +148,25 @@ class Visita:
         return True
 
 
+def _com_um_estudo_escrito(con):
+    from contato import redator_de_exemplo
+    chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)  # noqa: E731
+    dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
+    chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
+    documento = chamar("documento.comecar", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"})
+    redator_de_exemplo.escrever({"usuario_id": dela, "processo_id": compra, **documento}, chamar)
+    return compra
+
+
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
     visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
     for email in ("central@teste.invalid", "saude@teste.invalid"):
         visitas.append(Visita(con, monkeypatch, email))
+        if email.startswith("saude"):
+            # a caixa de corrigir só existe no documento pronto de quem o escreve
+            visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")

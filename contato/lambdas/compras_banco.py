@@ -830,6 +830,8 @@ def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -
         if op == "compras_para_escolher.mostradas":
             return compras_para_escolher.mostradas(con, usuario, processo, **resto)
         return compras_para_escolher.escolher(con, usuario, processo, **resto)
+    except compras_para_escolher.EscolhaFechada as erro:
+        return {"recusado": str(erro)}
     except (compras_para_escolher.EntradaInvalida, base_de_leitura.EntradaInvalida) as erro:
         raise EventoInvalido(str(erro)) from None
 

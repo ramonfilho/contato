@@ -361,3 +361,39 @@ def test_quem_nomeia_e_quem_cuida_dos_usuarios(banco, quem):
     assert nomear(quem["central"], quem["central"], "estudo_tecnico", secretaria="obras")["nomeou"] and aprova()["Carla Central"][0] == ["estudo_tecnico"]
     assert nomear(quem["central"], quem["saude"])["nomeou"] and aprova()["Sara Saúde"] == ([], None)
     assert banco.execute("SELECT count(*) AS n FROM aprovador_do_documento WHERE retirado_em IS NOT NULL").fetchone()["n"] == 2     # a nomeação de antes fica guardada
+
+
+def test_antes_do_edital_pronto_nenhum_movimento_solto_pula_etapa(quem):
+    """processo.avancar pulava a pesquisa de preços, e processo.devolver desfazia uma aprovação: quem vê a compra podia as duas coisas."""
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    antes = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["movimentos"]
+    for pessoa in (quem["saude"], quem["central"]):
+        for op, campos in (("processo.avancar", {"para_etapa": "termo-de-referencia"}), ("processo.avancar", {"para_etapa": "contrato"}), ("processo.devolver", {"para_etapa": "pedido", "motivo": "x"})):
+            r = chamar(op, usuario_id=pessoa, processo_id=compra, **campos)
+            assert r["ok"] is False and "so anda pela pagina dela" in r["erro"], r
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["movimentos"] == antes and ponto(quem["saude"], compra)["etapa"] == "pesquisa-de-precos"
+    # depois do edital pronto, o movimento vale daí em diante, e não traz a compra de volta para dentro das etapas da página
+    pronta = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], pronta, "fim")
+    assert certo("processo.avancar", usuario_id=quem["central"], processo_id=pronta, para_etapa="vencedor")["etapa"] == "vencedor"
+    assert "so anda pela pagina dela" in chamar("processo.devolver", usuario_id=quem["central"], processo_id=pronta, para_etapa="edital", motivo="x")["erro"]
+
+
+def test_o_modelo_de_um_documento_aprovado_nao_muda(quem):
+    compra = abrir(quem["saude"])
+    troca = lambda pessoa, tipo: certo("compras_para_escolher.escolher", usuario_id=pessoa, processo_id=compra, tipo=tipo, origem="sem_modelo", mostradas=[], texto_buscado="cadeira")  # noqa: E731
+    assert "recusado" in troca(quem["central"], "estudo_tecnico")                   # a primeira escolha é de quem faz a parte da secretaria
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico")
+    assert "recusado" not in troca(quem["saude"], "estudo_tecnico")                 # com o texto ainda na mão dela, o modelo pode mudar
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    assert "recusado" in troca(quem["saude"], "estudo_tecnico") and "recusado" in troca(quem["central"], "estudo_tecnico")
+    andar(quem["central"], compra, "estudo-tecnico", "aprovou", "compras")
+    modelo = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"]
+    assert all("recusado" in troca(quem["saude"], tipo) for tipo in ("estudo_tecnico", "termo_de_referencia"))     # nem o do termo, que ainda não é a hora
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+    # na vez do termo, a escolha nova vale só para ele, e o modelo do estudo aprovado continua o mesmo
+    assert "recusado" not in troca(quem["saude"], "termo_de_referencia") and "recusado" in troca(quem["saude"], "estudo_tecnico")
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"] == modelo
