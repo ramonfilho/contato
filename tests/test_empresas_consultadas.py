@@ -7,6 +7,7 @@ import psycopg
 import pytest
 
 from contato import acesso_do_piloto, db, pesquisa_de_precos
+from tests import test_compra_em_andamento as caminho
 from tests.test_compra_em_andamento import andar, ate, banco, certo, chamar, piloto, quem  # noqa: F401
 
 HOJE = dt.date.today().isoformat()
@@ -84,6 +85,7 @@ def test_a_regra_de_acesso_do_banco_guarda_a_consulta_da_outra_secretaria_para_l
     anota(quem, compra, empresa="Empresa A", dia=HOJE)
     item = o_item(quem, compra)["item_id"]
     outra = certo("pedido.abrir", usuario_id=quem["obras"], secretaria="obras", itens=[{"tipo": None, "codigo": None, "quantidade": "1", "texto": "cimento", "unidade": "saco"}])["id"]
+    caminho.ate(quem["obras"], quem["central"], outra, "pesquisa-de-precos")       # antes desta etapa quem recusa é a trava da vez
     linhas = {}
     for nome in ("saude", "obras"):
         with acesso_do_piloto.visao_do_usuario(banco, quem[nome]) as v:

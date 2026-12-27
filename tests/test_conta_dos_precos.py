@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import datetime as dt
 
+import psycopg
 import pytest
 
-from contato import acesso_do_piloto, busca_de_precos as busca, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal, tabela_dos_precos
+from contato import acesso_do_piloto, busca_de_precos as busca, db, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal, tabela_dos_precos
 from contato import juiz_da_base_de_leitura as juiz
 from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import abrir, carregar, preco
@@ -196,3 +197,45 @@ def test_a_justificativa_cita_a_fonte_de_cada_preco_usado(banco, quem, achados, 
     pesquisa["itens"][0]["consultadas"] = []
     quadros = {q[0]: q for q in tabela_dos_precos.documento(aberta, pesquisa, "Ana", "Prefeitura de Contagem")["quadros"]}
     assert [l[-1] for l in quadros["Justificativas"][3]] == [escrita]        # e daqui a planilha e o texto de colar
+
+
+def direto_no_banco(banco, quem, de, compra, item):  # noqa: F811
+    """O que o banco aceita desta pessoa, sem o programa na frente."""
+    aceitas, agora = set(), db.agora_iso()
+    for nome, comando, valores in (
+            ("acao", "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, texto, usuario_id, feita_em) VALUES (%s, %s, 'justificou', 'x', %s, %s)", ()),
+            ("consulta", "INSERT INTO consulta_a_empresa (processo_id, item_id, acao, empresa, dia, usuario_id, feita_em) VALUES (%s, %s, 'consultou', 'Empresa B', %s, %s, %s)", (HOJE,)),
+            ("achado", "INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, usuario_id, pesquisados_em) VALUES (%s, %s, 'x', '[]', %s, %s)", ())):
+        try:
+            with acesso_do_piloto.acao_do_usuario(banco, quem[de]) as a:
+                a.execute(comando, (compra, item, *valores, quem[de], agora))
+            aceitas.add(nome)
+        except psycopg.errors.CheckViolation as erro:
+            assert "Os preços desta compra não mudam agora" in str(erro)
+    return aceitas
+
+
+def test_o_banco_recusa_sozinho_quem_esta_fora_da_vez_e_o_valor_enviado_ou_fechado(banco, quem):  # noqa: F811
+    carregar(banco, *(preco(n, 500.0 + n) for n in range(1, 4)))
+    compra, etapa, tudo = abrir(quem), "pesquisa-de-precos", {"acao", "consulta", "achado"}
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["item_id"]
+    certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item, acao="cotou", empresa="Casa do Hospital", valor="900.00", dia=HOJE.isoformat())
+    assert direto_no_banco(banco, quem, "saude", compra, item) == tudo and direto_no_banco(banco, quem, "central", compra, item) == {"achado"}       # a procura do sistema roda para quem abre
+    assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True
+    assert direto_no_banco(banco, quem, "saude", compra, item) == set() == direto_no_banco(banco, quem, "central", compra, item)
+    with pytest.raises(psycopg.errors.CheckViolation), acesso_do_piloto.acao_do_usuario(banco, quem["saude"]) as a:
+        a.execute("INSERT INTO anexo_da_cotacao (acao_id, processo_id, nome, tipo, arquivo) SELECT id, processo_id, 'p.pdf', 'application/pdf', '%%PDF'::bytea "
+                  "FROM acao_na_pesquisa_de_precos WHERE processo_id = %s AND acao = 'cotou'", (compra,))
+    assert andar(quem["central"], compra, etapa, "devolveu", "compras", motivo="Confira.")["feito"] is True
+    assert direto_no_banco(banco, quem, "saude", compra, item) == tudo
+    assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True and andar(quem["central"], compra, etapa, "aprovou", "compras")["feito"] is True
+    assert direto_no_banco(banco, quem, "saude", compra, item) == set() == direto_no_banco(banco, quem, "central", compra, item)
+
+
+def test_o_banco_deixa_o_setor_de_compras_mexer_na_compra_que_ele_abriu_e_so_na_etapa_dos_precos(banco, quem):  # noqa: F811
+    compra = certo("pedido.abrir", usuario_id=quem["central"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    item = banco.execute("SELECT id FROM item_do_pedido WHERE processo_id = %s", (compra,)).fetchone()["id"]
+    banco.commit()
+    assert direto_no_banco(banco, quem, "central", compra, item) == {"achado"}
+    ate(quem["central"], quem["central"], compra, "pesquisa-de-precos")
+    assert direto_no_banco(banco, quem, "central", compra, item) == {"acao", "consulta", "achado"}

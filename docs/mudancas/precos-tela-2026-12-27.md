@@ -18,3 +18,8 @@
 - A mesma empresa conta uma vez por item, com a proposta mais nova. Quem respondeu se escolhe na lista das consultadas, e o nome comparado não olha acento, pontuação nem o tipo
   da sociedade (`pesquisa_de_precos.chave_da_empresa`).
 - O preço do Portal Nacional, que tem número negativo de até 17 algarismos, sai e volta para a conta. O preço de menos de um real aparece com as quatro casas também na planilha.
+- A justificativa cita a fonte verdadeira de cada preço usado: quantos vieram do Tribunal de Contas de Minas Gerais e quantos do Portal Nacional de Contratações Públicas, com o
+  estado de quem comprou. Antes ela dizia Minas Gerais também para o preço de outro estado.
+- A resposta da empresa sai sem trocar de página. Recusada, ou com o sistema fora do ar, o arquivo continua escolhido e o que a pessoa escreveu continua no lugar. O envio que se
+  repete sozinho entra uma vez só.
+- O banco também recusa o que chega fora da vez, e o que chega depois de a pesquisa ser enviada ou fechada (trava_da_pesquisa_de_precos, na migração 0061).
