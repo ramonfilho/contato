@@ -139,7 +139,7 @@ _NAO_PEDE = r"nao (?:se |sera |serao |ha |havera )?(?:exig|ped|necess)\w*[^.;]{0
 def _habilitacao(d: Documento) -> Iterator[Achado]:
     pede = next((f for _, f, s in d.frases(TERMO) if re.search(_TECNICO, s) and re.search(r"habilita|licitante|empresa|apresent|compro", s) and not re.search(r"\bnao\b|\bsem\b|dispens", s)), None)
     nega = next((f for _, f, s in d.frases(TERMO) if re.search(_NAO_PEDE, s)), None)
-    sem_economica = next((f for _, f, s in d.frases(TERMO) if re.search(r"nao[^.;]{0,60}(?:qualificacao )?economic\w+|economic\w+[^.;]{0,60}nao (?:se |sera )?(?:exig|ped)", s)), None)
+    sem_economica = next((f for _, f, s in d.frases(TERMO) if re.search(r"nao[^.;]{0,60}economico[- ]financeir|economico[- ]financeir[^.;]{0,60}nao (?:se |sera )?(?:exig|ped)", s)), None)
     if pede:
         yield from _acha(d, 2, r"nao sera exigida documentacao de qualificacao tecnica", CORPO, porque=f"o termo pede: {pede[:200]}")
     if nega and not pede:
@@ -313,8 +313,8 @@ def _regularizar(d: Documento) -> Iterator[Achado]:
 @pergunta(21)
 def _amostra(d: Documento) -> Iterator[Achado]:
     if re.search(r"amostra \| exigida|sera exigida (?:a )?amostra|apresentara a amostra", d.tudo[CORPO]):
-        quem = re.search(r"amostra[^.;]{0,200}(?:analisad|avaliad|examinad|testad|conferid|aprovad)\w+[^.;]{0,60}(?:pel[ao]|por) |(?:fiscal|servidor|comissao|equipe|laboratorio|gari|guarda)[^.;]{0,120}(?:analis|avali|examin|test|confer|veste|mede)\w*[^.;]{0,80}amostra", d.tudo[TERMO] + d.tudo[CORPO])
-        onde = re.search(r"amostra[^.;]{0,260}(?:\brua\b|avenida|\bav\.|praca|rodovia|alameda|\bcep\b)", d.tudo[TERMO] + d.tudo[CORPO])
+        quem = re.search(r"amostra[^.;]{0,200}(?:analisad|avaliad|examinad|testad|conferid|aprovad)\w+[^.;]{0,60}(?:pel[ao]|por) |(?:fiscal|servidor|comissao|equipe|laboratorio|gari|guarda)[^.;]{0,120}(?:analis|avali|examin|test|confer|veste|mede)\w*[^.;]{0,80}amostra|convocacao diz[^.;]{0,60}quem fara a analise", d.tudo[TERMO] + d.tudo[CORPO])
+        onde = re.search(r"amostra[^.;]{0,260}(?:\brua\b|avenida|\bav\.|praca|rodovia|alameda|\bcep\b)|convocacao diz o endereco", d.tudo[TERMO] + d.tudo[CORPO])
         if not quem or not onde:
             yield Achado(21, TERMO, "", "a amostra é exigida, e falta " + " e ".join(x for x, tem in (("quem a analisa", quem), ("o endereço da entrega dela", onde)) if not tem))
 

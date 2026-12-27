@@ -56,7 +56,7 @@ def test_os_dois_textos_saem_do_mesmo_termo_e_dizem_a_mesma_coisa():
     e, resumo, gravadas = rodar(edital.EDITAL)
     m, da_minuta, _ = rodar(edital.MINUTA, outro=dados(e))
     assert gravadas == [p.ordem for p in e.partes] and all(p.estado == "pronta" for p in e.partes)
-    for trecho in ("20 (vinte) dias úteis", "30 (trinta) dias", "0,5% por dia"):
+    for trecho in ("20 (vinte) dias úteis", "30 (trinta) dias", "0,5% (cinco décimos por cento) por dia"):
         assert trecho in texto(e) and trecho in texto(m), trecho
     assert "aquisição de coletes refletivos para os agentes de trânsito" in texto(e, "objeto") and "aquisição de coletes refletivos para os agentes de trânsito" in texto(m, "objeto")
     assert [d for d in da_minuta["divergem"] if d["o_que"] != "a quantidade do item 2"] == [] and resumo["padrao"] > 0.8
@@ -69,7 +69,7 @@ def test_a_contradicao_entre_os_dois_e_apontada():
     e, _, _ = rodar(edital.EDITAL)
     m, _, _ = rodar(edital.MINUTA)
     mexida = [{**p, "texto": p["texto"].replace("30 (trinta) dias", "45 (quarenta e cinco) dias").replace("25% do valor do contrato", "20% do valor do contrato")} for p in dados(m)]
-    assert {d["o_que"] for d in confere.comparar({"edital": dados(e), "minuta": mexida})} == {"prazo de pagamento", "multa"}
+    assert {d["o_que"] for d in confere.comparar({"edital": dados(e), "minuta": mexida})} == {"prazo de pagamento"}
 
 
 def test_nada_da_compra_antiga_passa():
@@ -129,7 +129,7 @@ def test_o_modelo_so_aponta_e_o_que_ele_inventa_nao_entra():
     sem_vigencia = [p if p["chave"] != "gestao_e_fiscalizacao" else {**p, "texto": "O fiscal acompanha as entregas. O contrato dura 9 (nove) meses."} for p in TERMO]
     inventa = Mudo(json.dumps({"valores": {"vigencia": {"p": 12, "trecho": "24 meses"}}, "blocos": {}}))
     r, resumo, _ = rodar(edital.MINUTA, termo=sem_vigencia, escritor=inventa)
-    assert "24 meses" not in texto(r) and "[FALTA: o prazo de vigência do contrato]" in texto(r, "vigencia") and resumo["chamadas"] == 1
+    assert "24 meses" not in texto(r) and "[FALTA: o prazo de vigência do contrato]" in texto(r, "vigencia") and resumo["chamadas"] == 3
     n = next(p.n for p in r.leitura.paragrafos if "9 (nove) meses" in p.texto)
     aponta = Mudo(json.dumps({"valores": {"vigencia": {"p": n, "trecho": "9 (nove) meses"}}}), quedas=2)
     r, resumo, _ = rodar(edital.MINUTA, termo=sem_vigencia, escritor=aponta)

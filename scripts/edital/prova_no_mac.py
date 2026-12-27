@@ -86,12 +86,12 @@ def em_texto(partes: list) -> str:
     return "\n\n".join(f"{p.ordem}. {p.titulo.upper()}\n\n{p.texto}" + "".join(quadro(q) for q in p.quadros) for p in partes)
 
 
-def rodar(pasta: Path, nome: str, compra: dict, termo: list[dict], hoje: date, com_modelo: bool) -> tuple[dict, dict, list[dict], float]:
+def rodar(pasta: Path, nome: str, compra: dict, termo: list[dict], hoje: date, com_modelo: bool, ficha: dict | None = None) -> tuple[dict, dict, list[dict], float]:
     """(as partes por tipo, os resumos por tipo, as chamadas, os segundos do programa)."""
     docs, resumos, chamadas, gasto = {}, {}, [], 0.0
     for tipo in (edital.EDITAL, edital.MINUTA):
         inicio = time.perf_counter()
-        r = edital.RedacaoDoEdital(tipo, compra, Anotado(pasta, chamadas) if com_modelo else None, lambda p, e: None, termo=termo, hoje=hoje,
+        r = edital.RedacaoDoEdital(tipo, compra, Anotado(pasta, chamadas) if com_modelo else None, lambda p, e: None, termo=termo, hoje=hoje, guardada=ficha or {},
                                    outro=[p.dados() | {"quadros": p.quadros} for p in docs.get(edital.EDITAL, [])])
         resumos[tipo] = r.escrever()
         gasto += time.perf_counter() - inicio

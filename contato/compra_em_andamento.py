@@ -11,6 +11,7 @@ que não existe. As tabelas são das migrações 0014, 0035, 0044 e 0057, e as o
 from __future__ import annotations
 
 from datetime import date
+from collections.abc import Mapping
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -146,7 +147,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
     for l in compra["campos_gravados"]:
         if l["valor"] is not None:
             campos.setdefault(l["etapa"], {})[l["campo"]] = l["valor"]
-    return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra)}
+    return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra), "setor_de_compras": do_setor_de_compras(con, compra)}
 
 
 def _quem(usuario: acesso_do_piloto.Usuario) -> dict[str, Any]:
@@ -162,6 +163,14 @@ def do_cadastro(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str,
         raise CompraInvalida(FORA_DO_ALCANCE)
     dono = con.execute("SELECT papel FROM usuario WHERE id = %s", (achado["aberto_por"],)).fetchone()
     return {"aberta_pelo_central": dono is not None and dono["papel"] == "central", "aprovadores": aprovadores(con, [achado["secretaria_id"]]).get(achado["secretaria_id"], {})}
+
+
+def do_setor_de_compras(con: db.Conexao, compra: Mapping[str, Any]) -> list[str]:
+    """Quem é do setor de compras desta prefeitura, com quem mexeu nesta compra por último na frente. O edital sugere o primeiro como pregoeiro."""
+    gente = con.execute("SELECT u.id, u.nome FROM usuario u JOIN secretaria s ON s.prefeitura_id = u.prefeitura_id JOIN processo p ON p.secretaria_id = s.id WHERE p.id = %s AND u.papel = 'central' AND u.acesso_bloqueado_em IS NULL ORDER BY u.id",
+                        (compra["processo"]["id"],)).fetchall()
+    vez = {a["usuario_id"]: n for n, a in enumerate(compra.get("andamentos") or [], 1) if a.get("usuario_id")}
+    return [g["nome"] for g in sorted(gente, key=lambda g: (-vez.get(g["id"], 0), g["id"]))]
 
 
 def ler_para_gravar(a: db.Conexao, processo_id: int, cadastro: dict[str, Any]) -> dict[str, Any]:

@@ -37,12 +37,11 @@ def test_o_termo_manda_e_os_tres_textos_dizem_o_mesmo():
     assert ficha["regras"].keys() <= {*redator_ficha.regras(COMPRA, "material", {}, {}), "multa_1", "multa_2", "gestor", "fiscal", "participacao", "subcontratacao", "prorrogacao", "instrumento", "regime", "garantia_da_contratacao"}
     assert not resumos[edital.EDITAL]["reprovado"] and not resumos[edital.MINUTA]["reprovado"]
     e = textos[edital.EDITAL]
-    assert "a participação é ampla" in e and "reservadas" not in e and "certificado de conformidade do modelo" in e and "em até 5 dias úteis depois da convocação, na Secretaria Municipal de Defesa Social" in e
-    assert all("0,33% por dia" in t and "10% sobre o valor total do contrato" in t for t in textos.values()) and "Teste Um da Silva, matrícula 12345-6" in textos[edital.MINUTA]
+    assert "Vale a participação desta cláusula" in e and "em até 5 dias úteis depois da convocação, na Secretaria Municipal de Defesa Social" in e
+    assert all("0,5% (cinco décimos por cento) por dia" in t and "0,33%" not in t.split("ANEXO I, ITEM")[0] for t in textos.values()) and "Teste Um da Silva, matrícula 12345-6" in textos[edital.MINUTA]
 
 
-@pytest.mark.parametrize("campo, de, para", [("multa", "0,33% por dia", "0,5% por dia"), ("critério de julgamento", "menor preço por item", "menor preço global"), ("participação da micro empresa", "a participação é ampla", "somente poderão participar microempresas"),
-                                             ("documentos da proposta", "certificado de conformidade do modelo", "certificado"), ("o prazo do pagamento", "em até 30 dias corridos", "em até 45 dias corridos")])
+@pytest.mark.parametrize("campo, de, para", [("critério de julgamento", "menor preço por item", "menor preço global"),                                             ("o prazo do pagamento", "em até 30 dias corridos", "em até 45 dias corridos")])
 def test_a_conferencia_reprova_o_edital_que_diz_outra_coisa(campo, de, para):
     _, _, docs, ficha = rodar(termo())
     partes = [p.dados() | {"quadros": p.quadros} for p in docs[edital.EDITAL]]

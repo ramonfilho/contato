@@ -9,7 +9,7 @@
 .|RESOLVEM, na forma da Lei Federal nº 14.133, de 1º de abril de 2021, e suas alterações, pelos preceitos de direito público, aplicando-se lhe, supletivamente, os princípios, da teoria geral dos contratos e demais legislações pertinentes, além das obrigações assumidas, pela CONTRATADA, mediante as cláusulas e condições a seguir estabelecidas:
 
 == objeto | Objeto
-1|A presente contratação tem por objeto {objeto}, nas condições do Termo de Referência e do Edital, com a finalidade ali descrita.
+1|A presente contratação tem por objeto {o_objeto}, nas condições do Termo de Referência e do Edital, com a finalidade ali descrita.
 1|Os itens, as quantidades e os preços são os da tabela desta cláusula.
 1?material|A forma de fornecimento é a do Termo de Referência, conforme as ordens de fornecimento emitidas pela Administração.
 1?!material+!regime_do_termo|O regime de execução é o de empreitada por preço unitário, porque o serviço é contratado por preço certo de unidades determinadas (art. 6º, inciso XXVIII, da Lei nº 14.133/2021).
@@ -43,7 +43,7 @@
 2?!pagamento_antecipado|Não haverá antecipação de pagamento.
 1|Cessão de crédito
 2|Não será admitida a cessão fiduciária de direitos creditícios com instituição financeira, para execução do objeto contratado.
-1?!tr_recebimento|O objeto será recebido provisoriamente pelo fiscal do contrato, de forma sumária, no ato da entrega ou no fim da execução, para a verificação posterior da conformidade com o Termo de Referência e com a proposta (art. 140 da Lei nº 14.133/2021 e art. 24 do Decreto Municipal nº 847/2023).
+1?!tr_recebimento|O objeto será recebido provisoriamente pelo fiscal do contrato, {forma_do_recebimento}, no ato da entrega ou no fim da execução, para a verificação posterior da conformidade com o Termo de Referência e com a proposta (art. 140 da Lei nº 14.133/2021 e art. 24 do Decreto Municipal nº 847/2023).
 1?!tr_recebimento|O recebimento definitivo será feito pelo gestor do contrato, em até 10 (dez) dias úteis do recebimento provisório, depois de verificadas a qualidade, a quantidade e a conformidade do objeto, por termo detalhado (art. 140, § 3º, da Lei nº 14.133/2021).
 1?remuneracao_variavel|A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade, os critérios de sustentabilidade e os prazos definidos no Termo de Referência (art. 144 da Lei nº 14.133/2021).
 1?pagamento_antecipado|Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência, onde ele está justificado (art. 145, § 1º, da Lei nº 14.133/2021).
@@ -93,14 +93,14 @@
 2?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
 
 == extincao | Extinção
-1|O contrato será extinto quando cumpridas as obrigações de ambas as partes, ainda que isso ocorra antes do prazo estipulado para tanto.
-1|Se as obrigações não forem cumpridas no prazo estipulado, a vigência ficará prorrogada até a conclusão do objeto, caso em que deverá a Administração providenciar a readequação do cronograma fixado para o contrato.
-2|Quando a não conclusão do contrato referida no item anterior decorrer de culpa do contratado:
-a|ficará ele constituído em mora, sendo-lhe aplicáveis as respectivas sanções administrativas; e
-a|poderá a Administração optar pela extinção do contrato e, nesse caso, adotará as medidas admitidas em lei para a continuidade da execução contratual.
-2|O contrato poderá ser extinto antes do prazo nele fixado, sem ônus para o Contratante, quando este não dispuser de créditos orçamentários para sua continuidade ou quando entender que o contrato não mais lhe oferece vantagem.
-2|A extinção nesta hipótese ocorrerá na próxima data de aniversário do contrato, desde que haja a notificação do contratado pelo contratante nesse sentido com pelo menos 2 (dois) meses de antecedência desse dia.
-2|Caso a notificação da não-continuidade do contrato de que trata este subitem ocorra com menos de 2 (dois) meses da data de aniversário, a extinção contratual ocorrerá após 2 (dois) meses da data da comunicação.
+1?por_escopo|O contrato será extinto quando cumpridas as obrigações de ambas as partes, ainda que isso ocorra antes do prazo estipulado para tanto.
+1?por_escopo|Se as obrigações não forem cumpridas no prazo estipulado, a vigência ficará prorrogada até a conclusão do objeto, caso em que deverá a Administração providenciar a readequação do cronograma fixado para o contrato.
+2?por_escopo|Quando a não conclusão do contrato referida no item anterior decorrer de culpa do contratado:
+a?por_escopo|ficará ele constituído em mora, sendo-lhe aplicáveis as respectivas sanções administrativas; e
+a?por_escopo|poderá a Administração optar pela extinção do contrato e, nesse caso, adotará as medidas admitidas em lei para a continuidade da execução contratual.
+1?continuado|O contrato poderá ser extinto antes do prazo nele fixado, sem ônus para o Contratante, quando este não dispuser de créditos orçamentários para sua continuidade ou quando entender que o contrato não mais lhe oferece vantagem.
+2?continuado|A extinção nesta hipótese ocorrerá na próxima data de aniversário do contrato, desde que haja a notificação do contratado pelo contratante nesse sentido com pelo menos 2 (dois) meses de antecedência desse dia.
+2?continuado|Caso a notificação da não-continuidade do contrato de que trata este subitem ocorra com menos de 2 (dois) meses da data de aniversário, a extinção contratual ocorrerá após 2 (dois) meses da data da comunicação.
 1|O contrato poderá ser extinto antes de cumpridas as obrigações nele estipuladas, ou antes do prazo nele fixado, por algum dos motivos previstos no artigo 137 da Lei nº 14.133/21, bem como amigavelmente, assegurados o contraditório e a ampla defesa.
 2|Nesta hipótese, aplicam-se também os artigos 138 e 139 da mesma Lei.
 2|A alteração social ou a modificação da finalidade ou da estrutura da empresa não ensejará a extinção se não restringir sua capacidade de concluir o contrato.
