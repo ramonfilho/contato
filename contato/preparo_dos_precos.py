@@ -4,8 +4,9 @@ Entrada: o usuário, a compra, a função que chama o banco e a chave do modelo.
 O que acontece, para cada item que ainda não foi conferido e com vários ao mesmo tempo:
 1- O modelo pequeno diz se o item é um serviço feito para um contrato só. Se for, fica guardado que não há preço comparável e por quê, e a página leva ao pedido de preço a três empresas.
 2- O banco acha as compras parecidas, e o modelo diz quais são o mesmo item (contato/juiz_dos_precos.py). Só elas dão o valor, e o motivo das outras fica guardado para a página.
-3- O item que ficou com menos de três preços ganha uma segunda vez: o modelo pensa antes de responder sobre as compras que recusou. Acontece em 1 de cada 6 itens. Quando não cabe no tempo
-   desta chamada, ele volta na seguinte, que começa por ele, e a página já mostra o que a primeira vez achou.
+3- As compras aceitas voltam ao modelo, que pensa antes de responder, e só as que passam de novo dão o valor. Quando não cabe no tempo desta chamada, o item volta na seguinte, e a página já mostra
+   o que a primeira leitura achou.
+4- Os preços se espalharam: o modelo diz o que o pedido não diz e de que tipo é cada compra, e a página pergunta à pessoa.
 Saída: {"prontos", "faltam", "custo_usd"}. O item que falhou ou que o prazo não alcançou fica para a chamada seguinte, e a página nunca espera por ele: sem o preparo, ela pesquisa sozinha.
 Quem chama: a tela, assim que o pedido vira compra e de novo ao abrir a página dos preços. Os itens são os mesmos desde o pedido, e por isso a resposta já pode estar pronta.
 Como se prova: tests/test_preparo_dos_precos.py, com o banco de teste e o modelo falso.
@@ -23,6 +24,7 @@ from contato.juiz_da_base_de_leitura import ErroDoJuiz
 ITENS_DE_UMA_VEZ = 4        # cada item abre até 3 perguntas ao mesmo tempo, e cada um usa uma conexão do banco por vez
 PRAZO_S = 18.0              # depois disso nenhum item novo começa. A função da tela tem 30 s
 LIMITE_S = 26.0             # a segunda vez de um item acaba até aqui
+TIPOS_PRECISAM_DE_S = 6.0   # a pergunta dos tipos é curta, e a função da tela tem 30 s
 PENSAR_PRECISA_DE_S = 12.0  # com menos do que isso, a segunda vez fica para a chamada seguinte
 
 
@@ -52,8 +54,18 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
             compras = chamar_o_banco("precos.candidatos", {**do_item, "nomes": tipo["nomes"]})["candidatos"]
             notas = {c["id"]: c["nota"] for c in compras}
 
-            def guardar(conferidas: dict[str, Any], final: bool) -> dict[str, Any]:
-                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, "conferencia": [{**r, "nota": notas[r["id"]]} for r in conferidas["respostas"]]})
+            def guardar(conferidas: dict[str, Any], final: bool, **mais: Any) -> dict[str, Any]:
+                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, "conferencia": [{**r, "nota": notas[r["id"]]} for r in conferidas["respostas"]], **mais})
+
+            def separar_em_tipos(conferidas: dict[str, Any], quais: list[int]) -> float:
+                """Os preços se espalharam: a página pergunta à pessoa o que o pedido não diz. Sem a resposta do modelo, ela só avisa que o valor é incerto."""
+                sobra = LIMITE_S - (time.monotonic() - comeco)
+                try:
+                    lidos = juiz_dos_precos.tipos(item, [c for c in compras if c["id"] in quais], chave, chamada, tempo=max(sobra, TIPOS_PRECISAM_DE_S))
+                except ErroDoJuiz:
+                    return 0.0
+                guardar(conferidas, True, nao_diz=lidos["nao_diz"], tipos=[[k, v] for k, v in lidos["de_cada"].items()])
+                return float(lidos["custo_usd"])
             primeira = juiz_dos_precos.conferir(item, compras, chave, chamada)
             gasto += primeira["custo_usd"]
         except ErroDoJuiz:
@@ -64,9 +76,12 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         sobra = LIMITE_S - (time.monotonic() - comeco)
         if sobra < PENSAR_PRECISA_DE_S:
             return False, gasto
-        segunda = juiz_dos_precos.pensar_de_novo(item, compras, primeira, chave, chamada, tempo=sobra - 1)
+        segunda = juiz_dos_precos.reconferir(item, compras, primeira, chave, chamada, tempo=sobra - 1)
         gasto += segunda["custo_usd"] - primeira["custo_usd"]
-        return bool(guardar(segunda, final=True).get("guardou")), gasto
+        feito = guardar(segunda, final=True)
+        if feito.get("espalhados"):
+            gasto += separar_em_tipos(segunda, feito["espalhados"])
+        return bool(feito.get("guardou")), gasto
     if not itens:
         return {"prontos": 0, "faltam": 0, "custo_usd": 0.0}
     with ThreadPoolExecutor(ITENS_DE_UMA_VEZ) as grupo:

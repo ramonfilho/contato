@@ -6,7 +6,9 @@ O que acontece, em duas perguntas, e uma terceira quando faltam preços:
    do tamanho do trabalho, não há preço comparável, e a compra vai direto ao pedido de preço a três empresas. São 3 respostas ao mesmo tempo, e vale a maioria.
 2- `conferir`: de cada compra, se é o mesmo item na mesma unidade, o mesmo em outra unidade (com os dois tamanhos, e a conta quem faz é este arquivo) ou outro item, com o motivo.
    O modelo responde sem pensar, em 2 a 4 segundos.
-3- `pensar_de_novo`: as compras recusadas voltam ao modelo, que desta vez pensa antes de responder. Ele acerta mais e leva de 5 a 15 segundos, e por isso só o item com menos de três preços passa aqui.
+3- `reconferir`: as compras aceitas voltam ao modelo, que desta vez pensa antes de responder, em 5 a 15 segundos. Quando sobram menos de três, as recusadas mais parecidas voltam também.
+4- `tipos`: só quando os preços aceitos se espalham. O modelo diz o que o pedido não diz e de que tipo é cada compra, e a pessoa escolhe o tipo na página.
+O modelo escreve o que contraria, o que falta e quanto vem em cada uma, e quem decide é este arquivo, com a trava das unidades (contato/trava_das_unidades.py).
 O modelo não vê o preço de nenhuma compra: ele escolhe pelo que a coisa é, e o valor não pode puxar a escolha.
 Quem usa: contato/preparo_dos_precos.py, que roda antes de a pessoa abrir a página dos preços. É o mesmo modelo, a mesma chave e a mesma chamada do juiz das compras parecidas
 (contato/juiz_da_base_de_leitura.py).
@@ -20,14 +22,23 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from contato import busca_de_precos as busca
 from contato import juiz_da_base_de_leitura as juiz
+from contato import trava_das_unidades as trava
 
 VOTOS_DO_ITEM = 3
 BLOCO = 20                  # quantas compras vão em cada pergunta. Os blocos de um item vão ao mesmo tempo
 TAMANHO_DO_ITEM, TAMANHO_DA_COMPRA = 600, 260
 MAX_TOKENS = 2500           # a resposta de 20 compras tem uns 500, e a cortada no meio não vale
 MAX_TOKENS_PENSANDO = 4000  # o pensamento conta neste teto, e com ele o item mais caro fica em até 1 centavo de dólar: 3 blocos na primeira vez e 3 na segunda
-MESMO, OUTRA_UNIDADE, OUTRO = "mesmo", "outra_unidade", "outro"
+MESMO, OUTRA_UNIDADE, OUTRO, RESERVA = "mesmo", "outra_unidade", "outro", "reserva"
+TIPOS_DE_UMA_VEZ = 30
+# a medida que não faz de uma compra outro produto, a que muda só porque a embalagem é outra, e a folga entre duas medidas que valem como a mesma
+NAO_DECIDEM, EMBALAM, FOLGA_DA_MEDIDA = frozenset(("tamanho", "volt", "v")), frozenset(("volume", "peso", "folha")), 0.15
+NOME_DA_MEDIDA = {"calibre": "é o número {}", "papel": "é papel A{}", "lugar": "tem {} lugares", "potencia": "tem {} W", "canai": "tem {} canais", "via": "tem {} vias", "folha": "tem {} folhas"}
+O_QUE_MEDE = {"canai": "quantos canais", "potencia": "a potência", "btu": "a potência", "volume": "a capacidade", "peso": "o peso", "tela": "o tamanho da tela", "lugar": "quantos lugares", "folha": "quantas folhas",
+              "tamanho": "o tamanho", "calibre": "o número", "papel": "o tamanho do papel", "boca": "quantas bocas", "porta": "quantas portas", "gaveta": "quantas gavetas", "via": "quantas vias"}
+_ALUGA = re.compile(r"\b(?:locac\w+|locar|alugue[lr]\w*|diaria de)\b")
 SISTEMA_DO_ITEM = (
     "Você ajuda na pesquisa de preços de uma prefeitura. Vem um item que ela quer comprar, com a unidade e a quantidade. Diga se o texto do item basta para comparar o preço de uma unidade "
     "com o que outros órgãos pagaram. Responda só com estas quatro linhas, curtas:\n"
@@ -42,24 +53,30 @@ SISTEMA_DO_ITEM = (
     "A quantidade ajuda: um serviço com milhares de unidades é contado por pessoa ou por vez, e com 1 ou 12 costuma ser o contrato inteiro ou o mês dele. Na dúvida, é comum.")
 SISTEMA_DAS_COMPRAS = (
     "Você confere preços para a pesquisa de preços de uma prefeitura. Vem o item que ela quer comprar e uma lista numerada de compras que outros órgãos públicos já fizeram. "
-    "Para cada compra da lista, diga se o preço dela serve de comparação para o item.\n"
-    "Na primeira linha escreva ITEM e só o que o texto do item diz que muda o preço: a coisa, o uso e as medidas. Depois escreva uma linha por compra, na ordem da lista e sem pular nenhuma: o "
-    "número, o que nela contraria a linha ITEM, em até 8 palavras, e a resposta depois do sinal de igual. Nada mais. Assim:\n"
+    "Compare cada compra com o item e escreva só o que está nos dois textos.\n"
+    "Na primeira linha escreva ITEM e só o que o texto do item diz que muda o preço: a coisa, o uso, o aparelho em que ela serve e as medidas. Depois escreva uma linha por compra, na ordem da "
+    "lista e sem pular nenhuma, com o número e quatro partes curtas separadas por barra: CONTRARIA, FALTA, A MAIS e UNIDADE. Nada mais. Assim:\n"
     "ITEM: condicionador de ar split, 12.000 BTUs\n"
-    "1: nada = MESMO\n"
-    "2: 18.000 BTUs = OUTRO\n"
-    "3: só a instalação = OUTRO\n"
-    "4: item 1 unidade, compra 10 unidades = OUTRA UNIDADE\n"
-    "O QUE CONTRARIA: só o que os dois textos dizem e não combina. O que a compra diz a mais, e o item não diz, é nada: para o item \"liquidificador industrial 6 litros\", a compra "
-    "\"liquidificador industrial 6 litros, copo de inox, 840 W\" é nada. A medida que o item diz e a compra não diz também é nada. Marca, cor, quantidade comprada, órgão, prazo e jeito de "
-    "escrever são nada.\n"
-    "MESMO: é a mesma coisa, para o mesmo uso, nada contraria, e uma unidade da compra é uma unidade do item.\n"
-    "OUTRA UNIDADE: é a mesma coisa, mas uma unidade da compra traz mais ou menos do que uma unidade do item. Escreva quanto vem em cada uma, na mesma medida: item em caixa de 5.000 folhas e "
-    "compra em pacote de 500 é \"item 5000 folhas, compra 500 folhas\", e item por mês e compra pelo ano é \"item 1 mês, compra 12 meses\". Só use quando os textos dizem os dois tamanhos. "
-    "Se a embalagem é outra e falta o tamanho, é OUTRO.\n"
-    "OUTRO: é outro produto, outro uso, ou uma medida que muda o preço contraria a do item (tamanho, capacidade, potência, folhas, gramatura, material, profissional ou doméstico). "
-    "Também é OUTRO quando um é o serviço e o outro é o material, um é o aluguel e o outro é a compra, um é a peça e o outro é o aparelho, ou um é o conjunto e o outro é uma parte dele.")
-_LINHA = re.compile(r"^\W*(\d+)\s*[:.)-]\W*(.*?)[\s=:]*\b(MESMO|OUTRA UNIDADE|OUTRO)\W*$", re.IGNORECASE)
+    "1: CONTRARIA nada | FALTA nada | A MAIS inverter, 220 V | UNIDADE igual\n"
+    "2: CONTRARIA 18.000 BTUs | FALTA nada | A MAIS nada | UNIDADE igual\n"
+    "3: CONTRARIA só a instalação | FALTA 12.000 BTUs | A MAIS nada | UNIDADE igual\n"
+    "4: CONTRARIA nada | FALTA 12.000 BTUs | A MAIS cor branca | UNIDADE igual\n"
+    "5: CONTRARIA nada | FALTA nada | A MAIS nada | UNIDADE item 1 aparelho, compra 10 aparelhos\n"
+    "CONTRARIA: o que a compra diz e não combina com o que o item diz. É outra coisa, outro uso, outra medida, capacidade, potência ou concentração, outro aparelho, o serviço no lugar do material, o "
+    "aluguel no lugar da compra, a peça no lugar do aparelho, ou uma parte no lugar do conjunto. O que o item não diz nunca contraria: vai em A MAIS.\n"
+    "FALTA: a medida, a capacidade, a potência, o aparelho ou o uso que o item diz, que muda muito o preço, e que a compra não diz. Detalhe pequeno que falta é nada.\n"
+    "A MAIS: o que a compra diz e o item não diz, em até 6 palavras: tipo, medida, potência, material, o que vem junto. Marca, órgão, prazo e quantidade comprada não contam.\n"
+    "UNIDADE: igual, quando uma unidade da compra é uma unidade do item, mesmo com outro nome. Quando uma traz mais do que a outra, escreva quanto vem em cada uma, na mesma medida: item em caixa de "
+    "5.000 folhas e compra em pacote de 500 é \"item 5000 folhas, compra 500 folhas\", e item por mês e compra pelo ano é \"item 1 mês, compra 12 meses\". Se a embalagem é outra e o texto não diz o "
+    "tamanho, escreva outra.")
+SISTEMA_DOS_TIPOS = (
+    "Uma prefeitura quer comprar um item, e outros órgãos já compraram coisas que cabem no texto dele, mas de tipos com preços muito diferentes. Descubra o que o texto do item não diz e que mais muda o "
+    "preço entre elas: o tipo, a medida, a potência, a capacidade, o uso ou o que vem junto. Responda só com estas linhas:\n"
+    "O PEDIDO NÃO DIZ: o que falta, em até 12 palavras, sem ponto. Exemplo: se o certificado é de pessoa, de empresa ou de site\n"
+    "TIPO A: o nome curto do tipo mais simples, com a medida dele\nTIPO B: o do seguinte. São de 2 a 4 tipos, que uma pessoa sem conhecimento técnico sabe escolher\n"
+    "Depois, uma linha por compra da lista, só com o número e a letra do tipo dela, ou o número e nada quando o texto dela não diz: 1: A")
+_LINHA = re.compile(r"^\W*(\d+)\s*[:.)-]\W*CONTRARIA\b[\s:]*(.*?)\s*\|\s*FALTA\b[\s:]*(.*?)\s*\|\s*A MAIS\b[\s:]*(.*?)\s*\|\s*UNIDADE\b[\s:]*(.*?)\W*$", re.IGNORECASE)
+_NADA = re.compile(r"^\W*(?:nada|nenhum[ao]?|n[ãa]o|-)?\W*$", re.IGNORECASE)
 _NUMERO = r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)"
 _TAMANHOS = re.compile(rf"item\D{{0,12}}?{_NUMERO}\s*([^,;]*?)[,;]?\s*(?:e\s+)?compra\D{{0,12}}?{_NUMERO}\s*([^,;.]*)", re.IGNORECASE)
 # o que não precisa estar escrito em nenhum dos dois textos: 1, os meses do ano, os dias do mês e do ano, as horas, os minutos, a dúzia e o milheiro
@@ -82,7 +99,7 @@ def _pergunta_das_compras(item: Mapping[str, Any], compras: Sequence[Mapping[str
 
 def _perguntar(sistema: str, texto: str, chave: str, chamada: Callable[[str, dict], dict] | None, pensar: bool = False, tempo: float | None = None) -> tuple[str, float]:
     jeito = {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}, "max_tokens": MAX_TOKENS_PENSANDO} if pensar else {"thinking": {"type": "disabled"}, "max_tokens": MAX_TOKENS}
-    corpo = {"model": juiz.MODELO, **jeito, "system": sistema, "messages": [{"role": "user", "content": texto}]}
+    corpo = {"model": juiz.MODELO, "inference_geo": juiz.PAIS_DO_MODELO, **jeito, "system": sistema, "messages": [{"role": "user", "content": texto}]}
     dado = chamada(chave, corpo) if chamada else juiz.chamar(chave, corpo, tempo=tempo or juiz.TEMPO_DA_CHAMADA_S)
     return juiz._texto_da_resposta(dado), juiz.custo_em_dolar(dado.get("usage") or {})
 
@@ -106,7 +123,7 @@ def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], 
     so = [v for v, _ in votos if _campo(v, "TIPO").lower().startswith(("só", "so "))]
     nomes = Counter(n.strip(" .").lower() for v, _ in votos for n in _campo(v, "NOMES").split(",") if 2 < len(n.strip()) <= 80)
     motivo = next((m for m in (_campo(v, "O TAMANHO DEPENDE DE") for v in so) if m and not m.lower().startswith("nada")), "")
-    return {"so_deste_contrato": len(so) * 2 > len(votos), "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)], "custo_usd": sum(c for _, c in votos)}
+    return {"so_deste_contrato": len(so) * 2 > len(votos) and float(item["quantidade"] or 1) < busca.MIL, "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)], "custo_usd": sum(c for _, c in votos)}
 
 
 def _valor(numero: str) -> float:
@@ -123,34 +140,55 @@ def _numeros(texto: str) -> set[float]:
     return {_valor(n) for n in re.findall(_NUMERO, texto)} | {float(n) for n in re.findall(r"\d+", texto)} | com_espaco
 
 
-def _cabem(dito: str, item: Mapping[str, Any], compra: Mapping[str, Any]) -> tuple[float, str] | None:
-    """Quantas unidades do item vêm em uma da compra, e a conta por extenso. O tamanho que o modelo escreveu precisa estar no texto do item ou no da compra, senão a conversão não vale."""
-    achado = _TAMANHOS.search(dito)
+def _ditos(texto: str, item: Mapping[str, Any], compra: Mapping[str, Any]) -> tuple[float, str, float, str] | None:
+    """Quanto vem em uma unidade do item e em uma da compra, como o modelo leu. O tamanho precisa estar escrito no texto do item ou no da compra, e o número do lote não é tamanho."""
+    achado = _TAMANHOS.search(texto)
     if not achado:
         return None
     do_item_, da_compra = _valor(achado[1]), _valor(achado[3])
-    escritos = _numeros(f"{item['texto']} {item['unidade'] or ''} {compra['descricao']} {compra['unidade'] or ''}") | _SABIDOS
+    escritos = _numeros(busca.sem_numero_do_edital(f"{item['texto']} {item['unidade'] or ''} {compra['descricao']} {compra['unidade'] or ''}")) | _SABIDOS
     if min(do_item_, da_compra) <= 0 or not {do_item_, da_compra} <= escritos:
         return None
-    return da_compra / do_item_, f"uma unidade do item tem {achado[1]} {achado[2].strip()}, e uma da compra tem {achado[3]} {achado[4].strip()}".strip()
+    return do_item_, achado[2].strip(), da_compra, achado[4].strip()
+
+
+def _contradiz(item: Mapping[str, Any], compra: Mapping[str, Any], outro_tamanho: bool) -> str:
+    """A medida que os dois textos dizem e não combina, e o aluguel no lugar da compra. O modelo pequeno às vezes lê "6 kg" num item de 8 kg e não reclama."""
+    minhas, dela = busca.medidas(item["texto"]), busca.medidas(compra["descricao"])
+    for grupo in minhas:
+        if grupo in dela and grupo not in NAO_DECIDEM and not (outro_tamanho and grupo in EMBALAM) and all(abs(a - b) > FOLGA_DA_MEDIDA * max(a, b) for a in minhas[grupo] for b in dela[grupo]):
+            return NOME_DA_MEDIDA.get(grupo, "outra medida: {}").format(" e ".join(f"{n:g}".replace(".", ",") for n in sorted(dela[grupo])[:2]))
+    if _ALUGA.search(busca.sem_acento(compra["descricao"])) and not _ALUGA.search(busca.sem_acento(f"{item['texto']} {item['unidade'] or ''}")):
+        return "é aluguel, e não compra"
+    return ""
+
+
+def _nao_diz(item: Mapping[str, Any], compra: Mapping[str, Any]) -> str:
+    """A medida que o item diz e a compra não. O modelo pequeno quase nunca reclama da compra de uma linha só ("MESA DE SOM DIGITAL", num item de 48 canais), e por isso a conta é daqui."""
+    minhas, dela = busca.medidas(item["texto"]), busca.medidas(compra["descricao"])
+    grupos = [g for g in minhas if g not in NAO_DECIDEM and g not in EMBALAM] or [g for g in minhas if g == "tamanho" or g in EMBALAM]
+    faltam = [g for g in grupos if g not in dela]
+    return f"não diz {O_QUE_MEDE.get(faltam[0], 'a medida')}" if faltam and len(faltam) == len(grupos) else ""
 
 
 def ler_resposta(resposta: str, item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]]) -> list[dict[str, Any] | None]:
-    """Uma resposta por compra, na ordem delas, e None na que o modelo pulou. A conversão sem os dois tamanhos escritos fica como outro item: preço sem prova de ser o mesmo não entra."""
-    ditas = {int(m[1]): (m[3].upper(), m[2].strip(" .*=")) for m in map(_LINHA.match, resposta.splitlines()) if m}
+    """Uma resposta por compra, na ordem delas, e None na que o modelo pulou. O modelo só diz o que contraria, o que falta e quanto vem em cada uma, e quem decide é este arquivo:
+    o que contraria é outro item, a conversão sem os dois tamanhos escritos também, e a compra que não diz a medida que o item pede fica marcada, porque só entra na conta quando faltam as que dizem."""
+    ditas = {int(m[1]): [p.strip(" .*") for p in m.groups()[1:]] for m in map(_LINHA.match, resposta.splitlines()) if m}
     saida: list[dict[str, Any] | None] = []
     for k, compra in enumerate(compras, 1):
         if k not in ditas:
             saida.append(None)
             continue
-        tipo, dito = ditas[k]
-        veredito, cabem, porque = MESMO if tipo == "MESMO" else OUTRO, None, "" if tipo == "MESMO" else dito[:160]
-        if tipo == "OUTRA UNIDADE":
-            if conta := _cabem(dito, item, compra):
-                veredito, (cabem, porque) = (MESMO if conta[0] == 1 else OUTRA_UNIDADE), conta
-            else:
-                porque = "a embalagem é outra, e o texto não diz quanto vem nela"
-        saida.append({"id": compra["id"], "veredito": veredito, "cabem": cabem, "porque": porque})
+        contraria, falta, a_mais, unidade = ("" if _NADA.match(p) else p for p in ditas[k])
+        ditos = _ditos(unidade, item, compra)
+        contraria = contraria or _contradiz(item, compra, ditos is not None)
+        veredito, cabem, por, porque = OUTRO, None, None, contraria[:160]
+        if not contraria:
+            conta = trava.encaixar(item, compra, ditos, outra=unidade.lower().startswith("outra") or (ditos is None and _TAMANHOS.search(unidade) is not None))
+            cabem, por, porque = conta["cabem"], conta["por"], conta["porque"]
+            veredito = OUTRO if conta["nao"] else OUTRA_UNIDADE if cabem else MESMO
+        saida.append({"id": compra["id"], "veredito": veredito, "cabem": cabem, "por": por, "porque": porque, "falta": (falta and f"não diz {falta}"[:80]) or _nao_diz(item, compra) if veredito != OUTRO else "", "a_mais": a_mais[:80] if veredito != OUTRO else ""})
     return saida
 
 
@@ -173,7 +211,7 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
             faltam = [c for c in faltam if c["id"] not in ditas]
             if not faltam:
                 break
-        return [ditas.get(c["id"]) or {"id": c["id"], "veredito": OUTRO, "cabem": None, "porque": "a conferência não respondeu sobre esta compra"} for c in bloco], gasto
+        return [ditas.get(c["id"]) or {"id": c["id"], "veredito": OUTRO, "cabem": None, "porque": "a conferência não respondeu sobre esta compra", "falta": "", "a_mais": ""} for c in bloco], gasto
     if not blocos:
         return {"respostas": [], "custo_usd": 0.0}
     with ThreadPoolExecutor(len(blocos)) as grupo:
@@ -181,23 +219,34 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
     return {"respostas": [r for lista, _ in partes for r in lista], "custo_usd": sum(c for _, c in partes)}
 
 
-def pensar_de_novo(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], primeira: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None,
-                   tempo: float | None = None) -> dict[str, Any]:
-    """A `primeira` conferência com as compras recusadas julgadas de novo, agora com o modelo pensando. O que ela aceitou continua aceito, e o bloco que falha fica como estava.
-    `tempo` é o teto de cada chamada, em segundos. Mesmo formato de `conferir`, com o custo das duas."""
-    recusadas = {r["id"] for r in primeira["respostas"] if r["veredito"] == OUTRO}
-    de_novo = [c for c in compras if c["id"] in recusadas]
+def reconferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], primeira: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None,
+               tempo: float | None = None) -> dict[str, Any]:
+    """A segunda leitura, com o modelo pensando, e uma chamada por vez: primeiro as compras aceitas, as que dizem a medida na frente, porque só elas dão o valor. Quando não sobram três, também as
+    recusadas mais parecidas. A aceita que não coube no bloco vira reserva e não entra na conta. A leitura que falha deixa como estava. Mesmo formato de `conferir`, com o custo das duas."""
+    respostas, gasto = {r["id"]: r for r in primeira["respostas"]}, primeira["custo_usd"]
 
-    def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+    def ler(bloco: Sequence[Mapping[str, Any]]) -> dict[Any, dict[str, Any]] | None:
+        nonlocal gasto
         try:
             resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, bloco), chave, chamada, True, tempo)
         except juiz.ErroDoJuiz:
-            return [], 0.0
-        return [r for r in ler_resposta(resposta, item, bloco) if r], custo
-    if not de_novo:
-        return {"respostas": list(primeira["respostas"]), "custo_usd": primeira["custo_usd"]}
-    blocos = [de_novo[k:k + BLOCO] for k in range(0, len(de_novo), BLOCO)]
-    with ThreadPoolExecutor(len(blocos)) as grupo:
-        partes = list(grupo.map(um, blocos))
-    novas = {r["id"]: r for lista, _ in partes for r in lista}
-    return {"respostas": [novas.get(r["id"], r) for r in primeira["respostas"]], "custo_usd": primeira["custo_usd"] + sum(c for _, c in partes)}
+            return None
+        gasto += custo
+        return {r["id"]: r for r in ler_resposta(resposta, item, bloco) if r}
+    aceitas = sorted((c for c in compras if respostas[c["id"]]["veredito"] != OUTRO), key=lambda c: bool(respostas[c["id"]]["falta"]))
+    if aceitas and (novas := ler(aceitas[:BLOCO])) is not None:
+        respostas |= novas | {c["id"]: {**respostas[c["id"]], "veredito": RESERVA} for c in aceitas[BLOCO:]}
+    if sum(r["veredito"] in (MESMO, OUTRA_UNIDADE) and not r["por"] for r in respostas.values()) < busca.MINIMO:
+        recusadas = [c for c in compras if respostas[c["id"]]["veredito"] == OUTRO and c["id"] not in {a["id"] for a in aceitas}]
+        if recusadas and (novas := ler(recusadas[:BLOCO])) is not None:
+            respostas |= novas
+    return {"respostas": [respostas[c["id"]] for c in compras], "custo_usd": gasto}
+
+
+def tipos(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, tempo: float | None = None) -> dict[str, Any]:
+    """Os preços do item se espalharam: o que o pedido não diz e explica a diferença, e de que tipo é cada compra. {"nao_diz", "de_cada": {id: nome do tipo}, "custo_usd"}. O modelo não vê preço."""
+    lidas = compras[:TIPOS_DE_UMA_VEZ]
+    resposta, custo = _perguntar(SISTEMA_DOS_TIPOS, _pergunta_das_compras(item, lidas), chave, chamada, True, tempo)
+    nomes = {m[1].upper(): " ".join(m[2].split())[:60].strip(" .") for m in re.finditer(r"^\W*TIPO ([A-D])\W+(.+)$", resposta, re.IGNORECASE | re.MULTILINE)}
+    de_cada = {int(m[1]): nomes.get(m[2].upper()) for m in re.finditer(r"^\W*(\d+)\s*[:.)-]\W*([A-D])\b", resposta, re.IGNORECASE | re.MULTILINE)}
+    return {"nao_diz": _campo(resposta, "O PEDIDO NÃO DIZ")[:200], "de_cada": {c["id"]: de_cada[k] for k, c in enumerate(lidas, 1) if de_cada.get(k)}, "custo_usd": custo}

@@ -65,6 +65,7 @@ def _com_nomes(v: db.Conexao, achados: Sequence[dict]) -> list[dict[str, Any]]:
     return [{"id": l["id"], "preco": l["preco"], "vale": l["vale"], "usa": l["usa"], "motivo": l["motivo"], "antigo": l["antigo"], "conta": l["conta"],
              "dia": l["dia"].isoformat(), "unidade": l["unidade"], "quantidade": l["quantidade"], "compra": l["compra"], "descricao": sem_cpf(l["descricao"]),
              "conversao": {"cabem": l["cabem"], "conta": l["porque"]} if l.get("veredito") == "outra_unidade" else None,
+             "falta": l.get("falta") or "", "extremo": bool(l.get("extremo")), "faixa": l.get("faixa"), "o_pedido_nao_diz": l.get("o_pedido_nao_diz"),
              "fonte": "Tribunal de Contas de Minas" if l["id"] > 0 else "Portal Nacional", "semelhanca": round(l["nota"], 2),
              **{k: nomes[l["id"]][k] for k in ("orgao", "cidade", "uf", "empresa", "cnpj")}} for l in achados]
 
@@ -130,10 +131,12 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
     return {"candidatos": [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]}
 
 
-def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None) -> dict[str, Any]:
+def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None,
+            nao_diz: str | None = None, tipos: Any = ()) -> dict[str, Any]:
     """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, porque}, e `sem_comparacao` é por que o serviço feito para um contrato só não
     tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso.
-    `final` falso é a primeira vez: com menos de três preços, e alguma compra recusada, o item fica guardado e continua na lista do preparo, que tenta de novo. `pronto` diz se ele saiu dela."""
+    `final` falso é a primeira leitura: o item fica guardado e continua na lista do preparo, que lê de novo as compras aceitas. `pronto` diz se ele saiu dela. `espalhados` são as compras que o preparo
+    separa em tipos, quando os preços se espalham, e a resposta dele volta aqui em `nao_diz` e `tipos` ([id da compra, tipo])."""
     if not isinstance(conferencia, (list, tuple)) or len(conferencia) > CONFERENCIA_MAXIMA:
         raise PesquisaInvalida("A conferência não chegou inteira.")
     pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
@@ -146,11 +149,18 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         if not sem_comparacao:
             linhas = busca_de_precos.pelos_numeros(a, [int(c["id"]) for c in conferencia])
             achados = busca_de_precos.escolher_conferidos([{**linhas[c["id"]], **c} for c in conferencia if c["id"] in linhas], _hoje(), float(item["quantidade"]))
-        valem = sum(l["usa"] for l in achados)
-        pronto = bool(final or sem_comparacao or valem >= busca_de_precos.MINIMO or all(c["veredito"] != "outro" for c in conferencia))
+        valem, espalhados = sum(l["usa"] for l in achados), []
+        if tipos or busca_de_precos.pergunta_a_medida(achados, float(item["quantidade"])):
+            achados = busca_de_precos.dar_faixas(achados, {int(k): sem_cpf(str(nome))[:60] for k, nome in tipos}, por_medida=not tipos)
+        elif busca_de_precos.espalhou(achados):
+            espalhados = [l["id"] for l in achados if l["vale"] is not None and l["veredito"] != "reserva"]
+        if any(l.get("faixa") for l in achados):
+            falta = sem_cpf(nao_diz or "por qual medida o preço é pago").strip(" .")[:200]
+            achados = [{**l, "o_pedido_nao_diz": falta} for l in achados]
+        pronto = bool(final or sem_comparacao or not conferencia)
         a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                   (processo_id, item_id, _como_esta(item), json.dumps(_com_nomes(a, achados), ensure_ascii=False), pronto, sem_cpf(sem_comparacao)[:600] if sem_comparacao else None, db.agora_iso(), usuario_id))
-    return {"guardou": True, "valem": valem, "pronto": pronto}
+    return {"guardou": True, "valem": valem, "pronto": pronto, "espalhados": espalhados}
 
 
 def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.date) -> dict[str, Any]:
