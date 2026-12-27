@@ -23,8 +23,8 @@ TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
 CAMPOS_DO_FIM = {"numero_do_edital": 60, "numero_do_processo": 60, "numero_do_pregao": 60, "pregoeiro": 120, "dia_da_disputa": 10}
 FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
 SO_O_CENTRAL = "so o setor de compras fecha o valor e registra as aprovacoes"
-SO_QUEM_APROVA = "so quem foi nomeado para aprovar este documento aprova ou devolve"
-SO_QUEM_FAZ = "esta parte da compra e de outro setor"
+SO_QUEM_APROVA = "só quem foi nomeado para aprovar este documento aprova ou devolve"
+SO_QUEM_FAZ = "esta parte da compra é de outro setor"
 # (momento, ação, de quem é): o que cabe em cada ponto. O resto não grava nada
 CABE = {("conferir", "enviou", "secretaria"), ("corrigir", "enviou", "secretaria"), ("aprovar", "aprovou", "compras"), ("aprovar", "devolveu", "compras"),
         ("aprovar", "aprovou", "aprovador"), ("aprovar", "devolveu", "aprovador"),

@@ -184,7 +184,8 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
             percorridos |= {(urlsplit(acao).path, valores.get("acao", ""), _sem_numero(campo)) for campo in valores}
             if acao.endswith("/sair"):
                 continue
-            v.pedir(metodo, acao, valores)
+            for _ in range(2):      # o primeiro envio pode mudar o que a página lê (a escolha gravada), e a comparação é entre dois envios no mesmo estado
+                v.pedir(metodo, acao, valores)
             limpas = repr(v.chamadas)
             v.pedir(metodo, acao, {k: x if k in tela.CAMPOS_CRUS or not x else SUJO(x) for k, x in valores.items()})
             assert repr(v.chamadas) == limpas, (metodo, acao, valores.get("acao"))
