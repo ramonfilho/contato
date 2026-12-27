@@ -156,7 +156,9 @@ def test_das_aprovacoes_cada_documento_volta_para_elas_e_o_aviso_segue_a_etapa(s
     # sem preço nenhum, a pesquisa não se envia
     terceira = abrir(quem["saude"])
     ate(quem["saude"], quem["central"], terceira, "pesquisa-de-precos")
+    monkeypatch.setattr(pesquisa_de_precos, "resumo", lambda v, processo_id: None)
     assert re.search(r'type="submit" disabled>Enviar ao setor de compras</button>', site.pagina("saude", "/precos", f"processo={terceira}"))
+    assert "recusado" in andar(quem["saude"], terceira, "pesquisa-de-precos", "enviou", "secretaria")       # nem por envio direto
     monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
     assert "Valor da compra: <strong>R$ 21,00</strong>" in site.pagina("saude", "/precos", f"processo={terceira}")
 
@@ -183,3 +185,10 @@ def test_o_historico_diz_quem_fez_e_em_nome_de_quem(site, quem):  # noqa: F811
     # o envio sem a confirmação da sessão não grava nada
     r = site.abre("central", "/compra", campos={"token": "de-outro-site", "processo": str(compra), "acao": "anotar", "etapa": "edital", "responsavel": "Fulano"})
     assert r["statusCode"] == 403 and "Fulano" not in site.pagina("central", "/compra", f"processo={compra}")
+
+
+def test_escrever_sem_modelo_vem_depois_das_compras_que_existem(site, quem):  # noqa: F811
+    """Ramon, 27/12/2026: "Escrever sem modelo vem depois da opção de compras que já existem.\""""
+    compra = abrir(quem["saude"])
+    pagina = site.pagina("saude", "/compras-parecidas", f"processo={compra}")
+    assert pagina.index('id="lista"') < pagina.index("Nenhuma serve? O sistema também escreve") < pagina.index(">Escrever sem modelo</button>") and "Voltar para a compra" in pagina
