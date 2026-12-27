@@ -179,10 +179,3 @@ def test_o_limite_do_texto_e_um_so_na_busca_do_alto_no_pedido_e_nas_compras_pare
     assert {busca_do_piloto.TAMANHO_MAXIMO, processo_da_compra.TAMANHO_DO_TEXTO_DO_PEDIDO, pagina.TAMANHO_DO_TEXTO, tela_visual.TAMANHO_DA_BUSCA} == {500}
     casca = tela_visual.pagina_com_casca("Busca", "", base="", cascata=CASCATA, busca=LONGO)
     assert f'value="{html.escape(LONGO)}" maxlength="500"' in casca
-
-
-def test_os_grupos_da_pagina_procuram_o_comeco_do_texto_sem_cortar_palavra_no_meio():
-    from contato import busca_do_piloto
-    comeco = busca_do_piloto._comeco(LONGO)
-    assert LONGO.startswith(comeco + " ") and 60 < len(comeco) <= 80 and busca_do_piloto._comeco("poste de concreto") == "poste de concreto"
-    assert busca_do_piloto._comeco("x" * 200) == "x" * 80

@@ -54,7 +54,7 @@ LIMITE_POR_GRUPO = 10           # quantos itens tem uma página
 PAGINA_MAXIMA = 100_000
 TAMANHO_MINIMO = 2
 TAMANHO_MAXIMO = 500            # o do pedido: o mesmo texto dá as mesmas compras parecidas nos dois lugares (27/12/2026)
-TAMANHO_DA_FRASE = 80
+MAXIMO_DE_PALAVRAS = 8          # quantas palavras digitadas um documento precisa ter, todas elas
 NUMERO_E_ANO = "numero_da_compra || '/' || ano_da_compra::text"
 PLANO, SECRETARIA_DO_PLANO, COMPRA, CONTRATO = "item_do_plano_anual", "secretaria_do_item_do_plano", "compra_publicada_do_orgao", "contrato_do_cliente"
 # O que cada tabela guarda pronto para a busca (migração 0052), nesta ordem: em textos_da_busca, o campo sem acento e em minúscula, e em palavras_da_busca, as
@@ -95,14 +95,6 @@ def limpar(texto: Any) -> str:
     return termo
 
 
-def _comeco(digitado: str) -> str:
-    """O pedaço do texto que os grupos da página procuram: até 80 letras, sem cortar palavra no meio. Com as 500 de um pedido, a mesma busca levava 4 vezes mais (de 154 a 699 ms no meio,
-    na cópia da base de 27/12/2026). As compras parecidas da mesma página usam o texto inteiro (contato/parecidas_na_busca.py)."""
-    if len(digitado) <= TAMANHO_DA_FRASE:
-        return digitado
-    return digitado[:TAMANHO_DA_FRASE + 1].rpartition(" ")[0] or digitado[:TAMANHO_DA_FRASE]
-
-
 def _padrao(termo: str) -> str:
     chao = termo.translate(str.maketrans(_COM_ACENTO, _SEM_ACENTO)).lower()
     return "%" + re.sub(r"([\\%_])", r"\\\1", chao) + "%"
@@ -137,8 +129,10 @@ def _ids_pelo_nome(termo: str, secretarias: list[dict]) -> list[int]:
 
 
 def _tokens(chao: str) -> list[str]:
-    """As palavras do termo já sem acento e em minúscula (letras e números), no máximo oito."""
-    return re.findall(r"[a-z0-9]+", chao)[:8]
+    """As palavras do termo já sem acento e em minúscula (letras e números), no máximo oito. De um texto maior ficam as oito primeiras que dizem o que se procura: o começo de um pedido
+    ("contratação de empresa especializada para a prestação de") está em quase todo documento, e procurar por ele achava mais da metade deles."""
+    todas = re.findall(r"[a-z0-9]+", chao)
+    return todas if len(todas) <= MAXIMO_DE_PALAVRAS else palavra_inteira.que_contam(chao)[:MAXIMO_DE_PALAVRAS]
 
 
 def _dobrar(texto: str) -> str:
@@ -332,12 +326,11 @@ def _escolhidas(con: db.Conexao, termo: str, em_andamento: list[dict], consultas
     else:                                        # um número só vale escrito igual. O número da compra e a chave têm a conta deles em buscar
         valem = [l for l in linhas if como_digitado.search(_dobrar(l["texto"] or ""))]
     saida: dict[str, dict[str, int]] = {tipo: {} for tipo in ("andamento", *consultas)}
-    todas_as_palavras = lambda l: all(any(palavra_inteira.mesma(p, q) for q in palavra_inteira.palavras(l["texto"])) for p in procuradas)  # noqa: E731
-    if any(map(todas_as_palavras, valem)):       # a compra em andamento abre a página, e por isso só entra com todas as palavras quando alguma linha tem todas
-        valem = [l for l in valem if l["tipo"] != "andamento" or todas_as_palavras(l)]
-    for l in valem:
-        inteira = any(palavra_inteira.mesma(p, q) for q in palavra_inteira.palavras(l["texto"]) for p in procuradas)
-        saida[l["tipo"]][l["chave"]] = 2 if not inteira else 0 if como_digitado.search(_dobrar(l["texto"])) else 1
+    com_quantas = list(zip(valem, palavra_inteira.quantas_inteiras(procuradas, (l["texto"] for l in valem))))
+    if any(n == len(procuradas) for _, n in com_quantas):       # a compra em andamento abre a página, e por isso só entra com todas as palavras quando alguma linha tem todas
+        com_quantas = [(l, n) for l, n in com_quantas if l["tipo"] != "andamento" or n == len(procuradas)]
+    for l, n in com_quantas:
+        saida[l["tipo"]][l["chave"]] = 2 if not n else 0 if como_digitado.search(_dobrar(l["texto"])) else 1
     return saida
 
 
@@ -378,8 +371,7 @@ def _escolhidas_em(qual: str, chave: str) -> str:
 def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO,
            visao: Callable = acesso_do_piloto.visao_do_usuario, tipo: str | None = None, pagina: int = 1) -> dict:
     """`visao` só muda na prova desfeita (contato/isolamento_pelo_plano.py), que busca dentro da transação dela. A página que passa do fim vira a última."""
-    digitado = limpar(texto)
-    termo = _comeco(digitado)
+    termo = limpar(texto)
     if tipo is not None and tipo not in ROTULOS:
         raise TermoInvalido(f"tipo tem de ser um de {list(ROTULOS)}")
     if isinstance(pagina, bool) or not isinstance(pagina, int) or not 1 <= pagina <= PAGINA_MAXIMA or (tipo is None and pagina != 1):
@@ -515,7 +507,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
             return buscar(con, usuario_id, texto, limite, visao, tipo, max(1, -(-total // limite)))
         for g in grupos:
             g["itens"] = g["itens"] if g is do_tipo else []
-    return {"termo": digitado, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "em_andamento": grupos[0], "grupos": grupos[1:]}
+    return {"termo": termo, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "em_andamento": grupos[0], "grupos": grupos[1:]}
 
 
 def _titulo_do_documento(titulo: str | None) -> str | None:

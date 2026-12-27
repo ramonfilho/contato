@@ -138,6 +138,40 @@ def _juntas(digitadas: list[str], do_texto: list[str]) -> bool:
     return any(all(mesma(d, t) for d, t in zip(digitadas, do_texto[i:i + n])) for i in range(len(do_texto) - n + 1))
 
 
+def _as_mesmas(digitadas: Iterable[str], vocabulario: Iterable[str]) -> list[dict[str, int]]:
+    """Para cada palavra digitada, as do vocabulário que são a mesma, com o que mesma() diz do par. Vai pelo singular, sem passar por todos os pares: um pedido de 500 letras tem 60
+    palavras, os títulos têm 6 mil, e par a par a busca levava o dobro do tempo."""
+    com, sem = {}, {}                            # do singular às palavras do vocabulário, com o acento que têm e sem acento
+    for v in vocabulario:
+        for um in singulares(v):
+            com.setdefault(um, []).append(v)
+        for um in singulares(sem_acento(v)):
+            sem.setdefault(um, []).append(v)
+    return [{**{v: 1 for um in singulares(sem_acento(p)) for v in sem.get(um, ())}, **{v: 2 for um in singulares(p) for v in com.get(um, ())}} for p in digitadas]
+
+
+def _o_que_tem(textos: list[list[str]], valem: list[dict[str, int]]) -> list[list[int]]:
+    """Para cada texto, quanto vale nele cada palavra digitada. Cada palavra do texto é olhada uma vez só, seja qual for o tamanho do que foi digitado."""
+    de_quais: dict[str, list[tuple[int, int]]] = {}
+    for i, palavras_que_valem in enumerate(valem):
+        for v, quanto in palavras_que_valem.items():
+            de_quais.setdefault(v, []).append((i, quanto))
+    saida = []
+    for t in textos:
+        tem = [0] * len(valem)
+        for p in t:
+            for i, quanto in de_quais.get(p, ()):
+                tem[i] = max(tem[i], quanto)
+        saida.append(tem)
+    return saida
+
+
+def quantas_inteiras(digitadas: list[str], textos: Iterable[str | None]) -> list[int]:
+    """Quantas das palavras digitadas cada texto tem inteiras."""
+    separados = [palavras(t or "") for t in textos]
+    return [sum(map(bool, tem)) for tem in _o_que_tem(separados, _as_mesmas(digitadas, {p for t in separados for p in t}))]
+
+
 def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], str | None] = str, *, achadas: Iterable[str] = (),
              fica: Callable[[Linha], Any] | None = None) -> list[Linha]:
     """As linhas na ordem da regra, e sem as que não valem. Entre duas que empatam, vale a ordem em que vieram.
@@ -151,11 +185,8 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
     vocabulario = {p for t in textos for p in t}
     em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
     # para cada palavra digitada, as do texto que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem as linhas nem o outro lugar têm a inteira
-    valem: list[dict[str, int]] = []
-    for p in procuradas:
-        inteiras = {v: m for v in vocabulario if (m := mesma(p, v))}
-        valem.append(inteiras or ({} if p in em_outro_lugar else {v: 1 for v in vocabulario if parecida(p, v)}))
-    tem = [[max((v.get(p, 0) for p in t), default=0) for v in valem] for t in textos]
+    valem = [inteiras or ({} if p in em_outro_lugar else {v: 1 for v in vocabulario if parecida(p, v)}) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, vocabulario))]
+    tem = _o_que_tem(textos, valem)
     quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
     pesos = [math.log(1 + (len(todas) + 1) / q) * (PESO_DA_PRIMEIRA if i == 0 else 1) if q else 0.0 for i, q in enumerate(quantas)]
     # a palavra que nenhuma linha tem pesa como a mais rara: sem isso, a linha só com a palavra comum pareceria resposta inteira

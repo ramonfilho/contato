@@ -223,3 +223,15 @@ def test_o_nome_com_cpf_e_comparado_ja_limpo_e_a_secretaria_so_ve_o_dela(con):
     assert achados("violinos", "central@teste.invalid") == ["JOAO VIOLINO"] and achados("violinos", "saude@teste.invalid") == []
     _contrato(con, 92, "Conserto de cadeiras", SAUDE, f"OFICINA DO BAIRRO {_cpf('33366699957')}")     # o número está só no nome
     assert achados("oficinas", "central@teste.invalid") == ["OFICINA DO BAIRRO"] and achados("333.666", "central@teste.invalid") == []
+
+
+def test_os_grupos_da_pagina_procuram_o_texto_inteiro_do_pedido(con):
+    """O pedido longo diz a coisa depois das primeiras 80 letras, e os grupos procuravam só até ali. As compras parecidas da mesma página já liam as 500 (27/12/2026)."""
+    _contrato(con, 90, "Desfibrilador externo automático", SAUDE, "HOSPITALAR LTDA")
+    longo = ("Contratação de empresa especializada no fornecimento, com entrega parcelada e garantia de doze meses, conforme o termo de referência e os anexos, "
+             "de desfibrilador externo automático")
+    assert longo.index("desfibrilador") > 80 and len(busca._tokens(busca._dobrar(longo))) == busca.MAXIMO_DE_PALAVRAS
+    contratos = next(g for g in _buscar(con, longo)["grupos"] if g["tipo"] == "contrato")["itens"]
+    assert [c["titulo"] for c in contratos] == ["Desfibrilador externo automático"]
+    assert busca._tokens("poste de concreto") == ["poste", "de", "concreto"]
+    assert busca._tokens("contratacao de empresa especializada para a prestacao de limpeza de rua") == ["prestacao", "limpeza", "rua"]
