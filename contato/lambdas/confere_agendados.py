@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from carga_mapa import rodada
-from contato import agendados, db, nuvem
+from contato import agendados, db, gasto_da_chave, nuvem
 from contato.agendados import Relogio, Rodada
 from contato.guarda import sem_senha
 from contato.lambdas import EventoInvalido, ok
@@ -176,6 +176,14 @@ def _agora(evento: object) -> tuple[dt.datetime, bool]:
     return hora, True
 
 
+def _conferir_o_gasto() -> dict:
+    """O crédito da chave da Anthropic (contato/gasto_da_chave.py). O erro sobe, e o alarme desta função avisa."""
+    r = gasto_da_chave.conferir(_cliente, os.environ[VARIAVEL_DO_TOPICO], os.environ[gasto_da_chave.VARIAVEL_DO_PARAMETRO],
+                                os.environ[gasto_da_chave.VARIAVEL_DO_GRUPO], dt.datetime.now(db.FUSO))
+    print(json.dumps({"gasto_da_chave": r}), flush=True)
+    return r
+
+
 def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     agora, prova = _agora(evento)
@@ -192,4 +200,6 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     resultado = {"agora": agora.isoformat(timespec="seconds"), "programas": len(situacoes), "email": mensagem[0] if mensagem else None,
                  "situacoes": situacoes}
     print(json.dumps({"confere_agendados": resultado}, ensure_ascii=False), flush=True)
+    if not prova and os.environ.get(gasto_da_chave.VARIAVEL_DO_PARAMETRO):
+        resultado["gasto_da_chave"] = _conferir_o_gasto()
     return ok("conferir", {**resultado, "corpo": mensagem[1] if mensagem else None})

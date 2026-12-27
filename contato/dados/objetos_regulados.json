@@ -1,0 +1,1364 @@
+{
+ "conferida_em": "2026-12-27",
+ "normas": {
+  "l6360": {
+   "nome": "Lei 6.360/1976",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l6360.htm"
+  },
+  "l9503": {
+   "nome": "Código de Trânsito Brasileiro (Lei 9.503/1997)",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l9503compilado.htm"
+  },
+  "l14597": {
+   "nome": "Lei 14.597/2023, a Lei Geral do Esporte",
+   "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14597.htm"
+  },
+  "l14967": {
+   "nome": "Lei 14.967/2024, o Estatuto da Segurança Privada",
+   "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/l14967.htm"
+  },
+  "l5194": {
+   "nome": "Lei 5.194/1966",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l5194.htm"
+  },
+  "l6496": {
+   "nome": "Lei 6.496/1977",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l6496.htm"
+  },
+  "l12378": {
+   "nome": "Lei 12.378/2010",
+   "url": "https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2010/lei/l12378.htm"
+  },
+  "l9472": {
+   "nome": "Lei 9.472/1997",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l9472.htm"
+  },
+  "dl986": {
+   "nome": "Decreto-Lei 986/1969",
+   "url": "https://www.planalto.gov.br/ccivil_03/decreto-lei/del0986.htm"
+  },
+  "l1283": {
+   "nome": "Lei 1.283/1950",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l1283.htm"
+  },
+  "l6839": {
+   "nome": "Lei 6.839/1980",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l6839.htm"
+  },
+  "l3268": {
+   "nome": "Lei 3.268/1957",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l3268.htm"
+  },
+  "l5991": {
+   "nome": "Lei 5.991/1973",
+   "url": "https://www.planalto.gov.br/ccivil_03/leis/l5991.htm"
+  },
+  "l11947": {
+   "nome": "Lei 11.947/2009",
+   "url": "https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l11947.htm"
+  },
+  "d12031": {
+   "nome": "Decreto 12.031/2024",
+   "url": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/decreto/d12031.htm"
+  },
+  "in30": {
+   "nome": "Instrução Normativa 30/2009 do Ministério da Agricultura",
+   "url": "https://www.gov.br/agricultura/pt-br/assuntos/insumos-agropecuarios/insumos-pecuarios/alimentacao-animal/arquivos-alimentacao-animal/legislacao/instrucao-normativa-no-30-de-5-de-agosto-de-2009.pdf"
+  },
+  "r16": {
+   "nome": "RDC 16/2014 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000016&seqAto=000&valorAno=2014&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r682": {
+   "nome": "RDC 682/2022 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000682&seqAto=000&valorAno=2022&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r774": {
+   "nome": "RDC 774/2023 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000774&seqAto=000&valorAno=2023&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r989": {
+   "nome": "RDC 989/2025 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000989&seqAto=000&valorAno=2025&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r978": {
+   "nome": "RDC 978/2025 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000978&seqAto=000&valorAno=2025&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r870": {
+   "nome": "RDC 870/2024 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000870&seqAto=000&valorAno=2024&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "in281": {
+   "nome": "Instrução Normativa 281/2024 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=INM&numeroAto=00000281&seqAto=000&valorAno=2024&orgao=DC/ANVISA/MS&cod_modulo=310&cod_menu=8542"
+  },
+  "c289": {
+   "nome": "Portaria COLOG 289/2026 do Exército",
+   "url": "https://ssp.df.gov.br/documents/d/ssp/nucae-coletes-portaria-n-289-colog-c-ex-de-22-de-maio-de-2026_260707_165403-pdf"
+  },
+  "c294": {
+   "nome": "Portaria COLOG 294/2026 do Exército",
+   "url": "https://atlaspublico.com.br/regulacao/dou/portaria-colog-c-ex-n-294-de-22-de-junho-de-2026-559728"
+  },
+  "n205": {
+   "nome": "NORMAM-205 da Marinha",
+   "url": "https://assets.marinha.mil.br/sites/default/files/atos-normativos/dpc/normam/normam-205.pdf"
+  },
+  "n202": {
+   "nome": "NORMAM-202 da Marinha",
+   "url": "https://assets.marinha.mil.br/sites/default/files/atos-normativos/dpc/normam/normam-202.pdf"
+  },
+  "glp": {
+   "nome": "Resolução 958/2023 da ANP",
+   "url": "https://www.gov.br/pt-br/servicos/obter-autorizacao-para-revenda-de-gas-liquefeito-de-petroleo"
+  },
+  "nr6b": {
+   "nome": "NR-6 do Ministério do Trabalho",
+   "url": "https://www.gov.br/trabalho-e-emprego/pt-br/acesso-a-informacao/participacao-social/conselhos-e-orgaos-colegiados/comissao-tripartite-partitaria-permanente/arquivos/normas-regulamentadoras/nr-06-atualizada-2022-1.pdf"
+  },
+  "r34": {
+   "nome": "RDC 34/2010 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000034&seqAto=000&valorAno=2010&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r59": {
+   "nome": "RDC 59/2010 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000059&seqAto=000&valorAno=2010&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "r622": {
+   "nome": "RDC 622/2022 da Anvisa",
+   "url": "https://anvisalegis.datalegis.net/action/ActionDatalegis.php?acao=abrirTextoAto&link=S&tipo=RDC&numeroAto=00000622&seqAto=000&valorAno=2022&orgao=RDC%2FDC%2FANVISA%2FMS&codTipo=&desItem=&desItemFim=&cod_modulo=134&cod_menu=1696"
+  },
+  "cfm2012": {
+   "nome": "Resolução CFM 2.012/2013",
+   "url": "https://sistemas.cfm.org.br/normas/arquivos/resolucoes/BR/2013/2012_2013.pdf"
+  },
+  "clt": {
+   "nome": "Consolidação das Leis do Trabalho, com a redação da Lei 6.514/1977",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1970-1979/lei-6514-22-dezembro-1977-366528-publicacaooriginal-1-pl.html"
+  },
+  "conama1": {
+   "nome": "Resolução CONAMA 1/1990",
+   "url": "https://conama.mma.gov.br/?option=com_sisconama&task=arquivo.download&id=98"
+  },
+  "ctb": {
+   "nome": "Código de Trânsito Brasileiro (Lei 9.503/1997)",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1997/lei-9503-23-setembro-1997-372348-publicacaooriginal-1-pl.html"
+  },
+  "del73": {
+   "nome": "Decreto-Lei 73/1966",
+   "url": "https://www2.camara.gov.br/legin/fed/declei/1960-1969/decreto-lei-73-21-novembro-1966-374590-publicacaooriginal-1-pe.html"
+  },
+  "l10711": {
+   "nome": "Lei 10.711/2003",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2003/lei-10711-5-agosto-2003-403353-publicacaooriginal-1-pl.html"
+  },
+  "l10742": {
+   "nome": "Lei 10.742/2003",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2003/lei-10742-6-outubro-2003-497717-publicacaooriginal-1-pl.html"
+  },
+  "l11762": {
+   "nome": "Lei 11.762/2008",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2008/lei-11762-1-agosto-2008-578802-publicacaooriginal-101674-pl.html"
+  },
+  "l11771": {
+   "nome": "Lei 11.771/2008",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2008/lei-11771-17-setembro-2008-580751-publicacaooriginal-103604-pl.html"
+  },
+  "l11788": {
+   "nome": "Lei 11.788/2008",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2008/lei-11788-25-setembro-2008-581200-publicacaooriginal-104017-pl.html"
+  },
+  "l12232": {
+   "nome": "Lei 12.232/2010",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2010/lei-12232-29-abril-2010-606101-publicacaooriginal-126688-pl.html"
+  },
+  "l13589": {
+   "nome": "Lei 13.589/2018",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2018/lei-13589-4-janeiro-2018-786057-publicacaooriginal-154702-pl.html"
+  },
+  "l14133": {
+   "nome": "Lei 14.133/2021",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2021/lei-14133-1-abril-2021-791222-publicacaooriginal-162591-pl.html"
+  },
+  "l14442": {
+   "nome": "Lei 14.442/2022",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2022/lei-14442-2-setembro-2022-793187-publicacaooriginal-166035-pl.html"
+  },
+  "l4595": {
+   "nome": "Lei 4.595/1964",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1960-1969/lei-4595-31-dezembro-1964-353886-publicacaooriginal-1-pl.html"
+  },
+  "l9478": {
+   "nome": "Lei 9.478/1997",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1997/lei-9478-6-agosto-1997-365401-publicacaooriginal-1-pl.html"
+  },
+  "l9610": {
+   "nome": "Lei 9.610/1998",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/1998/lei-9610-19-fevereiro-1998-365399-publicacaooriginal-1-pl.html"
+  },
+  "lgpd": {
+   "nome": "Lei 13.709/2018",
+   "url": "https://www2.camara.gov.br/legin/fed/lei/2018/lei-13709-14-agosto-2018-787077-publicacaooriginal-156212-pl.html"
+  }
+ },
+ "objetos": [
+  {
+   "chave": "racao",
+   "nome": "alimento para animais de companhia",
+   "regulador": "Ministério da Agricultura e Pecuária",
+   "quando": "\\bracao\\b|\\bracoes\\b|alimento (?:completo )?para (?:caes|gatos)|petisco para (?:caes|gatos)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Registro do fabricante",
+     "medida": "estabelecimento fabricante registrado no Ministério da Agricultura e Pecuária",
+     "confere": "consulta ao registro do fabricante que o rótulo identifica",
+     "norma": "d12031",
+     "artigo": "art. 12",
+     "trecho": "devidamente registradas no órgão competente do Ministério da Agricultura e Pecuária"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Situação do produto no rótulo",
+     "medida": "a frase \"Produto Isento de Registro no Ministério da Agricultura e Pecuária\" ou, se o produto não for isento, o número do registro ou do cadastro",
+     "confere": "leitura do rótulo na entrega",
+     "norma": "d12031",
+     "artigo": "art. 64, XII",
+     "trecho": "Produto Isento de Registro no Ministério da Agricultura e Pecuária"
+    }
+   ],
+   "nao_exige": [
+    {
+     "o_que": "o registro do produto",
+     "padrao": "registro (?:em vigor |do produto )?[^.;]{0,30}orgao que regula|registro do produto[^.;]{0,50}(?:agricultura|embalagem)|numero d[eo] registro[^.;]{0,30}impresso",
+     "por_que": "o alimento completo para cães e gatos é isento de registro, e nenhuma embalagem traz esse número",
+     "norma": "in30",
+     "artigo": "Anexo I, art. 5º",
+     "trecho": "ficam isentos de registro os alimentos completos e alimentos específicos destinados aos animais de companhia"
+    }
+   ]
+  },
+  {
+   "chave": "alimento",
+   "nome": "alimento",
+   "regulador": "vigilância sanitária e serviço de inspeção",
+   "quando": "generos? alimenticios?|merenda|alimentacao escolar|\\b(?:arroz|feijao|carnes?|frango|leite|queijo|iogurte|pescado|peixe|ovos?|cafe|acucar|macarrao|biscoitos?|farinha|hortifruti\\w*|frutas?|legumes|verduras?|pao|paes|lanches?|refeic(?:ao|oes)|marmitex|cestas? basicas?|formula infantil|dieta enteral)\\b",
+   "menos": "\\bracao\\b|\\bracoes\\b|caes|gatos|geladeira|fogao|maquina de",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Licença sanitária da empresa",
+     "medida": "alvará da vigilância sanitária em vigor, do lugar onde fica o estabelecimento",
+     "confere": "cópia do alvará na habilitação",
+     "norma": "dl986",
+     "artigo": "art. 46",
+     "trecho": "devem ser prèviamente licenciados pela autoridade sanitária competente"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Inspeção do produto de origem animal",
+     "medida": "fabricante registrado no serviço de inspeção federal, estadual ou municipal, com o carimbo na embalagem",
+     "confere": "carimbo da inspeção na embalagem, em cada entrega",
+     "norma": "l1283",
+     "artigo": "art. 7º",
+     "trecho": "sem que esteja previamente registrado no órgão competente para a fiscalização da sua atividade",
+     "se": "\\b(?:carnes?|frango|leite|queijo|iogurte|pescado|peixe|ovos?|linguica|presunto|manteiga)\\b"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Registro do produto",
+     "medida": "registro em vigor na Anvisa",
+     "confere": "número do registro no rótulo e consulta no site da Anvisa",
+     "norma": "in281",
+     "artigo": "Anexo I",
+     "trecho": "CATEGORIAS DE ALIMENTOS COM OBRIGATORIEDADE DE REGISTRO JUNTO À ANVISA",
+     "se": "formula infantil|dieta enteral|nutricao enteral"
+    },
+    {
+     "de": "municipio",
+     "exigencia": "Compra da agricultura familiar",
+     "medida": "pelo menos 45% do dinheiro do programa federal da merenda (PNAE) vai para a agricultura familiar",
+     "confere": "conta feita antes de fechar as quantidades deste processo",
+     "norma": "l11947",
+     "artigo": "art. 14",
+     "trecho": "no mínimo 45% (quarenta e cinco por cento)",
+     "se": "merenda|alimentacao escolar|\\bescola"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "medicamento",
+   "nome": "medicamento",
+   "regulador": "Anvisa",
+   "quando": "medicament|\\b(?:dipirona|paracetamol|amoxicilina|insulina|clonazepam|losartana|antibiotico\\w*|vacinas?|soro fisiologico)\\b",
+   "menos": "armario|geladeira|software",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização de funcionamento da empresa",
+     "medida": "autorização da Anvisa em vigor para vender ou distribuir medicamentos",
+     "confere": "consulta ao CNPJ da empresa no site da Anvisa",
+     "norma": "r16",
+     "artigo": "art. 3º",
+     "trecho": "A AFE é exigida de cada empresa que realiza as atividades de armazenamento, distribuição"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Licença sanitária da empresa",
+     "medida": "licença do órgão sanitário local em vigor",
+     "confere": "cópia da licença na habilitação",
+     "norma": "l5991",
+     "artigo": "art. 21",
+     "trecho": "será exercido somente por empresas e estabelecimentos licenciados pelo ó"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Registro do medicamento",
+     "medida": "registro em vigor na Anvisa",
+     "confere": "número do registro na embalagem e consulta no site da Anvisa",
+     "norma": "l6360",
+     "artigo": "art. 12",
+     "trecho": "entregue ao consumo antes de registrado no Ministério da Saúde"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Autorização especial para medicamento controlado",
+     "medida": "autorização especial da Anvisa em vigor",
+     "confere": "consulta ao CNPJ da empresa no site da Anvisa",
+     "norma": "r16",
+     "artigo": "art. 4º",
+     "trecho": "A AE é exigida para o exercício das atividades descritas no art. 3º",
+     "se": "controlad|psicotropic|entorpecent|clonazepam|diazepam|morfina|fentanil|midazolam|fenobarbital|metilfenidato"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Teto de preço do medicamento",
+     "medida": "preço até o teto da Câmara de Regulação do Mercado de Medicamentos (CMED) para venda ao governo",
+     "confere": "consulta à lista de preços da CMED no dia da proposta",
+     "norma": "l10742",
+     "artigo": "art. 4º",
+     "trecho": "As empresas produtoras de medicamentos deverão observar, para o ajuste e determinação de seus preços, as regras definidas nesta Lei"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "saneante",
+   "nome": "produto de limpeza, de desinfecção ou contra pragas (saneante)",
+   "regulador": "Anvisa",
+   "quando": "saneant|raticid|rodenticid|inseticid|cupinicid|desinfetant|agua sanitaria|detergent|\\bcloro\\b|hipoclorito|algicid|alcool (?:70|em gel|etilico)|limpador",
+   "menos": "servicos? de (?:limpeza|dedetizacao|controle)|desinsetizacao",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização de funcionamento da empresa",
+     "medida": "autorização da Anvisa em vigor para vender ou distribuir saneantes",
+     "confere": "consulta ao CNPJ da empresa no site da Anvisa",
+     "norma": "r16",
+     "artigo": "art. 3º",
+     "trecho": "A AFE é exigida de cada empresa que realiza as atividades de armazenamento, distribuição"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Registro do produto",
+     "medida": "registro em vigor na Anvisa",
+     "confere": "número do registro no rótulo e consulta no site da Anvisa",
+     "norma": "r989",
+     "artigo": "art. 12, III",
+     "trecho": "III - produtos desinfestantes",
+     "se": "raticid|rodenticid|inseticid|cupinicid"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Registro do produto que desinfeta",
+     "medida": "registro em vigor na Anvisa, com a finalidade de uso pedida escrita no rótulo",
+     "confere": "número do registro no rótulo e consulta no site da Anvisa",
+     "norma": "r989",
+     "artigo": "art. 12, II",
+     "trecho": "II - produtos com ação antimicrobiana",
+     "se": "desinfetant|agua sanitaria|\\bcloro\\b|hipoclorito|alcool (?:70|em gel|etilico)"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Situação do produto na Anvisa",
+     "medida": "notificação ou registro em vigor na Anvisa, conforme o risco do produto",
+     "confere": "número no rótulo e consulta no site da Anvisa",
+     "norma": "r989",
+     "artigo": "art. 8º",
+     "trecho": "I - risco 1 (notificação); e II - risco 2 (registro)",
+     "se": "detergent|algicid|limpador|saneant"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Substâncias proibidas no raticida",
+     "medida": "nenhuma das substâncias que o art. 38 da RDC 682/2022 proíbe",
+     "confere": "composição declarada no rótulo e na ficha com dados de segurança",
+     "norma": "r682",
+     "artigo": "art. 38",
+     "trecho": "É proibido rodenticida que contenha",
+     "se": "raticid|rodenticid"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Forma do raticida",
+     "medida": "bloco, grão ou pellet totalmente resinado ou parafinado",
+     "confere": "rótulo e exame do produto na entrega",
+     "norma": "r682",
+     "artigo": "art. 40",
+     "trecho": "As formas de apresentação permitidas para rodenticida são",
+     "se": "raticid|rodenticid"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Licença sanitária local",
+     "medida": "licença em vigor da vigilância sanitária do município ou do estado onde a empresa funciona",
+     "confere": "cópia da licença na habilitação",
+     "norma": "l6360",
+     "artigo": "art. 51",
+     "trecho": "licenciamento, pela autoridade local, dos estabelecimentos industriais ou comerciais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "colete",
+   "nome": "colete e outros equipamentos de proteção balística",
+   "regulador": "Exército Brasileiro",
+   "quando": "balistic|a prova de balas?",
+   "menos": "vigilancia armada",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Registro da empresa no Exército",
+     "medida": "registro em vigor no Exército para fabricar ou vender proteção balística",
+     "confere": "cópia do certificado de registro na habilitação",
+     "norma": "c289",
+     "artigo": "art. 23",
+     "trecho": "deverá ser realizada por pessoa jurídica com registro no Exército para a atividade correspondente"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Ensaio e nível de proteção",
+     "medida": "modelo ensaiado e classificado no nível pedido pelas normas que o Exército adota, com o certificado de conformidade",
+     "confere": "certificado de conformidade do modelo entregue",
+     "norma": "c289",
+     "artigo": "art. 7º",
+     "trecho": "serão submetidos a ensaios e classi"
+    },
+    {
+     "de": "municipio",
+     "exigencia": "Comunicação da compra ao Exército",
+     "medida": "compra formalizada até 31 de dezembro de 2026 é comunicada ao Comando do Exército",
+     "confere": "cópia da comunicação no processo",
+     "norma": "c294",
+     "artigo": "art. 2º",
+     "trecho": "permanecerão submetidas exclusivamente ao rito de comunicação ao Comando do Exército",
+     "ate": "2026-12-31"
+    },
+    {
+     "de": "municipio",
+     "exigencia": "Autorização do Exército para a compra",
+     "medida": "autorização prévia do Comando do Exército em nome do Município, porque o colete até o nível III-A é de uso restrito e a dispensa da autorização vale só para a compra formalizada até 31 de dezembro de 2026",
+     "confere": "autorização no processo antes da assinatura do contrato",
+     "norma": "c289",
+     "artigo": "art. 48, § 2º, com a mudança da Portaria COLOG 294/2026",
+     "trecho": "dependerá de autorização prévia do Comando do Exército",
+     "desde": "2027-01-01"
+    }
+   ],
+   "nao_exige": [
+    {
+     "o_que": "a afirmação de que o colete é de uso permitido",
+     "padrao": "uso permitido|dispensa[^.;]{0,30}autorizacao (?:previa|do exercito)",
+     "por_que": "o colete de nível III-A é de uso restrito, e a compra formalizada a partir de 1º de janeiro de 2027 pede autorização prévia do Exército",
+     "norma": "c294",
+     "artigo": "art. 2º",
+     "trecho": "produzirá efeitos a partir de 1º de janeiro de 2027",
+     "desde": "2027-01-01"
+    }
+   ]
+  },
+  {
+   "chave": "barco_autonomo",
+   "nome": "embarcação sem tripulação",
+   "regulador": "Marinha do Brasil",
+   "quando": "(?:embarcac\\w+|barcos?|lancha)\\b.{0,40}(?:autonom|nao tripulad|remot|sem tripulante)|barco autonomo",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Certificado do barco",
+     "medida": "Certificado de Segurança da Navegação para Embarcação Autônoma, emitido no nome do modelo entregue",
+     "confere": "certificado entregue com o barco",
+     "norma": "n205",
+     "artigo": "Anexo 3-B e item 3.3",
+     "trecho": "Certificado de Segurança da Navegação para Embarcação Autônoma (CSNEA)"
+    },
+    {
+     "de": "municipio",
+     "exigencia": "Inscrição do barco",
+     "medida": "inscrição na Capitania dos Portos, na Delegacia ou na Agência, com os documentos que a contratada entrega. A prefeitura não paga a taxa",
+     "confere": "documento de inscrição antes do primeiro uso",
+     "norma": "n205",
+     "artigo": "capítulo 3",
+     "trecho": "As embarcações deverão ser inscritas nas Capitanias (CP), Delegacias (DL) ou Agências (AG)"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Autorização para operar",
+     "medida": "plano operacional aprovado pela Marinha antes do primeiro uso, preparado pela contratada",
+     "confere": "autorização da Marinha no processo",
+     "norma": "n205",
+     "artigo": "item 2.4",
+     "trecho": "PLANO OPERACIONAL"
+    },
+    {
+     "de": "pessoal",
+     "exigencia": "Operador da embarcação",
+     "medida": "operador habilitado, com o nome dele entregue antes do uso",
+     "confere": "habilitação do operador",
+     "norma": "n205",
+     "artigo": "item 1.2.25",
+     "trecho": "aquaviário tripulante da Seção de Convés que exerce as funções de controle adequadas ao Nível de Controle"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Centro de operação",
+     "medida": "centro de operação remota de onde o operador vigia e assume o comando da embarcação",
+     "confere": "visita ao centro de operação antes do uso",
+     "norma": "n205",
+     "artigo": "item 2.5",
+     "trecho": "Centro de Operação Remota (COR)"
+    }
+   ],
+   "nao_exige": [
+    {
+     "o_que": "a promessa de uso logo depois da entrega",
+     "padrao": "(?:operar|uso|funcionar)[^.;]{0,60}(?:logo apos|imediatamente apos|assim que) [^.;]{0,20}(?:recebimento|entrega)",
+     "por_que": "o barco autônomo só opera depois da inscrição e da autorização da Marinha",
+     "norma": "n205",
+     "artigo": "item 2.4",
+     "trecho": "PLANO OPERACIONAL"
+    }
+   ]
+  },
+  {
+   "chave": "barco",
+   "nome": "embarcação",
+   "regulador": "Marinha do Brasil",
+   "quando": "\\b(?:embarcac(?:ao|oes)|barcos?|lanchas?|botes?|balsas?|jet ?ski)\\b",
+   "menos": "autonom|nao tripulad|remot|sem tripulante",
+   "exige": [
+    {
+     "de": "municipio",
+     "exigencia": "Inscrição do barco",
+     "medida": "inscrição na Capitania dos Portos, na Delegacia ou na Agência, com os documentos que a contratada entrega",
+     "confere": "documento de inscrição antes do primeiro uso",
+     "norma": "n202",
+     "artigo": "item 2.1.1",
+     "trecho": "Todas as embarcações brasileiras estão sujeitas à inscrição nas Capitanias dos Portos"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "veiculo",
+   "nome": "veículo automotor",
+   "regulador": "órgão de trânsito do estado",
+   "quando": "\\b(?:automove(?:l|is)|caminha?o(?:es)?|caminhoes|caminhonetes?|ambulancias?|motocicletas?|micro-?onibus|onibus|veiculos? (?:novos?|zero|tipo|utilitarios?))\\b",
+   "menos": "locacao|manutencao|pecas?\\b|pneus?|transporte (?:de )?(?:escolar|alunos)|combustivel|seguro",
+   "exige": [
+    {
+     "de": "municipio",
+     "exigencia": "Registro do veículo",
+     "medida": "registro no órgão de trânsito do estado em nome do Município, com os documentos que a contratada entrega",
+     "confere": "certificado de registro antes do primeiro uso",
+     "norma": "l9503",
+     "artigo": "art. 120",
+     "trecho": "deve ser registrado perante o órgão executivo de trânsito do Estado"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "prova_na_rua",
+   "nome": "prova esportiva em via pública",
+   "regulador": "entidade que administra a modalidade e órgão de trânsito",
+   "quando": "corrida de rua|corrida rustica|maratona|passeio ciclistico|prova de ciclismo|triatlo",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Autorização da entidade do esporte",
+     "medida": "autorização e supervisão da entidade que administra a modalidade no estado, obtida pela contratada",
+     "confere": "autorização entregue antes de abrir as inscrições",
+     "norma": "l14597",
+     "artigo": "art. 153",
+     "trecho": "deverão ser autorizados e supervisionados pela organização esportiva que administra e regula a respectiva modalidade"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Permissão do órgão de trânsito",
+     "medida": "permissão da autoridade de trânsito da via, antes da prova",
+     "confere": "permissão entregue ao fiscal",
+     "norma": "l9503",
+     "artigo": "art. 67",
+     "trecho": "só poderão ser realizadas mediante prévia permissão da autoridade de trânsito com circunscrição sobre a via"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Seguro contra terceiros",
+     "medida": "contrato de seguro contra riscos e sinistros em favor de terceiros, no valor mínimo que a autoridade de trânsito arbitra",
+     "confere": "apólice entregue ao fiscal antes da prova",
+     "norma": "l9503",
+     "artigo": "art. 67, III",
+     "trecho": "contrato de seguro contra riscos e sinistros em favor de terceiros"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Caução ou fiança para a via",
+     "medida": "caução ou fiança para danos à via, no valor que a autoridade de trânsito arbitra",
+     "confere": "comprovante entregue ao fiscal antes da prova",
+     "norma": "l9503",
+     "artigo": "art. 67, II",
+     "trecho": "caução ou fiança para cobrir possíveis danos materiais à via"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Custo da operação de trânsito",
+     "medida": "valor da operação de trânsito recolhido antes da prova",
+     "confere": "comprovante entregue ao fiscal",
+     "norma": "l9503",
+     "artigo": "art. 67, IV",
+     "trecho": "prévio recolhimento do valor correspondente aos custos operacionais"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Atendimento médico no evento",
+     "medida": "equipe médica, ambulância e posto de atendimento no tamanho que o público do evento pede",
+     "confere": "plano de atendimento médico entregue antes da prova",
+     "norma": "cfm2012",
+     "artigo": "art. 1º",
+     "trecho": "garantir assistência médica dentre seus dispositivos de segurança, deverá ter serviço médico"
+    }
+   ],
+   "nao_exige": [
+    {
+     "o_que": "a afirmação de que a prova não precisa da federação",
+     "padrao": "(?:nao (?:pede|exige|precisa|depende|requer)|dispensa\\w*|sem)[^.;]{0,40}(?:chancela|federacao|confederacao)",
+     "por_que": "a prova com inscrição em via pública é autorizada e supervisionada pela entidade que administra a modalidade",
+     "norma": "l14597",
+     "artigo": "art. 153",
+     "trecho": "deverão ser autorizados e supervisionados pela organização esportiva"
+    }
+   ]
+  },
+  {
+   "chave": "proficiencia",
+   "nome": "controle externo do laboratório (ensaio de proficiência)",
+   "regulador": "Anvisa",
+   "quando": "proficiencia|controle externo (?:da|de) qualidade",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Acreditação do provedor",
+     "medida": "provedor acreditado na norma ISO/IEC 17043, ou na que a substituir",
+     "confere": "certificado de acreditação em vigor",
+     "norma": "r978",
+     "artigo": "art. 5º, XXXIX",
+     "trecho": "estabelecimento acreditado conforme a norma ISO/IEC 17043"
+    },
+    {
+     "de": "uso",
+     "exigencia": "Exames cobertos",
+     "medida": "todos os exames que o laboratório faz e para os quais há ensaio de proficiência",
+     "confere": "lista de exames do laboratório comparada com a do provedor",
+     "norma": "r978",
+     "artigo": "arts. 188 e 189",
+     "trecho": "deve realizar o CEQ para todos os analitos analisados"
+    }
+   ],
+   "nao_exige": [
+    {
+     "o_que": "a abertura a qualquer provedor",
+     "padrao": "qualquer provedor|sem (?:exigir )?acreditacao",
+     "por_que": "o provedor de ensaio de proficiência é, por definição da Anvisa, acreditado na ISO/IEC 17043",
+     "norma": "r978",
+     "artigo": "art. 5º, XXXIX",
+     "trecho": "estabelecimento acreditado conforme a norma ISO/IEC 17043"
+    }
+   ]
+  },
+  {
+   "chave": "obra",
+   "nome": "obra ou serviço de engenharia",
+   "regulador": "CREA e CAU",
+   "quando": "\\bobras?\\b|construcao de|\\breforma d|paviment|edificacao|drenagem|engenharia|recapeamento|projeto (?:basico|executivo)|manutencao predial",
+   "menos": "mao de obra|\\blivros?\\b",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Registro no conselho",
+     "medida": "empresa registrada no CREA ou no CAU, conforme o serviço",
+     "confere": "certidão de registro em vigor na habilitação",
+     "norma": "l5194",
+     "artigo": "art. 59",
+     "trecho": "só poderão iniciar suas atividades depois de promoverem o competente registro nos Conselhos Regionais"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Responsabilidade técnica",
+     "medida": "ART (a anotação do responsável no CREA) ou RRT (o registro dele no CAU) de cada serviço, antes do início",
+     "confere": "ART ou RRT entregue ao fiscal",
+     "norma": "l6496",
+     "artigo": "art. 1º",
+     "trecho": "fica sujeito à \"Anotação de Responsabilidade Técnica\" (ART)"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "vigilancia",
+   "nome": "vigilância privada",
+   "regulador": "Polícia Federal",
+   "quando": "\\bvigilantes?\\b|vigilancia (?:armada|desarmada|patrimonial|privada|ostensiva)|seguranca (?:armada|desarmada|privada)|servicos? de vigilancia",
+   "menos": "vigilancia (?:sanitaria|epidemiologica|em saude)",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da empresa",
+     "medida": "autorização de funcionamento da Polícia Federal em vigor, renovada a cada 2 anos",
+     "confere": "cópia da autorização na habilitação e a cada renovação",
+     "norma": "l14967",
+     "artigo": "art. 40, I e II",
+     "trecho": "conceder autorização de funcionamento aos prestadores de serviço de segurança privada"
+    },
+    {
+     "de": "pessoal",
+     "exigencia": "Formação do vigilante",
+     "medida": "curso de formação específico concluído com aproveitamento",
+     "confere": "certificado de cada vigilante antes de assumir o posto",
+     "norma": "l14967",
+     "artigo": "art. 28",
+     "trecho": "om aproveitamento o curso de formação específico"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "transporte_escolar",
+   "nome": "transporte escolar",
+   "regulador": "órgão de trânsito do estado",
+   "quando": "transporte (?:de )?(?:escolar(?:es)?|alunos|estudantes)|conducao de escolares",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Autorização do veículo",
+     "medida": "autorização do órgão de trânsito do estado para conduzir escolares, afixada dentro do veículo",
+     "confere": "autorização de cada veículo antes do início",
+     "norma": "l9503",
+     "artigo": "arts. 136 e 137",
+     "trecho": "somente poderão circular nas vias com autorização emitida pelo órgão ou entidade executivos de trânsito"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Vistoria do veículo",
+     "medida": "inspeção a cada 6 meses dos equipamentos obrigatórios e de segurança",
+     "confere": "laudo de cada veículo, a cada 6 meses",
+     "norma": "l9503",
+     "artigo": "art. 136, II",
+     "trecho": "inspeção semestral para verificação dos equipamentos obrigatórios e de segurança"
+    },
+    {
+     "de": "pessoal",
+     "exigencia": "Condutor",
+     "medida": "mais de 21 anos, carteira na categoria D, curso especializado e, nos últimos 12 meses, no máximo uma infração gravíssima",
+     "confere": "documentos de cada condutor antes de dirigir",
+     "norma": "l9503",
+     "artigo": "art. 138",
+     "trecho": "ser habilitado na categoria D"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Faixa de escolar no veículo",
+     "medida": "faixa horizontal amarela de 40 centímetros, à meia altura, nas laterais e na traseira, com a palavra ESCOLAR",
+     "confere": "vistoria do veículo antes do início",
+     "norma": "ctb",
+     "artigo": "art. 136, III",
+     "trecho": "pintura de faixa horizontal na cor amarela, com quarenta centímetros de largura"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Tacógrafo no veículo",
+     "medida": "registrador inalterável de velocidade e tempo funcionando",
+     "confere": "vistoria do veículo e leitura do registro",
+     "norma": "ctb",
+     "artigo": "art. 136, IV",
+     "trecho": "equipamento registrador instantâneo inalterável de velocidade e tempo"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "glp",
+   "nome": "gás de cozinha",
+   "regulador": "ANP, a agência do petróleo e do gás",
+   "quando": "\\bglp\\b|gas (?:de cozinha|liquefeito)|botij(?:ao|oes) de gas|\\bp-?(?:13|45)\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da empresa",
+     "medida": "autorização da ANP em vigor para revender ou distribuir gás de cozinha",
+     "confere": "consulta ao CNPJ da empresa no site da ANP",
+     "norma": "glp",
+     "artigo": "página do serviço no portal gov.br",
+     "trecho": "na Resolução ANP nº 958/2023"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "gas_medicinal",
+   "nome": "gás medicinal",
+   "regulador": "Anvisa",
+   "quando": "gas(?:es)? medicina|oxigenio medicinal",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização de funcionamento da empresa",
+     "medida": "autorização da Anvisa em vigor para envasar ou distribuir gás medicinal",
+     "confere": "consulta ao CNPJ da empresa no site da Anvisa",
+     "norma": "r16",
+     "artigo": "art. 3º",
+     "trecho": "envase ou enchimento de gases medicinais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "telecom",
+   "nome": "serviço de telecomunicação",
+   "regulador": "Anatel",
+   "quando": "\\binternet\\b|link (?:dedicado|de dados)|banda larga|telefonia|telecomunicac|dados moveis|\\bvoip\\b",
+   "menos": "suporte para|cabo de rede",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da empresa",
+     "medida": "autorização da Anatel em vigor para prestar o serviço pedido",
+     "confere": "consulta ao CNPJ da empresa no site da Anatel",
+     "norma": "l9472",
+     "artigo": "art. 131",
+     "trecho": "dependerá de prévia autorização da Agência"
+    },
+    {
+     "de": "produto",
+     "exigencia": "Equipamento certificado",
+     "medida": "equipamento que emite radiofrequência com certificação da Anatel",
+     "confere": "selo da Anatel no equipamento e consulta do número",
+     "norma": "l9472",
+     "artigo": "art. 162, § 2º",
+     "trecho": "É vedada a utilização de equipamentos emissores de radiofreqüência sem certificação",
+     "se": "radio|roteador|wi-?fi|comodato|equipament|internet"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "servico_medico",
+   "nome": "serviço médico",
+   "regulador": "Conselho Regional de Medicina",
+   "quando": "\\bmedicos? plantonistas?|plantao medico|plantoes medicos|servicos? medicos?|consultas? medicas?",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Registro da empresa no conselho",
+     "medida": "empresa registrada no Conselho Regional de Medicina",
+     "confere": "certidão de registro em vigor na habilitação",
+     "norma": "l6839",
+     "artigo": "art. 1º",
+     "trecho": "serão obrigatórios nas entidades competentes para a fiscalização do exercício das diversas profissões"
+    },
+    {
+     "de": "pessoal",
+     "exigencia": "Inscrição do médico",
+     "medida": "inscrição ativa no Conselho Regional de Medicina",
+     "confere": "consulta do CRM de cada médico antes do primeiro plantão",
+     "norma": "l3268",
+     "artigo": "art. 17",
+     "trecho": "inscrição no Conselho Regional de M"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "exoesqueleto",
+   "nome": "exoesqueleto",
+   "regulador": "nenhum órgão tem registro próprio para ele",
+   "quando": "exoesquelet",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [
+    {
+     "o_que": "o registro ou certificado de um órgão",
+     "padrao": "registro[^.;]{0,40}orgao que regula|certificado de aprovacao|registro[^.;]{0,20}(?:anvisa|inmetro)",
+     "por_que": "o exoesqueleto não está na lista de equipamentos de proteção individual da NR-6, e não há registro a pedir",
+     "norma": "nr6b",
+     "artigo": "Anexo I",
+     "trecho": "EQUIPAMENTOS DE PROTEÇÃO INDIVIDUAL"
+    }
+   ]
+  },
+  {
+   "chave": "ruido",
+   "nome": "medição de ruído",
+   "regulador": "Conselho Nacional do Meio Ambiente",
+   "quando": "\\bruidos?\\b|barulho|decibel|sonometr|dosimetr",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Método de medição do ruído",
+     "medida": "medição pela NBR 10.151, com os níveis aceitáveis da NBR 10.152",
+     "confere": "relatório da medição com o método e o aparelho calibrado",
+     "norma": "conama1",
+     "artigo": "itens II e VI",
+     "trecho": "10.151"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "epi",
+   "nome": "equipamento de proteção individual",
+   "regulador": "Ministério do Trabalho e Emprego",
+   "quando": "\\bepis?\\b|protecao individual|capacetes?|botinas?|luvas? de (?:seguranca|protecao|raspa)|oculos de (?:seguranca|protecao)|protetor auricular",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Certificado de Aprovação (CA)",
+     "medida": "número do CA válido em cada modelo",
+     "confere": "consulta do CA na entrega",
+     "norma": "clt",
+     "artigo": "art. 167",
+     "trecho": "só poderá ser posto à venda ou utilizado com a indicação do Certificado de Aprovação"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "seguro",
+   "nome": "seguro",
+   "regulador": "Superintendência de Seguros Privados",
+   "quando": "\\bseguros? (?:de|do|da|dos|contra|predia|patrimonia|vida|veicul|total)|apolice|\\bseguradora",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da seguradora",
+     "medida": "autorização da Superintendência de Seguros Privados para o ramo contratado",
+     "confere": "consulta à situação da seguradora",
+     "norma": "del73",
+     "artigo": "art. 78",
+     "trecho": "só poderão operar em seguros para os quais tenham a necessária autorização"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "banco",
+   "nome": "serviço bancário",
+   "regulador": "Banco Central do Brasil",
+   "quando": "servicos? bancari|instituic(?:ao|oes) financeira|folha de pagamento.{0,40}banc|arrecadacao.{0,40}banc",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização do Banco Central",
+     "medida": "instituição autorizada a funcionar pelo Banco Central do Brasil",
+     "confere": "consulta à lista de instituições autorizadas",
+     "norma": "l4595",
+     "artigo": "art. 18",
+     "trecho": "poderão funcionar no País mediante prévia autorização do Banco Central"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "combustivel",
+   "nome": "combustível",
+   "regulador": "Agência Nacional do Petróleo, Gás Natural e Biocombustíveis",
+   "quando": "combustive(?:l|is)|gasolina|\\bdiesel\\b|\\betanol\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Autorização da Agência Nacional do Petróleo",
+     "medida": "posto ou distribuidor autorizado",
+     "confere": "consulta ao cadastro de revendedores",
+     "norma": "l9478",
+     "artigo": "art. 8º, XV",
+     "trecho": "autorizar as atividades relacionadas com o abastecimento nacional de combustíveis"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "ar_condicionado",
+   "nome": "ar-condicionado",
+   "regulador": "Lei federal",
+   "quando": "ar[- ]condicionado|climatiz",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Plano de Manutenção, Operação e Controle (PMOC)",
+     "medida": "plano dos sistemas de climatização do prédio, cumprido em cada visita",
+     "confere": "plano e registro das visitas",
+     "norma": "l13589",
+     "artigo": "art. 1º",
+     "trecho": "devem dispor de um Plano de Manutenção, Operação e Controle",
+     "se": "manutenc|limpeza|instalac|servico"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "elevador",
+   "nome": "elevador",
+   "regulador": "Conselho Regional de Engenharia e Agronomia",
+   "quando": "\\belevador(?:es)?\\b|plataforma elevatoria",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Registro no conselho de engenharia",
+     "medida": "registro em vigor da empresa no CREA",
+     "confere": "certidão de registro na habilitação",
+     "norma": "l5194",
+     "artigo": "art. 59",
+     "trecho": "só poderão iniciar suas atividades depois de promoverem o competente registro nos Conselhos Regionais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "estagio",
+   "nome": "agente de integração de estágio",
+   "regulador": "Lei federal",
+   "quando": "\\bestagi(?:o|os|ario|arios)\\b|agente de integracao",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Seguro contra acidentes pessoais do estagiário",
+     "medida": "apólice com valores de mercado, com o número no termo de compromisso",
+     "confere": "cópia da apólice antes do início",
+     "norma": "l11788",
+     "artigo": "art. 9º, IV",
+     "trecho": "contratar em favor do estagiário seguro contra acidentes pessoais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "viagem",
+   "nome": "agenciamento de viagens",
+   "regulador": "Ministério do Turismo",
+   "quando": "passage(?:m|ns) (?:aerea|rodoviaria|terrestre)s?|agenciamento de viage|agencia de viage|hospedagem",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Cadastro no Ministério do Turismo",
+     "medida": "cadastro em vigor no Cadastur",
+     "confere": "consulta ao Cadastur",
+     "norma": "l11771",
+     "artigo": "art. 22",
+     "trecho": "estão obrigados ao cadastro no Ministério do Turismo"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "tinta",
+   "nome": "tinta imobiliária e escolar",
+   "regulador": "Lei federal",
+   "quando": "\\btintas?\\b(?! para (?:impress|cartuch))|verniz(?:es)?|esmalte sintetico",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Limite de chumbo",
+     "medida": "até 0,06% de chumbo em peso",
+     "confere": "laudo ou declaração do fabricante na entrega",
+     "norma": "l11762",
+     "artigo": "art. 2º",
+     "trecho": "0,06% (seis centésimos por cento) de chumbo"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "muda",
+   "nome": "mudas e sementes",
+   "regulador": "Ministério da Agricultura e Pecuária",
+   "quando": "\\bmudas? (?:de|para|frutifer|nativ|ornament)|\\bsementes?\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Inscrição no Registro Nacional de Sementes e Mudas",
+     "medida": "inscrição em vigor no Renasem",
+     "confere": "consulta ao Renasem",
+     "norma": "l10711",
+     "artigo": "art. 8º",
+     "trecho": "ficam obrigadas à inscrição no Renasem"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "show",
+   "nome": "evento com música",
+   "regulador": "Lei federal",
+   "quando": "\\bshows?\\b|sonorizacao|apresentac(?:ao|oes) (?:artistica|musica)|\\bbandas? music|trio eletrico",
+   "menos": "",
+   "exige": [
+    {
+     "de": "municipio",
+     "exigencia": "Direito autoral da música",
+     "medida": "autorização do escritório que arrecada o direito autoral (ECAD), antes do evento",
+     "confere": "comprovante antes do evento",
+     "norma": "l9610",
+     "artigo": "art. 68",
+     "trecho": "Sem prévia e expressa autorização do autor ou titular, não poderão ser utilizadas"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "produto_para_saude",
+   "nome": "material e equipamento de saúde",
+   "regulador": "Agência Nacional de Vigilância Sanitária",
+   "quando": "materia(?:l|is) (?:medic|hospital|odontolog)|insumos? (?:medic|hospital|odontolog)|equipamentos? (?:medic|hospital|odontolog)|seringas?|agulhas?|cateter|curativos?|autoclave|luvas? (?:cirurgica|de procedimento)|fraldas?",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Registro ou notificação na Anvisa",
+     "medida": "número em vigor de cada produto",
+     "confere": "consulta do número na entrega",
+     "norma": "l6360",
+     "artigo": "art. 12",
+     "trecho": "antes de registrado no Ministério da Saúde",
+     "se": "materia|insumo|equipamento|seringa|agulha|cateter|curativo|autoclave|luva"
+    },
+    {
+     "de": "empresa",
+     "exigencia": "Autorização de funcionamento da Anvisa",
+     "medida": "autorização em vigor para a atividade da empresa",
+     "confere": "consulta da autorização na habilitação",
+     "norma": "l6360",
+     "artigo": "art. 50",
+     "trecho": "funcionamento das empresas de que trata esta Lei dependerá de autorização"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "publicidade",
+   "nome": "publicidade",
+   "regulador": "Lei federal",
+   "quando": "servicos? de publicidade|agencia de (?:propaganda|publicidade)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "empresa",
+     "exigencia": "Certificado de qualificação da agência",
+     "medida": "certificado de qualificação técnica de funcionamento em vigor",
+     "confere": "cópia do certificado",
+     "norma": "l12232",
+     "artigo": "art. 4º",
+     "trecho": "certificado de qualificação técnica de funcionamento"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "vale_alimentacao",
+   "nome": "vale-alimentação",
+   "regulador": "Lei federal",
+   "quando": "(?:vale|auxilio|cartao)[- ]?(?:alimentacao|refeicao)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Sem desconto sobre o valor",
+     "medida": "taxa de administração sem deságio",
+     "confere": "leitura da proposta",
+     "norma": "l14442",
+     "artigo": "art. 3º, I",
+     "trecho": "qualquer tipo de deságio ou imposição de descontos sobre o valor contratado"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "computador",
+   "nome": "computador e aparelho com rede sem fio",
+   "regulador": "Agência Nacional de Telecomunicações",
+   "quando": "computador|notebooks?|tablets?|celular|smartphone|roteador|radio comunicador|\\bdrones?\\b",
+   "menos": "",
+   "exige": [
+    {
+     "de": "produto",
+     "exigencia": "Homologação da Anatel",
+     "medida": "número da homologação no aparelho que tem rede sem fio",
+     "confere": "leitura do selo na entrega",
+     "norma": "l9472",
+     "artigo": "art. 162, § 2º",
+     "trecho": "sem certificação expedida ou aceita pela Agência"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "imovel",
+   "nome": "locação de imóvel",
+   "regulador": "Lei federal",
+   "quando": "locacao d[eo] (?:um )?imove",
+   "menos": "",
+   "exige": [
+    {
+     "de": "municipio",
+     "exigencia": "Avaliação prévia do imóvel",
+     "medida": "avaliação do preço, do estado e do custo das adaptações",
+     "confere": "laudo no processo",
+     "norma": "l14133",
+     "artigo": "art. 51",
+     "trecho": "avaliação prévia do bem, do seu estado de conservação, dos custos de adaptações"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "sistema",
+   "nome": "sistema de informática",
+   "regulador": "Lei federal",
+   "quando": "\\bsoftwares?\\b|licencas? de uso|sistemas? (?:informatizad|de gestao|web|integrad)",
+   "menos": "",
+   "exige": [
+    {
+     "de": "uso",
+     "exigencia": "Proteção de dados pessoais",
+     "medida": "medidas de segurança para os dados pessoais que o sistema guarda",
+     "confere": "documento das medidas antes do uso",
+     "norma": "lgpd",
+     "artigo": "art. 46",
+     "trecho": "devem adotar medidas de segurança, técnicas e administrativas aptas a proteger os dados pessoais"
+    }
+   ],
+   "nao_exige": []
+  },
+  {
+   "chave": "curso",
+   "nome": "curso e capacitação",
+   "regulador": "",
+   "quando": "\\bcursos?\\b|capacitacao|palestras?|oficinas? de ",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "grafica",
+   "nome": "impressão gráfica",
+   "regulador": "",
+   "quando": "servicos? grafic|material grafic|materiais grafic|\\bbanners?\\b|panfletos?|folders?|adesivos?",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "papelaria",
+   "nome": "papelaria de escritório",
+   "regulador": "",
+   "quando": "papel (?:a4|sulfite)|canetas?|grampead|material de (?:expediente|escritorio)|materiais de (?:expediente|escritorio)",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "limpeza",
+   "nome": "limpeza com mão de obra",
+   "regulador": "",
+   "quando": "servicos? de (?:limpeza|conservacao|asseio)(?! urbana| de (?:caixa|fossa|ar))",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "uniforme",
+   "nome": "uniforme",
+   "regulador": "",
+   "quando": "\\buniformes?\\b|camisetas?|fardamento",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  },
+  {
+   "chave": "movel",
+   "nome": "móvel de escritório",
+   "regulador": "",
+   "quando": "(?:mesas?|cadeiras?|armarios?|estac(?:ao|oes)) (?:de|para) (?:escritorio|trabalho|reuniao)|cadeiras? giratoria|mobiliario de escritorio|moveis de escritorio",
+   "menos": "",
+   "exige": [],
+   "nao_exige": [],
+   "nenhuma": "Nenhuma agência pede registro, licença ou certificado deste objeto. Valem só a habilitação da lei e o que o pedido descreve"
+  }
+ ],
+ "trocadas": [
+  {
+   "velha": "Portaria 18 do Departamento Logístico do Exército, de 2006",
+   "padrao": "portaria (?:n\\S* )?18\\b[^.;]{0,25}(?:d ?log|departamento logistico|exercito|2006)",
+   "nova": "Portaria COLOG 289/2026 do Exército",
+   "norma": "c289",
+   "trecho": "Fica revogada a Portaria nº 18 - D Log"
+  },
+  {
+   "velha": "RDC 34/2010 da Anvisa",
+   "padrao": "\\brdc\\b[^.;]{0,12}\\b34\\b[^.;]{0,12}2010",
+   "nova": "RDC 682/2022 da Anvisa",
+   "norma": "r34",
+   "trecho": "Revogada pela Resolução da Diretoria Colegiada - RDC nº 682"
+  },
+  {
+   "velha": "RDC 59/2010 da Anvisa",
+   "padrao": "\\brdc\\b[^.;]{0,12}\\b59\\b[^.;]{0,12}2010",
+   "nova": "RDC 989/2025 da Anvisa",
+   "norma": "r59",
+   "trecho": "Revogada pela Resolução da Diretoria Colegiada Anvisa nº 989"
+  },
+  {
+   "velha": "RDC 52/2009 da Anvisa",
+   "padrao": "\\brdc\\b[^.;]{0,12}\\b52\\b[^.;]{0,12}2009",
+   "nova": "RDC 622/2022 da Anvisa",
+   "norma": "r622",
+   "trecho": "Resolução de Diretoria Colegiada - RDC nº 52, de 22 de outubro de 2009"
+  }
+ ]
+}

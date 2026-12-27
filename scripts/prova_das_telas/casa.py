@@ -10,17 +10,20 @@ import json
 import os
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from contato.preparo_dos_precos import frase_sem_comparacao
+from tests import medidas_de_mentira, migracoes_reservadas
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -55,6 +58,29 @@ def _invocar(_funcao: str, pedido: dict, **_k):
     return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
 
 
+def _do_complemento(con: db.Conexao) -> None:
+    """O que a página Complete o pedido lê: o plano anual, o orçamento e as compras antigas que dizem onde entregar, em quanto tempo e com que dotação."""
+    for tipo, codigo, descricao, classe in (("material", 901, "CAMISETA, MATERIAL: MALHA FRIA, TIPO MANGA: CURTA, COR: BRANCA", "VESTUÁRIO E UNIFORMES"),
+                                            ("servico", 902, "MANUTENÇÃO E INSTALAÇÃO DE AR CONDICIONADO", "MANUTENÇÃO DE EQUIPAMENTOS")):
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, classe_codigo, classe_nome, situacao, incluido_em) "
+                    "VALUES (%s, %s, %s, 2, %s, 2, %s, 'ativo', '2026-12-20')", (tipo, codigo, descricao, classe, classe))
+    orcamento_da_prefeitura.carregar(con)
+    with db.escrever(con):
+        ano, agora = int(db.agora_iso()[:4]), db.agora_iso()
+        for do_ano in (ano, ano + 1):
+            con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) VALUES (%s, %s, %s, 4, 460000, %s, %s)",
+                        (f"plano-{do_ano}", ALFA, do_ano, agora, agora))
+            for n, (classe, valor) in enumerate((("VESTUÁRIO E UNIFORMES", 120000), ("MANUTENÇÃO DE EQUIPAMENTOS", 240000), ("MATERIAL DE ESCRITÓRIO", 60000), ("GÊNEROS ALIMENTÍCIOS", 40000)), 101):
+                con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, lido_em) "
+                            "VALUES (%s, %s, %s, %s, 'SECRETARIA MUNICIPAL DE SAÚDE', %s, %s, %s, %s)", (f"plano-{do_ano}", n, ALFA, do_ano, classe, classe, valor, agora))
+                con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
+                            "VALUES (%s, %s, (SELECT id FROM secretaria WHERE slug = 'saude'), 'SECRETARIA MUNICIPAL DE SAÚDE', 'portal', 'portal', %s)", (f"plano-{do_ano}", n, agora))
+        for l in con.execute("SELECT chave_origem FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall():
+            con.execute("INSERT INTO passado_da_compra (chave_compra, enderecos, prazo, forma, dotacoes, versao, lida_em) VALUES (%s, %s, %s, %s, %s, %s, %s)", (
+                l["chave_origem"], json.dumps([{"via": "Rua Dois", "numero": "225", "bairro": "Jardim Riacho das Pedras", "cep": "32250010", "vezes": 2}]), json.dumps({"dias": 10, "uteis": True}),
+                json.dumps({"partes": True, "cada_dias": 30}), json.dumps(["1113.10.301.0004.2062.339030"]), passado_das_compras.VERSAO, agora))
+
+
 def _semear(con: db.Conexao) -> dict[str, int]:
     """As pessoas e os dados inventados. Devolve os números que o telas.txt usa entre chaves."""
     acesso.semear_cadastro(con, acesso.carregar_cadastro())
@@ -71,22 +97,63 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    _do_complemento(con)
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 3):
         achado = fonte.encaixar([texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
-    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    # para a página Complete o pedido: um material que tem tamanho e um serviço, os dois da saúde
+    itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade"},
+             "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês"}}
+    da_saude = {nome: fonte.abrir_pedido(central, "saude", [item], f"prova-{nome}")["id"] for nome, item in itens.items()}
+    quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
+    for nome, pesquisa in (("servico", medidas_de_mentira.PESQUISA), ("uniforme", medidas_de_mentira.SIMPLES)):      # o serviço mostra as três perguntas do preço, e a compra simples nenhuma
+        con.execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', %s, true, false, %s, %s)",
+                    (da_saude[nome], json.dumps(pesquisa), pesquisa["origem"], quem, db.agora_iso()))
+    return {"nos_precos": _na_etapa_dos_precos(con, fonte), **da_saude, "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+
+
+def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
+    """A compra dos 16 itens do material esportivo com os preços inventados, mais um serviço feito para um contrato só, que vai ao pedido às empresas."""
+    from tests import test_compra_em_andamento as caminho
+    from tests.test_pesquisa_de_precos import carregar
+    from tests.test_precos_no_navegador import ITENS, precos_de_exemplo
+    carregar(con, *precos_de_exemplo())
+    quem = {n: con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@prova.invalid",)).fetchone()["id"] for n in ("saude", "central")}
+    servico = "Manutenção preventiva dos elevadores do hospital, com as peças"
+    itens = [{"tipo": None, "codigo": None, "quantidade": str(q), "texto": t, "unidade": "unidade"} for t, q in (*((nome, n) for nome, n, _ in ITENS), (servico, 12))]
+    compra = fonte.abrir_pedido(quem["saude"], "saude", itens, "provaprecos")["id"]
+    guardado, caminho.certo = caminho.certo, lambda op, **campos: fonte._chamar(op, campos)
+    try:
+        caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    finally:
+        caminho.certo = guardado
+    do_servico = next(i["item_id"] for i in fonte.precos(quem["saude"], compra)["itens"] if i["texto"] == servico)
+    fonte._chamar("precos.guardar", {"usuario_id": quem["saude"], "processo_id": compra, "item_id": do_servico, "sem_comparacao": frase_sem_comparacao("O número de elevadores e de peças")})
+    return compra
 
 
 class Casa:
     def __init__(self) -> None:
+        migracoes_reservadas.completar_nos_testes()      # o ramo que espera o número de outro ramo também sobe a casa, como nos testes
         self.servidor = os.environ["CONTATO_TESTE_BANCO_URL"]
         self.banco = f"prova_das_telas_{os.getpid()}"
         self.vez, self.gravou, self.pedidos = threading.RLock(), False, []
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
+        # o modelo leva um segundo para responder, como na nuvem, e a página não fica parada esperando
+        # os assuntos do plano inventado, em ordem: 1 alimentos, 2 manutenção, 3 escritório, 4 vestuário
+        def modelo(perguntas):
+            time.sleep(1)
+            servico = any("manutenção" in p["texto"].lower().split("o pedido")[-1] for p in perguntas.values())
+            tudo = {"plano": "ASSUNTOS: 2, 4" if servico else "ASSUNTOS: 4, 2", "dotacao": "DOTACOES: 1, 2, 3",
+                    "motivo": "A secretaria precisa de manutenção para os aparelhos das unidades de saúde. Sem ela, as salas de atendimento ficam sem climatização." if servico else
+                              "A secretaria precisa de camisetas para identificar quem atende nas unidades. Sem elas, a pessoa atendida não sabe quem é da equipe."}
+            return {k: tudo[k] for k in perguntas}
+        tela.perguntar_ao_modelo = modelo
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
+        migracoes_reservadas.completar_nos_testes()      # o número guardado para um pacote que ainda não chegou vira uma migração vazia, como nos testes
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)

@@ -155,9 +155,10 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
         classe, atual = "feita" if feita else "agora" if n == s["numero"] else "depois", ' aria-current="step"' if n == s["numero"] else ""
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, pessoa, s)
+    falta = "Falta conferir este pedido e escolher a compra que serve de modelo." if aqui == "completar" and s["etapa"] == "modelo" else s["falta"]
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
             f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
-            f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}</span></div>')
+            f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(falta)}</span></div>')
 
 
 def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, aqui: str) -> str:
@@ -337,7 +338,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
     numero, linhas, hoje = compra["processo"]["id"], "", agora().date().isoformat()
     por_etapa = {a["etapa"]: a for a in compra["andamentos"] if a["acao"] in ("aprovou", "enviou")}
     # na etapa que já acabou, o campo que ninguém preencheu some
-    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"  # noqa: E731
+    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"
     nomes = sorted({p["nome"] for p in compra["pessoas"].values()} | {cascata["usuario"]["nome"]})
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["etapa"] == "pronto", n == s["numero"] and s["etapa"] != "pronto"
@@ -442,6 +443,46 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
             f'<p class="modelo-da-compra"><strong>Modelo:</strong> {_e(modelo)}</p></section>')
 
 
+CHAVE_DA_MEDIDA = r"[a-z0-9_]{1,80}"
+
+
+def bloco_do_preco(preco: dict) -> str:
+    """De 0 a 3 perguntas sobre a medida que forma o preço, já respondidas com o que é mais comum (Decisão 318). A compra simples não mostra nada."""
+    def uma(q: dict) -> str:
+        nome, porque = f'medida_{q["chave"]}', " ".join(p for p in (q["por_que"], f'De onde veio: {q["origem"].rstrip(".")}.' if q["origem"] else "") if p)
+        return (f'<div class="br-input"><label for="{nome}">{_e(q["pergunta"])}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
+                f'aria-describedby="{nome}-ajuda"><p class="ajuda" id="{nome}-ajuda">{_e(porque)}</p></div>')
+    ditas = [q for q in preco["perguntas"] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])]
+    if not ditas:
+        return ""
+    return ('<fieldset data-assunto="preco"><legend>O que muda o preço</legend><p class="ajuda">Se você não mudar nada, vale o que já está escrito.</p>'
+            f'{"".join(uma(q) for q in ditas)}</fieldset>')
+
+
+def _perguntas_que_chegaram_depois(base: str, cascata: dict, compra: dict) -> str:
+    """As perguntas do preço de quem confirmou o pedido antes de elas chegarem, ou a espera por elas, que acaba sozinha e não muda a altura da página."""
+    preco = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}
+    if preco["vistas"] or (preco["prontas"] and not preco["perguntas"]):
+        return ""
+    dentro = (f'{bloco_do_preco(preco)}<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="precos">Guardar as respostas</button></div>' if preco["perguntas"]
+              else '<p class="explica" role="status" data-estado>O sistema está vendo se alguma medida muda o preço.</p>')
+    return f'<form class="filtros completar" method="post" action="{_e(base)}/completar" autocomplete="off"{"" if preco["perguntas"] else " data-medidas-da-compra"}>{escondidos(cascata, compra, "")}{dentro}</form>'
+
+
+def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
+    """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
+    pedido = compra.get("pedido") or {"variacoes": []}
+    uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
+           ("Dotação orçamentária", pedido.get("dotacao"))]
+    ditos = [(nome, um) for nome, um in uns if um and um["texto"]]
+    falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
+    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_e(um["texto"])}</dd>' for nome, um in ditos)
+    leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else "")
+    vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}{"" if falta or not leva else _perguntas_que_chegaram_depois(base, cascata, compra)}</section>'
+
+
 def _historico(compra: dict) -> str:
     cabem, todos = 8, acontecimentos(compra)
 
@@ -462,21 +503,23 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
-             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}</div>'
+             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}{_o_que_completa(base, cascata, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
-    return moldura(p["titulo"], corpo + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
+    # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
+    adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] else ""
+    return moldura(p["titulo"], corpo + adianta + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
 
 
 def MOLDE_DO_MODELO() -> str:
-    from contato.tela_compras_parecidas import MOLDE_DA_ESPERA  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    from contato.tela_compras_parecidas import (
+        MOLDE_DA_ESPERA,  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    )
     return MOLDE_DA_ESPERA
 
 
-AVISOS = {"aberta": "Pedido {} aberto.", "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
+AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guardadas. Os documentos já saem com elas.", "completo": "Pedido {} completo. Os documentos já saem com estes dados.",
+          "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
-
-
-AVISOS_DO_DOCUMENTO = {"corrigiu": "Correção gravada."}
 
 
 def numero_da_compra(entrada: dict[str, str]) -> int | None:
@@ -488,6 +531,12 @@ def nao_achou(tela: Any, base: str, cascata: dict) -> dict:
     return tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma compra que você possa ver.", base, cascata))
 
 
+def a_recusa(frase: str) -> str:
+    """O que segurou o envio, dito inteiro. Umas regras do banco escrevem a frase pronta, com maiúscula e ponto, e outras só o pedaço que vem depois dos dois-pontos."""
+    frase = frase.strip().rstrip(".")
+    return f"Nada foi gravado{'.' if frase[:1].isupper() else ':'} {frase}."
+
+
 def responder(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str, str]) -> tuple[str, str]:
     """Envia, aprova ou devolve, a partir de qualquer página da compra. Volta (o nome do aviso, a frase do erro)."""
     acao, por, motivo = campos.get("acao", ""), campos.get("por", ""), campos.get("motivo", "")
@@ -497,7 +546,7 @@ def responder(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[
         return "", "Escreva o que precisa mudar. Nada foi devolvido ainda."
     r = fonte.andar(usuario_id, numero, campos["etapa"], acao, por, motivo[:2000] if acao == "devolveu" else None)
     if "recusado" in r:
-        return "", f'Nada foi gravado: {r["recusado"]}.'
+        return "", a_recusa(r["recusado"])
     return ("registrou" if por in AS_APROVACOES and acao == "aprovou" else acao) if r["feito"] else "andou", ""
 
 
