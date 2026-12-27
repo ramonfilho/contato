@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -357,12 +358,13 @@ def test_o_aviso_da_selecionada_some_quando_ela_deixa_de_ser_a_marcada(pagina, p
     assert pagina.pg.locator(".lista-antiga").is_visible() and not aviso.is_visible()
 
 
-# ---------- o clique em Compras parecidas, na página dos processos: a busca começa nele, num pedido só (24/12/2026)
+# ---------- o clique em Escolher o modelo, na página da compra: a busca começa nele, num pedido só (24/12/2026)
 
 @pytest.fixture
 def nos_processos(pagina, processo):  # noqa: F811
-    pagina.pg.goto(f"{RAIZ}{BASE}/processos")
-    pagina.link, pagina.endereco = pagina.pg.get_by_role("link", name="Compras parecidas"), f"/compras-parecidas?processo={processo}"
+    pagina.pg.goto(f"{RAIZ}{BASE}/compra?processo={processo}")
+    pagina.link, pagina.endereco = pagina.pg.get_by_role("link", name="Escolher o modelo"), f"/compras-parecidas?processo={processo}&de=compra"
+    pagina.da_compra = f"/compra?processo={processo}"
     return pagina
 
 
@@ -376,7 +378,7 @@ def test_o_clique_mostra_a_espera_na_hora_e_a_frase_muda_com_o_tempo(nos_process
     for segundos in (5.5, 5, 5):
         nos_processos.passar(segundos)
         vistas.append(frase.inner_text())
-    assert vistas == [f for _, f in parecidas.FRASES_DA_ESPERA] and nos_processos.enderecos == ["/processos", nos_processos.endereco + "&lista=1"]
+    assert vistas == [f for _, f in parecidas.FRASES_DA_ESPERA] and nos_processos.enderecos == [nos_processos.da_compra, nos_processos.endereco + "&lista=1"]
 
 
 def test_a_pagina_do_clique_chega_com_a_lista_num_pedido_so(nos_processos, compras):  # noqa: F811
@@ -385,7 +387,7 @@ def test_a_pagina_do_clique_chega_com_a_lista_num_pedido_so(nos_processos, compr
     playwright.expect(pg.locator("#lista li.compra")).to_have_count(3)
     nos_processos.passar(21)
     assert nos_processos.buscas == [] and not nos_processos.esperando and pg.locator("#lista input:checked").get_attribute("value") == compras["leite"]
-    assert nos_processos.enderecos == ["/processos", nos_processos.endereco + "&lista=1"]
+    assert nos_processos.enderecos == [nos_processos.da_compra, nos_processos.endereco + "&lista=1"]
     assert pg.url == f"{RAIZ}{BASE}{nos_processos.endereco}"                 # o endereço fica limpo, e recarregar abre a página na hora, com a espera
     pg.reload()
     playwright.expect(pg.locator("#lista li.compra")).to_have_count(3)
@@ -434,7 +436,7 @@ def test_a_tabela_dos_processos_volta_quando_a_espera_nao_serve_mais(nos_process
         nos_processos.pg.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
     else:
         nos_processos.passar(30)
-    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#conteudo h1") == "Processos de compra"
+    assert nos_processos.link.is_visible() and nos_processos.pg.inner_text("#responder h2") == "O próximo passo é escolher o modelo."
     nos_processos.no_clique = "responde"
     nos_processos.link.click()                   # e o clique seguinte funciona como o primeiro
     playwright.expect(nos_processos.pg.locator("#lista li.compra")).to_have_count(3)
@@ -457,10 +459,10 @@ def test_quem_volta_a_mexer_na_pagina_abre_o_caminho_antes_do_clique(nos_process
 
 def test_quem_ja_escolheu_ve_a_escolha_no_clique(nos_processos):
     nos_processos.link.click()
-    nos_processos.pg.click("text=Seguir sem modelo")
+    nos_processos.pg.click("text=Escrever sem modelo")
     playwright.expect(nos_processos.pg.locator("text=vai para")).to_be_visible()
-    nos_processos.pg.goto(f"{RAIZ}{BASE}/processos")
-    nos_processos.link.click()
+    nos_processos.pg.goto(f"{RAIZ}{BASE}{nos_processos.da_compra}")
+    nos_processos.pg.locator(".etapas a", has_text="Modelo").click()      # com o modelo escolhido, o caminho até ele é a etapa que já passou
     playwright.expect(nos_processos.pg.get_by_role("link", name="Trocar")).to_be_visible()
     assert nos_processos.buscas == [] and nos_processos.cartoes == 0 and "lista=1" not in nos_processos.pg.url
 
@@ -489,6 +491,10 @@ def de_fora(pagina, processo, con):  # noqa: F811
     _de_fora_com(pagina.site, *TRES, reserva=((4, "igual", None, {}), (5, "igual", None, {})))
     pagina.abrir(processo)
     pagina.passar(0.5)
+    for _ in range(60):                                                                          # na máquina lenta do GitHub os cartões demoram a entrar
+        if len(_na_tela(pagina)) == 3:
+            break
+        time.sleep(0.05)
     assert _na_tela(pagina) == [[A, False, VENDO], [B, False, VENDO], [C, False, VENDO]] and len(pagina.site.adiantados) == 1
     return pagina
 
@@ -530,7 +536,7 @@ def _gravada(pagina):
 
 
 CONFERINDO, CONFERINDO_MAIS = (f.format("termo de referência") for f in (parecidas.CONFERINDO, parecidas.CONFERINDO_MAIS))
-NADA_SERVE, SO_CONTAGEM = (f"{frase} Seguir sem modelo" for frase in (parecidas.NADA_SERVE_NENHUMA, parecidas.SO_CONTAGEM_SERVE))      # a frase e o botão dela
+NADA_SERVE, SO_CONTAGEM = (f"{frase} Escrever sem modelo" for frase in (parecidas.NADA_SERVE_NENHUMA, parecidas.SO_CONTAGEM_SERVE))      # a frase e o botão dela
 ACHOU = {qual: frase.format("termo de referência", n=2) + " Pôr na lista" for qual, frase in parecidas.ACHOU.items()}
 LONGO = "Contratação de empresa especializada para o fornecimento parcelado de gêneros alimentícios, com entrega ponto a ponto nas unidades da rede municipal de ensino, conforme o termo de referência e os anexos dele"
 
@@ -974,6 +980,10 @@ def test_a_escolha_no_mesmo_instante_da_selecao_e_da_pessoa(de_fora, largura, qu
         de_fora.pg.mouse.move(caixa["x"] + 40, caixa["y"] + caixa["height"] / 2)
         de_fora.pg.mouse.down()
         _soltar(de_fora, 1)
+        for _ in range(40):                                                                      # na máquina lenta do GitHub a resposta demora a entrar na página
+            if _na_tela(de_fora)[0][1]:
+                break
+            time.sleep(0.05)
         assert [m for _, m, _ in _na_tela(de_fora)] == [True, False, False]                      # o gesto dela ainda não acabou
         de_fora.pg.mouse.up()
     else:
@@ -1127,6 +1137,6 @@ def test_a_frase_de_que_nada_serve_olha_tambem_as_de_contagem(pagina, processo, 
         _soltar(pagina, 1)
         assert _caixas(pagina) == antes
     assert _sinal(pagina) == frase
-    pagina.pg.click("#de-fora button:text-is('Seguir sem modelo')")
+    pagina.pg.click("#de-fora button:text-is('Escrever sem modelo'):visible")
     pagina.pg.wait_for_selector("text=vai para")
     assert con.execute("SELECT origem FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["origem"] == "sem_modelo"

@@ -49,7 +49,7 @@ CREATE TABLE andamento_da_compra (
   processo_id INTEGER NOT NULL REFERENCES processo (id),
   etapa TEXT NOT NULL REFERENCES etapa_do_processo (slug),
   acao TEXT NOT NULL CHECK (acao IN ('enviou', 'aprovou', 'devolveu')),
-  por TEXT NOT NULL CHECK (por IN ('secretaria', 'compras', 'orcamento', 'juridico', 'autoridade')),
+  por TEXT NOT NULL CHECK (por IN ('secretaria', 'compras', 'aprovador', 'orcamento', 'juridico', 'autoridade')),
   motivo TEXT CHECK (length(btrim(motivo)) BETWEEN 1 AND 2000),
   depois_do_movimento INTEGER NOT NULL DEFAULT 0,                   -- o último movimento do processo naquela hora: a resposta de antes de a compra voltar não vale mais
   usuario_id INTEGER NOT NULL REFERENCES usuario (id),              -- quem apertou o botão, também quando foi em nome da secretaria
@@ -69,6 +69,20 @@ CREATE TABLE campo_da_compra (
   gravado_em TEXT NOT NULL
 );
 CREATE INDEX idx_campo_por_processo ON campo_da_compra (processo_id, etapa, campo, id DESC);
+
+-- Quem aprova o estudo técnico e o termo de referência de cada secretaria. O decreto 832/2023 (art. 5º) e o 973/2023 (art. 12, III) pedem a aprovação da autoridade
+-- competente, ou de quem recebeu a delegação dela, e essa pessoa pode ser da própria secretaria que pediu. Sem ninguém nomeado, aprova o setor de compras.
+-- Quem deixa de aprovar ganha a data em retirado_em, e a nomeação de antes continua guardada.
+CREATE TABLE aprovador_do_documento (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuario (id) ON DELETE CASCADE,
+  secretaria_id INTEGER NOT NULL REFERENCES secretaria (id),
+  tipo TEXT NOT NULL CHECK (tipo IN ('estudo_tecnico', 'termo_de_referencia')),
+  nomeado_por INTEGER NOT NULL REFERENCES usuario (id) ON DELETE CASCADE,
+  nomeado_em TEXT NOT NULL,
+  retirado_em TEXT
+);
+CREATE UNIQUE INDEX uma_nomeacao_em_vigor ON aprovador_do_documento (secretaria_id, tipo, usuario_id) WHERE retirado_em IS NULL;
 
 -- A regra de acesso por linha segue a do processo, que segue a da secretaria (migração 0004). Quem não vê o processo não lê nem grava nada dele, e ninguém grava em
 -- nome de outro. Só o setor de compras registra a resposta que não é da secretaria.
@@ -93,13 +107,31 @@ CREATE POLICY ve_o_andamento_do_processo_que_ve ON andamento_da_compra FOR SELEC
   USING (EXISTS (SELECT 1 FROM processo WHERE processo.id = andamento_da_compra.processo_id));
 CREATE POLICY anda_so_o_processo_que_ve_e_pelo_que_e ON andamento_da_compra FOR INSERT TO compras_acesso
   WITH CHECK (usuario_id = compras_variavel('app.usuario_id')::integer
-              AND (por = 'secretaria' OR compras_variavel('app.papel') = 'central')
+              AND (por = 'secretaria' OR (por <> 'aprovador' AND compras_variavel('app.papel') = 'central')
+                   OR (por = 'aprovador' AND EXISTS (
+                     SELECT 1 FROM aprovador_do_documento a JOIN processo p ON p.secretaria_id = a.secretaria_id
+                     WHERE p.id = andamento_da_compra.processo_id AND a.usuario_id = compras_variavel('app.usuario_id')::integer
+                       AND a.retirado_em IS NULL AND a.tipo = replace(andamento_da_compra.etapa, '-', '_'))))
               AND EXISTS (SELECT 1 FROM processo WHERE processo.id = andamento_da_compra.processo_id));
 CREATE POLICY ve_o_campo_do_processo_que_ve ON campo_da_compra FOR SELECT TO compras_acesso
   USING (EXISTS (SELECT 1 FROM processo WHERE processo.id = campo_da_compra.processo_id));
 CREATE POLICY preenche_so_o_processo_que_ve ON campo_da_compra FOR INSERT TO compras_acesso
   WITH CHECK (usuario_id = compras_variavel('app.usuario_id')::integer
               AND EXISTS (SELECT 1 FROM processo WHERE processo.id = campo_da_compra.processo_id));
+
+-- quem aprova o quê é público dentro do sistema. Nomeia quem cuida dos usuários (migração 0054), e só na secretaria que ele vê
+ALTER TABLE aprovador_do_documento ENABLE ROW LEVEL SECURITY;
+CREATE POLICY le_quem_aprova ON aprovador_do_documento FOR SELECT USING (true);
+CREATE POLICY nomeia_quem_cuida_dos_usuarios ON aprovador_do_documento FOR INSERT TO compras_acesso
+  WITH CHECK (nomeado_por = compras_variavel('app.usuario_id')::integer
+              AND (compras_variavel('app.papel') = 'central' OR compras_variavel('app.cria_acessos') = 'sim')
+              AND EXISTS (SELECT 1 FROM secretaria WHERE secretaria.id = aprovador_do_documento.secretaria_id));
+CREATE POLICY retira_quem_cuida_dos_usuarios ON aprovador_do_documento FOR UPDATE TO compras_acesso
+  USING ((compras_variavel('app.papel') = 'central' OR compras_variavel('app.cria_acessos') = 'sim')
+         AND EXISTS (SELECT 1 FROM secretaria WHERE secretaria.id = aprovador_do_documento.secretaria_id));
+GRANT SELECT ON aprovador_do_documento TO compras_acesso;
+GRANT INSERT (usuario_id, secretaria_id, tipo, nomeado_por, nomeado_em) ON aprovador_do_documento TO compras_acesso;
+GRANT UPDATE (retirado_em) ON aprovador_do_documento TO compras_acesso;
 
 GRANT SELECT ON documento_do_processo, parte_do_documento, andamento_da_compra, campo_da_compra TO compras_acesso;
 GRANT INSERT (processo_id, tipo, versao, usuario_id, redator, comecou_em, chamado_em) ON documento_do_processo TO compras_acesso;

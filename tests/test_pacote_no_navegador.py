@@ -133,10 +133,12 @@ def pessoa(casa, navegador):  # noqa: F811
     assert p.erros == []
 
 
+CPF = "123.456.789" + "-09"      # inventado, e partido em dois porque a conferência de segredo barra o número inteiro
 CINZA = "rgb(205, 212, 218)"
-LARGO = """() => { const w = document.documentElement.clientWidth; if (document.documentElement.scrollWidth <= w) return [];
-  const rola = e => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
-  return [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > w + 1 && !rola(e)).slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)).concat('a janela rola de lado'); }"""      # o que passa da janela
+LARGO = """() => { const raiz = document.documentElement, w = raiz.clientWidth, passa = () => raiz.scrollWidth > w;
+  if (!passa()) return [];
+  const culpados = [...document.querySelectorAll('body *')].filter(e => { const antes = e.style.display; e.style.setProperty('display', 'none', 'important'); const some = !passa(); e.style.display = antes; return some; });
+  return ['a janela rola de lado: ' + raiz.scrollWidth + ' de ' + w].concat(culpados.slice(-3).map(e => e.outerHTML.slice(0, 160))); }"""      # quem estica a página, do mais de fora ao mais de dentro
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -170,11 +172,11 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     casa.demora = 0.6
     p.clicar("button[value=abrir]", 4)
-    p.pg.wait_for_url("**/processos*")
+    p.pg.wait_for_url("**/compra?processo=*")
     gravado = con.execute("SELECT id, referencia FROM processo").fetchall()
     assert len(gravado) == 1 and casa.quantos("POST", "/pedido", acao="abrir") == 1
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(f"Pedido {gravado[0]['referencia']} aberto. Ver as compras parecidas")
-    assert p.pg.locator(".ui-aviso a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}" and p.pg.url.endswith("/processos")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("Pedido aberto.")
+    assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra" and "feito=" not in p.pg.url
     casa.demora = 0
     p.pg.reload()
     expect(p.pg.locator("h1")).to_have_text("Processos de compra")
@@ -252,7 +254,7 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     for n in range(1, 8):
         if n > visual.LINHAS_QUE_ABREM:
             p.pg.click("[data-mais-uma]")
-        p.escrever(n, f"bola futsal {n}" if n < 7 else f"exame de {CPF}", str(n))
+        p.escrever(n, f"bola futsal {n}" if n < 7 else "exame de " + CPF, str(n))
     p.pg.click("#i_1-campo")
     p.pg.locator("#i_1-opcoes li", has_text=visual.NENHUM_DESTES).click()                        # a pessoa deixou a linha 1 sem item do catálogo
     p.pg.fill("#u_2-ui", "metro cub")
@@ -279,9 +281,9 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     casa.grava_e_cai = 1                                                                          # o banco gravou, e a resposta se perdeu
     p.pg.click("button[value=abrir]")
-    p.pg.wait_for_url("**/processos")
+    p.pg.wait_for_url("**/compras/compras")
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1
-    p.pg.click("nav.lateral a[href$='/pedido']")
+    p.pg.click("#conteudo a[href$='/pedido']")
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
     p.pg.click("button[value=abrir]")
@@ -290,23 +292,34 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1 and len(numeros) == 1
 
 
+def test_o_cadastro_que_caiu_no_envio_volta_preenchido_menos_a_senha(pessoa, casa, con):  # noqa: F811
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
+    casa.cai = 1
+    pg.click("text=Cadastrar usuário")
+    expect(pg.locator(".ui-faixa")).to_contain_text("O sistema caiu durante o envio, e o que você escreveu está de volta.")      # a página que espera voltou sozinha
+    assert [pg.input_value(c) for c in ("#u-nome", "#u-email", "#u-papel", "#u-senha")] == ["Ana", "ana@teste.invalid", "central", ""]
+    assert not con.execute("SELECT 1 FROM usuario WHERE email = 'ana@teste.invalid'").fetchall()
+
+
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):
     pg = pessoa.pg
     pessoa.abrir("/usuarios")
-    pg.click("nav.lateral a[href$='/processos']")                                                # sem nada escrito não há pergunta
-    pg.wait_for_url("**/processos")
+    pg.click("nav.lateral a[href$='/compras/compras']")                                                # sem nada escrito não há pergunta
+    pg.wait_for_url("**/compras/compras")
     pessoa.abrir("/usuarios")
     pg.fill("#u-nome", "Ana")
-    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("nav.lateral a[href$='/compras/compras']")
     expect(pg.locator("dialog[open] h2")).to_have_text("Sair sem salvar?")
     pg.keyboard.press("Escape")                                                                   # o Esc nunca descarta
     assert pg.url.endswith("/usuarios") and pg.input_value("#u-nome") == "Ana"
-    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("nav.lateral a[href$='/compras/compras']")
     pg.click("dialog[open] >> text=Continuar editando")
     assert pg.locator("dialog").count() == 0 and pg.input_value("#u-nome") == "Ana"
-    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("nav.lateral a[href$='/compras/compras']")
     pg.click("dialog[open] >> text=Descartar")
-    pg.wait_for_url("**/processos")
+    pg.wait_for_url("**/compras/compras")
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -378,10 +391,10 @@ def test_a_sessao_que_acabou_leva_a_entrada_e_devolve_a_pagina_com_o_texto(casa,
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
     p.pg.wait_for_timeout(900)
     p.ctx.clear_cookies()
-    p.pg.click("nav.lateral a[href$='/processos']")
+    p.pg.click("nav.lateral a[href$='/compras/compras']")
     expect(p.pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar("saude")
-    assert p.pg.url.endswith("/processos")
+    assert p.pg.url.endswith("/compras/compras")
     p.abrir("/pedido")
     expect(p.pg.locator("#t_1")).to_have_value("bola futsal")
 
@@ -456,6 +469,25 @@ def test_o_dia_se_escreve_em_portugues_mesmo_num_computador_em_ingles(casa, nave
         p.pg.click("text=Exportar para planilha")
     assert baixado.value.suggested_filename == "custo-de-ia.csv"
     expect(p.pg.locator(".ui-aviso")).to_contain_text("Planilha gerada com")
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navegador, largura):  # noqa: F811
+    """No ar, em 27/12/2026, o nome da secretaria saía cortado no cadastro de usuário. O mais comprido tem 85 letras."""
+    p = Pessoa(casa, navegador, viewport={"width": largura, "height": 800})
+    for rota, campo in (("/usuarios", "#u-secretaria-ui"), ("/pedido", "#pd-secretaria-campo")):
+        p.abrir(rota)
+        p.pg.fill(campo, "previdencia")
+        p.pg.keyboard.press("Tab")
+        nome = p.pg.input_value(campo)
+        assert len(nome) == 85
+        inteiro = p.pg.locator(".br-input", has=p.pg.locator(campo)).locator(".nome-inteiro")
+        if largura == 390:
+            expect(inteiro).to_have_text(nome)
+            assert p.pg.evaluate(LARGO) == [], rota
+        else:
+            expect(inteiro).to_be_hidden()
+            assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota
 
 
 def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):

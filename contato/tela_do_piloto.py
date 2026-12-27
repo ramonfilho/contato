@@ -101,6 +101,8 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
+# o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
+CAMPOS_COM_LINHAS = frozenset({"texto_da_parte"})
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
@@ -147,6 +149,10 @@ class Fonte:
         self._guardar = guardar_cascata_segundos
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
+
+    def chamar(self, op: str, argumentos: dict) -> Any:
+        """Uma operação da função do banco, para quem escreve um documento pela ordem do contrato (contato/documentos_do_processo.py)."""
+        return self._chamar(op, argumentos)
 
     def entrar(self, email: str, chave: str) -> dict:
         if not self._guardar:
@@ -195,6 +201,10 @@ class Fonte:
     def mudar_usuario(self, usuario_id: int, alvo_id: int, mudanca: dict) -> dict:
         """Uma mudança num usuário: o poder de criar acessos, o bloqueio ou a senha. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.mudar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, **mudanca})
+
+    def nomear_aprovador(self, usuario_id: int, alvo_id: int, tipos: list[str], secretaria: str = "") -> dict:
+        """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
+        return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
 
     def compras(self, usuario_id: int, pagina: int = 1) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
@@ -392,7 +402,8 @@ def _pagina_de_volta(pedida: str, base: str) -> str:
     """A página em que a pessoa estava quando a sessão acabou, para ela cair lá depois de entrar. Só serve endereço destas telas, e nunca o de outro site nem a própria entrada."""
     if not pedida.startswith(f"{base}/") or len(pedida) > 600 or re.search(r"[^!-~]|\\|//|\.\.", pedida):
         return ""
-    return "" if re.match(re.escape(base) + r"/(entrar|sair|renovar|esqueci-a-senha|static|no-ar)\b", pedida) else pedida
+    primeira = re.split(r"[/?#]", pedida.removeprefix(f"{base}/"))[0]
+    return "" if primeira in ("entrar", "sair", "renovar", "esqueci-a-senha", "static", "no-ar") else pedida
 
 
 def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:
@@ -435,9 +446,14 @@ def limpo(texto: str) -> str:
     return ESPACOS.sub(" ", INVISIVEIS.sub("", texto)).strip(" ")
 
 
+def limpo_com_linhas(texto: str) -> str:
+    """As linhas limpas uma a uma, com no máximo uma linha vazia entre dois parágrafos."""
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(limpo(l) for l in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"))).strip("\n")
+
+
 def _campos(bruto: str) -> dict[str, str]:
     """Todo campo que chega do navegador, de formulário ou de endereço, passa por aqui e sai limpo. Só os de CAMPOS_CRUS saem como vieram."""
-    return {k: v[0] if k in CAMPOS_CRUS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
+    return {k: v[0] if k in CAMPOS_CRUS else limpo_com_linhas(v[0]) if k in CAMPOS_COM_LINHAS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
 
 
 def _formulario(evento: dict, maximo: int = TAMANHO_MAXIMO_DO_CORPO) -> dict[str, str]:
@@ -831,19 +847,26 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
+    aprova = [tipo for campo, tipo, _ in usuarios_na_tela.APROVA if campos.get(campo)]
     if campos.get("acao") == "mudar":
         muda, alvo = campos.get("muda", ""), campos.get("alvo", "")
         if muda not in usuarios_na_tela.MUDANCAS or not re.fullmatch(r"[1-9]\d{0,8}", alvo):
             return pagina(400, erro=usuarios_na_tela.NADA_MUDOU)
         if muda == "senha" and (not campos.get("senha") or campos.get("senha") != campos.get("senha2")):
             return pagina(400, erro=visual.SENHAS_DIFERENTES)
-        retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
+        if muda == "aprova":
+            retorno = fonte.nomear_aprovador(usuario_id, int(alvo), aprova, campos.get("secretaria", "")[:60])
+            retorno = {**retorno, "mudou": retorno.get("nomeou"), "texto": None}
+            if retorno.get("motivo") == "invalido":
+                return pagina(400, erro=usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA)
+        else:
+            retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
         if retorno.get("mudou") is not True:
             return pagina(400 if retorno.get("motivo") == "invalido" else 403,
                           erro="Dado fora da regra: " + str(retorno.get("texto")) + "." if retorno.get("texto") else usuarios_na_tela.FORA_DO_ALCANCE)
         fonte.esquecer_cascata(int(alvo))
         return _redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}")
-    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria")}
+    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)  # noqa: E731
@@ -853,11 +876,15 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         return de_novo(400, "Escolha o perfil do usuário.", "papel")
     if valores["papel"] != "central" and not valores["secretaria"]:
         return de_novo(400, visual.FALTA_A_SECRETARIA, "secretaria")
+    if aprova and not valores["secretaria"]:
+        return de_novo(400, usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA, "secretaria")
     com_o_poder = valores["papel"] == usuarios_na_tela.COM_O_PODER
     retorno = fonte.criar_usuario(usuario_id, {"nome": valores["nome"], "email": valores["email"], "papel": "secretaria" if com_o_poder else valores["papel"],
                                                "secretaria": valores["secretaria"] if valores["papel"] != "central" else "", "senha": campos["senha"],
                                                **({"cria_acessos": True} if com_o_poder else {})})
     if retorno.get("criado") is True:
+        if aprova:                          # criar o acesso e dizer o que a pessoa aprova são um formulário só
+            fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         return _redireciona(base, f"/usuarios?feito=criado&quem={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}")
     if retorno.get("motivo") == "negado":

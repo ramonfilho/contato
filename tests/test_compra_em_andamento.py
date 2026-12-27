@@ -319,3 +319,90 @@ def test_a_regra_de_acesso_do_banco_recusa_sozinha(banco, quem):
         for tabela in ("documento_do_processo", "parte_do_documento", "andamento_da_compra", "campo_da_compra"):
             assert v.execute(f"SELECT count(*) AS n FROM {tabela}").fetchone()["n"] == 0
     assert compra_em_andamento.ler(banco, quem["obras"], compra) is None
+
+
+def nomear(quem_nomeia, alvo, *tipos, **onde):
+    return certo("acesso.nomear_aprovador", usuario_id=quem_nomeia, alvo_id=alvo, tipos=list(tipos), **onde)
+
+
+def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ninguem(banco, quem):
+    """Decretos municipais 832/2023, art. 5º, e 973/2023, art. 12, III: aprova a autoridade competente, ou quem recebeu a delegação, que pode ser da própria secretaria."""
+    acesso.criar_usuario(banco, prefeitura="contagem", email="ana@x.example", nome="Ana Lima", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+    ana = certo("acesso.entrar", email="ana@x.example", chave=SENHA)["usuario"]["id"]
+    assert nomear(quem["central"], ana, "estudo_tecnico") == {"nomeou": True}
+    compra = abrir(quem["saude"])
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico")
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
+    assert etapas_da_compra.situar(lida)["vez"] == "aprovador" and lida["aprovadores"] == {"estudo_tecnico": [{"id": ana, "nome": "Ana Lima"}]}
+    grupo = lambda quem_: certo("compra.listar", usuario_id=quem_)["compras"][0]["grupo"]  # noqa: E731
+    assert (grupo(ana), grupo(quem["central"]), grupo(quem["saude"])) == ("minhas", "outras", "outras")
+    # nem o setor de compras, nem o colega que não foi nomeado, nem ela fazendo de setor de compras
+    for pessoa, por in ((quem["central"], "compras"), (quem["central"], "aprovador"), (quem["saude"], "aprovador"), (ana, "compras")):
+        assert "recusado" in andar(pessoa, compra, "estudo-tecnico", "aprovou", por)
+    assert andar(ana, compra, "estudo-tecnico", "devolveu", "aprovador", motivo="Falta o prazo.")["feito"] is True
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    assert andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] is True and ponto(ana, compra)["etapa"] == "pesquisa-de-precos"
+    # os preços e o termo continuam com o setor de compras, porque ela só foi nomeada para o estudo
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    assert andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")["feito"] is True
+    escrever(quem["saude"], compra, "termo_de_referencia")
+    andar(quem["saude"], compra, "termo-de-referencia", "enviou", "secretaria")
+    assert ponto(quem["central"], compra)["vez"] == "compras"
+    # nomeada com a compra já enviada, a vez passa para ela na hora. Bloqueada, volta para o setor de compras
+    nomear(quem["central"], ana, "estudo_tecnico", "termo_de_referencia")
+    assert ponto(quem["central"], compra)["vez"] == "aprovador"
+    certo("acesso.mudar_usuario", usuario_id=quem["central"], alvo_id=ana, bloqueado=True)
+    assert ponto(quem["central"], compra)["vez"] == "compras" and andar(quem["central"], compra, "termo-de-referencia", "aprovou", "compras")["feito"] is True
+
+
+def test_quem_nomeia_e_quem_cuida_dos_usuarios(banco, quem):
+    acesso.criar_usuario(banco, prefeitura="contagem", email="chefe@x.example", nome="Chefe da Saúde", papel="secretaria", secretaria="saude", senha_clara=SENHA)
+    chefe = certo("acesso.entrar", email="chefe@x.example", chave=SENHA)["usuario"]["id"]
+    certo("acesso.mudar_usuario", usuario_id=quem["central"], alvo_id=chefe, cria_acessos=True)
+    assert nomear(quem["saude"], quem["saude"], "estudo_tecnico") == {"nomeou": False, "motivo": "negado"}          # o usuário comum não nomeia nem a si mesmo
+    assert nomear(chefe, quem["obras"], "estudo_tecnico")["motivo"] == "negado" and nomear(chefe, quem["saude"], "estudo_tecnico", "termo_de_referencia")["nomeou"]
+    aprova = lambda: {u["nome"]: (u["aprova"], u["aprova_em"]) for u in certo("acesso.usuarios", usuario_id=quem["central"])["usuarios"]}  # noqa: E731
+    assert aprova()["Sara Saúde"] == (["estudo_tecnico", "termo_de_referencia"], "Secretaria Municipal de Saúde")
+    # o do setor de compras precisa dizer de qual secretaria, e a lista vazia tira tudo
+    assert nomear(quem["central"], quem["central"], "estudo_tecnico")["motivo"] == "invalido"
+    assert nomear(quem["central"], quem["central"], "estudo_tecnico", secretaria="obras")["nomeou"] and aprova()["Carla Central"][0] == ["estudo_tecnico"]
+    assert nomear(quem["central"], quem["saude"])["nomeou"] and aprova()["Sara Saúde"] == ([], None)
+    assert banco.execute("SELECT count(*) AS n FROM aprovador_do_documento WHERE retirado_em IS NOT NULL").fetchone()["n"] == 2     # a nomeação de antes fica guardada
+
+
+def test_antes_do_edital_pronto_nenhum_movimento_solto_pula_etapa(quem):
+    """processo.avancar pulava a pesquisa de preços, e processo.devolver desfazia uma aprovação: quem vê a compra podia as duas coisas."""
+    compra = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    antes = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["movimentos"]
+    for pessoa in (quem["saude"], quem["central"]):
+        for op, campos in (("processo.avancar", {"para_etapa": "termo-de-referencia"}), ("processo.avancar", {"para_etapa": "contrato"}), ("processo.devolver", {"para_etapa": "pedido", "motivo": "x"})):
+            r = chamar(op, usuario_id=pessoa, processo_id=compra, **campos)
+            assert r["ok"] is False and "so anda pela pagina dela" in r["erro"], r
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["movimentos"] == antes and ponto(quem["saude"], compra)["etapa"] == "pesquisa-de-precos"
+    # depois do edital pronto, o movimento vale daí em diante, e não traz a compra de volta para dentro das etapas da página
+    pronta = abrir(quem["saude"])
+    ate(quem["saude"], quem["central"], pronta, "fim")
+    assert certo("processo.avancar", usuario_id=quem["central"], processo_id=pronta, para_etapa="vencedor")["etapa"] == "vencedor"
+    assert "so anda pela pagina dela" in chamar("processo.devolver", usuario_id=quem["central"], processo_id=pronta, para_etapa="edital", motivo="x")["erro"]
+
+
+def test_o_modelo_de_um_documento_aprovado_nao_muda(quem):
+    compra = abrir(quem["saude"])
+    troca = lambda pessoa, tipo: certo("compras_para_escolher.escolher", usuario_id=pessoa, processo_id=compra, tipo=tipo, origem="sem_modelo", mostradas=[], texto_buscado="cadeira")  # noqa: E731
+    assert "recusado" in troca(quem["central"], "estudo_tecnico")                   # a primeira escolha é de quem faz a parte da secretaria
+    escolher(quem["saude"], compra)
+    escrever(quem["saude"], compra, "estudo_tecnico")
+    assert "recusado" not in troca(quem["saude"], "estudo_tecnico")                 # com o texto ainda na mão dela, o modelo pode mudar
+    andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
+    assert "recusado" in troca(quem["saude"], "estudo_tecnico") and "recusado" in troca(quem["central"], "estudo_tecnico")
+    andar(quem["central"], compra, "estudo-tecnico", "aprovou", "compras")
+    modelo = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"]
+    assert "recusado" in troca(quem["saude"], "estudo_tecnico") and "recusado" not in troca(quem["saude"], "termo_de_referencia")     # o do termo ainda pode ser escolhido
+    andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
+    andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")
+    # na vez do termo, a escolha nova vale só para ele, e o modelo do estudo aprovado continua o mesmo
+    assert "recusado" not in troca(quem["saude"], "termo_de_referencia") and "recusado" in troca(quem["saude"], "estudo_tecnico")
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"] == modelo
