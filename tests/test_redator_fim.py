@@ -6,28 +6,16 @@ import pytest
 from contato import redator, redator_ficha, redator_fim
 from contato import redator_conferencia as conferencia
 
-ALERTAS = [
-    "A linha 278 do plano anual sugerida pelo sistema é da Secretaria Municipal de Administração e trata de equipamento, mas a demanda é da Secretaria Municipal de Saúde. Confirme a linha correta antes de seguir.",
-    "Confirme com a CCOAF se o porta-isca com chave cabe no elemento 339030 (material de consumo) ou se deve ser classificado como material permanente.",
-    "A linha 523 do PCA 2026 sugerida pelo sistema pertence à Secretaria Municipal de Direitos Humanos e Cidadania, mas quem pede é a Secretaria Municipal de Saúde.",
-    "Os fatos não trazem a lista de áreas ou exames que o controle externo deve cobrir. Sem ela, a empresa não consegue cotar com precisão. A secretaria precisa informar essa lista.",
-    "Os níveis e volumes de bioquímica e hematologia da compra anterior são materiais de controle interno e não foram trazidos para cá.",
-    "Linha do plano de contratações anual: a sugestão do sistema aponta a linha 483, que é da Secretaria Municipal de Habitação. Confirme a linha correta antes de copiá-la para o estudo.",
-    "Dotação orçamentária: o elemento 449039 corresponde a outros serviços de terceiros, e esta compra é de equipamento. Confirme com a CCOAF se o elemento de despesa está correto.",
-    "A linha 468 do plano de contratações anual sugerida pelo sistema é da Secretaria Municipal de Educação. Confirme a linha certa antes de usar.",
-    "A dotação sugerida (1102.08.244.0041.2046.33903900) é de Acolhimento Institucional, mas este serviço é executado na residência do idoso.",
-    "A dotação sugerida (1123.12.366.0011.2086.33903900) é da ação de EJA, mas o serviço atende salas do ensino fundamental.",
-    "O recebimento provisório é 'ao fim de cada etapa', mas os fatos não definem as etapas. É preciso definir quantas são e o que cada uma entrega.",
-    "A garantia de 90 dias vem do usual de Contagem para produto e foi aplicada aqui a sensores usados num serviço. Confirmar se faz sentido para este objeto.",
-    "O pedido fala em 'escuta' do barulho. O requisito de não gravar áudio protege a privacidade de alunos e professores e não deve sair da especificação.",
-]
+RECUSADOS = [{"dado": "linha 278 do plano anual", "porque": "é da Secretaria Municipal de Administração, e a demanda é da Saúde"},
+             {"dado": "1102.08.244.0041.2046.33903900", "porque": "é de Acolhimento Institucional, e este serviço é executado na residência do idoso"},
+             {"dado": "Testes de qualificação térmica anual em autoclaves", "porque": "é de autoclave, e não de cadeira odontológica"}]
 
 
 def _parte(ordem, chave, titulo, texto, quadros=()):
     return SimpleNamespace(ordem=ordem, chave=chave, titulo=titulo, texto=texto, quadros=list(quadros), avisos=[], exigencias=[], estado="pronta", frases=(), fixas=())
 
 
-def _redacao(partes, respostas=(), trocas=None, alertas=(), resta=1e9, **mais):
+def _redacao(partes, respostas=(), trocas=None, recusados=(), resta=1e9, **mais):
     fila = list(respostas)
 
     def perguntar(entrada, tarefa, sistema=None):
@@ -39,28 +27,36 @@ def _redacao(partes, respostas=(), trocas=None, alertas=(), resta=1e9, **mais):
     def corrigir(_partes, numeradas, motivos):
         r.motivos = {f.texto: motivos[f.n] for f in numeradas if f.n in motivos}
         return {f.n: trocas[f.texto] for f in numeradas if f.n in motivos and f.texto in (trocas or {})}
-    r = SimpleNamespace(tipo="estudo_tecnico", natureza="material", ficha={"regras": {"prazo": {"texto": "Prazo da entrega: 15 dias.", "origem": "pedido"}}, "decide": {"alertas": list(alertas)}}, compra={}, estudo=None,
-                        partes=partes, alertas=list(alertas), posicoes={}, linhas=["Prazo: 15 dias. Valor de R$ 100,00."], fatos=conferencia.Fatos(["Prazo: 15 dias. Valor de R$ 100,00."], 2026), so_dela=None,
+    r = SimpleNamespace(tipo="estudo_tecnico", natureza="material", ficha={"regras": {"prazo": {"texto": "Prazo da entrega: 15 dias.", "origem": "pedido"}}, "decide": {"recusados": list(recusados)}}, compra={}, estudo=None,
+                        partes=partes, posicoes={}, linhas=["Prazo: 15 dias. Valor de R$ 100,00."], fatos=conferencia.Fatos(["Prazo: 15 dias. Valor de R$ 100,00."], 2026), so_dela=None,
                         resta=lambda: resta, perguntar=perguntar, _corrigir=corrigir, gravar=lambda p, e: r.gravadas.append(p.ordem), pedidos=[], gravadas=[], motivos={}, ja_corrigiu=False, cortes=[], **mais)
     return r
 
 
-@pytest.mark.parametrize("alerta", ALERTAS)
-def test_nenhum_alerta_morre_calado(alerta):
-    partes = [_parte(1, "objeto", "OBJETO", "Compra de raticida por R$ 100,00."), _parte(2, "alinhamento_ao_plano_anual", "PLANO", "A compra segue o plano."), _parte(3, "orcamento", "ORÇAMENTO", "A despesa sai da saúde.")]
-    [d] = redator_fim.dos_alertas([alerta], partes)
-    assert d["destino"] in ("consertado", "aviso") and d["onde"] in ("OBJETO", "PLANO", "ORÇAMENTO") and d["frase"].count(". ") == 0
-    if d["destino"] == "aviso":
-        assert [a["trecho"] for p in partes for a in p.avisos] == [d["frase"]]
+@pytest.mark.parametrize("recusado", RECUSADOS, ids=lambda x: x["dado"][:20])
+def test_o_dado_recusado_sai_do_texto_ou_vira_aviso(recusado):
+    def partes(texto):
+        return [_parte(1, "objeto", "OBJETO", texto), _parte(2, "alinhamento_ao_plano_anual", "PLANO", "A compra segue o plano."), _parte(3, "orcamento", "ORÇAMENTO", "A despesa sai da saúde.")]
+    limpas, usam = partes("Compra de raticida por R$ 100,00."), partes(f"A compra usa {recusado['dado']}, por R$ 100,00.")
+    [d] = redator_fim.dos_alertas({"recusados": [recusado]}, limpas)
+    assert d["destino"] == "consertado" and not any(p.avisos for p in limpas)
+    [d] = redator_fim.dos_alertas({"recusados": [recusado]}, usam)
+    assert d["destino"] == "aviso" and [a["trecho"] for p in usam for a in p.avisos] == [recusado["dado"]]
 
 
-def test_o_alerta_do_plano_conserta_o_texto():
+def test_o_documento_que_so_a_secretaria_tem_vira_um_aviso():
+    partes = [_parte(1, "quantidades", "QUANTIDADE", "São 95 cadeiras."), _parte(2, "orcamento", "ORÇAMENTO", "A despesa sai da saúde.")]
+    [d] = redator_fim.dos_alertas({"junta": "a lista das 95 cadeiras, com marca e modelo"}, partes)
+    assert d["onde"] == "QUANTIDADE" and partes[0].avisos == [{"trecho": "a lista das 95 cadeiras, com marca e modelo", "porque": "Confira: junte ao processo a lista das 95 cadeiras, com marca e modelo. A empresa precisa disso para cotar."}]
+
+
+def test_o_dado_recusado_conserta_o_texto():
     errada = "A compra está na linha 278 do plano anual."
     partes = [_parte(1, "alinhamento_ao_plano_anual", "PLANO", f"{errada} O valor é de R$ 100,00.")]
-    r = _redacao(partes, trocas={errada: "A compra não consta do plano anual."}, alertas=[ALERTAS[0]])
+    r = _redacao(partes, trocas={errada: "A compra não consta do plano anual."}, recusados=[RECUSADOS[0]])
     resumo = redator_fim.conferir(r, redator.ServicoForaDoAr)
     assert partes[0].texto == "A compra não consta do plano anual. O valor é de R$ 100,00."
-    assert "linha 278" in r.motivos[errada] and resumo["alertas"][0]["destino"] == "consertado"
+    assert "Secretaria Municipal de Administração" in r.motivos[errada] and resumo["alertas"][0]["destino"] == "consertado"
 
 
 def test_a_troca_de_palavra_nao_gasta_modelo_e_a_coluna_da_origem_vai_para_a_tela():

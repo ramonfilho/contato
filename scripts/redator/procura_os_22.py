@@ -15,7 +15,7 @@ from pathlib import Path
 
 from contato import redator, redator_vicios
 
-FALA = re.compile(r"\bSUGEST[ÃA]O\b|\bo sistema\b|\bo programa\b|Escreva (?:assim|sem)|ficha da compra|campo desta parte|entram aqui no dia", re.IGNORECASE)
+FALA = re.compile(r"\bSUGEST[ÃA]O\b|\bo sistema\b(?! de registro| unico| de abastecimento| eletric| hidraul)|\bo programa\b(?! de )|Escreva (?:assim|sem)|ficha da compra|campo desta parte|entram aqui no dia", re.IGNORECASE)
 
 
 def main() -> None:
@@ -45,8 +45,8 @@ def main() -> None:
                 achados[f"{v.numero:02d} {v.nome}"].setdefault(doc, v.trecho[:110])
             if m := re.search(r"\[FALTA:[^\]]*\]", texto):
                 achados["A campo em aberto"][doc] = m.group(0)[:110]
-            if tipo == "estudo_tecnico" and "R$" not in texto:
-                achados["B estudo sem valor em reais"][doc] = ""
+            if tipo == "estudo_tecnico" and "R$" not in texto:          # sem compra pública parecida, o estudo diz como o valor sai, e a lei aceita a cotação em anexo
+                achados["B estudo sem valor em reais" if "a três empresas" not in texto else "- estudo sem valor em reais que diz de onde o valor sai (não é problema)"][doc] = ""
             if m := re.search(r"despesa (?:corre|correrá) pela dotação[^.]{0,60}", texto):
                 achados["C dotação dada como certa"][doc] = m.group(0)
             if m := FALA.search(texto):

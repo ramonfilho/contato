@@ -77,7 +77,7 @@ def redacao(pasta: Path, pedido: dict, tipo: str, escritor: PelaAssinatura, ate:
             chamadas.append({"tarefa": "aquece", "modelo": redator.modelo_da(tarefa)[0], "sistema": hash(sistema), "segundos": 0.0, "de": agora, "ate": agora,
                              "uso": dict.fromkeys(("entrada", "saida", "cache_lidos", "cache_escritos_5m", "cache_escritos_1h"), 0)})
     r = redator.Redacao(tipo, compra, Anotado(), gravar, antigo=(pasta / antigo).read_text(encoding="utf-8") if antigo else "", estudo=estudo, ficha=do_estudo.get("ficha") or {}, antigos=outros, ao_mesmo_tempo=juntas,
-                        resta=lambda: ate - time.monotonic())
+                        resta=lambda: 600.0)          # a nuvem tem 15 minutos: quem corta a volta é a Pausa, e a leitura do fim nunca é pulada por falta de tempo
     return r, estado, chamadas
 
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import (
@@ -83,24 +83,13 @@ def _parte_do(alerta: str, partes: Sequence[Any]) -> Any:
     return max(partes, key=lambda p: len(palavras & redator_trechos.raizes(p.titulo + " " + p.texto)))
 
 
-def _recusado(alerta: str) -> str | None:
-    """O código que o alerta diz que está errado: a linha do plano ou a dotação. Enquanto ele estiver no texto, o alerta não foi atendido."""
-    m = re.search(r"\blinha (\d+)\b", simples(alerta)) or re.search(r"(\d{4}\.\d\d\.\d{3}[\d.]*\d)", alerta)
-    return m.group(1) if m else None
-
-
-def _tem(codigo: str, texto: str) -> bool:
-    antes = r"\blinha\s+" if codigo.isdigit() else r"(?<![\d.])"
-    return bool(re.search(antes + re.escape(codigo) + r"(?!\d)", texto))
-
-
 def _documento(partes: Sequence[Any]) -> list[dict[str, Any]]:
     return [{"chave": p.chave, "titulo": p.titulo, "texto": p.texto, "quadros": p.quadros, "avisos": p.avisos} for p in partes]
 
 
 def _vicios(r: Any, partes: Sequence[Any]) -> list[redator_vicios.Vicio]:
-    """Os problemas repetidos que o documento tem agora. Os alertas ficam fora, porque quem dá destino a eles é dos_alertas."""
-    ficha = {**r.ficha, "decide": {**(r.ficha.get("decide") or {}), "alertas": []}}
+    """Os problemas repetidos que o documento tem agora. O documento que a secretaria junta fica fora, porque quem avisa dele é dos_alertas, no fim."""
+    ficha = {**r.ficha, "decide": {**(r.ficha.get("decide") or {}), "alertas": [], "junta": ""}}
     return redator_vicios.ler(_documento(partes), tipo=r.tipo, natureza=r.natureza, ficha=ficha, compra=r.compra, outro=redator_vicios.partes_do_texto(r.estudo or ""))
 
 
@@ -169,7 +158,6 @@ def _consertar(r: Any, partes: Sequence[Any], achados: Sequence[redator_vicios.V
     motivos: dict[int, str] = {}
     for f in (f for f in numeradas if not f.fixa and f.paragrafo):
         dela = list(com_certo.get(simples(f.texto), []))
-        dela += [f"o programa já percebeu: {a} O certo: escreva sem usar esse dado" for a in r.alertas if (c := _recusado(a)) and _tem(c, f.texto)]
         dela += [do_modelo[f.n]] if f.n in do_modelo else []
         if dela:
             motivos[f.n] = "; ".join(dict.fromkeys(dela))
@@ -221,16 +209,22 @@ def avisar(partes: Sequence[Any], sobrou: Sequence[redator_vicios.Vicio]) -> Non
         por_titulo.get(deles[0].parte, partes[-1]).avisos.append({"trecho": deles[0].trecho[:300], "porque": porque})
 
 
-def dos_alertas(alertas: Sequence[str], partes: Sequence[Any]) -> list[dict[str, str]]:
-    """Cada alerta com o destino dele. Consertado é o que recusava um dado que não está mais no texto. Todo outro vira aviso numa frase, na parte do assunto."""
+def dos_alertas(decide: Mapping[str, Any], partes: Sequence[Any]) -> list[dict[str, str]]:
+    """O destino do que a ficha anotou. O dado recusado sai do texto, e só vira aviso quando continua lá. O documento que só a secretaria tem vira um aviso, na parte que fala dele."""
     corrido, saem = "\n".join(f.texto for f in redator_vicios.frases(_documento(partes))), []
-    for a in alertas:
-        codigo, parte, frase = _recusado(a), _parte_do(a, partes), uma_frase(a)
-        if codigo and not _tem(codigo, corrido):
-            saem.append({"alerta": a, "destino": "consertado", "onde": parte.titulo, "frase": f"O texto não usa mais {'a linha ' if codigo.isdigit() else 'a dotação '}{codigo}."})
+    for x in decide.get("recusados") or []:
+        a = f"{x['dado'].rstrip('.')}: {x['porque']}"
+        parte = _parte_do(a, partes)
+        if not redator_vicios.usa_o_dado(x["dado"], corrido):
+            saem.append({"alerta": a, "destino": "consertado", "onde": parte.titulo, "frase": f"O texto não usa este dado: {x['dado']}."})
             continue
-        parte.avisos.append({"trecho": frase, "porque": f"Confira: {a}"})
-        saem.append({"alerta": a, "destino": "aviso", "onde": parte.titulo, "frase": frase})
+        parte.avisos.append({"trecho": x["dado"], "porque": f"Confira: {x['porque']}"})
+        saem.append({"alerta": a, "destino": "aviso", "onde": parte.titulo, "frase": uma_frase(x["porque"])})
+    if junta := decide.get("junta"):
+        parte = _parte_do(junta, partes)
+        frase = f"Junte ao processo {junta}. A empresa precisa disso para cotar."
+        parte.avisos.append({"trecho": junta, "porque": f"Confira: {frase[:1].lower()}{frase[1:]}"})
+        saem.append({"alerta": junta, "destino": "aviso", "onde": parte.titulo, "frase": frase})
     return saem
 
 
@@ -259,7 +253,7 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
     for f, problema, _ in lidos:
         if simples(f.texto) in simples(" ".join(x.texto for x in redator_leitura.frases([por_ordem[f.ordem]]))):          # a frase continua lá, com o problema
             por_ordem[f.ordem].avisos.append({"trecho": f.texto[:300], "porque": f"Confira: {problema}."})
-    alertas = dos_alertas(r.alertas, partes)
+    alertas = dos_alertas(r.ficha.get("decide") or {}, partes)
     for p in partes:
         if json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False) != guardadas[p.ordem]:       # a parte que a conferência não tocou não é gravada de novo
             r.gravar(p, p.exigencias)
@@ -267,8 +261,30 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
             "leitura_final": {**final, "segundos": round(time.monotonic() - comeco, 1)}, "alertas": alertas}
 
 
+def sem_campo(r: Any) -> int:
+    """Nenhum documento sai com campo em aberto. O que o modelo abriu mesmo assim sai da frase, o texto diz que a secretaria junta aquele dado ao processo, e a pessoa vê o aviso."""
+    quantos = 0
+    for p in (p for p in r.partes if p.estado == "pronta"):
+        campos = list(dict.fromkeys(FALTA.findall(p.texto)))
+        if campos:
+            ditos = [re.split(r"(?i)\.?\s*sugest[ãa]o:", c.strip("[]").removeprefix("FALTA:"))[0].strip(" .") for c in campos]
+            ficam = []
+            for paragrafo in p.texto.split("\n\n"):
+                boas = [f for f in re.split(r"(?<=[.;:])\s+(?=[A-ZÀ-Ý\[-])", paragrafo) if not FALTA.search(f)] if FALTA.search(paragrafo) else [paragrafo]
+                if boas:
+                    ficam.append(" ".join(boas))
+            p.texto = "\n\n".join([*ficam, *(f"A secretaria junta ao processo {d}." for d in ditos)])
+            p.avisos += [{"trecho": d, "porque": f"Confira: junte ao processo {d}."} for d in ditos]
+        for q in p.quadros:
+            q["linhas"] = [[FALTA.sub("a indicar pela secretaria", str(c)) for c in l] for l in q["linhas"]]
+        if campos:
+            quantos += len(campos)
+            r.gravar(p, p.exigencias)
+    return quantos
+
+
 NO_MAXIMO_POR_DOCUMENTO = 2
-_DA_PESSOA = ("Ninguém confirmou", "Nenhuma dotação", "Nenhuma linha", "O plano de", "Confira:")          # na ordem de quem fica quando passam de dois
+_DA_PESSOA = ("Confira: junte", "Ninguém confirmou", "Nenhuma dotação", "Nenhuma linha", "O plano de", "Confira:")          # na ordem de quem fica quando passam de dois
 
 
 def so_o_que_e_da_pessoa(r: Any) -> list[dict[str, str]]:

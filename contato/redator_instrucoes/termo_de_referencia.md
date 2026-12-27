@@ -21,9 +21,9 @@ Como se mede o que foi entregue, o que se confere antes de pagar, o prazo e a fo
 ## selecao_do_fornecedor
 A forma de seleção, o critério de julgamento e por que serve a este objeto, e a habilitação só com o indispensável. A regra da microempresa está na frase fixa: não escreva outra frase sobre ela.
 ## valor_estimado
-O valor estimado com os preços dos fatos. Diga também que os preços unitários, a memória de cálculo, os parâmetros da pesquisa e os documentos que dão suporte ao valor estão na pesquisa de preços, documento separado e classificado que acompanha este termo. Sem campo.
+O valor estimado com os preços dos fatos. Diga também que os preços unitários, a memória de cálculo, os parâmetros da pesquisa e os documentos que dão suporte ao valor estão na pesquisa de preços, documento separado e classificado que acompanha este termo.
 ## orcamento
-A dotação orçamentária dos fatos. Sem ela, use o campo desta parte.
+A dotação orçamentária dos fatos. Sem ela, diga que a dotação é indicada na requisição da compra, antes da reserva do orçamento.
 ## condicoes_gerais
 As condições gerais desta contratação que não cabem em outra parte.
 ## obrigacoes

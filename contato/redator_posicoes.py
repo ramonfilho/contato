@@ -63,8 +63,8 @@ ASSUNTOS: tuple[Assunto, ...] = (
         {"pregao": 'A forma de contratar é o pregão eletrônico. A solução se chama "compra do produto" ou "contratação do serviço", nunca "compra direta", que para o jurídico é compra sem licitação.',
          "direta": "A contratação é direta, sem licitação, com o artigo da lei que a permite."}),
     Assunto("recebe_provisorio", "quem recebe primeiro", {
-        "gestor": r"(?:recebimento provisorio|provisoriamente)[^.;]{0,60}\b(?:pel[oa]|d[oa]) gestor|gestor (?:do contrato )?(?:recebe|recebera)[^.;]{0,30}provisoriamente",
-        "fiscal": r"(?:recebimento provisorio|provisoriamente)[^.;]{0,60}\b(?:pel[oa]|d[oa]) fisca|fiscal (?:do contrato )?(?:recebe|recebera)[^.;]{0,30}provisoriamente"},
+        "gestor": r"(?:recebimento provisorio|provisoriamente)(?:(?!definitiv|\bfisca)[^.;]){0,60}\b(?:pel[oa]|d[oa]) gestor|gestor (?:do contrato )?(?:recebe|recebera)[^.;]{0,30}provisoriamente",
+        "fiscal": r"(?:recebimento provisorio|provisoriamente)(?:(?!definitiv|\bgestor)[^.;]){0,60}\b(?:pel[oa]|d[oa]) fisca|fiscal (?:do contrato )?(?:recebe|recebera)[^.;]{0,30}provisoriamente"},
         {"fiscal": "O fiscal faz o recebimento provisório.", "gestor": "O gestor faz o recebimento provisório."}),
     Assunto("paga_quando", "quando se paga", {
         "por_mes": r"\bpagamento\b[^.;]{0,50}\b(?:mensal|por mes|a cada mes)\b|\bpag\w+ (?:mensalmente|por mes)\b",
@@ -86,10 +86,15 @@ def _briga(a: str, b: str) -> bool:
     return a != b and {a, b} != {"permite", "permite_parte"}
 
 
+_HIPOTESE = re.compile(r"^(?:sem (?:essa|esta|ela|ele|isso|o|a)\b|com isso\b)|\b(?:poderia\w*|haveria|ficaria\w*|exigiria\w*|deixaria\w*|nao precisa\w*)\b")
+
+
 def ditas(frases: Iterable[str]) -> dict[str, dict[str, list[str]]]:
     """assunto: {lado: as frases que o tomam}."""
     saem: dict[str, dict[str, list[str]]] = {}
     for f in frases:
+        if _HIPOTESE.search(simples(f)):          # "sem essa regra, a descarga exigiria equipe do Município" explica a regra, e não a contraria
+            continue
         for a in ASSUNTOS:
             if (l := lado(a, f)) is not None:
                 saem.setdefault(a.chave, {}).setdefault(l, []).append(f)

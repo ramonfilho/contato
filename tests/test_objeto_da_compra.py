@@ -108,13 +108,13 @@ def test_nada_de_outra_compra_passa():
 def test_a_conta_das_quantidades_e_o_valor_preliminar():
     assert "4 por dia, o que mantém 2 profissionais" in valor.contas(compra("plantão médico de 12 horas", "1460", "plantão"))[0]
     assert "200 por mês" in valor.contas(compra("ração", "2400", "quilograma"))[0]
-    assert valor.contas(compra("exoesqueleto", "40")) == []
+    assert "40 unidades, a quantidade que a secretaria informou" in valor.contas(compra("exoesqueleto", "40"))[0]          # nenhum item fica sem conta
     c = compra("ração", "2400", "quilograma")
     item = {"unitario": 10.5, "total": 25200.0, "precos": 5, "menor": 9.0, "maior": 12.0, "de": "2026-02-01", "ate": "2026-11-30", "compras": []}
     c["preliminar"] = {"feita_em": "2026-12-27", "itens": [item], "total": 25200.0}
     assert "2.400 vezes R$ 10,50, igual a R$ 25.200,00" in valor.texto(c)
     assert valor.quadro(c)["linhas"] == [["1", "2.400", "R$ 10,50", "R$ 25.200,00", "5"]]
-    assert valor.texto(compra("ração")) is None
+    assert valor.TRES_EMPRESAS in valor.texto(compra("ração"))
 
 
 def test_nao_pergunta_o_numero_que_o_pedido_ja_diz():

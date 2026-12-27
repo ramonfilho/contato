@@ -276,13 +276,10 @@ def _sistema(tipo: str, fatos: Sequence[str], partes: Sequence[Parte], da_ficha:
                         "FATOS DESTA COMPRA\n" + "\n".join(f"- {f}" for f in fatos), "FICHA DA COMPRA\n" + "\n".join(f"- {f}" for f in da_ficha)])
 
 
-def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], lista: Sequence[Mapping[str, Any]], juntos: Sequence[str] = (), campos: Mapping[str, str] | None = None) -> str:
+def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], lista: Sequence[Mapping[str, Any]], juntos: Sequence[str] = ()) -> str:
     linhas = [*juntos, "Escreva só as partes abaixo, na ordem. Comece cada uma pela linha === PARTE <número> === e não escreva nada antes da primeira."]
     for p in bloco:
         linhas += ["", f"PARTE {p.ordem}: {p.titulo}", orientacoes(tipo).get(p.chave, "Escreva o que esta parte pede pelo título, para este objeto.")]
-        if campo := (campos or {}).get(p.chave):
-            linhas += ["Campo desta parte, uma vez só. Ele diz os números que a pessoa tem de trazer, como neste exemplo de outra compra: [FALTA: a conta das quantidades, com o número de alunos de cada escola e o "
-                       "consumo de cada aluno por mês]. Se os fatos já mostram de onde sai cada quantidade, não abra o campo." if p.chave == "quantidades" else f"Campo desta parte, uma vez só: [FALTA: {campo}]"]
         pede = [f"- {e['exigencia']} ({conferencia.fonte_da_lei(e)})" for e in lista
                 if any(re.search(padrao, e["chave"]) and p.chave == secoes[0] for padrao, secoes, _ in conferencia._REGRAS)]
         if pede:
@@ -388,9 +385,6 @@ class Redacao:
         em_aberto = list(dict.fromkeys(m.strip("[]").removeprefix("FALTA:").strip() for m in FALTA.findall(self.estudo or "")))
         tipo = regras_por_tipo.tipo_da_compra(self.compra, self.natureza)
         self.ficha = {**ficha, "em_aberto": em_aberto, **({"decide": regras_por_tipo.acertar_a_garantia(ficha["decide"], tipo)} if ficha.get("decide") else {})}
-        self.campos = ficha_da_compra.campos(self.tipo, self.compra, {p.chave for p in self.partes}, self.natureza)
-        if len(valor_preliminar.contas(self.compra)) == len(self.compra["itens"]):       # a conta de cada item já está nos fatos
-            self.campos.pop("quantidades", None)
         self.origens = ficha_da_compra.origens(self.ficha, self.compra, no_quadro=self.tipo == "estudo_tecnico")
         self.decisoes = {k: v for k, v in (ficha.get("decide") or {}).items() if k in ("objeto", "solucao", "divisao", "julgamento", "alternativas", "comum", "mercado")}
         self.alertas = [str(a) for a in (ficha.get("decide") or {}).get("alertas") or []]
@@ -464,18 +458,16 @@ class Redacao:
         # a frase se conserta tirando a invenção, e nunca com um campo a mais para a pessoa preencher
         return {n: nova for n, nova in lidas.items() if nova is not None and len(FALTA.findall(nova)) <= antes[n]}
 
-    def _campo_a_mais(self, parte: Parte, texto: str) -> list[str]:
-        """Os campos da frase que esta parte não pode abrir: a pessoa só preenche o que só a prefeitura sabe, uma vez, na parte certa."""
-        pode = trechos.raizes(self.campos.get(parte.chave, ""))
-        if parte.chave == "quantidades":
-            pode |= trechos.raizes("cálculo consumo quantos quantidade média base memória previstos atendidos usada reserva")
-        return [c for c in FALTA.findall(texto) if not (pode - {"prazo", "numero"}) & trechos.raizes(c)]          # "prazo" sozinho não diz qual
+    @staticmethod
+    def _campo_a_mais(texto: str) -> list[str]:
+        """O campo em aberto da frase. Nenhuma parte pode abrir um: a pessoa aperta um botão e recebe o documento pronto."""
+        return FALTA.findall(texto)
 
     def _completar(self, partes: Sequence[Parte], numeradas: Sequence[leitura.Frase], faltam: Mapping[str, str], grupos: Mapping[str, Mapping[str, Any]],
                    so_julga: bool = False) -> list[str]:
         """Um parágrafo novo para cada exigência que a parte não respondeu, no lugar que combina. O que já estava escrito fica."""
         ordem = list(faltam)
-        linhas = ["Um conferente disse que as exigências da lei abaixo ficaram sem resposta. Ele erra para mais, e você julga primeiro. O campo [FALTA: ...] conta como dito.",
+        linhas = ["Um conferente disse que as exigências da lei abaixo ficaram sem resposta. Ele erra para mais, e você julga primeiro.",
                   "Quando a parte já responde, escreva só o número da frase que responde, nesta forma: E1 | ok | 12",
                   "Quando não responde, escreva um parágrafo novo, com o conteúdo desta contratação, sem repetir a regra nem o que a parte já diz, e sem afirmar o que ninguém informou.",
                   "Responda uma linha por exigência. A do parágrafo novo tem esta forma, com o número da frase depois da qual o parágrafo entra e o parágrafo numa linha só: E1 | 12 | o parágrafo"]
@@ -525,7 +517,7 @@ class Redacao:
                     motivos[f.n] = "; ".join(["contradiz a ficha da compra. O certo: " + " ".join(diferente), *([motivos[f.n]] if f.n in motivos else [])])
                 if certo := repetidos.get(conferencia.simples(f.texto)):
                     motivos[f.n] = "; ".join([*certo, *([motivos[f.n]] if f.n in motivos else [])])
-                if sobra := self._campo_a_mais(por_ordem[f.ordem], f.texto):
+                if sobra := self._campo_a_mais(f.texto):
                     motivos[f.n] = "; ".join([(f"o campo {' e o campo '.join(sobra)} não existe, porque não é a pessoa que preenche isso: escreva a frase sem ele e sem número, pela condição ou pela prova, com o que a "
                                               "ficha já decidiu, ou tire a frase"), *([motivos[f.n]] if f.n in motivos else [])])
                 if achados := conferencia.problemas(f.texto, self.fatos, self.so_dela):
@@ -582,7 +574,7 @@ class Redacao:
         for f, depois in zip(numeradas, [*numeradas[1:], None], strict=True):
             if f.n in saem:           # já saiu com a frase de que dependia
                 continue
-            sobra = [] if f.fixa else self._campo_a_mais(parte, f.texto)
+            sobra = [] if f.fixa else self._campo_a_mais(f.texto)
             nova = f.texto
             for c in sobra:
                 sugere = c.partition("Sugestão:")[2].strip(" ]")
@@ -611,9 +603,6 @@ class Redacao:
                     l[n], mais = conferencia.limpar(c, self.fatos, self.so_dela)
                     trocados += mais
         parte.avisos += [{"trecho": p.trecho[:300], "porque": f"O sistema tirou: {p.porque}."} for p in trocados]
-        campo = self.campos.get(parte.chave) if parte.chave != "quantidades" else None        # a conta das quantidades é o modelo que diz se falta
-        if campo and not FALTA.search(parte.texto):           # o dado que falta não some do documento quando o modelo esquece o campo dele
-            parte.texto += f"\n\nFalta informar: [FALTA: {campo}]."
 
     def _avisar_da_praxe(self, parte: Parte) -> None:
         """O valor que ninguém informou já está no texto, e aqui ganha ao lado o aviso de onde ele veio."""
@@ -655,9 +644,11 @@ class Redacao:
 
     def _pelo_programa(self, parte: Parte) -> bool:
         """As assinaturas e as partes que são só regra (regras_por_tipo) não precisam do modelo. Quem elabora é a pessoa da conta. Quem aprova põe o nome quando assina."""
-        if self.tipo == "estudo_tecnico" and parte.chave == "valor_estimado" and (conta := valor_preliminar.texto(self.compra)):
-            parte.texto, parte.quadros = conta, [valor_preliminar.quadro(self.compra)]
-            self._estado([parte], "pronta")
+        if self.tipo == "estudo_tecnico" and parte.chave == "valor_estimado":
+            parte.texto, parte.quadros = valor_preliminar.texto(self.compra), [q for q in [valor_preliminar.quadro(self.compra)] if q]
+            self._responder_a_lei(parte)
+            parte.estado = "pronta"
+            self.gravar(parte, parte.exigencias)
             return True
         if parte.chave not in ASSINATURAS:
             pronta = regras_por_tipo.parte_pronta(self.tipo, parte.chave, self.compra, self.natureza, self.ficha) if self.ficha else None
@@ -675,8 +666,8 @@ class Redacao:
         else:
             r = self.compra.get("responsavel") or {}
             tem = [f"{nome}: {r[c]}" for nome, c in (("Nome", "nome"), ("Cargo", "cargo"), ("Matrícula", "matricula")) if r.get(c)]
-            falta = [n for n, c in (("o nome", "nome"), ("o cargo", "cargo"), ("a matrícula", "matricula")) if not r.get(c)]
-            quem = [*tem, *([f"Quem elaborou: [FALTA: {', '.join(falta[:-1])}{' e ' if falta[1:] else ''}{falta[-1]} de quem elaborou]"] if falta else [])]
+            # o que a conta da pessoa não diz sai como linha para escrever na hora de assinar, e nunca como campo em aberto
+            quem = [*tem, *(f"{nome}: {'_' * 40}" for nome, c in (("Nome", "nome"), ("Cargo", "cargo"), ("Matrícula", "matricula")) if not r.get(c))]
             if self.tipo == "estudo_tecnico":
                 guardada = str(self.compra.get("equipe_guardada") or "")          # a do último estudo desta secretaria: a pessoa só a escreve uma vez
                 equipe = [f"{e.get('area') or 'Integrante'}: {', '.join(str(e[c]) for c in ('nome', 'cargo', 'matricula') if e.get(c))}" for e in self.compra.get("equipe") or []]
@@ -719,6 +710,7 @@ class Redacao:
         else:                                # como em _bloco: quem chama passa para a etapa seguinte
             raise ServicoForaDoAr("o modelo não decidiu em três vezes")
         decide = sobra_de_outra_compra.limpar(pesquisa_do_objeto.fechar(decide, self.compra), velhos, "\n".join(curtas))
+        decide["mercado"] = valor_preliminar.mercado(self.compra)          # como é o mercado quem diz é a consulta de preços, com a data, e nunca o modelo
         self._usar(self.guardar_ficha({"regras": regras, "decide": decide}))
 
     def _trechos(self, bloco: Sequence[Parte], leve: bool) -> list[str]:
@@ -738,7 +730,7 @@ class Redacao:
         tarefa, juntos = "redacao_escreve_leve" if leve else "redacao_escreve", self._trechos(bloco, leve)
         faltam = list(bloco)
         for _ in range(3):
-            lidas = separar(self.perguntar(_pedido_do_bloco(self.tipo, faltam, self.lista, juntos, self.campos), tarefa), faltam)
+            lidas = separar(self.perguntar(_pedido_do_bloco(self.tipo, faltam, self.lista, juntos), tarefa), faltam)
             for p in faltam:
                 if lidas.get(p.ordem):
                     p.texto, p.quadros = montar(p, ficha_da_compra.arrumar(lidas[p.ordem]))
@@ -784,6 +776,7 @@ class Redacao:
         self.ja_corrigiu = True
         self._um_aviso_por_valor()
         do_fim = redator_fim.conferir(self, ServicoForaDoAr) if do_modelo and self.ficha else {}
+        redator_fim.sem_campo(self)
         de_dentro = redator_fim.so_o_que_e_da_pessoa(self)
         cumpridas, sem_lugar = self.conferir_a_lei()
         fim = next((p for p in self.partes if p.chave in ("viabilidade", "objeto") and p.estado == "pronta"), None)

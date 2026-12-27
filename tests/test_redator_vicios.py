@@ -31,7 +31,7 @@ def _parte(texto, titulo="PARTE", **mais):
 
 @pytest.mark.parametrize(("numero", "tipo", "natureza", "frase"), CASOS)
 def test_cada_problema_e_achado_com_o_trecho(numero, tipo, natureza, frase):
-    achados = [v for v in vicios.ler([_parte(frase)], tipo=tipo, natureza=natureza) if v.numero == numero]
+    achados = [v for v in vicios.ler([_parte(frase)], tipo=tipo, natureza=natureza, compra={"data_do_documento": "2027-01-04"}) if v.numero == numero]
     assert achados and achados[0].trecho in frase and achados[0].porque
 
 
@@ -58,11 +58,24 @@ def test_estudo_e_termo_que_se_contradizem_trazem_o_certo():
     assert "atestado" in achado.certo
 
 
-def test_o_alerta_sem_aviso_aparece_e_o_avisado_nao():
-    ficha = {"decide": {"alertas": ["A linha 278 é da Secretaria de Administração. Confirme a linha."]}}
-    assert [v.numero for v in vicios.ler([_parte("O valor é R$ 10,00.")], tipo="estudo_tecnico", ficha=ficha)] == [5]
-    avisado = _parte("O valor é R$ 10,00.", avisos=[{"trecho": "linha 278", "porque": ficha["decide"]["alertas"][0]}])
-    assert vicios.ler([avisado], tipo="estudo_tecnico", ficha=ficha) == []
+def test_o_que_a_ficha_anotou_tem_destino():
+    recusado, junta = {"dado": "linha 278 do plano", "porque": "é de outra secretaria"}, "a lista das 95 cadeiras, com marca e modelo"
+    def quais(texto, decide, avisos=()):
+        return [v.porque for v in vicios.ler([{**_parte(texto), "avisos": list(avisos)}], tipo="termo_de_referencia", natureza="servico", ficha={"decide": decide}) if v.numero == 5]
+    assert quais("A compra não consta do plano.", {"recusados": [recusado]}) == [] and "outra secretaria" in quais("A compra está na linha 278.", {"recusados": [recusado]})[0]
+    assert quais("São 95 cadeiras.", {"recusados": [], "junta": junta}) and not quais("São 95 cadeiras.", {"recusados": [], "junta": junta}, [{"trecho": junta, "porque": "Confira: junte."}])
+
+
+@pytest.mark.parametrize("frase", ["A ração vem em sacos de 15 a 25 kg de peso líquido declarado no rótulo.", "A participação será definida pelo valor de cada item na pesquisa de preços.",
+                                   "A execução seguirá a demanda de cada feira, definida na ordem de serviço, até as 120 diárias de tenda.", "A compra em escala de atacado reduz o frete, e a troca sai em até 5 dias úteis."])
+def test_a_frase_certa_nao_e_problema(frase):
+    assert not [v for v in vicios.ler([_parte(frase)], tipo="estudo_tecnico", natureza="material") if v.numero in (2, 10)]
+
+
+def test_o_limite_da_microempresa_e_o_do_ano_do_documento():
+    frase = "O item é só para microempresa, porque o valor dele não passa de R$ 80.000,00."
+    assert [v.numero for v in vicios.ler([_parte(frase)], tipo="estudo_tecnico", natureza="material", compra={"data_do_documento": "2027-01-04"})] == [15]
+    assert vicios.ler([_parte(frase)], tipo="estudo_tecnico", natureza="material", compra={"data_do_documento": "2026-12-27"}) == []
 
 
 def test_le_um_texto_corrido_com_titulos_e_tabela():

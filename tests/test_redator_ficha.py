@@ -18,41 +18,44 @@ FONTES = {f.PEDIDO_DELA: "60 coletes", PARECIDA: "A validade é de 6 (seis) anos
 FICHA = {"regras": REGRAS, "decide": f.ler(RESPOSTA, FONTES, ultima=True), "em_aberto": ["a memória de cálculo da quantidade"]}
 
 
-def test_o_numero_da_compra_parecida_passa_com_a_origem_e_o_sem_fonte_vira_prova():
+def test_o_numero_da_compra_parecida_passa_com_a_origem_e_o_sem_fonte_sai():
     with pytest.raises(f.SemFonte) as erro:
         f.ler(RESPOSTA, FONTES)
-    assert erro.value.medidas == ["até 3 kg"]           # o modelo responde de novo, e só na última vez o programa troca
-    validade, peso = FICHA["decide"]["requisitos"]
+    assert erro.value.medidas == ["até 3 kg"]           # o modelo responde de novo, e na última vez a medida de memória sai: "comprovada por pesagem" não reprova ninguém
+    [validade] = FICHA["decide"]["requisitos"]
     assert validade["medida"] == "no mínimo 6 anos" and validade["origem"] == PARECIDA
-    assert peso["medida"] == "comprovada por pesagem" and peso["origem"] == f.DO_ESTUDO
     assert FICHA["decide"]["solucao"] == "Compra com entrega única." and FICHA["decide"]["garantia"]["origem"] == PARECIDA
     assert "FALTA" not in " ".join(f.em_linhas(FICHA)[:-1]) and "60 dias corridos" in REGRAS["prazo"]["texto"]
 
 
-def test_so_se_pergunta_o_que_a_prefeitura_sabe_e_uma_vez_em_cada_documento():
-    estudo, termo = {"quantidades", "alinhamento_ao_plano_anual", "orcamento", "execucao"}, {"objeto", "execucao", "orcamento"}
-    assert set(f.campos("estudo_tecnico", COMPRA, estudo, "material")) == {"quantidades", "alinhamento_ao_plano_anual"}
-    assert f.campos("termo_de_referencia", COMPRA, termo, "material") == {"orcamento": "a dotação orçamentária"}
+def test_o_que_falta_para_cotar_a_ficha_decide_e_a_medida_do_produto_nao():
+    def le(**r):
+        return f.ler(json.dumps({"objeto": "Locação de banheiros.", "solucao": "Locação.", "requisitos": [{"exigencia": "limpeza", "confere": "vistoria", **r}]}), FONTES, ultima=True)["requisitos"]
+    [limpeza] = le(medida="no mínimo 1 vez por diária", decidido=True)
+    assert limpeza["origem"] == f.DECIDIDO
+    assert le(medida="no mínimo 1 vez por diária") == [] and le(medida="tanque de 220 litros", decidido=True) == []          # sem a marca, e a medida do equipamento, o número precisa de fonte
+    with pytest.raises(f.SemFonte):
+        f.ler(json.dumps({"objeto": "x", "solucao": "y", "requisitos": [{"exigencia": "norma", "medida": "pela NBR 9999", "decidido": True}]}), FONTES)
+
+
+def test_o_dado_recusado_vira_alerta_e_o_documento_da_secretaria_vira_um_so():
+    lida = f.ler(json.dumps({"objeto": "x", "solucao": "y", "mercado": "há vários fornecedores", "requisitos": [], "junta": "a lista das 95 cadeiras, com marca e modelo.",
+                             "recusados": [{"dado": "Linha 278 do plano", "porque": "é de outra secretaria"}, "solto"]}), FONTES)
+    assert lida["alertas"] == ["Linha 278 do plano: é de outra secretaria"] and "mercado" not in lida and lida["junta"] == "a lista das 95 cadeiras, com marca e modelo"
+    assert any("acompanha o edital como anexo: a lista das 95 cadeiras" in x for x in f.em_linhas({"regras": {}, "decide": lida}))
+    assert f.ler(json.dumps({"objeto": "x", "solucao": "y", "requisitos": [], "junta": "nenhum documento"}), FONTES)["junta"] == ""
+
+
+def test_o_que_o_pedido_nao_diz_sai_pronto_com_a_origem():
     novo = {**COMPRA, "pedido": {"entrega": {"texto": "A entrega será neste endereço: Rua Um, 10.", "endereco": "Rua Um, 10", "partes": 4, "cada_dias": 30, "prazo_dias": 10, "prazo_uteis": True, "origem": "a última compra", "confirmado": True},
                                  "dotacao": {"texto": "A despesa corre pela dotação 1.2.3.", "origem": "a dotação da última compra", "confirmado": False}, "linha_do_plano": {"texto": "Linha 7 do plano de 2026.", "confirmado": True}, "variacoes": []}}
-    assert f.campos("termo_de_referencia", novo, termo, "material") == {} and set(f.campos("estudo_tecnico", novo, estudo, "material")) == {"quantidades"}
     linhas = f.regras(novo, "material", PRAXE, {})
     assert linhas["local"]["texto"] == "Local: Almoxarifado, Rua Um, 10." and "4 partes, uma a cada 30 dias" in linhas["entregas"]["texto"] and "10 dias úteis" in linhas["prazo"]["texto"]
-    por_confirmar = {**novo, "pedido": {**novo["pedido"], "entrega": {**novo["pedido"]["entrega"], "confirmado": False}}}         # o endereço da última compra entra como a dotação, com o aviso
-    assert f.campos("termo_de_referencia", por_confirmar, termo, "material") == {}          # entra preenchido, com o aviso da origem
     de = f.origens({"regras": linhas, "decide": {}}, novo)
     assert ("A despesa corre pela dotação 1.2.3.", "dotação orçamentária", "a dotação da última compra") in de and any(v == "5 dias úteis" and "termos de referência" in o for v, _, o in de)
-
-
-def test_a_quantidade_que_o_motivo_ja_explica_nao_se_pergunta():
-    explica = {**COMPRA, "entrega": {"local": "Almoxarifado", "motivo": "equipar as 60 guardas que tomam posse"}}
-    assert "quantidades" not in f.campos("estudo_tecnico", explica, {"quantidades"}, "material")
-
-
-def test_o_servico_sem_prazo_vale_o_contrato_e_o_lugar_no_plural_nao_pede_endereco():
-    servico = {**COMPRA, "entrega": {"local": "unidades básicas de saúde"}}
-    assert "durante a vigência do contrato, de 12 meses" in f.regras(servico, "servico", PRAXE, {})["prazo"]["texto"]
-    assert f.campos("termo_de_referencia", servico, {"execucao"}, "servico") == {}
+    sem_prazo = f.regras({**COMPRA, "entrega": {"local": "Almoxarifado"}}, "material", PRAXE, {})["prazo"]
+    assert "30 dias corridos" in sem_prazo["texto"] and "art. 6º, inciso X" in sem_prazo["origem"]
+    assert "durante a vigência do contrato, de 12 meses" in f.regras({**COMPRA, "entrega": {"local": "unidades básicas de saúde"}}, "servico", PRAXE, {})["prazo"]["texto"]
 
 
 def test_a_frase_que_diz_diferente_da_ficha_e_achada():

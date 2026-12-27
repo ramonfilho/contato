@@ -35,12 +35,13 @@ COM_EXIGENCIA = ("objeto", "requisitos", "solucao", "execucao", "garantia_do_obj
 
 PEDIDO = """Monte a ficha técnica desta compra, que as partes do estudo e do termo vão copiar. Responda só com um JSON com estas chaves, em frases curtas:
 {"objeto": "uma frase", "solucao": "uma ou duas frases", "divisao": "por item, por lote ou objeto único, com o motivo", "julgamento": "o critério de julgamento, com o motivo",
-"comum": "se o objeto é bem ou serviço comum, com o motivo", "mercado": "se há vários fornecedores ou poucos, dito como avaliação deste estudo",
+"comum": "se o objeto é bem ou serviço comum, com o motivo",
 "alternativas": ["a alternativa e por que perde ou ganha"],
 "garantia": {"medida": "12 meses", "origem": "compra anterior, praxe ou usual"},
 "amostra": {"exige": false, "motivo": "uma frase", "teste": "o que se mede e o resultado que aprova"},
 "requisitos": [{"exigencia": "validade na entrega", "medida": "no mínimo 12 meses", "confere": "data impressa na embalagem", "origem": "compra anterior"}],
-"alertas": ["uma frase por coisa que nos fatos está errada, é de outra secretaria ou de outro objeto, ou falta para a empresa cotar"]}
+"recusados": [{"dado": "o pedaço dos fatos que está errado, ou é de outra secretaria ou de outro objeto, copiado como está", "porque": "uma frase"}],
+"junta": "a lista, a relação ou o calendário que só a secretaria tem e sem o qual a empresa não cota, com o que ele diz, ou vazio"}
 
 Os requisitos, de 6 a 14, são o que a empresa precisa saber para cotar e o fiscal para recusar:
 - Toda medida é um número com unidade, uma norma com o número dela ou uma prova com o resultado que aprova. Palavra vaga não é medida (com folga, recente, reduzido, adequado, de qualidade).
@@ -48,11 +49,17 @@ Os requisitos, de 6 a 14, são o que a empresa precisa saber para cotar e o fisc
 - Quando nenhum deles traz o número, não escreva o que você sabe de memória, nem abra campo: a medida é um teste de uso, com o que se faz e o que se vê quando o item passa, de um jeito que duas pessoas chegam ao mesmo resultado. Assim: "o bloco entra e fica preso no porta-isca do item 2, testado na entrega".
 - Quem decide se o item passa é o Município, e nunca o fabricante. Estas medidas não reprovam ninguém e não se escrevem: o que a ficha técnica do fabricante declara, dentro da tolerância do fabricante, os níveis declarados no rótulo, menos do que sem o equipamento.
 - Registro, autorização e norma só entram quando estão nos fatos, no já decidido ou no que dois órgãos pedem, com o nome do órgão e o número da norma. A norma da compra anterior pode ter sido trocada: se o já decidido diz outra, vale a do já decidido.
+- O que falta para a empresa cotar você decide aqui, e nunca deixa como dúvida nem como alerta: quantas vezes, com que antecedência, em quantas horas, quantos de cada vez, o que está incluído no preço, quem leva, quem instala e quem descarta. Isso é condição da execução ou da entrega, e quem compra é que a escolhe: ponha como requisito, com o número mais simples de cumprir e de conferir, e com "decidido": true. Assim: {"exigencia": "Limpeza do banheiro químico", "medida": "no mínimo 1 vez por diária, com reposição de papel higiênico, incluída no preço", "confere": "vistoria do fiscal", "decidido": true}. Na manutenção, diga quantas visitas preventivas por equipamento ao ano e em quantas horas a empresa atende o chamado.
+- Medida do próprio produto ou do equipamento (tamanho, peso, resistência, potência, composição) não se decide: sai dos fatos, da compra anterior ou da norma, ou vira teste de uso. O fardo, o pacote e o tamanho de fábrica ficam livres, com o preço pela unidade da tabela.
 - "confere" diz como se mede aquilo: laudo, certificado, rótulo, pesagem, ensaio.
 - O teste da amostra diz o que a pessoa faz com ela e o que se vê quando ela passa. Só peça amostra quando o papel não basta para saber se o item serve.
-Fora dos requisitos, não escreva número que não esteja nos fatos nem afirme nada sobre a secretaria que os fatos não digam."""
+- "junta" é um documento só, e só quando a cotação depende dele: a lista dos equipamentos com marca e modelo, a relação dos locais, o calendário. Preço, dotação, linha do plano, gestor e o que você mesmo pode decidir não entram ali.
+Fora dos requisitos, não escreva número que não esteja nos fatos nem afirme nada sobre a secretaria que os fatos não digam. Nenhuma chave diz quantos fornecedores existem nem como é o mercado: a consulta ao portal nacional é que diz, e o sistema a escreve."""
 DE_NOVO = "\n\nVocê já respondeu isto uma vez, e estes números não estão nos fatos, na compra anterior nem no que Contagem mais usa: {}. Responda de novo o JSON inteiro, com a prova no lugar de cada um."
 PEDIDO_DELA, DO_ESTUDO = "pedido da secretaria", "exigência proposta neste estudo, medida pela prova"
+_CITA_NORMA = re.compile(r"\b(?:lei|decreto|portaria|resolucao|instrucao|rdc|nbr|abnt|iso|nr|norma)\b[^.;]{0,25}\d")          # norma de memória não é decisão de ninguém
+DECIDIDO = "condição fixada neste estudo"          # quantas vezes, com que antecedência, em quantas horas: quem compra escolhe, e o número não é fato de ninguém
+_DO_PRODUTO = re.compile(r"\d\s*(?:mm|cm|metros?|m|m2|m²|m3|m³|g|kg|mg|gramas?|quilos?|quilogramas?|ml|l|litros?|mpa|kpa|v|volts?|w|watts?|kw|kva|cv|hp|hz|db|dba|decibeis|lux|lumens|n|newtons?|graus|°c|ºc|bar|psi|fios|denier|polegadas?|ppm|ph)\b")
 CORRIGIDO = "corrigido por uma pessoa"          # o começo da origem do dado que alguém trocou num documento (contato/ficha_guardada.py)
 _VARIOS = re.compile(r"\b(?:unidades|escolas|residencias?|casas?|domicilios?|postos|bairros|creches|pracas)\b")
 
@@ -74,27 +81,6 @@ def do_pedido(compra: Mapping[str, Any]) -> dict[str, Any]:
                   *((f"{v.get('nome') or 'tamanho'} de cada peça", v) for v in novo.get("variacoes") or [])) if x.get("texto") and not x.get("confirmado")]
     return {"entrega": entrega, "plano": (novo.get("linha_do_plano") or {}).get("texto") or compra.get("linha_do_plano"),
             "dotacao": (novo.get("dotacao") or {}).get("texto") or compra.get("dotacao"), "variacoes": [v["texto"] for v in novo.get("variacoes") or [] if v.get("texto")], "sugeridos": sugeridos}
-
-
-def campos(tipo: str, compra: Mapping[str, Any], chaves: Collection[str], natureza: str) -> dict[str, str]:
-    """{parte: o dado que só a prefeitura sabe e que o pedido não trouxe}. Cada dado se pergunta uma vez, na parte em que a lei o pede, e nenhum outro campo existe."""
-    p, saem = do_pedido(compra), {}
-    onde, entrega = simples(str(p["entrega"].get("local") or "")), p["entrega"]
-    if tipo == "estudo_tecnico":
-        ditos = _sabidos(f"{entrega.get('motivo') or ''} {compra.get('titulo') or ''}")
-        inteiras = [str(i["quantidade"]).partition(".")[0] for i in compra["itens"]]
-        if not all(q == "1" or _sabidos(q) <= ditos for q in inteiras) and not p["variacoes"]:       # um serviço só, ou 60 coletes para 60 guardas: a conta já está no pedido
-            saem["quantidades"] = "a conta das quantidades"
-        if not p["plano"]:
-            saem["alinhamento_ao_plano_anual"] = "a linha do plano de contratações anual ou, se a compra não está nele, a aprovação do secretário de Planejamento"
-    else:
-        if not p["dotacao"]:
-            saem["orcamento"] = "a dotação orçamentária"
-        # o endereço que ninguém disse não vira campo: o texto manda a empresa ao lugar pelo nome, no endereço que a ordem indicar, e a tela avisa a pessoa
-        faltam = ["o prazo da entrega"] if natureza == "material" and not entrega.get("prazo") else []
-        if faltam:
-            saem[next((c for c in ("local_e_condicoes_de_entrega", "execucao") if c in chaves), "objeto")] = " e ".join(faltam)
-    return {c: x for c, x in saem.items() if c in chaves}
 
 
 def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, Mapping[str, Any]], multas: Mapping[str, Mapping[str, str]]) -> dict[str, dict[str, str]]:
@@ -119,7 +105,7 @@ def regras(compra: Mapping[str, Any], natureza: str, praxe: Mapping[str, Mapping
     if entrega.get("prazo"):
         por("prazo", f"Prazo {'da entrega' if bem else 'da execução'}: {entrega['prazo']}.", PEDIDO_DELA)
     elif bem:
-        por("prazo", "Prazo da entrega: a secretaria ainda não informou. Escreva sem número: no prazo que o termo de referência marca.", PEDIDO_DELA)
+        por("prazo", "Prazo da entrega: 30 dias corridos, contados da ordem de fornecimento.", "o limite da entrega imediata (art. 6º, inciso X, da Lei 14.133/2021)", "30 dias corridos", "prazo da entrega")
     else:
         usual("prazo", "vigencia", "12 meses", "Prazo da execução: durante a vigência do contrato, de {}, a partir do dia que a ordem de serviço marcar.")
     if bem:
@@ -184,7 +170,13 @@ def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[
         if isinstance(v, list):
             return [x for x in v if not _sabidos(FALTA.sub(" ", str(x))) - sabidos]
         return " ".join(x for x in re.split(r"(?<=[.;])\s+", str(v)) if not _sabidos(FALTA.sub(" ", x)) - sabidos)
-    for chave in ("objeto", "solucao", "divisao", "julgamento", "comum", "mercado", "alternativas"):
+    lida.pop("mercado", None)            # quem diz como é o mercado é a consulta de preços (valor_preliminar.mercado)
+    lida["recusados"] = [{"dado": " ".join(str(x["dado"]).split()), "porque": str(x.get("porque") or "").strip()} for x in lida.get("recusados") or [] if isinstance(x, dict) and x.get("dado")]
+    lida["alertas"] = [f"{x['dado'].rstrip('.')}: {x['porque']}" for x in lida["recusados"]]
+    lida["junta"] = " ".join(str(lida.get("junta") or "").split()).strip(" .")
+    if len(lida["junta"]) < 12 or FALTA.search(lida["junta"]) or simples(lida["junta"]).startswith(("vazio", "nenhum", "nao ")):
+        lida["junta"] = ""
+    for chave in ("objeto", "solucao", "divisao", "julgamento", "comum", "alternativas"):
         if lida.get(chave):
             lida[chave] = boas(lida[chave])
 
@@ -208,9 +200,11 @@ def ler(resposta: str, fontes: Mapping[str, str], ultima: bool = False) -> dict[
         de = origem(dita) if dita else None
         if origem(confere) is None:
             confere = "documento do fabricante e conferência no recebimento"
+        if de is None and r.get("decidido") and not _DO_PRODUTO.search(simples(dita)) and not _CITA_NORMA.search(simples(dita)):
+            de = DECIDIDO
         if de is None:
             sem_fonte.append(dita)
-            dita, de = f"comprovada por {confere[:1].lower() + confere[1:]}" if confere else "", DO_ESTUDO
+            return None          # medida de memória não entra, e "comprovada por data impressa" não reprova ninguém
         elif r.get("outro_uso") and de not in (PEDIDO_DELA, DO_ESTUDO):
             de += ", feita para outro uso"
         return {"exigencia": str(r["exigencia"]).rstrip("."), "medida": dita, "confere": confere, "origem": de} if dita else None
@@ -242,6 +236,8 @@ def em_linhas(ficha: Mapping[str, Any]) -> list[str]:
             saem.append(f"{nome}: {d[chave]}")
     if d.get("alternativas"):
         saem.append("Alternativas estudadas: " + " ".join(str(x).rstrip(".") + "." for x in d["alternativas"]))
+    if d.get("junta"):
+        saem.append(f"Documento da secretaria que acompanha o edital como anexo: {d['junta']}. Cite-o uma vez só, onde a empresa precisa dele para cotar, e não escreva que ele falta nem que já está no processo.")
     for campo in ficha.get("em_aberto") or []:
         saem.append(f"Em aberto no estudo, e ninguém informou ainda: {campo}. Não escreva que esse dado consta do estudo nem que está demonstrado.")
     return saem

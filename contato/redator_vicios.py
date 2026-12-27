@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from contato import redator_fala, redator_posicoes
+from contato import redator_fala, redator_posicoes, regras_por_tipo
 from contato.redator_conferencia import _NORMA_TECNICA, simples
 from contato.redator_leitura import _em_frases
 
@@ -43,6 +43,9 @@ _FIXAS = ((r"14\.1333", "Lei 14.133/2021, sem o número a mais"), (r"firma recon
           (r"inciso viii do caput do art\.? 20\b(?![^.;]{0,30}decreto)", "inciso VIII do art. 20 do Decreto municipal 847/2023"), (r"[;,]\s*[.;,]|\.;|;\.", "uma pontuação só"))
 _SERVICO_DE_PRODUTO = re.compile(r"conferencia sumaria|categoria material|modelo, tipo, fabricante|nota fiscal dos produtos|garantia dos servicos e aquel\w+ estabelecid\w+|transporte dos produtos|catalogo do produto|folheto")
 _VIDA = re.compile(r"\bvalidade\b")
+_COM_TETO = re.compile(r"\bate (?:as |os |o limite de |a quantidade de )?\d|\b(?:participacao|valor estimado|preco)\b")          # a ordem diz quando, e o contrato já diz até quanto
+_DECLARADA_COM_NUMERO = re.compile(r"\d[\d.,]*\s*(?:kg|g|ml|l|litros?|mm|cm|m|%|por cento|meses|dias|quilos?|quilogramas?)\b[^.;|]{0,40}\bdeclarad")
+_POR_VEZ = re.compile(r"\bpor (?:ordem|feira|evento|vez|visita)|\bcada (?:ordem|feira|evento|visita)|\bde cada vez|\bvisitas?\b|\bpreventivas?\b")          # a exigência que diz quanto se pede de cada vez
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,15 @@ def partes_do_texto(texto: str) -> list[dict[str, Any]]:
     return [p for p in partes if p["texto"].strip() or p["quadros"]]
 
 
+def usa_o_dado(dado: str, texto: str) -> bool:
+    """O texto usa o dado que a ficha recusou? Com código ou número grande, basta ele. Sem número, vale o pedaço como está nos fatos."""
+    d, s = simples(dado), simples(texto)
+    if m := re.search(r"\blinha (\d+)\b", d):
+        return bool(re.search(rf"\blinha\s+{m.group(1)}(?!\d)", s))
+    codigos = re.findall(r"\d{4}\.\d\d\.\d{3}[\d.]*\d|\d{4,}(?:[./-]\d+)*", d)
+    return any(re.search(rf"(?<![\d.]){re.escape(c)}(?!\d)", s) for c in codigos) if codigos else len(d) >= 12 and d.strip(" .") in s
+
+
 def frases(partes: Sequence[Mapping[str, Any]]) -> Iterator[Frase]:
     for p in partes:
         for paragrafo in (x for x in str(p.get("texto") or "").split("\n") if x.strip()):
@@ -100,8 +112,9 @@ def natureza_do(todas: Sequence[Frase]) -> str:
 
 
 def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", ficha: Mapping[str, Any] | None = None, compra: Mapping[str, Any] | None = None,
-        outro: Sequence[Mapping[str, Any]] = (), ano: int = 2027) -> list[Vicio]:
-    """Todos os problemas repetidos que o documento tem. `outro` é o estudo, quando se lê o termo, e o contrário. `ano` é o da assinatura."""
+        outro: Sequence[Mapping[str, Any]] = (), ano: int | None = None) -> list[Vicio]:
+    """Todos os problemas repetidos que o documento tem. `outro` é o estudo, quando se lê o termo, e o contrário. `ano` é o da assinatura, e sem ele vale o do documento."""
+    ano = ano or regras_por_tipo.data_do_documento(compra or {}).year
     todas, saem, ditos = list(frases(partes)), [], set()
     natureza = natureza or natureza_do(todas)
     corrido, servico, termo = simples(" \n ".join(f.texto for f in todas)), natureza == "servico", tipo == "termo_de_referencia"
@@ -115,6 +128,7 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
             ditos.add((numero, v.trecho))
             saem.append(v)
     exigencias = [f for f in todas if f.quadro.startswith("Requisitos")]
+    diz_quanto_por_vez = any(_POR_VEZ.search(simples(f.texto)) and re.search(r"\d", f.celulas[1]) for f in exigencias if len(f.celulas) > 1)
     for f in todas:
         s = simples(f.texto)
         # 1 a 4: a regra do objeto, a medida, a dotação e o plano
@@ -128,11 +142,11 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
         if _DISPENSA.search(s) and not re.search(r"\b(?:lei|decreto|portaria|resolucao|rdc|instrucao)\b[^.;]{0,25}\d", s):
             achar(1, f, "diz que não precisa de autorização e não cita a norma", "Cite a norma que dispensa, se os fatos a trazem, ou tire a afirmação.")
         medida = simples(f.celulas[1]) if f in exigencias and len(f.celulas) > 1 else ""
-        if _DECLARA.search(s) and not (medida and re.search(r"\d", medida)) and not re.search(r"\bdeclaracao\b", s) and (f.quadro == "" or medida):
+        if _DECLARA.search(s) and not (medida and re.search(r"\d", medida)) and not re.search(r"\bdeclaracao\b", s) and not _DECLARADA_COM_NUMERO.search(s) and (f.quadro == "" or medida):
             achar(2, f, "a medida é a que o fabricante ou a empresa declarar, e qualquer valor serve", "Escreva o mínimo ou o máximo que a ficha traz para esta exigência.")
-        elif _ADIADA.search(s):
+        elif _ADIADA.search(s) and not _COM_TETO.search(s) and not diz_quanto_por_vez:
             achar(2, f, "a quantidade que forma o preço fica para depois do contrato", "Escreva a quantidade que a ficha traz.")
-        elif medida and not re.search(r"\d", medida) and re.search(r"\b(?:menos|reducao|alivio|compative\w+|adequad\w+|suficiente|comprovad\w+)\b", medida):
+        elif medida and not re.search(r"\d", medida) and re.search(r"\b(?:menos|reducao|alivio|compative\w+(?! com [ao]s? (?:modelo|marca|aparelho|equipamento|cadeira|elevador))|adequad\w+|suficiente|comprovad\w+)\b", medida):
             achar(2, f, "a exigência não tem número", "Escreva o mínimo ou o máximo que a ficha traz para esta exigência.")
         if not confirmado["dotacao"] and re.search(r"\bconfirmad\w+ pela ccoaf|\bconfirmacao da ccoaf|\bccoaf (?:ja )?confirm\w+|\bcabe na dotacao|\bha (?:saldo|disponibilidade)|\bdotacao\b[^.;]{0,60}\bconfirmad\w+", s):
             achar(3, f, "ninguém confirmou a dotação", "Escreva que a dotação é a indicada pela secretaria, a confirmar pela CCOAF antes da reserva, sem falar em saldo.")
@@ -169,7 +183,7 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
         if (_MERCADO.search(s) or _PASSADO.search(s)) and not _FONTE.search(s) and not f.celulas and not re.search(r"\b(?:fossem?|se houver|quando houver)\b", s):
             achar(22, f, "afirma sobre o mercado, a necessidade ou o passado e não diz de onde", "Cite de onde saiu, com número e data, se os fatos trazem. Se não trazem, tire a afirmação e deixe só o que a compra decide.")
     # os do documento inteiro
-    if not termo and not re.search(r"r\$ ?\d", corrido):
+    if not termo and not re.search(r"r\$ ?\d", corrido) and "preco a tres empresas" not in corrido:          # sem compra pública parecida, a cotação entra como anexo do estudo
         achar(9, next((f for f in todas if f.chave == "valor_estimado" or "pesquisa de precos" in simples(f.texto)), None), "o estudo não tem nenhum valor em reais (Lei 14.133/2021, art. 18, § 2º)")
     if termo and "multa" in corrido and not re.search(r"0,5 ?%[^.;]{0,60}(?:contrat|minim|pis)|nao (?:sera )?inferior a 0,5|1\.?998/2026", corrido):
         achar(13, next((f for f in todas if "multa" in simples(f.texto) and "%" in f.texto), None), "a multa não diz o piso de 0,5% do contrato (Lei 14.133/2021, art. 156, § 3º) nem cita o Decreto 1.998/2026")
@@ -195,7 +209,7 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
         quem = por_texto.get(pede_atestado(aqui) or "") or next((f for f in todas if "habilitac" in simples(f.parte + f.texto)), None)
         achar(10, quem, "um documento pede atestado de experiência, e o outro não", posicoes["atestado"]["certo"])
     longa = re.search(r"\b(?:6\d|7\d|8\d|9\d|1\d\d) (?:\([^)]*\) )?dias\b[^.;]{0,60}\b(?:ordem de fornecimento|entrega)|\bsob (?:encomenda|medida)\b|\bentrega\b[^.;]{0,60}\b(?:6\d|7\d|8\d|9\d|1\d\d) (?:\([^)]*\) )?dias", corrido)
-    if longa or re.search(r"\bplanto(?:es|nista)|\bescala de", corrido):
+    if longa or (servico and re.search(r"\bplanto(?:es|nista)|\bescala de (?:plantao|trabalho|servico|revezamento)", corrido)):
         for f in todas:
             if re.search(r"\b(?:tro(?:ca|que)\w*|substitu\w+|refeit\w+|corrig\w+)\b[^.;]{0,120}\b(?:3|5) (?:\([^)]*\) )?dias uteis", simples(f.texto)):
                 achar(10, f, "o prazo da troca não cabe nesta compra: " + ("a entrega leva mais de 60 dias" if longa else "o serviço tem hora marcada"),
@@ -206,9 +220,14 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
         for a in p.get("avisos") or []:
             if a["porque"].startswith("O sistema tirou: a frase"):
                 achar(7, None, "o filtro tirou esta frase, e ela pode estar certa", trecho=a["trecho"])
-    # 5: o alerta que o programa anotou e que não virou aviso em parte nenhuma
-    avisados = simples(" ".join(a["porque"] + " " + a["trecho"] for p in partes for a in p.get("avisos") or []))
-    for a in ((ficha or {}).get("decide") or {}).get("alertas") or []:
+    # 5: o que a ficha anotou e ficou sem destino: o dado recusado que o texto usa, e o documento da secretaria de que ninguém avisou
+    avisados, d = simples(" ".join(a["porque"] + " " + a["trecho"] for p in partes for a in p.get("avisos") or [])), (ficha or {}).get("decide") or {}
+    for x in d.get("recusados") or []:
+        if f := next((f for f in todas if usa_o_dado(x["dado"], f.texto)), None):
+            achar(5, f, f"usa um dado que a ficha recusou: {x['porque']}", "Escreva sem usar esse dado.")
+    if d.get("junta") and simples(d["junta"])[:60] not in avisados:
+        achar(5, None, "a empresa precisa deste documento para cotar, e ninguém pediu para a secretaria juntar", trecho=d["junta"])
+    for a in [] if "recusados" in d else d.get("alertas") or []:          # a ficha guardada antes de 27/12/2026
         if simples(str(a))[:60] not in avisados:
             achar(5, None, "o programa anotou e não avisou", trecho=str(a))
     return saem
