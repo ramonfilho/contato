@@ -6,6 +6,8 @@
 # Tela nova ganha uma linha aqui. Quais telas rodam, quem diz é a mensagem do commit:  [telas: novo pedido, usuários]  ou  [telas]  para todas.
 ninguem | entrar | /entrar?motivo=tempo | | body
 ninguem | entrar com erro | /entrar | escreve #email = a@b > escreve #senha = x > clica form button[type=submit] > pausa 300 | body
+ninguem | esqueci a senha | /esqueci-a-senha | | body
+ninguem | código da senha nova | /esqueci-a-senha/codigo | | body
 ninguem | privacidade | /privacidade | | body
 central | alto e menu | / | no celular clica .menu-botao > pausa 400 | .topo, .lateral
 saude | alto e menu da secretaria | /processos | no celular clica .menu-botao > pausa 400 | .topo, .lateral

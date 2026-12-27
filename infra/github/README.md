@@ -408,3 +408,10 @@ O que não foi conferido: o plano contra a conta real, que pede a credencial da 
 publicação reescreve a própria política (as mudanças da `escrita` de 12/12/2026 e da `banco-do-piloto` de 18/12/2026
 foram aplicadas pelo administrador, porque mexiam num teto). O `terraform validate` passou, e
 `tests/test_teto_de_permissoes.py` confere as duas regras e que as cinco ações do piloto cabem no teto de hoje.
+
+## O e-mail da senha esquecida (27/12/2026)
+
+O teto dos serviços ganhou uma regra só: mandar e-mail pelo remetente do domínio `acesso.bring-data.com`. O teto não sobe por `terraform apply` desta vez. Quem o sobe é o comando do
+administrador, que também cria o remetente no SES e os seis registros na Cloudflare: `python3 scripts/aws/liga_o_email_da_senha.py --aplicar`. Sem `--aplicar` ele só ensaia, e com `--volta` ele desfaz.
+
+O comando roda logo antes da publicação do lote que leva este pacote, sem outra publicação no meio. Antes dele, a publicação deste pacote para com acesso negado. Depois dele, para a de um lote sem este pacote.
