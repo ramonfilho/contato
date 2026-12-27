@@ -106,7 +106,7 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
                        f'<button class="br-button small" type="submit" aria-label="Escrever de novo a parte {n}"{"" if contexto["ligado"] else " disabled"}>Escrever de novo</button></form>')
         formulario = (f'<form class="corrigir" id="corrigir-{n}" method="post" action="{_e(base)}{tc.DOCUMENTO}" data-ui-protege{"" if aberta else " hidden"}>'
                       f'{tc.escondidos(cascata, compra, de, acao="corrigir", sobre=sobre, **comum)}<div class="br-textarea"><label for="texto-{n}">Texto da parte {n}</label>'
-                      f'<textarea id="texto-{n}" name="texto" rows="{linhas}" maxlength="60000" required data-falta="Escreva o texto desta parte.">{_e(escrito)}</textarea></div>'
+                      f'<textarea id="texto-{n}" name="texto_da_parte" rows="{linhas}" maxlength="60000" required data-falta="Escreva o texto desta parte.">{_e(escrito)}</textarea></div>'
                       + ('<p class="ajuda">O quadro desta parte é montado pelo sistema e não muda aqui.</p>' if p["quadros"] else "")
                       + f'<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button><button class="br-button secondary small" type="button" data-fecha="corrigir-{n}">Cancelar</button></div></form>')
     quem = f'<p class="por-mim">Corrigida por {_e(p["quem"])}, {tc.quando(p["gravada_em"])}. O sistema só troca este texto se você mandar escrever a parte de novo.</p>' if p["por"] == "pessoa" else ""
@@ -333,7 +333,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 return tela._redireciona(base, aqui)
         elif acao == "corrigir" and ordem.isdigit():
-            digitado, extra = campos.get("texto", ""), {"corrigir": ordem}
+            digitado, extra = campos.get("texto_da_parte", ""), {"corrigir": ordem}
             r = fonte.corrigir_parte(usuario_id, numero, tipo, int(ordem), digitado, tela._inteiro(campos.get("sobre", ""), 0, 0, 10 ** 9)) if digitado else {"recusado": "a parte precisa de um texto"}
             if r.get("gravada"):
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu#parte-{ordem}")

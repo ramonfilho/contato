@@ -133,6 +133,7 @@ def pessoa(casa, navegador):  # noqa: F811
     assert p.erros == []
 
 
+CPF = "123.456.789" + "-09"      # inventado, e partido em dois porque a conferência de segredo barra o número inteiro
 CINZA = "rgb(205, 212, 218)"
 LARGO = """() => { const w = document.documentElement.clientWidth; if (document.documentElement.scrollWidth <= w) return [];
   const rola = e => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
@@ -249,7 +250,7 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     for n in range(1, 8):
         if n > visual.LINHAS_QUE_ABREM:
             p.pg.click("[data-mais-uma]")
-        p.escrever(n, f"bola futsal {n}" if n < 7 else "exame de 123.456.789" + "-09", str(n))
+        p.escrever(n, f"bola futsal {n}" if n < 7 else "exame de " + CPF, str(n))
     p.pg.click("#i_1-campo")
     p.pg.locator("#i_1-opcoes li", has_text=visual.NENHUM_DESTES).click()                        # a pessoa deixou a linha 1 sem item do catálogo
     p.pg.fill("#u_2-ui", "metro cub")
@@ -257,7 +258,7 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
     p.pg.wait_for_timeout(900)
     guardado = p.pg.evaluate("JSON.stringify(localStorage)")
-    assert "bola futsal 6" in guardado and "123.456.789" + "-09" not in guardado                       # o CPF não fica guardado no computador
+    assert "bola futsal 6" in guardado and CPF not in guardado                       # o CPF não fica guardado no computador
     p.pg.close(), p.aba()
     p.abrir("/pedido")
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("Recuperamos o rascunho de")
@@ -285,6 +286,17 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     expect(p.pg.locator(".ui-aviso")).to_contain_text("aberto. Ver as compras parecidas")
     numeros = {c["pagina"] for m, r, c in casa.pedidos if c.get("acao") == "abrir"}
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1 and len(numeros) == 1
+
+
+def test_o_cadastro_que_caiu_no_envio_volta_preenchido_menos_a_senha(pessoa, casa, con):  # noqa: F811
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
+    casa.cai = 1
+    pg.click("text=Cadastrar usuário")
+    expect(pg.locator(".ui-faixa")).to_contain_text("O sistema caiu durante o envio, e o que você escreveu está de volta.")      # a página que espera voltou sozinha
+    assert [pg.input_value(c) for c in ("#u-nome", "#u-email", "#u-papel", "#u-senha")] == ["Ana", "ana@teste.invalid", "central", ""]
+    assert not con.execute("SELECT 1 FROM usuario WHERE email = 'ana@teste.invalid'").fetchall()
 
 
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):

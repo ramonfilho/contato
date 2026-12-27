@@ -39,10 +39,13 @@ def test_toda_pagina_leva_o_pacote_antes_do_tela_js_e_sem_defer(fonte):
     """Sem defer, a página só aparece com o pacote ligado, e nenhum clique passa antes dele."""
     _, sessao = entrar(fonte, "central@teste.invalid", CHAVE)
     for rota in ("/entrar", "/esqueci-a-senha", "/", "/pedido", "/processos", "/usuarios", "/custo-ia", "/fornecedores", "/busca", "/nao-existe"):
-        cabeca = abrir(fonte, rota, "" if rota in ("/entrar", "/esqueci-a-senha") else sessao)["body"].split("</head>")[0]
+        cabeca, corpo = abrir(fonte, rota, "" if rota in ("/entrar", "/esqueci-a-senha") else sessao)["body"].split("</head>")
+        # quem já entrou leva também o script das páginas da compra, por último
+        da_compra = ["compra.js"] if '<body class="app"' in corpo else []
+        assert bool(da_compra) == (rota not in ("/entrar", "/esqueci-a-senha")), rota
         scripts = re.findall(r'<script src="[^"]*/static/([a-z.-]+)\?v=[0-9a-f]{8}"([^>]*)>', cabeca)
-        assert [s[0] for s in scripts] == ["interface-ajustes.js", "interface.js", "tela.js"], rota
-        assert [("defer" in s[1], "async" in s[1]) for s in scripts] == [(False, False), (False, False), (True, False)], rota
+        assert [s[0] for s in scripts] == ["interface-ajustes.js", "interface.js", "tela.js", *da_compra], rota
+        assert [("defer" in s[1], "async" in s[1]) for s in scripts] == [(False, False), (False, False), (True, False), *[(True, False) for _ in da_compra]], rota
         assert cabeca.index("interface.css") < cabeca.index("tela.css"), rota
     for nome in ("interface.css", "interface.js", "interface-ajustes.js"):
         r = abrir(fonte, f"/static/{nome}", "", "v=1")
@@ -162,14 +165,16 @@ def test_o_pedido_aberto_diz_o_numero_e_leva_a_ele_so_para_quem_o_ve(fonte):
     _, central = entrar(fonte, "central@teste.invalid", CHAVE)
     _, saude = entrar(fonte, "saude@teste.invalid", CHAVE)
     destino = _pede(fonte, central, secretaria="educacao")["headers"]["location"]
-    numero = int(re.fullmatch(BASE + r"/processos\?aberto=(\d+)", destino)[1])
-    corpo = abrir(fonte, "/processos", central, f"aberto={numero}")["body"]
-    referencia = re.search(r"<td data-th=\"Referência\">([^<]+)</td>", corpo)[1]
-    assert f'data-ui-aviso="certo" role="status" data-tira="aberto"><span>Pedido {referencia} aberto.</span>' in corpo
-    assert f'<a href="{BASE}/compras-parecidas?processo={numero}">Ver as compras parecidas</a></div>' in corpo
+    numero = int(re.fullmatch(BASE + r"/compra\?processo=(\d+)&feito=aberta", destino)[1])
+    corpo = abrir(fonte, "/compra", central, f"processo={numero}&feito=aberta")["body"]
+    referencia = re.search(r"PED-\d{4}-[0-9A-F]{6}", corpo)[0]
+    assert f'data-ui-aviso="certo" role="status" data-tira="feito"><span>Pedido {referencia} aberto.</span>' in corpo
+    assert f'href="{BASE}/compras-parecidas?processo={numero}&amp;de=compra"' in corpo            # o próximo passo é escolher o modelo
     assert _pede(fonte, central, secretaria="educacao")["headers"]["location"] == destino       # o mesmo envio, com o mesmo número, devolve o mesmo pedido
-    for quem, consulta in ((saude, f"aberto={numero}"), (central, "aberto=999999"), (central, "aberto=abc"), (central, "")):
-        assert "data-ui-aviso" not in abrir(fonte, "/processos", quem, consulta)["body"]
+    for quem, consulta, codigo in ((saude, f"processo={numero}&feito=aberta", 404), (central, "processo=999999&feito=aberta", 404), (central, "processo=abc&feito=aberta", 404),
+                                   (central, f"processo={numero}", 200), (central, f"processo={numero}&feito=outra", 200)):
+        r = abrir(fonte, "/compra", quem, consulta)
+        assert r["statusCode"] == codigo and "data-ui-aviso" not in r["body"]
 
 
 def test_a_mudanca_no_usuario_diz_o_nome_e_traz_o_desfazer(fonte, con):  # noqa: F811

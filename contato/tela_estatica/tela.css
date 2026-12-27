@@ -184,11 +184,6 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#FFF5C2;color:#2B2300;border-left:6px solid var(--warn);border-radius:10px;padding:14px 16px;margin-bottom:12px}
 .br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{width:auto}.br-message[hidden]{display:none}
 .br-message .message-title{font-weight:600}
-.esqueleto{display:none}
-.area-tabela[aria-busy=true] .conteudo-tabela{display:none}
-.area-tabela[aria-busy=true] .esqueleto{display:grid;gap:10px;padding:8px 0}
-.linha-esq{display:grid;grid-template-columns:3fr 1.2fr 1fr 1fr;gap:16px;padding:10px 0}
-.linha-esq i{display:block;height:20px;border-radius:6px;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%;animation:brilho 1.4s linear infinite}
 @keyframes brilho{to{background-position:-300% 0}}
 
 /* ---------- Início, detalhe, busca ---------- */
@@ -363,3 +358,10 @@ td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-esco
 /* o texto só para quem ouve e o botão Mostrar, que são postos por cima, rolam junto com a tabela larga em vez de esticar a página */
 .br-table .responsive{position:relative}
 .resumo{min-width:0}.resumo .grande{overflow-wrap:anywhere}
+/* no celular, o botão de texto comprido quebra em duas linhas em vez de esticar a página, e o nome de arquivo sem espaço também */
+@media(max-width:640px){main .br-button:not(.circle){max-width:100%;height:auto;min-height:40px;padding-block:6px;white-space:normal}main .br-button.small:not(.circle){min-height:32px;padding-block:3px}}
+.resultados>*,.resultado{min-width:0}.resultado{overflow-wrap:anywhere}
+.filtros .tabela-plano td>.ui-escolha{margin-top:0}
+form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr))}
+.muda-usuario>summary{white-space:nowrap}
+.sub+section>.h-mini{margin-top:20px}

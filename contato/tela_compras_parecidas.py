@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hmac
 import json
 import os
@@ -77,7 +78,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from contato import formas_do_documento, nuvem
+from contato import etapas_da_compra, formas_do_documento, nuvem
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
@@ -505,7 +506,10 @@ class _Pagina:
 
     def escolha_feita(self, tem_de_fora: bool) -> str:
         estado = self.p["estado"]
-        trocar = f'<div class="acoes"><a class="br-button secondary" href="{_e(self.base + self.endereco(trocar="1"))}">Trocar</a></div>'
+        # o modelo de um documento já enviado ou aprovado não muda, e o botão fica apagado
+        pode = etapas_da_compra.pode_escolher_o_modelo(self.cascata["usuario"], self.ler_compra(), self.tipo)
+        trocar = (f'<div class="acoes"><a class="br-button secondary" href="{_e(self.base + self.endereco(trocar="1"))}">Trocar</a></div>' if pode else
+                  '<div class="acoes"><button class="br-button secondary" type="button" disabled>Trocar</button></div>')
         if estado["situacao"] == "sem_modelo":
             return _aviso("Este processo segue sem compra de modelo.") + trocar
         e = estado["escolha"]
@@ -698,7 +702,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) 
         relacao = f' data-relacao="{_e(c["relacao"])}"' if c.get("relacao") else ""
         relacao += " data-com-documento" if tipo in (c["documentos"] or {}) else ""      # a de Contagem que pode servir de modelo, se nenhuma de fora servir
         saida += (
-            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}" data-falta="{_e(SEM_ESCOLHA)}"'
+            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" data-falta="{_e(SEM_ESCOLHA)}" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
             f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
@@ -827,17 +831,18 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None
     pg = _Pagina(base, segredo, usuario_id, ler_cascata(), p, texto, forma)
     pg.nomes = nomes or pg.nomes
-    pg.ler_compra = lambda: fonte.compra(usuario_id, pg.processo)
+    pg.ler_compra = functools.lru_cache(maxsize=1)(lambda: fonte.compra(usuario_id, pg.processo))
     from contato.tela_da_compra import VOLTAS
     pg.de = entrada.get("de", "") if entrada.get("de") in VOLTAS and entrada.get("de") != "modelo" else "compra"
+    ja_passou = f"/compra?processo={pg.processo}&feito=andou"      # a compra já passou do ponto em que o modelo mudava
     feita = f"/compra?processo={pg.processo}&feito=modelo"      # quem escolhe volta para a compra, que diz o próximo passo (Decisão 291)
     if no_clique:
         return _pagina_do_clique(tela, pg, fonte, adiantada, bool(funcao_de_fora), inicio)
 
     if acao == "sem_modelo":
-        fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
+        gravada = fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
                                                       "so_o_documento": pg.so_o_documento or campos.get("so_o_documento") == "1"})
-        return tela._redireciona(base, feita)
+        return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista.get("u"), lista.get("p"), lista.get("t")) != (usuario_id, pg.processo, pg.tipo):
@@ -853,11 +858,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 sugerida = lista["s"] if lista["o"] != "outro_orgao" else sozinha if sozinha in chaves else None
                 vistas = [k for k in re.findall(r"\S+", campos.get("vistas", "")) if k in chaves][:QUANTAS] or chaves[:lista.get("n")]
                 mostradas = list(dict.fromkeys([*vistas, *([sugerida] if sugerida else []), compra[0]]))
-                fonte.gravar_escolha(usuario_id, pg.processo, {
+                gravada = fonte.gravar_escolha(usuario_id, pg.processo, {
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
-                return tela._redireciona(base, feita)
+                return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"

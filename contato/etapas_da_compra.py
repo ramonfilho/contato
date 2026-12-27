@@ -132,6 +132,20 @@ def e_a_vez_de(quem: dict[str, Any], compra: dict[str, Any], situacao: dict[str,
     return situacao["vez"] in faz_a_parte_de(quem, compra)
 
 
+def pode_escolher_o_modelo(quem: dict[str, Any], compra: dict[str, Any], tipo: str) -> bool:
+    """A primeira escolha é de quem faz a parte da secretaria. O modelo de um documento muda até o texto dele ser enviado. Depois, o do estudo aprovado fica como está."""
+    etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+    if etapa == "modelo":
+        return SECRETARIA in faz_a_parte_de(quem, compra)
+    return ORDEM[etapa] < ORDEM[ETAPA_DO_DOCUMENTO[tipo]] or pode_mexer_no_texto(quem, compra, tipo)
+
+
+def o_estudo_ja_saiu_da_mao(compra: dict[str, Any]) -> bool:
+    """O estudo técnico foi enviado ou aprovado. Daqui em diante a escolha de outro modelo vale só para o documento da vez, e não para a compra inteira."""
+    s = situar(compra)
+    return s["numero"] > ORDEM["estudo-tecnico"] + 1 or (s["etapa"] == "estudo-tecnico" and s["momento"] == "aprovar")
+
+
 def quem_escreve(tipo: str) -> str:
     return COMPRAS if ETAPA_DO_DOCUMENTO[tipo] == "edital" else SECRETARIA
 

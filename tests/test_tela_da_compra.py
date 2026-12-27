@@ -92,10 +92,11 @@ def test_o_documento_e_escrito_corrigido_enviado_e_devolvido_pela_pagina(site, q
     assert "Escrito em" in pagina and "Falta 1 dado que só a prefeitura sabe" in pagina and pagina.count(">Corrigir</a>") == 5 and "Exigências aplicadas (5)" in pagina
     assert '<mark class="falta-dado">Falta a dotação orçamentária</mark>' in pagina and "Voltar para a compra" in pagina
     sobre = re.search(r'id="corrigir-4".*?name="sobre" value="(\d+)"', pagina, re.S)[1]
-    r = envia("saude", acao="corrigir", ordem="4", sobre=sobre, texto="A dotação é a 10.302.\n\n- Fonte 1500")
+    r = envia("saude", acao="corrigir", ordem="4", sobre=sobre, texto_da_parte="A dotação é a\u00a010.302.\u200b\r\n\r\n\r\n- Fonte 1500 \r\n- Ficha 88")
     assert r["statusCode"] == 303 and r["headers"]["location"].endswith("&feito=corrigiu#parte-4")
-    assert "Não falta nenhum dado." in site.pagina("saude", "/documento", onde)
-    velha = envia("saude", acao="corrigir", ordem="4", sobre=sobre, texto="Por cima da outra.")       # a página que ficou aberta noutra aba
+    corrigida = site.pagina("saude", "/documento", onde)                                                # os parágrafos e a lista continuam, e a marca invisível some
+    assert "Não falta nenhum dado." in corrigida and "<p>A dotação é a 10.302.</p><ul><li>Fonte 1500</li><li>Ficha 88</li></ul>" in corrigida
+    velha = envia("saude", acao="corrigir", ordem="4", sobre=sobre, texto_da_parte="Por cima da outra.")       # a página que ficou aberta noutra aba
     assert velha["statusCode"] == 400 and "Outra pessoa mudou esta parte" in html.unescape(velha["body"]) and "Por cima da outra." in velha["body"]
     # o setor de compras lê, e só vê os botões depois do envio
     assert 'value="aprovou"' not in site.pagina("central", "/documento", onde)

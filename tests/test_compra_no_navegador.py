@@ -87,6 +87,7 @@ class Pessoa:
         self.defeitos.extend(f"{self.quem}, {onde}: o botão {s} não faz nada" for s in soltos)
         if pasta := os.environ.get("CONTATO_FOTOS"):
             Path(pasta).mkdir(parents=True, exist_ok=True)
+            self.pg.wait_for_timeout(700)                                # a página termina de aparecer
             n = len(list(Path(pasta).glob("*.png"))) + 1
             self.pg.screenshot(path=f"{pasta}/{n:03d}_{self.largura}_{self.quem}_{re.sub(r'[^a-z0-9]+', '-', onde.lower())}.png", full_page=True)
         return self
