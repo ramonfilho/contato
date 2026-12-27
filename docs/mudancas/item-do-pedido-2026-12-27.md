@@ -21,7 +21,7 @@ linha mostra as três opções. Em 98 textos de Contagem: 10,3 s por texto no me
 **O acerto nos 100 do ajuste, separado:** texto já pensado, 82 no primeiro item e 89 contando as três opções, que aparecem em 23. Texto novo, 77 no primeiro e 87 contando as três, que aparecem em 48.
 Modelo maior (Opus 5.6), mais esforço e a lista com os itens dos nomes deram de 79 a 82 no primeiro item: o que sobra é o pedido que não diz o bastante, e não falta de pensamento.
 
-## O desenho novo da escolha do item (27/12/2026, à noite)
+### O desenho novo da escolha do item (27/12/2026, à noite)
 
 - **As compras do país por item** entram no banco pela migração 0067, em três tabelas: `lote_das_compras_por_item`, `compra_do_item` e `palavra_das_compras`. São 42 meses do arquivo aberto do governo federal (julho de 2023 a dezembro de 2026), 333 MB, que cabem nos 20 GB já contratados: perto de US$ 0,04 por mês de espaço, sem mudar a conta.
 - **A carga** (`contato/jobs/chegada_das_compras_por_item.py`) baixa só o mês cujo arquivo mudou de tamanho e troca o mês inteiro numa transação, sem apagar linha, porque o usuário do banco no ar não tem essa permissão: a troca que apagava passava nos testes e seria recusada no ar. Um mês leva uns 5 segundos para ler e 1 para gravar no Mac. Ela ainda não está ligada no fluxo das 21:00.
