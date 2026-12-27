@@ -12,18 +12,17 @@ from contato import acesso_do_piloto, db
 from contato.lambdas import compras_banco
 
 DESFAZ = Path(__file__).resolve().parents[1] / "scripts" / "desfaz_o_banco_ate_a_0058.sql"
-AQUI = "current_schema()::regnamespace"
 # tudo o que o esquema tem, uma linha por objeto, com a definição: tabela, visão, coluna, ligação, regra, índice, gatilho e função, e quem pode usar
-RETRATO = f"""
-SELECT 'tabela ' || c.relname || ' ' || c.relkind::text || ' ' || c.relrowsecurity || ' ' || coalesce(c.relacl::text, '') AS linha FROM pg_class c WHERE relnamespace = {AQUI} AND relkind IN ('r', 'v')
+RETRATO = """
+SELECT 'tabela ' || c.relname || ' ' || c.relkind::text || ' ' || c.relrowsecurity || ' ' || coalesce(c.relacl::text, '') AS linha FROM pg_class c WHERE relnamespace = current_schema()::regnamespace AND relkind IN ('r', 'v')
 UNION ALL SELECT 'coluna ' || c.relname || ' ' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull || ' ' || coalesce(pg_get_expr(d.adbin, d.adrelid), '') || ' '
   || coalesce(a.attacl::text, '') FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-  WHERE c.relnamespace = {AQUI} AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
-UNION ALL SELECT 'ligacao ' || c.relname || ' ' || conname || ' ' || pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid WHERE c.relnamespace = {AQUI}
+  WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+UNION ALL SELECT 'ligacao ' || c.relname || ' ' || conname || ' ' || pg_get_constraintdef(k.oid) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid WHERE c.relnamespace = current_schema()::regnamespace
 UNION ALL SELECT 'indice ' || tablename || ' ' || indexdef FROM pg_indexes WHERE schemaname = current_schema()
 UNION ALL SELECT 'regra ' || p::text FROM pg_policies p WHERE schemaname = current_schema()
-UNION ALL SELECT 'gatilho ' || c.relname || ' ' || pg_get_triggerdef(g.oid) FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE c.relnamespace = {AQUI} AND NOT g.tgisinternal
-UNION ALL SELECT 'funcao ' || pg_get_functiondef(f.oid) || ' ' || coalesce(f.proacl::text, '') FROM pg_proc f WHERE f.pronamespace = {AQUI} AND f.prokind = 'f'
+UNION ALL SELECT 'gatilho ' || c.relname || ' ' || pg_get_triggerdef(g.oid) FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE c.relnamespace = current_schema()::regnamespace AND NOT g.tgisinternal
+UNION ALL SELECT 'funcao ' || pg_get_functiondef(f.oid) || ' ' || coalesce(f.proacl::text, '') FROM pg_proc f WHERE f.pronamespace = current_schema()::regnamespace AND f.prokind = 'f'
   AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.objid = f.oid AND e.deptype = 'e')"""
 
 
