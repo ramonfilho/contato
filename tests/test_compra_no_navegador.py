@@ -275,7 +275,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     aprova.espera("Falta conferir os preços e enviar.")
 
     # os preços
-    _abre_da_lista(dela).clica("Conferir os preços", vai="/precos")
+    _abre_da_lista(dela).clica("Conferir os preços", vai="/precos").espera("Valor da compra: R$")       # o preço de cada item chega na página aberta, e o total vem com o último
     dela.confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
     _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos")

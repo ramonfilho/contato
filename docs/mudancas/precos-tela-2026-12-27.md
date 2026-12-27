@@ -23,3 +23,5 @@
 - A resposta da empresa sai sem trocar de página. Recusada, ou com o sistema fora do ar, o arquivo continua escolhido e o que a pessoa escreveu continua no lugar. O envio que se
   repete sozinho entra uma vez só.
 - O banco também recusa o que chega fora da vez, e o que chega depois de a pesquisa ser enviada ou fechada (trava_da_pesquisa_de_precos, na migração 0061).
+- A página dos preços não abre mais de novo sozinha. A lista vem inteira na hora, e o preço de cada item entra na linha dele quando fica pronto, sem mexer no item aberto nem no que a pessoa
+  escreve (`trazOsPrecos`, no `compra.js`). O total e o envio só aparecem com todos os preços. O item já conferido não muda quando duas chamadas do preparo andam juntas.
