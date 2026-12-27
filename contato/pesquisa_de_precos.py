@@ -33,6 +33,9 @@ TIPOS_DO_ANEXO = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd
 PECA_AS_EMPRESAS = "Peça o preço a pelo menos três empresas."
 PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo."
 CONFERENCIA_MAXIMA = 100    # preços por item: a busca manda 60
+TRIBUNAL, PORTAL = "Tribunal de Contas de Minas", "Portal Nacional"        # a fonte de cada preço achado, como a tela e a tabela a escrevem
+# e como a justificativa a escreve, por inteiro, porque ela vai para o processo
+FONTE_NA_JUSTIFICATIVA = {TRIBUNAL: "do Tribunal de Contas de Minas Gerais", PORTAL: "do Portal Nacional de Contratações Públicas"}
 MENOR_PRECO, MAIOR_PRECO = Decimal("0.0001"), Decimal(10) ** 10      # o que cabe na coluna do valor, que guarda quatro casas
 FORA_DA_HORA = "Os preços desta compra não mudam agora: ou a etapa dos preços ainda não chegou, ou a pesquisa já foi enviada ou fechada, ou a vez é de outro setor."
 
@@ -78,7 +81,7 @@ def _com_nomes(v: db.Conexao, achados: Sequence[dict]) -> list[dict[str, Any]]:
     return [{"id": l["id"], "preco": l["preco"], "vale": l["vale"], "usa": l["usa"], "motivo": l["motivo"], "antigo": l["antigo"], "conta": l["conta"],
              "dia": l["dia"].isoformat(), "unidade": l["unidade"], "quantidade": l["quantidade"], "compra": l["compra"], "descricao": sem_cpf(l["descricao"]),
              "conversao": {"cabem": l["cabem"], "conta": l["porque"]} if l.get("veredito") == "outra_unidade" else None,
-             "fonte": "Tribunal de Contas de Minas" if l["id"] > 0 else "Portal Nacional", "semelhanca": round(l["nota"], 2),
+             "fonte": TRIBUNAL if l["id"] > 0 else PORTAL, "semelhanca": round(l["nota"], 2),
              **{k: nomes[l["id"]][k] for k in ("orgao", "cidade", "uf", "empresa", "cnpj")}} for l in achados]
 
 
@@ -194,7 +197,6 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     centro = busca_de_precos.meio(valem)
     unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
-    antigos = sum(1 for p in precos.values() if p["usa"] and p["antigo"])
     falta = ("sem_preco" if unitario is None else "justificativa" if len(valem) < busca_de_precos.MINIMO and not justificativa.strip() else None) if achado else "sem_pesquisa"
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
     vendeu = {p["cnpj"]: {"empresa": p["empresa"], "cnpj": p["cnpj"], "cidade": p["cidade"], "dia": p["dia"], "preco": p["preco"]}
@@ -205,7 +207,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
             "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer,
-            "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica(len(valem), antigos, sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
+            "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica([p for p in precos.values() if p["usa"]], sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
 
 
 def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
@@ -213,17 +215,38 @@ def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
     return f"{motivo} Por isso o valor vem do preço pedido direto a empresas, pelo art. 5º, IV, do decreto 826/2023." if empresa_respondeu else motivo
 
 
-def _explica(valem: int, antigos: int, respostas: int = 0) -> str:
-    """A justificativa que o decreto pede, já escrita: a do preço antigo entra sozinha, e a de menos de três preços a pessoa confirma."""
-    if valem and valem < busca_de_precos.MINIMO:
-        publicos = valem - respostas
-        achou = f"achou só {publicos} {'preço' if publicos == 1 else 'preços'}" if publicos else "não achou preço"
+def _juntos(partes: Sequence[str]) -> str:
+    return " e ".join(p for p in (", ".join(partes[:-1]), partes[-1]) if p)
+
+
+def _de_onde(precos: Sequence[dict]) -> str:
+    """Quantos preços usados vieram de cada fonte. A que não é o Tribunal traz compras do país inteiro, e por isso vem com o estado de quem comprou:
+    "1 do Tribunal de Contas de Minas Gerais e 1 do Portal Nacional de Contratações Públicas (SP)"."""
+    estados: dict[str, list[str]] = {}
+    for p in sorted(precos, key=lambda p: p["fonte"] != TRIBUNAL):
+        estados.setdefault(p["fonte"], []).append(p.get("uf") or "")
+    partes = []
+    for fonte, ufs in estados.items():
+        onde = sorted({uf for uf in ufs if uf}) if fonte != TRIBUNAL else []
+        partes.append((len(ufs), FONTE_NA_JUSTIFICATIVA.get(fonte, f"da fonte {fonte}") + (f" ({_juntos(onde)})" if onde else "")))
+    if len(partes) == 1:
+        return partes[0][1] if partes[0][0] == 1 else f"os {partes[0][0]} {partes[0][1]}"
+    return _juntos([f"{n} {nome}" for n, nome in partes])
+
+
+def _explica(publicos: Sequence[dict], respostas: int = 0) -> str:
+    """A justificativa que o decreto pede, já escrita, com a fonte de cada preço usado: a do preço antigo entra sozinha, e a de menos de três preços a pessoa confirma.
+    `publicos` são os preços de compras públicas que entraram na conta, e `respostas` quantas empresas responderam ao pedido."""
+    n, antigos = len(publicos), sum(1 for p in publicos if p["antigo"])
+    if 0 < n + respostas < busca_de_precos.MINIMO:
+        achou = f"achou só {n} {'preço' if n == 1 else 'preços'} do mesmo produto na mesma unidade, {_de_onde(publicos)}." if n else "não achou preço do mesmo produto na mesma unidade."
         empresas = f" {respostas} {'empresa respondeu' if respostas == 1 else 'empresas responderam'} ao pedido de preço da prefeitura." if respostas else ""
-        return (f"A pesquisa nas compras públicas de Minas Gerais, do último ano e dos anteriores, {achou} do mesmo produto na mesma unidade.{empresas} "
+        return (f"A pesquisa nas compras públicas, do último ano e dos anteriores, {achou}{empresas} "
                 "O valor segue com o que foi achado, pelo art. 6º, § 6º, do decreto 826/2023.")
     if antigos:
+        entraram = "Entrou na conta 1 preço de compra pública" if n == 1 else f"Entraram na conta {n} preços de compras públicas"
         return (f"O último ano não tem três compras do mesmo produto na base. Por isso {'entrou uma compra mais antiga' if antigos == 1 else f'entraram {antigos} compras mais antigas'}, com o valor "
-                "corrigido pelo IPCA, pelo art. 5º, § 3º, do decreto 826/2023.")
+                f"corrigido pelo IPCA, pelo art. 5º, § 3º, do decreto 826/2023. {entraram}, {_de_onde(publicos)}.")
     return ""
 
 
