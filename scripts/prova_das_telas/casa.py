@@ -87,6 +87,8 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
+        from tests import migracoes_reservadas      # o ramo com número de migração reservado também tem prova das telas, como tem suíte
+        migracoes_reservadas.completar_nos_testes()
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)
