@@ -59,9 +59,10 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> 
                              next((s["slug"] for s in secretarias if s["nome"] == u.get("aprova_em")), "")) if u["papel"] == "central" else "")
     aprova = (f'<form method="post" action="{_e(base)}/{USUARIOS}" aria-label="O que {_e(u["nome"])} aprova">{escondidos}<input type="hidden" name="muda" value="aprova">'
               f'{_caixas_de_quem_aprova(f"m{n}", u.get("aprova") or [])}{de_qual}<button class="br-button secondary small" type="submit">Salvar o que aprova</button></form>')
-    abre = f'<details class="muda-usuario"><summary>Mudar<span class="sr-only"> {_e(u["nome"])}</span></summary>{aprova}'
+    # ui-coluna-escolha tira o texto destes formulários da busca da lista (interface.js): sem isso, quem procurasse "compras" ou "senha" acharia todo mundo
+    abre = f'<details class="muda-usuario"><summary>Mudar<span class="sr-only"> {_e(u["nome"])}</span></summary><div class="ui-coluna-escolha fora-da-busca">{aprova}'
     if not u.get("muda"):
-        return abre + "</details>"
+        return abre + "</div></details>"
     botoes = [("desbloquear", "Desbloquear") if u.get("bloqueado_em") else ("bloquear", "Bloquear o acesso")]
     if central:
         botoes.insert(0, ("tirar", "Tirar o poder de criar acessos") if u.get("cria_acessos") else ("dar", "Deixar criar os acessos da secretaria"))
@@ -70,7 +71,11 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> 
             + "".join(f'<button class="br-button secondary small" type="submit" name="muda" value="{valor}">{texto}</button>' for valor, texto in botoes)
             + f'</div></form><form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
               f'<input type="hidden" name="muda" value="senha">{_duas_senhas("m" + str(int(u["id"])), "Nova senha")}'
-              '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></details>')
+              '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></div></details>')
+
+
+def _perfil(u: dict) -> str:
+    return PERFIS[COM_O_PODER] if u.get("cria_acessos") else PERFIS.get(u["papel"], u["papel"])
 
 
 def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: str) -> str:
@@ -112,14 +117,15 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
             f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}"{no_campo("email")} required></div>'
             f'{onde}{_duas_senhas("u", "Senha inicial", no_campo("senha2"))}{aprova}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
     linhas = "".join(
-        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIS[COM_O_PODER] if u.get("cria_acessos") else PERFIS.get(u["papel"], u["papel"]))}'
+        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td data-valor="{_e(_perfil(u))}">{_e(_perfil(u))}'
         + (f'<p class="ajuda">Aprova: {_e(_o_que_aprova(u))}</p>' if u.get("aprova") else "") + "</td>"
-        f'<td>{_e(u["secretaria"] or "Todas")}</td><td>{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'
+        f'<td>{_e(u["secretaria"] or "Todas")}</td><td data-valor="{"Bloqueado" if u.get("bloqueado_em") else "Ativo"}">{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'
         f'<td>{_mudar(u, base, token, central, cascata["secretarias"])}</td></tr>' for u in usuarios)
-    tabela = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Usuários cadastrados">'
-              '<table><caption>Usuários cadastrados</caption><thead><tr><th scope="col">Nome</th><th scope="col">E-mail</th>'
-              '<th scope="col">Perfil</th><th scope="col">Secretaria</th><th scope="col">Acesso</th><th scope="col">Mudar</th></tr></thead>'
-              f'<tbody>{linhas}</tbody></table></div></div>')
+    # a lista inteira vem na página, e o interface.js faz a busca, os filtros com a conta de cada opção, a ordem pelo título da coluna e as páginas
+    tabela = ('<table id="usuarios" data-ui-tabela data-busca="Procurar pelo nome, pelo e-mail ou pela secretaria"><caption class="sr-only">Usuários cadastrados</caption><thead><tr>'
+              '<th scope="col">Nome</th><th scope="col">E-mail</th><th scope="col" data-ui-filtro>Perfil</th><th scope="col" data-ui-filtro>Secretaria</th>'
+              '<th scope="col" data-ui-filtro>Acesso</th><th scope="col" data-ui-fixa>Mudar</th></tr></thead>'
+              f'<tbody>{linhas}</tbody></table>')
     quem = cascata["prefeitura"]["nome"] if central else dela
     corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n'
              f'{aviso}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
