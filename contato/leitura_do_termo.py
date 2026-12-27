@@ -180,7 +180,8 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
                 continue
             if nome == "prazo_de_entrega" and p.chave not in DAS_SECOES["execucao"]:
                 continue
-            if m := padrao.search(t):
+            # "das 8 às 16 horas" é o horário, e não um prazo
+            if m := next((m for m in padrao.finditer(t) if not re.search(r"(?i)(?:\bdas|[àa]s)\s+$", t[:m.start(grupo)])), None):
                 l.valores[nome] = (re.sub(r"\s+", " ", m.group(grupo)).strip(), p.n)
                 break
     if m := next((m for p in ps if (m := _CRITERIO.search(p.texto))), None):

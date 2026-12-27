@@ -237,10 +237,13 @@ def _medida(ficha: dict[str, Any], velha: str, nova: str, origem: str, usados: s
         saiu, entrou, segue = " ".join(a[i1:i2]), " ".join(b[j1:j2]), a[i2:i2 + 1]
         if (len(saiu) < 4 and not saiu[:1].isdigit()) or a[i1] in usados:
             continue
+        # "corridos" que virou "úteis" é do prazo que está escrito ali: a medida tem de trazer o mesmo número
+        do_prazo = next((x for x in reversed(a[:i1]) if x[:1].isdigit()), "") if _chao(a[i1]) in ("corridos", "uteis", "dias", "dia", "horas", "meses", "mes", "anos") else ""
         # o número só vale com a palavra que vem depois dele: 10 kg não é 10 dias
         procura = re.compile(r"(?<![\w,.])" + r"\s*".join(re.escape(x) for x in a[i1:i2]) + (r"(?=\s*(?:\([^)]*\)\s*)?" + re.escape(segue[0]) + ")" if segue and saiu[-1:].isdigit() else r"(?![\w])"), re.IGNORECASE)
         da_frase = raizes(" ".join([velha, nova]))
-        com = sorted(((len(da_frase & raizes(f"{r['exigencia']} {r['medida']}")), -n, r) for n, r in enumerate(requisitos) if procura.search(r["medida"])), key=lambda x: x[:2], reverse=True)
+        com = sorted(((len(da_frase & raizes(f"{r['exigencia']} {r['medida']}")), -n, r) for n, r in enumerate(requisitos)
+                      if procura.search(r["medida"]) and (not do_prazo or do_prazo in re.findall(r"\d[\d.,]*", r["medida"]))), key=lambda x: x[:2], reverse=True)
         if com and com[0][0] >= 1:
             r = com[0][2]
             r["medida"], r["origem"] = procura.sub(lambda _: re.sub(r"\s+([,.;%)])", r"\1", entrou), r["medida"], count=1), origem
@@ -278,6 +281,9 @@ def correcao(ficha: Mapping[str, Any], parte: Mapping[str, Any], depois: str, on
         if marco[1] and (m := _CONTA_DE.match(resto)) and simples(marco[1]) != simples(m.group(2)):
             resto = f"{',' if marco[0].startswith(',') else ''} {marco[0].lstrip(', ')} {marco[1]}" + resto[m.end():]
         texto = texto[:atual.inicio] + d.bruto + resto
+        for r in decide.get("requisitos") or []:                 # o mesmo dado também mora na medida de um requisito ("entrega em até 15 dias corridos")
+            if velho and any(_igual(x.norma, velho) and x.chaves[:1] == (chave,) for x in ditos(r["medida"], r["exigencia"])):
+                r["medida"], r["origem"] = _trocar_valor(r["medida"], velho, d.bruto), origem
         principal = chave.startswith("multa_") and next((x for x in ditos(texto) if x.norma[1] == "%"), None)          # o valor da multa é o primeiro percentual dela, e o teto vem depois
         _por(nova, chave, texto, principal.bruto if principal else d.bruto, origem)
         irma = {"vigencia": "prazo", "prazo": "vigencia"}.get(chave)          # no serviço, o prazo da execução é a própria vigência
@@ -291,7 +297,7 @@ def correcao(ficha: Mapping[str, Any], parte: Mapping[str, Any], depois: str, on
             if chave and (not _igual(era.norma, d.norma) or (_marco(velha, era)[1] and _marco(f, d)[1] and simples(_marco(velha, era)[1]) != simples(_marco(f, d)[1])
                                                             and _CONTA_DE.search(" " + (regras.get(chave) or {}).get("texto", "").partition(era.bruto)[2]))):
                 gravar(chave, d, f, era.norma)
-                usados.add(era.norma[0])
+                usados |= {era.norma[0], *re.findall(r"\w+", era.bruto)}
         for campo, dito in _campos_preenchidos(velha, f):
             if chave := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(campo))), None):
                 _por(nova, chave, _TEXTO_DO_CAMPO[chave].format(dito), "", origem)
@@ -512,6 +518,11 @@ def na_compra(compra: Mapping[str, Any], ficha: Mapping[str, Any] | None) -> dic
     return saem
 
 
+def _o_termo_diz(leitura: Any, chave: str, norma: tuple[str, str]) -> bool:
+    """O texto do termo diz este valor para este dado, com todas as letras."""
+    return any(d.chaves[:1] == (chave,) and _igual(d.norma, norma) for p in leitura.paragrafos for f in frases(p.texto) for d in ditos(f, p.titulo))
+
+
 def no_edital(leitura: Any, compra: Mapping[str, Any], guardada: Mapping[str, Any] | None) -> dict[str, Any]:
     """A ficha que o edital e a minuta usam. O termo aprovado chega já com os valores de agora (levar), e a ficha guardada completa o que a leitura dele não achou e manda no que não é um
     valor dentro de uma frase: a amostra e a cota."""
@@ -523,10 +534,13 @@ def no_edital(leitura: Any, compra: Mapping[str, Any], guardada: Mapping[str, An
         leitura.fatos["amostra"] = tem["amostra"] == "exigida"
         ficha = ficha_do_termo.do_termo(leitura, compra)
     for k, nome_na_leitura in (("vigencia", "vigencia"), ("prazo", "prazo_de_entrega")):
-        if k in tem and nome_na_leitura not in leitura.valores and (v := next(iter(ditos(tem[k])), None)):
+        v = next(iter(ditos(tem[k])), None) if k in tem else None
+        if v and (nome_na_leitura not in leitura.valores or _o_termo_diz(leitura, k, v.norma)):          # o que o banco guarda vale mais que a leitura, quando o termo diz o mesmo
             leitura.valores[nome_na_leitura] = (v.bruto, 0)
             ficha["regras"][k] = {"texto": v.bruto, "origem": regras[k]["origem"], "valor": v.bruto}
-    if "pagamento" in tem and "pagamento" not in ficha["regras"] and (v := re.search(r"em até (.+?),? que a contratada|em até (.+?)\.?$", regras["pagamento"]["texto"])):
+    paga = next(iter(ditos(tem.get("pagamento", ""))), None)
+    lido = paga and next(iter(ditos(ficha["regras"].get("pagamento", {}).get("texto", ""))), None)
+    if paga and (lido is None or not _igual(lido.norma, paga.norma) and _o_termo_diz(leitura, "pagamento", paga.norma)) and (v := re.search(r"em até (.+?),? que a contratada|em até (.+?)\.?$", regras["pagamento"]["texto"])):
         dito = (v.group(1) or v.group(2)).strip()
         ficha["regras"]["pagamento"] = {"texto": dito, "origem": regras["pagamento"]["origem"], "valor": dito}
     if "participacao" in tem:

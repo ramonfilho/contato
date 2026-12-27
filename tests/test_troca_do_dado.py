@@ -47,6 +47,27 @@ def test_a_medida_do_requisito_e_o_endereco_tambem_mudam_no_quadro_e_no_texto():
     assert novas[0]["texto"] == "Os sacos vão para a Avenida Brasil, 500, Centro, em dia útil." and feitas[0]["chave"] == "local"
 
 
+def test_o_pagamento_corrigido_de_corridos_para_uteis_nao_mexe_na_medida_da_entrega():
+    ficha = {**FICHA, "decide": {"requisitos": [{"exigencia": "Entrega", "medida": "entrega em até 15 dias corridos após a ordem", "origem": "o estudo"}]}}
+    frase = "O pagamento sai em até 30 dias corridos depois da entrega."
+    nova, mudou = fg.correcao(ficha, parte(1, "Pagamento", frase), frase.replace("30 dias corridos", "20 dias úteis"), "edital")
+    assert [m["chave"] for m in mudou] == ["pagamento"] and nova["decide"] == ficha["decide"]
+    nova, mudou = fg.correcao(ficha, parte(1, "Entrega", "A entrega será feita em até 15 dias."), "A entrega será feita em até 20 dias.", "estudo técnico")
+    assert nova["decide"]["requisitos"][0]["medida"] == "entrega em até 20 dias após a ordem" and [m["chave"] for m in mudou] == ["prazo", "requisito:Entrega"], "a medida do requisito diz o mesmo prazo"
+    frase = "A defesa da entrega recusada é feita em 10 dias corridos."
+    assert fg.correcao(ficha, parte(1, "Sanções", frase), frase.replace("corridos", "úteis"), "edital")[1] == []
+
+
+def test_o_edital_diz_o_prazo_que_esta_no_banco_e_nao_o_horario_da_entrega():
+    termo = [parte(1, "Objeto", "Aquisição de ração por pregão, menor preço por item."), {**parte(2, "Execução", "A entrega é feita em dia útil, em horário das 8 às 16 horas. A entrega sai no prazo de 15 dias."), "chave": "execucao"}]
+    r = edital.RedacaoDoEdital(edital.EDITAL, {"titulo": "Ração", "secretaria": "Saúde", "itens": []}, None, lambda *_: None, termo=termo)
+    assert r.ficha["regras"]["prazo"]["valor"] == "15 dias"
+    nova, mudou = corrigida(parte(9, "Prazo de entrega", "O prazo de entrega é de 15 dias."), "15 dias", "20 dias")
+    r = edital.RedacaoDoEdital(edital.EDITAL, {"titulo": "Ração", "secretaria": "Saúde", "itens": []}, None, lambda *_: None, termo=termo, guardada=nova, mudancas=mudou)
+    montado = {k: texto + str(quadros) for k, (texto, quadros, _) in r.montar().items()}
+    assert "20 dias" in montado["capa"] and "A entrega sai no prazo de 15 dias." in montado["anexo_i_02"], "o corpo diz o valor de agora, e o anexo é o termo aprovado"
+
+
 def test_o_preco_de_menos_de_um_real_sai_com_quatro_casas_no_termo_no_edital_e_na_minuta():
     assert [regras_do_edital.preco(v) for v in (0.024, 0.5, 1, 1234.5)] == ["R$ 0,0240", "R$ 0,5000", "R$ 1,00", "R$ 1.234,50"]
     itens = [{"id": 1, "texto": "Folha de papel A4", "quantidade": 100000, "unidade": "folha"}]
