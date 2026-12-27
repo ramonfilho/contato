@@ -54,6 +54,10 @@ def test_a_correcao_acha_o_dado_certo_e_so_ele(antes, depois, espera):
         assert origem == "corrigido por uma pessoa no termo de referência"
 
 
+def test_a_hora_da_entrega_nao_e_prazo():
+    assert [(d.chaves[0], d.bruto) for d in fg.ditos("A entrega ocorre das 8 às 16 horas, em até 30 dias corridos.")] == [("prazo", "30 dias corridos"), ("horario", "das 8 às 16 horas")]
+
+
 def test_o_prazo_que_faltava_entra_na_ficha_e_no_pedido_de_quem_escreve_depois():
     sem = copy.deepcopy(FICHA)
     sem["regras"]["prazo"]["texto"] = "Prazo da entrega: a secretaria ainda não informou. Escreva sem número: no prazo que o termo de referência marca."

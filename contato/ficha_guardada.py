@@ -28,7 +28,7 @@ from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
 from contato.redator_trechos import raizes
 
 REQUISITO = "requisito:"          # a medida de um requisito tem o nome que o estudo deu a ela
-_TEMPO = re.compile(r"(?<![àa]s )(\d{1,3})\s*(?:\([^)]{2,60}\)\s*)?(dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)\b", re.IGNORECASE)
+_TEMPO = re.compile(r"(?<![àa]s )(?<!\d)(\d{1,3})\s*(?:\([^)]{2,60}\)\s*)?(dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)\b", re.IGNORECASE)
 _POR_CENTO = re.compile(r"(\d{1,3}(?:,\d+)?)\s*(?:\([^)]{2,60}\)\s*)?(%)")
 _HORARIO = re.compile(r"\b(das \d{1,2}(?::\d{2}|h\d{0,2})?\s*(?:horas?)?\s*[àa]s \d{1,2}(?::\d{2}|h\d{0,2})?(?:\s*horas?)?)()(?!\w)", re.IGNORECASE)
 _INDICE = re.compile(r"\b(IPCA(?:-E)?|INPC|IGP-?M|INCC(?:-DI)?|SINAPI|ICTI|IST)()\b")
