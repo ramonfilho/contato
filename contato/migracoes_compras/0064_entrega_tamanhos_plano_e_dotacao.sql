@@ -32,7 +32,7 @@ CREATE TABLE passado_da_compra (
 CREATE TABLE complemento_do_pedido (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   processo_id INTEGER NOT NULL REFERENCES processo (id),
-  assunto TEXT NOT NULL CHECK (assunto IN ('entrega', 'variacao', 'plano', 'dotacao')),
+  assunto TEXT NOT NULL CHECK (assunto IN ('motivo', 'entrega', 'variacao', 'plano', 'dotacao')),
   item_id INTEGER REFERENCES item_do_pedido (id),
   valor JSONB NOT NULL CHECK (jsonb_typeof(valor) = 'object'),
   opcoes JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(opcoes) = 'array'),   -- as outras sugestões, para a pessoa trocar com um clique

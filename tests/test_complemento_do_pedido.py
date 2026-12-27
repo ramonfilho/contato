@@ -149,7 +149,7 @@ def test_o_modelo_recebe_o_que_a_anthropic_aceita(monkeypatch):
     monkeypatch.setattr(juiz, "chamar", lambda _chave, pedido, tempo: pedidos.append(pedido) or {"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "ASSUNTOS: 1"}],
                                                                                                 "usage": {"input_tokens": 3000, "output_tokens": 100}})
     perguntas = {k: {"sistema": "s", "texto": "t", "modelo": m} for k, m in tela_do_complemento.MODELOS.items()}
-    assert tela.perguntar_ao_modelo(perguntas) == {"plano": "ASSUNTOS: 1", "dotacao": "ASSUNTOS: 1"}
+    assert tela.perguntar_ao_modelo(perguntas) == dict.fromkeys(tela_do_complemento.MODELOS, "ASSUNTOS: 1")
     assert {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
     assert all("thinking" not in p and "temperature" not in p and p["max_tokens"] >= 1000 for p in pedidos)
     assert tela.custo_da_resposta("claude-sonnet-5-6", {"input_tokens": 3000, "output_tokens": 100}) == pytest.approx(0.007)
@@ -191,7 +191,7 @@ PESSOAS = {1: {"nome": "Ana Prado", "papel": "secretaria", "cargo": "Agente admi
                                                                 ("Zeca Lima", 1, "Zeca Lima", None), (None, 2, "Rui Melo", None)])
 def test_quem_elabora_o_documento_leva_o_cargo_da_tela_usuarios(escrito, abriu, nome, cargo):
     dito = compra_em_andamento.quem_faz(escrito, PESSOAS, abriu)
-    assert (dito["nome"], dito["cargo"]) == (nome, cargo) and set(dito) == {"nome", "cargo", "matricula"}
+    assert (dito["nome"], dito["cargo"]) == (nome, cargo) and set(dito) == {"nome", "cargo", "matricula", "portaria"}
 
 
 def test_a_tela_usuarios_mostra_e_recebe_o_cargo_e_a_matricula():

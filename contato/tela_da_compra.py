@@ -445,7 +445,7 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
 def _o_que_completa(base: str, compra: dict, s: dict) -> str:
     """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
     pedido = compra.get("pedido") or {"variacoes": []}
-    uns = [("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
+    uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
            ("Dotação orçamentária", pedido.get("dotacao"))]
     ditos = [(nome, um) for nome, um in uns if um and um["texto"]]
     falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)

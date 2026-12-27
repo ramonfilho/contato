@@ -19,7 +19,7 @@ APROVA = (("aprova_estudo", "estudo_tecnico", "Estudo técnico"), ("aprova_termo
 FALTA_A_SECRETARIA_DE_QUEM_APROVA = "Escolha a secretaria dos documentos que esta pessoa aprova."
 FEITO = {"criado": "{} foi cadastrado e já pode entrar com a senha inicial que você digitou.",
          "dar": "{} já pode criar os acessos da secretaria.", "tirar": "{} não cria mais acessos.",
-         "identifica": "Gravados o cargo e a matrícula de {}. Eles saem nos próximos documentos.",
+         "identifica": "Gravados o cargo, a matrícula e a portaria de {}. Eles saem nos próximos documentos.",
          "aprova": "Gravado o que {} aprova. Já vale para as compras em andamento.",
          "bloquear": "O acesso de {} foi bloqueado. Para voltar a entrar, é preciso desbloquear.", "desbloquear": "O acesso de {} foi desbloqueado.",
          "senha": "A senha de {} foi trocada. A antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
@@ -49,7 +49,7 @@ def _caixas_de_quem_aprova(prefixo: str, marcadas: list[str]) -> str:
 
 def _quem_e(u: dict) -> str:
     """O cargo e a matrícula embaixo do nome. Sem eles, o aviso de que o documento vai sair com a lacuna."""
-    ditos = [d for d in (u.get("cargo"), f'matrícula {u["matricula"]}' if u.get("matricula") else "") if d]
+    ditos = [d for d in (u.get("cargo"), f'matrícula {u["matricula"]}' if u.get("matricula") else "", u.get("portaria")) if d]
     return f'<p class="ajuda">{_e(", ".join(ditos)) if ditos else "Sem cargo e matrícula"}</p>'
 
 
@@ -60,7 +60,7 @@ def _o_que_aprova(u: dict) -> str:
 
 def _cargo_e_matricula(prefixo: str, u: dict) -> str:
     return "".join(f'<div class="br-input"><label for="{prefixo}-{campo}">{rotulo}</label><input id="{prefixo}-{campo}" name="{campo}" type="text" maxlength="{maximo}" '
-                   f'value="{_e(u.get(campo) or "")}"></div>' for campo, rotulo, maximo in (("cargo", "Cargo", 120), ("matricula", "Matrícula", 30)))
+                   f'value="{_e(u.get(campo) or "")}"></div>' for campo, rotulo, maximo in (("cargo", "Cargo", 120), ("matricula", "Matrícula", 30), ("portaria", "Portaria de nomeação, se houver", 120)))
 
 
 def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> str:
@@ -72,7 +72,7 @@ def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list) -> 
     aprova = (f'<form method="post" action="{_e(base)}/{USUARIOS}" aria-label="O que {_e(u["nome"])} aprova">{escondidos}<input type="hidden" name="muda" value="aprova">'
               f'{_caixas_de_quem_aprova(f"m{n}", u.get("aprova") or [])}{de_qual}<button class="br-button secondary small" type="submit">Salvar o que aprova</button></form>')
     identifica = (f'<form method="post" action="{_e(base)}/{USUARIOS}" aria-label="Cargo e matrícula de {_e(u["nome"])}">{escondidos}<input type="hidden" name="muda" value="identifica">'
-                  f'{_cargo_e_matricula(f"m{n}", u)}<button class="br-button secondary small" type="submit">Salvar cargo e matrícula</button></form>')
+                  f'{_cargo_e_matricula(f"m{n}", u)}<button class="br-button secondary small" type="submit">Salvar cargo, matrícula e portaria</button></form>')
     abre = f'<details class="muda-usuario"><summary>Mudar<span class="sr-only"> {_e(u["nome"])}</span></summary>{identifica}{aprova}'
     if not u.get("muda"):
         return abre + "</details>"

@@ -203,9 +203,9 @@ class Fonte:
         """Uma mudança num usuário: o poder de criar acessos, o bloqueio ou a senha. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.mudar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, **mudanca})
 
-    def identificar_usuario(self, usuario_id: int, alvo_id: int, cargo: str, matricula: str) -> dict:
-        """O cargo e a matrícula da pessoa, que saem nos documentos da compra. O banco decide se quem pede alcança o alvo."""
-        return self._chamar("acesso.identificar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, "cargo": cargo, "matricula": matricula})
+    def identificar_usuario(self, usuario_id: int, alvo_id: int, cargo: str, matricula: str, portaria: str = "") -> dict:
+        """O cargo, a matrícula e a portaria de nomeação da pessoa, que saem nos documentos da compra. O banco decide se quem pede alcança o alvo."""
+        return self._chamar("acesso.identificar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, "cargo": cargo, "matricula": matricula, "portaria": portaria})
 
     def nomear_aprovador(self, usuario_id: int, alvo_id: int, tipos: list[str], secretaria: str = "") -> dict:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
@@ -875,7 +875,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
             if retorno.get("motivo") == "invalido":
                 return pagina(400, erro=usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA)
         elif muda == "identifica":
-            retorno = fonte.identificar_usuario(usuario_id, int(alvo), campos.get("cargo", "")[:200], campos.get("matricula", "")[:200])
+            retorno = fonte.identificar_usuario(usuario_id, int(alvo), *(campos.get(c, "")[:200] for c in ("cargo", "matricula", "portaria")))
         else:
             retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
         if retorno.get("mudou") is not True:
@@ -883,7 +883,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                           erro="Dado fora da regra: " + str(retorno.get("texto")) + "." if retorno.get("texto") else usuarios_na_tela.FORA_DO_ALCANCE)
         fonte.esquecer_cascata(int(alvo))
         return _redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}")
-    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", "cargo", "matricula", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
+    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", "cargo", "matricula", "portaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)  # noqa: E731
@@ -900,8 +900,8 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                "secretaria": valores["secretaria"] if valores["papel"] != "central" else "", "senha": campos["senha"],
                                                **({"cria_acessos": True} if com_o_poder else {})})
     if retorno.get("criado") is True:
-        if valores["cargo"].strip() or valores["matricula"].strip():
-            fonte.identificar_usuario(usuario_id, int(retorno["id"]), valores["cargo"][:120], valores["matricula"][:30])
+        if any(valores[c].strip() for c in ("cargo", "matricula", "portaria")):
+            fonte.identificar_usuario(usuario_id, int(retorno["id"]), valores["cargo"][:120], valores["matricula"][:30], valores["portaria"][:120])
         if aprova:                          # criar o acesso e dizer o que a pessoa aprova são um formulário só
             fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
@@ -1210,7 +1210,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
         print(para_o_log(f"[tela-do-piloto] complemento {nome}: {p['modelo']}, {uso.get('input_tokens', 0)} e {uso.get('output_tokens', 0)} tokens, "
                          f"US$ {custo_da_resposta(p['modelo'], uso):.5f}, {time.monotonic() - inicio:.1f} s"), file=sys.stderr, flush=True)
         return resposta
-    with ThreadPoolExecutor(max_workers=2) as fila:
+    with ThreadPoolExecutor(max_workers=max(1, len(perguntas))) as fila:
         ditas = dict(zip(perguntas, fila.map(uma, perguntas, perguntas.values()), strict=True))
     return {nome: dita for nome, dita in ditas.items() if dita}
 

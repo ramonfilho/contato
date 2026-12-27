@@ -11,7 +11,7 @@ from typing import Any
 
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, PRIORIDADES
 from contato.tela_visual import _e
 
 ROTA = "/completar"
@@ -19,7 +19,7 @@ INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 33 e entre as 3 em 35, por 0,72 centavo de dólar e 2 s, igual à pergunta com o plano inteiro, que custava 4,3. Com o modelo pequeno, em primeiro em 29.
 # A dotação, em 70 compras: em primeiro em 33 e entre as 3 em 43 com o pequeno, por 0,04 centavo. O maior dava 34 e 45, por 0,43, e os dois juntos passavam de 1 centavo por pedido.
-MODELOS = {"plano": "claude-sonnet-5-6", "dotacao": "claude-haiku-5-5"}
+MODELOS = {"plano": "claude-sonnet-5-6", "dotacao": "claude-haiku-5-5", "motivo": "claude-haiku-5-5"}
 
 
 def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
@@ -33,6 +33,21 @@ def _de_onde(um: dict | None) -> str:
 def _opcao(nome: str, valor: str, rotulo: str, marcada: bool, n: int) -> str:
     return (f'<div class="br-radio"><input id="{nome}-{n}" name="{nome}" type="radio" value="{_e(valor)}"{" checked" if marcada else ""}>'
             f'<label for="{nome}-{n}">{_e(rotulo)}</label></div>')
+
+
+def _escolha(nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str) -> str:
+    ditas = "".join(f'<option value="{_e(v)}"{" selected" if v == atual else ""}>{_e(r)}</option>' for v, r in opcoes)
+    return f'<div class="br-select-nativo"><label for="{nome}">{rotulo}</label><select id="{nome}" name="{nome}">{ditas}</select></div>'
+
+
+def bloco_do_motivo(c: dict) -> str:
+    """O que o documento de formalização da demanda pede além do pedido: o motivo, a data, a prioridade e a ligação com outro pedido."""
+    m = c["pedido"]["motivo"] or {"motivo": "", "data": "", "prioridade": PRIORIDADES[1], "vinculo": "", "origem": ""}
+    outros = [("", "Não depende de outro pedido"), *((o["referencia"], f'{o["referencia"]}: {o["itens"]}') for o in c.get("outros_pedidos", []))]
+    return (f'<fieldset data-assunto="motivo"><legend>Por que e para quando</legend>{_de_onde(m)}<div class="br-textarea"><label for="motivo">Por que a secretaria precisa desta compra</label>'
+            f'<textarea id="motivo" name="motivo" rows="4" maxlength="1000" required>{_e(m["motivo"])}</textarea></div><div class="br-input"><label for="data">Dia em que a contratação precisa estar pronta</label>'
+            f'<input id="data" name="data" type="date" value="{_e(m["data"])}" required></div>{_escolha("prioridade", "Prioridade", [(p, p.capitalize()) for p in PRIORIDADES], m["prioridade"])}'
+            f'{_escolha("vinculo", "Esta compra depende de outro pedido", outros, m["vinculo"])}</fieldset>')
 
 
 def bloco_do_plano(c: dict) -> str:
@@ -92,7 +107,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", a
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu tudo com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
              f'<form class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{" data-perguntar" if c["perguntas"] else ""}>'
-             f'{tc.escondidos(cascata, compra, "")}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
+             f'{tc.escondidos(cascata, compra, "")}{bloco_do_motivo(c)}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
              f'<a class="br-button secondary" href="{tc.endereco(base, tc.COMPRA, numero)}">Deixar para depois</a></div></form>')
@@ -107,14 +122,16 @@ def do_formulario(campos: dict[str, str]) -> dict[str, Any]:
             partes = [{"nome": campos.get(f"{nome}n{k}", ""), "quantidade": campos.get(f"{nome}q{k}", "")} for k in range(MAXIMO_DE_TAMANHOS)]
             variacoes.append({"item_id": int(achado.group(1)), "nome": valor, "partes": [p for p in partes if p["quantidade"]]})
     plano, dotacao = campos.get("plano", ""), campos.get("dotacao", "")
-    return {"entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
+    return {"motivo": {k: campos.get(k, "") for k in ("motivo", "data", "prioridade", "vinculo")}, "entrega": {"endereco": campos.get("endereco", ""), "partes": campos.get("partes", ""), "cada_dias": campos.get("cada_dias", ""), "prazo_dias": campos.get("prazo_dias", ""),
                         "prazo_uteis": campos.get("prazo_uteis") == "1"}, "variacoes": variacoes,
             "plano": {"fora_do_plano": True} if plano == "fora" else {"numero": campos.get("plano_outra", "") if plano == "outra" else plano},
             "dotacao": {"registro_de_precos": True} if dotacao == "registro" else {"codigo": campos.get("dotacao_outra", "") if dotacao == "outra" else dotacao}}
 
 
 def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
-    """A página recusada volta com o que a pessoa escreveu na entrega e nos tamanhos."""
+    """A página recusada volta com o que a pessoa escreveu no motivo, na entrega e nos tamanhos."""
+    if c["pedido"]["motivo"]:
+        c["pedido"]["motivo"].update(enviado["motivo"])
     c["pedido"]["entrega"].update(enviado["entrega"])
     por_item = {v["item_id"]: v["partes"] for v in enviado["variacoes"]}
     for v in c["pedido"]["variacoes"]:
@@ -132,7 +149,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if metodo == "POST" and campos.get("acao") == "modelo":
         if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k]} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
-        return tela._resposta(200, bloco_do_plano(c) + bloco_da_dotacao(c))
+        return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
     if metodo == "POST":
         enviado = do_formulario(campos)
         retorno = fonte.confirmar_complemento(usuario_id, numero, enviado)

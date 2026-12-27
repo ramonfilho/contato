@@ -789,7 +789,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias"}),
     "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
-    "complemento.confirmar": ({"usuario_id", "processo_id", "entrega", "variacoes", "plano", "dotacao"}, set()), "complemento.preparar": ({"limite"}, set()),
+    "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, set()), "complemento.preparar": ({"limite"}, set()),
     "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
@@ -1032,10 +1032,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"criado": False, "motivo": "invalido", "texto": str(erro)}
     if op == "acesso.identificar_usuario":
-        if set(argumentos) != {"usuario_id", "alvo_id", "cargo", "matricula"}:
-            raise EventoInvalido("acesso.identificar_usuario recebe usuario_id, alvo_id, cargo e matricula")
+        if set(argumentos) - {"portaria"} != {"usuario_id", "alvo_id", "cargo", "matricula"}:
+            raise EventoInvalido("acesso.identificar_usuario recebe usuario_id, alvo_id, cargo, matricula e portaria")
         try:
-            acesso_do_piloto.identificar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], cargo=argumentos["cargo"], matricula=argumentos["matricula"])
+            acesso_do_piloto.identificar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], cargo=argumentos["cargo"], matricula=argumentos["matricula"], portaria=argumentos.get("portaria", ""))
             return {"mudou": True}
         except acesso_do_piloto.AcessoNegado:
             return {"mudou": False, "motivo": "negado"}

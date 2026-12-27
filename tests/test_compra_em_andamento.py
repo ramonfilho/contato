@@ -136,7 +136,7 @@ def test_o_setor_de_compras_faz_as_duas_partes_na_compra_que_ele_abriu(quem):
     lida = certo("compra.ler", usuario_id=quem["central"], processo_id=compra)
     assert etapas_da_compra.situar(lida)["etapa"] == "pronto" and lida["processo"]["aberta_pelo_central"] is True
     primeiro = lida["andamentos"][0]
-    assert primeiro["por"] == "secretaria" and lida["pessoas"][str(primeiro["usuario_id"])] == {"nome": "Carla Central", "papel": "central", "cargo": None, "matricula": None}
+    assert primeiro["por"] == "secretaria" and lida["pessoas"][str(primeiro["usuario_id"])] == {"nome": "Carla Central", "papel": "central", "cargo": None, "matricula": None, "portaria": None}
 
 
 def test_devolver_traz_a_vez_de_volta_com_o_motivo_e_o_reenvio_segue(quem):

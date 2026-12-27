@@ -20,6 +20,8 @@ saude | complete o pedido com a soma errada | /completar?processo={uniforme} | p
 saude | complete o pedido confirmado em um clique | /completar?processo={uniforme} | espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
 saude | complete o pedido do começo ao fim com material | /pedido | escreve #t_1 = camiseta de malha > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
 saude | complete o pedido do começo ao fim com serviço | /pedido | escreve #t_1 = manutenção de ar condicionado > escreve #n_1 = 12 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | documento da demanda sem confirmar | /documento?processo={uniforme}&tipo=pedido
+saude | documento da demanda confirmado | /completar?processo={servico} | espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > clica a[href*='/documento?processo='] > espera text=Documento de formalização da demanda
 central | processos | /processos
 central | processos com o aviso do pedido aberto | /processos?aberto={processo} | espera .ui-aviso | main, .ui-avisos
 central | compras parecidas | /compras-parecidas?processo={processo} | espera #lista li.compra > pausa 400

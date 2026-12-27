@@ -1,0 +1,108 @@
+"""A página Complete o pedido no banco de teste, do pedido aberto até o documento de formalização da demanda, com o modelo de mentira (27/12/2026)."""
+from __future__ import annotations
+
+import html
+import re
+from datetime import date, timedelta
+
+import pytest
+
+from contato import complemento_do_pedido, db, tela_do_complemento
+from contato import tela_do_piloto as tela
+from tests.test_pedido_pelo_catalogo import (  # noqa: F401 - con e fonte são as peças de teste de lá
+    abre,
+    con,
+    fonte,
+    sessao_de,
+    tok,
+    tratar,
+)
+
+HOJE = date.fromisoformat(db.agora_iso()[:10])
+DO_PLANO = (HOJE + timedelta(days=40)).isoformat()
+
+
+@pytest.fixture
+def saude(fonte):  # noqa: F811
+    return sessao_de(fonte, "saude")
+
+
+@pytest.fixture
+def pedido(con, fonte, saude):  # noqa: F811
+    """O número do pedido já aberto, com um plano de duas linhas da saúde: a 7 é do grupo do papel no Catálogo Federal, e a 8, de outro assunto."""
+    with db.escrever(con):
+        con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) VALUES ('p', '18715508000131', %s, 2, 30000, %s, %s)",
+                    (HOJE.year, db.agora_iso(), db.agora_iso()))
+        for n, classe, valor in ((7, "GRUPO", 12000), (8, "TECIDOS", 18000)):
+            con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, data_desejada, lido_em) "
+                        "VALUES ('p', %s, '18715508000131', %s, 'SAÚDE', %s, %s, %s, %s, %s)", (n, HOJE.year, classe, classe, valor, DO_PLANO, db.agora_iso()))
+            con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
+                        "VALUES ('p', %s, (SELECT id FROM secretaria WHERE slug = 'saude'), 'SAÚDE', 'portal', 'portal', %s)", (n, db.agora_iso()))
+    r = abre(fonte, saude, [("papel sulfite a4", "20")], escolhas={1: "material:1001"})
+    assert r["statusCode"] == 303 and "/completar?processo=" in r["headers"]["location"]
+    return re.search(r"processo=(\d+)", r["headers"]["location"]).group(1)
+
+
+def _campos(corpo: str) -> dict[str, str]:
+    """O que o navegador mandaria se a pessoa só apertasse Confirmar."""
+    campos = {m.group(1): html.unescape(m.group(2)) for m in re.finditer(r'<input[^>]*? name="([^"]+)" type="(?:text|date)" value="([^"]*)"', corpo)}
+    campos |= {m.group(1): html.unescape(m.group(2)) for m in re.finditer(r'<textarea[^>]*? name="([^"]+)"[^>]*>([^<]*)</textarea>', corpo)}
+    campos |= {m.group(1): html.unescape(m.group(2)) for m in re.finditer(r'name="([a-z]+)" type="radio" value="([^"]*)" checked', corpo)}
+    for nome, opcoes in re.findall(r'<select id="[^"]+" name="([^"]+)">(.*?)</select>', corpo):
+        campos[nome] = html.unescape((re.search(r'value="([^"]*)" selected', opcoes) or re.search(r'value="([^"]*)"', opcoes)).group(1))
+    return campos | ({"prazo_uteis": "1"} if 'name="prazo_uteis" type="checkbox" value="1" checked' in corpo else {})
+
+
+def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    ditas = {}
+
+    def modelo(perguntas):
+        ditas.update(perguntas)
+        return {"plano": "ASSUNTOS: 2, 1", "motivo": "A secretaria precisa de papel para imprimir receitas e prontuários. Sem ele, o atendimento volta a ser escrito à mão."}
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", modelo)
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    assert "Linha 7: Grupo" in corpo and f'value="{DO_PLANO}"' in corpo and "para manter os serviços" in corpo
+    trocado = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "modelo"}, sessao=saude)["body"]
+    assert set(ditas) == {"plano", "dotacao", "motivo"} and all(set(p) == {"sistema", "texto", "modelo"} for p in ditas.values())
+    assert ditas["plano"]["modelo"] == tela_do_complemento.MODELOS["plano"] and "2 Tecidos" in ditas["plano"]["sistema"]
+    assert re.search(r'value="8" checked', trocado) and "imprimir receitas" in trocado
+
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    assert "data-perguntar" in corpo                    # a dotação ficou sem resposta, e só ela volta a ser perguntada
+    campos = _campos(corpo) | {"token": tok(saude), "processo": pedido, "acao": "confirmar", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301.0016.2110.33903000"}
+    recusa = tratar(fonte, "/completar", "POST", campos | {"data": "2020-01-01"}, sessao=saude)
+    assert recusa["statusCode"] == 400 and "já passou" in recusa["body"] and "imprimir receitas" in recusa["body"]
+    r = tratar(fonte, "/completar", "POST", campos, sessao=saude)
+    assert r["statusCode"] == 303, re.findall(r'message-title">([^<]*)', r["body"])
+
+    papel = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
+    for frase in ("Documento de formalização da demanda", "A secretaria precisa de papel para imprimir receitas", "prevê R$ 18.000,00 para a linha 8", "A prioridade é média.",
+                  "Esta compra não depende de outro pedido.", "Rua Dois, 225", "1131.10.301.0016.2110.33903000", "A contratação precisa estar pronta até"):
+        assert frase in papel, frase
+    assert "confirmar" not in re.sub(r"<[^>]+>", " ", papel).lower().split("documento de formalização")[1].split("modelo dos documentos")[0]
+    assert "o cargo de saude de teste, na tela Usuários" in papel       # quem assina ainda não tem cargo no cadastro, e o papel mostra
+
+
+def test_a_portaria_do_cadastro_chega_ao_papel_e_a_quem_elabora(con, fonte, saude, pedido):  # noqa: F811
+    quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    central = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
+    assert fonte.identificar_usuario(central, quem, "Agente administrativo", "1234-5", "Portaria 12/2026") == {"mudou": True}
+    papel = tratar(fonte, "/documento", consulta=f"processo={pedido}&tipo=pedido", sessao=saude)["body"]
+    assert "saude de teste, Agente administrativo, matrícula 1234-5, Portaria 12/2026" in papel
+    assert "[FALTA" not in papel or "confirmar o motivo" in papel
+    lida = fonte.compra(quem, int(pedido))
+    assert lida["quem_elabora"]["edital"] == {"nome": "saude de teste", "cargo": "Agente administrativo", "matricula": "1234-5", "portaria": "Portaria 12/2026"}
+    assert "Portaria 12/2026" in tratar(fonte, "/usuarios", sessao=saude)["body"] or lida["pessoas"][str(quem)]["portaria"] == "Portaria 12/2026"
+
+
+def test_o_motivo_do_modelo_com_numero_inventado_nao_entra():
+    itens = [{"texto": "papel a4", "descricao": None, "quantidade": 20, "unidade": "resma"}]
+    assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel para imprimir 5.000 receitas por mês.", itens) is None
+    assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel para imprimir receitas.\n\nO pedido parece cortado.", itens) is None
+    assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel nas receitas — e sem ele para; tudo à mão.", itens) == "A secretaria precisa de papel nas receitas, e sem ele para, tudo à mão."
+
+
+def test_a_data_sai_do_plano_e_a_que_passou_vira_90_dias():
+    assert complemento_do_pedido.data_da_compra({"numero": 7, "data": "2027-03-10"}, date(2027, 1, 4)) == ("2027-03-10", "A data é a que o plano anual traz na linha 7.")
+    dia, frase = complemento_do_pedido.data_da_compra({"numero": 7, "data": "2027-01-01"}, date(2027, 1, 4))
+    assert dia == "2027-04-04" and "já passou" in frase
