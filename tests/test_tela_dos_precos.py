@@ -1,0 +1,99 @@
+"""A página da pesquisa de preços (contato/tela_dos_precos.py), pela mesma porta da nuvem e em cima do banco de teste: a pesquisa, a conta e as travas são as de verdade."""
+from __future__ import annotations
+
+import html
+import json
+import re
+from urllib.parse import urlencode, urlsplit
+
+import pytest
+
+from contato import tela_do_piloto as tela
+from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
+from tests.test_pesquisa_de_precos import carregar, preco
+
+BASE, SEGREDO = "/compras-teste", "s" * 40
+
+
+class Pessoa:
+    def __init__(self, usuario_id: int):
+        self.id, self.sessao = usuario_id, tela.abrir_sessao(SEGREDO, usuario_id)
+        self.fonte = tela.Fonte(lambda op, argumentos, leitura_s=None: json.loads(json.dumps(certo(op, **argumentos), default=str)))
+
+    def pede(self, metodo: str, caminho: str, corpo: str = "", **cabecalhos: str) -> dict:
+        partes = urlsplit(caminho)
+        return tela.tratar({"rawPath": BASE + partes.path, "rawQueryString": partes.query, "cookies": [f"{tela.COOKIE}={self.sessao}"], "body": corpo,
+                            "headers": {"content-type": "application/x-www-form-urlencoded", **cabecalhos}, "requestContext": {"http": {"method": metodo}}}, self.fonte, SEGREDO, BASE)
+
+    def abre(self, compra: int, **consulta: object) -> str:
+        r = self.pede("GET", "/precos?" + urlencode({"processo": compra, "procura": 1, **consulta}))
+        assert r["statusCode"] == 200, r["body"][:300]
+        return r["body"]
+
+    def manda(self, compra: int, **campos: object) -> dict:
+        return self.pede("POST", "/precos", urlencode({"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", **campos}))
+
+
+def texto(pagina: str) -> str:
+    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", pagina)))
+
+
+def item(pagina: str, nome: str) -> str:
+    """O pedaço da página que é de um item."""
+    return next(p for p in re.split(r'(?=<details class="item-preco")', pagina)[1:] if f'<span class="nome">{nome}</span>' in p)
+
+
+@pytest.fixture
+def compra(banco, quem):  # noqa: F811
+    """Uma compra na etapa dos preços: a cadeira com quatro preços, a muleta com dois, e o andador que ninguém vendeu."""
+    carregar(banco, *(preco(n, v) for n, v in ((1, 500.0), (2, 600.0), (3, 700.0), (4, 610.0))),
+             *(preco(n, v, descricao="MULETA AXILAR DE ALUMINIO") for n, v in ((11, 80.0), (12, 90.0))))
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[
+        {"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in (("cadeira de rodas", "2"), ("muleta axilar", "10"), ("andador articulado", "3"))])
+    ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
+    return r["id"]
+
+
+@pytest.fixture
+def dela(quem):  # noqa: F811
+    return Pessoa(quem["saude"])
+
+
+@pytest.fixture
+def central(quem):  # noqa: F811
+    return Pessoa(quem["central"])
+
+
+def test_a_primeira_abertura_mostra_a_moldura_e_pede_a_pesquisa_em_seguida(compra, dela):
+    r = dela.pede("GET", f"/precos?processo={compra}&de=compras")
+    assert "Estamos procurando os preços desta compra. São 3 itens." in texto(r["body"]) and "procura=1" in r["body"] and 'class="item-preco"' not in r["body"]
+    dela.abre(compra)
+    depois = dela.pede("GET", f"/precos?processo={compra}&de=compras")["body"]
+    assert "data-procura-os-precos" not in depois and depois.count('class="item-preco"') == 3
+
+
+def test_a_lista_mostra_o_preco_o_total_quantos_valem_e_o_que_falta(compra, dela):
+    pagina = dela.abre(compra)
+    cadeira, muleta, andador = (item(pagina, n) for n in ("cadeira de rodas", "muleta axilar", "andador articulado"))
+    assert all(t in texto(cadeira) for t in ("R$ 605,00", "R$ 1.210,00", "Resolvido")) and 'data-rotulo="Preços que valem">4<' in cadeira
+    assert all(t in texto(muleta) for t in ("R$ 85,00", "R$ 850,00", "Falta justificar")) and 'data-rotulo="Preços que valem">2<' in muleta
+    assert "Sem preço" in texto(andador) and 'data-rotulo="Preços que valem">0<' in andador
+    assert "Faltam resolver 2 itens para enviar." in texto(pagina) and "Valor da compra: R$ 2.060,00" in texto(pagina)
+    assert " open>" in muleta and " open>" not in cadeira.split("<summary>")[0] + andador.split("<summary>")[0]       # o primeiro que falta já vem aberto
+
+
+def test_o_filtro_deixa_so_o_que_pede_atencao_e_apaga_quando_nao_ha_nada(compra, dela, banco, quem):  # noqa: F811
+    pagina = dela.abre(compra, atencao=1)
+    assert "Só o que pede atenção (2)" in texto(pagina) and 'class="lista-precos so-atencao"' in pagina
+    assert " data-atencao" in item(pagina, "muleta axilar").split("<summary>")[0] and " data-atencao" not in item(pagina, "cadeira de rodas").split("<summary>")[0]
+    assert "atencao=1" not in re.search(r'<a [^>]*data-so-atencao[^>]*>', pagina)[0]          # ligado, o botão leva de volta à lista inteira
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
+    ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
+    assert re.search(r'<button[^>]* disabled title="Nenhum item pede atenção."', dela.abre(r["id"]))
+
+
+def test_a_pagina_e_so_de_quem_ve_a_compra_e_a_etapa_que_nao_comecou_nao_pesquisa(compra, quem, banco):  # noqa: F811
+    assert "não" in texto(Pessoa(quem["obras"]).pede("GET", f"/precos?processo={compra}&procura=1")["body"]).lower()
+    nova = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    assert "ainda não começou" in texto(Pessoa(quem["saude"]).abre(nova))
+    assert banco.execute("SELECT count(*) AS n FROM precos_achados_do_item WHERE processo_id = %s", (nova,)).fetchone()["n"] == 0

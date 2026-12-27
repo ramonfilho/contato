@@ -210,6 +210,10 @@ class Fonte:
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
+    def precos(self, usuario_id: int, compra_id: int) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py). O item que ninguém pesquisou é pesquisado nesta chamada."""
+        return self._chamar("precos.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})

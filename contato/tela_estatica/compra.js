@@ -54,6 +54,32 @@
     new IntersectionObserver(function (vistos) { barra.classList.toggle('no-fim', vistos[0].isIntersecting); }, { rootMargin: '0px 0px -40px 0px' }).observe(fim);
   }
 
+  // ---- a pesquisa de preços: o filtro no lugar, e a primeira busca, que é pedida com a página já na tela
+  document.addEventListener('click', function (e) {
+    var botao = e.target.closest('[data-so-atencao]');
+    if (!botao || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    var liga = botao.getAttribute('aria-pressed') !== 'true', endereco = new URL(location.href);
+    document.getElementById(botao.getAttribute('data-so-atencao')).classList.toggle('so-atencao', liga);
+    botao.setAttribute('aria-pressed', String(liga));
+    if (liga) endereco.searchParams.set('atencao', '1'); else endereco.searchParams.delete('atencao');
+    history.replaceState(history.state, '', endereco);
+  });
+  var procura = $('[data-procura-os-precos]');
+  if (procura) {
+    var pede = procura.getAttribute('data-procura-os-precos'), outraVez = $('.br-button', procura);
+    outraVez.hidden = true;
+    fetch(pede, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok || r.redirected) throw new Error('sem resposta');
+      location.replace(pede.replace(/&procura=1$/, '') + location.hash);
+    }).catch(function () {
+      var frase = $('[data-frase]', procura);
+      frase.textContent = frase.getAttribute('data-sem-resposta');
+      procura.classList.add('falhou');
+      outraVez.hidden = false;
+    });
+  }
+
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos
   var painel = $('[data-escrita]');
   if (!painel) return;

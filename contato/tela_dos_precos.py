@@ -1,7 +1,11 @@
-"""A página da pesquisa de preços de uma compra (27/12/2026). Este arquivo é do pacote da pesquisa de preços: aqui está o encaixe, com os itens, o valor que a pesquisa devolve
-(contato/pesquisa_de_precos.py) e os botões de enviar, fechar o valor e devolver, que já andam com a compra.
+"""A página da pesquisa de preços de uma compra (27/12/2026): cada item com o preço que o sistema achou, e o que falta resolver nele.
 
-Enquanto a pesquisa não devolve preço nenhum, os botões ficam apagados e a página diz por quê.
+Entrada: a compra (contato/compra_em_andamento.py), a pesquisa de cada item (contato/pesquisa_de_precos.py) e a pessoa que está na tela.
+Processamento: a lista mostra o preço de cada item, o total e quantos preços valem. O item abre no lugar, com os preços achados e o que a pessoa pode fazer. Cada ação é um
+envio que volta para o mesmo item. A regra do que falta e a conta do valor são da pesquisa, e esta página não refaz nenhuma das duas.
+Saída: o HTML. Enviar ao setor de compras, fechar o valor e devolver andam com a compra pelo mesmo caminho dos documentos (tela_da_compra.responder).
+
+A pesquisa que ainda não foi feita demora mais do que uma página comum. Por isso a primeira abertura mostra a moldura na hora, e o compra.js traz os preços em seguida.
 """
 from __future__ import annotations
 
@@ -10,48 +14,136 @@ from typing import Any
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.tela_visual import _e
+from contato.tela_visual import _e, icone
 
-SEM_PRECOS = "A pesquisa de preços ainda não trouxe os preços desta compra."
+MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
+PROCURANDO = "Estamos procurando os preços desta compra."
+SEM_RESPOSTA = "Os preços não chegaram. Abra a página de novo para procurar outra vez."
+NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
 
-def pagina(*, base: str, cascata: dict, compra: dict, de: str, devolvendo: bool, erro: str = "") -> str:
-    s, papel, numero = etapas.situar(compra), cascata["usuario"]["papel"], compra["processo"]["id"]
-    precos, da_vez = compra["precos"], s["etapa"] == "pesquisa-de-precos"
-    minha, passou = da_vez and etapas.e_a_vez_de(papel, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
-    por_item = {i["item_id"]: i for i in (precos or {}).get("itens", [])}
-    dinheiro = lambda v: "" if v is None else visual.reais(visual.Decimal(str(v)))  # noqa: E731
-    linhas = "".join(
-        f'<tr><td>{_e(i["texto"])}</td><td class="num">{tc.quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td>'
-        f'<td class="num">{por_item.get(i["id"], {}).get("precos", 0)}</td><td class="num">{dinheiro(por_item.get(i["id"], {}).get("unitario"))}</td><td class="num">{dinheiro(por_item.get(i["id"], {}).get("total"))}</td></tr>'
-        for i in compra["itens"])
-    if passou:
-        alto = tc.recado("success", "A pesquisa de preços está fechada.", f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
-    elif not da_vez:
-        alto = tc.recado("info", "A pesquisa de preços ainda não começou.", "Ela começa depois da aprovação do estudo técnico.")
-    elif precos is None:
-        alto = tc.recado("warning", SEM_PRECOS)
-    elif s["momento"] == "corrigir":
-        alto = tc.recado("danger", "A pesquisa de preços foi devolvida para corrigir.", f'Motivo: {_e(s["motivo"])}')
-    else:
-        alto = tc.recado("info", s["falta"], "" if minha else _e(tc.com_quem(compra, papel, s)) + ".")
+# ---------------------------------------------------------------------------------------------------------
+# A lista dos itens.
+
+def dinheiro(valor: Any) -> str:
+    return "" if valor is None else visual.reais(visual.Decimal(str(valor)))
+
+
+def quantos(n: int, um: str, varios: str) -> str:
+    return f"{n} {um if n == 1 else varios}"
+
+
+def pede_atencao(item: dict) -> bool:
+    """O que o filtro mostra: o item que segura o envio, e o que segue com menos de três preços."""
+    return bool(item["falta"]) or item["valem"] < MINIMO
+
+
+def etiqueta_do_item(item: dict) -> str:
+    if item["falta"] in ("sem_preco", "sem_pesquisa"):
+        return tc.etiqueta("erro", "alert", "Sem preço")
+    if item["falta"]:
+        return tc.etiqueta("aviso", "alert", "Falta justificar")
+    if item["valem"] < MINIMO:
+        return tc.etiqueta("info", "info", "Com justificativa")
+    return tc.etiqueta("ok", "check", "Resolvido")
+
+
+def quantidade(item: dict) -> str:
+    return f'{tc.quantidade_falada(item["quantidade"])} {item["unidade"] or ""}'.strip()
+
+
+def linha_do_item(item: dict, dentro: str, aberto: bool) -> str:
+    valem = item["valem"]
+    colunas = (("num", "Quantidade", _e(quantidade(item))), ("num", "Preços que valem", str(valem)), ("num", "Preço de cada um", dinheiro(item["unitario"]) or "Sem preço"),
+               ("num forte", "Total", dinheiro(item["total"]) or "Sem preço"), ("", "Situação", etiqueta_do_item(item)))
+    return (f'<details class="item-preco" id="item-{item["item_id"]}"{" data-atencao" if pede_atencao(item) else ""}{" open" if aberto else ""}>'
+            f'<summary>{icone("chevron", "ic seta")}<span class="nome">{_e(item["texto"])}</span>'
+            + "".join(f'<span class="celula {classe}" data-rotulo="{rotulo}">{valor}</span>' for classe, rotulo, valor in colunas)
+            + f'</summary><div class="dentro-do-item">{dentro}</div></details>')
+
+
+def filtro(base: str, compra: dict, de: str, itens: list[dict], so_atencao: bool) -> str:
+    """O botão que deixa na lista só o que pede atenção. O compra.js filtra no lugar, e sem ele o endereço faz a mesma coisa."""
+    n = sum(1 for i in itens if pede_atencao(i))
+    if not n:
+        return '<button class="br-button secondary small" type="button" disabled title="Nenhum item pede atenção.">Só o que pede atenção (0)</button>'
+    destino = tc.endereco(base, tc.PRECOS, compra["processo"]["id"], de=de, atencao=None if so_atencao else 1)
+    return (f'<a class="br-button secondary small" href="{destino}#h-precos" role="button" aria-pressed="{"true" if so_atencao else "false"}" data-so-atencao="lista-dos-precos">'
+            f'<span data-ligado>Mostrar todos os itens</span><span data-desligado>Só o que pede atenção ({n})</span></a>')
+
+
+def lista(base: str, cascata: dict, compra: dict, pesquisa: dict, de: str, *, abre: int | None, so_atencao: bool) -> str:
+    itens = pesquisa["itens"]
+    primeiro = abre if abre is not None else next((i["item_id"] for i in itens if i["falta"]), None)
+    linhas = "".join(linha_do_item(i, dentro_do_item(i), i["item_id"] == primeiro) for i in itens)
+    cabeca = "".join(f"<span>{t}</span>" for t in ("Item", "Quantidade", "Preços que valem", "Preço de cada um", "Total", "Situação"))
+    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2>{filtro(base, compra, de, itens, so_atencao)}</div>'
+            f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
+
+
+def dentro_do_item(item: dict) -> str:
+    return f'<p class="descricao">{_e(item["descricao"] or item["texto"])}</p>'
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A página.
+
+def aviso_do_alto(compra: dict, papel: str, s: dict, minha: bool, pesquisa: dict | None) -> str:
+    """O aviso segue a etapa: o que já passou, o que ainda não começou, o motivo da devolução ou o que falta agora."""
+    if etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]:
+        return tc.recado("success", "A pesquisa de preços está fechada.", f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
+    if s["etapa"] != "pesquisa-de-precos":
+        return tc.recado("info", "A pesquisa de preços ainda não começou.", "Ela começa depois da aprovação do estudo técnico.")
+    if s["momento"] == "corrigir":
+        return tc.recado("danger", "A pesquisa de preços foi devolvida para corrigir.", f'Motivo: {_e(s["motivo"])}')
+    if not minha:
+        return tc.recado("info", s["falta"], _e(tc.com_quem(compra, papel, s)) + ".")
+    faltam = pesquisa["faltam"] if pesquisa else 0
+    if s["momento"] == "aprovar":
+        return tc.recado("info", "A secretaria mandou a pesquisa de preços.", "Confira o preço de cada item. Depois feche o valor ou devolva com o motivo.")
+    if faltam:
+        return tc.recado("warning", f'{"Falta resolver 1 item" if faltam == 1 else f"Faltam resolver {faltam} itens"} para enviar.', "Cada item precisa de três preços ou da justificativa.")
+    return tc.recado("info", "Todos os itens têm preço.", "Confira e envie ao setor de compras.")
+
+
+def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, de: str, minha: bool, devolvendo: bool) -> str:
+    """O total e os botões que andam com a compra. Enviar só acende quando nenhum item segura o envio."""
     botoes = devolver = ""
-    comum = {"etapa": "pesquisa-de-precos"}
-    preso = "" if precos else " disabled"
+    numero, faltam = compra["processo"]["id"], [i for i in (pesquisa or {}).get("itens", []) if i["falta"]]
     if minha and s["momento"] in ("conferir", "corrigir"):
-        botoes = (f'<form method="post" action="{_e(base)}{tc.PRECOS}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.SECRETARIA, **comum)}'
+        porque = "Falta resolver: " + ", ".join(i["texto"][:60] for i in faltam[:3]) + "." if faltam else PROCURANDO
+        preso = f' disabled title="{_e(porque)}"' if faltam or not pesquisa else ""
+        botoes = (f'<form method="post" action="{_e(base)}{tc.PRECOS}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.SECRETARIA, etapa="pesquisa-de-precos")}'
                   f'<button class="br-button primary" type="submit"{preso}>Enviar ao setor de compras</button></form>')
     elif minha and s["momento"] == "aprovar":
         abre = tc.endereco(base, tc.PRECOS, numero, de=de, devolver=1) + "#fim"
         botoes = tc.botoes_de_responder(base, cascata, compra, rota=tc.PRECOS, de=de, por=etapas.COMPRAS, sim="Fechar o valor", abre_devolver=abre)
         devolver = tc.formulario_de_devolver(base, cascata, compra, rota=tc.PRECOS, de=de, por=etapas.COMPRAS, aberto=devolvendo, para_quem="à secretaria")
-    total = f'<p class="valor-da-compra">Valor da compra: <strong>{dinheiro(precos["total"])}</strong></p>' if precos and precos.get("total") is not None else ""
+    total = f'<p class="valor-da-compra">Valor da compra: <strong>{dinheiro(pesquisa["total"])}</strong></p>' if pesquisa else ""
+    return f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>'
+
+
+def procurando(base: str, compra: dict, de: str) -> str:
+    """A primeira abertura: a moldura aparece na hora, e o compra.js pede a pesquisa e abre a página com ela. Sem JavaScript, o botão faz o mesmo."""
+    destino = tc.endereco(base, tc.PRECOS, compra["processo"]["id"], de=de, procura=1)
+    return (f'<section class="area-tabela procurando" data-procura-os-precos="{destino}" aria-live="polite"><div class="espera"><span class="roda" aria-hidden="true"></span>'
+            f'<p data-frase data-sem-resposta="{_e(SEM_RESPOSTA)}">{_e(PROCURANDO)} São {quantos(len(compra["itens"]), "item", "itens")}.</p></div>'
+            f'<a class="br-button secondary" href="{destino}">Ver os preços</a></section>')
+
+
+def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de: str, devolvendo: bool = False, abre: int | None = None, so_atencao: bool = False,
+           aviso: str = "", erro: str = "") -> str:
+    s, papel = etapas.situar(compra), cascata["usuario"]["papel"]
+    da_vez = s["etapa"] == "pesquisa-de-precos"
+    minha, passou = da_vez and etapas.e_a_vez_de(papel, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div><p class="sub">{_e(compra["processo"]["referencia"])}</p>{alto}'
-             f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos">Itens ({len(compra["itens"])})</h2></div><div class="br-table tabela-plano"><div class="responsive" tabindex="0" '
-             'role="region" aria-label="Preços dos itens"><table><thead><tr><th scope="col">Item</th><th scope="col" class="num">Quantidade</th><th scope="col">Unidade</th><th scope="col" class="num">Preços achados</th>'
-             f'<th scope="col" class="num">Preço de cada um</th><th scope="col" class="num">Total</th></tr></thead><tbody>{linhas}</tbody></table></div></div></section>'
-             f'<section class="fim-do-documento" id="fim">{total}<div class="acoes-linha">{botoes}{tc.botao_de_voltar(base, compra, de)}</div>{devolver}</section>')
+    if pesquisa:
+        meio = lista(base, cascata, compra, pesquisa, de, abre=abre, so_atencao=so_atencao)
+    else:
+        meio = procurando(base, compra, de) if da_vez or passou else ""
+    corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
+             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p>{aviso_do_alto(compra, papel, s, minha, pesquisa)}{meio}'
+             f'{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo)}')
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 
 
@@ -69,4 +161,9 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     compra = fonte.compra(usuario_id, numero)
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
-    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, de=de, devolvendo=consulta.get("devolver") == "1" or bool(erro and campos.get("acao") == "devolveu"), erro=erro))
+    comecou = etapas.ORDEM[etapas.situar(compra)["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
+    pesquisa = fonte.precos(usuario_id, numero) if comecou and (compra["precos"] or erro or consulta.get("procura") == "1") else None
+    item = entrada.get("item", "")
+    return tela._resposta(400 if erro else 200, pagina(
+        base=base, cascata=cascata, compra=compra, pesquisa=pesquisa, de=de, devolvendo=consulta.get("devolver") == "1" or bool(erro and campos.get("acao") == "devolveu"),
+        abre=int(item) if item.isdecimal() and len(item) < 10 else None, so_atencao=consulta.get("atencao") == "1", erro=erro))
