@@ -555,6 +555,21 @@ def visao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
 
 
 @contextlib.contextmanager
+def leitura_do_sistema(con: db.Conexao, papel: str, prefeitura_id: int | None = None) -> Iterator[db.Conexao]:
+    """Uma transação só de leitura do próprio sistema, quando não há uma pessoa pedindo: a rotina do dia e a tentativa de entrar com e-mail fora do cadastro. No ar, a
+    regra de acesso por linha não devolve nenhuma prefeitura nem secretaria a quem não diz quem é. O papel é 'carga', que lê o cadastro inteiro (migração 0008), ou
+    'fim_do_teste', que lê o de uma prefeitura só (migração 0060). Vale só dentro desta transação, que termina sempre em ROLLBACK."""
+    if con.in_transaction:
+        raise RuntimeError("leitura_do_sistema abre a propria transacao")
+    con.execute("BEGIN READ ONLY")
+    try:
+        con.execute("SELECT set_config('app.papel', %s, true), set_config('app.prefeitura_id', %s, true)", (papel, "" if prefeitura_id is None else str(prefeitura_id)))
+        yield con
+    finally:
+        con.execute("ROLLBACK")
+
+
+@contextlib.contextmanager
 def acao_do_usuario(con: db.Conexao, usuario_id: int) -> Iterator[db.Conexao]:
     """Uma transação de escrita em nome do usuário, com a trava de db.escrever e a mesma regra de acesso da leitura: o Postgres
     recusa a linha de processo que esse usuário não vê. Termina em COMMIT, ou em ROLLBACK quando o bloco levanta exceção, e nos

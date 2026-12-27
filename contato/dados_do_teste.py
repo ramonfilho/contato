@@ -31,6 +31,11 @@ def _hoje() -> dt.date:
 
 
 def _estado(con: db.Conexao, prefeitura_id: int) -> dict[str, Any]:
+    with acesso_do_piloto.leitura_do_sistema(con, "fim_do_teste", prefeitura_id) as v:
+        return _ler_o_estado(v, prefeitura_id)
+
+
+def _ler_o_estado(con: db.Conexao, prefeitura_id: int) -> dict[str, Any]:
     linha = con.execute("SELECT terminou_em, contratou_em, avisado_em, confirmado_em, apagado_em, apagou FROM fim_do_teste WHERE prefeitura_id = %s", (prefeitura_id,)).fetchone()
     fim = dict(linha) if linha else dict.fromkeys(("terminou_em", "contratou_em", "avisado_em", "confirmado_em", "apagado_em", "apagou"))
     dia = lambda d: d.astimezone(db.FUSO).date().isoformat() if isinstance(d, dt.datetime) else d.isoformat() if d else None  # noqa: E731

@@ -248,7 +248,9 @@ def test_a_planilha_sai_por_mes_e_o_mes_grande_em_partes(con, monkeypatch):
     assert _pede(con, "/acessos", "central", consulta="baixar=1&mes=2026-11")["body"].count("30/11/2026") == 2
     assert "Baixar o registro de acesso" in _pede(con, "/acessos", "central", consulta="baixar=1")["body"]      # sem o mês, a página dos meses
     com_filtro = _pede(con, "/acessos", "central", consulta="baixar=meses&de=2026-12-01")["body"]
-    assert "Novembro de 2026" not in com_filtro and "Nada para baixar" in _pede(con, "/acessos", "central", consulta="baixar=meses&o_que=saiu")["body"]
+    sem_linha = _pede(con, "/acessos", "central", consulta="baixar=meses&o_que=saiu")["body"]      # os filtros não acham nada, e a página mostra sozinha o registro inteiro
+    assert "Novembro de 2026" not in com_filtro and "não há nenhuma linha. Estas são as planilhas do registro inteiro." in sem_linha
+    assert "Novembro de 2026" in sem_linha and "o_que=saiu" not in sem_linha
     assert _pede(con, "/acessos", "comum", consulta="baixar=meses")["statusCode"] == 404
 
 
