@@ -31,6 +31,7 @@ _VIGENCIA = re.compile(rf"(?i)vig[eê]ncia(?:\s+d[aeo]\s+(?:contrato|contrata[c�
 _ENTREGA = re.compile(rf"(?i)(?:entreg\w+|fornecimento|in[ií]cio|execu[cç][aã]o|instala[cç][aã]o)[^.;]{{0,220}}?(?:prazo|at[eé]|em)[^.;]{{0,90}}?{_N}")
 _CRITERIO = re.compile(r"(?i)(menor\s+pre[cç]o|maior\s+desconto)[^.;]{0,60}?\b(global|item|itens|lote|lotes|grupo|unit[aá]rio)\b")
 _OBJETO = re.compile(r"(?i)(?:objeto\b[^.:]{0,90}?(?:(?<![\wÀ-ÿ])é(?![\wÀ-ÿ])|consiste\s+(?:em|na|no)|a\s+escolha\s+d\w+\s+[^.]{0,40}?para)|tem\s+(?:por|como)\s+objeto|constitui\s+(?:o\s+)?objeto[^.:]{0,60}?)\s*(?:[ao]s?\s+)?(.{12,600}?)(?:\.\s|\.$|;|,\s*conforme|,\s*nos termos|,\s*de acordo com|,\s*nas condi[cç][oõ]es|$)")
+_ABRE_O_OBJETO = re.compile(r"(?i)(?:registro\s+de\s+pre[cç]os?|contrata[cç][aã]o|aquisi[cç][aã]o|presta[cç][aã]o|fornecimento|loca[cç][aã]o|credenciamento)\b(?=.{25})")
 _DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,4}){3,8}(?:[.\s-]+\d{4,10}){0,3}\b")
 _TITULO = re.compile(r"^[^.;:]{3,90}:?$")
 _MARCA = re.compile(r"^\s*(?:(\d{1,2}(?:\.\d{1,3})*)\s*\.?\s+(?=\S)|([a-z])\s*[).]\s+|([IVXL]{1,6})\s*[-–.)]\s+|([-•●▪])\s*)")
@@ -190,6 +191,9 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
         if p.chave == "objeto" and (m := _OBJETO.search(p.texto)) and (not da_compra or _palavras(m.group(1)).intersection(da_compra)):       # a frase que não fala da compra não é o objeto dela
             l.valores["objeto"] = (re.sub(r"\s+", " ", m.group(1)).strip(" ."), p.n)
             break
+    if "objeto" not in l.valores and (p := next((p for p in ps[:12] if p.chave == "objeto" and _ABRE_O_OBJETO.match(p.texto)), None)):
+        frase = re.split(r"(?<=[a-zà-ÿ)”\"])\s*[.;](?=\s+[A-ZÀ-Ý]|\s*$)", p.texto)[0]           # o termo da prefeitura escreve o objeto direto: "Registro de Preços para futura e eventual aquisição de ..."
+        l.valores["objeto"] = (re.sub(r"\s+", " ", frase).strip(" .;"), p.n)
     for p in ps:
         if "dotac" in simples(p.texto) and (m := _DOTACAO.search(p.texto)):
             l.valores["dotacao"] = (m.group(0), p.n)

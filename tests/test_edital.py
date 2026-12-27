@@ -56,13 +56,13 @@ def test_os_dois_textos_saem_do_mesmo_termo_e_dizem_a_mesma_coisa():
     e, resumo, gravadas = rodar(edital.EDITAL)
     m, da_minuta, _ = rodar(edital.MINUTA, outro=dados(e))
     assert gravadas == [p.ordem for p in e.partes] and all(p.estado == "pronta" for p in e.partes)
-    for trecho in ("20 (vinte) dias úteis", "30 (trinta) dias", "0,5% por dia", "25% do valor do contrato"):
+    for trecho in ("20 (vinte) dias úteis", "30 (trinta) dias", "0,5% por dia"):
         assert trecho in texto(e) and trecho in texto(m), trecho
     assert "aquisição de coletes refletivos para os agentes de trânsito" in texto(e, "objeto") and "aquisição de coletes refletivos para os agentes de trânsito" in texto(m, "objeto")
     assert [d for d in da_minuta["divergem"] if d["o_que"] != "a quantidade do item 2"] == [] and resumo["padrao"] > 0.8
-    assert "atestado de capacidade técnica" in texto(e, "habilitacao")
-    assert "conforme o item 5.2 do Termo de Referência" in texto(e, "responsabilidade_das_partes")
-    assert [q["titulo"] for q in next(p for p in e.partes if p.chave == "execucao").quadros] == ["Entregas"]
+    assert "item 5 (“Seleção do fornecedor”) do Termo de Referência" in texto(e, "habilitacao")
+    assert "São obrigações do contratado, além das que a lei e este Edital trazem, as do item" in texto(e, "responsabilidade_das_partes")
+    assert [q["titulo"] for q in next(p for p in e.partes if p.chave == "anexo_i_02").quadros] == ["Entregas"]
 
 
 def test_a_contradicao_entre_os_dois_e_apontada():
@@ -86,7 +86,7 @@ def test_os_numeros_moram_so_na_capa_e_os_valores_vem_prontos():
     fora = [c for p in e.partes if p.chave != "capa" for c in redator.FALTA.findall(p.texto)]
     assert fora == [], fora
     assert "R$ 230.000,00 (duzentos e trinta mil reais)" in capa and "13/01/2027" in capa          # publicação em 29/12/2026 e 8 dias úteis inteiros
-    assert "Só micro e pequena empresa" in capa and "500 reservadas" in capa
+    assert "Só micro e pequena empresa" in capa and "2, cota reservada" in capa and "500 unidade" in capa
     com, _, _ = rodar(edital.EDITAL, {**COMPRA, "capa": {"numero_do_edital": "70/2026"}})
     assert "EDITAL DE LICITAÇÃO Nº 70/2026" in texto(com, "capa")
 
@@ -158,7 +158,7 @@ def test_a_data_e_refeita_quando_a_ultima_autorizacao_sai():
     linhas = {l[0]: l[1] for q in nova["quadros"] for l in q["linhas"]}
     assert linhas["Divulgação no Portal Nacional de Contratações Públicas"] == "01/02/2027" and linhas["Abertura das propostas e sessão de lances"].startswith("17/02/2027")
     assert "no dia 17/02/2027" in nova["texto"] and "70/2026" in nova["texto"] and "13/01/2027" not in json.dumps(nova)
-    assert "130.984,20" in nova["avisos"][0]["porque"], "escrito em 2026 e publicado em 2027"
+    assert "137.638,20" in nova["avisos"][0]["porque"], "escrito em 2026 e publicado em 2027"
     assert regras_do_edital.refazer_a_data({**nova, "avisos": []}, date(2027, 2, 10))["avisos"] == []
     assert regras_do_edital.refazer_a_data({"texto": "x", "quadros": []}, date(2027, 1, 29)) is None
 

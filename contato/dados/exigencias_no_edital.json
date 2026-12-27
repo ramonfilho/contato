@@ -671,7 +671,7 @@
  "decreto-973-2023-art-30-par1-edital": {
   "palavras": [
    {
-    "t": "apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito",
+    "t": "nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise",
     "se": "!obra"
    }
   ],
@@ -982,7 +982,7 @@
  "lei-14133-2021-art-17-par3-edital": {
   "palavras": [
    {
-    "t": "apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito",
+    "t": "nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise",
     "se": "!obra"
    }
   ],
@@ -993,6 +993,9 @@
  },
  "lei-14133-2021-art-18-vi-edital": {
   "palavras": [
+   {
+    "t": "A minuta do contrato não se aplica, porque a nota de empenho substitui o contrato",
+    "se": ""},
    {
     "t": "ANEXO V – MINUTA DO CONTRATO;",
     "se": ""
@@ -1445,7 +1448,7 @@
  "lei-14133-2021-art-41-ii-edital": {
   "palavras": [
    {
-    "t": "apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito",
+    "t": "nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise",
     "se": "!obra"
    }
   ],

@@ -21,7 +21,9 @@ DE_CONTAGEM = {(8, 30)}                                   # aniversário da cida
 SEM_EXPEDIENTE = {(12, 8), (12, 24), (12, 31)}           # sem expediente ou a confirmar com a prefeitura: não conta como dia útil, para o prazo nunca ficar curto
 LIMITE_ATE_2026 = 80_000.0
 # O art. 48, I, da LC 123/2006 passou a usar, de 01/01/2027 em diante, o valor do art. 75, I, da Lei 14.133/2021, que um decreto federal atualiza todo fim de ano.
-DO_ART_75_I = {2026: (130_984.20, "Decreto 12.807/2025")}
+# Conferido no site do Planalto em 27/12/2026: art. 8º (a nova letra do art. 48, I) e art. 10, II (vale de 01/01/2027 em diante) da Lei Complementar 238/2026.
+DO_ART_75_I = {2026: (130_984.20, "Decreto nº 12.807/2025")}          # o ato de 2027 sai entre 29 e 31/12/2026: a linha dele entra aqui, com o valor e o número do ato
+CORRECAO = {2027: 0.0508}          # o IPCA-15 de 2026 (IBGE, 23/12/2026), o índice do art. 182. Vale só enquanto o ato do ano não está na linha de cima
 COTA = 0.25
 TETO_DO_INTERVALO = 500.0          # o maior degrau dos 245 editais publicados de Contagem que dizem o valor (medido em 27/12/2026). Degrau alto encerra a disputa cedo
 IPCA = "Índice Nacional de Preços ao Consumidor Amplo (IPCA)"
@@ -143,13 +145,24 @@ def reais_por_extenso(v: float) -> str:
     return f"{reais(v)} ({' e '.join(partes) or 'zero real'})"
 
 
+def valor_do_art_75_i(ano: int) -> tuple[float, str, bool]:
+    """(o valor do art. 75, I, naquele ano, o ato que o fixou, se o ato já saiu). Sem o ato, o valor é o último corrigido pelo índice da lei."""
+    ultimo = max(a for a in DO_ART_75_I if a <= max(ano, min(DO_ART_75_I)))
+    valor, ato = DO_ART_75_I[ultimo]
+    if ultimo >= ano:
+        return valor, ato, True
+    for a in range(ultimo + 1, ano + 1):
+        valor *= 1 + CORRECAO.get(a, 0.0)
+    return round(valor, 2), "", False
+
+
 def limite_da_micro_empresa(publicacao: date) -> tuple[float, str, bool]:
     """(o valor do item até o qual só micro e pequena empresa participa, de onde ele sai, se é o do ano da publicação)."""
     if publicacao < date(2027, 1, 1):
         return LIMITE_ATE_2026, "art. 48, inciso I, da Lei Complementar nº 123/2006", True
-    ano = max(a for a in DO_ART_75_I if a <= publicacao.year)
-    valor, decreto = DO_ART_75_I[ano]
-    return valor, f"art. 48, inciso I, da Lei Complementar nº 123/2006, com a redação da Lei Complementar nº 238/2026, e art. 75, inciso I, da Lei nº 14.133/2021, atualizado pelo {decreto}", ano == publicacao.year
+    valor, ato, saiu = valor_do_art_75_i(publicacao.year)
+    return valor, ("art. 48, inciso I, da Lei Complementar nº 123/2006, com a redação da Lei Complementar nº 238/2026, e do art. 75, inciso I, da Lei nº 14.133/2021, "
+                   + (f"atualizado pelo {ato}" if saiu else f"atualizado para {publicacao.year} na forma do art. 182 da mesma lei")), saiu
 
 
 @dataclass(frozen=True)
@@ -194,7 +207,7 @@ def _lista(numeros: Sequence[str]) -> str:
 
 
 def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date, parte: float = COTA) -> list[tuple[str, str]]:
-    limite, fonte, _ = limite_da_micro_empresa(publicacao)
+    limite, fonte, saiu = limite_da_micro_empresa(publicacao)
     por: dict[str, list[str]] = {}
     for r in regras:
         por.setdefault(r.regime, []).append(r.numero)
@@ -204,9 +217,9 @@ def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date, par
     quem = "microempresas (ME), empresas de pequeno porte (EPP) e microempreendedores individuais (MEI)"
     sai = []
     if "exclusivo" in por:
-        sai.append(("2", f"{itens('exclusivo')}, de valor até {reais(limite)}, somente poderão participar {quem} do ramo pertinente ao objeto que atenderem a todas as exigências deste Edital e de seus Anexos, nos termos do {fonte}."))
+        sai.append(("2", f"{itens('exclusivo')}, de valor até {reais(limite) if saiu else 'o limite da lei'}, somente poderão participar {quem} do ramo pertinente ao objeto que atenderem a todas as exigências deste Edital e de seus Anexos, nos termos do {fonte}."))
     if "cota" in por:
-        sai.append(("2", f"{itens('cota')}, fica reservada a {quem} a cota de {_por_cento(parte)} da quantidade, nos termos do art. 48, inciso III, da Lei Complementar nº 123/2006, conforme a tabela da capa deste Edital. A parte restante é de ampla participação."))
+        sai.append(("2", f"{itens('cota')}, fica reservada a {quem} a cota de {_por_cento(parte)} da quantidade, nos termos do art. 48, inciso III, da Lei Complementar nº 123/2006, em linha própria da tabela da capa deste Edital, com julgamento próprio. A cota principal é de ampla participação."))
     if "ampla" in por:
         sai.append(("2", f"{itens('ampla')}, a participação é ampla, para as empresas do ramo pertinente ao objeto que atenderem a todas as exigências, inclusive quanto à documentação, constantes deste Edital e de seus Anexos."))
     if "sem_valor" in por:
