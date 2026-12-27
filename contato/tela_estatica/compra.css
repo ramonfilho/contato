@@ -178,6 +178,9 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
 .filtros.completar td{padding:3px 8px 3px 0}
 .filtros.completar :is(td input,select){width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--border-color,#888);border-radius:8px;font:inherit;background:#fff}
+/* no Safari, a data ficava colada no alto do campo, e o campo de escolher saía com metade da altura dos outros */
+.filtros.completar input[type=date]{display:flex;align-items:center}
+.filtros.completar .br-select-nativo select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
 .o-que-completa{margin:0;padding:0 0 4px;overflow-wrap:anywhere}
 .o-que-completa dt{font-weight:600;margin-top:10px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
 .o-que-completa dd{margin:2px 0 0}

@@ -145,3 +145,12 @@ def test_quem_confirma_segue_em_8_segundos_mesmo_quando_o_modelo_nao_responde(na
     assert "confirmar" not in solto["pedidos"] and "A página segue sozinha" in p.inner_text("[data-estado]")
     p.locator("h1", has_text="Seguiu").wait_for(timeout=9000)
     assert solto["pedidos"].count("confirmar") == 1
+
+
+def test_escrever_em_outra_ja_marca_a_opcao_e_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811
+    p, _ = _abre(navegador, 1280, _completo(True, QUAIS[next(iter(QUAIS))]), "")
+    for nome in ("plano", "dotacao"):
+        p.fill(f"#{nome}_outra", "5555")
+        assert p.locator(f"input[name={nome}][value=outra]").is_checked()                # sem isto o número escrito se perdia, e valia a sugestão
+    assert all(p.locator(f"#{campo}").bounding_box()["height"] >= 40 for campo in ("data", "prioridade", "vinculo", "cada_dias"))      # no Safari do Mac o de escolher tinha 25 pontos
+    assert p.evaluate("() => { const e = getComputedStyle(document.querySelector('#data')); return [e.display, e.alignItems]; }") == ["flex", "center"]      # e a data ficava no alto do campo

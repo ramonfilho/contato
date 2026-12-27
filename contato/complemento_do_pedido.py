@@ -14,6 +14,8 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -205,7 +207,7 @@ def data_da_compra(linha: dict[str, Any], hoje: date) -> tuple[str, str]:
     depois, dita = (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).isoformat(), str(linha.get("data") or "")[:10]
     if dita >= hoje.isoformat():
         return dita, f"A data é a que o plano anual traz na linha {linha['numero']}."
-    return depois, ("A data que o plano traz já passou, e por isso a" if dita else "A") + f" sugestão é de {DIAS_ATE_A_COMPRA} dias a partir de hoje."
+    return depois, ("A data que o plano traz já passou, e por isso a" if dita else "A") + f" data sugerida é daqui a {DIAS_ATE_A_COMPRA} dias."
 
 
 def sugerir_motivo(itens: list[dict[str, Any]], linha: dict[str, Any], hoje: date) -> tuple[dict[str, Any], list[Any], str]:
@@ -406,11 +408,24 @@ def _do_ano(con: db.Conexao, tabela: str, ano: int) -> int | None:
     return ano if ano in anos else max(anos, default=None)
 
 
+@contextmanager
+def _como_carga(con: db.Conexao) -> Iterator[None]:
+    """A leitura em que o usuário do ar enxerga o cadastro da prefeitura inteiro. A regra de acesso por linha esconde a prefeitura e as secretarias de quem não diz quem é, e o que se diz
+    só vale até o fim da transação. Sem ela, a página não abria no ar, e as linhas do plano vinham sem secretaria."""
+    con.execute("BEGIN READ ONLY")
+    try:
+        con.execute("SELECT set_config('app.papel', 'carga', true)")
+        yield
+    finally:
+        con.execute("COMMIT")
+
+
 def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
-    return [dict(l) for l in con.execute(
-        "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
-        "se.slug AS secretaria_slug, p.valor_total AS valor, p.data_desejada AS data FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
-        "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
+    with _como_carga(con):
+        return [dict(l) for l in con.execute(
+            "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
+            "se.slug AS secretaria_slug, p.valor_total AS valor, p.data_desejada AS data FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
+            "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
 
 
 def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
@@ -425,11 +440,12 @@ def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
 
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(as da secretaria, todas), com o que cada uma diz da entrega e da dotação. A secretaria sai do nome da unidade que comprou e, sem ele, da dotação escrita no edital."""
-    cadastro = secretaria_do_plano.cadastro_da_prefeitura(con, prefeitura)
-    slugs = {l["id"]: l["slug"] for l in con.execute("SELECT id, slug FROM secretaria").fetchall()}
-    todas = [dict(l) for l in con.execute(
-        "SELECT c.chave_origem AS chave, c.objeto, c.publicada_em, c.unidade, p.enderecos, p.prazo, p.forma, p.dotacoes FROM passado_da_compra p "
-        "JOIN compra_publicada_do_orgao c ON c.chave_origem = p.chave_compra").fetchall()]
+    with _como_carga(con):
+        cadastro = secretaria_do_plano.cadastro_da_prefeitura(con, prefeitura)
+        slugs = {l["id"]: l["slug"] for l in con.execute("SELECT id, slug FROM secretaria").fetchall()}
+        todas = [dict(l) for l in con.execute(
+            "SELECT c.chave_origem AS chave, c.objeto, c.publicada_em, c.unidade, p.enderecos, p.prazo, p.forma, p.dotacoes FROM passado_da_compra p "
+            "JOIN compra_publicada_do_orgao c ON c.chave_origem = p.chave_compra").fetchall()]
     da_unidade: dict[str | None, str | None] = {}
     for a in todas:
         if a["unidade"] not in da_unidade:

@@ -7,8 +7,9 @@
 
   // ---- as perguntas que mexem no preço chegam de 12 a 18 segundos depois de o pedido abrir. A página pergunta a cada 3, por até 1 minuto, e depois para. Ninguém espera por elas
   var procuraMedidas = function (f, chegaram) {
-    var ate = Date.now() + 60000, vai = function () {
-      var pede = new URLSearchParams(), corta = new AbortController(); pede.set('acao', 'medidas');
+    var ate = Date.now() + 60000, daVez = null, vai = function () {
+      if (Date.now() >= ate) { return; }
+      var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', 'medidas');
       ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
       var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, 3000); } else { chegaram(''); } };
       setTimeout(function () { corta.abort(); }, 10000);
@@ -17,6 +18,9 @@
         return (r.ok ? r.text() : Promise.resolve('')).then(chegaram);
       }).catch(deNovo);
     };
+    // quem envia ou sai da página encerra a procura. Cortada pela troca de página, ela virava erro no Safari
+    var para = function () { ate = 0; if (daVez) { daVez.abort(); } };
+    f.addEventListener('submit', para); window.addEventListener('pagehide', para);
     setTimeout(vai, 1000);
   };
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
@@ -44,6 +48,11 @@
       });
     };
     completar.addEventListener('input', somar); somar();
+    // quem escreve o número da outra linha, ou o código da outra dotação, já escolheu a opção "outra". Sem isto, o que ela escreveu se perdia calado, e valia a sugestão
+    completar.addEventListener('input', function (e) {
+      var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
+      if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', completar).checked = true; }
+    });
     todos('[data-enderecos]', completar).forEach(function (b) { b.hidden = false; });      // sem JavaScript os botões não fazem nada, e ficam escondidos
     completar.addEventListener('click', function (e) {
       var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;

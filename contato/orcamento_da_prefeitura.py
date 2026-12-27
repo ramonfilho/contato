@@ -84,16 +84,18 @@ def codigo(dotacao: dict[str, Any]) -> str:
 
 
 def carregar(con: db.Conexao, arquivo: Path = ARQUIVO) -> dict[str, int]:
-    """Põe na tabela as dotações do arquivo, por ano. O ano que já está inteiro no banco não é gravado de novo, e o que mudou troca de uma vez."""
-    novas = 0
+    """Põe na tabela as dotações do arquivo, por ano. O ano que já está inteiro no banco não é gravado de novo, e o que mudou troca de uma vez.
+    O usuário do ar lê, insere e atualiza, e não apaga nada. Por isso a troca é linha por linha, e o arquivo menor do que o banco é recusado, porque a linha que saiu ficaria valendo."""
+    novas, troca = 0, ", ".join(f"{c} = EXCLUDED.{c}" for c in CAMPOS)
     for ano, linhas in json.loads(arquivo.read_text(encoding="utf-8"))["anos"].items():
         with db.escrever(con):
             ja = con.execute("SELECT count(*) AS n, COALESCE(sum(valor), 0) AS total FROM dotacao_do_orcamento WHERE ano = %s", (int(ano),)).fetchone()
             if (ja["n"], int(ja["total"])) == (len(linhas), sum(l[-1] for l in linhas)):
                 continue
-            con.execute("DELETE FROM dotacao_do_orcamento WHERE ano = %s", (int(ano),))
+            if ja["n"] > len(linhas):
+                raise OrcamentoInvalido(f"o banco tem {ja['n']} dotacoes de {ano}, e o arquivo tem {len(linhas)}: quem tira linha e o dono do banco, numa migracao")
             for ordem, linha in enumerate(linhas, 1):
-                con.execute(f"INSERT INTO dotacao_do_orcamento (ano, ordem, {', '.join(CAMPOS)}) VALUES (%s, %s, {', '.join(['%s'] * len(CAMPOS))})", (int(ano), ordem, *linha))
+                con.execute(f"INSERT INTO dotacao_do_orcamento (ano, ordem, {', '.join(CAMPOS)}) VALUES (%s, %s, {', '.join(['%s'] * len(CAMPOS))}) ON CONFLICT (ano, ordem) DO UPDATE SET {troca}", (int(ano), ordem, *linha))
             novas += len(linhas)
     return {"gravadas": novas}
 

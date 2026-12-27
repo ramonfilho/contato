@@ -133,6 +133,8 @@ class Prova:
         pg.fill("#senha", SENHA)
         pg.click("form button[type=submit]")
         pg.wait_for_url(lambda u: "/entrar" not in u)
+        pg.wait_for_load_state()
+        pg.wait_for_timeout(700)       # a troca de página acaba antes de ir adiante. Cortada no meio, no Safari do Linux, a tela de entrar ficava pintada por cima da foto seguinte
 
     def passo(self, pg, passo: str) -> None:
         if passo.startswith("no celular "):
