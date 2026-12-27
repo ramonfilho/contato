@@ -8,7 +8,7 @@ O que acontece:
 2- cada parte trocada é uma linha nova em parte_do_documento, e a coluna `trocas` da ficha guarda a linha de antes e a de depois, e as frases que ficaram (`certas`). Desfazer põe a parte
    de antes de volta, só onde ninguém mexeu depois, e o aviso volta junto;
 3- o Anexo I do edital é o termo aprovado, letra por letra. Ninguém corrige o anexo. Quando um dado muda depois da aprovação, `o_termo_diz_outra_coisa` diz qual, e o edital não segue
-   assim. Quem está com a vez devolve o termo com um clique (contato/documentos_do_processo.py), e ele volta à secretaria já com o valor novo no lugar;
+   assim. Quem está com a vez lê as frases dele e resolve com um clique: devolve o termo à secretaria, que escolhe o que muda, ou diz que está certo assim (fica gravado o nome);
 4- o termo aprovado de novo vai para o Anexo I na mesma gravação, e a compra volta para o edital quando a requisição não fala do que mudou.
 Saída: as partes gravadas e as trocas feitas. Quem usa: contato/documentos_do_processo.py e contato/compra_em_andamento.py.
 Como se prova: tests/test_troca_do_dado.py e tests/test_percurso_dos_quatro_documentos.py.
@@ -133,7 +133,7 @@ def feitas(compra: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, A
         dados = [{**{k: t[k] for k in ("chave", "nome", "antes", "agora")}, "partes": ns, "certas": cs} for t in l["trocas"] if not l["desfeito"] and l["gravada_em"] >= envio and t.get("documento_id") == documento["id"]
                  and any([ns := [x["ordem"] for x in t["partes"] if x["para"] in atuais], cs := sorted({x["ordem"] for x in t.get("certas", ())})])]
         if dados:
-            saem.append(dict(troca=l["id"], quando=l["gravada_em"], usuario_id=l["usuario_id"], dados=dados))          # sem aspas: o teste do leitor lê o nome entre aspas como a pasta de dados
+            saem.append(dict(troca=l["id"], quando=l["gravada_em"], usuario_id=l["usuario_id"], dados=dados))          # noqa: C408  # sem aspas: o teste do leitor lê o nome entre aspas como a pasta de dados
     return saem
 
 
@@ -162,12 +162,18 @@ def mudou_depois_da_aprovacao(compra: Mapping[str, Any], mudancas: Sequence[Mapp
     return [m for m in mudancas if aprovado and m["quando"] >= aprovado]
 
 
-def o_termo_diz_outra_coisa(v: db.Conexao, compra: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """O dado que mudou depois da aprovação do termo e que ele ainda diz do jeito antigo, no formato de ficha_guardada.diferencas. Vazio enquanto o termo não está aprovado."""
-    termo, depois = compra["documentos"].get(TERMO), mudou_depois_da_aprovacao(compra, mudancas)
-    if not termo or not depois or etapas_da_compra.estado_do_documento(compra, TERMO) != "aprovado":
+def no_termo_aprovado(v: db.Conexao, compra: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], linhas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """As frases do termo aprovado que ainda dizem o valor de antes de um dado que mudou depois da aprovação. Só as que falam dele com certeza e que ninguém disse que estão certas,
+    porque elas seguram o edital. Vazio enquanto o termo não está aprovado."""
+    depois = mudou_depois_da_aprovacao(compra, mudancas)
+    if not compra["documentos"].get(TERMO) or not depois or etapas_da_compra.estado_do_documento(compra, TERMO) != "aprovado":
         return []
-    return ficha_guardada.diferencas(partes_de_agora(v, termo["id"]), ficha, depois, certas(cliques(v, compra["processo"]["id"]), termo["id"]))
+    return [x for x in para_escolher(v, compra, [TERMO], ficha, depois, linhas) if x["certo"] or x["lugar"] is None]
+
+
+def o_termo_diz_outra_coisa(v: db.Conexao, compra: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """O que segura o edital, uma vez por dado, no formato de ficha_guardada.por_dado."""
+    return ficha_guardada.por_dado(no_termo_aprovado(v, compra, ficha, mudancas, cliques(v, compra["processo"]["id"])))
 
 
 def motivo_de_devolver(diferente: Sequence[Mapping[str, Any]]) -> str:
@@ -189,7 +195,7 @@ def o_que_impede_o_edital(a: db.Conexao, compra: Mapping[str, Any]) -> str | Non
     """Por que o edital ainda não segue: um dado mudou depois da aprovação do termo, ou o Anexo I não é o termo aprovado."""
     ficha, mudancas = ler_ficha(a, compra["processo"]["id"])
     if diferente := o_termo_diz_outra_coisa(a, compra, ficha, mudancas):
-        return f"o termo aprovado ainda diz de outro jeito: {', '.join(d['nome'].lower() for d in diferente)}. Devolva o termo, ou volte o dado no edital"
+        return f"o termo aprovado ainda diz de outro jeito: {', '.join(d['nome'].lower() for d in diferente)}. Devolva o termo, ou diga na página do edital que está certo assim"
     return "o Anexo I não é o termo aprovado. Escreva o edital de novo" if _anexo_velho(a, compra) else None
 
 

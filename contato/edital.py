@@ -179,7 +179,7 @@ class RedacaoDoEdital:
         return regras.pelo_termo(conta, self._diz("participacao"), float(self._diz("participacao", "parte"))) if self._diz("participacao") else conta
 
     def _le_a_ficha(self) -> None:
-        self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada)
+        self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada, self.mudancas)
         self.limite_antigo = self._usa_o_limite_antigo(regras.participacao(self.itens, self.natureza, self.calendario.publicacao))
         if self.limite_antigo:
             self.ficha["regras"]["participacao"] |= {"valor": "exclusivo", "origem": "Lei Complementar nº 238/2026"}          # os dois textos e a conferência leem a mesma resposta

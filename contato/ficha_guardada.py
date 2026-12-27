@@ -24,8 +24,8 @@ from typing import Any
 
 from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
 from contato.etapas_da_compra import NOMES_DOS_DADOS as NOMES
-from contato.redator_palavras import _COM_UNIDADE, FALTA, simples
 from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
+from contato.redator_palavras import _COM_UNIDADE, FALTA, simples
 from contato.redator_trechos import raizes
 
 REQUISITO = "requisito:"          # a medida de um requisito tem o nome que o estudo deu a ela
@@ -52,7 +52,7 @@ _REPETE_ANTES, _REPETE_DEPOIS = re.compile(r"\b(?:a cada|de \d+ em|cada|interval
 _ENTRA = {"curto": re.compile(r"(?:\bprazos?\b[^.;:]{0,70}\b(?:de|ate|em|e|sao|sera|maximo)|\bem|\bate|\bdentro de|\bem no maximo)[\s,:]*$"),
           "longo": re.compile(r"(?:\b(?:de|por|ate|minim[oa]|e|sera)|\bprazo|\bvigencia|\bgarantia)[\s,:]*$")}
 _DESDE = re.compile(r"\b(?:contad[oa]s?|a contar|a partir|apos|depois|antes|condicionad[oa]s?|mediante)\b(?:(?!\bpara\b)[^,.;:])*")
-_JA_DISSE = re.compile(r"\b(?:sera|serao|sai|saem|ocorre|ocorrera|ocorrerao|(?:deve|devem|devera|deverao) (?:ser|ocorrer)|(?:e|sao) (?:de|feit\w+|efetuad\w+|pag\w+|entreg\w+))\b[^;:]{0,45}$")
+_JA_DISSE = re.compile(r"\b(?:sera|serao|sai|saem|ocorre|ocorrera|ocorrerao|(?:deve|devem|devera|deverao) (?:ser|ocorrer)|(?:e|sao) (?:de|feit\w+|efetuad\w+|pag\w+|entreg\w+))\b[^;:]{0,45}$|\bterao? (?:o prazo de |prazo de )?vigencia (?:de|por)\s*$")
 _DE_OUTRA_COISA = re.compile(r"\b(?:lei|leis|decretos?|arts?|artigos?|portarias?|norma|resoluc\w+|apresent\w+|document\w+|extraordinari\w+|urgen\w+|emergen\w+|consert\w+|repar\w+|manuten\w+|period\w+|"
                              r"visitas?|vistorias?|trein\w+|chamad\w+|atend\w+|suporte|assistencia|corretiv\w+|preventiv\w+|clinic\w+|pacientes?|tratamento|guarda|inici\w+|instala\w+|cada|demais|"
                              r"minuta|cronograma|etapas?|fases?|parcelas?|parcial|experiencia|consecutiv\w+|superior\w*|inferior\w*|mais de|alem d\w+|exceto|salvo|podendo|podera\w*|"
@@ -144,6 +144,17 @@ def _dono(d: Dito, valores: Mapping[str, Sequence[tuple[str, str]]]) -> str | No
         if any(_igual(d.norma, v) for v in valores.get(k, ())):
             return k
     return None
+
+
+def _de_outra_vigencia(frase: str, titulo: str, d: Dito) -> bool:
+    """A ata de registro de preços e o credenciamento têm vigência própria. Quem corrige a deles não corrigiu a do contrato, mesmo quando o número de antes era o mesmo."""
+    chao = _chao(frase)
+    for t in (re.split(r"[.;]\s", chao[:d.inicio])[-1] + " " + re.split(r"[.;]", chao[d.fim:], maxsplit=1)[0], _chao(titulo)):
+        if re.search(r"\bcontrat(?:os?|ua\w+)\b", t):
+            return False
+        if re.search(r"\b(?:atas?|registro de precos|credenciamento)\b", t):
+            return True
+    return False
 
 
 # --- os dados da ficha, um por um ---------------------------------------------------------------------------------------------------------------------
@@ -272,12 +283,13 @@ def _medida(ficha: dict[str, Any], velha: str, nova: str, origem: str, usados: s
         do_prazo = next((x for x in reversed(a[:i1]) if x[:1].isdigit()), "") if _chao(a[i1]) in ("corridos", "uteis", "dias", "dia", "horas", "meses", "mes", "anos") else ""
         # o número só vale com a palavra que vem depois dele: 10 kg não é 10 dias
         procura = re.compile(r"(?<![\w,.])" + r"\s*".join(re.escape(x) for x in a[i1:i2]) + (r"(?=\s*(?:\([^)]*\)\s*)?" + re.escape(segue[0]) + ")" if segue and saiu[-1:].isdigit() else r"(?![\w])"), re.IGNORECASE)
-        da_frase = raizes(" ".join([velha, nova]))
+        da_frase = raizes(f"{velha} {nova}")
         com = sorted(((len(da_frase & raizes(f"{r['exigencia']} {r['medida']}")), -n, r) for n, r in enumerate(requisitos)
                       if procura.search(r["medida"]) and (not do_prazo or do_prazo in re.findall(r"\d[\d.,]*", r["medida"]))), key=lambda x: x[:2], reverse=True)
         if com and com[0][0] >= 1:
             r = com[0][2]
-            r["medida"], r["origem"] = procura.sub(lambda _: re.sub(r"\s+([,.;%)])", r"\1", entrou), r["medida"], count=1), origem
+            limpo = re.sub(r"\s+([,.;%)])", r"\1", entrou)
+            r["medida"], r["origem"] = procura.sub(lambda _, novo=limpo: novo, r["medida"], count=1), origem
             mudou.add(REQUISITO + r["exigencia"])
     return mudou
 
@@ -325,6 +337,8 @@ def correcao(ficha: Mapping[str, Any], parte: Mapping[str, Any], depois: str, on
         usados: set[str] = set()
         for era, d in _trocas(velha, f, titulo):
             chave = _dono(era, tem)
+            if chave == "vigencia" and _de_outra_vigencia(velha, titulo, era):
+                continue
             if chave and (not _igual(era.norma, d.norma) or (_marco(velha, era)[1] and _marco(f, d)[1] and simples(_marco(velha, era)[1]) != simples(_marco(f, d)[1])
                                                             and _CONTA_DE.search(" " + (regras.get(chave) or {}).get("texto", "").partition(era.bruto)[2]))):
                 gravar(chave, d, f, era.norma)
@@ -343,7 +357,7 @@ def correcao(ficha: Mapping[str, Any], parte: Mapping[str, Any], depois: str, on
         for d in ditos(f, titulo):
             chave = next(iter(d.chaves), None)
             claro = re.search(PRAZOS[chave], s) if chave in PRAZOS else _PRAZO_CLARO.search(s) if chave == "prazo" else None
-            outra = chave == "garantia" and re.search(r"garantia (?:da|de) (?:proposta|execucao|contratacao)|contratual", s)
+            outra = chave == "garantia" and re.search(r"garantia (?:da|de) (?:proposta|execucao|contratacao)|contratual", s) or chave == "vigencia" and _de_outra_vigencia(f, titulo, d)
             if claro and not outra and not any(_igual(d.norma, v) for v in _normas(valores(nova).get(chave, ""))):
                 gravar(chave, d, f, None)
     pedia, pede = _pede_amostra(antes), _pede_amostra(depois)
@@ -563,15 +577,20 @@ def nos_lugares(p: Mapping[str, Any], itens: Sequence[Mapping[str, Any]]) -> dic
     return _com(p, [Lugar(x["chave"], x["frase"], x["lugar"][1], x["lugar"][2], x["novo"], x["certo"], quadro=x["lugar"][0] and tuple(x["lugar"][0])) for x in itens])
 
 
-def diferencas(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]], certas: Collection[tuple[str, int, str]] = ()) -> list[dict[str, Any]]:
-    """O que este documento ainda diz do jeito antigo, sem as frases que podem ser de outro assunto: [{chave, nome, aqui, agora, partes}], uma vez por dado, com o número de cada parte."""
+def por_dado(itens: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """As frases de `a_trocar` juntas por dado, sem as que podem ser de outro assunto: [{chave, nome, aqui, agora, partes}], com o número de cada parte."""
     saem: dict[str, dict[str, Any]] = {}
-    for x in a_trocar(partes, ficha, mudancas, certas):
+    for x in itens:
         if x["certo"] or x["lugar"] is None:
             d = saem.setdefault(x["chave"], {"chave": x["chave"], "nome": x["nome"], "aqui": x["valor"], "agora": x["agora"], "partes": []})
             if x["ordem"] not in d["partes"]:
                 d["partes"].append(x["ordem"])
     return list(saem.values())
+
+
+def diferencas(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]], certas: Collection[tuple[str, int, str]] = ()) -> list[dict[str, Any]]:
+    """O que este documento ainda diz do jeito antigo, uma vez por dado."""
+    return por_dado(a_trocar(partes, ficha, mudancas, certas))
 
 
 def na_compra(compra: Mapping[str, Any], ficha: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -603,24 +622,31 @@ def _o_termo_diz(leitura: Any, chave: str, norma: tuple[str, str]) -> bool:
     return any(d.chaves[:1] == (chave,) and _igual(d.norma, norma) for p in leitura.paragrafos for f in frases(p.texto) for d in ditos(f, p.titulo))
 
 
-def no_edital(leitura: Any, compra: Mapping[str, Any], guardada: Mapping[str, Any] | None) -> dict[str, Any]:
-    """A ficha que o edital e a minuta usam. O termo aprovado chega já com os valores de agora (levar), e a ficha guardada completa o que a leitura dele não achou e manda no que não é um
-    valor dentro de uma frase: a amostra e a cota."""
+def _ficou_para_tras(dito: str, eram: Sequence[str]) -> bool:
+    """O termo ainda diz um valor que alguém já corrigiu."""
+    return any(_igual(n, velha) for n in _normas(dito) for v in eram for velha in _normas(v))
+
+
+def no_edital(leitura: Any, compra: Mapping[str, Any], guardada: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """A ficha que o edital e a minuta usam. O texto do termo aprovado não muda sozinho, e por isso o dado que alguém corrigiu vem da ficha guardada quando o termo ainda diz o valor de
+    antes. Ela também completa o que a leitura do termo não achou, e manda no que não é um valor dentro de uma frase: a amostra e a cota."""
     ficha = ficha_do_termo.do_termo(leitura, compra) if leitura.fatos else {"regras": {}, "decide": {}}
     if not guardada:
         return ficha
-    regras, tem = guardada.get("regras") or {}, valores(guardada)
+    regras, tem, eram = guardada.get("regras") or {}, valores(guardada), velhos(mudancas, guardada)
     if "amostra" in tem and leitura.fatos.get("amostra") != (tem["amostra"] == "exigida"):
         leitura.fatos["amostra"] = tem["amostra"] == "exigida"
         ficha = ficha_do_termo.do_termo(leitura, compra)
     for k, nome_na_leitura in (("vigencia", "vigencia"), ("prazo", "prazo_de_entrega")):
         v = next(iter(ditos(tem[k])), None) if k in tem else None
-        if v and (nome_na_leitura not in leitura.valores or _o_termo_diz(leitura, k, v.norma)):          # o que o banco guarda vale mais que a leitura, quando o termo diz o mesmo
+        # o que o banco guarda vale mais que a leitura quando o termo diz o mesmo, ou quando ainda diz o valor que alguém já corrigiu
+        if v and (nome_na_leitura not in leitura.valores or _o_termo_diz(leitura, k, v.norma) or _ficou_para_tras(leitura.valores[nome_na_leitura][0], eram.get(k, ()))):
             leitura.valores[nome_na_leitura] = (v.bruto, 0)
             ficha["regras"][k] = {"texto": v.bruto, "origem": regras[k]["origem"], "valor": v.bruto}
     paga = next(iter(ditos(tem.get("pagamento", ""))), None)
     lido = paga and next(iter(ditos(ficha["regras"].get("pagamento", {}).get("texto", ""))), None)
-    if paga and (lido is None or not _igual(lido.norma, paga.norma) and _o_termo_diz(leitura, "pagamento", paga.norma)) and (v := re.search(r"em até (.+?),? que a contratada|em até (.+?)\.?$", regras["pagamento"]["texto"])):
+    de_agora = lido and not _igual(lido.norma, paga.norma) and (_o_termo_diz(leitura, "pagamento", paga.norma) or _ficou_para_tras(lido.bruto, eram.get("pagamento", ())))
+    if paga and (lido is None or de_agora) and (v := re.search(r"em até (.+?),? que a contratada|em até (.+?)\.?$", regras["pagamento"]["texto"])):
         dito = (v.group(1) or v.group(2)).strip()
         ficha["regras"]["pagamento"] = {"texto": dito, "origem": regras["pagamento"]["origem"], "valor": dito}
     if "participacao" in tem:
