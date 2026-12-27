@@ -22,9 +22,15 @@ PASTA = Path(__file__).with_name("papel_da_prefeitura")
 LARGA, ALTA = 595.28, 841.89                    # A4
 ESQUERDA, DIREITA, ALTO, PE = 71.0, 57.0, 108.0, 64.0          # as margens do texto, em pontos
 CORPO, ENTRE = 11.0, 1.3
-AMARELO, CINZA, RISCO = "1 .93 .35 rg", ".87 g", ".45 G .5 w"
+RAIO = 29.0                                     # do carimbo da folha
+LINHAS_DEMAIS, PASSO = 40, 12.0                 # a tabela com mais linhas que isso sai em letra 8,5, e o passo, em pontos, da conta que reparte a largura das colunas
+AMARELO, CINZA, CLARO, RISCO = "1 .93 .35 rg", ".87 g", ".95 g", ".45 G .5 w"
 Trecho = tuple[str, bool, bool]                 # (o texto, em negrito, falta preencher)
-_DINHEIRO = re.compile(r"(R\$ ?)?-?\d[\d.,]*%?")
+Grupos = dict[int, tuple[str, str]]
+_DINHEIRO = re.compile(r"(R\$ ?)?-?\d[\d.,]*%?|sem preço")
+# o número que não se parte entre duas linhas (preço, CNPJ, data, código da dotação), e a maior palavra de texto, em milésimos do corpo, que segura a largura de uma coluna
+_NUMERO, PALAVRA_LARGA = re.compile(r"(?=.*\d)[\dR$ªº%°\ue000.,:/()-]+"), 11500.0
+_CODIGO = re.compile(r"(?i)c[óo]digo|unidade or[çc]|projeto|elemento|fonte|^ano$")          # a coluna de números que não são quantia
 # o que não se separa do número que vem depois: R$ 117.320,00, nº 14.133, art. 75, § 2º
 _JUNTO, _COLA = re.compile(r"(?<!\w)(R\$|nº|n°|arts?\.|§§?) (?=\d)"), "\ue000"
 _INVISIVEIS = re.compile("[\x00-\x08\x0b-\x1f\x7f\u00ad\u200b-\u200d\u2060\ufeff]")
@@ -72,9 +78,13 @@ def _palavras(trechos: list[Trecho]) -> list[list[Any]]:
     return palavras
 
 
+def _escrita(palavra: list[Any]) -> str:
+    return "".join(bytes.fromhex(codigo).decode("utf-16-be", "replace") for codigo, *_ in palavra[0])
+
+
 def _parte_a_palavra(palavra: list[Any], cabe: float) -> list[list[Any]]:
-    """A palavra mais larga que a linha, como um endereço da internet, continua na linha de baixo, de preferência depois de uma barra. Nenhum pedaço acaba em hífen, porque quem
-    copia do PDF perderia esse hífen."""
+    """A palavra mais larga que a linha, como um endereço da internet, continua na linha de baixo, de preferência depois de uma barra ou de um sinal que não esteja dentro de um
+    número. Nenhum pedaço acaba em hífen, porque quem copia do PDF perderia esse hífen."""
     um_por_um = [(c, *letra.palavra(c), letra, falta) for codigo, _, letra, falta in palavra[0] for c in bytes.fromhex(codigo).decode("utf-16-be", "replace")]
     saida, de = [], 0
     while de < len(um_por_um):
@@ -83,7 +93,9 @@ def _parte_a_palavra(palavra: list[Any], cabe: float) -> list[list[Any]]:
             larga += um_por_um[ate][2]
             ate += 1
         if ate < len(um_por_um):
-            barra = next((i + 1 for i in range(ate - 1, de + (ate - de) // 2, -1) if um_por_um[i][0] == "/"), ate)
+            meio = de + (ate - de) // 2
+            barra = next((i + 1 for i in range(ate - 1, meio, -1) if um_por_um[i][0] == "/"), 0) or next(
+                (i + 1 for i in range(ate - 1, meio, -1) if um_por_um[i][0] in ":;,.)|+_=" and not um_por_um[i + 1][0].isdigit()), ate)
             while barra - 1 > de and um_por_um[barra - 1][0] == "-":
                 barra -= 1
             ate = barra
@@ -115,9 +127,12 @@ def _n(valor: float) -> str:
 class Escrita:
     """Uma página é a lista das ordens de desenho dela. `y` é contado do alto da folha para baixo."""
 
-    def __init__(self, *, linhas_do_alto: list[str], rascunho: bool = False, deitado: bool = False, brasao: bool = True) -> None:
-        self.linhas_do_alto, self.rascunho, self.brasao, self.base_deitada = linhas_do_alto, rascunho, brasao, deitado
+    def __init__(self, *, linhas_do_alto: list[str], rascunho: bool = False, deitado: bool = False, brasao: bool = True, no_pe: str = "", carimbo: bool = False) -> None:
+        """`no_pe` é o que diz de que documento e de que processo é a página solta. `carimbo` é o lugar redondo da folha, no alto à direita, dos papéis da licitação."""
+        self.linhas_do_alto, self.rascunho, self.brasao, self.base_deitada, self.no_pe, self.carimbo = linhas_do_alto, rascunho, brasao, deitado, no_pe, carimbo and not rascunho
         self.paginas: list[dict[str, Any]] = []
+        self.papel = 0          # um arquivo pode levar dois papéis, como a requisição e a previsão de recursos, e cada um conta as páginas dele
+        self._pronta: tuple[Any, Any] | None = None
         self._ultimo: dict[str, Any] | None = None          # o último trecho escrito, que vai junto da assinatura quando ela cai na outra página
         self.pagina_nova(deitado)
 
@@ -125,8 +140,12 @@ class Escrita:
     def pagina_nova(self, deitada: bool | None = None) -> None:
         deitada = self.paginas[-1]["deitada"] if deitada is None else deitada
         larga, alta = (ALTA, LARGA) if deitada else (LARGA, ALTA)
-        self.paginas.append({"deitada": deitada, "larga": larga, "alta": alta, "ops": []})
+        self.paginas.append({"deitada": deitada, "larga": larga, "alta": alta, "ops": [], "papel": self.papel, "no_pe": self.no_pe})
         self.y = ALTO
+
+    def outro_papel(self, no_pe: str) -> None:
+        self.papel, self.no_pe = self.papel + 1, no_pe
+        self.pagina_nova(self.base_deitada)
 
     @property
     def folha(self) -> dict[str, Any]:
@@ -224,9 +243,9 @@ class Escrita:
             self.y += corpo * ENTRE
         self.y += 4
 
-    def faixa(self, linhas: list[str]) -> None:
+    def faixa(self, linhas: list[str | list[Trecho]]) -> None:
         """O nome do documento, no centro de uma faixa cinza, como na capa dos editais da prefeitura."""
-        quebradas = [x for linha in linhas for x in _linhas(_palavras([(linha, True, False)]), (self.cabe - 16) * 1000 / CORPO)]
+        quebradas = [x for linha in linhas for x in _linhas(_palavras([(linha, True, False)] if isinstance(linha, str) else linha), (self.cabe - 16) * 1000 / CORPO)]
         self._retangulo(ESQUERDA, self.y, self.cabe, len(quebradas) * 16 + 8, CINZA)
         self.y += 4
         for p, l in quebradas:
@@ -236,18 +255,20 @@ class Escrita:
 
     # ------------------------------------------------------------------------------------- a tabela
     def _medida_do_quadro(self, celulas: list[list[list[list[Any]]]], colunas: int, deitada: bool) -> tuple[float, list[float], bool]:
-        """(o corpo da letra, a largura de cada coluna, se a página deita). A maior letra em que nenhuma palavra se parte, e só depois a folha deitada."""
+        """(o corpo da letra, a largura de cada coluna, se a página deita). A maior letra em que nenhum número se parte, nem palavra de texto que não seja comprida demais, e só
+        depois a folha deitada."""
         menor, inteira = [0.0] * colunas, [0.0] * colunas
         for linha in celulas:
             for c, segmentos in enumerate(linha):
                 for palavras in segmentos:
                     if palavras:
-                        menor[c] = max(menor[c], max(p[1] for p in palavras))
+                        menor[c] = max(menor[c], max(p[1] if p[1] <= PALAVRA_LARGA or _NUMERO.fullmatch(_escrita(p)) else PALAVRA_LARGA for p in palavras))
                         inteira[c] = max(inteira[c], sum(p[1] for p in palavras) + 226 * (len(palavras) - 1))
         folga = 8.6
         em_pe, de_lado = LARGA - ESQUERDA - DIREITA, ALTA - ESQUERDA - DIREITA
-        tentativas = [(c, em_pe, False) for c in (10, 9.5, 9, 8.5)] if not deitada and colunas < 8 else []
-        tentativas += [(c, de_lado, True) for c in (10, 9.5, 9, 8.5, 8, 7.5, 7)]
+        letras_ = (10, 9.5, 9, 8.5) if len(celulas) <= LINHAS_DEMAIS else (8.5,)
+        tentativas = [(c, em_pe, False) for c in letras_] if not deitada and colunas < 8 else []
+        tentativas += [(c, de_lado, True) for c in (*letras_, 8, 7.5, 7)]
         for corpo, cabe, vira in tentativas:
             minimos = [m * corpo / 1000 + folga for m in menor]
             if sum(minimos) <= cabe * (.86 if not vira and colunas > 4 else 1):
@@ -257,20 +278,57 @@ class Escrita:
         querem = [max(0.0, min(i * corpo / 1000 + folga, cabe) - m) for i, m in zip(inteira, minimos, strict=True)]
         sobra, pedem = cabe - sum(minimos), sum(querem)
         if pedem > sobra:
-            return corpo, [m + sobra * q / pedem for m, q in zip(minimos, querem, strict=True)], vira
+            return corpo, self._reparte(celulas, minimos, [m + sobra * q / pedem for m, q in zip(minimos, querem, strict=True)], corpo), vira
         largas = [m + q for m, q in zip(minimos, querem, strict=True)]
         return corpo, [x * cabe / sum(largas) for x in largas], vira
+
+    @staticmethod
+    def _reparte(celulas: list[list[list[list[Any]]]], minimos: list[float], largas: list[float], corpo: float) -> list[float]:
+        """Passa largura de uma coluna para a outra enquanto a tabela fica mais baixa, que é o que decide quantas páginas ela toma. As linhas de cada célula saem da largura do texto dela, sem
+        quebrar palavra por palavra, e na tabela grande a conta usa uma amostra das linhas, para o arquivo não demorar."""
+        amostra = celulas[::max(1, len(celulas) // 60)]
+        textos = [[[sum(p[1] for p in palavras) + 226 * (len(palavras) - 1) for palavras in segmentos if palavras] for segmentos in linha] for linha in amostra]
+        # cada linha de texto perde em média meia palavra no fim
+        linhas_da_celula = lambda segmentos, larga: sum(max(1, math.ceil(t * corpo / 1000 / max(1.0, larga - 8 - 2.4 * corpo * (t * corpo / 1000 > larga - 8)))) for t in segmentos)
+        contas = [[linhas_da_celula(linha[c], largas[c]) if c < len(linha) else 0 for c in range(len(largas))] for linha in textos]
+        altura = sum(map(max, contas))
+        for _ in range(60):
+            melhor = None
+            for de in range(len(largas)):
+                if largas[de] - PASSO < minimos[de]:
+                    continue
+                menos = [linhas_da_celula(linha[de], largas[de] - PASSO) if de < len(linha) else 0 for linha in textos]
+                for para in range(len(largas)):
+                    if para == de:
+                        continue
+                    mais = [linhas_da_celula(linha[para], largas[para] + PASSO) if para < len(linha) else 0 for linha in textos]
+                    nova = sum(max((menos[n] if c == de else mais[n] if c == para else v) for c, v in enumerate(conta)) for n, conta in enumerate(contas))
+                    if nova < (melhor[0] if melhor else altura):
+                        melhor = (nova, de, para, menos, mais)
+            if melhor is None:
+                break
+            altura, de, para, menos, mais = melhor
+            largas = [l - PASSO if c == de else l + PASSO if c == para else l for c, l in enumerate(largas)]
+            for n, conta in enumerate(contas):
+                conta[de], conta[para] = menos[n], mais[n]
+        return largas
 
     def quadro_deita(self, cabeca: list[Any], linhas: list[list[Any]]) -> bool:
         return self._prepara(cabeca, linhas)[2][2]
 
     def _prepara(self, cabeca: list[Any], linhas: list[list[Any]]) -> tuple[list[Any], int, tuple[float, list[float], bool]]:
+        if self._pronta and self._pronta[0] is linhas:          # a mesma tabela é medida para o título, para a folha e para o desenho
+            return self._pronta[1]
         colunas = max([len(cabeca), *(len(l) for l in linhas)], default=0)
         todas = [[[_palavras([(s, True, False)]) for s in str(c).split("\n")] for c in cabeca]] if cabeca else []
         todas += [[[_palavras(t) for t in (c if isinstance(c, list) else [[(s, False, False)] for s in str("" if c is None else c).split("\n")])] for c in l] for l in linhas]
-        return todas, colunas, self._medida_do_quadro(todas, colunas, self.base_deitada)
+        self._pronta = (linhas, (todas, colunas, self._medida_do_quadro(todas, colunas, self.base_deitada)))
+        return self._pronta[1]
 
-    def _compoe(self, celulas: list[Any], corpo: float, largas: list[float], deitada: bool, tem_cabeca: bool) -> tuple[Any, ...]:
+    def _nome_do_grupo(self, nome: str, corpo: float, largas: list[float]) -> list[tuple[list[Any], float]]:
+        return _linhas(_palavras([(nome, True, False)]), (sum(largas) - 8) * 1000 / corpo)
+
+    def _compoe(self, celulas: list[Any], corpo: float, largas: list[float], deitada: bool, tem_cabeca: bool, grupos: Grupos | None = None) -> tuple[Any, ...]:
         """As linhas de texto de cada célula, a altura de cada linha da tabela e quanto dela precisa caber junto no começo."""
         altura, folga = corpo * 1.24, 3.4
         prontas = [[[(p, l) for palavras in segmentos for p, l in _linhas(palavras, (largas[c] - 8) * 1000 / corpo)] for c, segmentos in enumerate(linha)] for linha in celulas]
@@ -278,19 +336,21 @@ class Escrita:
         cabecas = prontas[:1] if tem_cabeca else []
         corpo_da_tabela = prontas[len(cabecas):]
         da_cabeca = sum(map(alto, cabecas))
+        do_grupo = len(self._nome_do_grupo(grupos[0][0], corpo, largas)) * altura + 2 * folga if grupos and 0 in grupos else 0
         inteira = (LARGA if deitada else ALTA) - ALTO - PE - da_cabeca
         # a tabela de até três linhas fica numa página só, e a maior começa com a primeira linha junto da cabeça
         toda = sum(map(alto, corpo_da_tabela)) if len(corpo_da_tabela) <= 3 else 10 ** 6
-        comeco = da_cabeca + (toda if toda <= inteira * .45 else min(alto(corpo_da_tabela[0]), 90) if corpo_da_tabela else 0)
+        comeco = da_cabeca + do_grupo + (toda if toda <= inteira * .45 else min(alto(corpo_da_tabela[0]), 90) if corpo_da_tabela else 0)
         return altura, folga, prontas, alto, cabecas, corpo_da_tabela, inteira, comeco
 
-    def comeco_do_quadro(self, titulo: str, cabeca: list[Any], linhas: list[list[Any]]) -> float:
+    def comeco_do_quadro(self, titulo: str, cabeca: list[Any], linhas: list[list[Any]], grupos: Grupos | None = None) -> float:
         """A altura que o título de uma parte precisa ter livre depois dele, para não ficar numa página e a tabela na outra."""
         celulas, _, (corpo, largas, deitada) = self._prepara(cabeca, linhas)
-        return self._compoe(celulas, corpo, largas, deitada, bool(cabeca))[-1] + (10 + 10.5 * ENTRE if titulo else 0)
+        return self._compoe(celulas, corpo, largas, deitada, bool(cabeca), grupos)[-1] + (10 + 10.5 * ENTRE if titulo else 0)
 
-    def quadro(self, titulo: str, cabeca: list[Any], linhas: list[list[Any]]) -> None:
-        """A célula é um texto, ou uma lista de linhas de trechos quando há dado faltando nela."""
+    def quadro(self, titulo: str, cabeca: list[Any], linhas: list[list[Any]], grupos: Grupos | None = None) -> None:
+        """A célula é um texto, ou uma lista de linhas de trechos quando há dado faltando nela. `grupos` é {o número da linha: (o nome do grupo que começa nela, o nome curto)}: o nome
+        toma a largura toda, não fica no pé da página sem a primeira linha dele, e o curto volta no alto da página em que o grupo continua."""
         if not cabeca and not linhas:
             return
         celulas, colunas, (corpo, largas, deitada) = self._prepara(cabeca, linhas)
@@ -300,9 +360,14 @@ class Escrita:
             else:
                 self.paginas.pop()
                 self.pagina_nova(deitada)
-        altura, folga, prontas, alto, cabecas, corpo_da_tabela, inteira, comeco = self._compoe(celulas, corpo, largas, deitada, bool(cabeca))
+        altura, folga, prontas, alto, cabecas, corpo_da_tabela, inteira, comeco = self._compoe(celulas, corpo, largas, deitada, bool(cabeca), grupos)
         texto_de = [[str(l[c]) if c < len(l) and not isinstance(l[c], list) and l[c] is not None else "" for l in linhas] for c in range(colunas)]
-        lados = ["d" if any(coluna) and all(_DINHEIRO.fullmatch(v) for v in coluna if v) else "e" for coluna in texto_de]
+        nomes = [str(c) if isinstance(c, str) else "" for c in cabeca] + [""] * colunas
+        lados = ["d" if any(coluna) and all(_DINHEIRO.fullmatch(v) for v in coluna if v) and not _CODIGO.search(nomes[c]) else "e" for c, coluna in enumerate(texto_de)]
+        # a tabela pequena vai com a assinatura quando ela cai na outra página, igual ao parágrafo
+        if vai_junto := len(linhas) <= 3 and deitada == self.folha["deitada"]:
+            self._guarda(lambda: self.quadro(titulo, cabeca, linhas, grupos))
+        antes = self._ultimo if vai_junto else None
         if titulo:
             self.titulo(titulo, 10.5, comeco)
         else:
@@ -317,14 +382,36 @@ class Escrita:
             for c in range(colunas):
                 self._retangulo(x, self.y, largas[c], alta, RISCO)
                 for n, (p, l) in enumerate((linha[c] if c < len(linha) else [])[de:ate]):
-                    self._linha(p, l, x + 4, self.y + folga + n * altura, corpo, altura, largas[c] - 8, lados[c] if not negrito else "e")
+                    self._linha(p, l, x + 4, self.y + folga + n * altura, corpo, altura, largas[c] - 8, lados[c])
                 x += largas[c]
             self.y += alta
 
+        def desenha_o_grupo(nome: str) -> None:
+            escritas = self._nome_do_grupo(nome, corpo, largas)
+            alta = len(escritas) * altura + 2 * folga
+            self._retangulo(ESQUERDA, self.y, sum(largas), alta, CLARO)
+            self._retangulo(ESQUERDA, self.y, sum(largas), alta, RISCO)
+            for n, (p, l) in enumerate(escritas):
+                self._linha(p, l, ESQUERDA + 4, self.y + folga + n * altura, corpo, altura, sum(largas) - 8, "e")
+            self.y += alta
+
+        def no_alto_de_novo(grupo: str) -> None:
+            self.pagina_nova()
+            for c in cabecas:
+                desenha(c, 0, 10 ** 6, True)
+            if grupo:
+                desenha_o_grupo(f"{grupo} (continua)")
+
         for linha in cabecas:
             desenha(linha, 0, 10 ** 6, True)
+        grupo = ""
         for n, linha in enumerate(corpo_da_tabela):
             de, total = 0, max([len(c) for c in linha], default=1)
+            if grupos and n in grupos:
+                nome, grupo = grupos[n]
+                if n and len(self._nome_do_grupo(nome, corpo, largas)) * altura + 2 * folga + min(alto(linha), inteira * .45) > self.livre + .01:
+                    no_alto_de_novo("")
+                desenha_o_grupo(nome)
             # a última linha não vai sozinha para a outra página: a penúltima vai com ela
             junto = alto(corpo_da_tabela[-1]) if 0 < n == len(corpo_da_tabela) - 2 else 0
             if alto(linha) + junto > inteira * .45:
@@ -338,10 +425,9 @@ class Escrita:
                 if precisa > inteira * .45 and cabem >= 3:
                     desenha(linha, de, de + cabem, False)
                     de += cabem
-                self.pagina_nova()
-                for c in cabecas:
-                    desenha(c, 0, 10 ** 6, True)
+                no_alto_de_novo(grupo)
         self.y += 12
+        self._ultimo = antes
 
     def volta_a_folha(self) -> None:
         """Depois da tabela larga, o texto volta para a folha em pé."""
@@ -349,9 +435,10 @@ class Escrita:
             self.pagina_nova(self.base_deitada)
 
     # ------------------------------------------------------------------------------------- a assinatura
-    def assinaturas(self, dia: str, campos: list[dict[str, str]]) -> None:
-        """Uma linha para assinar por pessoa, com o nome, a matrícula e o cargo embaixo. Dois por fileira quando são mais de dois. O conjunto não se parte entre páginas."""
-        por_fileira = 2 if len(campos) > 2 else 1
+    def assinaturas(self, dia: str, campos: list[dict[str, str]], lado_a_lado: bool = False) -> None:
+        """Uma linha para assinar por pessoa, com o nome, a matrícula e o cargo embaixo. Dois por fileira quando são mais de dois, ou quando o texto continua depois da assinatura. O
+        conjunto não se parte entre páginas."""
+        por_fileira = 2 if len(campos) > 2 or (lado_a_lado and len(campos) == 2) else 1
         larga = 235.0 if por_fileira == 1 else 205.0
         # o cargo comprido, como o de quem responde pelo Meio Ambiente, segue na linha de baixo em vez de ser cortado
         em_linhas = lambda c: [(p, l) for texto, negrito in [(c["rotulo"], True)] + [(x, False) for x in c["linhas"]] for p, l in _linhas(_palavras([(texto, negrito, False)]), larga * 100)]
@@ -397,9 +484,12 @@ class Escrita:
             folha["ops"].append(f".7 .1 .1 RG 1 w {_n(x)} {_n(alta - 52)} 74 22 re S")
             for p, l in _linhas(_palavras([("Rascunho", True, False)]), 9e9):
                 self._linha(p, l, x, 30, 12, 22, 74, "c", folha, ".7 .1 .1 rg")
+        if self.carimbo:
+            folha["ops"].append(f"q {RAIO / 1000:.4f} 0 0 {RAIO / 1000:.4f} {_n(larga - DIREITA - RAIO)} {_n(alta - 54)} cm /C Do Q")
         folha["ops"].append(f"0 G .6 w {_n(ESQUERDA)} {_n(50)} m {_n(larga - DIREITA)} {_n(50)} l S")
-        for p, l in _linhas(_palavras([(f"Página {n} de {total}", False, False)]), 9e9):
-            self._linha(p, l, ESQUERDA, alta - 48, 9, 14, larga - ESQUERDA - DIREITA, "d", folha)
+        for lado, trechos in (("d", [("Página", False, False), (f" {n}", True, False), (" de", False, False), (f" {total}", True, False)]), ("e", [(folha["no_pe"], False, False)])):
+            for p, l in _linhas(_palavras(trechos), 9e9):
+                self._linha(p, l, ESQUERDA, alta - 48, 9, 14, larga - ESQUERDA - DIREITA, lado, folha)
         por_cima, folha["ops"] = "\n".join(folha["ops"]), desenho
         fundo = ""
         if self.rascunho:
@@ -434,10 +524,13 @@ class Escrita:
             r = medidas()["rascunho"]
             fundo = novo(f"/Type /XObject /Subtype /Form /BBox [0 -50 {r['largura']} 750]", r["traco"].encode())
             figuras.append(f"/R {fundo} 0 R")
+        if self.carimbo:
+            figuras.append(f'/C {novo("/Type /XObject /Subtype /Form /BBox [-1050 -1050 1050 1050]", medidas()["carimbo"]["traco"].encode())} 0 R')
         recursos = novo(f"<< /Font << {fontes} >> /XObject << {' '.join(figuras)} >> >>")
         filhas = []
-        for n, folha in enumerate(self.paginas, 1):
-            fundo, por_cima = self._alto_e_pe(folha, n, len(self.paginas))
+        for folha in self.paginas:
+            do_papel = [f for f in self.paginas if f["papel"] == folha["papel"]]
+            fundo, por_cima = self._alto_e_pe(folha, next(n for n, f in enumerate(do_papel, 1) if f is folha), len(do_papel))
             ordens = "\n".join(x for x in (fundo, *folha["ops"], "/Artifact << /Type /Pagination >> BDC", por_cima, "EMC") if x)
             corrente = novo("", ordens.encode("latin-1"))
             filhas.append(novo(f"<< /Type /Page /Parent {folhas} 0 R /MediaBox [0 0 {_n(folha['larga'])} {_n(folha['alta'])}] /Resources {recursos} 0 R /Contents {corrente} 0 R >>"))

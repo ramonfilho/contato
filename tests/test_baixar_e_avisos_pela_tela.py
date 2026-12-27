@@ -14,7 +14,7 @@ from contato import avisos_da_compra as avisos
 from contato import documento_em_pdf
 from contato.lambdas import compras_banco
 from tests.test_compra_em_andamento import abrir, andar, ate, banco, com_precos, piloto, quem  # noqa: F401
-from tests.test_documento_em_pdf import DaTela, do_documento, paginas
+from tests.test_documento_em_pdf import DaTela, NO_PAPEL_OS_PRECOS, do_documento, paginas, sem_os_precos
 from tests.test_tela_da_compra import com_o_exemplo, site  # noqa: F401
 
 
@@ -55,7 +55,15 @@ def test_todos_os_documentos_da_compra_baixam_com_o_texto_da_pagina_de_cada_um(s
         for tipo, nome in zip(tipos, z.namelist(), strict=True):
             # a compra já saiu da mão da secretaria, e por isso a página dela não tem os botões de cada parte
             na_tela, cabecas = texto_da_pagina(site, compra, tipo)
-            assert do_documento(z.read(nome), cabecas).split() == na_tela and "None" not in na_tela, tipo
+            if tipo == "pedido":            # o modelo dos documentos é assunto do sistema, e não vai para o processo
+                na_tela = na_tela[:na_tela.index("Modelo") - 1]
+            if tipo == documento_em_pdf.MAPA:
+                no_papel = do_documento(z.read(nome), [NO_PAPEL_OS_PRECOS if "Motivo" in c else [x for x in c if x != "Descrição"] for c in cabecas])
+                assert sem_os_precos(no_papel).replace("sem preço", "") .split() == sem_os_precos(" ".join(na_tela).replace(" Descrição ", " ")).split(), tipo
+            else:
+                # no termo de referência, a aprovação do secretário vem com outra data, depois da assinatura de quem fez
+                no_papel = " ".join(do_documento(z.read(nome), cabecas).split()).split(" Contagem, ____ de ")[0]
+                assert no_papel.split() == na_tela and "None" not in na_tela, tipo
             assert "Rascunho" not in " ".join(paginas(z.read(nome), inteira=True))
 
 

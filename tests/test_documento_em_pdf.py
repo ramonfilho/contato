@@ -179,7 +179,14 @@ def test_o_mapa_de_precos_sai_com_o_texto_da_tabela_dos_precos():
     dados = documento_em_pdf.mapa({**compra("termo-de-referencia"), "precos": {"total": "938560.00"}}, doc, agora=DIA)
     leitor = DaTela()
     leitor.feed(tabela.em_html(doc).split("</h2>", 1)[1].replace("h3>", "h2>"))
-    assert do_documento(dados, [q[2] for q in doc["quadros"] if q[2]]).split() == "".join(leitor.texto).split()
+    no_papel, na_tela = do_documento(dados, [NO_PAPEL_OS_PRECOS if "Motivo" in q[2] else q[2] for q in doc["quadros"] if q[2]]), " ".join("".join(leitor.texto).split())
+    assert sem_os_precos(no_papel) == sem_os_precos(na_tela)
+    # os preços vão agrupados: o nome do item uma vez só, e cada preço com tudo o que a tela mostra dele
+    precos = " ".join(no_papel.split()).split("4. Preços coletados", 1)[1].split("5. Como o valor foi calculado")[0]
+    for n in range(1, 9):
+        assert len(re.findall(rf"Item {n}\. Café {n}(?! \(continua\))", precos)) == 1
+    for pedaco in ("Café torrado, 500 g", "Prefeitura de Betim, Betim, MG, pregão 41/2026 Portal nacional de compras", "Boa Vista Ltda 12.345.678/0001-90", "03/11/2026", "R$ 29,33", "Sim"):
+        assert precos.count(pedaco) == 72, pedaco
 
 
 def test_o_item_de_lista_sem_o_traco_continua_na_lista_na_tela_e_no_papel():
@@ -228,3 +235,73 @@ def test_a_ultima_linha_da_tabela_nao_fica_sozinha_na_outra_pagina():
         com = next(p for p in lidas if f"linha{quantas - 1}x" in p)
         assert f"linha{quantas - 2}x" in com, quantas
 
+
+NO_PAPEL_OS_PRECOS = ["Produto como foi vendido", "Compra de origem e fonte", "Empresa e CNPJ", "Data", "Preço", "Vale para a conta"]
+
+
+def sem_os_precos(texto: str) -> str:
+    """O texto do mapa sem a parte 4, que no papel é agrupada por item."""
+    antes, depois = " ".join(texto.split()).split("4. Preços coletados", 1)
+    return antes + depois[depois.index("5. Como o valor foi calculado"):]
+
+
+def uma_parte(ordem: int, titulo: str, texto: str = "", *quadros: dict, chave: str = "") -> dict:
+    return {"ordem": ordem, "titulo": titulo, "texto": texto, "quadros": list(quadros), "chave": chave or f"p{ordem}"}
+
+
+def pronta(**documentos: str) -> dict:
+    andou = tuple((e, a, q) for e in ("estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia", "requisicao", "edital") for a, q in (("enviou", "secretaria"), ("aprovou", "compras")))
+    c = compra("pronto", andamentos=andou, **{**dict.fromkeys(("estudo_tecnico", "termo_de_referencia", "requisicao", "edital", "minuta_do_contrato"), "pronto"), **documentos})
+    c["processo"]["secretaria"] = "Meio Ambiente"
+    return c
+
+
+def test_numero_nao_se_parte_na_tabela_com_palavra_comprida():
+    comprida = "MATERIAL:ALGODÃO/POLIÉSTER/ELASTANO,COR:BRANCA,TAMANHO:EXTRAGRANDE,ACABAMENTO:REFORÇADO"
+    linhas = [[comprida, "Órgão " + comprida, "Empresa\n12.345.678/0001-90", "03/11/2026", "R$ 51.401.463,94", comprida] for _ in range(60)]
+    q = {"titulo": "", "cabeca": NO_PAPEL_OS_PRECOS, "linhas": linhas}
+    dados = documento_em_pdf.pdf({"compra": pronta(), "partes": [uma_parte(1, "Preços", "", q)]}, "estudo_tecnico", agora=DIA)
+    escritas = [l.strip() for p in pdfium.PdfDocument(dados) for l in p.get_textpage().get_text_range().splitlines()]
+    for numero in ("12.345.678/0001-90", "03/11/2026", "R$ 51.401.463,94"):
+        assert sum(numero in l for l in escritas) == 60, numero
+
+
+def test_toda_pagina_diz_de_que_processo_ela_e():
+    c = pronta()
+    c["campos"] = {"pedido": {"processo_no_sei": "1.13.007153/2027-1"}}
+    dados = documento_em_pdf.pdf({"compra": c, "partes": [uma_parte(1, "Texto", "\n\n".join(["Uma frase que se repete para encher a folha. " * 8] * 40))]}, "estudo_tecnico", agora=DIA)
+    folhas = paginas(dados, inteira=True)
+    assert len(folhas) > 2
+    for n, folha in enumerate(folhas, 1):
+        assert "Estudo Técnico Preliminar. Processo no SEI: 1.13.007153/2027-1" in folha and f"Página {n} de {len(folhas)}" in folha
+
+
+def test_o_edital_tem_os_numeros_na_faixa_o_carimbo_e_cada_anexo_numa_pagina():
+    partes = [uma_parte(1, "CAPA E RESUMO DA LICITAÇÃO", "EDITAL DE LICITAÇÃO Nº 063/2026\n\nPROCESSO LICITATÓRIO Nº 150/2026\n\nPREGÃO ELETRÔNICO Nº [FALTA: o número do pregão]\n\nObjeto: ração."),
+              uma_parte(2, "ANEXO I, ITEM 1: CONDIÇÕES GERAIS", "Condições."), uma_parte(3, "ANEXO I, ITEM 2: NECESSIDADE", "Necessidade."), uma_parte(4, "ANEXO II: MODELO DE PROPOSTA COMERCIAL", "Proposta.")]
+    folhas = paginas(dados := documento_em_pdf.pdf({"compra": pronta(), "partes": partes}, "edital", agora=DIA))
+    assert folhas[0].startswith("EDITAL DE LICITAÇÃO NÚMERO 063/2026 PROCESSO LICITATÓRIO NÚMERO 150/2026 PREGÃO ELETRÔNICO NÚMERO Falta o número do pregão Objeto: ração.")
+    assert folhas[1].startswith("ANEXO I: TERMO DE REFERÊNCIA 1. CONDIÇÕES GERAIS Condições. 2. NECESSIDADE Necessidade.")
+    assert folhas[2].startswith("ANEXO II: MODELO DE PROPOSTA COMERCIAL Proposta.")
+    # o carimbo é da licitação. O rascunho e os papéis da secretaria não têm
+    assert b"/C " in dados and b"/C " not in documento_em_pdf.pdf({"compra": pronta(), "partes": partes[:1]}, "estudo_tecnico", agora=DIA)
+
+
+def test_o_termo_de_referencia_tem_a_aprovacao_depois_de_quem_fez():
+    texto = " ".join(paginas(documento_em_pdf.pdf({"compra": pronta(), "partes": [uma_parte(1, "Objeto", "Ração.")]}, "termo_de_referencia", agora=DIA)))
+    assert texto.index("Responsável pela consolidação do termo") < texto.index("Aprovação do termo de referência " + documento_em_pdf.APROVO) < texto.index("Secretário(a) Municipal de Meio Ambiente")
+    assert texto.count("Contagem, ____ de") == 2
+
+
+def test_a_requisicao_leva_a_previsao_de_recursos_como_outro_papel():
+    """As partes são as que a requisição por regra monta (rascunho 443, contato/requisicao_da_compra.py)."""
+    previsao = ("Formulário do anexo III do decreto 361/2021.\n\nDotação orçamentária: 1211.18.542.0031.1022.33903000.\n\nResponsável pela elaboração: Ana. Data, matrícula e assinatura no SEI.\n\n"
+                "De acordo do ordenador de despesa: assinatura no SEI.")
+    itens = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", "Valor unitário", "Valor total"],
+             "linhas": [["1", "ração", "Sem código", "2.400", "quilograma", "R$ 11,00", "R$ 26.400,00"]]}
+    partes = [uma_parte(1, "O pedido", "Quem pede: Meio Ambiente."), uma_parte(2, "Itens, quantidades e valores", "Valor total estimado: R$ 26.400,00.", itens),
+              uma_parte(3, "O que vai junto", "- a previsão de recursos, que está pronta na parte 7, para assinar"), uma_parte(4, "Previsão de recursos, para assinar", previsao, chave="previsao")]
+    folhas = paginas(documento_em_pdf.pdf({"compra": pronta(), "partes": partes}, "requisicao", agora=DIA), inteira=True)
+    assert len(folhas) == 2 and all("Página 1 de 1" in f for f in folhas)
+    assert "REQUISIÇÃO DE COMPRA" in folhas[0] and "que vem depois desta, para assinar" in folhas[0] and "Requisitante" in folhas[0] and "Secretário(a) Municipal de Meio Ambiente" in folhas[0]
+    assert "PREVISÃO DE RECURSOS ORÇAMENTÁRIOS" in folhas[1] and "De acordo, ordenador(a) de despesa" in folhas[1] and "assinatura no SEI" not in folhas[1]

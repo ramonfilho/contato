@@ -4,7 +4,8 @@ Os editais, os estudos e os termos de Contagem saem na letra Calibri, que é da 
 Entrada: a pasta com Carlito-Regular.ttf e Carlito-Bold.ttf, a licença dela e o brasão em JPEG, tirado de um edital publicado pela prefeitura.
 Processamento: fica só a parte da letra que documento de compra usa (o alfabeto latino, o grego, os sinais e as setas), sem as tabelas de ajuste que o PDF não lê. A licença
 pede outro nome para a letra modificada, e por isso ela se chama Documento da Compra. As medidas vão para um JSON, para a nuvem não ler a letra a cada documento.
-O desenho da palavra RASCUNHO sai daqui também, como traço e não como texto: ele fica no fundo da página e não entra no que a pessoa copia.
+O desenho da palavra RASCUNHO e o carimbo redondo da folha saem daqui também, como traço e não como texto: eles não entram no que a pessoa copia. O carimbo é o que os editais da
+Secretaria de Licitação trazem no alto à direita de toda página (edital 063/2026, de 18/12/2026).
 Saída: regular.ttf, negrito.ttf, medidas.json, brasao-contagem.jpg e OFL.txt.
 
 Uso: python scripts/papel_da_prefeitura.py PASTA_DA_CARLITO LICENCA.txt BRASAO.jpg      (pede o fonttools, que não entra no pacote da nuvem)
@@ -12,6 +13,7 @@ Uso: python scripts/papel_da_prefeitura.py PASTA_DA_CARLITO LICENCA.txt BRASAO.j
 from __future__ import annotations
 
 import json
+import math
 import struct
 import sys
 from pathlib import Path
@@ -83,6 +85,50 @@ def palavra_em_traco(origem: Path, palavra: str) -> dict:
     return {"palavra": palavra, "largura": round(traco.x), "traco": " ".join(traco.ops) + " f"}
 
 
+def carimbo_em_traco(origem: Path) -> dict:
+    """O círculo com PREF. MUN. DE CONTAGEM no arco de cima, a linha do número da folha e o nome do setor no arco de baixo. O raio vale 1000, e o centro é o ponto zero."""
+    from fontTools.pens.basePen import BasePen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.ttLib import TTFont
+
+    class Traco(BasePen):
+        def __init__(self, glifos):
+            super().__init__(glifos)
+            self.ops = []
+
+        def _moveTo(self, p):
+            self.ops.append(f"{p[0]:.0f} {p[1]:.0f} m")
+
+        def _lineTo(self, p):
+            self.ops.append(f"{p[0]:.0f} {p[1]:.0f} l")
+
+        def _curveToOne(self, *pontos):
+            self.ops.append(" ".join(f"{x:.0f} {y:.0f}" for x, y in pontos) + " c")
+
+        def _closePath(self):
+            self.ops.append("h")
+
+    letra = TTFont(str(origem))
+    glifos, nomes, unidades, traco = letra.getGlyphSet(), letra.getBestCmap(), letra["head"].unitsPerEm, Traco(letra.getGlyphSet())
+
+    def arco(texto: str, corpo: float, raio: float, em_cima: bool, entre: float) -> None:
+        avancos = [letra["hmtx"].metrics[nomes[ord(c)]][0] / unidades * corpo + entre for c in texto]
+        sentido = -1 if em_cima else 1
+        angulo = (math.pi / 2 if em_cima else -math.pi / 2) - sentido * sum(avancos) / raio / 2
+        for c, avanco in zip(texto, avancos, strict=True):
+            meio = angulo + sentido * avanco / raio / 2
+            giro, k = meio + sentido * math.pi / 2, corpo / unidades
+            co, se, recuo = math.cos(giro) * k, math.sin(giro) * k, letra["hmtx"].metrics[nomes[ord(c)]][0] / 2
+            glifos[nomes[ord(c)]].draw(TransformPen(traco, (co, se, -se, co, raio * math.cos(meio) - co * recuo, raio * math.sin(meio) - se * recuo)))
+            angulo += sentido * avanco / raio
+
+    arco("PREF. MUN. DE CONTAGEM", 212, 750, True, 0)
+    arco("SUBSECRETARIA DE LICITAÇÃO E CONTRATOS", 92, 925, False, 4)
+    k = 1000 * 0.5523
+    roda = f"1000 0 m 1000 {k:.0f} {k:.0f} 1000 0 1000 c {-k:.0f} 1000 -1000 {k:.0f} -1000 0 c -1000 {-k:.0f} {-k:.0f} -1000 0 -1000 c {k:.0f} -1000 1000 {-k:.0f} 1000 0 c h"
+    return {"traco": f"0 G 34 w {roda} S 40 w -860 -130 m 860 -130 l S 0 g {' '.join(traco.ops)} f"}
+
+
 def tamanho_do_jpeg(dados: bytes) -> tuple[int, int]:
     i = 2
     while i < len(dados):
@@ -99,7 +145,7 @@ def main(pasta: str, licenca: str, brasao: str) -> None:
     regular, negrito = Path(pasta) / "Carlito-Regular.ttf", Path(pasta) / "Carlito-Bold.ttf"
     dados = Path(brasao).read_bytes()
     largura, altura = tamanho_do_jpeg(dados)
-    medidas = {"regular": prepara(regular, DESTINO / "regular.ttf"), "negrito": prepara(negrito, DESTINO / "negrito.ttf"), "rascunho": palavra_em_traco(negrito, "RASCUNHO"),
+    medidas = {"regular": prepara(regular, DESTINO / "regular.ttf"), "negrito": prepara(negrito, DESTINO / "negrito.ttf"), "rascunho": palavra_em_traco(negrito, "RASCUNHO"), "carimbo": carimbo_em_traco(regular),
                "brasao": {"arquivo": "brasao-contagem.jpg", "largura": largura, "altura": altura}}
     (DESTINO / "brasao-contagem.jpg").write_bytes(dados)
     (DESTINO / "OFL.txt").write_text(Path(licenca).read_text(encoding="utf-8"), encoding="utf-8")
