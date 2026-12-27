@@ -386,9 +386,9 @@ class Redacao:
         pedacos = [list(alvo[i:i + FRASES_POR_LEITURA]) for i in range(0, len(alvo), FRASES_POR_LEITURA)]
 
         def origem(pedaco: list[leitura.Frase]) -> leitura.Leitura:
-            for _ in range(2):
-                lida = leitura.ler(self.perguntar(leitura.entrada(partes, pedaco), "redacao_le", self.sistema_da_leitura), pedaco, quantas_fontes=self.quantas_fontes)
-                if len(lida.sem_veredito) <= len(pedaco) // 4:
+            for aviso in ("", leitura.DE_NOVO):       # quem pula frase ou acusa quase tudo não entendeu a tarefa: lê outra vez
+                lida = leitura.ler(self.perguntar(leitura.entrada(partes, pedaco) + aviso, "redacao_le", self.sistema_da_leitura), pedaco, quantas_fontes=self.quantas_fontes)
+                if len(lida.sem_veredito) <= len(pedaco) // 4 and len(lida.sem_origem) <= max(4, len(pedaco) // 3):
                     return lida
             with self.trava:
                 self.sem_leitura += len(lida.sem_veredito)
@@ -412,7 +412,9 @@ class Redacao:
     def _corrigir(self, partes: Sequence[Parte], numeradas: Sequence[leitura.Frase], motivos: Mapping[int, str]) -> dict[int, str]:
         """As frases separadas, corrigidas pelo modelo maior. A que ele diz que está boa não volta, e a que sai volta vazia."""
         lidas = leitura.ler_correcao(self.perguntar(leitura.entrada_da_correcao(partes, numeradas, motivos), "redacao_corrige", self.sistema_da_correcao), motivos)
-        return {n: nova for n, nova in lidas.items() if nova is not None}
+        antes = {f.n: len(FALTA.findall(f.texto)) for f in numeradas}
+        # a frase sem fonte se conserta tirando a invenção, e nunca com um campo a mais para a pessoa preencher
+        return {n: nova for n, nova in lidas.items() if nova is not None and not (motivos[n].startswith("sem fonte") and len(FALTA.findall(nova)) > antes[n])}
 
     def _completar(self, partes: Sequence[Parte], numeradas: Sequence[leitura.Frase], faltam: Mapping[str, str], grupos: Mapping[str, Mapping[str, Any]],
                    so_julga: bool = False) -> list[str]:

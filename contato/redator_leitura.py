@@ -122,6 +122,7 @@ Responda só com uma linha por frase: o número, o código e, quando for S, a ba
 <número> F<fonte>
 <número> G
 <número> S | <o que a frase afirma sem fonte>"""
+DE_NOVO = "\n\nAtenção: dê um código a cada frase, sem pular nenhuma. Num documento destes a maior parte das frases é D ou G, e S é a exceção: só a que conta como é ou como foi na secretaria."
 CORRECAO = """Você corrige frases de um documento de contratação do Município de Contagem. Um conferente separou as frases abaixo. Quando o motivo é "sem fonte", ele erra para mais, e você julga primeiro.
 
 A frase está boa, e a resposta é "ok", quando ela só traz o que está nas fontes, o que o documento decide, exige, compara, conclui ou prevê para esta contratação, conhecimento geral sobre este tipo de objeto, ou uma hipótese.

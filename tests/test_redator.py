@@ -1,0 +1,113 @@
+"""O redator sem modelo de verdade: a estrutura, a conferência, a leitura, a correção por frase e a queda no meio."""
+import re
+
+import pytest
+
+from contato import modelo, redator
+from contato import redator_conferencia as c
+from contato import redator_leitura as l
+
+COMPRA = {"secretaria": "Secretaria Municipal de Saúde", "titulo": "Ração para os cães", "itens": [{"texto": "ração seca para cães", "quantidade": "2400", "unidade": "quilograma", "tipo": "material"}],
+          "entrega": {"local": "Centro de Zoonoses", "prazo": "15 dias corridos"}, "linha_do_plano": "linha 214 do plano de 2027"}
+USO = modelo.Uso(entrada=1, saida=1, cache_lidos=0, cache_escritos_5m=0, cache_escritos_1h=0)
+INVENTADA = "Hoje o centro recebe doações de ração toda semana."
+
+
+class Falso:
+    """Responde como o modelo: escreve uma invenção na parte 2, a leitura a acusa, e a correção a tira. `cai` são as chamadas em que o serviço falha."""
+    def __init__(self, cai=()):
+        self.cai, self.tarefas = set(cai), []
+
+    def escrever(self, sistema, entrada, *, tarefa):
+        self.tarefas.append(tarefa)
+        if len(self.tarefas) in self.cai:
+            raise redator.ServicoForaDoAr("fora do ar", 0.0)
+        if tarefa == "redacao_decide":
+            texto = '{"objeto": "Compra de ração.", "solucao": "Ração seca em 77 lotes. Entrega parcelada.", "divisao": "item único"}'
+        elif tarefa == "redacao_escreve":
+            texto = "\n".join(f"=== PARTE {n} ===\nA ração vai alimentar os cães do centro. {INVENTADA if n == '2' else ''} A entrega sai em 15 dias corridos e a troca em 5 dias úteis."
+                              for n in re.findall(r"(?m)^PARTE (\d+):", entrada))
+        elif "\nAS EXIGÊNCIAS" in entrada:
+            primeira = re.search(r"(?m)^(\d+)", entrada).group(1)
+            texto = "\n".join(f"E{n} sim {primeira}" for n in re.findall(r"(?m)^E(\d+) ", entrada))
+        elif tarefa == "redacao_le":
+            texto = "\n".join(f"{n} S | que o centro recebe doações" if t == INVENTADA else f"{n} D" for n, t in re.findall(r"(?m)^(\d+)\. (.+)$", entrada))
+        else:
+            texto = "\n".join(f"{n} | A doação não garantiria a quantidade." for n in re.findall(r"(?m)^(\d+) \|", entrada))
+        return redator.Resposta(texto, USO)
+
+
+def escrever(escritor, prontas=None, **mais):
+    gravadas = {}
+    r = redator.Redacao("estudo_tecnico", COMPRA, escritor, lambda p, e: gravadas.__setitem__(p.ordem, (p.estado, list(e))), dormir=lambda s: None, **mais)
+    return r, r.escrever(prontas), gravadas
+
+
+def test_a_frase_inventada_sai_e_o_resto_da_parte_fica_igual():
+    r, resumo, gravadas = escrever(Falso())
+    texto = r.partes[1].texto
+    assert INVENTADA not in texto and "A doação não garantiria a quantidade." in texto and texto.startswith("A ração vai alimentar os cães do centro.")
+    assert any("ninguém informou que o centro recebe doações" in a["porque"] for a in r.partes[1].avisos)
+    assert all(estado == "pronta" for estado, _ in gravadas.values()) and not resumo["sem_lugar"]
+    assert "77" not in r.decisoes["solucao"] and "Entrega parcelada." in r.decisoes["solucao"]
+
+
+def test_o_prazo_da_praxe_entra_com_o_aviso_e_o_do_pedido_nao():
+    r, _, _ = escrever(Falso())
+    porques = [a["porque"] for a in r.partes[1].avisos if a["trecho"] == "5 dias úteis"]
+    assert len(porques) == 1 and "Contagem mais usa" in porques[0] and all(a["trecho"] != "15 dias corridos" for a in r.partes[1].avisos)
+
+
+def test_a_queda_no_meio_espera_e_tenta_de_novo_sozinha():
+    _, resumo, _ = escrever(Falso(cai=(1, 4)))
+    assert resumo["quedas"] == 2 and resumo["escritas"] == resumo["partes"]
+
+
+def test_quem_recomeca_escreve_so_as_partes_que_faltam():
+    r, _, _ = escrever(Falso())
+    prontas = {p.ordem: {"chave": p.chave, "estado": p.estado, "texto": p.texto, "quadros": p.quadros, "avisos": p.avisos, "exigencias": p.exigencias} for p in r.partes}
+    prontas[3]["estado"] = "fila"
+    escritor = Falso()
+    _, resumo, _ = escrever(escritor, prontas)
+    assert resumo["escritas"] == 1 and escritor.tarefas.count("redacao_escreve") == 1 and not resumo["sem_lugar"]
+
+
+def test_o_servico_que_nao_volta_sobe_quando_o_tempo_acaba():
+    with pytest.raises(redator.ServicoForaDoAr):
+        escrever(Falso(cai=range(1, 999)), resta=lambda: 30)
+
+
+def test_o_campo_sem_nome_e_achado_e_o_que_entra_no_lugar_diz_o_que_falta():
+    fatos = c.Fatos(["Prazo: 15 dias corridos"], 2026)
+    texto = "O prazo da troca é de [FALTA: texto]. A dotação é [FALTA: a dotação orçamentária]. A garantia é de 7 meses."
+    assert [p.tipo for p in c.problemas(texto, fatos)] == ["campo", "numero"]
+    limpo, _ = c.limpar(texto, fatos)
+    assert '[FALTA: o dado em "O prazo da troca é de"]' in limpo and '[FALTA: quantos meses em "A garantia é de"]' in limpo and c.problemas(limpo, fatos) == []
+    assert c.problemas("[FALTA: a garantia mínima. Sugestão: 12 meses]", fatos) == []
+
+
+def test_as_frases_saem_numeradas_com_o_texto_fixo_marcado():
+    p = redator.Parte(1, "objeto", "OBJETO", frases=["A despesa corre pela dotação da secretaria."],
+                      texto="Compra do art. 6º da lei. Vale para todos os cães.\n\nA despesa corre pela dotação da secretaria.\n\n- Item da lista com seis palavras.",
+                      quadros=[{"titulo": "Q", "cabeca": ["a"], "linhas": [["célula com mais de quatro palavras"]]}])
+    f = l.frases([p])
+    assert [(x.paragrafo, x.fixa) for x in f] == [(1, False), (1, False), (2, True), (3, False), (0, False)] and f[0].texto == "Compra do art. 6º da lei."
+    l.trocar([p], {2: "", 4: "Outra coisa.", 5: "nova"}, f)
+    assert p.texto == "Compra do art. 6º da lei.\n\nA despesa corre pela dotação da secretaria.\n\n- Outra coisa." and p.quadros[0]["linhas"] == [["nova"]]
+
+
+def test_a_leitura_nao_aceita_fonte_que_nao_existe_nem_frase_pulada():
+    p = redator.Parte(1, "objeto", "OBJETO", texto="A primeira frase tem cinco palavras. A segunda frase também tem. A terceira frase também tem.")
+    f = l.frases([p])
+    lida = l.ler("1 F9\n2 S | que atrasou\nE1 sim 2\nE2 não | falta o custo\nE3 sim 88", f, [{"id": "a"}, {"id": "b"}, {"id": "c"}], quantas_fontes=3)
+    assert [x.n for x in lida.sem_veredito] == [1, 3] and lida.sem_origem[0].afirma == "que atrasou"
+    assert lida.respondidas["a"].n == 2 and lida.faltam == {"b": "falta o custo"} and "c" not in lida.respondidas
+
+
+def test_a_correcao_diz_que_a_frase_esta_boa_que_ela_sai_ou_a_troca():
+    assert l.ler_correcao("1 | ok\n2 | Sai.\n3 | Frase nova.\n9 | x", {1: "", 2: "", 3: "", 4: ""}) == {1: None, 2: "", 3: "Frase nova."}
+
+
+def test_a_compra_de_outra_cidade_nao_e_fonte_do_que_se_diz_da_secretaria():
+    daqui, de_fora = (redator.Redacao("estudo_tecnico", COMPRA, Falso(), lambda p, e: None, antigo=t) for t in ("Prefeitura Municipal de Contagem. O canil é da saúde.", "Prefeitura de Betim. O canil é da saúde."))
+    assert "TEXTO DA COMPRA ESCOLHIDA" in daqui.sistema_da_leitura and "TEXTO DA COMPRA ESCOLHIDA" not in de_fora.sistema_da_leitura and "O canil" in de_fora.sistema
