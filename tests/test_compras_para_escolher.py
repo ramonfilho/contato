@@ -474,7 +474,8 @@ def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, proc
     assert ordem == ["vetor de aquisição de café", "cascata"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
     assert r["statusCode"] == 200 and "data-lista" not in r["body"] and _marcada(r["body"]) == [compras["leite"]] and len(_mostradas(r["body"])) == 3
     assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
-    assert r["body"] == site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    sem_o_relogio = lambda corpo: re.sub(r'data-ui-sessao="\d+"', "", corpo)  # noqa: E731 - os segundos que faltam da sessão mudam entre um pedido e outro
+    assert sem_o_relogio(r["body"]) == sem_o_relogio(site.abrir(f"processo={processo}&tipo={TR}")["body"])
     assert "Seguir sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
     escolhida = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")      # quem já respondeu vê a resposta, sem busca
     assert "segue sem compra de modelo" in escolhida["body"] and _mostradas(escolhida["body"]) == []
