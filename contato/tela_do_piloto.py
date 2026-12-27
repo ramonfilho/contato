@@ -160,7 +160,7 @@ class Fonte:
         outra = copy.copy(self)
 
         def chamar(op: str, argumentos: dict, **mais: Any) -> Any:
-            if op in ("acesso.entrar", "ping"):
+            if op in ("acesso.entrar", "ping") or op.startswith("senha."):      # quem esqueceu a senha não depende da sessão velha do navegador
                 return self._chamar(op, argumentos, **mais)
             outra._pediu = True
             try:
@@ -234,6 +234,16 @@ class Fonte:
     def trocar_a_propria_senha(self, usuario_id: int, atual: str, nova: str) -> dict:
         """A pessoa troca a senha dela. Volta a hora desde a qual as sessões valem, ou o motivo da recusa."""
         return self._chamar("acesso.trocar_a_propria_senha", {"usuario_id": usuario_id, "atual": atual, "nova": nova})
+
+    def pedir_codigo(self, email: str, endereco: str | None, assinatura: str) -> dict:
+        """Quem esqueceu a senha pede o código. O banco diz a quem mandar, e a tela nunca mostra se havia alguém."""
+        return self._chamar("senha.pedir", {"email": email, "endereco": endereco, "assinatura": assinatura})
+
+    def codigo_nao_saiu(self, email: str, assinatura: str) -> None:
+        self._chamar("senha.nao_saiu", {"email": email, "assinatura": assinatura})
+
+    def trocar_com_codigo(self, email: str, assinatura: str, nova: str) -> dict:
+        return self._chamar("senha.trocar", {"email": email, "assinatura": assinatura, "nova": nova})
 
     def nomear_aprovador(self, usuario_id: int, alvo_id: int, tipos: list[str], secretaria: str = "") -> dict:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
@@ -715,6 +725,8 @@ def _registrar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float
     if rota.startswith(SEM_REGISTRO):
         return
     quem = usuario_da_sessao(segredo, _cookie_do_pedido(evento), agora)
+    if rota.startswith("/esqueci-a-senha"):       # a conta é a do e-mail digitado, e nunca a de quem deixou o sistema aberto neste navegador
+        quem = None
     if rota == "/entrar":       # quem entrou é a sessão que acabou de abrir, e nunca a que já estava no navegador
         abertas = [c.partition("=")[2].partition(";")[0] for c in resposta.get("cookies", []) if c.startswith(COOKIE + "=")]
         quem = usuario_da_sessao(segredo, abertas[0], agora) if abertas else None
@@ -744,7 +756,7 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
     if rota == "/entrar":
         if metodo == "GET":
             # sem dado de ninguém: o navegador reaproveita. A página de volta fica no endereço, e quem a lê é o pacote de interface
-            return _resposta(200, visual.pagina_de_entrada(base, volta=_pagina_de_volta(_consulta(evento).get("volta", ""), base)), extra={"cache-control": "public, max-age=300"})
+            return _resposta(200, visual.pagina_de_entrada(base, volta=_pagina_de_volta(_consulta(evento).get("volta", ""), base), senha_trocada=_consulta(evento).get("feito") == "senha"), extra={"cache-control": "public, max-age=300"})
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o formulário de entrada.", base))
         if not _envio_do_proprio_site(evento):
@@ -764,8 +776,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
     if rota == "/privacidade" and metodo == "GET":       # abre sem login: quem vai entrar precisa poder ler antes
         from contato import tela_da_privacidade  # só aqui: o resto da tela não paga a importação
         return _resposta(200, tela_da_privacidade.pagina(base), extra={"cache-control": "public, max-age=300"})
-    if rota == "/esqueci-a-senha" and metodo == "GET":       # a página de antes de 27/12/2026: a frase dela agora está na própria entrada
-        return _redireciona(base, "/entrar")
+    if rota in ("/esqueci-a-senha", "/esqueci-a-senha/codigo"):
+        from contato import tela_da_senha_esquecida  # só aqui: o resto da tela não paga a importação
+        return tela_da_senha_esquecida.atender(sys.modules[__name__], evento, metodo, rota, fonte, segredo, base,
+                                               registro_de_acesso.endereco_valido(_cabecalho(evento, registro_de_acesso.CABECALHO_DO_VISITANTE)))
     if rota == "/sair":
         if metodo != "POST":
             return _resposta(405, visual.pagina_de_erro("Pedido não aceito", "Use o botão Sair.", base))

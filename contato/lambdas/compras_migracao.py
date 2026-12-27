@@ -50,7 +50,7 @@ PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado p
 TETO_DE_CONEXOES = 10
 # As funções do dono que o usuário restrito pode rodar. Ele não tem permissão de apagar em tabela nenhuma, e cada função confere sozinha o que pode sair:
 # a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e as contas e os nomes de um teste que acabou sem contrato.
-FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "apagar_conta(INTEGER, TEXT)",
+FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "limpar_codigos_da_senha()", "apagar_conta(INTEGER, TEXT)",
                    "nomes_a_conferir(INTEGER)", "apagar_dados_do_teste(INTEGER, INTEGER, TEXT, TEXT[])", "nomes_que_ficaram(INTEGER)",
                    "decidir_o_que_ficou(INTEGER, INTEGER, INTEGER, BOOLEAN)", "abrir_aviso_do_teste(INTEGER)", "anotar_aviso_do_teste(INTEGER, DATE, TEXT, TEXT)")
 

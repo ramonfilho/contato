@@ -1,0 +1,175 @@
+"""Quem esqueceu a senha troca a própria senha (27/12/2026): o código no e-mail, a troca, os limites e a resposta igual para quem não tem cadastro. O envio é de mentira."""
+import re
+
+import pytest
+
+from contato import acesso_do_piloto as acesso
+from contato import envio_de_email, senha_esquecida
+from contato import tela_da_senha_esquecida as paginas
+from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
+from contato.lambdas import compras_banco
+from tests.test_registro_de_acesso import CHAVE, _id, _pede, con  # noqa: F401 - a mesma prefeitura de teste
+from tests.test_troca_da_senha import NOVA, OUTRA_NOVA, _entra, equipe  # noqa: F401
+
+PEDIR, TROCAR = paginas.ROTA, paginas.ROTA_DO_CODIGO
+ENDERECO = "200.1.2.3"
+
+
+@pytest.fixture
+def caixa(monkeypatch):
+    """O envio de mentira: guarda o que sairia, e falha quando o teste manda."""
+    caixa = type("Caixa", (list,), {"fora": False})()
+
+    def mentira(remetente, para, assunto, texto):
+        if caixa.fora:
+            raise ConnectionError(f"nao deu para {para}")
+        caixa.append((para, assunto, texto))
+        return "numero-da-mensagem"
+    monkeypatch.setenv(envio_de_email.VARIAVEL_DO_REMETENTE, "sistema@exemplo.invalid")
+    monkeypatch.setattr(envio_de_email, "pela_aws", mentira)
+    return caixa
+
+
+def _pedido(con, nome, endereco=ENDERECO):  # noqa: F811
+    return _pede(con, PEDIR, metodo="POST", campos={"email": f"{nome}@teste.invalid"}, endereco=endereco)
+
+
+def _codigo(caixa, qual=-1):
+    return re.search(r"^\d{6}$", caixa[qual][2], re.M).group()
+
+
+def _troca(con, nome, codigo, nova=NOVA, repete=None, endereco=ENDERECO):  # noqa: F811
+    return _pede(con, TROCAR, metodo="POST", campos={"email": f"{nome}@teste.invalid", "codigo": codigo, "senha": nova, "senha2": repete or nova}, endereco=endereco)
+
+
+def _passam(con, minutos):  # noqa: F811
+    con.execute("UPDATE codigo_da_senha SET pedido_em = pedido_em - make_interval(mins => %(m)s), vence_em = vence_em - make_interval(mins => %(m)s)", {"m": minutos})
+    con.commit()
+
+
+def _errado(codigo):
+    return f"{(int(codigo) + 1) % 10 ** 6:06d}"
+
+
+@pytest.mark.parametrize("nome", ["comum", "central", "bring"])
+def test_quem_esqueceu_troca_a_propria_senha_com_o_codigo_do_email(equipe, caixa, nome):
+    aberta = tela.abrir_sessao("s" * 40, _id(equipe, nome))
+    assert _pedido(equipe, nome)["statusCode"] == 200
+    para, assunto, texto = caixa[0]
+    assert (para, len(caixa)) == (f"{nome}@teste.invalid", 1) and "http" not in texto and "Contagem" in texto and "Se não foi você" in texto and _codigo(caixa) not in assunto
+    volta = _troca(equipe, nome, _codigo(caixa)[:3] + " " + _codigo(caixa)[3:])
+    assert volta["statusCode"] == 303 and volta["headers"]["location"].endswith("/entrar?feito=senha") and "Max-Age=0" in volta["cookies"][0]
+    assert _entra(equipe, nome, NOVA) and not _entra(equipe, nome, CHAVE)
+    with pytest.raises(acesso.AcessoNegado):        # a sessão aberta antes acabou
+        acesso.conferir_sessao(equipe, {"usuario_id": _id(equipe, nome), "aberta_em": tela._abertura_da_sessao(aberta)})
+    assert visual.SENHA_TROCADA in _pede(equipe, "/entrar", consulta="feito=senha")["body"]
+
+
+def test_o_codigo_vale_15_minutos_uma_vez_e_so_para_a_pessoa(equipe, caixa):
+    _pedido(equipe, "comum")
+    certo = _codigo(caixa)
+    assert _troca(equipe, "central", certo)["statusCode"] == 400            # trocado de pessoa, sem pedido dela
+    _pedido(equipe, "central")
+    assert certo == _codigo(caixa) or _troca(equipe, "central", certo)["statusCode"] == 400
+    assert _troca(equipe, "comum", certo)["statusCode"] == 303
+    assert _troca(equipe, "comum", certo, OUTRA_NOVA)["statusCode"] == 400 and _entra(equipe, "comum", NOVA)
+    _passam(equipe, 14)
+    assert _troca(equipe, "central", _codigo(caixa))["statusCode"] == 303
+    _pedido(equipe, "bring")
+    _passam(equipe, 15)
+    vencido = _troca(equipe, "bring", _codigo(caixa))
+    assert vencido["statusCode"] == 400 and paginas.CODIGO_ERRADO in vencido["body"] and _entra(equipe, "bring", CHAVE)
+    assert paginas.VALE_MINUTOS == senha_esquecida.VALE_MINUTOS
+
+
+def test_dois_pedidos_seguidos_o_clique_repetido_nao_manda_outro_e_depois_so_o_mais_novo_vale(equipe, caixa):
+    _pedido(equipe, "comum")
+    assert _pedido(equipe, "comum")["statusCode"] == 200 and len(caixa) == 1
+    _passam(equipe, 2)
+    _pedido(equipe, "comum")
+    velho, novo = _codigo(caixa, 0), _codigo(caixa, 1)
+    assert velho == novo or _troca(equipe, "comum", velho)["statusCode"] == 400
+    assert _troca(equipe, "comum", novo)["statusCode"] == 303
+
+
+def test_a_conta_apagada_bloqueada_ou_com_a_senha_ja_trocada_nao_usa_o_codigo(equipe, caixa):
+    central = _id(equipe, "central")
+    for nome, muda in (("comum", lambda alvo: acesso.mudar_usuario(equipe, central, alvo, bloqueado=True)), ("colega.central", lambda alvo: acesso.mudar_usuario(equipe, central, alvo, senha_clara=OUTRA_NOVA))):
+        _pedido(equipe, nome)
+        muda(_id(equipe, nome))
+        assert _troca(equipe, nome, _codigo(caixa))["statusCode"] == 400, nome
+    outro = _id(equipe, "comum")
+    acesso.mudar_usuario(equipe, central, outro, bloqueado=False)
+    _passam(equipe, 2)
+    _pedido(equipe, "comum")
+    acesso.apagar_conta(equipe, central, outro)
+    assert _troca(equipe, "comum", _codigo(caixa))["statusCode"] == 400
+    _passam(equipe, 2)
+    _pedido(equipe, "comum")
+    assert caixa[-1][0] == paginas.CAIXA_DE_TESTE
+
+
+def test_a_tela_responde_igual_para_quem_nao_tem_cadastro(equipe, caixa):
+    def iguais(faz):
+        a, b = faz("comum"), faz("ninguem")
+        assert a["statusCode"] == b["statusCode"] and a["body"].replace("comum@", "ninguem@") == b["body"] and a.get("cookies") == b.get("cookies")
+        return a
+    iguais(lambda nome: _pedido(equipe, nome))
+    assert [c[0] for c in caixa] == ["comum@teste.invalid", paginas.CAIXA_DE_TESTE] and "ninguem" not in caixa[1][2]
+    certo = _codigo(caixa, 0)
+    for _ in range(4):
+        assert paginas.CODIGO_ERRADO in iguais(lambda nome: _troca(equipe, nome, _errado(certo) if nome == "comum" else _errado(_codigo(caixa, 1))))["body"]
+    assert paginas.MUITOS_ERROS in iguais(lambda nome: _troca(equipe, nome, _errado(certo) if nome == "comum" else _errado(_codigo(caixa, 1))))["body"]
+    assert _troca(equipe, "comum", certo)["statusCode"] == 400 and _entra(equipe, "comum", CHAVE)      # no quinto erro o código morre, e a senha de antes segue valendo
+    for _ in range(2):
+        _passam(equipe, 2)
+        iguais(lambda nome: _pedido(equipe, nome))
+    _passam(equipe, 2)
+    assert iguais(lambda nome: _pedido(equipe, nome))["statusCode"] == 429 and len(caixa) == 6
+    _passam(equipe, 16)
+    caixa.fora = True
+    fora = iguais(lambda nome: _pedido(equipe, nome))
+    assert paginas.EMAIL_NAO_SAIU in fora["body"] and paginas.QUEM_AJUDA in fora["body"]
+    caixa.fora = False
+    assert iguais(lambda nome: _pedido(equipe, nome))["statusCode"] == 200 and len(caixa) == 8          # o que não saiu não faz esperar
+
+
+def test_quem_errou_uma_vez_acerta_na_segunda_e_o_erro_na_senha_nao_gasta_o_codigo(equipe, caixa):
+    _pedido(equipe, "comum")
+    certo = _codigo(caixa)
+    for codigo, nova, repete, frase in (("12345", NOVA, None, paginas.SEIS_NUMEROS), (certo, "curta", None, paginas.SENHA_CURTA), (certo, NOVA, OUTRA_NOVA, visual.SENHAS_DIFERENTES), (_errado(certo), NOVA, None, paginas.CODIGO_ERRADO)):
+        volta = _troca(equipe, "comum", codigo, nova, repete)
+        assert volta["statusCode"] == 400 and frase in volta["body"] and nova not in volta["body"]
+    assert _troca(equipe, "comum", certo)["statusCode"] == 303
+
+
+def test_mil_tentativas_nao_entram_e_nao_enchem_a_caixa_da_pessoa(equipe, caixa):
+    for n in range(500):
+        _pedido(equipe, "comum" if n % 2 else f"inventado{n}")
+        _troca(equipe, "comum", _errado(_codigo(caixa, 0)))
+    assert len([c for c in caixa if c[0] == "comum@teste.invalid"]) <= 3 and len(caixa) <= 60 and _entra(equipe, "comum", CHAVE)
+    assert _pedido(equipe, "central")["statusCode"] == 429 and _pedido(equipe, "central", "200.9.9.9")["statusCode"] == 200      # o endereço espera, e o de outra rede não
+    assert _entra(equipe, "comum", CHAVE)                                    # errar o código não bloqueia a entrada
+
+
+def test_o_registro_de_acesso_diz_de_quem_foi_sem_o_codigo_nem_a_senha(equipe, caixa):
+    _pedido(equipe, "comum")
+    _troca(equipe, "comum", _errado(_codigo(caixa)))
+    _troca(equipe, "comum", _codigo(caixa))
+    linhas = equipe.execute("SELECT usuario_id, o_que, pagina, detalhe, host(endereco) AS de, registro_de_acesso::text AS tudo FROM registro_de_acesso ORDER BY id DESC LIMIT 3").fetchall()[::-1]
+    assert [(x["usuario_id"], x["o_que"], x["pagina"], x["detalhe"], x["de"]) for x in linhas] == [
+        (_id(equipe, "comum"), o_que, "esqueci-a-senha", porque, ENDERECO) for o_que, porque in (("abriu", "pediu-o-codigo"), ("recusado", "codigo-que-nao-vale"), ("mudou", "trocou-a-senha-com-o-codigo"))]
+    guardado = str(equipe.execute("SELECT codigo_da_senha::text AS t FROM codigo_da_senha").fetchall()) + str([x["tudo"] for x in linhas])
+    assert not any(x in guardado for x in ("comum@", NOVA, ENDERECO + '"', f",{_codigo(caixa)},"))
+    lido = compras_banco.executar(equipe, "registro_de_acesso.ler", {"usuario_id": _id(equipe, "central")})
+    assert lido["leu"] and "trocou-a-senha-com-o-codigo" in str(lido)
+
+
+def test_sem_remetente_a_tela_diz_a_quem_pedir_e_o_erro_do_servico_nao_leva_o_email_ao_log(equipe, caixa, monkeypatch, capsys):
+    caixa.fora = True
+    _pedido(equipe, "comum")
+    assert "ConnectionError" in (log := capsys.readouterr().err) and "comum@" not in log
+    monkeypatch.delenv(envio_de_email.VARIAVEL_DO_REMETENTE)
+    assert paginas.EMAIL_NAO_SAIU in _pedido(equipe, "central")["body"]
+    assert f'href="/prefeituras/compras{PEDIR}"' in _pede(equipe, "/entrar")["body"] and _pede(equipe, TROCAR)["statusCode"] == 200

@@ -44,7 +44,8 @@ VERSAO_ESTATICA = "1"
 REGRA_DO_EMAIL = r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$"
 SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha de novo nos dois campos."  # a do servidor: os campos voltam vazios
 CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
-ESQUECEU_A_SENHA = "Esqueceu a senha? Peça para trocar a quem cuida dos acessos na sua secretaria ou no setor de compras."
+ESQUECEU_A_SENHA = "Esqueci a senha"      # a ligação da entrada (contato/tela_da_senha_esquecida.py)
+SENHA_TROCADA = "A sua senha foi trocada. Entre com a senha nova."
 EMAIL_REPETIDO = "Já existe um usuário com este e-mail. Nada foi trocado."
 FALTA_A_SECRETARIA = "Usuário de secretaria precisa de uma secretaria."
 ESCREVA_O_DIA = "Escreva o dia, o mês e o ano, como 31/12/2026."
@@ -237,9 +238,9 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
 # ---------------------------------------------------------------------------------------------------------
 # Páginas sem casca: login e erro.
 
-def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volta: str = "") -> str:
+def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volta: str = "", senha_trocada: bool = False) -> str:
     """`email` é o que a pessoa escreveu e volta depois da senha errada, e `volta` é a página em que ela estava quando a sessão acabou (já conferida pela rota)."""
-    erro = faixa_de_erro(aviso) if aviso else ""
+    erro = faixa_de_erro(aviso) if aviso else aviso_certo(SENHA_TROCADA, "", "feito") if senha_trocada else ""
     onde = f'<input type="hidden" name="volta" value="{_e(volta)}">' if volta else ""
     return (cabecalho_da_pagina("Entrar", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
@@ -252,7 +253,7 @@ def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volt
             '<div class="br-input"><label for="senha">Senha</label>'
             '<input id="senha" name="senha" type="password" autocomplete="current-password" required></div>\n'
             '<button class="br-button primary block" type="submit">Entrar</button>\n</form>\n'
-            f'<p class="esqueci">{_e(ESQUECEU_A_SENHA)}</p>\n<a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a>\n</main>\n</body>\n</html>\n')
+            f'<p class="esqueci"><a href="{_e(base)}/esqueci-a-senha">{_e(ESQUECEU_A_SENHA)}</a></p>\n<a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a>\n</main>\n</body>\n</html>\n')
 
 
 ABRINDO = "Estamos abrindo esta página."

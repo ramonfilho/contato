@@ -530,6 +530,16 @@ tabelas_conferidas = ["compras-piloto.movimento_do_processo", "compras-piloto.an
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "codigo_da_senha"
+para_que = "Guarda por um dia cada pedido de código de quem esqueceu a senha, para o código valer 15 minutos e uma vez só e para contar os pedidos. Não guarda o código, o e-mail nem o endereço."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/senha_esquecida.py"]
+por_que_nova = "Uma pessoa pede vários códigos por dia, e o e-mail que não é de ninguém também conta. Uma coluna em usuario não guardaria nenhum dos dois."
+tabelas_conferidas = ["compras-piloto.usuario", "compras-piloto.registro_de_acesso"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "fim_do_teste"
 para_que = "Diz quando o teste de uma prefeitura acabou, se ela contratou, se o aviso saiu e quem confirmou a saída dos dados. Uma linha por prefeitura."
 grava = ["sisc"]
