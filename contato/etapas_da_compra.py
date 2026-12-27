@@ -135,3 +135,9 @@ def pode_mexer_no_texto(papel: str, compra: dict[str, Any], tipo: str) -> bool:
     situacao = situar(compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(papel, compra))
+
+
+def pode_mexer_nos_precos(papel: str, compra: dict[str, Any]) -> bool:
+    """Tirar, pôr, justificar e anotar preço só antes de enviar, ou depois de devolvida. O preço enviado ou fechado não muda, nem por um envio direto."""
+    situacao = situar(compra)
+    return situacao["etapa"] == "pesquisa-de-precos" and situacao["momento"] in ("conferir", "corrigir") and e_a_vez_de(papel, compra, situacao)
