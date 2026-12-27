@@ -48,6 +48,10 @@ class Pagina:
         self.pg = navegador.new_context(locale="pt-BR").new_page()
         self.pg.clock.install()
         self.pg.on("pageerror", lambda e: self.erros.append(str(e)))
+        self.no_caminho = set()                  # as chamadas da página que ainda não tiveram resposta
+        self.pg.on("request", lambda chamada: self.no_caminho.add(chamada))
+        for fim in ("requestfinished", "requestfailed"):
+            self.pg.on(fim, lambda chamada: self.no_caminho.discard(chamada))
         self.pg.route("**/*", self._responder)
 
     def _responder(self, rota):
@@ -87,10 +91,16 @@ class Pagina:
         self.pg.goto(f"{RAIZ}{BASE}/compras-parecidas?processo={processo}&tipo={TR}{mais}")
 
     def passar(self, segundos):
-        """Adianta o relógio de meio em meio segundo, com uma folga de verdade para as respostas chegarem."""
+        """Adianta o relógio de meio em meio segundo, e ele só anda de novo quando a resposta de cada chamada chegou. Numa máquina lenta ela chegava com o relógio já na frente, a pergunta
+        seguinte da página atrasava, e o teste lia a tela antes dela (Chrome do GitHub, 27/12/2026). A chamada que o teste segura não conta."""
+        volta = "() => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); })"
         for _ in range(int(segundos * 2)):
             self.pg.clock.run_for(500)
-            self.pg.evaluate("() => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); })")
+            self.pg.evaluate(volta)
+            limite = time.monotonic() + 1
+            while self.no_caminho - {r.request for r in self.presas} and time.monotonic() < limite:
+                self.pg.evaluate(volta)
+            self.pg.evaluate(volta)
 
     def procurar(self, texto):
         self.pg.fill("#cp-texto", texto)
