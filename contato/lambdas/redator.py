@@ -55,7 +55,7 @@ VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e ne
 VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
-TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia", "edital_le": "conferencia"}
+TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia", "edital_le": "conferencia", "edital_regras": "conferencia", "edital_regras_de_novo": "conferencia"}
 
 
 class SemTempo(Exception):

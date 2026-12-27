@@ -35,9 +35,17 @@ def titulo(parte: Mapping[str, Any]) -> str:
     return t.capitalize() if t.isupper() else t
 
 
+_RECADO = re.compile(r"O nome, o cargo e a matrícula de quem assina[^\n]*entram aqui no dia da assinatura\.")
+
+
+def sem_recado(texto: str) -> str:
+    """O recado que o sistema deixava no lugar da assinatura vira a linha em que se assina. O resto do termo não muda."""
+    return _RECADO.sub("Nome, cargo e matrícula: ________________", texto)
+
+
 def partes(termo: Sequence[Mapping[str, Any]]) -> list[tuple[str, str, str, list[dict[str, Any]]]]:
     """(chave, título, texto, quadros) de cada seção do termo. O texto e os quadros são os do termo aprovado, sem mudar uma letra."""
-    return [(f"{PREFIXO}{n:02d}", f"Anexo I, item {numero(p)}: {titulo(p)}", p.get("texto") or "", list(p.get("quadros") or [])) for n, p in enumerate((p for p in termo if p.get("texto") or p.get("quadros")), 1)]
+    return [(f"{PREFIXO}{n:02d}", f"Anexo I, item {numero(p)}: {titulo(p)}", sem_recado(p.get("texto") or ""), list(p.get("quadros") or [])) for n, p in enumerate((p for p in termo if p.get("texto") or p.get("quadros")), 1)]
 
 
 def itens_do_bloco(termo: Sequence[Mapping[str, Any]], paragrafos: Sequence[Any], ns: Sequence[int]) -> list[tuple[str, str]]:

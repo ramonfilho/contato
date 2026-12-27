@@ -28,7 +28,7 @@ from contato.redator_conferencia import FALTA, simples
 EDITAL, MINUTA = "edital", "minuta_do_contrato"
 redator.DAS_TAREFAS.setdefault("edital_le", (modelo.HAIKU, "low"))        # aponta onde o termo diz cada coisa, e não escreve nada
 redator.DAS_TAREFAS.setdefault("edital_regras", (modelo.HAIKU, "low"))           # lê no termo a habilitação, o que vai com a proposta e se o contrato é contínuo (contato/regras_do_termo.py)
-redator.DAS_TAREFAS.setdefault("edital_regras_de_novo", (modelo.SONNET, "low"))  # a segunda leitura, só quando a primeira deixa dúvida
+redator.DAS_TAREFAS.setdefault("edital_regras_de_novo", (redator.MODELO, "low"))  # a segunda leitura, só quando a primeira deixa dúvida
 NOMES = {EDITAL: ("edital", "Redator do edital"), MINUTA: ("minuta do contrato", "Redator da minuta do contrato")}
 CAPA, FECHO, TERMO = "capa", "assinaturas", "anexo_termo_de_referencia"
 NUMEROS_DA_CAPA = {"numero_do_edital": "o número do edital", "numero_do_processo": "o número do processo", "numero_da_disputa": "o número do pregão", "pregoeiro": "o nome do pregoeiro"}
@@ -298,7 +298,7 @@ class RedacaoDoEdital:
         quem, onde = (self.do_termo.get(k, {}).get("trecho", "").strip(" .") for k in ("quem_avalia_a_amostra", "onde_entrega_a_amostra"))
         ditas = [x[:1].upper() + x[1:] + "." for x in dict.fromkeys((quem, onde)) if x]
         falta = " e ".join(nome for nome, x in (("o endereço da entrega", onde), ("quem fará a análise", quem)) if not x)
-        return " ".join([*ditas, *([f"A convocação diz {falta}."] if falta else [])])
+        return " ".join([*ditas, *([f"A convocação informará {falta}."] if falta else [])])
 
     def _pregoeiro(self) -> str:
         """Quem é do setor de compras, já sugerido: a pessoa que cuidou desta compra por último, ou a primeira do cadastro."""
@@ -333,9 +333,9 @@ class RedacaoDoEdital:
         if "motivo_do_art_49" in self.do_termo and self.natureza == regras.BENS:
             sai["participacao"].append(("2", f"Não há cota nem item exclusivo, pelo motivo do art. 49 da Lei Complementar nº 123/2006 que o Termo de Referência traz: “{self.do_termo['motivo_do_art_49']['trecho'].rstrip('.')}”."))
         if self.limite_antigo:
-            sai["participacao"].append(("2", "O Termo de Referência foi escrito com o limite de R$ 80.000,00, que valeu até 31/12/2026. Vale o limite desta cláusula."))
+            sai["participacao"].append(("2", "Havendo divergência com o limite de valor citado no Termo de Referência, prevalece o desta cláusula."))
         elif self.outra_participacao:
-            sai["participacao"].append(("2", "O Termo de Referência diz outra coisa sobre quem participa. Vale a participação desta cláusula, que é a da lei para o valor e a quantidade de cada item."))
+            sai["participacao"].append(("2", "Havendo divergência com o Termo de Referência sobre quem participa, prevalece esta cláusula."))
         return sai
 
     def _uma_resposta_so(self) -> list[str]:
@@ -345,8 +345,8 @@ class RedacaoDoEdital:
             if o_que == "a forma da entrega":
                 sai.append("Cada ordem de fornecimento é entregue de uma vez só. As ordens são emitidas conforme a necessidade, e é por elas que a entrega é parcelada.")
             else:
-                qual, prazo = ("menor", respostas[-1]) if "aviso" in o_que else ("maior", respostas[0])
-                sai.append(f"O Termo de Referência traz mais de um prazo para {o_que}. Vale o {qual}, de {prazo.replace('uteis', 'úteis')}.")
+                prazo = respostas[-1] if "aviso" in o_que else respostas[0]          # vale o que pesa menos para a empresa
+                sai.append(f"Para {o_que}, prevalece o prazo de {prazo.replace('uteis', 'úteis')}.")
         return sai
 
     def _como_se_paga(self) -> list[str]:
@@ -371,7 +371,7 @@ class RedacaoDoEdital:
         if self.outra_participacao and not self.limite_antigo:
             sai.append({"trecho": self.termo_disse["texto"][:500], "porque": f"Pelo valor e pela quantidade, a participação é {' e '.join(dict.fromkeys(nomes[p.regime] for p in self.participacao()))} (Lei Complementar nº 123/2006, arts. 48 e 49). O edital segue a lei."})
         if f"{', '.join(self.multas_do_termo)}" not in ("", "0,5"):
-            sai.append({"trecho": f"O termo diz multa de {' e '.join(self.multas_do_termo)}% por dia de atraso.", "porque": "O Decreto Municipal nº 1.998/2026, art. 8º, fixa 0,5% por dia sobre a parcela atrasada, até 30% do contrato. O edital segue o decreto."})
+            sai.append({"trecho": f"O termo diz multa de {' e '.join(self.multas_do_termo)}% por dia de atraso.", "porque": regras.LETRA_DA_MULTA + " O edital segue o decreto."})
         if self.tipo == EDITAL and (quem := self._pregoeiro()):
             sai.append({"trecho": f"Pregoeiro(a): {quem}.", "porque": "O nome veio do cadastro do setor de compras. Se outra pessoa conduzir a disputa, troque na capa."})
         if aviso := regras.aviso_do_limite(self.calendario.publicacao):

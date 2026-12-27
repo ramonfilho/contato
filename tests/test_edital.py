@@ -60,7 +60,7 @@ def test_os_dois_textos_saem_do_mesmo_termo_e_dizem_a_mesma_coisa():
         assert trecho in texto(e) and trecho in texto(m), trecho
     assert "aquisição de coletes refletivos para os agentes de trânsito" in texto(e, "objeto") and "aquisição de coletes refletivos para os agentes de trânsito" in texto(m, "objeto")
     assert [d for d in da_minuta["divergem"] if d["o_que"] != "a quantidade do item 2"] == [] and resumo["padrao"] > 0.8
-    assert "item 5 (“Seleção do fornecedor”) do Termo de Referência" in texto(e, "habilitacao")
+    assert "é só a que o Termo de Referência, Anexo I deste Edital, pedir" in texto(e, "habilitacao")
     assert "São obrigações do contratado, além das que a lei e este Edital trazem, as do item" in texto(e, "responsabilidade_das_partes")
     assert [q["titulo"] for q in next(p for p in e.partes if p.chave == "anexo_i_02").quadros] == ["Entregas"]
 

@@ -601,7 +601,7 @@ class Redacao:
         if parte.chave not in ASSINATURAS:
             return False
         if parte.chave != "responsavel_pela_elaboracao":
-            parte.texto = f"O nome, o cargo e a matrícula de quem assina por {ASSINATURAS[parte.chave].removeprefix('quem ')} entram aqui no dia da assinatura."
+            parte.texto = f"Nome, cargo e matrícula: ________________"
         else:
             r = self.compra.get("responsavel") or {}
             tem = [f"{nome}: {r[c]}" for nome, c in (("Nome", "nome"), ("Cargo", "cargo"), ("Matrícula", "matricula")) if r.get(c)]

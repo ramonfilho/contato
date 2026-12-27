@@ -142,6 +142,7 @@ def reais_por_extenso(v: float) -> str:
     return f"{reais(v)} ({' e '.join(partes) or 'zero real'})"
 
 
+LETRA_DA_MULTA = "O art. 8º do Decreto Municipal nº 1.998/2026 diz: “O atraso injustificado na entrega de material ou execução de serviços sujeitará o contratado à multa de mora de 0,5% (cinco décimos por cento) por dia de atraso, recaindo o cálculo sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) do contrato ou do instrumento equivalente.” O art. 7º, § 1º, que deixa a multa entre 0,5% e 30% do contrato, é a regra geral, e o do atraso é o art. 8º."
 POR_DIA = re.compile(r"(\d{1,2}(?:,\d+)?) ?%(?: \([^)]*\))?[^.;]{0,30}(?:por|ao|a cada) dia")
 _ARTIGO = {"registro": "o", "fornecimento": "o", "credenciamento": "o", "servico": "o", "servicos": "os", "aquisicao": "a", "contratacao": "a", "prestacao": "a", "execucao": "a", "locacao": "a", "compra": "a", "concessao": "a"}
 

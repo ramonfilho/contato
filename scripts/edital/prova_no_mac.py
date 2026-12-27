@@ -91,7 +91,7 @@ def rodar(pasta: Path, nome: str, compra: dict, termo: list[dict], hoje: date, c
     docs, resumos, chamadas, gasto = {}, {}, [], 0.0
     for tipo in (edital.EDITAL, edital.MINUTA):
         inicio = time.perf_counter()
-        r = edital.RedacaoDoEdital(tipo, compra, Anotado(pasta, chamadas) if com_modelo else None, lambda p, e: None, termo=termo, hoje=hoje, guardada=ficha or {},
+        r = edital.RedacaoDoEdital(tipo, {"setor_de_compras": ["Servidora Teste Um"], **compra}, Anotado(pasta, chamadas) if com_modelo else None, lambda p, e: None, termo=termo, hoje=hoje, guardada=ficha or {},
                                    outro=[p.dados() | {"quadros": p.quadros} for p in docs.get(edital.EDITAL, [])])
         resumos[tipo] = r.escrever()
         gasto += time.perf_counter() - inicio
