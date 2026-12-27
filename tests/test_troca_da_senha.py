@@ -1,5 +1,6 @@
 """A troca da senha (27/12/2026): a própria pessoa troca a dela dizendo a atual, quem administra os acessos troca a de quem esqueceu, e a entrada diz a quem pedir."""
 import datetime as dt
+import time
 from urllib.parse import urlencode
 
 import psycopg
@@ -10,6 +11,7 @@ from contato import tela_do_piloto as tela
 from contato import tela_dos_acessos, usuarios_na_tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests.vizinhos import TempoDoModulo
 from tests.test_registro_de_acesso import BASE, CHAVE, SEGREDO, _id, _pede, con  # noqa: F401 - a mesma prefeitura de teste
 
 NOVA, OUTRA_NOVA = "chave-nova-do-teste", "outra-chave-do-teste"
@@ -155,7 +157,7 @@ def test_o_banco_nao_deixa_o_central_bloquear_a_colega_por_nenhuma_coluna(equipe
     """A regra existe para a troca da senha, e só aceita a linha do jeito que a troca a deixa."""
     with pytest.raises(psycopg.errors.InsufficientPrivilege), acesso.acao_do_usuario(equipe, _id(equipe, "central")) as a:
         a.execute(f"UPDATE usuario SET {campos} WHERE id = %s", (_id(equipe, "colega.central"),))      # noqa: S608 - texto fixo deste teste
-    assert _muda(equipe, "central", "colega.central", senha=NOVA) == {"mudou": True} and _entra(equipe, "colega.central", NOVA)
+    assert _muda(equipe, "central", "colega.central", **{"senha": NOVA}) == {"mudou": True} and _entra(equipe, "colega.central", NOVA)
 
 
 def _conteiner(con):  # noqa: F811
@@ -193,10 +195,11 @@ def test_a_sessao_velha_nao_grava_pela_copia_guardada_de_outro_conteiner(equipe)
 
 
 def test_a_sessao_do_mesmo_segundo_da_troca_cai_e_a_que_entra_nele_vale(equipe, monkeypatch):
-    agora = int(acesso.time.time()) + 0.2
-    monkeypatch.setattr(acesso.time, "time", lambda: agora)
+    agora = int(time.time()) + 0.2
+    for programa in (acesso, tela):      # o relógio parado é só o dos dois programas em teste
+        monkeypatch.setattr(programa, "time", TempoDoModulo(time=lambda: agora))
     velha = tela.abrir_sessao(SEGREDO, _id(equipe, "colega.central"), agora)
-    assert _muda(equipe, "central", "colega.central", senha=NOVA) == {"mudou": True}
+    assert _muda(equipe, "central", "colega.central", **{"senha": NOVA}) == {"mudou": True}
     assert "/entrar" in _abre(equipe, velha)["headers"]["location"]
     r = _pede(equipe, "/entrar", metodo="POST", campos={"email": "colega.central@teste.invalid", "senha": NOVA})
     assert r["statusCode"] == 303 and _abre(equipe, r["cookies"][0].split("=", 1)[1].split(";")[0])["statusCode"] == 200
