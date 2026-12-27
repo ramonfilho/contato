@@ -524,7 +524,11 @@ def test_mudar_o_texto_e_clicar_em_abrir_pedido_nao_move_o_botao(casa, navegador
     p.pg.keyboard.press("End"), p.pg.keyboard.type(" 2")
     botao = p.pg.locator("button[value=abrir]")
     botao.evaluate("b => b.scrollIntoView({ block: 'center' })")
-    antes = botao.bounding_box()
+    antes, parada = botao.bounding_box(), None
+    while antes != parada:                                                                        # a pessoa aperta o botão parado: a página acaba de se ajeitar antes
+        parada = antes
+        p.pg.wait_for_timeout(150)
+        antes = botao.bounding_box()
     p.pg.mouse.move(antes["x"] + antes["width"] / 2, antes["y"] + antes["height"] / 2)
     p.pg.evaluate("document.addEventListener('click', e => { window.__clicou = e.target.closest('button') ? 'no botão' : 'fora'; }, true)")
     p.pg.mouse.down()
