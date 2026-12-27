@@ -135,9 +135,10 @@ def pessoa(casa, navegador):  # noqa: F811
 
 CPF = "123.456.789" + "-09"      # inventado, e partido em dois porque a conferência de segredo barra o número inteiro
 CINZA = "rgb(205, 212, 218)"
-LARGO = """() => { const w = document.documentElement.clientWidth; if (document.documentElement.scrollWidth <= w) return [];
-  const rola = e => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
-  return [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > w + 1 && !rola(e)).slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right)).concat('a janela rola de lado'); }"""      # o que passa da janela
+LARGO = """() => { const raiz = document.documentElement, w = raiz.clientWidth, passa = () => raiz.scrollWidth > w;
+  if (!passa()) return [];
+  const culpados = [...document.querySelectorAll('body *')].filter(e => { const antes = e.style.display; e.style.setProperty('display', 'none', 'important'); const some = !passa(); e.style.display = antes; return some; });
+  return ['a janela rola de lado: ' + raiz.scrollWidth + ' de ' + w].concat(culpados.slice(-3).map(e => e.outerHTML.slice(0, 160))); }"""      # quem estica a página, do mais de fora ao mais de dentro
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -480,7 +481,7 @@ def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navega
         inteiro = p.pg.locator(".br-input", has=p.pg.locator(campo)).locator(".nome-inteiro")
         if largura == 390:
             expect(inteiro).to_have_text(nome)
-            assert p.pg.evaluate(LARGO) == []
+            assert p.pg.evaluate(LARGO) == [], rota
         else:
             expect(inteiro).to_be_hidden()
             assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota

@@ -490,6 +490,10 @@ def de_fora(pagina, processo, con):  # noqa: F811
     _de_fora_com(pagina.site, *TRES, reserva=((4, "igual", None, {}), (5, "igual", None, {})))
     pagina.abrir(processo)
     pagina.passar(0.5)
+    for _ in range(60):                                                                          # na máquina lenta do GitHub os cartões demoram a entrar
+        if len(_na_tela(pagina)) == 3:
+            break
+        time.sleep(0.05)
     assert _na_tela(pagina) == [[A, False, VENDO], [B, False, VENDO], [C, False, VENDO]] and len(pagina.site.adiantados) == 1
     return pagina
 
