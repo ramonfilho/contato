@@ -83,7 +83,7 @@ class Pessoa:
             r = self.ctx.request.get(caminho, max_redirects=0)
             if r.status != 200:
                 self.defeitos.append(f"{self.quem}, {onde}: o caminho {href} respondeu {r.status}")
-        soltos = self.pg.eval_on_selector_all("#conteudo button:not([disabled])", "l => l.filter(b => !b.form && !b.hasAttribute('data-fecha') && !b.closest('[class*=ui-]')).map(b => b.textContent.trim())")
+        soltos = self.pg.eval_on_selector_all("#conteudo button:not([disabled])", "l => l.filter(b => !b.form && !b.hasAttribute('data-fecha') && !b.hasAttribute('data-copia') && !b.closest('[class*=ui-]')).map(b => b.textContent.trim())")
         self.defeitos.extend(f"{self.quem}, {onde}: o botão {s} não faz nada" for s in soltos)
         if pasta := os.environ.get("CONTATO_FOTOS"):
             Path(pasta).mkdir(parents=True, exist_ok=True)
@@ -222,7 +222,7 @@ def _abre_da_lista(p):
     return p.confere("compra")
 
 
-@pytest.mark.parametrize("largura", [1280, 1800])
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
 @pytest.mark.parametrize("quem_abre", ["saude", "central"])
 def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
     defeitos: list[str] = []
@@ -285,9 +285,9 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     _escreve(dela, "Escrever o termo de referência")
     _envia(dela)
     for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
-        if quem is central:
+        if nome == "Ler a requisição":
             _abre_da_lista(dela).clica("Conferir e enviar", vai="tipo=requisicao")
-            _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao"))
+            _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado."))
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
@@ -325,7 +325,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     central.espera("Falta o parecer do jurídico.").clica("Registrar o parecer", vai="/liberacoes")
     central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
     central.espera("parecer.pdf").clica("Registrar o parecer favorável")
-    central.espera("Falta só a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
+    central.espera("Falta a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
     central.espera("Faltam só os números.").confere("numeros")
