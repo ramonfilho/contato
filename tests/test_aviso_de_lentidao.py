@@ -1,0 +1,244 @@
+"""O aviso de lentidão (contato/aviso_de_lentidao.py): a tela anota a página lenta, e o toque de 5 em 5 minutos manda um e-mail só.
+
+Entrada: linhas de registro de mentira, um relógio parado e a tela com uma resposta que demora. Nada fala com a nuvem.
+O que acontece: cada teste confere quando o e-mail sai, o que ele diz, o que a tela escreve e o pedido que vai ao CloudWatch.
+Saída: o aviso que se repete, que cala a primeira lentidão, que se perde numa falha, que leva o texto da busca ao registro ou que segura o toque das cópias reprova."""
+import contextlib
+import io
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+from contato import aviso_de_lentidao as aviso, copias_do_sentido, tela_do_piloto as tela
+from contato.lambdas import compras_copia
+
+RAIZ = Path(__file__).resolve().parents[1]
+DEZ_E_CINCO = datetime(2027, 1, 4, 10, 5, tzinfo=aviso.BRASILIA).timestamp()
+TOQUE = DEZ_E_CINCO + 300 + aviso.FOLGA_S          # o que lê das 10:05 às 10:10
+BUSCA = '[pagina-lenta] {"tela": "Busca geral", "s": 6.83}'
+PEDIDO = '[pagina-lenta] {"tela": "Novo pedido", "s": 3.1}'
+ESPERA = "[conexao] o teto estava cheio: esperou 4.07 s"
+
+
+class Nuvem:
+    """O registro das funções e o tópico dos avisos, de mentira. A linha que o aviso escreve fica no registro dele, como no ar."""
+
+    def __init__(self, *linhas):
+        self.linhas, self.minhas, self.emails = list(linhas), [], []
+
+    def toque(self, agora, cai_a_leitura=False, cai_o_envio=False):
+        def ler(grupos, frases, inicio, fim):
+            minhas = aviso.MEU_REGISTRO in grupos
+            if cai_a_leitura and not minhas:
+                raise RuntimeError("ThrottlingException")
+            return [(t, x) for t, x in (self.minhas if minhas else self.linhas) if inicio <= t < fim]
+
+        def mandar(*email):
+            if cai_o_envio:
+                raise RuntimeError("o tópico não respondeu")
+            self.emails.append(email)
+
+        with contextlib.redirect_stdout(io.StringIO()) as dito:
+            resultado = aviso.conferir(agora=lambda: agora, ler=ler, mandar=mandar)
+        self.minhas.append((agora, dito.getvalue()))
+        return resultado
+
+
+@pytest.fixture(autouse=True)
+def topico(monkeypatch):
+    monkeypatch.setenv(aviso.VARIAVEL_DO_TOPICO, "arn:de:mentira")
+
+
+def test_a_primeira_lentidao_manda_um_email_com_os_numeros():
+    nuvem = Nuvem((DEZ_E_CINCO + 1, BUSCA), (DEZ_E_CINCO + 2, BUSCA), (DEZ_E_CINCO + 299, PEDIDO), (DEZ_E_CINCO + 3, ESPERA))
+    r = nuvem.toque(TOQUE)
+    assert (r["lentas"], r["esperas"], r["mandou"], r["lido_ate"]) == (3, 1, True, DEZ_E_CINCO + 300)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == "Sistema de compras de Contagem lento agora"
+    assert "ficou lento entre 10:05 e 10:10 de 04/01/2027" in corpo
+    assert "3 páginas passaram de 3 segundos, e a mais demorada levou 6,8. As telas: Busca geral (2), Novo pedido (1)." in corpo
+    assert "1 consulta esperou uma vaga no banco de dados" in corpo and "4,1 segundos" in corpo and "mais gente usando" in corpo
+
+
+def test_so_a_espera_por_vaga_avisa_que_o_uso_chegou_perto_do_limite():
+    nuvem = Nuvem((DEZ_E_CINCO + 3, ESPERA))
+    nuvem.toque(TOQUE)
+    [(assunto, corpo)] = nuvem.emails
+    assert assunto == "Sistema de compras de Contagem perto do limite de uso" and "chegou perto do limite de uso" in corpo and "páginas" not in corpo
+
+
+@pytest.mark.parametrize("linhas, emails", [
+    ([], 0),
+    ([BUSCA], 1),
+    ([BUSCA, BUSCA, BUSCA], 1),                                       # a lentidão que continua
+    ([BUSCA, None, None, None, None, BUSCA], 1),                      # a que volta 25 minutos depois ainda é a mesma
+    ([BUSCA, None, None, None, None, None, BUSCA], 2),                # a que volta depois de 30 minutos quietos
+    ([BUSCA, ESPERA, ESPERA], 2),                                     # a página lenta solta não cala a crise, e a crise que continua não repete
+    ([BUSCA, [BUSCA] * 5, [BUSCA] * 5], 2),                           # a crise em que ninguém espera vaga: muitas páginas lentas de uma vez
+    ([ESPERA, BUSCA, [BUSCA] * 5], 1),                                # a crise já avisada cala a lentidão que vem dela
+])
+def test_quantos_emails_saem_com_uma_linha_ou_uma_leva_a_cada_5_minutos(linhas, emails):
+    nuvem = Nuvem()
+    for n, leva in enumerate(linhas):
+        nuvem.linhas += [(DEZ_E_CINCO + 300 * n + 1, x) for x in (leva if isinstance(leva, list) else [leva] if leva else [])]
+        nuvem.toque(TOQUE + 300 * n)
+    assert len(nuvem.emails) == emails
+
+
+def test_a_pagina_lenta_a_cada_25_minutos_nao_cala_a_crise_das_14_horas():
+    """O defeito que a conferência achou em 27/12/2026: a solta renovava o silêncio, e a crise começava sem aviso nenhum."""
+    soltas = [(DEZ_E_CINCO + 1500 * n, PEDIDO) for n in range(9)]
+    crise = [(DEZ_E_CINCO + 13_500 + n, BUSCA) for n in range(400)]
+    nuvem = Nuvem(*soltas, *crise)
+    for n in range(60):
+        nuvem.toque(TOQUE + 300 * n)
+    assert [assunto for assunto, _ in nuvem.emails] == [aviso.ASSUNTO_LENTO] * 2
+    assert "se piorar" in nuvem.emails[0][1] and "se piorar" not in nuvem.emails[1][1]
+
+
+@pytest.mark.parametrize("falha", [{"cai_a_leitura": True}, {"cai_o_envio": True}, None])
+def test_a_falha_no_comeco_da_crise_nao_perde_o_email_dela(falha):
+    """A leitura que cai, o envio que cai e o toque que não aconteceu: o toque seguinte lê desde onde o último certo parou."""
+    nuvem = Nuvem((DEZ_E_CINCO + 5, ESPERA), *[(DEZ_E_CINCO + 200 + 10 * n, BUSCA) for n in range(60)])
+    nuvem.toque(TOQUE - 300)
+    if falha:
+        assert set(nuvem.toque(TOQUE, **falha)) == {"erro"} and nuvem.emails == []
+    nuvem.toque(TOQUE + 300)
+    nuvem.toque(TOQUE + 600)
+    assert len(nuvem.emails) == 1 and "entre 10:05 e 10:15" in nuvem.emails[0][1]
+
+
+def test_a_publicacao_no_meio_da_lentidao_nao_repete_o_email():
+    nuvem = Nuvem(*[(DEZ_E_CINCO + 10 * n, BUSCA) for n in range(60)])
+    for quando in (TOQUE, TOQUE + 5, TOQUE + 40, TOQUE + 95, TOQUE + 300):          # o relógio, e a publicação que chama a mesma operação
+        nuvem.toque(quando)
+    assert len(nuvem.emails) == 1
+
+
+def test_o_erro_vai_ao_registro_e_nao_sobe():
+    nuvem = Nuvem((DEZ_E_CINCO, BUSCA))
+    assert nuvem.toque(TOQUE, cai_a_leitura=True) == {"erro": "RuntimeError: ThrottlingException"}
+    assert "[aviso-de-lentidao]" in nuvem.minhas[0][1] and nuvem.emails == []
+
+
+def test_o_email_segue_a_escrita_do_ramon_e_o_assunto_cabe_no_sns():
+    for linhas in ([BUSCA, ESPERA], [PEDIDO], [ESPERA], [BUSCA] * 6):
+        assunto, corpo = aviso.email(linhas, DEZ_E_CINCO, DEZ_E_CINCO + 300)
+        assert assunto.isascii() and len(assunto) < 100 and "\n" not in assunto
+        assert not re.search("[;\u2013\u2014]", corpo)
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    """O boto3 de mentira: guarda cada pedido, a configuração do cliente, e devolve duas páginas de linhas."""
+    pedidos = []
+
+    def cliente(servico, config):
+        def paginate(**pedido):
+            pedidos.append(("ler", config, pedido))
+            yield {"events": [{"timestamp": pedido["startTime"], "message": BUSCA}]}
+            yield {"events": [{"timestamp": pedido["endTime"], "message": BUSCA}]}
+        return SimpleNamespace(get_paginator=lambda nome: SimpleNamespace(paginate=paginate), publish=lambda **pedido: pedidos.append(("mandar", config, pedido)))
+
+    boto3, botocore, config = ModuleType("boto3"), ModuleType("botocore"), ModuleType("botocore.config")
+    boto3.client, config.Config = cliente, dict
+    for nome, modulo in (("boto3", boto3), ("botocore", botocore), ("botocore.config", config)):
+        monkeypatch.setitem(sys.modules, nome, modulo)
+    return pedidos
+
+
+def test_o_pedido_ao_cloudwatch_leva_a_hora_em_milesimos_e_a_linha_volta_em_segundos(aws):
+    linhas = aviso._ler_do_registro(aviso.REGISTROS, (aviso.MARCA, aviso.ESPERA), DEZ_E_CINCO, DEZ_E_CINCO + 300)
+    assert [p["logGroupName"] for _, _, p in aws] == list(aviso.REGISTROS)
+    for _, _, pedido in aws:
+        assert pedido["startTime"] == 1_799_067_900_000 and pedido["endTime"] == 1_799_068_199_999          # 04/01/2027, de 10:05:00.000 a 10:09:59.999
+        assert pedido["filterPattern"] == '?"[pagina-lenta]" ?"o teto estava cheio: esperou"'
+    assert len(linhas) == 4 and linhas[0] == (DEZ_E_CINCO, BUSCA) and linhas[1][0] == DEZ_E_CINCO + 299.999
+
+
+def test_a_nuvem_que_nao_responde_segura_o_toque_por_segundos_e_nao_por_minutos(aws, monkeypatch):
+    aviso._ler_do_registro([aviso.MEU_REGISTRO], [aviso.MINHA], 0, 1)
+    aviso._mandar("assunto", "corpo")
+    assert [feito for feito, _, _ in aws] == ["ler", "mandar"]
+    for _, config, _ in aws:
+        assert config["retries"]["total_max_attempts"] == 1 and config["connect_timeout"] + config["read_timeout"] <= 11
+    relogio = iter([0.0, aviso.PRAZO_S + 1.0])                              # a primeira página já passou do prazo: fica o que veio
+    monkeypatch.setattr(aviso, "time", SimpleNamespace(monotonic=lambda: next(relogio)))
+    assert len(aviso._ler_do_registro(aviso.REGISTROS, [aviso.MARCA], 0, 1)) == 1
+
+
+@pytest.mark.parametrize("rota, acao, segundos, tela_anotada", [
+    ("/", "", 2.71, "Início"), ("/busca", "", 2.71, "Busca geral"), ("/busca", "", 2.7, None), ("/compras-parecidas", "buscar", 5.0, "Compras parecidas"),
+    ("/compras-parecidas", "de_fora", 9.0, None), ("/compras-parecidas", "conferir", 9.0, None), ("/fornecedores", "outros_orgaos", 9.0, None),
+    ("/no-ar", "", 9.0, None), ("/static/tela.js", "", 9.0, None), ("/nova/Maria da Silva", "", 9.0, "Outra página")])
+def test_so_conta_o_pedido_em_que_a_pessoa_espera(rota, acao, segundos, tela_anotada, capsys):
+    aviso.anotar(rota, acao, segundos)
+    dito = capsys.readouterr().out
+    assert dito == (f'[pagina-lenta] {{"tela": "{tela_anotada}", "s": {segundos}}}\n' if tela_anotada else "")
+
+
+def test_todo_endereco_que_a_tela_atende_tem_nome_no_aviso():
+    """O defeito que a conferência achou em 27/12/2026: a lista dizia /inicio, e a Início é a /. Tela nova: ponha o nome dela em aviso_de_lentidao.TELAS."""
+    fonte = Path(tela.__file__).read_text(encoding="utf-8")
+    enderecos = {r for trecho in re.findall(r"rota (?:==|in) (\(?\"/[^)\n:]*)", fonte) for r in re.findall(r'"(/[a-z-]*)"', trecho)} | set(getattr(tela, "PAGINAS_DA_COMPRA", {}))
+    assert {"/", "/entrar", "/busca", "/pedido"} <= enderecos
+    sem_nome = {r for r in enderecos if r not in aviso.TELAS and not r.startswith(aviso.SEM_PAGINA)} - {"/sair", "/esqueci-a-senha"}
+    assert not sem_nome, f"sem nome no aviso de lentidão, e saem como {aviso.OUTRA}: {sorted(sem_nome)}"
+
+
+@pytest.mark.parametrize("cai", [False, True])
+def test_a_tela_anota_a_pagina_lenta_sem_o_texto_da_pessoa(cai, monkeypatch, capsys):
+    comeco = [100.0]                                  # a primeira leitura do relógio é a da chegada do pedido
+    monkeypatch.setattr(tela, "time", SimpleNamespace(monotonic=lambda: comeco.pop() if comeco else 106.83, time=time.time))      # só o relógio da tela
+    monkeypatch.setenv(tela.VARIAVEL_SEGREDO, "s" * 32)
+    monkeypatch.setenv(tela.VARIAVEL_FUNCAO, "banco")
+    monkeypatch.setattr(tela, "repasse_confere", lambda *a: True)
+    monkeypatch.setattr(tela, "_fonte_do_container", lambda f: None)
+
+    def tratar(*a, **k):
+        if cai:
+            raise tela.FonteIndisponivel("o teto estava cheio")
+        return {"statusCode": 200}
+
+    monkeypatch.setattr(tela, "tratar", tratar)
+    r = tela.handler({"rawPath": f"{tela.BASE_PADRAO}/busca", "rawQueryString": "q=segredo", "requestContext": {"http": {"method": "GET"}}})
+    dito = capsys.readouterr().out
+    assert r["statusCode"] == (503 if cai else 200) and BUSCA in dito and "segredo" not in dito
+
+
+@pytest.mark.parametrize("consulta, anota", [("processo=7", True), ("processo=7&pedaco=1&depois_de=3", False), ("processo=7&prepara=1", False)])
+def test_o_que_a_pagina_busca_sozinha_nao_conta(consulta, anota, capsys):
+    tela._anotar_a_lenta({"rawPath": f"{tela.BASE_PADRAO}/precos", "rawQueryString": consulta, "requestContext": {"http": {"method": "GET"}}}, tela.BASE_PADRAO, 9.0)
+    assert ("Pesquisa de preços" in capsys.readouterr().out) is anota
+
+
+def test_o_toque_confere_a_lentidao_mesmo_quando_as_copias_sao_recusadas(monkeypatch):
+    ordem = []
+    monkeypatch.setattr(aviso, "conferir", lambda: ordem.append("aviso"))
+
+    def recusa():
+        ordem.append("copias")
+        raise copias_do_sentido.CopiasRecusadas("banco: 403")
+
+    monkeypatch.setattr(copias_do_sentido, "acordar", recusa)
+    with pytest.raises(copias_do_sentido.CopiasRecusadas):
+        compras_copia.handler({"op": "copias_do_sentido.acordar"})
+    assert ordem == ["aviso", "copias"]
+
+
+def test_a_nuvem_deixa_ler_os_tres_registros_e_mandar_no_topico_que_ja_existe():
+    tf = (RAIZ / "carga_mapa/terraform/compras_copia.tf").read_text(encoding="utf-8")
+    le = tf[tf.index('"LeOQueFicouLento"'):tf.index('"MandaOAvisoDeLentidao"')]
+    assert 'actions   = ["logs:FilterLogEvents"]' in le and '"*"' not in le
+    assert set(re.findall(r"log_group\.(\w+)", le)) == {"compras_tela", "compras_banco", "compras_copia"}
+    assert "CONTATO_TOPICO_DO_ALERTA  = aws_sns_topic.alerta.arn" in tf
+    from contato import conexao_da_funcao
+    fonte = Path(conexao_da_funcao.__file__).read_text(encoding="utf-8")
+    assert f"{aviso.ESPERA} " in fonte                # a frase que ele procura é a que a função do banco escreve
+    copias = {f.nome for f in copias_do_sentido.FUNCOES.values()}
+    assert {r.removeprefix("/aws/lambda/") for r in aviso.REGISTROS} <= copias and aviso.MEU_REGISTRO.endswith("-compras-copia")
