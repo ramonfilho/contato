@@ -16,6 +16,7 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
+from contato import regras_por_tipo
 from contato.redator_conferencia import _COM_UNIDADE, _ENDERECO, FALTA, simples
 
 _TEMPO = r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias? corridos|dias?|horas|meses|anos?)"
@@ -57,8 +58,8 @@ def do_pedido(compra: Mapping[str, Any]) -> dict[str, Any]:
     """A entrega, o plano, a dotação e os tamanhos: do Novo pedido (compra["pedido"], com o texto pronto, a origem e o confirmado) ou dos campos antigos da compra."""
     novo, entrega = compra.get("pedido") or {}, dict(compra.get("entrega") or {})
     e = novo.get("entrega") or {}
-    # o endereço que a pessoa ainda não confirmou é o da última compra da secretaria, e pode ser de outro lugar: com o lugar já dito no pedido, ele não entra
-    if e.get("endereco") and (e.get("confirmado") or not entrega.get("local")):
+    # o endereço que a pessoa ainda não confirmou entra como a dotação e o plano: preenchido, com a origem no aviso da tela
+    if e.get("endereco"):
         entrega["endereco"] = e["endereco"]
     entrega.setdefault("endereco", None)
     if e.get("prazo_dias") and (e.get("confirmado") or not entrega.get("prazo")):
@@ -143,7 +144,7 @@ def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any], no_quadro: bool
     """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou. `no_quadro`: o quadro dos requisitos já diz a origem de cada um."""
     d = ficha.get("decide") or {}
     g = {"exigencia": "garantia", **d["garantia"]} if d.get("garantia") else {}
-    return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor") and not r["origem"].startswith(CORRIGIDO)),
+    return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor") and not r.get("da_lei") and not r["origem"].startswith(CORRIGIDO)),
             *((r["medida"], r["exigencia"], r["origem"]) for r in [*([] if no_quadro else d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO) and not r["origem"].startswith(CORRIGIDO))]
 
 
@@ -225,7 +226,7 @@ def em_linhas(ficha: Mapping[str, Any]) -> list[str]:
     a = d.get("amostra") or {}
     saem = [r["texto"] for k, r in ficha["regras"].items() if k != "amostra" or a.get("exige")]
     if d.get("garantia"):
-        saem.append(f"Garantia: {d['garantia']['medida']}, contada do recebimento definitivo.")
+        saem.append(regras_por_tipo.frase_da_garantia(d["garantia"]))
     saem.append(f"Amostra: exigida da primeira colocada. Motivo: {a.get('motivo')}. Teste: {a.get('teste')}." if a.get("exige") else "Amostra: não é exigida.")
     for r in d.get("requisitos") or []:
         saem.append(f"Requisito: {r['exigencia']}. Medida: {r['medida']}. Como se confere: {r['confere'] or 'na entrega'}.")
@@ -270,8 +271,8 @@ def contradiz(frase: str, ficha: Mapping[str, Any], chave: str = "") -> list[str
         certo = simples(garantia if qual == "garantia" else r[qual]["texto"])
         m = re.search(padrao, s)
         outra = qual == "garantia" and re.search(r"garantia (?:da|de) (?:proposta|execucao)|contratual", s)
-        if m and certo and not outra and not re.search(rf"\b0*{int(m.group(1))}\b[^,.]*{m.group(2)[:4]}", certo):
-            saem.append(r[qual]["texto"] if qual != "garantia" else f"A garantia é de {garantia}, contada do recebimento definitivo.")
+        if m and certo and not outra and not (qual == "definitivo" and "provisori" in s[:m.start(1)].rsplit("definitiv", 1)[-1]) and not re.search(rf"\b0*{int(m.group(1))}\b[^,.]*{m.group(2)[:4]}", certo):
+            saem.append(r[qual]["texto"] if qual != "garantia" else regras_por_tipo.frase_da_garantia((ficha.get("decide") or {}).get("garantia") or {"medida": garantia}))
     if "multa" in s:
         certos = {n for k, x in r.items() if k.startswith("multa_") for n in re.findall(r"(\d+(?:,\d+)?)%", x["texto"])} | {"0,5", "30"}
         if (set(re.findall(r"(\d+(?:,\d+)?)\s*(?:\([^)]*\)\s*)?%", s)) - certos) or re.search(r"multa[^.;]{0,120}(?:dentro dos limites|limites previstos|nos termos da lei|percentual (?:previsto|definido|fixado))", s):

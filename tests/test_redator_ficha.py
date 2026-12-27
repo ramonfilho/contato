@@ -38,8 +38,8 @@ def test_so_se_pergunta_o_que_a_prefeitura_sabe_e_uma_vez_em_cada_documento():
     assert f.campos("termo_de_referencia", novo, termo, "material") == {} and set(f.campos("estudo_tecnico", novo, estudo, "material")) == {"quantidades"}
     linhas = f.regras(novo, "material", PRAXE, {})
     assert linhas["local"]["texto"] == "Local: Almoxarifado, Rua Um, 10." and "4 partes, uma a cada 30 dias" in linhas["entregas"]["texto"] and "10 dias úteis" in linhas["prazo"]["texto"]
-    por_confirmar = {**novo, "pedido": {**novo["pedido"], "entrega": {**novo["pedido"]["entrega"], "confirmado": False}}}         # o endereço da última compra pode ser de outro lugar
-    assert f.campos("termo_de_referencia", por_confirmar, termo, "material") == {"execucao": "o endereço da entrega"}
+    por_confirmar = {**novo, "pedido": {**novo["pedido"], "entrega": {**novo["pedido"]["entrega"], "confirmado": False}}}         # o endereço da última compra entra como a dotação, com o aviso
+    assert f.campos("termo_de_referencia", por_confirmar, termo, "material") == {}          # entra preenchido, com o aviso da origem
     de = f.origens({"regras": linhas, "decide": {}}, novo)
     assert ("A despesa corre pela dotação 1.2.3.", "dotação orçamentária", "a dotação da última compra") in de and any(v == "5 dias úteis" and "termos de referência" in o for v, _, o in de)
 
