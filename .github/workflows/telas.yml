@@ -9,7 +9,8 @@
 #   gh run list --branch <ramo> --workflow telas.yml       o número da rodada
 #   gh run download <número> -n prova-das-telas            só a lista de defeitos
 #   gh run download <número>                               a lista e as imagens
-# A rodada fica verde mesmo com defeito: a lista é para quem constrói, e quem barra o pacote continua sendo o CI. O nome de tela que não existe deixa a rodada vermelha.
+# Com [testes de navegador] na mensagem, rodam os arquivos tests/test_*_no_navegador.py nos dois motores, que o CI pula por não ter navegador. Eles, sim, ficam vermelhos quando falham.
+# A prova das telas fica verde mesmo com defeito: a lista é para quem constrói, e quem barra o pacote continua sendo o CI. O nome de tela que não existe deixa a rodada vermelha.
 # O banco é inventado (scripts/prova_das_telas/casa.py), porque o repositório é público e as imagens também.
 name: Prova das telas
 
@@ -24,7 +25,7 @@ on:
 
 # o pedido novo do mesmo ramo toma o lugar do anterior. O commit sem [telas] tem um grupo só dele, senão ele cortaria a prova que está rodando
 concurrency:
-  group: telas-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[telas')) && 'prova' || github.run_id }}
+  group: telas-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[telas') || contains(github.event.head_commit.message, '[testes de navegador]')) && 'prova' || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -76,6 +77,43 @@ jobs:
           name: telas-${{ matrix.motor }}-${{ matrix.largura }}
           path: prova
           retention-days: 14
+
+  testes:
+    name: testes de navegador no ${{ matrix.motor }}
+    if: contains(github.event.head_commit.message, '[testes de navegador]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        motor: [webkit, chromium]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: contato_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
+      CONTATO_TESTE_NAVEGADOR: ${{ matrix.motor }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install -e . playwright==1.62.0
+      - run: python -m playwright install --with-deps ${{ matrix.motor }}
+      - run: python -m pytest -q -n 2 --dist loadfile --tb=short tests/test_*_no_navegador.py tests/test_prova_das_telas.py
 
   lista:
     name: a lista de defeitos

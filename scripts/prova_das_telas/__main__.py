@@ -31,14 +31,16 @@ MARCA = r"""(raiz) => {
 }"""
 VIGIA = """() => { window.__mudou = []; const m = s => window.__mudou.push(s);
   new MutationObserver(l => l.forEach(x => { if (x.attributeName !== 'data-prova') m(x.type); })).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
-  ['focusin', 'change', 'toggle', 'submit'].forEach(g => document.addEventListener(g, () => m(g), true)); window.addEventListener('scroll', () => m('scroll'), true); }"""
+  ['focusin', 'change', 'toggle', 'submit'].forEach(g => document.addEventListener(g, () => m(g), true)); window.addEventListener('scroll', () => m('scroll'), true);
+  // a outra aba quem abre é o navegador, e o motor do Safari às vezes não conta isso ao programa: basta o clique chegar ao link sem ninguém o cancelar
+  window.addEventListener('click', e => setTimeout(() => { if (!e.defaultPrevented && e.target.closest('a[target=_blank]')) m('outra aba'); })); }"""
 # o cursor que só para no elemento conta para o campo. No motor do Chrome ele para também no botão que não faz nada
 MUDOU = """n => { const e = document.querySelector(`[data-prova='${n}']`), campo = !!e && e.matches('input, select, textarea, label');
   return !window.__mudou || window.__mudou.some(x => campo || x !== 'focusin') || (!!e && ((e.matches('label') && !!e.control && e.control.checked) || (e.type === 'radio' && e.checked))); }"""
 # onde a pessoa clicaria: o meio da primeira linha do elemento, porque o link que quebra em duas linhas tem um vazio no meio da caixa
 PONTO = """n => { const e = document.querySelector(`[data-prova='${n}']`), r = e.getClientRects()[0], x = r.left + Math.min(r.width / 2, 300), y = r.top + r.height / 2, t = document.elementFromPoint(x, y);
   const dele = t && (e === t || e.contains(t) || (t.closest('label') && t.closest('label').control === e));
-  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') ? 'alto' : t.tagName + '.' + t.className, document.activeElement === e, e.target === '_blank']; }"""
+  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') ? 'alto' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
 # o que sai da janela, o que fica cortado, a letra pequena e um texto por cima do outro. Só conta o que se vê
 OLHA = r"""(raiz) => {
   const w = document.documentElement.clientWidth, ruim = [], nome = e => e.tagName.toLowerCase() + ' "' + (e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"';
@@ -157,13 +159,13 @@ class Prova:
         alvo, saiu = pg.locator(f"[data-prova='{n}']"), []
         if not alvo.count():
             return f"sumiu quando a tela abriu de novo: {rotulo}"
-        alvo.scroll_into_view_if_needed(timeout=3000)
+        alvo.evaluate("e => e.scrollIntoView({ block: 'nearest' })")      # sem esperar a animação de entrada, que na máquina lenta demora
         pg.wait_for_timeout(60)
-        x, y, coberto, ja, outra_aba = pg.evaluate(PONTO, n)
+        x, y, coberto, ja = pg.evaluate(PONTO, n)
         if coberto == "alto":                           # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
             pg.mouse.wheel(0, -160)
             pg.wait_for_timeout(150)
-            x, y, coberto, ja, outra_aba = pg.evaluate(PONTO, n)
+            x, y, coberto, ja = pg.evaluate(PONTO, n)
         if coberto == "aviso":                          # o aviso de certo passa por cima por 8 segundos, e tem o botão de fechar
             return ""
         if coberto:
@@ -176,7 +178,7 @@ class Prova:
         self.cliques += 1
         if ja and not rotulo.startswith(("button", "a ")):
             return ""
-        for _ in range(60 if outra_aba else 8):         # abrir outra aba é trabalho do navegador, e não da tela
+        for _ in range(8):
             pg.wait_for_timeout(50)
             try:
                 if saiu or pg.url != antes or pg.evaluate(MUDOU, n):
@@ -201,7 +203,12 @@ class Prova:
                     pg.evaluate(MARCA, tela["onde"])
                 suja = not rotulo.startswith(("input", "textarea", "select", "label"))      # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo
                 try:
-                    achados.append(self.clica(pg, n, rotulo))
+                    achado = self.clica(pg, n, rotulo)
+                    if achado.startswith("não responde"):      # só entra na lista o que falha de novo, com a tela recém-aberta
+                        pg, suja = self.abre(tela), True
+                        pg.evaluate(MARCA, tela["onde"])
+                        achado = self.clica(pg, n, rotulo)
+                    achados.append(achado)
                 except Exception as erro:  # noqa: BLE001 - o que quebrou vira linha da lista, e a prova segue
                     achados.append(f"o clique quebrou em {rotulo}: {str(erro).splitlines()[0][:160]}")
                     suja = True

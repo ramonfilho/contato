@@ -702,7 +702,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) 
         relacao = f' data-relacao="{_e(c["relacao"])}"' if c.get("relacao") else ""
         relacao += " data-com-documento" if tipo in (c["documentos"] or {}) else ""      # a de Contagem que pode servir de modelo, se nenhuma de fora servir
         saida += (
-            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}" data-falta="{_e(SEM_ESCOLHA)}"'
+            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" data-falta="{_e(SEM_ESCOLHA)}" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
             f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
