@@ -31,7 +31,7 @@ def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
 
 @pytest.mark.parametrize("mensagem, quantas, primeira", [
     ("Conserta a busca [telas]", None, "entrar"),
-    ("[telas: usuarios]", 3, "usuários"),
+    ("[telas: usuarios]", 5, "usuários"),
     ("Troca o botão\n\n[telas: Novo Pedido com, BUSCA vazia]", 3, "novo pedido com itens"),
 ])
 def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, quantas, primeira):

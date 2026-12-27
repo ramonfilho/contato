@@ -381,3 +381,11 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .area-tabela .ui-tabela{font-size:.9375rem}.ui-tabela td{overflow-wrap:anywhere}.ui-tabela td>.ajuda{margin:4px 0 0}
 /* a lista de escolha de verdade fica escondida atrás do campo de escrever. No motor do Safari do Linux, o nome comprido escolhido nela esticava a página: a letra zero tira a largura dele */
 select.ui-fora{font-size:0!important}
+/* entre o celular e o computador, a tabela da lista não cabe com o Mudar aberto: cada linha vira um bloco de três colunas, em vez de rolar para o lado */
+@media(min-width:42.01rem) and (max-width:75rem){
+  .ui-rola:has(>.ui-blocos){max-height:none}.ui-blocos,.ui-blocos :is(thead,tbody,th,td){display:block}
+  .ui-blocos thead tr{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 12px;background:var(--ui-suave)}.ui-blocos thead th{position:static;padding:4px 0;border:0}
+  .ui-blocos tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 24px;padding:12px;border-bottom:6px solid var(--ui-fundo)}
+  .ui-blocos tbody td{padding:2px 0;border:0}.ui-blocos tbody td:last-child{grid-column:1/-1}
+  .ui-blocos tbody td[data-rotulo]::before{content:attr(data-rotulo) ": ";font-weight:600;color:var(--ui-texto-fraco)}
+}

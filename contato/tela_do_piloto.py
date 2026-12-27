@@ -1018,10 +1018,10 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
-    consulta = _consulta(evento)
+    consulta, cascata = _consulta(evento), _cascata(fonte, usuario_id, segredo, sessao)
     p = {k: consulta.get(k, "")[:80] for k in tela_da_compra.FILTROS}
     lista = fonte.compras(usuario_id, _inteiro(consulta.get("pagina", ""), 1), _por_pagina(evento, consulta), {k: v for k, v in p.items() if v})
-    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao), lista=lista, p=p))
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=cascata, lista=lista, p=p))
 
 
 # rota: (o módulo, o tamanho máximo do envio)

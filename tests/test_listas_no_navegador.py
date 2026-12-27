@@ -80,6 +80,11 @@ def test_os_usuarios_filtram_ordenam_e_a_lista_volta_como_estava(cheia, navegado
     p.abrir("/usuarios")
     expect(linhas).to_have_count(25)
     assert pg.evaluate(LARGO) == []
+    for janela in {largura, 1024}:                                               # com o Mudar de todos aberto, a tabela não rola para o lado
+        pg.set_viewport_size({"width": janela, "height": 800})
+        pg.evaluate("document.querySelectorAll('details.muda-usuario').forEach(d => { d.open = true; })")
+        assert pg.evaluate("(() => { const r = document.querySelector('.ui-rola'); return r.scrollWidth - r.clientWidth; })()") <= 1, janela
+    pg.set_viewport_size({"width": largura, "height": 800})
     pg.fill("#u-email", "pessoa39@teste.invalid")                                # o e-mail repetido que está noutra página da lista também para antes do envio
     pg.locator("#u-email").blur()
     expect(pg.locator("form[aria-label='Novo usuário'] .ui-erro").first).to_contain_text("Já existe")

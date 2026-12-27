@@ -38,7 +38,7 @@ CORTES = """() => {
   const visivel = e => { const c = e.getBoundingClientRect(); return c.width > 0 && c.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const nome = e => e.tagName.toLowerCase() + (e.className && e.className.baseVal === undefined ? '.' + e.className : '') + ' ' + (e.innerText || e.name || '').slice(0, 40);
   const achados = [];
-  document.querySelectorAll('.responsive').forEach(e => { if (visivel(e) && e.scrollWidth > e.clientWidth + 1)
+  document.querySelectorAll('.responsive, .ui-rola').forEach(e => { if (visivel(e) && e.scrollWidth > e.clientWidth + 1)
     achados.push('tabela rola para o lado: ' + e.getAttribute('aria-label') + ' ' + e.scrollWidth + ' em ' + e.clientWidth); });
   document.querySelectorAll('table').forEach(e => { if (e.closest('details:not([open])') || visivel(e)) return;
     const cartoes = e.closest('.br-table').nextElementSibling;
@@ -46,7 +46,7 @@ CORTES = """() => {
   document.querySelectorAll('form .responsive, .topo .nome').forEach(e => { if (visivel(e) && ((e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== 'visible') || e.getBoundingClientRect().top + scrollY < 0))
     achados.push('corta embaixo: ' + nome(e)); });
   if (document.documentElement.scrollWidth > innerWidth + 1) achados.push('a página rola para o lado: ' + document.documentElement.scrollWidth);
-  document.querySelectorAll('main *').forEach(e => { if (e.closest('.sr-only, svg, .responsive') || !visivel(e)) return;
+  document.querySelectorAll('main *').forEach(e => { if (e.closest('.sr-only, svg, .responsive, details:not([open]) > :not(summary)') || !visivel(e)) return;
     if (e.getBoundingClientRect().right > innerWidth + 1) achados.push('sai da página: ' + nome(e));
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible' && !e.matches('input, select, textarea')) achados.push('texto cortado: ' + nome(e)); });
   return achados;
