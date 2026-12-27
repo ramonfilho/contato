@@ -337,7 +337,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
     numero, linhas, hoje = compra["processo"]["id"], "", agora().date().isoformat()
     por_etapa = {a["etapa"]: a for a in compra["andamentos"] if a["acao"] in ("aprovou", "enviou")}
     # na etapa que já acabou, o campo que ninguém preencheu some
-    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"  # noqa: E731
+    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"
     nomes = sorted({p["nome"] for p in compra["pessoas"].values()} | {cascata["usuario"]["nome"]})
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["etapa"] == "pronto", n == s["numero"] and s["etapa"] != "pronto"
@@ -445,7 +445,7 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
 def _o_que_completa(base: str, compra: dict, s: dict) -> str:
     """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
     pedido = compra.get("pedido") or {"variacoes": []}
-    uns = [("Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
+    uns = [("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
            ("Dotação orçamentária", pedido.get("dotacao"))]
     ditos = [(nome, um) for nome, um in uns if um and um["texto"]]
     falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
@@ -482,7 +482,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
 
 
 def MOLDE_DO_MODELO() -> str:
-    from contato.tela_compras_parecidas import MOLDE_DA_ESPERA  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    from contato.tela_compras_parecidas import (
+        MOLDE_DA_ESPERA,  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    )
     return MOLDE_DA_ESPERA
 
 

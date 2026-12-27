@@ -36,7 +36,7 @@ def _opcao(nome: str, valor: str, rotulo: str, marcada: bool, n: int) -> str:
 def bloco_do_plano(c: dict) -> str:
     atual = c["pedido"]["linha_do_plano"] or {"fora_do_plano": True, "origem": "", "texto": ""}
     linhas = ([] if atual.get("fora_do_plano") else [atual]) + c["opcoes"].get("plano", [])
-    dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or ""}'  # noqa: E731
+    dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or ""}'
     opcoes = "".join(_opcao("plano", str(l["numero"]), dita(l), n == 0 and not atual.get("fora_do_plano"), n) for n, l in enumerate(linhas))
     return (f'<fieldset data-assunto="plano"><legend>Linha do plano anual de contratações</legend>{_de_onde(atual)}{opcoes}{_opcao("plano", "outra", "Outra linha do plano", False, 8)}'
             f'{_campo("plano_outra", "Número da outra linha", "", " inputmode=numeric size=6")}'
@@ -46,7 +46,7 @@ def bloco_do_plano(c: dict) -> str:
 def bloco_da_dotacao(c: dict) -> str:
     atual = c["pedido"]["dotacao"] or {"codigo": "", "origem": ""}
     linhas = ([atual] if atual.get("codigo") else []) + c["opcoes"].get("dotacao", [])
-    dita = lambda d: ". ".join(p for p in (d["codigo"], d.get("nome_da_acao"), d.get("natureza")) if p)  # noqa: E731
+    dita = lambda d: ". ".join(p for p in (d["codigo"], d.get("nome_da_acao"), d.get("natureza")) if p)
     opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), n == 0 and bool(atual.get("codigo")), n) for n, d in enumerate(linhas))
     return (f'<fieldset data-assunto="dotacao"><legend>Dotação orçamentária</legend>{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
             f'{_opcao("dotacao", "outra", "Outra dotação", not linhas and not atual.get("registro_de_precos"), 8)}{_campo("dotacao_outra", "Código da outra dotação", "", " maxlength=80")}'
@@ -54,12 +54,14 @@ def bloco_da_dotacao(c: dict) -> str:
 
 
 def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
+    nomes = (("Onde e quando o serviço será feito", "Endereço do serviço", "Em quantas etapas (1 é de uma vez)", "Prazo para começar cada etapa, em dias") if e.get("servico")
+             else ("Entrega", "Endereço da entrega", "Em quantas entregas (1 é de uma vez)", "Prazo de cada entrega, em dias"))
     lista = "".join(f'<option value="{_e(o)}"></option>' for o in opcoes)
     intervalos = "".join(f'<option value="{v}"{" selected" if str(e.get("cada_dias") or "30") == v else ""}>{_e(r)}</option>' for v, r in INTERVALOS)
-    return (f'<fieldset data-assunto="entrega"><legend>Entrega</legend>{_de_onde(e)}{_campo("endereco", "Endereço da entrega", e["endereco"], " list=enderecos maxlength=300 required")}'
-            f'<datalist id="enderecos">{lista}</datalist>{_campo("partes", "Em quantas entregas (1 é de uma vez)", e["partes"], " inputmode=numeric size=4 required")}'
+    return (f'<fieldset data-assunto="entrega"><legend>{nomes[0]}</legend>{_de_onde(e)}{_campo("endereco", nomes[1], e["endereco"], " list=enderecos maxlength=300 required")}'
+            f'<datalist id="enderecos">{lista}</datalist>{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
             f'<div class="br-select-nativo"><label for="cada_dias">Se for mais de uma, de quanto em quanto tempo</label><select id="cada_dias" name="cada_dias">{intervalos}</select></div>'
-            f'{_campo("prazo_dias", "Prazo de cada entrega, em dias", e["prazo_dias"], " inputmode=numeric size=4 required")}'
+            f'{_campo("prazo_dias", nomes[3], e["prazo_dias"], " inputmode=numeric size=4 required")}'
             f'<div class="br-checkbox"><input id="prazo_uteis" name="prazo_uteis" type="checkbox" value="1"{" checked" if e.get("prazo_uteis") else ""}>'
             '<label for="prazo_uteis">Contar só os dias úteis</label></div></fieldset>')
 

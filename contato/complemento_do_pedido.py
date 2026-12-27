@@ -25,6 +25,7 @@ from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 QUANTAS_OPCOES = 3
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
+DE_MATERIAL = ("30", "32", "52")        # os elementos da natureza da despesa que compram coisa: consumo, distribuição gratuita e equipamento. Os outros pagam serviço ou obra
 NOMES_DA_VARIACAO = ("tamanho", "cor", "modelo")
 SEM_PESO = frozenset(["para", "com", "dos", "das", "uma", "por", "que", "sem", "sob", "aos", "nas", "nos", "registro", "precos", "futura", "eventual", "contratacao", "empresa", "especializada", "aquisicao", "fornecimento", "prestacao", "servicos", "servico", "atender", "necessidades", "secretaria", "municipal", "contagem", "municipio", "prefeitura", "demanda", "conforme"])
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
@@ -152,8 +153,21 @@ def texto_do_pedido(itens: list[dict[str, Any]]) -> str:
     return ". ".join(" ".join(p for p in (i["texto"], i["descricao"], i.get("classe_nome")) if p) for i in itens)
 
 
-def sugerir_dotacao(pedido: str, antigas: list[dict[str, Any]], orcamento: list[dict[str, Any]], quantas: int = QUANTAS_OPCOES) -> tuple[list[dict[str, Any]], str]:
-    """As dotações, da mais provável à menos: a das compras antigas parecidas da secretaria e, depois delas, as da lei do orçamento cuja ação fala do mesmo assunto."""
+def tipo_do_pedido(itens: list[dict[str, Any]]) -> str | None:
+    """"material" ou "servico" quando o pedido inteiro é de um tipo só, ou nada."""
+    tipos = {i["tipo"] for i in itens}
+    return tipos.pop() if len(tipos) == 1 else None
+
+
+def _e_servico(itens: list[dict[str, Any]]) -> dict[str, bool]:
+    """O serviço não é entregue, é feito: a frase do documento e os nomes dos campos da tela mudam."""
+    return {"servico": True} if tipo_do_pedido(itens) == "servico" else {}
+
+
+def sugerir_dotacao(pedido: str, antigas: list[dict[str, Any]], orcamento: list[dict[str, Any]], quantas: int = QUANTAS_OPCOES,
+                    tipo: str | None = None) -> tuple[list[dict[str, Any]], str]:
+    """As dotações, da mais provável à menos: a das compras antigas parecidas da secretaria e, depois delas, as da lei do orçamento cuja ação fala do mesmo assunto.
+    A natureza da despesa separa material de serviço: quando o pedido inteiro é de um `tipo`, a dotação do outro vai para o fim da lista."""
     da_lei = {(d["unidade"][:3], d["acao"], d["natureza"][:6]): d for d in reversed(orcamento)}
     notas: dict[tuple[str, str, str], float] = defaultdict(float)
     de_onde: dict[tuple[str, str, str], str] = {}
@@ -168,8 +182,9 @@ def sugerir_dotacao(pedido: str, antigas: list[dict[str, Any]], orcamento: list[
     for d, igual in zip(orcamento, semelhancas(pedido, [d["nome_da_acao"] for d in orcamento]), strict=True):
         if d["natureza"][:6] in orcamento_da_prefeitura.NATUREZAS:
             notas[(d["unidade"][:3], d["acao"], d["natureza"][:6])] += 0.03 * igual + 1e-15 * d["valor"]
+    do_outro = lambda c: tipo is not None and (c[2][4:6] in DE_MATERIAL) != (tipo == "material")
     saida = []
-    for chave in sorted(notas, key=lambda c: -notas[c] * (1 if c in da_lei or not da_lei else 0.5))[:quantas]:
+    for chave in sorted(notas, key=lambda c: (do_outro(c), -notas[c] * (1 if c in da_lei or not da_lei else 0.5)))[:quantas]:
         d = da_lei.get(chave)
         saida.append({"codigo": orcamento_da_prefeitura.codigo(d) if d else escrito[chave], "acao": chave[1], "nome_da_acao": d["nome_da_acao"] if d else "",
                       "natureza": orcamento_da_prefeitura.NATUREZAS.get(chave[2], chave[2]), "fonte": d["fonte"] if d else "", "unidade": d["nome_da_unidade"] if d else "",
@@ -313,11 +328,12 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
         ano_da_lei = _do_ano(con, "dotacao_do_orcamento", hoje.year)
         lei = [dict(l) for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE ano = %s ORDER BY ordem", (ano_da_lei,)).fetchall()
                if orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == p["secretaria"]]
-        dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, 14)
+        dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, 14, tipo_do_pedido(p["itens"]))
         perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], compras_que_citam(con)), "dotacao": pergunta_da_dotacao(texto, dotacoes, antigas, p["nome"])}
         if not ditos:
             with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-                _gravar(a, usuario_id, processo_id, "entrega", None, *sugerir_entrega(antigas, todas))
+                entrega, outros, de_quem = sugerir_entrega(antigas, todas)
+                _gravar(a, usuario_id, processo_id, "entrega", None, {**entrega, **_e_servico(p["itens"])}, outros, de_quem)
                 for i in p["itens"]:
                     if dela := sugerir_variacao(i):
                         _gravar(a, usuario_id, processo_id, "variacao", i["id"], *dela)
@@ -393,7 +409,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, entrega: di
     """Grava o que a pessoa conferiu, tudo de uma vez. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
-    novos: list[tuple[str, int | None, dict[str, Any]]] = [("entrega", None, _entrega_conferida(entrega))]
+    novos: list[tuple[str, int | None, dict[str, Any]]] = [("entrega", None, {**_entrega_conferida(entrega), **_e_servico(p["itens"])})]
     for v in variacoes:
         if v.get("item_id") not in itens:
             raise ComplementoInvalido("o item não é deste pedido")
@@ -435,6 +451,10 @@ def _numero_br(texto: Any) -> str:
 
 def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None, confirmado: bool = True) -> str:
     """A frase pronta para o documento."""
+    if assunto == "entrega" and valor.get("servico"):
+        etapas = f"em {valor['partes']} etapas, uma a cada {valor['cada_dias']} dias, e cada etapa começa" if valor["partes"] > 1 else "de uma vez só, e começa"
+        return (f"O serviço será feito neste endereço: {valor['endereco'] or '[FALTA: o endereço do serviço]'}, {etapas} em até "
+                f"{valor['prazo_dias']} dia{'s' if valor['prazo_dias'] > 1 else ''} {'úteis' if valor['prazo_uteis'] else 'corridos'} depois da ordem de serviço.")
     if assunto == "entrega":
         partes = f"em {valor['partes']} partes, uma a cada {valor['cada_dias']} dias, e cada parte chega" if valor["partes"] > 1 else "de uma vez só, e chega"
         dias = f"{valor['prazo_dias']} dia{'s' if valor['prazo_dias'] > 1 else ''} {'úteis' if valor['prazo_uteis'] else 'corridos'}"

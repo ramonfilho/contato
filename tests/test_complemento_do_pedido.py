@@ -9,7 +9,14 @@ from decimal import Decimal
 import pytest
 
 from contato import complemento_do_pedido as c
-from contato import compra_em_andamento, orcamento_da_prefeitura, passado_das_compras, tamanhos_de_compras, tela_do_complemento, usuarios_na_tela
+from contato import (
+    compra_em_andamento,
+    orcamento_da_prefeitura,
+    passado_das_compras,
+    tamanhos_de_compras,
+    tela_do_complemento,
+    usuarios_na_tela,
+)
 
 TEXTO = ("12.1 O prazo de entrega será de até 10 (dez) dias úteis. As entregas serão mensais. Os produtos deverão ser entregues na Diretoria de Logística, localizada na Rua Dois, "
          "nº 225, Bairro Jardim Riacho das Pedras, Contagem/MG, CEP: 32250-010. O produto recusado será trocado no local de entrega em até 5 dias úteis, na Rua Outra, 10. "
@@ -134,3 +141,17 @@ def test_a_tela_usuarios_mostra_e_recebe_o_cargo_e_a_matricula():
     html = usuarios_na_tela.pagina(base="/p", cascata=cascata, usuarios=[ana, {**ana, "id": 8, "cargo": None, "matricula": None}])
     assert "Agente administrativo, matrícula 1234-5" in html and "Sem cargo e matrícula" in html
     assert 'name="muda" value="identifica"' in html and html.count('name="cargo"') == html.count('name="matricula"') == 3
+
+
+def test_o_servico_e_feito_e_nao_entregue():
+    valor = {"endereco": "Rua Dois, 225", "partes": 12, "cada_dias": 30, "prazo_dias": 10, "prazo_uteis": True}
+    dito = c.texto_do_assunto("entrega", {**valor, **c._e_servico([{"tipo": "servico"}])})
+    assert dito == "O serviço será feito neste endereço: Rua Dois, 225, em 12 etapas, uma a cada 30 dias, e cada etapa começa em até 10 dias úteis depois da ordem de serviço."
+    assert c._e_servico([{"tipo": "servico"}, {"tipo": "material"}]) == {}
+
+
+def test_a_dotacao_de_material_nao_vem_na_frente_do_servico():
+    do_material, do_servico = "1123.12.361.0004.2062.33903000.01500000", "1123.12.361.0004.2062.33903900.01500000"
+    antigas = c.com_peso("café", [_antiga(dotacoes=passado_das_compras.dotacoes("Dotação " + do_material) * 3), _antiga(dotacoes=passado_das_compras.dotacoes("Dotação " + do_servico))], date(2026, 12, 27))
+    naturezas = [[d["codigo"][-6:] for d in c.sugerir_dotacao("café", antigas, [], 3, tipo)[0]] for tipo in ("material", "servico")]
+    assert naturezas == [["339030", "339039"], ["339039", "339030"]]
