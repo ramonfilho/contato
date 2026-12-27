@@ -2129,16 +2129,19 @@
     forma.uiInicial = forma.uiInicial || valoresDe(forma);
     if (!forma.noValidate && !forma.hasAttribute('data-ui-nativo')) { forma.noValidate = true; nossos.add(forma); }
     const erros = Array.from(forma.elements).filter((c) => c.hasAttribute && c.hasAttribute('data-ui-erro')).map((c) => [c, c.getAttribute('data-ui-erro')]);
-    if (erros.length) setTimeout(() => { erros.forEach(([c]) => doServidor.add(donoDoErro(c))); mostraErros(forma, erros); }, 0);
+    if (erros.length) quandoPronta(() => { erros.forEach(([c]) => doServidor.add(donoDoErro(c))); mostraErros(forma, erros); });
   }
   function ligaRotulo(input) { input.id = input.id || novoId('campo'); input.before(cria('label', { for: input.id, class: 'ui-rotulo', texto: input.getAttribute('data-ui-rotulo') })); }
+  // O cursor entra no instante em que o pacote acaba de ligar a página. O setTimeout chegava depois do que a pessoa já escrevia num computador ocupado, e a primeira letra se perdia ("entral@").
+  // O formulário que chega com a página pronta espera só as peças dele ficarem ligadas, antes de qualquer tecla. O que volta com erro do servidor já tem o cursor no campo do erro.
+  function quandoPronta(faz) { if (paginaPronta) queueMicrotask(faz); else document.addEventListener('ui:pronto', faz, { once: true }); }
   function ligaPrimeiroCampo(forma) {
-    setTimeout(() => {
-      const a = document.activeElement;
-      if ((a && a !== document.body && a !== document.documentElement) || location.hash || !window.matchMedia('(pointer: fine)').matches) return;
-      const c = camposDe(forma).map(visivelDe).find((x) => x.getClientRects().length && !x.value);
+    quandoPronta(() => {
+      const a = document.activeElement, campos = camposDe(forma);
+      if ((a && a !== document.body && a !== document.documentElement) || location.hash || campos.some((c) => c.hasAttribute('data-ui-erro')) || !window.matchMedia('(pointer: fine)').matches) return;
+      const c = campos.map(visivelDe).find((x) => x.getClientRects().length && !x.value && !x.readOnly && !x.matches(':disabled'));
       if (c) c.focus();
-    }, 0);
+    });
   }
   function ligaDepende(b) {
     const alvos = $$(b.getAttribute('data-ui-depende'));

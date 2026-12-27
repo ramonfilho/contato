@@ -429,6 +429,24 @@ def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa,
     assert casa.quantos("POST", "/usuarios") == 1
 
 
+def test_o_cursor_ja_esta_no_primeiro_campo_quando_a_pagina_acaba_de_carregar(casa, navegador):  # noqa: F811
+    """27/12/2026: o cursor chegava um instante depois, e num computador ocupado a primeira letra do e-mail se perdia ("entral@"), e a entrada era recusada.
+
+    A conta é feita antes de qualquer outra tarefa do navegador: o cursor que esperar um instante, como o do setTimeout, chega depois dela em qualquer computador."""
+    p = Pessoa(casa, navegador)
+    p.ctx.add_init_script("document.addEventListener('ui:pronto', () => queueMicrotask(() => { window.naHora = document.activeElement.id || document.activeElement.tagName; }))")
+    p.abrir("/pedido")
+    assert p.pg.evaluate("window.naHora") == "pd-secretaria-campo"
+    p.ctx.clear_cookies()
+    p.abrir("/entrar")
+    assert p.pg.evaluate("window.naHora") == "email"
+    chega = """async forma => { document.activeElement.blur(); document.querySelector('main').insertAdjacentHTML('beforeend', forma);
+      for (let i = 0; i < 9; i++) await null; return document.activeElement.id; }"""
+    # o formulário que chega depois: pula o campo desligado e o só de leitura, e o que traz erro do servidor fica com o cursor no erro
+    assert p.pg.evaluate(chega, '<form data-ui-primeiro-campo><input id="a1" disabled><input id="a2" readonly><fieldset disabled><input id="a3"></fieldset><input id="a4"></form>') == "a4"
+    assert p.pg.evaluate(chega, '<form data-ui-primeiro-campo><label for="b1">A</label><input id="b1"><label for="b2">B</label><input id="b2" data-ui-erro="Escreva o nome."></form>') == "b2"
+
+
 def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # noqa: F811
     p = Pessoa(casa, navegador, entra=False)
     p.abrir("/entrar")
