@@ -71,6 +71,9 @@ def _em_frases(texto: str, base: int) -> list[tuple[int, int]]:
     return cortes
 
 
+DO_PROGRAMA = ("Itens da contratação", "Valor estimado por item", "Requisitos técnicos")          # as tabelas que o programa monta: já nascem conferidas
+
+
 def frases(partes: Sequence[Escrita], primeira: int = 1) -> list[Frase]:
     """Cada frase do texto e cada célula das tabelas, numeradas, menos o que é curto demais para afirmar alguma coisa."""
     achadas: list[Frase] = []
@@ -97,7 +100,7 @@ def frases(partes: Sequence[Escrita], primeira: int = 1) -> list[Frase]:
         for q, quadro in enumerate(parte.quadros):
             for l, linha_do_quadro in enumerate(quadro["linhas"]):
                 for c, celula in enumerate(linha_do_quadro):
-                    juntar(parte, 0, (q, l, c), str(celula))
+                    juntar(parte, 0, (q, l, c), str(celula), quadro["titulo"].startswith(DO_PROGRAMA))
     return achadas
 
 
@@ -122,6 +125,7 @@ Responda só com uma linha por frase: o número, o código e, quando for S, a ba
 <número> F<fonte>
 <número> G
 <número> S | <o que a frase afirma sem fonte>"""
+DE_NOVO = "\n\nAtenção: dê um código a cada frase, sem pular nenhuma. Num documento destes a maior parte das frases é D ou G, e S é a exceção: só a que conta como é ou como foi na secretaria."
 CORRECAO = """Você corrige frases de um documento de contratação do Município de Contagem. Um conferente separou as frases abaixo. Quando o motivo é "sem fonte", ele erra para mais, e você julga primeiro.
 
 A frase está boa, e a resposta é "ok", quando ela só traz o que está nas fontes, o que o documento decide, exige, compara, conclui ou prevê para esta contratação, conhecimento geral sobre este tipo de objeto, ou uma hipótese.
