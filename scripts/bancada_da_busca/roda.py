@@ -259,7 +259,9 @@ class Versao:
     # ---- um pedido
 
     def _listar(self, pedido: dict[str, Any], chamar: Any) -> dict[str, Any]:
-        """As 3 compras que a página mostraria, com o texto cortado como a página corta."""
+        """As 3 compras que a página mostraria, com o texto cortado como a página corta. Cada busca da medida é a primeira daquele texto: a versão que guarda o vetor na
+        memória da tela (27/12/2026) responderia na hora à segunda, e a espera do vetor sumia da conta (1.505 ms no lugar de 1.800)."""
+        getattr(self.v.tela, "_VETORES_FEITOS", {}).clear()
         evento = {"op": "compras_para_escolher.listar", "usuario_id": self.tarefa["usuario_id"], "tipo": pedido["tipo"],
                   "objeto": " ".join(pedido["pedido"].split())[:self.v.pagina.TAMANHO_DO_TEXTO], **{k: pedido[k] for k in ("forma", "secretaria") if pedido.get(k)}}
         resposta = self.v.tela.listar_tres(evento, self.v.tela.Fonte(chamar))

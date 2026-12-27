@@ -461,7 +461,6 @@ GRAVAM_CORTADO = {
     ("compras_da_copia", "orgaos_do_cliente.TAMANHO_DO_TEXTO"): "só sai na pista do órgão, cortada em 160 depois da regra",
     ("compras_para_escolher", "TAMANHO_DO_TEXTO[1]"): "não corta o que grava: recusa o comprido. A saída é a caixa do próprio servidor",
     ("processo_da_compra", "TAMANHO_DO_TITULO"): "o fim do título é a medida ou o código do produto do catálogo",
-    ("processo_da_compra", "TAMANHO_DO_TITULO - 20"): "o mesmo título",
     ("documentos_da_compra", "80"): NADA, ("documentos_da_compra", "64"): NADA, ("documentos_da_compra", "60"): NADA, ("partes_no_banco", "MAXIMO_DA_VERSAO"): NADA,
     ("documentos_da_compra", "MAXIMO_DE_PALAVRAS_NOVAS"): NADA, ("compra_de_fora", "80"): NADA, ("compra_de_fora", "120"): NADA, ("compra_de_fora", "300"): NADA,
     ("fila_da_leitura_de_imagem", "60"): NADA, ("leitura_de_imagem", "MAXIMO_NO_ZIP"): NADA, ("referencia_ao_plano", "MAXIMO_NO_ZIP"): NADA,

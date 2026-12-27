@@ -133,6 +133,11 @@ def nomes_da_coisa(objeto: str, chave: str, chamada: Callable[[str, dict], dict]
             "custo_usd": round(custo_em_dolar(dado.get("usage") or {}), 8)}
 
 
+def chave_dos_nomes(objeto: str) -> str:
+    """O nome da resposta guardada: o modelo, a pergunta dos nomes e as palavras do pedido. Quando um deles muda, a pergunta é feita de novo."""
+    return chave_da_resposta("nomes", MODELO, SISTEMA_DOS_NOMES, VOTOS_DOS_NOMES, QUANTOS_NOMES, para_o_modelo(objeto))
+
+
 def juntar_os_nomes(respostas: list[dict[str, Any]]) -> dict[str, Any]:
     """Os nomes que mais respostas deram, até QUANTOS_NOMES, e o comum mais citado: {"nomes", "comum", "custo_usd"}. No empate vale o que elas puseram mais na frente."""
     citados = Counter(n for r in respostas for n in r["nomes"])

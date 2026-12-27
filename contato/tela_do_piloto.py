@@ -1065,6 +1065,9 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, ler_cascata())
+    if campos.get("acao") == "na_busca":
+        from contato import parecidas_na_busca
+        return parecidas_na_busca.atender(sys.modules[__name__], campos, fonte, usuario_id, ler_cascata, base)
     return tela_compras_parecidas.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, ler_cascata, segredo, base)
 
 
@@ -1101,18 +1104,30 @@ def operacao_direta(evento: object) -> str | None:
     return evento["op"]
 
 
+VETORES_NA_MEMORIA = 200                       # uns 4 KB cada um, nesta cópia da tela
+_VETORES_FEITOS: dict[str, str] = {}
+
+
 def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | None = None,
                     relogio: Callable[[], float] = time.monotonic) -> tuple[str | None, dict[str, Any]]:
     """O vetor de sentido do pedido em base64, com o que a chamada gastou, ou None com o erro (a busca sai então só pelas palavras)."""
     global _sentido_parado_ate
     from contato import vetor_de_sentido
+    palavras = vetor_de_sentido.texto_do_vetor(objeto)
+    if invocar_modelo is None and palavras in _VETORES_FEITOS:      # o mesmo texto dá sempre o mesmo vetor
+        return _VETORES_FEITOS[palavras], {"ms_do_vetor": 0.0, "custo_usd": 0.0}
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
     inicio = time.perf_counter()
     levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}  # noqa: E731
     try:
         vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
-        return vetor_de_sentido.para_base64(vetor), {**gasto, **levou()}
+        pronto = vetor_de_sentido.para_base64(vetor)
+        if invocar_modelo is None:
+            if len(_VETORES_FEITOS) >= VETORES_NA_MEMORIA:
+                _VETORES_FEITOS.pop(next(iter(_VETORES_FEITOS)), None)
+            _VETORES_FEITOS[palavras] = pronto
+        return pronto, {**gasto, **levou()}
     except (vetor_de_sentido.VetorInvalido, nuvem.NuvemErro) as erro:
         if isinstance(erro, nuvem.LimiteDoModelo):
             _sentido_parado_ate = relogio() + PAUSA_DO_SENTIDO_DEPOIS_DO_LIMITE_S
@@ -1139,19 +1154,35 @@ def adiantar_a_busca(objeto: str) -> Future:
     return do_vetor
 
 
-def adiantar_os_nomes(objeto: str) -> Callable[..., dict[str, Any] | None] | None:
+def adiantar_os_nomes(objeto: str, fonte: Any = None) -> Callable[..., dict[str, Any] | None] | None:
     """Pergunta ao modelo os nomes da coisa enquanto a busca de Contagem corre, para a busca em outros órgãos sair já com eles (25/12/2026). Volta na hora com uma
-    função que diz o que já chegou, ou None, sem esperar. Com `espera`, ela aguarda as respostas. Sem o nome do parâmetro da chave no ambiente, volta None."""
+    função que diz o que já chegou, ou None, sem esperar. Com `espera`, ela aguarda as respostas. Sem o nome do parâmetro da chave no ambiente, volta None.
+    Com a `fonte`, os nomes que o modelo já disse para estas palavras saem do que está guardado, e os novos ficam guardados para a próxima vez."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         return None
-    fila = ThreadPoolExecutor(juiz.VOTOS_DOS_NOMES)
-    chave = fila.submit(juiz.chave_do_parametro, parametro)      # lida uma vez para todas: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
-    pedidas = [fila.submit(lambda: juiz.nomes_da_coisa(objeto, chave.result())) for _ in range(juiz.VOTOS_DOS_NOMES)]
+    fila, nome = ThreadPoolExecutor(juiz.VOTOS_DOS_NOMES + 3), juiz.chave_dos_nomes(objeto)
+
+    def ja_ditos() -> dict[str, Any] | None:
+        try:
+            return fonte.respostas_guardadas([nome]).get(nome) if fonte is not None else None
+        except Exception as erro:  # noqa: BLE001 - sem o que está guardado, o modelo é perguntado, como na primeira vez
+            print(para_o_log(f"[tela-do-piloto] nomes guardados: {type(erro).__name__}"), file=sys.stderr, flush=True)
+            return None
+    guardados = fila.submit(ja_ditos)
+    chave = fila.submit(lambda: None if guardados.result() else juiz.chave_do_parametro(parametro))      # lida uma vez para todas: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
+    pedidas = [fila.submit(lambda: guardados.result() or juiz.nomes_da_coisa(objeto, chave.result())) for _ in range(juiz.VOTOS_DOS_NOMES)]
+
+    def guardar() -> None:
+        if fonte is not None and not guardados.result() and all(f.exception() is None for f in pedidas):
+            fonte.guardar_respostas({nome: {**juiz.juntar_os_nomes([f.result() for f in pedidas]), "custo_usd": 0.0}})
+    fila.submit(guardar)
     fila.shutdown(wait=False)
 
     def chegaram(espera: bool = False) -> dict[str, Any] | None:
+        if (espera or guardados.done()) and guardados.result():
+            return guardados.result()
         prontas = [f for f in pedidas if espera or f.done()]
         respostas = [f.result() for f in prontas if f.exception() is None]
         return juiz.juntar_os_nomes(respostas) if respostas else None

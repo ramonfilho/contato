@@ -964,6 +964,37 @@
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar); } });
   });
 
+  // A busca do alto: as compras parecidas chegam depois da página, com a mesma procura do pedido. Contagem e os outros órgãos vêm ao mesmo tempo, cada um no lugar da espera dele.
+  // O pedido que cai é refeito a cada 2 s, por até 20 s. Se nada volta, a frase diz que elas ainda não chegaram, com o botão que procura de novo.
+  todos('form[data-parecidas]').forEach(function (lugar) {
+    var espera = $('.espera', lugar), botao = $('button', lugar), aindaNao = $('.ainda-nao', lugar);
+    function procurar() {
+      var inicio = Date.now(), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
+      var pararFrases = contarFrases($('span', espera), lugar), dados = new URLSearchParams(new FormData(lugar));
+      dados.append('pedaco', '1');
+      espera.hidden = false; botao.hidden = true; aindaNao.hidden = true;
+      lugar.setAttribute('aria-busy', 'true');
+      (function pedir() {
+        fetch(lugar.action, { method: 'POST', body: dados, credentials: 'same-origin', signal: controle.signal }).then(function (r) {
+          if (!r.ok) throw new Error('resposta ' + r.status);
+          return r.text();
+        }).then(function (html) {
+          var novo = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
+          if (!novo) throw new Error('sem o pedaco');
+          clearTimeout(corte); pararFrases();
+          lugar.replaceWith(novo);
+        }).catch(function () {
+          if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
+          clearTimeout(corte); pararFrases();
+          espera.hidden = true; botao.hidden = false; aindaNao.hidden = false;
+          lugar.removeAttribute('aria-busy');
+        });
+      })();
+    }
+    lugar.addEventListener('submit', function (e) { e.preventDefault(); procurar(); });
+    procurar();
+  });
+
   // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
   if ($('[data-volta]')) try {
     var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
