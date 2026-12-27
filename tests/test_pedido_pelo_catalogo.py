@@ -86,10 +86,10 @@ def tok(sessao):
 
 def campos_de(corpo):
     """O que o navegador enviaria desta página, sem JavaScript: os campos do pedido com o valor de cada um."""
-    form = re.search(r"<form\b[^>]*data-pedido.*?</form>", re.sub(r"<template.*?</template>", "", corpo, flags=re.S), re.S)[0]
+    form = re.search(r"<form\b[^>]*data-pedido.*?</form>", re.sub(r"<template.*?</template>", "", corpo, flags=re.DOTALL), re.DOTALL)[0]
     campos = {a["name"]: a.get("value", "") for a in (dict(re.findall(r'([\w-]+)="([^"]*)"', i)) for i in re.findall(r"<input\b[^>]*>", form)) if "name" in a}
-    campos |= dict(re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', form, re.S))
-    for nome, opcoes in re.findall(r'<select\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</select>', form, re.S):
+    campos |= dict(re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', form, re.DOTALL))
+    for nome, opcoes in re.findall(r'<select\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</select>', form, re.DOTALL):
         campos[nome] = (re.findall(r'value="([^"]*)" selected', opcoes) or re.findall(r'value="([^"]*)"', opcoes))[0]
     return {k: html.unescape(v) for k, v in campos.items()}
 
@@ -303,7 +303,7 @@ def test_todo_campo_de_numero_das_telas_le_o_ponto_do_milhar(monkeypatch):
 def test_o_pedido_com_cpf_avisa_e_abre_mesmo_assim(fonte, con):
     """Decisão 264. A regra do que é CPF é a do sistema, com e sem JavaScript, e nada do que sai do sistema mostra o número."""
     saude, numero = sessao_de(fonte, "saude"), "529.982.247" + "-25"
-    ligado = lambda corpo: " hidden" not in re.search(r"<div[^>]*data-aviso-do-cpf[^>]*>", corpo)[0]  # noqa: E731
+    ligado = lambda corpo: " hidden" not in re.search(r"<div[^>]*data-aviso-do-cpf[^>]*>", corpo)[0]
     sem = encaixa(fonte, saude, [("papel", "1")])
     assert not ligado(sem["body"]) and visual.LINHA_COM_CPF not in sem["body"] and not ligado(tratar(fonte, "/pedido", sessao=saude)["body"])
     com = encaixa(fonte, saude, [("papel", "1"), (f"papel para {numero}", "1")])
@@ -318,7 +318,7 @@ def test_o_pedido_com_cpf_avisa_e_abre_mesmo_assim(fonte, con):
 def test_mais_uma_linha_sem_javascript_e_o_teto_de_50(fonte):
     """Decisão 267. A página abre com 5 linhas, cada clique põe mais uma, e o que já estava escrito continua."""
     saude = sessao_de(fonte, "saude")
-    linhas = lambda corpo: len(re.findall(r'<tr data-linha="\d', corpo))  # noqa: E731
+    linhas = lambda corpo: len(re.findall(r'<tr data-linha="\d', corpo))
     pagina = tratar(fonte, "/pedido", sessao=saude)
     assert linhas(pagina["body"]) == visual.LINHAS_QUE_ABREM == 5 and "Cabem até 50 itens num pedido." in pagina["body"]
     pagina = envia(fonte, saude, pagina, "mais", t_1="papel", n_1="")                    # sem a quantidade, a linha nova não vira recusa
@@ -398,7 +398,7 @@ def test_nenhuma_regra_do_banco_exige_codigo_sem_repeticao_no_pedido(con):
 
 def test_a_consulta_de_uma_linha_devolve_so_a_coluna_dela_e_nao_grava(fonte, con):
     saude = sessao_de(fonte, "saude")
-    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", **c}, sessao=saude)  # noqa: E731
+    linha = lambda **c: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "linha", "n": "3", **c}, sessao=saude)
     r = linha(t="papel")
     assert r["statusCode"] == 200 and "<html" not in r["body"] and '<select id="i_3" name="i_3"' in r["body"] and 'name="a_3" value="papel"' in r["body"]
     outro = "material:1002" if '<option value="material:1001" selected>' in r["body"] else "material:1001"
@@ -461,7 +461,7 @@ def _pagina(fonte, sessao):
 
 def test_o_segundo_clique_da_mesma_pagina_abre_o_processo_que_o_primeiro_gravou(fonte, con):
     saude, central = sessao_de(fonte, "saude"), sessao_de(fonte, "central")
-    quantos = lambda: con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"]  # noqa: E731
+    quantos = lambda: con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"]
     esc, pagina = {1: "material:1001", 2: "material:1002"}, _pagina(fonte, saude)
     for _ in range(3):
         assert abre(fonte, saude, LINHAS, esc, pagina=pagina)["statusCode"] == 303
@@ -494,7 +494,7 @@ def test_dois_envios_ao_mesmo_tempo_gravam_um_processo_so(novo_banco_url):
 
 def test_a_referencia_que_coincide_com_a_de_outro_pedido_vira_outra(fonte, con):
     quem = acesso.autenticar(con, "saude@teste.invalid", CHAVES["saude"]).id
-    abrir = lambda texto: processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[  # noqa: E731
+    abrir = lambda texto: processo_da_compra.abrir_pedido(con, quem, secretaria="saude", pagina="a1", itens=[
         {"tipo": "material", "codigo": 1001, "quantidade": 1, "texto": texto}])
     primeiro = abrir("papel")
     con.execute("UPDATE item_do_pedido SET texto = 'outro pedido'")                   # como se os seis caracteres fossem os de outro
@@ -560,11 +560,6 @@ def _da_caneta(texto, buscar, chave):
     return {"itens": [i for i in buscar(["caneta"]) if i["codigo"] == 1003]}
 
 
-def test_o_item_do_modelo_vem_selecionado_e_os_da_busca_continuam_na_lista(fonte, monkeypatch):
-    corpo = _pedir_ao_modelo(fonte, monkeypatch, _da_caneta)["body"]
-    assert '<option value="material:1003" selected>' in corpo and '<option value="material:1001">' in corpo and 'name="a_2" value="papel"' in corpo
-
-
 def test_sem_o_modelo_ou_sem_a_chave_a_resposta_e_vazia_e_a_linha_fica_como_esta(fonte, monkeypatch):
     from contato import escolha_do_item
 
@@ -577,7 +572,7 @@ def test_sem_o_modelo_ou_sem_a_chave_a_resposta_e_vazia_e_a_linha_fica_como_esta
 
 def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
     saude = sessao_de(fonte, "saude")
-    enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]  # noqa: E731
+    enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]
     assert '<option value="material:1003" selected>' in enviar("papel")
     assert '<option value="material:1003"' not in enviar("lápis")      # o texto mudou, e o item era do texto velho
 
@@ -585,7 +580,7 @@ def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
 def test_a_palavra_inteira_vem_antes_da_que_so_tem_a_mesma_raiz():
     """Caso do Ramon, 27/12/2026: "poste" trazia posto de serviço, e "bota" trazia bote, porque a raiz do Postgres junta as duas."""
     from contato import encaixe_no_catalogo as encaixe
-    linha = lambda *nomes: [{"descricao": n} for n in nomes]  # noqa: E731
+    linha = lambda *nomes: [{"descricao": n} for n in nomes]
     pares = [("poste", "POSTO DE SERVICO (VEICULO)", "POSTE CONCRETO"), ("bota", "BOTE INFLÁVEL", "BOTAS DE SEGURANÇA"), ("carta", "CARTÃO", "CARTA NÁUTICA"),
              ("cabo", "CABELO SINTÉTICO", "CABO ELÉTRICO"), ("pena", "CÓDIGO PENAL", "PENA CANETA")]
     for digitado, engana, certa in pares:

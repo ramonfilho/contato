@@ -1,6 +1,7 @@
 """As compras que os órgãos já fizeram de cada item, e a conta que separa os finalistas de um pedido (contato/compras_por_item.py)."""
 import csv
 import io
+import json
 import re
 import zipfile
 
@@ -11,6 +12,7 @@ from contato import escolha_do_item
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
+from contato.jobs import chegada_das_compras_por_item as chegada
 from contato.lambdas import compras_banco
 from tests.test_pedido_pelo_catalogo import CHAVES, con, envia, fonte, pedido, sessao_de, tratar  # noqa: F401
 
@@ -109,3 +111,16 @@ def test_com_a_chave_ligada_o_pedido_em_duvida_mostra_tres_opcoes_com_a_mais_pro
     corpo = _na_tela(fonte, monkeypatch, lambda *_: {"itens": itens, "por": "pensando", "custo": 0.0, "em_duvida": True})["body"]
     assert re.findall(r'type="radio" name="v_1" value="material:(\d+)"( checked)?', corpo) == [("1", " checked"), ("2", ""), ("3", "")] and visual.QUAL_DESTES in corpo
     assert "data-a-vista" not in _na_tela(fonte, monkeypatch, lambda *_: {"itens": itens, "por": "pensando", "custo": 0.0, "em_duvida": False})["body"]
+
+
+def test_a_chegada_so_baixa_o_mes_que_mudou_e_pula_o_que_o_governo_nao_publicou(con, tmp_path, monkeypatch):  # noqa: F811
+    na_origem = {"2026-10": None, "2026-11": 7, "2026-12": 9}
+    baixados = []
+    monkeypatch.setattr(chegada, "PAUSA_S", 0)
+    monkeypatch.setattr(chegada, "tamanho_na_origem", na_origem.get)
+    monkeypatch.setattr(chegada, "baixar", lambda mes, destino: (baixados.append(mes), destino.write_bytes(arquivo(tmp_path, BIC).read_bytes())))
+    pedir = lambda op, argumentos: json.loads(json.dumps(compras_banco.executar(con, op, json.loads(json.dumps(argumentos)))))
+    assert [c["mes"] for c in chegada.rodada(pedir, "2026-10", "2026-12")] == ["2026-11", "2026-12"] and chegada.rodada(pedir, "2026-10", "2026-12") == []
+    na_origem["2026-12"] = 10
+    chegada.rodada(pedir, "2026-10", "2026-12")
+    assert baixados == ["2026-11", "2026-12", "2026-12"] and compras.quantos_compraram(con, [(False, 1003)]) == {(False, 1003): 4}
