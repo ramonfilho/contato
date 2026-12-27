@@ -83,7 +83,9 @@
       desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
       ultima = Math.max(ultima, d.ultima);
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
-      if (demora) demora.hidden = !d.demora;
+      if (demora) demora.hidden = !d.demora || d.teto;
+      painel.querySelectorAll('[data-teto]').forEach(function (e) { e.hidden = !d.teto; });
+      painel.querySelectorAll('[data-sem-teto]').forEach(function (e) { e.hidden = d.teto; });
       progresso.max = Math.max(1, d.todas);
       progresso.value = d.prontas;
       // a lista das partes acabou de chegar, ou a escrita terminou: a página abre de novo, inteira, com os botões da hora

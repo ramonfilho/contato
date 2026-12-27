@@ -48,6 +48,7 @@ PARADO_DEPOIS_DE_S = 120
 ESPERA_MAXIMA_S = 960                   # menor que os 20 minutos do alarme (carga_mapa/terraform/compras_redator.tf): a falha que se repete manda um e-mail só
 SEGUNDO_CLIQUE_S = 10
 NOME_DO_DOCUMENTO = {"estudo_tecnico": "estudo técnico", "termo_de_referencia": "termo de referência", "requisicao": "documento da requisição", "edital": "edital", "minuta_do_contrato": "contrato"}
+TETO_DE_FALHAS = 6                       # por documento e por dia (_falhas_de_hoje). As partes prontas ficam guardadas, e no dia seguinte a escrita continua
 
 
 def _tipo(tipo: Any) -> str:
@@ -77,6 +78,14 @@ def _espera(voltas: int) -> int:
     return min(PARADO_DEPOIS_DE_S * 2 ** min(voltas, 10), ESPERA_MAXIMA_S)
 
 
+def _falhas_de_hoje(con: db.Conexao, processo_id: int, tipo: str) -> dict[str, int]:
+    """{versão do documento: quantas chamadas ao modelo gastaram hoje e voltaram vazias ou com erro}, pela linha de custo que cada chamada grava (contato/lambdas/redator.py). A que voltou
+    boa não conta. A queda do serviço também não: ela não gasta nada, e o redator já espera o serviço voltar."""
+    linhas = con.execute("SELECT substring(documento FROM 'versão ([0-9]+)$') AS versao, count(*) AS quantas FROM chamada_de_ia WHERE substr(inicio, 1, 10) = %s AND passo = %s AND documento LIKE %s "
+                         "AND estado = 'falhou' AND custo_usd > 0 GROUP BY 1", (db.agora_iso()[:10], tipo, f"% da compra {processo_id}, versão %")).fetchall()
+    return {l["versao"]: l["quantas"] for l in linhas}
+
+
 def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict[str, Any]:
     """Abre o documento para o redator escrever. O segundo clique, ou o de quem chega com ele já escrito, volta com o mesmo documento e chamar=False. `de_novo` abre a versão
     seguinte, e a de antes continua guardada. `sobre` é a linha mais nova que a pessoa tinha na tela: se alguém corrigiu depois dela, nada começa, e volta mudou=True."""
@@ -103,8 +112,9 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
 
 def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) -> dict[str, Any]:
     """Diz à tela para chamar o redator outra vez quando a escrita parou. Só um pedido em cada espera recebe chamar=True, por mais páginas que perguntem,
-    e com ele vai quantas chamadas seguidas já não deram nenhuma parte pronta."""
+    e com ele vai quantas chamadas seguidas já não deram nenhuma parte pronta. No teto de falhas do dia ninguém chama, mesmo com a página aberta."""
     _tipo(tipo)
+    falhas = _falhas_de_hoje(con, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         documento = _ultima_versao(a, processo_id, tipo)
         if documento is None:
@@ -112,7 +122,7 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
         sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in partes)])
-        if not escrevendo or _segundos(sinal) < _espera(documento["voltas_sem_parte"]):
+        if not escrevendo or falhas.get(str(documento["versao"]), 0) >= TETO_DE_FALHAS or _segundos(sinal) < _espera(documento["voltas_sem_parte"]):
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         a.execute("UPDATE documento_do_processo SET chamado_em = %s, voltas_sem_parte = voltas_sem_parte + 1 WHERE id = %s", (db.agora_iso(), documento["id"]))
     return {"documento_id": documento["id"], "tipo": tipo, "chamar": True, "voltas": documento["voltas_sem_parte"] + 1}
@@ -422,11 +432,12 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     a_trocar = {"visto": troca_do_dado.visto(itens), "frases": [{**{k: v for k, v in x.items() if k not in ("frase", "lugar", "documento_id")}, "n": n, "muda": x["lugar"] is not None}
                                                                 for n, x in enumerate(com_quem(itens))]} if itens else None
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
+    restam = max(0, TETO_DE_FALHAS - _falhas_de_hoje(con, processo_id, tipo).get(str(documento["versao"]), 0)) if documento["estado"] == "escrevendo" else TETO_DE_FALHAS
     # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
     escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
-                                            "parado": documento["estado"] == "escrevendo" and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
+                                            "falhas_que_restam": restam, "parado": documento["estado"] == "escrevendo" and restam > 0 and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
                                             "diferente": diferente, "a_trocar": a_trocar, "o_termo_visto": troca_do_dado.visto(no_termo) if no_termo else "",
                                             "o_termo_diz": [{**d, "frases": [{k: x[k] for k in ("ordem", "tabela", "antes", "valor", "depois")} for x in no_termo if x["chave"] == d["chave"]]}
                                                             for d in com_quem(ficha_guardada.por_dado(no_termo))],

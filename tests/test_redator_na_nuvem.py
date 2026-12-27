@@ -21,6 +21,7 @@ from contato import config, db, etapas_da_compra, modelo, nuvem
 from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import compras_banco, compras_migracao
 from contato.lambdas import redator as na_nuvem
+from contato import tela_do_documento
 from contato import tela_do_piloto as tela
 from tests.conftest import url_admin_teste
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO, _pedido, _sessao
@@ -408,7 +409,7 @@ def test_a_resposta_vazia_e_pedida_de_novo_na_mesma_rodada(caso, banco, monkeypa
 
 
 @pytest.mark.parametrize("qual", QUAL_PERGUNTA)
-def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_conferido(caso, monkeypatch, qual):
+def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_conferido(caso, banco, monkeypatch, qual):  # noqa: F811
     certa, vistas = resposta, []
 
     def sempre_vazia(pedido):
@@ -422,11 +423,19 @@ def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_co
     assert [e["etapa"] for e in caso.seguintes] == [2] and max(vistas.count(p) for p in vistas) == 3
     if qual == "conferir":                 # o texto do modelo que ninguém conferiu não aparece como pronto. As partes que o programa monta não passam pela conferência
         assert not [p for p in certo("documento.ler", **caso.compra)["partes"] if p["estado"] == "pronta" and "A secretaria precisa" in (p["texto"] or "")]
-    with pytest.raises(na_nuvem.DocumentoParou, match="3 respostas vazias"):          # a segunda etapa vazia em seguida é a última: a mesma pergunta custa 6 chamadas, e não 18
-        caso.rodar(evento=caso.seguintes[0])
-    assert [e["etapa"] for e in caso.seguintes] == [2] and max(vistas.count(p) for p in vistas) == 6
+    # a segunda etapa chega ao teto do dia: 6 chamadas perdidas, e nenhuma etapa nova sai
+    assert caso.rodar(evento=caso.seguintes[0]) == {"situacao": "teto_do_dia", "etapa": 2} and [e["etapa"] for e in caso.seguintes] == [2] and len(vistas) == 6
     monkeypatch.setitem(globals(), "resposta", certa)
-    assert caso.rodar(evento=caso.seguintes[0])["situacao"] == "pronto"
+    antes = len(caso.mentira.pedidos)
+    banco.execute("UPDATE documento_do_processo SET chamado_em = '2026-01-01T00:00:00-03:00'")          # a página aberta pergunta de novo, muito tempo depois
+    assert certo("documento.retomar", **caso.compra)["chamar"] is False and caso.rodar()["situacao"] == "teto_do_dia" and len(caso.mentira.pedidos) == antes
+    lido = certo("documento.ler", **caso.compra)
+    pagina = tela_do_documento._andamento(lido["documento"], lido["partes"], "", {}, lido["compra"], "estudo_tecnico", "compra", False)
+    assert lido["documento"]["falhas_que_restam"] == 0 and "<strong data-teto>A escrita continua amanhã." in pagina and "<strong data-sem-teto hidden>" in pagina
+    assert not re.search(r"tente|de novo|recarregue|fila", tela_do_documento.NO_TETO)
+    # no dia seguinte a conta recomeça, e o documento continua da parte em que parou
+    banco.execute("UPDATE chamada_de_ia SET inicio = replace(inicio, substr(inicio, 1, 10), '2026-01-01'), fim = replace(fim, substr(fim, 1, 10), '2026-01-01')")
+    assert caso.rodar()["situacao"] == "pronto"
 
 
 def test_a_virada_do_ano_nao_muda_a_cota_do_que_ja_esta_escrito(monkeypatch):
@@ -513,3 +522,24 @@ def test_o_banco_de_mentira_entra_com_o_usuario_do_ar_e_nao_com_o_dono(caso):
         r = con.execute("SELECT session_user AS quem, (SELECT rolsuper FROM pg_roles WHERE rolname = session_user) AS manda_em_tudo, "
                         "(SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tableowner = session_user) AS e_dono_de").fetchone()
     assert (r["quem"], r["manda_em_tudo"], r["e_dono_de"]) == (caso.copias.papel, False, 0)
+
+
+def test_oito_partes_ao_mesmo_tempo_perdem_no_maximo_seis_e_as_boas_nao_contam():
+    """As que estão a caminho esperam um lugar: 8 vazias juntas viram 6 no máximo, e 8 boas passam todas."""
+    for texto, passam, perdidas in (("", 0, 6), ("texto", 8, 0)):
+        escritor, juntas, no_ar = na_nuvem.EscritorDaChavePaga(lambda: None, None, lambda: 900.0), [], []
+
+        def chamada(cliente, sistema, entrada, tarefa, escritor=escritor, texto=texto, juntas=juntas, no_ar=no_ar):
+            no_ar.append(1)
+            juntas.append(len(no_ar))
+            time.sleep(0.02)
+            no_ar.pop()
+            if not texto:
+                with escritor.vaga:
+                    escritor.restam -= 1
+            return na_nuvem.redator.Resposta(texto, None, 0.0)
+        escritor._uma_chamada = chamada
+        with ThreadPoolExecutor(8) as fios:
+            erros = [f.exception() for f in [fios.submit(escritor.escrever, "s", str(n), tarefa="redacao_escreve") for n in range(8)]]
+        assert sum(e is None for e in erros) == passam and 6 - escritor.restam == perdidas and max(juntas) <= 6
+        assert all(isinstance(e, (na_nuvem.TetoDoDia, na_nuvem.RespostaVazia)) for e in erros if e)

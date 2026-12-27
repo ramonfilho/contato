@@ -121,6 +121,11 @@ def avisar_sem_credito(cliente: Callable[..., Any], topico: str, parametro: str,
 def avisar_documento_parado(cliente: Callable[..., Any], topico: str, parametro: str, grupo: str, agora: dt.datetime, documento_id: int, processo_id: int, voltas: int) -> bool:
     """A escrita de um documento falhou várias vezes seguidas: um e-mail por documento e por dia. O alarme da função diz que houve erro, e este diz em qual documento e quantas vezes."""
     hora = agora.astimezone(FUSO)
+    if not voltas:          # o teto do dia (contato/lambdas/redator.py, TetoDoDia)
+        return _uma_vez(cliente, topico, grupo, f"aviso/documento-no-teto-{documento_id}-{hora:%Y-%m-%d}", f"A escrita do documento {documento_id} parou no teto do dia", (
+            f"Em {hora:%d/%m/%Y, às %H:%M}, o documento {documento_id} da compra {processo_id} chegou ao teto de chamadas ao modelo que gastam e voltam vazias ou com erro no mesmo dia.\n"
+            "As partes prontas estão guardadas, e o sistema não chama mais o modelo para ele hoje. Amanhã a escrita continua da parte em que parou, com a página do documento aberta.\n"
+            "O motivo de cada chamada está na tela Custo de IA."))
     return _uma_vez(cliente, topico, grupo, f"aviso/documento-parado-{documento_id}-{hora:%Y-%m-%d}", f"A escrita do documento {documento_id} parou {voltas} vezes seguidas", (
         f"Em {hora:%d/%m/%Y, às %H:%M}, o documento {documento_id} da compra {processo_id} chegou a {voltas} chamadas seguidas sem nenhuma parte nova.\n"
         "As partes prontas estão guardadas. A página chama de novo sozinha, com espera de até 16 minutos, e quem usa não precisa fazer nada.\n"

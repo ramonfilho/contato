@@ -293,6 +293,10 @@ def _abas(base: str, compra: dict, tipo: str, de: str) -> str:
     return f'<nav class="abas-do-edital" aria-label="Edital ou minuta"><ul>{itens}</ul></nav>'
 
 
+NO_TETO = ("O serviço que escreve voltou 6 vezes sem uma resposta que sirva, e o sistema não insiste mais hoje, para não gastar à toa. As partes prontas estão guardadas, e a equipe que cuida do "
+           "sistema já recebeu o aviso. Amanhã, com esta página aberta, a escrita continua sozinha da parte em que parou.")
+
+
 def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata: dict, compra: dict, tipo: str, de: str, pode: bool) -> str:
     """O painel da escrita. O compra.js conta os segundos e pergunta o que mudou."""
     prontas, todas = sum(p["estado"] == "pronta" for p in partes), len(partes)
@@ -300,11 +304,12 @@ def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata
     descartar = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button secondary small" type="submit" '
                  'data-ui-pergunta="Descartar e escrever de novo?" data-texto="O sistema começa este documento do zero. O texto de agora fica guardado." data-sim="Escrever de novo">Descartar e escrever de novo</button></form>'
                  if pode and documento["terminou_em"] is None else "")
+    com, sem = (" hidden", "") if documento["falhas_que_restam"] else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
     return (f'<section class="escrevendo-agora" data-escrita="{pergunta}" data-segundos="{documento["segundos"]}" data-ultima="{max([p["id"] for p in partes], default=0)}" aria-label="A escrita do documento">'
-            f'<div class="linha"><p role="status"><strong>O sistema está escrevendo.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else "Separando as partes."}</span></p>'
+            f'<div class="linha"><p role="status"><strong data-sem-teto{sem}>O sistema está escrevendo.</strong><strong data-teto{com}>A escrita continua amanhã.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else "Separando as partes."}</span></p>'
             f'<span class="relogio" data-relogio>{documento["segundos"] // 60}:{documento["segundos"] % 60:02d}</span>{descartar}</div>'
-            f'<progress max="{max(1, todas)}" value="{prontas}" aria-label="Partes prontas"></progress><p class="quieto" data-demora{"" if documento["voltas_sem_parte"] else " hidden"}>Está demorando mais do que o normal. A escrita volta sozinha, e as partes prontas já estão guardadas.</p>'
-            '<p class="quieto">A escrita continua mesmo se você fechar esta página ou se a internet cair.</p></section>')
+            f'<progress max="{max(1, todas)}" value="{prontas}" aria-label="Partes prontas"></progress><p class="quieto" data-demora{"" if documento["voltas_sem_parte"] and not sem else " hidden"}>Está demorando mais do que o normal. A escrita volta sozinha, e as partes prontas já estão guardadas.</p>'
+            f'<p class="quieto" data-teto{com}>{NO_TETO}</p><p class="quieto" data-sem-teto{sem}>A escrita continua mesmo se você fechar esta página ou se a internet cair.</p></section>')
 
 
 def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, ligado: bool) -> str:
@@ -397,7 +402,7 @@ def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: s
             chamar_o_redator(fonte, usuario_id, compra["processo"]["id"], r)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": True, "pode": False}
     dados = {"terminou": documento is None or documento["estado"] == "pronto", "segundos": documento["segundos"] if documento else 0, "prontas": documento["prontas"] if documento else 0,
-             "todas": documento["partes"] if documento else 0, "demora": bool(documento and documento["voltas_sem_parte"]), "ultima": max([p["id"] for p in lido["partes"]], default=0),
+             "todas": documento["partes"] if documento else 0, "demora": bool(documento and documento["voltas_sem_parte"]), "teto": bool(documento and not documento["falhas_que_restam"]), "ultima": max([p["id"] for p in lido["partes"]], default=0),
              "partes": [{"ordem": p["ordem"], "html": _parte(p, contexto)} for p in lido["partes"]]}
     return tela._resposta(200, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
 
