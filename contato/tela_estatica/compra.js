@@ -113,7 +113,8 @@
     function olha() {
       var r = $('input[name=resposta]:checked', forma), pede = r.getAttribute('data-pede'), rotulo = r.getAttribute('data-rotulo');
       var falta = (pede && !pede.split('|').some(function (p) { return valor(de[p]); })) || !valor('dia');
-      botao.textContent = r.getAttribute('data-botao');
+      // o texto só é escrito quando muda: trocar o que está dentro do botão enquanto o mouse aperta faz o Safari perder o clique, e esta conta roda também na saída do campo
+      if (botao.textContent !== r.getAttribute('data-botao')) botao.textContent = r.getAttribute('data-botao');
       botao.disabled = !!falta;
       diz.textContent = falta ? (valor('dia') ? r.getAttribute('data-dica') : 'Escreva o dia.') : '';
       caixa.hidden = !rotulo;
