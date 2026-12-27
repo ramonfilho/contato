@@ -1,0 +1,208 @@
+"""A última conferência do documento, depois de escrito e antes de a pessoa ver. Tudo o que o programa percebeu tem um destino: ele conserta, ou mostra à pessoa numa frase, com o lugar.
+
+Entrada: a Redacao de contato/redator.py, com as partes prontas, a ficha e o pedido. Processamento:
+1. contato/redator_vicios.py procura os 22 problemas repetidos, e o conserto que é troca de palavra sai na hora, sem modelo (trocar);
+2. uma leitura inteira, com o olhar da procuradoria e da empresa que disputa, recebe o que já foi aceito na compra e devolve no máximo cinco problemas (TAREFA);
+3. as frases dos dois vão juntas numa correção só, com o certo ao lado, e só as partes que mudaram são lidas de novo, uma vez;
+4. o que sobrou vira aviso na parte, um por problema, e cada alerta da ficha sai com o destino dele (dos_alertas).
+Saída: o que entra no resumo da redação (vicios, leitura_final e alertas). Se o modelo cai ou falta tempo, o documento sai com a parte do programa feita, e o resumo diz que a leitura não rodou.
+Como se prova: tests/test_redator_fim.py. A medida nos 24 documentos está em docs/mudancas/redator-conferencia-2026-12-27.md."""
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Sequence
+from typing import Any
+
+from contato import redator_conferencia, redator_fala, redator_leitura, redator_posicoes, redator_trechos, redator_vicios
+from contato.redator_conferencia import FALTA, simples
+
+TAREFA = "redacao_le_o_fim"
+NO_MAXIMO = 5
+SEGUNDOS = 150          # com menos do que isto para a função acabar, a leitura não começa
+ORIGEM = "De onde vem a medida"
+SISTEMA = """Você é a última leitura de um documento de contratação do Município de Contagem, com dois olhares: o da procuradora que assina o parecer e o da empresa que vai disputar.
+Procure o que faz a procuradora devolver ou a empresa não conseguir cotar, entregar ou receber: lei, órgão ou licença do objeto errados ou que faltam, exigência que ninguém cumpre, medida que forma o preço e não está escrita, partes que se contradizem, prazo impossível, afirmação que os fatos não sustentam, conta que não fecha.
+Não aponte: estilo, repetição, o que está em JÁ ACEITO, o campo [FALTA: ...], nem o que falta porque só a secretaria sabe.
+Devolva no máximo cinco, do mais grave ao menos grave, um por linha, nesta forma, com o número da frase:
+12 | o problema, numa frase curta | como a frase fica certa, só com os FATOS e a lei. Se não dá para consertar com eles, escreva: a pessoa confere
+Se nada impede de assinar, responda só: nada"""
+_TROCAS = {
+    3: ((r"\b(?:já )?confirmad[ao]s? pela CCOAF\b", "a confirmar pela CCOAF"), (r",? (?:que|e) a CCOAF confirma\b", ", a confirmar pela CCOAF"),
+        (r"\bA CCOAF confirma (?:essa|esta|a) dotação\b", "A CCOAF ainda vai confirmar a dotação"), (r"\bconforme confirmação da CCOAF\b", "a confirmar pela CCOAF")),
+    14: ((r"\bcom a conferência sumária\b", "por termo detalhado"), (r"\bna categoria material\b", "na categoria serviço"), (r"\bnota fiscal dos produtos\b", "nota fiscal dos serviços")),
+    16: ((r"^O nome, o cargo e a matrícula de quem assina por .*entram aqui no dia da assinatura\.$", "Nome:\n\nCargo:\n\nMatrícula:\n\nData e assinatura:"),),
+    17: ((r" e designada neste processo\b", ""), (r"\bdesignada neste processo\b", "a designar neste processo")),
+    19: ((r"14\.1333/2021", "14.133/2021"), (r",? com firma reconhecida(?: em cartório)?", ""), (r"(inciso VIII do caput do art\. 20)\b(?!\s+do Decreto)", r"\1 do Decreto municipal 847/2023"),
+         (r"([;,])\s*[.;,]", r"\1"), (r"\.;|;\.", ".")),
+}
+_DO_ASSUNTO = ((r"\bplano\b|\blinha \d|\bpca\b", ("alinhamento_ao_plano_anual", "orcamento")), (r"\bdotacao\b|\belemento\b|\bccoaf\b|\borcamentari", ("orcamento", "valor_estimado")),
+               (r"\blista\b|\betapas?\b|\bquant", ("quantidades", "requisitos", "especificacoes", "execucao")), (r"\bgarantia\b", ("garantia_do_objeto", "requisitos")))
+
+
+def trocar(numero: int, texto: str) -> str:
+    """O conserto que é só troca de palavra: o mesmo sempre, de graça, e vale também na frase fixa da prefeitura."""
+    if numero == 20:
+        return redator_fala.em_portugues(texto)
+    for padrao, novo in _TROCAS.get(numero, ()):
+        texto = re.sub(padrao, novo, texto)
+    return texto
+
+
+def uma_frase(alerta: str) -> str:
+    """O pedaço do alerta que diz o que fazer, ou o primeiro, numa frase só."""
+    ditas = [f.strip() for f in re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Ý])", str(alerta).strip()) if f.strip()]
+    return next((f for f in ditas if re.search(r"(?i)\b(?:confirm\w+|precisa\w*|deve\w*|é preciso|defin\w+|inform\w+)\b", f)), ditas[0] if ditas else "")
+
+
+def _parte_do(alerta: str, partes: Sequence[Any]) -> Any:
+    """A parte em que o alerta aparece ao lado do texto: a do assunto dele, ou a que mais fala as palavras dele."""
+    s = simples(alerta)
+    for padrao, chaves in _DO_ASSUNTO:
+        if re.search(padrao, s) and (p := next((p for c in chaves for p in partes if p.chave == c), None)):
+            return p
+    palavras = redator_trechos.raizes(alerta)
+    return max(partes, key=lambda p: len(palavras & redator_trechos.raizes(p.titulo + " " + p.texto)))
+
+
+def _recusado(alerta: str) -> str | None:
+    """O código que o alerta diz que está errado: a linha do plano ou a dotação. Enquanto ele estiver no texto, o alerta não foi atendido."""
+    m = re.search(r"\blinha (\d+)\b", simples(alerta)) or re.search(r"(\d{4}\.\d\d\.\d{3}[\d.]*\d)", alerta)
+    return m.group(1) if m else None
+
+
+def _tem(codigo: str, texto: str) -> bool:
+    antes = r"\blinha\s+" if codigo.isdigit() else r"(?<![\d.])"
+    return bool(re.search(antes + re.escape(codigo) + r"(?!\d)", texto))
+
+
+def _documento(partes: Sequence[Any]) -> list[dict[str, Any]]:
+    return [{"chave": p.chave, "titulo": p.titulo, "texto": p.texto, "quadros": p.quadros, "avisos": p.avisos} for p in partes]
+
+
+def _vicios(r: Any, partes: Sequence[Any]) -> list[redator_vicios.Vicio]:
+    """Os problemas repetidos que o documento tem agora. Os alertas ficam fora, porque quem dá destino a eles é dos_alertas."""
+    ficha = {**r.ficha, "decide": {**(r.ficha.get("decide") or {}), "alertas": []}}
+    return redator_vicios.ler(_documento(partes), tipo=r.tipo, natureza=r.natureza, ficha=ficha, compra=r.compra, outro=redator_vicios.partes_do_texto(r.estudo or ""))
+
+
+def de_graca(partes: Sequence[Any], achados: Sequence[redator_vicios.Vicio]) -> int:
+    """Troca as palavras que o programa sabe trocar, no texto e nas tabelas, e passa para a tela a coluna que não é do documento. Devolve quantas trocas fez."""
+    n = 0
+    for p in partes:
+        for v in (v for v in achados if v.parte == p.titulo and v.trecho in p.texto):
+            novo = trocar(v.numero, v.trecho)
+            if novo != v.trecho:
+                p.texto, n = p.texto.replace(v.trecho, novo), n + 1
+        for q in p.quadros:
+            if ORIGEM in q["cabeca"]:
+                c = q["cabeca"].index(ORIGEM)
+                p.avisos += [{"trecho": str(l[1])[:300], "porque": f"De onde vem esta medida ({l[0]}): {l[c]}."} for l in q["linhas"] if len(l) > c and l[c] != "pedido da secretaria"]
+                q["cabeca"] = [x for i, x in enumerate(q["cabeca"]) if i != c]
+                q["linhas"], n = [[x for i, x in enumerate(l) if i != c] for l in q["linhas"]], n + 1
+            for l in q["linhas"]:
+                for i, celula in enumerate(l):
+                    l[i] = redator_fala.em_portugues(str(celula)) if redator_fala.achar(str(celula)) else celula
+    return n
+
+
+def aceito(r: Any) -> list[str]:
+    """O que já foi decidido nesta compra, e que a leitura não discute: as regras da ficha, o lado de cada assunto e o que só a pessoa preenche."""
+    regras = [x["texto"] for x in (r.ficha.get("regras") or {}).values()]
+    return [*regras, *redator_posicoes.em_linhas(r.posicoes), *(f"Fica em aberto, e a pessoa preenche: {c}" for p in r.partes for c in FALTA.findall(p.texto))]
+
+
+def pedir(r: Any, partes: Sequence[Any], de_novo: Sequence[str] = ()) -> list[tuple[redator_leitura.Frase, str, str]]:
+    """Uma leitura: (a frase, o problema, como fica), no máximo cinco. A frase fixa da prefeitura não vai, porque quem a muda é o jurídico."""
+    numeradas = redator_leitura.frases(partes)
+    fatos = [x for x in r.linhas if not x.startswith("Estudo técnico preliminar desta mesma compra:")]
+    sistema = "\n".join([SISTEMA, "", "FATOS", *(f"- {f}" for f in fatos), "", "JÁ ACEITO", *(f"- {a}" for a in aceito(r))])
+    entrada = redator_leitura.entrada(partes, [f for f in numeradas if not f.fixa])
+    if de_novo:
+        entrada = "Estas partes foram consertadas agora. Veja se sobrou problema, inclusive o que o conserto criou. Os de antes eram:\n" + "\n".join(f"- {x}" for x in de_novo) + "\n\n" + entrada
+    por_numero, saem = {f.n: f for f in numeradas}, []
+    for m in re.finditer(r"(?m)^\W*(\d+)\s*\|\s*([^|\n]{8,}?)\s*\|\s*(\S[^\n]*)$", r.perguntar(entrada, TAREFA, sistema)):
+        f = por_numero.get(int(m.group(1)))
+        if f is not None and all(f.n != x[0].n for x in saem):
+            saem.append((f, m.group(2).strip(" ."), "" if "a pessoa confere" in simples(m.group(3)) else m.group(3).strip()))
+    return saem[:NO_MAXIMO]
+
+
+def _consertar(r: Any, partes: Sequence[Any], achados: Sequence[redator_vicios.Vicio], lidos: Sequence[tuple[Any, str, str]]) -> set[int]:
+    """Uma correção só, com o certo de cada frase ao lado. Devolve a ordem das partes que mudaram."""
+    numeradas = redator_leitura.frases(partes)
+    do_modelo = {f.n: f"{problema}. O certo: {certo}" for f, problema, certo in lidos if certo}
+    com_certo: dict[str, list[str]] = {}
+    for v in achados:
+        if v.certo and v.trecho:
+            com_certo.setdefault(simples(v.trecho), []).append(f"{v.porque}. O certo: {v.certo}")
+    motivos: dict[int, str] = {}
+    for f in (f for f in numeradas if not f.fixa and f.paragrafo):
+        dela = list(com_certo.get(simples(f.texto), []))
+        dela += [f"o programa já percebeu: {a} O certo: escreva sem usar esse dado" for a in r.alertas if (c := _recusado(a)) and _tem(c, f.texto)]
+        dela += [do_modelo[f.n]] if f.n in do_modelo else []
+        if dela:
+            motivos[f.n] = "; ".join(dict.fromkeys(dela))
+    if not motivos:
+        return set()
+    # o conserto não pode trazer dado novo: se trouxe, vale a frase de antes, e o que sobrou vira aviso
+    trocas = {n: t for n, t in r._corrigir(partes, numeradas, motivos).items() if not (t and redator_conferencia.problemas(t, r.fatos, r.so_dela))}
+    por_n, por_ordem = {f.n: f for f in numeradas}, {p.ordem: p for p in partes}
+    for n, nova in trocas.items():
+        por_que = motivos[n].partition(". O certo:")[0]
+        por_ordem[por_n[n].ordem].avisos.append({"trecho": por_n[n].texto, "porque": f"O sistema {'reescreveu' if nova else 'tirou'} esta frase na última conferência: {por_que}."})
+    redator_leitura.trocar(partes, trocas, numeradas)
+    return {por_n[n].ordem for n in trocas}
+
+
+def avisar(partes: Sequence[Any], sobrou: Sequence[redator_vicios.Vicio]) -> None:
+    """O que o programa não consertou, um aviso por problema, na primeira parte em que ele aparece."""
+    por_titulo = {p.titulo: p for p in reversed(partes)}
+    for numero in dict.fromkeys(v.numero for v in sobrou):
+        deles = [v for v in sobrou if v.numero == numero]
+        outras = [x for x in dict.fromkeys(v.parte for v in deles[1:]) if x and x != deles[0].parte]
+        porque = f"Confira: {deles[0].porque}." + (f" Também em: {', '.join(outras[:4])}." if outras else "")
+        por_titulo.get(deles[0].parte, partes[-1]).avisos.append({"trecho": deles[0].trecho[:300], "porque": porque})
+
+
+def dos_alertas(alertas: Sequence[str], partes: Sequence[Any]) -> list[dict[str, str]]:
+    """Cada alerta com o destino dele. Consertado é o que recusava um dado que não está mais no texto. Todo outro vira aviso numa frase, na parte do assunto."""
+    corrido, saem = "\n".join(f.texto for f in redator_vicios.frases(_documento(partes))), []
+    for a in alertas:
+        codigo, parte, frase = _recusado(a), _parte_do(a, partes), uma_frase(a)
+        if codigo and not _tem(codigo, corrido):
+            saem.append({"alerta": a, "destino": "consertado", "onde": parte.titulo, "frase": f"O texto não usa mais {'a linha ' if codigo.isdigit() else 'a dotação '}{codigo}."})
+            continue
+        parte.avisos.append({"trecho": frase, "porque": f"Confira: {a}"})
+        saem.append({"alerta": a, "destino": "aviso", "onde": parte.titulo, "frase": frase})
+    return saem
+
+
+def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
+    """Confere o documento inteiro, conserta e dá destino a tudo. Devolve o que entra no resumo. `fora_do_ar` é o erro do modelo que não atende."""
+    comeco, partes = time.monotonic(), [p for p in r.partes if p.estado == "pronta"]
+    antes = _vicios(r, partes)
+    trocadas = de_graca(partes, antes)
+    achados, final = _vicios(r, partes), {"rodou": True, "porque": "", "primeira": [], "segunda": []}
+    lidos: list[tuple[Any, str, str]] = []
+    try:
+        if r.resta() < SEGUNDOS:
+            raise fora_do_ar("faltou tempo para a leitura do fim")
+        lidos = pedir(r, partes)
+        final["primeira"] = [{"trecho": f.texto, "problema": p, "certo": c} for f, p, c in lidos]
+        mudaram = _consertar(r, partes, achados, lidos)
+        if mudaram and lidos and r.resta() > SEGUNDOS / 2:
+            lidos = pedir(r, [p for p in partes if p.ordem in mudaram], [p for _, p, _ in lidos])
+            final["segunda"] = [{"trecho": f.texto, "problema": p, "certo": c} for f, p, c in lidos]
+    except fora_do_ar as erro:          # o documento já está escrito: ele sai com a conferência do programa, e o resumo diz que a leitura não rodou
+        final.update(rodou=False, porque=str(erro))
+    depois, por_ordem = _vicios(r, partes), {p.ordem: p for p in partes}
+    avisar(partes, depois)
+    for f, problema, _ in lidos:
+        if simples(f.texto) in simples(" ".join(x.texto for x in redator_leitura.frases([por_ordem[f.ordem]]))):          # a frase continua lá, com o problema
+            por_ordem[f.ordem].avisos.append({"trecho": f.texto[:300], "porque": f"Confira: {problema}."})
+    alertas = dos_alertas(r.alertas, partes)
+    for p in partes:
+        r.gravar(p, p.exigencias)
+    return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas,
+            "leitura_final": {**final, "segundos": round(time.monotonic() - comeco, 1)}, "alertas": alertas}
