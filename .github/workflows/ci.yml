@@ -10,7 +10,7 @@
 #   lint     - ruff com o conjunto mínimo (E9, F63, F7, F82): só o que quebra em execução
 #              (arquivo que não compila, comparação sempre falsa, return fora de lugar, nome
 #              nunca definido).
-#   navegador - os testes tests/test_*_no_navegador.py nos motores do Safari e do Chrome, só no pedido de junção pronto.
+#   navegador - os testes tests/test_*_no_navegador.py nos motores do Safari e do Chrome, no pedido de junção (o rascunho roda só os das telas que mudou).
 #   test     - no pedido de junção em rascunho a suíte roda só no Python 3.13, o da nuvem (desde 27/12/2026, porque as
 #              duas rodadas de cada commit de rascunho enchiam as 20 vagas da conta). No pedido pronto, na main e na
 #              etiqueta: a suíte inteira duas vezes, no Python 3.11 (a versão do pyenv do Mac) e no 3.13 (a de
@@ -133,17 +133,36 @@ jobs:
           path: coverage.xml
           retention-days: 14
 
-  # A suíte de cima não tem navegador e pula estes testes. Aqui eles rodam de verdade no pedido pronto, e a falha deles
+  # A suíte de cima não tem navegador e pula estes testes. Aqui eles rodam de verdade no pedido, e a falha deles
   # barra a junção pelo trabalho final.
+  # O rascunho roda só os testes das telas que o ramo mudou, mais o caminho principal da compra. O ramo de lote (o nome tem
+  # "-lote-") e o pedido pronto rodam todos, em 3 pedaços por motor. A regra e a divisão moram no script.
+  escolhe:
+    name: quais testes de navegador
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      testes: ${{ steps.lista.outputs.testes }}
+      pedacos: ${{ steps.lista.outputs.pedacos }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: lista
+        shell: bash
+        run: python3 scripts/testes_de_navegador.py ${{ (github.event.pull_request.draft && !contains(github.head_ref, '-lote-')) && 'rascunho' || 'tudo' }} | tee -a "$GITHUB_OUTPUT"
+
   navegador:
-    name: testes de navegador no ${{ matrix.motor }}
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    name: testes de navegador no ${{ matrix.motor }}, pedaço ${{ matrix.pedaco }}
+    needs: escolhe
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         motor: [webkit, chromium]  # o motor do Safari e o do Chrome
+        pedaco: ${{ fromJSON(needs.escolhe.outputs.pedacos) }}
     services:
       postgres:
         image: postgres:16
@@ -176,7 +195,7 @@ jobs:
         shell: bash
         run: |
           python -m pytest -q --tb=short tests/test_pacote_de_interface.py
-          python -m pytest -q -rs -n 2 --dist loadfile --tb=short tests/test_*_no_navegador.py tests/test_prova_das_telas.py | tee navegador.out
+          python -m pytest -q -rs -n 2 --dist loadgroup -p scripts.testes_de_navegador --pedaco ${{ matrix.pedaco }} --durations=12 --tb=short ${{ needs.escolhe.outputs.testes }} | tee navegador.out
           ! grep -E "sem o navegador do Playwright|could not import 'playwright" navegador.out
 
   # O nome é o que a proteção da linha principal exige, e por isso ele não muda. No pedido pronto, na main e na etiqueta o
@@ -198,6 +217,6 @@ jobs:
         run: |
           echo "suíte: $SUITE, navegador: $NAVEGADOR, rascunho: $RASCUNHO, evento: $EVENTO"
           # a rodada do rascunho cortada porque o pedido ficou pronto não é falha
-          if [ "$RASCUNHO" = true ]; then test "$SUITE" = success || test "$SUITE" = cancelled; exit; fi
+          if [ "$RASCUNHO" = true ]; then [[ "$SUITE" =~ ^(success|cancelled)$ && "$NAVEGADOR" =~ ^(success|cancelled)$ ]]; exit; fi
           test "$SUITE" = success
           if [ "$EVENTO" = pull_request ]; then test "$NAVEGADOR" = success; fi
