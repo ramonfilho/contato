@@ -1,6 +1,9 @@
 """A função do redator na nuvem, com um modelo de mentira que fala como o de verdade e falha, demora e corta no meio de propósito. Nada pago roda aqui."""
 from __future__ import annotations
 
+import os
+import contextlib
+import getpass
 import json
 import re
 import threading
@@ -11,13 +14,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import anthropic
+import psycopg
 import pytest
 
 from contato import config, db, etapas_da_compra, modelo, nuvem
 from contato.conexao_da_funcao import ConexaoDaFuncao
-from contato.lambdas import compras_banco
+from contato.lambdas import compras_banco, compras_migracao
 from contato.lambdas import redator as na_nuvem
 from contato import tela_do_piloto as tela
+from tests.conftest import url_admin_teste
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO, _pedido, _sessao
 from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, piloto, quem  # noqa: F401
 
@@ -102,15 +107,25 @@ class ModeloDeMentira:
 
 class CopiasDaFuncaoDoBanco:
     """Como na nuvem: cada pedido que corre ao mesmo tempo ocupa uma cópia da função do banco, e cada cópia tem a própria conexão. Com uma conexão só, dois pedidos juntos
-    entram na transação um do outro, o que na nuvem não acontece."""
+    entram na transação um do outro, o que na nuvem não acontece. Cada cópia entra com um usuário igual ao do ar, criado pela mesma função que cria o de lá
+    (contato/lambdas/compras_migracao.py, conceder), e não com o dono do banco: a leitura ou a gravação sem permissão cai aqui, antes de cair no ar."""
+
+    SENHA_DO_AR = "senha-de-teste"
 
     def __init__(self):
+        self.papel, self.dono = f"teste_do_ar_{os.getpid()}_{id(self) % 1_000_000}", None
         self.todas, self.livres, self.trava, self.fio = [], [], threading.Lock(), threading.local()
 
     def abrir(self, instancia, espera_s=None):
         with self.trava:
+            if self.dono is None:
+                self.url, admin = db.url_da_config(config.carregar(instancia)), psycopg.conninfo.conninfo_to_dict(url_admin_teste())
+                self.dono = (instancia, psycopg.conninfo.make_conninfo(self.url, user=admin.get("user") or getpass.getuser(), password=admin.get("password")))
+                with contextlib.closing(db.conectar_restrito(*self.dono)) as con:
+                    compras_migracao.conceder(con, self.SENHA_DO_AR, self.papel)
             if not self.livres:
-                self.todas.append(ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia)))))
+                do_ar = psycopg.conninfo.make_conninfo(self.url, user=self.papel, password=self.SENHA_DO_AR)
+                self.todas.append(ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, do_ar)))
                 self.livres.append(self.todas[-1])
             self.fio.copia = self.livres.pop()
         return self.fio.copia.abrir(espera_s)
@@ -121,6 +136,14 @@ class CopiasDaFuncaoDoBanco:
             copia.soltar()
             with self.trava:
                 self.livres.append(copia)
+
+    def fechar(self):
+        for copia in self.todas:
+            copia.fechar()
+        if self.dono is not None:
+            with contextlib.closing(db.conectar_restrito(*self.dono)) as con:
+                con.execute(f'DROP OWNED BY "{self.papel}"')
+                con.execute(f'DROP ROLE "{self.papel}"')
 
 
 class Relogio:
@@ -164,8 +187,7 @@ def caso(quem, monkeypatch):  # noqa: F811
     doc = certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")
     yield Caso(mentira, copias, {"op": "redator.escrever", "usuario_id": quem["saude"], "processo_id": compra, "documento_id": doc["documento_id"], "tipo": "estudo_tecnico"})
     mentira.servidor.shutdown()
-    for copia in copias.todas:
-        copia.fechar()
+    copias.fechar()
 
 
 def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, capsys):
@@ -477,3 +499,12 @@ def test_na_terceira_chamada_sem_parte_nova_sai_um_aviso_so(monkeypatch):
         evento = {"op": "redator.escrever", "usuario_id": 1, "processo_id": 7, "documento_id": 9, "tipo": "estudo_tecnico", **({"voltas": voltas} if voltas else {})}
         assert na_nuvem.handler(evento)["situacao"] == "pronto" and len(enviados) == (1 if (voltas or 0) >= 3 else 0)
     assert enviados[0]["Subject"].isascii() and len(enviados[0]["Subject"]) < 100 and "documento 9 da compra 7" in enviados[0]["Message"]
+
+
+def test_o_banco_de_mentira_entra_com_o_usuario_do_ar_e_nao_com_o_dono(caso):
+    """Se esta conexão voltar a ser a do dono, a falta de permissão só aparece no ar."""
+    assert caso.rodar()["situacao"] == "pronto"
+    with contextlib.closing(db.conectar_restrito("compras", psycopg.conninfo.make_conninfo(caso.copias.url, user=caso.copias.papel, password=caso.copias.SENHA_DO_AR))) as con:
+        r = con.execute("SELECT session_user AS quem, (SELECT rolsuper FROM pg_roles WHERE rolname = session_user) AS manda_em_tudo, "
+                        "(SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tableowner = session_user) AS e_dono_de").fetchone()
+    assert (r["quem"], r["manda_em_tudo"], r["e_dono_de"]) == (caso.copias.papel, False, 0)

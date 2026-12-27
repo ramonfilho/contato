@@ -161,8 +161,7 @@ def casa(quem, monkeypatch):  # noqa: F811
     for rodada in aws.rodadas:
         rodada.fio.join(10)
     mentira.servidor.shutdown()
-    for copia in copias.todas:
-        copia.fechar()
+    copias.fechar()
 
 
 def lido(casa, compra, tipo):
