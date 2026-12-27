@@ -101,6 +101,15 @@ def test_a_primeira_vez_nao_pensa_e_a_segunda_pensa_em_blocos_menores():
     chamada, pedidos = falso("\n".join(f"{k}: nada = MESMO" for k in range(1, 21)))
     precos.conferir(CAIXA, [compra(k, "PAPEL") for k in range(1, 21)], "chave", chamada)
     assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "disabled"} and "output_config" not in pedidos[0]
-    chamada, pedidos = falso("\n".join(f"{k}: nada = MESMO" for k in range(1, 11)))
-    precos.conferir(CAIXA, [compra(k, "PAPEL") for k in range(1, 21)], "chave", chamada, pensar=True, tempo=15)
-    assert len(pedidos) == 2 and all(p["thinking"] == {"type": "adaptive"} and p["output_config"] == {"effort": "low"} for p in pedidos)
+    assert precos.MAX_TOKENS_PENSANDO * 3 * 0.5 / 1e6 < 0.0061          # três blocos no teto da resposta ainda cabem no centavo do item
+
+
+def test_a_segunda_vez_pensa_so_sobre_o_que_foi_recusado_e_nao_tira_o_que_foi_aceito():
+    compras = [compra(k, f"PAPEL {k}") for k in range(1, 4)]
+    primeira = precos.conferir(CAIXA, compras, "chave", falso("1: nada = MESMO\n2: tripé = OUTRO\n3: A3 = OUTRO")[0])
+    chamada, pedidos = falso("1: nada = MESMO\n2: item A4, compra A3 = OUTRO")
+    r = precos.pensar_de_novo(CAIXA, compras, primeira, "chave", chamada, tempo=15)
+    assert [x["veredito"] for x in r["respostas"]] == ["mesmo", "mesmo", "outro"] and r["respostas"][2]["porque"] == "item A4, compra A3" and r["custo_usd"] > primeira["custo_usd"]
+    assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "adaptive"} and pedidos[0]["output_config"] == {"effort": "low"} and "PAPEL 1" not in pedidos[0]["messages"][0]["content"]
+    # o modelo caiu na segunda vez: fica a primeira
+    assert precos.pensar_de_novo(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0]) == primeira

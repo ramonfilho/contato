@@ -4,8 +4,8 @@ Entrada: o usuário, a compra, a função que chama o banco e a chave do modelo.
 O que acontece, para cada item que ainda não foi conferido e com vários ao mesmo tempo:
 1- O modelo pequeno diz se o item é um serviço feito para um contrato só. Se for, fica guardado que não há preço comparável e por quê, e a página leva ao pedido de preço a três empresas.
 2- O banco acha as compras parecidas, e o modelo diz quais são o mesmo item (contato/juiz_dos_precos.py). Só elas dão o valor, e o motivo das outras fica guardado para a página.
-3- O item que ficou com menos de três preços ganha uma segunda vez, com o modelo pensando antes de responder. Fica o resultado que tiver mais preços. Acontece em 1 de cada 6 itens. Quando não
-   cabe no tempo desta chamada, ele volta na seguinte, que começa por ele, e a página já mostra o que a primeira vez achou.
+3- O item que ficou com menos de três preços ganha uma segunda vez: o modelo pensa antes de responder sobre as compras que recusou. Acontece em 1 de cada 6 itens. Quando não cabe no tempo
+   desta chamada, ele volta na seguinte, que começa por ele, e a página já mostra o que a primeira vez achou.
 Saída: {"prontos", "faltam", "custo_usd"}. O item que falhou ou que o prazo não alcançou fica para a chamada seguinte, e a página nunca espera por ele: sem o preparo, ela pesquisa sozinha.
 Quem chama: a tela, assim que o pedido vira compra e de novo ao abrir a página dos preços. Os itens são os mesmos desde o pedido, e por isso a resposta já pode estar pronta.
 Como se prova: tests/test_preparo_dos_precos.py, com o banco de teste e o modelo falso.
@@ -64,14 +64,9 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         sobra = LIMITE_S - (time.monotonic() - comeco)
         if sobra < PENSAR_PRECISA_DE_S:
             return False, gasto
-        try:
-            segunda = juiz_dos_precos.conferir(item, compras, chave, chamada, pensar=True, tempo=sobra - 1)
-            gasto += segunda["custo_usd"]
-            if guardar(segunda, final=True)["valem"] > feito["valem"]:
-                return True, gasto
-        except ErroDoJuiz:
-            pass                    # o tempo acabou ou o modelo caiu: vale a primeira vez
-        return bool(guardar(primeira, final=True).get("guardou")), gasto
+        segunda = juiz_dos_precos.pensar_de_novo(item, compras, primeira, chave, chamada, tempo=sobra - 1)
+        gasto += segunda["custo_usd"] - primeira["custo_usd"]
+        return bool(guardar(segunda, final=True).get("guardou")), gasto
     if not itens:
         return {"prontos": 0, "faltam": 0, "custo_usd": 0.0}
     with ThreadPoolExecutor(ITENS_DE_UMA_VEZ) as grupo:

@@ -1,11 +1,12 @@
 """A conferência dos preços achados: um modelo pequeno lê o item e cada compra que a busca trouxe, e diz se o preço dela serve de comparação (27/12/2026).
 
 Para que serve: a busca acha a compra pelas palavras, e as palavras não separam o condicionador de 12.000 BTUs do de 18.000, a resma da folha, nem o serviço do material dele.
-O que acontece, em duas perguntas:
+O que acontece, em duas perguntas, e uma terceira quando faltam preços:
 1- `do_item`: o que se recebe por uma unidade do item, com que outros nomes um edital chama a mesma coisa, e se é um serviço feito para um contrato só. Nesse caso o preço depende
    do tamanho do trabalho, não há preço comparável, e a compra vai direto ao pedido de preço a três empresas. São 3 respostas ao mesmo tempo, e vale a maioria.
 2- `conferir`: de cada compra, se é o mesmo item na mesma unidade, o mesmo em outra unidade (com os dois tamanhos, e a conta quem faz é este arquivo) ou outro item, com o motivo.
-   O modelo responde sem pensar, em 2 a 4 segundos. Com pensar=True ele pensa antes, acerta mais no item difícil e leva de 5 a 15: quem decide quando usar é o preparo.
+   O modelo responde sem pensar, em 2 a 4 segundos.
+3- `pensar_de_novo`: as compras recusadas voltam ao modelo, que desta vez pensa antes de responder. Ele acerta mais e leva de 5 a 15 segundos, e por isso só o item com menos de três preços passa aqui.
 O modelo não vê o preço de nenhuma compra: ele escolhe pelo que a coisa é, e o valor não pode puxar a escolha.
 Quem usa: contato/preparo_dos_precos.py, que roda antes de a pessoa abrir a página dos preços. É o mesmo modelo, a mesma chave e a mesma chamada do juiz das compras parecidas
 (contato/juiz_da_base_de_leitura.py).
@@ -22,10 +23,10 @@ from typing import Any
 from contato import juiz_da_base_de_leitura as juiz
 
 VOTOS_DO_ITEM = 3
-BLOCO, BLOCO_PENSANDO = 20, 10     # quantas compras vão em cada pergunta. Os blocos de um item vão ao mesmo tempo, e o menor responde antes
+BLOCO = 20                  # quantas compras vão em cada pergunta. Os blocos de um item vão ao mesmo tempo
 TAMANHO_DO_ITEM, TAMANHO_DA_COMPRA = 600, 260
 MAX_TOKENS = 2500           # a resposta de 20 compras tem uns 500, e a cortada no meio não vale
-MAX_TOKENS_PENSANDO = 8000  # o pensamento conta neste teto
+MAX_TOKENS_PENSANDO = 4000  # o pensamento conta neste teto, e com ele o item mais caro fica em até 1 centavo de dólar: 3 blocos na primeira vez e 3 na segunda
 MESMO, OUTRA_UNIDADE, OUTRO = "mesmo", "outra_unidade", "outro"
 SISTEMA_DO_ITEM = (
     "Você ajuda na pesquisa de preços de uma prefeitura. Vem um item que ela quer comprar, com a unidade e a quantidade. Diga se o texto do item basta para comparar o preço de uma unidade "
@@ -153,26 +154,24 @@ def ler_resposta(resposta: str, item: Mapping[str, Any], compras: Sequence[Mappi
     return saida
 
 
-def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, pensar: bool = False,
-             tempo: float | None = None) -> dict[str, Any]:
+def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None) -> dict[str, Any]:
     """{"respostas": [{id, veredito, cabem, porque}], "custo_usd"}. O bloco que falha, e a compra que o modelo pulou, são perguntados mais uma vez. Se o bloco falhar de novo, a
-    conferência inteira levanta ErroDoJuiz. `tempo` é o teto de cada chamada, em segundos."""
-    tamanho = BLOCO_PENSANDO if pensar else BLOCO
-    blocos = [compras[k:k + tamanho] for k in range(0, len(compras), tamanho)]
+    conferência inteira levanta ErroDoJuiz."""
+    blocos = [compras[k:k + BLOCO] for k in range(0, len(compras), BLOCO)]
 
     def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], float]:
         faltam, ditas, gasto = list(bloco), {}, 0.0
         for vez in (1, 2):
             try:
-                resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, faltam), chave, chamada, pensar, tempo)
+                resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, faltam), chave, chamada)
             except juiz.ErroDoJuiz:
-                if vez == 2 and not ditas or pensar:     # quem pensa já usou o tempo todo
+                if vez == 2 and not ditas:
                     raise
                 continue
             gasto += custo
             ditas.update({r["id"]: r for r in ler_resposta(resposta, item, faltam) if r})
             faltam = [c for c in faltam if c["id"] not in ditas]
-            if not faltam or pensar:
+            if not faltam:
                 break
         return [ditas.get(c["id"]) or {"id": c["id"], "veredito": OUTRO, "cabem": None, "porque": "a conferência não respondeu sobre esta compra"} for c in bloco], gasto
     if not blocos:
@@ -180,3 +179,25 @@ def conferir(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], chav
     with ThreadPoolExecutor(len(blocos)) as grupo:
         partes = list(grupo.map(um, blocos))
     return {"respostas": [r for lista, _ in partes for r in lista], "custo_usd": sum(c for _, c in partes)}
+
+
+def pensar_de_novo(item: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], primeira: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None = None,
+                   tempo: float | None = None) -> dict[str, Any]:
+    """A `primeira` conferência com as compras recusadas julgadas de novo, agora com o modelo pensando. O que ela aceitou continua aceito, e o bloco que falha fica como estava.
+    `tempo` é o teto de cada chamada, em segundos. Mesmo formato de `conferir`, com o custo das duas."""
+    recusadas = {r["id"] for r in primeira["respostas"] if r["veredito"] == OUTRO}
+    de_novo = [c for c in compras if c["id"] in recusadas]
+
+    def um(bloco: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+        try:
+            resposta, custo = _perguntar(SISTEMA_DAS_COMPRAS, _pergunta_das_compras(item, bloco), chave, chamada, True, tempo)
+        except juiz.ErroDoJuiz:
+            return [], 0.0
+        return [r for r in ler_resposta(resposta, item, bloco) if r], custo
+    if not de_novo:
+        return {"respostas": list(primeira["respostas"]), "custo_usd": primeira["custo_usd"]}
+    blocos = [de_novo[k:k + BLOCO] for k in range(0, len(de_novo), BLOCO)]
+    with ThreadPoolExecutor(len(blocos)) as grupo:
+        partes = list(grupo.map(um, blocos))
+    novas = {r["id"]: r for lista, _ in partes for r in lista}
+    return {"respostas": [novas.get(r["id"], r) for r in primeira["respostas"]], "custo_usd": primeira["custo_usd"] + sum(c for _, c in partes)}
