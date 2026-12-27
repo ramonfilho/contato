@@ -9,7 +9,9 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -17,6 +19,7 @@ from pathlib import Path
 AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parents[1])]
 LARGURA_DO_MENU_EM_GAVETA = 960
+LIMITE_DA_TELA = 150      # segundos. A tela mais demorada leva 30
 
 # os elementos que se clicam. Dos repetidos, que são a mesma coisa em linhas da mesma lista, ficam o primeiro e o último
 MARCA = r"""(raiz) => {
@@ -97,6 +100,41 @@ def escolhidas(todas: list[dict], pedido: str | None, mensagem: str) -> list[dic
     if perdidos:
         sys.exit(f"não há tela com o nome {', '.join(perdidos)}. As que há: {', '.join(t['nome'] for t in todas)}")
     return [t for t in todas if not nomes or any(sem_acento(t["nome"]).startswith(n) for n in nomes)]
+
+
+class Relogio:
+    """Derruba o navegador que parou de responder. O clique e a pergunta à página não têm prazo no Playwright: em 27/12/2026 o Chrome travou em 390 e em 1800 na máquina do GitHub, e as duas
+    rodadas só acabaram cortadas aos 40 minutos, sem lista nenhuma. Derrubado o navegador, a espera vira erro, e a tela roda de novo num navegador novo."""
+
+    def __init__(self, marca: str) -> None:
+        self.marca, self.fim, self.caiu = marca, 0.0, False
+        threading.Thread(target=self._vigia, daemon=True).start()
+
+    def _vigia(self) -> None:
+        while True:
+            time.sleep(1)
+            if self.fim and time.time() > self.fim:
+                self.fim, self.caiu = 0.0, True
+                subprocess.run(["pkill", "-9", "-f", "--", self.marca], check=False)
+
+
+def abre_navegador(p, motor: str, marca: str):
+    """O navegador escondido. O do Chrome leva a marca na linha de comando, que é por onde o relógio o acha. O do Safari nunca travou, e recusa opção que não conhece."""
+    return getattr(p, motor).launch(args=[marca] if motor == "chromium" else [])
+
+
+def prova_a_tela(prova: "Prova", tela: dict, relogio: Relogio, abre) -> None:
+    """Uma tela, dentro do prazo. Se o navegador caiu no meio, ela roda mais uma vez num novo, e só a segunda queda vira defeito da tela."""
+    for vez in (1, 2):
+        antes, relogio.caiu, relogio.fim = len(prova.defeitos), False, time.time() + LIMITE_DA_TELA
+        prova.prova(tela)
+        relogio.fim = 0.0
+        if not relogio.caiu and prova.navegador.is_connected():
+            return
+        prova.gente, prova.pg, prova.de_quem, prova.navegador = {}, None, "", abre()
+        if vez == 1:
+            del prova.defeitos[antes:]
+            print(f"{tela['nome']}: o navegador parou de responder, e a tela roda de novo", flush=True)
 
 
 class Prova:
@@ -261,14 +299,15 @@ def main() -> int:
     casa = Casa()
     try:
         with sync_playwright() as p:
-            navegador = getattr(p, opcoes.motor).launch()
-            prova = Prova(casa, navegador, opcoes.motor, opcoes.largura, opcoes.saida)
+            marca = f"--prova-das-telas={os.getpid()}"
+            abre, relogio = (lambda: abre_navegador(p, opcoes.motor, marca)), Relogio(marca)
+            prova = Prova(casa, abre(), opcoes.motor, opcoes.largura, opcoes.saida)
             for tela in telas(casa.numeros):
                 if tela["nome"] in quais:
                     antes = len(prova.defeitos)
-                    prova.prova(tela)
+                    prova_a_tela(prova, tela, relogio, abre)
                     print(f"{tela['nome']}: {len(prova.defeitos) - antes} defeitos, {time.time() - comeco:.0f} s", flush=True)
-            navegador.close()
+            prova.navegador.close()
     finally:
         casa.fecha()
     resumo = f"{opcoes.motor} {opcoes.largura}: {len(quais)} telas, {prova.cliques} cliques, {len(prova.defeitos)} defeitos, {time.time() - comeco:.0f} s"
