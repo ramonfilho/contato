@@ -22,7 +22,7 @@ PARTES: dict[str, list[tuple[str, str]]] = {
                        ("As alternativas", "Foram comparadas a compra, o aluguel e a adesão a uma ata de outro órgão. A compra atende melhor, porque o uso é contínuo."),
                        ("De onde sai o dinheiro", "A despesa corre por conta da dotação [FALTA: a dotação orçamentária], prevista no orçamento do ano."),
                        ("Conclusão", "A compra é viável e atende à necessidade descrita na parte 1.")],
-    "termo_de_referencia": [("O objeto", "Compra dos itens do quadro abaixo, nas quantidades do pedido."),
+    "termo_de_referencia": [("O objeto", "Compra dos itens do quadro abaixo, nas quantidades do pedido. A vigência do contrato é de 12 meses."),
                             ("A entrega", "A entrega é feita em até 15 dias depois da ordem de fornecimento, em [FALTA: o endereço da entrega]."),
                             ("O pagamento", "O pagamento sai em até 30 dias depois do recebimento definitivo."),
                             ("Quem acompanha o contrato", "A secretaria indica um gestor e um fiscal."), ("As sanções", "O atraso e a falta de entrega seguem os artigos 155 a 163 da Lei 14.133/2021.")],

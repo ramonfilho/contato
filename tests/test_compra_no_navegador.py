@@ -289,7 +289,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
         if nome == "Ler a requisição":
             _abre_da_lista(dela).clica("Conferir e enviar", vai="tipo=requisicao")
-            _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado."))
+            _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao").clica("Copiar o texto").espera("Texto copiado.").clica("Copiar a previsão de recursos").espera("Previsão copiada."))
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))

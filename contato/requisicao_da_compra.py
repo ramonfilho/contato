@@ -20,9 +20,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from contato import etapas_da_compra, regras_do_edital
+from contato import etapas_da_compra, previsao_de_recursos, regras_do_edital
 
 NOME = "Montada pelo sistema"
+ORDEM_DOS_CAMPOS = ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))      # de quem é o nome e o dia que valem primeiro
 TAMANHO_DO_MOTIVO = 1500                 # letras copiadas do estudo técnico, sempre em parágrafos inteiros
 # o código de uma dotação tem pelo menos seis números separados por ponto: unidade, função, subfunção, programa, projeto ou atividade, elemento e fonte
 DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,8}){5,}(?:\s*[-–/]\s*(?:fonte\s*:?\s*)?\d[\d.]*\d)*", re.IGNORECASE)
@@ -30,7 +31,8 @@ DE_PASSAGEM = re.compile(r"passage(?:m|ns)\s+aerea")
 EXIGENCIAS = {                           # a parte: as chaves das exigências que ela cumpre (contato/dados/exigencias_da_lei_e_dos_decretos.jsonl)
     "pedido": ("decreto-361-2021-art-3-caput-requisicao", "decreto-361-2021-art-1-par2-requisicao"),
     "dinheiro": ("decreto-973-2023-art-12-vii-requisicao",),
-    "junto": ("decreto-361-2021-art-2-caput-mapa-requisicao", "decreto-361-2021-art-2-caput-termo-requisicao", "decreto-361-2021-art-2-caput-previsao-requisicao",
+    "previsao": ("decreto-361-2021-art-2-caput-previsao-requisicao",),
+    "junto": ("decreto-361-2021-art-2-caput-mapa-requisicao", "decreto-361-2021-art-2-caput-termo-requisicao",
               "decreto-361-2021-art-2-caput-checklist-requisicao", "decreto-361-2021-art-2-paru-requisicao"),
     "passagens": ("decreto-2056-2026-art-2-i-requisicao", "decreto-2056-2026-art-2-ii-requisicao", "decreto-2056-2026-art-2-par2-requisicao", "decreto-2056-2026-art-2-par3-requisicao")}
 
@@ -60,6 +62,25 @@ def _dito(valor: Any) -> str:
     return str(valor).strip() if valor not in (None, "") else ""
 
 
+def _do_pedido(compra: Mapping[str, Any], campo: str) -> str:
+    """O texto de um dado que o Novo pedido sugeriu, com o aviso quando ninguém confirmou ainda."""
+    valor = (compra.get("pedido") or {}).get(campo)
+    if not isinstance(valor, Mapping) or not valor.get("texto"):
+        return _dito(valor)
+    confirmar = {"entrega": "confirmar a entrega", "linha_do_plano": "confirmar a linha do plano anual", "dotacao": "confirmar a dotação"}[campo]
+    return str(valor["texto"]).strip() + ("" if valor.get("confirmado") else f" [FALTA: {confirmar}]")
+
+
+def _codigos_da_dotacao(partes_: Sequence[Mapping[str, Any]]) -> list[str]:
+    return list(dict.fromkeys(m.group(0).strip() for p in partes_ for m in DOTACAO.finditer(p["texto"] or "")))
+
+
+def _responsavel(compra: Mapping[str, Any]) -> str:
+    campos = compra["campos"]
+    nome = next((campos[e]["responsavel"] for e in ORDEM_DOS_CAMPOS if campos.get(e, {}).get("responsavel")), "")
+    return nome or ("" if compra["processo"]["aberta_pelo_central"] else compra["processo"].get("aberta_por") or "")
+
+
 def _o_motivo(estudo: Sequence[Mapping[str, Any]]) -> str:
     """Os primeiros parágrafos da parte do estudo técnico que diz por que comprar."""
     escritas = [p for p in estudo if (p["texto"] or "").strip()]
@@ -80,10 +101,10 @@ def _o_motivo(estudo: Sequence[Mapping[str, Any]]) -> str:
 def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], estudo: Sequence[Mapping[str, Any]]) -> str:
     """A sugestão, e de onde ela saiu. Quem confirma é a CCOAF."""
     confirma = f"A CCOAF, {etapas_da_compra.QUEM_E_A_CCOAF}, confirma a dotação antes de o edital começar."
-    if do_pedido := _dito((compra.get("pedido") or {}).get("dotacao")):
+    if do_pedido := _do_pedido(compra, "dotacao"):
         return f"Dotação sugerida, que está no pedido:\n\n{do_pedido}\n\n{confirma}"
     for nome, partes_ in (("termo de referência", termo), ("estudo técnico", estudo)):
-        achadas = list(dict.fromkeys(m.group(0).strip() for p in partes_ for m in DOTACAO.finditer(p["texto"] or "")))
+        achadas = _codigos_da_dotacao(partes_)
         if achadas:
             varias = len(achadas) > 1
             return f'{"Dotações sugeridas, que estão" if varias else "Dotação sugerida, que está"} no {nome}:\n\n' + "\n".join(f"- {d}" for d in achadas[:10]) + f"\n\n{confirma}"
@@ -92,13 +113,10 @@ def _a_dotacao(compra: Mapping[str, Any], termo: Sequence[Mapping[str, Any]], es
 
 def _responsavel_e_prazo(compra: Mapping[str, Any]) -> str:
     """O nome e o dia que estão na página da compra: primeiro os da requisição, depois os do pedido e os das outras etapas."""
-    campos, ordem = compra["campos"], ("requisicao", "pedido", *(e for e, _ in etapas_da_compra.ETAPAS if e not in ("requisicao", "pedido")))
-    nome = next((campos[e]["responsavel"] for e in ordem if campos.get(e, {}).get("responsavel")), "")
-    if not nome and not compra["processo"]["aberta_pelo_central"]:
-        nome = compra["processo"].get("aberta_por") or ""
-    prazo = next((campos[e]["prazo"] for e in ordem if campos.get(e, {}).get("prazo")), "")
+    campos, nome = compra["campos"], _responsavel(compra)
+    prazo = next((campos[e]["prazo"] for e in ORDEM_DOS_CAMPOS if campos.get(e, {}).get("prazo")), "")
     dia = "/".join(reversed(prazo.split("-"))) if prazo else "[FALTA: o prazo da compra]"
-    entrega = _dito((compra.get("pedido") or {}).get("entrega"))
+    entrega = _do_pedido(compra, "entrega")
     return f'Responsável: {nome or "[FALTA: o responsável na secretaria]"}.\n\nPrazo: {dia}.' + (f"\n\nEntrega: {entrega}" if entrega else "")
 
 
@@ -119,34 +137,47 @@ def partes(compra: Mapping[str, Any], estudo: Sequence[Mapping[str, Any]], termo
         valor += " Ele vem da pesquisa de preços desta compra."
         if sem_preco:
             valor += f' {"O item" if len(sem_preco) == 1 else "Os itens"} {", ".join(map(str, sem_preco))} ainda {"está" if len(sem_preco) == 1 else "estão"} sem preço: [FALTA: o preço que falta].'
-    sei, linha_do_plano = compra["campos"].get("pedido", {}).get("processo_no_sei"), _dito((compra.get("pedido") or {}).get("linha_do_plano"))
+    sei, linha_do_plano = compra["campos"].get("pedido", {}).get("processo_no_sei"), _do_pedido(compra, "linha_do_plano")
     pedido = [f'Quem pede: {p["secretaria"]}.', f'O que se pede: {re.sub(r"^Pedido de ", "", p["titulo"])}.', f'Pedido {p["referencia"]}, aberto em {"/".join(reversed(p["criado_em"][:10].split("-")))}.']
     pedido += [f"Processo no SEI: {sei}."] if sei else []
     pedido += [f"Linha do plano anual: {linha_do_plano}"] if linha_do_plano else []
     pedido += ["Esta compra segue a Lei 14.133/2021, do começo ao fim. A requisição é emitida no Sigma, com este texto."]
-    junto = ("Vão junto com esta requisição:\n\n- o mapa de preços, que sai da pesquisa de preços\n- o termo de referência aprovado\n- a previsão de recursos, que declara que a despesa cabe no orçamento\n"
+    junto = ("Vão junto com esta requisição:\n\n- o mapa de preços, que sai da pesquisa de preços\n- o termo de referência aprovado\n- a previsão de recursos, que está pronta na parte 7, para assinar\n"
              "- o checklist da Secretaria de Administração\n\nDepois de aprovada pelo setor de compras, a requisição vai à CCOAF, preenchida por completo e assinada.")
-    exigencias = {g: list(_exigencias(g)) for g in ("pedido", "dinheiro", "junto")}
+    exigencias = {g: list(_exigencias(g)) for g in ("pedido", "dinheiro", "junto", "previsao")}
     if DE_PASSAGEM.search(_sem_acento(" ".join([p["titulo"], *(i["texto"] for i in itens)]))):
         junto += ("\n\nPor ser compra de passagens aéreas, a requisição segue o formulário do Anexo I do decreto 2.056/2026, leva a assinatura da autoridade máxima do órgão, e também a do "
                   "Prefeito quando a viagem é para fora do país. Ela é enviada com pelo menos 20 dias de antecedência.")
         exigencias["junto"] += _exigencias("passagens")
+    dotacao = (compra.get("pedido") or {}).get("dotacao") or next(iter([*_codigos_da_dotacao(termo), *_codigos_da_dotacao(estudo)]), "")
+    previsao, quadros_da_previsao = previsao_de_recursos.montar(compra, termo, dotacao, _responsavel(compra))
     quadro = {"titulo": "Itens da requisição", "cabeca": ["Número", "Item", "Código", "Quantidade", "Unidade", "Valor unitário", "Valor total"], "linhas": linhas}
     textos = (("pedido", "O pedido", "\n\n".join(pedido), []), ("motivo", "Por que comprar", _o_motivo(estudo), []), ("itens", "Itens, quantidades e valores", valor, [quadro]),
               ("dinheiro", "De onde sai o dinheiro", _a_dotacao(compra, termo, estudo), []), ("responsavel", "Responsável e prazo", _responsavel_e_prazo(compra), []),
-              ("junto", "O que vai junto", junto, []))
+              ("junto", "O que vai junto", junto, []), ("previsao", previsao_de_recursos.TITULO, previsao, quadros_da_previsao))
     return [{"ordem": n, "chave": chave, "titulo": titulo, "texto": texto, "quadros": quadros, "avisos": [], "exigencias": exigencias.get(chave, [])}
             for n, (chave, titulo, texto, quadros) in enumerate(textos, 1)]
 
 
-def texto_corrido(prontas: Sequence[Mapping[str, Any]]) -> str:
-    """A requisição num texto só, sem tabela, para colar no Sigma."""
-    saida = ["REQUISIÇÃO DE COMPRA"]
+def _corrido(titulo: str, prontas: Sequence[Mapping[str, Any]], com_o_nome: bool) -> str:
+    saida = [titulo]
     for p in prontas:
-        blocos = [f'{p["ordem"]}. {p["titulo"].upper()}', re.sub(r"\[FALTA:\s*([^\]]+)\]", r"(falta \1)", p["texto"] or "").strip()]
-        blocos += ["\n".join(" | ".join(str(c) for c in linha if c not in (None, "")) for linha in q["linhas"]) for q in p["quadros"]]
+        blocos = [f'{p["ordem"]}. {p["titulo"].upper()}'] if com_o_nome else []
+        blocos += [re.sub(r"\[FALTA:\s*([^\]]+)\]", r"(falta \1)", p["texto"] or "").strip()]
+        blocos += ["\n".join(" | ".join(str(c) for c in linha if c not in (None, "")) for linha in [*([] if com_o_nome else [q["cabeca"]]), *q["linhas"]]) for q in p["quadros"]]
         saida.append("\n".join(b for b in blocos if b))
     return "\n\n".join(saida)
+
+
+def texto_corrido(prontas: Sequence[Mapping[str, Any]]) -> str:
+    """A requisição num texto só, sem tabela, para colar no Sigma. A previsão de recursos é outro papel, que se assina no SEI."""
+    return _corrido("REQUISIÇÃO DE COMPRA", [p for p in prontas if p["titulo"] != previsao_de_recursos.TITULO], True)
+
+
+def previsao_corrida(prontas: Sequence[Mapping[str, Any]]) -> str:
+    """O formulário da previsão de recursos num texto só, para colar no SEI. Vazio na requisição montada antes de ele existir."""
+    dela = [p for p in prontas if p["titulo"] == previsao_de_recursos.TITULO]
+    return _corrido("PREVISÃO DE RECURSOS ORÇAMENTÁRIOS", dela, False) if dela else ""
 
 
 def escrever(evento: Mapping[str, Any], chamar: Callable[..., Any]) -> None:

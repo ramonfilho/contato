@@ -197,12 +197,16 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
 
 
 def _para_o_sigma(partes: list[dict[str, Any]]) -> str:
-    """A requisição num texto só, com o botão de copiar. O texto fica na página, fora da vista, e é o compra.js quem copia."""
+    """A requisição e a previsão de recursos, cada uma num texto só, com o botão de copiar. O texto fica na página, fora da vista, e é o compra.js quem copia."""
     from contato import requisicao_da_compra
-    texto = requisicao_da_compra.texto_corrido(partes)
-    return (f'<div class="para-copiar"><p>A requisição oficial é feita no Sigma, o sistema da prefeitura. Copie este texto e cole lá.</p><textarea class="sr-only" id="texto-do-sigma" readonly tabindex="-1" '
-            f'aria-hidden="true">{_e(texto)}</textarea><div class="acoes-linha"><button class="br-button secondary" type="button" data-copia="texto-do-sigma" data-copiado="Texto copiado. Agora é só colar no Sigma.">'
-            f'{icone("copiar")}<span>Copiar o texto</span></button><span class="quieto" role="status"></span></div></div>')
+    def copiar(id_: str, texto: str, botao: str, copiado: str) -> str:
+        return (f'<textarea class="sr-only" id="{id_}" readonly tabindex="-1" aria-hidden="true">{_e(texto)}</textarea><div class="acoes-linha"><button class="br-button secondary" type="button" '
+                f'data-copia="{id_}" data-copiado="{copiado}">{icone("copiar")}<span>{botao}</span></button><span class="quieto" role="status"></span></div>')
+    previsao = requisicao_da_compra.previsao_corrida(partes)
+    return ('<div class="para-copiar"><p>A requisição oficial é feita no Sigma, o sistema da prefeitura. Copie este texto e cole lá.</p>'
+            + copiar("texto-do-sigma", requisicao_da_compra.texto_corrido(partes), "Copiar o texto", "Texto copiado. Agora é só colar no Sigma.")
+            + ("<p>A previsão de recursos, na parte 7, vai assinada junto com ela.</p>" + copiar("texto-da-previsao", previsao, "Copiar a previsão de recursos", "Previsão copiada. Agora é só colar no SEI.") if previsao else "")
+            + "</div>")
 
 
 def _abas(base: str, compra: dict, tipo: str, de: str) -> str:

@@ -26,7 +26,7 @@ AS_TRES: dict[str, dict[str, Any]] = {
                  "numero": "Número do parecer, se tiver", "arquivo": "O parecer, em PDF, PNG ou JPG, de até 4 MB", "respostas": (
                      ("favoravel", "Favorável", "Registrar o parecer favorável", "texto|arquivo", "O texto do parecer, se você não tiver o arquivo"),
                      ("com_correcoes", "Com correções", "Registrar e voltar ao edital", "texto", "O que o jurídico pediu para corrigir"),
-                     ("contrario", "Contrário", "Registrar o parecer contrário", "texto", "Por que o parecer é contrário"))},
+                     ("contrario", "Contrário", "Registrar e voltar ao edital", "texto", "Por que o parecer é contrário"))},
     "autoridade": {"titulo": "A autorização da autoridade", "quem": "Ela autoriza abrir a disputa entre as empresas.", "pergunta": "O que a autoridade decidiu?", "dia": "Dia da autorização",
                    "numero": "Número do despacho, se tiver", "arquivo": None, "respostas": (
                        ("autorizada", "Autorizada", "Registrar a autorização", "", None),

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import re
 from datetime import date
+from decimal import Decimal
 
 import psycopg
 import pytest
@@ -13,6 +14,7 @@ from contato import (
     etapas_da_compra,
     liberacoes_da_compra,
     pesquisa_de_precos,
+    previsao_de_recursos,
     redator_de_exemplo,
     regras_da_publicacao,
     regras_do_edital,
@@ -98,8 +100,8 @@ def test_a_requisicao_nasce_pronta_quando_o_termo_e_aprovado(com_precos, quem): 
     agora = ponto(quem["saude"], compra)
     assert (agora["etapa"], agora["momento"], agora["vez"]) == ("requisicao", "conferir", "secretaria")
     lido, partes = documento(quem["saude"], compra)
-    assert lido["documento"]["estado"] == "pronto" and lido["documento"]["faltas"] == 1                # só o prazo, que ninguém preencheu
-    assert list(partes) == ["pedido", "motivo", "itens", "dinheiro", "responsavel", "junto"]
+    assert lido["documento"]["estado"] == "pronto" and lido["documento"]["faltas"] == 2                # só o prazo da compra e o do contrato, que ninguém preencheu
+    assert list(partes) == ["pedido", "motivo", "itens", "dinheiro", "responsavel", "junto", "previsao"]
     assert "Secretaria Municipal de Saúde" in partes["pedido"]["texto"] and "Lei 14.133/2021" in partes["pedido"]["texto"]
     assert partes["motivo"]["texto"].startswith("O estoque de cadeiras acabou.\n\nSem elas, o paciente não sai do leito.")
     assert "Valor total estimado: R$ 21,00 (vinte e um reais)" in partes["itens"]["texto"]
@@ -117,7 +119,7 @@ def test_as_exigencias_da_requisicao_estao_no_texto(com_precos, quem):  # noqa: 
     compra = {"processo": {"secretaria": "S", "titulo": "Passagens aéreas", "referencia": "P-1", "criado_em": "2026-12-27T10:00:00", "aberta_pelo_central": False}, "campos": {}, "precos": None,
               "itens": [{"id": 1, "texto": "passagem aérea nacional", "codigo": None, "quantidade": "3", "unidade": "unidade"}]}
     viagem = requisicao_da_compra.partes(compra, [], [])
-    assert sum(len(p["exigencias"]) for p in viagem) == 12 and "autoridade máxima do órgão" in viagem[-1]["texto"]
+    assert sum(len(p["exigencias"]) for p in viagem) == 12 and "autoridade máxima do órgão" in viagem[-2]["texto"]
     assert "[FALTA: o motivo da compra]" in viagem[1]["texto"] and "[FALTA: o valor estimado da compra" in viagem[2]["texto"]
 
 
@@ -127,7 +129,7 @@ def test_o_responsavel_e_o_prazo_da_pagina_entram_na_requisicao_e_a_correcao_da_
     certo("documento.corrigir_parte", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=2, texto="O motivo escrito pela pessoa.", sobre=partes["motivo"]["id"])
     certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa="requisicao", campos={"responsavel": "Rita Responsável", "prazo": "2027-02-10"})
     lido, partes = documento(quem["saude"], compra)
-    assert partes["responsavel"]["texto"] == "Responsável: Rita Responsável.\n\nPrazo: 10/02/2027." and lido["documento"]["faltas"] == 0
+    assert partes["responsavel"]["texto"] == "Responsável: Rita Responsável.\n\nPrazo: 10/02/2027." and lido["documento"]["faltas"] == 1      # só o prazo do contrato, que o termo deste teste não diz
     assert partes["motivo"]["texto"] == "O motivo escrito pela pessoa."
     assert andar(quem["saude"], compra, "requisicao", "enviou", "secretaria")["feito"] is True
     certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa="requisicao", campos={"responsavel": "Outra Pessoa"})
@@ -140,7 +142,7 @@ def test_o_botao_de_escrever_de_novo_monta_a_requisicao_na_hora(com_precos, quem
     assert novo["chamar"] is True and novo["versao"] == 2
     requisicao_da_compra.escrever({"usuario_id": quem["saude"], "documento_id": novo["documento_id"]}, lambda op, campos: certo(op, **campos))
     lido, partes = documento(quem["saude"], compra)
-    assert lido["documento"]["versao"] == 2 and lido["documento"]["estado"] == "pronto" and len(partes) == 6
+    assert lido["documento"]["versao"] == 2 and lido["documento"]["estado"] == "pronto" and len(partes) == 7
     de_novo = certo("documento.escrever_parte_de_novo", usuario_id=quem["saude"], processo_id=compra, tipo="requisicao", ordem=3)
     assert de_novo["chamar"] is True and documento(quem["saude"], compra)[0]["documento"]["estado"] == "escrevendo"
     assert certo("documento.montar", usuario_id=quem["saude"], documento_id=novo["documento_id"]) == {"terminou": True, "parar": False}
@@ -298,3 +300,47 @@ def test_a_limpeza_do_dado_de_teste_leva_o_arquivo_do_parecer(com_precos, banco,
     assert banco.execute("SELECT count(*) AS n FROM arquivo_da_liberacao").fetchone()["n"] == 1
     certo("dado_de_teste.apagar")
     assert banco.execute("SELECT count(*) AS n FROM arquivo_da_liberacao").fetchone()["n"] == 0
+
+
+def _para_a_previsao(total="1200.00", **pedido):
+    return {"processo": {"secretaria": "Secretaria Municipal de Saúde", "titulo": "Pedido de papel A4", "referencia": "PED-2027-1", "criado_em": "2027-01-04T10:00:00", "aberta_pelo_central": False,
+                         "aberta_por": "Sara Saúde"}, "campos": {}, "precos": {"total": total, "itens": []}, "itens": [], "pedido": pedido}
+
+
+@pytest.mark.parametrize("no_termo, meses", [("O contrato terá vigência de 12 (doze) meses, contados da assinatura.", 12), ("O prazo do contrato é de 90 dias.", 3), ("A vigência será de 1 ano.", 12),
+                                             ("A garantia é de 12 meses.", None), ("", None)])
+def test_o_prazo_do_contrato_sai_do_termo(no_termo, meses):
+    assert previsao_de_recursos.meses_do_contrato([{"texto": "Objeto."}, {"texto": no_termo}]) == meses
+
+
+def test_a_previsao_usa_o_formulario_do_ano_so_ou_o_de_mais_de_um_ano():
+    termo = lambda t: [{"texto": f"{t} A despesa corre pela dotação 1113.10.302.0039.2054.33903000 - fonte 1500000."}]  # noqa: E731
+    compra, hoje = _para_a_previsao(), date(2027, 1, 4)
+    texto, quadros = previsao_de_recursos.montar(compra, termo(""), "1113.10.302.0039.2054.33903000 - fonte 1500000", "Sara Saúde", hoje)
+    assert "anexo III do decreto" in texto and "[FALTA: o prazo do contrato" in texto and quadros == [
+        {"titulo": "Dotação orçamentária", "cabeca": ["Unidade orçamentária", "Projeto ou atividade", "Elemento da despesa", "Fonte"], "linhas": [["1113", "2054", "33903000", "1500000"]]}]
+    # três meses a partir de fevereiro acabam no mesmo ano
+    texto, quadros = previsao_de_recursos.montar(compra, termo("A vigência é de 3 meses."), "1113.10.302.0039.2054.33903000 - fonte 1500000", "Sara Saúde", hoje)
+    assert "anexo III do decreto" in texto and "FALTA" not in texto and len(quadros) == 1 and "sem impacto nos exercícios seguintes" in texto and "R$ 1.200,00 (mil e duzentos reais)" in texto
+    # doze meses passam de 31 de dezembro: o valor se divide pelos meses, e a soma dos anos é o total
+    texto, quadros = previsao_de_recursos.montar(compra, termo("A vigência é de 12 meses."), "1113.10.302.0039.2054.33903000 - fonte 1500000", "Sara Saúde", hoje)
+    assert "anexo IV do decreto" in texto and "começa em fevereiro de 2027" in texto and "São 11 meses em 2027 e 1 mês em 2028" in texto and "artigos 16 e 17 da Lei Complementar 101/2000" in texto
+    assert quadros[1]["linhas"] == [["Exercício corrente", "2027", "R$ 1.100,00"], ["1º exercício seguinte", "2028", "R$ 100,00"]]
+    # em dezembro, o contrato só começa no ano seguinte
+    assert "anexo IV do decreto" in previsao_de_recursos.montar(compra, termo("A vigência é de 3 meses."), "", "Sara Saúde", date(2026, 12, 27))[0]
+    assert sum(v for _, _, v in previsao_de_recursos.por_ano(Decimal("100.01"), 25, hoje)) == Decimal("100.01")
+
+
+def test_a_dotacao_do_pedido_entra_na_previsao_e_o_que_ninguem_confirmou_sai_marcado():
+    dotacao = {"codigo": "1113.2054.33903000.1500", "unidade": "1113 Fundo de Saúde", "acao": "2054", "nome_da_acao": "Atenção básica", "natureza": "33903000", "fonte": "1500", "ano": 2027,
+               "texto": "Dotação 1113.2054.33903000.1500.", "origem": "Lei do orçamento", "confirmado": False}
+    entrega = {"texto": "A entrega será de uma vez.", "origem": "Pedido", "confirmado": True, "por": 3}
+    partes = {p["chave"]: p for p in requisicao_da_compra.partes(_para_a_previsao(dotacao=dotacao, entrega=entrega), [], [{"texto": "A vigência é de 12 meses."}])}
+    assert partes["previsao"]["quadros"][0]["linhas"] == [["1113 Fundo de Saúde", "2054 Atenção básica", "33903000", "1500"]]
+    assert "Dotação 1113.2054.33903000.1500. [FALTA: confirmar a dotação]" in partes["dinheiro"]["texto"] and "Lei do orçamento" not in partes["dinheiro"]["texto"]
+    assert partes["responsavel"]["texto"].endswith("Entrega: A entrega será de uma vez.")
+    prontas = list(partes.values())
+    assert "PREVISÃO" not in requisicao_da_compra.texto_corrido(prontas) and requisicao_da_compra.previsao_corrida(prontas).startswith("PREVISÃO DE RECURSOS ORÇAMENTÁRIOS\n\nFormulário do anexo IV")
+    so_no_contrato = {"registro_de_precos": True, "texto": "A dotação fica para o contrato.", "confirmado": True}
+    previsao = requisicao_da_compra.partes(_para_a_previsao(dotacao=so_no_contrato), [], [{"texto": "A vigência é de 12 meses."}])[-1]
+    assert "a dotação fica para o contrato (decreto 846/2023, artigo 18)" in previsao["texto"] and "FALTA" not in previsao["texto"] and len(previsao["quadros"]) == 1
