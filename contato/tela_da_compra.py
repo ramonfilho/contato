@@ -287,7 +287,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
         abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and ver[0] in compra["documentos"] else ""
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
     if momento == "escolher":
-        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode seguir sem modelo.",
+        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode escrever sem modelo.",
                       f'<a class="br-button primary" href="{endereco(base, MODELO, numero, de="compra")}" data-parecidas>Escolher o modelo</a>')
     if etapa == "pesquisa-de-precos":
         return _caixa("O próximo passo é a pesquisa de preços." if momento != "corrigir" else "A pesquisa de preços voltou para corrigir.",

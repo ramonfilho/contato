@@ -183,3 +183,10 @@ def test_o_historico_diz_quem_fez_e_em_nome_de_quem(site, quem):  # noqa: F811
     # o envio sem a confirmação da sessão não grava nada
     r = site.abre("central", "/compra", campos={"token": "de-outro-site", "processo": str(compra), "acao": "anotar", "etapa": "edital", "responsavel": "Fulano"})
     assert r["statusCode"] == 403 and "Fulano" not in site.pagina("central", "/compra", f"processo={compra}")
+
+
+def test_escrever_sem_modelo_vem_depois_das_compras_que_existem(site, quem):  # noqa: F811
+    """Ramon, 27/12/2026: "Escrever sem modelo vem depois da opção de compras que já existem.\""""
+    compra = abrir(quem["saude"])
+    pagina = site.pagina("saude", "/compras-parecidas", f"processo={compra}")
+    assert pagina.index('id="lista"') < pagina.index("Nenhuma serve? O sistema também escreve") < pagina.index(">Escrever sem modelo</button>") and "Voltar para a compra" in pagina

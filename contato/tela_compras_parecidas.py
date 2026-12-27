@@ -436,7 +436,7 @@ class _Pagina:
                 f'<button class="br-button secondary" type="submit">{_e(botao)}</button></form>')
 
     def seguir_sem_modelo(self, so_o_documento: bool) -> str:
-        """O formulário escondido do botão Seguir sem modelo que aparece com a frase de que nenhuma serve. Quando a busca de fora era só para este documento, ele também é."""
+        """O formulário escondido do botão Escrever sem modelo que aparece com a frase de que nenhuma serve. Quando a busca de fora era só para este documento, ele também é."""
         return (f'<form id="fora-sem-modelo" method="post" action="{_e(self.base)}{ROTA}" hidden>'
                 f'{self.escondidos("sem_modelo", texto=self.texto, **({"so_o_documento": "1"} if so_o_documento else {}))}</form>')
 
@@ -532,14 +532,15 @@ class _Pagina:
                       f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(_a_vista(self.texto))}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
-               '<button class="br-button secondary" type="submit">Seguir sem modelo</button></form>') if com_sem_modelo else ""
+               '<button class="br-button secondary" type="submit">Escrever sem modelo</button></form>') if com_sem_modelo else ""
         from contato import tela_da_compra
         compra = self.ler_compra()
         return tela_da_compra.moldura(
             "Compras parecidas",
             f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
-            f'<div class="acoes rodape-da-escolha">{sem}{tela_da_compra.botao_de_voltar(self.base, compra, self.de)}</div>',
+            # depois das compras que já existem, e sempre à vista: a barra fica no pé da janela enquanto a lista rola
+            f'<div class="acoes rodape-da-escolha">{COMO_SEM_MODELO if com_sem_modelo else ""}{sem}{tela_da_compra.botao_de_voltar(self.base, compra, self.de)}</div>',
             base=self.base, cascata=self.cascata, compra=compra, aqui="modelo")
 
 
@@ -550,7 +551,7 @@ MOLDE_DA_ESPERA = f'<template id="molde-compras-parecidas"><div class="titulo-pa
 LISTA_ANTIGA = "As compras abaixo respondem ao pedido “{}”."
 # no alto da lista, quando o documento já tem escolha
 ESCOLHA_ATUAL = "A sua escolha atual é {}. Ela continua valendo até você trocar."
-SEM_MODELO_ATUAL = "A sua escolha atual é seguir sem modelo. Ela continua valendo até você trocar."
+SEM_MODELO_ATUAL = "A sua escolha atual é escrever sem modelo. Ela continua valendo até você trocar."
 # o que se soube do documento das compras de fora, logo abaixo dos cartões, com o documento da vez no lugar das chaves. Quando outra compra o tem, a frase diz se ela é da
 # mesma coisa ou só parecida, e quantas são. A "outra" é para quando uma parecida à vista já tem, ou quando o portal não deixou abrir alguma das que estão à vista: aí não se
 # diz que nenhuma tem
@@ -565,10 +566,12 @@ ACHOU = {"igual": "Nenhuma destas compras tem {} que sirva de modelo. Achamos ou
 MOSTRAR = "Pôr na lista"
 # o fim da procura, quando nenhuma de fora serve (Ramon, 26/12/2026): se uma de Contagem tem o documento e serve, a frase aponta para ela. O botão fica junto da frase, porque o do
 # rodapé está longe, e a página da escolha feita não tem um
-NADA_SERVE_NENHUMA = "Não achamos uma compra que sirva de modelo para este pedido. Você pode seguir sem modelo."
-SO_CONTAGEM_SERVE = "Nenhuma compra de outro órgão serve de modelo para este pedido. Você pode usar uma de Contagem, abaixo, ou seguir sem modelo."
+NADA_SERVE_NENHUMA = "Não achamos uma compra que sirva de modelo para este pedido. Você pode escrever sem modelo."
+SO_CONTAGEM_SERVE = "Nenhuma compra de outro órgão serve de modelo para este pedido. Você pode usar uma de Contagem, abaixo, ou escrever sem modelo."
 NADA_SERVE = "".join(f'<p class="ajuda nada-serve" data-quando="{quando}" hidden>{_e(frase)}</p>' for quando, frase in (("nada", NADA_SERVE_NENHUMA), ("so-contagem", SO_CONTAGEM_SERVE)))
-SEGUIR_SEM_MODELO = '<button class="br-button secondary small mostrar" type="submit" form="fora-sem-modelo" data-quando="nada so-contagem" hidden>Seguir sem modelo</button>'
+COMO_SEM_MODELO = '<p>Nenhuma serve? O sistema também escreve só com o seu pedido e as exigências da lei.</p>'
+# sem nenhuma parecida, escrever sem modelo é a única opção, e o compra.css põe este botão em destaque (Ramon, 27/12/2026)
+SEGUIR_SEM_MODELO = '<button class="br-button secondary small mostrar" type="submit" form="fora-sem-modelo" data-quando="nada so-contagem" hidden>Escrever sem modelo</button>'
 # o botão de continuar das compras de fora, com e sem compra selecionada, e o que o navegador diz a quem o aperta sem escolher
 CONTINUAR_COM_ESTA = "Continuar com esta"      # em cada cartão, ao lado de Abrir esta compra: quem já sabe qual quer não precisa abrir (26/12/2026)
 CONTINUAR, ESCOLHA_UMA, SEM_ESCOLHA = "Continuar com a selecionada", "Escolha uma compra", "Escolha uma compra para continuar."
