@@ -89,7 +89,7 @@ def _parte(p: dict[str, Any], contexto: dict[str, Any]) -> str:
     etiqueta = "" if pronta else tc.etiqueta(*PARTES[p["estado"]])
     base, compra, cascata, tipo, de = (contexto[k] for k in ("base", "compra", "cascata", "tipo", "de"))
     ferramentas = formulario = ""
-    if pronta and contexto["pode"]:
+    if pronta and (contexto["pode"] or (contexto.get("pode_na_capa") and p["chave"] == etapas.CAPA_DO_EDITAL)):
         aberta = contexto.get("editando") == n
         escrito, sobre = (contexto["digitado"], contexto["sobre"]) if aberta and contexto.get("digitado") is not None else (p["texto"] or "", p["id"])
         linhas = min(24, 3 + len(escrito) // 95 + escrito.count("\n"))
@@ -256,6 +256,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
         else:
             pode = etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo)
             contexto["pode"] = pode and documento["estado"] == "pronto"
+            contexto["pode_na_capa"] = documento["estado"] == "pronto" and etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo, etapas.CAPA_DO_EDITAL)
             if erro and consulta.get("corrigir", "").isdigit():
                 contexto.update(editando=int(consulta["corrigir"]), digitado=digitado, sobre=next((p["id"] for p in partes if str(p["ordem"]) == consulta["corrigir"]), 0))
             elif consulta.get("corrigir", "").isdigit():

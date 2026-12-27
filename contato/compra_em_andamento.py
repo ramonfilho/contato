@@ -13,7 +13,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from contato import acesso_do_piloto, db, etapas_da_compra, pesquisa_de_precos
+from psycopg.types.json import Jsonb
+
+from contato import acesso_do_piloto, db, etapas_da_compra, pesquisa_de_precos, regras_do_edital
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
@@ -57,15 +59,16 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
-    documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0, "corrigidas": 0} for l in v.execute(
+    documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0, "faltas_da_capa": 0, "corrigidas": 0} for l in v.execute(
         "SELECT DISTINCT ON (processo_id, tipo) id, processo_id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em FROM documento_do_processo "
         "WHERE processo_id = ANY(%s) ORDER BY processo_id, tipo, versao DESC", todas).fetchall()}
     for l in v.execute(
             "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
-            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
-            "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
-            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), list(documentos))).fetchall():
-        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "corrigidas", "ultima")})
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s) FILTER (WHERE chave = %s), 0) AS faltas_da_capa, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
+            "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, chave, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
+            "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), FALTA, len(FALTA), etapas_da_compra.CAPA_DO_EDITAL, list(documentos))).fetchall():
+        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "faltas_da_capa", "corrigidas", "ultima")})
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compras[d["processo_id"]]["documentos"][d["tipo"]] = d
@@ -189,8 +192,11 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             raise CompraInvalida(SO_QUEM_APROVA)
         if ponto["etapa"] != etapa or (ponto["momento"], acao, por) not in (CABE_NO_EDITAL if etapa == "edital" else CABE):
             return {"feito": False, "situacao": ponto}
-        if etapa == "edital" and (faltam := sum(compra["documentos"][t]["faltas"] for t in etapas_da_compra.DOCUMENTOS["edital"])):
+        if etapa == "edital" and (faltam := sum(compra["documentos"][t]["faltas"] - compra["documentos"][t]["faltas_da_capa"] for t in etapas_da_compra.DOCUMENTOS["edital"])):
             raise CompraInvalida(f"o edital e a minuta ainda tem {faltam} dado{'s' if faltam > 1 else ''} para preencher")
+        ultima_autorizacao = etapa == "aprovacoes" and acao == "aprovou" and por == etapas_da_compra.DAS_APROVACOES[-1]
+        if ultima_autorizacao and (faltam := compra["documentos"].get("edital", {}).get("faltas_da_capa")):
+            raise CompraInvalida(f"a capa do edital ainda tem {faltam} dado{'s' if faltam > 1 else ''} para preencher, como o número do edital, do processo e do pregão")
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)
         a.execute("INSERT INTO andamento_da_compra (processo_id, etapa, acao, por, motivo, depois_do_movimento, usuario_id, feito_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
@@ -202,8 +208,21 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
         elif fechou:
             proxima = etapas_da_compra.PROXIMA[etapa]
             _mover_em(a, usuario_id, processo_id, "avanco", etapas_da_compra.PARA_O_BANCO.get(proxima, proxima), None)
+        if ultima_autorizacao:
+            _refazer_a_data_do_edital(a, usuario_id, processo_id, compra["documentos"].get("edital"))
         depois = etapas_da_compra.situar(ler_para_gravar(a, processo_id, cadastro))
     return {"feito": True, "situacao": depois}
+
+
+def _refazer_a_data_do_edital(a: db.Conexao, usuario_id: int, processo_id: int, documento: dict[str, Any] | None) -> None:
+    """A última autorização saiu hoje: a capa ganha a data da disputa contada de hoje, em outra linha, e o resto dela fica como a pessoa deixou."""
+    capa = documento and a.execute("SELECT ordem, chave, titulo, texto, quadros, avisos, exigencias FROM parte_do_documento WHERE documento_id = %s AND chave = %s ORDER BY id DESC LIMIT 1",
+                                   (documento["id"], etapas_da_compra.CAPA_DO_EDITAL)).fetchone()
+    nova = capa and regras_do_edital.refazer_a_data(capa, date.fromisoformat(db.agora_iso()[:10]))
+    if nova:
+        a.execute("INSERT INTO parte_do_documento (processo_id, documento_id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em) "
+                  "VALUES (%s, %s, %s, %s, %s, 'pronta', %s, %s, %s, %s, 'sistema', %s, %s)",
+                  (processo_id, documento["id"], nova["ordem"], nova["chave"], nova["titulo"], nova["texto"], Jsonb(nova["quadros"]), Jsonb(nova["avisos"]), Jsonb(nova["exigencias"]), usuario_id, db.agora_iso()))
 
 
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any) -> dict[str, Any]:

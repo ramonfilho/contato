@@ -136,8 +136,13 @@ def quem_escreve(tipo: str) -> str:
     return COMPRAS if ETAPA_DO_DOCUMENTO[tipo] == "edital" else SECRETARIA
 
 
-def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str) -> bool:
-    """Escrever e corrigir só enquanto a etapa é a do documento, ele não foi enviado e a parte é de quem pede."""
+CAPA_DO_EDITAL = "capa"                  # os números do edital, do processo e do pregão só saem depois do parecer, e a capa espera por eles
+
+
+def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str, chave: str | None = None) -> bool:
+    """Escrever e corrigir só enquanto a etapa é a do documento, ele não foi enviado e a parte é de quem pede. A capa do edital se completa também durante as aprovações."""
     situacao = situar(compra)
+    if tipo == "edital" and chave == CAPA_DO_EDITAL and situacao["etapa"] == "aprovacoes":
+        return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
