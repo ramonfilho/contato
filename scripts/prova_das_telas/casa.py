@@ -23,6 +23,7 @@ from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests import migracoes_reservadas
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -97,6 +98,7 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
+        migracoes_reservadas.completar_nos_testes()      # o número de migração reservado para outro ramo entra vazio, como nos testes: o banco daqui é inventado
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)
