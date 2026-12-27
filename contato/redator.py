@@ -486,8 +486,8 @@ class Redacao:
                 if diferente := ficha_da_compra.contradiz(f.texto, self.ficha, por_ordem[f.ordem].chave):
                     motivos[f.n] = "; ".join(["contradiz a ficha da compra. O certo: " + " ".join(diferente), *([motivos[f.n]] if f.n in motivos else [])])
                 if sobra := self._campo_a_mais(por_ordem[f.ordem], f.texto):
-                    motivos[f.n] = "; ".join([f"o campo {' e o campo '.join(sobra)} não existe, porque não é a pessoa que preenche isso: escreva a frase sem ele e sem número, pela condição ou pela prova, com o que a "
-                                              "ficha já decidiu, ou tire a frase", *([motivos[f.n]] if f.n in motivos else [])])
+                    motivos[f.n] = "; ".join([(f"o campo {' e o campo '.join(sobra)} não existe, porque não é a pessoa que preenche isso: escreva a frase sem ele e sem número, pela condição ou pela prova, com o que a "
+                                              "ficha já decidiu, ou tire a frase"), *([motivos[f.n]] if f.n in motivos else [])])
                 if achados := conferencia.problemas(f.texto, self.fatos, self.so_dela):
                     motivos[f.n] = "; ".join([*(f'"{p.trecho}": {p.porque}' for p in achados), *([motivos[f.n]] if f.n in motivos else [])])
             if not motivos and not pendentes:
