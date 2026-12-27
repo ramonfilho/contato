@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -490,6 +491,10 @@ def de_fora(pagina, processo, con):  # noqa: F811
     _de_fora_com(pagina.site, *TRES, reserva=((4, "igual", None, {}), (5, "igual", None, {})))
     pagina.abrir(processo)
     pagina.passar(0.5)
+    for _ in range(60):                                                                          # na máquina lenta do GitHub os cartões demoram a entrar
+        if len(_na_tela(pagina)) == 3:
+            break
+        time.sleep(0.05)
     assert _na_tela(pagina) == [[A, False, VENDO], [B, False, VENDO], [C, False, VENDO]] and len(pagina.site.adiantados) == 1
     return pagina
 
@@ -975,6 +980,10 @@ def test_a_escolha_no_mesmo_instante_da_selecao_e_da_pessoa(de_fora, largura, qu
         de_fora.pg.mouse.move(caixa["x"] + 40, caixa["y"] + caixa["height"] / 2)
         de_fora.pg.mouse.down()
         _soltar(de_fora, 1)
+        for _ in range(40):                                                                      # na máquina lenta do GitHub a resposta demora a entrar na página
+            if _na_tela(de_fora)[0][1]:
+                break
+            time.sleep(0.05)
         assert [m for _, m, _ in _na_tela(de_fora)] == [True, False, False]                      # o gesto dela ainda não acabou
         de_fora.pg.mouse.up()
     else:
