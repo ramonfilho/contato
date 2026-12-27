@@ -19,6 +19,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -49,8 +50,13 @@ class Memoria:
         self.con.execute("CREATE TABLE IF NOT EXISTS mandado (id INTEGER PRIMARY KEY, resumo INTEGER NOT NULL)")
 
     def novos(self, precos: Iterable[Preco]) -> Iterator[tuple[int, int, Preco]]:
+        vistos: set[int] = set()
         for p in precos:
             id_, resumo = precos_no_banco.numero_da_chave(p.fonte, p.chave), _resumo(p)
+            # a mesma chave duas vezes no arquivo, com linhas diferentes (99 em 111 mil no ensaio): vale a primeira. Sem isso as duas se revezavam no banco a cada dia
+            if id_ in vistos:
+                continue
+            vistos.add(id_)
             ja = self.con.execute("SELECT resumo FROM mandado WHERE id = ?", (id_,)).fetchone()
             if ja is None or ja[0] != resumo:
                 yield id_, resumo, p
@@ -97,16 +103,16 @@ def enviar(pedir: Callable[[str, dict], Any], memoria: Memoria, precos: Iterable
         conta["novos"] += len(lote)
         avisar(f"lote {conta['lotes']}: {len(lote)} preços em {time.monotonic() - comeco:.1f} s")
         return no_maximo is None or conta["lotes"] < no_maximo
-    lote: dict[int, tuple[int, int, Preco]] = {}    # a mesma chave duas vezes no arquivo: vale a última
+    lote: list[tuple[int, int, Preco]] = []
     segue = True
     for novo in memoria.novos(contados()):
-        lote[novo[0]] = novo
+        lote.append(novo)
         if len(lote) >= tamanho:
-            segue, lote = fechar(list(lote.values())), {}
+            segue, lote = fechar(lote), []
             if not segue:
                 break
     if segue and lote:
-        fechar(list(lote.values()))
+        fechar(lote)
     if conta["novos"]:
         try:
             pedir("base_de_precos.contar_palavras", {})
@@ -150,7 +156,9 @@ def main(argv: list[str] | None = None) -> int:
         meses = precos_do_portal.baixar(o.portal, *_meses_do_dia(hoje)) if o.portal else []
     if o.ensaio:
         from contato import db
-        con = db.conectar(o.ensaio)
+        if not re.search(r"@?(127\.0\.0\.1|localhost)\b", o.ensaio):
+            a.error("o ensaio só grava numa cópia neste computador")
+        con = db.abrir(o.ensaio)
 
         def pedir(op: str, argumentos: dict) -> Any:
             return precos_no_banco.gravar(con, argumentos["pacote"]) if op == "base_de_precos.gravar" else precos_no_banco.contar_palavras(con)

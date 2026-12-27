@@ -62,3 +62,11 @@ def test_a_carga_anda_em_pedacos_e_o_lote_grande_demais_vai_em_dois(banco, memor
     monkeypatch.setattr(envio, "TAMANHO_DO_PEDIDO", 1)
     assert envio.enviar(pedir, memoria, dez, tamanho=6, espera=sem_espera)["novos"] == 6
     assert quantos(banco) == 10 and max(f["recebidas"] for f in feitos[1:]) == 1
+
+
+def test_a_chave_repetida_no_arquivo_vale_uma_vez_e_nao_volta_no_dia_seguinte(banco, memoria):  # noqa: F811
+    pedir, _ = no_banco(banco)
+    repetidos = [preco(1, 100.0), preco(2, 200.0), preco(1, 150.0)]
+    assert envio.enviar(pedir, memoria, repetidos, espera=sem_espera)["novos"] == 2
+    assert envio.enviar(pedir, memoria, repetidos, espera=sem_espera)["novos"] == 0
+    assert float(banco.execute("SELECT preco FROM preco_de_compra_concluida WHERE id = 1").fetchone()["preco"]) == 100.0
