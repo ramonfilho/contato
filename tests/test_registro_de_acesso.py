@@ -183,7 +183,7 @@ def test_a_pagina_mostra_filtra_e_baixa_para_quem_administra_e_nao_existe_para_o
     assert "Tentou entrar e não conseguiu: senha ou e-mail errado" in r["body"] and ">Registro de acesso</span>" in r["body"]
     so_ela = _pede(con, "/acessos", "central", consulta=f"o_que=nao-entrou&pessoa={_id(con, 'comum')}&de=01%2F01%2F2026")
     assert "Bloqueou o acesso" not in so_ela["body"] and "1 a 1 de 1" in so_ela["body"]
-    arquivo = _pede(con, "/acessos", "ana", consulta="baixar=1")
+    arquivo = _pede(con, "/acessos", "ana", consulta=f"baixar=1&mes={dt.datetime.now(db.FUSO):%Y-%m}")
     assert "attachment" in arquivo["headers"]["content-disposition"] and "comum" in arquivo["body"] and "educacao" not in arquivo["body"]
     assert _linhas(con)[-1]["o_que"] == "baixou" and _linhas(con)[-1]["pagina"] == "acessos"
     for quem in ("comum",):
@@ -230,3 +230,37 @@ def test_o_que_foi_digitado_na_entrada_nao_passa_pela_fila_da_nuvem(con, email, 
     assert fila[0].get("usuario_id") == (_id(con, conta) if conta else None)
     registro.gravar(con, fila[0])
     assert (_linhas(con)[0]["usuario_id"], _linhas(con)[0]["detalhe"]) == (_id(con, conta) if conta else None, "senha-ou-email-errado")
+
+
+def test_a_planilha_sai_por_mes_e_o_mes_grande_em_partes(con, monkeypatch):
+    """Com um arquivo só, 20 mil linhas chegavam perto dos 6 MB que a nuvem devolve."""
+    con.execute("DELETE FROM registro_de_acesso")
+    quem = _id(con, "comum")
+    for dia, quantas in (("2026-11-30 12:00-03", 2), ("2026-12-01 00:00-03", 5)):
+        con.execute("INSERT INTO registro_de_acesso (pedido, quando, prefeitura_id, secretaria_id, usuario_id, o_que, pagina, resposta) SELECT gen_random_uuid(), %s::timestamptz + n * INTERVAL '1 second', "
+                    "u.prefeitura_id, u.secretaria_id, u.id, 'abriu', 'compras', 200 FROM usuario u, generate_series(1, %s) n WHERE u.id = %s", (dia, quantas, quem))
+    monkeypatch.setattr(registro, "LINHAS_POR_ARQUIVO", 2)
+    meses = _pede(con, "/acessos", "central", consulta=f"baixar=meses&pessoa={quem}")["body"]      # a própria visita do central também entra no registro
+    assert "Dezembro de 2026, 5 linhas" in meses and "Baixar dezembro de 2026, parte 3 de 3" in meses and "Novembro de 2026, 2 linhas" in meses and "novembro de 2026, parte" not in meses
+    partes = [_pede(con, "/acessos", "central", consulta=f"baixar=1&mes=2026-12&parte={n}&pessoa={quem}") for n in (1, 2, 3)]
+    assert [p["body"].count("comum") for p in partes] == [2, 2, 1] and "registro-de-acesso-2026-12-parte-3.csv" in partes[2]["headers"]["content-disposition"]
+    assert not any("30/11/2026" in p["body"] for p in partes)
+    assert _pede(con, "/acessos", "central", consulta="baixar=1&mes=2026-11")["body"].count("30/11/2026") == 2
+    assert "Baixar o registro de acesso" in _pede(con, "/acessos", "central", consulta="baixar=1")["body"]      # sem o mês, a página dos meses
+    com_filtro = _pede(con, "/acessos", "central", consulta="baixar=meses&de=2026-12-01")["body"]
+    assert "Novembro de 2026" not in com_filtro and "Nada para baixar" in _pede(con, "/acessos", "central", consulta="baixar=meses&o_que=saiu")["body"]
+    assert _pede(con, "/acessos", "comum", consulta="baixar=meses")["statusCode"] == 404
+
+
+def test_o_arquivo_cheio_cabe_na_resposta_da_nuvem(con):
+    """O mês com o arquivo cheio e nomes compridos: a resposta da função do banco e a da tela ficam abaixo de 6 MB."""
+    quem = _id(con, "comum")
+    con.execute("UPDATE usuario SET nome = %s WHERE id = %s", ("Maria Aparecida da Conceição Vasconcelos de Albuquerque", quem))
+    con.execute("UPDATE secretaria SET nome = %s WHERE id = (SELECT secretaria_id FROM usuario WHERE id = %s)", ("Secretaria Municipal de Desenvolvimento Urbano, Habitação e Obras Públicas", quem))
+    con.execute("INSERT INTO registro_de_acesso (pedido, quando, prefeitura_id, secretaria_id, usuario_id, endereco, o_que, pagina, detalhe, resposta) SELECT gen_random_uuid(), now() - n * INTERVAL '1 microsecond', "
+                "u.prefeitura_id, u.secretaria_id, u.id, '2804:14c:5b72:8a5b:ffff:ffff:ffff:ffff', 'abriu', 'compras-para-escolher', 'termo-de-referencia', 200 FROM usuario u, generate_series(1, %s) n WHERE u.id = %s",
+                (registro.LINHAS_POR_ARQUIVO + 5, quem))
+    do_banco = compras_banco.executar(con, "registro_de_acesso.ler", {"usuario_id": _id(con, "central"), "tudo": True})
+    da_tela = _pede(con, "/acessos", "central", consulta=f"baixar=1&mes={dt.datetime.now(db.FUSO):%Y-%m}")
+    assert len(do_banco["linhas"]) == registro.LINHAS_POR_ARQUIVO and da_tela["body"].count("Maria Aparecida") == registro.LINHAS_POR_ARQUIVO
+    assert max(len(json.dumps(r)) for r in (do_banco, da_tela)) < 5_500_000

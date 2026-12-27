@@ -4,6 +4,7 @@ O setor de compras vê a prefeitura inteira, e quem cria os acessos de uma secre
 Quem grava cada linha é a própria tela (contato/registro_de_acesso.py), e quem confere o que cada um pode ver é o banco."""
 from __future__ import annotations
 
+import calendar
 import csv
 import io
 import re
@@ -84,14 +85,39 @@ def pagina(*, base: str, cascata: dict, lido: dict[str, Any], p: dict[str, str])
                 + "".join(f'<th scope="col">{t}</th>' for t in ("Data e hora", "Quem", "Secretaria", "O que fez", "Compra", "Endereço de rede")) + f"</tr></thead><tbody>{linhas}</tbody></table></div></div>"
                 + visual.paginas_numeradas(min(lido["total"], registro.MAXIMO_DE_LINHAS), lido["pagina"], registro.POR_PAGINA, lambda n: alvo(pagina=str(n))))
         muitas = lido["total"] > registro.MAXIMO_DE_LINHAS
-        baixar = (f'<a class="br-button secondary" href="{alvo(baixar="1")}" data-ui-baixa data-aviso="Planilha gerada.">{visual.icone("download")} Baixar em planilha</a>'
-                  + (f'<p class="ajuda">São mais de {visual.numero_br(registro.MAXIMO_DE_LINHAS)} linhas, e aparecem as mais novas. Escolha um período menor para ver e baixar as outras.</p>' if muitas else ""))
+        baixar = (f'<a class="br-button secondary" href="{alvo(baixar="meses")}">{visual.icone("download")} Baixar em planilha</a>'
+                  + (f'<p class="ajuda">São mais de {visual.numero_br(registro.MAXIMO_DE_LINHAS)} linhas, e aparecem as mais novas. Escolha um período menor para ver as outras. A planilha sai por mês, com todas.</p>' if muitas else ""))
     corpo = (f'<div class="cabeca"><div><h1>Registro de acesso</h1><p class="sub">Quem entrou no sistema, quando, de onde e o que fez. Cada linha fica guardada por 6 meses.</p></div>{baixar}</div>\n{filtros}\n{area}')
     return visual.pagina_com_casca("Registro de acesso", corpo, base=base, cascata=cascata, ativo="acessos", migalhas=[("Início", f"{base}/"), ("Registro de acesso", None)])
 
 
+MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+
+
+def pagina_dos_meses(*, base: str, cascata: dict, meses: list[dict[str, Any]], p: dict[str, str]) -> str:
+    """Um arquivo por mês, e o mês grande em partes, porque um arquivo com tudo não cabe na resposta da nuvem."""
+    endereco = lambda **mais: f"{_e(base)}{ROTA}" + _e("?" + urlencode({k: v for k, v in {**p, **mais}.items() if v}))  # noqa: E731
+    itens = ""
+    for m in meses:
+        ano, mes = m["mes"].split("-")
+        nome, partes = f"{MESES[int(mes) - 1]} de {ano}", -(-m["linhas"] // registro.LINHAS_POR_ARQUIVO)
+        itens += f'<li>{nome.capitalize()}, {visual.numero_br(m["linhas"])} {"linha" if m["linhas"] == 1 else "linhas"} ' + " ".join(
+            f'<a class="br-button secondary" href="{endereco(baixar="1", mes=m["mes"], parte=str(n))}" data-ui-baixa data-aviso="Planilha gerada.">{visual.icone("download")} '
+            f'Baixar {nome}{f", parte {n} de {partes}" if partes > 1 else ""}</a>' for n in range(1, partes + 1)) + "</li>"
+    corpo = ('<div class="cabeca"><div><h1>Baixar o registro de acesso</h1><p class="sub">Cada mês é uma planilha. Os filtros que você escolheu continuam valendo.</p></div>'
+             f'<a class="br-button secondary" href="{endereco()}">Voltar ao registro</a></div>' + (f"<ul>{itens}</ul>" if itens else visual.estado_vazio("Nada para baixar com esses filtros.", "Mude um filtro e tente outra vez.")))
+    return visual.pagina_com_casca("Baixar o registro de acesso", corpo, base=base, cascata=cascata, ativo="acessos",
+                                   migalhas=[("Início", f"{base}/"), ("Registro de acesso", f"{base}{ROTA}"), ("Baixar", None)])
+
+
+def _do_mes(p: dict[str, str], mes: str) -> dict[str, str]:
+    """Os filtros da página dentro daquele mês."""
+    ultimo = f"{mes}-{calendar.monthrange(int(mes[:4]), int(mes[5:]))[1]:02d}"
+    return {**p, "de": max(p["de"], f"{mes}-01"), "ate": min(p["ate"] or ultimo, ultimo)}
+
+
 def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, str], fonte: Any, usuario_id: int, ler_cascata: Any, segredo: str, base: str) -> dict:
-    """Só leitura: GET mostra a página de 50 linhas, e com baixar=1 o arquivo com todas as linhas do filtro."""
+    """Só leitura: GET mostra a página de 50 linhas, com baixar=meses os meses que há, e com baixar=1 o arquivo de um mês (ou de uma parte dele)."""
     cascata = ler_cascata()
     nao_ha = tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
     if metodo != "GET" or not (cascata["usuario"]["papel"] == "central" or cascata["usuario"].get("cria_acessos") is True):
@@ -99,12 +125,17 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     dia = lambda campo: d.isoformat() if (d := tela._data(consulta.get(campo, ""))) else ""  # noqa: E731
     p = {"pessoa": consulta.get("pessoa", "") if re.fullmatch(r"[1-9]\d{0,8}", consulta.get("pessoa", "")) else "", "de": dia("de"), "ate": dia("ate"),
          "o_que": consulta.get("o_que", "") if consulta.get("o_que") in registro.O_QUE else "", "compra": consulta.get("compra", "")[:80]}
-    tudo = consulta.get("baixar") == "1"
-    lido = fonte.registro_de_acesso(usuario_id, {**p, "pessoa": int(p["pessoa"]) if p["pessoa"] else None, "pagina": tela._inteiro(consulta.get("pagina", ""), 1), "tudo": tudo})
+    mes = consulta.get("mes", "") if re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", consulta.get("mes", "")) else ""
+    tudo, meses = consulta.get("baixar") == "1" and bool(mes), consulta.get("baixar") in ("1", "meses") and not (consulta.get("baixar") == "1" and mes)
+    parte = tela._inteiro(consulta.get("parte" if tudo else "pagina", ""), 1)
+    lido = fonte.registro_de_acesso(usuario_id, {**(_do_mes(p, mes) if tudo else p), "pessoa": int(p["pessoa"]) if p["pessoa"] else None, "pagina": parte, "tudo": tudo,
+                                                 **({"meses": True} if meses else {})})
     if lido.get("leu") is not True:      # o poder foi tirado agora há pouco, e a cascata guardada ainda não sabe
         fonte.esquecer_cascata(usuario_id)
         return nao_ha
+    if meses and "meses" in lido:
+        return tela._resposta(200, pagina_dos_meses(base=base, cascata=cascata, meses=lido["meses"], p=p))
     if tudo:
         return tela._resposta(200, planilha(lido["linhas"], {x["id"]: x["nome"] for x in lido["pessoas"]}, tela._csv_seguro), extra={
-            "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="registro-de-acesso.csv"'})
+            "content-type": "text/csv; charset=utf-8", "content-disposition": f'attachment; filename="registro-de-acesso-{mes}{f"-parte-{parte}" if parte > 1 else ""}.csv"'})
     return tela._resposta(200, pagina(base=base, cascata=cascata, lido=lido, p=p))

@@ -845,7 +845,7 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
 
 def registro_de_acesso_ler(con: db.Conexao, argumentos: dict) -> dict:
     """As linhas do registro que quem administra os acessos pode ver. Quem não administra recebe leu=False, e a tela responde como página que não existe."""
-    filtros = {"pessoa", "o_que", "de", "ate", "compra", "pagina", "tudo"}
+    filtros = {"pessoa", "o_que", "de", "ate", "compra", "pagina", "tudo", "meses"}
     if not {"usuario_id"} <= set(argumentos) <= {"usuario_id"} | filtros:
         raise EventoInvalido(f"registro_de_acesso.ler recebe usuario_id e, se quiser, {sorted(filtros)}")
     pedidos = {k: v for k, v in argumentos.items() if k in filtros and v not in (None, "")}
@@ -855,8 +855,8 @@ def registro_de_acesso_ler(con: db.Conexao, argumentos: dict) -> dict:
     for campo in ("de", "ate"):
         if campo in pedidos:
             pedidos[campo] = _dia(pedidos, campo)
-    if "compra" in pedidos and (not isinstance(pedidos["compra"], str) or len(pedidos["compra"]) > 80) or not isinstance(pedidos.get("tudo", False), bool):
-        raise EventoInvalido("registro_de_acesso.ler: a compra e um texto de ate 80 letras, e tudo e verdadeiro ou falso")
+    if "compra" in pedidos and (not isinstance(pedidos["compra"], str) or len(pedidos["compra"]) > 80) or not all(isinstance(pedidos.get(c, False), bool) for c in ("tudo", "meses")):
+        raise EventoInvalido("registro_de_acesso.ler: a compra e um texto de ate 80 letras, e tudo e meses sao verdadeiro ou falso")
     try:
         return {"leu": True, **registro_de_acesso.ler(con, _inteiro(argumentos, "usuario_id", 1), **pedidos)}
     except acesso_do_piloto.AcessoNegado:

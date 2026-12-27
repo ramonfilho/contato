@@ -46,7 +46,8 @@ NOME_FIXO = re.compile(r"[a-z][a-z0-9-]{0,59}\Z")
 DETALHE = re.compile(r"[a-z0-9][a-z0-9-]{0,59}\Z")
 NUMERO_DA_COMPRA = re.compile(r"[1-9][0-9]{0,8}\Z")
 POR_PAGINA = 50
-MAXIMO_DE_LINHAS = 20_000          # o que cabe num arquivo e na resposta de uma função da nuvem
+MAXIMO_DE_LINHAS = 20_000          # onde a conta da lista para
+LINHAS_POR_ARQUIVO = 10_000        # a planilha sai por mês, e o mês maior que isto, em partes. Com nome e secretaria compridos, 10 mil linhas dão uns 4 MB, e a resposta de uma função da nuvem vai até 6 MB
 CAMPOS = {"pedido", "quando", "o_que", "pagina", "resposta"}
 OPCIONAIS = {"usuario_id", "endereco", "processo_id", "detalhe"}
 
@@ -150,8 +151,9 @@ def gravar(con: db.Conexao, linha: Mapping[str, Any]) -> dict[str, bool]:
 
 
 def ler(con: db.Conexao, usuario_id: int, *, pessoa: int | None = None, o_que: str | None = None, de: str | None = None, ate: str | None = None,
-        compra: str | None = None, pagina: int = 1, tudo: bool = False) -> dict[str, Any]:
-    """As linhas que quem administra os acessos pode ver, da mais nova para a mais velha: 50 por página, ou todas (até MAXIMO_DE_LINHAS) para o arquivo. O usuário comum
+        compra: str | None = None, pagina: int = 1, tudo: bool = False, meses: bool = False) -> dict[str, Any]:
+    """As linhas que quem administra os acessos pode ver, da mais nova para a mais velha: 50 por página, ou LINHAS_POR_ARQUIVO para o arquivo (tudo). Com `meses`
+    vem só quantas linhas cada mês tem, para a página de baixar. O usuário comum
     leva AcessoNegado, e o banco também não devolveria linha a ele. `total` para em MAXIMO_DE_LINHAS + 1, que quer dizer "mais do que isso"."""
     from contato import acesso_do_piloto  # só aqui: quem lê é a função do banco
 
@@ -167,17 +169,19 @@ def ler(con: db.Conexao, usuario_id: int, *, pessoa: int | None = None, o_que: s
             valores.append(valor)
     # a compra só entra na conta quando o filtro é por ela: sem isso, contar meses de registro abriria cada compra uma vez
     das_linhas = "FROM registro_de_acesso r" + (" JOIN processo p ON p.id = r.processo_id" if compra else "") + " WHERE " + " AND ".join(onde)
-    quantas = MAXIMO_DE_LINHAS if tudo else POR_PAGINA
+    quantas = LINHAS_POR_ARQUIVO if tudo else POR_PAGINA
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        if meses:
+            return {"meses": [dict(l) for l in v.execute(f"SELECT to_char(r.quando AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS mes, count(*) AS linhas {das_linhas} GROUP BY 1 ORDER BY 1 DESC", valores).fetchall()]}
         total = v.execute(f"SELECT count(*) AS n FROM (SELECT 1 {das_linhas} LIMIT %s) x", (*valores, MAXIMO_DE_LINHAS + 1)).fetchone()["n"]
         paginas = max(1, -(-min(total, MAXIMO_DE_LINHAS) // POR_PAGINA))
-        pagina = 1 if tudo else min(max(1, pagina), paginas)
+        pagina = max(1, pagina) if tudo else min(max(1, pagina), paginas)
         linhas = [dict(l) for l in v.execute(
             f"SELECT to_char(x.quando AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI:SS') AS quando, host(x.endereco) AS endereco, x.o_que, x.pagina, x.detalhe, "
             "x.resposta, x.processo_id, x.usuario_id, u.nome, s.nome AS secretaria, c.referencia AS compra "
             f"FROM (SELECT r.* {das_linhas} ORDER BY r.quando DESC, r.id DESC LIMIT %s OFFSET %s) x "
             "LEFT JOIN usuario u ON u.id = x.usuario_id LEFT JOIN secretaria s ON s.id = x.secretaria_id LEFT JOIN processo c ON c.id = x.processo_id "
-            "ORDER BY x.quando DESC, x.id DESC", (*valores, quantas, (pagina - 1) * POR_PAGINA)).fetchall()]
+            "ORDER BY x.quando DESC, x.id DESC", (*valores, quantas, (pagina - 1) * quantas)).fetchall()]
         pessoas = [dict(l) for l in v.execute(
             "SELECT u.id, u.nome, s.nome AS secretaria FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id").fetchall()]
     return {"linhas": linhas, "total": total, "pagina": pagina, "paginas": paginas, "pessoas": pessoas}
