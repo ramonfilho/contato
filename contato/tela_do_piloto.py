@@ -240,6 +240,10 @@ class Fonte:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
         return self._chamar("pedido.encaixar", {"textos": textos})["encaixes"]
 
+    def candidatos(self, texto: str, nomes: list[str]) -> list[dict]:
+        """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
+        return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
+
     def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict], pagina: str = "") -> dict:
         """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou.
         O segundo envio da mesma `pagina` com o mesmo pedido volta com o processo do primeiro."""
@@ -900,6 +904,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     pedido, que vira processo na etapa do pedido. A linha que o catálogo não atende segue com o texto dela (visual.SEM_ITEM). A secretaria abre só na dela (vem do acesso, nunca do
     formulário), e o setor central abre em nome da secretaria que escolher. Quem vê o quê é o banco (regra de acesso por linha).
     acao=linha: o tela.js pede o item de uma linha só (24/12/2026), e volta o pedaço da coluna do item. Com p, é a troca pedida em Procurar outro.
+    acao=escolher: o tela.js pede ao modelo o item da mesma linha (27/12/2026). Sem resposta dele, volta 204, e a linha fica com a sugestão que já estava, sem aviso.
     acao=encaixar e acao=mais: os itens de todas as linhas, e uma linha a mais, para quem está sem JavaScript.
     acao=abrir: grava. Se alguma linha chega sem resposta, com o item de um texto que já mudou ou com uma troca por procurar, nada é gravado: a página volta com o item dela.
     Os campos de cada linha n: t_n o texto, n_n a quantidade, u_n a unidade, i_n o item, b_n o nome que trocou o item, a_n o texto que gerou a lista na tela e p_n a troca digitada."""
@@ -922,6 +927,12 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
         linha = {"texto": texto, "busca": busca, "procura": escrito("p"), "item": campos.get("item", ""), "aplicada": busca or texto}
         _encaixar(fonte, [linha])
         return _resposta(200, visual.item_da_linha(int(n), linha))
+    if acao == "escolher":
+        n, texto = campos.get("n", ""), escrito("t")
+        if not re.fullmatch(r"[1-9]\d{0,2}", n) or int(n) > visual.LINHAS_DO_PEDIDO or not texto:
+            return _resposta(400, "")
+        linha = _escolher_pelo_modelo(fonte, texto)
+        return _resposta(200, visual.item_da_linha(int(n), linha)) if linha else _resposta(204, "")
     valores = {"secretaria": campos.get("secretaria", "") if central else "",
                "linhas": min(_inteiro(campos.get("linhas", ""), 0) + (acao == "mais"), visual.LINHAS_DO_PEDIDO)}
     linhas, erro = [], ""
@@ -982,6 +993,28 @@ def _procurar(fonte: Fonte, textos: list[str]) -> dict[str, dict]:
     return achados
 
 
+def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
+    """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
+    a pessoa segue com a sugestão da busca, que já está na tela."""
+    from contato import escolha_do_item
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro or texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
+        return None
+    lidos: list[dict] = []
+
+    def buscar(nomes: list[str]) -> list[dict]:
+        lidos.extend(fonte.candidatos(texto, nomes))
+        return lidos
+    try:
+        escolhidos = escolha_do_item.escolher(texto, buscar, juiz.chave_do_parametro(parametro))["itens"]
+    except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
+        print(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__}))      # nunca o texto do pedido
+        return None
+    opcoes = {f"{o['tipo']}:{o['codigo']}": o for o in [*escolhidos, *(i for i in lidos if i["da_busca"])]}
+    return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": list(opcoes.values()), "escolhido": next(iter(opcoes))}}
+
+
 def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
     """Põe em cada linha o item em que o texto dela se encaixa, ou o do nome que ela digitou em Procurar outro, com as alternativas. O item que ela já tinha
     escolhido continua, se está na lista e a lista saiu do mesmo texto, e a escolha de seguir sem item também. A troca que não acha nada deixa o item como estava, e a linha diz isso."""
@@ -992,9 +1025,17 @@ def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
         elif l["procura"]:
             l["nada"] = l["procura"]
     achados.update(_procurar(fonte, [t for t in (l["busca"] or l["texto"] for l in linhas) if t not in achados]))
+    # o item que o modelo escolheu pode não estar na lista da busca: a página que volta com erro o acha pelo código e o mantém
+    de_fora = {l["n"]: l["item"] for l in linhas if "n" in l and l["aplicada"] == (l["busca"] or l["texto"]) and re.fullmatch(r"(material|servico):\d{1,9}", l["item"])
+               and l["item"] not in _opcoes(achados[l["busca"] or l["texto"]])[1]}
+    pelo_codigo = _procurar(fonte, [i.partition(":")[2] for i in de_fora.values()]) if de_fora else {}
     for l in linhas:
         texto = l["busca"] or l["texto"]
         opcoes, chaves = _opcoes(achados[texto])
+        guardado = de_fora.get(l.get("n"), "")
+        for o, chave in zip(*_opcoes(pelo_codigo[guardado.partition(":")[2]])) if guardado else ():
+            if chave == guardado:
+                opcoes, chaves = [o, *opcoes], [chave, *chaves]
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
         l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
         l["aplicada"] = texto

@@ -361,7 +361,8 @@ def para_o_modelo(con: db.Conexao, texto: str, nomes: list[str]) -> list[dict[st
         for fila in filas:
             if posicao < len(fila) and len(saida) < CANDIDATOS_DO_MODELO + (SERVICOS_DO_MODELO if fila[posicao]["tipo"] == "servico" else 0):
                 saida.setdefault((fila[posicao]["tipo"], fila[posicao]["codigo"]), fila[posicao])
-    faltam = [(i["tipo"], i["codigo"]) for i in ([primeiro["item"]] if primeiro["item"] else []) + primeiro["alternativas"] if (i["tipo"], i["codigo"]) not in saida]
+    da_busca = [(i["tipo"], i["codigo"]) for i in ([primeiro["item"]] if primeiro["item"] else []) + primeiro["alternativas"]]      # os que a tela já mostra
+    faltam = [chave for chave in da_busca if chave not in saida]
     linhas = con.execute("SELECT tipo, codigo, descricao, classe_nome AS classe FROM item_do_catalogo_federal WHERE (tipo, codigo) IN "
                          "(SELECT * FROM unnest(%s::text[], %s::int[]))", ([t for t, _ in faltam], [c for _, c in faltam])).fetchall() if faltam else []
-    return [{**_enxuto(l), "classe": l["classe"] or ""} for l in [*saida.values(), *linhas]]
+    return [{**_enxuto(l), "classe": l["classe"] or "", "da_busca": (l["tipo"], l["codigo"]) in da_busca} for l in [*saida.values(), *linhas]]

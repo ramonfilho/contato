@@ -542,3 +542,41 @@ def test_o_encaixe_em_texto_livre_responde_em_menos_de_1_segundo_com_50_mil_iten
         pagina = encaixa(fonte, saude, [(texto, "1")])
         assert pagina["statusCode"] == 200 and time.perf_counter() - t0 < 1.0, texto
     conexao.close()
+
+
+# ---------- o item escolhido pelo modelo (acao=escolher, 27/12/2026)
+
+def _pedir_ao_modelo(fonte, monkeypatch, escolher, chave="parametro", **campos):
+    from contato import escolha_do_item
+    from contato import juiz_da_base_de_leitura as juiz
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, chave)
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda nome: "chave")
+    monkeypatch.setattr(escolha_do_item, "escolher", escolher)
+    saude = sessao_de(fonte, "saude")
+    return tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "escolher", "n": "2", "t": "papel", **campos}, sessao=saude)
+
+
+def _da_caneta(texto, buscar, chave):
+    return {"itens": [i for i in buscar(["caneta"]) if i["codigo"] == 1003]}
+
+
+def test_o_item_do_modelo_vem_selecionado_e_os_da_busca_continuam_na_lista(fonte, monkeypatch):
+    corpo = _pedir_ao_modelo(fonte, monkeypatch, _da_caneta)["body"]
+    assert '<option value="material:1003" selected>' in corpo and '<option value="material:1001">' in corpo and 'name="a_2" value="papel"' in corpo
+
+
+def test_sem_o_modelo_ou_sem_a_chave_a_resposta_e_vazia_e_a_linha_fica_como_esta(fonte, monkeypatch):
+    from contato import escolha_do_item
+
+    def fora_do_ar(*_):
+        raise escolha_do_item.EscolhaIndisponivel("o prazo acabou")
+    for r in (_pedir_ao_modelo(fonte, monkeypatch, fora_do_ar), _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, chave=""), _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, t="1001")):
+        assert (r["statusCode"], r["body"]) == (204, "")
+    assert _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, t="")["statusCode"] == 400
+
+
+def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
+    saude = sessao_de(fonte, "saude")
+    enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]  # noqa: E731
+    assert '<option value="material:1003" selected>' in enviar("papel")
+    assert '<option value="material:1003"' not in enviar("lápis")      # o texto mudou, e o item era do texto velho
