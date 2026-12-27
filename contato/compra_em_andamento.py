@@ -18,7 +18,7 @@ from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _move
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
 POR_PAGINA = 20
-TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
+TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60, "nome": 90}
 FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
 SO_O_CENTRAL = "so o setor de compras fecha o valor e registra as aprovacoes"
 SO_QUEM_APROVA = "só quem foi nomeado para aprovar este documento aprova ou devolve"
@@ -211,7 +211,7 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
 
 
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, campos: Any) -> dict[str, Any]:
-    """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha."""
+    """Grava o responsável e o prazo de uma etapa, ou o número do processo no SEI e o nome da compra (etapa pedido). Campo vazio apaga. O que já estava igual não grava outra linha."""
     if etapa not in etapas_da_compra.ORDEM or not isinstance(campos, dict) or not campos or set(campos) - set(TAMANHO_DOS_CAMPOS):
         raise CompraInvalida(f"os campos da compra sao {sorted(TAMANHO_DOS_CAMPOS)}, em uma das 9 etapas")
     limpos: dict[str, str | None] = {}

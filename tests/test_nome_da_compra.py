@@ -49,3 +49,16 @@ def test_a_compra_antiga_ganha_o_nome_bom_sem_mudar_o_que_esta_gravado(piloto, q
     assert [c["titulo"] for c in compra_.listar(con, dela)["compras"] if c["id"] == numero][0] == compra_.ler(con, dela, numero)["processo"]["titulo"]
     assert processo.ler(con, dela, numero)["processo"]["titulo"] == [p["titulo"] for p in processo.listar(con, dela) if p["id"] == numero][0]
     assert con.execute("SELECT titulo FROM processo WHERE id = %s", (numero,)).fetchone()["titulo"] == f"Pedido de 10 x {CATALOGO}"
+
+
+def test_a_pessoa_troca_o_nome_na_pagina_da_compra_e_o_vazio_volta_para_o_do_pedido(site, quem):  # noqa: F811
+    numero = abrir(quem["saude"])
+    antes = site.pagina("saude", "/compra", f"processo={numero}")
+    assert 'data-abre="campos-nome"' in antes and 'id="campos-nome"' in antes
+    r = site.abre("saude", "/compra", campos={"processo": str(numero), "acao": "anotar", "etapa": "pedido", "nome": "Postes da praça <b>"})
+    assert r["statusCode"] in (302, 303) and r["headers"]["location"].endswith("#nome")
+    for rota, consulta in (("/compra", f"processo={numero}"), ("/compras", ""), ("/documento", f"processo={numero}&tipo=pedido")):
+        assert "Postes da praça" in site.pagina("saude", rota, consulta) and "praça <b>" not in site.abre("saude", rota, consulta)["body"], rota
+    assert "Nome da compra: Postes da praça" in site.pagina("saude", "/compra", f"processo={numero}")
+    site.abre("saude", "/compra", campos={"processo": str(numero), "acao": "anotar", "etapa": "pedido", "nome": ""})
+    assert "<h1>Postes da praça" not in site.pagina("saude", "/compra", f"processo={numero}")
