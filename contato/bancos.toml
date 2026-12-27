@@ -900,6 +900,46 @@ codigo = ["contato/compras_para_escolher.py"]
 por_que_nova = "O pacote 295 não diz o motivo, e ele não foi levantado com o autor. Na conferência da junção do lote 3, compra_publicada_do_processo só aceita compra de Contagem já guardada, e movimento_do_processo só aceita avanço, devolução e assinatura."
 tabelas_conferidas = ["compras-piloto.compra_publicada_do_processo", "compras-piloto.movimento_do_processo"]
 
+[[tabela]]
+banco = "compras-piloto"
+nome = "documento_do_processo"
+para_que = "Cada versão dos documentos que o sistema escreve para uma compra: estudo técnico, termo de referência, requisição, edital e minuta do contrato."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_do_processo.py", "contato/compra_em_andamento.py"]
+por_que_nova = "documento_da_compra e texto_do_documento_da_compra guardam arquivo já publicado no Portal, com a chave da compra publicada. O documento que está sendo escrito é do processo, tem versão e hora de começo e de fim, e ainda não foi publicado."
+tabelas_conferidas = ["compras-piloto.documento_da_compra", "compras-piloto.texto_do_documento_da_compra", "compras-piloto.modelo_de_documento"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "parte_do_documento"
+para_que = "O texto de cada parte do documento que está sendo escrito, com as correções da pessoa. Vale a linha mais nova de cada parte."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/documentos_do_processo.py", "contato/compra_em_andamento.py"]
+por_que_nova = "parte_do_documento_da_compra guarda as partes separadas de documentos antigos já publicados, sem estado de escrita e sem quem corrigiu."
+tabelas_conferidas = ["compras-piloto.parte_do_documento_da_compra", "compras-piloto.secao_do_modelo_de_documento"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "andamento_da_compra"
+para_que = "Quem enviou, aprovou ou devolveu cada etapa de uma compra, quando e com que motivo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compra_em_andamento.py"]
+por_que_nova = "movimento_do_processo só aceita a mudança de uma etapa para outra. O envio, a aprovação e a devolução dentro da mesma etapa não cabem nele."
+tabelas_conferidas = ["compras-piloto.movimento_do_processo"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "campo_da_compra"
+para_que = "O responsável e o prazo de cada etapa e o número do processo no SEI, que a pessoa preenche na página da compra."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/compra_em_andamento.py"]
+por_que_nova = "A tabela processo não muda depois de criada, e estes campos mudam, com quem mudou e quando."
+tabelas_conferidas = ["compras-piloto.processo", "compras-piloto.movimento_do_processo"]
+
 # ---- crm, o banco do CRM (outro repositório, copiado à mão) ----
 
 [[tabela]]
