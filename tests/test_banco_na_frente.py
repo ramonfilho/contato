@@ -85,6 +85,8 @@ def test_a_limpeza_de_teste_leva_o_que_as_tabelas_novas_guardam(na_0058):
     compra = um("INSERT INTO processo (sistema_id, secretaria_id, referencia, titulo, criado_em, aberto_por) VALUES (%s, %s, 'P-1', 'Prova', 'x', %s) RETURNING id", sistema, secretaria, pessoa)
     item = um("INSERT INTO item_do_pedido (processo_id, texto, quantidade) VALUES (%s, 'luva', 1) RETURNING id", compra)
     documento = um("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, comecou_em, chamado_em) VALUES (%s, 'estudo_tecnico', 1, %s, 'x', 'x') RETURNING id", compra, pessoa)
+    con.execute("INSERT INTO movimento_do_processo (processo_id, tipo, de_etapa, para_etapa, usuario_id, feito_em) VALUES (%s, 'avanco', 'pedido', 'pesquisa-de-precos', %s, 'x')",
+                (compra, pessoa))   # a trava da 0061 só deixa anotar a empresa na etapa dos preços
     con.execute("INSERT INTO ficha_da_compra (processo_id, documento_id, ficha, por, usuario_id, gravada_em) VALUES (%s, %s, '{}', 'sistema', %s, 'x')", (compra, documento, pessoa))
     con.execute("INSERT INTO consulta_a_empresa (processo_id, item_id, acao, empresa, dia, usuario_id, feita_em) VALUES (%s, %s, 'consultou', 'Empresa', '2026-12-27', %s, 'x')", (compra, item, pessoa))
     con.execute("INSERT INTO complemento_do_pedido (processo_id, assunto, item_id, valor, origem, confirmado, usuario_id, gravado_em) VALUES (%s, 'variacao', %s, '{}', 'prova', TRUE, %s, 'x')",

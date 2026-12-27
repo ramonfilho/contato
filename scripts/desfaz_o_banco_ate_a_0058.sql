@@ -42,6 +42,10 @@ DROP FUNCTION compras_identifica_usuario(INTEGER, TEXT, TEXT, TEXT);
 ALTER TABLE usuario DROP COLUMN cargo, DROP COLUMN matricula, DROP COLUMN portaria;
 -- 0061
 DROP TABLE consulta_a_empresa;
+DROP TRIGGER trava_a_acao ON acao_na_pesquisa_de_precos;
+DROP TRIGGER trava_o_anexo ON anexo_da_cotacao;
+DROP TRIGGER trava_o_preco_achado ON precos_achados_do_item;
+DROP FUNCTION trava_da_pesquisa_de_precos();
 -- 0060
 DROP POLICY le_no_fim_do_teste ON secretaria;
 DROP POLICY o_central_troca_a_senha_de_outro_central ON usuario;

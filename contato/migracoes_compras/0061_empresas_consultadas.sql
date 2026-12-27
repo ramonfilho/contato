@@ -30,3 +30,48 @@ CREATE POLICY consulta_so_no_processo_que_ve ON consulta_a_empresa FOR INSERT TO
 
 GRANT SELECT ON consulta_a_empresa TO compras_acesso;
 GRANT INSERT (processo_id, item_id, acao, empresa, cnpj, dia, consulta_id, usuario_id, feita_em) ON consulta_a_empresa TO compras_acesso;
+
+-- A trava do próprio banco (27/12/2026). O programa já confere a vez e o valor fechado antes de gravar (contato/pesquisa_de_precos.py, na_vez), e aqui o banco recusa também, para quem
+-- chegar por outro caminho. O que a pessoa faz só entra na etapa dos preços, antes de enviar ou depois de devolvida, e por quem faz a parte da secretaria: ela mesma, ou o setor de
+-- compras na compra que ele abriu. O preço que o sistema acha entra antes disso também, e para de entrar quando a pesquisa é enviada ou a etapa passa.
+DO $fora$
+BEGIN
+  EXECUTE format($f$
+    CREATE FUNCTION trava_da_pesquisa_de_precos() RETURNS TRIGGER
+      LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, %I AS $c$
+    DECLARE
+      passo_dos_precos CONSTANT INTEGER := (SELECT passo FROM etapa_do_processo WHERE slug = 'pesquisa-de-precos');
+      movimento RECORD;
+      compra RECORD;
+      ultima TEXT;
+      pode BOOLEAN;
+    BEGIN
+      SELECT m.id, m.para_etapa INTO movimento FROM movimento_do_processo m WHERE m.processo_id = NEW.processo_id ORDER BY m.id DESC LIMIT 1;
+      SELECT e.passo, dono.papel IS NOT DISTINCT FROM 'central' AS do_central INTO compra
+        FROM processo p JOIN etapa_do_processo e ON e.slug = coalesce(movimento.para_etapa, 'pedido') LEFT JOIN usuario dono ON dono.id = p.aberto_por WHERE p.id = NEW.processo_id;
+      SELECT a.acao INTO ultima FROM andamento_da_compra a
+        WHERE a.processo_id = NEW.processo_id AND a.etapa = 'pesquisa-de-precos'
+          AND a.depois_do_movimento = coalesce(movimento.id, 0)
+        ORDER BY a.id DESC LIMIT 1;
+      pode := ultima IS NULL OR ultima = 'devolveu';
+      IF TG_TABLE_NAME = 'precos_achados_do_item' THEN
+        pode := pode AND compra.passo <= passo_dos_precos;
+      ELSE
+        pode := pode AND compra.passo = passo_dos_precos;
+        IF TG_TABLE_NAME <> 'anexo_da_cotacao' THEN      -- o arquivo entra junto da resposta, que já passou por aqui
+          pode := pode AND (compra.do_central OR (SELECT u.papel <> 'central' FROM usuario u WHERE u.id = NEW.usuario_id));
+        END IF;
+      END IF;
+      IF pode IS NOT TRUE THEN
+        RAISE EXCEPTION 'Os preços desta compra não mudam agora: a etapa dos preços não está aberta, ou a vez é de outro setor.' USING ERRCODE = 'check_violation';
+      END IF;
+      RETURN NEW;
+    END $c$
+  $f$, current_schema());
+END $fora$;
+REVOKE EXECUTE ON FUNCTION trava_da_pesquisa_de_precos() FROM PUBLIC;
+
+CREATE TRIGGER trava_a_acao BEFORE INSERT ON acao_na_pesquisa_de_precos FOR EACH ROW EXECUTE FUNCTION trava_da_pesquisa_de_precos();
+CREATE TRIGGER trava_a_consulta BEFORE INSERT ON consulta_a_empresa FOR EACH ROW EXECUTE FUNCTION trava_da_pesquisa_de_precos();
+CREATE TRIGGER trava_o_anexo BEFORE INSERT ON anexo_da_cotacao FOR EACH ROW EXECUTE FUNCTION trava_da_pesquisa_de_precos();
+CREATE TRIGGER trava_o_preco_achado BEFORE INSERT ON precos_achados_do_item FOR EACH ROW EXECUTE FUNCTION trava_da_pesquisa_de_precos();

@@ -4,8 +4,9 @@
   salto. Com as dez já no banco, cada pacote sobe quando fica pronto, em qualquer ordem. Nenhuma tela e nenhuma função muda aqui.
 - Elas só acrescentam: 12 tabelas, 13 colunas em três tabelas que já existem, índices, regras de acesso e funções que ninguém chama ainda. Do banco de hoje mudam duas linhas. O
   nome do campo da compra passa a aceitar mais nomes, e o papel de leitura passa a poder ler a coluna `ve_custo` da tabela `usuario`.
-- Duas mudanças ficaram com os pacotes delas, com número novo. A trava que recusa preço fora da hora (rascunho 438) põe um gatilho em três tabelas que a tela de hoje usa. A
-  limpeza de uma prova (rascunho 447) cria uma função que apaga e troca a regra de uma tabela em uso.
+- A 0061 leva a trava dos preços do rascunho 438, que recusa preço fora da hora em três tabelas que a tela de hoje usa. Em todos os estados a que uma compra chega, a trava não
+  recusa nada que a tela de hoje deixa gravar.
+- A limpeza de uma prova (rascunho 447) fica no pacote dela, com número novo. Ela cria uma função que apaga e troca a regra de uma tabela em uso.
 - A 0065 é nova: os tamanhos de um item saem com o item. Sem ela, a limpeza do dado de teste parava em toda compra de teste com tamanhos.
 - A migração que já está na main não se edita, e o teste da numeração agora barra isso. Ele também conta sozinho, e o pacote que traz uma migração nova não mexe mais nele.
 - Volta: `scripts/desfaz_o_banco_ate_a_0058.sql`, só enquanto nenhuma das tabelas novas tiver dado.
