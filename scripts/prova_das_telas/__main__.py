@@ -57,7 +57,8 @@ OLHA = r"""(raiz) => {
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });
-  const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
+  const parado = e => { for (let p = e; p && p !== document.body; p = p.parentElement) if (/sticky|fixed/.test(getComputedStyle(p).position)) return p; return null; };
+  const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima) && !parado(e)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
     return [e, corta(e, e.matches('input, select, textarea') ? e.getBoundingClientRect() : a.getBoundingClientRect())]; });
   caixas.forEach(([a, r], i) => caixas.slice(i + 1).forEach(([b, s]) => { if (a.contains(b) || b.contains(a)) return;
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));

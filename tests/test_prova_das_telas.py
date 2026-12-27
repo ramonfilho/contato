@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -38,6 +40,28 @@ def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, qua
     todas = prova.telas(NUMEROS)
     escolhidas = prova.escolhidas(todas, None, mensagem)
     assert len(escolhidas) == (quantas or len(todas)) and escolhidas[0]["nome"] == primeira
+
+
+def test_a_receita_dos_precos_so_procura_dentro_do_item_depois_de_abrir():
+    """O que há dentro do item só chega quando ele abre (27/12/2026). A receita que clicava no item que já tinha a linha .sem-comparacao nunca abria a tela, e a tela estava certa."""
+    for t in prova.telas(NUMEROS):
+        abre = next((p for p in t["passos"] if p.startswith("clica details.item-preco")), "")
+        assert ":has(." not in abre, (t["nome"], abre)
+
+
+def test_as_leituras_juntas_do_botao_de_baixar_entram_em_fila_na_ligacao_unica_da_prova():
+    """Na nuvem cada leitura abre a sua ligação com o banco. A prova tem uma só, e sem a fila a página quebrava no servidor com a tela certa (27/12/2026)."""
+    from scripts.prova_das_telas.casa import _uma_por_vez
+    dentro, juntas = [], []
+
+    def le(n):
+        dentro.append(n)
+        juntas.append(len(dentro))
+        time.sleep(0.02)
+        dentro.remove(n)
+        return n
+    with ThreadPoolExecutor(3) as tres:
+        assert list(tres.map(_uma_por_vez(le), range(3))) == [0, 1, 2] and juntas == [1, 1, 1]
 
 
 def test_nome_que_nao_existe_para_com_a_lista_dos_que_existem():
@@ -104,3 +128,10 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
     pagina.set_content(CERTA.replace("<h1>", estrago + "<h1>"))
     assert any(a.startswith(comeco) for a in pagina.evaluate(prova.OLHA, "main"))
+
+
+def test_a_faixa_que_acompanha_a_leitura_nao_conta_como_texto_por_cima(pagina):
+    """A barra do pé da janela fica parada enquanto o documento corre por trás dela, com fundo próprio (27/12/2026)."""
+    faixa = "<p style='height:900px'>Um documento comprido.</p><div style='position:sticky;bottom:0;background:#fff'><strong>Documento do pedido</strong></div>"
+    pagina.set_content(CERTA.replace("<h1>", faixa + "<h1>"))
+    assert pagina.evaluate(prova.OLHA, "main") == []

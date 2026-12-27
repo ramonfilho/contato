@@ -209,10 +209,14 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .campos-em-linha>:is([data-ui-do-envio],.ui-andamento){grid-column:1/-1}
 .baixar-todos{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;border-top:1px solid var(--bring-soft);padding-top:14px}
 .baixar-todos p{flex:1 1 260px;margin:0;font-size:14.5px;color:var(--bring-muted)}
+.avisos-de-prazo{margin-top:16px}
 .avisos-de-prazo ul{list-style:none;margin:0;padding:0}
 .avisos-de-prazo li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--bring-soft)}
 .avisos-de-prazo p{margin:0;overflow-wrap:anywhere}
-.avisos-de-prazo .de-que{margin-bottom:4px}
+.avisos-de-prazo .de-que{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:4px}.avisos-de-prazo .de-que strong{flex:1 1 220px;min-width:0}
+@media(max-width:760px){.avisos-de-prazo li{grid-template-columns:minmax(0,1fr);gap:10px}}
+/* no celular a tabela do documento já rola de lado, e a palavra do item fica inteira */
+@media(max-width:760px){.do-documento td{overflow-wrap:break-word}}
 .com-quem .passou,.falta .passou{color:#8A1500;font-weight:600}
 .passos-de-fora ul,.da-compra-inteira ul{margin:0;padding-left:1.2rem}
 .passos-de-fora li,.da-compra-inteira li{margin:6px 0;overflow-wrap:anywhere}

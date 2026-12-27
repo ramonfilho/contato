@@ -124,6 +124,16 @@ def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
     return compra
 
 
+def _uma_por_vez(chamar):
+    """Na nuvem cada leitura abre a sua ligação com o banco. Aqui há uma só, e as três leituras que o botão de baixar faz ao mesmo tempo entram em fila nela."""
+    fila = threading.RLock()
+
+    def chama(*args, **mais):
+        with fila:
+            return chamar(*args, **mais)
+    return chama
+
+
 class Casa:
     def __init__(self) -> None:
         self.servidor = os.environ["CONTATO_TESTE_BANCO_URL"]
@@ -171,6 +181,7 @@ class Casa:
             self._administra(f"CREATE DATABASE {self.banco} TEMPLATE {self.banco}_molde")
             self.con, self.gravou = db.abrir(self._url()), False
             self.fonte = tela.fonte_direta(self.con)
+            self.fonte._chamar = _uma_por_vez(self.fonte._chamar)
 
     def fecha(self) -> None:
         self.porta.shutdown()
