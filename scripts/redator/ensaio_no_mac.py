@@ -153,7 +153,7 @@ def main() -> None:
                 if saida != "pronto":
                     return
     if not o.resumo:
-        with ThreadPoolExecutor(2) as quadra:
+        with ThreadPoolExecutor(3) as quadra:
             list(quadra.map(um, pedidos))
     resumo(saida_em, pedidos)
 
