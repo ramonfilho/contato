@@ -815,14 +815,10 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
     numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite"):
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite", "item_id", "acao_id"):
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
-    modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido}.get(op.partition(".")[0], documentos_do_processo)
-    for campo in ("ordem", "sobre", "depois_de", "pagina", "item_id", "acao_id"):
-        if campo in resto:
-            resto[campo] = _inteiro(resto, campo, 0)
-    modulo = compra_em_andamento if op.startswith("compra.") else pesquisa_de_precos if op.startswith("precos.") else documentos_do_processo
+    modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido, "precos": pesquisa_de_precos}.get(op.partition(".")[0], documentos_do_processo)
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:
