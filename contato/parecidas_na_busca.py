@@ -18,6 +18,7 @@ import re
 import sys
 from typing import Any, Callable
 
+from contato import palavra_inteira
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_visual as visual
 from contato.chamadas_de_ia import para_o_log
@@ -45,8 +46,8 @@ def _lugar(base: str, q: str, token: str, parte: str) -> str:
 
 
 def secao(base: str, q: str, cascata: dict) -> str:
-    """A parte Compras parecidas da página da busca, ainda por chegar. O texto sem palavra (o número de uma compra) não tem compra parecida."""
-    if not re.search(r"[^\W\d_]{3,}", q):
+    """A parte Compras parecidas da página da busca, ainda por chegar. O texto sem palavra (o número de uma compra ou o código de um pedido) não tem compra parecida."""
+    if not re.search(r"[^\W\d_]{3,}", q) or palavra_inteira.codigo(q):
         return ""
     lugares = "".join(_lugar(base, q, cascata.get("token", ""), parte) for parte in PARTES if parte != "fora" or _funcao_de_fora())
     return (f'<section aria-labelledby="g-parecidas"><h2 id="g-parecidas">Compras parecidas</h2><p class="sub">As mesmas compras que aparecem num pedido de “{visual._e(q)}”.</p>'

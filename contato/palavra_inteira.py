@@ -8,7 +8,8 @@ A regra:
    da outra ("maca" antes de "maçã").
 2- A parecida por letras é só erro de digitação ("posti", "concretto"), e só aparece quando nenhuma linha tem a palavra inteira.
 3- A linha com todas as palavras vem antes. Nas outras, a palavra rara vale mais que a comum, e a primeira, que diz a coisa, vale o dobro. A linha em que só bate o resto sai.
-Quem usa: contato/busca_do_piloto.py. Como se prova: tests/test_palavra_inteira.py.
+4- Um código inteiro ("PED-2026-3D8EE7") é uma coisa só: quem o digita quer só a linha que tem aquele código, e não a que tem um pedaço dele.
+Quem usa: contato/busca_do_piloto.py e contato/parecidas_na_busca.py. Como se prova: tests/test_palavra_inteira.py.
 """
 from __future__ import annotations
 
@@ -49,6 +50,15 @@ def que_contam(texto: str) -> list[str]:
     todas = list(dict.fromkeys(palavras(texto)))
     sem_pequenas = [p for p in todas if p not in PEQUENAS]
     return [p for p in sem_pequenas if p not in DA_COMPRA] or sem_pequenas or todas
+
+
+def codigo(digitado: str) -> re.Pattern[str] | None:
+    """O que acha o código digitado num texto em minúscula e sem acento, com qualquer sinal entre os pedaços, ou None quando o digitado não é um código inteiro. É código o que tem três
+    pedaços ou mais, ligados por traço, barra ou ponto e sem espaço, com letra e com um número de quatro letras ou mais num deles. "covid-19", "ca-50" e "cap-50/70" são palavras."""
+    pedacos = re.split(r"[-/._]", sem_acento(digitado).strip(" .,:()\"'"))
+    if len(pedacos) < 3 or not all(re.fullmatch(r"[a-z0-9]+", p) for p in pedacos) or not re.search("[a-z]", "".join(pedacos)) or not any(len(p) > 3 and re.search("[0-9]", p) for p in pedacos):
+        return None
+    return re.compile(f"(?<![a-z0-9]){'[^a-z0-9]*'.join(pedacos)}(?![a-z0-9])")
 
 
 @lru_cache(maxsize=100_000)

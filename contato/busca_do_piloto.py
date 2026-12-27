@@ -324,7 +324,10 @@ def _escolhidas(con: db.Conexao, termo: str, em_andamento: list[dict], consultas
     digitado = _dobrar(termo)
     como_digitado = re.compile(rf"(?<![a-z0-9]){re.escape(digitado)}(?![a-z0-9])")
     procuradas = palavra_inteira.que_contam(termo)
-    if any(p.isalpha() for p in procuradas):
+    um_codigo = palavra_inteira.codigo(termo)
+    if um_codigo is not None:                    # um pedaço do código ("TESTE", "2026") está em outra compra, e quem digitou o código inteiro quer só a dele
+        valem = [l for l in linhas if um_codigo.search(_dobrar(l["texto"] or ""))]
+    elif any(p.isalpha() for p in procuradas):
         valem = palavra_inteira.em_ordem(termo, linhas, lambda l: l["texto"], achadas=procuradas if nos_documentos else ())
     else:                                        # um número só vale escrito igual. O número da compra e a chave têm a conta deles em buscar
         valem = [l for l in linhas if como_digitado.search(_dobrar(l["texto"] or ""))]
