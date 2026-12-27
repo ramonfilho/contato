@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from contato import acesso_do_piloto, db, etapas_da_compra, pesquisa_de_precos
+from contato import acesso_do_piloto, avisos_da_compra, db, etapas_da_compra, pesquisa_de_precos
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
@@ -110,12 +110,16 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, An
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         compras = _das_compras(v, None)
+        prazos = {(l["processo_id"], l["etapa"]): l["valor"] for l in v.execute(
+            "SELECT DISTINCT ON (processo_id, etapa) processo_id, etapa, valor FROM campo_da_compra WHERE campo = 'prazo' AND processo_id = ANY(%s) ORDER BY processo_id, etapa, id DESC",
+            (list(compras),)).fetchall()}
     _quem_abriu(con, compras)
     todas = []
     for c in compras.values():
         situacao = etapas_da_compra.situar(c)
         grupo = "prontas" if situacao["etapa"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
         todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
+                      "vez_desde": avisos_da_compra.vez_desde(c), "prazo": prazos.get((c["processo"]["id"], situacao["etapa"])),
                       "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
                       "grupo": grupo})
     todas.sort(key=lambda c: c["desde"], reverse=True)
@@ -123,7 +127,7 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, An
     paginas = max(1, -(-len(todas) // POR_PAGINA))
     pagina = min(max(1, pagina), paginas)
     return {"compras": todas[(pagina - 1) * POR_PAGINA:pagina * POR_PAGINA], "pagina": pagina, "por": POR_PAGINA, "total": len(todas),
-            "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
+            **avisos_da_compra.da_lista(todas), "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:

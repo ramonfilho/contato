@@ -1,0 +1,68 @@
+"""Os avisos de prazo na lista Compras e na página da compra: há quantos dias está com a pessoa, o prazo que passou e o documento devolvido."""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from contato import avisos_da_compra as avisos
+from contato import tela_da_compra as tc
+from tests.test_documento_em_pdf import compra
+
+HOJE = date(2027, 1, 20)
+
+
+@pytest.fixture(autouse=True)
+def dia_20(monkeypatch):
+    monkeypatch.setattr(avisos, "hoje", lambda: HOJE)
+    monkeypatch.setattr(tc.visual, "pagina_com_casca", lambda titulo, corpo, **_: corpo)
+
+
+def linha(n: int, grupo: str, ha: int, *, prazo_ha: int | None = None, momento: str = "conferir", motivo: str | None = None, titulo: str = "") -> dict:
+    return {"id": n, "titulo": titulo or f"Compra {n}", "referencia": f"Pedido 2027/000{n}", "secretaria": "Educação", "grupo": grupo, "aprovadores": [],
+            "desde": "2027-01-20T09:00:00-03:00", "vez_desde": datetime.combine(HOJE - timedelta(days=ha), datetime.min.time(), avisos.FUSO).isoformat(),
+            "prazo": None if prazo_ha is None else (HOJE - timedelta(days=prazo_ha)).isoformat(),
+            "situacao": {"etapa": "pronto" if grupo == "prontas" else "pesquisa-de-precos", "numero": 4, "nome": "Preços", "momento": momento, "vez": "secretaria", "motivo": motivo,
+                         "falta": "A pesquisa de preços voltou para corrigir." if momento == "corrigir" else "Falta conferir os preços e enviar."}}
+
+
+def pagina(linhas: list[dict]) -> str:
+    lista = {"compras": linhas, "pagina": 1, "por": 20, "total": len(linhas), "quantas": {g: sum(c["grupo"] == g for c in linhas) for g in ("minhas", "outras", "prontas")}, **avisos.da_lista(linhas)}
+    return tc.pagina_das_compras(base="", cascata={"usuario": {"papel": "secretaria", "nome": "Ana"}}, lista=lista)
+
+
+def sem_marcas(html: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", re.sub(r"<svg.*?</svg>", "", html, flags=re.DOTALL)).split())
+
+
+def test_o_alto_da_lista_avisa_o_devolvido_o_que_passou_do_prazo_e_a_mais_antiga():
+    html = pagina([linha(1, "minhas", 0), linha(2, "minhas", 9, titulo="Café <b>"), linha(3, "minhas", 2, momento="corrigir", motivo="Falta o preço do item 2"), linha(4, "outras", 5, prazo_ha=3),
+                   linha(5, "outras", 5, prazo_ha=0), linha(6, "prontas", 40, prazo_ha=30)])
+    bloco = html[html.index("avisos-de-prazo"):html.index("</section>", html.index("avisos-de-prazo"))]
+    texto = sem_marcas("<p " + bloco)
+    assert "3 compras esperam por você. A mais antiga é Café &lt;b&gt;, que está com você há 9 dias." in texto
+    assert "Devolvido Compra 3 A pesquisa de preços voltou para corrigir. Está com você há 2 dias. Motivo: Falta o preço do item 2" in texto
+    assert "Passou do prazo Compra 4 Está com a secretaria há 5 dias. O prazo da etapa Preços era 17/01/2027 e passou há 3 dias." in texto
+    assert "Compra 5" not in texto and "Compra 6" not in texto            # o prazo que vence hoje ainda não passou, e a compra pronta não tem mais prazo
+    assert texto.index("Compra 3") < texto.index("Compra 4")
+    assert "Está com você há 9 dias." in sem_marcas(html) and "Está com você desde hoje." in sem_marcas(html)
+
+
+def test_sem_nada_parado_nao_ha_bloco_de_avisos_e_mais_de_cinco_ficam_no_botao_fechado():
+    assert "avisos-de-prazo" not in pagina([linha(1, "minhas", 0), linha(2, "outras", 3, prazo_ha=-2)])
+    html = pagina([linha(n, "outras", 5, prazo_ha=n) for n in range(1, 9)])
+    assert "<summary>Mais 3</summary>" in html and html.index("Compra 8") < html.index("<details>")      # a que passou há mais tempo vem primeiro
+
+
+def test_o_sistema_escrever_um_documento_nao_zera_os_dias_com_a_pessoa():
+    c = compra(estudo_tecnico="pronto", andamentos=(("estudo-tecnico", "devolveu", "compras"),))
+    c["documentos"]["estudo_tecnico"]["terminou_em"] = "2027-01-19T10:00:00-03:00"
+    assert avisos.vez_desde(c) == "2027-01-04T08:30:00-03:00" and avisos.dias(avisos.vez_desde(c)) == 16
+
+
+def test_a_faixa_do_alto_da_compra_diz_os_dias_e_o_prazo_que_passou():
+    c = compra(estudo_tecnico="pronto")
+    c["campos"]["estudo-tecnico"]["prazo"] = "2027-01-15"
+    texto = sem_marcas(tc.faixa_das_etapas(c, {"id": 7, "papel": "secretaria", "secretaria_id": 1}, "", "compra"))
+    assert re.search(r"Está com (você|a secretaria) há 16 dias\. .*O prazo da etapa Estudo técnico era 15/01/2027 e passou há 5 dias\.", texto)

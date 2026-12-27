@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
+from contato import avisos_da_compra as avisos
 from contato import etapas_da_compra as etapas
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
@@ -143,7 +144,13 @@ def nome_da_vez(compra: dict, situacao: dict) -> str:
 def com_quem(compra: dict, quem: dict, situacao: dict) -> str:
     if situacao["etapa"] == "pronto":
         return ""
-    return "Está com você" if etapas.e_a_vez_de(quem, compra, situacao) else f"Está com {nome_da_vez(compra, situacao)}"
+    n = avisos.dias(avisos.vez_desde(compra))
+    return ("Está com você" if etapas.e_a_vez_de(quem, compra, situacao) else f"Está com {nome_da_vez(compra, situacao)}") + (f" {avisos.ha(n)}" if n else "")
+
+
+def do_prazo(prazo: str | None, situacao: dict) -> str:
+    """A frase do prazo que passou, em vermelho. Vazia enquanto ele não passa."""
+    return _se(_e(avisos.do_prazo(prazo, situacao["nome"])), ' <strong class="passou">', "</strong>")
 
 
 def nome_curto(titulo: str, cabem: int = 58) -> str:
@@ -163,7 +170,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     quem = com_quem(compra, pessoa, s)
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
             f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
-            f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}</span></div>')
+            f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}{do_prazo(compra["campos"].get(s["etapa"], {}).get("prazo"), s)}</span></div>')
 
 
 def moldura(titulo: str, corpo: str, *, base: str, cascata: dict, compra: dict, aqui: str) -> str:
@@ -235,15 +242,19 @@ def botoes_de_responder(base: str, cascata: dict, compra: dict, *, rota: str, de
 # ---------------------------------------------------------------------------------------------------------
 # A lista das compras.
 
+def com_quem_na_lista(c: dict) -> str:
+    outro = " ou ".join(c["aprovadores"]) or ("a secretaria" if c["situacao"]["vez"] == etapas.SECRETARIA else "o setor de compras")
+    return "Está com você" if c["grupo"] == "minhas" else f"Está com {outro}"
+
+
 def _linha_da_compra(c: dict, base: str, central: bool) -> str:
     s = c["situacao"]
     mini = "".join(f'<i class="{"feita" if n < s["numero"] or s["etapa"] == "pronto" else "agora" if n == s["numero"] else ""}"></i>' for n in range(1, 10))
-    outro = " ou ".join(c["aprovadores"]) or ("a secretaria" if s["vez"] == etapas.SECRETARIA else "o setor de compras")
-    esta = {"minhas": "Está com você", "outras": f"Está com {_e(outro)}", "prontas": "Pronta"}[c["grupo"]]
+    esta = f'{_e(com_quem_na_lista(c))} {avisos.ha(avisos.dias(c["vez_desde"]))}' if c["grupo"] != "prontas" else f'Pronta desde {quando(c["desde"])}'
     minha = c["grupo"] == "minhas"
     return (f'<li class="linha-compra{" minha" if minha else ""}"><div class="nome"><strong>{_e(c["titulo"])}</strong><span>{_e(c["referencia"])}{" · " + _e(c["secretaria"]) if central else ""}</span></div>'
             f'<div class="onde"><span class="mini-etapas" aria-hidden="true">{mini}</span><span>Etapa {s["numero"]} de 9: <b>{_e(s["nome"])}</b></span></div>'
-            f'<p class="falta">{esta} desde {quando(c["desde"])}. {_e(s["falta"])}</p>'
+            f'<p class="falta">{esta}. {_e(s["falta"])}{do_prazo(c["prazo"], s)}</p>'
             f'<a class="br-button {"primary" if minha else "secondary"} small" href="{endereco(base, COMPRA, c["id"], de="compras")}">Abrir a compra</a></li>')
 
 
@@ -261,7 +272,8 @@ def pagina_das_compras(*, base: str, cascata: dict, lista: dict) -> str:
     if not blocos:
         blocos = visual.estado_vazio("Nenhuma compra em andamento.", "Toda compra começa no botão Nova compra.", nova)
     paginas = visual.paginas_numeradas(lista["total"], lista["pagina"], lista["por"], lambda n: _e(f"{base}{LISTA}?pagina={n}")) if lista["total"] > lista["por"] else ""
-    corpo = (f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento. Abra uma para ver o próximo passo dela.</p>{blocos}{paginas}')
+    alto = avisos.bloco(lista.get("avisos", []), lista.get("espera"), abre=lambda n: endereco(base, COMPRA, n, de="compras"), com=com_quem_na_lista, etiqueta=etiqueta, e=_e) if lista["pagina"] == 1 else ""
+    corpo = (f'<div class="titulo-pagina"><h1>Compras</h1>{nova}</div><p class="sub">Todas as compras em andamento. Abra uma para ver o próximo passo dela.</p>{alto}{blocos}{paginas}')
     return visual.pagina_com_casca("Compras", corpo, base=base, cascata=cascata, ativo="compras")
 
 
