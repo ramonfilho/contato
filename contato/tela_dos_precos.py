@@ -128,11 +128,12 @@ def _origem(base: str, compra: dict, p: dict) -> str:
     if "anexo" in p:
         destino = tc.endereco(base, tc.PRECOS, compra["processo"]["id"], anexo=p["id"])
         arquivo = f'<a href="{destino}" data-ui-baixa data-aviso="Arquivo baixado.">{icone("download")}<span>{_e(p["anexo"])}</span></a>' if p["anexo"] else ""
-        return f"<strong>Resposta ao pedido de preço da prefeitura</strong>{arquivo}"
+        return f'<strong>Resposta ao pedido de preço da prefeitura</strong>{arquivo}<span>Fonte: {_e(p["fonte"])}</span>'
     onde = ", ".join(x for x in (p.get("cidade"), p.get("uf")) if x)
     linhas = [f'{p.get("orgao") or "Órgão sem nome na base"}{f" ({onde})" if onde else ""}', p.get("compra") or ""]
     if p.get("quantidade"):
         linhas.append(f'Comprou {tc.quantidade_falada(p["quantidade"])} {p.get("unidade") or ""}'.strip())
+    linhas.append(f'Fonte: {p["fonte"]}')
     return f'<strong>{_e(p["descricao"])}</strong>' + "".join(f"<span>{_e(x)}</span>" for x in linhas if x)
 
 
@@ -169,9 +170,9 @@ def _acao_do_preco(pg: Pagina, item: dict, p: dict) -> str:
 def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> str:
     linhas = "".join(
         f'<tr{"" if p["usa"] else " class=fora"}><td class="origem">{_origem(pg.base, pg.compra, p)}</td><td>{_e(p.get("empresa") or "Sem o nome na base")}<span>{_e(cnpj_escrito(p.get("cnpj") or ""))}</span></td>'
-        f'<td>{dia_br(p["dia"])}</td><td>{_e(p["fonte"])}</td><td class="num">{_valor(p)}</td><td>{_na_conta(p)}</td>{f"<td>{_acao_do_preco(pg, item, p)}</td>" if pg.pode else ""}</tr>'
+        f'<td>{dia_br(p["dia"])}</td><td class="num">{_valor(p)}</td><td>{_na_conta(p)}{_acao_do_preco(pg, item, p) if pg.pode else ""}</td></tr>'
         for p in precos)
-    colunas = "".join(f'<th scope="col"{" class=num" if c == "Preço" else ""}>{c}</th>' for c in ("Compra de origem", "Empresa que vendeu", "Data", "Fonte", "Preço", "Na conta", *(["Mudar"] if pg.pode else [])))
+    colunas = "".join(f'<th scope="col"{" class=num" if c == "Preço" else ""}>{c}</th>' for c in ("Compra de origem", "Empresa que vendeu", "Data", "Preço", "Na conta"))
     return (f'<div class="br-table tabela-dos-precos"><div class="responsive" tabindex="0" role="region" aria-label="{_e(nome)}: {_e(item["texto"])}"><table><thead><tr>{colunas}</tr></thead>'
             f"<tbody>{linhas}</tbody></table></div></div>")
 

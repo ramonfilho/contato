@@ -95,6 +95,12 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     dela.confere("lista dos preços")
     linhas = pg.locator("details.item-preco")
     assert linhas.count() == 17 and pg.get_by_role("button", name="Enviar ao setor de compras").is_disabled()
+    fora_do_lugar = pg.evaluate("""() => { const x = e => e.getBoundingClientRect(), topo = [...document.querySelectorAll('.cabeca-precos span')].map(x), ruins = [];
+        for (const s of document.querySelectorAll('.item-preco > summary')) {
+            if (x(s.querySelector('.seta')).right > x(s.querySelector('.nome')).left) ruins.push('seta em cima do nome');
+            [...s.querySelectorAll('.nome, .celula')].forEach((c, n) => { if (Math.abs(x(c).left - topo[n].left) > 2 || Math.abs(x(c).right - topo[n].right) > 2) ruins.push('coluna ' + n); });
+        } return [...new Set(ruins)]; }""")
+    assert fora_do_lugar == []
     faltam = pg.locator("details.item-preco[data-atencao]").count()
     pg.locator("[data-so-atencao]").click()
     assert pg.locator("details.item-preco:visible").count() == faltam < 17
@@ -108,6 +114,8 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
         assert _aberto(item) and item.locator(".tabela-dos-precos tbody tr").first.is_visible(), nome
         assert re.search(r"\d{2}/\d{2}/\d{4}", item.locator(".tabela-dos-precos tbody tr").first.inner_text()), nome
     dela.confere("todos os itens abertos")
+    espremidas = pg.eval_on_selector_all("details[open] .tabela-dos-precos th", "l => [...new Set(l.filter(t => t.offsetWidth && t.offsetWidth < 84).map(t => t.textContent + ' com ' + t.offsetWidth))]")
+    assert espremidas == [] and pg.locator(".cabeca-precos span").first.bounding_box()["width"] > 200
     # tira um preço com o motivo, e põe de volta
     bola, antes = _dentro(dela, ITENS[0][0]), _total(dela)
     bola.get_by_text("Tirar da conta").first.click()
