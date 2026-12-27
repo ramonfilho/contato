@@ -60,6 +60,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -264,9 +265,9 @@ class Fonte:
                                              secretaria=secretaria, forma=forma, guarda=self.respostas_guardadas(usuario_id))
 
     def respostas_guardadas(self, usuario_id: int) -> Any:
-        """A porta das respostas que o modelo já deu à prefeitura desta pessoa (contato/respostas_guardadas.py). Guardar não faz a página esperar."""
+        """A porta das respostas que o modelo já deu à prefeitura desta pessoa (contato/respostas_guardadas.py). Guardar não faz a página esperar: sem quem dispare, nada se guarda."""
         from contato.respostas_guardadas import PelaFuncaoDoBanco
-        return PelaFuncaoDoBanco(self._chamar, usuario_id, self._disparar)
+        return PelaFuncaoDoBanco(self._chamar, usuario_id, self._disparar or (lambda *_: None))
 
     def compras_mostradas(self, usuario_id: int, processo_id: int, tipo: str, secretaria: str | None = None, forma: str | None = None) -> dict:
         """As compras que estavam na tela quando a escolha foi feita, relidas pela chave, sem vetor e sem modelo (o botão Trocar).
@@ -332,9 +333,12 @@ def fonte_direta(con: Any) -> Fonte:
 
     from contato.acesso_do_piloto import AcessoNegado
 
+    uma_por_vez = threading.Lock()      # na nuvem cada chamada tem a conexão dela, e aqui a resposta do modelo é guardada enquanto os cartões são lidos
+
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:
-            return compras_banco.executar(con, op, argumentos)
+            with uma_por_vez:
+                return compras_banco.executar(con, op, argumentos)
         except AcessoNegado as erro:
             raise (SemAcesso if FORA_DO_CADASTRO in str(erro) else FonteIndisponivel)(str(erro)) from None
     return Fonte(chamar, disparar=lambda op, argumentos: chamar(op, argumentos) and None)
@@ -582,11 +586,11 @@ def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoj
 def exportar_custo(linhas: list[dict], total: dict) -> str:
     saida = io.StringIO()
     escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    escritor.writerow(["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Custo (US$)", "Custo (R$)"])
+    escritor.writerow(["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Sem pagar", "Custo (US$)", "Custo (R$)"])
     for l in linhas:
-        escritor.writerow([_csv_seguro(l["passo"]), _csv_seguro(l["documento"]), visual.rotulo_do_tipo(l["tipo"]), _csv_seguro(l["modelo"]),
-                           l["chamadas"], f"{l['usd']:.4f}".replace(".", ","), f"{l['brl']:.4f}".replace(".", ",")])
-    escritor.writerow(["Total", "", "", "", total["chamadas"], f"{total['usd']:.4f}".replace(".", ","), f"{total['brl']:.4f}".replace(".", ",")])
+        escritor.writerow([_csv_seguro(l["passo"]), _csv_seguro(l["documento"]), visual.rotulo_do_tipo(l["tipo"]), _csv_seguro(visual.rotulo_do_modelo(l["modelo"])),
+                           l["chamadas"], l["sem_pagar"], f"{l['usd']:.4f}".replace(".", ","), f"{l['brl']:.4f}".replace(".", ",")])
+    escritor.writerow(["Total", "", "", "", total["chamadas"], total["sem_pagar"], f"{total['usd']:.4f}".replace(".", ","), f"{total['brl']:.4f}".replace(".", ",")])
     return "\ufeff" + saida.getvalue()
 
 

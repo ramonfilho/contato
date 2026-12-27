@@ -214,7 +214,7 @@ def _cartao_de_fora(c: dict[str, Any]) -> dict[str, Any]:
 
 
 def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invocar: Callable[..., Any] | None = None, nomes: dict[str, Any] | None = None,
-                   prefeitura: str = "") -> dict[str, Any]:
+                   prefeitura: str = "", guarda: Any = None) -> dict[str, Any]:
     """As até 3 compras de outros órgãos, de uma busca só, e as de "reserva", que a página oferece quando nenhuma das 3 tem o documento. `nomes` são os da coisa
     ({"nomes", "comum"}), e sem eles a função os pergunta. Interface: {"op": "edital_de_fora.sugerir", "objeto", "documento", "forma", "nomes", "comum"} devolve
     {"ok", "resultado": {"situacao": encontradas, nenhuma, busca_falhou ou juiz_falhou, "compras" e "reserva": [{chave, objeto, orgao, municipio, uf, forma,
@@ -228,6 +228,8 @@ def buscar_de_fora(objeto: str, funcao: str, tipo: str, forma: str | None, invoc
         if mais and r["ok"] is not True:      # no meio de uma publicação a função pode ser a de antes, que não conhece os nomes ou a prefeitura
             r = (invocar or nuvem.invocar)(funcao, pedido, leitura_s=TEMPO_DA_BUSCA_DE_FORA_S)
         resultado = r["resultado"] if r["ok"] is True else {"situacao": "busca_falhou"}
+        if guarda is not None and resultado.get("de_onde") == "resposta_guardada":
+            guarda.contar("compra_de_fora")
         sem_o_modelo = resultado["situacao"] == "juiz_falhou" and bool(resultado.get("primeiras_da_busca"))
         if resultado["situacao"] not in ("encontradas", "nenhuma") and not sem_o_modelo:
             raise ValueError(f"situacao {resultado['situacao']}")
@@ -890,7 +892,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
         achadas = buscar_de_fora(pg.texto_para_fora, funcao_de_fora, pg.tipo, forma, nomes=_nomes_do_campo(campos.get("nomes", "")),
-                                    prefeitura=(ler_cascata().get("prefeitura") or {}).get("slug", ""))
+                                 prefeitura=(ler_cascata().get("prefeitura") or {}).get("slug", ""), guarda=fonte.respostas_guardadas(usuario_id))
         adiantar_os_textos(funcao_de_fora, _para_conferir([c for c in achadas["compras"] if c["tem_o_documento"] is not False]), pg.tipo, _para_conferir(achadas["reserva"]), forma)
         pedaco = pg.pedaco_de_fora(motivo, achadas)
         # o tela.js pede só o pedaço. Sem JavaScript, a página inteira volta com ele.

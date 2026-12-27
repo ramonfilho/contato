@@ -10,7 +10,7 @@ import unicodedata
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import busca_do_piloto, chamadas_de_ia, db
+from contato import busca_do_piloto, chamadas_de_ia, db, respostas_guardadas
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco
 
@@ -340,17 +340,34 @@ def test_planilha_de_custo_fecha_com_o_relatorio_e_filtro_funciona(con, fonte):
     planilha = tela.tratar(_pedido("/custo-ia/exportar", central), fonte, SEGREDO, BASE)
     assert planilha["headers"]["content-type"].startswith("text/csv")
     linhas = [l.split(";") for l in planilha["body"].lstrip("\ufeff").strip().split("\r\n")]
-    assert linhas[0] == ["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Custo (US$)", "Custo (R$)"]
+    assert linhas[0] == ["Passo", "Documento", "Tipo", "Modelo", "Chamadas", "Sem pagar", "Custo (US$)", "Custo (R$)"]
     corpo, rodape = linhas[1:-1], linhas[-1]
-    assert len(corpo) == 3 and rodape[0] == "Total" and rodape[4] == "4"
-    assert sum(Decimal(l[5].replace(",", ".")) for l in corpo) == Decimal(rodape[5].replace(",", ".")) == Decimal("1.7700")
-    assert sum(Decimal(l[6].replace(",", ".")) for l in corpo) == Decimal(rodape[6].replace(",", "."))
-    assert float(rodape[5].replace(",", ".")) == pytest.approx(chamadas_de_ia.relatorio(con)["total"]["custo_usd"], abs=1e-4)
+    assert len(corpo) == 3 and rodape[0] == "Total" and rodape[4:6] == ["4", "0"]
+    assert sum(Decimal(l[6].replace(",", ".")) for l in corpo) == Decimal(rodape[6].replace(",", ".")) == Decimal("1.7700")
+    assert sum(Decimal(l[7].replace(",", ".")) for l in corpo) == Decimal(rodape[7].replace(",", "."))
+    assert float(rodape[6].replace(",", ".")) == pytest.approx(chamadas_de_ia.relatorio(con)["total"]["custo_usd"], abs=1e-4)
     so_redacao = tela.tratar(_pedido("/custo-ia", central, "tipo=redacao&passo=redator"), fonte, SEGREDO, BASE)["body"]
     assert "modelo-caro" in so_redacao and "modelo-barato" not in so_redacao.split("<tbody>")[1]
     assert "Nada encontrado com esses filtros." in tela.tratar(_pedido("/custo-ia", central, "de=2030-01-01"), fonte, SEGREDO, BASE)["body"]
     lixo = tela.tratar(_pedido("/custo-ia", central, "tipo=drop&passo=A%27--&modelo=&de=ontem&pagina=x"), fonte, SEGREDO, BASE)
     assert lixo["statusCode"] == 200 and "modelo-barato" in lixo["body"]
+
+
+def test_a_tela_e_a_planilha_dizem_em_cada_linha_quantas_se_responderam_sem_pagar(con, fonte):
+    central, abre = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL), lambda rota: tela.tratar(_pedido(rota, central), fonte, SEGREDO, BASE)["body"]
+    antes = abre("/custo-ia")
+    for assunto, quantas in (("compra_parecida", 3), ("relacao", 4), ("compra_de_fora", 2)):
+        respostas_guardadas.contar(con, assunto, quantas)
+    pagina = abre("/custo-ia")
+    celulas = lambda pedaco: [c.split(">", 1)[1].split("<")[0] for c in pedaco.split("<td")[1:]]  # noqa: E731
+    linhas = [celulas(l) for l in pagina.split("<tbody>")[1].split("</tbody>")[0].split("<tr>")[1:]]
+    assert sorted(l for l in linhas if l[3] == "Já guardada") == [["Busca em outros órgãos", "(sem documento)", "Leitura", "Já guardada", "0", "2", "US$ 0,0000", "R$ 0,0000"],
+                                                                  ["Compras parecidas", "(sem documento)", "Leitura", "Já guardada", "0", "7", "US$ 0,0000", "R$ 0,0000"]]
+    # o cartão do alto e o rodapé somam as linhas, e nem as chamadas nem o custo mudam por causa delas
+    assert '<p class="rotulo">Respondidas sem pagar</p><p class="grande">9</p>' in pagina and {l[5] for l in linhas if l[3] != "Já guardada"} == {"0"}
+    assert [celulas(p.split("<tfoot>")[1])[:3] for p in (antes, pagina)] == [["4", "0", "US$ 1,7700"], ["4", "9", "US$ 1,7700"]]
+    planilha = [l.split(";") for l in abre("/custo-ia/exportar").lstrip("\ufeff").strip().split("\r\n")]
+    assert ["compras_parecidas", "(sem documento)", "Leitura", "Já guardada", "0", "7", "0,0000", "0,0000"] in planilha and planilha[-1][4:6] == ["4", "9"]
 
 
 def test_sem_nenhuma_chamada_a_tela_diz_que_ainda_nao_ha_registro(con, fonte):

@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, respostas_guardadas
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -71,6 +71,8 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    for assunto, quantas in (("compra_parecida", 1234), ("relacao", 312), ("compra_de_fora", 18), ("decisao_do_tribunal", 45)):
+        respostas_guardadas.contar(con, assunto, quantas)
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 3):
         achado = fonte.encaixar([texto])[0]

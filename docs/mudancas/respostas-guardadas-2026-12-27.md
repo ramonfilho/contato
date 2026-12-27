@@ -10,3 +10,5 @@
 - Só se guardam os campos previstos de cada assunto, sem CPF e sem o texto da pessoa. A resposta cortada pelo tempo ou pelo teto não se guarda.
 - A operação `respostas_guardadas.esquecer` faz as respostas de um assunto deixarem de valer.
 - A tela Custo de IA mostra quantas perguntas foram respondidas sem pagar, no cartão do alto, em cada linha da tabela e na planilha.
+  A função dos outros órgãos não fala com o banco das compras, e quem conta a resposta que ela já tinha é a tela, pela operação
+  `respostas_guardadas.contar`.

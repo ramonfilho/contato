@@ -578,7 +578,7 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     assert not any(ruim in f.lower() for _, f in pagina.FRASES_DA_ESPERA_DE_FORA for ruim in ("erro", "falh", "de novo", "tente", "novamente"))
     assert "As mais próximas em Contagem" in corpo and _marcada(corpo) == [] and site.pedidos == []   # a página não espera a busca de fora
     r = site.enviar(corpo, acao="de_fora", pedaco="1")
-    assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL})]
+    assert site.pedidos == [("funcao-de-fora", {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": EDITAL, "prefeitura": "contagem"})]
     pedaco = r["body"]
     assert site.adiantados == [("funcao-de-fora", {"op": pagina.OP_ADIANTAR, "chaves": _mostradas(pedaco), "reserva": [], "documento": EDITAL,
                                                    "objetos": {k: f"Aquisição de café de fora {n}" for n, k in enumerate(_mostradas(pedaco), 1)}, "iguais": [],
@@ -904,7 +904,7 @@ def test_os_nomes_da_coisa_sao_pedidos_junto_da_busca_de_contagem(compras, com_o
     corpo = (site.so_abrir(endereco + "&lista=1") if caminho == "no_clique" else site.abrir(endereco))["body"]
     assert 'name="nomes" value="café em pó|café torrado||gêneros alimentícios"' in corpo and "custo_dos_nomes_usd" in capsys.readouterr().out
     site.enviar(corpo, acao="de_fora", pedaco="1")
-    assert site.pedidos[-1][1] == {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": TR, **OS_NOMES} and len(site.perguntas) == juiz.VOTOS_DOS_NOMES
+    assert site.pedidos[-1][1] == {"op": "edital_de_fora.sugerir", "objeto": "aquisição de café", "documento": TR, "prefeitura": "contagem", **OS_NOMES} and len(site.perguntas) == juiz.VOTOS_DOS_NOMES
 
 
 def test_a_pagina_nao_espera_os_nomes_que_nao_chegaram(compras, com_os_nomes, processo):

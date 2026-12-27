@@ -193,17 +193,24 @@ _LIMITE = "CASE WHEN %s::int IS NULL THEN 'epoch'::timestamptz ELSE now() - make
 
 def ler(con: db.Conexao, assunto: str, chaves: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, dict]:
     """{chave: resposta} das que estão guardadas e ainda valem para quem pede, contadas na tela Custo de IA como respondidas sem pagar."""
-    from contato import db as banco, registro
     if not isinstance(chaves, list) or not 1 <= len(chaves) <= MAXIMO_POR_VEZ:
         raise EntradaInvalida(f"chaves tem de ser uma lista de 1 a {MAXIMO_POR_VEZ} resumos")
     qual, linhas = regra(assunto), {_na_tabela(assunto, c, prefeitura, compra): c for c in chaves}
     achadas = con.execute(f"SELECT chave, resposta FROM resposta_guardada_do_modelo WHERE chave = ANY(%s) AND guardada_em > {_LIMITE}", (list(linhas), qual.dias, qual.dias)).fetchall()
     if achadas:
-        with banco.escrever(con):
-            con.execute("INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, tipo, tarefa, modelo, lote, itens, tokens_entrada, tokens_saida, tokens_cache_lidos, tokens_cache_escritos, "
-                        "custo_usd, estado) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, 0, 0, 0, 0, 0, 'ok')",
-                        (registro.novo_run_id(), banco.agora_iso(), banco.agora_iso(), qual.passo, qual.tipo, SEM_PAGAR, SEM_PAGAR, len(achadas)))
+        contar(con, assunto, len(achadas))
     return {linhas[l["chave"]]: l["resposta"]["resposta"] for l in achadas}
+
+
+def contar(con: db.Conexao, assunto: str, quantas: int = 1) -> dict[str, int]:
+    """Uma linha de custo zero em chamada_de_ia, com as perguntas respondidas sem pagar. É dela que a tela Custo de IA tira a coluna "Sem pagar"."""
+    from contato import db as banco, registro
+    qual = regra(assunto)
+    with banco.escrever(con):
+        con.execute("INSERT INTO chamada_de_ia (run_id, inicio, fim, passo, tipo, tarefa, modelo, lote, itens, tokens_entrada, tokens_saida, tokens_cache_lidos, tokens_cache_escritos, "
+                    "custo_usd, estado) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, 0, 0, 0, 0, 0, 'ok')",
+                    (registro.novo_run_id(), banco.agora_iso(), banco.agora_iso(), qual.passo, qual.tipo, SEM_PAGAR, SEM_PAGAR, quantas))
+    return {"contadas": quantas}
 
 
 def guardar(con: db.Conexao, assunto: str, respostas: Any, *, prefeitura: int | None = None, compra: int | None = None) -> dict[str, int]:
@@ -257,6 +264,10 @@ class PelaFuncaoDoBanco:
 
     def guardar(self, assunto: str, respostas: Mapping[str, dict]) -> None:
         self._sem_derrubar("respostas_guardadas.guardar", self._disparar, {"assunto": assunto, "respostas": dict(respostas)})
+
+    def contar(self, assunto: str) -> None:
+        """A resposta que a função dos outros órgãos já tinha no arquivo da nuvem: ela não fala com o banco das compras, e quem conta é a tela que a recebeu."""
+        self._sem_derrubar("respostas_guardadas.contar", self._disparar, {"assunto": assunto})
 
 
 class NoDeposito:
