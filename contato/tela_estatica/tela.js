@@ -837,9 +837,10 @@
     var link = e.target.closest('a[href*="/compras-parecidas?"]');
     if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    var guardado = document.createDocumentFragment(), rolagem = window.scrollY;
-    while (principal.firstChild) guardado.appendChild(principal.firstChild);
-    principal.appendChild(molde.content.cloneNode(true));
+    // na página da compra, a trilha e as 9 etapas continuam no alto: a espera entra depois da faixa
+    var guardado = document.createDocumentFragment(), rolagem = window.scrollY, fita = $('.da-compra > .fita', principal), casa = fita ? fita.parentNode : principal;
+    while (casa.lastChild !== fita) guardado.insertBefore(casa.lastChild, guardado.firstChild);
+    casa.appendChild(molde.content.cloneNode(true));
     var bloco = $('.carregando', principal), parar = contarFrases($('.espera span', bloco), $('[data-frases]', bloco));
     bloco.hidden = false;
     window.scrollTo(0, 0);
@@ -848,8 +849,8 @@
       parar();
       clearTimeout(desiste);
       window.removeEventListener('pageshow', voltar);
-      principal.textContent = '';
-      principal.appendChild(guardado);
+      while (casa.lastChild !== fita) casa.removeChild(casa.lastChild);
+      casa.appendChild(guardado);
       window.scrollTo(0, rolagem);
     }
     var desiste = setTimeout(voltar, 30000);

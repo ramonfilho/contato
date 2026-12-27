@@ -148,11 +148,25 @@ class Visita:
         return True
 
 
+def _com_um_estudo_escrito(con):
+    from contato import redator_de_exemplo
+    chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)  # noqa: E731
+    dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
+    compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
+    chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
+    documento = chamar("documento.comecar", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico"})
+    redator_de_exemplo.escrever({"usuario_id": dela, "processo_id": compra, **documento}, chamar)
+    return compra
+
+
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
-    visitas[0].andar(f"{BASE}/entrar")
+    visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
     for email in ("central@teste.invalid", "saude@teste.invalid"):
         visitas.append(Visita(con, monkeypatch, email))
+        if email.startswith("saude"):
+            # a caixa de corrigir só existe no documento pronto de quem o escreve
+            visitas[-1].andar(f"{BASE}/documento?processo={_com_um_estudo_escrito(con)}&tipo=estudo_tecnico&de=compra")
         visitas[-1].andar(f"{BASE}/")
         for tipo in parecidas.TIPOS:                                                   # a etapa de cada documento, que o processo de teste ainda não alcançou
             visitas[-1].andar(f"{BASE}/compras-parecidas?processo=1&tipo={tipo}&trocar=1")
@@ -170,7 +184,8 @@ def test_a_marca_invisivel_em_qualquer_campo_de_qualquer_formulario_nao_muda_o_q
             percorridos |= {(urlsplit(acao).path, valores.get("acao", ""), _sem_numero(campo)) for campo in valores}
             if acao.endswith("/sair"):
                 continue
-            v.pedir(metodo, acao, valores)
+            for _ in range(2):      # o primeiro envio pode mudar o que a página lê (a escolha gravada), e a comparação é entre dois envios no mesmo estado
+                v.pedir(metodo, acao, valores)
             limpas = repr(v.chamadas)
             v.pedir(metodo, acao, {k: x if k in tela.CAMPOS_CRUS or not x else SUJO(x) for k, x in valores.items()})
             assert repr(v.chamadas) == limpas, (metodo, acao, valores.get("acao"))
@@ -199,7 +214,9 @@ def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
             sujos = {k: SUJO(x or "x") for k, x in valores.items()}
             lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
             assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
-            assert all(lidos[k] == tela.limpo(x or "x") for k, x in valores.items() if k not in senhas)
+            # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
+            como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
+            assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
     chave = "chave\ufeffde teste\u200b "                                              # quem criou a senha assim entra com ela, e só com ela
     acesso.criar_usuario(con, prefeitura="contagem", email="marca@teste.invalid", nome="M", papel="central", senha_clara=chave)
     v = Visita(con, monkeypatch)

@@ -70,13 +70,14 @@ def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
     saude, educacao, central = (sessao_de(fonte, q) for q in ("saude", "educacao", "central"))
     dela = abrir(con, "saude", "saude", "Compra de teste de luvas")["id"]
     abrir(con, "central", "educacao", "Merenda", "E-1")
-    minha = tratar(fonte, "/processos", sessao=saude, consulta=f"aberto={dela}")["body"]
-    assert "Pedido PED-001 aberto." in minha and "Compra de teste de luvas" in minha and "PED-001" in minha and "Merenda" not in minha
+    minha = tratar(fonte, "/processos", sessao=saude, consulta="aberto=1")["body"]
+    assert "Compra de teste de luvas" in minha and "PED-001" in minha and "Etapa 2 de 9: <b>Modelo</b>" in minha and "Esperam você (1)" in minha and "Merenda" not in minha
     da_educacao = tratar(fonte, "/processos", sessao=educacao)["body"]
     assert "Compra de teste de luvas" not in da_educacao and "Merenda" in da_educacao
     do_central = tratar(fonte, "/processos", sessao=central)["body"]
-    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and ">Secretaria</th>" in do_central and "Saúde" in do_central
-    assert ">Secretaria</th>" not in minha
+    # a da educação foi aberta pelo próprio setor de compras, e por isso também espera por ele
+    assert "Compra de teste de luvas" in do_central and "Merenda" in do_central and "Saúde" in do_central and "Esperam você (1)" in do_central and "Estão com outras pessoas (1)" in do_central
+    assert "PED-001 · " not in minha and "PED-001 · " in do_central
     assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=saude)["body"]
     assert "Compra de teste de luvas" not in tratar(fonte, "/", sessao=educacao)["body"]
     assert "Compra de teste de luvas" in tratar(fonte, "/", sessao=central)["body"]
@@ -84,14 +85,14 @@ def test_a_secretaria_ve_so_os_processos_dela_e_o_central_ve_todos(fonte, con):
 
 @pytest.mark.parametrize("quem", ["saude", "central"])
 def test_toda_compra_comeca_no_pedido_e_o_formulario_abrir_processo_saiu(fonte, con, quem):
-    """Decisão 259. O Início e a lista apontam para Novo pedido, com e sem compra aberta, e o envio da página de antes não abre nada."""
+    """Decisões 259 e 291. O Início e a lista têm o botão Nova compra, com e sem compra aberta, e o envio da página de antes não abre nada."""
     s = sessao_de(fonte, quem)
     for _ in range(2):
-        for rota in ("/", "/processos"):
+        for rota in ("/", "/compras", "/processos"):
             corpo = tratar(fonte, rota, sessao=s)["body"]
-            assert "Abrir processo" not in corpo and '<a class="br-button primary small" href="/prefeituras/compras/pedido">Novo pedido</a>' in corpo
+            assert "Abrir processo" not in corpo and '<a class="br-button primary" href="/prefeituras/compras/pedido">Nova compra</a>' in corpo
             assert re.findall(r'<form\b[^>]*action="([^"]+)"', corpo) == [f"{BASE}/busca", f"{BASE}/sair"]
-            assert ("Abra o primeiro em Novo pedido." in corpo) == (con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0)
+            assert ("Nenhuma compra em andamento." in corpo) == (con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0)
         abrir(con, "central", "saude", "Luvas") if con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 else None
     velho = tratar(fonte, "/processos", "POST", {"sistema": "edital-com-ia", "secretaria": "saude", "referencia": "P-2", "titulo": "Da página de antes"}, sessao=s)
     assert velho["statusCode"] == 405 and con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 1
@@ -126,7 +127,8 @@ def test_o_plano_anual_sai_do_menu_da_pagina_inicial_e_da_rota_para_os_dois_perf
         s = sessao_de(fonte, quem)
         inicio = tratar(fonte, "/", sessao=s)["body"]
         assert "Plano anual" not in inicio and "/plano-anual" not in inicio
-        assert 'href="/prefeituras/compras/processos"' in inicio and "Processos de compra" in inicio
+        menu = inicio[inicio.index('<nav class="lateral"'):inicio.index("</nav>")]
+        assert 'href="/prefeituras/compras/compras" aria-current="page"' in menu and "Processos de compra" not in inicio and "Novo pedido" not in menu
         assert tratar(fonte, "/plano-anual", sessao=s)["statusCode"] == 404
         assert tratar(fonte, "/plano-anual/1", sessao=s)["statusCode"] == 404
     # para voltar, basta devolver o dicionário

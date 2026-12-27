@@ -9,6 +9,12 @@ from tests.test_login_por_secretaria import AGORA, chamar, montar
 
 TABELAS = ("compra_publicada_do_orgao", "ligacao_do_plano_anual", "usuario", "item_do_plano_anual", "secretaria_do_item_do_plano")
 
+@pytest.fixture(autouse=True)
+def sem_a_trava_das_etapas(monkeypatch):
+    """Aqui se testa quem vê cada linha. Que o movimento solto só vale depois do edital pronto está em tests/test_compra_em_andamento.py."""
+    from contato import processo_da_compra as p
+    monkeypatch.setattr(p, "PRIMEIRA_ETAPA_FORA_DA_PAGINA", "pedido")
+
 
 @pytest.fixture
 def cidade(piloto, monkeypatch):  # noqa: F811

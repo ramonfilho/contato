@@ -217,11 +217,11 @@ def test_o_botao_sair_cabe_na_janela_com_a_secretaria_de_nome_mais_comprido(nave
 
 @pytest.mark.parametrize("perfil", ["central", "saude"])
 @pytest.mark.parametrize("pontos", [1024, 1093])
-def test_o_link_das_compras_parecidas_aparece_com_palavra_comprida_no_titulo(navegador, con, perfil, pontos):  # noqa: F811
+def test_o_botao_de_abrir_a_compra_aparece_com_palavra_comprida_no_titulo(navegador, con, perfil, pontos):  # noqa: F811
     central = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
     processo_da_compra.abrir(con, central, sistema="edital-com-ia", secretaria="saude", referencia="2026/1", titulo="FILTRO " + "X" * 57)
     t = Telas(navegador, con, perfil, (pontos, 614))
     t.abrir("/processos")
     assert t.cortes() == []
-    link, caixa = t.pg.locator("td a", has_text="Compras parecidas").bounding_box(), t.pg.locator(".responsive").bounding_box()
+    link, caixa = t.pg.get_by_role("link", name="Abrir a compra").bounding_box(), t.pg.locator(".linha-compra").bounding_box()
     assert link["x"] + link["width"] <= caixa["x"] + caixa["width"]

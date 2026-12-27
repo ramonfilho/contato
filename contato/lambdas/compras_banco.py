@@ -195,6 +195,9 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
    sem duplicar e recusando órgão da lista do cliente. compra_de_fora.semelhanca recebe objeto e candidatas (chave_compra, objeto, cnpj_orgao) e
    devolve a semelhança de cada uma e as palavras do pedido da mais rara para a mais comum. compra_de_fora.guardadas recebe chaves e devolve
    os tipos de parte seguros das compras que o banco já tem.
+21- as doze da página da compra (27/12/2026, migração 0057). compra.listar e compra.ler dizem em que ponto cada compra está e de quem é a vez. compra.andar envia, aprova ou
+   devolve com o motivo, e muda a etapa na mesma transação (contato/compra_em_andamento.py). compra.anotar guarda o responsável, o prazo e o número do SEI. As documento.*
+   guardam o texto de cada documento por versão e por parte, e são também a porta do programa que escreve (contato/documentos_do_processo.py diz a ordem delas).
 """
 from __future__ import annotations
 
@@ -216,7 +219,9 @@ from contato import (
     catalogo_federal_em_lotes,
     chamadas_de_ia,
     compras_contratos,
+    compra_em_andamento,
     compras_para_escolher,
+    documentos_do_processo,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -249,7 +254,7 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -267,6 +272,8 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
+OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -773,6 +780,35 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 }
 
 
+CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
+    "compra.listar": ({"usuario_id"}, {"pagina"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
+    "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
+    "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
+    "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
+    "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias"}),
+    "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
+    "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
+    "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
+}
+
+
+def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
+    """O que a regra da compra recusa volta como {"recusado": a frase}, para a tela dizer à pessoa. Campo faltando ou sobrando é erro de quem chamou."""
+    obrigatorios, opcionais = CAMPOS_DA_COMPRA[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
+    numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
+    resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
+    for campo in ("ordem", "sobre", "depois_de", "pagina"):
+        if campo in resto:
+            resto[campo] = _inteiro(resto, campo, 0)
+    modulo = compra_em_andamento if op.startswith("compra.") else documentos_do_processo
+    try:
+        return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
+    except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido) as erro:
+        return {"recusado": str(erro)}
+
+
 def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     obrigatorios, opcionais = CAMPOS_DE_COMPRAS_PARA_ESCOLHER[op]
     if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
@@ -794,6 +830,8 @@ def compras_para_escolher_executar(con: db.Conexao, op: str, argumentos: dict) -
         if op == "compras_para_escolher.mostradas":
             return compras_para_escolher.mostradas(con, usuario, processo, **resto)
         return compras_para_escolher.escolher(con, usuario, processo, **resto)
+    except compras_para_escolher.EscolhaFechada as erro:
+        return {"recusado": str(erro)}
     except (compras_para_escolher.EntradaInvalida, base_de_leitura.EntradaInvalida) as erro:
         raise EventoInvalido(str(erro)) from None
 
@@ -989,6 +1027,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"criado": False, "motivo": "email_repetido"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"criado": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "acesso.nomear_aprovador":
+        if not {"usuario_id", "alvo_id", "tipos"} <= set(argumentos) <= {"usuario_id", "alvo_id", "tipos", "secretaria"}:
+            raise EventoInvalido("acesso.nomear_aprovador recebe usuario_id, alvo_id, tipos e, se quiser, secretaria")
+        try:
+            acesso_do_piloto.nomear_aprovador(con, argumentos["usuario_id"], argumentos["alvo_id"], tipos=argumentos["tipos"], secretaria=argumentos.get("secretaria") or None)
+            return {"nomeou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"nomeou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"nomeou": False, "motivo": "invalido", "texto": str(erro)}
     if op == "acesso.mudar_usuario":
         mudancas = {"cria_acessos": "cria_acessos", "bloqueado": "bloqueado", "senha": "senha_clara"}
         if len(argumentos) != 3 or not {"usuario_id", "alvo_id"} <= set(argumentos) <= {"usuario_id", "alvo_id", *mudancas}:
@@ -1138,6 +1186,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido(str(erro).splitlines()[0]) from None
     if op == "base_de_leitura.buscar":
         return base_de_leitura_buscar(con, argumentos)
+    if op in CAMPOS_DA_COMPRA:
+        return compra_executar(con, op, argumentos)
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
     if op.startswith("respostas_guardadas."):

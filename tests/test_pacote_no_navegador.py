@@ -172,11 +172,11 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     casa.demora = 0.6
     p.clicar("button[value=abrir]", 4)
-    p.pg.wait_for_url("**/processos*")
+    p.pg.wait_for_url("**/compra?processo=*")
     gravado = con.execute("SELECT id, referencia FROM processo").fetchall()
     assert len(gravado) == 1 and casa.quantos("POST", "/pedido", acao="abrir") == 1
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(f"Pedido {gravado[0]['referencia']} aberto. Ver as compras parecidas")
-    assert p.pg.locator(".ui-aviso a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}" and p.pg.url.endswith("/processos")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text("Pedido aberto.")
+    assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra" and "feito=" not in p.pg.url
     casa.demora = 0
     p.pg.reload()
     expect(p.pg.locator("h1")).to_have_text("Processos de compra")
@@ -278,9 +278,9 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     casa.grava_e_cai = 1                                                                          # o banco gravou, e a resposta se perdeu
     p.pg.click("button[value=abrir]")
-    p.pg.wait_for_url("**/processos")
+    p.pg.wait_for_url("**/compras/compras")
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1
-    p.pg.click("nav.lateral a[href$='/pedido']")
+    p.pg.click("#conteudo a[href$='/pedido']")
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
     p.pg.click("button[value=abrir]")
@@ -303,20 +303,20 @@ def test_o_cadastro_que_caiu_no_envio_volta_preenchido_menos_a_senha(pessoa, cas
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):
     pg = pessoa.pg
     pessoa.abrir("/usuarios")
-    pg.click("nav.lateral a[href$='/processos']")                                                # sem nada escrito não há pergunta
-    pg.wait_for_url("**/processos")
+    pg.click("nav.lateral a[href$='/compras/compras']")                                                # sem nada escrito não há pergunta
+    pg.wait_for_url("**/compras/compras")
     pessoa.abrir("/usuarios")
     pg.fill("#u-nome", "Ana")
-    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("nav.lateral a[href$='/compras/compras']")
     expect(pg.locator("dialog[open] h2")).to_have_text("Sair sem salvar?")
     pg.keyboard.press("Escape")                                                                   # o Esc nunca descarta
     assert pg.url.endswith("/usuarios") and pg.input_value("#u-nome") == "Ana"
-    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("nav.lateral a[href$='/compras/compras']")
     pg.click("dialog[open] >> text=Continuar editando")
     assert pg.locator("dialog").count() == 0 and pg.input_value("#u-nome") == "Ana"
-    pg.click("nav.lateral a[href$='/processos']")
+    pg.click("nav.lateral a[href$='/compras/compras']")
     pg.click("dialog[open] >> text=Descartar")
-    pg.wait_for_url("**/processos")
+    pg.wait_for_url("**/compras/compras")
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -388,10 +388,10 @@ def test_a_sessao_que_acabou_leva_a_entrada_e_devolve_a_pagina_com_o_texto(casa,
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
     p.pg.wait_for_timeout(900)
     p.ctx.clear_cookies()
-    p.pg.click("nav.lateral a[href$='/processos']")
+    p.pg.click("nav.lateral a[href$='/compras/compras']")
     expect(p.pg.locator(".ui-faixa")).to_contain_text("O seu tempo de acesso acabou.")
     p.entrar("saude")
-    assert p.pg.url.endswith("/processos")
+    assert p.pg.url.endswith("/compras/compras")
     p.abrir("/pedido")
     expect(p.pg.locator("#t_1")).to_have_value("bola futsal")
 
