@@ -73,7 +73,7 @@
 .da-compra .bloco{margin:0;padding:18px 20px}
 .da-compra .bloco h2{font-size:18px;margin:0 0 12px}
 .da-compra .area-tabela{margin:0}
-.modelo-da-compra{padding:0 18px 16px;margin:0;overflow-wrap:anywhere}
+.modelo-da-compra{padding:12px 18px 16px;margin:0;overflow-wrap:anywhere}
 .historico-da-compra li{display:grid;gap:2px;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px}
 .historico-da-compra li:first-child{border-top:0;padding-top:0}
 .historico-da-compra time,.historico-da-compra .quem{font-size:14px;color:var(--bring-muted)}
@@ -89,7 +89,7 @@
 .lista-etapas .passou{color:#8A1500;font-weight:600}
 .lista-etapas .muda{text-align:right}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
-#sei .campos-da-etapa{margin-top:12px}
+#sei .campos-da-etapa,#sei p+p{margin-top:12px}
 
 /* a página do documento */
 .escrevendo-agora{background:#fff;border:2px solid var(--bring-primary);border-radius:16px;padding:16px 20px;display:grid;gap:10px;margin:14px 0}
