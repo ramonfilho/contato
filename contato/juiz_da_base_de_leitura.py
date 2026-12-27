@@ -260,7 +260,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
         uso, falha = dado.get("usage") or {}, {}
         return dado
     except ErroDoJuiz as erro:
-        falha["erro"] = str(erro)[:300]
+        falha["erro"] = para_o_log(erro)[:300]
         raise
     finally:
         rodada.anotar_gasto_da_chave(custo_em_dolar(uso), "escolha das compras", {**chamada, "uso": tokens(uso), **falha})

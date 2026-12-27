@@ -66,6 +66,9 @@ _TAMANHOS = re.compile(rf"item\D{{0,12}}?{_NUMERO}\s*([^,;]*?)[,;]?\s*(?:e\s+)?c
 _SABIDOS = {1.0, 12.0, 30.0, 365.0, 24.0, 60.0, 1000.0}
 
 
+juiz.TAREFAS.update({SISTEMA_DO_ITEM: "tipo_do_item", SISTEMA_DAS_COMPRAS: "mesmo_item_do_preco"})      # o nome de cada pergunta na tela Custo de IA
+
+
 def _limpo(texto: Any, tamanho: int) -> str:
     return " ".join(str(texto or "").split())[:tamanho]
 

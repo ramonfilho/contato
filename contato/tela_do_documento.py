@@ -186,7 +186,7 @@ def _o_que_ficou_diferente(documento: dict, estado: str) -> str:
 def _aviso_da_correcao(consulta: dict[str, str]) -> str:
     """Depois de salvar: a correção foi gravada e, quando ela tocou um dado da compra, os documentos seguintes já saem com ele."""
     nomes = {**etapas.NOMES_DOS_DADOS, etapas.MEDIDA: etapas.NOME_DA_MEDIDA}
-    dados = [nomes[k] for k in consulta.get("dados", "").split(",") if k in nomes]
+    dados = [nomes[k] for k in re.findall(r"\w+", consulta.get("dados", "")) if k in nomes]
     return "Correção gravada." + (f' Os próximos documentos já saem com o que você mudou ({", ".join(d[:1].lower() + d[1:] for d in dados)}).' if dados else "")
 
 

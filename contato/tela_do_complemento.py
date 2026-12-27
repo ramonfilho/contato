@@ -162,10 +162,10 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
 
 
 def _depois_de_confirmar(cascata: dict, compra: dict, enviado: dict[str, Any]) -> str:
-    """Sem pergunta do preço a responder, quem confirma vai direto escolher o modelo (27/12/2026). A página da compra fica para quem ainda tem pergunta, para quem confirmou antes de o
-    sistema saber se há alguma, e para quem voltou só para mudar um dado, com o modelo já escolhido."""
+    """Sem pergunta do preço à espera de resposta, quem confirma vai direto escolher o modelo (27/12/2026). Quem confirma antes de a pesquisa das medidas terminar também vai na hora: a pergunta
+    que ela trouxer fica na página da compra. Param nela quem tem pergunta que não estava na tela e quem voltou só para mudar um dado, com o modelo já escolhido."""
     preco, s = compra.get("preco") or {"prontas": True, "perguntas": [], "vistas": False}, etapas.situar(compra)
-    sem_pergunta = preco["prontas"] and (not preco["perguntas"] or preco["vistas"] or bool(enviado.get("precos")))
+    sem_pergunta = not preco["perguntas"] or preco["vistas"] or bool(enviado.get("precos"))
     return tc.MODELO if sem_pergunta and s["momento"] == "escolher" and etapas.e_a_vez_de(cascata["usuario"], compra, s) else tc.COMPRA
 
 

@@ -615,7 +615,7 @@ def credito_da_chave() -> dict[str, Any] | None:
     try:
         return gasto_da_chave.situacao(nuvem.LeituraLeve, parametro, datetime.now(FUSO_DO_BRASIL))
     except Exception as erro:  # noqa: BLE001 - a página do custo abre mesmo sem o crédito
-        print(json.dumps({"credito_sem_leitura": type(erro).__name__}), file=sys.stderr, flush=True)
+        print(para_o_log(f"[tela-do-piloto] sobra do credito sem leitura: {type(erro).__name__}"), file=sys.stderr, flush=True)
         return None
 
 
