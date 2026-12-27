@@ -18,7 +18,8 @@ O que acontece:
    ficam no banco, e o documento continua da parte em que parou quando a chave nova entrar;
 8- a mesma falha se repete: a página espera cada vez mais para chamar de novo (documentos_do_processo.retomar), e na terceira chamada sem nenhuma parte nova sai um e-mail para a
    equipe, um por documento e por dia. A página nunca pede nada à pessoa.
-Saída: {"ok": true, "situacao": pronto, continua, outra_rodada_escreve, ninguem_espera, sem_credito ou desligado}. Quem chama não lê: a tela lê o banco.
+9- a chamada que gasta e volta vazia ou com erro conta para o teto do dia, 6 por documento. No teto a escrita para, a equipe recebe um e-mail, e a página diz que continua amanhã.
+Saída: {"ok": true, "situacao": pronto, continua, teto_do_dia, outra_rodada_escreve, ninguem_espera, sem_credito ou desligado}. Quem chama não lê: a tela lê o banco.
 Quem usa: a página do documento. Como se prova: tests/test_redator_na_nuvem.py, com um modelo de mentira que falha, demora e corta no meio.
 A chave do modelo vem de um parâmetro cifrado do cofre, cujo nome está no ambiente. Ela não entra em log, em erro nem em resposta.
 """
@@ -30,8 +31,9 @@ import threading
 import time
 import urllib.request
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -76,6 +78,10 @@ class SemChave(Exception):
 
 class RespostaVazia(Exception):
     """O modelo terminou sem dizer nada, VAZIAS_SEGUIDAS vezes na mesma pergunta. A etapa seguinte pergunta de novo: vazio nunca vale como "está tudo certo"."""
+
+
+class TetoDoDia(Exception):
+    """O documento já perdeu hoje todas as chamadas que podia perder. A escrita para sem gastar mais nada, e continua no dia seguinte."""
 
 
 class DocumentoParou(RuntimeError):
@@ -136,16 +142,33 @@ class _Registro:
 class EscritorDaChavePaga:
     """Uma chamada ao modelo, recebida em pedaços, com o texto que se repete guardado pelo serviço por 5 minutos. O que passa sozinho vira ServicoForaDoAr."""
 
-    def __init__(self, abrir: Callable[[], anthropic.Anthropic], registro: _Registro, resta: Callable[[], float]):
+    def __init__(self, abrir: Callable[[], anthropic.Anthropic], registro: _Registro, resta: Callable[[], float], falhas_que_restam: int = 6):
+        self.restam, self.a_caminho, self.vaga = falhas_que_restam, 0, threading.Condition()
         self.abrir, self.cliente, self.registro, self.resta, self.trava = abrir, abrir(), registro, resta, threading.Lock()
         self.caido = ""              # o que a última resposta do serviço disse, quando foi falha. A chamada que dá certo apaga
+
+    @contextmanager
+    def _lugar(self) -> Iterator[None]:
+        """As chamadas a caminho nunca são mais do que as que ainda podem se perder hoje (documentos_do_processo.TETO_DE_FALHAS). A que volta boa devolve o lugar, e por isso não conta."""
+        with self.vaga:
+            self.vaga.wait_for(lambda: self.restam <= 0 or self.a_caminho < self.restam)
+            if self.restam <= 0:
+                raise TetoDoDia
+            self.a_caminho += 1
+        try:
+            yield
+        finally:
+            with self.vaga:
+                self.a_caminho -= 1
+                self.vaga.notify_all()
 
     def escrever(self, sistema: str, entrada: str, *, tarefa: str) -> redator.Resposta:
         vazias = 0
         while vazias < VAZIAS_SEGUIDAS:
             cliente = self.cliente
             try:
-                resposta = self._uma_chamada(cliente, sistema, entrada, tarefa)
+                with self._lugar():
+                    resposta = self._uma_chamada(cliente, sistema, entrada, tarefa)
                 if resposta.texto.strip():
                     return resposta
                 vazias += 1              # aqui, e não em quem perguntou: a conferência e a correção leriam o vazio como "nada a mudar"
@@ -196,7 +219,11 @@ class EscritorDaChavePaga:
 
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
         nome = redator.modelo_da(tarefa)[0]
-        rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, uso) * AUMENTO_DO_PAIS, "redator", {
+        custo = modelo.custo_usd(nome, uso) * AUMENTO_DO_PAIS
+        if erro and custo > 0:                       # a mesma conta que o banco faz para o dia inteiro
+            with self.vaga:
+                self.restam -= 1
+        rodada.anotar_gasto_da_chave(custo, "redator", {
             "tarefa": tarefa, "tipo": TIPOS[tarefa], "modelo": nome, "uso": modelo.tokens(uso), "inicio": inicio, **({"estado": "falhou", "erro": erro[:300]} if erro else {})})
         self.registro.gravar()                       # na hora, porque esta função pode morrer no meio do documento
 
@@ -359,10 +386,17 @@ def _pagina_oficial(endereco: str) -> str:
     return bruto.decode("utf-8", "replace") if b"utf-8" in bruto[:3000].lower() else bruto.decode("latin-1")
 
 
+def _dia(documento: Mapping[str, Any]) -> date:
+    """O dia em que o documento começou, no horário do Brasil. A parte escrita dias depois segue a mesma data das outras."""
+    return date.fromisoformat(documento["comecou_em"][:10])
+
+
 def _regras_de_hoje(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
-    """As linhas da ficha que saem do pedido, do que Contagem mais usa e, depois da pesquisa de preços, a cota de microempresa pelo valor de cada item."""
+    """As linhas da ficha que saem do pedido, do que Contagem mais usa e, depois da pesquisa de preços, a cota de microempresa pelo valor de cada item.
+    O limite da cota muda em 01/01/2027, e quem manda é o dia em que começou o documento mais novo: a virada do ano não muda o que já está escrito."""
     natureza = edital.natureza(compra)
-    cota = ficha_guardada.da_participacao(edital.itens_com_valor(compra), natureza, regras_do_edital.calendario(date.today(), natureza).publicacao)
+    dia = max(_dia(d) for t, d in compra["documentos"].items() if t in redator.NOMES)
+    cota = ficha_guardada.da_participacao(edital.itens_com_valor(compra), natureza, regras_do_edital.calendario(dia, natureza).publicacao)
     return {**redator.regras_da_compra(compra), **({"participacao": cota} if cota else {})}
 
 
@@ -438,12 +472,12 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
-            escritor = EscritorDaChavePaga(cliente, registro, resta)
+            escritor = EscritorDaChavePaga(cliente, registro, resta, documento.get("falhas_que_restam", 6))
             if tipo in edital.NOMES:
                 if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):          # o valor do ano sai por decreto no fim de dezembro, e o edital usa o oficial assim que ele aparece
                     regras_do_edital.busca_o_ato(regras_do_edital.calendario(date.today(), edital.natureza(compra)).publicacao.year, _pagina_oficial)
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
-                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, resta=resta, dormir=dormir)
+                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
             else:
                 estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico") if p.get("texto")) if tipo == "termo_de_referencia" else ""
                 de_hoje = _regras_de_hoje(do_pedido)
@@ -462,7 +496,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                         espera = _precos_ao_lado(banco, quem, escritor, resta, dormir, chamada)
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
-                                          ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS)
+                                          ano=_dia(documento).year, resta=resta, dormir=dormir, valor_que_chega=espera, tem_outra_etapa=etapa < ETAPAS)
             if not lido["partes"]:
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})
@@ -475,7 +509,11 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         return {"situacao": "ninguem_espera"}
     except SemChave as motivo:
         return {"situacao": "sem_credito", "motivo": str(motivo)}
+    except TetoDoDia:
+        return {"situacao": "teto_do_dia", "etapa": etapa}
     except (SemTempo, RespostaVazia, redator.ServicoForaDoAr) as motivo:
+        if escritor and escritor.restam <= 0:
+            return {"situacao": "teto_do_dia", "etapa": etapa}
         # quem percebe primeiro que o tempo acabou é a chamada nova, e não a que falhou: o que diz se o serviço está caído é a última resposta dele
         caido = (escritor.caido if escritor else "") or ("" if isinstance(motivo, SemTempo) else str(motivo))
         continua = seguinte(caido or str(motivo))
@@ -548,6 +586,8 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
         r = _rodada(evento, contexto, banco)
         if r["situacao"] == "sem_credito":
             r["avisou"] = _aviso(gasto_da_chave.avisar_sem_credito, r["motivo"])
+        if r["situacao"] == "teto_do_dia":
+            r["avisou"] = _aviso(gasto_da_chave.avisar_documento_parado, evento["documento_id"], evento["processo_id"], 0)
         return {"ok": True, "op": op, **r}
     finally:
         if os.environ.get(TOPICO_DO_ALERTA):

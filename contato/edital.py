@@ -23,7 +23,7 @@ from contato import edital_conferencia as confere
 from contato import entre_documentos, ficha_guardada, leitura_do_termo, modelo, problemas_do_edital, redator, regras_do_termo, regras_por_tipo
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
-from contato.redator_conferencia import FALTA, simples
+from contato.redator_palavras import FALTA, simples
 
 EDITAL, MINUTA = "edital", "minuta_do_contrato"
 redator.DAS_TAREFAS.setdefault("edital_le", (modelo.HAIKU, "low"))        # aponta onde o termo diz cada coisa, e não escreve nada
@@ -199,7 +199,7 @@ class RedacaoDoEdital:
         return [leitura_do_termo.Paragrafo(fim[t["chave"]], t["chave"], t["titulo"], 1, " | ".join(str(c) for c in linha)) for t in self.termo_com_a_ficha if t["chave"] in fim for q in t.get("quadros") or [] for linha in q["linhas"]]
 
     def _le_a_ficha(self) -> None:
-        self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada)
+        self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada, self.mudancas)
         r, f, b = self.do_termo, self.leitura.fatos, self.leitura.blocos
         if r and "sem_leitura" not in r:
             f |= {"continuado": "continuo" in r, "planilha": "planilha" in r, "sem_economica": "economica_dispensada" in r, "sem_tecnica": not r["tecnica"]}

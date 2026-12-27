@@ -36,7 +36,7 @@ from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
 from contato import redator_posicoes as posicoes
 from contato import redator_trechos as trechos
-from contato.redator_conferencia import FALTA
+from contato.redator_palavras import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"

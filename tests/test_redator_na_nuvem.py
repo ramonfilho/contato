@@ -1,6 +1,9 @@
 """A função do redator na nuvem, com um modelo de mentira que fala como o de verdade e falha, demora e corta no meio de propósito. Nada pago roda aqui."""
 from __future__ import annotations
 
+import os
+import contextlib
+import getpass
 import json
 import re
 import threading
@@ -11,13 +14,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import anthropic
+import psycopg
 import pytest
 
 from contato import config, db, etapas_da_compra, modelo, nuvem
 from contato.conexao_da_funcao import ConexaoDaFuncao
-from contato.lambdas import compras_banco
+from contato.lambdas import compras_banco, compras_migracao
 from contato.lambdas import redator as na_nuvem
+from contato import tela_do_documento
 from contato import tela_do_piloto as tela
+from tests.conftest import url_admin_teste
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO, _pedido, _sessao
 from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, piloto, quem  # noqa: F401
 
@@ -100,17 +106,32 @@ class ModeloDeMentira:
         return anthropic.Anthropic(api_key=self.chave, base_url=f"http://127.0.0.1:{self.servidor.server_port}", max_retries=0, timeout=anthropic.Timeout(1.0, connect=1.0))
 
 
+def _com_a_conta(url, *conta):
+    """O mesmo banco e o mesmo esquema, com outra conta: o usuário e a senha de teste dele."""
+    return psycopg.conninfo.make_conninfo(**{**psycopg.conninfo.conninfo_to_dict(url), **dict(zip(("user", "password"), conta, strict=True))})
+
+
 class CopiasDaFuncaoDoBanco:
     """Como na nuvem: cada pedido que corre ao mesmo tempo ocupa uma cópia da função do banco, e cada cópia tem a própria conexão. Com uma conexão só, dois pedidos juntos
-    entram na transação um do outro, o que na nuvem não acontece."""
+    entram na transação um do outro, o que na nuvem não acontece. Cada cópia entra com um usuário igual ao do ar, criado pela mesma função que cria o de lá
+    (contato/lambdas/compras_migracao.py, conceder), e não com o dono do banco: a leitura ou a gravação sem permissão cai aqui, antes de cair no ar."""
+
+    SENHA_DO_AR = "senha-de-teste"
 
     def __init__(self):
+        self.papel, self.dono = f"teste_do_ar_{os.getpid()}_{id(self) % 1_000_000}", None
         self.todas, self.livres, self.trava, self.fio = [], [], threading.Lock(), threading.local()
 
     def abrir(self, instancia, espera_s=None):
         with self.trava:
+            if self.dono is None:
+                self.url, admin = db.url_da_config(config.carregar(instancia)), psycopg.conninfo.conninfo_to_dict(url_admin_teste())
+                self.dono = (instancia, _com_a_conta(self.url, admin.get("user") or getpass.getuser(), admin.get("password")))
+                with contextlib.closing(db.conectar_restrito(*self.dono)) as con:
+                    compras_migracao.conceder(con, self.SENHA_DO_AR, self.papel)
             if not self.livres:
-                self.todas.append(ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, db.url_da_config(config.carregar(instancia)))))
+                do_ar = _com_a_conta(self.url, self.papel, self.SENHA_DO_AR)
+                self.todas.append(ConexaoDaFuncao(lambda: db.conectar_restrito(instancia, do_ar)))
                 self.livres.append(self.todas[-1])
             self.fio.copia = self.livres.pop()
         return self.fio.copia.abrir(espera_s)
@@ -121,6 +142,14 @@ class CopiasDaFuncaoDoBanco:
             copia.soltar()
             with self.trava:
                 self.livres.append(copia)
+
+    def fechar(self):
+        for copia in self.todas:
+            copia.fechar()
+        if self.dono is not None:
+            with contextlib.closing(db.conectar_restrito(*self.dono)) as con:
+                con.execute(f'DROP OWNED BY "{self.papel}"')
+                con.execute(f'DROP ROLE "{self.papel}"')
 
 
 def sem_o_modelo_dos_precos(chave, corpo):
@@ -172,8 +201,7 @@ def caso(quem, monkeypatch):  # noqa: F811
     doc = certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")
     yield Caso(mentira, copias, {"op": "redator.escrever", "usuario_id": quem["saude"], "processo_id": compra, "documento_id": doc["documento_id"], "tipo": "estudo_tecnico"})
     mentira.servidor.shutdown()
-    for copia in copias.todas:
-        copia.fechar()
+    copias.fechar()
 
 
 def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, capsys):
@@ -192,7 +220,7 @@ def test_o_modelo_cai_demora_e_corta_e_o_documento_sai_inteiro_sozinho(caso, cap
 def test_fora_do_ar_ate_o_fim_avisa_e_a_etapa_seguinte_continua_da_parte_em_que_parou(caso, capsys):
     """O modelo cai com partes já prontas e não volta mais. Quem percebe que o tempo acabou é a chamada nova, que nem sai: mesmo assim o aviso tem de acender."""
     caso.mentira.falhas, relogio = {n: "529" for n in range(16, 4000)}, Relogio()
-    with pytest.raises(na_nuvem.DocumentoParou, match="(respondeu 529|sem conexão com o serviço do modelo).*etapa seguinte ja foi chamada"):
+    with pytest.raises(na_nuvem.DocumentoParou, match="(?:respondeu 529|sem conexão).*etapa seguinte ja foi chamada"):
         # o erro é o que o alarme conta. Na máquina cheia, a última chamada pode cair pelo segundo de espera do teste antes de o 529 chegar
         caso.rodar(relogio.resta, dormir=relogio.dormir)
     assert relogio.resta() > 0                                            # saiu sozinha, antes de a nuvem cortar a função
@@ -376,10 +404,10 @@ QUAL_PERGUNTA = {"decidir": "FATOS DESTA COMPRA", "escrever": "Escreva só as pa
 
 @pytest.mark.parametrize("qual", QUAL_PERGUNTA)
 def test_a_resposta_vazia_e_pedida_de_novo_na_mesma_rodada(caso, banco, monkeypatch, qual):  # noqa: F811
-    certa, vistas = resposta, []
+    certa, vistas, so_esta = resposta, [], {}
 
     def duas_vazias(pedido):
-        if pedido.startswith(QUAL_PERGUNTA[qual]):
+        if pedido.startswith(QUAL_PERGUNTA[qual]) and so_esta.setdefault("a", pedido) == pedido:          # uma pergunta só: com várias, o teto do dia chega antes
             vistas.append(pedido)
             if vistas.count(pedido) <= 2:
                 return ""
@@ -391,11 +419,11 @@ def test_a_resposta_vazia_e_pedida_de_novo_na_mesma_rodada(caso, banco, monkeypa
 
 
 @pytest.mark.parametrize("qual", QUAL_PERGUNTA)
-def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_conferido(caso, monkeypatch, qual):
-    certa, vistas = resposta, []
+def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_conferido(caso, banco, monkeypatch, qual):  # noqa: F811
+    certa, vistas, so_esta = resposta, [], {}
 
     def sempre_vazia(pedido):
-        if pedido.startswith(QUAL_PERGUNTA[qual]):
+        if pedido.startswith(QUAL_PERGUNTA[qual]) and so_esta.setdefault("a", pedido) == pedido:          # uma pergunta só: com várias, o teto do dia chega antes
             vistas.append(pedido)
             return ""
         return certa(pedido)
@@ -404,9 +432,34 @@ def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_co
         caso.rodar()
     assert [e["etapa"] for e in caso.seguintes] == [2] and max(vistas.count(p) for p in vistas) == 3
     if qual == "conferir":                 # o texto do modelo que ninguém conferiu não aparece como pronto. As partes que o programa monta não passam pela conferência
-        assert not [p for p in certo("documento.ler", **caso.compra)["partes"] if p["estado"] == "pronta" and "A secretaria precisa" in (p["texto"] or "")]
+        assert [p for p in certo("documento.ler", **caso.compra)["partes"] if p["estado"] != "pronta"]
+    # a segunda etapa chega ao teto do dia: 6 chamadas perdidas, e nenhuma etapa nova sai
+    assert caso.rodar(evento=caso.seguintes[0]) == {"situacao": "teto_do_dia", "etapa": 2} and [e["etapa"] for e in caso.seguintes] == [2] and len(vistas) == 6
     monkeypatch.setitem(globals(), "resposta", certa)
-    assert caso.rodar(evento=caso.seguintes[0])["situacao"] == "pronto"
+    antes = len(caso.mentira.pedidos)
+    banco.execute("UPDATE documento_do_processo SET chamado_em = '2026-01-01T00:00:00-03:00'")          # a página aberta pergunta de novo, muito tempo depois
+    assert certo("documento.retomar", **caso.compra)["chamar"] is False and caso.rodar()["situacao"] == "teto_do_dia" and len(caso.mentira.pedidos) == antes
+    lido = certo("documento.ler", **caso.compra)
+    pagina = tela_do_documento._andamento(lido["documento"], lido["partes"], "", {}, lido["compra"], "estudo_tecnico", "compra", False)
+    assert lido["documento"]["falhas_que_restam"] == 0 and "<strong data-teto>A escrita continua amanhã." in pagina and "<strong data-sem-teto hidden>" in pagina
+    assert not re.search(r"tente|de novo|recarregue|fila", tela_do_documento.NO_TETO)
+    # no dia seguinte a conta recomeça, e o documento continua da parte em que parou
+    banco.execute("UPDATE chamada_de_ia SET inicio = replace(inicio, substr(inicio, 1, 10), '2026-01-01'), fim = replace(fim, substr(fim, 1, 10), '2026-01-01')")
+    assert caso.rodar()["situacao"] == "pronto"
+
+
+def test_a_virada_do_ano_nao_muda_a_cota_do_que_ja_esta_escrito(monkeypatch):
+    """O limite da cota de microempresa muda em 01/01/2027. Manda o dia em que começou o documento mais novo, no horário do Brasil, e não o relógio da nuvem."""
+    monkeypatch.setattr(na_nuvem.edital, "natureza", lambda compra: na_nuvem.regras_do_edital.BENS)
+    monkeypatch.setattr(na_nuvem.edital, "itens_com_valor", lambda compra: [{"numero": "1", "quantidade": 10, "total": 100_000.0}])
+    monkeypatch.setattr(na_nuvem.redator, "regras_da_compra", lambda compra: {})
+
+    def cota(**comecos):
+        return na_nuvem._regras_de_hoje({"documentos": {tipo: {"comecou_em": f"{dia}T22:30:00-03:00"} for tipo, dia in comecos.items()}})["participacao"]["valor"]
+    assert cota(estudo_tecnico="2026-12-29") == "cota"                                                         # às 22:30 do dia 29 o relógio da nuvem já diz dia 30
+    assert cota(estudo_tecnico="2026-12-30") == cota(estudo_tecnico="2027-01-04") == "exclusivo"               # 31/12 não é dia útil em Contagem: quem começa no dia 30 publica em 04/01/2027
+    assert cota(estudo_tecnico="2026-12-29", termo_de_referencia="2027-01-04") == "exclusivo"                  # o termo novo segue a data dele, e o estudo reaberto depois não volta a regra
+    assert cota(estudo_tecnico="2026-12-29", edital="2027-01-04") == "cota"                                    # o edital confere o limite por conta própria
 
 
 def test_a_conferencia_da_chave_pede_o_mesmo_pais_e_grava_os_dez_por_cento(caso, banco, monkeypatch):  # noqa: F811
@@ -470,3 +523,33 @@ def test_na_terceira_chamada_sem_parte_nova_sai_um_aviso_so(monkeypatch):
         evento = {"op": "redator.escrever", "usuario_id": 1, "processo_id": 7, "documento_id": 9, "tipo": "estudo_tecnico", **({"voltas": voltas} if voltas else {})}
         assert na_nuvem.handler(evento)["situacao"] == "pronto" and len(enviados) == (1 if (voltas or 0) >= 3 else 0)
     assert enviados[0]["Subject"].isascii() and len(enviados[0]["Subject"]) < 100 and "documento 9 da compra 7" in enviados[0]["Message"]
+
+
+def test_o_banco_de_mentira_entra_com_o_usuario_do_ar_e_nao_com_o_dono(caso):
+    """Se esta conexão voltar a ser a do dono, a falta de permissão só aparece no ar."""
+    assert caso.rodar()["situacao"] == "pronto"
+    with contextlib.closing(db.conectar_restrito("compras", _com_a_conta(caso.copias.url, caso.copias.papel, caso.copias.SENHA_DO_AR))) as con:
+        r = con.execute("SELECT session_user AS quem, (SELECT rolsuper FROM pg_roles WHERE rolname = session_user) AS manda_em_tudo, "
+                        "(SELECT count(*) FROM pg_tables WHERE schemaname = current_schema() AND tableowner = session_user) AS e_dono_de").fetchone()
+    assert (r["quem"], r["manda_em_tudo"], r["e_dono_de"]) == (caso.copias.papel, False, 0)
+
+
+def test_oito_partes_ao_mesmo_tempo_perdem_no_maximo_seis_e_as_boas_nao_contam():
+    """As que estão a caminho esperam um lugar: 8 vazias juntas viram 6 no máximo, e 8 boas passam todas."""
+    for texto, passam, perdidas in (("", 0, 6), ("texto", 8, 0)):
+        escritor, juntas, no_ar = na_nuvem.EscritorDaChavePaga(lambda: None, None, lambda: 900.0), [], []
+
+        def chamada(cliente, sistema, entrada, tarefa, escritor=escritor, texto=texto, juntas=juntas, no_ar=no_ar):
+            no_ar.append(1)
+            juntas.append(len(no_ar))
+            time.sleep(0.02)
+            no_ar.pop()
+            if not texto:
+                with escritor.vaga:
+                    escritor.restam -= 1
+            return na_nuvem.redator.Resposta(texto, None, 0.0)
+        escritor._uma_chamada = chamada
+        with ThreadPoolExecutor(8) as fios:
+            erros = [f.exception() for f in [fios.submit(escritor.escrever, "s", str(n), tarefa="redacao_escreve") for n in range(8)]]
+        assert sum(e is None for e in erros) == passam and 6 - escritor.restam == perdidas and max(juntas) <= 6
+        assert all(isinstance(e, (na_nuvem.TetoDoDia, na_nuvem.RespostaVazia)) for e in erros if e)

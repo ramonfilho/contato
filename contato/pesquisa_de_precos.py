@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra
+from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra, valor_preliminar
 from contato.cpf_no_texto import sem_cpf
 
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
@@ -311,7 +311,7 @@ def preliminar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, 
         saem.append({"unitario": float(i["unitario"]) if fechado else None, "total": float(i["total"]) if fechado else None, "precos": len(usados), "publicos": len(publicos), "respostas": len(empresas),
                      "antigos": sum(1 for p in publicos if p["antigo"]), "menor": min((p["vale"] for p in usados), default=None), "maior": max((p["vale"] for p in usados), default=None),
                      "de": min((p["dia"] for p in usados), default=None), "ate": max((p["dia"] for p in usados), default=None), "compras": [str(p.get("compra") or "") for p in publicos][:11],
-                     "fontes": list(dict.fromkeys(fontes)), "motivo": i["sem_comparacao"] or ""})
+                     "fontes": list(dict.fromkeys(fontes)), "motivo": i["sem_comparacao"] or "", **({} if fechado or i["sem_comparacao"] else valor_preliminar.perto(i["precos"]))})
     quando = max((str(i["pesquisado_em"])[:10] for i in lista if i["pesquisado_em"]), default=_hoje().isoformat())
     return {"feita_em": quando, "itens": saem, "faltam": sum(1 for i in lista if not i["conferido"]),
             "total": float(sum((i["total"] for i in lista), Decimal("0.00"))) if all(i["falta"] is None for i in lista) else None}

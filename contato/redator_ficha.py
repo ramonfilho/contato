@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contato import regras_por_tipo
-from contato.redator_conferencia import _COM_UNIDADE, _ENDERECO, FALTA, simples
+from contato.redator_palavras import _COM_UNIDADE, _ENDERECO, FALTA, simples
 
 _TEMPO = r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias? corridos|dias?|horas|meses|anos?)"
 _LONGE = r"[^.;]{0,80}?"

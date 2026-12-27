@@ -298,6 +298,9 @@ class Fonte:
     def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
         return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
 
+    def trocar_dado(self, usuario_id: int, compra_id: int, tipo: str, visto: str, escolhidas: list[int]) -> dict:
+        return self._chamar("documento.trocar_dado", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "visto": visto, "escolhidas": escolhidas})
+
     def desfazer_troca(self, usuario_id: int, compra_id: int, tipo: str, troca: int) -> dict:
         return self._chamar("documento.desfazer_troca", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "troca": troca})
 

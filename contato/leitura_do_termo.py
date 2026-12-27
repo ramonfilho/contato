@@ -15,7 +15,7 @@ from typing import Any
 
 from contato import ficha_do_termo
 from contato import quebras_do_texto as quebras
-from contato.redator_conferencia import simples
+from contato.redator_palavras import simples
 
 BLOCOS = {"execucao": "como, onde e em que prazo o objeto é entregue ou executado", "pagamento": "recebimento, medição, liquidação e pagamento",
           "obrigacoes_do_contratante": "as obrigações do contratante", "obrigacoes_do_contratado": "as obrigações do contratado",

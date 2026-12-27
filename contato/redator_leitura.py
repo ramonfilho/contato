@@ -19,7 +19,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from contato.redator_conferencia import FALTA, simples
+from contato.redator_palavras import FALTA, simples
 
 _ABREVIADAS = re.compile(r"(?i)(?:\b(?:arts?|incs?|al|n|nº|no|sr|sra|dr|dra|etc|ex|p|pág|cap|obs|tel|av|ltda|cia|min|máx|aprox|vs|[a-z])\.)$")
 _FIM = re.compile(r"[.!?][)\"”]*\s+(?=[\"“(\[]?[A-ZÀ-Ý0-9\[])")

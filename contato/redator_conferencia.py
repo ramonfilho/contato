@@ -15,15 +15,14 @@ Quem usa: contato/redator.py. Como se prova: tests/test_redator_conferencia.py.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
 from contato import modelo_de_documento, redator_fala
+from contato.redator_palavras import _COM_UNIDADE, _ENDERECO, _UNIDADES, FALTA, simples
 
-FALTA = re.compile(r"\[FALTA:[^\]\n]{2,300}\]")
 # Os números que a lei fixa e que o texto pode dizer sem estarem no pedido, com a unidade em que ela os diz e o artigo.
 NUMEROS_DA_LEI = {
     (25, "%"): "Lei 14.133/2021, art. 125 (acréscimo ou supressão) e LC 123/2006, art. 48, III (cota reservada)",
@@ -48,19 +47,14 @@ _CODIGO = re.compile(r"(?<![\d.])\d{1,10}(?:\.\d{1,10}){3,}(?![\d.]*\d)(?!-\d)")
 _NUMERO_DE_PROCESSO = re.compile(r"\b\d{1,6}\s*/\s*(?:19|20)\d\d\b")
 _CONTATO = re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+|\(\s*\d\d\s*\)\s*\d{4,5}-?\d{4}|\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b")
 _NORMA_TECNICA = re.compile(r"\b(?:ABNT\s*)?(?:NBR|ISO|IEC|ASTM|NR|INMETRO)(?:[\s/]*(?:NBR|ISO|IEC|n[º°o.]*))*[\s-]*\d[\d.:-]*", re.IGNORECASE)
-_ENDERECO = re.compile(r"(?i:\b(?:rua|avenida|av\.|pra[cç]a|rodovia|alameda|travessa|estrada))\s+(?:(?:de|da|do|das|dos|e)\s+)?[A-ZÀ-Ý][\wÀ-ÿ'.]+(?:\s+(?:de|da|do|das|dos|e|[A-ZÀ-Ý][\wÀ-ÿ'.]+))*"
-                       r"(?:\s*,\s*(?:n[º°o.]*\s*)?\d[\d.]*)?")
 _NOME = re.compile(r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ']+(?:\s+(?:de|da|do|das|dos|e)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']+|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']+)+")
 _SECRETARIA = re.compile(r"\b(?i:secretaria(?:\s+municipal)?(?:\s+adjunta)?|subsecretaria|superintend[eê]ncia|diretoria|coordenadoria)\s+(?:de|da|do|das|dos)\s+"
                          r"[A-ZÀ-Ý][\wÀ-ÿ]+(?:(?:\s*,\s*|\s+e\s+|\s+(?:de|da|do|das|dos)\s+|\s+)[A-ZÀ-Ý][\wÀ-ÿ]+)*")
 _POR_EXTENSO = {"um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4, "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9, "dez": 10, "onze": 11,
                 "doze": 12, "treze": 13, "quatorze": 14, "catorze": 14, "quinze": 15, "dezesseis": 16, "dezoito": 18, "vinte": 20, "trinta": 30, "quarenta": 40,
                 "quarenta e cinco": 45, "cinquenta": 50, "sessenta": 60, "noventa": 90, "cem": 100, "cento e vinte": 120, "cento e oitenta": 180, "mil": 1000}
-_UNIDADES = (r"dias?|horas?|minutos?|meses|m[eê]s|anos?|semanas?|unidades?|pe[cç]as?|caixas?|pacotes?|kits?|pares|litros?|quilos?|kg|g|km|metros?|m2|m²|cm|mm|"
-             r"pessoas?|servidores|alunos?|pacientes?|fam[ií]lias|vagas|postos|visitas|vezes|parcelas|por\s+cento|%")
 _EXTENSO = re.compile(r"\b(" + "|".join(sorted((k.replace(" ", r"\s+") for k in _POR_EXTENSO), key=len, reverse=True)) + r")\s+(?:\(\d+\)\s*)?"
                       r"(" + _UNIDADES + r")(?!\w)")
-_COM_UNIDADE = re.compile(r"(\d[\d.]*(?:,\d+)?)\s*(?:\([^)]{2,40}\)\s*)?(" + _UNIDADES + r")(?!\w)", re.IGNORECASE)
 _FORMA = (
     (re.compile(r"\*\*|^#{1,6}\s|```|^\s*\|", re.MULTILINE), "marca de formatação que não existe na tela"),
     (re.compile(r"\[(?:n|data|valor|nome|contrato|contato|endere[cç]o|assinatura)\]"), "marca do texto antigo que ficou no texto novo"),
@@ -70,12 +64,6 @@ _FORMA = (
 
 _SEM_NOME = re.compile(r"(?i)\[FALTA:\s*(?:(?:o|a|os|as|um|uma)\s+)?(?:texto|n[uú]mero|data|hora|hor[aá]rio|valor|nome|e-?mail|telefone|matr[ií]cula|cargo|cpf|prazo|percentual|dados?|quantidade|"
                        r"informa[cç](?:[aã]o|[oõ]es)|n[º°.]|\.{2,})(?:\s+(?:cert[oa]|corret[oa]))?\s*[.\]]")
-
-
-def simples(texto: str) -> str:
-    """Sem acento, em minúscula e com um espaço só: a forma em que dois textos se comparam."""
-    sem = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
-    return re.sub(r"\s+", " ", sem).strip().lower()
 
 
 def valor(bruto: str) -> float | None:

@@ -33,7 +33,7 @@ def test_sem_preco_publico_vale_o_plano_dito_como_previsao_e_o_valor_sai_de_tres
 
 def test_sem_preco_e_sem_plano_nenhum_numero_e_inventado_e_o_lugar_fica_pronto():
     c = compra(SEM)
-    assert "R$" not in valor.texto(c) and "pelo menos três empresas" in valor.texto(c) and valor.quadro(c)["linhas"] == [["1", "100", "a cotar", "a cotar", "0"]] and valor.origem(c) == []
+    assert "R$" not in valor.texto(c) and "pelo menos três empresas" in valor.texto(c) and valor.quadro(c) is None and valor.origem(c) == []          # sem preço nenhum não há tabela, para nenhum campo ficar em aberto
 
 
 def _parte(caso):  # noqa: F811

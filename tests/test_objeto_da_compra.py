@@ -178,7 +178,7 @@ def test_a_conta_das_quantidades_e_o_valor_preliminar():
     c["preliminar"] = {"feita_em": "2026-12-27", "itens": [item], "total": 25200.0}
     assert "2.400 vezes R$ 10,50, igual a R$ 25.200,00" in valor.texto(c)
     assert valor.quadro(c)["linhas"] == [["1", "2.400", "R$ 10,50", "R$ 25.200,00", "5"]]
-    assert valor.texto(compra("ração")) is None          # sem a consulta de preços, a parte espera por ela, como no ramo do valor
+    assert valor.TRES_EMPRESAS in valor.texto(compra("ração"))          # sem a consulta de preços, o programa diz de onde o valor sai, e o modelo não escreve esta parte
 
 
 def test_nao_pergunta_o_numero_que_o_pedido_ja_diz():
