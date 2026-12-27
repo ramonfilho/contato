@@ -23,8 +23,9 @@ ENDERECO = "200.1.2.3"
 def equipe(do_dono, banco_url):  # noqa: F811
     """A mesma prefeitura, numa conexão aberta com o usuário do ar (compras_app), que não é dono de nada. Tudo o que se grava e se lê aqui passa pelas permissões da nuvem."""
     papel = f"teste_compras_app_{secrets.token_hex(4)}"
-    compras_migracao.conceder(do_dono, "senha-de-teste", papel)
-    con = db.abrir(make_conninfo(banco_url, user=papel, password="senha-de-teste"))
+    chave_do_papel = secrets.token_hex(12)
+    compras_migracao.conceder(do_dono, chave_do_papel, papel)
+    con = db.abrir(make_conninfo(banco_url, **{"user": papel, "password": chave_do_papel}))
     assert tuple(con.execute("SELECT current_user AS u, session_user AS s").fetchone()) == (papel, papel)
     yield con
     con.close()
@@ -207,8 +208,10 @@ def test_as_120_pessoas_da_prefeitura_pedem_na_mesma_hora_pelo_mesmo_endereco(eq
 
 
 def test_da_primeira_a_oitava_senha_errada_a_entrada_responde_igual_para_quem_nao_tem_cadastro(equipe, caixa):
-    def tenta(nome, senha="errada-teste-999"):
-        r = _pede(equipe, "/entrar", metodo="POST", campos={"email": f"{nome}@teste.invalid", "senha": senha})
+    errada = secrets.token_hex(8)
+
+    def tenta(nome, digitada=errada):
+        r = _pede(equipe, "/entrar", metodo="POST", campos={"email": f"{nome}@teste.invalid", "senha": digitada})
         return r["statusCode"], r["body"].replace(f"{nome}@", "alguem@"), r.get("cookies"), r["headers"]
     for vez in range(8):
         assert tenta("comum") == tenta("ninguem"), vez + 1
