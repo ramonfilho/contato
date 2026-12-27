@@ -147,7 +147,7 @@
 .dentro-do-item,.parte-do-item,.pedir-dentro{grid-template-columns:minmax(0,1fr)}.dentro-do-item{display:grid;gap:18px;padding:6px 20px 22px 44px;background:var(--bring-bg)}.dentro-do-item p{margin:0}.dentro-do-item h3{margin:0;font-size:17px}
 .parte-do-item{display:grid;gap:12px;padding:16px 18px;border:1px solid var(--bring-soft);border-radius:12px;background:#fff}
 .tabela-dos-precos table{table-layout:fixed;width:100%;font-size:1rem}.tabela-dos-precos :is(th,td){vertical-align:top;padding:11px 10px;overflow-wrap:anywhere;white-space:normal}
-.tabela-dos-precos th:first-child{width:30%}.tabela-dos-precos th:nth-child(2){width:21%}.tabela-dos-precos th:nth-child(3){width:14%}.tabela-dos-precos th:nth-child(4){width:15%}
+.tabela-dos-precos th:first-child{width:28%}.tabela-dos-precos th:nth-child(2){width:23.5%}.tabela-dos-precos th:nth-child(3){width:14%}.tabela-dos-precos th:nth-child(4){width:15%}
 .tabela-dos-precos td:nth-child(3),.tabela-dos-precos td:nth-child(2)>span{white-space:nowrap}.lista-precos .tirar>summary{padding:4px 14px}
 .tabela-dos-precos td>form,.tabela-dos-precos .tirar{margin-top:10px}.br-table:is(.tabela-dos-precos,.tabela-das-empresas) th{text-align:left}.br-table:is(.tabela-dos-precos,.tabela-das-empresas) th.num{text-align:right}
 .tabela-dos-precos td>span:not(.etiqueta-doc){display:block;margin-top:3px;color:#3D4C59}.tabela-dos-precos .origem strong{display:block;font-weight:600}.tabela-dos-precos .num{text-align:right}
