@@ -369,6 +369,15 @@ BLOQUEADO_EM = "to_jsonb(usuario) ->> 'acesso_bloqueado_em'"
 SESSOES_DESDE = "COALESCE((to_jsonb(usuario) ->> 'sessoes_valem_desde')::bigint, 0) AS desde"
 
 
+def cnpj_da_prefeitura(con: db.Conexao, usuario_id: int) -> str:
+    """O CNPJ da prefeitura desta pessoa, que entra no nome da resposta guardada do modelo: o que uma prefeitura digitou nunca responde a outra. O banco não tem o CNPJ, e ele vem do arquivo do
+    cadastro. A prefeitura que não está no arquivo entra pelo nome único dela no banco."""
+    with visao_do_usuario(con, usuario_id) as v:
+        slug = v.execute("SELECT slug FROM prefeitura").fetchone()["slug"]      # a regra de acesso por linha mostra só a prefeitura dela
+    do_arquivo = carregar_cadastro()["prefeitura"]
+    return do_arquivo["cnpj"] if do_arquivo["slug"] == slug else slug
+
+
 def usuario_por_id(con: db.Conexao, usuario_id: int) -> Usuario | None:
     """O usuário que pode usar o sistema agora. Quem está bloqueado conta como quem não existe, e por isso nenhuma operação responde a ele."""
     linha = con.execute(f"SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, {CRIA_ACESSOS} FROM usuario "

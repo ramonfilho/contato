@@ -8,8 +8,10 @@ Saída: a lista de defeitos, que tem de ser vazia: erro de script, corte, botão
 Sem o Playwright ou sem o navegador instalado, o arquivo é pulado."""
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import io
+import json
 import os
 import re
 import time
@@ -17,7 +19,7 @@ import zipfile
 
 import pytest
 
-from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos
+from contato import acesso_do_piloto, db, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos, tela_dos_precos
 from contato.lambdas import compras_banco
 from tests import test_compra_em_andamento as caminho
 from tests.site_da_compra_apoio import CHAVE, Site
@@ -25,6 +27,7 @@ from tests.test_compra_no_navegador import Pessoa
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 from tests.test_pesquisa_de_precos import carregar, preco
+from tests.test_preparo_dos_precos import modelo as modelo_falso
 
 playwright = pytest.importorskip("playwright.sync_api")
 HOJE = dt.date.today()
@@ -407,3 +410,116 @@ def test_nada_se_mexe_debaixo_do_mouse_quando_o_preco_chega(navegador, site, mon
     assert primeiro.evaluate("e => e.offsetHeight") > 1600 and not any(v[2] for v in vistos)       # cresceu, e em nenhum quadro ficou vazio
     assert len(frase) == 1, frase                                                                  # a contagem anda, e a frase dela não anda para o lado
     assert defeitos == [], "\n".join(defeitos)
+
+
+def _modelo_na_porta(monkeypatch, demora_s: float = 0.0, **como) -> dict:
+    """O modelo falso na porta da Anthropic: do nosso lado tudo é de verdade, a pergunta, a leitura da resposta e o que fica guardado. Volta o que foi perguntado e se ele está no ar."""
+    dele = {"no_ar": True, "perguntas": []}
+    responde = modelo_falso(**como)
+
+    def chamar(_chave, corpo, **_):
+        time.sleep(demora_s)
+        if not dele["no_ar"]:
+            raise juiz_da_base_de_leitura.ErroDoJuiz("HTTP 529")
+        dele["perguntas"].append(json.dumps(corpo, sort_keys=True))
+        return responde("", corpo)
+    monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chamar", chamar)
+    return dele
+
+
+def _compra(site, itens) -> int:
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    compra = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": [
+        {"tipo": None, "codigo": None, "quantidade": str(q), "texto": t, "unidade": "unidade"} for t, q in itens]})["id"]
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    return compra
+
+
+@pytest.mark.parametrize("quantos", [10, 50])
+def test_a_tela_abre_em_ate_3_segundos_completa_sozinha_e_duas_paginas_pagam_uma_vez(navegador, site, monkeypatch, quantos):  # noqa: F811
+    """Duas pessoas da secretaria abrem a mesma compra ao mesmo tempo. Cada página mostra a lista em até 3 segundos e se completa sem clique, e cada pergunta ao modelo é feita uma vez só."""
+    dele = _modelo_na_porta(monkeypatch, demora_s=0.4)
+    compra, defeitos = _compra(site, [(f"{ITENS[n % 16][0]} {n + 1}", ITENS[n % 16][1]) for n in range(quantos)]), []
+    paginas = [Pessoa(navegador, site, "saude", 1280, defeitos).pg for _ in range(2)]
+    for pg in paginas:
+        comeco = time.monotonic()
+        pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras", wait_until="commit")
+        pg.locator("details.item-preco").nth(quantos - 1).wait_for()
+        assert time.monotonic() - comeco <= 3.0 and pg.locator("details.item-preco").count() == quantos
+    pg = paginas[0]
+    linha = pg.locator("details.item-preco summary").nth(4)
+    linha.scroll_into_view_if_needed()
+    pg.wait_for_timeout(300)
+    caixa = linha.bounding_box()
+    ponto = [caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2]
+    pg.mouse.move(*ponto)
+    pg.evaluate(CADA_QUADRO, ponto)
+    for uma in paginas:
+        uma.locator("[data-prepara]:not(:has([data-procurando]))").wait_for(timeout=90_000)
+        uma.locator(".valor-da-compra", has_text="R$").wait_for()
+    pg.wait_for_timeout(300)
+    vistos = pg.evaluate("() => vistos")
+    assert len({v[0] for v in vistos}) == 1 and vistos[0][0] and max(v[1] for v in vistos) - min(v[1] for v in vistos) <= 1, {(v[0], round(v[1])) for v in vistos}
+    vezes = collections.Counter(dele["perguntas"])
+    assert {n for p, n in vezes.items() if "Compras:" in p} == {1} and {n for p, n in vezes.items() if "Compras:" not in p} == {juiz_dos_precos.VOTOS_DO_ITEM}
+    assert len({_total_da(uma) for uma in paginas}) == 1 and defeitos == [], "\n".join(defeitos)
+
+
+def _total_da(pg) -> str:
+    return re.search(r"R\$ [\d.]+,\d\d", pg.locator(".valor-da-compra").inner_text())[0]
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_provisorio_se_completa_na_pagina_aberta_e_a_pesquisa_nova_mostra_o_que_mudou(navegador, site, monkeypatch, largura):  # noqa: F811
+    """O modelo cai: o preço da busca aparece escrito como provisório. Ele volta, e a página aberta se completa sozinha, avisa e não mexe no que ela escreve. Depois ela pede uma pesquisa nova."""
+    monkeypatch.setattr(tela_dos_precos, "COMPLETA_DEPOIS_MS", 1500)
+    dele = _modelo_na_porta(monkeypatch, outro=("GUIZO",))
+    dele["no_ar"] = False
+    compra, defeitos, trocas = _compra(site, (("Bola de futsal oficial", 16), ("Bola de basquete adulto", 16), ("Trave de futsal com rede", 2))), [], []
+    dela = Pessoa(navegador, site, "saude", largura, defeitos)
+    pg = dela.pg
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    pg.on("framenavigated", lambda f: trocas.append(f.url) if f == pg.main_frame and "procura=1" not in f.url else None)
+    pg.get_by_text("3 itens estão com o preço provisório.").wait_for(timeout=30_000)
+    assert pg.locator("details.item-preco[data-provisorio]").count() == 3 and "com 3 preços provisórios" in pg.locator(".valor-da-compra").inner_text()
+    futsal, trave, provisorio = _dentro(dela, "Bola de futsal oficial"), _dentro(dela, "Trave de futsal com rede"), _total(dela)
+    dela.confere("os preços provisórios")
+    fotos = os.environ.get("CONTATO_FOTOS_DOS_PRECOS")
+    if fotos:
+        pg.screenshot(path=f"{fotos}/provisorio_{largura}.png", full_page=True)
+    # enquanto ela escreve num item provisório, a página espera, e o texto dela fica
+    _abre(dela, "Trave de futsal com rede")
+    campo = trave.locator("textarea[name=texto]")
+    campo.fill("Só duas empresas fazem esta trave.")
+    dele["no_ar"] = True
+    pg.wait_for_timeout(4_000)
+    assert campo.input_value() == "Só duas empresas fazem esta trave." and dele["perguntas"] == [] and pg.locator("details.item-preco[data-provisorio]").count() == 3
+    trave.get_by_role("button", name="Usar esta justificativa").click()
+    pg.get_by_text("Justificativa gravada.").first.wait_for()
+    assert trave.get_attribute("data-provisorio") is None and "provisório" in trave.locator("summary").first.inner_text()       # ela confirmou este preço, e ele não muda sozinho
+    trocas.clear()
+    pg.get_by_text("Os preços provisórios se completaram em").wait_for(timeout=30_000)                                       # ninguém clicou, e a página não abriu de novo
+    assert trocas == [] and _total(dela) != provisorio and pg.locator("details.item-preco[data-provisorio]").count() == 0
+    mudou = pg.locator("details.item-preco", has=pg.locator(".nota-do-preco", has_text="antes R$")).first
+    mudou.locator("summary").first.click()
+    mudou.get_by_text("O preço provisório se completou em").wait_for()
+    dela.confere("os preços completos")
+    # a pesquisa nova: entra na base uma bola mais cara, e só a pedido o preço muda
+    antes = futsal.locator(".celula").nth(2).inner_text()
+    con = db.conectar("compras", site.url, pasta_migracoes=compras_banco.PASTA)
+    carregar(con, preco(9001, 124.0, descricao="BOLA DE FUTSAL OFICIAL"), preco(9002, 124.5, descricao="BOLA DE FUTSAL OFICIAL"))
+    con.close()
+    pg.reload()
+    assert futsal.locator(".celula").nth(2).inner_text() == antes and pg.locator("[data-procurando]").count() == 0
+    pg.get_by_role("button", name="Pesquisar os preços de novo").click()
+    pg.get_by_text("A pesquisa nova terminou em").wait_for(timeout=30_000)
+    assert f"antes {antes}" in futsal.locator("summary").first.inner_text() and "O valor da compra foi de R$" in pg.locator(".noticia-dos-precos").inner_text()
+    dentro = _abre(dela, "Bola de futsal oficial")
+    dentro.get_by_text("O que mudou na pesquisa nova de").wait_for()
+    assert "2 preços entraram na conta" in dentro.inner_text() and "R$ 124,50" in dentro.inner_text()
+    dela.confere("a pesquisa nova")
+    assert defeitos == [], "\n".join(dict.fromkeys(defeitos))
+    if fotos:
+        pg.screenshot(path=f"{fotos}/pesquisa_nova_{largura}.png", full_page=True)

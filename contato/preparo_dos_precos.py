@@ -5,8 +5,10 @@ O que acontece, para cada item que ainda não foi conferido e com vários ao mes
 1- O modelo pequeno diz se o item é um serviço feito para um contrato só. Se for, fica guardado que não há preço comparável e por quê, e a página leva ao pedido de preço a três empresas.
 2- O banco acha as compras parecidas, e o modelo diz quais são o mesmo item (contato/juiz_dos_precos.py). Só elas dão o valor, e o motivo das outras fica guardado para a página.
 3- O item que ficou com menos de três preços ganha uma segunda vez: o modelo pensa antes de responder sobre as compras que recusou. Acontece em 1 de cada 6 itens. Quando não cabe no tempo
-   desta chamada, ele volta na seguinte, que começa por ele, e a página já mostra o que a primeira vez achou.
-Saída: {"prontos", "faltam", "custo_usd"}. O item que falhou ou que o prazo não alcançou fica para a chamada seguinte, e a página nunca espera por ele: sem o preparo, ela pesquisa sozinha.
+   desta chamada, ele volta na seguinte.
+4- Cada resposta do modelo fica guardada assim que chega, e a chamada que cai no meio não perde as que já vieram. O preço só é gravado com a conferência inteira.
+Saída: {"prontos", "faltam", "custo_usd"}. O item que falhou ou que o prazo não alcançou fica para a chamada seguinte, e a página nunca espera por ele: sem o preparo, ela mostra o preço
+provisório, com o que já se sabe (contato/pesquisa_de_precos.py), e o preparo o completa quando o modelo volta.
 Quem chama: a tela, assim que o pedido vira compra e de novo ao abrir a página dos preços. Os itens são os mesmos desde o pedido, e por isso a resposta já pode estar pronta.
 Como se prova: tests/test_preparo_dos_precos.py, com o banco de teste e o modelo falso.
 """
@@ -52,23 +54,28 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
                 tipo = juiz_dos_precos.do_item(item, chave, chamada)
                 gasto += tipo.pop("custo_usd")
             if tipo["so_deste_contrato"]:
-                feito = chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
+                feito = chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "tipo": tipo, "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
                 return bool(feito.get("guardou")), gasto
             compras = chamar_o_banco("precos.candidatos", {**do_item, "tipo": tipo})["candidatos"]
             notas = {c["id"]: c["nota"] for c in compras}
 
-            def guardar(conferidas: dict[str, Any], final: bool) -> dict[str, Any]:
-                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final,
-                                                         "conferencia": [{**r, "nota": notas[r["id"]], "chave": chaves[r["id"]][final and r["id"] in pensadas]} for r in conferidas["respostas"]]})
+            def guardar(conferidas: dict[str, Any], final: bool = False, caiu: bool = False) -> dict[str, Any]:
+                # a compra sobre a qual o modelo não respondeu vai sem o nome da resposta, e por isso não se guarda: na próxima pesquisa ela é perguntada
+                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, **({"so_as_respostas": True} if caiu else {}), "conferencia": [
+                    {**{k: r[k] for k in ("id", "veredito", "cabem", "porque")}, "nota": notas[r["id"]], "chave": None if r.get("sem_resposta") else chaves[r["id"]][r["id"] in pensadas]}
+                    for r in conferidas["respostas"]]})
             chaves, pensadas = {c["id"]: c["chaves"] for c in compras}, set()
             ditas = {c["id"]: {"id": c["id"], **c["dito"]} for c in compras if c["dito"]}
             primeira = juiz_dos_precos.conferir(item, [c for c in compras if c["id"] not in ditas], chave, chamada)
-            ditas |= {r["id"]: r for r in primeira["respostas"]}
-            primeira["respostas"] = [ditas[c["id"]] for c in compras]
-            gasto += primeira["custo_usd"]
         except ErroDoJuiz:
             return False, gasto
-        feito = guardar(primeira, final=False)
+        ditas |= {r["id"]: r for r in primeira["respostas"]}
+        primeira["respostas"] = [ditas[c["id"]] for c in compras if c["id"] in ditas]
+        gasto += primeira["custo_usd"]
+        if primeira.get("falhou"):      # o modelo caiu no meio: o que ele já respondeu fica guardado, e o item volta na chamada seguinte, que só pergunta o resto
+            guardar(primeira, caiu=True)
+            return False, gasto
+        feito = guardar(primeira)
         if not feito.get("guardou") or feito["pronto"]:
             return bool(feito.get("guardou")), gasto
         sobra = LIMITE_S - (time.monotonic() - comeco)
@@ -77,11 +84,10 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         ja = {c["id"]: {"id": c["id"], **c["pensado"]} for c in compras if c["pensado"] and ditas[c["id"]]["veredito"] == juiz_dos_precos.OUTRO}
         segunda = juiz_dos_precos.pensar_de_novo(item, [c for c in compras if c["id"] not in ja], primeira, chave, chamada, tempo=sobra - 1)
         gasto += segunda["custo_usd"] - primeira["custo_usd"]
-        pensadas |= {r["id"] for r in primeira["respostas"] if r["veredito"] == juiz_dos_precos.OUTRO}
+        pensadas |= segunda["pensadas"] | set(ja)
         segunda["respostas"] = [ja.get(r["id"], r) for r in segunda["respostas"]]
-        if segunda.get("falhou"):      # sem a resposta inteira, o item volta na chamada seguinte: o que faltou não vira recusa
-            return False, gasto
-        return bool(guardar(segunda, final=True).get("guardou")), gasto
+        feito = guardar(segunda, final=not segunda.get("falhou"), caiu=bool(segunda.get("falhou")))
+        return bool(feito.get("guardou")) and not segunda.get("falhou"), gasto
     if not itens:
         return {"prontos": 0, "faltam": esperando, **({"esperando": esperando} if esperando else {}), "custo_usd": 0.0}
     try:

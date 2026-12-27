@@ -112,4 +112,4 @@ def test_a_segunda_vez_pensa_so_sobre_o_que_foi_recusado_e_nao_tira_o_que_foi_ac
     assert [x["veredito"] for x in r["respostas"]] == ["mesmo", "mesmo", "outro"] and r["respostas"][2]["porque"] == "item A4, compra A3" and r["custo_usd"] > primeira["custo_usd"]
     assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "adaptive"} and pedidos[0]["output_config"] == {"effort": "low"} and "PAPEL 1" not in pedidos[0]["messages"][0]["content"]
     # o modelo caiu na segunda vez: fica a primeira
-    assert precos.pensar_de_novo(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0]) == {**primeira, "falhou": True}
+    assert precos.pensar_de_novo(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0]) == {**primeira, "falhou": True, "pensadas": set()}

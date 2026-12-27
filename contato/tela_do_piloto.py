@@ -257,6 +257,10 @@ class Fonte:
         """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
         return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, "devolve": False, **mais})
 
+    def pesquisar_de_novo(self, usuario_id: int, compra_id: int) -> dict:
+        """Anota o pedido de pesquisa nova em cada item: {pedidos}. O preço de antes vale até o preparo terminar."""
+        return self._chamar("precos.pedir_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id})
+
     def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
         """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
         return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
