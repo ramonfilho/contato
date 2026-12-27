@@ -2,7 +2,8 @@
 
 Entrada: {"op": "redator.escrever", usuario_id, processo_id, documento_id, tipo}, da tela, sem esperar a resposta (contrato C7). {"op": "redator.pronto"} confere o banco e diz a
 versão da chave que esta função lê, e com "chamar": true faz uma chamada mínima em cada modelo. {"op": "redator.continuar"} chama de novo todo documento parado, e é o comando da troca da
-chave que pede. {"op": "redator.sem_credito", motivo} manda o e-mail do crédito acabado, quando quem percebeu foi a tela.
+chave que pede. {"op": "redator.sem_credito", motivo} manda o e-mail do crédito acabado, quando quem percebeu foi a tela. {"op": "redator.preparar", usuario_id, processo_id} sai da tela
+quando o pedido abre: faz a pesquisa do objeto, que a página "Complete o pedido" mostra, e confere os preços que faltam (contato/preparo_do_pedido.py).
 O que acontece:
 1- pega a vez de escrever o documento (documentos_do_processo.pegar_a_vez). Outra rodada viva com a vez, e esta sai sem gastar nada. A rodada que morreu perde a vez em 90 segundos;
 2- lê a compra, as partes já prontas e a compra que serve de modelo, e chama contato/redator.py, que escreve só o que falta. O estudo decide a ficha da compra e a guarda na
@@ -30,6 +31,7 @@ import time
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -37,7 +39,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
+from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, preparo_do_pedido, redator, regras_do_edital
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -54,9 +56,14 @@ ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
 VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e nenhuma parte ficou pronta: uns 15 minutos
 VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
+ESPERA_DA_PESQUISA_S = 60       # quanto a pesquisa do objeto insiste com o serviço do modelo fora do ar. Depois disso o estudo segue sem ela
+O_PORTAL_RECUSOU = ("portal_recusou", "portal_falhou", "sem_tempo")       # contato/entrega_do_edital_de_fora.py, PASSAGEIRAS
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
 TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa", "redacao_pesquisa")}, "redacao_le": "conferencia", "redacao_le_o_fim": "conferencia", "edital_le": "conferencia", "edital_regras": "conferencia", "edital_regras_de_novo": "conferencia"}
+
+
+OPERACOES = ("redator.escrever", "redator.preparar", "redator.pronto", "redator.continuar", "redator.sem_credito")
 
 
 class SemTempo(Exception):
@@ -277,6 +284,74 @@ def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
         return ""
 
 
+def _compras_de_fora(banco: Banco, textos: Any) -> dict[str, list[dict[str, Any]]]:
+    """O que os outros órgãos escreveram ao comprar a mesma coisa: a função que guarda o índice do dia responde, sem ir ao portal."""
+    r = banco.invocar(os.environ[FUNCAO_DE_FORA], {"op": "edital_de_fora.objetos", "textos": list(textos)})
+    if not isinstance(r, dict) or r.get("ok") is not True:
+        raise nuvem.NuvemErro(para_o_log(r.get("erro") if isinstance(r, dict) else r)[:200])
+    return r["resultado"]["compras"]
+
+
+def _termo_de_fora(banco: Banco, chave: str, objeto: str) -> str | None:
+    """O termo de referência de uma compra de fora, ou None quando ela não tem. O portal que recusa levanta erro, e a leitura para sem insistir."""
+    r = banco.invocar(os.environ[FUNCAO_DE_FORA], {"op": "edital_de_fora.texto", "chave": chave, "documento": "termo_de_referencia", "objeto": objeto[:400]})
+    r = r.get("resultado") or {} if isinstance(r, dict) else {}
+    if r.get("situacao") in O_PORTAL_RECUSOU:
+        raise ConnectionError(r["situacao"])
+    return r["texto"] if len(r.get("texto") or "") > preparo_do_pedido.LETRAS_DO_TERMO else None
+
+
+def _pergunta_curta(escritor: EscritorDaChavePaga, resta: Callable[[], float], dormir: Callable[[float], None]) -> Callable[[str, str], str]:
+    """A pergunta da pesquisa do objeto. O serviço fora do ar espera e tenta de novo, como na escrita, mas só por ESPERA_DA_PESQUISA_S: há quem espere pelo que vem depois."""
+    ate, esperou = time.monotonic() + ESPERA_DA_PESQUISA_S, 0.0
+
+    def perguntar(sistema: str, entrada: str) -> str:
+        nonlocal esperou
+        espera = 2.0
+        while True:
+            try:
+                return escritor.escrever(sistema, entrada, tarefa="redacao_pesquisa").texto
+            except redator.ServicoForaDoAr as erro:
+                pausa = min(erro.espera or espera, 15.0)
+                esperou += pausa
+                if esperou > ESPERA_DA_PESQUISA_S or time.monotonic() + pausa > ate or resta() < pausa + MINIMO_PARA_CHAMAR_S:
+                    raise
+                dormir(pausa)
+                espera *= 2
+    return perguntar
+
+
+def preparar(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], anthropic.Anthropic], resta: Callable[[], float], chamada: Callable[[str, dict], dict] | None = None,
+             dormir: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """O pedido acabou de abrir: a pesquisa do objeto, que a página espera, e os preços andam juntos. Por último vêm os termos do portal, só quando sobrou pergunta sem sugestão."""
+    quem = {c: evento.get(c) for c in ("usuario_id", "processo_id")}
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in quem.values()):
+        raise ValueError("EventoInvalido: recebe usuario_id e processo_id")
+    lido = banco.op("compra.ler", **quem)
+    if not lido:
+        return {"situacao": "ninguem_espera"}
+    compra, comecou, ao_lado = {**lido["processo"], **lido}, time.monotonic(), banco.outra_entrada()       # os preços gravam por outra entrada, e não esperam a pesquisa
+    registro = _Registro(banco, passo="preparo_do_pedido", documento=f"Preparo do pedido da compra {quem['processo_id']}")
+    escritor = EscritorDaChavePaga(cliente, registro, resta)
+    perguntar, achada, vistas, fez = _pergunta_curta(escritor, resta, dormir), lido.get("objeto"), {}, {}
+    with ThreadPoolExecutor(1) as fila:
+        dos_precos = fila.submit(preparo_do_pedido.terminar_os_precos, lambda op, campos: ao_lado.op(op, **campos), quem, escritor.cliente.api_key, resta=resta, chamada=chamada, dormir=dormir)
+        if achada is None:
+            try:
+                achada, vistas = preparo_do_pedido.do_objeto(compra, quem=quem, banco=banco.op, de_fora=lambda textos: _compras_de_fora(banco, textos), perguntar=perguntar)
+                fez = {"perguntas": len(achada["medidas"]), "faltou": achada["faltou"], "segundos_do_objeto": round(time.monotonic() - comecou, 1)}
+            except preparo_do_pedido.SemModelo as erro:
+                fez = {"objeto_sem_modelo": str(erro)}
+                if isinstance(erro.__cause__, SemChave):
+                    return {"situacao": "sem_credito", "motivo": str(erro.__cause__)}
+        precos = dos_precos.result()
+    if vistas and achada:
+        fez["abriu_o_portal"] = preparo_do_pedido.completar_o_objeto(achada, compra, vistas, quem=quem, banco=banco.op, texto_de_fora=lambda c, o: _termo_de_fora(banco, c, o), perguntar=perguntar, dormir=dormir)
+    registro.gravar()
+    anotar(preparou=quem["processo_id"], **fez, precos=precos, segundos=round(time.monotonic() - comecou, 1))
+    return {"situacao": "preparado", "precos_que_faltam": precos["faltam"]}
+
+
 def _pagina_oficial(endereco: str) -> str:
     """Uma página da Câmara ou do Planalto, com até 6 segundos de espera. A que não vier deixa o edital com a projeção e o aviso."""
     with urllib.request.urlopen(urllib.request.Request(endereco, headers={"User-Agent": "Mozilla/5.0 (Macintosh)", "Accept": "text/html,*/*", "Accept-Language": "pt-BR"}), timeout=6) as r:
@@ -427,8 +502,8 @@ def _aviso(qual: Callable[..., Any], *mais: Any) -> Any:
 
 def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
     op = evento.get("op") if isinstance(evento, dict) else None
-    if op not in ("redator.escrever", "redator.pronto", "redator.continuar", "redator.sem_credito"):
-        return {"ok": False, "op": op, "erro": "EventoInvalido: a operacao e redator.escrever, redator.pronto, redator.continuar ou redator.sem_credito"}
+    if op not in OPERACOES:
+        return {"ok": False, "op": op, "erro": f"EventoInvalido: a operacao e {', '.join(OPERACOES[:-1])} ou {OPERACOES[-1]}"}
     banco = Banco(os.environ[FUNCAO_BANCO])
     if op == "redator.pronto":
         return {"ok": True, "op": op, **_pronto(banco, evento.get("chamar") is True)}
@@ -463,5 +538,7 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
 
 def _rodada(evento: dict, contexto: Any, banco: Banco) -> dict[str, Any]:
     comecou, total = time.monotonic(), (contexto.get_remaining_time_in_millis() / 1000 if contexto is not None else 900.0)
+    if evento["op"] == "redator.preparar":
+        return preparar(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou))
     return escrever(evento, banco=banco, cliente=_cliente, resta=lambda: total - (time.monotonic() - comecou),
                     chamar_a_seguinte=lambda e: nuvem.disparar(os.environ["AWS_LAMBDA_FUNCTION_NAME"], e))

@@ -65,6 +65,19 @@ def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[s
     return None
 
 
+def preparar_o_pedido(usuario_id: int, compra_id: int) -> None:
+    """O pedido abriu: a função do redator começa a pesquisa do objeto e os preços, e a tela não espera (contato/preparo_do_pedido.py). O que não sair aqui o estudo técnico faz."""
+    evento = {"op": "redator.preparar", "usuario_id": usuario_id, "processo_id": compra_id}
+    if exemplo_ligado():
+        from contato import redator_de_exemplo
+        redator_de_exemplo.preparar_sem_esperar(evento)
+    elif funcao := os.environ.get(VARIAVEL_DO_REDATOR):
+        try:
+            nuvem.disparar(funcao, evento)
+        except nuvem.NuvemErro as erro:
+            print(para_o_log(f"[tela-do-piloto] preparo do pedido: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+
+
 # ---------------------------------------------------------------------------------------------------------
 # O texto de uma parte.
 

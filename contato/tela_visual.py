@@ -653,7 +653,7 @@ def _gasto_por_dia(dias: list[dict]) -> str:
 
 
 PASSO_ROTULO = {"compras_parecidas": "Compras parecidas", "compras_de_outros_orgaos": "Compras parecidas de outros órgãos", "novo_pedido": "Novo pedido",
-                "pesquisa_de_precos": "Pesquisa de preços", "leitura_da_noite": "Leitura das 00:30", "conferencia_da_chave": "Conferência da chave"}
+                "pesquisa_de_precos": "Pesquisa de preços", "preparo_do_pedido": "Preparo do pedido", "leitura_da_noite": "Leitura das 00:30", "conferencia_da_chave": "Conferência da chave"}
 TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}
 
 

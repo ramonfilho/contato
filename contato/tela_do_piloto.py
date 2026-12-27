@@ -694,7 +694,7 @@ def credito_da_chave() -> dict[str, Any] | None:
     try:
         return gasto_da_chave.situacao(nuvem.LeituraLeve, parametro, datetime.now(FUSO_DO_BRASIL))
     except Exception as erro:  # noqa: BLE001 - a página do custo abre mesmo sem o crédito
-        print(json.dumps({"credito_sem_leitura": type(erro).__name__}), file=sys.stderr, flush=True)
+        print(para_o_log(json.dumps({"credito_sem_leitura": type(erro).__name__})), file=sys.stderr, flush=True)
         return None
 
 
@@ -1102,7 +1102,11 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                       "unidade": l["unidade"] or None})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
-        return _redireciona(base, f"/completar?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
+        numero = _inteiro(str(retorno.get("id") or ""), 0, 0, 10 ** 9)
+        if numero and not retorno.get("repetido"):
+            from contato import tela_do_documento
+            tela_do_documento.preparar_o_pedido(usuario_id, numero)
+        return _redireciona(base, f"/completar?processo={numero}&feito=aberta")
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 

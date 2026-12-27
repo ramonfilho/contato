@@ -50,7 +50,7 @@ class ModeloDeMentira:
 
             def do_POST(self):
                 corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-5", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
+                assert (corpo["model"], (corpo.get("thinking") or {}).get("type")) in (("claude-opus-5-5", "adaptive"), ("claude-haiku-5-5", None), ("claude-haiku-5-5", "disabled")) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
                 pedido = corpo["messages"][0]["content"]
                 with dono.trava:
                     dono.pedidos.append(pedido)

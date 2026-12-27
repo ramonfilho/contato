@@ -7,6 +7,7 @@ em 6 de 15 compras medidas a linha era de outra secretaria. O modelo também esc
 Saída: uma linha por assunto em complemento_do_pedido (migração 0064), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
 
 As operações pedido.complemento, pedido.o_modelo_disse e pedido.confirmar ficam na função do banco (contato/lambdas/compras_banco.py). Quem chama o modelo é a tela.
+A pesquisa do objeto (contato/pesquisa_do_objeto.py) roda na função do redator quando o pedido abre: ela lê `do_mesmo_objeto` e `descricoes_pagas`, e grava com `guardar_objeto`.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from typing import Any
 
 from contato import acesso_do_piloto, db, etapas_da_compra, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
+from contato.porta_do_cpf import resposta_sem_cpf
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
 QUANTAS_OPCOES = 3
@@ -31,6 +33,7 @@ CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quan
 OPCOES_DA_DOTACAO = 24                 # em 70 compras a certa está entre as 24 em 57, e entre as 14 em 51
 RESTO = re.compile(r"^(todos os )?outros$|^todos os outros|n\.? ?c\.? ?p\.?$|^itens diversos$", re.IGNORECASE)      # a classe do que não coube em nenhuma outra não diz que compra a mesma coisa
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
+TEXTOS_DA_PESQUISA, TAMANHO_DA_PESQUISA = 12, 200_000      # da pesquisa do objeto: textos por procura e letras do que se guarda
 EXEMPLOS_DO_PLANO, LETRAS_DO_EXEMPLO, LETRAS_DO_ASSUNTO, LETRAS_DO_PEDIDO, COMPRAS_DA_DOTACAO = 5, 90, 60, 500, 20      # o que cabe na pergunta do plano para ela custar menos de 1 centavo de dólar
 DE_MATERIAL = ("30", "32", "52")        # os elementos da natureza da despesa que compram coisa: consumo, distribuição gratuita e equipamento. Os outros pagam serviço ou obra
 EXEMPLO_PARECIDO = 0.1                 # abaixo disso a compra antiga só tem palavra solta em comum com o pedido, e o exemplo atrapalha
@@ -45,6 +48,9 @@ PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Mun
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida quando o plano não ajuda. A tela diz que é sugestão
 CONFIRMAR = {"motivo": "confirmar o motivo, a data e a prioridade", "entrega": "confirmar a entrega", "variacao": "confirmar os tamanhos", "plano": "confirmar a linha do plano anual", "dotacao": "confirmar a dotação"}
 NO_CONTRATO = {"motivo": "motivo", "entrega": "entrega", "plano": "linha_do_plano", "dotacao": "dotacao"}
+
+
+ITENS_DO_PEDIDO = "(SELECT jsonb_agg(jsonb_build_object('texto', i.texto) ORDER BY i.id) FROM item_do_pedido i WHERE i.processo_id = p.id)"
 
 
 class ComplementoInvalido(ProcessoInvalido):
@@ -478,9 +484,56 @@ def medidas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any
         return perguntas_do_preco(_gravadas(v, processo_id))
 
 
-def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
-    """A pesquisa das medidas, inteira, com o que a pessoa respondeu. É o que o redator lê em compra["objeto"]."""
+def _da_pesquisa(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     return next((g["valor"] for g in _gravadas(v, processo_id) if g["assunto"] == "objeto"), None)
+
+
+def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
+    """A pesquisa das medidas, com o que a pessoa respondeu. É o que o redator lê em compra["objeto"]. O texto dos termos de fora fica no banco: ele só serve à próxima compra igual."""
+    pesquisa = _da_pesquisa(v, processo_id)
+    return None if pesquisa is None else {k: x for k, x in pesquisa.items() if k != "guardadas"}
+
+
+def do_mesmo_objeto(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+    """O que o banco já tem do mesmo objeto, para a pesquisa que começa quando o pedido abre: os termos de Contagem, inteiros, e o que uma compra anterior da mesma secretaria já tirou do
+    portal ("guardadas" é texto público de outros órgãos)."""
+    from contato import pesquisa_do_objeto
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        meu = v.execute(f"SELECT p.titulo, {ITENS_DO_PEDIDO} AS itens FROM processo p WHERE p.id = %s", (processo_id,)).fetchone()
+        outras = [({"titulo": "", "itens": l["itens"]}, l["valor"]) for l in v.execute(
+            f"SELECT c.valor, {ITENS_DO_PEDIDO} AS itens FROM complemento_do_pedido c JOIN processo p ON p.id = c.processo_id WHERE c.assunto = 'objeto' AND p.id <> %s "
+            "AND jsonb_array_length(COALESCE(c.valor -> 'guardadas', '[]')) > 0 ORDER BY c.id DESC LIMIT 300", (processo_id,)).fetchall() if l["itens"]]
+    if meu is None:
+        raise ComplementoInvalido(FORA_DO_ALCANCE)
+    if not meu["itens"]:
+        return {"de_contagem": [], "guardadas": []}
+    compra = {"titulo": meu["titulo"], "itens": meu["itens"]}
+    return {"de_contagem": [{"orgao": t.orgao, "texto": t.texto} for t in pesquisa_do_objeto.do_banco(con, compra)], "guardadas": pesquisa_do_objeto.do_mesmo_objeto(compra, outras)}
+
+
+def descricoes_pagas(con: db.Conexao, *, textos: Any) -> dict[str, Any]:
+    """Como cada órgão descreveu o item nas compras concluídas: é de onde sai a medida que mais se usa (contato/valores_do_objeto.py). Preço nenhum sai daqui."""
+    from contato import valores_do_objeto
+    if not isinstance(textos, (list, tuple)) or not 1 <= len(textos) <= TEXTOS_DA_PESQUISA or not all(isinstance(t, str) and t.strip() for t in textos):
+        raise ComplementoInvalido(f"a procura aceita de 1 a {TEXTOS_DA_PESQUISA} textos")
+    return {"linhas": [{"orgao": x.orgao, "texto": x.texto} for x in valores_do_objeto.dos_precos(con, [t[:400] for t in textos], date.fromisoformat(db.agora_iso()[:10]))]}
+
+
+def guardar_objeto(con: db.Conexao, usuario_id: int, processo_id: int, *, pesquisa: Any) -> dict[str, Any]:
+    """Grava a pesquisa do objeto. A que volta depois não apaga o que a pessoa respondeu nem troca a sugestão que ela já leu."""
+    from contato import pesquisa_do_objeto
+    if not isinstance(pesquisa, dict) or not isinstance(pesquisa.get("medidas"), list) or not str(pesquisa.get("origem") or "").strip() or len(json.dumps(pesquisa)) > TAMANHO_DA_PESQUISA:
+        raise ComplementoInvalido("a pesquisa do objeto traz as medidas e de onde veio")
+    limpa = resposta_sem_cpf(pesquisa)
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
+            raise ComplementoInvalido(FORA_DO_ALCANCE)
+        a.execute("SELECT pg_advisory_xact_lock(hashtext('pesquisa do objeto'), %s)", (processo_id,))
+        no_banco = _da_pesquisa(a, processo_id)
+        nova = pesquisa_do_objeto.juntar(limpa, no_banco)
+        if nova != no_banco:
+            _gravar(a, usuario_id, processo_id, "objeto", None, nova, [], str(nova["origem"]), pelo_modelo=True)
+    return {"gravada": True}
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:

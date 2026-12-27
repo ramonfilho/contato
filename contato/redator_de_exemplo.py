@@ -68,6 +68,16 @@ def escrever_sem_esperar(evento: dict[str, Any]) -> None:
     threading.Thread(target=escrever, args=(evento, LIGACAO["chamar"], LIGACAO["pausa_s"]), daemon=True).start()
 
 
+def preparar(evento: dict[str, Any], chamar: Callable[..., Any]) -> None:
+    """A pesquisa do objeto de exemplo: uma compra simples, sem pergunta nenhuma, para a página "Complete o pedido" não ficar à espera."""
+    chamar("complemento.guardar_objeto", {"usuario_id": evento["usuario_id"], "processo_id": evento["processo_id"],
+                                          "pesquisa": {"versao": 2, "origem": ATENCAO, "simples": True, "medidas": [], "faltou": [], "termos": [], "repetidos": [], "guardadas": []}})
+
+
+def preparar_sem_esperar(evento: dict[str, Any]) -> None:
+    threading.Thread(target=preparar, args=(evento, LIGACAO["chamar"]), daemon=True).start()
+
+
 def precos_de_exemplo(a: Any, usuario_id: int, processo_id: int, itens: Any, hoje: dt.date) -> int:
     """No lugar de pesquisa_de_precos.pesquisar, no site de teste, que não tem a base dos preços: três preços inventados por item. A conta e a trava do envio são as de verdade."""
     for i in itens:
