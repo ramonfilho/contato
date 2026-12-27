@@ -48,3 +48,4 @@ saude | compra que voltou para corrigir | /compra?processo={compra_devolvida}
 saude | compra com os documentos para baixar | /compra?processo={compra_com_papeis} | espera .baixar-todos
 saude | documento para baixar | /documento?processo={compra_com_papeis}&tipo=termo_de_referencia | espera #fim
 saude | documento do pedido para baixar | /documento?processo={compra_com_papeis}&tipo=pedido | espera #fim
+saude | compra com as exigências abertas | /compra?processo={compra_com_papeis}&exigencias=1 | espera .da-compra-inteira

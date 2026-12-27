@@ -142,6 +142,11 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             "SELECT DISTINCT ON (etapa, campo) etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC",
             (processo_id,)).fetchall()]
         compra["precos"] = pesquisa_de_precos.resumo(v, processo_id)
+    # o item de informática pede o parecer da Secretaria de Tecnologia (contato/passos_de_fora.py). O catálogo é público, e o papel de quem só vê a compra não o lê
+    do_catalogo = [i for i in compra["itens"] if i["codigo"] is not None]
+    compra["de_informatica"] = bool(do_catalogo) and con.execute(
+        "SELECT EXISTS (SELECT 1 FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[])) "
+        "AND grupo_nome ~* 'inform[áa]tica|tecnologia da informa|software') AS sim", ([i["tipo"] for i in do_catalogo], [int(i["codigo"]) for i in do_catalogo])).fetchone()["sim"]
     pessoas = _quem_abriu(con, {processo_id: compra})
     campos: dict[str, dict[str, str]] = {}
     for l in compra["campos_gravados"]:

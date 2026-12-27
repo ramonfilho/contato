@@ -202,3 +202,6 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .com-quem .passou,.falta .passou{color:#8A1500;font-weight:600}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
+.passos-de-fora ul,.da-compra-inteira ul{margin:0;padding-left:1.2rem}
+.passos-de-fora li,.da-compra-inteira li{margin:6px 0;overflow-wrap:anywhere}
+.passos-de-fora .norma,.da-compra-inteira .norma{color:var(--bring-muted);font-size:14.5px}

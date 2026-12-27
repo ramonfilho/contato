@@ -10,12 +10,15 @@ De onde a pessoa veio (`de`): o endereço de cada página da compra diz a págin
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
 from contato import avisos_da_compra as avisos
 from contato import etapas_da_compra as etapas
+from contato import exigencias_da_compra_inteira as da_inteira
+from contato import passos_de_fora
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 
@@ -471,7 +474,24 @@ def _historico(compra: dict) -> str:
     return f'<section class="bloco" aria-labelledby="h-hist"><h2 id="h-hist">Histórico</h2><ol class="historico-da-compra">{"".join(map(linha, todos[:cabem]))}</ol>{resto}</section>'
 
 
-def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], aviso: str = "", erro: str = "") -> str:
+def _fora_do_sistema(compra: dict) -> str:
+    """Os passos que a prefeitura faz fora daqui. Cada um só aparece quando a compra precisa dele, e nenhum segura nada (Decisão 277)."""
+    linhas = "".join(f'<li>{_e(p["texto"])} <span class="norma">({_e(p["norma"])})</span></li>' for p in passos_de_fora.lembretes(compra))
+    return f'<section class="bloco passos-de-fora" aria-labelledby="h-fora"><h2 id="h-fora">Lembretes do que é feito fora do sistema</h2><ul>{linhas}</ul></section>' if linhas else ""
+
+
+def _da_compra_inteira(base: str, compra: dict, aplicadas: list[dict[str, str]] | None) -> str:
+    """O botão das exigências da compra inteira. Fechado por padrão, e aberto mostra só as aplicadas (Decisão 270)."""
+    if aplicadas is None:
+        ha = any(d["estado"] == "pronto" for d in compra["documentos"].values())
+        return f'<p class="abre-as-exigencias"><a class="br-button secondary" href="{endereco(base, COMPRA, compra["processo"]["id"], exigencias=1)}#h-exigencias">Ver as exigências da lei já aplicadas</a></p>' if ha else ""
+    linhas = "".join(f'<li>{_e(x["texto"])} <span class="norma">{_e(x["norma"])}. {_e(x["onde"])}.</span></li>' for x in aplicadas)
+    dentro = f"<ul>{linhas}</ul>" if linhas else "<p>Nenhuma ainda. Elas aparecem aqui conforme os documentos ficam prontos.</p>"
+    return (f'<section class="bloco da-compra-inteira" aria-labelledby="h-exigencias"><h2 id="h-exigencias" tabindex="-1">Exigências da lei aplicadas na compra inteira</h2>{dentro}'
+            f'<p><a class="br-button secondary small" href="{endereco(base, COMPRA, compra["processo"]["id"])}">Fechar</a></p></section>')
+
+
+def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], aviso: str = "", erro: str = "", exigencias: list[dict[str, str]] | None = None) -> str:
     p, s = compra["processo"], etapas.situar(compra)
     minha = etapas.e_a_vez_de(cascata["usuario"], compra, s)
     responde = minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] in ("aprovar", *AS_APROVACOES)
@@ -480,8 +500,8 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
-             f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
-             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}</div>'
+             f'{agora_}{_fora_do_sistema(compra)}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
+             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_da_compra_inteira(base, compra, exigencias)}{_o_que_foi_pedido(base, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
     # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
     adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] else ""
@@ -557,4 +577,10 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if compra is None:
         return nao_achou(tela, base, cascata)
     volta = {"devolver": "1"} if campos.get("acao") == "devolveu" else {"preencher": "sei" if "processo_no_sei" in campos else campos.get("etapa", "")} if campos else {}
-    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, consulta={**consulta, **volta}, aviso=AVISOS.get(consulta.get("feito", ""), ""), erro=erro))
+    exigencias = None
+    if metodo == "GET" and consulta.get("exigencias") == "1":
+        with ThreadPoolExecutor(3) as fila:
+            tipos = [tipo for tipo in da_inteira.QUAIS if tipo in compra["documentos"]]
+            exigencias = da_inteira.aplicadas(dict(zip(tipos, fila.map(lambda tipo: fonte.documento(usuario_id, numero, tipo), tipos), strict=True)))
+    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, consulta={**consulta, **volta}, aviso=AVISOS.get(consulta.get("feito", ""), ""), erro=erro,
+                                                       exigencias=exigencias))
