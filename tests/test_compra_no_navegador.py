@@ -11,12 +11,14 @@ from __future__ import annotations
 import os
 import re
 import time
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
 from contato import db
+from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
@@ -224,6 +226,12 @@ def _abre_da_lista(p):
     return p.confere("compra")
 
 
+def _valor_da_compra(p):
+    """O valor da compra aberta na página, lido no banco e escrito como a página o escreve."""
+    quem = p.site.con().execute("SELECT id FROM usuario WHERE email = %s", (f"{p.quem}@teste.invalid",)).fetchone()["id"]
+    return visual.reais(Decimal(p.site.chamar("precos.ler", {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])})["total"]))
+
+
 @pytest.mark.parametrize("largura", [1280, 1800])
 @pytest.mark.parametrize("quem_abre", ["saude", "central"])
 def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
@@ -275,10 +283,12 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     aprova.espera("Falta conferir os preços e enviar.")
 
     # os preços
-    _abre_da_lista(dela).clica("Conferir os preços", vai="/precos").espera("Valor da compra: R$")       # o preço de cada item chega na página aberta, e o total vem com o último
+    # o preço de cada item chega na página aberta, e o total vem com o último. As duas páginas mostram o valor que o banco calculou
+    valor = _valor_da_compra(_abre_da_lista(dela).clica("Conferir os preços", vai="/precos").espera("Valor da compra: R$"))
+    dela.espera(valor)
     dela.confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos")
+    _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos").espera(valor)
     central.confere("precos para fechar").clica("Fechar o valor")
     central.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
