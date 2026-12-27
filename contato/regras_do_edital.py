@@ -71,6 +71,11 @@ def reais(v: float) -> str:
     return "R$ " + f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+def preco(v: float) -> str:
+    """O preço de uma unidade. O de menos de um real mostra quatro casas, porque são elas que fecham com o total (contato/pesquisa_de_precos.py)."""
+    return reais(v) if v >= 1 else "R$ " + f"{v:.4f}".replace(".", ",")
+
+
 def linhas_do_calendario(c: Calendario) -> list[list[str]]:
     d = por_extenso
     return [["Divulgação no Portal Nacional de Contratações Públicas", d(c.publicacao) if c.refeito else f"{d(c.publicacao)}, prevista. A data é refeita quando a última autorização sai"],

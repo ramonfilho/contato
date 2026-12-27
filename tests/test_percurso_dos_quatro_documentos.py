@@ -200,6 +200,14 @@ def textos(casa, compra, tipo):
     return "\n".join((p["texto"] or "") + str(p["quadros"]) for p in lido(casa, compra, tipo)["partes"])
 
 
+def _anexo_i(partes):
+    return [(p["titulo"].partition(": ")[2].lower(), p["texto"] or "", p["quadros"]) for p in partes if p["chave"].startswith("anexo_i_")]
+
+
+def _do_termo(casa, compra):
+    return [(p["titulo"].strip(" .:").lower(), p["texto"] or "", p["quadros"]) for p in lido(casa, compra, "termo_de_referencia")["partes"] if p["texto"] or p["quadros"]]
+
+
 def _nada_escrito_duas_vezes(casa, compra, tipo, antes, partida):
     """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. Só a parte 1 é gravada de novo: ela ganha o pé da lei no fim."""
     pedidas = {int(n) for p in casa.mentira.pedidos[partida:] if p.startswith("Escreva só as partes abaixo") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
@@ -283,6 +291,42 @@ def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
     for tipo in ("estudo_tecnico", "termo_de_referencia"):
         pagina = saude.ve("/documento", f"processo={compra}&tipo={tipo}")
         assert "Um dado ficou diferente neste documento." in pagina and "aqui está “30 dias corridos”" in pagina and "Agora vale “20 dias corridos”" in pagina and "O documento aprovado não muda sozinho." in pagina
+
+    # a correção andou sozinha para o resto do edital e para a minuta, que vai no mesmo envio. O Anexo I continua sendo o termo aprovado, letra por letra
+    do_edital, paga = lido(casa, compra, "edital")["partes"], r"30 dias corridos, contados da apresentação"
+    assert _anexo_i(do_edital) == _do_termo(casa, compra) and any(re.search(paga, texto) for _, texto, _ in _anexo_i(do_edital))
+    for partes in ([p for p in do_edital if not p["chave"].startswith("anexo_i_")], lido(casa, compra, "minuta_do_contrato")["partes"]):
+        assert "20 dias corridos" in "".join(p["texto"] or "" for p in partes) and not re.search(paga, "".join(p["texto"] or "" for p in partes))
+    pagina = central.ve("/documento", f"processo={compra}&tipo=minuta_do_contrato")
+    assert "O sistema trocou o mesmo dado no resto deste documento." in pagina and "“30 dias corridos” virou “20 dias corridos”" in pagina
+    antes = textos(casa, compra, "minuta_do_contrato")
+    central.aperta("/documento", f"processo={compra}&tipo=minuta_do_contrato", "Desfazer")          # um clique, e a minuta volta ao que era
+    assert re.search(paga, textos(casa, compra, "minuta_do_contrato")) and textos(casa, compra, "minuta_do_contrato") != antes
+    assert "Um dado ficou diferente neste documento." in central.ve("/documento", f"processo={compra}&tipo=minuta_do_contrato")
+    corrige(central, casa, compra, "minuta_do_contrato", "30 dias corridos", "20 dias corridos")
+
+    # o termo aprovado diz outra coisa: a página conta a quem está com a vez, o edital não segue assim, e um clique devolve o termo com o motivo pronto
+    pagina = central.ve("/documento", f"processo={compra}&tipo=edital")
+    assert "O termo de referência aprovado diz outra coisa." in pagina and "o termo diz “30 dias corridos”, e agora vale “20 dias corridos”" in pagina
+    assert "Devolver o termo de referência" not in saude.ve("/documento", f"processo={compra}&tipo=edital")
+    assert "o termo aprovado ainda diz de outro jeito: prazo do pagamento" in str(certo("compra.andar", usuario_id=casa.ids["central"], processo_id=compra, etapa="edital", acao="enviou", por="compras")) or \
+        lido(casa, compra, "edital")["documento"]["faltas"] > lido(casa, compra, "edital")["documento"]["faltas_da_capa"]
+    central.aperta("/documento", f"processo={compra}&tipo=edital", "Devolver o termo de referência")
+    pagina = saude.ve("/documento", f"processo={compra}&tipo=termo_de_referencia")
+    assert "Este documento foi devolvido para corrigir." in pagina and "Prazo do pagamento: o termo diz “30 dias corridos”, e agora vale “20 dias corridos”." in pagina
+    assert "O sistema trocou o mesmo dado no resto deste documento." in pagina and ">Desfazer</button>" in pagina
+    assert not re.search(paga, textos(casa, compra, "termo_de_referencia")) and "20 dias corridos" in textos(casa, compra, "termo_de_referencia")
+    corrige(saude, casa, compra, "termo_de_referencia", "18 meses", "24 meses")                      # e ela aproveita e muda a vigência
+    envia_e_aprova(casa, compra, "termo_de_referencia")
+
+    # aprovado de novo, a compra volta direto ao edital. O Anexo I é o termo de agora, e o corpo e a minuta ganharam o que a secretaria mudou
+    assert certo("compra.ler", usuario_id=casa.ids["central"], processo_id=compra)["processo"]["etapa"] == "edital"
+    assert _anexo_i(lido(casa, compra, "edital")["partes"]) == _do_termo(casa, compra)
+    for tipo in ("edital", "minuta_do_contrato"):
+        assert re.search(r"vigência[^.]{0,60} 24 meses", textos(casa, compra, tipo)) and not re.search(r"vigência[^.]{0,60} 18 meses", textos(casa, compra, tipo)), tipo
+        d = lido(casa, compra, tipo)["documento"]
+        assert d["o_termo_diz"] == [] and d["diferente"] == [], tipo
+    assert "diz outra coisa" not in central.ve("/documento", f"processo={compra}&tipo=edital")
 
     # os quatro prontos, inteiros, um de cada, com o custo de cada um gravado
     for rodada in aws.rodadas:

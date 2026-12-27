@@ -234,6 +234,12 @@ class Fonte:
     def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
         return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
 
+    def desfazer_troca(self, usuario_id: int, compra_id: int, tipo: str, troca: int) -> dict:
+        return self._chamar("documento.desfazer_troca", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "troca": troca})
+
+    def devolver_o_termo(self, usuario_id: int, compra_id: int) -> dict:
+        return self._chamar("documento.devolver_o_termo", {"usuario_id": usuario_id, "processo_id": compra_id})
+
     def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, sobre: int) -> dict:
         return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "sobre": sobre})
 

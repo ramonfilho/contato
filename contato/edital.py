@@ -3,7 +3,8 @@
 Para que serve: o setor de compras aperta um botão e recebe os dois textos prontos. Entrada: a compra (compra.ler), as partes do termo (documento.ler) e quem faz a chamada do modelo.
 O que acontece: 1- contato/leitura_do_termo.py acha no termo o que é copiado e o que é preenchido, e o modelo só aponta o que o programa não achou. Dela sai a ficha da compra (contato/ficha_do_termo.py), e é dela que os dois textos leem; 2- contato/regras_do_edital.py
 calcula a data da disputa, a participação da micro empresa e o intervalo dos lances; 3- o texto padrão da secretaria é preenchido e numerado (contato/texto_do_edital.py), e o
-que é técnico não se reescreve: o termo vai inteiro como Anexo I, e o edital e o contrato apontam o item dele (contato/anexo_do_termo.py);
+que é técnico não se reescreve: o termo aprovado vai inteiro como Anexo I, letra por letra, e o edital e o contrato apontam o item dele (contato/anexo_do_termo.py). O dado que mudou depois
+da aprovação sai com o valor de agora no corpo, e a página diz que o termo precisa voltar (contato/troca_do_dado.py);
 4- contato/edital_conferencia.py confere a lei, o que não pode vir de outra compra e se o termo, o edital e a minuta dizem a mesma coisa; 5- cada parte é gravada assim que fica pronta.
 Escrever de novo uma parte só é o mesmo caminho: a parte que o banco já tem pronta não é tocada. Quem chama usa os mesmos nomes de redator.Redacao: partes e escrever().
 Saída: as partes gravadas e o resumo. Quem usa: a função do redator na nuvem e scripts/edital/prova_no_mac.py. Como se prova: tests/test_edital.py.
@@ -116,10 +117,11 @@ def itens_com_valor(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _unitario(total: Any, quantidade: Any) -> float | None:
-    """O preço de cada unidade, quando a pesquisa só trouxe o total e a conta fecha em centavos."""
+    """O preço de cada unidade, quando a pesquisa só trouxe o total e a conta fecha em centavos. Abaixo de um real ele tem quatro casas, como na pesquisa de preços."""
     if not total or not quantidade or float(quantidade) <= 0:
         return None
-    preco = round(float(total) / float(quantidade), 2)
+    preco = float(total) / float(quantidade)
+    preco = round(preco, 2 if preco >= 1 else 4)
     return preco if abs(preco * float(quantidade) - float(total)) < 0.01 else None
 
 
@@ -134,6 +136,7 @@ class RedacaoDoEdital:
     antigo: str = ""                                # a compra que serviu de modelo: só diz o índice da obra, e nunca entra no texto
     outro: Sequence[Mapping[str, Any]] = ()         # as partes prontas do outro documento (o edital, para a minuta, e o contrário)
     guardada: Mapping[str, Any] = field(default_factory=dict)       # a ficha da compra que está no banco (contato/ficha_guardada.py). Ela preenche o que a leitura do termo não achou
+    mudancas: Sequence[Mapping[str, Any]] = ()      # o que já mudou nela: o corpo do edital e a minuta dizem o valor de agora
     hoje: date = field(default_factory=date.today)
     resta: Callable[[], float] = lambda: 1e9
     dormir: Callable[[float], None] = time.sleep
@@ -144,7 +147,8 @@ class RedacaoDoEdital:
     def __post_init__(self) -> None:
         self.familia = familia_da_compra(self.compra)
         self.natureza = natureza(self.compra)
-        self.leitura = leitura_do_termo.pelo_programa(self.termo, self.compra)
+        self.termo_com_a_ficha = ficha_guardada.levar(self.termo, self.guardada, self.mudancas)         # para o corpo. O anexo sai de self.termo, o aprovado
+        self.leitura = leitura_do_termo.pelo_programa(self.termo_com_a_ficha, self.compra)
         self.corrigidos: dict[str, list[dict[str, str]]] = {}
         self.itens = itens_com_valor(self.compra)
         self.calendario = regras.calendario(self.hoje, self.natureza)
@@ -195,7 +199,7 @@ class RedacaoDoEdital:
             if p.reservada:
                 resto = float(p.quantidade or 0) - p.reservada
                 linhas = [(f"{i['numero']}, cota principal", resto, preco and preco * resto, "Ampla"), (f"{i['numero']}, cota reservada", p.reservada, preco and preco * p.reservada, diz["exclusivo"])]
-            sai += [{**i, "numero": n, "quantos": f"{redator._quantidade(q)} {i['unidade']}" if q is not None else "", "preco": regras.reais(preco) if preco else "",
+            sai += [{**i, "numero": n, "quantos": f"{redator._quantidade(q)} {i['unidade']}" if q is not None else "", "preco": regras.preco(preco) if preco else "",
                      "soma": regras.reais(t) if t else "", "quem": quem} for n, q, t, quem in linhas]
         return sai
 
@@ -295,7 +299,7 @@ class RedacaoDoEdital:
 
     def _etapas(self) -> list[dict[str, Any]]:
         """Os quadros do termo que dizem a parte do preço de cada etapa."""
-        return [q for p in self.termo for q in p.get("quadros") or [] if re.search(r"etapa|parcela", simples(" ".join(map(str, q["cabeca"])))) and any("%" in str(c) for linha in q["linhas"] for c in linha)]
+        return [q for p in self.termo_com_a_ficha for q in p.get("quadros") or [] if re.search(r"etapa|parcela", simples(" ".join(map(str, q["cabeca"])))) and any("%" in str(c) for linha in q["linhas"] for c in linha)]
 
     def _anota(self, onde: str, avisos: Sequence[dict[str, str]]) -> None:
         ja = self.corrigidos.setdefault(onde, [])
@@ -438,7 +442,7 @@ class RedacaoDoEdital:
         self.padrao = {k: [x for x in v[2]] for k, v in prontas.items()}
         for p in faltam:
             p.texto, p.quadros, _ = prontas[p.chave]
-        so_dela = confere.Origem(self.termo, self.compra, self.antigo, self.familia, self.hoje.year)
+        so_dela = confere.Origem(self.termo_com_a_ficha, self.compra, self.antigo, self.familia, self.hoje.year)
         achados = {p.ordem: [] if p.chave.startswith(anexo.PREFIXO) else so_dela.limpar(p, {t for t, padrao in prontas[p.chave][2] if padrao}) for p in faltam}
         divergem = [] if self.nao_faz else confere.comparar_os_tres(self.ficha, self.tipo, self.partes, self.outro, self.itens, self.termo, self.leitura)
         if not self.nao_faz:

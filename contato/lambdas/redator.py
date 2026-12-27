@@ -327,8 +327,11 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             guardada = banco.op("documento.ler_ficha", **quem) or {}
             ficha, mudancas = guardada.get("ficha") or {}, guardada.get("mudancas") or []
 
+            def gravadas(outro: str) -> list[dict[str, Any]]:       # letra por letra: é assim que o termo aprovado vira o Anexo I do edital
+                return [p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto") or p.get("quadros")]
+
             def partes_de(outro: str) -> list[dict[str, Any]]:      # com o valor de agora no lugar do que a pessoa já corrigiu em outro documento
-                return ficha_guardada.levar([p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto")], ficha, mudancas)
+                return ficha_guardada.levar(gravadas(outro), ficha, mudancas)
             do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
             compra = ficha_guardada.na_compra(do_pedido, ficha)
             nome = NOMES[tipo][0]
@@ -336,10 +339,10 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
             escritor = EscritorDaChavePaga(cliente, registro, resta)
             if tipo in edital.NOMES:
-                redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=partes_de("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
-                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, resta=resta, dormir=dormir)
+                redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
+                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, resta=resta, dormir=dormir)
             else:
-                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico")) if tipo == "termo_de_referencia" else ""
+                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico") if p.get("texto")) if tipo == "termo_de_referencia" else ""
                 de_hoje = _regras_de_hoje(do_pedido)
 
                 def guardar(nova: dict[str, Any]) -> dict[str, Any]:

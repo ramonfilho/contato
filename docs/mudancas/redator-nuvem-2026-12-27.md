@@ -22,3 +22,9 @@
 - Nenhuma chamada do redator leva CPF ao modelo: a regra de `contato/porta_do_cpf.py` passa em todo texto que sai da função (`EscritorDaChavePaga`).
 
 A ficha da compra (o prazo, quem recebe, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa, com a origem de cada um) fica guardada na tabela `ficha_da_compra`, na migração 0059. O estudo decide, e os outros três documentos leem dela. A pessoa corrige um dado num documento e os próximos já saem certos. O aprovado não muda, e a página dele mostra o que ficou diferente (`contato/ficha_guardada.py`).
+
+O dado corrigido numa parte muda sozinho no resto do documento que ainda não foi enviado, no texto e nos quadros, e a página diz em uma linha o que trocou e onde, com um clique para desfazer. O edital e a minuta vão no mesmo envio, e mudam juntos (`contato/troca_do_dado.py`, coluna `trocas` da `ficha_da_compra`, na 0059).
+
+O Anexo I do edital é o termo aprovado, letra por letra, e ninguém o corrige no edital. Quando um dado muda depois da aprovação, a página diz a quem está com a vez o que o termo ainda diz, o edital não segue assim, e um clique devolve o termo, com o motivo pronto e o valor novo no lugar. Aprovado de novo, o termo entra no Anexo I na mesma gravação, e a compra volta direto ao edital quando a requisição não fala do que mudou.
+
+O preço de uma unidade abaixo de um real sai com quatro casas no termo, no edital e na minuta.

@@ -13,9 +13,15 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-PREFIXO = "anexo_i_"
+from contato.etapas_da_compra import ANEXO_I as PREFIXO
+
 _IMPRESSO = re.compile(r"(?m)^\s*(\d{1,2})\.\d{1,3}(?:\.\d{1,3})*[ .)–-]")
 _CITADO = re.compile(r"(\d{1,2}) \(“([^”]+)”\)")
+
+
+def e_do_anexo(chave: str) -> bool:
+    """A parte é do Anexo I. Ninguém a corrige no edital: o que muda, muda no termo."""
+    return chave.startswith(PREFIXO)
 
 
 def numero(parte: Mapping[str, Any]) -> str:
@@ -31,7 +37,7 @@ def titulo(parte: Mapping[str, Any]) -> str:
 
 def partes(termo: Sequence[Mapping[str, Any]]) -> list[tuple[str, str, str, list[dict[str, Any]]]]:
     """(chave, título, texto, quadros) de cada seção do termo. O texto e os quadros são os do termo aprovado, sem mudar uma letra."""
-    return [(f"{PREFIXO}{n:02d}", f"Anexo I, item {numero(p)}: {titulo(p)}", p.get("texto") or "", list(p.get("quadros") or [])) for n, p in enumerate(termo, 1)]
+    return [(f"{PREFIXO}{n:02d}", f"Anexo I, item {numero(p)}: {titulo(p)}", p.get("texto") or "", list(p.get("quadros") or [])) for n, p in enumerate((p for p in termo if p.get("texto") or p.get("quadros")), 1)]
 
 
 def itens_do_bloco(termo: Sequence[Mapping[str, Any]], paragrafos: Sequence[Any], ns: Sequence[int]) -> list[tuple[str, str]]:

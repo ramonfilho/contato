@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import exigencias_da_compra, modelo, modelo_de_documento
+from contato import exigencias_da_compra, modelo, modelo_de_documento, regras_do_edital
 from contato import redator_conferencia as conferencia
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
@@ -252,7 +252,7 @@ def fatos_da_compra(compra: Mapping[str, Any], estudo: str | None = None) -> lis
         linhas.append(f"Valor estimado da compra pela pesquisa de preços: {_dinheiro(p['total'])}.")
         for n, i in enumerate(p.get("itens") or [], start=1):
             if i.get("unitario"):
-                linhas.append(f"Preço do item {n}: {_dinheiro(i['unitario'])} por unidade, {_dinheiro(i['total'])} no total.")
+                linhas.append(f"Preço do item {n}: {regras_do_edital.preco(float(i['unitario']))} por unidade, {_dinheiro(i['total'])} no total.")
     if estudo:
         linhas.append(DO_ESTUDO + "\n" + estudo)
     return linhas
@@ -594,7 +594,7 @@ class Redacao:
         precos = (self.compra.get("precos") or {}).get("itens") or []
         if parte.chave == "valor_estimado" and len(precos) == len(itens) and all(p.get("unitario") for p in precos):
             parte.quadros.insert(0, {"titulo": "Valor estimado por item", "cabeca": ["Item", "Quantidade", "Preço unitário", "Total"],
-                                     "linhas": [[str(n), _quantidade(i["quantidade"]), _dinheiro(p["unitario"]), _dinheiro(p["total"])] for n, (i, p) in enumerate(zip(itens, precos, strict=True), start=1)]})
+                                     "linhas": [[str(n), _quantidade(i["quantidade"]), regras_do_edital.preco(float(p["unitario"])), _dinheiro(p["total"])] for n, (i, p) in enumerate(zip(itens, precos, strict=True), start=1)]})
 
     def _pelo_programa(self, parte: Parte) -> bool:
         """As assinaturas não precisam do modelo. Quem elabora é a pessoa da conta. Quem aprova põe o nome quando assina."""
