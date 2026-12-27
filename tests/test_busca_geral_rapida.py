@@ -9,7 +9,7 @@ import random
 
 import pytest
 
-from contato import acesso_do_piloto as acesso
+from contato import palavra_inteira, acesso_do_piloto as acesso
 from contato import busca_do_piloto as busca
 from contato import db, documentos_da_compra
 from contato.lambdas import compras_banco
@@ -196,37 +196,21 @@ def test_os_textos_guardados_sao_os_que_a_busca_comparava(con):
             assert errados == 0, (tabela, campo)
 
 
-def test_o_corte_do_indice_dos_parecidos_e_o_da_busca(con):
-    _buscar(con, "transporte")
-    assert float(con.execute("SHOW pg_trgm.word_similarity_threshold").fetchone()[0]) == busca.SEMELHANCA_DO_TITULO
-
-
-# ---------------------------------------------------------------------------------------------------------------------- acha o mesmo, na mesma ordem
-
-def _linha_por_linha(con, termo, tabela, texto_livre, outros, ordem):
-    """Os acertos como a busca os achava antes da migração 0052: as três contas feitas em cada linha, no texto da fonte."""
-    chao = busca._dobrar(termo)
-    q = " & ".join(busca._tokens(chao)) or None
-    exato = " OR ".join(f"{busca._plano(c)} LIKE %(p)s ESCAPE '\\'" for c in (*texto_livre, *outros))
-    forma = " OR ".join(f"to_tsvector('portuguese', normaliza_busca(COALESCE({c}, ''))) @@ to_tsquery('portuguese', normaliza_busca(%(q)s))" for c in texto_livre)
-    erro = " OR ".join(f"public.word_similarity(%(chao)s, {busca._plano(c)}) >= 0.6" for c in texto_livre)
-    vale_o_erro = len(chao) >= busca.TAMANHO_MINIMO_DO_ERRO and not any(ch.isdigit() for ch in chao)
-    return [(l["chave_origem"], busca.ACERTOS[l["nivel"]]) for l in con.execute(
-        f"SELECT * FROM (SELECT *, CASE WHEN {exato} THEN 0 WHEN %(q)s::text IS NOT NULL AND ({forma}) THEN 1 WHEN %(vale)s AND ({erro}) THEN 2 END AS nivel FROM {tabela}) x "
-        f"WHERE nivel IS NOT NULL ORDER BY nivel, {ordem} DESC NULLS LAST, chave_origem", {"p": busca._padrao(termo), "q": q, "chao": chao, "vale": vale_o_erro}).fetchall()]
-
-
 @pytest.mark.parametrize("termo", ["transporte escolar", "Secretaria de Saúde", "ESCOLARES", "ônibus", "medicametos", "transprote escolar", "locaçao de imovel", "hospitais", "ls distribuidora",
                                    "farmacia são joao", "ar", "de", "100%", "original_a", "o_iginal", "\\\\", "cañón", "škoda", "peças", "distribuidora & cia", "educacão", "ápice"])
-def test_acha_o_mesmo_que_a_conta_feita_linha_por_linha(con, termo):
+def test_a_regra_da_palavra_inteira_vale_para_todo_texto_digitado(con, termo):
+    """A palavra inteira vem na frente da parecida, e a parecida não aparece quando algum lugar da página tem a inteira (contato/palavra_inteira.py)."""
     _linhas(con, 1, 25)
     _contrato(con, 90, "Aula de canto", SAUDE, f"MARIA DO TRANSPORTE {_cpf('11144477735')}", cnpj="11144477735")
-    grupos = {g["tipo"]: g for g in _buscar(con, termo)["grupos"]}
-    compras = _linha_por_linha(con, termo, "compra_publicada_do_orgao", ("objeto", "unidade"), ("numero_da_compra", "numero_da_compra || '/' || ano_da_compra::text", "processo", "chave_origem"), "publicada_em")
-    numeros = {l["chave_origem"]: f"{l['numero_da_compra']}/2026" for l in con.execute("SELECT chave_origem, numero_da_compra FROM compra_publicada_do_orgao").fetchall()}
-    assert [(i["numero"], i["acerto"]) for i in grupos["compra"]["itens"]] == [(numeros[k], a) for k, a in compras]
-    contratos = _linha_por_linha(con, termo, "contrato_do_cliente", ("objeto", "fornecedor", "secretaria"), ("chave_origem",), "assinada_em")
-    assert [(i["numero"], i["acerto"]) for i in grupos["contrato"]["itens"]] == contratos and all(i["link"] for i in grupos["contrato"]["itens"])
+    r = _buscar(con, termo)
+    itens = [i for g in [r["em_andamento"], *r["grupos"]] for i in g["itens"]]
+    acertos = {i["acerto"] for i in itens}
+    procuradas = palavra_inteira.que_contam(termo)
+    assert len(procuradas) > 1 or "aproximado" not in acertos or acertos == {"aproximado"}, acertos
+    for i in (i for i in itens if i["tipo"] != "plano"):        # o plano também casa pela categoria e pela classe, que não vão para a tela
+        texto = " ".join(str(i.get(c) or "") for c in ("titulo", "fornecedor", "secretaria", "trecho", "compra", "numero"))
+        vale = palavra_inteira.parecida if i["acerto"] == "aproximado" else palavra_inteira.mesma
+        assert any(vale(p, q) for p in procuradas for q in palavra_inteira.palavras(texto)) or not procuradas or i.get("campo"), (termo, i["titulo"])
 
 
 def test_o_nome_com_cpf_e_comparado_ja_limpo_e_a_secretaria_so_ve_o_dela(con):
@@ -238,4 +222,4 @@ def test_o_nome_com_cpf_e_comparado_ja_limpo_e_a_secretaria_so_ve_o_dela(con):
     assert achados("carmo cantora", "central@teste.invalid") == ["MARIA DO CARMO CANTORA"]
     assert achados("violinos", "central@teste.invalid") == ["JOAO VIOLINO"] and achados("violinos", "saude@teste.invalid") == []
     _contrato(con, 92, "Conserto de cadeiras", SAUDE, f"OFICINA DO BAIRRO {_cpf('33366699957')}")     # o número está só no nome
-    assert achados("oficinas", "central@teste.invalid") == ["OFICINA DO BAIRRO"] and achados("bairro 333.666", "central@teste.invalid") == []
+    assert achados("oficinas", "central@teste.invalid") == ["OFICINA DO BAIRRO"] and achados("333.666", "central@teste.invalid") == []

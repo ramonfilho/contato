@@ -7,7 +7,7 @@ A regra:
 1- A palavra inteira vem na frente. O plural e o acento contam como a mesma palavra ("poste" e "postes", "descartavel" e "descartável"), e a de acento igual ao digitado vem antes
    da outra ("maca" antes de "maçã").
 2- A parecida por letras é só erro de digitação ("posti", "concretto"), e só aparece quando nenhuma linha tem a palavra inteira.
-3- A linha com todas as palavras vem antes. Nas outras, a palavra rara vale mais que a comum, e a linha em que só bate a palavra comum sai.
+3- A linha com todas as palavras vem antes. Nas outras, a palavra rara vale mais que a comum, e a primeira, que diz a coisa, vale o dobro. A linha em que só bate o resto sai.
 Quem usa: contato/busca_do_piloto.py. Como se prova: tests/test_palavra_inteira.py.
 """
 from __future__ import annotations
@@ -23,12 +23,15 @@ _COM_ACENTO, _SEM_ACENTO = "áàâãäéèêëíìîïóòôõöúùûüçñ", "
 _TIRA_O_ACENTO = str.maketrans(_COM_ACENTO, _SEM_ACENTO)
 _PALAVRA = re.compile(rf"[a-z0-9{_COM_ACENTO}]+")
 PEQUENAS = frozenset(["a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "e", "ou", "com", "sem", "para", "pra", "por", "pelo", "pela", "pelos", "pelas", "ao", "aos"])
+# o que se diz antes da coisa: "aquisição de poste" procura poste. Só valem quando não há outra palavra
+DA_COMPRA = frozenset("aquisição aquisicao compra compras contratação contratacao fornecimento serviço serviços servico servicos empresa especializada registro preço preços preco precos".split())
 _PLURAL_EM_AES = {"pães": "pão", "cães": "cão", "capitães": "capitão", "alemães": "alemão", "escrivães": "escrivão", "tabeliães": "tabelião", "guardiães": "guardião"}
 _PLURAL_EM_AES |= {k.translate(_TIRA_O_ACENTO): v.translate(_TIRA_O_ACENTO) for k, v in _PLURAL_EM_AES.items()}
 # o fim do plural e o do singular. A ordem importa: vale o primeiro que servir
 _FINS = (("ões", ("ão",)), ("oes", ("ao",)), ("ais", ("al",)), ("éis", ("el",)), ("eis", ("el", "il")), ("óis", ("ol",)), ("ois", ("ol",)), ("uis", ("ul",)), ("ns", ("m",)))
 MINIMO_DO_ERRO = 4          # palavra com menos letras não ganha tolerância a erro, porque casaria com tudo
 DUAS_LETRAS_A_PARTIR_DE = 8
+PESO_DA_PRIMEIRA = 2         # em português a coisa vem primeiro e o que a descreve vem depois: em "poste de concreto", quem procura quer poste
 PARTE_QUE_BASTA = 0.5       # quanto do peso das palavras digitadas a linha precisa ter
 
 
@@ -44,7 +47,8 @@ def palavras(texto: str) -> list[str]:
 def que_contam(texto: str) -> list[str]:
     """As palavras digitadas que dizem o que se procura, sem repetir: "poste DE concreto" são duas. Se só há palavra pequena, valem elas."""
     todas = list(dict.fromkeys(palavras(texto)))
-    return [p for p in todas if p not in PEQUENAS] or todas
+    sem_pequenas = [p for p in todas if p not in PEQUENAS]
+    return [p for p in sem_pequenas if p not in DA_COMPRA] or sem_pequenas or todas
 
 
 @lru_cache(maxsize=100_000)
@@ -93,12 +97,12 @@ def _letras_trocadas(a: str, b: str, teto: int) -> int:
 
 @lru_cache(maxsize=200_000)
 def parecida(digitada: str, outra: str) -> bool:
-    """Erro de digitação: começa com a mesma letra e tem uma letra trocada, a mais, a menos ou fora do lugar. São duas a partir de 8 letras."""
+    """Erro de digitação: começa com a mesma letra e tem uma letra trocada, a mais, a menos ou fora do lugar. São duas a partir de 8 letras. A palavra pela metade também vale."""
     a, b = sem_acento(digitada), sem_acento(outra)
     if len(a) < MINIMO_DO_ERRO or len(b) < MINIMO_DO_ERRO or a[0] != b[0] or not a.isalpha() or not b.isalpha():
         return False
     teto = 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1
-    return any(_letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
+    return b.startswith(a) or any(_letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
 
 
 def _juntas(digitadas: list[str], do_texto: list[str]) -> bool:
@@ -126,7 +130,7 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
         valem.append(inteiras or ({} if p in em_outro_lugar else {v: 1 for v in vocabulario if parecida(p, v)}))
     tem = [[max((v.get(p, 0) for p in t), default=0) for v in valem] for t in textos]
     quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
-    pesos = [math.log(1 + (len(todas) + 1) / q) if q else 0.0 for q in quantas]
+    pesos = [math.log(1 + (len(todas) + 1) / q) * (PESO_DA_PRIMEIRA if i == 0 else 1) if q else 0.0 for i, q in enumerate(quantas)]
     # a palavra que nenhuma linha tem pesa como a mais rara: sem isso, a linha só com a palavra comum pareceria resposta inteira
     total = sum(p or max([*pesos, 1.0]) for p in pesos)
     notas = [sum(p for p, m in zip(pesos, t) if m) for t in tem]

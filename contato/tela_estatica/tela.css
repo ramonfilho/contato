@@ -370,3 +370,6 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* o nome de uma secretaria tem até 85 letras: no cadastro ela ocupa a linha inteira, e no celular o nome que não cabe sai embaixo do campo */
 .filtros>.br-input:has(#u-secretaria){grid-column:1/-1}
 .nome-inteiro:empty{display:none!important}
+.duas-linhas{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+a.titulo:has(.duas-linhas){display:flex;gap:6px;align-items:flex-start}
+.so-da-bring small{display:block;font-size:13px;font-weight:400;opacity:.75}

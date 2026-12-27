@@ -33,13 +33,23 @@ def _na_caixa_certa(texto: str) -> str:
     saida = []
     for palavra in texto.split():
         chao = palavra.lower()
-        if chao in _SIGLAS:
+        if chao.strip("().,:-/") in _SIGLAS:
             palavra = palavra.upper()
         elif chao in PEQUENAS or (grita and not any(c.isdigit() for c in palavra)):
             palavra = chao
         saida.append(palavra)
     junto = " ".join(saida)
     return junto[:1].upper() + junto[1:]
+
+
+_NOMES_PROPRIOS = {"contagem": "Contagem", "mg": "MG", "minas": "Minas", "gerais": "Gerais", "belo": "Belo", "brasil": "Brasil", "pncp": "PNCP"}
+_DE_ONDE_VEIO = re.compile(r"^\s*\[[^\]]{3,60}\]\s*[-:]?\s*")
+
+
+def titulo_limpo(texto: str | None) -> str:
+    """O título de uma publicação para a lista: sem o nome do portal entre colchetes e sem tudo em maiúscula. O texto inteiro continua dentro da compra."""
+    limpo = _na_caixa_certa(_DE_ONDE_VEIO.sub("", " ".join((texto or "").split())))
+    return re.sub(r"[^\W\d_]+", lambda m: _NOMES_PROPRIOS.get(m.group(0), m.group(0)), limpo) or (texto or "")
 
 
 def curto(texto: str | None, cabem: int = CABE_UM_ITEM) -> str:

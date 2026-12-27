@@ -192,9 +192,10 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
     itens = f'<li><a href="{_e(base)}/compras"{CORRENTE if ativo in ("compras", "pedido") else ""}>{icone("list")}<span>Compras</span></a></li>' + itens
     if central or u.get("cria_acessos") is True:
         itens += (f'<li><a href="{_e(base)}/{USUARIOS}"{CORRENTE if ativo == USUARIOS else ""}>{icone("list")}<span>Usuários</span></a></li>')
-    if u.get("ve_custo") is True:
-        itens += (f'<li><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA</span></a></li>')
-    itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>'
+    so_da_bring = ""
+    if u.get("ve_custo") is True:              # a permissão é dada à mão, só à conta da Bring. O setor de compras da prefeitura não a tem
+        so_da_bring = (f'<li class="so-da-bring"><a href="{_e(base)}/{CUSTO_IA}"{CORRENTE if ativo == CUSTO_IA else ""}>{icone("list")}<span>Custo de IA<small>Só a Bring vê</small></span></a></li>')
+    itens += f'<li><a href="{_e(base)}/fornecedores"{CORRENTE if ativo == "fornecedores" else ""}>{icone("list")}<span>Fornecedores</span></a></li>' + so_da_bring
     trilha = ""
     if migalhas:
         partes = []

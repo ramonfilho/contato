@@ -19,11 +19,11 @@ Processamento, em três passos:
    documento e o trecho onde a palavra aparece. O documento herda a permissão da compra dele: a mesma condição `visivel` das compras
    (unidade da secretaria ou ligação certa a uma linha do plano dela) vai dentro do WHERE, então documento de compra de outra
    secretaria nem sai do banco.
-5- Os quatro grupos acham em três níveis, e o resultado de nível menor vem antes: 0 "exato" (a palavra como foi digitada, sem
-   acento e sem maiúscula), 1 "forma" (singular ou plural da mesma palavra, pela função normaliza_busca e o dicionário português
-   do Postgres) e 2 "aproximado" (erro de digitação: no título pela semelhança de trigramas da extensão pg_trgm, e no texto dos
-   documentos pela lista de palavras que os documentos têm, palavra_dos_documentos). A palavra que já aparece nos documentos
-   não é aproximada: só a que nenhum documento tem vira candidata a erro.
+5- (27/12/2026) Quem decide a ordem dos títulos é a regra da palavra inteira (contato/palavra_inteira.py), a mesma do Novo pedido: a palavra inteira vem na
+   frente, contando plural e acento, e a parecida por letras só aparece quando nada na página tem a inteira. Antes a conta era por pedaços de três letras, e "poste"
+   trazia serviço postal. O texto dos documentos continua no índice do Postgres, em três níveis: 0 "exato", 1 "forma" (singular ou plural, pelo dicionário português) e
+   2 "aproximado" (erro de digitação, pela lista palavra_dos_documentos, e só para a palavra que nenhum documento tem).
+   As compras em andamento que a pessoa pode ver são o primeiro grupo.
 6- (26/12/2026, migração 0052) Nenhuma busca passa de 3 segundos, porque o que se repetia em cada uma já vem pronto do banco. Cada plano, compra e
    contrato guarda os campos sem acento e as palavras deles (CAMPOS), e a busca só compara. Dos documentos, quem tem as palavras sai do índice, e a nota
    que os põe em ordem lê só o pedaço da lista de palavras onde estão as digitadas (palavras_do_documento_por_balde), em vez de abrir a lista inteira de
@@ -45,7 +45,7 @@ import string
 from collections.abc import Callable
 from typing import Any
 
-from contato import acesso_do_piloto, db, plano_pdf
+from contato import acesso_do_piloto, compra_em_andamento, db, etapas_da_compra, nome_da_compra, palavra_inteira, plano_pdf
 from contato.cpf_no_texto import NOME_LIMPO, cpf_mal_lido_com_bolinhas, nome_sem_cpf, nomes_limpos, sem_cpf
 from contato.numeros_em_duvida import com_trecho
 from contato.porta_do_cpf import ponta_do_corte
@@ -61,9 +61,8 @@ PLANO, SECRETARIA_DO_PLANO, COMPRA, CONTRATO = "item_do_plano_anual", "secretari
 CAMPOS = {PLANO: ("descricao", "categoria", "classe_nome", "id_pca"), SECRETARIA_DO_PLANO: ("nome_lido",),
           COMPRA: ("objeto", "unidade", "numero_da_compra", NUMERO_E_ANO, "processo", "chave_origem"),
           CONTRATO: ("objeto", "fornecedor", "secretaria", "chave_origem")}
-ROTULOS = {"plano": "Plano anual", "compra": "Compras publicadas", "contrato": "Contratos", "documento": "Documentos das compras"}
+ROTULOS = {"andamento": "Compras em andamento", "plano": "Plano anual", "compra": "Compras publicadas", "contrato": "Contratos", "documento": "Documentos das compras"}
 ACERTOS = ("exato", "forma", "aproximado")   # e "parcial", só na busca por número: casou num pedaço da chave, do processo ou do CNPJ
-SEMELHANCA_DO_TITULO = 0.6      # word_similarity mínima entre o termo e o texto do título (pg_trgm), no nível "aproximado". É também o corte do operador %>
 SEMELHANCA_DA_PALAVRA = 0.5     # similarity mínima entre a palavra digitada e uma palavra dos documentos
 TAMANHO_MINIMO_DO_ERRO = 5      # palavra com menos letras que isto não ganha tolerância a erro, porque casaria com tudo
 VIZINHAS_POR_PALAVRA = 5        # quantas palavras parecidas, no máximo, entram na busca de cada palavra digitada
@@ -74,7 +73,8 @@ FOLGA_DO_CPF = 120   # caracteres lidos a mais de cada lado do trecho: a palavra
 PG_TRGM = "public"                # o esquema onde a migração 0013 instala a extensão pg_trgm
 _COM_ACENTO = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇáàâãäéèêëíìîïóòôõöúùûüç"
 _SEM_ACENTO = "aaaaaeeeeiiiiooooouuuuc" * 2
-CHAVE_DO_CONTRATO = "fonte || ' ' || chave_origem"
+CHAVE_DO_CONTRATO = "k.fonte || ' ' || k.chave_origem"
+CHAVE_DO_PLANO = "i.id_pca || ' ' || i.numero_item"
 
 
 class TermoInvalido(ValueError):
@@ -120,9 +120,10 @@ def _nome_no_cadastro(texto: str | None, secretarias: list[dict]) -> str | None:
 
 
 def _ids_pelo_nome(termo: str, secretarias: list[dict]) -> list[int]:
-    """As secretarias cujo nome ou apelido tem o texto buscado, para achar o plano pela secretaria sem juntar com a tabela dela."""
+    """As secretarias cujo nome ou apelido tem o texto buscado, para achar o plano pela secretaria sem juntar com a tabela dela. O texto vale do começo de uma palavra:
+    quem procurava "maca" recebia o plano da Comunicação, porque "comunicacao" e "informacao" têm as letras no meio."""
     alvo = plano_pdf.normalizar(termo)
-    return [s["id"] for s in secretarias if alvo and any(alvo in plano_pdf.normalizar(n) for n in [s["nome"], *s["apelidos"]])]
+    return [s["id"] for s in secretarias if alvo and any(f" {alvo}" in f" {plano_pdf.normalizar(n)}" for n in [s["nome"], *s["apelidos"]])]
 
 
 def _tokens(chao: str) -> list[str]:
@@ -286,38 +287,14 @@ def _grupo(tipo: str, linhas: list[dict], itens: list[dict]) -> dict:
     return {"tipo": tipo, "rotulo": ROTULOS[tipo], "total": int(linhas[0]["total"]) if linhas else 0, "itens": itens}
 
 
-def _objetos_parecidos(con: db.Conexao, chave: str, tabela: str, chao: str) -> list[str]:
-    """As chaves de quem tem o objeto parecido com o texto digitado, pelo índice de trigramas da migração 0052. O operador %> compara com o corte padrão do
-    pg_trgm, 0,6, o mesmo de SEMELHANCA_DO_TITULO. Esta conta, feita no objeto de cada linha, era metade do tempo que sobrava na busca."""
-    with _so_pelos_indices(con):
-        return [l["chave"] for l in con.execute(f"SELECT {chave} AS chave FROM {tabela} WHERE textos_da_busca[1] OPERATOR({PG_TRGM}.%%>) %s", (chao,)).fetchall()]
-
-
 def _texto_pronto(apelido: str, tabela: str, campo: str) -> str:
     """O campo sem acento e em minúscula, como a migração 0052 o guardou na linha."""
     return f"{apelido}.textos_da_busca[{CAMPOS[tabela].index(campo) + 1}]"
 
 
-def _palavras_prontas(apelido: str, tabela: str, campo: str) -> str:
-    """As palavras do campo, na forma do dicionário português, como a migração 0052 as guardou na linha."""
-    return f"{apelido}.palavras_da_busca[{CAMPOS[tabela].index(campo) + 1}]"
-
-
 def _contem(texto: str) -> str:
     """O texto tem o que a pessoa digitou (%(p)s). O %, o _ e a barra que ela digitou valem como letra."""
     return f"{texto} LIKE %(p)s ESCAPE '\\'"
-
-
-def _campos(textos: list[str], palavras: list[str], objeto_parecido: str | None = None) -> tuple[str, str, str]:
-    """As três condições dos campos de texto livre: a palavra como digitada (LIKE), a mesma em outra forma de singular ou plural, e a
-    parecida com erro de digitação. `textos` são os campos já sem acento e em minúscula, e `palavras`, as palavras deles. Cada condição é um
-    pedaço de SQL que usa os parâmetros %(p)s, %(q)s e %(chao)s. `objeto_parecido` é a condição que entra no lugar da semelhança do primeiro
-    campo, quando ele é o objeto e quem se parece já foi achado pelo índice (_objetos_parecidos)."""
-    exato = " OR ".join(_contem(t) for t in textos)
-    forma = " OR ".join(f"{p} @@ to_tsquery('portuguese', normaliza_busca(%(q)s))" for p in palavras)
-    parecidos = [f"{PG_TRGM}.word_similarity(%(chao)s, {t}) >= {SEMELHANCA_DO_TITULO}" for t in textos]
-    erro = " OR ".join([objeto_parecido, *parecidos[1:]] if objeto_parecido else parecidos)
-    return f"({exato})", f"(%(q)s::text IS NOT NULL AND ({forma}))", f"(%(erro)s AND ({erro}))"
 
 
 NUMERO_DE_COMPRA = re.compile(r"(\d{1,9})(?:/(\d{4}))?")
@@ -329,9 +306,59 @@ def _numero_buscado(termo: str) -> tuple[int, int | None] | None:
     return (int(achou.group(1)), int(achou.group(2)) if achou.group(2) else None) if achou else None
 
 
-def _nivel(exato: str, forma: str, erro: str, outros: str = "FALSE") -> str:
-    """O nível do acerto de uma linha: 0 exato (o texto ou o número como digitado), 1 forma (singular ou plural), 2 aproximado e nulo quando ela não bate."""
-    return f"CASE WHEN {exato} OR {outros} THEN 0 WHEN {forma} THEN 1 WHEN {erro} THEN 2 END"
+def _escolhidas(con: db.Conexao, termo: str, em_andamento: list[dict], consultas: dict[str, tuple[str, dict]], nos_documentos: bool) -> dict[str, dict[str, int]]:
+    """O que a página mostra de cada tipo, na ordem: {tipo: {chave: nível}}, com 0 para o texto como digitado, 1 para a mesma palavra em outra forma e 2 para a parecida.
+    A regra olha todos os títulos juntos, porque a parecida de um tipo não pode aparecer quando outro tipo tem a palavra inteira."""
+    linhas = [*em_andamento, *({"tipo": tipo, **l} for tipo, (sql, valores) in consultas.items() for l in con.execute(sql, valores).fetchall())]
+    digitado = _dobrar(termo)
+    como_digitado = re.compile(rf"(?<![a-z0-9]){re.escape(digitado)}(?![a-z0-9])")
+    procuradas = palavra_inteira.que_contam(termo)
+    if any(p.isalpha() for p in procuradas):
+        valem = palavra_inteira.em_ordem(termo, linhas, lambda l: l["texto"], achadas=procuradas if nos_documentos else ())
+    else:                                        # um número só vale escrito igual. O número da compra e a chave têm a conta deles em buscar
+        valem = [l for l in linhas if como_digitado.search(_dobrar(l["texto"] or ""))]
+    saida: dict[str, dict[str, int]] = {tipo: {} for tipo in ("andamento", *consultas)}
+    todas_as_palavras = lambda l: all(any(palavra_inteira.mesma(p, q) for q in palavra_inteira.palavras(l["texto"])) for p in procuradas)  # noqa: E731
+    if any(map(todas_as_palavras, valem)):       # a compra em andamento abre a página, e por isso só entra com todas as palavras quando alguma linha tem todas
+        valem = [l for l in valem if l["tipo"] != "andamento" or todas_as_palavras(l)]
+    for l in valem:
+        inteira = any(palavra_inteira.mesma(p, q) for q in palavra_inteira.palavras(l["texto"]) for p in procuradas)
+        saida[l["tipo"]][l["chave"]] = 2 if not inteira else 0 if como_digitado.search(_dobrar(l["texto"])) else 1
+    return saida
+
+
+def _em_andamento(con: db.Conexao, usuario_id: int, visao: Callable) -> list[dict]:
+    """As compras em andamento que a pessoa pode ver, com o texto onde a busca procura: o nome, o número do pedido e o que foi escrito em cada item."""
+    with visao(con, usuario_id) as v:
+        processos = [dict(l) for l in v.execute(
+            f"SELECT {acesso_do_piloto.COLUNAS_DO_PROCESSO} FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} ORDER BY p.criado_em DESC, p.id DESC LIMIT %s",
+            (compra_em_andamento.LIMITE_DA_LISTA,)).fetchall()]
+        nome_da_compra.nas_linhas(v, processos)
+        itens = {l["processo_id"]: l["textos"] for l in v.execute(
+            "SELECT processo_id, string_agg(texto || ' | ' || COALESCE(descricao, ''), ' | ' ORDER BY id) AS textos FROM item_do_pedido WHERE processo_id = ANY(%s) GROUP BY 1",
+            ([p["id"] for p in processos],)).fetchall()}
+    return [{"tipo": "andamento", "chave": str(p["id"]), "texto": f"{p['titulo']} | {p['referencia']} | {itens.get(p['id'], '')}", "processo": p} for p in processos]
+
+
+def _grupo_em_andamento(con: db.Conexao, usuario_id: int, visao: Callable, linhas: list[dict], niveis: dict[str, int], limite: int, depois: int) -> dict:
+    """O grupo das compras em andamento, com a etapa em que cada uma está."""
+    por_chave = {l["chave"]: l["processo"] for l in linhas}
+    da_pagina = [por_chave[c] for c in list(niveis)[depois:depois + limite]]
+    with visao(con, usuario_id) as v:
+        etapas = {i: etapas_da_compra.situar(c) for i, c in compra_em_andamento._das_compras(v, [p["id"] for p in da_pagina]).items()} if da_pagina else {}
+    itens = [{"tipo": "andamento", "titulo": sem_cpf(p["titulo"]), "secretaria": p["secretaria"], "valor": None, "numero": p["referencia"], "processo": p["id"], "data": p["criado_em"],
+              "situacao": f"Etapa {etapas[p['id']]['numero']} de {len(etapas_da_compra.ETAPAS)}: {etapas[p['id']]['nome']}", "acerto": ACERTOS[niveis[str(p["id"])]], "link": None} for p in da_pagina]
+    return {"tipo": "andamento", "rotulo": ROTULOS["andamento"], "total": len(niveis), "itens": itens}
+
+
+def _nivel(outros: str) -> str:
+    """0 quando o número, a chave ou a secretaria batem, 1 quando a regra da palavra inteira escolheu a linha, e nulo quando ela não entra."""
+    return f"CASE WHEN {outros} THEN 0 WHEN o.lugar IS NOT NULL THEN 1 END"
+
+
+def _escolhidas_em(qual: str, chave: str) -> str:
+    """A lista das escolhidas, com o lugar de cada uma, ligada à tabela pela chave."""
+    return f"LEFT JOIN unnest(%(escolhidas_{qual})s::text[]) WITH ORDINALITY AS o(chave, lugar) ON o.chave = {chave}"
 
 
 def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO,
@@ -351,8 +378,6 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     chao = _dobrar(termo)
     digitos = re.sub(r"\D", "", termo)
     tokens = _tokens(chao)
-    com_erro = len(chao) >= TAMANHO_MINIMO_DO_ERRO and not re.search(r"\d", chao)
-    # estas duas leem a tabela inteira, em sequência. Elas vêm antes da procura dos parecidos, que pediria as mesmas páginas ao disco uma a uma
     unidades = [l["unidade"] for l in con.execute("SELECT DISTINCT unidade FROM compra_publicada_do_orgao WHERE origem = 'contagem'").fetchall()]
     nomes = [l["secretaria"] for l in con.execute("SELECT DISTINCT secretaria FROM contrato_do_cliente WHERE absorvido_por_fonte IS NULL").fetchall()]
     vizinhas = _vizinhas(con, tokens)
@@ -361,67 +386,15 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     parametros: dict[str, Any] = {"numerico": numero is not None, "num": numero[0] if numero else None, "ano": numero[1] if numero else None,
                                   "rx_chave": (f"-0*{numero[0]}/" + (str(numero[1]) if numero[1] else "[0-9]{4}") + "$") if numero else None,
                                   "p": padrao, "ids": ids, "do_nome": _ids_pelo_nome(termo, secretarias),
-                                  "chao": chao, "q": consultas["exato"], "erro": com_erro,
                                   "unidades": _nomes_da_secretaria(unidades, secretarias), "nomes": _nomes_da_secretaria(nomes, secretarias),
-                                  "compras_parecidas": _objetos_parecidos(con, "chave_origem", COMPRA, chao) if com_erro else [],
-                                  "contratos_parecidos": _objetos_parecidos(con, CHAVE_DO_CONTRATO, CONTRATO, chao) if com_erro else []}
-
-    # --- plano anual
-    livres = [("i", PLANO, "descricao"), ("i", PLANO, "categoria"), ("i", PLANO, "classe_nome"), ("s", SECRETARIA_DO_PLANO, "nome_lido")]
-    exato, forma, erro = _campos([_texto_pronto(*c) for c in livres], [_palavras_prontas(*c) for c in livres])
-    outros = f"({_contem(_texto_pronto('i', PLANO, 'id_pca'))} OR s.secretaria_id = ANY(%(do_nome)s::int[]))"
-    visivel = "" if central else " AND s.secretaria_id = ANY(%(ids)s::int[])"
-    plano = [dict(l) for l in con.execute(
-        "SELECT *, count(*) OVER () AS total FROM ("
-        f"SELECT i.id_pca, i.numero_item, i.descricao, i.valor_total, i.data_desejada, s.secretaria_id, s.nome_lido, {_nivel(exato, forma, erro, outros)} AS nivel "
-        "FROM item_do_plano_anual i LEFT JOIN secretaria_do_item_do_plano s ON s.id_pca = i.id_pca AND s.numero_item = i.numero_item "
-        f"WHERE i.retirado_em IS NULL{visivel} OFFSET 0) i WHERE nivel IS NOT NULL "
-        "ORDER BY nivel, valor_total DESC NULLS LAST, id_pca, numero_item LIMIT %(limite)s OFFSET %(depois)s", {**parametros, **corte("plano")}).fetchall()]
-
-    # --- compras publicadas
-    livres = [("c", COMPRA, "objeto"), ("c", COMPRA, "unidade")]
-    exato, forma, erro = _campos([_texto_pronto(*c) for c in livres], [_palavras_prontas(*c) for c in livres], "c.chave_origem = ANY(%(compras_parecidas)s::text[])")
-    numero_so, numero_e_ano, processo, chave = (_contem(_texto_pronto("c", COMPRA, c)) for c in ("numero_da_compra", NUMERO_E_ANO, "processo", "chave_origem"))
-    numero_da_compra = f"({numero_so} OR {numero_e_ano})"
+                                  "nomes_limpos": nomes_limpos(con), "chao": chao, "q": consultas["exato"]}
+    visivel_plano = "" if central else " AND s.secretaria_id = ANY(%(ids)s::int[])"
     visivel_compra = "" if central else (
         " AND (c.unidade = ANY(%(unidades)s::text[]) OR c.chave_origem IN ("
         "SELECT l.chave_alvo FROM ligacao_do_plano_anual l JOIN secretaria_do_item_do_plano s "
         "ON s.id_pca = l.id_pca AND s.numero_item = l.numero_item "
         "WHERE l.tipo_alvo = 'compra' AND l.situacao = 'certa' AND s.secretaria_id = ANY(%(ids)s::int[])))")
-    numero_exato = ("(%(numerico)s AND (CASE WHEN c.numero_da_compra ~ '^[0-9]{1,9}$' THEN c.numero_da_compra::bigint END = %(num)s "
-                    "AND (%(ano)s::int IS NULL OR c.ano_da_compra = %(ano)s::int)))")
-    campo = f"CASE WHEN {numero_da_compra} THEN 'número da compra' WHEN {processo} THEN 'processo' WHEN {chave} THEN 'chave da compra' END"
-    compras = [dict(l) for l in con.execute(
-        "SELECT *, count(*) OVER () AS total FROM ("
-        f"SELECT {numero_exato} AS numero_exato, {campo} AS campo, c.chave_origem, c.objeto, c.numero_da_compra, c.ano_da_compra, c.processo, c.unidade, c.modalidade_nome, "
-        f"c.valor_estimado, c.valor_final, c.situacao, c.publicada_em, c.link_do_portal, {_nivel(exato, forma, erro, f'{numero_da_compra} OR {processo} OR {chave}')} AS nivel "
-        f"FROM compra_publicada_do_orgao c WHERE c.origem = 'contagem'{visivel_compra} OFFSET 0) c WHERE nivel IS NOT NULL "
-        "ORDER BY numero_exato DESC, nivel, publicada_em DESC NULLS LAST, chave_origem LIMIT %(limite)s OFFSET %(depois)s", {**parametros, **corte("compra")}).fetchall()]
-
-    # --- contratos (os da visão contrato_do_cliente_sem_duplicado)
-    parametros["d"] = f"%{digitos}%"
-    parametros["nomes_limpos"] = nomes_limpos(con)
-    com_cpf = "%(nomes_limpos)s::jsonb ? k.fornecedor"     # o nome com CPF é comparado já limpo, e só ele é calculado na hora
-    nome = f"CASE WHEN {com_cpf} THEN {_plano(NOME_LIMPO)} ELSE {_texto_pronto('k', CONTRATO, 'fornecedor')} END"
-    palavras_do_nome = f"CASE WHEN {com_cpf} THEN palavras_para_a_busca({NOME_LIMPO}) ELSE {_palavras_prontas('k', CONTRATO, 'fornecedor')} END"
-    exato, forma, erro = _campos([_texto_pronto("k", CONTRATO, "objeto"), nome, _texto_pronto("k", CONTRATO, "secretaria")],
-                                 [_palavras_prontas("k", CONTRATO, "objeto"), palavras_do_nome, _palavras_prontas("k", CONTRATO, "secretaria")],
-                                 f"{CHAVE_DO_CONTRATO} = ANY(%(contratos_parecidos)s::text[])")
-    chave = _contem(_texto_pronto("k", CONTRATO, "chave_origem"))
-    cnpj = "regexp_replace(COALESCE(k.fornecedor_cnpj, ''), '[^0-9]', '', 'g') LIKE %(d)s" if len(digitos) >= 4 else "FALSE"
-    visivel = "" if central else " AND k.secretaria = ANY(%(nomes)s::text[])"
-    numero_exato = "(%(numerico)s AND k.chave_origem ~ %(rx_chave)s)"
-    contratos = [dict(l) for l in con.execute(
-        "SELECT *, (SELECT string_agg(c.link, ' | ' ORDER BY c.fonte, c.chave_origem) FROM copia_do_contrato_do_cliente c "
-        "WHERE c.contrato_fonte = k.fonte AND c.contrato_chave = k.chave_origem AND c.link IS NOT NULL) AS links FROM ("
-        "SELECT *, count(*) OVER () AS total FROM ("
-        f"SELECT {numero_exato} AS numero_exato, CASE WHEN {chave} THEN 'chave do contrato' WHEN {cnpj} THEN 'CNPJ do fornecedor' END AS campo, "
-        "k.fonte, k.chave_origem, k.objeto, k.valor, k.fornecedor, k.fornecedor_cnpj, k.secretaria, k.assinada_em, "
-        "COALESCE(k.fim_da_vigencia_corrigido, k.vigencia_fim) AS vigencia_fim, k.situacao, k.cancelada, k.rescindido, k.rescindido_em, k.aditivos, "
-        f"{_nivel(exato, forma, erro, f'{chave} OR {cnpj}')} AS nivel "
-        f"FROM contrato_do_cliente k WHERE k.absorvido_por_fonte IS NULL{visivel} OFFSET 0) k WHERE nivel IS NOT NULL "
-        "ORDER BY numero_exato DESC, nivel, assinada_em DESC NULLS LAST, fonte, chave_origem LIMIT %(limite)s OFFSET %(depois)s) k "
-        "ORDER BY numero_exato DESC, nivel, assinada_em DESC NULLS LAST, fonte, chave_origem", {**parametros, **corte("contrato")}).fetchall()]
+    visivel_contrato = "" if central else " AND k.secretaria = ANY(%(nomes)s::text[])"
 
     # --- documentos das compras (o texto que o leitor guardou), com a permissão da compra
     documentos: list[dict] = []
@@ -432,6 +405,64 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
             documentos = _documentos(con, parametros, visivel_compra)
             trechos = {} if tipo not in (None, "documento") else _trechos(con, documentos, [_padrao_do_trecho(con, tokens, vizinhas, d["nivel"]) for d in documentos])
 
+    # --- o que a regra da palavra inteira escolhe, dos títulos que a pessoa pode ver
+    em_andamento = _em_andamento(con, usuario_id, visao)
+    escolhidas = _escolhidas(con, termo, em_andamento, {
+        "plano": (f"SELECT {CHAVE_DO_PLANO} AS chave, concat_ws(' | ', i.descricao, i.categoria, i.classe_nome, s.nome_lido) AS texto FROM item_do_plano_anual i "
+                  f"LEFT JOIN secretaria_do_item_do_plano s ON s.id_pca = i.id_pca AND s.numero_item = i.numero_item WHERE i.retirado_em IS NULL{visivel_plano} "
+                  "ORDER BY i.valor_total DESC NULLS LAST, i.id_pca, i.numero_item", parametros),
+        "compra": ("SELECT c.chave_origem AS chave, concat_ws(' | ', c.objeto, c.unidade) AS texto FROM compra_publicada_do_orgao c "
+                   f"WHERE c.origem = 'contagem'{visivel_compra} ORDER BY c.publicada_em DESC NULLS LAST, c.chave_origem", parametros),
+        "contrato": (f"SELECT {CHAVE_DO_CONTRATO} AS chave, concat_ws(' | ', k.objeto, CASE WHEN %(nomes_limpos)s::jsonb ? k.fornecedor THEN {NOME_LIMPO} ELSE k.fornecedor END, k.secretaria) AS texto "
+                     f"FROM contrato_do_cliente k WHERE k.absorvido_por_fonte IS NULL{visivel_contrato} ORDER BY k.assinada_em DESC NULLS LAST, k.fonte, k.chave_origem", parametros)},
+        any(d["nivel"] < 2 for d in documentos))
+    parametros.update({f"escolhidas_{qual}": list(escolhidas[qual]) for qual in ("plano", "compra", "contrato")})
+    if any(nivel < 2 for niveis in escolhidas.values() for nivel in niveis.values()):
+        documentos = [d for d in documentos if d["nivel"] < 2]      # a parecida não aparece quando um título tem a palavra inteira
+
+    # --- plano anual
+    outros = f"({_contem(_texto_pronto('i', PLANO, 'id_pca'))} OR s.secretaria_id = ANY(%(do_nome)s::int[]))"
+    plano = [dict(l) for l in con.execute(
+        "SELECT *, count(*) OVER () AS total FROM ("
+        f"SELECT i.id_pca, i.numero_item, i.descricao, i.valor_total, i.data_desejada, s.secretaria_id, s.nome_lido, o.lugar, {_nivel(outros)} AS nivel "
+        "FROM item_do_plano_anual i LEFT JOIN secretaria_do_item_do_plano s ON s.id_pca = i.id_pca AND s.numero_item = i.numero_item "
+        f"{_escolhidas_em('plano', CHAVE_DO_PLANO)} WHERE i.retirado_em IS NULL{visivel_plano} OFFSET 0) i WHERE nivel IS NOT NULL "
+        "ORDER BY nivel, lugar, valor_total DESC NULLS LAST, id_pca, numero_item LIMIT %(limite)s OFFSET %(depois)s", {**parametros, **corte("plano")}).fetchall()]
+
+    # --- compras publicadas
+    numero_so, numero_e_ano, processo, chave = (_contem(_texto_pronto("c", COMPRA, c)) for c in ("numero_da_compra", NUMERO_E_ANO, "processo", "chave_origem"))
+    numero_da_compra = f"({numero_so} OR {numero_e_ano})"
+    numero_exato = ("(%(numerico)s AND (CASE WHEN c.numero_da_compra ~ '^[0-9]{1,9}$' THEN c.numero_da_compra::bigint END = %(num)s "
+                    "AND (%(ano)s::int IS NULL OR c.ano_da_compra = %(ano)s::int)))")
+    campo = f"CASE WHEN {numero_da_compra} THEN 'número da compra' WHEN {processo} THEN 'processo' WHEN {chave} THEN 'chave da compra' END"
+    compras = [dict(l) for l in con.execute(
+        "SELECT *, count(*) OVER () AS total FROM ("
+        f"SELECT {numero_exato} AS numero_exato, {campo} AS campo, c.chave_origem, c.objeto, c.numero_da_compra, c.ano_da_compra, c.processo, c.unidade, c.modalidade_nome, "
+        f"c.valor_estimado, c.valor_final, c.situacao, c.publicada_em, c.link_do_portal, o.lugar, {_nivel(f'{numero_da_compra} OR {processo} OR {chave}')} AS nivel "
+        f"FROM compra_publicada_do_orgao c {_escolhidas_em('compra', 'c.chave_origem')} WHERE c.origem = 'contagem'{visivel_compra} OFFSET 0) c WHERE nivel IS NOT NULL "
+        "ORDER BY numero_exato DESC, nivel, lugar, publicada_em DESC NULLS LAST, chave_origem LIMIT %(limite)s OFFSET %(depois)s", {**parametros, **corte("compra")}).fetchall()]
+
+    # --- contratos (os da visão contrato_do_cliente_sem_duplicado)
+    parametros["d"] = f"%{digitos}%"
+    chave = _contem(_texto_pronto("k", CONTRATO, "chave_origem"))
+    cnpj = "regexp_replace(COALESCE(k.fornecedor_cnpj, ''), '[^0-9]', '', 'g') LIKE %(d)s" if len(digitos) >= 4 else "FALSE"
+    numero_exato = "(%(numerico)s AND k.chave_origem ~ %(rx_chave)s)"
+    contratos = [dict(l) for l in con.execute(
+        "SELECT *, (SELECT string_agg(c.link, ' | ' ORDER BY c.fonte, c.chave_origem) FROM copia_do_contrato_do_cliente c "
+        "WHERE c.contrato_fonte = k.fonte AND c.contrato_chave = k.chave_origem AND c.link IS NOT NULL) AS links FROM ("
+        "SELECT *, count(*) OVER () AS total FROM ("
+        f"SELECT {numero_exato} AS numero_exato, CASE WHEN {chave} THEN 'chave do contrato' WHEN {cnpj} THEN 'CNPJ do fornecedor' END AS campo, "
+        "k.fonte, k.chave_origem, k.objeto, k.valor, k.fornecedor, k.fornecedor_cnpj, k.secretaria, k.assinada_em, "
+        "COALESCE(k.fim_da_vigencia_corrigido, k.vigencia_fim) AS vigencia_fim, k.situacao, k.cancelada, k.rescindido, k.rescindido_em, k.aditivos, "
+        f"o.lugar, {_nivel(f'{chave} OR {cnpj}')} AS nivel "
+        f"FROM contrato_do_cliente k {_escolhidas_em('contrato', CHAVE_DO_CONTRATO)} WHERE k.absorvido_por_fonte IS NULL{visivel_contrato} OFFSET 0) k WHERE nivel IS NOT NULL "
+        "ORDER BY numero_exato DESC, nivel, lugar, assinada_em DESC NULLS LAST, fonte, chave_origem LIMIT %(limite)s OFFSET %(depois)s) k "
+        "ORDER BY numero_exato DESC, nivel, lugar, assinada_em DESC NULLS LAST, fonte, chave_origem", {**parametros, **corte("contrato")}).fetchall()]
+
+    for tipo_, linhas_, chave_ in (("plano", plano, lambda l: f"{l['id_pca']} {l['numero_item']}"), ("compra", compras, lambda l: l["chave_origem"]),
+                                   ("contrato", contratos, lambda l: f"{l['fonte']} {l['chave_origem']}")):
+        for l in linhas_:
+            l["nivel"] = min(escolhidas[tipo_].get(chave_(l), 0), 2) if l["nivel"] else 0
     itens_plano = [{"tipo": "plano", "titulo": cpf_mal_lido_com_bolinhas(l["descricao"] or "(sem descrição)"), "secretaria": _nome_do_plano(l, por_id),
                     "valor": l["valor_total"], "numero": f"{l['id_pca']}, item {l['numero_item']}", "data": l["data_desejada"],
                     "acerto": ACERTOS[l["nivel"]], "link": None} for l in plano]
@@ -458,16 +489,18 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                         "numeros_em_duvida_fora_do_trecho":
                             trechos.get((l["chave_compra"], int(l["sequencial_documento"])), {}).get("numeros_em_duvida_fora_do_trecho"),
                         "acerto": ACERTOS[l["nivel"]], "link": _so_http(l["link_do_portal"])} for l in documentos]
-    grupos = [_grupo("plano", plano, itens_plano), _grupo("compra", compras, itens_compra),
+    de = corte("andamento")
+    grupos = [_grupo_em_andamento(con, usuario_id, visao, em_andamento, escolhidas["andamento"], de["limite"], de["depois"]), _grupo("plano", plano, itens_plano), _grupo("compra", compras, itens_compra),
               _grupo("contrato", contratos, itens_contrato), _grupo("documento", documentos, itens_documento)]
     if tipo is not None:
         do_tipo = next(g for g in grupos if g["tipo"] == tipo)
         if pagina > 1 and not do_tipo["itens"]:      # passou do fim: a primeira página diz quantas há
-            total = next(g["total"] for g in buscar(con, usuario_id, texto, limite, visao, tipo)["grupos"] if g["tipo"] == tipo)
+            primeira = buscar(con, usuario_id, texto, limite, visao, tipo)
+            total = next(g["total"] for g in [primeira["em_andamento"], *primeira["grupos"]] if g["tipo"] == tipo)
             return buscar(con, usuario_id, texto, limite, visao, tipo, max(1, -(-total // limite)))
         for g in grupos:
             g["itens"] = g["itens"] if g is do_tipo else []
-    return {"termo": termo, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "grupos": grupos}
+    return {"termo": termo, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "em_andamento": grupos[0], "grupos": grupos[1:]}
 
 
 def _titulo_do_documento(titulo: str | None) -> str | None:

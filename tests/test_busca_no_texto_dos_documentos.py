@@ -177,14 +177,14 @@ def test_palavra_que_algum_documento_tem_nunca_e_tratada_como_erro_de_outra(con)
     assert total == 1 and itens[0]["titulo"] == "Edital Pregão 100.pdf" and itens[0]["acerto"] == "aproximado"
 
 
-def test_nos_titulos_o_exato_vem_antes_do_aproximado(con):
+def test_nos_titulos_a_palavra_parecida_nao_aparece_quando_ha_a_inteira(con):
     with db.escrever(con):
         _compra(con, "C-TIPO", "Aquisição de merenca para as creches", "103", EDUCACAO)
         _compra(con, "C-CERTA", "Aquisição de merenda para as creches", "104", EDUCACAO)
     r = busca_do_piloto.buscar(con, _id(con, "central@teste.invalid"), "merenda")
     compras = next(g for g in r["grupos"] if g["tipo"] == "compra")
-    assert [i["acerto"] for i in compras["itens"]] == ["exato", "exato", "aproximado"]
-    assert {i["numero"] for i in compras["itens"][:2]} == {"101/2026", "104/2026"} and compras["itens"][2]["numero"] == "103/2026"
+    assert [i["acerto"] for i in compras["itens"]] == ["exato", "exato"]
+    assert {i["numero"] for i in compras["itens"]} == {"101/2026", "104/2026"}, "merenca é erro de digitação de quem publicou, e fica de fora"
 
 
 def test_palavra_curta_ou_inexistente_nao_vira_erro_de_digitacao(con):
