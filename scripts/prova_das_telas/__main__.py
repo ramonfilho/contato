@@ -40,8 +40,9 @@ MUDOU = """n => { const e = document.querySelector(`[data-prova='${n}']`), campo
   return !window.__mudou || window.__mudou.some(x => campo || x !== 'focusin') || (!!e && ((e.matches('label') && !!e.control && e.control.checked) || (e.type === 'radio' && e.checked))); }"""
 # onde a pessoa clicaria: o meio da primeira linha do elemento, porque o link que quebra em duas linhas tem um vazio no meio da caixa
 PONTO = """n => { const e = document.querySelector(`[data-prova='${n}']`), r = e.getClientRects()[0], x = r.left + Math.min(r.width / 2, 300), y = r.top + r.height / 2, t = document.elementFromPoint(x, y);
+  const parado = e => { for (let p = e; p && p !== document.body; p = p.parentElement) if (/sticky|fixed/.test(getComputedStyle(p).position)) return p; return null; }; const faixa = t && parado(t), noAlto = faixa && faixa.getBoundingClientRect().top < innerHeight / 2;
   const dele = t && (e === t || e.contains(t) || (t.closest('label') && t.closest('label').control === e));
-  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead, .fita') ? 'alto' : t.closest('.barra-da-leitura') ? 'pé' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
+  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') || (faixa && noAlto) ? 'alto' : faixa ? 'pé' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
 # o que sai da janela, o que fica cortado, a letra pequena e um texto por cima do outro. Só conta o que se vê
 OLHA = r"""(raiz) => {
   const w = document.documentElement.clientWidth, ruim = [], nome = e => e.tagName.toLowerCase() + ' "' + (e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"';
@@ -58,7 +59,8 @@ OLHA = r"""(raiz) => {
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });
-  const porCima = '.topo, thead, .fita, .barra-da-leitura, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
+  const parado = e => { for (let p = e; p && p !== document.body; p = p.parentElement) if (/sticky|fixed/.test(getComputedStyle(p).position)) return p; return null; };
+  const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima) && !parado(e)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
     return [e, corta(e, e.matches('input, select, textarea') ? e.getBoundingClientRect() : a.getBoundingClientRect())]; });
   caixas.forEach(([a, r], i) => caixas.slice(i + 1).forEach(([b, s]) => { if (a.contains(b) || b.contains(a)) return;
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));
@@ -234,6 +236,8 @@ class Prova:
                 continue
             botao.evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
             pg.wait_for_timeout(80)
+            if botao.evaluate("b => { const r = b.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !t || !b.contains(t); }"):
+                continue
             caixa, antes = botao.bounding_box(), pg.evaluate("window.__cliques")
             pg.mouse.click(caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
             self.cliques += 1
@@ -248,9 +252,10 @@ class Prova:
             achados += pg.evaluate(OLHA, tela["onde"])
             nome = re.sub(r"[^a-z0-9]+", "-", sem_acento(tela["nome"])).strip("-")
             pg.screenshot(path=self.saida / f"{self.motor}_{self.largura}_{nome}.png", full_page=True)
+            para_clicar = pg.evaluate(MARCA, tela["onde"])
             achados += self.escreve_e_clica(self.abre(tela), tela["onde"])
             suja = True                                 # a foto inteira mexe na janela, e o primeiro clique parte da tela aberta de novo
-            for n, rotulo, desligado in pg.evaluate(MARCA, tela["onde"]):
+            for n, rotulo, desligado in para_clicar:
                 if desligado:                           # o botão desligado diz isso na própria aparência
                     continue
                 if suja:
