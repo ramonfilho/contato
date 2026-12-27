@@ -29,6 +29,13 @@ def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
     assert all(f'"{chave}"' in casa for chave in NUMEROS)                                       # os números entre chaves são os que o banco inventado devolve
 
 
+def test_a_receita_dos_precos_so_procura_dentro_do_item_depois_de_abrir():
+    """O que há dentro do item só chega quando ele abre (27/12/2026). A receita que clicava no item que já tinha a linha .sem-comparacao nunca abria a tela, e a tela estava certa."""
+    for t in prova.telas(NUMEROS):
+        abre = next((p for p in t["passos"] if p.startswith("clica details.item-preco")), "")
+        assert ":has(." not in abre, (t["nome"], abre)
+
+
 @pytest.mark.parametrize("mensagem, quantas, primeira", [
     ("Conserta a busca [telas]", None, "entrar"),
     ("[telas: usuarios]", 3, "usuários"),
@@ -93,6 +100,12 @@ def test_a_pagina_certa_nao_tem_defeito(pagina):
 def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, estrago, frase):
     achados, _ = _clica_tudo(pagina, CERTA.replace("<h1>", estrago + "<h1>"))
     assert achados == [frase]
+
+
+def test_o_elemento_que_a_rolagem_da_pagina_levou_volta_para_a_janela(pagina):
+    """27/12/2026: a tela que abre um formulário rola até ele, e na máquina lenta isso levava embora o link que ia ser clicado. Quatro links entraram na lista como cobertos, e a tela estava certa."""
+    rola = "<div style='height:3000px'></div><script>setTimeout(() => scrollTo({ top: 2000, behavior: 'smooth' }), 30)</script>"
+    assert _clica_tudo(pagina, CERTA.replace("</main>", rola + "</main>"))[0] == []
 
 
 @pytest.mark.parametrize("estrago, comeco", [

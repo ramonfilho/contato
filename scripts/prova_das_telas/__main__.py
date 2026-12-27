@@ -43,6 +43,9 @@ PONTO = """n => { const e = document.querySelector(`[data-prova='${n}']`), r = e
   const parado = e => { for (let p = e; p && p !== document.body; p = p.parentElement) if (/sticky|fixed/.test(getComputedStyle(p).position)) return p; return null; }; const faixa = t && parado(t), noAlto = faixa && faixa.getBoundingClientRect().top < innerHeight / 2;
   const dele = t && (e === t || e.contains(t) || (t.closest('label') && t.closest('label').control === e));
   return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') || (faixa && noAlto) ? 'alto' : faixa ? 'pé' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
+# a rolagem que a própria página começou acabou: dez quadros seguidos na mesma altura. Conta quadros porque na máquina lenta ela começa e acaba mais tarde
+PARADA = """() => new Promise(r => { let y = scrollY, iguais = 0, vezes = 0; const olha = () => { iguais = scrollY === y ? iguais + 1 : 0; y = scrollY;
+  if (iguais > 9 || ++vezes > 300) r(); else requestAnimationFrame(olha); }; requestAnimationFrame(olha); })"""
 # o que sai da janela, o que fica cortado, a letra pequena e um texto por cima do outro. Só conta o que se vê
 OLHA = r"""(raiz) => {
   const w = document.documentElement.clientWidth, ruim = [], nome = e => e.tagName.toLowerCase() + ' "' + (e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"';
@@ -201,6 +204,9 @@ class Prova:
                 pg.evaluate("window.scrollBy({ top: -200, behavior: 'instant' })")
             elif coberto == "pé":                       # e para baixo, quando é a barra que acompanha a leitura
                 pg.evaluate("window.scrollBy({ top: 200, behavior: 'instant' })")
+            elif coberto == "fora da janela":           # a página ainda rolava até o formulário que abriu, e levou o elemento junto: a prova espera ela parar e o traz de volta
+                pg.evaluate(PARADA)
+                alvo.evaluate("e => e.scrollIntoView({ block: 'nearest', behavior: 'instant' })")
             elif not coberto.startswith("HTML"):        # no começo de cada página o navegador mostra a passagem de uma para a outra, e nada recebe clique
                 break
             pg.wait_for_timeout(250)
