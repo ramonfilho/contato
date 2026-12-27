@@ -32,7 +32,7 @@ ITENS = (("Bola de futsal oficial", 16, 113.33), ("Bola de basquete mirim", 16, 
          ("Bola de futebol infantil", 16, 155.09), ("Bola de handebol feminina", 16, 178.33), ("Bola de handebol mirim", 16, 159.27), ("Bola de vôlei de quadra", 16, 158.99),
          ("Jogo de dama com tabuleiro", 16, 131.80), ("Jogo de xadrez com tabuleiro", 16, 186.21), ("Apito de árbitro com cordão", 5, 72.97), ("Bandeira do Brasil", 2, 192.73),
          ("Colchonete de ginástica", 40, 117.41), ("Tabela de basquete com suporte", 2, 2883.37), ("Trave de futsal com rede", 2, 2585.28), ("Rede de vôlei com os mastros", 1, 2020.33))
-SEM_PRECO = "Zarabatana olímpica de treino"       # ninguém vendeu: é o caminho do pedido às empresas
+SEM_PRECO = "Xilofortex"       # nome inventado, que não existe nem na base inteira: é o caminho do pedido às empresas
 PROPOSTA = b"%PDF-1.4\r\nproposta da empresa\r\n%%EOF\r\n"
 
 
