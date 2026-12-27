@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import re
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -80,7 +81,7 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude
                   "Esta compra não depende de outro pedido.", "Rua Dois, 225", "1131.10.301.0016.2110.33903000", "A contratação precisa estar pronta até"):
         assert frase in papel, frase
     assert "confirmar" not in re.sub(r"<[^>]+>", " ", papel).lower().split("documento de formalização")[1].split("modelo dos documentos")[0]
-    assert "o cargo de saude de teste, na tela Usuários" in papel       # quem assina ainda não tem cargo no cadastro, e o papel mostra
+    assert "o cargo e a matrícula, na tela Usuários" in papel       # quem assina ainda não tem cargo no cadastro, e o papel mostra
 
 
 def test_a_portaria_do_cadastro_chega_ao_papel_e_a_quem_elabora(con, fonte, saude, pedido):  # noqa: F811
@@ -100,6 +101,11 @@ def test_o_motivo_do_modelo_com_numero_inventado_nao_entra():
     assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel para imprimir 5.000 receitas por mês.", itens) is None
     assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel para imprimir receitas.\n\nO pedido parece cortado.", itens) is None
     assert complemento_do_pedido.motivo_do_modelo("A secretaria precisa de papel nas receitas — e sem ele para; tudo à mão.", itens) == "A secretaria precisa de papel nas receitas, e sem ele para, tudo à mão."
+
+
+def test_a_quantidade_e_dita_no_plural():
+    assert [complemento_do_pedido.quantos(*x) for x in ((Decimal("40"), None), (Decimal("12.0"), "mês"), (1, "caixa"), (Decimal("3.5"), "kg"), (200, "resma"))] == [
+        "40 unidades", "12 meses", "1 caixa", "3,5 kg", "200 resmas"]
 
 
 def test_a_data_sai_do_plano_e_a_que_passou_vira_90_dias():

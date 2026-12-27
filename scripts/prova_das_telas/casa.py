@@ -119,8 +119,14 @@ class Casa:
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         # o modelo leva um segundo para responder, como na nuvem, e a página não fica parada esperando
         # os assuntos do plano inventado, em ordem: 1 alimentos, 2 manutenção, 3 escritório, 4 vestuário
-        tela.perguntar_ao_modelo = lambda perguntas: time.sleep(1) or {
-            "plano": "ASSUNTOS: 2, 4" if "manutenção" in perguntas["plano"]["texto"].lower().split("o pedido")[-1] else "ASSUNTOS: 4, 2", "dotacao": "DOTACOES: 1, 2, 3"}
+        def modelo(perguntas):
+            time.sleep(1)
+            servico = any("manutenção" in p["texto"].lower().split("o pedido")[-1] for p in perguntas.values())
+            tudo = {"plano": "ASSUNTOS: 2, 4" if servico else "ASSUNTOS: 4, 2", "dotacao": "DOTACOES: 1, 2, 3",
+                    "motivo": "A secretaria precisa de manutenção para os aparelhos das unidades de saúde. Sem ela, as salas de atendimento ficam sem climatização." if servico else
+                              "A secretaria precisa de camisetas para identificar quem atende nas unidades. Sem elas, a pessoa atendida não sabe quem é da equipe."}
+            return {k: tudo[k] for k in perguntas}
+        tela.perguntar_ao_modelo = modelo
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)

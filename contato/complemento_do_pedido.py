@@ -156,8 +156,16 @@ def sugerir_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], sec
     return _linha(melhores[0]), [_linha(l) for l in melhores[1:]], "A linha foi achada pelo nome do item no Catálogo Federal."
 
 
+def quantos(quantidade: Any, unidade: str | None) -> str:
+    """40 unidades, 12 meses, 1 caixa."""
+    n, unidade = Decimal(str(quantidade)), unidade or "unidade"
+    if n != 1 and unidade.isalpha():
+        unidade = {"mês": "meses", "par": "pares"}.get(unidade.lower()) or (unidade + "s" if unidade[-1].lower() in "aeiou" else unidade)
+    return f"{_numero_br(format(n.normalize(), 'f'))} {unidade}"
+
+
 def _itens_ditos(itens: list[dict[str, Any]]) -> str:
-    ditos = [f"{i['texto']} ({_numero_br(i['quantidade'].normalize().to_eng_string() if isinstance(i['quantidade'], Decimal) else i['quantidade'])} {i.get('unidade') or 'unidade'})" for i in itens[:4]]
+    ditos = [f"{i['texto']} ({quantos(i['quantidade'], i.get('unidade'))})" for i in itens[:4]]
     return ", ".join(ditos[:-1]) + (" e " if len(ditos) > 1 else "") + ditos[-1] + (f" e mais {len(itens) - 4} itens" if len(itens) > 4 else "")
 
 
@@ -172,7 +180,7 @@ def data_da_compra(linha: dict[str, Any], hoje: date) -> tuple[str, str]:
 def sugerir_motivo(itens: list[dict[str, Any]], linha: dict[str, Any], hoje: date) -> tuple[dict[str, Any], list[Any], str]:
     """O que o documento de formalização da demanda pede e o pedido ainda não disse: o motivo, a data, a prioridade e a ligação com outro pedido (Decreto 1.316/2024, artigo 7, I, V, VI e VII)."""
     dia, de_onde = data_da_compra(linha, hoje)
-    return {"motivo": f"A unidade que pede precisa de {_itens_ditos(itens)} para manter os serviços que presta à população.", "data": dia, "prioridade": "média", "vinculo": ""}, [], de_onde
+    return {"motivo": f"A secretaria precisa de {_itens_ditos(itens)} para manter os serviços que presta à população.", "data": dia, "prioridade": "média", "vinculo": ""}, [], de_onde
 
 
 def texto_do_pedido(itens: list[dict[str, Any]]) -> str:
@@ -590,9 +598,9 @@ def texto_da_pessoa(p: dict[str, Any] | None) -> str:
     p = p or {}
     if not p.get("nome"):
         return "[FALTA: o responsável pelo pedido]"
-    partes = [p["nome"], p.get("cargo") or f"[FALTA: o cargo de {p['nome']}, na tela Usuários]", f"matrícula {p['matricula']}" if p.get("matricula") else f"[FALTA: a matrícula de {p['nome']}, na tela Usuários]",
-              p.get("portaria")]
-    return ", ".join(x for x in partes if x)
+    falta = [nome for campo, nome in (("cargo", "o cargo"), ("matricula", "a matrícula")) if not p.get(campo)]
+    partes = [p["nome"], p.get("cargo"), f"matrícula {p['matricula']}" if p.get("matricula") else "", p.get("portaria")]
+    return ", ".join(x for x in partes if x) + (f" [FALTA: {' e '.join(falta)}, na tela Usuários]" if falta else "")
 
 
 def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None, confirmado: bool = True) -> str:
