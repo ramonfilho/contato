@@ -392,7 +392,7 @@ def normas_gravar(con: db.Conexao, argumentos: dict) -> dict:
             "normas_do_catalogo": r.normas_do_catalogo}
 
 
-def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> Any:
+def leis_operacao(con: db.Conexao, op: str, argumentos: dict) -> dict | list:
     """A lei por parágrafo e inciso (migração 0069, contato/leis_guardadas.py). A rotina da noite grava e pergunta o estado. O redator e a conferência leem."""
     podem = {"leis.gravar": ({"lei", "dispositivos", "dia"}, set()), "leis.estado": (set(), set()), "leis.assunto": ({"usuario_id", "assunto"}, {"onde", "leis", "limite"}),
              "leis.trecho": ({"usuario_id", "lei", "trecho"}, {"artigo", "onde"})}
