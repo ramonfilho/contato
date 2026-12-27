@@ -532,6 +532,8 @@ def test_o_segundo_clique_durante_a_troca_de_pagina_nao_vira_erro(nos_processos)
     for nome, titulo in (("compras", "Compras"), ("fornecedores", "Fornecedores")):
         pg.click(NO_MENU.format(nome))
         playwright.expect(pg.locator("h1")).to_have_text(titulo)
+        while pg.evaluate("window.cortou === undefined"):      # o título já está na página antes de ela aparecer
+            time.sleep(.02)
         assert pg.evaluate("window.cortou") is True
     assert nos_processos.erros == []
 
@@ -1042,7 +1044,7 @@ def test_a_pagina_seleciona_assim_que_a_escolha_esta_decidida_e_nao_troca_mais_s
 
 def test_a_pagina_pergunta_mais_depressa_so_ate_a_escolha_e_o_preparo_segue_no_mesmo_passo(de_fora):
     perguntas = lambda: de_fora.acoes.count("conferir")  # noqa: E731
-    de_fora.passar(6)                                                                            # 6,5 segundos desde os cartões
+    de_fora.passar(6.5)                                                                          # 6,5 segundos desde os cartões
     antes = perguntas()
     assert antes in (3, 4) and len(de_fora.site.adiantados) == 2                                 # a cada 1,5 s, e o preparo pedido de novo só aos 6 s
     de_fora.site.documentos = {A: True}
