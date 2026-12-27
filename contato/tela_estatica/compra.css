@@ -220,8 +220,6 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 /* quem anda pelo teclado não fica com o campo ou o botão da vez debaixo da barra do pé da janela */
 html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 @media(max-width:760px){html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:172px}}
-.da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
-.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha p{display:none}
 .sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
 .sem-comparacao .ic{flex:none;margin-top:.15rem}
 .o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer .ic{flex:none;margin-top:.15rem;color:#8A5B00}
