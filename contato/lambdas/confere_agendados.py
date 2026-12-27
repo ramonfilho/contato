@@ -189,7 +189,7 @@ def do_dia_do_piloto(funcao: str, publicar: Callable[[str, str], Any], invocar: 
     dia = pedir("teste.do_dia")
     for e in dia["avisar"]:
         publicar(*dados_do_teste.aviso(e))
-        pedir("teste.avisado", prefeitura_id=e["prefeitura_id"])
+        pedir("teste.avisado", prefeitura_id=e["prefeitura_id"], terminou_em=e["terminou_em"])
     return {"sairam_do_registro": dia["sairam_do_registro"], "avisos_do_teste": len(dia["avisar"])}
 
 

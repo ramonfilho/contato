@@ -819,7 +819,7 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
 
 # operação: (campos obrigatórios, campos opcionais). As três primeiras são de quem é da Bring, e as duas últimas, da rotina diária (contato/lambdas/confere_agendados.py)
 CAMPOS_DO_TESTE = {"teste.estado": ({"usuario_id"}, set()), "teste.marcar": ({"usuario_id"}, {"terminou_em", "contratou_em"}), "teste.apagar": ({"usuario_id", "palavra"}, {"vistos", "tirar"}),
-                   "teste.do_dia": (set(), set()), "teste.avisado": ({"prefeitura_id"}, set())}
+                   "teste.do_dia": (set(), set()), "teste.avisado": ({"prefeitura_id", "terminou_em"}, set())}
 
 
 def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
@@ -830,7 +830,7 @@ def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
     if op == "teste.do_dia":
         return {"sairam_do_registro": registro_de_acesso.limpar(con), "avisar": dados_do_teste.a_avisar(con)}
     if op == "teste.avisado":
-        return dados_do_teste.avisado(con, _inteiro(argumentos, "prefeitura_id", 1))
+        return dados_do_teste.avisado(con, _inteiro(argumentos, "prefeitura_id", 1), _dia(argumentos, "terminou_em"))
     resto = {k: _dia(argumentos, k) if k.endswith("_em") else v for k, v in argumentos.items() if k != "usuario_id"}
     try:
         return getattr(dados_do_teste, op.partition(".")[2])(con, _inteiro(argumentos, "usuario_id", 1), **resto)

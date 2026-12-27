@@ -30,8 +30,9 @@ def _onde_esta(e: dict[str, Any]) -> str:
         return f'A prefeitura assinou o contrato em {_dia(e["contratou_em"])}. Nada sai.'
     if not e["terminou_em"]:
         return "O teste ainda não acabou. Quando acabar, grave aqui o último dia dele."
-    return (f'O teste acabou em {_dia(e["terminou_em"])}. O aviso chega em ramon@bring-data.com em {_dia(e["aviso_em"])}, e as contas podem sair a partir de {_dia(e["sai_em"])}. '
-            "Nada sai sem a sua confirmação nesta página.")
+    quando = (f'O aviso chegou em ramon@bring-data.com em {_dia(e["avisado_em"])}, e as contas podem sair a partir de {_dia(e["sai_em"])}.' if e["avisado_em"] else
+              f'O aviso chega em ramon@bring-data.com pela rotina do dia, de {_dia(e["aviso_em"])} em diante. As contas só podem sair sete dias depois dele, e não antes de {_dia(e["sai_em"])}.')
+    return f'O teste acabou em {_dia(e["terminou_em"])}. {quando} Nada sai sem a sua confirmação nesta página.'
 
 
 def _nomes_a_conferir(nomes: list[dict[str, Any]]) -> str:

@@ -2,7 +2,7 @@
 
 Entra: o dia em que o teste acabou, dito por quem é da Bring. Processa: a rotina do dia avisa em ramon@bring-data.com sete dias antes de as contas poderem sair, com a
 lista do que sairia, e a saída só acontece com a confirmação de quem é da Bring. Sai: cada conta vira o cargo e a secretaria, e o nome digitado numa compra é retirado.
-As compras e os documentos ficam, sem nome. Com contrato assinado nada sai, e quem garante isso é a própria função do banco."""
+As compras e os documentos ficam, sem nome. Com contrato assinado, sem o aviso ou com menos de sete dias dele nada sai, e quem garante isso é a própria função do banco."""
 from __future__ import annotations
 
 import datetime as dt
@@ -33,11 +33,14 @@ def _hoje() -> dt.date:
 def _estado(con: db.Conexao, prefeitura_id: int) -> dict[str, Any]:
     linha = con.execute("SELECT terminou_em, contratou_em, avisado_em, confirmado_em, apagado_em, apagou FROM fim_do_teste WHERE prefeitura_id = %s", (prefeitura_id,)).fetchone()
     fim = dict(linha) if linha else dict.fromkeys(("terminou_em", "contratou_em", "avisado_em", "confirmado_em", "apagado_em", "apagou"))
-    sai = fim["terminou_em"] + dt.timedelta(days=DIAS_ATE_SAIR) if fim["terminou_em"] else None
     dia = lambda d: d.astimezone(db.FUSO).date().isoformat() if isinstance(d, dt.datetime) else d.isoformat() if d else None  # noqa: E731
+    aviso_em, sai, hoje = None, None, _hoje()
+    if fim["terminou_em"]:      # os 30 dias contam do fim do teste, e os 7, do dia em que o aviso saiu. O que ainda não saiu não sai antes de hoje
+        aviso_em = fim["avisado_em"].astimezone(db.FUSO).date() if fim["avisado_em"] else max(fim["terminou_em"] + dt.timedelta(days=DIAS_ATE_SAIR - DIAS_DE_AVISO), hoje)
+        sai = max(fim["terminou_em"] + dt.timedelta(days=DIAS_ATE_SAIR), aviso_em + dt.timedelta(days=DIAS_DE_AVISO))
     return {"prefeitura": con.execute("SELECT nome FROM prefeitura WHERE id = %s", (prefeitura_id,)).fetchone()["nome"], "terminou_em": dia(fim["terminou_em"]),
             "contratou_em": dia(fim["contratou_em"]), "avisado_em": dia(fim["avisado_em"]), "apagado_em": dia(fim["apagado_em"]), "apagou": fim["apagou"],
-            "aviso_em": dia(sai - dt.timedelta(days=DIAS_DE_AVISO)) if sai else None, "sai_em": dia(sai), "ja_pode": bool(sai and _hoje() >= sai),
+            "aviso_em": dia(aviso_em), "sai_em": dia(sai), "ja_pode": bool(fim["avisado_em"] and sai and hoje >= sai),
             "contas": [dict(l) for l in con.execute("SELECT u.nome, COALESCE(s.nome, 'Setor de compras') AS secretaria FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id "
                                                     "WHERE u.prefeitura_id = %s AND NOT u.ve_custo AND u.apagada_em IS NULL ORDER BY 1", (prefeitura_id,)).fetchall()],
             "nomes_digitados": 0 if fim["apagado_em"] else con.execute("SELECT count(DISTINCT btrim(valor)) AS n FROM nome_digitado_na_compra WHERE prefeitura_id = %s", (prefeitura_id,)).fetchone()["n"]}
@@ -80,7 +83,7 @@ def marcar(con: db.Conexao, usuario_id: int, *, terminou_em: dt.date | None = No
 
 
 def apagar(con: db.Conexao, usuario_id: int, *, palavra: str, vistos: list[str] | None = None, tirar: list[str] | None = None) -> dict[str, Any]:
-    """Tira as contas e os nomes do teste, com a palavra digitada e do trigésimo dia em diante. A confirmação e a saída são uma gravação só: se a saída falha, nada fica pela metade.
+    """Tira as contas e os nomes do teste, com a palavra digitada, do trigésimo dia em diante e com sete dias do aviso. A confirmação e a saída são uma gravação só: se a saída falha, nada fica pela metade.
     `vistos` são os nomes que a pessoa conferiu na página, e `tirar`, os que ela deixou marcados. Sem ver todos, nada sai."""
     quem = _quem_e_da_bring(con, usuario_id)
     antes = _estado(con, quem.prefeitura_id)
@@ -90,6 +93,8 @@ def apagar(con: db.Conexao, usuario_id: int, *, palavra: str, vistos: list[str] 
         raise SaidaRecusada("a prefeitura assinou contrato, e nada sai")
     if antes["apagado_em"]:
         raise SaidaRecusada("as contas e os nomes do teste já saíram")
+    if antes["terminou_em"] and not antes["avisado_em"]:
+        raise SaidaRecusada("o aviso dos sete dias ainda não saiu, e sem ele nada sai")
     if not antes["ja_pode"]:
         raise SaidaRecusada("ainda não chegou o dia em que as contas podem sair")
     if {n["nome"] for n in a_conferir(con, usuario_id)} - set(vistos or []):
@@ -107,9 +112,10 @@ def a_avisar(con: db.Conexao) -> list[dict[str, Any]]:
     return [{"prefeitura_id": l["prefeitura_id"], **_estado(con, l["prefeitura_id"])} for l in linhas]
 
 
-def avisado(con: db.Conexao, prefeitura_id: int) -> dict[str, bool]:
-    """O e-mail saiu: o aviso não se repete, a não ser que o fim do teste mude."""
-    return {"marcou": con.execute("UPDATE fim_do_teste SET avisado_em = now() WHERE prefeitura_id = %s AND avisado_em IS NULL", (prefeitura_id,)).rowcount == 1}
+def avisado(con: db.Conexao, prefeitura_id: int, terminou_em: dt.date) -> dict[str, bool]:
+    """O e-mail saiu: o aviso não se repete, a não ser que o fim do teste mude. Se ele mudou enquanto o e-mail saía, o aviso era do dia velho e não conta."""
+    return {"marcou": con.execute("UPDATE fim_do_teste SET avisado_em = now() WHERE prefeitura_id = %s AND terminou_em = %s AND avisado_em IS NULL",
+                                  (prefeitura_id, terminou_em)).rowcount == 1}
 
 
 def aviso(e: dict[str, Any]) -> tuple[str, str]:

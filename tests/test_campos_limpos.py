@@ -160,9 +160,9 @@ def _com_um_estudo_escrito(con):
 
 
 def _com_um_nome_para_conferir(con):
-    """O teste acabou há 30 dias, e o nome de uma palavra só de uma conta está num texto: é quando a página Dados do teste mostra a lista de nomes."""
+    """O teste acabou há 31 dias, o aviso saiu há 8, e o nome de uma palavra só de uma conta está num texto: é quando a página Dados do teste mostra a lista de nomes."""
     con.execute("UPDATE usuario SET nome = 'Rosa' WHERE email = 'saude@teste.invalid'")
-    con.execute("INSERT INTO fim_do_teste (prefeitura_id, terminou_em) SELECT prefeitura_id, current_date - 31 FROM usuario WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
+    con.execute("INSERT INTO fim_do_teste (prefeitura_id, terminou_em, avisado_em) SELECT prefeitura_id, current_date - 31, now() - INTERVAL '8 days' FROM usuario WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
     con.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) SELECT 1, 'edital', 'responsavel', 'Falar com Rosa', id, '2026-12-27T12:00:00-03:00' FROM usuario "
                 "WHERE email = 'saude@teste.invalid' ON CONFLICT DO NOTHING")
 

@@ -1,4 +1,4 @@
-"""A saída das contas do teste (Decisão 302): aviso sete dias antes, só com a confirmação, só do trigésimo dia em diante e nunca com contrato assinado."""
+"""A saída das contas do teste (Decisão 302): só com o aviso, sete dias depois dele, só com a confirmação, só do trigésimo dia em diante e nunca com contrato assinado."""
 import datetime as dt
 import html
 import re
@@ -29,6 +29,14 @@ def _rotina(con, emails):  # noqa: F811
     return confere_agendados.do_dia_do_piloto("banco", lambda a, c: emails.append((a, c)), lambda f, e: {"ok": True, "resultado": compras_banco.executar(con, e.pop("op"), e)})
 
 
+def _aviso_saiu(con, ha_dias=7):  # noqa: F811
+    """O aviso sai de verdade, pela rotina do dia, e a data dele anda para trás."""
+    emails = []
+    assert _rotina(con, emails)["avisos_do_teste"] == len(emails) == 1
+    con.execute("UPDATE fim_do_teste SET avisado_em = avisado_em - make_interval(days => %s)", (ha_dias,))
+    return emails[0]
+
+
 def _contas_vivas(con):  # noqa: F811
     return con.execute("SELECT count(*) AS n FROM usuario WHERE apagada_em IS NULL").fetchone()["n"]
 
@@ -46,8 +54,10 @@ def test_o_aviso_sai_uma_vez_so_sete_dias_antes_com_a_lista_e_nada_sai_sozinho(b
 def test_com_a_palavra_e_no_dia_certo_saem_as_contas_e_os_nomes_e_as_compras_ficam(bring, pessoa, compra):  # noqa: F811
     bring.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, 'edital', 'responsavel', 'Rita', %s, 'x'), (%s, 'requisicao', 'responsavel', 'Secretaria Municipal de Saúde', %s, 'x')", (compra, pessoa, compra, pessoa))
     _grava(bring, "terminou", dias=29)
+    _aviso_saiu(bring)
     assert "ainda não chegou o dia" in _grava(bring, "apagar", palavra="APAGAR")["body"] and "t-palavra" not in _pede(bring, "/dados-do-teste", "central")["body"]
     _grava(bring, "terminou", dias=30)
+    _aviso_saiu(bring)
     assert "escreva APAGAR" in _grava(bring, "apagar", palavra="sim")["body"] and _contas_vivas(bring) > 1
     assert _grava(bring, "apagar", palavra="apagar")["statusCode"] == 303
     assert [l["id"] for l in bring.execute("SELECT id FROM usuario WHERE apagada_em IS NULL").fetchall()] == [_id(bring, "central")]
@@ -58,9 +68,63 @@ def test_com_a_palavra_e_no_dia_certo_saem_as_contas_e_os_nomes_e_as_compras_fic
     assert "saíram em" in _pede(bring, "/dados-do-teste", "central")["body"] and "já saíram" in _grava(bring, "apagar", palavra="APAGAR")["body"]
 
 
+@pytest.mark.parametrize("dias, avisado", [(30, None), (400, None), (30, 0), (400, 0), (30, 6), (400, 6)])
+def test_sem_o_aviso_ou_antes_dos_sete_dias_dele_nada_sai_por_nenhum_caminho(bring, pessoa, compra, dias, avisado):  # noqa: F811
+    """O fim do teste gravado com atraso, ou a rotina do dia parada, deixava a saída aberta sem ninguém ter sido avisado."""
+    _grava(bring, "terminou", dias=dias)
+    if avisado is not None:
+        _aviso_saiu(bring, avisado)
+    antes, central = _tudo(bring), _id(bring, "central")
+    por_que = "sem ele nada sai" if avisado is None else "ainda não chegou o dia"
+    assert "t-palavra" not in _pede(bring, "/dados-do-teste", "central")["body"]                                       # a página não oferece
+    r = _grava(bring, "apagar", palavra="APAGAR")                                                                      # o envio direto, sem a página ter oferecido
+    assert r["statusCode"] == 400 and por_que in r["body"]
+    assert por_que in compras_banco.executar(bring, "teste.apagar", {"usuario_id": central, "palavra": "APAGAR"})["recusado"]      # a operação do banco, sem a tela
+    bring.execute("UPDATE fim_do_teste SET confirmado_por = %s, confirmado_em = now()", (central,))
+    with pytest.raises(psycopg.errors.RaiseException, match="falta o fim do teste, o aviso"):                          # a função, chamada direto no banco
+        bring.execute("SELECT apagar_dados_do_teste(%s, 'x')", (bring.execute("SELECT prefeitura_id FROM fim_do_teste").fetchone()["prefeitura_id"],))
+    assert _tudo(bring) == antes and bring.execute("SELECT apagado_em FROM fim_do_teste").fetchone()["apagado_em"] is None
+    if avisado is None:
+        with pytest.raises(psycopg.errors.CheckViolation):                                                             # e a tabela não aceita dizer que saiu
+            bring.execute("UPDATE fim_do_teste SET apagado_em = now()")
+
+
+def test_o_fim_gravado_com_atraso_ganha_sete_dias_inteiros_e_o_email_diz_o_dia_certo(bring, pessoa):  # noqa: F811
+    _grava(bring, "terminou", dias=60)
+    em_sete = (HOJE + dt.timedelta(days=7)).strftime("%d/%m/%Y")
+    pagina = _pede(bring, "/dados-do-teste", "central")["body"]
+    assert "O aviso chega em ramon@bring-data.com pela rotina do dia" in pagina and f"não antes de {em_sete}" in pagina
+    assunto, corpo = _aviso_saiu(bring, 0)
+    assert em_sete in assunto and f"A partir de {em_sete}" in corpo
+    assert f"O aviso chegou em ramon@bring-data.com em {HOJE:%d/%m/%Y}, e as contas podem sair a partir de {em_sete}" in _pede(bring, "/dados-do-teste", "central")["body"]
+
+
+@pytest.mark.parametrize("quando, sai", [("23:59:59", True), ("00:00:00", False)])
+def test_os_sete_dias_contam_pelo_dia_de_brasilia(bring, pessoa, quando, sai):  # noqa: F811
+    """23:59 de sete dias atrás vale, e o minuto seguinte já é do dia que ainda não fez sete."""
+    _grava(bring, "terminou", dias=60)
+    _aviso_saiu(bring, 0)
+    dia = HOJE - dt.timedelta(days=7 if sai else 6)
+    bring.execute("UPDATE fim_do_teste SET avisado_em = (%s::date + %s::time) AT TIME ZONE 'America/Sao_Paulo'", (dia, quando))
+    assert ("t-palavra" in _pede(bring, "/dados-do-teste", "central")["body"]) is sai
+    assert _grava(bring, "apagar", palavra="APAGAR")["statusCode"] == (303 if sai else 400) and (_contas_vivas(bring) == 1) is sai
+
+
+def test_mudar_o_fim_do_teste_pede_outro_aviso_e_o_do_dia_velho_nao_conta(bring, pessoa):  # noqa: F811
+    _grava(bring, "terminou", dias=60)
+    _aviso_saiu(bring)
+    velho = bring.execute("SELECT prefeitura_id, terminou_em FROM fim_do_teste").fetchone()
+    _grava(bring, "terminou", dias=40)
+    # o e-mail do dia velho estava saindo quando o dia mudou: a anotação dele chega depois e não vale para o dia novo
+    assert compras_banco.executar(bring, "teste.avisado", {"prefeitura_id": velho["prefeitura_id"], "terminou_em": velho["terminou_em"].isoformat()}) == {"marcou": False}
+    assert "sem ele nada sai" in _grava(bring, "apagar", palavra="APAGAR")["body"] and _contas_vivas(bring) > 1
+    assert _rotina(bring, [])["avisos_do_teste"] == 1
+
+
 def test_com_contrato_nada_sai_nem_pela_funcao_do_banco(bring, pessoa):  # noqa: F811
     antes = _contas_vivas(bring)
     _grava(bring, "terminou", dias=60)
+    _aviso_saiu(bring)
     assert _grava(bring, "contratou")["statusCode"] == 303
     assert "assinou contrato" in _grava(bring, "apagar", palavra="APAGAR")["body"] and _rotina(bring, [])["avisos_do_teste"] == 0
     bring.execute("UPDATE fim_do_teste SET confirmado_por = 1, confirmado_em = now()")
@@ -83,6 +147,7 @@ def test_o_nome_de_uma_palavra_so_e_o_igual_ao_da_conta_que_fica_vem_para_confer
     bring.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, 'edital', 'responsavel', 'Lima', %s, 'x')", (compra, _id(bring, "comum")))
     bring.execute("UPDATE parte_do_documento SET texto = texto || %s", ("\nPapel rosa, da cidade de Lima. Assinam ROSA e Marcos Teles.\nConfere: Rosa.",))
     _grava(bring, "terminou", dias=30)
+    _aviso_saiu(bring)
     corpo = html.unescape(_pede(bring, "/dados-do-teste", "central")["body"])
     nomes = re.findall(r'name="tirar_\d+" type="checkbox" value="([^"]+)" checked', corpo)
     assert nomes == ["Lima", "Marcos Teles", "Rosa"] and "da cidade de Lima. Assinam ROSA" in corpo and "Papel rosa, da cidade" in corpo

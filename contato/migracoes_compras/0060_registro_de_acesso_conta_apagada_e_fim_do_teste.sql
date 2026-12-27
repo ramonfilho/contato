@@ -184,7 +184,8 @@ $c$;
 REVOKE EXECUTE ON FUNCTION apagar_conta(INTEGER, TEXT) FROM PUBLIC;
 
 -- 3. A SAÍDA DOS DADOS DO TESTE (Decisão 302, 27/12/2026, entrada 1326 do registro). Uma linha por prefeitura, escrita só por quem é da Bring (contato/dados_do_teste.py).
--- terminou_em é o último dia do teste. O aviso sai 23 dias depois, e as contas e os nomes podem sair a partir do trigésimo, só com a confirmação. Com contrato nada sai.
+-- terminou_em é o último dia do teste. O aviso sai 23 dias depois, e as contas e os nomes podem sair a partir do trigésimo, só com a confirmação. Sem o aviso, ou com menos
+-- de 7 dias dele, nada sai. Com contrato também não.
 CREATE TABLE fim_do_teste (
   prefeitura_id INTEGER PRIMARY KEY REFERENCES prefeitura (id),
   terminou_em DATE NOT NULL,
@@ -195,7 +196,7 @@ CREATE TABLE fim_do_teste (
   apagado_em TIMESTAMPTZ,
   apagou JSONB,                                                     -- quantas contas e quantos nomes digitados saíram
   CHECK ((confirmado_por IS NULL) = (confirmado_em IS NULL)),
-  CHECK (apagado_em IS NULL OR (confirmado_em IS NOT NULL AND contratou_em IS NULL))
+  CHECK (apagado_em IS NULL OR (confirmado_em IS NOT NULL AND contratou_em IS NULL AND avisado_em IS NOT NULL))
 );
 
 -- O campo da compra que leva nome de pessoa, pelo nome do campo. O campo novo com estas palavras (gestor, fiscal) já entra.
@@ -249,9 +250,11 @@ DECLARE
   saiu JSONB;
 BEGIN
   SELECT * INTO f FROM fim_do_teste WHERE prefeitura_id = prefeitura FOR UPDATE;
-  IF NOT FOUND OR f.contratou_em IS NOT NULL OR f.confirmado_em IS NULL OR f.apagado_em IS NOT NULL
-     OR (now() AT TIME ZONE 'America/Sao_Paulo')::date < f.terminou_em + 30 THEN
-    RAISE EXCEPTION 'os dados do teste nao podem sair: falta o fim do teste, a confirmacao ou o prazo, ou ha contrato assinado, ou eles ja sairam';
+  -- os 30 dias contam do fim do teste, e os 7, do dia em que o aviso saiu de verdade: o fim gravado com atraso, ou a rotina do dia parada, não encurta o aviso
+  IF NOT FOUND OR f.contratou_em IS NOT NULL OR f.confirmado_em IS NULL OR f.apagado_em IS NOT NULL OR f.avisado_em IS NULL
+     OR (now() AT TIME ZONE 'America/Sao_Paulo')::date < f.terminou_em + 30
+     OR (now() AT TIME ZONE 'America/Sao_Paulo')::date < (f.avisado_em AT TIME ZONE 'America/Sao_Paulo')::date + 7 THEN
+    RAISE EXCEPTION 'os dados do teste nao podem sair: falta o fim do teste, o aviso, a confirmacao ou o prazo, ou ha contrato assinado, ou eles ja sairam';
   END IF;
   -- antes das contas, porque depois delas ninguém sabe mais quais eram os nomes
   FOR x IN SELECT DISTINCT n.nome FROM nomes_a_conferir(prefeitura) n WHERE n.nome = ANY (conferidos) LOOP
