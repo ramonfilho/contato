@@ -388,9 +388,9 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* a caixa de marcar do que a pessoa aprova tem o mesmo tamanho no cadastro e no Mudar, com folga do texto */
 .o-que-aprova .br-checkbox{display:flex;gap:8px;align-items:center}.o-que-aprova .br-checkbox input{flex:none;width:20px;height:20px;margin:0}.o-que-aprova .br-checkbox label{margin:0}
 /* o painel aberto tem largura certa: o nome comprido que aparece debaixo do campo não muda as colunas da tabela */
-@media(min-width:75.01rem){.ui-tabela .muda-usuario[open]{width:280px}}
+@media(min-width:85.01rem){.ui-tabela .muda-usuario[open]{width:280px}}
 /* entre o celular e o computador, a tabela da lista não cabe com o Mudar aberto: cada linha vira um bloco de três colunas, em vez de rolar para o lado */
-@media(min-width:42.01rem) and (max-width:75rem){
+@media(min-width:42.01rem) and (max-width:85rem){
   .ui-rola:has(>.ui-blocos){max-height:none}.ui-blocos,.ui-blocos :is(thead,tbody,th,td){display:block}
   .ui-blocos thead tr{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 12px;background:var(--ui-suave)}.ui-blocos thead th{position:static;padding:4px 0;border:0}
   .ui-blocos tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 24px;padding:12px;border-bottom:6px solid var(--ui-fundo)}
