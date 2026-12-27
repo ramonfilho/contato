@@ -199,7 +199,7 @@ def o_que_o_termo_diz(ficha: Mapping[str, Any], leitura: Any) -> dict[str, Any]:
         "objeto": simples(d.get("objeto") or ""), "critério de julgamento": {"global": "global", "grupo": "global", "lote": "por lote"}.get(alvo.group(0), "por item") if alvo else "",
         "participação da micro empresa": r.get("participacao", {}).get("valor", ""), "vigência do contrato": " ".join(vigencia.groups()) if vigencia else "",
         "prorrogação do contrato": "prorrogável" if "prorrogacao" in r and "instrumento" not in r else "", "prazo de pagamento": " ".join(prazo.groups()) if prazo else "",
-        "de onde conta o prazo do pagamento": _marco(paga), "garantia da contratação": r.get("garantia_da_contratacao", {}).get("valor", "").rstrip("%"), "amostra": "exigida" if d["amostra"]["exige"] else "",
+        "de onde conta o prazo do pagamento": _marco(paga), "garantia da contratação": r.get("garantia_da_contratacao", {}).get("valor", "").rstrip("%") or ("" if leitura.fatos.get("garantia_exigida") else "não exigida"), "amostra": "exigida" if d["amostra"]["exige"] else "",
         "multa": set().union(*multa) if multa else "", "índice de reajuste": simples(r.get("reajuste", {}).get("valor", "")), "gestor do contrato": simples(r.get("gestor", {}).get("texto", "")),
         "fiscal do contrato": simples(r.get("fiscal", {}).get("texto", "")), "documentos da proposta": [p.texto for p in leitura.paragrafos if p.n in set(leitura.blocos.get("documentos_da_proposta") or [])]}.items() if v}
 

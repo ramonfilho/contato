@@ -203,7 +203,7 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
                "consorcio": not vedado,
                "tr_habilitacao": bool(re.search(r"manter[^.]{0,140}(?:condicoes de )?(?:habilitacao|qualificacao)", tudo)), "tr_reserva": bool(re.search(r"reserva[s]? de cargos", tudo)),
                "garantia_exigida": any("%" in x and re.search(r"garantia", x) and re.search(r"art\.? ?96|modalidades? de garantia", x) and re.search(r"\bdevera (?:apresentar|prestar)|sera exigida", x) for x in (simples(p.texto) for p in ps))
-               or bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
+               or bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia(?= (?:da contratacao|contratual|de execucao|do contrato|a execucao))|prestara garantia(?! (?:d[eo] |minima|tecnica))|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
                and not re.search(r"nao (?:sera|havera|ha|se)[^.]{0,30}(?:exig|exigencia)[^.]{0,30}garantia (?:da|de|contratual)|nao havera exigencia (?:da|de) garantia", tudo),
                "tr_recebimento": bool(re.search(r"recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)", tudo)),
                "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo)), **{fato: pede(ps, padrao) for fato, padrao in PEDE_NO_TERMO.items()}}

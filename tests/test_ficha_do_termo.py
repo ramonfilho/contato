@@ -58,6 +58,11 @@ def test_a_quantidade_que_o_termo_nao_traz_segura_a_publicacao_na_capa():
     assert resumos[edital.EDITAL]["reprovado"] and "[FALTA: acertar a quantidade do item 1" in docs[edital.EDITAL][0].texto
 
 
+def test_a_garantia_do_produto_nao_vira_garantia_da_contratacao():
+    textos, resumos, _, ficha = rodar(termo(garantia_do_objeto="Será exigida garantia de 6 anos do colete, contada do recebimento definitivo."))
+    assert "garantia_da_contratacao" not in ficha["regras"] and not resumos[edital.EDITAL]["reprovado"] and "Não será exigida garantia da contratação" in textos[edital.EDITAL]
+
+
 def test_a_cota_do_termo_vence_a_conta_e_a_nota_de_empenho_tira_o_contrato():
     com_cota = termo(selecao_do_fornecedor="O julgamento será pelo menor preço por item.\n\nSerá realizada a reserva de cota de 20% do objeto para microempresas.")
     textos, _, docs, _ = rodar(com_cota)
