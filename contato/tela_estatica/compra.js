@@ -92,20 +92,6 @@
     if (serve) a.setAttribute('data-ui-voltar', '');
   });
 
-  // ---- Procurar de novo fica apagado enquanto o texto e a forma são os mesmos da última procura
-  todos('form.procurar').forEach(function (forma) {
-    var botao = $('button[type=submit]', forma), campos = todos('textarea, select', forma), ultima;
-    var agora = function () { return campos.map(function (c) { return c.value.trim(); }).join('|'); };
-    var olha = function () { botao.disabled = agora() === ultima; };
-    if (!botao || !campos.length) return;
-    ultima = agora();
-    olha();
-    forma.addEventListener('input', olha);
-    forma.addEventListener('change', olha);
-    // o envio lê o botão antes de ele apagar
-    forma.addEventListener('submit', function () { setTimeout(function () { ultima = agora(); olha(); }, 0); });
-  });
-
   // ---- a barra que acompanha a leitura some quando os mesmos botões aparecem no fim do documento
   var barra = $('[data-barra]'), fim = $('#fim');
   if (barra && fim && 'IntersectionObserver' in window) {

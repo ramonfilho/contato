@@ -1189,7 +1189,7 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
 
 def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
     """{nome: a resposta} de cada pergunta ({"sistema", "texto", "modelo"}), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com
-    a sugestão que já tinha. O pensamento fica como o modelo quer, com o esforço médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
+    a sugestão que já tinha. O pensamento fica como o modelo quer, com o esforço que a pergunta diz, ou o médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
@@ -1198,7 +1198,7 @@ def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
     pais = {"inference_geo": juiz.PAIS_DO_MODELO} if hasattr(juiz, "PAIS_DO_MODELO") else {}      # o campo chega com o pacote de segurança
 
     def uma(nome: str, p: dict[str, str]) -> str:
-        pedido = {"model": p["modelo"], "max_tokens": TOKENS_DO_COMPLEMENTO, "system": p["sistema"], "output_config": {"effort": "medium"}, **pais,
+        pedido = {"model": p["modelo"], "max_tokens": TOKENS_DO_COMPLEMENTO, "system": p["sistema"], "output_config": {"effort": p.get("esforco", "medium")}, **pais,
                   "messages": [{"role": "user", "content": p["texto"]}]}
         inicio = time.monotonic()
         try:

@@ -210,11 +210,11 @@ def test_o_servico_e_feito_e_nao_entregue():
     assert c._e_servico([{"tipo": "servico"}, {"tipo": "material"}]) == {}
 
 
-def test_a_dotacao_de_material_nao_vem_na_frente_do_servico():
+def test_a_dotacao_de_servico_nao_paga_material_nem_o_contrario():
     do_material, do_servico = "1123.12.361.0004.2062.33903000.01500000", "1123.12.361.0004.2062.33903900.01500000"
     antigas = c.com_peso("café", [_antiga(dotacoes=passado_das_compras.dotacoes("Dotação " + do_material) * 3), _antiga(dotacoes=passado_das_compras.dotacoes("Dotação " + do_servico))], date(2026, 12, 27))
     naturezas = [[d["codigo"][-6:] for d in c.sugerir_dotacao("café", antigas, [], 3, tipo)[0]] for tipo in ("material", "servico")]
-    assert naturezas == [["339030", "339039"], ["339039", "339030"]]
+    assert naturezas == [["339030"], ["339039"]]
 
 
 def test_o_modelo_ve_como_a_prefeitura_escolheu_a_linha_antes():
@@ -222,3 +222,47 @@ def test_o_modelo_ve_como_a_prefeitura_escolheu_a_linha_antes():
     import json
     compras = json.loads(c.QUE_CITAM_O_PLANO.read_text(encoding="utf-8"))["compras"]
     assert len({x["compra"] for x in compras}) == 31 and all(x["objeto"] and x["classe"] for x in compras)
+
+
+# A linha do plano e a dotação são sugestão até alguém confirmar (27/12/2026, a segunda leitura do redator: o documento de um barco dizia que a compra estava na linha de um drone)
+DO_BARCO = [{"ano": 2027, "numero": n, "classe_codigo": "1", "classe": k, "secretaria": s, "secretaria_slug": s, "valor": v, "data": "2027-06-01"}
+            for n, k, s, v in ((491, "AERONAVES TELEGUIADAS", "meio-ambiente", 10790.0), (60, "EMBARCAÇÕES", "defesa-civil", 90000.0), (12, "OUTROS", "meio-ambiente", 500.0))]
+
+
+@pytest.mark.parametrize("ordem, servem, numero, abaixo, frase", [
+    ([0, 1], set(), None, [491, 60], "Nenhuma linha do plano de 2027 compra a mesma coisa que o pedido."),                     # o drone não compra o barco
+    ([1, 0], {"EMBARCAÇÕES"}, None, [60, 491], "Esta secretaria não tem linha com este assunto no plano de 2027."),            # a linha é de outra secretaria
+    ([1, 2], {"EMBARCAÇÕES", "OUTROS"}, None, [60, 12], "Esta secretaria não tem linha com este assunto no plano de 2027."),   # a genérica da secretaria não toma o lugar
+    ([0, 1], {"AERONAVES TELEGUIADAS"}, 491, [60], "Esta secretaria tem no plano de 2027 uma linha com o assunto do pedido."),
+])
+def test_a_primeira_linha_e_sempre_da_secretaria_e_do_assunto(ordem, servem, numero, abaixo, frase):
+    valor, outras, origem = c.arrumar_plano([DO_BARCO[n] for n in ordem], servem, [_item("embarcação elétrica")], "meio-ambiente", 2027)
+    assert (valor.get("numero"), [l["numero"] for l in outras], bool(valor.get("fora_do_plano"))) == (numero, abaixo, numero is None)
+    assert origem.startswith(frase)
+
+
+def test_a_classe_do_catalogo_poe_a_linha_da_secretaria_na_frente_e_o_plano_do_ano_passado_e_dito():
+    valor, _, origem = c.arrumar_plano([DO_BARCO[1], DO_BARCO[0]], set(), [_item("drone", classe_nome="Aeronaves teleguiadas")], "meio-ambiente", 2028)
+    assert valor["numero"] == 491 and origem.endswith("O plano de 2028 ainda não está no sistema, e o que vale aqui é o de 2027.")
+
+
+def test_o_modelo_diz_quais_assuntos_compram_a_mesma_coisa():
+    assert c.assuntos_que_servem("ASSUNTOS: 2, 1\nSERVEM: 2, 3", DO_BARCO) == {"EMBARCAÇÕES"}
+    assert c.assuntos_que_servem("ASSUNTOS: 2, 1\nSERVEM: nenhum", DO_BARCO) == c.assuntos_que_servem("ASSUNTOS: 2, 1", DO_BARCO) == set()
+
+
+def test_a_frase_diz_que_e_sugestao_ate_alguem_confirmar():
+    linha, dotacao = {"numero": 7, "ano": 2027, "classe": "EMBARCAÇÕES", "secretaria": "Defesa Civil"}, {"codigo": "1211.18.541", "nome_da_acao": "Limpeza da represa", "natureza": "equipamento"}
+    for assunto, valor in (("plano", linha), ("dotacao", dotacao), ("plano", {"fora_do_plano": True})):
+        antes, depois = (c.texto_do_assunto(assunto, valor, None, confirmado) for confirmado in (False, True))
+        assert "a secretaria ainda não confirmou" in antes.lower() and "não confirmou" not in depois and antes != depois
+        assert not re.search(r"compra está na linha|que a CCOAF confirma|confirmada pela CCOAF", antes)
+    assert c.texto_do_assunto("dotacao", dotacao).endswith("a confirmar pela CCOAF antes da reserva.")
+
+
+def test_o_ano_do_plano_e_o_da_assinatura():
+    assert [c.ano_da_compra(d) for d in (date(2026, 9, 1), date(2026, 12, 27), date(2027, 1, 4))] == [2026, 2027, 2027]
+
+
+def test_o_pedido_sem_item_nao_derruba_a_conta():
+    assert c.pergunta_do_plano([], DO_BARCO, "Saúde", "saude", [], {})["texto"] and c.sugerir_motivo([], {}, date(2027, 1, 4))[0]["motivo"]

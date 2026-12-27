@@ -16,10 +16,12 @@ from contato.tela_visual import _e
 
 ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
+SUGERIDA = ' <span class="br-tag sit info">Sugerida</span>'
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
 # Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 33 e entre as 3 em 35, por 0,72 centavo de dólar e 2 s, igual à pergunta com o plano inteiro, que custava 4,3. Com o modelo pequeno, em primeiro em 29.
 # A dotação, em 70 compras: em primeiro em 33 e entre as 3 em 43 com o pequeno, por 0,04 centavo. O maior dava 34 e 45, por 0,43, e os dois juntos passavam de 1 centavo por pedido.
 MODELOS = {"plano": "claude-sonnet-5-6", "dotacao": "claude-haiku-5-5", "motivo": "claude-haiku-5-5"}
+ESFORCOS = {"plano": "low"}               # nas 66 compras da medida, o esforço baixo acerta o mesmo que o médio, em 1,5 segundo no lugar de 2,1, e custa menos
 
 
 def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
@@ -28,6 +30,11 @@ def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
 
 def _de_onde(um: dict | None) -> str:
     return f'<p class="ajuda" data-de-onde>{_e(um["origem"])}</p>' if um else ""
+
+
+def _nome_da_parte(nome: str, um: dict | None) -> str:
+    """O título da parte, com a palavra sugerida ao lado até alguém confirmar."""
+    return f"<legend>{_e(nome)}{'' if not um or um.get('confirmado') else SUGERIDA}</legend>"
 
 
 def _opcao(nome: str, valor: str, rotulo: str, marcada: bool, n: int) -> str:
@@ -55,9 +62,10 @@ def bloco_do_plano(c: dict) -> str:
     linhas = ([] if atual.get("fora_do_plano") else [atual]) + c["opcoes"].get("plano", [])
     dita = lambda l: f'Linha {l["numero"]}: {(l["classe"] or "").capitalize()}. {l["secretaria"] or ""}'
     opcoes = "".join(_opcao("plano", str(l["numero"]), dita(l), n == 0 and not atual.get("fora_do_plano"), n) for n, l in enumerate(linhas))
-    return (f'<fieldset data-assunto="plano"><legend>Linha do plano anual de contratações</legend>{_de_onde(atual)}{opcoes}{_opcao("plano", "outra", "Outra linha do plano", False, 8)}'
-            f'{_campo("plano_outra", "Número da outra linha", "", " inputmode=numeric size=6")}'
-            f'{_opcao("plano", "fora", "A compra não está no plano, e falta a aprovação do secretário de Planejamento", bool(atual.get("fora_do_plano")), 9)}</fieldset>')
+    fora = _opcao("plano", "fora", "A compra não está no plano, e falta a aprovação do secretário de Planejamento", bool(atual.get("fora_do_plano")), 9)
+    antes, depois = (fora, "") if atual.get("fora_do_plano") else ("", fora)       # a sugestão é sempre a primeira da lista, e a linha de outra secretaria nunca toma o lugar dela
+    return (f'<fieldset data-assunto="plano">{_nome_da_parte("Linha do plano anual de contratações", c["pedido"]["linha_do_plano"])}{_de_onde(atual)}{antes}{opcoes}'
+            f'{_opcao("plano", "outra", "Outra linha do plano", False, 8)}{_campo("plano_outra", "Número da outra linha", "", " inputmode=numeric size=6")}{depois}</fieldset>')
 
 
 def bloco_da_dotacao(c: dict) -> str:
@@ -65,7 +73,7 @@ def bloco_da_dotacao(c: dict) -> str:
     linhas = ([atual] if atual.get("codigo") else []) + c["opcoes"].get("dotacao", [])
     dita = lambda d: ". ".join(p for p in (d["codigo"], d.get("nome_da_acao"), d.get("natureza")) if p)
     opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), n == 0 and bool(atual.get("codigo")), n) for n, d in enumerate(linhas))
-    return (f'<fieldset data-assunto="dotacao"><legend>Dotação orçamentária</legend>{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
+    return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
             f'{_opcao("dotacao", "outra", "Outra dotação", not linhas and not atual.get("registro_de_precos"), 8)}{_campo("dotacao_outra", "Código da outra dotação", "", " maxlength=80")}'
             f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", bool(atual.get("registro_de_precos")), 9)}</fieldset>')
 
@@ -147,7 +155,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     c, erro = fonte.complemento(usuario_id, numero), ""
     if metodo == "POST" and campos.get("acao") == "modelo":
-        if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k]} for k, p in c["perguntas"].items()})):
+        if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k], "esforco": ESFORCOS.get(k, "medium")} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_motivo(c) + bloco_do_plano(c) + bloco_da_dotacao(c))
     if metodo == "POST":

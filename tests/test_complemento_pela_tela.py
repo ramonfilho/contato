@@ -59,12 +59,12 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude
 
     def modelo(perguntas):
         ditas.update(perguntas)
-        return {"plano": "ASSUNTOS: 2, 1", "motivo": "A secretaria precisa de papel para imprimir receitas e prontuários. Sem ele, o atendimento volta a ser escrito à mão."}
+        return {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2", "motivo": "A secretaria precisa de papel para imprimir receitas e prontuários. Sem ele, o atendimento volta a ser escrito à mão."}
     monkeypatch.setattr(tela, "perguntar_ao_modelo", modelo)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
     assert "Linha 7: Grupo" in corpo and f'value="{DO_PLANO}"' in corpo and "para manter os serviços" in corpo
     trocado = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "modelo"}, sessao=saude)["body"]
-    assert set(ditas) == {"plano", "dotacao", "motivo"} and all(set(p) == {"sistema", "texto", "modelo"} for p in ditas.values())
+    assert set(ditas) == {"plano", "dotacao", "motivo"} and all(set(p) == {"sistema", "texto", "modelo", "esforco"} for p in ditas.values())
     assert ditas["plano"]["modelo"] == tela_do_complemento.MODELOS["plano"] and "2 Tecidos" in ditas["plano"]["sistema"]
     assert re.search(r'value="8" checked', trocado) and "imprimir receitas" in trocado
 
@@ -80,7 +80,8 @@ def test_do_pedido_aberto_ao_documento_da_demanda_em_um_clique(con, fonte, saude
     for frase in ("Documento de formalização da demanda", "A secretaria precisa de papel para imprimir receitas", "prevê R$ 18.000,00 para a linha 8", "A prioridade é média.",
                   "Esta compra não depende de outro pedido.", "Rua Dois, 225", "1131.10.301.0016.2110.33903000", "A contratação precisa estar pronta até"):
         assert frase in papel, frase
-    assert "confirmar" not in re.sub(r"<[^>]+>", " ", papel).lower().split("documento de formalização")[1].split("modelo dos documentos")[0]
+    lido = re.sub(r"<[^>]+>", " ", papel).lower().split("documento de formalização")[1].split("modelo dos documentos")[0]
+    assert not re.search(r"confirmar (a|o|os) |não confirmou|sugerida", lido) and "a confirmar pela ccoaf antes da reserva" in lido
     assert "o cargo e a matrícula, na tela Usuários" in papel       # quem assina ainda não tem cargo no cadastro, e o papel mostra
 
 

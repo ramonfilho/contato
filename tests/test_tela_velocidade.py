@@ -20,6 +20,7 @@ from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_tela_do_piloto import (  # noqa: F401 - as fixtures (con, fonte) e os ajudantes da suíte da tela
     BASE, CHAVE_CENTRAL, CHAVE_SAUDE, SEGREDO, con, entrar, fonte, pedido, tratar,
 )
+from tests.vizinhos import TempoDoModulo
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -288,7 +289,8 @@ def _relogio():
     return passar
 
 
-def test_login_e_pagina_inicial_chamam_o_banco_uma_vez_so(con):
+def test_login_e_pagina_inicial_chamam_o_banco_uma_vez_so(con, monkeypatch):
+    monkeypatch.setattr(tela, "time", TempoDoModulo(time=lambda parado=time.time(): parado))      # a página diz os segundos que faltam da sessão, e a comparação do fim é byte a byte
     contador = Contador(con)
     guardada = tela.Fonte(contador, 60)
     r, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)

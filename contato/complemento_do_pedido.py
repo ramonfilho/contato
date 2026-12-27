@@ -27,13 +27,15 @@ QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
-EXEMPLOS_DO_PLANO, LETRAS_DO_EXEMPLO, LETRAS_DO_ASSUNTO, LETRAS_DO_PEDIDO, COMPRAS_DA_DOTACAO = 5, 110, 60, 700, 10      # o que cabe na pergunta do plano para ela custar menos de 1 centavo de dólar
+EXEMPLOS_DO_PLANO, LETRAS_DO_EXEMPLO, LETRAS_DO_ASSUNTO, LETRAS_DO_PEDIDO, COMPRAS_DA_DOTACAO = 5, 90, 60, 500, 10      # o que cabe na pergunta do plano para ela custar menos de 1 centavo de dólar
 DE_MATERIAL = ("30", "32", "52")        # os elementos da natureza da despesa que compram coisa: consumo, distribuição gratuita e equipamento. Os outros pagam serviço ou obra
 EXEMPLO_PARECIDO = 0.1                 # abaixo disso a compra antiga só tem palavra solta em comum com o pedido, e o exemplo atrapalha
 NOMES_DA_VARIACAO = ("tamanho", "cor", "modelo")
 SEM_PESO = frozenset(["para", "com", "dos", "das", "uma", "por", "que", "sem", "sob", "aos", "nas", "nos", "registro", "precos", "futura", "eventual", "contratacao", "empresa", "especializada", "aquisicao", "fornecimento", "prestacao", "servicos", "servico", "atender", "necessidades", "secretaria", "municipal", "contagem", "municipio", "prefeitura", "demanda", "conforme"])
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
                  "artigos 13 e 14).")
+SEM_LINHA_SUGERIDA = ("O sistema não achou no plano anual de contratações uma linha desta secretaria que sirva para esta compra, e a secretaria ainda não confirmou. Fora do plano, a compra precisa "
+                      "antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, artigos 13 e 14).")
 NO_REGISTRO_DE_PRECOS = "A dotação orçamentária será indicada na formalização de cada contrato (Decreto Municipal 846/2023, artigo 18)."
 PRIORIDADES = ("baixa", "média", "alta")      # o que o artigo 7 do Decreto Municipal 1.316/2024 aceita
 DIAS_ATE_A_COMPRA = 90                  # a data sugerida quando o plano não ajuda. A tela diz que é sugestão
@@ -145,15 +147,39 @@ def _linha(l: dict[str, Any]) -> dict[str, Any]:
     return {k: l.get(k) for k in ("ano", "numero", "classe_codigo", "classe", "secretaria", "valor", "data")}
 
 
-def sugerir_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], secretaria: str) -> tuple[dict[str, Any], list[Any], str]:
+def ano_da_compra(hoje: date) -> int:
+    """O ano em que a contratação fica pronta, que é o do plano e o da lei do orçamento: o pedido de dezembro se assina no ano seguinte."""
+    return (hoje + timedelta(days=DIAS_ATE_A_COMPRA)).year
+
+
+def _classes_do_pedido(itens: list[dict[str, Any]]) -> set[str]:
+    """A classe e o grupo de cada item no Catálogo Federal, que são os nomes que o plano usa."""
+    return {_nome_igual(i.get(c)) for i in itens for c in ("classe_nome", "grupo_nome")} - {""}
+
+
+def arrumar_plano(linhas: list[dict[str, Any]], servem: set[str], itens: list[dict[str, Any]], secretaria: str, ano: int) -> tuple[dict[str, Any], list[Any], str]:
+    """(a sugerida, as outras, de onde ela saiu). A sugerida é sempre linha da secretaria que pede e do assunto da coisa pedida: o primeiro do modelo, quando ele diz em `servem` que o assunto compra a mesma coisa, ou a
+    classe do item no Catálogo Federal. Sem ela, a sugestão é a compra fora do plano, e a linha de outra secretaria ou de outro assunto fica embaixo, para a pessoa olhar. Em 27/12/2026 o documento de um barco dizia que a
+    compra estava na linha de um drone, e seis documentos citavam a linha de outra secretaria."""
+    if not linhas:
+        return {"fora_do_plano": True}, [], "Nenhuma linha do plano anual tem este assunto."
+    classes, do_ano = _classes_do_pedido(itens), linhas[0]["ano"]
+    serve = lambda l: l["classe"] in servem or _nome_igual(l["classe"]) in classes
+    aviso = "" if do_ano == ano else f" O plano de {ano} ainda não está no sistema, e o que vale aqui é o de {do_ano}."
+    primeira = lambda l: l is linhas[0] and l["classe"] in servem or _nome_igual(l["classe"]) in classes
+    if dela := next((l for l in linhas if l["secretaria_slug"] == secretaria and primeira(l)), None):
+        return _linha(dela), [_linha(l) for l in linhas if l is not dela][:QUANTAS_OPCOES - 1], f"Esta secretaria tem no plano de {do_ano} uma linha com o assunto do pedido." + aviso
+    por_que = f"Esta secretaria não tem linha com este assunto no plano de {do_ano}." if any(serve(l) for l in linhas) else f"Nenhuma linha do plano de {do_ano} compra a mesma coisa que o pedido."
+    return {"fora_do_plano": True}, [_linha(l) for l in linhas[:QUANTAS_OPCOES]], f"{por_que} As mais próximas estão abaixo." + aviso
+
+
+def sugerir_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], secretaria: str, ano: int) -> tuple[dict[str, Any], list[Any], str]:
     """Pela classe do item no Catálogo Federal, que é a mesma do plano, e pelas palavras. A linha da secretaria que pede vem na frente. É a resposta na hora: o modelo a corrige."""
-    classes = {_nome_igual(i.get(c)) for i in itens for c in ("classe_nome", "grupo_nome")} - {""}
+    classes = _classes_do_pedido(itens)
     notas = [(igual + (2 if _nome_igual(l["classe"]) in classes else 0) + (0.5 if l["secretaria_slug"] == secretaria else 0), igual, l)
              for l, igual in zip(linhas, semelhancas(texto_do_pedido(itens), [l["classe"] or "" for l in linhas]), strict=True)]
     melhores = [l for nota, igual, l in sorted(notas, key=lambda n: (-n[0], -(n[2]["valor"] or 0))) if igual > 0 or nota >= 2][:QUANTAS_OPCOES]
-    if not melhores:
-        return {"fora_do_plano": True}, [], "Nenhuma linha do plano anual tem este assunto."
-    return _linha(melhores[0]), [_linha(l) for l in melhores[1:]], "A linha foi achada pelo nome do item no Catálogo Federal."
+    return arrumar_plano(melhores, set(), itens, secretaria, ano)
 
 
 def quantos(quantidade: Any, unidade: str | None) -> str:
@@ -165,7 +191,7 @@ def quantos(quantidade: Any, unidade: str | None) -> str:
 
 
 def _itens_ditos(itens: list[dict[str, Any]]) -> str:
-    ditos = [f"{i['texto']} ({quantos(i['quantidade'], i.get('unidade'))})" for i in itens[:4]]
+    ditos = [f"{i['texto']} ({quantos(i['quantidade'], i.get('unidade'))})" for i in itens[:4]] or ["o que o pedido vai dizer"]
     return ", ".join(ditos[:-1]) + (" e " if len(ditos) > 1 else "") + ditos[-1] + (f" e mais {len(itens) - 4} itens" if len(itens) > 4 else "")
 
 
@@ -201,7 +227,7 @@ def _e_servico(itens: list[dict[str, Any]]) -> dict[str, bool]:
 def sugerir_dotacao(pedido: str, antigas: list[dict[str, Any]], orcamento: list[dict[str, Any]], quantas: int = QUANTAS_OPCOES,
                     tipo: str | None = None) -> tuple[list[dict[str, Any]], str]:
     """As dotações, da mais provável à menos: a das compras antigas parecidas da secretaria e, depois delas, as da lei do orçamento cuja ação fala do mesmo assunto.
-    A natureza da despesa separa material de serviço: quando o pedido inteiro é de um `tipo`, a dotação do outro vai para o fim da lista."""
+    A natureza da despesa separa material de serviço: quando o pedido inteiro é de um `tipo`, a dotação do outro fica de fora, e só entra quando não há nenhuma do tipo do pedido."""
     da_lei = {(d["unidade"][:3], d["acao"], d["natureza"][:6]): d for d in reversed(orcamento)}
     notas: dict[tuple[str, str, str], float] = defaultdict(float)
     de_onde: dict[tuple[str, str, str], str] = {}
@@ -218,7 +244,7 @@ def sugerir_dotacao(pedido: str, antigas: list[dict[str, Any]], orcamento: list[
             notas[(d["unidade"][:3], d["acao"], d["natureza"][:6])] += 0.03 * igual + 1e-15 * d["valor"]
     do_outro = lambda c: tipo is not None and (c[2][4:6] in DE_MATERIAL) != (tipo == "material")
     saida = []
-    for chave in sorted(notas, key=lambda c: (do_outro(c), -notas[c] * (1 if c in da_lei or not da_lei else 0.5)))[:quantas]:
+    for chave in sorted([c for c in notas if not do_outro(c)] or notas, key=lambda c: -notas[c] * (1 if c in da_lei or not da_lei else 0.5))[:quantas]:
         d = da_lei.get(chave)
         saida.append({"codigo": orcamento_da_prefeitura.codigo(d) if d else escrito[chave], "acao": chave[1], "nome_da_acao": orcamento_da_prefeitura.nome_em_portugues(d["nome_da_acao"]) if d else "",
                       "natureza": orcamento_da_prefeitura.NATUREZAS.get(chave[2], chave[2]), "fonte": d["fonte"] if d else "", "unidade": d["nome_da_unidade"] if d else "",
@@ -238,8 +264,10 @@ pedido se encaixa.
 Escolha o assunto que compra a mesma coisa que o pedido, mesmo escrito com outras palavras, pelo que a coisa é e não pelo lugar onde será usada.
 O pedido diz em quais assuntos a secretaria que pede já tem linha. O certo costuma ser um deles, mas muitas compras usam a linha de outra secretaria.
 Quando a prefeitura já pôs num assunto uma compra igual à do pedido, siga o que ela fez, mesmo que outro nome pareça melhor.
-Responda só com uma linha, com os números de 3 assuntos diferentes, do mais provável ao menos provável, assim: ASSUNTOS: 12, 140, 7
-Se nenhum assunto do plano serve, responda: ASSUNTOS: nenhum
+Responda só com duas linhas. Na primeira, os números de 3 assuntos diferentes, do mais provável ao menos provável. Na segunda, quais desses 3 compram mesmo a coisa pedida, ou nenhum: o assunto só \
+parecido não serve, porque trator não é caminhão, e a pistola de pintura não é a tinta. Assim:
+ASSUNTOS: 12, 140, 7
+SERVEM: 12
 
 OS ASSUNTOS DO PLANO
 """
@@ -265,7 +293,7 @@ def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]],
     for igual, k in sorted(((s, k) for k, s in enumerate(semelhancas(texto, [x["objeto"] or "" for x in citadas]))), reverse=True):
         if igual >= EXEMPLO_PARECIDO and len(exemplos) < EXEMPLOS_DO_PLANO and (assunto := de_nome.get(_nome_igual(citadas[k]["classe"]))):
             exemplos.append((" ".join((citadas[k]["objeto"] or "").split())[:LETRAS_DO_EXEMPLO], assunto))
-    tipo = Counter(i["tipo"] for i in itens).most_common(1)[0][0]
+    tipo = Counter(i["tipo"] for i in itens).most_common(1)[0][0] if itens else "material"
     curto = lambda a: (re.sub(r"^SERVIÇOS DE ", "", " ".join(a.split())) if tipo == "servico" else " ".join(a.split()))[:LETRAS_DO_ASSUNTO].capitalize()
     bloco = lambda quais: "\n".join(f"{numero[a]} {curto(a)}" for a in quais)
     do_tipo = [a for a in assuntos if tipos.get(a, tipo) == tipo]
@@ -333,6 +361,12 @@ def linhas_do_modelo(resposta: str, linhas: list[dict[str, Any]], slug: str) -> 
             do_assunto = [l for l in linhas if l["classe"] == assuntos[n - 1]]
             saida.append(max([l for l in do_assunto if l["secretaria_slug"] == slug] or do_assunto, key=lambda l: l["valor"] or 0))
     return saida or ([] if re.search(r"ASSUNTOS\s*:\s*nenhum", resposta or "", re.IGNORECASE) else None)
+
+
+def assuntos_que_servem(resposta: str, linhas: list[dict[str, Any]]) -> set[str]:
+    """Os assuntos que o modelo disse que compram a coisa pedida, entre os que ele escolheu. Sem a segunda linha da resposta, nenhum."""
+    assuntos, escolhidos = assuntos_do_plano(linhas), numeros_da_resposta(resposta, "ASSUNTOS")
+    return {assuntos[n - 1] for n in numeros_da_resposta(resposta, "SERVEM") if n in escolhidos and 1 <= n <= len(assuntos)}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -423,12 +457,13 @@ def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """O complemento do pedido. Na primeira vez calcula e grava as sugestões, sem esperar o modelo, e "perguntas" traz o que a tela ainda tem de perguntar a ele."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
+    ano = ano_da_compra(hoje)
     ditos, texto = {g["assunto"] for g in p["gravadas"]}, texto_do_pedido(p["itens"])
     perguntas: dict[str, dict[str, str]] = {}
     if not {"motivo", "entrega", "plano", "dotacao"} <= ditos or any(not g["pelo_modelo"] and not g["confirmado"] for g in p["gravadas"] if g["assunto"] in ("motivo", "plano", "dotacao")):
         antigas, todas = compras_antigas(con, p["prefeitura"], p["secretaria"])
-        antigas, plano = com_peso(texto, antigas, hoje), linhas_do_plano(con, hoje.year)
-        ano_da_lei = _do_ano(con, "dotacao_do_orcamento", hoje.year)
+        antigas, plano = com_peso(texto, antigas, hoje), linhas_do_plano(con, ano)
+        ano_da_lei = _do_ano(con, "dotacao_do_orcamento", ano)
         lei = [dict(l) for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE ano = %s ORDER BY ordem", (ano_da_lei,)).fetchall()
                if orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == p["secretaria"]]
         dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, 14, tipo_do_pedido(p["itens"]))
@@ -441,16 +476,16 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
                 for i in p["itens"]:
                     if dela := sugerir_variacao(i):
                         _gravar(a, usuario_id, processo_id, "variacao", i["id"], *dela)
-                do_plano = sugerir_plano(p["itens"], plano, p["secretaria"])
+                do_plano = sugerir_plano(p["itens"], plano, p["secretaria"], ano)
                 _gravar(a, usuario_id, processo_id, "plano", None, *do_plano)
                 _gravar(a, usuario_id, processo_id, "motivo", None, *sugerir_motivo(p["itens"], do_plano[0], hoje))
-                aviso = f" A lei de {hoje.year} ainda não está no sistema, e o código é o de {ano_da_lei}." if ano_da_lei and ano_da_lei != hoje.year else ""
+                aviso = f" A lei de {ano} ainda não está no sistema, e o código é o de {ano_da_lei}." if ano_da_lei and ano_da_lei != ano else ""
                 _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
                         (de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Escreva o código.") + aviso)
                 p["gravadas"] = _gravadas(a, processo_id)
     abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
-    return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: g["opcoes"][:QUANTAS_OPCOES - 1] for g in p["gravadas"]},
-            "perguntas": {k: t for k, t in perguntas.items() if k in abertas}}
+    return {"itens": p["itens"], "secretaria": p["nome"], "outros_pedidos": p["outros_pedidos"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: g["opcoes"][:QUANTAS_OPCOES - (0 if g["valor"].get("fora_do_plano") else 1)] for g in p["gravadas"]},
+            "perguntas": {k: t for k, t in perguntas.items() if k in abertas and p["itens"]}}
 
 
 def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
@@ -459,11 +494,11 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
     abertas = {g["assunto"]: g for g in p["gravadas"] if not g["confirmado"] and not g["pelo_modelo"]}
     novas: list[tuple[str, dict[str, Any], list[Any], str]] = []
     if "plano" in abertas and "plano" in respostas:
-        linhas = linhas_do_modelo(respostas["plano"], linhas_do_plano(con, hoje.year), p["secretaria"])
-        if linhas:
-            novas.append(("plano", _linha(linhas[0]), [_linha(l) for l in linhas[1:]], f"O sistema comparou o pedido com os assuntos do plano de {linhas[0]['ano']}, e esta é a linha mais próxima."))
-        elif linhas == []:
-            novas.append(("plano", {"fora_do_plano": True}, [], "O sistema comparou o pedido com os assuntos do plano, e nenhum serve."))
+        plano, ano = linhas_do_plano(con, ano_da_compra(hoje)), ano_da_compra(hoje)
+        if (linhas := linhas_do_modelo(respostas["plano"], plano, p["secretaria"])) is not None:
+            classes = _classes_do_pedido(p["itens"])
+            exatas = sorted((l for l in plano if l["secretaria_slug"] == p["secretaria"] and _nome_igual(l["classe"]) in classes and l not in linhas), key=lambda l: -(l["valor"] or 0))[:1]
+            novas.append(("plano", *arrumar_plano(linhas + exatas, assuntos_que_servem(respostas["plano"], plano), p["itens"], p["secretaria"], ano)))
     if "motivo" in abertas:
         texto, linha = motivo_do_modelo(respostas.get("motivo", ""), p["itens"]), novas[0][1] if novas else next((g["valor"] for g in p["gravadas"] if g["assunto"] == "plano"), {})
         dia, de_onde = data_da_compra(linha, hoje)
@@ -553,7 +588,7 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
     if plano.get("fora_do_plano"):
         novos.append(("plano", None, {"fora_do_plano": True}))
     else:
-        linha = next((l for l in linhas_do_plano(con, hoje.year) if str(l["numero"]) == str(plano.get("numero") or "").strip()), None)
+        linha = next((l for l in linhas_do_plano(con, ano_da_compra(hoje)) if str(l["numero"]) == str(plano.get("numero") or "").strip()), None)
         if linha is None:
             raise ComplementoInvalido("esta linha não está no plano anual. Confira o número")
         novos.append(("plano", None, _linha(linha)))
@@ -619,13 +654,18 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
         partes = [f"{_numero_br(x['quantidade'])} de {valor['nome']} {x['nome']}" for x in valor["partes"]]
         return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else (
             "" if confirmado else f"{(item or {}).get('texto', 'O item')}: a quantidade por {valor['nome']} ainda não foi escrita.")
+    if assunto == "plano" and valor.get("fora_do_plano"):
+        return FORA_DO_PLANO if confirmado else SEM_LINHA_SUGERIDA
     if assunto == "plano":
-        return FORA_DO_PLANO if valor.get("fora_do_plano") else (f"A compra está na linha {valor['numero']} do plano anual de contratações de {valor['ano']}, "
-                                                                 f"{(valor['classe'] or '').capitalize()}, da {valor['secretaria'] or 'prefeitura'}.")
+        linha = f"{valor['numero']} do plano anual de contratações de {valor['ano']}, {(valor['classe'] or '').capitalize()}, da {valor['secretaria'] or 'prefeitura'}"
+        return f"A compra está na linha {linha}." if confirmado else f"A linha sugerida pelo sistema para esta compra é a {linha}. A secretaria ainda não confirmou."
     if valor.get("registro_de_precos"):
         return NO_REGISTRO_DE_PRECOS
     nomes = [n for n in (valor.get("nome_da_acao"), valor.get("natureza")) if n]
-    return f"A despesa sai da dotação {valor['codigo'] or '[FALTA: a dotação orçamentária]'}{' (' + ', '.join(nomes) + ')' if nomes else ''}, que a CCOAF confirma."
+    if not valor["codigo"]:
+        return "A despesa ainda não tem dotação: [FALTA: a dotação orçamentária]."
+    dita = valor["codigo"] + (f" ({', '.join(nomes)})" if nomes else "")
+    return f"A dotação indicada para a despesa é a {dita}, a confirmar pela CCOAF antes da reserva." if confirmado else f"A dotação sugerida pelo sistema para a despesa é a {dita}. A secretaria ainda não confirmou."
 
 
 def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> dict[str, Any]:
