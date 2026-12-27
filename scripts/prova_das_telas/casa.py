@@ -16,12 +16,13 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, pesquisa_de_precos, redator_de_exemplo
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, redator_de_exemplo
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_documento as documento
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from contato.preparo_dos_precos import frase_sem_comparacao
 from tests import migracoes_reservadas
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
@@ -76,6 +77,8 @@ def _levar(fonte: tela.Fonte, quem: int, compra: int, parada: str) -> int:
     for etapa, tipo in (("estudo-tecnico", "estudo_tecnico"), ("pesquisa-de-precos", ""), ("termo-de-referencia", "termo_de_referencia")):
         if tipo:
             escreve(tipo)
+        else:
+            fonte.precos(quem, compra)      # abrir a página dos preços é o que pesquisa cada item
         anda(etapa, "enviou", "secretaria")
         anda(etapa, "aprovou", "compras")
     if parada == "requisicao":
@@ -116,13 +119,35 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     for n in range(40):
         chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
                                         inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    from tests.test_pesquisa_de_precos import carregar, preco
+    carregar(con, *(preco(1000 + 10 * n + k, round(valor * vezes, 2), descricao=CATALOGO[n]) for n, valor in enumerate((23.9, 1480.0, 5.35, 689.0)) for k, vezes in enumerate((0.95, 1.0, 1.04, 1.1))))
     fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
     for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 3):
         achado = fonte.encaixar([texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
     paradas = {p: _levar(fonte, central, numero, p.removeprefix("compra_")) for p, numero in zip(PARADAS, (numeros[3], numeros[5], numeros[7], numeros[9], numeros[11], numeros[10]), strict=True)}
-    return {**paradas, "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    return {**paradas, "nos_precos": _na_etapa_dos_precos(con, fonte), "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+
+
+def _na_etapa_dos_precos(con: db.Conexao, fonte: tela.Fonte) -> int:
+    """A compra dos 16 itens do material esportivo com os preços inventados, mais um serviço feito para um contrato só, que vai ao pedido às empresas."""
+    from tests import test_compra_em_andamento as caminho
+    from tests.test_pesquisa_de_precos import carregar
+    from tests.test_precos_no_navegador import ITENS, precos_de_exemplo
+    carregar(con, *precos_de_exemplo())
+    quem = {n: con.execute("SELECT id FROM usuario WHERE email = %s", (f"{n}@prova.invalid",)).fetchone()["id"] for n in ("saude", "central")}
+    servico = "Manutenção preventiva dos elevadores do hospital, com as peças"
+    itens = [{"tipo": None, "codigo": None, "quantidade": str(q), "texto": t, "unidade": "unidade"} for t, q in (*((nome, n) for nome, n, _ in ITENS), (servico, 12))]
+    compra = fonte.abrir_pedido(quem["saude"], "saude", itens, "provaprecos")["id"]
+    guardado, caminho.certo = caminho.certo, lambda op, **campos: fonte._chamar(op, campos)
+    try:
+        caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    finally:
+        caminho.certo = guardado
+    do_servico = next(i["item_id"] for i in fonte.precos(quem["saude"], compra)["itens"] if i["texto"] == servico)
+    fonte._chamar("precos.guardar", {"usuario_id": quem["saude"], "processo_id": compra, "item_id": do_servico, "sem_comparacao": frase_sem_comparacao("O número de elevadores e de peças")})
+    return compra
 
 
 class Casa:
@@ -133,12 +158,11 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
-        # o texto de exemplo sai na mesma hora do clique, e cada item tem um preço inventado
+        # o texto de exemplo sai na mesma hora do clique. A pesquisa de preços é a de verdade, numa base com preços inventados
         os.environ[documento.VARIAVEL_DO_EXEMPLO] = "1"
         redator_de_exemplo.escrever_sem_esperar = lambda evento: redator_de_exemplo.escrever(evento, self.fonte.chamar)
-        pesquisa_de_precos.resumo, pesquisa_de_precos.o_que_impede = redator_de_exemplo.precos_de_exemplo, lambda *_a: None
+        migracoes_reservadas.completar_nos_testes()      # o número guardado para um pacote que ainda não chegou vira uma migração vazia, como nos testes
         self._administra(f"CREATE DATABASE {self.banco}_molde")
-        migracoes_reservadas.completar_nos_testes()           # o ramo que tem uma migração na frente das de outros pacotes também abre
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)
         molde.close()

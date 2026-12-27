@@ -14,6 +14,7 @@ from urllib.parse import quote
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.tela_dos_precos import ARQUIVO_MAXIMO
 from contato.tela_visual import _e, icone
 
 # as três, na ordem: o título, quem é, e as respostas: (valor, como se fala, o que o botão diz, o que precisa vir junto, o rótulo da caixa de texto)
@@ -56,7 +57,7 @@ def link_do_arquivo(base: str, compra: dict, a: dict) -> str:
 
 def _campo_do_arquivo(id_: str, rotulo: str) -> str:
     """A escolha do arquivo. O campo do navegador fala a língua do computador, e por isso quem aparece é o botão. O compra.js mostra o nome e deixa tirar."""
-    return (f'<div class="campo-do-arquivo" data-arquivo data-grande="O arquivo passa de 4 MB. Escolha um menor." data-outro-tipo="Escolha um PDF ou uma foto em PNG ou JPG."><span class="rotulo" id="{id_}-rotulo">'
+    return (f'<div class="campo-do-arquivo" data-arquivo data-limite="{ARQUIVO_MAXIMO}" data-grande="O arquivo tem {{tamanho}}, e o limite é de {ARQUIVO_MAXIMO // 1_000_000} MB. Escolha um menor." data-outro-tipo="Escolha um PDF ou uma foto em PNG ou JPG."><span class="rotulo" id="{id_}-rotulo">'
             f'{_e(rotulo)}</span><input class="sr-only" id="{id_}" name="arquivo" type="file" accept="{TIPOS_DO_ARQUIVO}" aria-labelledby="{id_}-rotulo"><div class="acoes-linha">'
             f'<label class="br-button secondary" for="{id_}">Escolher o arquivo</label><span data-nome role="status">Nenhum arquivo escolhido.</span>'
             '<button class="br-button small" type="button" data-tira-arquivo hidden>Tirar o arquivo</button></div></div>')

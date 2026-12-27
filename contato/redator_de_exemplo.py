@@ -6,11 +6,15 @@ Ele nunca roda na nuvem, e todo texto dele diz que é de exemplo.
 """
 from __future__ import annotations
 
+import datetime as dt
+import json
 import os
 import threading
 import time
 from collections.abc import Callable
 from typing import Any
+
+from contato import db
 
 NOME = "Redator de exemplo"
 ATENCAO = "Texto de exemplo, escrito só para testar as telas."
@@ -66,8 +70,13 @@ def escrever_sem_esperar(evento: dict[str, Any]) -> None:
     threading.Thread(target=escrever, args=(evento, LIGACAO["chamar"], LIGACAO["pausa_s"]), daemon=True).start()
 
 
-def precos_de_exemplo(v: Any, processo_id: int) -> dict[str, Any]:
-    """No lugar de pesquisa_de_precos.resumo, no site de teste: um preço inventado por item."""
-    itens = [{"item_id": l["id"], "unitario": "10.50", "total": str(round(float(l["quantidade"]) * 10.5, 2)), "precos": 3} for l in v.execute(
-        "SELECT id, quantidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
-    return {"total": str(round(sum(float(i["total"]) for i in itens), 2)), "itens": itens}
+def precos_de_exemplo(a: Any, usuario_id: int, processo_id: int, itens: Any, hoje: dt.date) -> int:
+    """No lugar de pesquisa_de_precos.pesquisar, no site de teste, que não tem a base dos preços: três preços inventados por item. A conta e a trava do envio são as de verdade."""
+    from contato import pesquisa_de_precos
+    for i in itens:
+        precos = [{"id": n, "preco": preco, "vale": preco, "usa": True, "motivo": "", "antigo": False, "conta": None, "dia": (hoje - dt.timedelta(days=30 * n)).isoformat(),
+                   "unidade": i["unidade"] or "unidade", "quantidade": 100.0, "compra": f"contrato {n}/2026", "descricao": i["texto"], "fonte": "Exemplo", "semelhanca": 1.0,
+                   "orgao": f"Prefeitura de exemplo {n}", "cidade": "Betim", "uf": "MG", "empresa": f"Empresa de exemplo {n}", "cnpj": f"{n:014d}"} for n, preco in ((1, 10.0), (2, 10.5), (3, 11.0))]
+        a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s, %s)",
+                  (processo_id, i["id"], pesquisa_de_precos._como_esta(i), json.dumps(precos, ensure_ascii=False), db.agora_iso(), usuario_id))
+    return len(itens)

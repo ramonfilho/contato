@@ -231,6 +231,48 @@ class Fonte:
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada.
+        Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})})
+
+    def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
+        """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
+        return self._chamar("consultadas.um_item", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id})
+
+    def precos_a_preparar(self, usuario_id: int, compra_id: int) -> int:
+        """Quantos itens da compra a conferência dos preços ainda não viu. Sem a chave do modelo no ambiente ela não existe, e a página pesquisa sozinha."""
+        if not _parametro_do_juiz():
+            return 0
+        return len((self._chamar("precos.a_preparar", {"usuario_id": usuario_id, "processo_id": compra_id}) or {}).get("itens", []))
+
+    def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
+        """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        parametro = _parametro_do_juiz()
+        try:
+            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            feito = {}
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0)}
+
+    def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
+        """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
+        return self._chamar("precos.anexo", {"usuario_id": usuario_id, "processo_id": compra_id, "acao_id": cotacao_id})
+
+    def anotar_consulta(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Anota a empresa que recebeu o pedido de preço, ou desfaz a anotação (contato/empresas_consultadas.py)."""
+        return self._chamar("consultadas.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, **mais})
+
+    def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
+        return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, "devolve": False, **mais})
+
+    def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
+        """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
+        return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
+
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
@@ -339,6 +381,12 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
 
 
 _FONTES: dict[str, Fonte] = {}
+
+
+def _parametro_do_juiz() -> str:
+    """O nome do parâmetro com a chave do modelo pequeno, o mesmo das compras parecidas. Vazio quer dizer que este ambiente não tem modelo."""
+    from contato import juiz_da_base_de_leitura as juiz
+    return os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
 
 
 def _fonte_do_container(funcao: str) -> Fonte:

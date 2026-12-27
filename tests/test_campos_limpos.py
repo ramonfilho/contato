@@ -167,7 +167,7 @@ def _nas_ultimas_etapas(con, monkeypatch, quem):
     espec = importlib.util.spec_from_file_location("casa_da_prova", Path(tela.__file__).resolve().parents[1] / "scripts" / "prova_das_telas" / "casa.py")
     casa = importlib.util.module_from_spec(espec)
     espec.loader.exec_module(casa)
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
+    monkeypatch.setattr(pesquisa_de_precos, "pesquisar", redator_de_exemplo.precos_de_exemplo)
     capa, *resto = redator_de_exemplo.PARTES["edital"]                                 # um dado além dos números, para a página dos números pedir também o que não tem nome certo
     monkeypatch.setitem(redator_de_exemplo.PARTES, "edital", [(capa[0], capa[1] + "\nLOCAL: [FALTA: o local da sessão]"), *resto])
     fonte = tela.Fonte.__new__(tela.Fonte)

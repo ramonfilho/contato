@@ -29,7 +29,7 @@ class Site:
         monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
         monkeypatch.setitem(redator_de_exemplo.LIGACAO, "chamar", self.chamar)
         monkeypatch.setitem(redator_de_exemplo.LIGACAO, "pausa_s", pausa_s)
-        monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
+        monkeypatch.setattr(pesquisa_de_precos, "pesquisar", redator_de_exemplo.precos_de_exemplo)
         # a busca das compras parecidas roda no banco de teste, só pelas palavras. O modelo da nuvem, que escolhe entre elas, aqui fica com a primeira
         monkeypatch.setattr(tela, "adiantar_a_busca", lambda objeto: None)
         self.fonte = tela.Fonte(self.chamar)

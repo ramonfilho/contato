@@ -33,7 +33,7 @@ NUMEROS = {"numero_do_edital": "15/2027", "numero_do_processo": "201/2027", "num
 
 @pytest.fixture
 def com_precos(monkeypatch):
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)
+    monkeypatch.setattr(pesquisa_de_precos, "pesquisar", redator_de_exemplo.precos_de_exemplo)
 
 
 def documento(usuario, compra, tipo="requisicao"):
@@ -48,6 +48,8 @@ def ate_a_requisicao(quem, termo="A despesa corre pela dotação 1.12.1.12.361.0
                                ("termo-de-referencia", "termo_de_referencia", termo)):
         if tipo:
             escrever(quem["saude"], compra, tipo, texto)
+        else:
+            certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)      # abrir a página dos preços é o que pesquisa cada item
         assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(quem["central"], compra, etapa, "aprovou", "compras")["feito"] is True
     return compra
