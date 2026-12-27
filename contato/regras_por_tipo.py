@@ -187,6 +187,12 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
     if tipo == MAO_DE_OBRA:
         por("repactuacao", "Repactuação: o preço da mão de obra muda pelo acordo, pela convenção ou pelo dissídio coletivo, depois de um ano, a pedido da contratada e com a planilha de custos.", "art. 135 da Lei 14.133/2021")
         por("garantia_da_contratacao", "Garantia da contratação: 5% do valor anual do contrato, com cobertura das verbas trabalhistas, numa das formas do art. 96 da Lei 14.133/2021.", fontes["mao_de_obra"], "5%", "garantia da contratação")
+    # a empresa que não acha onde entregar a amostra é desclassificada: o endereço, quem avalia e quantas são saem prontos
+    e = {**(compra.get("entrega") or {}), **{k: v for k, v in (((compra.get("pedido") or {}).get("entrega")) or {}).items() if k == "endereco" and v}}
+    onde = ", ".join(str(e[k]).rstrip(".") for k in ("local", "endereco") if e.get(k))
+    por("amostra", f"A amostra, quando exigida, é de uma unidade de cada item, entregue em até {_valor(saem, 'amostra', '5 dias úteis')} depois da convocação, {'neste endereço: ' + onde if onde else 'no local da entrega'}. "
+        "Quem avalia é um servidor da área técnica da secretaria que pede, designado no processo, que registra num parecer o teste, o resultado e o motivo da recusa.",
+        str((saem.get("amostra") or {}).get("origem") or "art. 42, § 2º, da Lei 14.133/2021"), _valor(saem, "amostra", "5 dias úteis"), "prazo da amostra")
     d = DECRETO_DAS_MULTAS
     por("multa_atraso", "Multa por atraso: 0,5% por dia sobre o valor da parcela em atraso, até 30% do valor do contrato.", f"{d}, art. 8º", "0,5%", "multa por atraso", True)
     por("multa_fora_da_especificacao", "Multa por entregar ou executar fora da especificação: 5% sobre o valor da parcela inadimplida.", f"{d}, art. 11", "5%", "multa pela especificação", True)
@@ -221,6 +227,17 @@ def frase_da_garantia(garantia: Mapping[str, Any]) -> str:
 
 # --- a dotação e a linha do plano ---------------------------------------------------------------------------------------------------------------------
 
+_ENSINO = {"361": r"fundamental", "365": r"infantil|creche|pre.?escola", "366": r"jovens e adultos|\beja\b", "367": r"educacao especial|atendimento especializado"}
+
+
+def _outra_finalidade(codigo: str, compra: Mapping[str, Any]) -> bool:
+    """A verba de uma etapa do ensino não paga a compra de outra: 361 é o fundamental, 365 o infantil, 366 o de jovens e adultos e 367 a educação especial (Portaria 42/1999)."""
+    texto = _texto(compra) + " " + simples(str((compra.get("entrega") or {}).get("local") or ""))
+    da_verba = next((s for s in _ENSINO if re.search(rf"\b12\.?{s}\b", codigo)), "")
+    ditas = {s for s, padrao in _ENSINO.items() if re.search(padrao, texto)}
+    return bool(da_verba and ditas and da_verba not in ditas)
+
+
 def _elemento(codigo: str) -> str:
     """Os dois números do elemento de despesa: 30 é material de consumo, 52 é equipamento, 39 é serviço de empresa."""
     m = re.search(r"[34]\.?[1-6]\.?9\d\.?(\d\d)", codigo)
@@ -240,7 +257,7 @@ def dotacao(compra: Mapping[str, Any], natureza: str) -> tuple[str, dict[str, st
     acao = f" ({d['nome_da_acao']})" if d.get("nome_da_acao") else ""
     if d.get("confirmado"):
         return f"A despesa corre pela dotação {codigo}{acao}.", None
-    if elemento and elemento not in serve:
+    if (elemento and elemento not in serve) or _outra_finalidade(codigo, compra):
         return "", None
     return (f"A dotação indicada para a despesa é a {codigo}{acao}. Ela depende da análise da Câmara de Coordenação Orçamentária e Administração Financeira (CCOAF) e da reserva do valor, "
             "que vêm depois das assinaturas (Decreto Municipal nº 361/2021, art. 2º)."), {"trecho": codigo, "porque": f"Ninguém confirmou esta dotação. De onde veio: {d.get('origem') or ('sugestão do sistema' if d else 'o pedido')}"}

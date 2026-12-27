@@ -90,6 +90,16 @@ def test_a_corrida_dura_um_dia_e_nao_doze_meses():
     assert "contínuo" in ficha(compra(rt.SERVICO))["regras"]["prorrogacao"]["texto"]
 
 
+def test_a_amostra_diz_onde_quem_e_quantas_e_a_verba_e_da_mesma_etapa_do_ensino():
+    c = compra(rt.MATERIAL, pedido={"entrega": {"endereco": "Rua das Flores, 10"}})
+    a = ficha(c)["regras"]["amostra"]["texto"]
+    assert "uma unidade de cada item" in a and "Sede, Rua das Flores, 10" in a and "servidor da área técnica" in a and "parecer" in a
+    eja = compra(rt.SERVICO, entrega={"local": "escolas municipais de ensino fundamental"}, pedido={"dotacao": {"codigo": "1123.12.366.0011.2086.33903900", "origem": "a lei do orçamento"}})
+    assert rt.dotacao(eja, "servico") == ("", None)
+    eja["pedido"]["dotacao"]["codigo"] = "1123.12.361.0011.2086.33903900"
+    assert "361" in rt.dotacao(eja, "servico")[0]
+
+
 def test_o_que_ninguem_confirmou_nunca_sai_como_certo():
     c = compra(rt.MATERIAL, dotacao="06.122.0011.2045.3.3.90.30.00, fonte 1500", linha_do_plano="linha 214 do plano de 2027, alimentos para animais")
     for frase, aviso in (rt.dotacao(c, "material"), rt.plano(c)):
