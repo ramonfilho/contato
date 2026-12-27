@@ -28,11 +28,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import exigencias_da_compra, modelo, modelo_de_documento
+from contato import exigencias_da_compra, modelo, modelo_de_documento, redator_fim
 from contato import redator_conferencia as conferencia
 from contato import redator_corte as corte
 from contato import redator_ficha as ficha_da_compra
-from contato import redator_fim
 from contato import redator_leitura as leitura
 from contato import redator_posicoes as posicoes
 from contato import redator_trechos as trechos
@@ -628,7 +627,7 @@ class Redacao:
         if parte.chave not in ASSINATURAS:
             return False
         if parte.chave != "responsavel_pela_elaboracao":
-            parte.texto = f"O nome, o cargo e a matrícula de quem assina por {ASSINATURAS[parte.chave].removeprefix('quem ')} entram aqui no dia da assinatura."
+            parte.texto = redator_fim.trocar(16, f"O nome, o cargo e a matrícula de quem assina por {ASSINATURAS[parte.chave].removeprefix('quem ')} entram aqui no dia da assinatura.")
         else:
             r = self.compra.get("responsavel") or {}
             tem = [f"{nome}: {r[c]}" for nome, c in (("Nome", "nome"), ("Cargo", "cargo"), ("Matrícula", "matricula")) if r.get(c)]
@@ -636,7 +635,7 @@ class Redacao:
             quem = [*tem, *([f"Quem elaborou: [FALTA: {', '.join(falta[:-1])}{' e ' if falta[1:] else ''}{falta[-1]} de quem elaborou]"] if falta else [])]
             if self.tipo == "estudo_tecnico":
                 equipe = [f"{e.get('area') or 'Integrante'}: {', '.join(str(e[c]) for c in ('nome', 'cargo', 'matricula') if e.get(c))}" for e in self.compra.get("equipe") or []]
-                quem = [EQUIPE, *quem, *(equipe or ["Integrantes da área técnica e da área de contratação: [FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]"])]
+                quem = [EQUIPE if equipe else redator_fim.trocar(17, EQUIPE), *quem, *(equipe or ["Integrantes da área técnica e da área de contratação: [FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]"])]
             parte.texto = "\n\n".join(quem)
         self._estado([parte], "pronta")
         return True

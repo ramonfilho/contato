@@ -10,6 +10,7 @@ Saída: o que entra no resumo da redação (vicios, leitura_final e alertas). Se
 Como se prova: tests/test_redator_fim.py. A medida nos 24 documentos está em docs/mudancas/redator-conferencia-2026-12-27.md."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import Sequence
@@ -236,6 +237,7 @@ def dos_alertas(alertas: Sequence[str], partes: Sequence[Any]) -> list[dict[str,
 def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
     """Confere o documento inteiro, conserta e dá destino a tudo. Devolve o que entra no resumo. `fora_do_ar` é o erro do modelo que não atende."""
     comeco, partes = time.monotonic(), [p for p in r.partes if p.estado == "pronta"]
+    guardadas = {p.ordem: json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False) for p in partes}
     antes = _vicios(r, partes)
     trocadas = de_graca(partes, antes)
     achados, final = _vicios(r, partes), {"rodou": True, "porque": "", "primeira": [], "segunda": []}
@@ -259,6 +261,7 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
             por_ordem[f.ordem].avisos.append({"trecho": f.texto[:300], "porque": f"Confira: {problema}."})
     alertas = dos_alertas(r.alertas, partes)
     for p in partes:
-        r.gravar(p, p.exigencias)
+        if json.dumps([p.texto, p.quadros, p.avisos], ensure_ascii=False) != guardadas[p.ordem]:       # a parte que a conferência não tocou não é gravada de novo
+            r.gravar(p, p.exigencias)
     return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas, "tiradas_sem_fonte": tiradas,
             "leitura_final": {**final, "segundos": round(time.monotonic() - comeco, 1)}, "alertas": alertas}

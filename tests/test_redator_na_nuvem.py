@@ -284,7 +284,7 @@ def test_o_credito_acaba_no_meio_e_o_documento_continua_da_parte_em_que_parou_co
     assert [d["documento_id"] for d in parados] == [caso.evento["documento_id"]] and set(parados[0]) == {"usuario_id", "processo_id", "documento_id", "tipo"}
     mentira.chave = "a-chave-da-outra-conta"
     assert caso.rodar(evento={"op": "redator.escrever", **parados[0]})["situacao"] == "pronto"
-    assert {o for o, i in antes.items() if caso.prontas()[o] != i} <= {1} and certo("documento.parados") == []        # só a parte 1 é gravada de novo: ela ganha o pé da lei no fim
+    assert {o for o, i in antes.items() if caso.prontas()[o] != i} <= {1, 7, 18} and certo("documento.parados") == []        # a parte 1 ganha o pé da lei no fim, e a 7 e a 18 ganham o aviso da última conferência
 
 
 def test_a_chave_nova_que_entra_no_meio_da_rodada_vale_na_hora(caso):

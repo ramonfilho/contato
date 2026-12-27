@@ -201,10 +201,11 @@ def textos(casa, compra, tipo):
 
 
 def _nada_escrito_duas_vezes(casa, compra, tipo, antes, partida):
-    """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. Só a parte 1 é gravada de novo: ela ganha o pé da lei no fim."""
+    """O que estava pronto quando a escrita parou não foi pedido ao modelo outra vez e continua como estava. A parte 1 ganha o pé da lei no fim, e a 7 e a 18 ganham
+    o aviso da última conferência (contato/redator_fim.py)."""
     pedidas = {int(n) for p in casa.mentira.pedidos[partida:] if p.startswith("Escreva só as partes abaixo") for n in re.findall(r"(?m)^PARTE (\d+): ", p)}
     agora = _prontas(casa, compra, tipo)
-    return bool(antes) and bool(pedidas) and pedidas.isdisjoint(antes) and {ordem for ordem, gravada in antes.items() if agora[ordem] != gravada} <= {1}
+    return bool(antes) and bool(pedidas) and pedidas.isdisjoint(antes) and {ordem for ordem, gravada in antes.items() if agora[ordem] != gravada} <= {1, 7, 18}
 
 
 def test_do_pedido_aos_quatro_documentos_numa_compra_so(casa, capsys):
