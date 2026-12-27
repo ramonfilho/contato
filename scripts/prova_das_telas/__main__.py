@@ -53,6 +53,7 @@ OLHA = r"""(raiz) => {
   els.forEach(e => { const r = corta(e, e.getBoundingClientRect()), c = getComputedStyle(e);
     if ((r.right > w + 1 || r.left < -1) && r.right - r.left > 2 && !e.closest('.lateral')) ruim.push('sai da janela: ' + nome(e));
     if (e.matches('button, .br-button, .br-tag, label, h1, h2, th, summary') && /hidden|clip/.test(c.overflowX) && e.scrollWidth > e.clientWidth + 1) ruim.push('texto cortado de lado: ' + nome(e));
+    if (e.matches('input:not([type=search])') && e.value && e.scrollWidth > e.clientWidth + 1 && !(e.closest('.br-input') || e.parentElement).querySelector('.nome-inteiro:not(:empty)')) ruim.push('texto cortado no campo: ' + nome(e));
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });

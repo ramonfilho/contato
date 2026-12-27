@@ -469,7 +469,7 @@ class _Pagina:
 
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         """A frase escondida diz a que pedido a lista responde. O tela.js a mostra quando uma busca nova não volta e esta lista continua na tela."""
-        antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(self._limpo(sem_cpf(self.texto))))}</p>' if lista["compras"] else ""
+        antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(self._limpo(sem_cpf(_a_vista(self.texto)))))}</p>' if lista["compras"] else ""
         ditas = _ja_ditas(lista)
         compras = [{**c, "relacao": ditas.get(c["chave_compra"])} for c in lista["compras"]]
         return antiga + self._avisos_e_cartoes({**lista, "compras": compras}, tem_de_fora) + self.pergunta_das_relacoes(lista, ditas)
@@ -523,7 +523,7 @@ class _Pagina:
         procurar = (f'<form class="procurar" method="post" action="{_e(self.base)}{ROTA}" aria-label="Mudar o pedido">'
                     + self.escondidos("buscar").replace(f'<input type="hidden" name="forma" value="{_e(self.forma)}">', "")
                     + f'<div class="br-input"><label for="cp-texto">O que você quer comprar</label><textarea id="cp-texto" name="texto" rows="2" '
-                      f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(self.texto)}</textarea></div>{forma}'
+                      f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(_a_vista(self.texto))}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
                '<button class="br-button secondary" type="submit">Seguir sem modelo</button></form>') if com_sem_modelo else ""
@@ -592,6 +592,11 @@ def _nomes_do_campo(campo: str) -> dict[str, Any] | None:
     nomes, _, comum = campo.partition("||")
     limpos = [corta_sem_cpf(n.strip(), juiz.TAMANHO_DO_NOME) for n in nomes.split("|") if n.strip()][:juiz.QUANTOS_NOMES]
     return {"nomes": limpos, "comum": corta_sem_cpf(comum.strip(), juiz.TAMANHO_DO_NOME) or None} if limpos else None
+
+
+def _a_vista(texto: str) -> str:
+    """O pedido de vários itens, como a pessoa o lê: separado por vírgula. A busca e a pergunta ao modelo continuam com o texto que compras_para_escolher monta, e por isso a lista não muda."""
+    return re.sub(r"\s*;\s*", ", ", texto)
 
 
 def _objeto(c: dict[str, Any]) -> str:

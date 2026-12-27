@@ -208,3 +208,15 @@ def test_o_dia_vai_e_volta_como_31_12_2026_e_nenhuma_tela_usa_o_campo_do_navegad
     fontes = "".join(p.read_text(encoding="utf-8") for p in tela.PASTA_ESTATICA.parent.glob("*na_tela.py")) + "".join(
         (tela.PASTA_ESTATICA.parent / n).read_text(encoding="utf-8") for n in ("tela_visual.py", "tela_compras_parecidas.py"))
     assert not re.search(r'type="(date|datetime-local|month|week|time)"', fontes)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O pedido de vários itens em Compras parecidas.
+
+def test_os_itens_do_pedido_se_leem_com_virgula_e_a_busca_recebe_o_texto_de_sempre(fonte):
+    """No ar, em 27/12/2026, a caixa do pedido mostrava os itens separados por ponto e vírgula. Só o que se lê muda: o texto que vai à busca e ao modelo é o mesmo."""
+    _, saude = entrar(fonte, "saude@teste.invalid", CHAVE)
+    destino = _pede(fonte, saude, t_2="bola de borracha", n_2="3", a_2="bola de borracha", i_2="material:1")["headers"]["location"]
+    corpo = abrir(fonte, "/compras-parecidas", saude, "processo=" + destino.partition("=")[2])["body"]
+    assert re.search(r'<textarea id="cp-texto"[^>]*>([^<]*)</textarea>', corpo)[1] == "bola, bola de borracha"
+    assert set(re.findall(r'name="texto" value="([^"]*)"', corpo)) == {"bola; bola de borracha"}

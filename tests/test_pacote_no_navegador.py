@@ -467,6 +467,25 @@ def test_o_dia_se_escreve_em_portugues_mesmo_num_computador_em_ingles(casa, nave
     expect(p.pg.locator(".ui-aviso")).to_contain_text("Planilha gerada com")
 
 
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navegador, largura):  # noqa: F811
+    """No ar, em 27/12/2026, o nome da secretaria saía cortado no cadastro de usuário. O mais comprido tem 85 letras."""
+    p = Pessoa(casa, navegador, viewport={"width": largura, "height": 800})
+    for rota, campo in (("/usuarios", "#u-secretaria-ui"), ("/pedido", "#pd-secretaria-campo")):
+        p.abrir(rota)
+        p.pg.fill(campo, "previdencia")
+        p.pg.keyboard.press("Tab")
+        nome = p.pg.input_value(campo)
+        assert len(nome) == 85
+        inteiro = p.pg.locator(".br-input", has=p.pg.locator(campo)).locator(".nome-inteiro")
+        if largura == 390:
+            expect(inteiro).to_have_text(nome)
+            assert p.pg.evaluate(LARGO) == []
+        else:
+            expect(inteiro).to_be_hidden()
+            assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota
+
+
 def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):
     """O conferidor do pacote (botão sem nome, campo sem nome à vista, letra pequena), e a janela pela metade, que é o que o zoom de 200% faz."""
     for rota in ("/", "/pedido", "/processos", "/usuarios", "/fornecedores", "/busca?q=papel"):
