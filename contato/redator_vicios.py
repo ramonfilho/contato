@@ -91,7 +91,7 @@ def usa_o_dado(dado: str, texto: str) -> bool:
     d, s = simples(dado), simples(texto)
     if m := re.search(r"\blinha (\d+)\b", d):
         return bool(re.search(rf"\blinha\s+{m.group(1)}(?!\d)", s))
-    codigos = re.findall(r"\d{4}\.\d\d\.\d{3}[\d.]*\d|\d{4,}(?:[./-]\d+)*", d)
+    codigos = [c for c in re.findall(r"\d{4}\.\d\d\.\d{3}[\d.]*\d|\d{4,}(?:[./-]\d+)*", d) if not re.fullmatch(r"(?:19|20)\d\d", c)]          # o ano sozinho está em toda lei
     return any(re.search(rf"(?<![\d.]){re.escape(c)}(?!\d)", s) for c in codigos) if codigos else len(d) >= 12 and d.strip(" .") in s
 
 
@@ -174,13 +174,13 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
         for padrao, vale in _FIXAS:
             if re.search(padrao, s):
                 achar(19, f, "frase fixa da prefeitura com erro", f"O certo: {vale}.")
-        if dita := redator_fala.achar(f.texto) or re.findall(r"medida pela prova|pedido da secretaria(?=\s*$)", f.texto):
+        if dita := redator_fala.achar(f.texto) or re.findall(r"medida pela prova", f.texto) or (f.celulas and simples(f.celulas[-1]) == "pedido da secretaria" and ["pedido da secretaria"]):
             achar(20, f, f'"{dita[0]}" é fala do programa', redator_fala.em_portugues(f.texto) if not f.celulas else "Tire a coluna da origem do documento.")
         if len(f.celulas) > 2 and re.search(r"\b(?:risco|probabilidade|impacto|responde)", simples(f.quadro + f.parte)):
             quem, acoes = simples(f.celulas[-1]), [c for c in map(simples, f.celulas[1:-1]) if _DO_MUNICIPIO.search(c)]
             if re.search(r"^(?:a )?(?:contratada|fornecedor\w*|empresa)\s*\.?$", quem) and acoes:
                 achar(21, f, "quem confere, recusa e multa é o Município", "Troque o responsável desta linha para o Município (gestor ou fiscal).")
-        if (_MERCADO.search(s) or _PASSADO.search(s)) and not _FONTE.search(s) and not f.celulas and not re.search(r"\b(?:fossem?|se houver|quando houver)\b", s):
+        if (_MERCADO.search(s) or _PASSADO.search(s)) and not _FONTE.search(s) and not f.celulas and not re.search(r"\b(?:fossem?|se houver|quando houver|passaria\w*|teria\w*|precisaria\w*|exigiria\w*|poderia\w*)\b", s):
             achar(22, f, "afirma sobre o mercado, a necessidade ou o passado e não diz de onde", "Cite de onde saiu, com número e data, se os fatos trazem. Se não trazem, tire a afirmação e deixe só o que a compra decide.")
     # os do documento inteiro
     if not termo and not re.search(r"r\$ ?\d", corrido) and "preco a tres empresas" not in corrido:          # sem compra pública parecida, a cotação entra como anexo do estudo
@@ -205,7 +205,9 @@ def ler(partes: Sequence[Mapping[str, Any]], *, tipo: str, natureza: str = "", f
         achar(10, por_texto.get(d["trecho"]), f"{d['nome']}: diz o contrário de \"{d['contra'][:160]}\"" if d["contra"] else f"{d['nome']}: foge da ficha", d["certo"])
     def pede_atestado(textos: Sequence[str]) -> str | None:
         return next((x for x in textos if re.search(r"\b(?:apresent\w+|exig\w+|comprov\w+)\b[^.;]{0,60}\batestado", simples(x))), None)
-    if aqui and la and bool(pede_atestado(aqui)) != bool(pede_atestado(la)):       # quem não o pede pode calar, em vez de dispensar
+    def na_tabela(quem: Iterator[Frase] | Sequence[Frase]) -> bool:          # a linha do quadro de requisitos também pede
+        return any(f.celulas and "atestado" in simples(f.celulas[0]) for f in quem)
+    if aqui and la and bool(pede_atestado(aqui) or na_tabela(todas)) != bool(pede_atestado(la) or na_tabela(frases(outro))):       # quem não o pede pode calar, em vez de dispensar
         quem = por_texto.get(pede_atestado(aqui) or "") or next((f for f in todas if "habilitac" in simples(f.parte + f.texto)), None)
         achar(10, quem, "um documento pede atestado de experiência, e o outro não", posicoes["atestado"]["certo"])
     longa = re.search(r"\b(?:6\d|7\d|8\d|9\d|1\d\d) (?:\([^)]*\) )?dias\b[^.;]{0,60}\b(?:ordem de fornecimento|entrega)|\bsob (?:encomenda|medida)\b|\bentrega\b[^.;]{0,60}\b(?:6\d|7\d|8\d|9\d|1\d\d) (?:\([^)]*\) )?dias", corrido)

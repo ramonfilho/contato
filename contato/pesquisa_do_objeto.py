@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from contato import busca_fora_de_contagem as fora
-from contato import medidas_do_preco, objeto_regulado
+from contato import medidas_do_preco, objeto_regulado, regras_por_tipo
 from contato import redator_trechos as trechos
 from contato.redator_conferencia import simples
 
@@ -130,7 +130,11 @@ def linhas(pesquisa: Mapping[str, Any] | None) -> list[str]:
 def fechar(decide: Mapping[str, Any], compra: Mapping[str, Any]) -> dict[str, Any]:
     """A decisão do modelo com o que a norma pede e com as medidas que formam o preço. É a única linha que o redator chama depois de decidir."""
     d = objeto_regulado.fechar(decide, compra)
-    novas = [{"exigencia": m["nome"][:1].upper() + m["nome"][1:], "medida": m["vale"], "confere": "conferência do fiscal na execução", "origem": m["origem"]} for m in medidas_do_preco.valendo(compra.get("objeto") or {})]
+    # a medalha, o segurança e a ambulância da prova de outro município são do tamanho dela. Aqui quem diz quantos é a ficha, pelo tamanho desta prova
+    de_outra_prova = regras_por_tipo.evento(compra)
+    novas = [{"exigencia": m["nome"][:1].upper() + m["nome"][1:], "medida": m["vale"], "confere": "conferência do fiscal na execução", "origem": m["origem"]} for m in medidas_do_preco.valendo(compra.get("objeto") or {}) if m.get("resposta") or not de_outra_prova]
     da_norma = len([x for x in objeto_regulado.exigencias(compra) if x["de"] != "municipio"])
-    d["requisitos"] = [*d["requisitos"][:da_norma], *novas, *d["requisitos"][da_norma:]][:objeto_regulado.REQUISITOS + len(novas)]
+    juntos = [*d["requisitos"][:da_norma], *novas, *d["requisitos"][da_norma:]]
+    unicos = {simples(x["exigencia"]): x for x in reversed(juntos)}          # a mesma exigência uma vez só, e vale a primeira, que é a da norma
+    d["requisitos"] = [x for x in juntos if unicos[simples(x["exigencia"])] is x][:objeto_regulado.REQUISITOS + len(novas)]
     return d

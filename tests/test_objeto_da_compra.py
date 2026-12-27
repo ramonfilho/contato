@@ -121,3 +121,10 @@ def test_nao_pergunta_o_numero_que_o_pedido_ja_diz():
     d = json.loads(resposta([]))
     d["medidas"][0].update(nome="tamanho do botijão", pergunta="O botijão é de 13 kg ou de 45 kg?")
     assert medidas.ler(json.dumps(d), [], compra("recarga de gás em cilindro P-45"))["medidas"] == []
+
+
+def test_a_quantidade_de_outra_prova_nao_vem_e_a_exigencia_repetida_sai():
+    corrida = {**compra("organização de corrida de rua", "1", "evento"), "titulo": "Corrida de rua", "objeto": {"medidas": [
+        {"nome": "medalhas de participação", "sugestao": "5000 medalhas", "resposta": "", "origem": "termo de outro município", "peso": 2, "por_que": ""}]}}
+    d = pesquisa.fechar({"requisitos": [{"exigencia": "Medalhas", "medida": "1 por inscrito", "confere": "contagem", "origem": "x"}, {"exigencia": "medalhas", "medida": "2", "confere": "", "origem": "x"}]}, corrida)
+    assert "5000 medalhas" not in json.dumps(d, ensure_ascii=False) and [r["medida"] for r in d["requisitos"] if r["exigencia"].lower() == "medalhas"] == ["1 por inscrito"]
