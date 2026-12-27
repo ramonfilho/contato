@@ -4,6 +4,15 @@
   var reduz = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  // O clique que tira a pessoa de um campo ainda não acabou quando a página fica sabendo da saída. O que muda a altura da página espera o botão do mouse soltar, senão o botão
+  // que ela está apertando foge do clique. No motor do Safari, o clique que começa num lugar e acaba em outro não chega.
+  var apertado = false, depois = [];
+  var depoisDoClique = function (faz) { if (apertado) depois.push(faz); else faz(); };
+  window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
+  ['pointerup', 'pointercancel', 'keydown', 'blur'].forEach(function (gesto) { window.addEventListener(gesto, function (e) {
+    if (gesto === 'blur' && e.target !== window) return;
+    setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
+  }, true); });
 
   // Números do resumo contam até o valor (a ideia do Count Up do site). Com movimento reduzido o número já vem pronto.
   function reais(centavos) {
@@ -78,7 +87,7 @@
   // quem sai da senha pelo Tab passa pelo botão Mostrar, e a frase do erro sai quando a pessoa deixa o botão
   document.addEventListener('focusout', function (e) {
     var senha = e.target.uiDaSenha;
-    if (senha && e.relatedTarget !== senha && senha.value && !senha.validity.valid) UI.erroNo(senha, senha.validationMessage);
+    if (senha && e.relatedTarget !== senha) depoisDoClique(function () { if (senha.value && !senha.validity.valid) UI.erroNo(senha, senha.validationMessage); });
   });
   // as barras do dia entram sozinhas, e quem as escreve não fica com duas
   function ligaODia(c) { c.addEventListener('input', function (e) {
@@ -181,7 +190,7 @@
     campo.addEventListener('blur', function () {
       fechar();
       if (!digita) return;
-      recado.textContent = '';
+      depoisDoClique(function () { if (document.activeElement !== campo) recado.textContent = ''; });
       if (select.value || !campo.value) mostrar(); else cobrar();
     });
     campo.addEventListener('click', function () {
@@ -212,18 +221,38 @@
   todos('.campo-select select[data-em-lista]').forEach(emLista);
 
   // O nome comprido que não cabe no campo de uma linha, como o de uma secretaria no celular, aparece inteiro embaixo dele. Quem ouve a tela já ouve o campo.
+  // O lugar do maior nome da lista já fica guardado: se a página crescesse na saída do campo, o botão de baixo fugiria do mouse no meio do clique (27/12/2026).
   document.addEventListener('ui:pronto', function () {
+    var regua = document.createElement('canvas').getContext('2d');
     todos('.br-input :is(.ui-escolha-campo, .lista-que-abre > input), .br-input > input:disabled').forEach(function (campo) {
-      var inteiro = document.createElement('p'), ver = function () {
-        inteiro.textContent = campo.value && campo.scrollWidth > campo.clientWidth + 1 ? campo.value : '';
-      };
+      var inteiro = document.createElement('p'), caixa = campo.closest('.ui-escolha, .lista-que-abre'), largura = 0;
+      function guardarOLugar() {
+        var estilo = getComputedStyle(campo), cabe = campo.clientWidth - parseFloat(estilo.paddingLeft) - parseFloat(estilo.paddingRight), maior = '', dele = 0;
+        regua.font = estilo.font;
+        (caixa ? todos('select option', caixa.parentNode) : []).forEach(function (o) {
+          var dela = o.value ? regua.measureText(o.text).width : 0;
+          if (dela > cabe && dela > dele) { maior = o.text; dele = dela; }
+        });
+        inteiro.style.minHeight = '';
+        inteiro.textContent = maior;
+        if (maior) inteiro.style.minHeight = inteiro.offsetHeight + 'px';
+      }
+      function ver() {      // o espaço que não quebra segura o lugar, porque o parágrafo vazio some da página
+        inteiro.textContent = campo.value && campo.scrollWidth > campo.clientWidth + 1 ? campo.value : inteiro.style.minHeight ? '\u00a0' : '';
+      }
+      function medir(deNovo) {      // o campo dentro de um painel fechado só tem largura quando ele abre
+        if (!campo.clientWidth || (campo.clientWidth === largura && deNovo !== true)) return;
+        largura = campo.clientWidth;
+        guardarOLugar();
+        ver();
+      }
       inteiro.className = 'ajuda nome-inteiro';
       inteiro.setAttribute('aria-hidden', 'true');
-      (campo.closest('.ui-escolha, .lista-que-abre') || campo).after(inteiro);
+      (caixa || campo).after(inteiro);
       if (campo.form) campo.form.addEventListener('change', function () { setTimeout(ver, 0); });
-      window.addEventListener('resize', ver);
-      if (document.fonts) document.fonts.ready.then(ver);
-      ver();
+      if (window.ResizeObserver) new ResizeObserver(function () { requestAnimationFrame(medir); }).observe(campo); else window.addEventListener('resize', medir);
+      if (document.fonts) document.fonts.ready.then(function () { medir(true); });
+      medir();
     });
   });
 
@@ -248,14 +277,6 @@
       lugar.style.height = celula ? altura : '';
       lugar.style.minHeight = celula ? '' : altura;
     };
-    // O clique que tira a pessoa do campo dispara a consulta da linha. O que muda a altura da página espera o botão do mouse soltar, senão o Abrir pedido foge do clique (no celular).
-    var apertado = false, depois = [];
-    var depoisDoClique = function (faz) { if (apertado) depois.push(faz); else faz(); };
-    window.addEventListener('pointerdown', function (e) { apertado = e.button === 0; }, true);      // o botão direito abre o menu do computador, e o soltar dele pode não chegar aqui
-    ['pointerup', 'pointercancel', 'keydown', 'blur'].forEach(function (gesto) { window.addEventListener(gesto, function (e) {
-      if (gesto === 'blur' && e.target !== window) return;
-      setTimeout(function () { apertado = false; depois.splice(0).forEach(function (faz) { faz(); }); }, 30);
-    }, true); });
     // o texto comprido quebra em linhas, e o campo cresce com ele
     var crescer = function (linha) {
       var c = campo(linha, 't');
@@ -388,8 +409,9 @@
         [t, e].forEach(function (c) { c.toggleAttribute('data-ui-nao-guarda', /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(t.value)); });
       });
       t.addEventListener('change', function () {
-        var g = guardada(linha);
-        estado.textContent = linha.procura = '';
+        var g = guardada(linha), dito = estado.textContent;
+        depoisDoClique(function () { if (estado.textContent === dito) estado.textContent = ''; });      // o recado fica em cima do Abrir pedido
+        linha.procura = '';
         campo(linha, 'b').value = g[0];      // o texto novo não fica com o item da troca do texto velho
         linha.item = g[1];
         pedirItem(linha);
@@ -744,8 +766,11 @@
   // 20 s se a completa não vier. O pedido que cai é refeito a cada 2 s, e a cada meio segundo depois dos 17 s, até os 20 s. `pronto` recebe a
   // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima. A busca que
   // começou no clique e não acabou conta o tempo desde o clique (data-ja-esperou).
+  // Sem resposta nenhuma aos 20 s, a página volta para a pessoa, com o botão aceso, e o sistema segue procurando sozinho por mais 20 s, sem cobrir a tela (`calada`). A lista que
+  // chega depois entra sozinha. Se a pessoa já marcou uma compra ou abriu uma para ler, a lista dela fica, e um botão traz a nova.
   var encerrarBusca = null;
-  function pedirBusca(form, marca, pronto, nada) {
+  function pedirBusca(form, marca, pronto, nada, calada) {
+    var pedido = function () { return new URLSearchParams(new FormData(form)).toString(); }, este = pedido();
     var ja = Number(form.getAttribute('data-ja-esperou')) || 0;
     var inicio = Date.now() - ja * 1000, controle = new AbortController(), guardada = null, acabou = false;
     form.removeAttribute('data-ja-esperou');
@@ -757,11 +782,44 @@
       controle.abort();
       encerrarBusca = null;
     }
+    function dizer(qual) {      // o recado no alto da lista. As frases vêm da página
+      var lista = $('#lista'), recado = $('.recado-da-busca', lista) || lista.insertBefore(document.createElement('p'), lista.firstChild);
+      recado.className = 'recado-da-busca';
+      recado.setAttribute('role', 'status');
+      recado.textContent = espera.getAttribute(qual);
+      return recado;
+    }
     function mostrar(pagina) {
       encerrar();
+      if (calada) {
+        depoisDoClique(function () {
+          if (encerrarBusca) return;      // a pessoa já mandou procurar outra vez
+          if (!pagina || pedido() !== este) { dizer('data-parou'); return; }
+          if (!$('#lista input[name="escolha"]:checked, #lista details[open]')) {
+            pronto(pagina);
+            UI.aviso(espera.getAttribute('data-chegou'));
+            ligarDeFora($('#de-fora'), pedirRelacoes);
+            return;
+          }
+          semEmpurrar($('.recado-da-busca', $('#lista')), function () {
+            var ver = document.createElement('button');
+            ver.type = 'button';
+            ver.className = 'br-button secondary small';
+            ver.textContent = espera.getAttribute('data-ver');
+            ver.addEventListener('click', function () {
+              pronto(pagina);
+              ligarDeFora($('#de-fora'), pedirRelacoes);
+            });
+            dizer('data-chegou').appendChild(ver);
+          });
+        });
+        return;
+      }
       if (pagina) pronto(pagina); else if (nada) nada();
       esperando(false);
-      if (pagina) ligarDeFora($('#de-fora'), pedirRelacoes);
+      if (pagina) { ligarDeFora($('#de-fora'), pedirRelacoes); return; }
+      pedirBusca(form, marca, pronto, null, true);
+      dizer('data-continua');
     }
     function pedir(soPalavras) {
       if (acabou) return;
@@ -780,7 +838,7 @@
     }
     var segundo = setTimeout(function () { pedir(true); }, 12000 - ja * 1000), corte = setTimeout(function () { mostrar(guardada); }, 20000 - ja * 1000);
     encerrarBusca = encerrar;
-    esperando(true, ja);
+    if (!calada) esperando(true, ja);
     pedir(false);
   }
   // O aviso de que a selecionada não tem o documento só vale enquanto ela é a marcada.
