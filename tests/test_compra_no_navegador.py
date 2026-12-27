@@ -273,34 +273,60 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     central.confere("precos para fechar").clica("Fechar o valor")
     central.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
-    # o termo e a requisição, aprovados pela barra e pela página da compra
-    for botao, nome, quem in (("Escrever o termo de referência", "Ler o termo de referência", aprova), ("Escrever a requisição", "Ler a requisição", central)):
-        _abre_da_lista(dela)
-        _escreve(dela, botao)
-        _envia(dela)
+    # o termo, escrito e aprovado. A requisição já nasce pronta, e a pessoa só confere e envia
+    _abre_da_lista(dela)
+    _escreve(dela, "Escrever o termo de referência")
+    _envia(dela)
+    for nome, quem in (("Ler o termo de referência", aprova), ("Ler a requisição", central)):
+        if quem is central:
+            _abre_da_lista(dela).clica("Conferir e enviar", vai="tipo=requisicao")
+            _envia(dela.espera("Copie este texto e cole lá.").confere("requisicao"))
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    central.espera("Falta registrar a aprovação do orçamento").confere("orcamento").clica("Registrar: há dinheiro")
+
+    # há dinheiro: o botão só acende com o número da resposta
+    central.espera("Falta a CCOAF dizer se há dinheiro para a compra.").confere("ccoaf").clica("Registrar a resposta da CCOAF", vai="/liberacoes")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()
+    central.pg.fill("#numero-da-liberacao", "77/2026")
+    central.confere("liberacoes com a ccoaf").clica("Registrar que há dinheiro")
     central.espera("O próximo passo é o edital e a minuta.")
 
     # o edital com a minuta: o dado que falta segura o envio
     _escreve(central, "Escrever o edital e a minuta")
-    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para as aprovações").is_disabled()
-    _corrige(central, 2, "A sessão pública será em 20/01/2027, pela plataforma da prefeitura.")
+    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para o parecer").is_disabled()
+    _corrige(central, 3, "A sessão pública será pela plataforma da prefeitura.")
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    central.confere("minuta").clica("Mandar para as aprovações", dentro="#fim")
-    central.espera("Falta registrar a aprovação do jurídico").confere("juridico")
+    central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico.").confere("juridico").clica("Registrar o parecer", vai="/liberacoes")
 
-    # das aprovações a pessoa abre cada documento, e o Voltar traz de volta para elas
-    for n in range(central.pg.locator(".documentos-da-compra a").count()):
-        central.pg.locator(".documentos-da-compra a").nth(n).click()
+    # das liberações a pessoa abre cada documento, e o Voltar traz de volta para elas
+    for n in range(central.pg.locator(".para-abrir a").count()):
+        central.pg.locator(".para-abrir a").nth(n).click()
         central.pg.wait_for_url(re.compile("/documento|/precos"))
-        central.confere(f"documento {n} pelas aprovações").volta_para("Voltar para as aprovações", r"/compra\?processo=\d+").espera("Falta registrar a aprovação do jurídico")
-    central.clica("Registrar: parecer favorável")
-    central.espera("Falta registrar a aprovação da autoridade").confere("autoridade").clica("Registrar: autorizada")
-    central.espera("O edital está pronto para publicar.").confere("pronto")
+        central.confere(f"documento {n} pelas liberações").volta_para("Voltar para as liberações", r"/liberacoes\?processo=\d+").espera("O parecer do jurídico")
+
+    # o parecer com correções traz a compra de volta ao edital, com o motivo à vista, e o edital corrigido vai de novo
+    central.pg.check("input[value=com_correcoes]")
+    assert central.pg.locator("#liberar button[type=submit]").is_disabled()
+    central.pg.fill("#texto-da-liberacao", "Falta dizer o índice que corrige o preço.")
+    central.confere("parecer com correcoes").clica("Registrar e voltar ao edital")
+    central.espera("O jurídico pediu correções.").espera("Falta dizer o índice que corrige o preço.").confere("compra que voltou").clica("Corrigir e enviar", vai="tipo=edital")
+    _corrige(central.espera("O jurídico pediu correções.").confere("edital que voltou"), 2, "O preço é corrigido pelo IPCA depois de 12 meses.")
+    central.clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico.").clica("Registrar o parecer", vai="/liberacoes")
+    central.pg.set_input_files("#arquivo-da-liberacao", {"name": "parecer.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4\n%%EOF"})
+    central.espera("parecer.pdf").clica("Registrar o parecer favorável")
+    central.espera("Falta só a autorização da autoridade.").confere("autoridade").clica("Registrar a autorização", vai="/publicar")
+
+    # só agora os números são obrigatórios, e a data da disputa já vem contada
+    central.espera("Faltam só os números.").confere("numeros")
+    assert central.pg.locator("#numeros button[type=submit]").is_disabled()
+    for campo, valor in (("numero_do_edital", "15/2027"), ("numero_do_processo", "201/2027"), ("numero_do_pregao", "9/2027"), ("processo_no_sei", "26.0.000001234-5"), ("pregoeiro", "Pregoeira de Teste")):
+        central.pg.fill(f"#p-{campo}", valor)
+    central.clica("Gravar e deixar pronto para publicar")
+    central.espera("O edital está pronto para publicar.").espera("26.0.000001234-5").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
     dela.clica("Pedido", dentro=".etapas", exato=False, vai="tipo=pedido")

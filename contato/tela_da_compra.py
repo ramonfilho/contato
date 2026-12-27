@@ -340,7 +340,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
 
 def _responder(base: str, cascata: dict, compra: dict, s: dict, devolvendo: bool) -> str:
     """Só para quem está com a vez de responder: o servidor nomeado para aprovar o documento, ou o setor de compras."""
-    momento, etapa, numero = s["momento"], s["etapa"], compra["processo"]["id"]
+    etapa, numero = s["etapa"], compra["processo"]["id"]
     abre_devolver = endereco(base, COMPRA, numero, devolver=1) + "#responder"
     enviado = next(a for a in reversed(compra["andamentos"]) if a["etapa"] == etapa and a["acao"] == "enviou")
     precos = etapa == "pesquisa-de-precos"
