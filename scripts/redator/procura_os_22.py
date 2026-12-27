@@ -15,7 +15,7 @@ from pathlib import Path
 
 from contato import redator, redator_vicios
 
-FALA = re.compile(r"\bSUGEST[ÃA]O\b|\bo sistema\b(?! de registro| unico| de abastecimento| eletric| hidraul)|\bo programa\b(?! de )|Escreva (?:assim|sem)|ficha da compra|campo desta parte|entram aqui no dia", re.IGNORECASE)
+FALA = re.compile(r"\bSUGEST[ÃA]O\b|\bo (?:sistema|programa) (?:escrev|reescrev|tir|complet|preench|suger|copi|anot|avis|percebeu)\w*|Escreva (?:assim|sem)|ficha da compra|campo desta parte|entram aqui no dia", re.IGNORECASE)
 
 
 def main() -> None:

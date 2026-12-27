@@ -209,7 +209,7 @@ class RedacaoDoEdital:
         if not self.termo_disse and (p := next((p for p in self.leitura.paragrafos if re.search(r"(?:participacao|licitacao|disputa)[^.;]{0,60}nao (?:sera|e) exclusiv", simples(p.texto))), None)):
             self.termo_disse = {"valor": "ampla", "texto": p.texto, "parte": "0.0"}
         conta = self.participacao()
-        self.outra_participacao = bool(self.termo_disse) and self.termo_disse["valor"] not in {p.regime for p in conta}
+        self.outra_participacao = bool(self.termo_disse.get("valor")) and self.termo_disse["valor"] not in {p.regime for p in conta}
         self.limite_antigo = self._usa_o_limite_antigo(conta)
         if self.termo_disse and "sem_valor" not in {p.regime for p in conta}:          # os dois textos e a conferência leem a mesma resposta
             vale = next(x for x in ("cota", "exclusivo", "ampla") if x in {p.regime for p in conta})
