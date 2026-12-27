@@ -2,7 +2,7 @@
 
 Para que serve: mostrar o que bate com o texto, deixar a pessoa escolher o tipo de coisa que quer ver e andar pelas páginas.
 O que consome: a operação busca.buscar da função do banco (contato/busca_do_piloto.py), que já devolve só o que a pessoa pode ver.
-Quem usa: a rota /busca de contato/tela_do_piloto.py. Como se prova: tests/test_busca_na_tela.py.
+Quem usa: a rota /busca de contato/tela_do_piloto.py. Como se prova: tests/test_busca_e_custo_do_piloto.py.
 
 Entrada: q, tipo e pagina do endereço. O tipo e a página moram no endereço, e por isso o voltar do navegador e o link copiado abrem a mesma lista.
 O que acontece: sem tipo, cada tipo mostra a primeira página dele, e os números embaixo levam às outras. Com o tipo, a lista é só dele. A escolha do tipo traz
@@ -31,7 +31,7 @@ def parametros(consulta: dict[str, str]) -> dict:
 
 
 def _situacao(i: dict) -> str | None:
-    return situacao_do_contrato.em_palavras(i, i.get("vigencia_fim")) if i["tipo"] == "contrato" else i.get("situacao")
+    return situacao_do_contrato.em_palavras(i, i["vigencia_fim"]) if i["tipo"] == "contrato" and "vigencia_fim" in i else i.get("situacao")
 
 
 def _linha_do_resultado(i: dict) -> str:
@@ -77,7 +77,8 @@ def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
     elif not any(g["total"] for g in resultado["grupos"]):
         area = visual.estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.")
     else:
-        grupos, por = resultado["grupos"], resultado["por_pagina"]
+        # a função de antes de 26/12/2026 não diz a página nem a data de fim do contrato, e manda até 25 de cada tipo: na publicação a tela troca uns 11 segundos antes dela
+        grupos, por, qual_pagina = resultado["grupos"], resultado.get("por_pagina", 25), resultado.get("pagina", 1)
         total = sum(g["total"] for g in grupos)
         area = (f'<p class="sub" aria-live="polite">{visual.numero_br(total)} resultado{"" if total == 1 else "s"} para “{e(q)}”.</p>'
                 + _escolha_do_tipo(base, q, tipo, grupos))
@@ -87,7 +88,7 @@ def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
             if not g["total"] or (tipo and g["tipo"] != tipo):
                 continue
             endereco = lambda n, qual=g["tipo"]: f"{base}/{ROTA}?" + urlencode({"q": q, "tipo": qual, **({"pagina": n} if n > 1 else {})})  # noqa: E731
-            paginas = visual.paginas_numeradas(g["total"], resultado["pagina"], por, endereco, f"Páginas de {g['rotulo']}") if g["total"] > por else ""
+            paginas = visual.paginas_numeradas(g["total"], qual_pagina, por, endereco, f"Páginas de {g['rotulo']}") if g["total"] > por else ""
             area += (f'<section aria-labelledby="g-{e(g["tipo"])}"><h2 id="g-{e(g["tipo"])}">{e(g["rotulo"])} ({visual.numero_br(g["total"])})</h2>'
                      f'<ul class="resultados">{"".join(_linha_do_resultado(i) for i in g["itens"])}</ul>{paginas}</section>')
     return visual.pagina_com_casca("Busca", f"<h1>Busca</h1>\n{area}", base=base, cascata=cascata, busca=q,

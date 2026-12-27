@@ -8,6 +8,11 @@ Como se prova: tests/test_situacao_do_contrato.py.
 
 Entrada: os campos do contrato. O que acontece, na ordem: a rescisão, o cancelamento, a situação que a fonte escreveu, se um dia ela escrever, e a data de fim
 comparada com o dia de hoje em Brasília. Saída: a frase. Sem a data de fim, a frase diz que ela não foi publicada, e nada é deduzido.
+
+A data que já passou vira "Fim previsto em", e a palavra encerrado não aparece (27/12/2026), porque nas duas fontes há contrato prorrogado sem a data nova. No portal nacional,
+os termos de 474 dos 492 contratos de Contagem ainda não foram lidos, e 6 dos 143 conferidos estão vigentes. No Tribunal de Contas, o aditivo do contrato 102/2024 diz no texto que
+ele vai até 15/04/2027 e deixa a data nova em branco, e o arquivo só conhece os aditivos até setembro. Refeita mês a mês com o arquivo do Tribunal, de 2024 a 2026, a frase
+"encerrado" estaria errada em 3,5% das vezes. Nem o tempo resolve: em Minas, 5 em 10 mil contratos com o fim passado há 3 anos ainda ganharam aditivo.
 """
 from __future__ import annotations
 
@@ -17,7 +22,8 @@ from typing import Any
 
 BRASILIA = dt.timezone(dt.timedelta(hours=-3))
 SEM_DATA_DE_FIM = "Data de fim não publicada"
-DE_ONDE_SAI = "A situação sai da data de fim do contrato, dos aditivos e da rescisão que o portal nacional e o Tribunal de Contas publicam."
+DE_ONDE_SAI = ("A situação sai da data de fim do contrato, dos aditivos e da rescisão que o portal nacional e o Tribunal de Contas publicam. “Fim previsto em” quer dizer que a "
+               "última data publicada já passou. O contrato pode ter sido prorrogado, porque nem todo aditivo é publicado com a data nova.")
 
 
 def _dia(texto: Any) -> dt.date | None:
@@ -40,6 +46,6 @@ def em_palavras(c: Mapping[str, Any], fim: Any, hoje: dt.date | None = None) -> 
         frase = SEM_DATA_DE_FIM
     else:
         vale = acaba >= (hoje or dt.datetime.now(BRASILIA).date())
-        frase = f"{'Vigente até' if vale else 'Encerrado em'} {acaba:%d/%m/%Y}"
+        frase = f"{'Vigente até' if vale else 'Fim previsto em'} {acaba:%d/%m/%Y}"
     n = c.get("aditivos") or 0
     return f"{frase}, {n} aditivo{'' if n == 1 else 's'}" if n else frase

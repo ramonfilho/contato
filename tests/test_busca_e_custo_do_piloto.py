@@ -271,6 +271,25 @@ def test_a_tela_da_busca_escolhe_o_tipo_e_numera_as_paginas(con, fonte):
     assert '<option value="" selected>' in abre("q=canetas&tipo=outro&pagina=2")            # o endereço mexido à mão abre tudo
 
 
+def test_a_busca_abre_nos_segundos_em_que_a_tela_ja_trocou_e_a_funcao_do_banco_ainda_nao(con, fonte, monkeypatch):
+    """Na publicação a tela troca uns 11 segundos antes da função do banco. A de antes recebe só usuario_id e q, manda até 25 de cada tipo, e não diz a página nem a data de fim."""
+    _trinta_canetas(con)
+    central, de_hoje = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL), compras_banco.executar
+
+    def de_antes(conexao, op, argumentos):
+        if op != "busca.buscar":
+            return de_hoje(conexao, op, argumentos)
+        assert set(argumentos) == {"usuario_id", "q"}
+        r = busca_do_piloto.buscar(conexao, argumentos["usuario_id"], argumentos["q"], 25)
+        novos = {"vigencia_fim", "cancelada", "rescindido", "rescindido_em", "aditivos"}
+        return {"termo": r["termo"], "central": r["central"],
+                "grupos": [{**g, "itens": [{campo: v for campo, v in i.items() if campo not in novos} for i in g["itens"]]} for g in r["grupos"]]}
+    monkeypatch.setattr(compras_banco, "executar", de_antes)
+    poucas, muitas = (tela.tratar(_pedido("/busca", central, f"q={q}"), fonte, SEGREDO, BASE) for q in ("medicamentos", "canetas"))
+    assert poucas["statusCode"] == 200 and "Contratos (2)" in poucas["body"] and "Data de fim não publicada" not in poucas["body"]
+    assert muitas["statusCode"] == 200 and muitas["body"].count('class="br-card resultado"') == 25 and "1 a 25 de 30" in muitas["body"]
+
+
 @pytest.mark.parametrize("certo", ["medicamentos", "Secretaria de Saúde", "educação"])
 def test_a_busca_geral_responde_igual_com_qualquer_caixa_acento_e_espaco(con, certo):
     uid = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
