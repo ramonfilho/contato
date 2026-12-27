@@ -36,7 +36,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import acesso_do_piloto, base_de_leitura, db, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
@@ -58,6 +58,10 @@ UNIDADE_SEM_SECRETARIA = re.compile(r"(unidade unica|(prefeitura( municipal)?|mu
 
 class EntradaInvalida(ValueError):
     """A entrada não segue o formato, ou o processo está fora do alcance do usuário."""
+
+
+class EscolhaFechada(ValueError):
+    """A compra já passou do ponto em que este modelo podia mudar, ou a escolha é de outro setor."""
 
 
 def _tipo(tipo: Any) -> str:
@@ -345,9 +349,17 @@ def escolher(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, o
         if set(achadas) != set(linhas):
             raise EntradaInvalida("a compra escolhida nao esta na base de Contagem")
         objeto, orgao = achadas[chave_compra]["objeto"], achadas[chave_compra]["orgao"]
+    usuario = _quem_pede(con, usuario_id)
+    try:
+        cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
+    except compra_em_andamento.CompraInvalida:
+        raise EntradaInvalida("processo fora do alcance do usuario") from None
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        if a.execute("SELECT 1 FROM processo WHERE id = %s", (processo_id,)).fetchone() is None:
-            raise EntradaInvalida("processo fora do alcance do usuario")
+        compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
+        eu = {"id": usuario.id, "papel": usuario.papel}
+        if not etapas_da_compra.pode_escolher_o_modelo(eu, compra, tipo):
+            raise EscolhaFechada("o modelo deste documento nao muda mais nesta etapa da compra")
+        so_o_documento = so_o_documento or etapas_da_compra.o_estudo_ja_saiu_da_mao(compra) or etapas_da_compra.SECRETARIA not in etapas_da_compra.faz_a_parte_de(eu, compra)      # o modelo em que o estudo foi escrito continua guardado como era
         novo = a.execute(
             "INSERT INTO escolha_da_compra_parecida (processo_id, usuario_id, tipo, vale_para, origem, chave_compra, linhas_da_mesma_compra, "
             "objeto, orgao, mostradas, sugerida, texto_buscado, escolhida_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",

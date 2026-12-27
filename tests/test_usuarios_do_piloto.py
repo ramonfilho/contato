@@ -87,9 +87,9 @@ def test_o_central_cria_usuario_de_secretaria_pela_tela_e_o_novo_usuario_ve_so_a
     assert 'href="/prefeituras/compras/usuarios"' in pagina["body"]
     assert pagina["body"].count('<option value="') >= 31   # as 31 secretarias do cadastro aparecem no formulário
     r = tratar(fonte, "/usuarios", "POST", formulario(), sessao=central)
-    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/usuarios?criado=1"
-    depois = tratar(fonte, "/usuarios", sessao=central, consulta="criado=1")
-    assert "maria@teste.invalid" in depois["body"] and "Maria da Educacao" in depois["body"] and "Usuário cadastrado" in depois["body"]
+    assert r["statusCode"] == 303 and r["headers"]["location"] .startswith(BASE + "/usuarios?feito=criado&quem=")
+    depois = tratar(fonte, "/usuarios", sessao=central, consulta=r["headers"]["location"].partition("?")[2])
+    assert "maria@teste.invalid" in depois["body"] and "Maria da Educacao" in depois["body"] and "Maria da Educacao foi cadastrado e já pode entrar" in depois["body"]
     assert CHAVE_NOVA not in depois["body"] and "scrypt" not in depois["body"]   # a lista nunca traz senha nem resumo dela
     gravado = con.execute("SELECT papel, ve_custo, senha_hash, prefeitura_id, secretaria_id FROM usuario WHERE email = 'maria@teste.invalid'").fetchone()
     assert gravado["papel"] == "secretaria" and gravado["ve_custo"] is False and gravado["senha_hash"] != CHAVE_NOVA
