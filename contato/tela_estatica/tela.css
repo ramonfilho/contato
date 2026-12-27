@@ -360,3 +360,6 @@ td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-esco
 .topo>:is(.menu-botao,.logo),.topo .usuario .sair{flex-shrink:0}
 @media(max-width:640px){.topo .usuario{flex-shrink:0}}
 @media(max-width:360px){.busca-geral label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}}
+/* o texto só para quem ouve e o botão Mostrar, que são postos por cima, rolam junto com a tabela larga em vez de esticar a página */
+.br-table .responsive{position:relative}
+.resumo{min-width:0}.resumo .grande{overflow-wrap:anywhere}
