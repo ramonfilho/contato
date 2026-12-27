@@ -6,7 +6,7 @@
 1|A presente ata tem por objeto o registro de preços para {objeto}, conforme o Edital e o Termo de Referência, que a integram.
 1|O preço registrado, as especificações do objeto, as quantidades de cada item, os fornecedores e as demais condições das propostas são os da tabela desta ata.
 1|A listagem do cadastro de reserva referente ao presente registro de preços consta como anexo desta ata.
-1|O órgão gerenciador é a {quem_licita}, e o órgão participante é a {secretaria}.
+1|O órgão gerenciador é a {quem_licita}. {participantes}.
 
 == ata_adesao | Ata: adesão
 1|Durante a vigência da ata, os órgãos e as entidades da Administração Pública Municipal que não participaram do procedimento de IRP poderão aderir à ata de registro de preços na condição de não participantes, observados os seguintes requisitos:
@@ -74,7 +74,7 @@
 2|De órgão ou entidade participante para órgão ou entidade participante; ou
 2|De órgão ou entidade participante para órgão ou entidade não participante.
 1#ata8_3|O órgão ou entidade gerenciadora que tiver estimado as quantidades que pretende contratar será considerado participante para efeito do remanejamento.
-1|Na hipótese de remanejamento de órgão ou entidade participante para órgão ou entidade não participante, serão observados os limites previstos no art. 32 do Decreto nº 11.462, de 2023.
+1|Na hipótese de remanejamento de órgão ou entidade participante para órgão ou entidade não participante, serão observados os limites previstos no art. 31 do Decreto Municipal nº 846/2023.
 1|Competirá ao órgão ou à entidade gerenciadora autorizar o remanejamento solicitado, com a redução do quantitativo inicialmente informado pelo órgão ou pela entidade participante, desde que haja prévia anuência do órgão ou da entidade que sofrer redução dos quantitativos informados.
 1|Caso o remanejamento seja feito entre órgãos ou entidades dos Estados, do Distrito Federal ou de Municípios distintos, caberá ao fornecedor beneficiário da ata de registro de preços, observadas as condições nela estabelecidas, optar pela aceitação ou não do fornecimento decorrente do remanejamento dos itens.
 1|Na hipótese da compra centralizada, não havendo indicação pelo órgão ou pela entidade gerenciadora, dos quantitativos dos participantes da compra centralizada, nos termos do item {item:ata8_3}, a distribuição das quantidades para a execução descentralizada será por meio do remanejamento.
@@ -83,7 +83,7 @@
 1#ata9_1|O registro do fornecedor será cancelado pelo gerenciador, quando o fornecedor:
 2|Descumprir as condições da ata de registro de preços, sem motivo justificado;
 2|Não retirar a nota de empenho, ou instrumento equivalente, no prazo estabelecido pela Administração sem justificativa razoável;
-2|Não aceitar manter seu preço registrado, na hipótese prevista no artigo 27, § 2º, do Decreto nº 11.462, de 2023; ou
+2|Não aceitar reduzir o preço registrado que ficar superior ao praticado no mercado, na hipótese do art. 27 do Decreto Municipal nº 846/2023; ou
 2|Sofrer sanção prevista nos incisos III ou IV do caput do art. 156 da Lei nº 14.133, de 2021.
 3|Na hipótese de aplicação de sanção prevista nos incisos III ou IV do caput do art. 156 da Lei nº 14.133, de 2021, caso a penalidade aplicada ao fornecedor não ultrapasse o prazo de vigência da ata de registro de preços, poderá o órgão ou a entidade gerenciadora poderá, mediante decisão fundamentada, decidir pela manutenção do registro de preços, vedadas contratações derivadas da ata enquanto perdurarem os efeitos da sanção.
 1|O cancelamento de registros nas hipóteses previstas no item {item:ata9_1} será formalizado por despacho do órgão ou da entidade gerenciadora, garantidos os princípios do contraditório e da ampla defesa.
@@ -91,7 +91,7 @@
 1#ata9_4|O cancelamento dos preços registrados poderá ser realizado pelo gerenciador, em determinada ata de registro de preços, total ou parcialmente, nas seguintes hipóteses, desde que devidamente comprovadas e justificadas:
 2|Por razão de interesse público;
 2|A pedido do fornecedor, decorrente de caso fortuito ou força maior; ou
-2|Se não houver êxito nas negociações, nas hipóteses em que o preço de mercado tornar-se superior ou inferior ao preço registrado, nos termos dos artigos 26, § 3º e 27, § 4º, ambos do Decreto nº 11.462, de 2023.
+2|Se não houver êxito nas negociações, nas hipóteses em que o preço de mercado tornar-se superior ou inferior ao preço registrado, nos termos dos arts. 27 e 28 do Decreto Municipal nº 846/2023.
 
 == ata_penalidades | Ata: penalidades
 1|O descumprimento da Ata de Registro de Preços ensejará aplicação das penalidades estabelecidas no edital.
@@ -102,3 +102,6 @@
 == ata_condicoes_gerais | Ata: condições gerais
 1|As condições gerais de execução do objeto, tais como os prazos para entrega e recebimento, as obrigações da Administração e do fornecedor registrado, penalidades e demais condições do ajuste, encontram-se definidos no Termo de Referência, ANEXO AO EDITAL.
 1|No caso de adjudicação por preço global de grupo de itens, só será admitida a contratação de parte de itens do grupo se houver prévia pesquisa de mercado e demonstração de sua vantagem para o órgão ou a entidade.
+.|Contagem, na data da última assinatura eletrônica.
+.|Pelo órgão gerenciador: ________________
+.|Pelo fornecedor registrado: ________________

@@ -73,6 +73,28 @@ def _segue(antes: list[int], agora: list[int]) -> bool:
     return agora == [*antes, 1] or any(agora == [*antes[:k], antes[k] + 1] for k in range(len(antes)))
 
 
+_SEM_NORMA = re.compile(r"(?i)\b(?:caput d[oe]|inciso [IVXL]+ d[oe]|§ ?\d+º? d[oe]) (?:caput do )?art\. ?\d+\.?$")          # "o inciso VIII do caput do art. 20.": falta dizer de que norma
+
+
+def desmontada(textos: Sequence[str]) -> set[int]:
+    """Os parágrafos que são pedaços de uma tabela lida linha a linha, com as colunas misturadas. Só vale quando há três ou mais por perto: um título em maiúsculas não é tabela."""
+    maus = []
+    for n, t in enumerate(textos, 1):
+        palavras = re.findall(r"[A-Za-zÀ-ÿ]{2,}", t)
+        gritadas = sum(p.isupper() for p in palavras)
+        if len(palavras) >= 3 and not t.rstrip().endswith((".", ";", ":")) and (gritadas >= 0.4 * len(palavras) or len(re.findall(r"\d+", t)) >= 4) or re.search(r"(?i)\bcep:? ?\d{2}\.?\d{3}", t) or (gritadas >= 5 and gritadas >= 0.5 * len(palavras) and re.search(r"\d", t)):
+            maus.append(n)
+    sai: set[int] = set()
+    grupo: list[int] = []
+    for n in [*maus, len(textos) + 99]:
+        if grupo and n - grupo[-1] > 4:
+            if len(grupo) >= 3:
+                sai.update(range(grupo[0], grupo[-1] + 1))
+            grupo = []
+        grupo.append(n)
+    return sai
+
+
 def achar(textos: Sequence[str], *, com_quadro: bool = False) -> list[tuple[int, str]]:
     """[(número do parágrafo, o que há de errado)] num pedaço de documento já numerado, na ordem em que se lê. `com_quadro` diz que há uma tabela depois do último parágrafo."""
     sai: list[tuple[int, str]] = []
@@ -100,6 +122,8 @@ def achar(textos: Sequence[str], *, com_quadro: bool = False) -> list[tuple[int,
             sai.append((n, "começa por vírgula ou por outro sinal"))
         elif m and corpo[:1].islower() and abriu is None:
             sai.append((n, "começa no meio de uma frase"))
+        if _SEM_NORMA.search(corpo) and not re.search(r"(?i)\b(?:lei|decreto|regulamento|constitui[cç][aã]o)\b", corpo):
+            sai.append((n, "cita o artigo sem dizer de que norma"))
         if corta(corpo) or (corpo.endswith(",") and abriu is None and not a and not _DE_LISTA.match(textos[n] if n < len(textos) else "")):
             sai.append((n, "a frase está cortada no fim"))
         if _FRASE_NO_CAMPO.search(corpo):

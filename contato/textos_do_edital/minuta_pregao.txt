@@ -12,7 +12,8 @@
 1|A presente contratação tem por objeto {objeto}, nas condições do Termo de Referência e do Edital, com a finalidade ali descrita.
 1|Os itens, as quantidades e os preços são os da tabela desta cláusula.
 1?material|A forma de fornecimento é a do Termo de Referência, conforme as ordens de fornecimento emitidas pela Administração.
-1?!material|O regime de execução é o de empreitada por preço unitário, porque o serviço é contratado por preço certo de unidades determinadas (art. 6º, inciso XXVIII, da Lei nº 14.133/2021), salvo se o Termo de Referência fixar outro.
+1?!material+!regime_do_termo|O regime de execução é o de empreitada por preço unitário, porque o serviço é contratado por preço certo de unidades determinadas (art. 6º, inciso XXVIII, da Lei nº 14.133/2021).
+1?!material+regime_do_termo|O regime de execução é o de {regime_de_execucao}, como fixa o Termo de Referência (art. 6º da Lei nº 14.133/2021).
 1|O prazo de garantia mínima do objeto e as condições de manutenção e de assistência técnica são os do Termo de Referência, respeitada a garantia legal da Lei nº 8.078/1990.
 1|Vinculam-se a esta Contratação, independentemente de transcrição:
 2|Edital de licitação e à proposta do licitante vencedor, nos termos do inciso II, do art. 92, da Lei nº 14.133/2021;
@@ -20,7 +21,7 @@
 
 == vigencia | Vigência e prorrogação
 1|O contrato terá vigência de {vigencia}, contada da data de sua assinatura ou da última assinatura digital, produzindo efeitos após a divulgação no Portal Nacional de Contratações Públicas (PNCP), nos termos da Lei nº 14.133/2021.
-1?continuado|Por ser o objeto de natureza contínua, a vigência poderá ser prorrogada, desde que demonstradas a vantajosidade para a Administração, a disponibilidade orçamentária e o atendimento dos requisitos do art. 107 da Lei nº 14.133/2021.
+1?prorrogavel|O contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos, desde que a autoridade competente ateste que as condições e os preços permanecem vantajosos para a Administração (art. 107 da Lei nº 14.133/2021).
 1|A prorrogação de contrato deverá ser promovida mediante celebração de Termo Aditivo.
 
 == execucao | Modelo de execução do objeto
@@ -76,9 +77,8 @@
 1|As responsabilidades e atribuições dos Gestores e dos Fiscais são aquelas estabelecidas no Termo de Referência.
 
 == garantia | Garantia da contratação
->|garantia
-1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.
-1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
+1?garantia_exigida|Será exigida a garantia da contratação de {garantia}. Cabe ao contratado escolher uma destas modalidades: caução em dinheiro ou em títulos da dívida pública, seguro-garantia, fiança bancária ou título de capitalização custeado por pagamento único, com resgate pelo valor total (art. 96, § 1º, da Lei nº 14.133/2021).
+1?!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
 
 == sancoes | Sanções administrativas
 1|A CONTRATADA ficará sujeita às sanções previstas nos arts. 155 a 163 da Lei Federal nº 14.133/2021, sem prejuízo da responsabilidade civil e penal cabível, caso descumpra quaisquer das obrigações previstas no Termo de Referência, no Edital ou no instrumento contratual.

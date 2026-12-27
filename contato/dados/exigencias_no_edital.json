@@ -246,7 +246,7 @@
     "se": ""
    },
    {
-    "t": "O critério de julgamento adotado será o menor preço por item",
+    "t": "O critério de julgamento adotado será o menor preço",
     "se": ""
    },
    {
@@ -755,7 +755,7 @@
     "se": ""
    },
    {
-    "t": "exclusivamente por meio do sistema eletrônico, os documentos de habilitação exigidos no edital",
+    "t": "a proposta ajustada ao último lance e os documentos de habilitação exigidos",
     "se": ""
    },
    {
@@ -833,7 +833,7 @@
   "fora": {
    "obras": "obra, não serviço ou fornecimento contínuo"
   },
-  "no_pregao": "continuado"
+  "no_pregao": "prorrogavel"
  },
  "lei-14133-2021-art-122-par3-edital": {
   "palavras": [
@@ -960,7 +960,7 @@
  "lei-14133-2021-art-162-caput-contrato": {
   "palavras": [
    {
-    "t": "Multa moratória de 1% (um por cento) por dia de atraso injustificado",
+    "t": "Multa moratória de 0,5% (cinco décimos por cento) por dia de atraso injustificado",
     "se": "!tem.multas"
    },
    {
@@ -1927,7 +1927,7 @@
     "se": ""
    },
    {
-    "t": "O critério de julgamento será o de MENOR PREÇO POR ITEM",
+    "t": "O critério de julgamento será o de menor preço",
     "se": ""
    },
    {

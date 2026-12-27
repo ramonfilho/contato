@@ -23,6 +23,7 @@ LIMITE_ATE_2026 = 80_000.0
 # O art. 48, I, da LC 123/2006 passou a usar, de 01/01/2027 em diante, o valor do art. 75, I, da Lei 14.133/2021, que um decreto federal atualiza todo fim de ano.
 DO_ART_75_I = {2026: (130_984.20, "Decreto 12.807/2025")}
 COTA = 0.25
+TETO_DO_INTERVALO = 500.0          # o maior degrau dos 245 editais publicados de Contagem que dizem o valor (medido em 27/12/2026). Degrau alto encerra a disputa cedo
 IPCA = "Índice Nacional de Preços ao Consumidor Amplo (IPCA)"
 
 
@@ -178,11 +179,21 @@ def participacao(itens: Sequence[Mapping[str, Any]], natureza: str, publicacao: 
     return sai
 
 
+def pelo_termo(conta: Sequence[Participacao], regime: str, parte: float) -> list[Participacao]:
+    """O termo aprovado manda e a conta só confere. Quando a conta de algum item já é a do termo, vale item por item. Senão, vale o que o termo diz para todos."""
+    todos = regime not in {p.regime for p in conta}
+    sai = []
+    for p in conta:
+        qual = regime if todos else p.regime
+        sai.append(Participacao(qual, p.numero, p.quantidade, float(int(p.quantidade * (parte or COTA))) if qual == "cota" and p.quantidade else None))
+    return sai
+
+
 def _lista(numeros: Sequence[str]) -> str:
     return numeros[0] if len(numeros) == 1 else ", ".join(numeros[:-1]) + " e " + numeros[-1]
 
 
-def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date) -> list[tuple[str, str]]:
+def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date, parte: float = COTA) -> list[tuple[str, str]]:
     limite, fonte, _ = limite_da_micro_empresa(publicacao)
     por: dict[str, list[str]] = {}
     for r in regras:
@@ -195,7 +206,7 @@ def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date) -> 
     if "exclusivo" in por:
         sai.append(("2", f"{itens('exclusivo')}, de valor até {reais(limite)}, somente poderão participar {quem} do ramo pertinente ao objeto que atenderem a todas as exigências deste Edital e de seus Anexos, nos termos do {fonte}."))
     if "cota" in por:
-        sai.append(("2", f"{itens('cota')}, fica reservada a {quem} a cota de até 25% (vinte e cinco por cento) da quantidade, nos termos do art. 48, inciso III, da Lei Complementar nº 123/2006, conforme a tabela da capa deste Edital. A parte restante é de ampla participação."))
+        sai.append(("2", f"{itens('cota')}, fica reservada a {quem} a cota de {_por_cento(parte)} da quantidade, nos termos do art. 48, inciso III, da Lei Complementar nº 123/2006, conforme a tabela da capa deste Edital. A parte restante é de ampla participação."))
     if "ampla" in por:
         sai.append(("2", f"{itens('ampla')}, a participação é ampla, para as empresas do ramo pertinente ao objeto que atenderem a todas as exigências, inclusive quanto à documentação, constantes deste Edital e de seus Anexos."))
     if "sem_valor" in por:
@@ -203,12 +214,17 @@ def linhas_da_participacao(regras: Sequence[Participacao], publicacao: date) -> 
     return sai
 
 
+def _por_cento(parte: float) -> str:
+    n = round((parte or COTA) * 100)
+    return f"{n}% ({inteiro_por_extenso(n)} por cento)"
+
+
 def intervalo_entre_lances(itens: Sequence[Mapping[str, Any]], criterio: str) -> str:
-    """O menor passo entre dois lances: 0,5% do que se disputa (o preço do item, ou o total na disputa global), arredondado para um valor que se lê."""
+    """O menor passo entre dois lances: 0,5% do que se disputa (o preço do item, ou o total na disputa global), com teto de R$ 500,00, arredondado para um valor que se lê."""
     valores = [float(i["total"]) for i in itens if i.get("total")]
     if not valores:
         return ""
     base = sum(valores) if criterio == "global" else min(valores)
-    alvo = base * 0.005
+    alvo = min(base * 0.005, TETO_DO_INTERVALO)
     degraus = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
     return reais(max([d for d in degraus if d <= alvo], default=0.01))
