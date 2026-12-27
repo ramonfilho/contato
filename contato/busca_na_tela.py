@@ -75,7 +75,8 @@ def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
         titulo, onde = ("Digite ao menos 2 letras.", "o texto dos editais.") if q else ("Digite o que procura.", "o texto dos editais de tudo que você pode ver.")
         area = visual.estado_vazio(titulo, f"A busca olha o objeto, a secretaria, o fornecedor, o número da compra e {onde}")
     elif not any(g["total"] for g in resultado["grupos"]):
-        area = visual.estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver.")
+        area = visual.estado_vazio("Nada encontrado.", f"Nada bate com “{q}” no que você pode ver. Confira a escrita, ou procure uma palavra só.",
+                                   f'<a class="br-button secondary" href="{e(base)}/compras">Ver todas as compras</a>')
     else:
         # a função de antes de 26/12/2026 não diz a página nem a data de fim do contrato, e manda até 25 de cada tipo: na publicação a tela troca uns 11 segundos antes dela
         grupos, por, qual_pagina = resultado["grupos"], resultado.get("por_pagina", 25), resultado.get("pagina", 1)
