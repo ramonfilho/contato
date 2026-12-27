@@ -127,6 +127,24 @@ def migracoes_copiadas(monkeypatch, modelos_do_banco):
     monkeypatch.setattr(db, "migrar", modelos_do_banco.migrar)
 
 
+@pytest.fixture(scope="session")
+def usuario_do_ar():
+    """O usuário com as permissões que a função do banco tem no ar (tests/usuario_do_ar.py), um por trabalhador do pytest."""
+    from tests.usuario_do_ar import UsuarioDoAr
+
+    usuario = UsuarioDoAr(lambda esquema: url_com_esquema(url_admin_teste(), esquema))
+    yield usuario
+    usuario.sumir()
+
+
+@pytest.fixture(autouse=True)
+def operacoes_com_o_usuario_do_ar(monkeypatch, usuario_do_ar):
+    """Toda operação da função do banco do piloto roda nos testes com as permissões do ar, e não com as do dono. Sem isso, o que o ar recusa passava aqui."""
+    from contato.lambdas import compras_banco
+
+    monkeypatch.setattr(compras_banco, "_executar", usuario_do_ar.nas_operacoes(compras_banco._executar))
+
+
 @pytest.fixture
 def banco_url(novo_banco_url) -> str:
     """A URL de um esquema novo e vazio no Postgres de teste, para db.conectar(instancia, banco_url)."""
