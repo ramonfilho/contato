@@ -2,7 +2,7 @@
 from contato import valor_preliminar as valor
 from tests.test_redator_na_nuvem import caso, certo  # noqa: F401
 from tests.test_redator_na_nuvem import banco, quem  # noqa: F401
-from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, piloto, quem  # noqa: F401, F811
 
 COM = {"unitario": 10.5, "total": 1050.0, "precos": 4, "publicos": 3, "respostas": 1, "antigos": 1, "menor": 9.0, "maior": 12.0, "de": "2026-02-01", "ate": "2026-11-30", "compras": [],
        "fontes": ["do Tribunal de Contas de Minas Gerais"], "motivo": ""}
