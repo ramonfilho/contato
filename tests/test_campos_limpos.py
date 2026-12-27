@@ -204,7 +204,7 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}"} - {"volta"} == set()    # os três são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}", "{id_}", "v{v["} - {"volta"} == set()    # os cinco são moldes, e os nomes que eles recebem estão no percurso
     # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 

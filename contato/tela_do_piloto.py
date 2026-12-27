@@ -102,6 +102,7 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
+TEMPO_DO_COMPLEMENTO_S, TOKENS_DO_COMPLEMENTO = 20.0, 1500      # o pensamento conta nos tokens da resposta, que mede de 100 a 900. quanto o modelo tem para achar a linha do plano e a dotação. A página já está aberta, e a pessoa não espera por ele
 # o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
 CAMPOS_COM_LINHAS = frozenset({"texto_da_parte"})
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
@@ -203,6 +204,10 @@ class Fonte:
         """Uma mudança num usuário: o poder de criar acessos, o bloqueio ou a senha. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.mudar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, **mudanca})
 
+    def identificar_usuario(self, usuario_id: int, alvo_id: int, cargo: str, matricula: str, portaria: str = "") -> dict:
+        """O cargo, a matrícula e a portaria de nomeação da pessoa, que saem nos documentos da compra. O banco decide se quem pede alcança o alvo."""
+        return self._chamar("acesso.identificar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, "cargo": cargo, "matricula": matricula, "portaria": portaria})
+
     def nomear_aprovador(self, usuario_id: int, alvo_id: int, tipos: list[str], secretaria: str = "") -> dict:
         """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
@@ -220,6 +225,19 @@ class Fonte:
 
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+
+    def complemento(self, usuario_id: int, compra_id: int) -> dict:
+        """A entrega, os tamanhos, a linha do plano e a dotação do pedido, já com a sugestão (contato/complemento_do_pedido.py)."""
+        return self._chamar("complemento.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str]) -> dict:
+        return self._chamar("complemento.o_modelo_disse", {"usuario_id": usuario_id, "processo_id": compra_id, "respostas": respostas})
+
+    def medidas_do_preco(self, usuario_id: int, compra_id: int) -> dict:
+        return self._chamar("complemento.medidas", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
+        return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
@@ -893,6 +911,8 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
             retorno = {**retorno, "mudou": retorno.get("nomeou"), "texto": None}
             if retorno.get("motivo") == "invalido":
                 return pagina(400, erro=usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA)
+        elif muda == "identifica":
+            retorno = fonte.identificar_usuario(usuario_id, int(alvo), *(campos.get(c, "")[:200] for c in ("cargo", "matricula", "portaria")))
         else:
             retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
         if retorno.get("mudou") is not True:
@@ -900,7 +920,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                           erro="Dado fora da regra: " + str(retorno.get("texto")) + "." if retorno.get("texto") else usuarios_na_tela.FORA_DO_ALCANCE)
         fonte.esquecer_cascata(int(alvo))
         return _redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}")
-    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
+    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", "cargo", "matricula", "portaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)  # noqa: E731
@@ -917,6 +937,8 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
                                                "secretaria": valores["secretaria"] if valores["papel"] != "central" else "", "senha": campos["senha"],
                                                **({"cria_acessos": True} if com_o_poder else {})})
     if retorno.get("criado") is True:
+        if any(valores[c].strip() for c in ("cargo", "matricula", "portaria")):
+            fonte.identificar_usuario(usuario_id, int(retorno["id"]), valores["cargo"][:120], valores["matricula"][:30], valores["portaria"][:120])
         if aprova:                          # criar o acesso e dizer o que a pessoa aprova são um formulário só
             fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
@@ -1002,7 +1024,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                       "unidade": l["unidade"] or None})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
-        return _redireciona(base, f"/compra?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
+        return _redireciona(base, f"/completar?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
@@ -1050,7 +1072,8 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 
 # rota: (o módulo, o tamanho máximo do envio)
-PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
+PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
+                    "/completar": ("tela_do_complemento", 65_536)}
 
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -1199,6 +1222,40 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     if not parametro:
         raise juiz.ErroDoJuiz("sem o parametro da chave no ambiente")
     return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
+
+
+def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
+    """{nome: a resposta} de cada pergunta ({"sistema", "texto", "modelo"}), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com
+    a sugestão que já tinha. O pensamento fica como o modelo quer, com o esforço que a pergunta diz, ou o médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
+    from contato import juiz_da_base_de_leitura as juiz
+    parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
+    if not parametro:
+        return {}
+    chave = juiz.chave_do_parametro(parametro)
+    pais = {"inference_geo": juiz.PAIS_DO_MODELO} if hasattr(juiz, "PAIS_DO_MODELO") else {}      # o campo chega com o pacote de segurança
+
+    def uma(nome: str, p: dict[str, str]) -> str:
+        pedido = {"model": p["modelo"], "max_tokens": TOKENS_DO_COMPLEMENTO, "system": p["sistema"], "output_config": {"effort": p.get("esforco", "medium")}, **pais,
+                  "messages": [{"role": "user", "content": p["texto"]}]}
+        inicio = time.monotonic()
+        try:
+            dado = juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S)
+            resposta, uso = juiz._texto_da_resposta(dado), dado.get("usage") or {}
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] complemento sem modelo: {nome}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            return ""
+        print(para_o_log(f"[tela-do-piloto] complemento {nome}: {p['modelo']}, {uso.get('input_tokens', 0)} e {uso.get('output_tokens', 0)} tokens, "
+                         f"US$ {custo_da_resposta(p['modelo'], uso):.5f}, {time.monotonic() - inicio:.1f} s"), file=sys.stderr, flush=True)
+        return resposta
+    with ThreadPoolExecutor(max_workers=max(1, len(perguntas))) as fila:
+        ditas = dict(zip(perguntas, fila.map(uma, perguntas, perguntas.values()), strict=True))
+    return {nome: dita for nome, dita in ditas.items() if dita}
+
+
+def custo_da_resposta(modelo: str, uso: dict) -> float:
+    """O custo em dólar de uma resposta, pela tabela contato/precos_modelo.json, na primeira faixa de preço do modelo."""
+    preco = json.loads((Path(__file__).parent / "precos_modelo.json").read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
+    return (uso.get("input_tokens", 0) * preco["entrada"] + uso.get("output_tokens", 0) * preco["saida"]) / 1e6
 
 
 def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:

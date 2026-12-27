@@ -932,6 +932,36 @@ tabelas_conferidas = ["compras-piloto.movimento_do_processo"]
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "dotacao_do_orcamento"
+para_que = "As dotações da lei do orçamento de cada ano, para o pedido sugerir de onde sai o dinheiro."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/orcamento_da_prefeitura.py", "contato/complemento_do_pedido.py"]
+por_que_nova = "Nenhuma tabela guarda o orçamento da prefeitura. O plano anual traz a linha da compra, e não a dotação."
+tabelas_conferidas = ["compras-piloto.item_do_plano_anual", "compras-piloto.pagamento_a_credor"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "passado_da_compra"
+para_que = "O endereço, o prazo e a forma da entrega e as dotações que cada compra antiga de Contagem escreveu, para sugerir no pedido novo."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/passado_das_compras.py", "contato/complemento_do_pedido.py"]
+por_que_nova = "O texto da compra tem o dado, e ler 180 MB de texto a cada pedido passaria de 3 segundos."
+tabelas_conferidas = ["compras-piloto.texto_do_documento_da_compra", "compras-piloto.compra_publicada_do_orgao"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "complemento_do_pedido"
+para_que = "A entrega, os tamanhos, a linha do plano anual e a dotação de cada pedido: o que o sistema sugeriu e o que a pessoa confirmou."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/complemento_do_pedido.py", "contato/compra_em_andamento.py"]
+por_que_nova = "campo_da_compra guarda um texto curto por etapa, e aqui cada valor tem partes, a origem da sugestão e se a pessoa confirmou."
+tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.item_do_pedido"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "ficha_da_compra"
 para_que = "O prazo, o recebimento, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa de uma compra, com a origem de cada um. Os quatro documentos leem dela."
 grava = ["sisc"]

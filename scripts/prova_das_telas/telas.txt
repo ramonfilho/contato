@@ -14,6 +14,14 @@ central | novo pedido | /pedido
 saude | novo pedido com itens | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > escreve #t_2 = oxigênio medicinal > escreve #n_2 = 3 > tecla Tab > espera #i_2-campo
 saude | novo pedido procurando outro item | /pedido | escreve #t_1 = papel sulfite a4 > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica tr[data-linha='1'] summary > pausa 100
 central | novo pedido com erros | /pedido | escreve #t_1 = papel sulfite a4 > escreve #t_2 = arroz tipo 1 > tecla Tab > espera #i_2-campo > clica button[value=abrir] > espera .ui-resumo
+saude | complete o pedido | /completar?processo={uniforme}&feito=aberta | espera form[data-completar] > pausa 1800
+saude | complete o pedido de um serviço | /completar?processo={servico} | espera form[data-completar] > pausa 1800
+saude | complete o pedido com a soma errada | /completar?processo={uniforme} | pausa 1800 > escreve [data-parte] = 1 > clica form[data-completar] button[type=submit] > espera .br-message.danger > pausa 600
+saude | complete o pedido confirmado em um clique | /completar?processo={uniforme} | espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | complete o pedido do começo ao fim com material | /pedido | escreve #t_1 = camiseta de malha > escreve #n_1 = 40 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | complete o pedido do começo ao fim com serviço | /pedido | escreve #t_1 = manutenção de ar condicionado > escreve #n_1 = 12 > tecla Tab > espera #i_1-campo > clica button[value=abrir] > espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > pausa 300 | #completa, .ui-avisos
+saude | documento da demanda sem confirmar | /documento?processo={uniforme}&tipo=pedido
+saude | documento da demanda confirmado | /completar?processo={servico} | espera form[data-completar] > clica form[data-completar] button[type=submit] > espera #completa > clica a[href*='/documento?processo='] > espera text=Documento de formalização da demanda > pausa 600
 central | processos | /processos
 central | processos com o aviso do pedido aberto | /processos?aberto={processo} | espera .ui-aviso | main, .ui-avisos
 central | compras parecidas | /compras-parecidas?processo={processo} | espera #lista li.compra > pausa 400
@@ -23,6 +31,7 @@ central | compras parecidas com o texto mudado | /compras-parecidas?processo={pr
 central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera text=Compra escolhida como modelo
 central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
 central | usuários | /usuarios
+central | usuários com o cargo gravado | /usuarios | clica details.muda-usuario summary > pausa 100 > escreve details[open] input[name=cargo] = Agente administrativo > escreve details[open] input[name=matricula] = 1234-5 > clica form[aria-label^='Cargo e matrícula'] button > espera .ui-aviso | .area-tabela, .ui-avisos
 central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário'] button.primary > espera .ui-resumo | main section:first-of-type
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios

@@ -5,6 +5,68 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
+  var completar = $('form[data-completar]');
+  if (completar) {
+    var valor = function (t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')) || 0; };
+    var somar = function () {
+      todos('[data-total]', completar).forEach(function (f) {
+        var soma = todos('[data-parte]', f).reduce(function (s, i) { return s + valor(i.value); }, 0), total = valor(f.getAttribute('data-total'));
+        $('[data-soma]', f).textContent = soma === total ? 'O total fecha com o pedido: ' + f.getAttribute('data-total') + '.'
+          : soma === 0 ? 'Sem quantidades, o item segue sem divisão.' : 'A soma deu ' + String(soma).replace('.', ',') + ', e o pedido é de ' + f.getAttribute('data-total') + '.';
+      });
+    };
+    completar.addEventListener('input', somar); somar();
+    todos('[data-enderecos]', completar).forEach(function (b) { b.hidden = false; });      // sem JavaScript os botões não fazem nada, e ficam escondidos
+    completar.addEventListener('click', function (e) {
+      var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;
+      if (outro) { var antes = campo.value; campo.value = outro.textContent; outro.textContent = antes; campo.focus(); }      // troca os dois, e o de antes continua à mão
+    });
+    // as perguntas que mexem no preço chegam depois, no fim da página, e esperam o mouse sair do que fica abaixo delas
+    if (completar.hasAttribute('data-medidas')) {
+      var vezes = 0, fim = $('[data-estado]', completar), acoes = $('.acoes', completar), rato = -1;
+      document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.clientY : -1; }, { passive: true });
+      var entra = function (html) {
+        if (acoes.matches(':hover') || rato >= fim.getBoundingClientRect().top || acoes.contains(document.activeElement)) { setTimeout(function () { entra(html); }, 300); return; }
+        fim.insertAdjacentHTML('beforebegin', html);
+      };
+      var procura = function () {
+        var pede = new URLSearchParams(); pede.set('acao', 'medidas');
+        ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
+        fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin' }).then(function (r) {
+          if (r.status === 202 && ++vezes < 30) { setTimeout(procura, 3000); }
+          return r.status === 200 ? r.text() : '';
+        }).then(function (html) { if (html) { entra(html); } }).catch(function () {});
+      };
+      setTimeout(procura, 1000);
+    }
+    if (completar.hasAttribute('data-perguntar')) {
+      var mexeu = {}, estado = $('[data-estado]', completar);
+      // quem está escrevendo quando a resposta chega não perde o que escreveu
+      ['input', 'change'].forEach(function (quando) {
+        completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
+      });
+      estado.textContent = 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.';
+      // quem confirma antes da resposta espera por ela no mesmo clique, e a compra segue com a linha conferida
+      var lendo = true, apertou = null, segue = function () { lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
+      completar.addEventListener('submit', function (e) {
+        if (!lendo) { return; }
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!apertou) { apertou = e.submitter || $('[type="submit"]', completar); estado.textContent = 'Terminando de conferir o plano anual. A página segue sozinha.'; }
+      }, true);
+      var envio = new URLSearchParams(); envio.set('acao', 'modelo');
+      ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        var caixa = document.createElement('div'); caixa.innerHTML = html;
+        todos('[data-assunto]', caixa).forEach(function (novo) {
+          var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
+          if (velho) { if (!mexeu[nome]) { velho.replaceWith(novo); } }
+        });
+        estado.textContent = html ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : '';
+      }).catch(function () { estado.textContent = ''; }).then(segue);
+    }
+  }
+
   // ---- abrir e fechar no lugar: corrigir uma parte, devolver com o motivo, preencher o responsável e o prazo
   function mostra(id, abre) {
     var forma = document.getElementById(id), parte = forma && forma.closest('.parte');

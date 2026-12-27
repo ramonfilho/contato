@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
@@ -291,15 +292,29 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
 
 
 def _do_pedido(compra: dict) -> list[dict[str, Any]]:
-    """O documento do pedido sai do que já está gravado. Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto."""
+    """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Traz o que pede o artigo 7 do Decreto Municipal 1.316/2024, e sai do que já está gravado.
+    Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
+    from contato import complemento_do_pedido as cp
+    pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
+    motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
+    falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
+    valor = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. O valor da compra sai da pesquisa de preços."
+             if linha.get("valor") else "O valor da compra sai da pesquisa de preços.")
+    resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
     p, m = compra["processo"], compra["modelo"]
     linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
               for i in compra["itens"]]
     modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
-    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f'{p["secretaria"]}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
-            {**comum, "ordem": 2, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
-            {**comum, "ordem": 3, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
+    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
+             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+            {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
+            {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
+            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},
+            {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
+            {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
+            {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
+            {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
