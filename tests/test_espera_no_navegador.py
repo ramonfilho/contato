@@ -94,7 +94,7 @@ class Pagina:
         r = tela.tratar({"rawPath": partes.path, "rawQueryString": partes.query, "body": corpo, "requestContext": {"http": {"method": rota.request.method}},
                          "cookies": [f"{tela.COOKIE}={self.site.sessao}"]}, self.site.fonte, SEGREDO, BASE)
         if r["statusCode"] == 303:      # o navegador seguiria o endereço pela rede, fora do teste
-            rota.fulfill(status=200, content_type="text/html", body=f"<p>vai para {r['headers']['location']}</p>")
+            rota.fulfill(status=200, content_type="text/html", body=f"<style>@view-transition{{navigation:auto}}</style><p>vai para {r['headers']['location']}</p>")      # com a regra da troca de página, como toda tela do sistema
             return
         dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
         rota.fulfill(status=r["statusCode"], headers=r["headers"], body=dados)
@@ -146,7 +146,7 @@ def pagina(navegador, site, monkeypatch, compras):  # noqa: F811
     p = Pagina(navegador, site, monkeypatch)
     site.juiz(compras["leite"])
     yield p
-    assert [e for e in p.erros if e != "Transition was skipped"] == []      # a troca de página com movimento, que o goto do teste corta
+    assert p.erros == []
     texto = p.pg.inner_text("body").lower()
     assert "de novo" not in texto.replace("procurar de novo", "") and "erro" not in texto.split()
 
@@ -1170,7 +1170,7 @@ def test_recarregar_voltar_e_duas_abas(navegador, de_fora, processo, monkeypatch
     assert [m for _, m, _ in _na_tela(outra)] == [False, True, False]
     de_fora.pg.locator("#de-fora li.compra:visible label").nth(2).click()
     assert _gravada(de_fora)["chave_compra"] == C
-    assert _gravada(outra)["chave_compra"] == C and set(outra.erros) <= {"Transition was skipped"}                          # quem não mexeu na segunda não desfaz a escolha da primeira
+    assert _gravada(outra)["chave_compra"] == C and outra.erros == []                          # quem não mexeu na segunda não desfaz a escolha da primeira
     de_fora.pg.go_back()                                                                         # o Voltar do navegador traz a escolha feita, e não uma seleção nova
     de_fora.passar(5)
     assert "Compra escolhida como modelo." in de_fora.pg.inner_text("#lista") and _na_tela(de_fora) == []
