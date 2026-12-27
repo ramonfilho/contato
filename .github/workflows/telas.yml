@@ -1,0 +1,100 @@
+# A prova das telas no GitHub, que é de graça para este repositório (27/12/2026). Os navegadores escondidos disputavam o Mac, em que só cabem quatro ao mesmo tempo.
+#
+# Como outro ramo usa: ponha na mensagem do commit quais telas quer, e suba o ramo.
+#   [telas]                             todas as telas de scripts/prova_das_telas/telas.txt
+#   [telas: novo pedido, usuários]      só as que começam com esses nomes
+# Tela nova ganha uma linha no telas.txt do próprio ramo. Commit sem [telas] não roda nada aqui. Para rodar de novo sem mudar código: git commit --allow-empty -m "[telas]"
+#
+# O que sai: um pacote por motor e largura (telas-webkit-390 e assim por diante), com a imagem de cada tela, e o pacote prova-das-telas, com a lista de defeitos de todos.
+#   gh run list --branch <ramo> --workflow telas.yml       o número da rodada
+#   gh run download <número> -n prova-das-telas            só a lista de defeitos
+#   gh run download <número>                               a lista e as imagens
+# A rodada fica verde mesmo com defeito: a lista é para quem constrói, e quem barra o pacote continua sendo o CI. O nome de tela que não existe deixa a rodada vermelha.
+# O banco é inventado (scripts/prova_das_telas/casa.py), porque o repositório é público e as imagens também.
+name: Prova das telas
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+    inputs:
+      telas:
+        description: "Nomes das telas, separados por vírgula. Vazio roda todas"
+        default: ""
+
+# o pedido novo do mesmo ramo toma o lugar do anterior. O commit sem [telas] tem um grupo só dele, senão ele cortaria a prova que está rodando
+concurrency:
+  group: telas-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[telas')) && 'prova' || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prova:
+    name: ${{ matrix.motor }} em ${{ matrix.largura }}
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[telas')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        motor: [webkit, chromium]       # o motor do Safari e o do Chrome
+        largura: [390, 1280, 1800]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: contato_teste
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONTATO_TESTE_BANCO_URL: postgresql://postgres@127.0.0.1:5432/contato_teste
+      # pela variável, e não dentro do comando: a mensagem do commit é texto livre
+      MENSAGEM: ${{ github.event_name == 'workflow_dispatch' && format('[telas:{0}]', inputs.telas) || github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"       # a da nuvem
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install -e . playwright==1.62.0
+      - run: python -m playwright install --with-deps ${{ matrix.motor }}
+      - name: prova
+        run: python scripts/prova_das_telas ${{ matrix.motor }} ${{ matrix.largura }} --saida prova
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: telas-${{ matrix.motor }}-${{ matrix.largura }}
+          path: prova
+          retention-days: 14
+
+  lista:
+    name: a lista de defeitos
+    needs: prova
+    if: always() && needs.prova.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: telas-*
+          path: partes
+      - name: junta as listas
+        run: |
+          mkdir -p prova
+          find partes -name 'defeitos_*.txt' | sort | xargs cat > prova/defeitos.txt
+          cat prova/defeitos.txt
+          { echo '## Prova das telas'; echo; echo '```'; cat prova/defeitos.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prova-das-telas
+          path: prova
+          retention-days: 14

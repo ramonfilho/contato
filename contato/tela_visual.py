@@ -132,17 +132,20 @@ def consulta(parametros: dict, **troca) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # A casca das páginas.
 
-def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> str:
+def cabecalho_da_pagina(titulo: str, base: str, da_compra: bool = False) -> str:
+    """`da_compra` traz a aparência e o comportamento das páginas de uma compra. Quem ainda não entrou no sistema não os carrega."""
+    aparencia = f'<link rel="stylesheet" href="{estatico(base, "compra.css")}">\n' if da_compra else ""
+    script = f'<script src="{estatico(base, "compra.js")}" defer></script>\n' if da_compra else ""
     return ('<!DOCTYPE html>\n<html lang="pt-BR">\n<head>\n<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="robots" content="noindex">\n'
             f'<title>{_e(titulo)} | Bring Data</title>\n'
             f'<link rel="preload" href="{estatico(base, "sora-400-latin.woff2")}" as="font" type="font/woff2" crossorigin>\n'
             f'<link rel="stylesheet" href="{estatico(base, "govbr.css")}">\n'
             f'<link rel="stylesheet" href="{estatico(base, "tema-bring.css")}">\n'
-            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n<link rel="stylesheet" href="{estatico(base, "compra.css")}">\n'
+            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n{aparencia}'
             # o pacote de interface vai sem defer: a página só aparece com ele ligado, e nenhum clique passa antes dele na internet lenta
             f'<script src="{estatico(base, "interface-ajustes.js")}"></script>\n<script src="{estatico(base, "interface.js")}"></script>\n'
-            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n<script src="{estatico(base, "compra.js")}" defer></script>\n</head>\n')
+            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n{script}</head>\n')
 
 
 def aviso_certo(texto: str, acao: str = "", tira: str = "") -> str:
@@ -205,7 +208,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
              'Nenhum número aqui é do município.</span></div>' if exemplo else "")
     # quantos segundos a sessão ainda dura, para o pacote de interface avisar um minuto antes do fim e oferecer mais tempo
     sessao = f' data-ui-sessao="{int(c["sessao_segundos"])}" data-renova="{_e(base)}/renovar"' if c.get("sessao_segundos") else ""
-    return (cabecalho_da_pagina(titulo, base) +
+    return (cabecalho_da_pagina(titulo, base, da_compra=True) +
             f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'

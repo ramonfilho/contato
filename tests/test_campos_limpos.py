@@ -150,7 +150,7 @@ class Visita:
 
 def _todos(con, monkeypatch):
     visitas = [Visita(con, monkeypatch)]
-    visitas[0].andar(f"{BASE}/entrar")
+    visitas[0].andar(f"{BASE}/entrar?volta={BASE}/pedido")                              # quem perdeu a sessão entra e volta para a página em que estava
     for email in ("central@teste.invalid", "saude@teste.invalid"):
         visitas.append(Visita(con, monkeypatch, email))
         visitas[-1].andar(f"{BASE}/")

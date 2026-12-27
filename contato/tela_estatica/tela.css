@@ -363,3 +363,6 @@ td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-esco
 /* o texto só para quem ouve e o botão Mostrar, que são postos por cima, rolam junto com a tabela larga em vez de esticar a página */
 .br-table .responsive{position:relative}
 .resumo{min-width:0}.resumo .grande{overflow-wrap:anywhere}
+/* no celular, o botão de texto comprido quebra em duas linhas em vez de esticar a página, e o nome de arquivo sem espaço também */
+@media(max-width:640px){main .br-button:not(.circle){max-width:100%;height:auto;min-height:40px;padding-block:6px;white-space:normal}main .br-button.small:not(.circle){min-height:32px;padding-block:3px}}
+.resultados>*,.resultado{min-width:0}.resultado{overflow-wrap:anywhere}
