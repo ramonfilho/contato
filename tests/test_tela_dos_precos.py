@@ -432,6 +432,10 @@ def test_o_pedido_ja_vem_com_o_prazo_e_a_pessoa_troca_o_dia_em_um_campo(compra, 
     assert f'data-no-texto="{dia}"' in campo and f"até {dia}." in muleta and re.search(r'data-prazo-do-pedido="(pedido-\d+)"', campo)[1] in muleta
 
 
+def test_os_cinco_dias_uteis_pulam_o_fim_de_semana_e_o_feriado_nacional():
+    assert tela_dos_precos.dia_util_depois(dt.date(2026, 12, 27), 5) == dt.date(2027, 1, 4) and tela_dos_precos.dia_util_depois(dt.date(2027, 1, 4), 5) == dt.date(2027, 1, 11)
+
+
 def test_o_arquivo_e_obrigatorio_e_a_tela_diz_o_artigo_do_decreto(compra, dela):
     muleta = item(dela.abre(compra), "muleta axilar")
     assert re.search(r'name="arquivo" type="file"[^>]* required', muleta) and "O decreto 826/2023 pede este arquivo no processo (art. 3º, VII)." in texto(muleta)

@@ -87,7 +87,8 @@ def etiqueta_do_item(item: dict) -> str:
 
 
 def quantidade(item: dict) -> str:
-    return f'{tc.quantidade_falada(item["quantidade"])} {item["unidade"] or ""}'.strip()
+    unidade = item["unidade"] or ""
+    return f'{tc.quantidade_falada(item["quantidade"])} {"unidades" if unidade == "unidade" and float(item["quantidade"]) > 1 else unidade}'.strip()
 
 
 def linha_do_item(item: dict, dentro: str, aberto: bool) -> str:
@@ -243,10 +244,13 @@ def usar_todas(pg: Pagina, itens: list[dict]) -> str:
 PRAZO_DA_RESPOSTA = 5       # dias úteis que o pedido já vem dando à empresa. O decreto pede prazo compatível com o que se compra e não diz o número (art. 5º, § 2º, I): a pessoa troca o dia
 
 
+FERIADOS = {(1, 1), (4, 21), (5, 1), (9, 7), (10, 12), (11, 2), (11, 15), (11, 20), (12, 25)}      # os nacionais de dia fixo. Os de Contagem entram com o pacote do edital (regras_do_edital.py)
+
+
 def dia_util_depois(hoje: date, dias: int) -> date:
     while dias:
         hoje += timedelta(days=1)
-        dias -= hoje.weekday() < 5
+        dias -= hoje.weekday() < 5 and (hoje.month, hoje.day) not in FERIADOS
     return hoje
 
 
