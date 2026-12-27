@@ -16,7 +16,8 @@ from typing import Any
 from contato import acesso_do_piloto, db, etapas_da_compra, pesquisa_de_precos
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
-LIMITE_DA_LISTA = 200
+LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
+POR_PAGINA = 20
 TAMANHO_DOS_CAMPOS = {"responsavel": 120, "prazo": 10, "processo_no_sei": 60}
 FALTA = "[FALTA:"                       # no texto de uma parte, o dado que só a prefeitura sabe: [FALTA: a dotação orçamentária]
 SO_O_CENTRAL = "so o setor de compras aprova, devolve e registra as aprovacoes"
@@ -54,15 +55,15 @@ def _das_compras(v: db.Conexao, ids: list[int] | None) -> dict[int, dict[str, An
     for l in v.execute("SELECT DISTINCT ON (processo_id) processo_id, id, origem, chave_compra, objeto, orgao, usuario_id, escolhida_em FROM escolha_da_compra_parecida "
                        "WHERE processo_id = ANY(%s) ORDER BY processo_id, (vale_para = 'compra') DESC, id DESC", todas).fetchall():
         compras[l["processo_id"]]["modelo"] = dict(l)
-    documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0} for l in v.execute(
+    documentos = {l["id"]: {**l, "partes": 0, "prontas": 0, "faltas": 0, "corrigidas": 0} for l in v.execute(
         "SELECT DISTINCT ON (processo_id, tipo) id, processo_id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em FROM documento_do_processo "
         "WHERE processo_id = ANY(%s) ORDER BY processo_id, tipo, versao DESC", todas).fetchall()}
     for l in v.execute(
             "SELECT documento_id, count(*) AS partes, count(*) FILTER (WHERE estado = 'pronta') AS prontas, "
-            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, max(id) AS ultima, max(gravada_em) AS gravada_em "
-            "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, estado, texto, gravada_em FROM parte_do_documento WHERE documento_id = ANY(%s) "
+            "COALESCE(sum((length(texto) - length(replace(texto, %s, ''))) / %s), 0) AS faltas, count(*) FILTER (WHERE por = 'pessoa') AS corrigidas, max(id) AS ultima "
+            "FROM (SELECT DISTINCT ON (documento_id, ordem) id, documento_id, estado, texto, por FROM parte_do_documento WHERE documento_id = ANY(%s) "
             "ORDER BY documento_id, ordem, id DESC) p GROUP BY documento_id", (FALTA, len(FALTA), list(documentos))).fetchall():
-        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "ultima")}, gravada_em=l["gravada_em"])
+        documentos[l["documento_id"]].update({k: int(l[k]) for k in ("partes", "prontas", "faltas", "corrigidas", "ultima")})
     for d in documentos.values():
         d["estado"] = "escrevendo" if d["terminou_em"] is None or d["prontas"] < d["partes"] else "pronto"
         compras[d["processo_id"]]["documentos"][d["tipo"]] = d
@@ -87,18 +88,25 @@ def _mudou_em(compra: dict[str, Any]) -> str:
                *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else []))
 
 
-def listar(con: db.Conexao, usuario_id: int) -> list[dict[str, Any]]:
-    """As compras que o usuário vê, da mais nova para a mais velha, com o ponto de cada uma e se a vez é dele."""
+def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, Any]:
+    """As compras que o usuário vê, com o ponto de cada uma: primeiro as que esperam por ele, depois as que estão com outro setor, e no fim as prontas para publicar.
+    Dentro de cada grupo, a que mudou por último vem na frente."""
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         compras = _das_compras(v, None)
     _quem_abriu(con, compras)
-    saida = []
+    todas = []
     for c in compras.values():
         situacao = etapas_da_compra.situar(c)
-        saida.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao,
-                      "desde": _mudou_em(c), "minha": etapas_da_compra.e_a_vez_de(usuario.papel, c, situacao)})
-    return saida
+        grupo = "prontas" if situacao["etapa"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(usuario.papel, c, situacao) else "outras"
+        todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
+                      "grupo": grupo})
+    todas.sort(key=lambda c: c["desde"], reverse=True)
+    todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
+    paginas = max(1, -(-len(todas) // POR_PAGINA))
+    pagina = min(max(1, pagina), paginas)
+    return {"compras": todas[(pagina - 1) * POR_PAGINA:pagina * POR_PAGINA], "pagina": pagina, "total": len(todas),
+            "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
 
 
 def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
@@ -115,7 +123,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         compra["precos"] = pesquisa_de_precos.resumo(v, processo_id)
     pessoas = _quem_abriu(con, {processo_id: compra})
     campos: dict[str, dict[str, str]] = {}
-    for l in compra.pop("campos_gravados"):
+    for l in compra["campos_gravados"]:
         if l["valor"] is not None:
             campos.setdefault(l["etapa"], {})[l["campo"]] = l["valor"]
     return {**compra, "campos": campos, "pessoas": {str(k): p for k, p in pessoas.items()}, "desde": _mudou_em(compra)}

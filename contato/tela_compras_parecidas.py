@@ -322,6 +322,8 @@ class _Pagina:
         self.falta_na_escolhida = p["estado"]["motivo"] == "falta_o_documento"
         # a escolha que já valia só para este documento continua valendo só para ele quando o servidor a troca
         self.so_o_documento = self.falta_na_escolhida or (p["estado"]["escolha"] or {}).get("vale_para") == "documento"
+        self.ler_compra: Callable[[], dict[str, Any]] = dict      # a compra inteira, para a página mostrar as 9 etapas (contato/tela_da_compra.py)
+        self.de = "compra"
         self.nomes: Callable[[], dict[str, Any] | None] = lambda: None      # os nomes da coisa que já chegaram, sem esperar pelos que faltam
 
     def custo_dos_nomes(self) -> dict[str, float]:
@@ -526,14 +528,15 @@ class _Pagina:
                       f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(self.texto)}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
-               '<button class="br-button secondary" type="submit">Seguir sem modelo</button></form>') if com_sem_modelo else ""
-        return visual.pagina_com_casca(
+               '<button class="br-button secondary" type="submit">Escrever sem modelo</button></form>') if com_sem_modelo else ""
+        from contato import tela_da_compra
+        compra = self.ler_compra()
+        return tela_da_compra.moldura(
             "Compras parecidas",
             f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
-            f'<div class="acoes rodape-da-escolha">{sem}<a class="br-button" href="{_e(self.base)}/processos" data-ui-voltar>Voltar para os processos</a></div>',
-            base=self.base, cascata=self.cascata, ativo="processos",
-            migalhas=[(self.cascata["prefeitura"]["nome"], f"{self.base}/"), ("Processos de compra", f"{self.base}/processos"), ("Compras parecidas", None)])
+            f'<div class="acoes rodape-da-escolha">{sem}{tela_da_compra.botao_de_voltar(self.base, compra, self.de)}</div>',
+            base=self.base, cascata=self.cascata, compra=compra, aqui="modelo")
 
 
 CARREGANDO = (f'<div id="carregando" class="carregando" hidden><p class="espera" role="status">{icone("search")}<span></span></p>'
@@ -824,13 +827,17 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None
     pg = _Pagina(base, segredo, usuario_id, ler_cascata(), p, texto, forma)
     pg.nomes = nomes or pg.nomes
+    pg.ler_compra = lambda: fonte.compra(usuario_id, pg.processo)
+    from contato.tela_da_compra import VOLTAS
+    pg.de = entrada.get("de", "") if entrada.get("de") in VOLTAS and entrada.get("de") != "modelo" else "compra"
+    feita = f"/compra?processo={pg.processo}&feito=modelo"      # quem escolhe volta para a compra, que diz o próximo passo (Decisão 291)
     if no_clique:
         return _pagina_do_clique(tela, pg, fonte, adiantada, bool(funcao_de_fora), inicio)
 
     if acao == "sem_modelo":
         fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
                                                       "so_o_documento": pg.so_o_documento or campos.get("so_o_documento") == "1"})
-        return tela._redireciona(base, pg.endereco())
+        return tela._redireciona(base, feita)
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista.get("u"), lista.get("p"), lista.get("t")) != (usuario_id, pg.processo, pg.tipo):
@@ -841,7 +848,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 chaves, sozinha = [c[0] for c in lista["c"]], campos.get("sozinha")
                 nao_mexeu = compra[0] in (lista.get("m"), sozinha) and not campos.get("seguir_com") and campos.get("clicou") != "1"
                 if p["estado"]["situacao"] != "perguntar" and nao_mexeu:
-                    return tela._redireciona(base, pg.endereco())      # vale a escolha gravada, também na página velha
+                    return tela._redireciona(base, feita)      # vale a escolha gravada, também na página velha
                 # a sugerida de fora é a que a página selecionou depois de conferir os documentos, e pode não haver nenhuma
                 sugerida = lista["s"] if lista["o"] != "outro_orgao" else sozinha if sozinha in chaves else None
                 vistas = [k for k in re.findall(r"\S+", campos.get("vistas", "")) if k in chaves][:QUANTAS] or chaves[:lista.get("n")]
@@ -850,7 +857,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
-                return tela._redireciona(base, pg.endereco())
+                return tela._redireciona(base, feita)
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
