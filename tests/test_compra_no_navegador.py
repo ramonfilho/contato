@@ -287,7 +287,8 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, ser
 
     # os preços
     _abre_da_lista(dela).clica("Conferir os preços", vai="/precos")
-    dela.confere("precos").clica("Enviar ao setor de compras")
+    # a página da espera se troca sozinha pela lista quando os preços ficam prontos
+    dela.espera("Todos os itens têm preço.").confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
     _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos")
     central.confere("precos para fechar").clica("Fechar o valor")
