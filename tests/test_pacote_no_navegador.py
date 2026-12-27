@@ -288,6 +288,17 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1 and len(numeros) == 1
 
 
+def test_o_cadastro_que_caiu_no_envio_volta_preenchido_menos_a_senha(pessoa, casa, con):  # noqa: F811
+    pg = pessoa.pg
+    pessoa.abrir("/usuarios")
+    pg.fill("#u-nome", "Ana"), pg.fill("#u-email", "ana@teste.invalid"), pg.select_option("#u-papel", "central"), pg.fill("#u-senha", CHAVE), pg.fill("#u-senha2", CHAVE)
+    casa.cai = 1
+    pg.click("text=Cadastrar usuário")
+    expect(pg.locator(".ui-faixa")).to_contain_text("O sistema caiu durante o envio, e o que você escreveu está de volta.")      # a página que espera voltou sozinha
+    assert [pg.input_value(c) for c in ("#u-nome", "#u-email", "#u-papel", "#u-senha")] == ["Ana", "ana@teste.invalid", "central", ""]
+    assert not con.execute("SELECT 1 FROM usuario WHERE email = 'ana@teste.invalid'").fetchall()
+
+
 def test_sair_do_cadastro_pela_metade_pergunta_antes(pessoa):
     pg = pessoa.pg
     pessoa.abrir("/usuarios")

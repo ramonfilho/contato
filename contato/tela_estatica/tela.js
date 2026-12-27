@@ -889,6 +889,12 @@
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar); } });
   });
 
+  // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
+  if ($('[data-volta]')) try {
+    var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
+    if (caido) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(caido, { caiu: true })));
+  } catch (erro) { /* o navegador não deixa guardar nada */ }
+
   // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
   todos('[data-volta]').forEach(function (bloco) {
     var inicio = Date.now(), frase = $('.espera span', bloco);
