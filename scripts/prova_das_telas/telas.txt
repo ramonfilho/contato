@@ -38,7 +38,7 @@ central | nomes que ficaram | /usuarios?conferir=1
 saude | registro de acesso da secretaria | /acessos
 central | registro de acesso sem resultado | /acessos?compra=zzzqqq
 central | dados do teste | /dados-do-teste
-central | dados do teste com o fim gravado | /dados-do-teste | escreve #t-fim = 02/11/2026 > clica form:has(#t-fim) button > espera #t-palavra
+central | dados do teste com o fim gravado | /dados-do-teste | escreve #t-fim = 02/11/2026 > clica form:has(#t-fim) button > espera text=O teste acabou em 02/11/2026
 central | aviso com o desfazer | /usuarios?feito=bloquear&quem={da_saude} | espera .ui-aviso | .ui-avisos
 central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/processos'] > espera dialog[open] > pausa 700 | dialog[open]
 central | custo de IA | /custo-ia
