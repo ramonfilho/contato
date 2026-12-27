@@ -226,3 +226,48 @@ def test_a_proposta_anexada_volta_igual_e_o_que_nao_serve_diz_por_que(compra, de
     assert r["statusCode"] == 200 and base64.b64decode(r["body"]) == dados and r["headers"]["content-type"] == "application/pdf" and "Or%C3%A7amento" in r["headers"]["content-disposition"]
     assert Pessoa(quem["obras"]).pede("GET", baixa)["statusCode"] == 404                       # a outra secretaria não baixa
     assert dela.pede("POST", "/compra", "x", **{"content-type": "multipart/form-data; boundary=a"})["statusCode"] in (400, 403)      # só a página dos preços recebe arquivo
+
+
+def pagina_da_compra(pessoa: Pessoa, compra: int) -> str:
+    return texto(pessoa.pede("GET", f"/compra?processo={compra}")["body"])
+
+
+def test_enviar_fechar_e_devolver_levam_o_total_e_a_situacao_para_a_compra(compra, dela, central):
+    def botao_de_enviar() -> str:
+        return re.search(r"<button[^>]*>Enviar ao setor de compras</button>", dela.abre(compra))[0]
+
+    assert "disabled" in botao_de_enviar() and "Falta resolver: muleta axilar, andador articulado." in botao_de_enviar()
+    cedo = dela.manda(compra, acao="enviou", por="secretaria", etapa="pesquisa-de-precos")
+    assert cedo["statusCode"] == 400 and "Faltam 2 itens na pesquisa de preços" in texto(cedo["body"])          # o envio direto também é recusado
+    hoje = dt.date.today().strftime("%d/%m/%Y")
+    por_nome = {n: re.search(r'id="item-(\d+)"', item(dela.abre(compra), n))[1] for n in ("muleta axilar", "andador articulado")}
+    aviso_e_volta(dela.responde(compra, item=por_nome["andador articulado"], empresa="Casa do Andador", valor="250,00", dia=hoje))
+    for numero in por_nome.values():
+        aviso_e_volta(dela.manda(compra, acao="justificou", item=numero, texto="A pesquisa achou menos de três preços."))
+    assert "disabled" not in botao_de_enviar() and "Valor da compra: R$ 2.810,00" in texto(dela.abre(compra))
+    assert aviso_e_volta(dela.manda(compra, acao="enviou", por="secretaria", etapa="pesquisa-de-precos")).endswith(f"/compra?processo={compra}&feito=enviou")
+    assert "R$ 2.810,00" in pagina_da_compra(dela, compra) and "Está com o setor de compras" in pagina_da_compra(dela, compra)
+    assert "Enviar ao setor de compras" not in texto(dela.abre(compra)) and "Tirar da conta" not in texto(dela.abre(compra))
+    # o setor de compras devolve com o motivo, e a secretaria volta a mexer
+    sem = central.manda(compra, acao="devolveu", por="compras", etapa="pesquisa-de-precos", motivo=" ")
+    assert sem["statusCode"] == 400 and "Escreva o que precisa mudar." in texto(sem["body"]) and 'id="devolver" method="post"' in sem["body"] and not re.search(r'id="devolver"[^>]* hidden', sem["body"])
+    aviso_e_volta(central.manda(compra, acao="devolveu", por="compras", etapa="pesquisa-de-precos", motivo="Falta o frete do andador."))
+    devolvida = texto(dela.abre(compra))
+    assert "A pesquisa de preços foi devolvida para corrigir. Motivo: Falta o frete do andador." in devolvida and "Tirar da conta" in devolvida
+    aviso_e_volta(dela.manda(compra, acao="enviou", por="secretaria", etapa="pesquisa-de-precos"))
+    # e fecha o valor
+    assert "Fechar o valor" in texto(central.abre(compra)) and "Confira o preço de cada item." in texto(central.abre(compra))
+    assert aviso_e_volta(central.manda(compra, acao="aprovou", por="compras", etapa="pesquisa-de-precos")).endswith(f"/compra?processo={compra}&feito=aprovou")
+    fechada = texto(dela.abre(compra))
+    assert "A pesquisa de preços está fechada. A compra está na etapa 5 de 9" in fechada and "Fechar o valor" not in fechada and "R$ 2.810,00" in pagina_da_compra(dela, compra)
+    segunda = central.manda(compra, acao="aprovou", por="compras", etapa="pesquisa-de-precos")
+    assert aviso_e_volta(segunda).endswith("feito=andou")                                       # o segundo clique não anda duas vezes
+
+
+@pytest.mark.parametrize("de, frase, rota", [("compras", "Voltar para Compras", "/compras"), ("compra", "Voltar para a compra", "/compra?processo="), ("termo_de_referencia", "Voltar para o termo", "/documento?processo=")])
+def test_voltar_leva_a_pagina_de_onde_a_pessoa_veio_tambem_depois_de_gravar(compra, dela, de, frase, rota):
+    numero = re.search(r'id="item-(\d+)"', item(dela.abre(compra, de=de), "muleta axilar"))[1]
+    volta = aviso_e_volta(dela.manda(compra, acao="justificou", item=numero, texto="A pesquisa achou dois preços.", de=de))
+    pagina = dela.pede("GET", volta.removeprefix(BASE).split("#")[0])["body"]
+    botao = re.search(r'<a class="br-button" href="([^"]*)" data-de-volta>.*?<span>([^<]*)</span>', pagina)
+    assert botao[1].startswith(BASE + rota) and botao[2].startswith(frase)
