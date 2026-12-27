@@ -50,3 +50,57 @@ def test_o_github_so_roda_a_prova_quando_a_mensagem_pede_e_nas_tres_larguras_dos
     assert "contains(github.event.head_commit.message, '[telas')" in fluxo and "motor: [webkit, chromium]" in fluxo and "largura: [390, 1280, 1800]" in fluxo
     comandos = re.findall(r"^\s+(?:- )?run: (.+)$", fluxo, re.M)
     assert not any("github.event" in c for c in comandos)                                        # a mensagem é texto livre, e só entra pela variável
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A prova enxerga: uma página de propósito errada, num navegador de verdade. Sem o Playwright (é o caso da CI), estes são pulados.
+
+@pytest.fixture
+def pagina():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        try:
+            navegador = getattr(p, __import__("os").environ.get("CONTATO_TESTE_NAVEGADOR", "chromium")).launch()
+        except playwright.Error as erro:
+            pytest.skip(f"sem o navegador do Playwright: {str(erro)[:80]}")
+        yield navegador.new_page(viewport={"width": 390, "height": 600})
+
+
+CERTA = """<style>button, input {font: inherit}</style><main style="font:16px sans-serif"><h1>Compras</h1><p>Um texto que cabe na tela.</p><button onclick="this.textContent = 'Aberto'">Abrir</button><p><a href="#fim">Ir ao fim</a></p>
+<label>Nome <input name="nome"></label><details><summary>Ver mais</summary><p>O resto</p></details><p id="fim">Fim</p></main>"""
+
+
+def _clica_tudo(pagina, html):
+    prova_ = prova.Prova(None, None, "chromium", 390, Path("."))
+    achados = []
+    pagina.set_content(html)
+    for n, rotulo, _desligado in pagina.evaluate(prova.MARCA, "main"):
+        pagina.set_content(html)
+        pagina.evaluate(prova.MARCA, "main")
+        achados.append(prova_.clica(pagina, n, rotulo))
+    return [a for a in achados if a], len(achados)
+
+
+def test_a_pagina_certa_nao_tem_defeito(pagina):
+    pagina.set_content(CERTA)
+    assert pagina.evaluate(prova.OLHA, "main") == [] and _clica_tudo(pagina, CERTA) == ([], 4)
+
+
+@pytest.mark.parametrize("estrago, frase", [
+    ('<button>Morto</button>', 'não responde: button "Morto"'),
+    ('<div style="position:relative"><button onclick="this.textContent=1">Tapado</button><div style="position:absolute;inset:0"></div></div>', 'coberto por DIV.: button "Tapado"'),
+])
+def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, estrago, frase):
+    achados, _ = _clica_tudo(pagina, CERTA.replace("<h1>", estrago + "<h1>"))
+    assert achados == [frase]
+
+
+@pytest.mark.parametrize("estrago, comeco", [
+    ('<p style="width:700px">Largo demais</p>', "a página rola de lado: "),
+    ('<button style="width:40px;overflow:hidden;white-space:nowrap">Um texto comprido</button>', 'texto cortado de lado: button "Um texto comprido"'),
+    ('<p style="font-size:11px">Miúdo</p>', 'letra de 11px: p "Miúdo"'),
+    ('<div style="position:relative;height:30px"><span>Um</span><span style="position:absolute;left:0">Por cima</span></div>', 'um por cima do outro: span "Um" e span "Por cima"'),
+])
+def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
+    pagina.set_content(CERTA.replace("<h1>", estrago + "<h1>"))
+    assert any(a.startswith(comeco) for a in pagina.evaluate(prova.OLHA, "main"))

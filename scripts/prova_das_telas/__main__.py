@@ -3,7 +3,7 @@
 Entrada: python scripts/prova_das_telas <webkit|chromium> <largura> [--telas "novo pedido, usuários"] [--saida pasta]. Sem --telas, vale o [telas: ...] da variável MENSAGEM, e sem ele,
 todas as do telas.txt. O banco vem de CONTATO_TESTE_BANCO_URL. O que acontece: cada clique acontece numa tela recém-aberta, com o banco no molde (casa.py).
 Saída: uma imagem de cada tela e o arquivo defeitos_<motor>_<largura>.txt na pasta. No GitHub quem chama é .github/workflows/telas.yml.
-Um elemento responde quando, em até 400 milissegundos do clique, a tela muda, o cursor vai para ele, ou sai um pedido, uma janela ou um arquivo."""
+Um elemento responde quando, em até 400 milissegundos do clique, a tela muda, ou sai um pedido, uma janela ou um arquivo. O campo também responde recebendo o cursor."""
 from __future__ import annotations
 
 import argparse
@@ -32,8 +32,9 @@ MARCA = r"""(raiz) => {
 VIGIA = """() => { window.__mudou = []; const m = s => window.__mudou.push(s);
   new MutationObserver(l => l.forEach(x => { if (x.attributeName !== 'data-prova') m(x.type); })).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   ['focusin', 'change', 'toggle', 'submit'].forEach(g => document.addEventListener(g, () => m(g), true)); window.addEventListener('scroll', () => m('scroll'), true); }"""
-MUDOU = """n => { const e = document.querySelector(`[data-prova='${n}']`);
-  return !window.__mudou || window.__mudou.length > 0 || (!!e && ((e.matches('label') && !!e.control && e.control.checked) || (e.type === 'radio' && e.checked))); }"""
+# o cursor que só para no elemento conta para o campo. No motor do Chrome ele para também no botão que não faz nada
+MUDOU = """n => { const e = document.querySelector(`[data-prova='${n}']`), campo = !!e && e.matches('input, select, textarea, label');
+  return !window.__mudou || window.__mudou.some(x => campo || x !== 'focusin') || (!!e && ((e.matches('label') && !!e.control && e.control.checked) || (e.type === 'radio' && e.checked))); }"""
 # onde a pessoa clicaria: o meio da primeira linha do elemento, porque o link que quebra em duas linhas tem um vazio no meio da caixa
 PONTO = """n => { const e = document.querySelector(`[data-prova='${n}']`), r = e.getClientRects()[0], x = r.left + Math.min(r.width / 2, 300), y = r.top + r.height / 2, t = document.elementFromPoint(x, y);
   const dele = t && (e === t || e.contains(t) || (t.closest('label') && t.closest('label').control === e));
