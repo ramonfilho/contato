@@ -15,12 +15,13 @@ from decimal import Decimal
 from html import escape
 from typing import Any
 
+from contato.busca_de_precos import REGRA_DO_DESCARTE
 from contato.fornecedores_na_tela import _cnpj
 
 MINIMO = 3
-METODO = ("O valor de cada item é a mediana dos preços que valem, que é o preço do meio quando eles ficam em ordem. Saíram da conta os preços de outra unidade, os menores que a metade e os "
-          "maiores que o dobro do preço do meio, e os que a pessoa tirou com o motivo escrito (decreto 826/2023, art. 6º). O preço com mais de um ano só entrou quando o último ano não tinha três, "
-          "e com o valor corrigido pelo IPCA (art. 5º, § 3º).")
+METODO = ("O valor de cada item é a mediana dos preços que valem, que é o preço do meio quando eles ficam em ordem. Não entraram na conta os preços de outro item e de outra unidade, e os que a "
+          f"pessoa tirou com o motivo escrito (decreto 826/2023, art. 6º). {REGRA_DO_DESCARTE} O preço com mais de um ano só entrou quando o último ano não tinha três, e com o valor corrigido pelo "
+          "IPCA (art. 5º, § 3º).")
 Celula = Any     # texto, Decimal (dinheiro), int ou float (quantidade) ou date
 
 
@@ -29,7 +30,8 @@ def _dia(iso: str | None) -> dt.date | str:
 
 
 def _dinheiro(v: Any) -> Decimal | str:
-    return "" if v is None else Decimal(str(v)).quantize(Decimal("0.01"))
+    """Em centavos. O preço de menos de um real guarda as quatro casas que entram na conta."""
+    return "" if v is None else Decimal(str(v)).quantize(Decimal("0.01") if not 0 < abs(Decimal(str(v))) < 1 or Decimal(str(v)) == round(Decimal(str(v)), 2) else Decimal("0.0001"))
 
 
 def _precos(item: dict) -> list[dict]:
@@ -59,13 +61,16 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
               for n, i in enumerate(itens, 1)]
     serie, calculo, justificativas, consultadas = [], [], [], []
     for n, i in enumerate(itens, 1):
-        valem = sorted(Decimal(str(p["vale"])).quantize(Decimal("0.01")) for p in _precos(i) if p["usa"])
+        valem = sorted(_dinheiro(p["vale"]) for p in _precos(i) if p["usa"])
         calculo.append([n, i["texto"], ", ".join(_escrito(v) for v in valem) or "Nenhum preço", _dinheiro(i["unitario"]), float(i["quantidade"]), _dinheiro(i["total"])])
         if texto := i["justificativa"] or i["justificativa_do_sistema"]:
             justificativas.append([n, i["texto"], texto])
         for p in _precos(i):
             motivo = p["motivo"] or ("" if p["usa"] else "Ficou de fora da conta")
-            if p.get("conta") and p.get("vale"):
+            if p.get("conversao") and p.get("vale"):
+                motivo = " ".join(x for x in (f'Vale {_escrito(_dinheiro(p["vale"]))} na unidade do item: {p["conversao"]["conta"].rstrip(".")}.'
+                                              + (" O valor já está corrigido pelo IPCA." if p.get("conta") else ""), motivo) if x)
+            elif p.get("conta") and p.get("vale"):
                 motivo = " ".join(x for x in (f'Corrigido pelo IPCA de {_escrito(_dinheiro(p["preco"]))} para {_escrito(_dinheiro(p["vale"]))}.', motivo) if x)
             serie.append([n, i["texto"], p.get("descricao") or "", _origem(p), p.get("empresa") or "", _cnpj(p.get("cnpj") or ""), _dia(p["dia"]), p["fonte"], _dinheiro(p["preco"]), "Sim" if p["usa"] else "Não", motivo])
         for e in i.get("consultadas", ()):
@@ -87,7 +92,7 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
 def _escrito(v: Celula) -> str:
     """O valor como a pessoa lê: dinheiro em reais, data no formato brasileiro e quantidade com vírgula."""
     if isinstance(v, Decimal):
-        return "R$ " + f"{v:,.2f}".translate(str.maketrans(",.", ".,"))
+        return "R$ " + f"{v:,.{2 if v == round(v, 2) else 4}f}".translate(str.maketrans(",.", ".,"))
     if isinstance(v, dt.date):
         return v.strftime("%d/%m/%Y")
     if isinstance(v, float):
@@ -110,7 +115,7 @@ def em_html(doc: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # A planilha. Cada quadro é uma aba. O número entra como número, para a pessoa poder somar.
 
-_ESTILOS = ('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="170" formatCode="&quot;R$&quot;\\ #,##0.00"/><numFmt numFmtId="171" formatCode="dd/mm/yyyy"/></numFmts>'
+_ESTILOS = ('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="170" formatCode="&quot;R$&quot;\\ #,##0.00##"/><numFmt numFmtId="171" formatCode="dd/mm/yyyy"/></numFmts>'
             '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
             '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B3B66"/></patternFill></fill></fills>'
             '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="6">'

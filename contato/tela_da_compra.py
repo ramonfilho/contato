@@ -464,7 +464,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
              f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
-    return moldura(p["titulo"], corpo + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
+    # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
+    adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] else ""
+    return moldura(p["titulo"], corpo + adianta + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
 
 
 def MOLDE_DO_MODELO() -> str:

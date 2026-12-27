@@ -225,6 +225,23 @@ class Fonte:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada."""
         return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id})
 
+    def precos_a_preparar(self, usuario_id: int, compra_id: int) -> int:
+        """Quantos itens da compra a conferência dos preços ainda não viu. Sem a chave do modelo no ambiente ela não existe, e a página pesquisa sozinha."""
+        if not _parametro_do_juiz():
+            return 0
+        return len((self._chamar("precos.a_preparar", {"usuario_id": usuario_id, "processo_id": compra_id}) or {}).get("itens", []))
+
+    def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
+        """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""
+        from contato import juiz_da_base_de_leitura as juiz, preparo_dos_precos
+        parametro = _parametro_do_juiz()
+        try:
+            feito = preparo_dos_precos.preparar(self._chamar, usuario_id, compra_id, juiz.chave_do_parametro(parametro)) if parametro else {}
+        except juiz.ErroDoJuiz as erro:
+            print(para_o_log(f"[tela-do-piloto] preparo dos precos: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+            feito = {}
+        return {"prontos": feito.get("prontos", 0), "faltam": feito.get("faltam", 0)}
+
     def anexo_da_cotacao(self, usuario_id: int, compra_id: int, cotacao_id: int) -> dict | None:
         """O arquivo que a empresa mandou com o preço: {nome, tipo, base64}."""
         return self._chamar("precos.anexo", {"usuario_id": usuario_id, "processo_id": compra_id, "acao_id": cotacao_id})
@@ -345,6 +362,12 @@ def fonte_pela_lambda(funcao: str, api: Any = None, guardar_cascata_segundos: fl
 
 
 _FONTES: dict[str, Fonte] = {}
+
+
+def _parametro_do_juiz() -> str:
+    """O nome do parâmetro com a chave do modelo pequeno, o mesmo das compras parecidas. Vazio quer dizer que este ambiente não tem modelo."""
+    from contato import juiz_da_base_de_leitura as juiz
+    return os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
 
 
 def _fonte_do_container(funcao: str) -> Fonte:

@@ -172,7 +172,7 @@
 .lista-precos.so-atencao .item-preco:not([data-atencao]){display:none}
 [data-so-atencao][aria-pressed=true] [data-desligado],[data-so-atencao][aria-pressed=false] [data-ligado]{display:none}
 .procurando{display:grid;gap:14px;justify-items:center;padding:44px 20px;text-align:center}.procurando .espera{display:grid;gap:12px;justify-items:center}.procurando p{margin:0}
-.procurando .roda{width:34px;height:34px;border:4px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}.procurando.falhou .roda{display:none}
+.procurando .roda{width:34px;height:34px;border:4px solid var(--bring-soft);border-top-color:var(--bring-primary);border-radius:50%}
 @media(prefers-reduced-motion:no-preference){.procurando .roda{animation:roda-dos-precos .9s linear infinite}}@keyframes roda-dos-precos{to{transform:rotate(360deg)}}
 @media(max-width:1000px){.lista-precos>.cabeca-precos{display:none}.lista-precos>.item-preco>summary{grid-template-columns:repeat(2,minmax(0,1fr))}.item-preco .nome{grid-column:1/-1}.item-preco .celula.num{text-align:left}
 .item-preco .celula[data-rotulo]::before{content:attr(data-rotulo);display:block;font-size:14px;font-weight:400;color:var(--bring-muted)}.dentro-do-item{padding-left:20px}}
@@ -193,3 +193,5 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .da-compra .rodape-da-escolha p{margin:0;flex:1 1 320px}
 .da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
 .da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha p{display:none}
+.sem-comparacao{display:flex;gap:.75rem;align-items:flex-start;margin:0;padding:.9rem 1rem;border-left:4px solid var(--bring-primary);background:var(--bring-soft);border-radius:6px;max-width:80ch}
+.sem-comparacao .ic{flex:none;margin-top:.15rem}

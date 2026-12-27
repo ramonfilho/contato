@@ -7,24 +7,32 @@ import html
 import io
 import json
 import re
+import threading
 import zipfile
+from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
 import pytest
 
-from contato import tabela_dos_precos
+from contato import busca_de_precos, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos, tabela_dos_precos, tela_dos_precos
 from contato import tela_do_piloto as tela
 from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
 
 BASE, SEGREDO = "/compras-teste", "s" * 40
+RAIZ = Path(__file__).resolve().parents[1]
+UMA_POR_VEZ = threading.Lock()
 
 
 class Pessoa:
     def __init__(self, usuario_id: int):
         self.id, self.sessao = usuario_id, tela.abrir_sessao(SEGREDO, usuario_id)
-        self.fonte = tela.Fonte(lambda op, argumentos, leitura_s=None: json.loads(json.dumps(certo(op, **argumentos), default=str)))
+        self.fonte = tela.Fonte(self.chama)
+
+    def chama(self, op: str, argumentos: dict, leitura_s: float | None = None) -> object:
+        with UMA_POR_VEZ:       # o teste tem uma conexão só. Na nuvem cada chamada é uma função, e o preparo faz várias ao mesmo tempo
+            return json.loads(json.dumps(certo(op, **argumentos), default=str))
 
     def pede(self, metodo: str, caminho: str, corpo: str = "", **cabecalhos: str) -> dict:
         partes = urlsplit(caminho)
@@ -306,3 +314,139 @@ def test_a_tabela_do_processo_traz_os_oito_conteudos_do_decreto_na_tela_e_na_pla
 def test_a_planilha_tira_o_caractere_que_a_estraga_e_nao_vira_formula():
     aba = tabela_dos_precos._aba("Título", [], ["Nome"], [["=1+1 <b>&\x0b"]])
     assert "=1+1 &lt;b&gt;&amp;</t>" in aba and "<f>" not in aba and ElementTree.fromstring(aba.split("\n", 1)[1]) is not None
+
+
+# ---- o preparo antes da página, o motivo de cada preço e o serviço feito para um contrato só (contato/preparo_dos_precos.py)
+
+@pytest.fixture
+def modelo(monkeypatch):
+    """O modelo pequeno, falso: a manutenção é serviço de um contrato só, a muleta 12 é outro item, a caixa de luvas traz 100, e o resto é o mesmo item."""
+    pedidos: list[str] = []
+
+    def do_item(pedido, chave, chamada=None):
+        pedidos.append(pedido["texto"])
+        so = "manutenção" in pedido["texto"]
+        return {"so_deste_contrato": so, "depende_de": "O número de elevadores" if so else "", "nomes": [], "custo_usd": 0.001}
+
+    def conferir(pedido, compras, chave, chamada=None):
+        def uma(c):
+            if c["descricao"].startswith("MULETA INFANTIL"):
+                return {"id": c["id"], "veredito": "outro", "cabem": None, "porque": "tamanho infantil"}
+            if c["unidade"] == "CAIXA":
+                return {"id": c["id"], "veredito": "outra_unidade", "cabem": 100, "porque": "uma unidade do item tem 1 luva, e uma da compra tem 100 luvas"}
+            return {"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""}
+        return {"respostas": [uma(c) for c in compras], "custo_usd": 0.002}
+    monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
+    monkeypatch.setattr(juiz_dos_precos, "conferir", conferir)
+    return pedidos
+
+
+@pytest.fixture
+def com_servico(banco, quem):  # noqa: F811
+    carregar(banco, *(preco(n, v, descricao="MULETA AXILAR DE ALUMINIO") for n, v in ((11, 80.0), (12, 90.0), (13, 85.0))), preco(14, 40.0, descricao="MULETA INFANTIL DE ALUMINIO"),
+             *(preco(n, v, descricao="LUVA DE PROCEDIMENTO", unidade="CAIXA") for n, v in ((21, 4.0), (22, 4.5), (23, 4.56))))
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[
+        {"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in (("muleta de aluminio", "10"), ("luva de procedimento", "1000"), ("manutenção dos elevadores", "12"))])
+    return r["id"]
+
+
+def test_a_compra_recem_aberta_manda_preparar_os_precos_e_a_pagina_deles_ja_abre_pronta(com_servico, modelo, dela, quem):  # noqa: F811
+    aberta = dela.pede("GET", f"/compra?processo={com_servico}")["body"]
+    manda = html.unescape(re.search(r'data-adianta-os-precos="([^"]+)"', aberta)[1])
+    r = dela.pede("GET", manda.removeprefix(BASE))
+    assert r["statusCode"] == 200 and json.loads(r["body"]) == {"prontos": 3, "faltam": 0} and len(modelo) == 3
+    ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
+    pagina = dela.pede("GET", f"/precos?processo={com_servico}&de=compra")["body"]
+    assert "data-procura-os-precos" not in pagina and pagina.count('class="item-preco"') == 3 and len(modelo) == 3          # nada é conferido duas vezes
+
+
+def test_a_abertura_espera_so_enquanto_falta_conferir_e_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
+    dela.abre(compra)                                                              # alguém já pesquisou sem a conferência
+    espera = dela.pede("GET", f"/precos?processo={compra}&de=compra")["body"]
+    assert "data-procura-os-precos" in espera and re.search(r'data-prepara="[^"]*prepara=1"', espera) and "<noscript>" in espera
+    for depois_de in ("feito=tirou&item=1", "atencao=1", "tabela=1", "procura=1"):       # quem volta de um envio ou de um filtro nunca espera de novo
+        assert "data-procura-os-precos" not in dela.pede("GET", f"/precos?processo={compra}&{depois_de}")["body"], depois_de
+
+    def caiu(*_a, **_k):
+        raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
+    monkeypatch.setattr(juiz_dos_precos, "do_item", caiu)
+    assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 3}
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", caiu)
+    assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 0}
+
+
+def test_outra_secretaria_nao_prepara_os_precos_da_compra(compra, quem, modelo, banco):  # noqa: F811
+    assert json.loads(Pessoa(quem["obras"]).pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 0, "faltam": 0} and modelo == []
+
+
+def test_o_servico_de_um_contrato_so_mostra_a_frase_e_vai_direto_ao_pedido_as_empresas(com_servico, modelo, dela, quem):  # noqa: F811
+    ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
+    dela.pede("GET", f"/precos?processo={com_servico}&prepara=1")
+    pagina = dela.abre(com_servico)
+    servico = item(pagina, "manutenção dos elevadores")
+    dito = texto(servico)
+    assert "Este serviço é feito para um contrato só: o preço muda com o tamanho do trabalho (o número de elevadores)." in dito and "Peça às empresas" in dito
+    assert "Compra de origem" not in dito and "Nenhuma compra pública parecida" not in dito and " open>" in servico.split("<summary>")[0]
+    assert '<details class="mais-precos pedir" open>' in servico and "Texto do pedido" in dito
+    assert "O serviço feito só para este contrato precisa do preço de empresas." in texto(pagina)
+    numero = re.search(r'id="item-(\d+)"', servico)[1]
+    for n, valor in enumerate(("900,00", "1.000,00", "1.100,00")):
+        r = dela.responde(com_servico, item=numero, empresa=f"Elevadores {n}", valor=valor, dia=dt.date.today().strftime("%d/%m/%Y"))
+        aviso_e_volta(r)
+    servico = item(dela.abre(com_servico), "manutenção dos elevadores")
+    assert "3 respostas de empresas" in texto(servico) and "Resolvido" in texto(servico) and "R$ 1.000,00" in texto(servico)
+
+
+def test_cada_preco_que_nao_entrou_diz_o_motivo_e_a_outra_unidade_mostra_a_conta(com_servico, modelo, dela, quem):  # noqa: F811
+    ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
+    dela.pede("GET", f"/precos?processo={com_servico}&prepara=1")
+    pagina = dela.abre(com_servico)
+    muleta, luva = texto(item(pagina, "muleta de aluminio")), texto(item(pagina, "luva de procedimento"))
+    assert "1 preço ficou de fora da conta. Veja o motivo de cada um." in muleta and "É outro item: tamanho infantil." in muleta
+    assert "R$ 4,56 Vale R$ 0,0456 na unidade deste item: uma unidade do item tem 1 luva, e uma da compra tem 100 luvas" in luva
+    tabela = texto(dela.pede("GET", f"/precos?processo={com_servico}&tabela=1")["body"])
+    assert "É outro item: tamanho infantil." in tabela and "Vale R$ 0,0456 na unidade do item" in tabela and busca_de_precos.REGRA_DO_DESCARTE in tabela and "o dobro do preço do meio" not in tabela
+
+
+# ---- o prazo, o arquivo e o tamanho dele
+
+def test_o_pedido_ja_vem_com_o_prazo_e_a_pessoa_troca_o_dia_em_um_campo(compra, dela):
+    muleta = item(dela.abre(compra), "muleta axilar")
+    campo = re.search(r'<input id="prazo-\d+"[^>]*>', muleta)[0]
+    dia = re.search(r'value="(\d{2}/\d{2}/\d{4})"', campo)[1]
+    assert f'data-no-texto="{dia}"' in campo and f"até {dia}." in muleta and re.search(r'data-prazo-do-pedido="(pedido-\d+)"', campo)[1] in muleta
+
+
+def test_o_arquivo_e_obrigatorio_e_a_tela_diz_o_artigo_do_decreto(compra, dela):
+    muleta = item(dela.abre(compra), "muleta axilar")
+    assert re.search(r'name="arquivo" type="file"[^>]* required', muleta) and "O decreto 826/2023 pede este arquivo no processo (art. 3º, VII)." in texto(muleta)
+    decreto = (RAIZ / "contato/dados/base_dos_decretos/decretos_contagem/decreto_826_2023.md").read_text(encoding="utf-8")
+    assert "VII - memória de cálculo do valor estimado e documentos que lhe dão suporte" in decreto and "II - obtenção de propostas formais" in decreto
+    assert "I - prazo de resposta conferido ao fornecedor compatível com a complexidade do objeto a ser licitado;" in decreto          # sem número de dias
+
+
+def test_o_maior_arquivo_que_a_tela_aceita_cabe_em_cada_chamada_da_aws(compra, dela, monkeypatch):
+    """A AWS recusa envio e resposta de mais de 6 MB (6.291.456 bytes), contados com o arquivo já em base64. São quatro viagens: o envio, a gravação, a leitura e o arquivo baixado."""
+    assert tela_dos_precos.ARQUIVO_MAXIMO == tela.ARQUIVO_MAXIMO == pesquisa_de_precos.ANEXO_MAXIMO
+    pagina = dela.abre(compra)
+    assert f'data-limite="{tela_dos_precos.ARQUIVO_MAXIMO}"' in pagina and "de até 4 MB" in pagina
+    viagens: dict[str, int] = {}
+    chamar = dela.fonte._chamar
+
+    def mede(op, argumentos, *a, **k):
+        r = chamar(op, argumentos, *a, **k)
+        viagens[op] = max(viagens.get(op, 0), len(json.dumps({"op": op, **argumentos}, default=str)), len(json.dumps(r, default=str)))
+        return r
+    monkeypatch.setattr(dela.fonte, "_chamar", mede)
+    pede = tela.tratar
+    monkeypatch.setattr(tela, "tratar", lambda evento, *a: viagens.update(envio=max(viagens.get("envio", 0), len(json.dumps(evento)))) or pede(evento, *a))
+    numero = re.search(r'id="item-(\d+)"', item(pagina, "muleta axilar"))[1]
+    volta = dela.responde(compra, arquivo=("proposta.pdf", b"%PDF" + b"0" * (tela_dos_precos.ARQUIVO_MAXIMO - 4)), item=numero, empresa="Empresa grande", valor="85,00",
+                       dia=dt.date.today().strftime("%d/%m/%Y"))
+    aviso_e_volta(volta)
+    baixa = html.unescape(re.search(r'href="([^"]*anexo=\d+)"', dela.abre(compra))[1])
+    viagens["arquivo baixado"] = len(json.dumps(dela.pede("GET", baixa.removeprefix(BASE))))
+    assert {"envio", "precos.anotar", "precos.anexo", "arquivo baixado"} <= set(viagens) and all(n < 6_291_456 for n in viagens.values()), viagens
+    assert viagens["envio"] > 5_300_000                                              # a conta é a do arquivo inteiro, em base64

@@ -5,11 +5,13 @@ Processamento: a lista mostra o preço de cada item, o total e quantos preços v
 envio que volta para o mesmo item. A regra do que falta e a conta do valor são da pesquisa, e esta página não refaz nenhuma das duas.
 Saída: o HTML. Enviar ao setor de compras, fechar o valor e devolver andam com a compra pelo mesmo caminho dos documentos (tela_da_compra.responder).
 
-A pesquisa que ainda não foi feita demora mais do que uma página comum. Por isso a primeira abertura mostra a moldura na hora, e o compra.js traz os preços em seguida.
+A pesquisa que ainda não foi feita demora mais do que uma página comum. Por isso a abertura mostra a moldura na hora, e o compra.js prepara os preços em seguida
+(contato/preparo_dos_precos.py) e abre a página quando eles estão prontos. Se uma chamada cai, ele chama de novo sozinho, e nada é pedido à pessoa.
 """
 from __future__ import annotations
 
 import base64
+import json
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -25,7 +27,8 @@ from contato.tela_visual import _e, icone
 
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
 PROCURANDO = "Estamos procurando os preços desta compra."
-SEM_RESPOSTA = "Os preços não chegaram. Abra a página de novo para procurar outra vez."
+DEMORANDO = "A pesquisa está demorando mais do que o comum. A página abre sozinha quando ela terminar."
+ARQUIVO_MAXIMO = 4_000_000      # bytes: o maior arquivo que o banco guarda (pesquisa_de_precos.ANEXO_MAXIMO). Em base64 ele tem 5,3 MB e cabe nos 6 MB de cada chamada da AWS
 TIPOS_DO_ARQUIVO = (".pdf", ".png", ".jpg", ".jpeg")
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
@@ -55,7 +58,11 @@ def inteiro(texto: str | None) -> int | None:
 # A lista dos itens.
 
 def dinheiro(valor: Any) -> str:
-    return "" if valor is None else visual.reais(visual.Decimal(str(valor)))
+    """O preço em reais. O de menos de um real, como o da folha de papel, mostra as quatro casas que entram na conta."""
+    if valor is None:
+        return ""
+    valor = visual.Decimal(str(valor))
+    return visual.reais_com_casas(valor, 4 if 0 < valor < 1 and valor != round(valor, 2) else 2)
 
 
 def quantos(n: int, um: str, varios: str) -> str:
@@ -68,6 +75,8 @@ def pede_atencao(item: dict) -> bool:
 
 
 def etiqueta_do_item(item: dict) -> str:
+    if item["falta"] == "sem_preco" and item.get("sem_comparacao"):
+        return tc.etiqueta("aviso", "alert", "Peça às empresas")
     if item["falta"] in ("sem_preco", "sem_pesquisa"):
         return tc.etiqueta("erro", "alert", "Sem preço")
     if item["falta"]:
@@ -145,9 +154,13 @@ def _na_conta(p: dict) -> str:
 
 
 def _valor(p: dict) -> str:
-    conta = p.get("conta")
-    corrigido = (f'<span>Corrigido pelo IPCA para {dinheiro(p["vale"])}, de {_e(mes_br(conta["de"]))} a {_e(mes_br(conta["ate"]))}</span>' if conta and p.get("vale") else "")
-    return f'<strong>{dinheiro(p["preco"])}</strong>{corrigido}'
+    """O preço da compra e, quando ele mudou para entrar na conta, para quanto foi e por quê: a unidade era outra, ou a compra tem mais de um ano."""
+    conta, conversao, mudou = p.get("conta"), p.get("conversao"), []
+    if conversao and p.get("vale"):
+        mudou.append(f'Vale {dinheiro(p["vale"])} na unidade deste item: {conversao["conta"].rstrip(".")}')
+    if conta and p.get("vale"):
+        mudou.append(f'{"Com a correção do IPCA" if mudou else "Corrigido pelo IPCA para " + dinheiro(p["vale"])}, de {mes_br(conta["de"])} a {mes_br(conta["ate"])}')
+    return f'<strong>{dinheiro(p["preco"])}</strong>' + "".join(f"<span>{_e(x)}</span>" for x in mudou)
 
 
 def mes_br(mes: Any) -> str:
@@ -180,6 +193,9 @@ def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> 
 def precos_achados(pg: Pagina, item: dict) -> str:
     novos = sorted([*item["precos"], *item["cotacoes"]], key=lambda p: p["dia"], reverse=True)
     dentro, fora = [p for p in novos if p["usa"]], [p for p in novos if not p["usa"]]
+    if item.get("sem_comparacao"):      # o serviço feito para um contrato só: a frase fica no lugar da lista, e abaixo dela só entram as respostas das empresas
+        return (f'<p class="sem-comparacao">{icone("info")}<span>{_e(item["sem_comparacao"])}</span></p>'
+                + (f'<h3>{quantos(len(novos), "resposta de empresa", "respostas de empresas")}</h3>{tabela_dos_precos(pg, item, novos, "Respostas das empresas")}' if novos else ""))
     if not novos:
         return "<p>Nenhuma compra pública parecida apareceu na base. Peça o preço às empresas.</p>"
     saida = f'<h3>{quantos(len(dentro), "preço que vale", "preços que valem")}</h3>'
@@ -224,7 +240,7 @@ def usar_todas(pg: Pagina, itens: list[dict]) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # Dentro do item: o pedido de preço às empresas.
 
-PRAZO_DA_RESPOSTA = 5       # dias úteis que o texto do pedido dá à empresa. O decreto pede prazo compatível e não diz o número (art. 5º, § 2º, I). A pessoa muda no texto
+PRAZO_DA_RESPOSTA = 5       # dias úteis que o pedido já vem dando à empresa. O decreto pede prazo compatível com o que se compra e não diz o número (art. 5º, § 2º, I): a pessoa troca o dia
 
 
 def dia_util_depois(hoje: date, dias: int) -> date:
@@ -239,15 +255,19 @@ def nome_da_prefeitura(cascata: dict) -> str:
     return nome if nome.lower().startswith("prefeitura") else f"Prefeitura de {nome}"
 
 
+def ultimo_dia_da_resposta() -> str:
+    return visual.data_br(dia_util_depois(tc.agora().date(), PRAZO_DA_RESPOSTA))
+
+
 def texto_do_pedido(pg: Pagina, item: dict) -> str:
     """O pedido pronto para mandar, com o que o decreto 826/2023 exige na resposta (art. 5º, § 2º, II) e o que a empresa precisa saber para dar o preço (art. 4º)."""
     prefeitura, secretaria = nome_da_prefeitura(pg.cascata), pg.compra["processo"]["secretaria"]
     descricao = f'Descrição: {item["descricao"]}\n' if item["descricao"] and item["descricao"] != item["texto"] else ""
     return (f'Assunto: Pedido de preço de {item["texto"]}\n\nPrezados,\n\nA {prefeitura}, pela {secretaria}, está pesquisando preços para uma compra e pede a sua proposta para este item.\n\n'
             f'Item: {item["texto"]}\n{descricao}Quantidade: {quantidade(item)}\nLocal de entrega: {prefeitura.removeprefix("Prefeitura de ")}, Minas Gerais\n\nEscreva na proposta:\n'
-            "1. A descrição do produto, o preço de uma unidade e o preço total, com o frete e os impostos.\n2. O prazo de entrega, a garantia e a forma de pagamento.\n"
+            "1. A descrição do item, o preço de uma unidade e o preço total, com o frete e os impostos.\n2. O prazo de entrega, a garantia e a forma de pagamento.\n"
             "3. O CNPJ ou o CPF, o endereço, o e-mail e o telefone.\n4. A data da proposta.\n5. O nome completo e o cargo de quem assina.\n\n"
-            f"Mande a proposta em PDF, em resposta a esta mensagem, até {visual.data_br(dia_util_depois(tc.agora().date(), PRAZO_DA_RESPOSTA))}.\n\n"
+            f"Mande a proposta em PDF, em resposta a esta mensagem, até {ultimo_dia_da_resposta()}.\n\n"
             "Esta pesquisa serve para calcular o valor estimado da compra e não obriga a prefeitura a comprar.\n\n"
             f'Atenciosamente,\n{pg.cascata["usuario"]["nome"]}\n{secretaria}\n{prefeitura}')
 
@@ -307,6 +327,12 @@ def _campo_do_dia(id_: str, rotulo: str, escrito: str, falta: str) -> str:
     return campo.replace('value=""', f'value="{_e(escrito)}" required data-falta="{_e(falta)}"')
 
 
+def _campo_do_prazo(n: int) -> str:
+    """O último dia para a empresa responder. O compra.js troca o dia no texto do pedido quando a pessoa muda este."""
+    dia = ultimo_dia_da_resposta()
+    return visual._campo_data(f"prazo-{n}", "prazo", "Último dia para a empresa responder", "").replace('value=""', f'value="{dia}" data-prazo-do-pedido="pedido-{n}" data-no-texto="{dia}"')
+
+
 def outra_empresa(pg: Pagina, item: dict) -> str:
     n, escrito = item["item_id"], pg.do_item(item, "consultou")
     campos = (_campo(f"consultada-{n}", "empresa", "Empresa", escrito.get("empresa", ""), "Escreva o nome da empresa.", ' maxlength="160"')
@@ -317,9 +343,11 @@ def outra_empresa(pg: Pagina, item: dict) -> str:
 
 
 def _campo_do_arquivo(id_: str) -> str:
-    """A escolha do arquivo. O campo do navegador fala a língua do computador, e por isso quem aparece é o botão. O compra.js mostra o nome e deixa tirar."""
-    return (f'<div class="campo-do-arquivo" data-arquivo data-grande="O arquivo passa de 4 MB. Escolha um menor." data-outro-tipo="Escolha um PDF ou uma foto em PNG ou JPG."><span class="rotulo" id="{id_}-rotulo">'
-            f'Proposta da empresa, em PDF, PNG ou JPG, de até 4 MB</span><input class="sr-only" id="{id_}" name="arquivo" type="file" accept="{",".join(TIPOS_DO_ARQUIVO)}" required '
+    """A escolha do arquivo. O campo do navegador fala a língua do computador, e por isso quem aparece é o botão. O compra.js mostra o nome, deixa tirar e avisa do tamanho antes do envio.
+    O arquivo é obrigatório porque o decreto 826/2023 pede proposta formal (art. 5º, § 2º, II) e os documentos que dão suporte ao valor (art. 3º, VII)."""
+    return (f'<div class="campo-do-arquivo" data-arquivo data-limite="{ARQUIVO_MAXIMO}" data-grande="O arquivo tem {{tamanho}}, e o limite é de {ARQUIVO_MAXIMO // 1_000_000} MB. Escolha um menor." '
+            f'data-outro-tipo="Escolha um PDF ou uma foto em PNG ou JPG."><span class="rotulo" id="{id_}-rotulo">Proposta da empresa, em PDF, PNG ou JPG, de até {ARQUIVO_MAXIMO // 1_000_000} MB. '
+            'O decreto 826/2023 pede este arquivo no processo (art. 3º, VII).</span><input class="sr-only" id="{id_}" name="arquivo" type="file" accept="{",".join(TIPOS_DO_ARQUIVO)}" required '
             f'data-falta="Anexe a proposta da empresa." aria-labelledby="{id_}-rotulo"><div class="acoes-linha"><label class="br-button secondary" for="{id_}">Escolher o arquivo</label>'
             '<span data-nome role="status">Nenhum arquivo escolhido.</span><button class="br-button small" type="button" data-tira-arquivo hidden>Tirar o arquivo</button></div></div>')
 
@@ -345,7 +373,7 @@ def pedir(pg: Pagina, item: dict) -> str:
     n = item["item_id"]
     texto = texto_do_pedido(pg, item)
     dentro = (f'<p>Mande o pedido por e-mail ou por ofício a pelo menos três empresas. O texto está pronto, e você pode mudar antes de copiar.</p>'
-              f'<div class="br-textarea"><label for="pedido-{n}">Texto do pedido</label><textarea id="pedido-{n}" class="texto-do-pedido" rows="{texto.count(chr(10)) + 2}" data-ui-nao-guarda>{_e(texto)}</textarea></div>'
+              f'{_campo_do_prazo(n)}<div class="br-textarea"><label for="pedido-{n}">Texto do pedido</label><textarea id="pedido-{n}" class="texto-do-pedido" rows="{texto.count(chr(10)) + 2}" data-ui-nao-guarda>{_e(texto)}</textarea></div>'
               f'<div class="acoes-linha"><button class="br-button secondary" type="button" data-copia="pedido-{n}" data-copiado="Pedido copiado.">Copiar o pedido</button><span class="copiou" role="status"></span></div>'
               f'{quem_ja_vendeu(pg, item)}{empresas_consultadas(pg, item)}{outra_empresa(pg, item)}{resposta(pg, item)}')
     aberto = item["valem"] < MINIMO or bool(item["consultadas"]) or bool(pg.escrito and pg.escrito.get("item") == str(n))
@@ -392,7 +420,7 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, cam
             return "Escreva o preço de uma unidade, como 1.234,56. Nada foi gravado ainda."
         mais["valor"] = str(valor)
         if campos.get("arquivo_grande"):
-            return "O arquivo passa de 4 MB. Mande um menor. Nada foi gravado ainda."
+            return f"O arquivo passa de {ARQUIVO_MAXIMO // 1_000_000} MB. Mande um menor. Nada foi gravado ainda."
         if not campos.get("arquivo_base64"):
             return "Anexe a proposta da empresa, em PDF, PNG ou JPG. Nada foi gravado ainda."
         mais["anexo"] = {"nome": campos["arquivo_nome"], "base64": campos["arquivo_base64"]}
@@ -426,7 +454,8 @@ def aviso_do_alto(compra: dict, quem: dict, s: dict, minha: bool, pesquisa: dict
     if s["momento"] == "aprovar":
         return tc.recado("info", "A secretaria mandou a pesquisa de preços.", "Confira o preço de cada item. Depois feche o valor ou devolva com o motivo.")
     if faltam:
-        return tc.recado("warning", f'{"Falta resolver 1 item" if faltam == 1 else f"Faltam resolver {faltam} itens"} para enviar.', "Cada item precisa de três preços ou da justificativa.")
+        return tc.recado("warning", f'{"Falta resolver 1 item" if faltam == 1 else f"Faltam resolver {faltam} itens"} para enviar.', "Cada item precisa de três preços ou da justificativa."
+                         + (" O serviço feito só para este contrato precisa do preço de empresas." if any(i["falta"] == "sem_preco" and i.get("sem_comparacao") for i in pesquisa["itens"]) else ""))
     return tc.recado("info", "Todos os itens têm preço.", "Confira e envie ao setor de compras.")
 
 
@@ -448,11 +477,20 @@ def fim(base: str, cascata: dict, compra: dict, pesquisa: dict | None, s: dict, 
 
 
 def procurando(base: str, compra: dict, de: str) -> str:
-    """A primeira abertura: a moldura aparece na hora, e o compra.js pede a pesquisa e abre a página com ela. Sem JavaScript, o botão faz o mesmo."""
-    destino = tc.endereco(base, tc.PRECOS, compra["processo"]["id"], de=de, procura=1)
-    return (f'<section class="area-tabela procurando" data-procura-os-precos="{destino}" aria-live="polite"><div class="espera"><span class="roda" aria-hidden="true"></span>'
-            f'<p data-frase data-sem-resposta="{_e(SEM_RESPOSTA)}">{_e(PROCURANDO)} São {quantos(len(compra["itens"]), "item", "itens")}.</p></div>'
-            f'<a class="br-button secondary" href="{destino}">Ver os preços</a></section>')
+    """A abertura de uma compra com item por conferir: a moldura aparece na hora, o compra.js prepara os preços e abre a página com eles. Sem JavaScript, o botão abre."""
+    numero, total = compra["processo"]["id"], len(compra["itens"])
+    abre = tc.endereco(base, tc.PRECOS, numero, de=de, procura=1)
+    return (f'<section class="area-tabela procurando" data-procura-os-precos="{abre}" data-prepara="{tc.endereco(base, tc.PRECOS, numero, prepara=1)}" aria-live="polite">'
+            f'<div class="espera"><span class="roda" aria-hidden="true"></span><p data-frase data-andou="{_e(PROCURANDO)} {{n}} de {quantos(total, "item já está pronto", "itens já estão prontos")}." '
+            f'data-demora="{_e(DEMORANDO)}">{_e(PROCURANDO)} São {quantos(total, "item", "itens")}.</p></div>'
+            f'<noscript><a class="br-button secondary" href="{abre}">Ver os preços</a></noscript></section>')
+
+
+def espera_os_precos(metodo: str, consulta: dict[str, str], compra: dict, fonte: Any, usuario_id: int) -> bool:
+    """A página abre com a espera enquanto ninguém pesquisou, ou enquanto falta conferir algum item. Quem volta de um envio, de um filtro ou do fim da espera (procura=1) vê os preços como estão."""
+    if metodo != "GET" or consulta.get("procura") == "1":
+        return False
+    return not compra["precos"] or (not set(consulta) - {"processo", "de"} and fonte.precos_a_preparar(usuario_id, compra["processo"]["id"]) > 0)
 
 
 def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de: str, devolvendo: bool = False, abre: int | None = None, so_atencao: bool = False,
@@ -530,13 +568,15 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         feito, erro = tc.responder(tela, fonte, usuario_id, numero, campos)
         if not erro:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
+    if metodo == "GET" and consulta.get("prepara") == "1":
+        return tela._resposta(200, json.dumps(fonte.preparar_precos(usuario_id, numero)), extra={"content-type": "application/json; charset=utf-8"})
     if metodo == "GET" and (qual := inteiro(consulta.get("anexo"))):
         return baixar_a_proposta(tela, fonte.anexo_da_cotacao(usuario_id, numero, qual)) or tc.nao_achou(tela, base, cascata)
     compra = compra or fonte.compra(usuario_id, numero)
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
     comecou = etapas.ORDEM[etapas.situar(compra)["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
-    pesquisa = fonte.precos(usuario_id, numero) if comecou and (compra["precos"] or erro or consulta.get("procura") == "1") else None
+    pesquisa = fonte.precos(usuario_id, numero) if comecou and not espera_os_precos(metodo, consulta, compra, fonte, usuario_id) else None
     if metodo == "GET" and pesquisa and consulta.get("planilha") == "1":
         planilha = tabela_dos_precos_do_processo.em_planilha(tabela_do_processo(cascata, compra, pesquisa))
         return para_baixar(tela, f'Pesquisa de preços {compra["processo"]["referencia"]}.xlsx'.replace("/", "-"), XLSX, base64.b64encode(planilha).decode("ascii"))
