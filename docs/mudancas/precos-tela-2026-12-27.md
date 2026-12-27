@@ -13,3 +13,8 @@
 - O serviço feito para um contrato só mostra a frase no lugar da lista de preços e abre direto no pedido às empresas.
 - O decreto 826/2023 não diz quantos dias a empresa tem para responder (art. 5º, § 2º, I): o pedido vem com 5 dias úteis, e a pessoa troca o dia num campo. O arquivo da
   proposta é obrigatório, porque o decreto pede proposta formal (art. 5º, § 2º, II) e os documentos que dão suporte ao valor (art. 3º, VII).
+- Só o item aberto vem com os preços dentro, e os outros buscam os deles no clique (`consultadas.um_item`). Com 50 itens de 60 preços a página foi de 5,4 MB para 0,2 MB.
+- Usar todas as justificativas é uma chamada só ao banco (`precos.justificar_todas`), no lugar de uma por item.
+- A mesma empresa conta uma vez por item, com a proposta mais nova. Quem respondeu se escolhe na lista das consultadas, e o nome comparado não olha acento, pontuação nem o tipo
+  da sociedade (`pesquisa_de_precos.chave_da_empresa`).
+- O preço do Portal Nacional, que tem número negativo de até 17 algarismos, sai e volta para a conta. O preço de menos de um real aparece com as quatro casas também na planilha.
