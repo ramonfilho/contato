@@ -410,33 +410,36 @@ def chave_da_relacao(objeto: str, da_compra: str) -> str:
     return chave_da_resposta("relacao", RESUMO_DA_PERGUNTA, corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO))
 
 
-def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
-    """(igual, parecida, nenhuma ou None quando não se sabe, custo). Quando a primeira resposta diz parecida ela basta, porque a segunda não mudaria a etiqueta. Na igual e na sem
-    relação vem uma segunda, e só vale o que as duas dizem: na dúvida é parecida, porque o erro que importa é esconder uma compra que serve."""
+def _uma_relacao(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
+    """(igual, parecida, nenhuma ou None quando não se sabe, custo) de uma resposta. A que falha é pedida de novo enquanto há prazo."""
     candidata = [{"numero": 1, "chave_compra": compra["chave"], "objeto": corta_sem_cpf(str(compra["objeto"]), LETRAS_DA_COMPRA_NA_RELACAO)}]
-    ditas: list[str] = []
-    custo = 0.0
-    for _ in range(TENTATIVAS_DA_RELACAO):
-        if PARECIDA in ditas or len(ditas) == RESPOSTAS_DA_RELACAO or time.perf_counter() > ate:
+    for _ in range(TENTATIVAS_DA_RELACAO - 1):
+        if time.perf_counter() > ate:
             break
         try:
             r = julgar(corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
+            return r["veredito"], r["custo_usd"]
         except ErroDoJuiz:
             continue
-        ditas.append(r["veredito"])
-        custo += r["custo_usd"]
-    if PARECIDA in ditas or len(set(ditas)) == 2:
-        return PARECIDA, custo
-    return (ditas[0] if len(ditas) == RESPOSTAS_DA_RELACAO else None), custo
+    return None, 0.0
+
+
+def _juntar_as_duas(ditas: list[str | None]) -> str | None:
+    """Só vale igual ou nenhuma quando as duas respostas dizem o mesmo. Na dúvida é parecida, porque o erro que importa é esconder uma compra que serve."""
+    if PARECIDA in ditas or len(set(ditas) - {None}) == 2:
+        return PARECIDA
+    return None if None in ditas else ditas[0]
 
 
 def relacoes(objeto: str, compras: list[dict[str, Any]], chave: str, chamada: Callable[[str, dict], dict] | None = None, *, prazo_s: float) -> dict[str, Any]:
     """{"relacao": {chave da compra: igual, parecida ou nenhuma}, "custo_usd", "ms"} das `compras` ({"chave", "objeto"}), cada uma na sua pergunta e todas ao mesmo tempo. A de que
     não vieram as respostas não aparece, e depois de `prazo_s` nenhuma pergunta nova sai. Sem nenhuma relação, levanta ErroDoJuiz."""
     inicio = time.perf_counter()
-    with ThreadPoolExecutor(max(1, len(compras))) as fila:
-        prontas = list(fila.map(lambda c: _relacao_de_uma(objeto, c, chave, chamada, inicio + prazo_s), compras))
-    saida = {c["chave"]: qual for c, (qual, _) in zip(compras, prontas, strict=True) if qual is not None}
+    # as duas respostas de cada compra saem juntas, porque a página espera por elas antes de mostrar a lista
+    with ThreadPoolExecutor(max(1, len(compras) * RESPOSTAS_DA_RELACAO)) as fila:
+        prontas = list(fila.map(lambda c: _uma_relacao(objeto, c, chave, chamada, inicio + prazo_s), [c for c in compras for _ in range(RESPOSTAS_DA_RELACAO)]))
+    ditas = [_juntar_as_duas([qual for qual, _ in prontas[i:i + RESPOSTAS_DA_RELACAO]]) for i in range(0, len(prontas), RESPOSTAS_DA_RELACAO)]
+    saida = {c["chave"]: qual for c, qual in zip(compras, ditas, strict=True) if qual is not None}
     if not saida:
         raise ErroDoJuiz("nenhuma resposta sobre as compras de Contagem")
     return {"relacao": saida, "custo_usd": round(sum(custo for _, custo in prontas), 8), "ms": round((time.perf_counter() - inicio) * 1000, 1)}

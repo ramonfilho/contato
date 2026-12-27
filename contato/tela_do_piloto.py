@@ -62,7 +62,7 @@ import secrets
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -251,17 +251,18 @@ class Fonte:
                                                              **({"tipo": tipo} if tipo else {}), **({"forma": forma} if forma else {})})
 
     def tres_compras(self, usuario_id: int, tipo: str, objeto: str, secretaria: str | None = None, forma: str | None = None,
-                     so_palavras: bool = False, adiantada: Any = None) -> dict:
+                     so_palavras: bool = False, adiantada: Any = None, nomes: Any = None) -> dict:
         """As 3 compras parecidas de Contagem, com a escolhida pelo modelo na frente (contato/tela_compras_parecidas.py). `so_palavras` pula o
         vetor de sentido e dá menos tempo ao modelo: é o pedido que a página faz aos 12 s de espera, e que tem de voltar antes dos 20 s. `adiantada` é o
         que adiantar_a_busca devolveu para este mesmo objeto."""
         from contato import tela_compras_parecidas
+        nomes = nomes or adiantar_os_nomes(objeto, self)      # os da busca em outros órgãos, guardados na mesma tabela
         if so_palavras:
             return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=None, secretaria=secretaria,
-                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guardar=self.guardar_respostas)
+                                                 forma=forma, prazo_s=tela_compras_parecidas.PRAZO_SO_PALAVRAS_S, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes)
         adiantada = adiantada or adiantar_a_busca(objeto)
         return tela_compras_parecidas.listar(self._chamar, usuario_id, tipo=tipo, objeto=objeto, julgar=julgar_candidatas, vetor=lambda _: adiantada.result(),
-                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas)
+                                             secretaria=secretaria, forma=forma, guardar=self.guardar_respostas, nomes=nomes, relacionar=dizer_as_relacoes)
 
     def respostas_guardadas(self, chaves: list[str]) -> dict[str, dict]:
         """O que o modelo já respondeu a estas mesmas perguntas. Se o banco não diz, a tela pergunta ao modelo, como na primeira vez."""
@@ -1174,18 +1175,25 @@ def adiantar_os_nomes(objeto: str, fonte: Any = None) -> Callable[..., dict[str,
     chave = fila.submit(lambda: None if guardados.result() else juiz.chave_do_parametro(parametro))      # lida uma vez para todas: numa cópia nova da tela, cada leitura tira processador da busca de Contagem
     pedidas = [fila.submit(lambda: guardados.result() or juiz.nomes_da_coisa(objeto, chave.result())) for _ in range(juiz.VOTOS_DOS_NOMES)]
 
-    def guardar() -> None:
-        if fonte is not None and not guardados.result() and all(f.exception() is None for f in pedidas):
-            fonte.guardar_respostas({nome: {**juiz.juntar_os_nomes([f.result() for f in pedidas]), "custo_usd": 0.0}})
-    fila.submit(guardar)
+    def juntar() -> dict[str, Any] | None:
+        """Valem as BASTAM primeiras respostas, e são elas que ficam guardadas: a lista da primeira busca é a mesma das seguintes, em qualquer secretaria."""
+        if guardados.result():
+            return guardados.result()
+        respostas: list[dict[str, Any]] = []
+        for pronta in as_completed(pedidas):
+            if pronta.exception() is None:
+                respostas.append(pronta.result())
+            if len(respostas) == juiz.BASTAM:
+                break
+        juntos = juiz.juntar_os_nomes(respostas) if respostas else None
+        if fonte is not None and juntos and len(respostas) == juiz.BASTAM:
+            fonte.guardar_respostas({nome: {**juntos, "custo_usd": 0.0}})
+        return juntos
+    todos = fila.submit(juntar)
     fila.shutdown(wait=False)
 
     def chegaram(espera: bool = False) -> dict[str, Any] | None:
-        if (espera or guardados.done()) and guardados.result():
-            return guardados.result()
-        prontas = [f for f in pedidas if espera or f.done()]
-        respostas = [f.result() for f in prontas if f.exception() is None]
-        return juiz.juntar_os_nomes(respostas) if respostas else None
+        return todos.result() if espera or todos.done() else None
     return chegaram
 
 

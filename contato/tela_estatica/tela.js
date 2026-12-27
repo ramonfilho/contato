@@ -964,9 +964,10 @@
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar); } });
   });
 
-  // A busca do alto: as compras parecidas chegam depois da página, com a mesma procura do pedido. Contagem e os outros órgãos vêm ao mesmo tempo, cada um no lugar da espera dele.
+  // A busca do alto: as compras parecidas chegam depois da página, com a mesma procura do pedido. Contagem vem primeiro, e os outros órgãos completam quando ela tem menos de 3 ou nenhuma igual, como no pedido.
   // O pedido que cai é refeito a cada 2 s, por até 20 s. Se nada volta, a frase diz que elas ainda não chegaram, com o botão que procura de novo.
-  todos('form[data-parecidas]').forEach(function (lugar) {
+  todos('form[data-parecidas]').forEach(function (lugar, n, lugares) {
+    function seguir(sem) { if (lugares[n + 1]) { if (sem) lugares[n + 1].remove(); else lugares[n + 1].dispatchEvent(new Event('procurar')); } }
     var espera = $('.espera', lugar), botao = $('button', lugar), aindaNao = $('.ainda-nao', lugar);
     function procurar() {
       var inicio = Date.now(), controle = new AbortController(), corte = setTimeout(function () { controle.abort(); }, 20000);
@@ -982,9 +983,10 @@
           var novo = $('.parecidas-da-busca', new DOMParser().parseFromString(html, 'text/html'));
           if (!novo) throw new Error('sem o pedaco');
           clearTimeout(corte); pararFrases();
-          lugar.replaceWith(novo);
+          lugar.replaceWith(novo); seguir(novo.hasAttribute('data-sem-fora'));
         }).catch(function () {
           if (!controle.signal.aborted && Date.now() - inicio < 18000) { setTimeout(pedir, 2000); return; }
+          seguir(false);
           clearTimeout(corte); pararFrases();
           espera.hidden = true; botao.hidden = false; aindaNao.hidden = false;
           lugar.removeAttribute('aria-busy');
@@ -992,7 +994,8 @@
       })();
     }
     lugar.addEventListener('submit', function (e) { e.preventDefault(); procurar(); });
-    procurar();
+    lugar.addEventListener('procurar', procurar);
+    if (n) { botao.hidden = true; espera.hidden = false; } else procurar();
   });
 
   // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.

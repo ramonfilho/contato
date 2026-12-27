@@ -89,7 +89,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from contato import acesso_do_piloto, db, palavra_inteira, vetor_de_sentido
+from contato import acesso_do_piloto, db, nomes_da_coisa, palavra_inteira, vetor_de_sentido
 from contato.compras_na_memoria import ESFERA_DE_CONTAGEM as ESFERA_DE_CONTAGEM, ComprasNaMemoria, palavra_que_conta as _palavra_que_conta
 from contato.cpf_no_texto import cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.numeros_em_duvida import conferencias_com_trecho, fora_dos_trechos, numeros_da_pagina
@@ -125,15 +125,9 @@ CANDIDATAS_DO_JUIZ = 10
 PELAS_PALAVRAS_DO_JUIZ = 3
 CORTE_DO_OBJETO_DO_JUIZ = 400
 NENHUMA = "nenhuma"
-# O pedido curto (27/12/2026): quem digita "poste" quer a compra que diz poste. O sentido sozinho punha os Correios na frente, porque para ele "poste" e "postal" são perto, e o
-# radical do Postgres junta "poste" e "posto". Até PEDIDO_CURTO palavras, as compras que têm a palavra inteira vêm antes, e as do sentido completam a lista.
+# Até PEDIDO_CURTO palavras, o que a pessoa digitou também é um nome da coisa (contato/nomes_da_coisa.py). No pedido comprido valem só os que o modelo disse.
 PEDIDO_CURTO = 4
-PELA_PALAVRA_INTEIRA = 10
-# Por que a compra está na lista que o modelo lê, em `bate_por`: PALAVRA, a que tem a palavra do pedido, PERTO, a de nota de sentido SENTIDO_QUE_BASTA ou mais, PARTE, a que só tem parte
-# das palavras, e SENTIDO, a que não tem nenhuma. A tela mostra as duas primeiras. A de PARTE só entra quando o modelo a aponta, e a de SENTIDO só quando ele diz que é a mesma coisa.
-# A nota sozinha não separa: de 127 compras sem a palavra, em 100 textos de 27/12/2026, servem 5 das 6 com nota de 0,28 para cima e 14 das 121 abaixo disso.
-PALAVRA, PERTO, PARTE, SENTIDO = "palavra", "perto", "parte", "sentido"
-SENTIDO_QUE_BASTA = 0.28
+TITULO_ANTES_DO_ITEM = 85                # a relação lê 150 letras da compra, e o item achado tem de caber nelas
 MEDIDA_DE_SENTIDO = f"cosseno entre o vetor do pedido e o do objeto da compra ({vetor_de_sentido.MODELO}, {vetor_de_sentido.DIMENSOES} numeros)"
 LIMITE_PADRAO_DE_TRECHOS = 12
 LIMITE_MAXIMO_DE_TRECHOS = 40
@@ -561,22 +555,8 @@ def _pedido_curto(objeto: str | None) -> list[str]:
     return contam if len(contam) <= PEDIDO_CURTO else []
 
 
-def _com_a_palavra(objeto: str, distintas: list[dict[str, Any]], no_catalogo: list[str]) -> list[dict[str, Any]]:
-    """As compras que têm a palavra do pedido curto, na ordem de contato/palavra_inteira.py, e entre iguais a do sentido. Quando alguma tem todas as palavras, a que só tem parte sai,
-    como na busca do alto. A parte tem de valer metade do pedido: em "câmera de segurança", a compra que só diz segurança pública não entra."""
-    palavras, texto = _pedido_curto(objeto), lambda c: sem_preambulo(c["objeto"] or "")
-    achadas = palavra_inteira.em_ordem(objeto, sorted(distintas, key=_pela_nota), texto, achadas=no_catalogo, so_com_a_metade=True) if palavras else []
-    com_todas = [c for c, n in zip(achadas, palavra_inteira.quantas_inteiras(palavras, map(texto, achadas))) if n == len(palavras)]
-    return com_todas or achadas
-
-
-def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None, objeto: str | None = None, no_catalogo: list[str] | None = None) -> list[dict[str, Any]]:
-    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo), numeradas de 1 em diante, com o objeto cortado. São `quantas`,
-    ou CANDIDATAS_DO_JUIZ. As linhas da mesma compra viram uma candidata só, a primeira delas pelas palavras, com as chaves de todas em
-    `linhas_da_mesma_compra`. A nota de sentido da candidata é a melhor entre as linhas da compra, e não só a da primeira.
-    Com `objeto`, o texto do pedido, o pedido curto põe na frente as que têm a palavra dele, e cada candidata diz em `bate_por` por que está ali. Sem o vetor, a compra sem
-    palavra nenhuma do pedido não entra, porque nada diz que ela é parecida."""
-    quantas = quantas or CANDIDATAS_DO_JUIZ
+def _distintas(de_contagem: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Uma linha por compra, na ordem das palavras: a primeira delas, com as chaves de todas em `linhas` e com a melhor nota de sentido entre elas, e não só a da primeira."""
     juntas: dict[tuple, dict[str, Any]] = {}
     for compra in sorted(de_contagem, key=lambda c: (-c["semelhanca"], c["chave_compra"])):
         primeira = juntas.setdefault(_mesma_compra(compra), {**compra, "linhas": []})      # uma cópia: as linhas da busca não mudam
@@ -584,29 +564,47 @@ def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quan
         for campo in ("sentido", "nota"):
             if compra[campo] is not None and (primeira[campo] is None or compra[campo] > primeira[campo]):
                 primeira[campo] = compra[campo]
-    distintas = _juntar_republicacoes(list(juntas.values()))          # na ordem das palavras, que é a de entrada no dict
-    curto = _pedido_curto(objeto)
-    if objeto and not com_vetor:
-        distintas = [c for c in distintas if c["semelhanca"]]
-    com_a_palavra = _com_a_palavra(objeto, distintas, no_catalogo or []) if curto else [c for c in distintas if c["semelhanca"]]
-    if curto:
-        na_frente = com_a_palavra[:min(PELA_PALAVRA_INTEIRA, quantas)]
-        ja_entraram = {c["chave_compra"] for c in na_frente}
-        escolhidas = na_frente + [c for c in (sorted(distintas, key=_pela_nota) if com_vetor else distintas) if c["chave_compra"] not in ja_entraram][:quantas - len(na_frente)]
-    elif com_vetor:
-        pelas_palavras = distintas[:min(PELAS_PALAVRAS_DO_JUIZ, quantas)]
-        ja_entraram = {c["chave_compra"] for c in pelas_palavras}
-        pelo_sentido = [c for c in sorted(distintas, key=_pela_nota) if c["chave_compra"] not in ja_entraram]
-        escolhidas = sorted(pelas_palavras + pelo_sentido[:quantas - len(pelas_palavras)], key=_pela_nota)
-    else:
-        escolhidas = distintas[:quantas]
-    tem = {c["chave_compra"] for c in com_a_palavra}
-    partes = palavra_inteira.quantas_inteiras(curto, (c["objeto"] for c in escolhidas)) if curto else [0] * len(escolhidas)
-    porque = [PALAVRA if c["chave_compra"] in tem else PERTO if (c["nota"] or 0.0) >= SENTIDO_QUE_BASTA else PARTE if n else SENTIDO for c, n in zip(escolhidas, partes)]
-    return [{"numero": i, "chave_compra": c["chave_compra"],
-             "objeto": cpf_mal_lido_com_bolinhas(sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split()))))[:CORTE_DO_OBJETO_DO_JUIZ],
-             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c["sentido"]), "nota": _arredonda(c["nota"]),
-             "linhas_da_mesma_compra": c["linhas"], **({"bate_por": porque[i - 1]} if objeto else {})} for i, c in enumerate(escolhidas, 1)]
+    return _juntar_republicacoes(list(juntas.values()))          # na ordem das palavras, que é a de entrada no dict
+
+
+def _numeradas(escolhidas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """As candidatas que o juiz lê, de 1 em diante, com o objeto cortado. A que veio pelos nomes diz em `bate_por` por que está ali, e a que veio pelos itens traz o item achado."""
+    def lido(c: dict[str, Any]) -> str:
+        titulo = cpf_mal_lido_com_bolinhas(sem_preambulo(sem_cpf(" ".join((c["objeto"] or "").split()))))
+        return f'{titulo[:TITULO_ANTES_DO_ITEM]} Nos itens dela: {c["item"]}' if "item" in c else titulo[:CORTE_DO_OBJETO_DO_JUIZ]
+    return [{"numero": i, "chave_compra": c["chave_compra"], "objeto": lido(c),
+             "semelhanca": round(c["semelhanca"], CASAS), "sentido": _arredonda(c["sentido"]), "nota": _arredonda(c["nota"]), "linhas_da_mesma_compra": c["linhas"],
+             **{k: c[k] for k in ("bate_por", "item") if k in c}} for i, c in enumerate(escolhidas, 1)]
+
+
+def _candidatas_do_juiz(de_contagem: list[dict[str, Any]], com_vetor: bool, quantas: int | None = None) -> list[dict[str, Any]]:
+    """As compras de Contagem que o juiz lê (regra 10 do começo do arquivo). São `quantas`, ou CANDIDATAS_DO_JUIZ. As linhas da mesma compra viram uma candidata só."""
+    quantas, distintas = quantas or CANDIDATAS_DO_JUIZ, _distintas(de_contagem)
+    if not com_vetor:
+        return _numeradas(distintas[:quantas])
+    pelas_palavras = distintas[:min(PELAS_PALAVRAS_DO_JUIZ, quantas)]
+    ja_entraram = {c["chave_compra"] for c in pelas_palavras}
+    pelo_sentido = [c for c in sorted(distintas, key=_pela_nota) if c["chave_compra"] not in ja_entraram]
+    return _numeradas(sorted(pelas_palavras + pelo_sentido[:quantas - len(pelas_palavras)], key=_pela_nota))
+
+
+def _candidatas_pelos_nomes(con: db.Conexao, de_contagem: list[dict[str, Any]], objeto: str, nomes: list[str], quantas: int | None) -> list[dict[str, Any]]:
+    """As compras que têm no título ou nos itens um dos nomes da coisa (contato/nomes_da_coisa.py). O nome diz quem entra, e o sentido ordena dentro de cada jeito de entrar. Sem
+    nome nenhum do modelo, o que a pessoa digitou vale como nome."""
+    distintas, curto = {c["chave_compra"]: c for c in _distintas(de_contagem)}, _pedido_curto(objeto)
+    textos = {k: sem_preambulo(c["objeto"] or "") for k, c in distintas.items()}
+    no_catalogo = _no_catalogo(con, curto) if curto else []
+    nomes = nomes_da_coisa.que_valem(objeto, nomes, list(textos.values()), no_catalogo) if curto else nomes
+    porque = nomes_da_coisa.no_titulo(objeto, nomes, textos, no_catalogo, com_o_digitado=bool(curto) or not nomes)
+    itens: dict[str, str] = {}
+    if sum(p == nomes_da_coisa.PALAVRA for p in porque.values()) < nomes_da_coisa.BASTAM_PELO_TITULO:
+        da_linha = {k: c["chave_compra"] for c in distintas.values() for k in c["linhas"]}
+        for linha, item in nomes_da_coisa.nos_itens(con, [*([objeto] if curto else []), *nomes], da_linha).items():
+            if porque.get(da_linha[linha]) != nomes_da_coisa.PALAVRA:
+                itens.setdefault(da_linha[linha], cpf_mal_lido_com_bolinhas(sem_cpf(item)))
+    porque.update(dict.fromkeys(itens, nomes_da_coisa.ITENS))
+    achadas = [{**distintas[k], "bate_por": p, **({"item": itens[k]} if k in itens else {})} for k, p in porque.items()]
+    return _numeradas(sorted(achadas, key=lambda c: (nomes_da_coisa.ORDEM.index(c["bate_por"]), *_pela_nota(c)))[:quantas or CANDIDATAS_DO_JUIZ])
 
 
 def _vetor_conferido(vetor_do_pedido: str | None) -> Any:
@@ -651,10 +649,11 @@ def preparar_candidatas(con: db.Conexao, objeto: str, guardada: ComprasNaMemoria
 
 def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | None = None, *, quantas: int | None = None,
                            serve: Callable[[Any], bool] | None = None, guardada: ComprasNaMemoria | None = None,
-                           preparo: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                           preparo: dict[str, Any] | None = None, nomes: list[str] | None = None) -> list[dict[str, Any]]:
     """Só as candidatas do juiz (regra 10), sem ler documento nenhum: a mesma conta de `buscar`, para a página em que o servidor escolhe
     entre 3 compras (contato/compras_para_escolher.py). `serve` recebe a modalidade da compra, e a que não serve sai antes de a lista ser
     montada, para não ocupar o lugar de outra. O peso das palavras continua vindo de todas.
+    `nomes` são os nomes da coisa que o modelo disse: só entra a compra que tem um deles, ou o que a pessoa digitou, no título ou nos itens.
     Com `preparo` (preparar_candidatas), a semelhança pelas palavras já vem pronta, e a memória só é conferida no banco quando não é a mesma."""
     vetor, guardada = _vetor_conferido(vetor_do_pedido), guardada or ComprasNaMemoria()
     if preparo is None or preparo["versao"] != guardada.versao:
@@ -668,8 +667,7 @@ def candidatas_de_contagem(con: db.Conexao, objeto: str, vetor_do_pedido: str | 
             compra["semelhanca"] = preparo["palavras"].get(compra["chave_compra"], 0.0)
     de_contagem = [c for c in de_contagem if serve is None or serve(c["modalidade_nome"])]
     _dar_sentido(de_contagem, vetor)
-    curto = _pedido_curto(objeto)
-    return _candidatas_do_juiz(de_contagem, vetor is not None, quantas, objeto, _no_catalogo(con, curto) if curto else [])
+    return _candidatas_pelos_nomes(con, de_contagem, objeto, nomes or [], quantas)
 
 
 def buscar(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, limite: int = LIMITE_PADRAO_DE_TRECHOS,

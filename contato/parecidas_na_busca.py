@@ -66,17 +66,18 @@ def _cartao(c: dict[str, Any], relacao: str | None) -> str:
     return f'<li class="br-card resultado">{titulo}<p>{e(" · ".join(partes))}</p>{f"<p>{etiqueta}</p>" if etiqueta else ""}</li>'
 
 
-def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], so_proximas: bool) -> str:
+def _lista(parte: str, compras: list[dict[str, Any]], relacoes: dict[str, str], so_proximas: bool, atributo: str = "") -> str:
     aviso = NENHUMA[parte] if not compras else SO_PROXIMAS if so_proximas else ""
     cartoes = "".join(_cartao(c, relacoes.get(c["chave_compra"])) for c in compras)
-    return (f'<div class="parecidas-da-busca"><h3>{PARTES[parte][0]}</h3>{f"<p>{aviso}</p>" if aviso else ""}'
+    return (f'<div class="parecidas-da-busca"{atributo}><h3>{PARTES[parte][0]}</h3>{f"<p>{aviso}</p>" if aviso else ""}'
             + (f'<ul class="resultados">{cartoes}</ul>' if cartoes else "") + '</div>')
 
 
 def _de_contagem(fonte: Any, usuario_id: int, texto: str, secretaria: str | None) -> str:
     lista = fonte.tres_compras(usuario_id, DOCUMENTO, texto, secretaria)
     print(para_o_log(f"[tela-do-piloto] compras parecidas na busca: {json.dumps(lista['medida'])}"), flush=True)
-    return _lista("contagem", lista["compras"], parecidas._ja_ditas(lista), lista["modelo_disse"] == "nenhuma")
+    completa = len(lista["compras"]) == parecidas.QUANTAS and lista["modelo_disse"] not in ("parecida", "nenhuma")
+    return _lista("contagem", lista["compras"], parecidas._ja_ditas(lista), lista["modelo_disse"] == "nenhuma", " data-sem-fora" if completa else "")
 
 
 def _de_fora(tela: Any, fonte: Any, texto: str) -> str | None:

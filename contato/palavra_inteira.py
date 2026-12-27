@@ -183,6 +183,31 @@ def _o_que_tem(textos: list[list[str]], valem: list[dict[str, int]]) -> list[lis
     return saida
 
 
+@lru_cache(maxsize=8192)
+def _separadas(texto: str) -> list[str]:
+    """As palavras do título, guardadas: a mesma busca olha os mesmos títulos uma vez por nome da coisa."""
+    return palavras(texto)
+
+
+def _valem(procuradas: list[str], textos: list[list[str]], achadas: Iterable[str]) -> list[dict[str, int]]:
+    """Para cada palavra procurada, as dos textos que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem os textos nem o outro lugar têm a inteira."""
+    em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
+    return [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, textos)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, {p for t in textos for p in t}))]
+
+
+def quantas_valem(procuradas: list[str], textos: Iterable[str | None], achadas: Iterable[str] = ()) -> list[int]:
+    """Quantas das palavras procuradas cada texto tem, com a letra errada perdoada como em em_ordem."""
+    separados = [_separadas(t or "") for t in textos]
+    return [sum(map(bool, tem)) for tem in _o_que_tem(separados, _valem(procuradas, separados, achadas))]
+
+
+def as_certas(digitadas: list[str], textos: Iterable[str | None], no_catalogo: Iterable[str]) -> list[set[str]]:
+    """Para cada palavra digitada com erro, as dos textos que a corrigem. A palavra que os textos ou o catálogo têm inteira não tem erro e não aparece."""
+    separados = [_separadas(t or "") for t in textos]
+    return [certas for p, inteiras in zip(digitadas, _as_mesmas(digitadas, {p for t in separados for p in t}))
+            if not inteiras and (certas := set(_valem([p], separados, no_catalogo)[0]))]
+
+
 def quantas_inteiras(digitadas: list[str], textos: Iterable[str | None]) -> list[int]:
     """Quantas das palavras digitadas cada texto tem inteiras."""
     separados = [palavras(t or "") for t in textos]
@@ -199,12 +224,8 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
     procuradas = que_contam(digitado)
     if not procuradas:
         return todas
-    textos = [palavras(texto(linha) or "") for linha in todas]
-    vocabulario = {p for t in textos for p in t}
-    em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
-    # para cada palavra digitada, as do texto que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem as linhas nem o outro lugar têm a inteira
-    valem = [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, textos)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, vocabulario))]
-    tem = _o_que_tem(textos, valem)
+    textos = [_separadas(texto(linha) or "") for linha in todas]
+    tem = _o_que_tem(textos, _valem(procuradas, textos, achadas))
     quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
     pesos = [math.log(1 + (len(todas) + 1) / q) * (PESO_DA_PRIMEIRA if i == 0 else 1) if q else 0.0 for i, q in enumerate(quantas)]
     # a palavra que nenhuma linha tem pesa como a mais rara: sem isso, a linha só com a palavra comum pareceria resposta inteira
