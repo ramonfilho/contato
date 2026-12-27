@@ -23,8 +23,9 @@ class Falso:
         if len(self.tarefas) in self.cai:
             raise redator.ServicoForaDoAr("fora do ar", 0.0)
         if tarefa == "redacao_decide":
-            texto = '{"objeto": "Compra de ração.", "solucao": "Ração seca em 77 lotes. Entrega parcelada.", "divisao": "item único"}'
-        elif tarefa == "redacao_escreve":
+            texto = '{"objeto": "Compra de ração.", "solucao": "Ração seca em 77 lotes. Entrega parcelada.", "divisao": "item único", "garantia": {"medida": "12 meses", "origem": "praxe"},' \
+                    '"requisitos": [{"exigencia": "embalagem", "medida": "saco de 15 kg", "confere": "pesagem", "origem": "usual"}]}'
+        elif tarefa.startswith("redacao_escreve"):
             texto = "\n".join(f"=== PARTE {n} ===\nA ração vai alimentar os cães do centro. {INVENTADA if n == '2' else ''} A entrega sai em 15 dias corridos e a troca em 5 dias úteis."
                               for n in re.findall(r"(?m)^PARTE (\d+):", entrada))
         elif "\nAS EXIGÊNCIAS" in entrada:
@@ -110,4 +111,7 @@ def test_a_correcao_diz_que_a_frase_esta_boa_que_ela_sai_ou_a_troca():
 
 def test_a_compra_de_outra_cidade_nao_e_fonte_do_que_se_diz_da_secretaria():
     daqui, de_fora = (redator.Redacao("estudo_tecnico", COMPRA, Falso(), lambda p, e: None, antigo=t) for t in ("Prefeitura Municipal de Contagem. O canil é da saúde.", "Prefeitura de Betim. O canil é da saúde."))
-    assert "TEXTO DA COMPRA ESCOLHIDA" in daqui.sistema_da_leitura and "TEXTO DA COMPRA ESCOLHIDA" not in de_fora.sistema_da_leitura and "O canil" in de_fora.sistema
+    daqui._decidir()
+    de_fora._decidir()
+    assert "TEXTO DA COMPRA ESCOLHIDA" in daqui.sistema_da_leitura and "TEXTO DA COMPRA ESCOLHIDA" not in de_fora.sistema_da_leitura
+    assert "O canil" in "".join(de_fora._trechos(de_fora.partes[:1], leve=False))

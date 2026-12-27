@@ -102,5 +102,23 @@
     "de": 151
    }
   }
+ },
+ "multas": {
+  "atraso": {
+   "texto": "Multa por atraso: 0,33% por dia sobre o valor da parte em atraso, até 9,9%, que correspondem a 30 dias.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  },
+  "fora_da_especificacao": {
+   "texto": "Multa por entregar ou executar fora da especificação: 5% sobre o valor da parcela descumprida.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  },
+  "outra_obrigacao": {
+   "texto": "Multa por descumprir outra obrigação do contrato: 3% sobre o valor total do contrato.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  },
+  "extincao": {
+   "texto": "Multa quando a contratada dá causa à extinção do contrato: 10% sobre o valor total do contrato.",
+   "origem": "a cláusula que está em 175 dos 508 editais vigentes de Contagem"
+  }
  }
 }

@@ -42,11 +42,12 @@ def main() -> None:
             linhas += ["", f"PARTE {n}: {antes[str(n)]['titulo']}", "TEXTO X", corpo(x[str(n)]), "TEXTO Y", corpo(y[str(n)])]
         for m in re.finditer(r"(?m)^\s*(\d+)\s+(X|Y|empate)\b\s*\|?\s*(.*)$", escritor.escrever(JUIZ, "\n".join(linhas), tarefa="julga_versoes").texto):
             n, voto = int(m.group(1)), m.group(2)
-            placar["empate" if voto == "empate" else "antes" if (voto == "X") == bool(n % 2) else "nova"].append(f"{doc[:9]} parte {n}: {m.group(3)[:140]}")
+            placar["empate" if voto == "empate" else "antes" if (voto == "X") == bool(n % 2) else "nova"].append(f"{doc[:4]} {antes[str(n)]['chave']}: {m.group(3)[:160]}")
     tarefas = []
     for doc in o.docs.split(","):
         partes = json.loads((o.pasta / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"]
-        ordens = sorted(int(n) for n, p in partes.items() if p["chave"] not in redator.ASSINATURAS)
+        nova = json.loads((o.pasta / o.nova / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"]
+        ordens = sorted(int(n) for n, p in partes.items() if p["chave"] not in redator.ASSINATURAS and p["texto"] != nova[n]["texto"])
         tarefas += [(doc, ordens[i:i + 6]) for i in range(0, len(ordens), 6)]
     with ThreadPoolExecutor(5) as quadra:
         list(quadra.map(um, tarefas))

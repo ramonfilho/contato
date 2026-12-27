@@ -43,10 +43,10 @@ _ARTIGO = re.compile(r"(?i)\b(?:arts?\.?|artigos?|incisos?|inc\.|al[ií]neas?|§
                      r"anexos?|parte|etapa|fase|lote|quadro|tabela)\s*(?:n[º°o.]*\s*)?\d[\d.]*[º°ªa]?(?:\s*(?:,|e|a|ao|ou)\s*(?:§\s*)?\d[\d.]*[º°ª]?)*(?:-[A-Z])?")
 _NUMERO = re.compile(r"(?<![\w\[])\d[\d.]*(?:,\d+)?(?![\w])")
 _DATA = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-](?:19|20)?\d\d\b|\b\d{1,2}[º°]?\s+de\s+(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|"
-                   r"outubro|novembro|dezembro)(?:\s+de\s+(?:19|20)\d\d)?\b", re.I)
+                   r"outubro|novembro|dezembro)(?:\s+de\s+(?:19|20)\d\d)?\b", re.IGNORECASE)
 _NUMERO_DE_PROCESSO = re.compile(r"\b\d{1,6}\s*/\s*(?:19|20)\d\d\b")
 _CONTATO = re.compile(r"[\w.\-]+@[\w\-]+\.[\w.\-]+|\(\s*\d\d\s*\)\s*\d{4,5}-?\d{4}|\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b")
-_NORMA_TECNICA = re.compile(r"\b(?:ABNT\s*)?(?:NBR|ISO|IEC|ASTM|NR|INMETRO)(?:[\s/]*(?:NBR|ISO|IEC|n[º°o.]*))*[\s-]*\d[\d.:-]*", re.I)
+_NORMA_TECNICA = re.compile(r"\b(?:ABNT\s*)?(?:NBR|ISO|IEC|ASTM|NR|INMETRO)(?:[\s/]*(?:NBR|ISO|IEC|n[º°o.]*))*[\s-]*\d[\d.:-]*", re.IGNORECASE)
 _ENDERECO = re.compile(r"(?i:\b(?:rua|avenida|av\.|pra[cç]a|rodovia|alameda|travessa|estrada))\s+(?:(?:de|da|do|das|dos|e)\s+)?[A-ZÀ-Ý][\wÀ-ÿ'.]+(?:\s+(?:de|da|do|das|dos|e|[A-ZÀ-Ý][\wÀ-ÿ'.]+))*"
                        r"(?:\s*,\s*(?:n[º°o.]*\s*)?\d[\d.]*)?")
 _NOME = re.compile(r"\b[A-ZÀ-Ý][A-Za-zÀ-ÿ']+(?:\s+(?:de|da|do|das|dos|e)\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']+|\s+[A-ZÀ-Ý][A-Za-zÀ-ÿ']+)+")
@@ -59,9 +59,9 @@ _UNIDADES = (r"dias?|horas?|minutos?|meses|m[eê]s|anos?|semanas?|unidades?|pe[c
              r"pessoas?|servidores|alunos?|pacientes?|fam[ií]lias|vagas|postos|visitas|vezes|parcelas|por\s+cento|%")
 _EXTENSO = re.compile(r"\b(" + "|".join(sorted((k.replace(" ", r"\s+") for k in _POR_EXTENSO), key=len, reverse=True)) + r")\s+(?:\(\d+\)\s*)?"
                       r"(" + _UNIDADES + r")(?!\w)")
-_COM_UNIDADE = re.compile(r"(\d[\d.]*(?:,\d+)?)\s*(?:\([^)]{2,40}\)\s*)?(" + _UNIDADES + r")(?!\w)", re.I)
+_COM_UNIDADE = re.compile(r"(\d[\d.]*(?:,\d+)?)\s*(?:\([^)]{2,40}\)\s*)?(" + _UNIDADES + r")(?!\w)", re.IGNORECASE)
 _FORMA = (
-    (re.compile(r"\*\*|^#{1,6}\s|```|^\s*\|", re.M), "marca de formatação que não existe na tela"),
+    (re.compile(r"\*\*|^#{1,6}\s|```|^\s*\|", re.MULTILINE), "marca de formatação que não existe na tela"),
     (re.compile(r"\[(?:n|data|valor|nome|contrato|contato|endere[cç]o|assinatura)\]"), "marca do texto antigo que ficou no texto novo"),
     (re.compile(r"_{3,}|\bX{2,}\b|\.{4,}|\(\s*\.\.\.\s*\)|<[^>\n]{2,60}>|\{\{?\w+\}?\}"), "lacuna sem dizer o que falta"),
     (re.compile(r"(?i)compra (?:antiga|parecida|anterior que serviu)|documento (?:antigo|que serviu)|texto (?:antigo|de refer[eê]ncia fornecido)|"
@@ -195,6 +195,12 @@ def mascarar(texto: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"(?:\[n\][\s,;]*){3,}", "[n] ", "\n".join(linhas)))
 
 
+def sem_pessoas(texto: str) -> str:
+    """O texto da compra antiga para a ficha: sem assinatura, contato, endereço, data nem valor, mas com as medidas, os prazos e as normas."""
+    linhas = [l for l in texto.replace("\x00", "").split("\n") if not re.search(r"(?i)matr[ií]cula|assinad[oa]|\bcpf\b|elaborad[oa]\s+por|respons[aá]vel", l)]
+    return "\n".join(re.sub(r"R\$\s*[\d.,]+", "[valor]", _DATA.sub("[data]", _ENDERECO.sub("[endereço]", _CONTATO.sub("[contato]", l)))) for l in linhas)
+
+
 def problemas(texto: str, fatos: Fatos, antigo: Antigo | None = None) -> list[Problema]:
     """Tudo o que o texto escrito não pode ter, com o trecho e o porquê. Lista vazia quer dizer que passou."""
     achados: list[Problema] = []
@@ -261,7 +267,7 @@ def _campo(texto: str, inicio: int, fim: int, tipo: str) -> str:
     antes = re.sub(r"\s+", " ", FALTA.sub(" ", re.split(r"[.;:\n\]]\s", texto[:inicio])[-1])).strip(" ([,-\"")
     antes = " ".join(antes.replace("[", "").replace('"', "").split()[-7:])
     if tipo == "numero":
-        unidade = re.match(r"\s*(?:\([^)]{2,40}\)\s*)?(" + _UNIDADES + r")(\s+(?:úteis|corridos))?(?!\w)", texto[fim:], re.I)
+        unidade = re.match(r"\s*(?:\([^)]{2,40}\)\s*)?(" + _UNIDADES + r")(\s+(?:úteis|corridos))?(?!\w)", texto[fim:], re.IGNORECASE)
         depois = "o percentual" if unidade and unidade.group(1) in ("%", "por cento") else f"quantos {unidade.group(1)}{unidade.group(2) or ''}" if unidade else "o número"
         if unidade and re.match(r"(?i)(?:horas?|unidades?|pe[cç]as?|caixas?|pessoas?|semanas?|vagas|visitas|vezes|parcelas|fam)", unidade.group(1)):
             depois = depois.replace("quantos", "quantas")
@@ -354,7 +360,7 @@ def vale_para(exigencia: Mapping[str, Any], *, natureza: str) -> bool:
     return False
 
 
-_COMUNS = frozenset("contratacao contrato licitacao documento quando quanto exigencia estabelece justifica apresenta prefeitura administracao empresa servico servicos".split())
+_COMUNS = frozenset(["contratacao", "contrato", "licitacao", "documento", "quando", "quanto", "exigencia", "estabelece", "justifica", "apresenta", "prefeitura", "administracao", "empresa", "servico", "servicos"])
 
 
 def _pelas_palavras(partes: Sequence[Mapping[str, Any]], exigencia: str) -> dict[str, Any] | None:

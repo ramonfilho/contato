@@ -57,7 +57,7 @@ class PelaAssinatura:
             try:
                 r = subprocess.run(["claude", "-p", "--model", qual, "--effort", esforco, "--system-prompt", sistema, "--tools", "", "--setting-sources", "",
                                     "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"],
-                                   input=entrada, capture_output=True, text=True, timeout=resta, cwd=self.vazia, env=ambiente)
+                                   input=entrada, capture_output=True, text=True, timeout=resta, cwd=self.vazia, env=ambiente, check=False)
             except subprocess.TimeoutExpired:
                 raise Pausa from None
             segundos = time.monotonic() - inicio
