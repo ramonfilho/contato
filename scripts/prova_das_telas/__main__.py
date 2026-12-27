@@ -13,6 +13,7 @@ import sys
 import time
 import unicodedata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 AQUI = Path(__file__).resolve().parent
 sys.path[:0] = [str(AQUI), str(AQUI.parents[1])]
@@ -151,7 +152,12 @@ class Prova:
             pg.goto(self.casa.raiz + tela["endereco"])
         pg.wait_for_timeout(120)
         for passo in tela["passos"]:
-            self.passo(pg, passo)
+            try:
+                self.passo(pg, passo)
+            except Exception as erro:  # a lista diz em que passo a tela parou, e a foto mostra o que havia nela
+                nome = re.sub(r"[^a-z0-9]+", "-", sem_acento(tela["nome"])).strip("-")
+                pg.screenshot(path=self.saida / f"{self.motor}_{self.largura}_{nome}_parou.png")
+                raise RuntimeError(f"no passo {passo}, em {urlsplit(pg.url).path}: {str(erro).splitlines()[0]}") from erro
         return pg
 
     def clica(self, pg, n: int, rotulo: str) -> str:
@@ -218,7 +224,7 @@ class Prova:
                 if not suja:
                     pg.keyboard.press("Escape")
         except Exception as erro:  # noqa: BLE001
-            achados.append(f"a tela não abriu como o telas.txt diz: {str(erro).splitlines()[0][:200]}")
+            achados.append(f"a tela não abriu como o telas.txt diz: {str(erro).splitlines()[0][:300]}")
         achados += self.erros + self.casa.pedidos
         self.erros.clear()
         self.casa.pedidos.clear()

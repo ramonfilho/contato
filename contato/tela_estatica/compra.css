@@ -142,6 +142,7 @@
 /* o arquivo anexado e o texto de copiar */
 .campo-do-arquivo{grid-column:1/-1;display:grid;gap:6px}.campo-do-arquivo .rotulo{font-weight:600}.campo-do-arquivo input:focus-visible+.acoes-linha label{outline:3px solid #C2850C;outline-offset:2px}
 .campo-do-arquivo [data-nome]{overflow-wrap:anywhere}.campo-do-arquivo.com-arquivo [data-nome]{font-weight:600}.campo-do-arquivo.com-erro [data-nome]{color:#8E1600;font-weight:600}
+.campo-do-arquivo [hidden]{display:none}
 .para-copiar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:space-between;background:#fff;border:1px solid var(--bring-soft);border-radius:12px;padding:12px 18px;margin:12px 0}
 .para-copiar p{margin:0;flex:1 1 320px}
 /* as três liberações e o Pronto para publicar */
