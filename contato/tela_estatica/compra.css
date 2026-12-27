@@ -184,9 +184,13 @@
 @media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
 
 /* o dado que mudou: cada frase com a escolha dela, e o valor de antes marcado */
+#o-dado-mudou{scroll-margin-top:144px}
 fieldset.dado-a-trocar{border:0;padding:0;margin:8px 0 0;min-width:0}
 .dado-a-trocar legend{padding:0;margin:0 0 4px;max-width:100%}
-.br-message .trecho{margin:6px 0 0}
+.dado-a-trocar~p{margin:10px 0 0}
+.br-message .trecho{margin:8px 0 0}
+.trecho.br-checkbox{display:grid;grid-template-columns:20px minmax(0,1fr);gap:0 10px;align-items:start}
+.trecho input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--bring-primary)}
 .trecho mark{background:#FFD966;color:inherit;font-weight:600;padding:1px 3px;border-radius:4px}
 
 /* o que a pessoa aprova, na tela Usuários */

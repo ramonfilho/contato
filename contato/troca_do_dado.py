@@ -108,6 +108,8 @@ def no_clique(a: db.Conexao, processo_id: int, usuario_id: int, ficha: Mapping[s
     """As frases escolhidas passam a dizer o valor de agora, e as outras ficam gravadas como certas, com quem clicou. Sem nenhuma escolhida, a pessoa disse que está certo assim."""
     marca, saem = visto(itens), {}
     for d in dict.fromkeys(x["documento_id"] for x in itens):
+        # a faixa conta a troca como ela ficou na frase: o valor que saiu e o que entrou na primeira escolhida, e não o texto inteiro do dado
+        dita = {x["chave"]: x for _, x in sorted(((n, x) for n, x in enumerate(itens) if x["documento_id"] == d), key=lambda nx: (nx[0] in escolhidas, -nx[0]))}
         for p in partes_de_agora(a, d):
             dela = [(n, x) for n, x in enumerate(itens) if x["documento_id"] == d and x["ordem"] == p["ordem"]]
             troca = [x for n, x in dela if n in escolhidas and x["lugar"]]
@@ -116,8 +118,7 @@ def no_clique(a: db.Conexao, processo_id: int, usuario_id: int, ficha: Mapping[s
             chaves = {x["chave"] for _, x in dela}
             ficam = [x for x in ficha_guardada.a_trocar([nova], ficha, [{"chave": x["chave"], "antes": x["valor"], "agora": x["agora"]} for _, x in dela]) if x["chave"] in chaves] if troca else [x for _, x in dela]
             for k in chaves:
-                x = next(x for _, x in dela if x["chave"] == k)
-                t = saem.setdefault((d, k), {"chave": k, "nome": x["nome"], "antes": x["valor"], "agora": x["agora"], "documento_id": d, "visto": marca, "partes": [], "certas": []})
+                t = saem.setdefault((d, k), {"chave": k, "nome": dita[k]["nome"], "antes": dita[k]["valor"], "agora": dita[k]["novo"], "documento_id": d, "visto": marca, "partes": [], "certas": []})
                 if any(y["chave"] == k for y in troca):
                     t["partes"].append({"ordem": p["ordem"], "de": p["id"], "para": para})
                 t["certas"] += [{"ordem": p["ordem"], "frase": y["frase"]} for y in ficam if y["chave"] == k and (y["lugar"] or not escolhidas)]

@@ -213,17 +213,19 @@ def _as_frases_a_trocar(documento: dict, contexto: dict) -> str:
         onde = f'{etapas.NOMES_DOS_DOCUMENTOS[x["tipo"]][0] + ", parte" if x["tipo"] != contexto["tipo"] else "Parte"} {x["ordem"]}'
         if not x["muda"]:
             return f'<p>{onde}: aqui está “{_e(x["valor"])}”. Para mudar, use Escrever de novo nessa parte.</p>'
-        return (f'<div class="br-checkbox trecho"><input id="frase-{x["n"]}" name="frase_{x["n"]}" type="checkbox" value="1"{" checked" if x["certo"] else ""}>'
-                f'<label for="frase-{x["n"]}">{_a_frase(x, onde)}</label></div>')
+        n = x["n"]
+        return (f'<div class="br-checkbox trecho"><input id="frase-{n}" name="frase_{n}" type="checkbox" value="1"{" checked" if x["certo"] else ""}>'
+                f'<label for="frase-{n}">{_a_frase(x, onde)}</label></div>')
     blocos = []
     for xs in por_dado.values():
         quantas = sum(x["muda"] for x in xs)
         conta = f' Este dado aparece em {quantas} {"frase" if quantas == 1 else "frases"}.' if quantas else ""
         blocos.append(f'<fieldset class="dado-a-trocar"><legend><b>{_e(xs[0]["nome"])}</b>: agora vale “{_e(xs[0]["agora"])}”, {_mudado(xs[0])}.{conta}</legend>{"".join(map(linha, xs))}</fieldset>')
     muda = any(x["muda"] for xs in por_dado.values() for x in xs)
+    outra = "A frase sem escolha pode ser de outro assunto. " if any(x["muda"] and not x["certo"] for xs in por_dado.values() for x in xs) else ""
     trocar = '<button class="br-button primary small" type="submit" name="acao" value="trocar_dado">Trocar as escolhidas</button>' if muda else ""
     form = (f'<form method="post" action="{_e(contexto["base"])}{tc.DOCUMENTO}">{tc.escondidos(contexto["cascata"], contexto["compra"], contexto["de"], tipo=contexto["tipo"], visto=lista["visto"])}{"".join(blocos)}'
-            f'{"<p>A frase sem escolha pode ser de outro assunto. O que você não escolher fica como está.</p>" if muda else ""}'
+            f'{f"<p>{outra}O que você não escolher fica como está.</p>" if muda else ""}'
             f'<div class="acoes-linha">{trocar}<button class="br-button secondary small" type="submit" name="acao" value="esta_certo">Está certo assim</button></div></form>')
     return tc.recado("warning", "Um dado da compra mudou." if len(por_dado) == 1 else f"{len(por_dado)} dados da compra mudaram.", form)
 
@@ -240,7 +242,7 @@ def _o_que_o_sistema_trocou(documento: dict, base: str, cascata: dict, compra: d
         do_termo = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="termo_de_referencia", de=de) if t.get("no_termo") else ""
         rotulo = ' aria-label="Desfazer, no termo de referência"' if do_termo else ""
         ditos = [f'<b>{_e(d["nome"])}</b>: ' + " ".join([*([f'“{_e(d["antes"])}” virou “{_e(d["agora"])}” {_lista(d["partes"])}.' if d["antes"] else f'“{_e(d["agora"])}” entrou {_lista(d["partes"])}.'] if d["partes"] else []),
-                                                       *([f'{_e(t["quem"])} disse que está certo assim {_lista(d["certas"], do_termo)}{" do termo de referência" if do_termo else ""}.'] if d["certas"] else [])]) for d in t["dados"]]
+                                                       *([f'{_e(t["quem"])} {"deixou como estava" if d["partes"] else "disse que está certo assim"} {_lista(d["certas"], do_termo)}{" do termo de referência" if do_termo else ""}.'] if d["certas"] else [])]) for d in t["dados"]]
         desfaz = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="desfazer", tipo=tipo, troca=t["troca"])}'
                   f'<button class="br-button secondary small" type="submit"{rotulo}>Desfazer</button></form>')
         faixas.append(tc.recado("info", f'{"O termo de referência aprovado fica como está" if t.get("no_termo") else "O dado foi trocado neste documento" if any(d["partes"] for d in t["dados"]) else "Nada mudou neste documento"}, {tc.quando(t["quando"])}.', "<br>".join(ditos), desfaz))
