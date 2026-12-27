@@ -78,7 +78,7 @@
 .historico-da-compra li:first-child{border-top:0;padding-top:0}
 .historico-da-compra time,.historico-da-compra .quem{font-size:14px;color:var(--bring-muted)}
 .historico-da-compra .motivo{background:var(--bring-bg);border-radius:8px;padding:8px 10px;font-size:14.5px;margin-top:4px;overflow-wrap:anywhere}
-.da-compra details>summary{cursor:pointer;font-weight:600;padding:6px 0}
+.da-compra details>summary{cursor:pointer;font-weight:600;padding:6px 0}.da-compra .vazia .abrir{padding:6px 0}
 
 /* as etapas com o responsável e o prazo */
 .lista-etapas li{display:grid;grid-template-columns:34px minmax(110px,.9fr) minmax(0,1.6fr) minmax(96px,.8fr) minmax(110px,1fr) 104px 138px;gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
@@ -146,8 +146,13 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .o-que-aprova legend{font-weight:600;padding:0 6px}
 .filtros>.o-que-aprova{grid-column:1/-1}
 
-/* escrever sem modelo: vem depois das compras parecidas e fica à vista no pé da janela. Sem nenhuma compra na página, ele é a única opção e ganha o destaque */
-.da-compra .rodape-da-escolha{position:sticky;bottom:0;z-index:13;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-radius:14px 14px 0 0;box-shadow:0 -10px 24px -18px rgba(6,16,28,.55);padding:10px 18px}
+/* escrever sem modelo: vem depois das compras parecidas (decisão 1338), no fim da lista, sem cobrir nenhuma delas. Quando nenhuma serve, ele é a única opção e ganha o destaque ali mesmo: nada da barra some
+   nem muda de tamanho, para a página não andar debaixo do mouse. O botão que vem junto da frase só aparece na página sem a barra, a da escolha feita */
+.da-compra .rodape-da-escolha{align-items:center;background:#fff;border:1px solid var(--bring-soft);border-radius:14px;padding:10px 18px}
 .da-compra .rodape-da-escolha p{margin:0;flex:1 1 320px}
-.da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
-.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha p{display:none}
+.da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
+.da-compra:has(.rodape-da-escolha form) .mostrar[form="fora-sem-modelo"]{visibility:hidden}
+@media(max-width:760px){.da-compra .rodape-da-escolha{padding:8px 14px;gap:4px 12px}.da-compra .rodape-da-escolha p{flex-basis:100%;font-size:14px;line-height:1.35}}
+/* quem anda pelo teclado não fica com o campo ou o botão da vez debaixo da barra do pé da janela */
+html:has(.barra-da-leitura){scroll-padding-bottom:96px}
+@media(max-width:760px){html:has(.barra-da-leitura){scroll-padding-bottom:172px}}

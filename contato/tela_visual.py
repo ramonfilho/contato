@@ -498,11 +498,11 @@ def escolha_do_filtro(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, 
             f'{"".join(opcao(v, t) for v, t in opcoes)}</select></div>')
 
 
-def barra_de_filtros(endereco: str, rotulo: str, busca: str, escrito: str, escolhas: str, botao: str = "Filtrar", campo: str = "busca") -> str:
-    """Os filtros de uma lista que o servidor corta em páginas: a busca (campo `busca`) e as escolhas. O que está ligado sai embaixo, em etiquetas com X e com o Limpar filtros
+def barra_de_filtros(endereco: str, rotulo: str, busca: str, escrito: str, escolhas: str, botao: str = "Filtrar", nome: str = "busca") -> str:
+    """Os filtros de uma lista que o servidor corta em páginas: a busca (campo `nome`) e as escolhas. O que está ligado sai embaixo, em etiquetas com X e com o Limpar filtros
     (interface.js), e fica no endereço: por isso ele continua lá quando a pessoa abre um item e volta."""
     return (f'<form class="filtros da-lista" method="get" action="{_e(endereco)}" role="search" aria-label="{_e(rotulo)}" data-ui-filtros>'
-            f'<div class="br-input campo-texto"><label for="f-{campo}">{_e(busca)}</label><input id="f-{campo}" name="{campo}" type="search" maxlength="80" value="{_e(escrito)}" autocomplete="off"></div>'
+            f'<div class="br-input campo-texto"><label for="f-{nome}">{_e(busca)}</label><input id="f-{nome}" name="{nome}" type="search" maxlength="80" value="{_e(escrito)}" autocomplete="off"></div>'
             f'{escolhas}<div class="acoes"><button class="br-button primary" type="submit">{_e(botao)}</button></div></form>')
 
 

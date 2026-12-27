@@ -544,7 +544,12 @@ class _Pagina:
             base=self.base, cascata=self.cascata, compra=compra, aqui="modelo")
 
 
-CARREGANDO = (f'<div id="carregando" class="carregando" hidden><p class="espera" role="status">{icone("search")}<span></span></p>'
+# a busca que passou de 20 segundos: o sistema segue procurando sozinho, e a página diz o que está acontecendo, no alto da lista
+CONTINUA_PROCURANDO = "A busca está demorando, e o sistema continua procurando."
+PAROU_DE_PROCURAR = "As compras deste pedido ainda não chegaram."
+CHEGOU_DEPOIS, VER_AS_QUE_CHEGARAM = "As compras do seu pedido chegaram.", "Ver as compras que chegaram"
+CARREGANDO = (f'<div id="carregando" class="carregando" hidden data-continua="{_e(CONTINUA_PROCURANDO)}" data-parou="{_e(PAROU_DE_PROCURAR)}" '
+              f'data-chegou="{_e(CHEGOU_DEPOIS)}" data-ver="{_e(VER_AS_QUE_CHEGARAM)}"><p class="espera" role="status">{icone("search")}<span></span></p>'
               f'<div class="cartoes-por-vir" aria-hidden="true" data-frases="{_e(json.dumps(FRASES_DA_ESPERA, ensure_ascii=False))}"><i></i><i></i><i></i></div></div>')
 # o que o tela.js põe no lugar da tabela de processos assim que a pessoa clica em Compras parecidas, até a página chegar
 MOLDE_DA_ESPERA = f'<template id="molde-compras-parecidas"><div class="titulo-pagina"><h1>Compras parecidas</h1></div>{CARREGANDO}</template>'

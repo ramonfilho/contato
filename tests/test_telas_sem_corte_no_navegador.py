@@ -48,6 +48,7 @@ CORTES = """() => {
   if (document.documentElement.scrollWidth > innerWidth + 1) achados.push('a página rola para o lado: ' + document.documentElement.scrollWidth);
   document.querySelectorAll('main *').forEach(e => { if (e.closest('.sr-only, svg, .responsive, details:not([open]) > :not(summary)') || !visivel(e)) return;
     if (e.getBoundingClientRect().right > innerWidth + 1) achados.push('sai da página: ' + nome(e));
+    if (getComputedStyle(e).clipPath === 'inset(50%)') return;      // texto só para quem ouve a tela, como o nome das etapas no celular
     if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible' && !e.matches('input, select, textarea')) achados.push('texto cortado: ' + nome(e)); });
   return achados;
 }"""

@@ -301,7 +301,7 @@ div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{di
 .comeco{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;width:100%;margin:0;padding:14px;background:var(--bring-bg);border-radius:10px;font-family:inherit;font-size:.875rem;line-height:1.5}
 .de-fora{margin:16px 0;display:flow-root}.de-fora .espera{display:flex;gap:10px;align-items:center;font-weight:600;min-height:48px;margin:0}.de-fora [hidden]{display:none}
 .carregando{margin:16px 0}.carregando .espera{display:flex;gap:10px;align-items:center;font-weight:600}.carregando[hidden],#lista[hidden]{display:none}
-.lista-antiga{margin:0 0 16px;font-weight:600}.lista-antiga[hidden]{display:none}
+:is(.lista-antiga,.recado-da-busca){margin:0 0 16px;font-weight:600}.recado-da-busca{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;min-height:32px}.lista-antiga[hidden]{display:none}
 .outros-orgaos{margin:16px 0 0;display:grid;gap:10px;justify-items:start}.outros-orgaos>.br-table{width:100%}.outros-orgaos .espera{display:flex;gap:10px;align-items:center;font-weight:600}.outros-orgaos [hidden]{display:none}
 .cartoes-por-vir{display:grid;gap:12px}.cartoes-por-vir i{display:block;height:96px;border-radius:10px;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
 @media(prefers-reduced-motion:no-preference){.cartoes-por-vir i{animation:brilho 1.4s linear infinite}}
@@ -350,6 +350,8 @@ form[data-ui-protege] .br-input label{display:flex;align-items:flex-end;min-heig
 .compra>.ui-erro{grid-column:2;margin:0}
 @media(max-width:360px){.br-tag.sit{gap:4px;padding:2px 7px 2px 5px;letter-spacing:-.02em}}
 .ui-escolha-seta{font:inherit}.ui-escolha-seta,.ui-escolha-seta .ui-icone{overflow:hidden}
+/* a lista de escolha de verdade fica escondida atrás do campo de escrever. No motor do Safari do Linux, o nome comprido escolhido nela esticava a página */
+select.ui-fora{font-size:0!important}
 td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-escolha-seta{width:28px}
 .busca-geral,.busca-geral input{min-width:0}
 .topo>:is(.menu-botao,.logo),.topo .usuario .sair{flex-shrink:0}
@@ -377,9 +379,12 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .filtros.da-lista .campo-select:has(#f-secretaria){grid-column:span 2}
 @media(max-width:640px){.filtros.da-lista .campo-select:has(#f-secretaria){grid-column:1/-1}}
 .fora-da-busca{width:auto;padding:0;text-align:inherit}.fora-da-busca .br-input input{width:100%;height:40px}
-.area-tabela .ui-tabela{font-size:.9375rem}.ui-tabela td{overflow-wrap:anywhere}.ui-tabela td>.ajuda{margin:4px 0 0}
-/* a lista de escolha de verdade fica escondida atrás do campo de escrever. No motor do Safari do Linux, o nome comprido escolhido nela esticava a página: a letra zero tira a largura dele */
-select.ui-fora{font-size:0!important}
+.area-tabela .ui-tabela{font-size:.9375rem}.ui-tabela td>.ajuda{margin:4px 0 0}
+/* só o e-mail quebra no meio da palavra: nas outras colunas, Secretaria saía Secretari e a */
+.ui-tabela td{overflow-wrap:break-word}.ui-tabela td[data-email-cadastrado]{overflow-wrap:anywhere;min-width:9rem}
+.fora-da-busca .br-checkbox input{margin-right:8px}
+/* o painel aberto tem largura certa: o nome comprido que aparece debaixo do campo não muda as colunas da tabela */
+@media(min-width:75.01rem){.ui-tabela .muda-usuario[open]{width:280px}}
 /* entre o celular e o computador, a tabela da lista não cabe com o Mudar aberto: cada linha vira um bloco de três colunas, em vez de rolar para o lado */
 @media(min-width:42.01rem) and (max-width:75rem){
   .ui-rola:has(>.ui-blocos){max-height:none}.ui-blocos,.ui-blocos :is(thead,tbody,th,td){display:block}
@@ -390,5 +395,3 @@ select.ui-fora{font-size:0!important}
 }
 /* a tabela larga rola dentro da moldura dela, e a seta da ordem não estica a página */
 .ui-rola{position:relative}.ui-ordena .ui-icone{overflow:hidden}
-/* no celular, a barra de baixo das compras parecidas tem três linhas e cobria os cartões: ali ela fica no fim da página */
-@media(max-width:640px){.da-compra .acoes.rodape-da-escolha{position:static;box-shadow:none;border-radius:14px}}

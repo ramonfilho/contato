@@ -175,11 +175,11 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     p.pg.wait_for_url("**/compra?processo=*")
     gravado = con.execute("SELECT id, referencia FROM processo").fetchall()
     assert len(gravado) == 1 and casa.quantos("POST", "/pedido", acao="abrir") == 1
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"Pedido PED-\S+ aberto\."))
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(f"Pedido {gravado[0]['referencia']} aberto.")
     assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra" and "feito=" not in p.pg.url
     casa.demora = 0
     p.pg.reload()
-    expect(p.pg.locator("h1")).to_contain_text("Pedido de")                                     # a página da compra, que é para onde o pedido aberto leva
+    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
     assert p.pg.locator(".ui-aviso").count() == 0
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
@@ -284,7 +284,7 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
     p.pg.click("button[value=abrir]")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"Pedido PED-\S+ aberto\."))
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
     numeros = {c["pagina"] for m, r, c in casa.pedidos if c.get("acao") == "abrir"}
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1 and len(numeros) == 1
 
@@ -485,6 +485,61 @@ def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navega
         else:
             expect(inteiro).to_be_hidden()
             assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(casa, navegador, largura):  # noqa: F811
+    """27/12/2026: a saída do campo punha o nome inteiro da secretaria embaixo dele, o botão descia 25 pontos no meio do clique, e no motor do Safari o clique em Salvar o que aprova não chegava."""
+    p = Pessoa(casa, navegador, viewport={"width": largura, "height": 900}, reduced_motion="reduce")
+    p.abrir("/usuarios")
+    p.pg.locator("details.muda-usuario:visible summary").first.click()
+    painel = p.pg.locator("details.muda-usuario[open]:visible form[aria-label$='aprova']").first
+    campo, botao = painel.locator("[role=combobox]"), painel.get_by_role("button", name="Salvar o que aprova")
+    botao.evaluate("b => b.scrollIntoView({ block: 'center' })")
+    campo.focus()
+
+    def meio():      # apertado, o botão encolhe um pouco em volta do mesmo ponto
+        c = botao.bounding_box()
+        return round(c["x"] + c["width"] / 2), round(c["y"] + c["height"] / 2)
+    antes = meio()
+    p.pg.keyboard.type("previdencia")
+    if largura == 1280:      # na coluna Mudar da tabela, a lista aberta fica na frente do botão: a pessoa escolhe a secretaria com o mouse e vai ao botão
+        painel.get_by_role("option").click()
+        antes = meio()
+    p.pg.mouse.move(*antes)
+    p.pg.evaluate("document.addEventListener('click', e => sessionStorage.setItem('clicou', e.target.closest('button') ? 'no botão' : 'fora'), true)")
+    p.pg.mouse.down()
+    p.pg.wait_for_timeout(120)
+    assert meio() == antes and len(campo.input_value()) == 85                                     # a única que serve já ficou escolhida
+    p.pg.mouse.up()
+    p.pg.wait_for_function("sessionStorage.getItem('clicou') === 'no botão'")
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_mudar_o_texto_e_clicar_em_abrir_pedido_nao_move_o_botao(casa, navegador, largura):  # noqa: F811
+    """O recado de conferir os itens fica em cima do botão, e saía da página no meio do clique de quem mudava um texto e ia direto a Abrir pedido."""
+    p = Pessoa(casa, navegador, "saude", viewport={"width": largura, "height": 900}, reduced_motion="reduce")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    p.pg.evaluate("document.querySelector('[data-estado]').textContent = document.querySelector('form[data-confira]').getAttribute('data-confira')")
+    p.pg.locator("#t_1").focus()
+    p.pg.keyboard.press("End"), p.pg.keyboard.type(" 2")
+    botao = p.pg.locator("button[value=abrir]")
+    botao.evaluate("b => b.scrollIntoView({ block: 'center' })")
+    antes, parada = botao.bounding_box(), None
+    while antes != parada:                                                                        # a pessoa aperta o botão parado: a página acaba de se ajeitar antes
+        parada = antes
+        p.pg.wait_for_timeout(150)
+        antes = botao.bounding_box()
+    p.pg.mouse.move(antes["x"] + antes["width"] / 2, antes["y"] + antes["height"] / 2)
+    p.pg.evaluate("document.addEventListener('click', e => { window.__clicou = e.target.closest('button') ? 'no botão' : 'fora'; }, true)")
+    p.pg.mouse.down()
+    p.pg.wait_for_timeout(120)
+    agora = botao.bounding_box()
+    assert abs(agora["y"] + agora["height"] / 2 - antes["y"] - antes["height"] / 2) <= 1
+    p.pg.mouse.up()
+    p.pg.wait_for_function("window.__clicou === 'no botão'")
 
 
 def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):
