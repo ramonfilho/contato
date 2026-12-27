@@ -110,9 +110,10 @@ def test_o_que_uma_prefeitura_perguntou_nao_responde_a_outra(banco, quem, compra
     dela = acesso_do_piloto.criar_usuario(banco, prefeitura="betim", email="b@teste.invalid", nome="Bia", papel="secretaria", senha_clara="uma-senha-comprida-9", secretaria="saude")
     de_la = {**quem, "saude": dela}
     assert _perguntas(de_la, "saude", _outra(de_la, "saude")) == 4 and _perguntas(de_la, "saude", _outra(de_la, "saude")) == 0
-    with acesso_do_piloto.visao_do_usuario(banco, quem["saude"]):
-        pass
-    assert (acesso_do_piloto.cnpj_da_prefeitura(banco, quem["saude"]), acesso_do_piloto.cnpj_da_prefeitura(banco, dela)) == ("18715508000131", "betim")
+    no_cadastro = {l["slug"]: l["id"] for l in banco.execute("SELECT slug, id FROM prefeitura").fetchall()}
+    assert [acesso_do_piloto.numero_da_prefeitura(banco, u) for u in (quem["saude"], quem["obras"], dela)] == [no_cadastro[s] for s in ("contagem", "contagem", "betim")]
+    with pytest.raises(acesso_do_piloto.AcessoNegado):
+        acesso_do_piloto.numero_da_prefeitura(banco, 999_999)
 
 
 def test_a_resposta_que_o_modelo_nao_deu_nao_fica_guardada(quem, compra):  # noqa: F811

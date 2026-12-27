@@ -164,7 +164,7 @@ def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int, quem: str | N
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             novos = novos if pergunta(a) else []
-    itens, prefeitura = [{"item_id": i["id"], "como_estava": _como_esta(i), **_para_o_juiz(i)} for i in novos], acesso_do_piloto.cnpj_da_prefeitura(con, usuario_id)
+    itens, prefeitura = [{"item_id": i["id"], "como_estava": _como_esta(i), **_para_o_juiz(i)} for i in novos], acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for i in itens:
         i["chave"] = juiz_dos_precos.chave_do_item(i, prefeitura)
         i["vez"] = chave_da_resposta("a vez da pergunta", i["chave"])
@@ -197,7 +197,7 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
         item = _o_item(a, processo_id, item_id)
         achados = busca_de_precos.para_conferir(a, _texto(item), _hoje(), nomes)
     lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
-    para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.cnpj_da_prefeitura(con, usuario_id)
+    para_o_juiz, prefeitura = _para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     for c in lista:
         c["chaves"] = [juiz_dos_precos.chave_da_compra(para_o_juiz, c, prefeitura, pensando) for pensando in (False, True)]
     ja = respostas_guardadas.as_que_ha(con, [k for c in lista for k in c["chaves"]])
@@ -224,7 +224,7 @@ def _guardar_o_tipo(con: db.Conexao, usuario_id: int, processo_id: int, item_id:
     """O tipo do item que vale: o da primeira vez em que as três respostas do modelo chegaram. A resposta com menos votos serve agora e não se guarda."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         item = _o_item(v, processo_id, item_id)
-    chave = juiz_dos_precos.chave_do_item(_para_o_juiz(item), acesso_do_piloto.cnpj_da_prefeitura(con, usuario_id))
+    chave = juiz_dos_precos.chave_do_item(_para_o_juiz(item), acesso_do_piloto.numero_da_prefeitura(con, usuario_id))
     tipo = {**tipo, "depende_de": sem_cpf(tipo["depende_de"]), "nomes": [sem_cpf(n) for n in tipo["nomes"]]}
     return respostas_guardadas.primeiras(con, {chave: tipo} if tipo.get("inteira") else {}).get(chave, tipo)
 
@@ -237,7 +237,7 @@ def _escolher(a: db.Conexao, item: dict, conferencia: Sequence[dict]) -> list[di
 
 def _o_que_ja_foi_dito(con: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict]) -> dict[int, list[dict]]:
     """Quando o modelo caiu no meio, o que ele já disse vale mais do que a busca sozinha: {item: conferência}, só do item em que ele respondeu sobre todas as compras achadas."""
-    prefeitura = acesso_do_piloto.cnpj_da_prefeitura(con, usuario_id)
+    prefeitura = acesso_do_piloto.numero_da_prefeitura(con, usuario_id)
     chaves = {i["id"]: juiz_dos_precos.chave_do_item(_para_o_juiz(i), prefeitura) for i in itens}
     tipos, saida = respostas_guardadas.as_que_ha(con, list(chaves.values())), {}
     for i in itens:

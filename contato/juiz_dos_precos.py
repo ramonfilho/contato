@@ -87,12 +87,12 @@ def _pergunta_das_compras(item: Mapping[str, Any], compras: Sequence[Mapping[str
             "Compras:\n" + "\n".join(linhas))
 
 
-def chave_do_item(item: Mapping[str, Any], prefeitura: str) -> str:
-    """O nome da resposta de `do_item`: muda com o modelo, a instrução, a prefeitura e com o texto, a unidade e a faixa da quantidade do item."""
+def chave_do_item(item: Mapping[str, Any], prefeitura: int) -> str:
+    """O nome da resposta de `do_item`: muda com o modelo, a instrução, a prefeitura (o número dela no banco) e com o texto, a unidade e a faixa da quantidade do item."""
     return chave_da_resposta("tipo do item", prefeitura, juiz.MODELO, SISTEMA_DO_ITEM, para_o_modelo(_pergunta_do_item(item)))
 
 
-def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], prefeitura: str, pensando: bool = False) -> str:
+def chave_da_compra(item: Mapping[str, Any], compra: Mapping[str, Any], prefeitura: int, pensando: bool = False) -> str:
     """O nome da resposta sobre uma compra para um item. Cada compra tem a sua: a que entra na base é a única perguntada, e a resposta das outras não muda por causa dela.
     Vale para todas as secretarias da mesma `prefeitura`, porque o motivo pode repetir o que a pessoa digitou, e não vence: muda só com o texto, a unidade ou a faixa da quantidade do item, a
     compra comparada, a instrução ou o modelo. Só caixa, espaço e o acento que falta se juntam (mesmas_palavras.para_o_modelo): baia e baía são dois itens."""
