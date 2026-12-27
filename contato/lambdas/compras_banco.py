@@ -219,6 +219,7 @@ from contato import (
     catalogo_federal_em_lotes,
     chamadas_de_ia,
     compras_contratos,
+    complemento_do_pedido,
     compra_em_andamento,
     compras_para_escolher,
     documentos_do_processo,
@@ -272,6 +273,7 @@ OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornece
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
+OPERACOES += ("complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.preparar")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -786,6 +788,8 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias"}),
+    "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
+    "complemento.confirmar": ({"usuario_id", "processo_id", "entrega", "variacoes", "plano", "dotacao"}, set()), "complemento.preparar": ({"limite"}, set()),
     "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
@@ -799,10 +803,10 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         raise EventoInvalido(f"{op} recebe {sorted(obrigatorios)}" + (f" e, se quiser, {sorted(opcionais)}" if opcionais else ""))
     numeros = [_inteiro(argumentos, campo, 1) for campo in ("usuario_id", "processo_id", "documento_id") if campo in obrigatorios]
     resto = {k: v for k, v in argumentos.items() if k not in ("usuario_id", "processo_id", "documento_id")}
-    for campo in ("ordem", "sobre", "depois_de", "pagina"):
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "limite"):
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
-    modulo = compra_em_andamento if op.startswith("compra.") else documentos_do_processo
+    modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido}.get(op.partition(".")[0], documentos_do_processo)
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
     except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido) as erro:

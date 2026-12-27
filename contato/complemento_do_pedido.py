@@ -20,7 +20,7 @@ from typing import Any
 
 from contato import acesso_do_piloto, db, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
-from contato.processo_da_compra import FORA_DO_ALCANCE
+from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
 QUANTAS_OPCOES = 3
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
@@ -42,7 +42,7 @@ CONFIRMAR = {"entrega": "confirmar a entrega", "variacao": "confirmar os tamanho
 NO_CONTRATO = {"entrega": "entrega", "plano": "linha_do_plano", "dotacao": "dotacao"}
 
 
-class ComplementoInvalido(ValueError):
+class ComplementoInvalido(ProcessoInvalido):
     """O que a pessoa enviou não cabe: a soma dos tamanhos não fecha, o endereço está vazio, a linha não é do plano."""
 
 
@@ -245,3 +245,246 @@ def linhas_do_modelo(resposta: str, linhas: list[dict[str, Any]], secretaria: st
         dela = [x for x in linhas if x["classe"] == l["classe"] and x["secretaria_slug"] == secretaria]
         saida.append(l if l["secretaria_slug"] == secretaria or not dela else max(dela, key=lambda x: x["valor"] or 0))
     return list({l["numero"]: l for l in saida}.values())
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O banco.
+
+def _do_ano(con: db.Conexao, tabela: str, ano: int) -> int | None:
+    """O ano pedido, ou o último que está no banco: em janeiro a lei e o plano novos ainda podem não ter chegado."""
+    anos = [l["ano"] for l in con.execute(f"SELECT DISTINCT ano FROM {tabela}").fetchall()]
+    return ano if ano in anos else max(anos, default=None)
+
+
+def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
+    return [dict(l) for l in con.execute(
+        "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
+        "se.slug AS secretaria_slug, p.valor_total AS valor FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
+        "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
+
+
+def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(as da secretaria, todas), com o que cada uma diz da entrega e da dotação. A secretaria sai do nome da unidade que comprou e, sem ele, da dotação escrita no edital."""
+    cadastro = secretaria_do_plano.cadastro_da_prefeitura(con, prefeitura)
+    slugs = {l["id"]: l["slug"] for l in con.execute("SELECT id, slug FROM secretaria").fetchall()}
+    todas = [dict(l) for l in con.execute(
+        "SELECT c.chave_origem AS chave, c.objeto, c.publicada_em, c.unidade, p.enderecos, p.prazo, p.forma, p.dotacoes FROM passado_da_compra p "
+        "JOIN compra_publicada_do_orgao c ON c.chave_origem = p.chave_compra").fetchall()]
+    da_unidade: dict[str | None, str | None] = {}
+    for a in todas:
+        if a["unidade"] not in da_unidade:
+            achada = plano_pdf.no_cadastro(a["unidade"], cadastro)
+            da_unidade[a["unidade"]] = slugs.get(achada["id"]) if achada else None
+        a["secretaria"] = da_unidade[a["unidade"]] or (orcamento_da_prefeitura.secretaria_da_unidade(a["dotacoes"][0]) if a["dotacoes"] else None)
+    return [a for a in todas if a["secretaria"] == secretaria], todas
+
+
+def compras_que_citam(con: db.Conexao) -> list[dict[str, Any]]:
+    return [dict(l) for l in con.execute(
+        "SELECT DISTINCT c.objeto, COALESCE(p.classe_nome, p.descricao) AS classe FROM referencia_ao_plano_na_compra r JOIN compra_publicada_do_orgao c ON c.chave_origem = r.chave_compra "
+        "JOIN item_do_plano_anual p ON p.id_pca = r.id_pca AND p.numero_item = ANY(r.itens) WHERE r.vigente").fetchall()]
+
+
+def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        achado = v.execute("SELECT se.slug, se.nome, pr.slug AS prefeitura FROM processo p JOIN secretaria se ON se.id = p.secretaria_id JOIN prefeitura pr ON pr.id = se.prefeitura_id "
+                           "WHERE p.id = %s", (processo_id,)).fetchone()
+        itens = [dict(l) for l in v.execute("SELECT id, tipo, codigo, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = %s ORDER BY id", (processo_id,)).fetchall()]
+        gravadas = _gravadas(v, processo_id)
+    if achado is None:
+        raise ComplementoInvalido(FORA_DO_ALCANCE)
+    classes = {(l["tipo"], l["codigo"]): dict(l) for l in con.execute(
+        "SELECT tipo, codigo, classe_nome, grupo_nome FROM item_do_catalogo_federal WHERE (tipo, codigo) IN (SELECT * FROM unnest(%s::text[], %s::int[]))",
+        ([i["tipo"] for i in itens], [i["codigo"] for i in itens])).fetchall()}
+    for i in itens:
+        i.update({c: classes.get((i["tipo"], i["codigo"]), {}).get(c) for c in ("classe_nome", "grupo_nome")})
+    return {"secretaria": achado["slug"], "nome": achado["nome"], "prefeitura": achado["prefeitura"], "itens": itens, "gravadas": gravadas}
+
+
+def _gravadas(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
+    return [dict(l) for l in v.execute(
+        "SELECT DISTINCT ON (assunto, item_id) assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em FROM complemento_do_pedido "
+        "WHERE processo_id = %s ORDER BY assunto, item_id, id DESC", (processo_id,)).fetchall()]
+
+
+def _gravar(a: db.Conexao, usuario_id: int, processo_id: int, assunto: str, item_id: int | None, valor: dict[str, Any], opcoes: list[Any], origem: str, *, pelo_modelo: bool = False,
+            confirmado: bool = False) -> None:
+    a.execute("INSERT INTO complemento_do_pedido (processo_id, assunto, item_id, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) "
+              "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (processo_id, assunto, item_id, json.dumps(valor, ensure_ascii=False, default=float),
+                                                                    json.dumps(opcoes, ensure_ascii=False, default=float), origem[:500], pelo_modelo, confirmado, usuario_id, db.agora_iso()))
+
+
+def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+    """O complemento do pedido. Na primeira vez calcula e grava as sugestões, sem esperar o modelo, e "perguntas" traz o que a tela ainda tem de perguntar a ele."""
+    p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
+    ditos, texto = {g["assunto"] for g in p["gravadas"]}, texto_do_pedido(p["itens"])
+    perguntas: dict[str, str] = {}
+    if not {"entrega", "plano", "dotacao"} <= ditos or any(not g["pelo_modelo"] and not g["confirmado"] for g in p["gravadas"] if g["assunto"] in ("plano", "dotacao")):
+        antigas, todas = compras_antigas(con, p["prefeitura"], p["secretaria"])
+        antigas, plano = com_peso(texto, antigas, hoje), linhas_do_plano(con, hoje.year)
+        ano_da_lei = _do_ano(con, "dotacao_do_orcamento", hoje.year)
+        lei = [dict(l) for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE ano = %s ORDER BY ordem", (ano_da_lei,)).fetchall()
+               if orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == p["secretaria"]]
+        dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, 14)
+        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], compras_que_citam(con)), "dotacao": pergunta_da_dotacao(texto, dotacoes, antigas, p["nome"])}
+        if not ditos:
+            with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+                _gravar(a, usuario_id, processo_id, "entrega", None, *sugerir_entrega(antigas, todas))
+                for i in p["itens"]:
+                    if dela := sugerir_variacao(i):
+                        _gravar(a, usuario_id, processo_id, "variacao", i["id"], *dela)
+                _gravar(a, usuario_id, processo_id, "plano", None, *sugerir_plano(p["itens"], plano, p["secretaria"]))
+                aviso = f" A lei de {hoje.year} ainda não está no sistema, e o código é o de {ano_da_lei}." if ano_da_lei and ano_da_lei != hoje.year else ""
+                _gravar(a, usuario_id, processo_id, "dotacao", None, dotacoes[0] if dotacoes else {"codigo": ""}, dotacoes[1:],
+                        (de_onde or "Não há compra antiga nem lei do orçamento para esta secretaria. Escreva o código.") + aviso)
+                p["gravadas"] = _gravadas(a, processo_id)
+    abertas = {g["assunto"] for g in p["gravadas"] if not g["pelo_modelo"] and not g["confirmado"]}
+    return {"itens": p["itens"], "secretaria": p["nome"], "pedido": no_formato(p["gravadas"], p["itens"]), "opcoes": {g["assunto"]: g["opcoes"][:QUANTAS_OPCOES - 1] for g in p["gravadas"]},
+            "perguntas": {k: t for k, t in perguntas.items() if k in abertas}}
+
+
+def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respostas: dict[str, str]) -> dict[str, Any]:
+    """Grava a escolha do modelo no lugar da primeira sugestão. O que a pessoa já confirmou não muda, e a resposta fora do formato deixa a sugestão como estava."""
+    p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
+    abertas = {g["assunto"]: g for g in p["gravadas"] if not g["confirmado"] and not g["pelo_modelo"]}
+    novas: list[tuple[str, dict[str, Any], list[Any], str]] = []
+    if "plano" in abertas and "plano" in respostas:
+        linhas = linhas_do_modelo(respostas["plano"], linhas_do_plano(con, hoje.year), p["secretaria"])
+        if linhas:
+            novas.append(("plano", _linha(linhas[0]), [_linha(l) for l in linhas[1:]], f"O sistema leu o plano de {linhas[0]['ano']} inteiro, e esta é a linha mais próxima do pedido."))
+        elif linhas == []:
+            novas.append(("plano", {"fora_do_plano": True}, [], "O sistema leu o plano inteiro, e nenhuma linha tem este assunto."))
+    if "dotacao" in abertas and "dotacao" in respostas and (antes := [abertas["dotacao"]["valor"], *abertas["dotacao"]["opcoes"]]):
+        ordem = [antes[n - 1] for n in numeros_da_resposta(respostas["dotacao"], "DOTACOES") if 1 <= n <= len(antes)]
+        if ordem:
+            novas.append(("dotacao", ordem[0], [d for d in [*ordem[1:], *antes] if d not in ordem[:1]][:QUANTAS_OPCOES - 1], origem_da_dotacao(ordem[0])))
+    if novas:
+        with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+            for assunto, valor, opcoes, origem in novas:
+                _gravar(a, usuario_id, processo_id, assunto, None, valor, opcoes, origem, pelo_modelo=True)
+    return ler(con, usuario_id, processo_id)
+
+
+def _inteiro_de(valor: Any, nome: str, maximo: int) -> int:
+    if not re.fullmatch(r"\d{1,4}", str(valor or "").strip()) or not 1 <= int(str(valor)) <= maximo:
+        raise ComplementoInvalido(f"{nome} tem de ser um número de 1 a {maximo}")
+    return int(str(valor))
+
+
+def _entrega_conferida(e: dict[str, Any]) -> dict[str, Any]:
+    endereco = " ".join(str(e.get("endereco") or "").split())
+    if not 8 <= len(endereco) <= 300:
+        raise ComplementoInvalido("escreva o endereço da entrega, com a rua e o número")
+    partes = _inteiro_de(e.get("partes"), "o número de entregas", MAXIMO_DE_PARTES_DA_ENTREGA)
+    return {"endereco": endereco, "partes": partes, "cada_dias": _inteiro_de(e.get("cada_dias"), "o intervalo entre as entregas", 365) if partes > 1 else None,
+            "prazo_dias": _inteiro_de(e.get("prazo_dias"), "o prazo da entrega", 365), "prazo_uteis": bool(e.get("prazo_uteis"))}
+
+
+def _variacao_conferida(item: dict[str, Any], v: dict[str, Any]) -> dict[str, Any]:
+    """A soma fecha com a quantidade do pedido. Sem partes, o item não varia."""
+    if v.get("nome") not in NOMES_DA_VARIACAO or not isinstance(v.get("partes"), list) or len(v["partes"]) > MAXIMO_DE_TAMANHOS:
+        raise ComplementoInvalido("a divisão do item é por tamanho, cor ou modelo")
+    partes, soma = [], Decimal(0)
+    for parte in v["partes"]:
+        nome = " ".join(str(parte.get("nome") or "").split())[:40]
+        try:
+            quantidade = Decimal(str(parte.get("quantidade") or "0").replace(",", "."))
+        except InvalidOperation:
+            raise ComplementoInvalido(f"a quantidade de {nome or 'um dos tamanhos'} tem de ser um número") from None
+        if not quantidade.is_finite() or quantidade < 0 or (quantidade > 0) and not nome:
+            raise ComplementoInvalido("escreva o nome e a quantidade de cada tamanho, cor ou modelo")
+        if quantidade:
+            partes.append({"nome": nome, "quantidade": f"{quantidade.normalize():f}"})
+            soma += quantidade
+    if partes and soma != item["quantidade"]:
+        raise ComplementoInvalido(f"a soma de {(item['texto'] or '')[:60]} deu {soma.normalize():f}, e o pedido é de {item['quantidade'].normalize():f}".replace(".", ","))
+    return {"nome": v["nome"], "partes": partes}
+
+
+def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, entrega: dict[str, Any], variacoes: list[dict[str, Any]], plano: dict[str, Any], dotacao: dict[str, Any]) -> dict[str, Any]:
+    """Grava o que a pessoa conferiu, tudo de uma vez. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
+    p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
+    itens, antes = {i["id"]: i for i in p["itens"]}, {(g["assunto"], g["item_id"]): g for g in p["gravadas"]}
+    novos: list[tuple[str, int | None, dict[str, Any]]] = [("entrega", None, _entrega_conferida(entrega))]
+    for v in variacoes:
+        if v.get("item_id") not in itens:
+            raise ComplementoInvalido("o item não é deste pedido")
+        novos.append(("variacao", v["item_id"], _variacao_conferida(itens[v["item_id"]], v)))
+    if plano.get("fora_do_plano"):
+        novos.append(("plano", None, {"fora_do_plano": True}))
+    else:
+        linha = next((l for l in linhas_do_plano(con, hoje.year) if str(l["numero"]) == str(plano.get("numero") or "").strip()), None)
+        if linha is None:
+            raise ComplementoInvalido("esta linha não está no plano anual. Confira o número")
+        novos.append(("plano", None, _linha(linha)))
+    da_tela = [antes[("dotacao", None)]["valor"], *antes[("dotacao", None)]["opcoes"]] if ("dotacao", None) in antes else []
+    codigo = " ".join(str(dotacao.get("codigo") or "").split())[:80]
+    if not dotacao.get("registro_de_precos") and not codigo:
+        raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
+    novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        for assunto, item_id, valor in novos:
+            velho = antes.get((assunto, item_id))
+            igual = velho is not None and json.loads(json.dumps(valor, default=float)) == velho["valor"]
+            if not (igual and velho["confirmado"]):
+                _gravar(a, usuario_id, processo_id, assunto, item_id, valor, velho["opcoes"] if velho else [], velho["origem"] if igual else "Escrito por quem fez o pedido.",
+                        pelo_modelo=bool(velho and velho["pelo_modelo"]), confirmado=True)
+        return {"feito": True, "pedido": no_formato(_gravadas(a, processo_id), p["itens"])}
+
+
+def preparar(con: db.Conexao, *, limite: int) -> dict[str, Any]:
+    """Põe no banco o orçamento e lê o que falta das compras antigas. Chama-se depois de publicar, e de novo enquanto "faltam" for maior que zero."""
+    from contato import passado_das_compras
+    return {**orcamento_da_prefeitura.carregar(con), **passado_das_compras.atualizar(con, limite)}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O que os documentos leem (compra.ler, na chave "pedido").
+
+def _numero_br(texto: Any) -> str:
+    return str(texto).replace(".", ",")
+
+
+def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None) -> str:
+    """A frase pronta para o documento."""
+    if assunto == "entrega":
+        partes = f"em {valor['partes']} partes, uma a cada {valor['cada_dias']} dias, e cada parte chega" if valor["partes"] > 1 else "de uma vez só, e chega"
+        dias = f"{valor['prazo_dias']} dia{'s' if valor['prazo_dias'] > 1 else ''} {'úteis' if valor['prazo_uteis'] else 'corridos'}"
+        return f"A entrega será {'em ' + valor['endereco'] if valor['endereco'] else 'em [FALTA: o endereço da entrega]'}, {partes} em até {dias} depois da ordem de fornecimento."
+    if assunto == "variacao":
+        partes = [f"{_numero_br(x['quantidade'])} de {valor['nome']} {x['nome']}" for x in valor["partes"]]
+        return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else ""
+    if assunto == "plano":
+        return FORA_DO_PLANO if valor.get("fora_do_plano") else (f"A compra está na linha {valor['numero']} do plano anual de contratações de {valor['ano']}, "
+                                                                 f"{(valor['classe'] or '').capitalize()}, da {valor['secretaria'] or 'prefeitura'}.")
+    if valor.get("registro_de_precos"):
+        return NO_REGISTRO_DE_PRECOS
+    nomes = [n for n in (valor.get("nome_da_acao"), valor.get("natureza")) if n]
+    return f"A despesa sai da dotação {valor['codigo'] or '[FALTA: a dotação orçamentária]'}{' (' + ', '.join(nomes) + ')' if nomes else ''}, que a CCOAF confirma."
+
+
+def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> dict[str, Any]:
+    por_id = {i["id"]: i for i in itens}
+    saida: dict[str, Any] = {"entrega": None, "variacoes": [], "linha_do_plano": None, "dotacao": None}
+    for g in gravadas:
+        um = {**g["valor"], "texto": texto_do_assunto(g["assunto"], g["valor"], por_id.get(g["item_id"])), "origem": g["origem"], "confirmado": g["confirmado"], "por": g["usuario_id"],
+              "em": g["gravado_em"]}
+        if g["assunto"] == "variacao":
+            saida["variacoes"].append({"item_id": g["item_id"], **um})
+        else:
+            saida[NO_CONTRATO[g["assunto"]]] = um
+    return saida
+
+
+def do_banco(v: db.Conexao, processo_id: int, itens: list[dict[str, Any]]) -> dict[str, Any]:
+    return no_formato(_gravadas(v, processo_id), itens)
+
+
+def para_o_documento(pedido: dict[str, Any]) -> list[dict[str, str]]:
+    """As frases que entram no documento. A que a pessoa ainda não confirmou leva o aviso que a tela pinta."""
+    saida = []
+    for assunto, uns in (("entrega", [pedido["entrega"]]), ("variacao", pedido["variacoes"]), ("plano", [pedido["linha_do_plano"]]), ("dotacao", [pedido["dotacao"]])):
+        for um in uns:
+            if um and um["texto"]:
+                saida.append({"assunto": assunto, "texto": um["texto"] + ("" if um["confirmado"] else f" [FALTA: {CONFIRMAR[assunto]}]")})
+    return saida

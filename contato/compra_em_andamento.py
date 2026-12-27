@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from contato import acesso_do_piloto, db, etapas_da_compra, pesquisa_de_precos
+from contato import acesso_do_piloto, complemento_do_pedido, db, etapas_da_compra, pesquisa_de_precos
 from contato.processo_da_compra import FORA_DO_ALCANCE, TAMANHO_DO_MOTIVO, _mover_em
 
 LIMITE_DA_LISTA = 2000                  # as compras que uma leitura da lista considera. A página mostra POR_PAGINA por vez
@@ -79,9 +79,9 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
     """Os nomes de quem mexeu, lidos depois da visão do usuário: o papel que a regra de acesso usa não lê o cadastro. Só entram os números que ela deixou passar."""
     ids = {c["processo"]["aberto_por"] for c in compras.values()}
     for c in compras.values():
-        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *([c["modelo"]] if c["modelo"] else []))}
-    pessoas = {l["id"]: {"nome": l["nome"], "papel": l["papel"]} for l in con.execute(
-        "SELECT id, nome, papel FROM usuario WHERE id = ANY(%s)", ([i for i in ids if i is not None],)).fetchall()}
+        ids |= {x["usuario_id"] for x in (*c["movimentos"], *c["andamentos"], *c["documentos"].values(), *c.get("campos_gravados", ()), *c.get("quem_completou", ()), *([c["modelo"]] if c["modelo"] else []))}
+    pessoas = {l["id"]: {k: l[k] for k in ("nome", "papel", "cargo", "matricula")} for l in con.execute(
+        "SELECT id, nome, papel, cargo, matricula FROM usuario WHERE id = ANY(%s)", ([i for i in ids if i is not None],)).fetchall()}
     nomeados = aprovadores(con, [c["processo"]["secretaria_id"] for c in compras.values()])
     for c in compras.values():
         c["processo"]["aberta_pelo_central"] = pessoas.get(c["processo"]["aberto_por"], {}).get("papel") == "central"
@@ -138,6 +138,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             "SELECT DISTINCT ON (etapa, campo) etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC",
             (processo_id,)).fetchall()]
         compra["precos"] = pesquisa_de_precos.resumo(v, processo_id)
+        compra["pedido"] = complemento_do_pedido.do_banco(v, processo_id, compra["itens"])
     pessoas = _quem_abriu(con, {processo_id: compra})
     campos: dict[str, dict[str, str]] = {}
     for l in compra["campos_gravados"]:
