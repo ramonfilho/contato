@@ -410,6 +410,19 @@ def test_cada_preco_que_nao_entrou_diz_o_motivo_e_a_outra_unidade_mostra_a_conta
     assert "É outro item: tamanho infantil." in tabela and "Vale R$ 0,0456 na unidade do item" in tabela and busca_de_precos.REGRA_DO_DESCARTE in tabela and "o dobro do preço do meio" not in tabela
 
 
+def test_o_envio_que_o_banco_recusa_volta_com_a_frase_inteira(compra, dela):
+    """O botão fica apagado enquanto falta item. Quem envia de outra aba, ou antes de a pesquisa existir, vê por que não foi."""
+    envio = {"acao": "enviou", "por": "secretaria", "etapa": "pesquisa-de-precos"}
+    ninguem_pesquisou = dela.manda(compra, **envio)
+    assert ninguem_pesquisou["statusCode"] == 400 and "Nada foi gravado. Os preços desta compra ainda não foram pesquisados. Abra a pesquisa de preços." in texto(ninguem_pesquisou["body"])
+    dela.abre(compra)
+    r = dela.manda(compra, **envio)
+    dito = texto(r["body"])
+    assert r["statusCode"] == 400 and ("Nada foi gravado. Faltam 2 itens na pesquisa de preços: muleta axilar, andador articulado. "
+                                       "Anote o preço de uma empresa ou escreva a justificativa.") in dito and ".." not in dito.replace("...", "")
+    assert " open>" in item(r["body"], "muleta axilar").split("<summary>")[0] and dela.fonte.compra(dela.id, compra)["andamentos"][-1]["etapa"] != "pesquisa-de-precos"
+
+
 # ---- o prazo, o arquivo e o tamanho dele
 
 def test_o_pedido_ja_vem_com_o_prazo_e_a_pessoa_troca_o_dia_em_um_campo(compra, dela):
