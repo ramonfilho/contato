@@ -90,6 +90,20 @@ def evento(compra: Mapping[str, Any]) -> bool:
     return um or dia_marcado(str((compra.get("entrega") or {}).get("prazo") or "")) is not None
 
 
+def por_diaria(compra: Mapping[str, Any]) -> bool:
+    """O aluguel contado por dia de uso, como a tenda da feira: não há mês para medir nem 1/30 para descontar."""
+    return all(simples(str(i.get("unidade") or "")).startswith(("diaria", "dia", "evento", "hora")) for i in compra["itens"])
+
+
+def _na_diaria(texto: str) -> str:
+    """A cláusula do aluguel mensal, dita para o aluguel por dia de uso."""
+    for de, para in (("A medição é mensal, pelos bens que ficaram à disposição do Município.", "A medição é feita depois de cada uso, pelas diárias dos bens que a vistoria aceitou."),
+                     ("é descontado, a 1/30 do valor mensal dele por dia.", "não é pago."), ("o mês do aluguel", "os dias do aluguel"),
+                     ("mensal, pelos bens à disposição, com desconto do dia parado.", "depois de cada uso, pelas diárias dos bens aceitos, sem pagar o dia parado.")):
+        texto = texto.replace(de, para)
+    return texto
+
+
 def _execucao(compra: Mapping[str, Any], prazo: str, tipo: str) -> int:
     """Da ordem até a última entrega, ou até o fim do serviço. O prazo que é um dia do calendário se conta da data do documento."""
     if dia := dia_marcado(prazo):
@@ -193,6 +207,8 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
     por("amostra", f"A amostra, quando exigida, é de uma unidade de cada item, entregue em até {_valor(saem, 'amostra', '5 dias úteis')} depois da convocação, {'neste endereço: ' + onde if onde else 'no local da entrega'}. "
         "Quem avalia é um servidor da área técnica da secretaria que pede, designado no processo, que registra num parecer o teste, o resultado e o motivo da recusa.",
         str((saem.get("amostra") or {}).get("origem") or "art. 42, § 2º, da Lei 14.133/2021"), _valor(saem, "amostra", "5 dias úteis"), "prazo da amostra")
+    if tipo == LOCACAO and por_diaria(compra):
+        saem["medicao"]["texto"] = _na_diaria(saem["medicao"]["texto"])
     d = DECRETO_DAS_MULTAS
     por("multa_atraso", "Multa por atraso: 0,5% por dia sobre o valor da parcela em atraso, até 30% do valor do contrato.", f"{d}, art. 8º", "0,5%", "multa por atraso", True)
     por("multa_fora_da_especificacao", "Multa por entregar ou executar fora da especificação: 5% sobre o valor da parcela inadimplida.", f"{d}, art. 11", "5%", "multa pela especificação", True)
@@ -303,7 +319,8 @@ def clausulas(parte: str, compra: Mapping[str, Any], natureza: str, ficha: Mappi
     na_nota = {MATERIAL: "a ordem de fornecimento", SERVICO: "o período da execução", MAO_DE_OBRA: "o mês da execução", LOCACAO: "o mês do aluguel"}[tipo]
     com = {"provisorio": _valor(r, "provisorio", "5 dias úteis"), "definitivo": _valor(r, "definitivo", "10 dias úteis"), "troca": _valor(r, "troca", "5 dias úteis"), "pagamento": _valor(r, "pagamento", "30 dias corridos"),
            "indice": _valor(r, "reajuste", "IPCA"), "periodo": _periodo(compra, execucao), "na_nota": na_nota, "garantia": g.get("medida") or ""}
-    return [c["texto"].format(**com) for c in _dados()["clausulas"] if c["parte"] == parte and tipo in c["tipos"] and c.get("quando", qual) == qual]
+    ajusta = _na_diaria if tipo == LOCACAO and por_diaria(compra) else str
+    return [ajusta(c["texto"].format(**com)) for c in _dados()["clausulas"] if c["parte"] == parte and tipo in c["tipos"] and c.get("quando", qual) == qual]
 
 
 def _quem_cuida(r: Mapping[str, Mapping[str, Any]]) -> str:

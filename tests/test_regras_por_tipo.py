@@ -90,6 +90,14 @@ def test_a_corrida_dura_um_dia_e_nao_doze_meses():
     assert "contínuo" in ficha(compra(rt.SERVICO))["regras"]["prorrogacao"]["texto"]
 
 
+def test_o_aluguel_por_dia_nao_fala_em_mes():
+    c = compra(rt.LOCACAO, itens=[{"texto": "locação de tenda", "tipo": "servico", "quantidade": "120", "unidade": "diária"}])
+    f = ficha(c)
+    texto = " ".join([f["regras"]["medicao"]["texto"], *(x for parte in ("medicao", "pagamento") for x in rt.clausulas(parte, c, "servico", f))])
+    assert "diárias" in texto and "mensal" not in texto and "1/30" not in texto and "mês do aluguel" not in texto
+    assert "mensal" in " ".join(rt.clausulas("medicao", compra(rt.LOCACAO), "servico", ficha(compra(rt.LOCACAO))))
+
+
 def test_a_amostra_diz_onde_quem_e_quantas_e_a_verba_e_da_mesma_etapa_do_ensino():
     c = compra(rt.MATERIAL, pedido={"entrega": {"endereco": "Rua das Flores, 10"}})
     a = ficha(c)["regras"]["amostra"]["texto"]
