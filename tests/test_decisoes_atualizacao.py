@@ -64,7 +64,7 @@ def test_janela_vai_da_linha_mais_nova_menos_a_folga_ate_hoje():
 
 
 def test_buscas_usam_a_escolha_de_secoes_da_carga():
-    reg = lambda secao, edicao: {"secao": secao, "edicao": edicao, "data": "10/12/2026"}
+    reg = lambda secao, edicao: {"secao": secao, "edicao": edicao, "data": "10/12/2026"}  # noqa: E731
     falso = DiarioFalso({
         "Prefeitura Municipal de Contagem": [reg("Ministério Público de Contas", 1), reg("Secretaria Geral", 2)],
         "Município de Contagem": [reg("Coordenadoria de Registro e Publicação", 3)],

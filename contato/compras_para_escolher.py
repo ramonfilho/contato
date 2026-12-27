@@ -36,17 +36,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from contato import (
-    acesso_do_piloto,
-    base_de_leitura,
-    compra_em_andamento,
-    db,
-    etapas_da_compra,
-    formas_do_documento,
-    parte_que_vale,
-    plano_pdf,
-    respostas_guardadas,
-)
+from contato import acesso_do_piloto, base_de_leitura, compra_em_andamento, db, etapas_da_compra, formas_do_documento, parte_que_vale, plano_pdf, respostas_guardadas
 from contato.compras_na_memoria import ComprasNaMemoria
 from contato.cpf_no_texto import FOLGA, cpf_mal_lido_com_bolinhas, sem_cpf
 from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
@@ -323,7 +313,7 @@ def mostradas(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, 
         "AND chave_origem IN (SELECT chave_compra FROM parte_do_documento_da_compra WHERE vigente) ORDER BY chave_origem", (vista["mostradas"],)).fetchall()}
     if not all(k in base and formas_do_documento.serve(tipo, forma, base[k]["modalidade_nome"]) for k in vista["mostradas"]):
         return vazia
-    igual = lambda a, b: base_de_leitura._mesma_compra(a) == base_de_leitura._mesma_compra(b) or mesma_compra(a, b)
+    igual = lambda a, b: base_de_leitura._mesma_compra(a) == base_de_leitura._mesma_compra(b) or mesma_compra(a, b)  # noqa: E731
     lista = [{"chave_compra": k, "objeto": sem_cpf(base[k]["objeto"] or ""),
               "linhas_da_mesma_compra": [k, *(o for o, linha in base.items() if o != k and igual(base[k], linha))]} for k in vista["mostradas"]]
     if any(not set(vista["mostradas"]).isdisjoint(c["linhas_da_mesma_compra"][1:]) for c in lista):

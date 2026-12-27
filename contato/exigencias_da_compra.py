@@ -134,7 +134,7 @@ def contar(con: db.Conexao) -> dict[str, Any]:
     (lei, decreto, decisao_tce_mg, decisao_tcu), mais quantas já saíram do arquivo."""
     def agrupar(coluna: str, vazio: str | None = None) -> dict[str, int]:
         expressao = coluna if vazio is None else f"COALESCE({coluna}, '{vazio}')"
-        linhas = con.execute(f"SELECT {expressao} AS chave, COUNT(*) AS n FROM exigencia_do_documento_da_compra "
+        linhas = con.execute(f"SELECT {expressao} AS chave, COUNT(*) AS n FROM exigencia_do_documento_da_compra "  # noqa: S608
                              "WHERE retirada_em IS NULL GROUP BY 1 ORDER BY 1").fetchall()
         return {linha["chave"]: int(linha["n"]) for linha in linhas}
     por_tribunal = agrupar("tribunal", "sem_tribunal")
@@ -146,6 +146,6 @@ def contar(con: db.Conexao) -> dict[str, Any]:
 def textos(con: db.Conexao) -> dict[str, Any]:
     """Só lê: cada exigência em vigor (retirada_em vazia) com todos os campos do arquivo, na ordem da chave. As da lei e dos decretos
     vêm com link e tribunal vazios. São 620 linhas e perto de 0,5 MB em 23/12/2026, dentro do teto de 6 MB da resposta da função."""
-    linhas = con.execute(f"SELECT {', '.join(CAMPOS_DECISAO)} FROM exigencia_do_documento_da_compra "
+    linhas = con.execute(f"SELECT {', '.join(CAMPOS_DECISAO)} FROM exigencia_do_documento_da_compra "  # noqa: S608
                          "WHERE retirada_em IS NULL ORDER BY chave").fetchall()
     return {"total": len(linhas), "exigencias": [{campo: linha[campo] for campo in CAMPOS_DECISAO} for linha in linhas]}

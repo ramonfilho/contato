@@ -174,7 +174,7 @@ def test_enter_passa_ao_campo_seguinte_e_nunca_abre_o_pedido(tela_do_pedido, con
     t = tela_do_pedido
     t.pg.fill("#t_1", "bola futsal")
     t.pg.press("#t_1", "Enter")
-    onde = lambda: t.pg.evaluate("document.activeElement.id || document.activeElement.textContent")
+    onde = lambda: t.pg.evaluate("document.activeElement.id || document.activeElement.textContent")  # noqa: E731
     assert onde() == "n_1"
     t.pg.fill("#n_1", "2")
     playwright.expect(t.na_tela(1)).to_be_visible()
@@ -192,7 +192,7 @@ def test_a_regra_de_espaco_da_pagina_e_a_do_servidor_concordam_em_todos_os_carac
     """Todos os códigos do Unicode, pelas duas expressões que o tela.js monta com as listas da página e pelas do servidor. Depois, a marca colada, com clique de verdade."""
     t = tela_do_pedido
     codigo = (tela.PASTA_ESTATICA / "tela.js").read_text(encoding="utf-8")
-    monta = re.search(r"var expressao = (function .+?\n  \});", codigo, re.DOTALL)[1]
+    monta = re.search(r"var expressao = (function .+?\n  \});", codigo, re.S)[1]
     for atributo, do_servidor in (("data-somem", tela.INVISIVEIS), ("data-viram-espaco", tela.ESPACOS)):
         da_pagina = set(t.pg.evaluate(f"""() => {{ const lista = document.querySelector('script[src*="tela.js"]').getAttribute('{atributo}');
             const r = ({monta})(lista, ''), a = []; for (let i = 0; i < 0x110000; i++) {{ r.lastIndex = 0;

@@ -207,22 +207,24 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sys
-from collections.abc import Callable
 
 import psycopg
+from collections.abc import Callable
 
 from contato import (
     acesso_do_piloto,
     banco_do_piloto,
     base_de_leitura,
+    encaixe_no_catalogo,
+    compra_de_fora,
     busca_do_piloto,
     catalogo_federal,
     catalogo_federal_em_lotes,
     chamadas_de_ia,
-    compra_de_fora,
-    compra_em_andamento,
     compras_contratos,
+    compra_em_andamento,
     compras_para_escolher,
+    documentos_do_processo,
     conferencia_da_copia,
     config,
     cotacao_dolar,
@@ -230,8 +232,6 @@ from contato import (
     db,
     decisoes_no_banco,
     documentos_da_compra,
-    documentos_do_processo,
-    encaixe_no_catalogo,
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
@@ -243,11 +243,11 @@ from contato import (
     orgaos_do_cliente,
     pagamentos_do_municipio,
     partes_no_banco,
+    recusas_no_banco,
+    respostas_guardadas,
     processo_da_compra,
     publicacao_da_compra,
-    recusas_no_banco,
     requisicao_no_banco,
-    respostas_guardadas,
     secretaria_do_plano,
     toque,
     trava_do_leitor,

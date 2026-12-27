@@ -15,13 +15,13 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import armazem as arm
-from carga_mapa import evento, laco, permissoes, pncp
-from carga_mapa import publicacao as leitor
-from contato import db, publicacao
-from contato.lambdas import banco
-from tests.test_carga_mapa import ENTROU, PASTA, Corte, FonteFalsa, cliente_de
-from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: F401
+from carga_mapa import armazem as arm  # noqa: E402
+from carga_mapa import evento, laco, permissoes, pncp  # noqa: E402
+from carga_mapa import publicacao as leitor  # noqa: E402
+from contato import db, publicacao  # noqa: E402
+from contato.lambdas import banco  # noqa: E402
+from tests.test_carga_mapa import ENTROU, PASTA, Corte, FonteFalsa, cliente_de  # noqa: E402
+from tests.test_lambdas import FUNCAO_BANCO, InvocadorLocal, na_banco, url_dona  # noqa: E402, F401
 
 AGORA = datetime(2026, 12, 8, 12, 30, 0)
 CAMPO = pncp.CAMPO_HORA["publicacao"]

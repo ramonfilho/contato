@@ -115,10 +115,12 @@ def test_nenhum_conjunto_toca_usuario_senha_sessao_ou_chamada_de_ia(con):
 
 def test_a_transacao_nao_deixa_escrever_e_a_leitura_nao_muda_nada(com_dados, pedir):
     antes = com_dados.execute("SELECT count(*) FROM compra_publicada_do_orgao").fetchone()[0]
-    with pytest.raises(psycopg.errors.ReadOnlySqlTransaction), leitura_do_piloto.transacao_so_leitura(com_dados):
-        com_dados.execute("DELETE FROM compra_publicada_do_orgao")
-    with pytest.raises(psycopg.errors.ReadOnlySqlTransaction), leitura_do_piloto.transacao_so_leitura(com_dados):
-        com_dados.execute("UPDATE compra_publicada_do_orgao SET objeto = 'x'")
+    with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+        with leitura_do_piloto.transacao_so_leitura(com_dados):
+            com_dados.execute("DELETE FROM compra_publicada_do_orgao")
+    with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+        with leitura_do_piloto.transacao_so_leitura(com_dados):
+            com_dados.execute("UPDATE compra_publicada_do_orgao SET objeto = 'x'")
     todas(pedir, "compras")
     assert com_dados.execute("SELECT count(*) FROM compra_publicada_do_orgao").fetchone()[0] == antes
     assert com_dados.execute("SELECT count(*) FROM compra_publicada_do_orgao WHERE objeto = 'x'").fetchone()[0] == 0
@@ -140,5 +142,5 @@ def test_a_operacao_esta_na_mesma_funcao_sem_endereco_publico_nem_permissao_nova
         assert compras_banco.handler(ruim)["ok"] is False
     for arquivo in (RAIZ / "carga_mapa" / "terraform").glob("*.tf"):
         texto = arquivo.read_text()
-        for bloco in re.findall(r'resource "aws_lambda_(?:function_url|permission)" "[^"]+" \{.*?\n\}', texto, flags=re.DOTALL):
+        for bloco in re.findall(r'resource "aws_lambda_(?:function_url|permission)" "[^"]+" \{.*?\n\}', texto, flags=re.S):
             assert "compras_banco" not in bloco, f"{arquivo.name}: a função do banco ganhou endereço ou permissão nova"

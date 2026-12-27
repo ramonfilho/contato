@@ -91,7 +91,7 @@ def test_varios_aditivos_do_mesmo_contrato_viram_uma_linha_so_com_a_maior_data(c
     assert na_tabela(con, "X1")["objeto"].endswith("novo prazo")
 
 
-def test_o_texto_do_aditivo_passa_pela_busca_e_pelo_modelo_e_o_orgao_so_sai_da_lista_com_a_leitura_sem_duvida(con):  # noqa: F811
+def test_o_texto_do_aditivo_passa_pela_busca_e_pelo_modelo_e_o_orgao_so_sai_da_lista_com_a_leitura_sem_duvida(con):  # noqa: F811,E501
     termo_do_contrato.gravar(con, [termo("X1", 1, novo_fim_da_vigencia="2027-12-31")])
     contar_como_ativo(con, do_aditivo("X1"))
     contrato = {"fonte": FONTE, "chave_origem": "X1"}
@@ -113,7 +113,7 @@ def test_o_texto_do_aditivo_passa_pela_busca_e_pelo_modelo_e_o_orgao_so_sai_da_l
     assert por_fonte(con) == [{"fonte": FONTE, "tem": 1, "vence": 0, "contrato_vencido": 0}]
 
 
-def test_sem_texto_o_contrato_e_de_produto_desconhecido_e_o_orgao_continua_na_lista_com_todos_os_produtos(con):  # noqa: F811
+def test_sem_texto_o_contrato_e_de_produto_desconhecido_e_o_orgao_continua_na_lista_com_todos_os_produtos(con):  # noqa: F811,E501
     termo_do_contrato.gravar(con, [termo("X1", 1, novo_fim_da_vigencia="2027-12-31"),
                                    termo("X2", 2, novo_fim_da_vigencia="2027-12-31")])
     antes = na_lista_alvo(con)
@@ -303,7 +303,7 @@ def test_a_funcao_do_banco_tem_a_operacao_e_usa_a_data_de_hoje(con):  # noqa: F8
             banco.executar(con, OP, errado)
 
 
-def test_a_comparacao_liga_o_aditivo_ao_contrato_de_outra_fonte_quando_ele_traz_fornecedor_e_texto(con, monkeypatch):  # noqa: F811
+def test_a_comparacao_liga_o_aditivo_ao_contrato_de_outra_fonte_quando_ele_traz_fornecedor_e_texto(con, monkeypatch):  # noqa: F811,E501
     """O contrato único conta uma vez também quando um lado só veio em aditivo, pelas réguas que já existem. Sem o
     fornecedor e sem o valor no aditivo, as réguas não ligam, e o contrato conta nas duas fontes. Este é o limite de
     hoje, e trocar a régua é decisão do Ramon."""

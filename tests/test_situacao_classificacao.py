@@ -17,17 +17,8 @@ from __future__ import annotations
 import pytest
 
 from contato import classificacao_do_contrato, publicacao, situacao
-from tests.test_situacao import (  # noqa: F401 - fixtures
-    AGORA,
-    OBJETO_DO_ROTULO,
-    PARES,
-    cnpj,
-    com_a_lista,
-    con,
-    consultar,
-    ler_o_periodo,
-    pub,
-)
+from tests.test_situacao import (AGORA, OBJETO_DO_ROTULO, PARES, cnpj, com_a_lista, con,  # noqa: F401 - fixtures
+                                 consultar, ler_o_periodo, pub)
 
 VALE = {"vigencia_fim": "2027-12-31"}       # o contrato vale por mais de 120 dias: sozinho, daria "tem"
 VENCEU = {"vigencia_fim": "2026-10-01"}     # o contrato acabou antes do dia do teste

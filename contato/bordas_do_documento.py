@@ -22,16 +22,8 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from contato.assuntos_do_documento import (
-    ANEXO,
-    ATA_DE_REGISTRO_DE_PRECOS,
-    COM_ASSUNTOS,
-    EDITAL,
-    ESTUDO_TECNICO,
-    MINUTA_DE_CONTRATO,
-    TERMO_DE_REFERENCIA,
-    dobra,
-)
+from contato.assuntos_do_documento import (ANEXO, ATA_DE_REGISTRO_DE_PRECOS, COM_ASSUNTOS, EDITAL, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, TERMO_DE_REFERENCIA,
+                                           dobra)
 from contato.porta_do_cpf import corta_sem_cpf
 
 Secao = tuple[int, ...]           # "4.1.2" vira (4, 1, 2)
@@ -115,7 +107,8 @@ _ULTIMAS_LINHAS = re.compile(r"^(?:[2-9]|[1-9]\d)\s*[.–-]\s*(?!anexo)[a-z]|\bm
 _CABECA_DA_TABELA = re.compile(r"\b(?:item|itens|descricao|quant\w*|qtd\w*|unidade|unid|medida|valor|codigo|catmat|especificacao|marca)\b")
 _RISCO = re.compile(r"[_\-\s]{8,}")
 _DEIXAM_A_FRASE_ABERTA = frozenset(
-    ["de", "do", "da", "dos", "das", "o", "a", "os", "as", "com", "ao", "aos", "no", "na", "nos", "nas", "pelo", "pela", "conforme", "segundo", "neste", "nesse", "deste", "desse", "este", "esse", "e", "ou", "em", "por", "para", "seu", "sua", "um", "uma", "que", "se", "nesta", "nessa", "desta", "dessa", "esta", "essa", "constante", "constantes", "presente", "referido", "item", "itens"])
+    "de do da dos das o a os as com ao aos no na nos nas pelo pela conforme segundo neste nesse deste desse este esse e ou em por para seu sua um uma que se nesta nessa desta dessa "
+    "esta essa constante constantes presente referido item itens".split())
 _CITACAO = re.compile(r"(?:(?:n|d)?est[ea]s?|(?:n|d)?ess[ea]s?|d[oa]s? (?:presente|portaria|lei|instrucao|decreto|resolucao|in\b|norma|edital|contrato|termo de referencia))\b")
 _CABECALHO_DE_LISTA = re.compile(r"^(?:\d+(?:\.\d+)*[.)]?\s*)?(?:(?:d[oa]s?|lista de|relacao de)\s+)?anexos\s*:?$")
 _CONTADOR = re.compile(r"(?:^|\D)(\d{1,3})\s*(?:/|de)\s*(\d{1,3})\W{0,3}$", re.IGNORECASE)

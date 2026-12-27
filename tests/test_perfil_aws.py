@@ -10,7 +10,7 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
-import publica
+import publica  # noqa: E402
 
 # As três formas em que um perfil vira padrão ou fica preso num comando: default="...", ${AWS_PROFILE:-...} e
 # --profile escrito direto.

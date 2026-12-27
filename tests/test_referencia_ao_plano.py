@@ -172,7 +172,7 @@ def test_o_zip_grande_de_dentro_nao_impede_a_leitura_do_que_esta_solto():
 
 def test_o_que_ficou_sem_ler_num_zip_de_dentro_e_contado():
     """Quem grava o texto marca como cortado o arquivo que tem documento sem ler, e o ZIP de dentro não é exceção."""
-    sem_ler = lambda **dentro: _le(_zip(**{"termo.pdf": _pdf("TERMO"), "a.zip": _zip(**dentro)})).documentos_de_fora
+    sem_ler = lambda **dentro: _le(_zip(**{"termo.pdf": _pdf("TERMO"), "a.zip": _zip(**dentro)})).documentos_de_fora  # noqa: E731
     assert sem_ler(**{"a1.pdf": _pdf("LIDO")}) == 0
     assert sem_ler(**{"a1.pdf": _pdf("LIDO"), "a2.rar": b"x", "a3.doc": b"x"}) == 2
     assert sem_ler(**{"a1.pdf": b"%PDF"}) == 1                                # só imagem: a leitura de imagem não alcança o ZIP de dentro

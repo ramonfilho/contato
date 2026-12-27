@@ -47,11 +47,15 @@ PESO_NO_COMECO_DO_NOME = 1.5
 PESO_DE_SERVICO = 2.0
 ACENTOS = str.maketrans(catalogo_federal.ACENTOS, catalogo_federal.SEM_ACENTOS)
 PALAVRAS_SEM_ITEM = frozenset(
-    ["a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "da", "do", "das", "dos", "em", "no", "na", "nos", "nas", "para", "por", "com", "sem", "e", "ou", "que", "ao", "aos", "pelo", "pela", "pelos", "pelas", "preciso", "precisamos", "precisa", "quero", "queremos", "necessito", "necessitamos", "solicito", "solicitamos", "pedir", "pedido", "comprar", "compra", "adquirir", "aquisicao", "favor", "ter", "ser", "seja", "sao", "mais", "menos", "cerca", "unidade", "unidades", "unid", "und", "un", "pecas", "peca", "fornecimento", "fornecer", "material", "materiais", "produto", "produtos", "item", "itens", "uso", "tipo", "modelo", "nome", "aplicacao", "cor", "qualidade", "novo", "nova", "novos", "novas"])
-SINAL_DE_SERVICO = frozenset(["servico", "servicos", "contratacao", "contratar", "empresa", "especializada", "especializado", "prestacao"])
-EMBALAGENS = frozenset(["resma", "resmas", "pacote", "pacotes", "frasco", "frascos", "fardo", "fardos", "galao", "galoes", "embalagem", "embalagens", "cartela", "cartelas", "duzia", "duzias"])
-EMBALAGENS_DEPOIS_DE_NUMERO = frozenset(["caixa", "caixas", "cx", "rolo", "rolos", "lata", "latas", "kit", "kits", "jogo", "jogos"])
-UNIDADES = frozenset(["litro", "litros", "metro", "metros", "quilo", "quilos", "grama", "gramas", "mililitro", "mililitros", "polegada", "polegadas", "volts", "watts"])
+    "a o as os um uma uns umas de da do das dos em no na nos nas para por com sem e ou que ao aos pelo pela pelos pelas "
+    "preciso precisamos precisa quero queremos necessito necessitamos solicito solicitamos pedir pedido comprar compra adquirir "
+    "aquisicao favor ter ser seja sao mais menos cerca unidade unidades unid und un pecas peca fornecimento fornecer "
+    "material materiais produto produtos item itens uso tipo modelo nome aplicacao cor qualidade novo nova novos novas".split())
+SINAL_DE_SERVICO = frozenset("servico servicos contratacao contratar empresa especializada especializado prestacao".split())
+EMBALAGENS = frozenset("resma resmas pacote pacotes frasco frascos fardo fardos galao galoes embalagem embalagens cartela cartelas "
+                       "duzia duzias".split())
+EMBALAGENS_DEPOIS_DE_NUMERO = frozenset("caixa caixas cx rolo rolos lata latas kit kits jogo jogos".split())
+UNIDADES = frozenset("litro litros metro metros quilo quilos grama gramas mililitro mililitros polegada polegadas volts watts".split())
 _PALAVRA = re.compile(r"[a-z0-9]+")
 _NUMERO_E_UNIDADE = re.compile(r"(\d+)([a-z]+)")
 _SEM_ACENTO_SQL = f"'{catalogo_federal.ACENTOS}', '{catalogo_federal.SEM_ACENTOS}'"

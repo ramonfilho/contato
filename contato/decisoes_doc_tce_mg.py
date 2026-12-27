@@ -39,11 +39,11 @@ def _tira_tags(trecho: str) -> str:
 def le_registros(pagina_html: str) -> list[dict]:
     """Cada <li> da resposta de BuscaDados e um registro (uma secao de uma edicao)."""
     saida = []
-    for li in re.findall(r"<li>(.*?)</li>", pagina_html, flags=re.DOTALL):
+    for li in re.findall(r"<li>(.*?)</li>", pagina_html, flags=re.S):
         data = re.search(r'data_aviso">\s*(\d\d/\d\d/\d{4})', li)
         edicao = re.search(r"/Busca/ViewDiario/(\d+)", li)
-        secao = re.search(r"<h3>(.*?)</h3>", li, flags=re.DOTALL)
-        previa = re.search(r"<p>(.*?)</p>", li, flags=re.DOTALL)
+        secao = re.search(r"<h3>(.*?)</h3>", li, flags=re.S)
+        previa = re.search(r"<p>(.*?)</p>", li, flags=re.S)
         if not (data and edicao):
             continue
         saida.append({
@@ -56,7 +56,7 @@ def le_registros(pagina_html: str) -> list[dict]:
 
 
 def le_total(pagina_html: str) -> tuple[int, int]:
-    m = re.search(r"Total de registros:\s*(\d+).*?P[aá]ginas:\s*(\d+)", pagina_html, flags=re.DOTALL)
+    m = re.search(r"Total de registros:\s*(\d+).*?P[aá]ginas:\s*(\d+)", pagina_html, flags=re.S)
     return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
@@ -193,7 +193,8 @@ def colhe_registros(cliente: Cliente, termo: str, inicio: str, fim: str, saida: 
         with open(saida, "a", encoding="utf-8") as f:
             for pagina, total, total_paginas, regs in cliente.busca(
                     termo, inicio, fim, pagina_inicial=feitas + 1):
-                f.writelines(json.dumps({"termo": termo, **r}, ensure_ascii=False) + "\n" for r in regs)
+                for r in regs:
+                    f.write(json.dumps({"termo": termo, **r}, ensure_ascii=False) + "\n")
                 f.write(json.dumps({"_fim_da_pagina": pagina, "total_paginas": total_paginas,
                                     "total_registros": total}) + "\n")
                 f.flush()

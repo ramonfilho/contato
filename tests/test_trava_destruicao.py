@@ -7,9 +7,9 @@ autorização."), e o recurso que guarda dado para sempre.
 """
 import importlib.util
 import json
-from pathlib import Path
 
 import pytest
+from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("trava_destruicao", RAIZ / "scripts" / "aws" / "trava_destruicao.py")

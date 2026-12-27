@@ -6,6 +6,7 @@ import pytest
 from contato import db
 from contato.fontes import pncp_assinatura as p
 from contato.jobs import carga_fontes, carga_pncp_assinatura
+
 from tests.cadastro_apoio import semear_banco
 from tests.test_pncp_assinatura import TEXTOS, _api_de_editais, _rede
 
@@ -124,8 +125,8 @@ def test_job_que_bate_no_teto_fecha_o_historico_ok_diz_o_que_ficou_e_sai_com_o_c
 def test_job_com_o_portal_recusando_fecha_sem_insistir_e_o_resumo_diz_quantas_janelas_ficaram(pasta_dados, novo_banco_url, capsys):
     """Em 14/12/2026 a consulta recebeu HTTP 429, o job insistiu 245 vezes, perdeu 32 janelas e fechou dizendo
     janelas_para_a_proxima 0. Agora o primeiro 429 para os pedidos, e as 6 janelas da rodada ficam gravadas."""
-    import urllib.error
     from email.message import Message
+    import urllib.error
 
     banco = _banco_com_prefeituras(pasta_dados, novo_banco_url)
     pedidos = []

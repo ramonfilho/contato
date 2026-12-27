@@ -15,9 +15,8 @@ import datetime as dt
 import json
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
 from contato import db
 
@@ -32,7 +31,7 @@ def buscar_ptax(dia: dt.date) -> Decimal | None:
     Falha de rede ou resposta fora do formato levanta erro, e quem chama trata como consulta falha."""
     consulta = urllib.parse.urlencode({"@dataCotacao": f"'{dia.strftime('%m-%d-%Y')}'", "$format": "json", "$select": "cotacaoVenda,dataHoraCotacao",
                                        "$orderby": "dataHoraCotacao desc", "$top": "1"})
-    with urllib.request.urlopen(f"{URL_PTAX}?{consulta}", timeout=ESPERA_EM_SEGUNDOS) as r:
+    with urllib.request.urlopen(f"{URL_PTAX}?{consulta}", timeout=ESPERA_EM_SEGUNDOS) as r:  # noqa: S310 - endereço fixo em https
         dados = json.load(r)
     valores = dados["value"]
     if not valores:

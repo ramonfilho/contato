@@ -253,7 +253,7 @@ def test_partes_de_um_texto_que_nao_e_o_gravado_sao_recusadas_sem_mexer_em_nada(
     _com_texto(con, 1, "texto gravado")
     partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[_doc(1)])
     antes = _linhas(con, 1)
-    outro = hashlib.md5(b"outro texto").hexdigest()
+    outro = hashlib.md5("outro texto".encode("utf-8")).hexdigest()
     with pytest.raises(partes_no_banco.EntradaInvalida, match="md5 nao confere"):
         partes_no_banco.gravar(con, chave_compra=CHAVE, documentos=[{**_doc(1, "4", [_parte("anexo", 1, 4)]), "md5_do_texto": outro}])
     with pytest.raises(partes_no_banco.EntradaInvalida, match="md5 nao confere"):   # o documento 2 nem tem texto gravado

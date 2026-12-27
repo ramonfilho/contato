@@ -13,19 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from contato import (
-    busca_do_piloto,
-    classificador_das_decisoes,
-    conferencia_dos_numeros,
-    db,
-    documentos_da_compra,
-    entrega_do_edital_de_fora,
-    numeros_em_duvida,
-    nuvem,
-    porta_do_cpf,
-    processo_da_compra,
-    vetor_de_sentido,
-)
+from contato import busca_do_piloto, classificador_das_decisoes, conferencia_dos_numeros, db, documentos_da_compra, entrega_do_edital_de_fora, nuvem, numeros_em_duvida, porta_do_cpf, processo_da_compra, vetor_de_sentido
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
@@ -160,9 +148,9 @@ def test_as_paginas_da_tela_saem_limpas_menos_a_caixa_do_pedido(cheio, site):  #
         _limpo(r["body"])
     corpo = site.abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
     assert "Começo do documento" in corpo
-    _limpo(re.sub(r'<textarea.*?</textarea>|<input type="hidden" name="(?:texto|lista)"[^>]*>', "", corpo, flags=re.DOTALL))
+    _limpo(re.sub(r'<textarea.*?</textarea>|<input type="hidden" name="(?:texto|lista)"[^>]*>', "", corpo, flags=re.S))
     inteira = site.so_abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
-    assert any(CPF in caixa for caixa in re.findall(r"<textarea.*?</textarea>", inteira, re.DOTALL))
+    assert any(CPF in caixa for caixa in re.findall(r"<textarea.*?</textarea>", inteira, re.S))
 
 
 def test_a_tela_so_fala_com_o_banco_pela_porta():
@@ -326,7 +314,7 @@ def test_o_pedido_comprido_pela_pagina_inteira(cheio, site, monkeypatch):  # noq
     for texto in list(_cortados(pagina.TAMANHO_DO_TEXTO))[::4]:
         espera = site.so_abrir(f"processo={cheio['processo']}&tipo={TR}")["body"]
         lista = site.enviar(espera, acao="buscar", texto="café " + texto[5:], qual=-1)["body"]
-        frase = re.search(r'class="lista-antiga"[^>]*>(.*?)</p>', lista, re.DOTALL)
+        frase = re.search(r'class="lista-antiga"[^>]*>(.*?)</p>', lista, re.S)
         _sem_pedaco(frase[1].rstrip("”.\n "))
         site.enviar(lista, acao="de_fora")
     enviados += [evento["objeto"] for _, evento in site.pedidos if "objeto" in evento]

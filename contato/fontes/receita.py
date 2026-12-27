@@ -38,14 +38,8 @@ from pathlib import Path
 
 from contato import db
 from contato.fontes import comum
-from contato.orgao_vindo_do_contrato import (
-    AGUA_E_ESGOTO,
-    ASSOCIACAO_DE_MUNICIPIOS,
-    CONSORCIO,
-    ESFERA_MUNICIPAL,
-    PREVIDENCIA,
-    tipo_pelo_nome,
-)
+from contato.orgao_vindo_do_contrato import (ASSOCIACAO_DE_MUNICIPIOS, AGUA_E_ESGOTO, CONSORCIO, ESFERA_MUNICIPAL, PREVIDENCIA,
+                                             nome_limpo, tipo_pelo_nome)
 
 URL_BASE = "https://arquivos.receitafederal.gov.br/public.php/webdav/Dados/Cadastros/CNPJ/{mes}/{nome}.zip"
 VARIAVEL_COMPARTILHAMENTO = "CONTATO_RECEITA_COMPARTILHAMENTO"

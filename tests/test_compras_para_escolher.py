@@ -15,8 +15,8 @@ import time
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import base_de_leitura, db, formas_do_documento, nuvem, vetor_de_sentido
 from contato import compras_para_escolher as escolher
+from contato import base_de_leitura, db, formas_do_documento, nuvem, vetor_de_sentido
 from contato import entrega_do_edital_de_fora as entrega
 from contato import juiz_da_base_de_leitura as juiz
 from contato import tela_compras_parecidas as pagina
@@ -131,7 +131,7 @@ def site(con, usuarios, monkeypatch):
 
         def enviar(self, corpo, **campos):
             """Reenvia o formulário da página com a acao pedida, com os campos escondidos que ela trouxe."""
-            forms = [f for f in re.findall(r"<form.*?</form>", corpo, re.DOTALL) if f'name="acao" value="{campos["acao"]}"' in f]
+            forms = [f for f in re.findall(r"<form.*?</form>", corpo, re.S) if f'name="acao" value="{campos["acao"]}"' in f]
             escondidos = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', forms[campos.pop("qual", 0)])}
             return tratar(self.fonte, "/compras-parecidas", "POST", {**escondidos, **campos}, self.sessao)
     monkeypatch.setattr(tela, "vetor_do_pedido", lambda objeto: (None, {}))
@@ -244,7 +244,7 @@ def test_a_compra_publicada_duas_vezes_conta_como_uma_e_abre_a_que_tem_o_documen
 def test_a_compra_que_e_so_parecida_nao_conta_como_repetida():
     base = {"cnpj_orgao": "1", "processo": "189", "numero_da_compra": "59", "modalidade_nome": "Pregão - Eletrônico", "registro_preco": 1,
             "objeto": "[Portal de Compras Públicas] - Aquisição de seringa hipodérmica 1 ml para insulina, com agulha, para a rede do município, lote 1"}
-    igual = lambda **m: escolher.mesma_compra(base, {**base, **m})
+    igual = lambda **m: escolher.mesma_compra(base, {**base, **m})  # noqa: E731
     assert igual(processo="0189/2025", numero_da_compra="059-Republicação") and igual(objeto=base["objeto"][31:].upper().replace("HIPODÉRMICA 1", "HIPODERMICA1"))
     assert not escolher.mesma_compra({**base, "processo": "189/2025"}, {**base, "processo": "189/2026"})
     for troca in ({"cnpj_orgao": "2"}, {"processo": "190"}, {"numero_da_compra": "60"}, {"modalidade_nome": "Dispensa"}, {"registro_preco": 0},
@@ -259,7 +259,7 @@ def test_a_repetida_nao_ocupa_vaga_na_lista_que_o_modelo_le(con, usuarios):
     chaves = [_compra(con, n, objeto + mais, tipos=(TR,)) for n, mais in ((1, ""), (2, "."), (3, " ;"))]
     for chave in chaves:
         _republicada(con, chave)
-    for n, nome in enumerate(["abacaxi", "banana", "caju", "damasco", "figo", "goiaba", "jaca", "kiwi", "laranja", "manga", "nabo", "oliva", "pera", "quiabo", "rabanete", "salsa", "tomate", "uva", "vagem"], 4):
+    for n, nome in enumerate("abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem".split(), 4):
         _compra(con, n, f"Aquisição de café e {nome}", tipos=(TR,))
     lista = escolher.candidatas(con, usuarios["saude"], tipo=TR, objeto="café torrado")["candidatas"]
     assert len(lista) == 20 and lista[0]["publicacoes"] == 3 and set(lista[0]["linhas_da_mesma_compra"]) == set(chaves)
@@ -291,7 +291,7 @@ def _gravar(con, usuario, processo, tipo, chave=None, **mais):
 
 def test_a_escolha_vale_para_a_compra_inteira_e_so_pergunta_quando_falta_o_documento(con, compras, usuarios, processo):
     u = usuarios["saude"]
-    modelo = lambda tipo, **k: escolher.modelo(con, u, processo, tipo=tipo, **k)
+    modelo = lambda tipo, **k: escolher.modelo(con, u, processo, tipo=tipo, **k)  # noqa: E731
     assert (modelo(ETP)["situacao"], modelo(ETP)["motivo"]) == ("perguntar", "sem_escolha")
     _gravar(con, u, processo, ETP, compras["leite"])                 # sem estudo técnico: ele viu o aviso e seguiu
     r = modelo(ETP)
@@ -474,7 +474,7 @@ def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, proc
     assert ordem == ["vetor de aquisição de café", "cascata"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
     assert r["statusCode"] == 200 and "data-lista" not in r["body"] and _marcada(r["body"]) == [compras["leite"]] and len(_mostradas(r["body"])) == 3
     assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
-    sem_o_relogio = lambda corpo: re.sub(r'data-ui-sessao="\d+"', "", corpo)
+    sem_o_relogio = lambda corpo: re.sub(r'data-ui-sessao="\d+"', "", corpo)  # noqa: E731 - os segundos que faltam da sessão mudam entre um pedido e outro
     assert sem_o_relogio(r["body"]) == sem_o_relogio(site.abrir(f"processo={processo}&tipo={TR}")["body"])
     assert "Seguir sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
     escolhida = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")      # quem já respondeu vê a resposta, sem busca
@@ -513,7 +513,7 @@ def test_no_clique_a_busca_que_falha_ou_demora_nao_segura_a_pagina(con, compras,
 
 def test_a_pagina_da_compra_leva_a_espera_para_o_clique_e_o_endereco_comum(site, processo):
     corpo = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]
-    molde = re.search(r'<template id="molde-compras-parecidas">(.*?)</template>', corpo, re.DOTALL)[1]
+    molde = re.search(r'<template id="molde-compras-parecidas">(.*?)</template>', corpo, re.S)[1]
     assert "<h1>Compras parecidas</h1>" in molde and pagina.CARREGANDO in molde and corpo.count("<template") == 1
     assert f'/compras-parecidas?processo={processo}&amp;de=compra"' in corpo and "lista=1" not in corpo      # sem JavaScript, ou em outra aba, a página abre com a espera
     outra = site.entrar("educacao")
@@ -555,7 +555,7 @@ def test_nada_na_pagina_pede_para_tentar_de_novo():
     script = (Path(tela.__file__).parent / "tela_estatica" / "tela.js").read_text(encoding="utf-8")
     assert "Tente de novo em alguns minutos" not in Path(tela.__file__).read_text(encoding="utf-8")
     for texto in (script, Path(pagina.__file__).read_text(encoding="utf-8").split('"""', 2)[2]):
-        assert not re.search(r"não respondeu|tent(e|ar) de novo|saiu incompleta|não conseguimos", texto, re.IGNORECASE)
+        assert not re.search(r"não respondeu|tent(e|ar) de novo|saiu incompleta|não conseguimos", texto, re.I)
 
 
 def test_modelo_fora_do_ar_mostra_as_da_busca_sem_selecionar(compras, site, processo):
@@ -570,7 +570,7 @@ def test_sem_parecida_avisa_espera_e_traz_3_de_outros_orgaos_de_uma_busca_so(con
     corpo = site.abrir(f"processo={processo}&tipo={EDITAL}")["body"]
     assert "Não encontramos compras parecidas em Contagem." in corpo and pagina.ESPERA_DE_FORA in corpo and 'data-de-fora="ja"' in corpo
     # o lugar dos 3 cartões já vai na página, vazio e escondido de quem não tem o tela.js, e nada dele vai no formulário
-    vazios = re.search(r'<div class="lugar-dos-cartoes" hidden>(.*?)</form>', corpo, re.DOTALL)[1]
+    vazios = re.search(r'<div class="lugar-dos-cartoes" hidden>(.*?)</form>', corpo, re.S)[1]
     assert vazios.count('<li class="vazia">') == 3 and " name=" not in vazios and vazios.count("<button") == 1      # só o botão da busca, que já existia
     assert " ".join(re.sub(r"<[^>]+>|&nbsp;", " ", vazios).split()) == pagina.ESPERA_DE_FORA + " Procurar em outros órgãos"      # o que só guarda lugar não tem texto na página
     assert [s for s, _ in pagina.FRASES_DA_ESPERA_DE_FORA] == [s for s, _ in pagina.FRASES_DA_ESPERA] == [0, 5, 10, 15]
@@ -607,7 +607,7 @@ def test_o_aviso_das_mais_proximas_so_sai_com_compra_parecida(compras, site, pro
 def _cartoes(corpo):
     """O que cada cartão mostra: (chave, está à vista, as etiquetas à vista)."""
     return [(re.search(r'name="escolha" value="([^"]+)"', c)[1], not re.match(r'[^>]*\shidden>', c),
-             [e for escondida, e in re.findall(r'<span class="br-tag sit \w+"[^>]*?( hidden)?>.*?<span>(.*?)</span></span>', c, re.DOTALL) if not escondida])
+             [e for escondida, e in re.findall(r'<span class="br-tag sit \w+"[^>]*?( hidden)?>.*?<span>(.*?)</span></span>', c, re.S) if not escondida])
             for c in corpo.split('<li class="compra"')[1:]]
 
 
@@ -694,7 +694,7 @@ def test_a_conferencia_traz_a_escolha_assim_que_ela_esta_decidida(compras, site,
     a, b, c, d = (x["chave"] for x in achadas + reserva)
     site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": achadas, "reserva": reserva}}
     pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
-    pergunta = lambda: json.loads(site.enviar(pedaco, acao="conferir", vez="0")["body"])
+    pergunta = lambda: json.loads(site.enviar(pedaco, acao="conferir", vez="0")["body"])  # noqa: E731
     for documentos, escolha in (({}, {"decidida": False, "chave": None}), ({a: True}, {"decidida": True, "chave": a}), ({a: False, c: True}, {"decidida": False, "chave": None}),
                                 ({a: False, b: True}, {"decidida": True, "chave": b}), ({a: False, b: False, c: True}, {"decidida": True, "chave": None})):
         site.documentos = documentos
@@ -720,7 +720,7 @@ def test_so_a_da_mesma_coisa_ou_parecida_diz_que_o_documento_serve_de_modelo():
 def _etiquetas_de_contagem(corpo):
     """{chave: (relação à vista no cartão, a do atributo)} das compras de Contagem."""
     saida = {}
-    for cartao in re.findall(r'<li class="compra".*?</li>', corpo, re.DOTALL):
+    for cartao in re.findall(r'<li class="compra".*?</li>', corpo, re.S):
         if "data-lugar-da-relacao" in cartao:
             a_vista = [qual for qual, escondida in re.findall(r'data-qual="(\w+)"( hidden)?', cartao) if not escondida]
             saida[re.search(r'name="escolha" value="([^"]+)"', cartao)[1]] = (a_vista, (re.search(r'data-relacao="(\w+)"', cartao.split(">")[0]) or [None, None])[1])
@@ -729,7 +729,7 @@ def _etiquetas_de_contagem(corpo):
 
 def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(compras, site, processo):
     """26/12/2026: cada uma das 3 de Contagem diz se é a mesma coisa que o pedido, parecida ou sem relação. O que a busca já disse vem com o cartão, e das outras o tela.js pergunta."""
-    pergunta = lambda corpo, **mais: site.enviar(corpo, acao="relacoes", **mais)
+    pergunta = lambda corpo, **mais: site.enviar(corpo, acao="relacoes", **mais)  # noqa: E731
     leite, consulta = compras["leite"], f"processo={processo}&tipo={TR}"
     site.juiz(leite)
     corpo = site.abrir(consulta)["body"]
@@ -771,7 +771,7 @@ def test_a_etiqueta_de_contagem_diz_a_relacao_sem_se_contradizer_com_o_aviso(com
 
 
 def test_a_compra_de_contagem_que_tem_o_documento_da_vez_diz_isso_no_cartao(compras, site, processo):
-    com = lambda tipo: {re.search(r'name="escolha" value="([^"]+)"', c)[1] for c in re.findall(r'<li class="compra".*?</li>', site.abrir(f"processo={processo}&tipo={tipo}")["body"], re.DOTALL)
+    com = lambda tipo: {re.search(r'name="escolha" value="([^"]+)"', c)[1] for c in re.findall(r'<li class="compra".*?</li>', site.abrir(f"processo={processo}&tipo={tipo}")["body"], re.S)  # noqa: E731
                         if "data-com-documento" in c.split(">")[0]}
     site.juiz(compras["obra"])
     assert compras["obra"] in com(ETP) and compras["obra"] not in com(TR) and com(TR)
@@ -815,7 +815,7 @@ def test_a_lista_cheia_de_objetos_compridos_cabe_no_formulario(con, compras, sit
     de quem escreveu um pedido comprido e recebeu objetos compridos não passava."""
     import random
     r, letras = random.Random(7), "abcdefghijklmnopqrstuvwxyzçãéíõúâ"
-    comprido = lambda: " ".join("".join(r.choice(letras) for _ in range(9)) for _ in range(60))
+    comprido = lambda: " ".join("".join(r.choice(letras) for _ in range(9)) for _ in range(60))  # noqa: E731
     site.ligar_a_busca_de_fora()
     dez = _de_fora(*((n, "igual", None, {"chave": f"20669834000100-1-{n:06d}/2026", "objeto": comprido(), "orgao": comprido()}) for n in range(1, 16)))
     site.resposta = {"ok": True, "resultado": {"situacao": "encontradas", "compras": dez[:3], "reserva": dez[3:]}}
@@ -857,7 +857,7 @@ def test_o_clique_na_que_a_pagina_selecionou_e_escolha_mesmo_na_pagina_velha(con
     pedaco = site.enviar(corpo, acao="de_fora", pedaco="1")["body"]
     a, b, _ = _mostradas(pedaco)
     assert _marcada(pedaco) == [] and site.enviar(pedaco, acao="escolher", escolha=b, clicou="1")["statusCode"] == 303       # a primeira aba
-    agora = lambda: con.execute("SELECT chave_compra FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["chave_compra"]
+    agora = lambda: con.execute("SELECT chave_compra FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["chave_compra"]  # noqa: E731
     assert site.enviar(pedaco, acao="escolher", escolha=a, sozinha=a)["statusCode"] == 303 and agora() == b      # na segunda, sem mexer: vale a que está gravada
     assert site.enviar(pedaco, acao="escolher", escolha=a, sozinha=a, clicou="1")["statusCode"] == 303 and agora() == a      # e com o clique nela, vale o clique
     assert site.enviar(pedaco, acao="escolher", escolha=b)["statusCode"] == 303 and agora() == b                 # sem o tela.js nada vem selecionado, e a marcada é da pessoa
@@ -930,7 +930,7 @@ def test_a_pagina_sem_busca_pede_os_nomes_antes_do_clique(compras, com_os_nomes,
 
 
 def _escondidos(corpo, acao):
-    forma = next(f for f in re.findall(r"<form.*?</form>", corpo, re.DOTALL) if f'name="acao" value="{acao}"' in f)
+    forma = next(f for f in re.findall(r"<form.*?</form>", corpo, re.S) if f'name="acao" value="{acao}"' in f)
     return {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', forma)}
 
 
@@ -1092,7 +1092,7 @@ def test_trocar_rele_as_mesmas_compras_sem_buscar_nem_perguntar_ao_modelo(con, c
     request.getfixturevalue("como_compras_app")                                      # com a regra de acesso por linha da nuvem
     _sem_busca(site, monkeypatch)
     trocar = site.so_abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"]
-    lista = lambda corpo: corpo.split('<ol class="compras-parecidas">')[1].split("</ol>")[0].replace(" checked", "")
+    lista = lambda corpo: corpo.split('<ol class="compras-parecidas">')[1].split("</ol>")[0].replace(" checked", "")  # noqa: E731
     assert _marcada(antes) == [compras["leite"]] and vistas[1] != compras["leite"]
     assert _mostradas(trocar) == vistas and _marcada(trocar) == [vistas[1]] and lista(trocar) == lista(antes)      # a que ele escolheu, e não a sugerida
     assert "Procurar de novo" in trocar and "data-lista" not in trocar
@@ -1120,7 +1120,7 @@ def test_trocar_na_republicacao_junta_as_linhas_e_abre_a_que_tem_o_documento_da_
 
 def test_trocar_busca_quando_nao_da_para_repetir_a_lista(con, compras, site, usuarios, processo, monkeypatch):
     u = usuarios["saude"]
-    rele = lambda tipo=TR, **k: compras_banco.executar(con, "compras_para_escolher.mostradas", {
+    rele = lambda tipo=TR, **k: compras_banco.executar(con, "compras_para_escolher.mostradas", {  # noqa: E731
         "usuario_id": k.pop("usuario", u), "processo_id": processo, "tipo": tipo, **k})["compras"]
     assert rele() == []                                                              # sem escolha
     escolher.escolher(con, u, processo, tipo=TR, origem="outro_orgao", chave_compra="x", mostradas=["x"], texto_buscado="café", objeto="x", orgao="y")
@@ -1210,7 +1210,7 @@ CHAVES_DE_FORA = [c["chave"] for c in DE_FORA["resultado"]["compras"]]
 
 def _continuar_sem_mexer(site, con, pedaco):
     """O que o navegador manda quando a pessoa só aperta Continuar em cada formulário da lista. Volta a escolha que ficou valendo."""
-    for form in re.findall(r"<form.*?</form>", pedaco, re.DOTALL):
+    for form in re.findall(r"<form.*?</form>", pedaco, re.S):
         if 'value="escolher"' in form:
             marcada = _marcada(form)
             site.enviar(form, acao="escolher", **({"escolha": marcada[0]} if marcada else {}))
@@ -1384,7 +1384,7 @@ def test_no_edital_a_forma_informada_tira_as_que_nao_servem(compras, site, proce
 
 def test_o_modelo_le_20_e_a_forma_que_nao_serve_nao_ocupa_lugar(con, usuarios):
     """O pedido 24 da prova de 23/12/2026: 5 das 10 vagas foram para compras de outra forma, e a certa ficou fora da lista do modelo."""
-    nomes = ["abacaxi", "banana", "caju", "damasco", "figo", "goiaba", "jaca", "kiwi", "laranja", "manga", "nabo", "oliva", "pera", "quiabo", "rabanete", "salsa", "tomate", "uva", "vagem", "xuxu"]
+    nomes = "abacaxi banana caju damasco figo goiaba jaca kiwi laranja manga nabo oliva pera quiabo rabanete salsa tomate uva vagem xuxu".split()
     for n, nome in enumerate(nomes, 1):
         _compra(con, n, f"Aquisição de café e {nome}", "Dispensa", tipos=(EDITAL,))
     certa = _compra(con, 30, "Aquisição de café e zimbro", tipos=(EDITAL,))
@@ -1447,11 +1447,11 @@ def test_mudar_o_pedido_seguir_sem_modelo_e_texto_so_de_numeros(con, compras, si
 
 
 def test_o_formulario_da_lista_mais_comprida_cabe_no_limite_da_tela(site):
-    import random
     from urllib.parse import urlencode
+    import random
     r = random.Random(7)
-    palavra = lambda: "".join(r.choice("abcdefghijçãéõ") for _ in range(8))
-    texto = lambda n: " ".join(palavra() for _ in range(n // 9))
+    palavra = lambda: "".join(r.choice("abcdefghijçãéõ") for _ in range(8))  # noqa: E731
+    texto = lambda n: " ".join(palavra() for _ in range(n // 9))  # noqa: E731
     selo = pagina.selar(SEGREDO, {"u": 1, "p": 1, "t": TR, "x": texto(500), "o": "outro_orgao", "s": "x" * 28, "d": False,
                                   "n": 3, "c": [[f"20669834000100-1-00004{n}/2026", [f"20669834000100-1-00004{n}/2026"], texto(200), texto(80)] for n in range(6)]})
     assert len(urlencode({"token": "x" * 64, "processo": "999999999", "tipo": TR, "acao": "escolher", "forma": "credenciamento", "lista": selo,

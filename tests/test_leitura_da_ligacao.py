@@ -8,14 +8,7 @@ import pytest
 
 from contato import leitura_da_ligacao as le
 from contato import ligacao_do_plano as lig
-from tests.test_ligacao_do_plano import (
-    alvo,
-    compras_gravadas,
-    contratos_do_portal,
-    contratos_gravados,
-    linha,
-    linhas_de_2026,
-)
+from tests.test_ligacao_do_plano import alvo, compras_gravadas, contratos_do_portal, contratos_gravados, linha, linhas_de_2026
 
 
 def resposta(veredito="certo", candidato=1, motivo="mesmo objeto e valor compatível"):

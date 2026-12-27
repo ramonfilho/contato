@@ -123,7 +123,7 @@ def banco_url(novo_banco_url) -> str:
     """A URL de um esquema novo e vazio no Postgres de teste, para db.conectar(instancia, banco_url)."""
     return novo_banco_url()
 
-from tests.cadastro_apoio import CIDADES, PREFEITURAS, gravar_municipios
+from tests.cadastro_apoio import CIDADES, PREFEITURAS, gravar_municipios  # noqa: E402
 
 
 def linha_estab(basico, ordem, dv, *, uf="MG", situacao="02", cnae="8411600", municipio="0001", ddd1="", tel1="",

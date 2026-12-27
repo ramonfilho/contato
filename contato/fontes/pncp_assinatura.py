@@ -1030,7 +1030,17 @@ FORMA_DE_SETOR = (
 )
 # Primeiros nomes comuns: o endereço que começa com um deles é de uma pessoa ("joaosilva.pregoeiro@"). Fulano e
 # beltrano entram porque são o nome de exemplo dos modelos de edital.
-PRIMEIROS_NOMES = frozenset(["adriana", "adriano", "alessandra", "alexandre", "aline", "amanda", "ana", "andre", "andrea", "andreia", "angela", "antonio", "beatriz", "bruna", "bruno", "camila", "carla", "carlos", "carolina", "claudia", "claudio", "cristiane", "cristina", "daniel", "daniela", "danilo", "debora", "denise", "diego", "douglas", "edson", "eduardo", "elaine", "eliane", "elisa", "emerson", "erica", "fabiana", "fabio", "felipe", "fernanda", "fernando", "flavia", "flavio", "francisco", "gabriel", "gabriela", "geraldo", "gilberto", "giovana", "gisele", "guilherme", "gustavo", "helena", "henrique", "igor", "isabela", "jessica", "joana", "joao", "jorge", "jose", "josiane", "juliana", "juliano", "julio", "karina", "larissa", "leandro", "leticia", "lucas", "luciana", "luciano", "lucimara", "luis", "luiz", "marcela", "marcelo", "marcia", "marcio", "marco", "marcos", "maria", "mariana", "marina", "mario", "marta", "mateus", "matheus", "mauricio", "michele", "monica", "natalia", "nelson", "patricia", "pedro", "priscila", "rafael", "rafaela", "raquel", "regina", "renata", "renato", "ricardo", "roberta", "roberto", "rodrigo", "rogerio", "ronaldo", "rosana", "rosangela", "samuel", "sandra", "sergio", "silvia", "simone", "sonia", "tatiana", "thiago", "tiago", "valeria", "vanessa", "vinicius", "vitor", "wagner", "wanderson", "wellington", "william", "fulano", "fulana", "beltrano", "ciclano"])
+PRIMEIROS_NOMES = frozenset("""
+    adriana adriano alessandra alexandre aline amanda ana andre andrea andreia angela antonio beatriz bruna bruno
+    camila carla carlos carolina claudia claudio cristiane cristina daniel daniela danilo debora denise diego douglas
+    edson eduardo elaine eliane elisa emerson erica fabiana fabio felipe fernanda fernando flavia flavio francisco
+    gabriel gabriela geraldo gilberto giovana gisele guilherme gustavo helena henrique igor isabela jessica joana
+    joao jorge jose josiane juliana juliano julio karina larissa leandro leticia lucas luciana luciano lucimara luis
+    luiz marcela marcelo marcia marcio marco marcos maria mariana marina mario marta mateus matheus mauricio michele
+    monica natalia nelson patricia pedro priscila rafael rafaela raquel regina renata renato ricardo roberta roberto
+    rodrigo rogerio ronaldo rosana rosangela samuel sandra sergio silvia simone sonia tatiana thiago tiago valeria
+    vanessa vinicius vitor wagner wanderson wellington william fulano fulana beltrano ciclano
+""".split())
 PALAVRA_MAIUSCULA = r"(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ'\-]+|[A-ZÀ-Ý]\.)"
 NOME_NA_LINHA = re.compile(rf"{PALAVRA_MAIUSCULA}(?:\s+(?:(?:de|da|do|das|dos|e)\s+)?{PALAVRA_MAIUSCULA})+")
 

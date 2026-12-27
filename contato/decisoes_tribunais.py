@@ -26,7 +26,7 @@ _CABECALHO_DE_SECAO = re.compile(
     r"Primeira Câmara$|Segunda Câmara$|Tribunal Pleno$|EDITAL DE (?:CONCURSO|LICITA|INTIMA|CITA|NOTIFICA)|Gabinete d|Assessoria|Escola de Contas)")
 _RODAPE = re.compile(
     r"^(Documento assinado por meio|Os normativos mencionados|Página \d+ de \d+|Diário Oficial de Contas /|doc\.tce\.mg\.gov\.br|"
-    r"Normativa n\.?\s?05/2013|www\.tce\.mg\.gov\.br|código verificador)", re.IGNORECASE)
+    r"Normativa n\.?\s?05/2013|www\.tce\.mg\.gov\.br|código verificador)", re.I)
 # O quadro da primeira pagina (sumario, conselheiros e rodape) que o extrator poe no meio da ementa que passa para a pagina 2.
 _INICIO_DO_QUADRO = re.compile(r"^(SUMÁRIO$|Conselheiros:\s)")
 _LINHAS_DO_QUADRO = 60
@@ -184,11 +184,11 @@ def separa_blocos(texto: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 _LIXO_DE_PAGINA = [
-    re.compile(r"Documento assinado por meio de certificado digital.*?código verificador n\.?\s*(?:DOC)?\d+", re.IGNORECASE),
-    re.compile(r"Diário Oficial de Contas\s*/\s*Tribunal de Contas do Estado de Minas Gerais", re.IGNORECASE),
-    re.compile(r"Belo Horizonte,\s*(?:segunda|terça|quarta|quinta|sexta)-feira,\s*\d{1,2}\s+(?:de\s+)?\w+\s+(?:de\s+)?\d{4}", re.IGNORECASE),
-    re.compile(r"Belo Horizonte,\s*(?:sábado|domingo),\s*\d{1,2}\s+(?:de\s+)?\w+\s+(?:de\s+)?\d{4}", re.IGNORECASE),
-    re.compile(r"(?:Normativa\s+)?n\.\s?05/2013\.\s*Os normativos mencionados.*?código verificador n\.?\s*(?:DOC)?\d+", re.IGNORECASE),
+    re.compile(r"Documento assinado por meio de certificado digital.*?código verificador n\.?\s*(?:DOC)?\d+", re.I),
+    re.compile(r"Diário Oficial de Contas\s*/\s*Tribunal de Contas do Estado de Minas Gerais", re.I),
+    re.compile(r"Belo Horizonte,\s*(?:segunda|terça|quarta|quinta|sexta)-feira,\s*\d{1,2}\s+(?:de\s+)?\w+\s+(?:de\s+)?\d{4}", re.I),
+    re.compile(r"Belo Horizonte,\s*(?:sábado|domingo),\s*\d{1,2}\s+(?:de\s+)?\w+\s+(?:de\s+)?\d{4}", re.I),
+    re.compile(r"(?:Normativa\s+)?n\.\s?05/2013\.\s*Os normativos mencionados.*?código verificador n\.?\s*(?:DOC)?\d+", re.I),
     re.compile(r"Página\s+\d+\s+de\s+\d+"),
 ]
 _FIM_DA_EDICAO = re.compile(r"\bConselheiros:\s+Durval|Ministério Público junto ao TCE:")
@@ -407,7 +407,7 @@ _ARTIGO = re.compile(
     r"((?:\b[Aa]rtigos?|arts?\.?)\s*\d+[\wº°ª\-]*(?:,?\s*(?:§\s*\d+[º°]?|inciso\s+[IVXLC]+|inc\.\s*[IVXLC]+|caput|[IVXLC]+|alínea\s+\w+))*"
     r"(?:\s*(?:e|a|,)\s*\d+[\wº°ª\-]*)*\s*(?:,\s*)?(?:da|do|de)\s+(?:Lei(?:\s+Complementar)?(?:\s+Federal|\s+Estadual)?\s+n[º°o.]*\s*[\d.]+(?:\s*/\s*\d{2,4}|,?\s*de\s*\d{4})?|"
     r"Decreto(?:\s+Federal|\s+Estadual)?\s+n[º°o.]*\s*[\d.]+(?:\s*/\s*\d{2,4}|,?\s*de\s*\d{4})?|Constituição(?:\s+da\s+República|\s+Federal)?|Instrução\s+Normativa[^,.;]{0,40}))")
-_ARTIGO_DE_RITO = re.compile(r"lei organica|regimento|c[oó]digo de processo|lei complementar\s+(estadual\s+)?n[º°o.]*\s*102|rit|resolu[cç][aã]o", re.IGNORECASE)
+_ARTIGO_DE_RITO = re.compile(r"lei organica|regimento|c[oó]digo de processo|lei complementar\s+(estadual\s+)?n[º°o.]*\s*102|rit|resolu[cç][aã]o", re.I)
 
 
 def acha_artigo(texto: str, preferir_trecho: str = "") -> str:
@@ -530,7 +530,7 @@ def causa_da_decisao(r: dict, ementa: str) -> dict:
     if not achadas:
         # Sem classe na tabela: a primeira frase que o tribunal confirmou e que traz palavra de defeito vira a causa, com a frase como trecho.
         for frase in (r["frases_sanadas"] if sanada else r["frases_confirmadas"]):
-            if _DEFEITO.search(_SEM_PALAVRA_VAGA.sub(" ", chave(frase))) and not _PROCESSUAL.search(chave(frase)) and not re.fullmatch(r"(den[uú]ncias?|representa[cç][aã]o|representa[cç][oõ]es)\.?", frase.strip(), re.IGNORECASE):
+            if _DEFEITO.search(_SEM_PALAVRA_VAGA.sub(" ", chave(frase))) and not _PROCESSUAL.search(chave(frase)) and not re.fullmatch(r"(den[uú]ncias?|representa[cç][aã]o|representa[cç][oõ]es)\.?", frase.strip(), re.I):
                 trecho = trecho_literal(ementa, frase)
                 assert trecho in ementa
                 return {"causa": trecho.rstrip(".").capitalize() if trecho.isupper() else trecho, "causa_id": "outra_causa_na_ementa",
@@ -660,13 +660,13 @@ def separa_itens_de_ata(texto: str) -> list[dict]:
     return saida
 
 
-_NOTICIA = re.compile(r"Notícia de Irregularidade nº\s*([\d.]+)\s+Jurisdicionado:\s*(.*?)\s+Decisão nº\s*([\d/]+)\s+(.*?)\s+Belo Horizonte,\s+(\d{1,2} de \w+ de \d{4})", re.DOTALL)
+_NOTICIA = re.compile(r"Notícia de Irregularidade nº\s*([\d.]+)\s+Jurisdicionado:\s*(.*?)\s+Decisão nº\s*([\d/]+)\s+(.*?)\s+Belo Horizonte,\s+(\d{1,2} de \w+ de \d{4})", re.S)
 
 
 def separa_noticias_mp(texto: str) -> list[dict]:
     """Decisoes do Ministerio Publico de Contas sobre Noticia de Irregularidade (ementa e a primeira parte)."""
     limpo = re.sub(r"\n(?:Página \d+ de \d+|Documento assinado por meio.*?DOC\d+|Diário Oficial de Contas /[^\n]*|doc\.tce\.mg\.gov\.br)\s*\n",
-                   "\n", texto, flags=re.DOTALL)
+                   "\n", texto, flags=re.S)
     saida = []
     for m in _NOTICIA.finditer(limpo):
         corpo = limpa_ementa(m.group(4))
@@ -835,7 +835,9 @@ def corrida(pasta_txt: str, datas: dict[int, str], leituras: list[dict] | None =
     linhas: list[dict] = []
     fora_de_compra = 0
     for d in decisoes:
-        if d.get("lida_por_modelo") and d["grupo"] == "fora_de_compra" or d["grupo"] == "fora_de_compra":
+        if d.get("lida_por_modelo") and d["grupo"] == "fora_de_compra":
+            fora_de_compra += 1
+        elif d["grupo"] == "fora_de_compra":
             fora_de_compra += 1
         elif d["contagem"] or d["tipo"] in _TIPOS_DO_RESTO_DE_MINAS:
             linhas.append(linha_da_decisao(d))
@@ -913,7 +915,8 @@ def main(argv: list[str] | None = None) -> int:
             leituras = [json.loads(l) for l in f if l.strip()]
     r = corrida(a.txt, datas, leituras)
     with open(a.saida, "w", encoding="utf-8") as f:
-        f.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in r["linhas"])
+        for x in r["linhas"]:
+            f.write(json.dumps(x, ensure_ascii=False) + "\n")
     import collections
     contagem = collections.Counter(("contagem" if x["de_contagem"] else "resto_de_minas", x["grupo"]) for x in r["linhas"])
     resumo = {k: v for k, v in r.items() if k != "linhas"}

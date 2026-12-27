@@ -87,7 +87,7 @@ def pagina(*, base: str, cascata: dict, p: dict, resultado: dict | None) -> str:
                 area += visual.estado_vazio("Nada encontrado deste tipo.", f"Nada em {g['rotulo']} bate com “{q}”. Escolha outro tipo acima.")
             if not g["total"] or (tipo and g["tipo"] != tipo):
                 continue
-            endereco = lambda n, qual=g["tipo"]: f"{base}/{ROTA}?" + urlencode({"q": q, "tipo": qual, **({"pagina": n} if n > 1 else {})})
+            endereco = lambda n, qual=g["tipo"]: f"{base}/{ROTA}?" + urlencode({"q": q, "tipo": qual, **({"pagina": n} if n > 1 else {})})  # noqa: E731
             paginas = visual.paginas_numeradas(g["total"], qual_pagina, por, endereco, f"Páginas de {g['rotulo']}") if g["total"] > por else ""
             area += (f'<section aria-labelledby="g-{e(g["tipo"])}"><h2 id="g-{e(g["tipo"])}">{e(g["rotulo"])} ({visual.numero_br(g["total"])})</h2>'
                      f'<ul class="resultados">{"".join(_linha_do_resultado(i) for i in g["itens"])}</ul>{paginas}</section>')

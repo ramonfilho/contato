@@ -86,10 +86,10 @@ def test_colunas_d_e_e_de_cada_sistema():
     assert linhas["voz"]["menor_vendavel"] == Decimal("47670.45")
     assert linhas["voz"]["maximo_mercado"] == Decimal("313593.75")  # 5 postos de R$ 62.718,75
     assert linhas["voz"]["valor_dispensa"] == Decimal("62718.75")  # um posto só na dispensa
-    assert linhas["ouvidoria"]["menor_vendavel"] == Decimal(69000)
+    assert linhas["ouvidoria"]["menor_vendavel"] == Decimal("69000")
     assert linhas["ouvidoria"]["valor_dispensa"] == Decimal("65492.11")  # o teto
     assert linhas["ata"]["menor_vendavel"] == Decimal("36471.80")
-    assert linhas["redacao"]["menor_vendavel"] == Decimal(39180)
+    assert linhas["redacao"]["menor_vendavel"] == Decimal("39180")
     assert linhas["assistente"]["valor_dispensa"] == Decimal("55499.97")
 
 

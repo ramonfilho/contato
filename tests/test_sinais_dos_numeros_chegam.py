@@ -11,18 +11,7 @@ from psycopg.types.json import Jsonb
 
 from contato import base_de_leitura, busca_do_piloto, conferencia_dos_numeros, db, numeros_em_duvida
 from contato.cpf_no_texto import OCULTO
-from tests.test_base_de_leitura import (  # noqa: F401
-    EDITAL,
-    ETP,
-    MJ,
-    MUNICIPIO,
-    TR,
-    _compra_com_partes,
-    _parte,
-    _texto,
-    con,
-    usuario,
-)
+from tests.test_base_de_leitura import (EDITAL, ETP, MJ, MUNICIPIO, TR, _compra_com_partes, _parte, _texto, con, usuario)  # noqa: F401
 from tests.test_cpf_no_texto import FORMAS
 
 MINUTA, SEM_TIPO = "minuta_de_contrato", "nao_identificada"
@@ -121,7 +110,7 @@ def _digitos(valor) -> str:
 
 @pytest.mark.parametrize("cpf", FORMAS)
 def test_o_cpf_partido_pelo_corte_do_trecho_da_segunda_leitura_nao_sai(cpf):
-    for longe in range(60):
+    for longe in range(0, 60):
         for segunda in (f"CPF {cpf}" + " " * (longe > 0) + "x" * longe + " termo 132/2026 fim", "termo 132/2026 " + "x" * longe + f" {cpf} fim"):
             [achado] = [n for n in conferencia_dos_numeros.divergencias("nada", segunda) if n["segunda"] == "132/2026"]
             [n] = numeros_em_duvida.com_trecho(_conferencia("nada", [achado]), "nada")
@@ -130,7 +119,7 @@ def test_o_cpf_partido_pelo_corte_do_trecho_da_segunda_leitura_nao_sai(cpf):
 
 
 def test_o_numero_encostado_no_do_corte_continua_no_trecho():
-    ler = lambda trecho: numeros_em_duvida._trecho_guardado_sem_cpf(trecho, "2")
+    ler = lambda trecho: numeros_em_duvida._trecho_guardado_sem_cpf(trecho, "2")  # noqa: E731
     assert ler("45 2 pacotes de cafe 7") == ("•• 2 pacotes de cafe •", False) and ler("2") == ("2", False)
     assert ler("item 14 com 2 pacotes") == ("item 14 com 2 pacotes", False)
 
@@ -138,7 +127,7 @@ def test_o_numero_encostado_no_do_corte_continua_no_trecho():
 @pytest.mark.parametrize("cpf", FORMAS)
 @pytest.mark.parametrize("numero", ["9", "09", "123", "456", "789", "3", "1"])
 def test_o_numero_igual_a_um_pedaco_do_cpf_na_borda_da_pagina_nao_o_mostra(cpf, numero):
-    for longe in range(60):
+    for longe in range(0, 60):
         for segunda in (f"Joana CPF {cpf} " + "x" * longe + f" {numero}", f"{numero} " + "x" * longe + f" CPF {cpf} Joana"):
             for achado in conferencia_dos_numeros.divergencias("nada", segunda):
                 [n] = numeros_em_duvida.com_trecho(_conferencia("nada", [achado]), "nada")

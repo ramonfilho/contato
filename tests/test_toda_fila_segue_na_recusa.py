@@ -17,59 +17,24 @@ from pathlib import Path
 import pytest
 
 from carga_mapa import armazem as arm
-from carga_mapa import evento, laco, pncp
+from carga_mapa import evento, laco, pncp, recusa_do_portal as regra
 from carga_mapa import leitor_lento as lento
-from carga_mapa import recusa_do_portal as regra
-from contato import (
-    compras_leitor,
-    db,
-    decisoes_atualizacao,
-    decisoes_doc_tce_mg,
-    documentos_da_compra_leitor,
-    leitor_da_noite,
-    recusas_no_banco,
-)
+from contato import compras_leitor, db, decisoes_atualizacao, decisoes_doc_tce_mg, documentos_da_compra_leitor, leitor_da_noite, recusas_no_banco
 from contato.lambdas import compras_banco
 from tests import (
     test_carga_mapa as t_laco,
-)
-from tests import (
     test_compra_aberta as t_abertas,
-)
-from tests import (
     test_compras_leitor as t_plano,
-)
-from tests import (
     test_conferencia_dos_numeros as t_numeros,
-)
-from tests import (
     test_contratos_pncp as t_contratos,
-)
-from tests import (
     test_decisoes_doc_tce_mg as t_diario,
-)
-from tests import (
     test_documentos_da_compra as t_documentos,
-)
-from tests import (
     test_documentos_diarios_na_nuvem as t_imagem,
-)
-from tests import (
     test_leis_federais_da_camara as t_federais,
-)
-from tests import (
     test_leitor_lento as t_lento,
-)
-from tests import (
     test_normas_atualizacao as t_normas,
-)
-from tests import (
     test_pagamentos_do_municipio as t_pagamentos,
-)
-from tests import (
     test_pncp_assinatura as t_assinatura,
-)
-from tests import (
     test_prorrogacao as t_prorrogacao,
 )
 from tests.test_recusas_no_banco import BancoDasMarcas, dias_antes, passam_os_dias
@@ -115,7 +80,7 @@ def lista_visivel(pedir) -> dict[str, str]:
 
 def dias_abertos(m: Mundo):
     armazem = arm.ArmazemPasta(m.pasta)
-    do_dia = lambda n, dia: {**t_laco.compra(n), "dataPublicacaoPncp": f"{dia}T08:00:00", "dataAtualizacao": f"{dia}T08:00:00"}
+    do_dia = lambda n, dia: {**t_laco.compra(n), "dataPublicacaoPncp": f"{dia}T08:00:00", "dataAtualizacao": f"{dia}T08:00:00"}  # noqa: E731
     fonte = t_contratos.FonteComDiaRuim([do_dia(n, f"2026-11-{13 - n}") for n in range(3)], {"20261113": 403})
     lidos = []
     for horas in (0, 0.25, 21):
@@ -200,7 +165,7 @@ def pdf_do_plano(m: Mundo):
     for _ in range(3):
         marcas.passam_os_dias()
         gravados: list[str] = []
-        pedir = lambda op, a: marcas(op, a) if op.startswith("recusas_do_portal.") else gravados.append(a["id_pca"][-4:]) or {}  # noqa: B023
+        pedir = lambda op, a: marcas(op, a) if op.startswith("recusas_do_portal.") else gravados.append(a["id_pca"][-4:]) or {}  # noqa: B023, E731
         try:
             compras_leitor.ler_secretarias(pedir, t_plano.CLIENTE, planos, t_plano.SEM_LIMITE, dormir=lambda s: None, buscar=t_plano.Prefeitura(
                 m.pasta, pagina=t_plano.PAGINA_DA_PREFEITURA + t_plano.PDF_DE_2027, respostas={de_2026: RECUSA}))
@@ -274,7 +239,7 @@ def arquivos_da_compra(m: Mundo):
     portal.corpo(1, 1, b"", codigo=500)
     for n in (2, 3):
         portal.corpo(1, n, t_documentos.edital(m.pasta, None, f"arquivo{n}"))
-    endereco = lambda n: t_documentos.url_arquivo(t_documentos.CNPJ, 2026, 1, n)
+    endereco = lambda n: t_documentos.url_arquivo(t_documentos.CNPJ, 2026, 1, n)  # noqa: E731
     # a lista de arquivos vem sempre, e a fila daqui é a dos arquivos
     lidos = [[u for u in rodada if u != t_documentos.endereco_da_lista(1)] for rodada in _da_noite(con, pedir, portal, endereco(1))]
     return lidos, [endereco(2), endereco(3)], documentos_da_compra_leitor.item_do_arquivo(t_documentos.chave(1), 1), lista_visivel(pedir)
@@ -318,7 +283,7 @@ def lista_publica_das_normas(m: Mundo):
 def normas_federais(m: Mundo):
     raiz, paginas = t_federais.pasta_com_as_federais(m.pasta), {**t_federais.paginas_do_portal(), **t_federais.paginas_da_camara()}
     primeira, *outras = sorted(p.name for p in t_federais.normas_corte.arquivos_federais(raiz))
-    norma = lambda nome: (lambda a: (a.group(1), int(a.group(2)), int(a.group(3))))(t_federais.normas_corte.ARQUIVO_DA_NORMA.match(nome))
+    norma = lambda nome: (lambda a: (a.group(1), int(a.group(2)), int(a.group(3))))(t_federais.normas_corte.ARQUIVO_DA_NORMA.match(nome))  # noqa: E731
     endereco = t_federais.normas_da_camara.PAGINAS[norma(primeira)][0]
 
     def varre(n: int, marcas: dict) -> list[tuple]:

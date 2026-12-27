@@ -3,17 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from contato import catalogo_federal_nuvem as nuvem_catalogo
+from contato import db
 from contato.lambdas import compras_banco, compras_catalogo
-from tests.test_catalogo_federal_nuvem import (  # noqa: F401 - fixtures
-    SABADO,
-    Fontes,
-    con,
-    corpo_de_material,
-    corpo_de_servico,
-    passada,
-    pedir,
-)
+from contato import catalogo_federal_nuvem as nuvem_catalogo
+from tests.test_catalogo_federal_nuvem import Fontes, SABADO, corpo_de_material, corpo_de_servico, passada
+from tests.test_catalogo_federal_nuvem import con, pedir  # noqa: F401 - fixtures
 
 ITENS_DE_MATERIAL = [
     # codigo, descricao, grupo, classe, pdm, status

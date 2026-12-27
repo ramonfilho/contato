@@ -16,8 +16,7 @@ import pytest
 
 from carga_mapa import pncp
 from contato import compras_leitor, config, db
-from contato.lambdas import compras_banco
-from contato.lambdas import compras_leitor as lambda_leitor
+from contato.lambdas import compras_banco, compras_leitor as lambda_leitor
 from tests.test_recusas_no_banco import BancoDasMarcas, passam_os_dias
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -261,9 +260,8 @@ def test_o_pacote_do_piloto_leva_o_cliente_do_portal_e_a_funcao_dos_leitores():
 
 # ---------- a secretaria de cada linha, lida do PDF da prefeitura (item 8 do cartão do sistema 1) ----------
 
-from tests.pdf_apoio import pdf_de_teste
-from tests.test_secretaria_do_plano import CADASTRO as CADASTRO_DE_TESTE
-from tests.test_secretaria_do_plano import TEXTO as TEXTO_DO_PDF
+from tests.pdf_apoio import pdf_de_teste  # noqa: E402
+from tests.test_secretaria_do_plano import CADASTRO as CADASTRO_DE_TESTE, TEXTO as TEXTO_DO_PDF  # noqa: E402
 
 PAGINA_DA_PREFEITURA = (RAIZ / "tests" / "fixtures" / "plano_pdf" / "pagina_do_plano.html").read_text(encoding="utf-8")
 NOME_DO_PDF = "PLANO DE CONTRAÇÕES ANUAL - PCA Contagem - 2026_ Atualização 11_2026(1).pdf"
@@ -318,7 +316,7 @@ def test_a_atualizacao_mais_nova_do_ano_e_o_ano_mais_novo_vencem():
 def plano_de_teste(con):
     """O plano de teste de 8 itens gravado como o leitor do portal o grava, e o cadastro de teste (5 secretarias)."""
     from contato import acesso_do_piloto
-    from tests.test_secretaria_do_plano import ID_PCA, gravar_plano_de_teste
+    from tests.test_secretaria_do_plano import gravar_plano_de_teste, ID_PCA
     acesso_do_piloto.semear_cadastro(con, CADASTRO_DE_TESTE)
     from tests.test_secretaria_do_plano import itens_de_teste
     gravar_plano_de_teste(con, itens_de_teste())

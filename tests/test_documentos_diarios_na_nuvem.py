@@ -27,23 +27,18 @@ from pathlib import Path
 
 import pytest
 
-from contato import (
-    db,
-    depois_do_texto_novo,
-    documentos_da_compra,
-    fila_da_leitura_de_imagem,
-    partes_no_banco,
-    recusas_no_banco,
-)
+from contato import db, depois_do_texto_novo, documentos_da_compra, fila_da_leitura_de_imagem
 from contato import documentos_da_compra_leitor as leitor
 from contato import leitura_de_imagem as li
 from contato import partes_do_documento_da_compra as partes
+from contato import partes_no_banco
 from contato import qualidade_do_texto as q
+from contato import recusas_no_banco
 from contato.lambdas import EventoInvalido, compras_banco
-from tests import documentos_de_mentira as mentira
 from tests.pdf_apoio import pdf_de_teste
 from tests.test_compras_leitor import CLIENTE, SEM_LIMITE
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, arquivo, chave, compra, sem_espera
+from tests import documentos_de_mentira as mentira
 from tests.test_qualidade_do_texto import CID, DE_PONTA_CABECA, TYPE3
 from tests.test_recusas_no_banco import passam_os_dias
 from tests.test_referencia_ao_plano import _zip, pdf_de_paginas

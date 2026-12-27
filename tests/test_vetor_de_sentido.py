@@ -24,20 +24,10 @@ from pathlib import Path
 
 import pytest
 
-from contato import base_de_leitura, db, nuvem, tela_do_piloto
-from contato import vetor_de_sentido as vs
+from contato import base_de_leitura, db, nuvem, tela_do_piloto, vetor_de_sentido as vs
 from contato.lambdas import EventoInvalido, compras_banco
-from tests.test_base_de_leitura import (  # noqa: F401
-    MUNICIPIO,
-    TR,
-    _compra_com_partes,
-    _parte,
-    _texto,
-    base,
-    con,
-    usuario,
-)
-from tests.test_tela_velocidade import _com_resposta, _Resposta, na_lambda  # noqa: F401
+from tests.test_base_de_leitura import MUNICIPIO, TR, _compra_com_partes, _parte, _texto, base, con, usuario  # noqa: F401
+from tests.test_tela_velocidade import _Resposta, _com_resposta, na_lambda  # noqa: F401
 
 TF = Path(__file__).resolve().parent.parent / "carga_mapa" / "terraform"
 TITAN = "amazon.titan-embed-text-v2:0"  # só para a peça do Bedrock em nuvem.py, que a busca deixou de usar (Decisão 118)
@@ -78,7 +68,7 @@ def test_a_assinatura_do_bedrock_e_a_mesma_do_botocore():
     assert caminho == "/model/amazon.titan-embed-text-v2%3A0/invoke" and assinado == "/model/amazon.titan-embed-text-v2%253A0/invoke"
     cab = nuvem._assinar("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", "tok", "us-east-1",
                          "bedrock-runtime.us-east-1.amazonaws.com", assinado, b'{"inputText": "x"}',
-                         dt.datetime(2026, 12, 22, 17, 33, 50, tzinfo=dt.UTC),
+                         dt.datetime(2026, 12, 22, 17, 33, 50, tzinfo=dt.timezone.utc),
                          {"content-type": "application/json", "accept": "application/json"}, servico="bedrock")
     assert cab["authorization"] == ("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261222/us-east-1/bedrock/aws4_request, "
                                     "SignedHeaders=accept;content-type;host;x-amz-date;x-amz-security-token, "

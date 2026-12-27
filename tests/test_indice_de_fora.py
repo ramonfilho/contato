@@ -20,7 +20,9 @@ from contato import entrega_do_edital_de_fora as entrega
 from contato import indice_de_fora as ind
 from contato import montagem_do_indice_de_fora as montagem
 
-PALAVRAS = ["limpeza", "limpezas", "piscina", "piscinas", "manutenção", "manutenções", "predial", "prediais", "aquisição", "café", "cafés", "gourmet", "vigilância", "armada", "armado", "computador", "computadores", "notebook", "ar-condicionado", "escola", "escolar", "escolares", "transporte", "ônibus", "chafariz", "fonte", "e/ou", "Betim/MG", "serviço", "serviços", "de", "para", "com", "água", "material", "materiais", "hospital", "hospitalar", "500g"]
+PALAVRAS = ("limpeza limpezas piscina piscinas manutenção manutenções predial prediais aquisição café cafés gourmet vigilância armada armado "
+            "computador computadores notebook ar-condicionado escola escolar escolares transporte ônibus chafariz fonte e/ou Betim/MG "
+            "serviço serviços de para com água material materiais hospital hospitalar 500g").split()
 
 
 @pytest.fixture
@@ -223,13 +225,11 @@ def test_a_leitura_por_trecho_do_deposito_da_a_mesma_lista_e_vai_assinada(deposi
 
 def test_a_assinatura_do_pedido_e_a_que_a_aws_espera():
     botocore = pytest.importorskip("botocore")
-    import datetime as dt
-
     from botocore.auth import S3SigV4Auth
     from botocore.awsrequest import AWSRequest
     from botocore.credentials import Credentials
-
     from contato import nuvem
+    import datetime as dt
     url = "https://b.s3.us-east-1.amazonaws.com/indice_de_fora/20260101T000000Z/indice.bin"
     pedido = AWSRequest("GET", url, headers={"range": "bytes=0-9"})
     S3SigV4Auth(Credentials("a", "b"), "s3", "us-east-1").add_auth(pedido)
@@ -271,8 +271,8 @@ def test_a_busca_com_varios_nomes_e_a_mesma_de_um_so_e_le_o_arquivo_uma_vez(con,
     """25/12/2026: uma busca para cada nome fazia quatro vezes as leituras da busca do ar, e somava 0,3 s a ela (Decisão 238)."""
     _grava(con, _sorteadas(900, 5))
     ix, _ = _monta(cru, tmp_path)
-    um = lambda objeto, **mais: ind.buscar(ix, objeto=objeto, limite=20, registro="compra", compra_pelo_contrato=True, **mais)["compras"]
-    varios = lambda *textos, **mais: ind.buscar_por_nomes(ix, list(textos), limite=20, registro="compra", compra_pelo_contrato=True, **mais)
+    um = lambda objeto, **mais: ind.buscar(ix, objeto=objeto, limite=20, registro="compra", compra_pelo_contrato=True, **mais)["compras"]  # noqa: E731
+    varios = lambda *textos, **mais: ind.buscar_por_nomes(ix, list(textos), limite=20, registro="compra", compra_pelo_contrato=True, **mais)  # noqa: E731
     federais = 0
     for objeto in ("limpeza de piscina escolar", "serviço de transporte", "vigilância armada predial", "aquisição de café gourmet", "chafariz"):
         esperadas = um(objeto)
@@ -304,13 +304,13 @@ def test_a_busca_com_varios_nomes_e_a_mesma_de_um_so_e_le_o_arquivo_uma_vez(con,
 
 
 def test_as_que_vem_a_mais_nao_estao_entre_as_primeiras_e_as_comuns_sao_so_do_nome_mais_comum(con, cru, tmp_path):
-    linha = lambda n, objeto, **mais: {"objeto": objeto, "chave_origem": f"18457226000181-1-{n:06d}/2026", **mais}
+    linha = lambda n, objeto, **mais: {"objeto": objeto, "chave_origem": f"18457226000181-1-{n:06d}/2026", **mais}  # noqa: E731
     _grava(con, [*(linha(n, "robô que limpa vidro", publicada_em=f"2026-06-{n + 1:02d}T10:00:00-03:00") for n in range(12)),
                  *(_contrato(n, "robô que limpa vidro", f"33000000000133-1-{n:06d}/2025") for n in range(20, 24)),
                  *(linha(n, "limpeza de fachadas do prédio") for n in range(40, 44)), linha(50, "robô que limpa vidro e limpeza de fachadas", publicada_em="2026-01-01T10:00:00-03:00")])
     ix, _ = _monta(cru, tmp_path)
     r = ind.buscar_por_nomes(ix, ["robô que limpa vidro"], limite=5, registro="compra", compra_pelo_contrato=True, comum="limpeza de fachadas", proprias=4, comuns=2)
-    chaves = lambda nome: [c["baixar"]["compra"]["chave"] for c in r[nome]]
+    chaves = lambda nome: [c["baixar"]["compra"]["chave"] for c in r[nome]]  # noqa: E731
     assert len(chaves("compras")) == 5 and len(chaves("proprias")) == 4 and all(k.startswith("18457226000181") for k in chaves("proprias"))
     assert not set(chaves("compras")).intersection(chaves("proprias")) and len(chaves("comuns")) == 2
     assert all("fachadas" in c["objeto"] and "robô" not in c["objeto"] for c in r["comuns"])      # a que o pedido já acha com a mesma nota não conta como da coisa mais comum
@@ -364,7 +364,7 @@ def test_a_compra_com_linha_propria_sai_como_antes(con, cru, tmp_path):
 
 
 def test_sem_o_arquivo_a_entrega_diz_que_a_busca_falhou(tmp_path):
-    sem_o_arquivo = lambda textos, comum, registro: entrega.procura_no_arquivo(textos, comum, registro, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path)))
+    sem_o_arquivo = lambda textos, comum, registro: entrega.procura_no_arquivo(textos, comum, registro, indice=lambda: ind.Indice(ind.FonteEmPasta(tmp_path)))  # noqa: E731
     r = entrega.sugerir("manutenção predial", nomes=[], procurar=sem_o_arquivo)
     assert r["situacao"] == "busca_falhou" and r["compras"] == [] and "indice" in r["motivo"]
 

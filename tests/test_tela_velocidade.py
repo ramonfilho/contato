@@ -12,19 +12,12 @@ from pathlib import Path
 
 import pytest
 
+from contato import acesso_do_piloto as acesso
 from contato import nuvem, tela_visual
 from contato import tela_do_piloto as tela
 from contato.lambdas import EventoInvalido, compras_banco
 from tests.test_tela_do_piloto import (  # noqa: F401 - as fixtures (con, fonte) e os ajudantes da suíte da tela
-    BASE,
-    CHAVE_CENTRAL,
-    CHAVE_SAUDE,
-    SEGREDO,
-    con,
-    entrar,
-    fonte,
-    pedido,
-    tratar,
+    BASE, CHAVE_CENTRAL, CHAVE_SAUDE, SEGREDO, con, entrar, fonte, pedido, tratar,
 )
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -36,7 +29,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 def test_a_assinatura_confere_com_o_exemplo_da_documentacao_da_aws():
     """O exemplo ListUsers do IAM da documentação do Signature V4 (chave de mentira da própria AWS), conferido byte a byte."""
     cab = nuvem._assinar("AKIDEXAMPLE", "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY", None, "us-east-1", "iam.amazonaws.com", "/", b"",
-                         dt.datetime(2015, 8, 30, 12, 36, 0, tzinfo=dt.UTC),
+                         dt.datetime(2015, 8, 30, 12, 36, 0, tzinfo=dt.timezone.utc),
                          {"content-type": "application/x-www-form-urlencoded; charset=utf-8"},
                          servico="iam", metodo="GET", consulta="Action=ListUsers&Version=2010-05-08")
     assert cab["authorization"] == (
@@ -47,7 +40,7 @@ def test_a_assinatura_confere_com_o_exemplo_da_documentacao_da_aws():
 
 def test_o_token_da_sessao_entra_nos_cabecalhos_assinados():
     cab = nuvem._assinar("A", "S", "tok", "us-east-1", "lambda.us-east-1.amazonaws.com", "/x", b"{}",
-                         dt.datetime(2026, 12, 20, tzinfo=dt.UTC))
+                         dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc))
     assert cab["x-amz-security-token"] == "tok" and "x-amz-security-token" in cab["authorization"]
 
 
@@ -132,7 +125,7 @@ def test_a_leitura_leve_que_falha_cai_no_boto3(na_lambda, monkeypatch, resposta)
     _com_resposta(monkeypatch, resposta)
 
     class Ssm:
-        def get_parameter(self, Name, WithDecryption):
+        def get_parameter(self, Name, WithDecryption):  # noqa: N803 - os nomes do boto3
             return {"Parameter": {"Value": f"{Name} {WithDecryption}"}}
     monkeypatch.setattr(nuvem, "cliente", lambda servico: Ssm())
     assert nuvem.ler_parametro("/a", decifrar=True) == "/a True"

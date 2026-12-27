@@ -7,7 +7,6 @@ import threading
 from pathlib import Path
 
 import pytest
-
 from tests.vizinhos import TempoDoModulo
 
 _arq = Path(__file__).resolve().parent.parent / "carga_mapa" / "sentido" / "sentido.py"

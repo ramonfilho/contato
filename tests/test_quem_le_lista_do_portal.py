@@ -55,7 +55,7 @@ def _conferir_o_que_vai_junto(leva: set[str], onde: str) -> None:
     assert "laco" in leva, f"{onde} não leva o laco.py"
     for nome in sorted(leva):
         texto = (RAIZ / "carga_mapa" / f"{nome}.py").read_text(encoding="utf-8")
-        for linha in re.findall(r"^from carga_mapa import (.+)$", texto, re.MULTILINE):
+        for linha in re.findall(r"^from carga_mapa import (.+)$", texto, re.M):
             pede = {parte.split(" as ")[0].strip() for parte in linha.split("#")[0].split(",")}
             assert pede <= leva, f"{onde}: {nome}.py importa {sorted(pede - leva)}, que não vai junto"
 
@@ -67,5 +67,5 @@ def test_o_pacote_do_piloto_e_a_imagem_das_fontes_levam_o_laco_e_tudo_o_que_ele_
     de_todos = set(re.findall(r'"(\w+)\.py"', re.search(r"for nome in \((.+?), \*leitores\)", script).group(1)))
     _conferir_o_que_vai_junto(do_piloto | de_todos, "o pacote do piloto")
     receita = (RAIZ / "carga_mapa" / "Dockerfile").read_text(encoding="utf-8")
-    das_fontes = set(re.findall(r"(\w+)\.py", re.search(r"^COPY (.+) /app/carga_mapa/$", receita, re.MULTILINE).group(1)))
+    das_fontes = set(re.findall(r"(\w+)\.py", re.search(r"^COPY (.+) /app/carga_mapa/$", receita, re.M).group(1)))
     _conferir_o_que_vai_junto(das_fontes - {"__init__"}, "a imagem das fontes")

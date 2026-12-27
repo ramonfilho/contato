@@ -141,7 +141,7 @@ class FonteDeMentira:
         return Resposta(self.corpo, cab, corta)
 
 
-SABADO_DEPOIS_DAS_6 = dt.datetime(2026, 12, 19, 12, 0, tzinfo=dt.UTC)
+SABADO_DEPOIS_DAS_6 = dt.datetime(2026, 12, 19, 12, 0, tzinfo=dt.timezone.utc)
 
 
 def test_baixa_converte_e_so_depois_da_conferencia_da_o_nome_final(tmp_path):
@@ -179,10 +179,10 @@ def test_arquivo_ruim_na_fonte_nao_e_repetido(tmp_path):
 
 
 @pytest.mark.parametrize("agora, esperado", [
-    (dt.datetime(2026, 12, 19, 9, 5, tzinfo=dt.UTC), (2026, 12, 19)),   # sábado 06:05 em Brasília
-    (dt.datetime(2026, 12, 19, 8, 59, tzinfo=dt.UTC), (2026, 12, 12)),  # sábado 05:59: a troca de hoje ainda não aconteceu
-    (dt.datetime(2026, 12, 23, 15, 0, tzinfo=dt.UTC), (2026, 12, 19)),  # quarta
-    (dt.datetime(2026, 12, 20, 2, 30, tzinfo=dt.UTC), (2026, 12, 19)),  # sábado 23:30 em Brasília
+    (dt.datetime(2026, 12, 19, 9, 5, tzinfo=dt.timezone.utc), (2026, 12, 19)),   # sábado 06:05 em Brasília
+    (dt.datetime(2026, 12, 19, 8, 59, tzinfo=dt.timezone.utc), (2026, 12, 12)),  # sábado 05:59: a troca de hoje ainda não aconteceu
+    (dt.datetime(2026, 12, 23, 15, 0, tzinfo=dt.timezone.utc), (2026, 12, 19)),  # quarta
+    (dt.datetime(2026, 12, 20, 2, 30, tzinfo=dt.timezone.utc), (2026, 12, 19)),  # sábado 23:30 em Brasília
 ])
 def test_ultimo_sabado_as_6h_de_brasilia(agora, esperado):
     troca = fonte.ultimo_sabado_6h(agora)
@@ -190,9 +190,9 @@ def test_ultimo_sabado_as_6h_de_brasilia(agora, esperado):
 
 
 def test_aviso_de_atraso_quando_a_fonte_esta_mais_velha_que_a_ultima_troca():
-    agora = dt.datetime(2026, 12, 23, 15, 0, tzinfo=dt.UTC)
-    assert fonte.aviso_de_atraso(dt.datetime(2026, 12, 19, 9, 2, tzinfo=dt.UTC), agora) is None
-    assert "anterior à última troca" in fonte.aviso_de_atraso(dt.datetime(2026, 12, 12, 9, 2, tzinfo=dt.UTC), agora)
+    agora = dt.datetime(2026, 12, 23, 15, 0, tzinfo=dt.timezone.utc)
+    assert fonte.aviso_de_atraso(dt.datetime(2026, 12, 19, 9, 2, tzinfo=dt.timezone.utc), agora) is None
+    assert "anterior à última troca" in fonte.aviso_de_atraso(dt.datetime(2026, 12, 12, 9, 2, tzinfo=dt.timezone.utc), agora)
     assert "não devolveu Last-Modified" in fonte.aviso_de_atraso(None, agora)
 
 

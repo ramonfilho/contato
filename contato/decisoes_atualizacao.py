@@ -345,7 +345,8 @@ def atualiza_tcu(texto_csv: str, guardadas: list[dict], leituras: dict[str, dict
 def _grava_jsonl(caminho: str, linhas: list[dict]) -> None:
     parte = caminho + ".parte"
     with open(parte, "w", encoding="utf-8") as f:
-        f.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in linhas)
+        for x in linhas:
+            f.write(json.dumps(x, ensure_ascii=False) + "\n")
     os.replace(parte, caminho)
 
 

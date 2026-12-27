@@ -47,7 +47,7 @@ def _do_zip(qual: str) -> tuple[set[str], set[str]]:
     import importlib.metadata as md
     roteiro = (AWS / "montar_pacote_lambda.sh").read_text(encoding="utf-8")
     requisitos = "requisitos_edital.txt" if qual == "edital" else "requisitos_lambda.txt"
-    normal = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+    normal = lambda n: re.sub(r"[-_.]+", "-", n).lower()  # noqa: E731
     fila = [normal(linha.split("==")[0].strip()) for linha in (AWS / requisitos).read_text(encoding="utf-8").splitlines() if re.match(r"^[A-Za-z]", linha)]
     pacotes: set[str] = set()
     while fila:

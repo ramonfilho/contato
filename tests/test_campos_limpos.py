@@ -31,7 +31,7 @@ PASTA = Path(tela.__file__).parent
 FONTES = [*sorted(PASTA.glob("tela_*.py")), PASTA / "fornecedores_na_tela.py"]
 
 
-def SUJO(valor):
+def SUJO(valor):  # noqa: N802 - o valor com marca no começo, no meio e no fim
     return f"\ufeff\u200b{valor[:1]}\u200e{valor[1:]}\u202a\u00a0\x1f\ufeff"
 
 
@@ -66,7 +66,7 @@ def _atributos(marca):
 
 def _formularios(corpo):
     """Cada formulário da página, com um envio por botão: (método, endereço, {campo: valor}, os campos de senha)."""
-    for abre, dentro in re.findall(r"<form\b([^>]*)>(.*?)</form>", corpo, re.DOTALL):
+    for abre, dentro in re.findall(r"<form\b([^>]*)>(.*?)</form>", corpo, re.S):
         campos, senhas = {}, set()
         for marca in re.findall(r"<input\b[^>]*>", dentro):
             a = _atributos(marca)
@@ -79,9 +79,9 @@ def _formularios(corpo):
             # a troca digitada e não procurada faz a página voltar para a pessoa conferir. O campo dela vai vazio, para o pedido abrir, e tem o teste dele em
             # tests/test_pedido_pelo_catalogo.py
             campos[a["name"]] = a.get("value") or ("" if "data-procurado" in a else exemplo)
-        for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.DOTALL):
+        for nome, texto in re.findall(r'<textarea\b[^>]*\bname="([^"]+)"[^>]*>(.*?)</textarea>', dentro, re.S):
             campos[nome] = html.unescape(texto) or "papel sulfite"
-        for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.DOTALL):
+        for marca, opcoes in re.findall(r"<select\b([^>]*)>(.*?)</select>", dentro, re.S):
             valores = [html.unescape(v) for v in re.findall(r'<option value="([^"]*)"', opcoes)]
             campos[_atributos(marca)["name"]] = next((v for v in valores if v), "")
         a = _atributos(abre)
@@ -150,7 +150,7 @@ class Visita:
 
 def _com_um_estudo_escrito(con):
     from contato import redator_de_exemplo
-    chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)
+    chamar = lambda op, argumentos: compras_banco.executar(con, op, argumentos)  # noqa: E731
     dela = con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
     compra = chamar("pedido.abrir", {"usuario_id": dela, "secretaria": "saude", "itens": [{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}]})["id"]
     chamar("compras_para_escolher.escolher", {"usuario_id": dela, "processo_id": compra, "tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "cadeira de rodas"})
@@ -235,7 +235,7 @@ def test_a_limpeza_nao_pergunta_a_tabela_de_caracteres_de_ninguem():
     assert achados == escritos and [len(a) for a in achados] == [4221, 85] and not achados[0].intersection(achados[1])
     da_versao = re.compile(r"\\[sSwW]|\.trim\(|\.strip\(\)|\\p\{|unicodedata|isspace")
     servidor, pagina = (PASTA / "tela_do_piloto.py").read_text(encoding="utf-8"), (PASTA / "tela_estatica" / "tela.js").read_text(encoding="utf-8")
-    for trecho in (re.search(r"def limpo\(.*?\n\n", servidor, re.DOTALL)[0], re.search(r"  var expressao = .*?var limpo = [^\n]+", pagina, re.DOTALL)[0],
+    for trecho in (re.search(r"def limpo\(.*?\n\n", servidor, re.S)[0], re.search(r"  var expressao = .*?var limpo = [^\n]+", pagina, re.S)[0],
                    (PASTA / "caracteres_dos_campos.py").read_text(encoding="utf-8")):
         assert da_versao.findall(trecho) == []
 

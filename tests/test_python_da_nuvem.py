@@ -86,7 +86,7 @@ def test_o_leitor_do_padrao_acha_o_caso_da_releitura_e_deixa_os_vizinhos():
 def test_a_nuvem_inteira_e_a_ci_rodam_a_mesma_versao_do_python():
     versoes = {f"{p.relative_to(RAIZ)}": set(re.findall(r'runtime\s*=\s*"python(3\.\d+)"', p.read_text(encoding="utf-8")))
                for p in RAIZ.rglob("*.tf") if not FORA.intersection(p.relative_to(RAIZ).parts)}
-    versoes.update({f"{p.relative_to(RAIZ)}": set(re.findall(r"^FROM\s+\S*python:(3\.\d+)", p.read_text(encoding="utf-8"), re.MULTILINE))
+    versoes.update({f"{p.relative_to(RAIZ)}": set(re.findall(r"^FROM\s+\S*python:(3\.\d+)", p.read_text(encoding="utf-8"), re.M))
                     for p in RAIZ.rglob("Dockerfile*") if p.is_file() and not FORA.intersection(p.relative_to(RAIZ).parts)})
     da_nuvem = set().union(*versoes.values())
     assert len(da_nuvem) == 1, {onde: v for onde, v in versoes.items() if v}

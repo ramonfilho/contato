@@ -104,10 +104,12 @@ def test_o_papel_de_leitura_nao_escreve_nem_le_usuario(com_processos, ids):
     with acesso.visao_do_usuario(com_processos, ids["saude"]) as v:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             v.execute("SELECT senha_hash FROM usuario")
-    with acesso.visao_do_usuario(com_processos, ids["saude"]) as v, pytest.raises(psycopg.errors.Error):
-        v.execute("UPDATE processo SET titulo = 'x'")
-    with acesso.visao_do_usuario(com_processos, ids["saude"]) as v, pytest.raises(psycopg.errors.Error):
-        v.execute("DELETE FROM processo")
+    with acesso.visao_do_usuario(com_processos, ids["saude"]) as v:
+        with pytest.raises(psycopg.errors.Error):
+            v.execute("UPDATE processo SET titulo = 'x'")
+    with acesso.visao_do_usuario(com_processos, ids["saude"]) as v:
+        with pytest.raises(psycopg.errors.Error):
+            v.execute("DELETE FROM processo")
     assert com_processos.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 7
 
 

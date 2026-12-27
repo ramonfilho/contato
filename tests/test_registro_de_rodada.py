@@ -11,16 +11,7 @@ from pathlib import Path
 import pytest
 
 from carga_mapa import fontes, laco, pncp, rodada
-from contato import (
-    compras_contratos,
-    conferencia_da_copia,
-    config,
-    db,
-    leitor_da_noite,
-    nova_tentativa,
-    nuvem,
-    registro,
-)
+from contato import compras_contratos, config, conferencia_da_copia, db, leitor_da_noite, nova_tentativa, nuvem, registro
 from contato.jobs import base
 from contato.lambdas import banco, compras_catalogo, compras_copia, compras_leitor
 from tests.vizinhos import TempoDoModulo

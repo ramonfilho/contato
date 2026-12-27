@@ -36,7 +36,7 @@ def lambda_local(na_lambda, monkeypatch):  # noqa: F811
     estado.copias, estado.eventos, estado.recusa, estado.conexoes = {}, [], {}, set()
 
     class Porta(BaseHTTPRequestHandler):
-        def do_POST(self):
+        def do_POST(self):  # noqa: N802 - o nome é do http.server
             evento, funcao = json.loads(self.rfile.read(int(self.headers["content-length"]))), self.path.split("/")[3]
             codigo, erro_da_funcao = estado.recusa.get(funcao, (200, None))
             with estado.trava:

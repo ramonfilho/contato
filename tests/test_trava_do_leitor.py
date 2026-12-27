@@ -5,19 +5,11 @@ ao mesmo tempo. A trava é a tabela trava_do_leitor, na função do banco do pil
 from __future__ import annotations
 
 import pytest
-from test_compras_leitor import (  # noqa: F401 - fixtures
-    CNPJ,
-    Portal,
-    cliente,
-    con,
-    pedir,
-    prefeitura_sem_pdf_dos_anos_lidos,
-)
 
 from carga_mapa import pncp
 from contato import compras_leitor, trava_do_leitor
-from contato.lambdas import EventoInvalido, compras_banco
-from contato.lambdas import compras_leitor as lambda_leitor
+from contato.lambdas import EventoInvalido, compras_banco, compras_leitor as lambda_leitor
+from test_compras_leitor import CNPJ, Portal, cliente, con, pedir, prefeitura_sem_pdf_dos_anos_lidos  # noqa: F401 - fixtures
 
 
 def test_a_trava_so_tem_uma_dona_ate_soltar_e_vence_sozinha(con):

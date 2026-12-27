@@ -9,9 +9,7 @@ from collections import Counter
 import psycopg
 import pytest
 
-from contato import db
-from contato import exigencias_da_compra as lista
-from contato import exigencias_das_decisoes as gerador
+from contato import db, exigencias_das_decisoes as gerador, exigencias_da_compra as lista
 from contato.frases_das_decisoes import CLASSE_DOCUMENTO
 from contato.lambdas import compras_banco
 from scripts import compara_exigencias_com_o_banco as comparador

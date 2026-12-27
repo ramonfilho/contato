@@ -75,7 +75,7 @@ def test_entre_palavras_que_so_o_acento_separa_vale_a_que_a_pessoa_escreveu(con)
     for codigo, descricao, nome in QUASE_IGUAIS:
         con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, pdm_nome, grupo_codigo, grupo_nome, situacao, incluido_em) "
                     "VALUES ('material', %s, %s, %s, 1, 'GRUPO', 'ativo', '2026-12-27') ON CONFLICT DO NOTHING", (codigo, descricao, nome))
-    acha = lambda texto: encaixe_no_catalogo.encaixar(con, texto)
+    acha = lambda texto: encaixe_no_catalogo.encaixar(con, texto)  # noqa: E731
     for texto, codigo in (("maçã", 256114), ("MAÇÃS", 256114), ("ma\u0063\u0327a\u0303", 256114), ("maçã nacional", 332551), ("maca", 607935), ("Macas", 607935), ("maca de resgate", 607935),
                           ("maça", 389340), ("coco", 352306), ("côco", 352306), ("caminhão basculante", 900001)):      # o nome sem acento nenhum continua valendo
         achado = acha(texto)

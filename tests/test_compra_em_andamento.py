@@ -264,7 +264,7 @@ def test_a_escrita_que_parou_e_chamada_de_novo_uma_vez_so(quem, monkeypatch):
 
 def test_o_responsavel_o_prazo_e_o_numero_do_sei_ficam_guardados(quem):
     compra = abrir(quem["saude"])
-    anotar = lambda etapa, **campos: certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa=etapa, campos=campos)
+    anotar = lambda etapa, **campos: certo("compra.anotar", usuario_id=quem["saude"], processo_id=compra, etapa=etapa, campos=campos)  # noqa: E731
     assert anotar("estudo-tecnico", responsavel="Sara Saúde", prazo="2026-12-30") == {"mudaram": ["responsavel", "prazo"]}
     assert anotar("estudo-tecnico", responsavel="Sara Saúde", prazo="2026-12-31") == {"mudaram": ["prazo"]}
     assert anotar("pedido", processo_no_sei="2026.00012345-6") == {"mudaram": ["processo_no_sei"]}
@@ -278,7 +278,7 @@ def test_o_responsavel_o_prazo_e_o_numero_do_sei_ficam_guardados(quem):
 
 def test_a_lista_diz_de_quem_e_a_vez(quem):
     da_saude, das_obras = abrir(quem["saude"]), abrir(quem["central"], "obras")
-    minhas = lambda quem_: {c["id"]: c["grupo"] == "minhas" for c in certo("compra.listar", usuario_id=quem_)["compras"]}
+    minhas = lambda quem_: {c["id"]: c["grupo"] == "minhas" for c in certo("compra.listar", usuario_id=quem_)["compras"]}  # noqa: E731
     assert minhas(quem["saude"]) == {da_saude: True}
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
@@ -331,7 +331,7 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
     lida = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)
     assert etapas_da_compra.situar(lida)["vez"] == "aprovador" and lida["aprovadores"] == {"estudo_tecnico": [{"id": ana, "nome": "Ana Lima"}]}
-    grupo = lambda quem_: certo("compra.listar", usuario_id=quem_)["compras"][0]["grupo"]
+    grupo = lambda quem_: certo("compra.listar", usuario_id=quem_)["compras"][0]["grupo"]  # noqa: E731
     assert (grupo(ana), grupo(quem["central"]), grupo(quem["saude"])) == ("minhas", "outras", "outras")
     # nem o setor de compras, nem o colega que não foi nomeado, nem ela fazendo de setor de compras
     for pessoa, por in ((quem["central"], "compras"), (quem["central"], "aprovador"), (quem["saude"], "aprovador"), (ana, "compras")):
@@ -358,7 +358,7 @@ def test_quem_nomeia_e_quem_cuida_dos_usuarios(banco, quem):
     certo("acesso.mudar_usuario", usuario_id=quem["central"], alvo_id=chefe, cria_acessos=True)
     assert nomear(quem["saude"], quem["saude"], "estudo_tecnico") == {"nomeou": False, "motivo": "negado"}          # o usuário comum não nomeia nem a si mesmo
     assert nomear(chefe, quem["obras"], "estudo_tecnico")["motivo"] == "negado" and nomear(chefe, quem["saude"], "estudo_tecnico", "termo_de_referencia")["nomeou"]
-    aprova = lambda: {u["nome"]: (u["aprova"], u["aprova_em"]) for u in certo("acesso.usuarios", usuario_id=quem["central"])["usuarios"]}
+    aprova = lambda: {u["nome"]: (u["aprova"], u["aprova_em"]) for u in certo("acesso.usuarios", usuario_id=quem["central"])["usuarios"]}  # noqa: E731
     assert aprova()["Sara Saúde"] == (["estudo_tecnico", "termo_de_referencia"], "Secretaria Municipal de Saúde")
     # o do setor de compras precisa dizer de qual secretaria, e a lista vazia tira tudo
     assert nomear(quem["central"], quem["central"], "estudo_tecnico")["motivo"] == "invalido"
@@ -386,7 +386,7 @@ def test_antes_do_edital_pronto_nenhum_movimento_solto_pula_etapa(quem):
 
 def test_o_modelo_de_um_documento_aprovado_nao_muda(quem):
     compra = abrir(quem["saude"])
-    troca = lambda pessoa, tipo: certo("compras_para_escolher.escolher", usuario_id=pessoa, processo_id=compra, tipo=tipo, origem="sem_modelo", mostradas=[], texto_buscado="cadeira")
+    troca = lambda pessoa, tipo: certo("compras_para_escolher.escolher", usuario_id=pessoa, processo_id=compra, tipo=tipo, origem="sem_modelo", mostradas=[], texto_buscado="cadeira")  # noqa: E731
     assert "recusado" in troca(quem["central"], "estudo_tecnico")                   # a primeira escolha é de quem faz a parte da secretaria
     escolher(quem["saude"], compra)
     escrever(quem["saude"], compra, "estudo_tecnico")

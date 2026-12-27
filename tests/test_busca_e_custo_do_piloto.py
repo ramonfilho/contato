@@ -2,9 +2,10 @@
 com dados inventados e dois papéis: o setor central (acha tudo) e a secretaria de Saúde (acha só o que é dela). Nenhuma chamada
 de modelo pago: as chamadas de IA são linhas gravadas direto na tabela."""
 import base64
-import unicodedata
 from decimal import Decimal
 from urllib.parse import urlencode
+
+import unicodedata
 
 import pytest
 
@@ -236,7 +237,7 @@ def _trinta_canetas(con):
 def test_o_tipo_escolhido_anda_por_paginas_sem_repetir_nem_perder_item(con):
     _trinta_canetas(con)
     uid = con.execute("SELECT id FROM usuario WHERE email = 'central@teste.invalid'").fetchone()["id"]
-    pede = lambda **mais: compras_banco.executar(con, "busca.buscar", {"usuario_id": uid, "q": "canetas", **mais})
+    pede = lambda **mais: compras_banco.executar(con, "busca.buscar", {"usuario_id": uid, "q": "canetas", **mais})  # noqa: E731
     vistos = []
     for pagina in (1, 2, 3):
         r = pede(tipo="compra", pagina=pagina)
@@ -257,7 +258,7 @@ def test_o_tipo_escolhido_anda_por_paginas_sem_repetir_nem_perder_item(con):
 def test_a_tela_da_busca_escolhe_o_tipo_e_numera_as_paginas(con, fonte):
     _trinta_canetas(con)
     central = _sessao(fonte, "central@teste.invalid", CHAVE_CENTRAL)
-    abre = lambda consulta: tela.tratar(_pedido("/busca", central, consulta), fonte, SEGREDO, BASE)["body"]
+    abre = lambda consulta: tela.tratar(_pedido("/busca", central, consulta), fonte, SEGREDO, BASE)["body"]  # noqa: E731
     tudo = abre("q=canetas")
     assert "Refine a busca" not in tudo and tudo.count('class="br-card resultado"') == 10
     assert '<option value="" selected>Tudo (30)</option>' in tudo and '<option value="compra">Compras publicadas (30)</option>' in tudo

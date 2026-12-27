@@ -7,27 +7,10 @@ import re
 
 import pytest
 
-from contato import (
-    documentos_do_processo,
-    etapas_da_compra,
-    nuvem,
-    pesquisa_de_precos,
-    redator_de_exemplo,
-    tela_da_compra,
-)
+from contato import documentos_do_processo, etapas_da_compra, nuvem, pesquisa_de_precos, redator_de_exemplo, tela_da_compra
 from contato import tela_do_documento as doc
 from contato import tela_do_piloto as tela
-from tests.test_compra_em_andamento import (  # noqa: F401
-    abrir,
-    andar,
-    ate,
-    banco,
-    escolher,
-    escrever,
-    nomear,
-    piloto,
-    quem,
-)
+from tests.test_compra_em_andamento import abrir, andar, ate, banco, escolher, escrever, nomear, piloto, quem  # noqa: F401
 from tests.test_pedido_pelo_catalogo import BASE, SEGREDO
 
 
@@ -71,7 +54,7 @@ def test_a_pagina_mostra_as_9_etapas_com_quem_esta_a_vez_e_o_proximo_passo(site,
 
 def test_o_responsavel_o_prazo_e_o_sei_entram_pela_pagina(site, quem):  # noqa: F811
     compra = abrir(quem["saude"])
-    envia = lambda **campos: site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", **campos})
+    envia = lambda **campos: site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", **campos})  # noqa: E731
     r = envia(etapa="edital", responsavel="Otto", prazo="30/12/2026")
     assert r["statusCode"] == 303 and r["headers"]["location"] == f"{BASE}/compra?processo={compra}&feito=anotou#etapa-edital"
     assert envia(etapa="pedido", processo_no_sei="2026.0001-2")["headers"]["location"].endswith("#sei")
@@ -103,12 +86,12 @@ def test_o_documento_e_escrito_corrigido_enviado_e_devolvido_pela_pagina(site, q
     compra = abrir(quem["saude"])
     escolher(quem["saude"], compra)
     comum, onde = {"processo": str(compra), "tipo": "estudo_tecnico", "de": "compra"}, f"processo={compra}&tipo=estudo_tecnico"
-    envia = lambda pessoa, **campos: site.abre(pessoa, "/documento", campos={**comum, **campos})
+    envia = lambda pessoa, **campos: site.abre(pessoa, "/documento", campos={**comum, **campos})  # noqa: E731
     assert envia("saude", acao="escrever")["headers"]["location"] == f"{BASE}/documento?{onde}&de=compra"
     pagina = site.pagina("saude", "/documento", onde)
     assert "Escrito em" in pagina and "Falta 1 dado que só a prefeitura sabe" in pagina and pagina.count(">Corrigir</a>") == 5 and "Exigências aplicadas (5)" in pagina
     assert '<mark class="falta-dado">Falta a dotação orçamentária</mark>' in pagina and "Voltar para a compra" in pagina
-    sobre = re.search(r'id="corrigir-4".*?name="sobre" value="(\d+)"', pagina, re.DOTALL)[1]
+    sobre = re.search(r'id="corrigir-4".*?name="sobre" value="(\d+)"', pagina, re.S)[1]
     r = envia("saude", acao="corrigir", ordem="4", sobre=sobre, texto_da_parte="A dotação é a\u00a010.302.\u200b\r\n\r\n\r\n- Fonte 1500 \r\n- Ficha 88")
     assert r["statusCode"] == 303 and r["headers"]["location"].endswith("&feito=corrigiu#parte-4")
     corrigida = site.pagina("saude", "/documento", onde)                                                # os parágrafos e a lista continuam, e a marca invisível some
@@ -135,12 +118,12 @@ def test_a_pergunta_da_pagina_traz_so_o_que_mudou_e_chama_de_novo_a_escrita_que_
     monkeypatch.setattr(nuvem, "disparar", lambda funcao, evento, **_: chamadas.append((funcao, evento)))
     compra = abrir(quem["saude"])
     escolher(quem["saude"], compra)
-    envia = lambda: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})
+    envia = lambda: site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})  # noqa: E731
     envia(), envia()                                                       # o segundo clique não chama outra vez
     assert len(chamadas) == 1 and chamadas[0][0] == "funcao-do-redator" and set(chamadas[0][1]) == {"op", "usuario_id", "processo_id", "documento_id", "tipo"}
     onde = f"processo={compra}&tipo=estudo_tecnico"
     assert "O sistema está escrevendo." in site.pagina("saude", "/documento", onde)
-    pergunta = lambda depois_de=0: json.loads(site.abre("saude", "/documento", f"{onde}&pedaco=1&depois_de={depois_de}")["body"])
+    pergunta = lambda depois_de=0: json.loads(site.abre("saude", "/documento", f"{onde}&pedaco=1&depois_de={depois_de}")["body"])  # noqa: E731
     assert pergunta() | {"segundos": 0} == {"terminou": False, "segundos": 0, "prontas": 0, "todas": 0, "ultima": 0, "partes": []}
     monkeypatch.setattr(documentos_do_processo, "PARADO_DEPOIS_DE_S", 0)
     pergunta()

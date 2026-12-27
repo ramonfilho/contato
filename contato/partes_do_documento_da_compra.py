@@ -26,24 +26,9 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass, replace
 
-from contato.assuntos_do_documento import (
-    ANEXO,
-    ATA_DE_REGISTRO_DE_PRECOS,
-    COM_ASSUNTOS,
-    EDITAL,
-    ESTUDO_TECNICO,
-    MINUTA_DE_CONTRATO,
-    NAO_IDENTIFICADA,
-    TERMO_DE_REFERENCIA,
-    TIPO_DO_ASSUNTO,
-    TIPOS_DO_CORTE,
-    assuntos_de,
-    custos,
-    dobra,
-    fala_de_si_como_edital,
-    objeto_no_arquivo,
-    quantos_proprios,
-)
+from contato.assuntos_do_documento import (ANEXO, ATA_DE_REGISTRO_DE_PRECOS, COM_ASSUNTOS, EDITAL, ESTUDO_TECNICO, MINUTA_DE_CONTRATO, NAO_IDENTIFICADA,
+                                           TERMO_DE_REFERENCIA, TIPO_DO_ASSUNTO, TIPOS_DO_CORTE, assuntos_de, custos, dobra, fala_de_si_como_edital,
+                                           objeto_no_arquivo, quantos_proprios)
 from contato.bordas_do_documento import LETRAS_DA_FOLHA_DE_ROSTO, Borda, Leitura, bordas_de
 
 CONTRATO = "contrato"   # o contrato assinado de um órgão (a busca fora de Contagem, 19/12/2026). A separação nunca produz este tipo.

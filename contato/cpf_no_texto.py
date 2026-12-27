@@ -79,9 +79,11 @@ _NAO_E_CPF = re.compile(r"\d{2}\.?\d{3}\.?\d{3}\s?/|\d{14}|\d{2}/\d{2}/\d{2}|\d{
                         r"|\d{1,4}/(?:19|20)\d{2}(?![\d./\-]|\s?\d)")   # CNPJ, data, número de lei e número com o ano
 _SEPARADOR_MAL_LIDO = re.compile(r"[\W_]{0,4}(?:[^\W\d_](?![^\W\d_]))?[\W_]{0,3}(?=\d)")
 _ASSINATURA = re.compile(r"([^\W\d_]{1,40}):([^\S\n]{0,3})(\d{10,12})(?!\d)")   # o certificado digital escreve sem espaço depois dos dois-pontos
-_NAO_E_NOME = frozenset(["tel", "telefone", "telefones", "fone", "fax", "cel", "celular", "whatsapp", "zap", "contato", "processo", "protocolo", "sei", "contrato", "edital", "nota", "empenho", "pedido", "codigo", "código", "numero", "número", "conta", "agencia", "agência", "matricula", "matrícula", "id", "nire", "cep", "cnpj", "inscricao", "inscrição", "referencia", "referência", "fabril", "fabricante"])
-_NUNCA_E_CPF = frozenset(["nire", "referencia", "referência", "fabril", "fabricante"])   # o NIRE tem 11 algarismos, e a referência do fabricante pode ter
-_DE_TELEFONE = frozenset(["tel", "telefone", "telefones", "fone", "fax", "cel", "celular", "whatsapp", "zap", "contato"])
+_NAO_E_NOME = frozenset("tel telefone telefones fone fax cel celular whatsapp zap contato processo protocolo sei contrato edital nota empenho pedido "
+                        "codigo código numero número conta agencia agência matricula matrícula id nire cep cnpj inscricao inscrição "
+                        "referencia referência fabril fabricante".split())
+_NUNCA_E_CPF = frozenset("nire referencia referência fabril fabricante".split())   # o NIRE tem 11 algarismos, e a referência do fabricante pode ter
+_DE_TELEFONE = frozenset("tel telefone telefones fone fax cel celular whatsapp zap contato".split())
 _TELEFONE = re.compile(r"[1-9][1-9]9\d{8}")   # o celular com DDD: o único telefone de 11 algarismos
 _PROCESSO = re.compile(r"(?:199\d|20[0-3]\d)\d{7}|\d{7}(?:199\d|20[0-3]\d)|000\d{8}")   # com o ano no começo ou no fim, ou com zeros à esquerda
 _FORMA_MAL_LIDA = re.compile(r"(?<![\d.,])(?:\d{3}[.,]\s?\d{3}[.,]\s?\d{2,3}|\d{2}[.,]\d{3}[.,]\d{3}|\d{3}[.,]\d{2}[.,]\d{3})"

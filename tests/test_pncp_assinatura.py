@@ -394,7 +394,7 @@ def test_queda_de_conexao_tenta_de_novo_com_espera_crescente():
 
 
 def test_http_503_tenta_de_novo_e_404_nao():
-    erro = lambda codigo: urllib.error.HTTPError("u", codigo, "x", {}, io.BytesIO(b""))
+    erro = lambda codigo: urllib.error.HTTPError("u", codigo, "x", {}, io.BytesIO(b""))  # noqa: E731
     rede, esperas = _rede(Abridor({"a": [erro(503), b"[]"], "b": [erro(404)]}))
     assert rede.json("a").tentativas == 2
     with pytest.raises(urllib.error.HTTPError):
@@ -659,7 +659,7 @@ def _zip(arquivos):
 
 
 def test_texto_de_pdf_docx_e_zip():
-    pdf = lambda corpo: f"pdf de {len(corpo)} bytes"
+    pdf = lambda corpo: f"pdf de {len(corpo)} bytes"  # noqa: E731
     assert p.texto_do_arquivo(b"%PDF-1.7 abc", pdf=pdf) == "pdf de 12 bytes"
     docx = _zip({"word/document.xml": "<w:p><w:r><w:t>Abaeté, 1 de outubro de 2026</w:t></w:r></w:p><w:p>Ana &amp; Bia</w:p>"})
     assert p.texto_do_arquivo(docx) == "Abaeté, 1 de outubro de 2026\nAna & Bia\n"
@@ -939,7 +939,7 @@ def test_levantar_de_ponta_a_ponta_com_modelo_simulado(abrir_banco):
 
 def test_max_orgaos_conta_so_as_prefeituras_novas(abrir_banco):
     con = abrir_banco("venda")
-    modelo = lambda janela, instancia, variavel, *, uso: [p.Assinatura("Bia Souza Lima", "Pregoeira", "servidor")]
+    modelo = lambda janela, instancia, variavel, *, uso: [p.Assinatura("Bia Souza Lima", "Pregoeira", "servidor")]  # noqa: E731
     argumentos = dict(inicio=date(2026, 10, 18), fim=date(2026, 10, 20), modalidades=(6,), max_orgaos=1,
                       ler_texto=TEXTOS.get, modelo=modelo)
     primeira = p.levantar(con, "venda", VARIAVEL, rede=_rede(_api_de_editais())[0], **argumentos)

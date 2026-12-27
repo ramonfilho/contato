@@ -93,7 +93,7 @@ def test_entre_o_codigo_novo_e_a_migracao_o_item_aparece_e_o_pedido_diz_que_o_si
     acesso.criar_usuario(conexao, prefeitura="contagem", email="saude@teste.invalid", nome="Saude", papel="secretaria", secretaria="saude", senha_clara=CHAVES["saude"])
     semear_catalogo(conexao)
     quem = acesso.autenticar(conexao, "saude@teste.invalid", CHAVES["saude"]).id
-    executar = lambda op, **a: compras_banco.executar(conexao, op, a)
+    executar = lambda op, **a: compras_banco.executar(conexao, op, a)  # noqa: E731
     assert executar("pedido.encaixar", textos=["caneta azul"])["encaixes"][0]["item"]["codigo"] == 1003
     item = {"tipo": "material", "codigo": 1003, "quantidade": 1, "texto": "caneta", "unidade": "caixa"}
     r = executar("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[item], pagina="a1")

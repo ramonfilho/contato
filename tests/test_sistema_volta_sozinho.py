@@ -11,7 +11,7 @@ from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from tests.test_tela_do_piloto import BASE, SEGREDO, pedido
 
-PEDE = re.compile(r"tent(e|ar|em) (de novo|novamente|outra vez|mais tarde)|abra a página de novo|envie outra vez|recarregue|atualize a página|em alguns (minutos|instantes)", re.IGNORECASE)
+PEDE = re.compile(r"tent(e|ar|em) (de novo|novamente|outra vez|mais tarde)|abra a página de novo|envie outra vez|recarregue|atualize a página|em alguns (minutos|instantes)", re.I)
 
 
 @pytest.fixture
@@ -85,6 +85,6 @@ def test_nenhuma_tela_pede_para_tentar_de_novo():
     pasta = Path(tela.__file__).parent
     achados = []
     for arquivo in [*sorted(pasta.glob("tela_*.py")), pasta / "tela_estatica" / "tela.js"]:
-        texto = re.sub(r'""".*?"""', "", arquivo.read_text(encoding="utf-8"), flags=re.DOTALL)
+        texto = re.sub(r'""".*?"""', "", arquivo.read_text(encoding="utf-8"), flags=re.S)
         achados += [(arquivo.name, linha.strip()[:120]) for linha in texto.splitlines() if PEDE.search(re.sub(r"(#|//) .*$", "", linha))]
     assert achados == []

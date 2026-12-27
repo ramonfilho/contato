@@ -48,7 +48,7 @@ def test_nome_que_nao_existe_para_com_a_lista_dos_que_existem():
 def test_o_github_so_roda_a_prova_quando_a_mensagem_pede_e_nas_tres_larguras_dos_dois_motores():
     fluxo = (RAIZ / ".github/workflows/telas.yml").read_text(encoding="utf-8")
     assert "contains(github.event.head_commit.message, '[telas')" in fluxo and "motor: [webkit, chromium]" in fluxo and "largura: [390, 1280, 1800]" in fluxo
-    comandos = re.findall(r"^\s+(?:- )?run: (.+)$", fluxo, re.MULTILINE)
+    comandos = re.findall(r"^\s+(?:- )?run: (.+)$", fluxo, re.M)
     assert not any("github.event" in c for c in comandos)                                        # a mensagem é texto livre, e só entra pela variável
 
 

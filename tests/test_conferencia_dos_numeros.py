@@ -19,24 +19,8 @@ from contato import numeros_em_duvida as no_banco
 from contato.lambdas import EventoInvalido
 from contato.numeros_em_duvida import numeros_da_pagina, numeros_em_duvida
 from tests.test_documentos_da_compra import CNPJ, PortalDeDocumentos, chave, sem_espera
-from tests.test_documentos_diarios_na_nuvem import (  # noqa: F401
-    BOM,
-    TEM_PROGRAMAS,
-    Programas,
-    Relogio,
-    _real,
-    _zip,
-    con,
-    documento,
-    endereco,
-    linha_da_fila,
-    linha_do_texto,
-    nada,
-    passa_o_tempo,
-    pedir,
-    portal_de_pdfs,
-    recusados,
-)
+from tests.test_documentos_diarios_na_nuvem import (BOM, TEM_PROGRAMAS, Programas, Relogio, _real, _zip, con, documento, endereco,  # noqa: F401
+                                                    linha_da_fila, linha_do_texto, nada, passa_o_tempo, pedir, portal_de_pdfs, recusados)
 
 
 def pares(primeira: str, segunda: str) -> list[tuple]:
@@ -381,7 +365,7 @@ def _numero(texto: str, primeira: str, segunda: str | None) -> dict:
 
 def test_a_conferencia_fica_com_o_texto_dela(con):  # noqa: F811
     documento(con, 1, 1, situacao="escaneado")
-    gravar = lambda texto, **k: documentos_da_compra.gravar_texto(con, chave_compra=chave(1), sequencial_documento=1, texto=texto, **k)
+    gravar = lambda texto, **k: documentos_da_compra.gravar_texto(con, chave_compra=chave(1), sequencial_documento=1, texto=texto, **k)  # noqa: E731
     conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"))
     assert gravar(UM)["gravado"] and numeros_em_duvida(con, [(chave(1), 1)]) == {}
     gravar(UM, conferencia_dos_numeros=conferencia)                      # o mesmo texto de novo, agora conferido
@@ -418,7 +402,7 @@ def test_a_busca_diz_os_numeros_da_pagina_do_trecho_e_quais_estao_nele():
     so_da_segunda = {"pagina": 1, "primeira": None, "segunda": "132/2026", "inicio": None, "fim": None, "trecho": "x"}
     conferencia = _conferencia(UM, _numero(UM, "24905207", "44905207"), so_da_segunda)
     i = UM.index("24905207")
-    ler = lambda *a: busca_do_piloto._numeros_em_duvida(conferencia, UM, *a)
+    ler = lambda *a: busca_do_piloto._numeros_em_duvida(conferencia, UM, *a)  # noqa: E731
     volta = " ".join(UM[max(0, i - no_banco.TRECHO):i + 8 + no_banco.TRECHO].split())
     esperado = [{"pagina": 1, "primeira": "24905207", "segunda": "44905207", "trecho": volta, "no_trecho": True},
                 {"pagina": 1, "primeira": None, "segunda": "132/2026", "trecho": "x", "no_trecho": False}]

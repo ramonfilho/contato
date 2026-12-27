@@ -8,20 +8,8 @@ A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). 
 """
 from __future__ import annotations
 
-from contato.tela_visual import (
-    CONFERE_EMAIL,
-    CORRIJA_A_SENHA,
-    EMAIL_REPETIDO,
-    FALTA_A_SECRETARIA,
-    USUARIOS,
-    _campo_select,
-    _e,
-    aviso_certo,
-    faixa_de_erro,
-    icone,
-    numero_br,
-    pagina_com_casca,
-)
+from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
+                                 numero_br, pagina_com_casca)
 
 COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
 PERFIS = {"central": "Central de compras", "secretaria": "Secretaria", COM_O_PODER: "Secretaria, e cria os acessos dela"}
@@ -101,7 +89,7 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
     v, central = valores or {}, cascata["usuario"]["papel"] == "central"
     dela = cascata["secretarias"][0]["nome"] if cascata["secretarias"] else ""
     aviso = faixa_de_erro(erro, bool(campo_errado)) if erro else _o_que_foi_feito(feito, quem, usuarios, base, token)
-    no_campo = lambda nome: f' data-ui-erro="{_e(erro)}"' if erro and campo_errado == nome else ""
+    no_campo = lambda nome: f' data-ui-erro="{_e(erro)}"' if erro and campo_errado == nome else ""  # noqa: E731
     if central:
         onde = (_campo_select("u-papel", "papel", "Perfil", list(PERFIS.items()), v.get("papel", "secretaria"), atributos=no_campo("papel"))
                 + _campo_select("u-secretaria", "secretaria", "Secretaria (só para os perfis de secretaria)", [("", "Escolha a secretaria")]

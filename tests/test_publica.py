@@ -10,7 +10,7 @@ import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "scripts"))
-import publica
+import publica  # noqa: E402
 
 COMMIT = "9270a1c" + "0" * 33
 

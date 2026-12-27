@@ -11,10 +11,10 @@ import re
 from pathlib import Path
 
 LE = re.compile(r"\b(?:FROM|JOIN)\s+(?:pg_catalog\.)?(?:pg_(?:indexes|index|views|tables|policies|policy|sequences|proc|trigger|constraint|class|attribute|type)"
-                r"|information_schema\.\w+)\b", re.IGNORECASE)
+                r"|information_schema\.\w+)\b", re.I)
 DIZ = re.compile(r"current_schema\(\)|::regclass|to_regclass\(")
 # filtrar pelo texto da definição faz o banco montar a definição de todos os esquemas, mesmo com o esquema escrito
-FILTRA = re.compile(r"\b(?:indexdef|definition|pg_get_\w+\([^)]*\))\s*(?:NOT\s+)?(?:I?LIKE|~|=|IN\b)", re.IGNORECASE)
+FILTRA = re.compile(r"\b(?:indexdef|definition|pg_get_\w+\([^)]*\))\s*(?:NOT\s+)?(?:I?LIKE|~|=|IN\b)", re.I)
 
 
 def esquecidas(codigo):

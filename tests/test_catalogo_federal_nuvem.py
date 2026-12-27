@@ -19,7 +19,7 @@ from contato.lambdas import compras_banco, compras_catalogo
 from tests.test_catalogo_federal_fonte import CABECALHO_MAT, CABECALHO_SER, Resposta
 
 PASTA_PILOTO = db.PASTA_MIGRACOES.parent / "migracoes_compras"
-SABADO = dt.datetime(2026, 12, 19, 12, 0, tzinfo=dt.UTC)
+SABADO = dt.datetime(2026, 12, 19, 12, 0, tzinfo=dt.timezone.utc)
 
 
 def corpo_de_material(n: int) -> str:
@@ -168,7 +168,7 @@ def test_arquivo_ruim_na_fonte_falha_com_o_motivo_e_nada_fecha(con, pedir):
 
 def test_aviso_quando_a_fonte_esta_mais_velha_que_a_ultima_troca(con, pedir):
     fontes = Fontes(corpo_de_material(3), corpo_de_servico(3))
-    domingo_de_outra_semana = dt.datetime(2026, 12, 30, 12, 0, tzinfo=dt.UTC)   # a última troca foi 26/12, e a fonte é de 19/12
+    domingo_de_outra_semana = dt.datetime(2026, 12, 30, 12, 0, tzinfo=dt.timezone.utc)   # a última troca foi 26/12, e a fonte é de 19/12
     r = nuvem_catalogo.rotina(pedir=pedir, abrir_url=fontes, agora=domingo_de_outra_semana, restante_s=lambda: 800)
     assert "anterior à última troca" in r["material"]["aviso"]
 

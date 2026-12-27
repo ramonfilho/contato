@@ -180,7 +180,7 @@ def _tipo_do_erro(erro: BaseException | None) -> str:
 
 
 class _SemRedirecionar(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
+    def redirect_request(self, *args, **kwargs):  # noqa: D102
         return None
 
 
@@ -610,7 +610,40 @@ def limpa(linha: str) -> str:
 
 # Palavra que nunca faz parte do nome de uma pessoa: o vocabulário da prefeitura, do endereço, do menu do site e da
 # interface (cookies, login), em minúscula e sem acento. Uma linha com uma delas não é nome.
-PALAVRAS_QUE_NAO_SAO_NOME = frozenset(["secretaria", "secretarias", "secretario", "secretaria", "municipal", "municipais", "prefeitura", "prefeito", "prefeita", "vice", "departamento", "departamentos", "setor", "setores", "gabinete", "coordenadoria", "coordenacao", "diretoria", "divisao", "assessoria", "ouvidoria", "controladoria", "procuradoria", "juridico", "juridica", "administracao", "administrativa", "administrativo", "financas", "fazenda", "planejamento", "obras", "servicos", "servico", "urbanos", "urbano", "saude", "educacao", "cultura", "turismo", "esporte", "esportes", "lazer", "agricultura", "pecuaria", "meio", "ambiente", "transporte", "transportes", "transito", "habitacao", "assistencia", "social", "desenvolvimento", "economico", "rural", "industria", "comercio", "trabalho", "governo", "comunicacao", "tecnologia", "seguranca", "publica", "publico", "defesa", "civil", "protecao", "licitacao", "licitacoes", "compras", "contratos", "convenios", "tributos", "tributaria", "tesouraria", "contabilidade", "patrimonio", "almoxarifado", "recursos", "humanos", "rh", "pessoal", "fundo", "conselho", "tutelar", "camara", "vereadores", "vereador", "legislativo", "estrutura", "organizacional", "telefone", "telefones", "fone", "fax", "email", "mail", "endereco", "horario", "horarios", "funcionamento", "atendimento", "contato", "contatos", "fale", "conosco", "ver", "mais", "clique", "aqui", "saiba", "leia", "acesse", "portal", "transparencia", "sic", "esic", "lgpd", "noticias", "agenda", "galeria", "fotos", "videos", "links", "uteis", "cidade", "municipio", "municipios", "estado", "minas", "gerais", "brasil", "centro", "bairro", "rua", "avenida", "av", "praca", "rodovia", "travessa", "alameda", "estrada", "lote", "cep", "numero", "predio", "sala", "andar", "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "domingo", "feriado", "atribuicoes", "atribuicao", "responsavel", "titular", "gestor", "gestora", "diretor", "diretora", "chefe", "coordenador", "coordenadora", "interino", "interina", "nao", "informado", "disponivel", "vago", "vaga", "cargo", "nome", "login", "cadastro", "senha", "entrar", "buscar", "busca", "pesquisar", "cookies", "acessibilidade", "contraste", "mapa", "pessoa", "fisica", "juridica", "posto", "unidade", "central", "hospital", "escola", "creche", "cras", "creas", "ubs", "inicio", "principal", "home", "pagina", "voltar", "menu", "rodape", "site", "webmail", "intranet", "servidor", "servidores", "holerite", "editais", "edital", "concursos", "concurso", "diario", "oficial", "leis", "lei", "decretos", "decreto", "portarias", "portaria", "publicacoes", "publicacao", "arquivos", "arquivo", "documentos", "documento", "download", "baixar", "imprimir", "compartilhar", "facebook", "instagram", "youtube", "twitter", "whatsapp", "telegram", "linkedin", "siga", "redes", "sociais", "copyright", "direitos", "reservados", "desenvolvido", "politica", "privacidade", "termos", "uso", "ltda", "eireli", "epp", "mei", "cnpj", "cpf", "sobre", "historia", "hino", "bandeira", "brasao", "simbolos", "dados", "geral", "organograma", "estrutura", "competencias", "competencia", "equipe", "quadro", "funcionarios", "vigilancia", "sanitaria", "epidemiologica", "ambiental", "fiscalizacao", "arrecadacao", "protocolo", "ouvidor", "prefeito", "vice", "presidente", "presidencia", "dirigente", "gerencia", "gerencias", "superintendencia", "superintendencias", "nucleo", "nucleos", "secao", "comissao", "supervisao", "subsecretaria", "analise", "tecnica", "tecnico", "legal", "padronizacao", "material", "cadastros", "cadastro", "fornecedores", "gestao", "pessoas", "projetos", "programa", "programas", "planos", "plano", "apoio", "controle", "interno", "relacoes", "institucionais", "instituto", "servidores", "conveniados", "convenio", "auditoria", "infraestrutura", "engenharia", "manutencao", "frota", "almoxarifados", "requisicoes", "atendimentos", "bolsa", "familia", "cadunico", "unico", "beneficios", "beneficio", "clinica", "clinico", "hospitalar", "estatistica", "depto", "dpto", "assessor", "assessora", "contabil", "contabeis", "financeiro", "financeira", "distrito", "distritos", "povoado", "povoados", "comunidade", "comunidades", "vila", "loteamento", "regiao", "zona", "dispensas", "dispensa", "inexigibilidades", "inexigibilidade", "calendario", "eventos", "evento", "consulta", "consultas", "solicitacao", "solicitacoes", "solicitar", "emissao", "agendamento", "certidao", "certidoes", "alvara", "alvaras", "boleto", "iptu", "issqn", "parcelamento", "divida", "dividas", "ativa", "extrato", "prestacao", "contas", "balanco", "relatorio", "relatorios", "licenca", "licencas", "fiscal", "fiscais"])
+PALAVRAS_QUE_NAO_SAO_NOME = frozenset("""
+    secretaria secretarias secretario secretaria municipal municipais prefeitura prefeito prefeita vice departamento
+    departamentos setor setores gabinete coordenadoria coordenacao diretoria divisao assessoria ouvidoria controladoria
+    procuradoria juridico juridica administracao administrativa administrativo financas fazenda planejamento obras
+    servicos servico urbanos urbano saude educacao cultura turismo esporte esportes lazer agricultura pecuaria meio
+    ambiente transporte transportes transito habitacao assistencia social desenvolvimento economico rural industria
+    comercio trabalho governo comunicacao tecnologia seguranca publica publico defesa civil protecao licitacao
+    licitacoes compras contratos convenios tributos tributaria tesouraria contabilidade patrimonio almoxarifado recursos
+    humanos rh pessoal fundo conselho tutelar camara vereadores vereador legislativo estrutura organizacional telefone
+    telefones fone fax email mail endereco horario horarios funcionamento atendimento contato contatos fale conosco
+    ver mais clique aqui saiba leia acesse portal transparencia sic esic lgpd noticias agenda galeria fotos videos links
+    uteis cidade municipio municipios estado minas gerais brasil centro bairro rua avenida av praca rodovia travessa
+    alameda estrada lote cep numero predio sala andar segunda terca quarta quinta sexta sabado domingo feriado
+    atribuicoes atribuicao responsavel titular gestor gestora diretor diretora chefe coordenador coordenadora
+    interino interina nao informado disponivel vago vaga cargo nome login cadastro senha entrar buscar busca pesquisar
+    cookies acessibilidade contraste mapa pessoa fisica juridica posto unidade central hospital escola creche cras
+    creas ubs inicio principal home pagina voltar menu rodape site webmail intranet servidor servidores holerite
+    editais edital concursos concurso diario oficial leis lei decretos decreto portarias portaria publicacoes
+    publicacao arquivos arquivo documentos documento download baixar imprimir compartilhar facebook instagram youtube
+    twitter whatsapp telegram linkedin siga redes sociais copyright direitos reservados desenvolvido politica
+    privacidade termos uso ltda eireli epp mei cnpj cpf sobre historia hino bandeira brasao simbolos dados geral
+    organograma estrutura competencias competencia equipe quadro funcionarios vigilancia sanitaria epidemiologica
+    ambiental fiscalizacao arrecadacao protocolo ouvidor prefeito vice presidente presidencia dirigente gerencia
+    gerencias superintendencia superintendencias nucleo nucleos secao comissao supervisao subsecretaria analise tecnica
+    tecnico legal padronizacao material cadastros cadastro fornecedores gestao pessoas projetos programa programas
+    planos plano apoio controle interno relacoes institucionais instituto servidores conveniados convenio auditoria
+    infraestrutura engenharia manutencao frota almoxarifados requisicoes atendimentos bolsa familia cadunico unico
+    beneficios beneficio clinica clinico hospitalar estatistica depto dpto
+    assessor assessora contabil contabeis financeiro financeira distrito distritos povoado povoados comunidade
+    comunidades vila loteamento regiao zona dispensas dispensa inexigibilidades inexigibilidade calendario eventos
+    evento consulta consultas solicitacao solicitacoes solicitar emissao agendamento certidao certidoes alvara
+    alvaras boleto iptu issqn parcelamento divida dividas ativa extrato prestacao contas balanco relatorio relatorios
+    licenca licencas fiscal fiscais
+""".split())
 TITULO_DE_PESSOA = re.compile(
     r"^(?:dr[ªa]?|dra|prof[ªa]?|profa|eng[ºo°]?|adv[ºo°ª]?|sr[ªa]?|sra|cel|ten|maj|sgt|vereador[a]?|enf[ªa]?|ir)\.?\s+",
     re.IGNORECASE)
@@ -811,7 +844,9 @@ def _titulos(linhas: list[str]) -> list[int]:
         if eh_titulo_de_pasta(t):
             saida.append(i)
         elif 2 <= len(t) <= 80 and not re.search(r"[0-9@:|]", t) and _base(t) not in NAO_E_TITULO:
-            if re.match(r"(?i)^atribui[cç]", proxima) and not re.match(r"(?i)^atribui", t) or _base(proxima).startswith("endereco") and not ROTULO_DE_TITULAR.match(t):
+            if re.match(r"(?i)^atribui[cç]", proxima) and not re.match(r"(?i)^atribui", t):
+                saida.append(i)
+            elif _base(proxima).startswith("endereco") and not ROTULO_DE_TITULAR.match(t):
                 saida.append(i)
     return saida
 
@@ -1168,7 +1203,17 @@ FORMA_DE_SETOR = (
     "esic", "cras", "creas", "conselho", "rh", "pessoal", "tesouraria", "contabilidade", "arrecadacao", "imprensa",
     "comunicacao", "defesacivil", "vigilancia",
 )
-PRIMEIROS_NOMES = frozenset(["adriana", "adriano", "alessandra", "alexandre", "aline", "amanda", "ana", "andre", "andrea", "andreia", "angela", "antonio", "beatriz", "bruna", "bruno", "camila", "carla", "carlos", "carolina", "claudia", "claudio", "cristiane", "cristina", "daniel", "daniela", "danilo", "debora", "denise", "diego", "douglas", "edson", "eduardo", "elaine", "eliane", "elisa", "emerson", "erica", "fabiana", "fabio", "felipe", "fernanda", "fernando", "flavia", "flavio", "francisco", "gabriel", "gabriela", "geraldo", "gilberto", "giovana", "gisele", "guilherme", "gustavo", "helena", "henrique", "igor", "isabela", "jessica", "joana", "joao", "jorge", "jose", "josiane", "juliana", "juliano", "julio", "karina", "larissa", "leandro", "leticia", "lucas", "luciana", "luciano", "lucimara", "luis", "luiz", "marcela", "marcelo", "marcia", "marcio", "marco", "marcos", "maria", "mariana", "marina", "mario", "marta", "mateus", "matheus", "mauricio", "michele", "monica", "natalia", "nelson", "patricia", "pedro", "priscila", "rafael", "rafaela", "raquel", "regina", "renata", "renato", "ricardo", "roberta", "roberto", "rodrigo", "rogerio", "ronaldo", "rosana", "rosangela", "samuel", "sandra", "sergio", "silvia", "simone", "sonia", "tatiana", "thiago", "tiago", "valeria", "vanessa", "vinicius", "vitor", "wagner", "wanderson", "wellington", "william", "fulano", "fulana", "beltrano", "ciclano"])
+PRIMEIROS_NOMES = frozenset("""
+    adriana adriano alessandra alexandre aline amanda ana andre andrea andreia angela antonio beatriz bruna bruno
+    camila carla carlos carolina claudia claudio cristiane cristina daniel daniela danilo debora denise diego douglas
+    edson eduardo elaine eliane elisa emerson erica fabiana fabio felipe fernanda fernando flavia flavio francisco
+    gabriel gabriela geraldo gilberto giovana gisele guilherme gustavo helena henrique igor isabela jessica joana
+    joao jorge jose josiane juliana juliano julio karina larissa leandro leticia lucas luciana luciano lucimara luis
+    luiz marcela marcelo marcia marcio marco marcos maria mariana marina mario marta mateus matheus mauricio michele
+    monica natalia nelson patricia pedro priscila rafael rafaela raquel regina renata renato ricardo roberta roberto
+    rodrigo rogerio ronaldo rosana rosangela samuel sandra sergio silvia simone sonia tatiana thiago tiago valeria
+    vanessa vinicius vitor wagner wanderson wellington william fulano fulana beltrano ciclano
+""".split())
 NOME_NA_LINHA_PALAVRA = r"(?:[A-ZÀ-Ý][A-Za-zÀ-ÿ'\-]+|[A-ZÀ-Ý]\.)"
 EXTENSOES_DE_ARQUIVO = ("png", "jpg", "jpeg", "gif", "svg", "webp", "css", "js", "ico", "pdf")
 DOMINIOS_DE_FORNECEDOR = re.compile(

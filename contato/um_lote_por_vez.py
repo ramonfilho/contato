@@ -28,9 +28,9 @@ import argparse
 import fcntl
 import os
 import tempfile
-from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 LOTES_AO_MESMO_TEMPO = 1
 VARIAVEL_DA_TRAVA = "CONTATO_TRAVA_DA_CARGA_A_MAO"

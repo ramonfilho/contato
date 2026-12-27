@@ -111,16 +111,11 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from contato import (
-    comparacao_entre_fontes,
-    contagem_em_fatias,
-    contrato_entre_fontes,
-    db,
-    fonte_fechada,
-    marca,
-    termo_do_contrato,
-    um_lote_por_vez,
-)
+from contato import contagem_em_fatias
+from contato import contrato_entre_fontes, db, termo_do_contrato, um_lote_por_vez
+from contato import fonte_fechada
+from contato import marca
+from contato import comparacao_entre_fontes
 from contato.envio_de_fonte_fechada import S3PeloAws
 
 FONTE = "tce_mg"

@@ -65,7 +65,7 @@ def test_so_o_fechar_marca_o_item_ausente_e_so_com_o_arquivo_inteiro(con, tmp_pa
     menos = [i for i in itens if i[0] != 23329]
     aberta = lotes.abrir(con, "material", "catmat.csv", "2026-12-26", '"v2"', None)
     lotes.gravar_lote(con, aberta["carga_id"], 1, menos[:2])
-    marcas = lambda: con.execute("SELECT count(*) FROM item_do_catalogo_federal WHERE fora_do_arquivo_em IS NOT NULL").fetchone()[0]
+    marcas = lambda: con.execute("SELECT count(*) FROM item_do_catalogo_federal WHERE fora_do_arquivo_em IS NOT NULL").fetchone()[0]  # noqa: E731
     assert marcas() == 0     # lote gravado, carga ainda aberta: nada marcado
     with pytest.raises(lotes.EntradaInvalida, match="nao tem os lotes de 1 a 2"):
         lotes.fechar(con, aberta["carga_id"], 2, len(menos), "a" * 64)

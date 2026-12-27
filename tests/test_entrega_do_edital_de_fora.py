@@ -123,7 +123,7 @@ def test_as_iguais_vem_antes_das_parecidas_e_as_que_sobram_ficam_de_reserva():
     # na ordem em que o modelo as pôs, da mais votada para a menos
     assert cartoes(r) == [(5, "igual", True), (9, "igual", False), (2, "igual", False)]
     assert cartoes(r, "reserva") == [(7, "igual", False), (3, "igual", False), (6, "igual", False), (1, "parecida", False), (8, "parecida", False)]
-    com_vinte = lambda **mais: entrega.sugerir(OBJETO, procurar=lambda textos, comum, registro: [compra(n) for n in range(1, 11)] + [compra(n, a_mais="propria") for n in range(11, 21)], **mais)
+    com_vinte = lambda **mais: entrega.sugerir(OBJETO, procurar=lambda textos, comum, registro: [compra(n) for n in range(1, 11)] + [compra(n, a_mais="propria") for n in range(11, 21)], **mais)  # noqa: E731
     r = com_vinte(julgar=escolhe(*range(1, 19), parecidas=(19, 20)))
     assert [c[0] for c in cartoes(r) + cartoes(r, "reserva")] == list(range(1, 16))                    # com as 3 da tela são 15 a conferir
     r = pedir(compras=dez, julgar=escolhe(5, parecidas=(8, 1, 4, 2)))
@@ -143,7 +143,7 @@ def test_na_reserva_a_mais_citada_vem_antes_mesmo_sem_dizer_a_forma():
 def test_as_que_so_uma_resposta_citou_fecham_a_lista():
     """Elas são a mesma coisa menos vezes que as outras, e só valem quando faltam iguais e parecidas."""
     dez = [compra(n) for n in range(1, 11)]
-    decide = lambda **decisao: lambda objeto, numeradas: {**escolhe(5, parecidas=(8,))(objeto, numeradas), **decisao}
+    decide = lambda **decisao: lambda objeto, numeradas: {**escolhe(5, parecidas=(8,))(objeto, numeradas), **decisao}  # noqa: E731
     r = pedir(compras=dez, julgar=decide(duvidosas=[2, 9]))
     assert cartoes(r) == [(5, "igual", True), (8, "parecida", False), (2, "parecida", False)] and cartoes(r, "reserva") == [(9, "parecida", False)]
     # sem nenhuma que a maioria sustente, elas não bastam: a página diz que não achou
@@ -153,7 +153,7 @@ def test_as_que_so_uma_resposta_citou_fecham_a_lista():
 
 def test_uma_compra_de_cada_orgao_antes_da_segunda_do_mesmo():
     """O órgão que não publicou o documento de uma compra quase nunca publicou o da outra, e abrir a segunda dele gasta a vez de outro órgão."""
-    de = lambda n, orgao, **mais: compra(n, chave=f"{orgao:014d}-1-{n:06d}/2026", **mais)
+    de = lambda n, orgao, **mais: compra(n, chave=f"{orgao:014d}-1-{n:06d}/2026", **mais)  # noqa: E731
     lista = [de(1, 10), de(2, 10), de(3, 20), de(4, 10), de(5, 30), de(6, 20)]
     r = pedir(compras=lista, julgar=escolhe(1, 2, 3, 4, 5, parecidas=(6,)))
     assert [numero_de(c) for c in r["compras"]] == [1, 3, 5] and [numero_de(c) for c in r["reserva"]] == [2, 4, 6]      # e a igual continua antes da parecida
@@ -227,7 +227,7 @@ def test_com_os_nomes_prontos_o_modelo_nao_e_perguntado_de_novo():
 def test_no_edital_de_dispensa_e_de_credenciamento_a_busca_leva_tambem_a_palavra_da_forma():
     """25/12/2026: num pedido de credenciamento, a busca só pelo nome da coisa trazia pregões, e a regra das Decisões 143 e 144 os recusa."""
     textos = []
-    procurar = lambda recebidos, comum, registro: textos.append(recebidos) or [compra(1)]
+    procurar = lambda recebidos, comum, registro: textos.append(recebidos) or [compra(1)]  # noqa: E731
     for mais in ({"forma": "credenciamento"}, {"forma": "dispensa"}, {"forma": "pregao_eletronico"}, {}, {"forma": "credenciamento", "documento": "termo_de_referencia"}):
         entrega.sugerir(OBJETO, nomes=["limpeza", "faxina"], comum="sabão", procurar=procurar, julgar=escolhe(1), **mais)
     entrega.sugerir(OBJETO, nomes=[], forma="credenciamento", procurar=procurar, julgar=escolhe(1))
@@ -240,7 +240,7 @@ def test_alem_das_primeiras_o_modelo_le_as_que_a_forma_diz_que_tem_o_documento_e
     primeiras = [compra(n, forma=None) for n in range(1, 13)]
     a_mais = [compra(n, a_mais="propria", forma=forma) for n, forma in ((21, "dispensa"), (22, "pregao_eletronico"), (23, "concorrencia_eletronica"), (24, None))]
     comuns = [compra(n, a_mais="comum", forma=None) for n in range(31, 41)] + [compra(3, a_mais="comum")]
-    lidas = lambda **mais: [numero_de(c) for c in entrega.sugerir(OBJETO, prova=True, procurar=lambda *_: [*primeiras, *a_mais, *comuns], julgar=escolhe(1), **mais)["prova"]["primeiras"]]
+    lidas = lambda **mais: [numero_de(c) for c in entrega.sugerir(OBJETO, prova=True, procurar=lambda *_: [*primeiras, *a_mais, *comuns], julgar=escolhe(1), **mais)["prova"]["primeiras"]]  # noqa: E731
     assert lidas() == [22, 23, *range(1, 11), *range(31, 37)]                    # as de forma que costuma ter o documento na frente (Decisão 203)
     assert lidas(forma="dispensa") == [21, *range(1, 11), *range(31, 37)]        # quem pede dispensa recebe as dispensas, e a licitação sai pela regra da forma
     muitos = [compra(n, a_mais="propria") for n in range(50, 70)]
@@ -343,7 +343,7 @@ def test_no_edital_a_licitacao_vem_na_frente_e_a_dispensa_fica_na_dela():
     entregou o edital em 39 de 42 e a dispensa em 14 de 24. No termo de referência e no estudo técnico a diferença vai na mesma direção."""
     lista = [compra(1, forma="dispensa"), compra(2, forma=None), compra(3, forma="pregao_eletronico_registro_de_precos"),
              compra(4, forma="inexigibilidade"), compra(5, forma="concorrencia_eletronica")]
-    ordem = lambda **mais: [numero_de(c) for c in pedir(compras=lista, numero=1, prova=True, **mais)["prova"]["primeiras"]]
+    ordem = lambda **mais: [numero_de(c) for c in pedir(compras=lista, numero=1, prova=True, **mais)["prova"]["primeiras"]]  # noqa: E731
     assert ordem() == [3, 5, 2, 1, 4]                                   # sem a forma do pedido
     # a que só aparece pelo contrato não diz a forma, e o valor dela separa a que foi licitada
     lista.append(compra(6, forma=None, acima_da_dispensa=True))
@@ -386,7 +386,7 @@ def test_o_modelo_que_falha_nao_esconde_as_3_da_busca():
 
 def test_o_modelo_le_20_no_ar_e_10_com_a_chave_desligada(monkeypatch):
     trinta = [compra(n) for n in range(1, 31)]
-    lidas = lambda: len(pedir(compras=trinta, prova=True)["prova"]["primeiras"])
+    lidas = lambda: len(pedir(compras=trinta, prova=True)["prova"]["primeiras"])  # noqa: E731
     assert lidas() == 10
     for valor, quantas in (("", 10), ("0", 10), ("1", 20)):
         monkeypatch.setenv(entrega.VARIAVEL_LE_20, valor)
@@ -443,7 +443,7 @@ def test_a_busca_e_o_modelo_lentos_juntos_cabem_no_prazo_e_mostram_as_3_da_busca
 def test_no_ar_o_modelo_le_30(monkeypatch):
     """Decisão 219: o modelo lê 30, na ordem da busca, com Minas na frente (Decisão 17). A nota maior de fora de Minas não muda a ordem."""
     lista = [compra(n, semelhanca=0.4) for n in range(1, 21)] + [compra(n, uf="SP", semelhanca=0.3 + n / 100) for n in range(21, 41)]
-    lidas = lambda compras=lista: [numero_de(c) for c in entrega.as_que_o_modelo_le(compras)]
+    lidas = lambda compras=lista: [numero_de(c) for c in entrega.as_que_o_modelo_le(compras)]  # noqa: E731
     monkeypatch.setenv(entrega.VARIAVEL_LE_20, "1")
     assert lidas() == list(range(1, 21))
     monkeypatch.setenv(entrega.VARIAVEL_LE_30, "1")
@@ -459,8 +459,8 @@ def test_com_20_minas_continua_na_frente_e_o_tempo_cabe(monkeypatch):
     depois de acabarem as de Minas. A ordem das que têm edital (Decisão 203) vem depois, dentro das que entraram."""
     monkeypatch.setenv(entrega.VARIAVEL_LE_20, "1")
     regra = entrega.ler_regra()
-    de = lambda uf, inicio, quantas: [compra(n, uf=uf, municipio="Outra") for n in range(inicio, inicio + quantas)]
-    ufs = lambda achadas: [c["uf"] for c in entrega.as_primeiras(achadas, "edital", None, regra)[0]]
+    de = lambda uf, inicio, quantas: [compra(n, uf=uf, municipio="Outra") for n in range(inicio, inicio + quantas)]  # noqa: E731
+    ufs = lambda achadas: [c["uf"] for c in entrega.as_primeiras(achadas, "edital", None, regra)[0]]  # noqa: E731
     assert ufs(de("MG", 1, 20) + de("SP", 21, 20)) == ["MG"] * 20
     assert ufs(de("MG", 1, 12) + de("SP", 13, 20)) == ["MG"] * 12 + ["SP"] * 8
     tf = (Path(entrega.__file__).resolve().parents[1] / "carga_mapa/terraform/compras_edital_de_fora.tf").read_text(encoding="utf-8")
@@ -617,9 +617,9 @@ def test_o_arquivo_com_o_nome_do_documento_sai_completo_mesmo_sem_a_separacao(mo
 def test_o_documento_de_outra_compra_nao_chega_ao_redator(monkeypatch):
     """O órgão publica por engano, numa compra, o arquivo de outra. O objeto da compra vem da página, que já o tem."""
     da_outra = "Contratação de serviços de dedetização, desratização e descupinização dos cemitérios"
-    portal = lambda: Compra(monkeypatch, [arquivo(1)], {1: EDITAL_COM_TERMO})
+    portal = lambda: Compra(monkeypatch, [arquivo(1)], {1: EDITAL_COM_TERMO})  # noqa: E731
     for documento in ("termo_de_referencia", "edital"):
-        pede = lambda objeto: entrega.texto(CHAVE, documento, objeto, baixar=portal(), dormir=lambda s: None)  # noqa: B023
+        pede = lambda objeto: entrega.texto(CHAVE, documento, objeto, baixar=portal(), dormir=lambda s: None)  # noqa: B023, E731
         assert [pede(o)["situacao"] for o in (None, mentira.OBJETO, da_outra)] == ["entregue", "entregue", "sem_documento"]
         assert "de outra compra" in pede(da_outra)["documento"]["motivo"]
 
@@ -775,7 +775,7 @@ def test_o_modo_de_prova_grava_cada_pedido_e_refaz_so_o_que_a_busca_perdeu(tmp_p
 
 def test_no_edital_de_dispensa_a_compra_que_se_sabe_de_dispensa_vem_antes():
     lista = [compra(1, forma=None), compra(2, forma="dispensa"), compra(3, forma=None), compra(4, forma="dispensa")]
-    ordem = lambda documento, forma: [numero_de(c) for c in entrega.com_o_documento_na_frente(lista, documento, forma, {})]
+    ordem = lambda documento, forma: [numero_de(c) for c in entrega.com_o_documento_na_frente(lista, documento, forma, {})]  # noqa: E731
     assert ordem("edital", "dispensa") == [2, 4, 1, 3] and ordem("termo_de_referencia", "dispensa") == [1, 2, 3, 4]
 
 
@@ -810,7 +810,7 @@ def test_a_forma_do_edital_e_a_palavra_inteira_e_o_nome_do_processo(comeco, form
 
 def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
     formas = ("pregao_eletronico", "dispensa", "credenciamento", "inexigibilidade", None)
-    serve = lambda documento, forma, sabidas=(): [entrega.quem_serve(entrega.ler_regra(), documento, forma, sabidas)("a", f) for f in formas]
+    serve = lambda documento, forma, sabidas=(): [entrega.quem_serve(entrega.ler_regra(), documento, forma, sabidas)("a", f) for f in formas]  # noqa: E731
     assert serve("edital", "concorrencia_eletronica") == [True, False, False, True, True] and serve("edital", "dispensa") == [False, True, False, True, True]
     # a modalidade que o portal informou já passou na regra, na busca: o que o texto diz não muda isso
     assert serve("edital", "dispensa", ["b"]) == [False, True, False, True, True] and serve("edital", "dispensa", ["a"]) == [True] * 5
@@ -822,7 +822,7 @@ def test_a_regra_da_forma_e_a_do_arquivo_e_so_vale_no_edital():
 def test_a_escolha_sai_assim_que_nenhuma_antes_dela_pode_ter_o_documento():
     k = [compra(n)["chave"] for n in (1, 2, 3)]
     cartoes = [[k[0], "parecida"], [k[1], "igual"], [k[2], "igual"]]
-    escolha = lambda tem, falharam=(): entrega._a_escolha(cartoes, tem, falharam)
+    escolha = lambda tem, falharam=(): entrega._a_escolha(cartoes, tem, falharam)  # noqa: E731
     assert escolha({}) == escolha({k[0]: True}) == escolha({k[1]: False}) == {"decidida": False, "chave": None}      # a parecida espera as iguais
     assert escolha({k[1]: True}) == {"decidida": True, "chave": k[1]} and escolha({k[2]: True, k[1]: False})["chave"] == k[2]
     assert escolha({k[0]: True, k[1]: False}, {k[2]})["chave"] == k[0]      # a que não abriu há pouco conta como sem o documento

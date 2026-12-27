@@ -64,9 +64,10 @@ from pathlib import Path
 from typing import Any
 
 from contato import conferencia_dos_numeros as conferencia
-from contato import depois_do_texto_novo, recusas_no_banco
+from contato import depois_do_texto_novo
 from contato import documentos_da_compra_leitor as leitor
 from contato import qualidade_do_texto as qualidade
+from contato import recusas_no_banco
 from contato import referencia_ao_plano as regra
 from contato.fontes.pncp_assinatura import url_arquivo
 from contato.porta_do_cpf import para_o_log

@@ -379,7 +379,7 @@ def test_nao_completa_com_a_ementa_de_outro_processo():
 def test_corrida_usa_o_raw_ao_lado_e_sem_ele_roda_como_antes(tmp_path):
     cortada = [EMENTA_LIMPA[0]]
     (tmp_path / "28000.txt").write_text(_edicao(cortada, []), encoding="utf-8")
-    ementa = lambda: [l for l in dt.corrida(str(tmp_path), {28000: "01/12/2026"})["linhas"] if "1000010" in l["numero"]][0]["ementa"]
+    ementa = lambda: [l for l in dt.corrida(str(tmp_path), {28000: "01/12/2026"})["linhas"] if "1000010" in l["numero"]][0]["ementa"]  # noqa: E731
     assert ementa().endswith("restringe a competitividade")
     (tmp_path / "28000.raw").write_text(_edicao(EMENTA_LIMPA, []), encoding="utf-8")
     assert ementa().endswith(FIM)

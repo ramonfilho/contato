@@ -127,7 +127,8 @@ def test_o_segundo_programa_espera_enquanto_o_primeiro_esta_no_banco(trava):
 
 
 def test_a_vez_e_solta_quando_a_chamada_termina_em_erro(trava):
-    with pytest.raises(RuntimeError), um_lote_por_vez.a_vez():
-        raise RuntimeError("a chamada falhou")
+    with pytest.raises(RuntimeError):
+        with um_lote_por_vez.a_vez():
+            raise RuntimeError("a chamada falhou")
     with um_lote_por_vez.a_vez():
         pass

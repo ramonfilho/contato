@@ -10,7 +10,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from contato import comparacao_entre_fontes, db
+from contato import comparacao_entre_fontes, db, tce_mg
 
 ESCRITOR = r"""
 import sys

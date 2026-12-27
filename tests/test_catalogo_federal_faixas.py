@@ -8,15 +8,8 @@ import pytest
 
 from contato import catalogo_federal_fonte as fonte
 from contato import catalogo_federal_nuvem as nuvem_catalogo
-from tests.test_catalogo_federal_nuvem import (  # noqa: F401 - fixtures e ajuda
-    SABADO,
-    con,
-    contar,
-    corpo_de_material,
-    corpo_de_servico,
-    passada,
-    pedir,
-)
+from tests.test_catalogo_federal_nuvem import SABADO, corpo_de_material, corpo_de_servico, passada
+from tests.test_catalogo_federal_nuvem import con, pedir, contar  # noqa: F401 - fixtures e ajuda
 
 
 class Corpo:

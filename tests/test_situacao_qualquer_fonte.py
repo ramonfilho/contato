@@ -10,16 +10,8 @@ import pytest
 
 from contato import classificacao_do_contrato, comparacao_entre_fontes, contrato_entre_fontes, db, publicacao, situacao
 from contato.lambdas import EventoInvalido, banco
-from tests.test_situacao import (  # noqa: F401 - fixtures
-    AGORA,
-    PARES,
-    cnpj,
-    com_a_lista,
-    con,
-    consultar,
-    gravar_lido,
-    pub,
-)
+from tests.test_situacao import (AGORA, PARES, cnpj, com_a_lista, con, consultar, gravar_lido,  # noqa: F401 - fixtures
+                                 pub)
 from tests.test_situacao_classificacao import classifica
 
 OUTRA_FONTE = "fonte_nova"

@@ -26,15 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from contato.assuntos_do_documento import dobra_sem_guardar
-from contato.partes_do_documento_da_compra import (
-    DUVIDOSA,
-    FRACAO_DO_OBJETO,
-    SEGURA,
-    Parte,
-    confere_com_o_objeto,
-    paginas_do_texto,
-    separar_em_partes,
-)
+from contato.partes_do_documento_da_compra import (DUVIDOSA, FRACAO_DO_OBJETO, SEGURA, Parte, confere_com_o_objeto, paginas_do_texto,
+                                                   separar_em_partes)
 
 ARQUIVO = Path(__file__).resolve().parent / "partes_corrigidas_a_mao.json"
 _PALAVRA = re.compile(r"[a-z]{4,}")

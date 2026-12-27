@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from carga_mapa import fontes, receita_nuvem, receita_spark
-from contato.fontes import receita
+from carga_mapa import fontes, receita_nuvem, receita_spark  # noqa: E402
+from contato.fontes import receita  # noqa: E402
 
 UFS_TESTE = ("DF", "MG", "RJ", "SP")
 

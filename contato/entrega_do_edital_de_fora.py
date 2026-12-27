@@ -80,14 +80,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from contato import deposito_de_um_dia, nuvem, texto_do_doc, toque
+from contato import deposito_de_um_dia, nuvem
+from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+from contato.porta_do_cpf import corta_sem_cpf
 from contato import juiz_da_base_de_leitura as juiz
-from contato import partes_do_documento_da_compra as partes
 from contato import qualidade_do_texto as qualidade
 from contato import referencia_ao_plano as arquivos
-from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
+from contato import texto_do_doc, toque
+from contato import partes_do_documento_da_compra as partes
+from contato.porta_do_cpf import para_o_log, resposta_sem_cpf, texto_sem_cpf
 from contato.nome_do_arquivo_da_compra import documento_do_titulo
-from contato.porta_do_cpf import corta_sem_cpf, para_o_log, resposta_sem_cpf, texto_sem_cpf
 
 OP_SUGERIR = "edital_de_fora.sugerir"
 OP_TEXTO = "edital_de_fora.texto"
@@ -243,7 +245,7 @@ _indice_aberto: Any = None        # o índice fica na memória entre os pedidos,
 
 
 def _indice_do_arquivo() -> Any:
-    from contato import indice_de_fora  # só aqui: com a busca no banco a função não paga a importação do numpy
+    from contato import indice_de_fora   # só aqui: com a busca no banco a função não paga a importação do numpy
     global _indice_aberto
     if _indice_aberto is None:
         _indice_aberto = indice_de_fora.Aberto(indice_de_fora.FonteNoS3(os.environ.get(VARIAVEL_BALDE_DO_INDICE, ""), indice_de_fora.PASTA_NO_BALDE))
@@ -294,7 +296,7 @@ PROCURA_PADRAO: Procurar = procura_no_arquivo if os.environ.get(VARIAVEL_BALDE_D
 
 def as_que_o_modelo_le(compras: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """As primeiras da busca que vão ao modelo: 10, 20 com VARIAVEL_LE_20 ou 30 com VARIAVEL_LE_30."""
-    ligada = lambda nome: os.environ.get(nome) == "1"
+    ligada = lambda nome: os.environ.get(nome) == "1"  # noqa: E731
     return compras[:CANDIDATAS_COM_30 if ligada(VARIAVEL_LE_30) else CANDIDATAS_COM_A_CHAVE if ligada(VARIAVEL_LE_20) else CANDIDATAS_DO_JUIZ]
 
 
@@ -305,7 +307,7 @@ def as_primeiras(compras: list[dict[str, Any]], documento: str, forma: str | Non
     exclui = documento in regra["documentos"]
     aplicada = exclui and forma is not None
     ficam = [c for c in de_fora if not aplicada or serve_a_forma(regra, forma, c.get("forma"))]
-    a_mais = lambda qual: [c for c in ficam if c.get("a_mais") == qual]
+    a_mais = lambda qual: [c for c in ficam if c.get("a_mais") == qual]  # noqa: E731
     vao = [*as_que_o_modelo_le(a_mais(None)), *[c for c in a_mais("propria") if _posto(c, documento, forma, {}) == 1][:MAIS_PELA_FORMA], *a_mais("comum")[:MAIS_COMUNS]]
     return list({c["chave"]: c for c in reversed(vao)}.values())[::-1], {"a_forma_exclui": exclui, "aplicada": aplicada, "tiradas": len(de_fora) - len(ficam)}
 
@@ -418,7 +420,7 @@ def arquivos_a_abrir(lista: Any, documento: str) -> list[tuple[dict[str, Any], b
         for tipo in (TIPO_EDITAL, TIPO_AVISO, *(() if documento == EDITAL else (TIPO_ATO, TIPO_OUTROS))):
             ordem += sorted((a for a in ativos if a.get("tipoDocumentoId") == tipo and not _DO_FIM_DA_COMPRA.search(_o_titulo(a))),
                             key=lambda a: -a["sequencialDocumento"])
-    e_o_documento = lambda a: a is proprio and (documento == EDITAL or a.get("tipoDocumentoId") in (DOCUMENTOS[documento], TIPO_PROJETO_BASICO))
+    e_o_documento = lambda a: a is proprio and (documento == EDITAL or a.get("tipoDocumentoId") in (DOCUMENTOS[documento], TIPO_PROJETO_BASICO))  # noqa: E731
     unicos: dict[int, dict[str, Any]] = {}
     for a in ordem:
         unicos.setdefault(a["sequencialDocumento"], a)
@@ -808,7 +810,7 @@ def adiantar(chaves: Any, documento: Any = EDITAL, reserva: Any = None, objetos:
     _confere_a_forma(forma)
     serve = quem_serve(ler_regra(), documento, forma, _as_chaves("com_a_forma", com_a_forma or [], documento, 0, QUANTAS_DEVOLVE + QUANTAS_DE_RESERVA))
     seguram = chaves if iguais is None else _as_chaves("iguais", iguais, documento, 0, QUANTAS_DEVOLVE)      # a que tem o documento e segura a reserva
-    tem = lambda chave, r: r["situacao"] == "entregue" and serve(chave, (r.get("documento") or {}).get("forma"))
+    tem = lambda chave, r: r["situacao"] == "entregue" and serve(chave, (r.get("documento") or {}).get("forma"))  # noqa: E731
     de_quem = "|".join([documento, *chaves])
     if deposito is None or not deposito.pegar_a_vez(de_quem):
         return {"situacao": "sem_vez" if deposito is not None else "sem_deposito", "feitas": {}}

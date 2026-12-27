@@ -78,7 +78,7 @@ def gravar(con: db.Conexao, linhas: Sequence[dict[str, Any]], hoje: dt.date | No
     onde = "tribunal = %s AND numero = %s AND chave = %s"
     with db.escrever(con):
         for x in linhas:
-            linha = con.execute(f"SELECT {', '.join(ROTULO)} FROM decisao_do_tribunal WHERE {onde} FOR UPDATE", _chave(x)).fetchone()
+            linha = con.execute(f"SELECT {', '.join(ROTULO)} FROM decisao_do_tribunal WHERE {onde} FOR UPDATE", _chave(x)).fetchone()  # noqa: S608
             atual = None if linha is None else {c: linha[c] for c in ROTULO}
             novo = {**x["guardado"], **x["novo"]}
             if atual is None:
@@ -89,6 +89,6 @@ def gravar(con: db.Conexao, linhas: Sequence[dict[str, Any]], hoje: dt.date | No
                 contagem["com_outro_rotulo"] += 1
             else:
                 contagem["mudadas"] += con.execute(
-                    f"UPDATE decisao_do_tribunal SET decisao = %s, artigo = %s, carregado_em = %s WHERE {onde}",
+                    f"UPDATE decisao_do_tribunal SET decisao = %s, artigo = %s, carregado_em = %s WHERE {onde}",  # noqa: S608
                     (novo["decisao"], novo["artigo"], dia, *_chave(x))).rowcount
     return contagem

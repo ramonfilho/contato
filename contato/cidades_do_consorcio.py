@@ -75,7 +75,7 @@ RETURNING (xmax = 0) AS nova
 # publicou com um consórcio do cadastro como fornecedor. A fatia é o que deixa a leitura dentro do teto, pelo índice
 # idx_publicacao_fonte_dia (fonte, etapa, publicada_em): a tabela inteira passa de 2 milhões de linhas. A data do par é
 # a assinatura, ou o dia da publicação quando a fonte não trouxe a assinatura. A cidade fora do mapa sai contada.
-_PARES_DO_PORTAL = """
+_PARES_DO_PORTAL = f"""
 SELECT p.fornecedor_cnpj AS cnpj_do_consorcio, p.ibge AS ibge_da_cidade,
        BOOL_OR(p.objeto ILIKE '%%rateio%%') AS rateio,
        MAX(COALESCE(p.assinada_em, substr(p.publicada_em, 1, 10))) AS contrato_mais_recente_em,

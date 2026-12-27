@@ -11,15 +11,7 @@ from pathlib import Path
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import (
-    banco_do_piloto,
-    compras_contratos,
-    compras_da_copia,
-    db,
-    documentos_da_compra,
-    fornecedores_na_tela,
-    orgaos_do_cliente,
-)
+from contato import banco_do_piloto, compras_contratos, compras_da_copia, db, documentos_da_compra, fornecedores_na_tela, orgaos_do_cliente
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual

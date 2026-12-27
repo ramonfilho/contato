@@ -343,7 +343,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     if isinstance(pagina, bool) or not isinstance(pagina, int) or not 1 <= pagina <= PAGINA_MAXIMA or (tipo is None and pagina != 1):
         raise TermoInvalido("pagina tem de ser um inteiro a partir de 1, e so vale com o tipo")
     # do tipo que não vai para a tela basta uma linha, que traz o total dele
-    corte = lambda qual: {"limite": limite if tipo in (None, qual) else 1, "depois": (pagina - 1) * limite if tipo == qual else 0}
+    corte = lambda qual: {"limite": limite if tipo in (None, qual) else 1, "depois": (pagina - 1) * limite if tipo == qual else 0}  # noqa: E731
     central, secretarias = _secretarias_visiveis(con, usuario_id, visao)
     por_id = {s["id"]: s for s in secretarias}
     ids = sorted(por_id)
