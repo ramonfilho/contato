@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra
+from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra, pesquisa_de_precos, redator_de_exemplo
 from contato.lambdas import compras_banco, compras_migracao
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401
 from tests.test_pedido_pelo_catalogo import semear_catalogo
@@ -26,6 +26,7 @@ def certo(op, **campos):
 @pytest.fixture
 def banco(piloto, monkeypatch):  # noqa: F811
     dono, papel = piloto
+    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)      # sem preço, a compra não passa desta etapa
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     for email, nome, papel_, secretaria in (("central@x.example", "Carla Central", "central", None), ("saude@x.example", "Sara Saúde", "secretaria", "saude"),
@@ -406,3 +407,19 @@ def test_o_modelo_de_um_documento_aprovado_nao_muda(quem):
     # na vez do termo, a escolha nova vale só para ele, e o modelo do estudo aprovado continua o mesmo
     assert "recusado" not in troca(quem["saude"], "termo_de_referencia") and "recusado" in troca(quem["saude"], "estudo_tecnico")
     assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"] == modelo
+
+
+def test_o_setor_de_compras_so_escolhe_o_modelo_do_que_ele_mesmo_escreve(quem):
+    compra = abrir(quem["saude"])
+    troca = lambda pessoa, tipo: certo("compras_para_escolher.escolher", usuario_id=pessoa, processo_id=compra, tipo=tipo, origem="sem_modelo", mostradas=[], texto_buscado="cadeira")  # noqa: E731
+    escolher(quem["saude"], compra)
+    modelo = certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"]
+    # na vez da secretaria, a escolha para um documento dela valeria para a compra inteira
+    assert "recusado" in troca(quem["central"], "termo_de_referencia") and "recusado" in troca(quem["central"], "estudo_tecnico")
+    # o edital é dele, e a escolha adiantada não troca o modelo da compra
+    assert "recusado" not in troca(quem["central"], "edital")
+    assert certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["modelo"] == modelo
+    # quem abriu a compra em nome da secretaria faz a parte dela
+    sua = abrir(quem["central"])
+    escolher(quem["central"], sua)
+    assert "recusado" not in certo("compras_para_escolher.escolher", usuario_id=quem["central"], processo_id=sua, tipo="termo_de_referencia", origem="sem_modelo", mostradas=[], texto_buscado="cadeira")
