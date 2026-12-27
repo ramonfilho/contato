@@ -5,3 +5,5 @@
 - A parte do valor no estudo é sempre do programa (`contato/valor_preliminar.py`). Com três preços de cada item ela traz o total. Sem eles, traz o previsto na linha do plano anual, dito
   como previsão, e a faixa das compras parecidas de cada item, que agora também vem do banco da nuvem (`pesquisa_de_precos.preliminar`, campo `perto`).
 - A página Complete o pedido e a página da compra mostram o mesmo bloco: até três perguntas e a lista do que o sistema já preencheu. O botão confirma tudo o que está na tela.
+- O que está no pedido vence a conta do sistema: a sugestão do raticida dizia 625 porta-iscas, e o pedido comprava 800. Agora ela diz os 800 e quanto cabe a cada um (`perguntas_da_compra._no_pedido`).
+- A estimativa sem documento sai escrita como "estimativa do sistema", também no aviso do documento, e a pergunta concorda com o nome: "Quantas piscinas esta compra atende".

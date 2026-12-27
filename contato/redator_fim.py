@@ -223,7 +223,7 @@ def dos_alertas(decide: Mapping[str, Any], partes: Sequence[Any]) -> list[dict[s
         parte.avisos.append({"trecho": x["dado"], "porque": f"Confira: {x['porque']}"})
         saem.append({"alerta": a, "destino": "aviso", "onde": parte.titulo, "frase": uma_frase(x["porque"])})
     if perguntar := decide.get("perguntar"):          # um aviso só, com as sugestões: o número sem fonte não entra no texto
-        ditas = "; ".join(x["exigencia"] + (f" (sugestão: {x['sugestao']})" if x.get("sugestao") else "") for x in perguntar)
+        ditas = "; ".join(x["exigencia"] + (f" (estimativa do sistema: {x['sugestao']})" if x.get("sugestao") else "") for x in perguntar)
         parte = _parte_do(f"requisitos {ditas}", partes)
         parte.avisos.append({"trecho": perguntar[0]["exigencia"], "porque": f"Confira: junte a medida que forma o preço: {ditas}."})
         saem.append({"alerta": ditas, "destino": "aviso", "onde": parte.titulo, "frase": f"Falta a medida que forma o preço: {ditas}."})

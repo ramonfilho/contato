@@ -71,7 +71,7 @@ def _quando(de: str, ate: str) -> str:
     return f"em {_dia(ate)}" if de == ate else f"entre {_dia(de)} e {_dia(ate)}"
 
 
-def _com_unidade(q: float, unidade: str) -> str:
+def com_unidade(q: float, unidade: str) -> str:
     """60 unidades, 1.200 sessões, 1 evento."""
     u = unidade.strip().lower()
     if q != 1 and " " not in u and not u.endswith("s"):
@@ -208,14 +208,14 @@ def contas(compra: Mapping[str, Any]) -> list[str]:
         elif semanais and un.startswith("posto"):
             conta = f"{numero(q)} postos de {semanais.group(1)} horas semanais são {numero(q * int(semanais.group(1)))} horas de serviço por semana"
         elif _CONSUMO.search(un) and q > 12:
-            conta = f"{_com_unidade(q, u)} para 12 meses são {numero(q / 12)} por mês e {numero(q / 365)} por dia. O consumo do ano fecha com a quantidade pedida quando o uso diário é esse"
+            conta = f"{com_unidade(q, u)} para 12 meses são {numero(q / 12)} por mês e {numero(q / 365)} por dia. O consumo do ano fecha com a quantidade pedida quando o uso diário é esse"
         elif not servico and un.startswith("unid") and q >= 2000:         # fralda, caneta, luva: o que se gasta. O que dura (colete, porta-isca) não se divide por mês
-            conta = f"{_com_unidade(q, u)} para 12 meses são {numero(q / 12, 0)} por mês e {numero(q / 365, 0)} por dia. O consumo do ano fecha com a quantidade pedida quando o uso diário é esse"
+            conta = f"{com_unidade(q, u)} para 12 meses são {numero(q / 12, 0)} por mês e {numero(q / 365, 0)} por dia. O consumo do ano fecha com a quantidade pedida quando o uso diário é esse"
         elif servico and q > meses and not un.startswith(("serv", "evento")):
-            conta = f"{_com_unidade(q, u)} em {meses} meses são {numero(q / meses)} por mês em média"
+            conta = f"{com_unidade(q, u)} em {meses} meses são {numero(q / meses)} por mês em média"
         elif q == 1:
-            conta = f"{_com_unidade(q, u)}, contratado de uma vez só"
+            conta = f"{com_unidade(q, u)}, contratado de uma vez só"
         else:
-            conta = f"{_com_unidade(q, u)}, a quantidade que a secretaria informou no pedido" + (f", para {motivo}" if motivo else "")
+            conta = f"{com_unidade(q, u)}, a quantidade que a secretaria informou no pedido" + (f", para {motivo}" if motivo else "")
         saem.append(f"Conta do item {n}: {conta}.")
     return saem

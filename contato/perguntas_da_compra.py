@@ -19,6 +19,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from contato import valor_preliminar
 from contato.redator_conferencia import simples
 
 VALE_DIAS = 90                # a lista guardada de um tipo de compra vale por este tempo, porque entram compras novas no portal todo dia
@@ -69,7 +70,21 @@ def _juntos(partes: Sequence[str]) -> str:
     return " e ".join(p for p in (", ".join(partes[:-1]), partes[-1]) if p) if partes else ""
 
 
+def _no_pedido(c: Mapping[str, Any], compra: Mapping[str, Any]) -> float | None:
+    """Quantos deste mesmo o pedido já compra em outro item: 800 porta-iscas. O que está no pedido sempre vence a conta, e ela passa a dizer quanto cabe a cada um."""
+    de = raizes(c["quem"])
+    return next((float(i["quantidade"]) for n, i in enumerate(compra["itens"], start=1) if n != c["item"] and de and de <= raizes(i["texto"]) and float(i["quantidade"]) > 0), None)
+
+
+def _feminino(quem: str) -> bool:
+    """Quantas piscinas, quantas unidades, quantas embarcações. Na dúvida, o masculino."""
+    p = (simples(quem).split() or [""])[0]
+    return bool(re.search(r"(?:a|as|dades?|gens?|gem|cao|coes|sao|soes)$", p)) and not re.search(r"^(?:porta|guarda|para|lanca|salva|quebra)-|(?:istas?|[eo]mas?|mapas?|dias?)$", p)
+
+
 def _quantos(c: Mapping[str, Any], compra: Mapping[str, Any]) -> float:
+    if (no_pedido := _no_pedido(c, compra)) is not None:
+        return no_pedido
     return float(compra["itens"][c["item"] - 1]["quantidade"]) / (c["cada_um"] * c["vezes_no_ano"])
 
 
@@ -83,9 +98,14 @@ def da_quantidade(consumo: Sequence[Mapping[str, Any]], compra: Mapping[str, Any
     if not boas:
         return None
     iguais = len({c["quem"] for c in boas}) < len(boas)
-    ditos = [f"{numero(round(_quantos(c, compra)))} {c['quem']}{' no item ' + str(c['item']) if iguais else ''} ({c['como']} cada um)" for c in boas]
-    pedidos = [f"{numero(float(compra['itens'][c['item'] - 1]['quantidade']))} {compra['itens'][c['item'] - 1].get('unidade') or 'unidades'} no ano" for c in boas]
-    return _nova(CONTA, "conta da quantidade", f"Quantos {_juntos(list(dict.fromkeys(c['quem'] for c in boas)))} esta compra atende, e quanto cada um usa?",
+    def do_item(c: Mapping[str, Any], cada: float = 1) -> str:
+        i = compra["itens"][c["item"] - 1]
+        return valor_preliminar.com_unidade(round(float(i["quantidade"]) / cada, 2), str(i.get("unidade") or "unidade"))
+    cada_um = {n: "cada uma" if _feminino(c["quem"]) else "cada um" for n, c in enumerate(boas)}
+    ditos = [f"{numero(round(_quantos(c, compra)))} {c['quem']}{' no item ' + str(c['item']) if iguais else ''} "
+             + (f"({c['como']} {cada_um[n]})" if (ha := _no_pedido(c, compra)) is None else f"(como está no pedido, com {do_item(c, ha)} para {cada_um[n]} no ano)") for n, c in enumerate(boas)]
+    pedidos = [f"{do_item(c)} no ano" for c in boas]
+    return _nova(CONTA, "conta da quantidade", f"{'Quantas' if _feminino(boas[0]['quem']) else 'Quantos'} {_juntos(list(dict.fromkeys(c['quem'] for c in boas)))} esta compra atende, e quanto {'cada uma' if set(cada_um.values()) == {'cada uma'} else 'cada um'} usa?",
                  "A quantidade pedida precisa fechar com quem usa.", _juntos(ditos), f"conta do sistema, a partir de {_juntos(pedidos)}", assunto="uso")
 
 
@@ -107,7 +127,7 @@ def do_programa(lida: Mapping[str, Any], compra: Mapping[str, Any]) -> list[dict
     texto = simples(" ".join([str(compra.get("titulo") or ""), *(f"{i['texto']} {i.get('unidade') or ''}" for i in compra["itens"]), str((compra.get("entrega") or {}).get("local") or "")]))
     for padrao, assunto, nome, pergunta, por_que, sugestao in _OBRIGATORIAS:
         if re.search(padrao, texto) and not any(m.get("assunto") == assunto for m in todas):
-            todas.append(_nova("tipo_" + "_".join(re.findall(r"[a-z]+", simples(nome))), nome, pergunta, por_que, sugestao, "o mais comum neste tipo de compra, sem documento que confirme", assunto=assunto, fonte="estimativa"))
+            todas.append(_nova("tipo_" + "_".join(re.findall(r"[a-z]+", simples(nome))), nome, pergunta, por_que, sugestao, "estimativa do sistema, pelo mais comum neste tipo de compra, sem documento que confirme", assunto=assunto, fonte="estimativa"))
     un = simples(str(compra["itens"][0].get("unidade") or ""))
     lugar = next((v for k, v in _LUGARES.items() if un.startswith(k)), "")
     if lugar and not any(m.get("assunto") == "medicao" and re.search(r"\bdias?\b|\bsemanas?\b|\bvisitas?\b", simples(m["pergunta"])) for m in todas):

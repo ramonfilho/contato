@@ -88,3 +88,12 @@ def test_o_que_o_pedido_ja_diz_sai_respondido_com_a_origem():
     m = {**medidas.ler(json.dumps({"medidas": [{**TEOR, "nome": "carga horária semanal", "unidade": ["horas"]}]}), compra("x"))["medidas"][0]}
     dita = p.preencher([m], compra("posto de limpeza com carga de 44 horas semanais", "85", "posto"))[0]
     assert (dita["resposta"], dita["origem"]) == ("44 horas semanais", "o pedido") and medidas.em_aberto({"medidas": [dita]}) == []
+
+
+def test_o_que_esta_no_pedido_vence_a_conta():
+    """27/12/2026: a sugestão do raticida dizia 625 porta-iscas, e o próprio pedido comprava 800."""
+    compra = {"titulo": "Raticida", "itens": [{"texto": "raticida em bloco parafinado", "quantidade": "2000", "unidade": "quilograma"}, {"texto": "porta-isca com chave", "quantidade": "800", "unidade": "unidade"}]}
+    q = p.da_quantidade([{"item": 1, "quem": "porta-iscas", "cada_um": 0.8, "vezes_no_ano": 4, "como": "800 g por porta-isca a cada 3 meses"}], compra)
+    assert q["sugestao"] == "800 porta-iscas (como está no pedido, com 2,5 quilogramas para cada um no ano)" and "625" not in str(q) and q["origem"] == "conta do sistema, a partir de 2.000 quilogramas no ano"
+    q = p.da_quantidade([{"item": 1, "quem": "piscinas", "cada_um": 1.5, "vezes_no_ano": 300, "como": "1,5 kg de cloro por dia"}], {"itens": [{"texto": "cloro", "quantidade": "1500", "unidade": "quilograma"}]})
+    assert q["pergunta"] == "Quantas piscinas esta compra atende, e quanto cada uma usa?" and q["sugestao"] == "3 piscinas (1,5 kg de cloro por dia cada uma)"
