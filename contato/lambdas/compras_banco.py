@@ -256,7 +256,7 @@ from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
 OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
-             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
+             "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
              "documentos_da_compra.gravar", "documentos_da_compra.gravar_texto", "documentos_da_compra.contar", "documentos_da_compra.textos_sem_partes", "documentos_da_compra.somas_dos_textos", "documentos_da_compra.citacoes", "plano_anual.contar",
@@ -1033,6 +1033,16 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"criado": False, "motivo": "email_repetido"}
         except acesso_do_piloto.CadastroInvalido as erro:
             return {"criado": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "acesso.nomear_aprovador":
+        if not {"usuario_id", "alvo_id", "tipos"} <= set(argumentos) <= {"usuario_id", "alvo_id", "tipos", "secretaria"}:
+            raise EventoInvalido("acesso.nomear_aprovador recebe usuario_id, alvo_id, tipos e, se quiser, secretaria")
+        try:
+            acesso_do_piloto.nomear_aprovador(con, argumentos["usuario_id"], argumentos["alvo_id"], tipos=argumentos["tipos"], secretaria=argumentos.get("secretaria") or None)
+            return {"nomeou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"nomeou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"nomeou": False, "motivo": "invalido", "texto": str(erro)}
     if op == "acesso.mudar_usuario":
         mudancas = {"cria_acessos": "cria_acessos", "bloqueado": "bloqueado", "senha": "senha_clara"}
         if len(argumentos) != 3 or not {"usuario_id", "alvo_id"} <= set(argumentos) <= {"usuario_id", "alvo_id", *mudancas}:

@@ -940,6 +940,16 @@ codigo = ["contato/compra_em_andamento.py"]
 por_que_nova = "A tabela processo não muda depois de criada, e estes campos mudam, com quem mudou e quando."
 tabelas_conferidas = ["compras-piloto.processo", "compras-piloto.movimento_do_processo"]
 
+[[tabela]]
+banco = "compras-piloto"
+nome = "aprovador_do_documento"
+para_que = "Quem aprova o estudo técnico e o termo de referência de cada secretaria, com quem nomeou e quando."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/acesso_do_piloto.py", "contato/compra_em_andamento.py"]
+por_que_nova = "A tabela usuario guarda um perfil só por pessoa. A mesma pessoa pode aprovar um documento e não o outro, e a nomeação tem começo, fim e quem nomeou."
+tabelas_conferidas = ["compras-piloto.usuario", "compras-piloto.secretaria"]
+
 # ---- crm, o banco do CRM (outro repositório, copiado à mão) ----
 
 [[tabela]]

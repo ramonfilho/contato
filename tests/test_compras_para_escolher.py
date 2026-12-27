@@ -149,7 +149,7 @@ def site(con, usuarios, monkeypatch):
 
 
 def _marcada(corpo):
-    return re.findall(r'name="escolha" value="([^"]+)" checked', corpo)
+    return re.findall(r'name="escolha" value="([^"]+)"[^>]*? checked', corpo)
 
 
 def _mostradas(corpo):
@@ -373,7 +373,7 @@ def test_o_dado_de_teste_leva_a_escolha_junto(con, compras, usuarios):
 # ---------- a página ----------
 
 def test_a_pagina_mostra_as_3_com_a_do_modelo_selecionada_e_grava_a_escolha(con, compras, site, processo):
-    assert f"/compras-parecidas?processo={processo}" in consultar(site.fonte, "/processos", "", site.sessao)["body"]
+    assert f"/compras-parecidas?processo={processo}" in consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]
     site.juiz(compras["cafe"])
     r = site.abrir(f"processo={processo}&tipo={TR}")
     corpo = r["body"]
@@ -474,7 +474,8 @@ def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, proc
     assert ordem == ["vetor de aquisição de café", "cascata"]            # o vetor sai antes de a cascata ser lida, e a página não espera por ela
     assert r["statusCode"] == 200 and "data-lista" not in r["body"] and _marcada(r["body"]) == [compras["leite"]] and len(_mostradas(r["body"])) == 3
     assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
-    assert r["body"] == site.abrir(f"processo={processo}&tipo={TR}")["body"]
+    sem_o_relogio = lambda corpo: re.sub(r'data-ui-sessao="\d+"', "", corpo)  # noqa: E731 - os segundos que faltam da sessão mudam entre um pedido e outro
+    assert sem_o_relogio(r["body"]) == sem_o_relogio(site.abrir(f"processo={processo}&tipo={TR}")["body"])
     assert "Seguir sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
     escolhida = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")      # quem já respondeu vê a resposta, sem busca
     assert "segue sem compra de modelo" in escolhida["body"] and _mostradas(escolhida["body"]) == []
@@ -510,13 +511,13 @@ def test_no_clique_a_busca_que_falha_ou_demora_nao_segura_a_pagina(con, compras,
     assert "e não só com números" in pedaco if como == "so_numeros" else _marcada(pedaco) == [compras["leite"]]
 
 
-def test_a_pagina_dos_processos_leva_a_espera_para_o_clique_e_o_endereco_comum(site, processo):
-    corpo = consultar(site.fonte, "/processos", "", site.sessao)["body"]
+def test_a_pagina_da_compra_leva_a_espera_para_o_clique_e_o_endereco_comum(site, processo):
+    corpo = consultar(site.fonte, "/compra", f"processo={processo}", site.sessao)["body"]
     molde = re.search(r'<template id="molde-compras-parecidas">(.*?)</template>', corpo, re.S)[1]
     assert "<h1>Compras parecidas</h1>" in molde and pagina.CARREGANDO in molde and corpo.count("<template") == 1
-    assert f'/compras-parecidas?processo={processo}"' in corpo and "lista=1" not in corpo      # sem JavaScript, ou em outra aba, a página abre com a espera
+    assert f'/compras-parecidas?processo={processo}&amp;de=compra"' in corpo and "lista=1" not in corpo      # sem JavaScript, ou em outra aba, a página abre com a espera
     outra = site.entrar("educacao")
-    assert "<template" not in consultar(outra.fonte, "/processos", "", outra.sessao)["body"]      # sem processo não há onde clicar
+    assert consultar(outra.fonte, "/compra", f"processo={processo}", outra.sessao)["statusCode"] == 404      # a compra de outra secretaria responde como a que não existe
 
 
 def test_o_modelo_que_demora_nao_segura_a_pagina_alem_do_prazo(compras, site, processo, monkeypatch):

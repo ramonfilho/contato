@@ -197,6 +197,10 @@ class Fonte:
         """Uma mudança num usuário: o poder de criar acessos, o bloqueio ou a senha. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.mudar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, **mudanca})
 
+    def nomear_aprovador(self, usuario_id: int, alvo_id: int, tipos: list[str], secretaria: str = "") -> dict:
+        """O que a pessoa aprova: o estudo técnico, o termo de referência, os dois ou nada. O banco decide se quem pede alcança o alvo."""
+        return self._chamar("acesso.nomear_aprovador", {"usuario_id": usuario_id, "alvo_id": alvo_id, "tipos": tipos, **({"secretaria": secretaria} if secretaria else {})})
+
     def compras(self, usuario_id: int, pagina: int = 1) -> dict:
         """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
         return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina})
@@ -871,19 +875,26 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     campos = _formulario(evento)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
+    aprova = [tipo for campo, tipo, _ in usuarios_na_tela.APROVA if campos.get(campo)]
     if campos.get("acao") == "mudar":
         muda, alvo = campos.get("muda", ""), campos.get("alvo", "")
         if muda not in usuarios_na_tela.MUDANCAS or not re.fullmatch(r"[1-9]\d{0,8}", alvo):
             return pagina(400, erro=usuarios_na_tela.NADA_MUDOU)
         if muda == "senha" and (not campos.get("senha") or campos.get("senha") != campos.get("senha2")):
             return pagina(400, erro=visual.SENHAS_DIFERENTES)
-        retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
+        if muda == "aprova":
+            retorno = fonte.nomear_aprovador(usuario_id, int(alvo), aprova, campos.get("secretaria", "")[:60])
+            retorno = {**retorno, "mudou": retorno.get("nomeou"), "texto": None}
+            if retorno.get("motivo") == "invalido":
+                return pagina(400, erro=usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA)
+        else:
+            retorno = fonte.mudar_usuario(usuario_id, int(alvo), {"senha": campos["senha"]} if muda == "senha" else usuarios_na_tela.MUDANCAS[muda])
         if retorno.get("mudou") is not True:
             return pagina(400 if retorno.get("motivo") == "invalido" else 403,
                           erro="Dado fora da regra: " + str(retorno.get("texto")) + "." if retorno.get("texto") else usuarios_na_tela.FORA_DO_ALCANCE)
         fonte.esquecer_cascata(int(alvo))
         return _redireciona(base, f"/usuarios?feito={muda}&quem={int(alvo)}")
-    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria")}
+    valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
     de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)  # noqa: E731
@@ -893,11 +904,15 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
         return de_novo(400, "Escolha o perfil do usuário.", "papel")
     if valores["papel"] != "central" and not valores["secretaria"]:
         return de_novo(400, visual.FALTA_A_SECRETARIA, "secretaria")
+    if aprova and not valores["secretaria"]:
+        return de_novo(400, usuarios_na_tela.FALTA_A_SECRETARIA_DE_QUEM_APROVA, "secretaria")
     com_o_poder = valores["papel"] == usuarios_na_tela.COM_O_PODER
     retorno = fonte.criar_usuario(usuario_id, {"nome": valores["nome"], "email": valores["email"], "papel": "secretaria" if com_o_poder else valores["papel"],
                                                "secretaria": valores["secretaria"] if valores["papel"] != "central" else "", "senha": campos["senha"],
                                                **({"cria_acessos": True} if com_o_poder else {})})
     if retorno.get("criado") is True:
+        if aprova:                          # criar o acesso e dizer o que a pessoa aprova são um formulário só
+            fonte.nomear_aprovador(usuario_id, int(retorno["id"]), aprova, valores["secretaria"])
         fonte.esquecer_cascata(usuario_id)  # quem grava usuário não deixa cascata guardada para trás (a lista de processos nunca é guardada)
         return _redireciona(base, f"/usuarios?feito=criado&quem={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}")
     if retorno.get("motivo") == "negado":

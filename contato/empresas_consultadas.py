@@ -61,7 +61,7 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
     if usuario is None or compra is None:
         raise PesquisaInvalida("Esta compra não foi encontrada.")
     ponto = etapas_da_compra.situar(compra)
-    if ponto["etapa"] != "pesquisa-de-precos" or ponto["momento"] not in ("conferir", "corrigir") or not etapas_da_compra.e_a_vez_de(usuario.papel, compra, ponto):
+    if ponto["etapa"] != "pesquisa-de-precos" or ponto["momento"] not in ("conferir", "corrigir") or not etapas_da_compra.e_a_vez_de({"id": usuario.id, "papel": usuario.papel}, compra, ponto):
         raise PesquisaInvalida(NAO_MUDA_MAIS)
     quando = None
     if acao == "consultou":

@@ -51,10 +51,10 @@ def inteiro(texto: str | None) -> int | None:
     return int(texto) if texto and texto.isascii() and texto.isdecimal() and len(texto) < 16 else None
 
 
-def pode_mexer(papel: str, compra: dict) -> bool:
+def pode_mexer(quem: dict, compra: dict) -> bool:
     """Os preços mudam enquanto a pesquisa está com quem a faz, antes de enviar ou depois de devolvida."""
     s = etapas.situar(compra)
-    return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir") and etapas.e_a_vez_de(papel, compra, s)
+    return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir") and etapas.e_a_vez_de(quem, compra, s)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -369,9 +369,9 @@ FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta."
           "cotou": "Resposta da empresa anotada.", "desfez_a_cotacao": "Resposta desfeita.", "consultou": "Empresa anotada na lista das consultadas.", "desfez_a_consulta": "Empresa tirada da lista."}
 
 
-def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, papel: str, campos: dict[str, str]) -> str:
+def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, campos: dict[str, str]) -> str:
     """Grava o que a pessoa fez num item. Devolve a frase do erro, ou nada quando gravou. Fora da vez dela, nada muda: o preço que o setor de compras confere não pode mexer."""
-    if not pode_mexer(papel, compra):
+    if not pode_mexer(quem, compra):
         return NAO_E_A_VEZ
     acao, item, numero = campos["acao"], inteiro(campos.get("item")), compra["processo"]["id"]
     if acao == "justificou_todas":
@@ -417,7 +417,7 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, papel: str, cam
 # ---------------------------------------------------------------------------------------------------------
 # A página.
 
-def aviso_do_alto(compra: dict, papel: str, s: dict, minha: bool, pesquisa: dict | None) -> str:
+def aviso_do_alto(compra: dict, quem: dict, s: dict, minha: bool, pesquisa: dict | None) -> str:
     """O aviso segue a etapa: o que já passou, o que ainda não começou, o motivo da devolução ou o que falta agora."""
     if etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]:
         return tc.recado("success", "A pesquisa de preços está fechada.", f'A compra está na etapa {s["numero"]} de 9: {_e(s["nome"])}.')
@@ -426,7 +426,7 @@ def aviso_do_alto(compra: dict, papel: str, s: dict, minha: bool, pesquisa: dict
     if s["momento"] == "corrigir":
         return tc.recado("danger", "A pesquisa de preços foi devolvida para corrigir.", f'Motivo: {_e(s["motivo"])}')
     if not minha:
-        return tc.recado("info", s["falta"], _e(tc.com_quem(compra, papel, s)) + ".")
+        return tc.recado("info", s["falta"], _e(tc.com_quem(compra, quem, s)) + ".")
     faltam = pesquisa["faltam"] if pesquisa else 0
     if s["momento"] == "aprovar":
         return tc.recado("info", "A secretaria mandou a pesquisa de preços.", "Confira o preço de cada item. Depois feche o valor ou devolva com o motivo.")
@@ -462,16 +462,16 @@ def procurando(base: str, compra: dict, de: str) -> str:
 
 def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de: str, devolvendo: bool = False, abre: int | None = None, so_atencao: bool = False,
            aviso: str = "", erro: str = "", escrito: dict[str, str] | None = None, empresa: str = "") -> str:
-    s, papel = etapas.situar(compra), cascata["usuario"]["papel"]
+    s, quem = etapas.situar(compra), cascata["usuario"]
     da_vez = s["etapa"] == "pesquisa-de-precos"
-    minha, passou = da_vez and etapas.e_a_vez_de(papel, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
+    minha, passou = da_vez and etapas.e_a_vez_de(quem, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
     if pesquisa:
-        meio = lista(Pagina(base, cascata, compra, de, pode_mexer(papel, compra), escrito or {}, abre, empresa), pesquisa, abre=abre, so_atencao=so_atencao)
+        meio = lista(Pagina(base, cascata, compra, de, pode_mexer(quem, compra), escrito or {}, abre, empresa), pesquisa, abre=abre, so_atencao=so_atencao)
     else:
         meio = procurando(base, compra, de) if da_vez or passou else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
-             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p>{aviso_do_alto(compra, papel, s, minha, pesquisa)}{meio}'
+             f'<p class="sub">{_e(compra["processo"]["referencia"])}</p>{aviso_do_alto(compra, quem, s, minha, pesquisa)}{meio}'
              f'{fim(base, cascata, compra, pesquisa, s, de, minha, devolvendo)}')
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 
@@ -527,7 +527,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         compra = fonte.compra(usuario_id, numero)
         if compra is None:
             return tc.nao_achou(tela, base, cascata)
-        if not (erro := anotar(tela, fonte, usuario_id, compra, cascata["usuario"]["papel"], campos)):
+        if not (erro := anotar(tela, fonte, usuario_id, compra, cascata["usuario"], campos)):
             volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **({"atencao": 1} if campos.get("atencao") == "1" else {})}
             onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
             return tela._redireciona(base, f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}")

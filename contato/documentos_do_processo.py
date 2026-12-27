@@ -68,14 +68,14 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    pelo_central = compra_em_andamento._aberta_pelo_central(con, usuario_id, processo_id)
+    cadastro = compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        compra = compra_em_andamento.ler_para_gravar(a, processo_id, pelo_central)
+        compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
         antes = compra["documentos"].get(tipo)
         # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
         if antes is not None and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
-        if not etapas_da_compra.pode_mexer_no_texto(usuario.papel, compra, tipo):
+        if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
         agora, versao = db.agora_iso(), (antes["versao"] if antes else 0) + 1
         novo = a.execute("INSERT INTO documento_do_processo (processo_id, tipo, versao, usuario_id, comecou_em, chamado_em) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
@@ -190,21 +190,21 @@ def terminar(con: db.Conexao, usuario_id: int, documento_id: int) -> dict[str, A
     return {"terminou": True, "parar": False}
 
 
-def _para_a_pessoa(con: db.Conexao, usuario_id: int, processo_id: int, tipo: str) -> tuple[acesso_do_piloto.Usuario, bool]:
+def _para_a_pessoa(con: db.Conexao, usuario_id: int, processo_id: int, tipo: str) -> tuple[acesso_do_piloto.Usuario, dict[str, Any]]:
     _tipo(tipo)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    return usuario, compra_em_andamento._aberta_pelo_central(con, usuario_id, processo_id)
+    return usuario, compra_em_andamento.do_cadastro(con, usuario_id, processo_id)
 
 
-def _a_parte(a: db.Conexao, usuario: acesso_do_piloto.Usuario, processo_id: int, tipo: str, ordem: int, pelo_central: bool) -> tuple[dict[str, Any], dict[str, Any]]:
-    compra = compra_em_andamento.ler_para_gravar(a, processo_id, pelo_central)
+def _a_parte(a: db.Conexao, usuario: acesso_do_piloto.Usuario, processo_id: int, tipo: str, ordem: int, cadastro: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
     documento = compra["documentos"].get(tipo)
     atual = documento and a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s AND ordem = %s ORDER BY id DESC LIMIT 1", (documento["id"], ordem)).fetchone()
     if not atual:
         raise CompraInvalida("a parte nao esta neste documento")
-    if not etapas_da_compra.pode_mexer_no_texto(usuario.papel, compra, tipo):
+    if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
         raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
     return documento, dict(atual)
 
@@ -212,9 +212,9 @@ def _a_parte(a: db.Conexao, usuario: acesso_do_piloto.Usuario, processo_id: int,
 def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, texto: str, sobre: int) -> dict[str, Any]:
     """A correção da pessoa. `sobre` é a linha que ela tinha na tela: se outra pessoa gravou no meio, nada é trocado, e volta o texto de agora para ela juntar os dois."""
     texto = _texto("texto", texto, TAMANHO_DO_TEXTO)
-    usuario, pelo_central = _para_a_pessoa(con, usuario_id, processo_id, tipo)
+    usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, pelo_central)
+        documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if (atual["texto"] or "") == texto:                 # o segundo clique, ou quem abriu a caixa e não mudou nada
             return {"gravada": True, "id": atual["id"]}
         if atual["id"] != sobre or atual["estado"] != "pronta":
@@ -225,9 +225,9 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
 
 def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int) -> dict[str, Any]:
     """Põe a parte de volta na espera, para o redator escrever só ela. O texto de antes continua guardado e continua na tela até o novo chegar."""
-    usuario, pelo_central = _para_a_pessoa(con, usuario_id, processo_id, tipo)
+    usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, pelo_central)
+        documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if atual["estado"] != "pronta":
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
         _inserir(a, processo_id, documento["id"], usuario_id, "sistema", {**atual, "estado": "fila", "avisos": []})

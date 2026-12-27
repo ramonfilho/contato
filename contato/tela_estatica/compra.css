@@ -180,3 +180,8 @@
 @media(max-width:760px){.etapas ol{grid-template-columns:repeat(9,1fr)}.etapas li span{font-size:0;gap:0}.etapas li.agora>a>span{font-size:14px;white-space:nowrap}.fita{position:static}
 .linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
 @media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
+
+/* o que a pessoa aprova, na tela Usuários */
+fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padding:10px 16px 12px;margin:0 0 10px;min-width:0;display:flex;gap:8px 22px;flex-wrap:wrap}
+.o-que-aprova legend{font-weight:600;padding:0 6px}
+.filtros>.o-que-aprova{grid-column:1/-1}
