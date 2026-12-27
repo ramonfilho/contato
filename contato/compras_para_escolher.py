@@ -250,7 +250,7 @@ def candidatas(con: db.Conexao, usuario_id: int, *, tipo: str, objeto: str, veto
         if not isinstance(pergunta, str) or not respostas_guardadas.CHAVE.fullmatch(pergunta):
             raise EntradaInvalida("pergunta tem de ser o resumo da pergunta que a tela faz ao modelo")
         # a escolha é entre as que têm o que a pessoa digitou, e por isso a resposta guardada é a mesma com e sem os outros nomes
-        chave = chave_da_resposta("escolha", pergunta, para_o_modelo(objeto), [[c["chave_compra"], c["objeto"]] for c in [c for c in lista if c["digitada"]] or lista])
+        chave = chave_da_resposta("escolha", pergunta, para_o_modelo(objeto), [[c["chave_compra"], c["objeto"]] for c in [c for c in lista if c.get("digitada", True)] or lista])
         resposta = {"chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
     return {"tipo": tipo, "objeto": objeto, "candidatas": _com_o_cartao(con, usuario.prefeitura_id, lista, tipo, secretaria) if com_o_cartao else lista, **resposta}
 
