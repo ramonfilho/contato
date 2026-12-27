@@ -96,12 +96,21 @@ def escolhidas(todas: list[dict], pedido: str | None, mensagem: str) -> list[dic
 class Prova:
     def __init__(self, casa, navegador, motor: str, largura: int, saida: Path) -> None:
         self.casa, self.navegador, self.motor, self.largura, self.saida = casa, navegador, motor, largura, saida
-        self.gente, self.pg, self.erros, self.defeitos, self.cliques = {}, None, [], [], 0
+        self.gente, self.pg, self.de_quem, self.erros, self.defeitos, self.cliques = {}, None, "", [], [], 0
 
     def aba(self, perfil: str):
-        """Uma aba nova da pessoa deste perfil, que já entrou no sistema. A aba do clique anterior se fecha."""
+        """Uma aba limpa da pessoa deste perfil, que já entrou no sistema. No motor do Safari ela é nova, e a do clique anterior se fecha. No do Chrome, abrir aba na máquina do GitHub
+        demora mais do que o clique, e a mesma aba serve depois de esvaziada."""
+        if self.pg and self.motor == "chromium" and self.de_quem == perfil:
+            try:
+                self.pg.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
+                self.pg.goto("about:blank")
+                return self.pg
+            except Exception:  # noqa: BLE001 - a página trocou no meio, e a aba nova resolve
+                pass
         if self.pg:
             self.pg.close()
+        self.de_quem = perfil
         novo = perfil not in self.gente
         if novo:
             contexto = self.navegador.new_context(locale="pt-BR", timezone_id="America/Sao_Paulo", viewport={"width": self.largura, "height": 844 if self.largura < 500 else 900})
