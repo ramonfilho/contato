@@ -102,6 +102,8 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
+# o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
+CAMPOS_COM_LINHAS = frozenset({"texto_da_parte"})
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
@@ -148,6 +150,10 @@ class Fonte:
         self._guardar = guardar_cascata_segundos
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
+
+    def chamar(self, op: str, argumentos: dict) -> Any:
+        """Uma operação da função do banco, para quem escreve um documento pela ordem do contrato (contato/documentos_do_processo.py)."""
+        return self._chamar(op, argumentos)
 
     def entrar(self, email: str, chave: str) -> dict:
         if not self._guardar:
@@ -413,7 +419,8 @@ def _pagina_de_volta(pedida: str, base: str) -> str:
     """A página em que a pessoa estava quando a sessão acabou, para ela cair lá depois de entrar. Só serve endereço destas telas, e nunca o de outro site nem a própria entrada."""
     if not pedida.startswith(f"{base}/") or len(pedida) > 600 or re.search(r"[^!-~]|\\|//|\.\.", pedida):
         return ""
-    return "" if re.match(re.escape(base) + r"/(entrar|sair|renovar|esqueci-a-senha|static|no-ar)\b", pedida) else pedida
+    primeira = re.split(r"[/?#]", pedida.removeprefix(f"{base}/"))[0]
+    return "" if primeira in ("entrar", "sair", "renovar", "esqueci-a-senha", "static", "no-ar") else pedida
 
 
 def _para_entrar(evento: dict, base: str, sessao: str | None) -> dict:
@@ -456,9 +463,14 @@ def limpo(texto: str) -> str:
     return ESPACOS.sub(" ", INVISIVEIS.sub("", texto)).strip(" ")
 
 
+def limpo_com_linhas(texto: str) -> str:
+    """As linhas limpas uma a uma, com no máximo uma linha vazia entre dois parágrafos."""
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(limpo(l) for l in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n"))).strip("\n")
+
+
 def _campos(bruto: str) -> dict[str, str]:
     """Todo campo que chega do navegador, de formulário ou de endereço, passa por aqui e sai limpo. Só os de CAMPOS_CRUS saem como vieram."""
-    return {k: v[0] if k in CAMPOS_CRUS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
+    return {k: v[0] if k in CAMPOS_CRUS else limpo_com_linhas(v[0]) if k in CAMPOS_COM_LINHAS else limpo(v[0]) for k, v in parse_qs(bruto, keep_blank_values=True).items() if v}
 
 
 def _formulario_com_arquivo(evento: dict) -> dict[str, str]:

@@ -87,6 +87,7 @@ class Pessoa:
         self.defeitos.extend(f"{self.quem}, {onde}: o botão {s} não faz nada" for s in soltos)
         if pasta := os.environ.get("CONTATO_FOTOS"):
             Path(pasta).mkdir(parents=True, exist_ok=True)
+            self.pg.wait_for_timeout(700)                                # a página termina de aparecer
             n = len(list(Path(pasta).glob("*.png"))) + 1
             self.pg.screenshot(path=f"{pasta}/{n:03d}_{self.largura}_{self.quem}_{re.sub(r'[^a-z0-9]+', '-', onde.lower())}.png", full_page=True)
         return self
@@ -132,7 +133,7 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     for caixa in ("#u-aprova_estudo", "#u-aprova_termo"):
         central.pg.locator(f"label[for={caixa[1:]}]").click()
     central.confere("usuarios com quem aprova").clica("Cadastrar usuário")
-    central.pg.locator("tr", has_text="ana@teste.invalid").get_by_text("Estudo técnico e Termo de referência").first.wait_for()
+    central.pg.locator("tr", has_text="ana@teste.invalid").get_by_text("Aprova: Estudo técnico e termo de referência").first.wait_for()
     central.confere("usuario cadastrado")
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
@@ -163,9 +164,15 @@ def _escolhe_a_secretaria(p):
 def _segue_sem_modelo(p):
     p.clica("Escolher o modelo")
     p.pg.wait_for_url(re.compile("/compras-parecidas"))
+    # escrever sem modelo vem depois das compras que existem, e está na janela sem a pessoa rolar a página
+    p.pg.locator(".compras-parecidas .compra").first.wait_for()
+    sem_modelo = p.pg.get_by_role("button", name="Escrever sem modelo").first.bounding_box()
+    assert p.pg.evaluate("window.scrollY") == 0 and sem_modelo["y"] + sem_modelo["height"] <= 800, sem_modelo
+    ordem = p.pg.eval_on_selector_all(".compras-parecidas .compra, .rodape-da-escolha", "l => l.map(e => e.className)")
+    assert len(ordem) >= 2 and "rodape-da-escolha" in ordem[-1] and not any("rodape-da-escolha" in o for o in ordem[:-1]), ordem
     p.confere("modelo").volta_para("Voltar para a compra", r"/compra\?processo=")
     p.clica("Modelo", dentro=".etapas", exato=False)
-    p.clica("Seguir sem modelo")
+    p.clica("Escrever sem modelo")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 

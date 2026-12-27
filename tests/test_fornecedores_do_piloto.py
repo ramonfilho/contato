@@ -223,7 +223,7 @@ def test_a_tela_busca_por_get_e_nao_tem_formulario_que_grave(fonte, con):
     assert con.execute("SELECT count(*) AS n FROM contrato_do_cliente").fetchone()["n"] == antes
     # sem sessão a página manda para o login, e o endereço mais longo não existe
     sem = tela.tratar(_pedido("/fornecedores"), fonte, SEGREDO, BASE)
-    assert sem["statusCode"] == 303 and sem["headers"]["location"].endswith("/entrar")
+    assert sem["statusCode"] == 303 and sem["headers"]["location"].endswith("/entrar?volta=%2Fprefeituras%2Fcompras%2Ffornecedores")      # e volta para cá depois de entrar
     assert tela.tratar(_pedido("/fornecedores/" + ALFA, central), fonte, SEGREDO, BASE)["statusCode"] == 404
 
 
