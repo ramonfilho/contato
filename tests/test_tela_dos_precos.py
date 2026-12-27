@@ -7,16 +7,27 @@ import html
 import io
 import json
 import re
+import shutil
+import subprocess
 import threading
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 from xml.etree import ElementTree
 
 import pytest
 
-from contato import busca_de_precos, juiz_da_base_de_leitura, juiz_dos_precos, pesquisa_de_precos, tabela_dos_precos, tela_dos_precos
+from contato import (
+    busca_de_precos,
+    juiz_da_base_de_leitura,
+    juiz_dos_precos,
+    pesquisa_de_precos,
+    tabela_dos_precos,
+    tela_dos_precos,
+)
 from contato import tela_do_piloto as tela
+from contato.precos_do_tribunal import Preco
 from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
 
@@ -39,23 +50,31 @@ class Pessoa:
         return tela.tratar({"rawPath": BASE + partes.path, "rawQueryString": partes.query, "cookies": [f"{tela.COOKIE}={self.sessao}"], "body": corpo,
                             "headers": {"content-type": "application/x-www-form-urlencoded", **cabecalhos}, "requestContext": {"http": {"method": metodo}}}, self.fonte, SEGREDO, BASE)
 
-    def abre(self, compra: int, **consulta: object) -> str:
+    def abre(self, compra: int, clica: bool = True, **consulta: object) -> str:
+        """A página como a pessoa a vê depois de abrir todos os itens. Com `clica` falso, como ela chega: só um item com os preços dentro, e os outros com o endereço deles."""
         r = self.pede("GET", "/precos?" + urlencode({"processo": compra, "procura": 1, **consulta}))
         assert r["statusCode"] == 200, r["body"][:300]
+        return re.sub(r'<div class="dentro-do-item" data-dentro="([^"]+)".*?</div>', lambda m: f'<div class="dentro-do-item">{self.dentro(m[1])}</div>', r["body"]) if clica else r["body"]
+
+    def dentro(self, endereco: str) -> str:
+        """O que chega quando a pessoa clica num item."""
+        r = self.pede("GET", html.unescape(endereco).removeprefix(BASE))
+        assert r["statusCode"] == 200 and "<html" not in r["body"], r["body"][:300]
         return r["body"]
 
     def manda(self, compra: int, **campos: object) -> dict:
         return self.pede("POST", "/precos", urlencode({"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", **campos}))
 
 
-    def responde(self, compra: int, arquivo: tuple[str, bytes] | None = ("proposta.pdf", b"%PDF-1.4 proposta"), **campos: object) -> dict:
-        """A resposta da empresa, com o arquivo, como o navegador manda: multipart, que a AWS entrega em base64."""
+    def responde(self, compra: int, arquivo: tuple[str, bytes] | None = ("proposta.pdf", b"%PDF-1.4 proposta"), sem_sair: bool = False, **campos: object) -> dict:
+        """A resposta da empresa, com o arquivo, como o navegador manda: multipart, que a AWS entrega em base64. Com `sem_sair`, como a página manda, sem trocar de página."""
         limite, todos = "----Teste123", {"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", "acao": "cotou", **campos}
         corpo = b"".join(f'--{limite}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in todos.items())
         nome, dados = arquivo or ("", b"")
         corpo += f'--{limite}\r\nContent-Disposition: form-data; name="arquivo"; filename="{nome}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + dados + f"\r\n--{limite}--\r\n".encode()
         return tela.tratar({"rawPath": BASE + "/precos", "rawQueryString": "", "cookies": [f"{tela.COOKIE}={self.sessao}"], "body": base64.b64encode(corpo).decode(), "isBase64Encoded": True,
-                            "headers": {"content-type": f"multipart/form-data; boundary={limite}"}, "requestContext": {"http": {"method": "POST"}}}, self.fonte, SEGREDO, BASE)
+                            "headers": {"content-type": f"multipart/form-data; boundary={limite}", **({"x-requested-with": "interface"} if sem_sair else {})},
+                            "requestContext": {"http": {"method": "POST"}}}, self.fonte, SEGREDO, BASE)
 
 
 def texto(pagina: str) -> str:
@@ -88,12 +107,32 @@ def central(quem):  # noqa: F811
     return Pessoa(quem["central"])
 
 
-def test_a_primeira_abertura_mostra_a_moldura_e_pede_a_pesquisa_em_seguida(compra, dela):
-    r = dela.pede("GET", f"/precos?processo={compra}&de=compras")
-    assert "Estamos procurando os preços desta compra. São 3 itens." in texto(r["body"]) and "procura=1" in r["body"] and 'class="item-preco"' not in r["body"]
-    dela.abre(compra)
+def esperando(pagina: str) -> list[str]:
+    """Os itens que a página ainda mostra com a etiqueta Procurando."""
+    return re.findall(r'id="item-(\d+)" data-procurando', pagina)
+
+
+def chega(dela, compra: int, itens: list[str], **mais: object) -> dict:
+    """O que o compra.js pede de 2 em 2 segundos, com a página aberta."""
+    r = dela.pede("GET", "/precos?" + urlencode({"processo": compra, "chegaram": 1, "esperam": "-".join(itens), **mais}))
+    assert r["statusCode"] == 200, r["body"][:300]
+    return json.loads(r["body"])
+
+
+def test_a_primeira_abertura_mostra_a_lista_inteira_e_os_precos_chegam_nela(compra, dela, banco):  # noqa: F811
+    r = dela.pede("GET", f"/precos?processo={compra}&de=compras")["body"]
+    itens = esperando(r)
+    assert len(itens) == 3 and r.count(">Procurando</span>") == 3 and "Estamos procurando os preços desta compra." in texto(r) and "Valor da compra: procurando os preços" in texto(r)
+    assert re.search(r'<button[^>]*type="submit" disabled title="Estamos procurando[^>]*>Enviar ao setor de compras', r) and '" open>' not in r and "<noscript>" in r
+    # quem acompanha não pesquisa nem grava nada
+    assert chega(dela, compra, itens) == {"itens": [], "partes": {"conta": "Procurando os preços. 0 de 3 itens já estão prontos."}, "faltam": 3}
+    assert banco.execute("SELECT count(*) AS n FROM precos_achados_do_item").fetchone()["n"] == 0
+    # o fim da espera: o banco pesquisa o que falta, e a página recebe só o que ainda esperava, com o aviso, os botões da lista, o total e o envio
+    fim = chega(dela, compra, itens[1:], procura=1)
+    assert len(fim["itens"]) == 2 and fim["faltam"] == 0 and fim["abre"] == int(itens[1]) and set(fim["partes"]) == {"alto", "barra", "fim"} and "Faltam resolver 2 itens para enviar." in texto(fim["partes"]["alto"])
+    assert "Só o que pede atenção (2)" in fim["partes"]["barra"] and "R$ 2.060,00" in texto(fim["partes"]["fim"]) and "Falta resolver:" in fim["partes"]["fim"]
     depois = dela.pede("GET", f"/precos?processo={compra}&de=compras")["body"]
-    assert "data-procura-os-precos" not in depois and depois.count('class="item-preco"') == 3
+    assert "data-prepara" not in depois and not esperando(depois) and depois.count('class="item-preco"') == 3
 
 
 def test_a_lista_mostra_o_preco_o_total_quantos_valem_e_o_que_falta(compra, dela):
@@ -212,7 +251,7 @@ def test_o_pedido_de_preco_vem_pronto_com_quem_ja_vendeu_e_a_resposta_entra_na_c
 def test_a_resposta_recusada_volta_com_o_que_foi_escrito(compra, dela, central):
     andador = item(dela.abre(compra), "andador articulado")
     numero = re.search(r'id="item-(\d+)"', andador)[1]
-    assert "Peça o preço às empresas" in texto(andador)
+    assert "Peça o preço a pelo menos três empresas." in texto(andador)
     for campos, frase in (({"valor": "12,50", "dia": "amanhã"}, "Escreva o dia, o mês e o ano"), ({"valor": "doze", "dia": "01/12/2026"}, "Escreva o preço de uma unidade"),
                           ({"valor": "12,50", "dia": "01/12/2999"}, "não pode ser depois de hoje")):
         r = dela.responde(compra, item=numero, empresa="Ortopedia Betim", **campos)
@@ -359,15 +398,40 @@ def test_a_compra_recem_aberta_manda_preparar_os_precos_e_a_pagina_deles_ja_abre
     assert r["statusCode"] == 200 and json.loads(r["body"]) == {"prontos": 3, "faltam": 0} and len(modelo) == 3
     ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
     pagina = dela.pede("GET", f"/precos?processo={com_servico}&de=compra")["body"]
-    assert "data-procura-os-precos" not in pagina and pagina.count('class="item-preco"') == 3 and len(modelo) == 3          # nada é conferido duas vezes
+    assert "data-prepara" not in pagina and pagina.count('class="item-preco"') == 3 and len(modelo) == 3          # nada é conferido duas vezes
 
 
-def test_a_abertura_espera_so_enquanto_falta_conferir_e_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
-    dela.abre(compra)                                                              # alguém já pesquisou sem a conferência
+def test_cada_preco_aparece_quando_o_modelo_confere_e_quem_ja_mexe_num_item_continua_vendo_os_prontos(compra, dela, modelo, monkeypatch):
+    dela.abre(compra)                                                              # alguém já pesquisou sem a conferência, e esse preço ainda pode mudar
+    itens = esperando(dela.pede("GET", f"/precos?processo={compra}&de=compra")["body"])
+    assert len(itens) == 3
+    do_item = juiz_dos_precos.do_item
+
+    def cai_na_muleta(pedido, *resto, **mais):
+        if "muleta" in pedido["texto"]:
+            raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
+        return do_item(pedido, *resto, **mais)
+    monkeypatch.setattr(juiz_dos_precos, "do_item", cai_na_muleta)
+    assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 2, "faltam": 1}
+    d = chega(dela, compra, itens)
+    assert len(d["itens"]) == 2 and d["faltam"] == 1 and d["partes"] == {"conta": "Procurando os preços. 2 de 3 itens já estão prontos."}
+    assert chega(dela, compra, itens[1:2])["itens"] == [] and chega(dela, compra, [])["itens"] == []       # o que a página já tem não vai de novo, e o que não ficou pronto não vai
+    # quem grava alguma coisa num item pronto volta para a mesma lista, e só o que falta continua chegando
+    volta = dela.pede("GET", f"/precos?processo={compra}&feito=justificou&item={itens[2]}")["body"]
+    assert esperando(volta) == itens[1:2] and re.search(rf'id="item-{itens[2]}" data-atencao open', volta) and "Justificativa gravada." in volta
+
+
+def test_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
+    dela.abre(compra)
     espera = dela.pede("GET", f"/precos?processo={compra}&de=compra")["body"]
-    assert "data-procura-os-precos" in espera and re.search(r'data-prepara="[^"]*prepara=1"', espera) and "<noscript>" in espera
-    for depois_de in ("feito=tirou&item=1", "atencao=1", "tabela=1", "procura=1"):       # quem volta de um envio ou de um filtro nunca espera de novo
-        assert "data-procura-os-precos" not in dela.pede("GET", f"/precos?processo={compra}&{depois_de}")["body"], depois_de
+    assert re.search(r'data-prepara="[^"]*prepara=1"', espera) and re.search(r'data-chegaram="[^"]*chegaram=1"', espera)
+    n = esperando(espera)[2]
+    for pronta in ("procura=1", "tabela=1", f"procura=1&feito=justificou&item={n}"):       # a espera que acabou sem o modelo não recomeça
+        assert "data-prepara" not in dela.pede("GET", f"/precos?processo={compra}&{pronta}")["body"], pronta
+    assert chega(dela, compra, esperando(espera), procura=1)["faltam"] == 0
+    # quem grava alguma coisa depois dela leva isso junto, e volta para os mesmos preços
+    r = dela.manda(compra, acao="justificou", item=n, texto="Só há um fabricante no estado.", procura="1")
+    assert "procura=1" in r["headers"]["location"]
 
     def caiu(*_a, **_k):
         raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
@@ -432,6 +496,39 @@ def test_o_pedido_ja_vem_com_o_prazo_e_a_pessoa_troca_o_dia_em_um_campo(compra, 
     assert f'data-no-texto="{dia}"' in campo and f"até {dia}." in muleta and re.search(r'data-prazo-do-pedido="(pedido-\d+)"', campo)[1] in muleta
 
 
+def test_os_cinco_dias_uteis_pulam_o_fim_de_semana_e_o_feriado_nacional():
+    assert tela_dos_precos.dia_util_depois(dt.date(2026, 12, 27), 5) == dt.date(2027, 1, 4) and tela_dos_precos.dia_util_depois(dt.date(2027, 1, 4), 5) == dt.date(2027, 1, 11)
+
+
+def test_a_resposta_sai_sem_trocar_de_pagina_e_o_envio_repetido_entra_uma_vez_so(compra, dela):
+    """Trocar de página esvazia o campo do arquivo, e a pessoa escolhia de novo a proposta que já tinha escolhido, a cada recusa e a cada queda."""
+    andador = item(dela.abre(compra), "andador articulado")
+    numero = re.search(r'id="item-(\d+)"', andador)[1]
+    [forma] = [f for f in re.findall(r"<form[^>]*>", andador) if "multipart/form-data" in f]
+    assert "data-ui-envia" in forma
+    certa = {"item": numero, "empresa": "Ortopedia Um", "valor": "190,00", "dia": dt.date.today().strftime("%d/%m/%Y")}
+
+    def manda(**muda):
+        r = dela.responde(compra, sem_sair=True, **{**certa, **muda})
+        assert r["headers"]["content-type"].startswith("application/json")
+        return r["statusCode"], json.loads(r["body"])
+    assert manda(valor="zero") == (400, {"aviso": "Escreva o preço de uma unidade, como 1.234,56. Nada foi gravado ainda."})
+    assert manda(token="outra") == (403, {"aviso": "O formulário veio sem a confirmação da sua sessão, e nada foi gravado."})
+    codigo, dito = manda()
+    assert codigo == 200 and dito["ir"].startswith(f"{BASE}/precos?") and "feito=cotou" in dito["ir"] and dito["ir"].endswith(f"#item-{numero}")
+    assert manda() == (200, dito)
+    assert item(dela.abre(compra), "andador articulado").count('value="desfez_a_cotacao"') == 1
+    assert manda(valor="191,00")[0] == 200 and item(dela.abre(compra), "andador articulado").count('value="desfez_a_cotacao"') == 2      # outro preço é outra resposta
+    sessao, dela.sessao = dela.sessao, "vencida"
+    assert manda() == (401, {})
+    dela.sessao = sessao
+
+
+def test_o_arquivo_que_chega_quebrado_manda_apertar_de_novo_e_nao_escolher_de_novo():
+    with pytest.raises(pesquisa_de_precos.PesquisaInvalida, match="não chegou inteiro, e nada foi gravado. Aperte Anotar a resposta de novo."):
+        pesquisa_de_precos._anexo({"nome": "proposta.pdf", "base64": "JVBERi0*"})
+
+
 def test_o_arquivo_e_obrigatorio_e_a_tela_diz_o_artigo_do_decreto(compra, dela):
     muleta = item(dela.abre(compra), "muleta axilar")
     assert re.search(r'name="arquivo" type="file"[^>]* required', muleta) and "O decreto 826/2023 pede este arquivo no processo (art. 3º, VII)." in texto(muleta)
@@ -473,3 +570,277 @@ def test_o_maior_arquivo_que_a_tela_aceita_cabe_em_cada_chamada_da_aws(compra, d
     viagens["arquivo baixado"] = len(json.dumps(dela.pede("GET", baixa.removeprefix(BASE))))
     assert {"envio", "precos.anotar", "precos.anexo", "arquivo baixado"} <= set(viagens) and all(n < 6_291_456 for n in viagens.values()), viagens
     assert viagens["envio"] > 5_300_000                                              # a conta é a do arquivo inteiro, em base64
+
+
+# ---- o que a conferência de 27/12/2026 achou, e o que nenhum teste pegava
+
+HOJE_BR = dt.date.today().strftime("%d/%m/%Y")
+
+
+def numero_do_item(pagina: str, nome: str) -> str:
+    return re.search(r'id="item-(\d+)"', item(pagina, nome))[1]
+
+
+def planilha(dela: Pessoa, compra: int) -> dict[str, dict[str, tuple[str, int]]]:
+    """Cada aba pelo nome, com o texto e o estilo de cada célula."""
+    r = dela.pede("GET", f"/precos?processo={compra}&planilha=1&procura=1")
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(r["body"]))) as z:
+        nomes = [s.get("name") for s in ElementTree.fromstring(z.read("xl/workbook.xml")).iter() if s.tag.endswith("}sheet")]
+        return {nome: {c.get("r"): ("".join(c.itertext()), int(c.get("s"))) for c in ElementTree.fromstring(z.read(f"xl/worksheets/sheet{n}.xml")).iter() if c.tag.endswith("}c")}
+                for n, nome in enumerate(nomes, 1)}
+
+
+def linhas_da_aba(aba: dict[str, tuple[str, int]], coluna: str) -> list[dict[str, tuple[str, int]]]:
+    """As linhas de uma aba, cada célula pelo nome da coluna. A cabeça da tabela é a linha que tem `coluna`."""
+    cabeca = next(int(k[1:]) for k, (v, _) in aba.items() if v == coluna)
+    nomes = {k[0]: v for k, (v, _) in aba.items() if int(k[1:]) == cabeca}
+    return [{nomes[k[0]]: c for k, c in aba.items() if int(k[1:]) == n} for n in range(cabeca + 1, max(int(k[1:]) for k in aba) + 1)]
+
+
+def abrir_na_etapa(quem, *itens) -> int:  # noqa: F811
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": q, "texto": t, "unidade": "unidade"} for t, q in itens])
+    ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
+    return r["id"]
+
+
+def test_o_preco_do_portal_nacional_sai_e_volta_para_a_conta(banco, quem, dela):  # noqa: F811
+    """O número do Portal é negativo e tem até 17 algarismos. Com o limite antigo, de 15, os dois botões recusavam."""
+    dia = (dt.date.today() - dt.timedelta(days=30)).isoformat()
+    carregar(banco, *(Preco("portal", f"chave-{n}", dia, f"PREFEITURA {n}", "Betim", "MG", f"{n:014d}", f"EMPRESA {n}", f"compra {n}/2026", "CADEIRA DE RODAS DOBRAVEL EM ACO", "UNIDADE", 10.0, v)
+                      for n, v in ((1, 500.0), (2, 600.0), (3, 700.0), (4, 610.0))))
+    compra = abrir_na_etapa(quem, ("cadeira de rodas", "2"))
+    pagina = dela.abre(compra)
+    numeros = re.findall(r'name="preco_id" value="(-\d+)"', pagina)
+    assert len(numeros) == 4 and max(len(n) for n in numeros) > 16
+    n = numero_do_item(pagina, "cadeira de rodas")
+    aviso_e_volta(dela.manda(compra, acao="tirou", item=n, preco_id=numeros[0], texto="Outro modelo."))
+    assert "3 preços que valem" in texto(dela.abre(compra, item=n))
+    aviso_e_volta(dela.manda(compra, acao="pos", item=n, preco_id=numeros[0]))
+    assert "4 preços que valem" in texto(dela.abre(compra, item=n))
+
+
+def test_o_item_fora_do_catalogo_nao_escreve_none_em_lugar_nenhum(compra, dela):
+    paginas = [texto(dela.abre(compra)), texto(dela.abre(compra, tabela=1)), " ".join(v for aba in planilha(dela, compra).values() for v, _ in aba.values())]
+    assert not any(re.search(r"\bNone\b", p) for p in paginas)
+    assert tabela_dos_precos._escrito(None) == "" and "None" not in tabela_dos_precos._celula("A1", None)
+
+
+def test_o_preco_de_menos_de_um_real_mostra_as_quatro_casas_e_cada_linha_fecha_com_o_total(banco, quem, dela):  # noqa: F811
+    carregar(banco, *(preco(n, v, descricao="COMPRIMIDO DE LOSARTANA 50 MG") for n, v in ((1, 0.0230), (2, 0.0240), (3, 0.0255))), *(preco(n, v) for n, v in ((4, 500.0), (5, 600.0), (6, 610.0))))
+    compra = abrir_na_etapa(quem, ("comprimido de losartana 50 mg", "500000"), ("cadeira de rodas", "3"))
+    pagina = dela.abre(compra)
+    linha = texto(item(pagina, "comprimido de losartana 50 mg"))
+    assert "R$ 0,0240" in linha and "R$ 12.000,00" in linha and "R$ 0,0230" in linha and "R$ 0,02 " not in linha and "Valor da compra: R$ 13.800,00" in texto(pagina)
+    quadro = texto(dela.abre(compra, tabela=1))
+    assert "R$ 0,0230, R$ 0,0240, R$ 0,0255" in quadro and quadro.count("R$ 12.000,00") == 2 and "R$ 0,02 " not in quadro and "Valor estimado da compra: R$ 13.800,00" in quadro
+    abas, somas = planilha(dela, compra), []
+    for nome, unitario in (("Objeto e valor estimado", "Preço de cada um"), ("Memória de cálculo", "Preço do meio")):
+        linhas = linhas_da_aba(abas[nome], unitario)
+        assert len(linhas) == 2 and all((Decimal(li[unitario][0]) * Decimal(li["Quantidade"][0])).quantize(Decimal("0.01")) == Decimal(li["Total"][0]) for li in linhas), (nome, linhas)
+        assert [li[unitario] for li in linhas] == [("0.0240", tabela_dos_precos._REAIS_COM_QUATRO_CASAS), ("600.00", tabela_dos_precos._REAIS)]
+        somas.append(sum(Decimal(li["Total"][0]) for li in linhas))
+    total = certo("consultadas.pesquisa", usuario_id=quem["saude"], processo_id=compra)["total"]
+    assert [*somas, Decimal(str(total))] == [Decimal("13800.00")] * 3
+    assert '"R$"\\ #,##0.0000' in html.unescape(tabela_dos_precos._ESTILOS)      # a planilha mostra R$ 0,0240, e não R$ 0,024
+
+
+def test_as_datas_da_tabela_e_da_planilha_saem_no_dia_certo_e_no_formato_daqui(compra, dela):
+    n = numero_do_item(dela.abre(compra), "muleta axilar")
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa="Empresa que calou", dia="05/01/2026"))
+    aviso_e_volta(dela.responde(compra, item=n, empresa="Ortopedia Betim", valor="95,00", dia="02/02/2026"))
+    quadro = texto(dela.abre(compra, tabela=1))
+    do_preco = dt.date.today() - dt.timedelta(days=30)
+    assert "05/01/2026 Não respondeu" in quadro and "02/02/2026" in quadro and f"{do_preco:%d/%m/%Y}" in quadro and f"Pesquisa feita em {HOJE_BR}." in quadro
+    assert not re.search(r"\d{4}-\d{2}-\d{2}", quadro)
+    abas = planilha(dela, compra)
+    dias = {li["Data"] for li in linhas_da_aba(abas["Preços coletados"], "Data")} | {li["Pedido mandado em"] for li in linhas_da_aba(abas["Empresas consultadas"], "Pedido mandado em")}
+    # a planilha guarda o dia como a conta de dias desde 30/12/1899: 02/02/2026 é o 46055
+    certos = {"46055", "46027", str(do_preco.toordinal() - dt.date(1899, 12, 30).toordinal())}
+    assert {(d, tabela_dos_precos._DATA) for d in certos} <= dias
+
+
+def test_enquanto_procura_a_pagina_nao_diz_que_todos_os_itens_tem_preco(compra, dela):
+    r = texto(dela.pede("GET", f"/precos?processo={compra}")["body"])
+    assert "Estamos procurando os preços desta compra. Eles aparecem na lista sozinhos." in r and "Todos os itens têm preço" not in r
+
+
+def test_a_mesma_empresa_que_responde_tres_vezes_conta_uma_vez_com_a_ultima_resposta(compra, dela):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    dias = [(dt.date.today() - dt.timedelta(days=d)).strftime("%d/%m/%Y") for d in (10, 2, 5)]
+    for dia, nome, valor in zip(dias, ("Papelaria Silva", "PAPELARIA SILVA LTDA", "Papelaria Silva ME"), ("100,00", "300,00", "200,00"), strict=True):
+        aviso_e_volta(dela.responde(compra, item=n, da_lista="-", empresa=nome, valor=valor, dia=dia))
+    andador = texto(item(dela.abre(compra, item=n), "andador articulado"))
+    assert "1 preço que vale" in andador and "R$ 900,00" in andador and "Falta justificar" in andador      # vale a de R$ 300,00, que é a mais nova, para 3 andadores
+    assert andador.count(f"A mesma empresa tem outra resposta, de {dias[1]}, e cada empresa conta uma vez.") == 2 and "passou de seis meses" not in andador
+    aviso_e_volta(dela.responde(compra, item=n, da_lista="-", empresa="Papelaria Souza", valor="500,00", dia=dias[0]))
+    assert "2 preços que valem" in texto(item(dela.abre(compra, item=n), "andador articulado"))
+
+
+def test_quem_respondeu_se_escolhe_na_lista_das_consultadas(compra, dela):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    assert 'name="da_lista"' not in item(dela.abre(compra, item=n), "andador articulado")      # sem ninguém na lista, só o nome para escrever
+    for nome in ("Ortopedia Betim Comércio Ltda", "Casa do Andador"):
+        aviso_e_volta(dela.manda(compra, acao="consultou", item=n, empresa=nome, dia=HOJE_BR))
+    andador = item(dela.abre(compra, item=n), "andador articulado")
+    lista = re.search(r'<select id="quem-.*?</select>', andador)[0]
+    assert re.findall(r"<option[^>]*>([^<]+)</option>", lista) == ["Escolha a empresa", "Ortopedia Betim Comércio Ltda", "Casa do Andador", "Outra empresa"]
+    recusa = dela.responde(compra, item=n, da_lista="", valor="300,00", dia=HOJE_BR)
+    assert recusa["statusCode"] == 400 and "Escolha a empresa que respondeu. Nada foi gravado ainda." in texto(recusa["body"])
+    # a recusa por outro motivo não perde a escolha, e o que ficou escrito no campo escondido não vale
+    recusa = dela.responde(compra, item=n, da_lista="Casa do Andador", empresa="nome velho", valor="zero", dia=HOJE_BR)
+    assert recusa["statusCode"] == 400 and '<option value="Casa do Andador" selected>' in recusa["body"]
+    aviso_e_volta(dela.responde(compra, item=n, da_lista="Casa do Andador", empresa="nome velho", valor="300,00", dia=HOJE_BR))
+    depois = item(dela.abre(compra, item=n), "andador articulado")
+    assert re.search(rf"Casa do Andador {HOJE_BR} Respondeu em {HOJE_BR}", texto(depois)) and "nome velho" not in depois and "Casa do Andador, que já respondeu" in depois
+    assert '<option value="Ortopedia Betim Comércio Ltda" selected>' in depois       # só falta ela, e a lista já vem nela
+
+
+@pytest.mark.parametrize("valor", ["0,00001", "0,00004", "10.000.000.000", "9.999.999.999,99999"])
+def test_o_preco_absurdo_volta_com_a_frase_e_nada_se_grava(compra, dela, banco, valor):  # noqa: F811
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    r = dela.responde(compra, item=n, empresa="Empresa A", valor=valor, dia=HOJE_BR)
+    assert r["statusCode"] == 400 and "Confira o preço de uma unidade: ele vai de R$ 0,0001 até menos de R$ 10 bilhões." in texto(r["body"]) and f'value="{valor}"' in r["body"]
+    assert banco.execute("SELECT count(*) AS n FROM acao_na_pesquisa_de_precos").fetchone()["n"] == 0
+
+
+def test_a_tela_recusa_antes_do_banco_o_valor_zero_a_falta_do_arquivo_e_quem_nao_esta_com_a_vez(compra, dela, central, monkeypatch):
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    foi = []
+    for nome in ("anotar_preco", "anotar_consulta", "justificar_todas"):
+        monkeypatch.setattr(tela.Fonte, nome, lambda *a, **k: foi.append(a) or {"feito": True})
+    assert "Escreva o preço de uma unidade" in texto(dela.responde(compra, item=n, empresa="Empresa A", valor="0,00", dia=HOJE_BR)["body"])
+    assert "Anexe a proposta da empresa" in texto(dela.responde(compra, None, item=n, empresa="Empresa A", valor="10,00", dia=HOJE_BR)["body"])
+    for campos in ({"acao": "consultou", "item": n, "empresa": "Empresa A", "dia": HOJE_BR}, {"acao": "justificou", "item": n, "texto": "x"}, {"acao": "justificou_todas"}):
+        r = central.manda(compra, **campos)
+        assert r["statusCode"] == 400 and tela_dos_precos.NAO_E_A_VEZ in html.unescape(r["body"])
+    assert foi == []
+
+
+def test_usar_todas_as_justificativas_e_uma_chamada_so_ao_banco(banco, quem, dela, monkeypatch):  # noqa: F811
+    nomes = ("muleta axilar", "bengala de aluminio", "colar cervical")
+    carregar(banco, *(preco(10 * k + n, 80.0 + n, descricao=nome.upper()) for k, nome in enumerate(nomes, 1) for n in (1, 2)))
+    compra = abrir_na_etapa(quem, *((nome, "10") for nome in nomes))
+    assert "Usar as 3 justificativas" in dela.abre(compra)
+    ops, de_verdade = [], dela.fonte._chamar
+    monkeypatch.setattr(dela.fonte, "_chamar", lambda op, *a, **k: ops.append(op) or de_verdade(op, *a, **k))
+    aviso_e_volta(dela.manda(compra, acao="justificou_todas"))
+    assert ops.count("precos.justificar_todas") == 1 and "precos.anotar" not in ops and "consultadas.pesquisa" not in ops
+    pagina = dela.abre(compra)
+    assert texto(pagina).count("Com justificativa") == 3 and "Usar as" not in pagina and banco.execute("SELECT count(*) AS n FROM acao_na_pesquisa_de_precos").fetchone()["n"] == 3
+    aviso_e_volta(dela.manda(compra, acao="justificou_todas"))       # a segunda vez, de outra aba, não repete nada
+    assert banco.execute("SELECT count(*) AS n FROM acao_na_pesquisa_de_precos").fetchone()["n"] == 3
+
+
+def test_a_pagina_traz_so_um_item_por_dentro_e_os_outros_no_clique(compra, dela, quem, banco):  # noqa: F811
+    pagina = dela.abre(compra, clica=False)
+    abertos = re.findall(r'<details class="item-preco" id="item-(\d+)"[^>]* open>', pagina)
+    enderecos = [html.unescape(e) for e in re.findall(r'data-dentro="([^"]+)"', pagina)]
+    assert abertos == [numero_do_item(pagina, "muleta axilar")] and len(enderecos) == 2 and pagina.count("Preços que valem: ") == 1      # a muleta é o primeiro que falta resolver
+    pedaco = dela.dentro(enderecos[0])
+    assert "4 preços que valem" in texto(pedaco) and "Tirar da conta" in pedaco and "Texto do pedido" in pedaco
+    # o pedaço é o mesmo item da leitura inteira, e o que mudou de texto depois da abertura é pesquisado no clique
+    inteiro = next(i for i in certo("consultadas.pesquisa", usuario_id=quem["saude"], processo_id=compra)["itens"] if i["texto"] == "cadeira de rodas")
+    assert certo("consultadas.um_item", usuario_id=quem["saude"], processo_id=compra, item_id=inteiro["item_id"]) == inteiro
+    banco.execute("UPDATE item_do_pedido SET texto = 'cadeira de rodas dobravel' WHERE id = %s", (inteiro["item_id"],))
+    assert "4 preços que valem" in texto(dela.dentro(enderecos[0]))
+    # o formulário que chegou no clique leva a sessão, a compra e o preço, e grava como os outros
+    forma = next(f for f in re.findall(r"<form.*?</form>", pedaco, re.DOTALL) if 'value="tirou"' in f)
+    campos = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', forma)}
+    aviso_e_volta(dela.pede("POST", "/precos", urlencode({**campos, "texto": "Outro modelo."})))
+    assert "3 preços que valem" in texto(dela.dentro(enderecos[0]))
+    # quem não vê a compra não vê o pedaço, e o item que não existe também não
+    obras, sem_item = Pessoa(quem["obras"]), re.sub(r"dentro=\d+", "dentro=999999", enderecos[0])
+    assert [obras.pede("GET", enderecos[0].removeprefix(BASE))["statusCode"], dela.pede("GET", sem_item.removeprefix(BASE))["statusCode"]] == [404, 404]
+
+
+def test_a_pagina_de_100_itens_com_60_precos_cada_um_fica_longe_do_teto_da_aws(compra, dela, monkeypatch):
+    """A resposta da nuvem cabe em 6 MB. Com tudo dentro, 50 itens davam 5,4 MB."""
+    de_verdade = dela.fonte._chamar
+
+    def cem_itens(op, argumentos, *a):
+        r = de_verdade(op, argumentos, *a)
+        if op != "consultadas.pesquisa":
+            return r
+        assert argumentos.get("so_item") == 0
+        cheio, leve = next(i for i in r["itens"] if "precos" in i), next(i for i in r["itens"] if "precos" not in i)
+        cheio["precos"] = [{**cheio["precos"][0], "id": -n} for n in range(1, 61)]
+        return {**r, "itens": [cheio, *({**leve, "item_id": 1000 + n, "texto": "Item de nome comprido, com a descrição inteira que a secretaria escreveu " * 3} for n in range(99))]}
+    monkeypatch.setattr(dela.fonte, "_chamar", cem_itens)
+    pagina = dela.abre(compra, clica=False)
+    assert pagina.count('class="item-preco"') == 100 and len(pagina.encode()) < 600_000
+
+
+def test_o_que_a_pessoa_faz_aparece_na_tela_e_nunca_no_processo(com_servico, modelo, dela, quem):  # noqa: F811
+    ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
+    assert dela.fonte.preparar_precos(quem["saude"], com_servico)["faltam"] == 0
+    pagina = dela.abre(com_servico)
+    assert '<p class="o-que-fazer">' in pagina and "Peça o preço a pelo menos três empresas." in texto(re.search(r'<p class="o-que-fazer">.*?</p>', pagina)[0])
+    no_processo = texto(re.search(r'<section class="tabela-do-processo".*?</section>', dela.abre(com_servico, tabela=1), re.DOTALL)[0])
+    no_processo += " ".join(v for aba in planilha(dela, com_servico).values() for v, _ in aba.values())
+    assert "Peça o preço" not in no_processo
+
+
+def test_a_resposta_que_venceu_pede_o_preco_de_novo_e_o_valor_enviado_nao_muda(compra, dela, central, monkeypatch):
+    n, hoje = numero_do_item(dela.abre(compra), "andador articulado"), dt.date.today()
+    for k, dias in enumerate((170, 175, 178)):
+        aviso_e_volta(dela.responde(compra, item=n, empresa=f"Empresa {k}", valor=f"{100 + k},00", dia=(hoje - dt.timedelta(days=dias)).strftime("%d/%m/%Y")))
+    monkeypatch.setattr(pesquisa_de_precos, "_hoje", lambda: hoje + dt.timedelta(days=20))
+    assert "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo." in texto(item(dela.abre(compra, item=n), "andador articulado"))
+    monkeypatch.setattr(pesquisa_de_precos, "_hoje", lambda: hoje)
+    aviso_e_volta(dela.manda(compra, acao="justificou", item=numero_do_item(dela.abre(compra), "muleta axilar"), texto="Só duas prefeituras compraram."))
+    total = re.search(r"Valor da compra: (R\$ [\d.,]+)", texto(dela.abre(compra)))[1]
+    assert dela.manda(compra, acao="enviou", por="secretaria", etapa="pesquisa-de-precos")["statusCode"] == 303
+    monkeypatch.setattr(pesquisa_de_precos, "_hoje", lambda: hoje + dt.timedelta(days=200))
+    assert f"Valor da compra: {total}" in texto(central.abre(compra))
+    assert central.manda(compra, acao="aprovou", por="compras", etapa="pesquisa-de-precos")["statusCode"] == 303
+    assert f"Valor da compra: {total}" in texto(dela.abre(compra)) and f"Valor estimado da compra: {total}" in texto(dela.abre(compra, tabela=1))
+
+
+def test_gravar_a_mudanca_so_acende_com_o_texto_mudado(compra, dela):
+    n = numero_do_item(dela.abre(compra), "muleta axilar")
+    assert "data-so-se-mudar" not in item(dela.abre(compra, item=n), "muleta axilar")           # o texto pronto ainda não foi gravado
+    aviso_e_volta(dela.manda(compra, acao="justificou", item=n, texto="Só duas prefeituras compraram."))
+    muleta = item(dela.abre(compra, item=n), "muleta axilar")
+    assert re.search(r'<form[^>]* data-so-se-mudar="Mude o texto para gravar\."', muleta) and "Gravar a mudança" in muleta
+
+
+def test_o_arquivo_baixado_guarda_o_acento_do_nome(compra, dela):
+    """A página pega o primeiro nome do cabeçalho (guardaArquivo, no interface.js), e por isso o que tem acento vai na frente."""
+    cabecalho = dela.pede("GET", f"/precos?processo={compra}&planilha=1&procura=1")["headers"]["content-disposition"]
+    assert cabecalho.startswith("attachment; filename*=UTF-8''Pesquisa%20de%20pre%C3%A7os%20") and 'filename="Pesquisa de pre_os' in cabecalho
+    n = numero_do_item(dela.abre(compra), "andador articulado")
+    aviso_e_volta(dela.responde(compra, ("Proposta da Ortopedia São João.pdf", b"%PDF-1.4 x"), item=n, empresa="Ortopedia", valor="10,00", dia=HOJE_BR))
+    baixa = html.unescape(re.search(r'href="([^"]*anexo=\d+)"', dela.abre(compra, item=n))[1])
+    assert dela.pede("GET", baixa.removeprefix(BASE))["headers"]["content-disposition"].startswith("attachment; filename*=UTF-8''Proposta%20da%20Ortopedia%20S%C3%A3o%20Jo%C3%A3o.pdf")
+
+ESPERA = """
+const fs = require('fs'), vm = require('vm'), respostas = JSON.parse(process.argv[2]), nada = () => {};
+let chamadas = 0, fins = 0, esperou = 0, marcou = 0, caiNoFim = Number(process.argv[3]);
+const procura = { getAttribute: (a) => a }, conta = { getAttribute: () => 'demora' };
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
+  document: { querySelector: (s) => s === '[data-prepara]' ? procura : s === '[data-muda=conta]' ? conta : null, querySelectorAll: () => [], getElementById: () => null, addEventListener: nada, activeElement: null },
+  window: { addEventListener: nada }, location: { search: '', href: 'https://exemplo.invalid/precos?processo=1' }, URL, history: { state: null, replaceState: (_e, _t, u) => { marcou += u.searchParams.get('procura') === '1'; } },
+  scrollY: 0, innerHeight: 800, scrollBy: nada, clearTimeout: nada,
+  setTimeout: (faz, ms) => { if (ms === 2000) return; esperou += ms || 0; setImmediate(faz); },      // a de 2 segundos só pergunta o que já chegou, e aqui não conta
+  fetch: (url) => {
+    let r = { itens: [], partes: {}, faltam: 1 };
+    if (url === 'data-prepara') { r = respostas[chamadas]; chamadas += 1; }
+    else if (url.includes('procura=1')) { fins += 1; r = caiNoFim-- > 0 ? 'cai' : { itens: [], partes: {}, faltam: 0 }; }
+    return Promise.resolve({ ok: r !== 'cai', redirected: false, json: () => Promise.resolve(r) });
+  },
+});
+setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])), 150);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sem o node para rodar o compra.js")
+@pytest.mark.parametrize(("respostas", "cai_no_fim", "certo_"), [
+    (["cai", "cai", {"prontos": 2, "faltam": 0}], 0, [3, 1, 6000, 0]),                      # duas quedas, e a terceira chamada sai sozinha
+    (["cai", "cai", "cai"], 0, [3, 1, 6000, 1]),                                             # na terceira queda entra a pesquisa do próprio banco, e o endereço guarda que a espera acabou
+    ([{"prontos": 1, "faltam": 1}, {"prontos": 1, "faltam": 0}], 0, [2, 1, 0, 0]),            # enquanto anda, uma chamada atrás da outra
+    ([{"prontos": 0, "faltam": 2}, {"prontos": 0, "faltam": 2}], 0, [2, 1, 1000, 1]),         # o modelo fora do ar: a espera antiga, de 3 segundos, passava do limite de uma consulta
+    ([{"prontos": 3, "faltam": 0}], 2, [1, 3, 6000, 0]),                                     # a última leitura que cai é feita de novo, até os preços entrarem
+])
+def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_termina(respostas, cai_no_fim, certo_):
+    r = subprocess.run(["node", "-e", ESPERA, str(RAIZ / "contato/tela_estatica/compra.js"), json.dumps(respostas), str(cai_no_fim)], capture_output=True, text=True, timeout=20, check=False)
+    assert r.stdout and json.loads(r.stdout) == certo_, r.stderr[-600:]

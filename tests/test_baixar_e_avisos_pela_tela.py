@@ -76,7 +76,7 @@ def test_os_avisos_da_lista_seguem_a_compra(site, quem, monkeypatch):  # noqa: F
     for endereco in (f"processo={compra}&procura=1", f"processo={compra}&tabela=1"):
         assert f"/documento/baixar?processo={compra}&tipo=mapa_de_precos" in site.pagina("saude", "/precos", endereco).replace("&amp;", "&")
     rascunho = site.abre("saude", "/documento/baixar", f"processo={compra}&tipo=mapa_de_precos")
-    assert rascunho["headers"]["content-disposition"].endswith("%28rascunho%29.pdf") and "Rascunho" in " ".join(paginas(base64.b64decode(rascunho["body"]), inteira=True))
+    assert rascunho["headers"]["content-disposition"].count("rascunho") == 2 and "Rascunho" in " ".join(paginas(base64.b64decode(rascunho["body"]), inteira=True))
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     andar(quem["central"], compra, "pesquisa-de-precos", "devolveu", "compras", motivo="Falta o preço do item 2")
     site.abre("saude", "/compra", campos={"processo": str(compra), "acao": "anotar", "etapa": "pesquisa-de-precos", "responsavel": "Ana", "prazo": (avisos.hoje() + timedelta(days=1)).strftime("%d/%m/%Y")})

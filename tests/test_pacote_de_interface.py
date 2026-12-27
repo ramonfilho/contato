@@ -75,7 +75,8 @@ def test_o_guia_de_como_uma_tela_nova_usa_o_pacote_cabe_em_15_linhas_e_so_cita_o
 
 def test_nenhuma_letra_das_telas_fica_abaixo_de_14_pontos_e_todas_seguem_o_tamanho_do_navegador():
     for nome in ("tela.css", "tema-bring.css"):
-        tamanhos = re.findall(r"font-size:([^;}]+)", (tela.PASTA_ESTATICA / nome).read_text(encoding="utf-8"))
+        # a única letra zero é a da lista escondida atrás do campo de escrever, que ninguém vê
+        tamanhos = re.findall(r"font-size:([^;}]+)", (tela.PASTA_ESTATICA / nome).read_text(encoding="utf-8").replace("select.ui-fora{font-size:0!important}", ""))
         assert tamanhos and all(re.fullmatch(r"[\d.]+rem", t) and float(t[:-3]) >= .875 for t in tamanhos), (nome, tamanhos)
 
 

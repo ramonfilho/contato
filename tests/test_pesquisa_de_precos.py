@@ -59,6 +59,15 @@ def test_sem_tres_do_ultimo_ano_entra_a_antiga_corrigida_com_a_conta(banco, quem
     assert item["falta"] is None and "corrigido pelo IPCA" in item["justificativa_do_sistema"]
 
 
+def test_a_compra_sem_preco_nenhum_nao_segue_nem_por_envio_direto_nem_com_justificativa(banco, quem):  # noqa: F811
+    usuario, compra = quem["saude"], abrir(quem)
+    assert "ainda não foram pesquisados" in andar(usuario, compra, "pesquisa-de-precos", "enviou", "secretaria")["recusado"]       # ninguém abriu a página dos preços
+    item = certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"][0]
+    assert item["falta"] == "sem_preco"
+    certo("precos.anotar", usuario_id=usuario, processo_id=compra, item_id=item["item_id"], acao="justificou", texto="Nenhum órgão comprou.")
+    assert "Falta 1 item" in andar(usuario, compra, "pesquisa-de-precos", "enviou", "secretaria")["recusado"]
+
+
 def test_sem_preco_segura_o_envio_ate_a_cotacao_ou_a_justificativa(banco, quem):  # noqa: F811
     carregar(banco, preco(1, 500.0, cnpj="11222333000181"))
     usuario, compra = quem["saude"], abrir(quem)
@@ -76,7 +85,8 @@ def test_sem_preco_segura_o_envio_ate_a_cotacao_ou_a_justificativa(banco, quem):
     assert certo("precos.anexo", usuario_id=quem["obras"], processo_id=compra, acao_id=cotacao["id"]) is None
     assert "PDF" in certo("precos.anotar", **base, acao="cotou", empresa="Casa", valor="1", dia=HOJE.isoformat(), anexo={"nome": "a.exe", "base64": "TVo="})["recusado"]
     velha = certo("precos.anotar", **base, acao="cotou", empresa="Outra", valor="1", dia=(HOJE - dt.timedelta(days=200)).isoformat())["itens"][0]["cotacoes"][1]
-    assert velha["usa"] is False and "seis meses" in velha["motivo"]
+    assert velha["usa"] is False and "seis meses" in velha["motivo"] and "Peça" not in velha["motivo"]      # o motivo vai para o processo
+    assert "Peça o preço de novo" in certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"][0]["o_que_fazer"]
     r = certo("precos.anotar", **base, acao="justificou", texto="Só há dois fornecedores.")
     assert r["faltam"] == 0
 
@@ -134,6 +144,13 @@ def test_a_procura_le_os_meses_mais_novos_e_so_volta_quando_nao_bastam(banco, mo
     janelas = busca._janelas(um_ano, HOJE)
     assert janelas[0][1] == HOJE.year * 12 + HOJE.month and janelas[-1][0] == um_ano.year * 12 + um_ano.month
     assert all(a[0] == b[1] + 1 for a, b in zip(janelas, janelas[1:], strict=False))
+
+
+def test_a_palavra_que_nenhuma_compra_tem_nao_zera_a_procura(banco):  # noqa: F811
+    """"Kit vegano" e a palavra com erro de digitação voltavam com zero compras, porque a palavra mais rara era a última a sair. O nome do produto nunca sai."""
+    carregar(banco, *(preco(n, 100.0 + n, dias=20) for n in range(1, 4)))
+    assert {l["id"] for l in busca.para_conferir(banco, "cadeira obesso de rodas", HOJE)} == {1, 2, 3}
+    assert busca.para_conferir(banco, "geladeira obesso de rodas", HOJE) == []
 
 
 def test_o_indice_da_base_e_o_que_a_procura_usa(banco):  # noqa: F811

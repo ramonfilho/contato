@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import re
+import threading
 import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -95,12 +96,14 @@ class Visita:
 
     def __init__(self, con, monkeypatch, email=None):
         self.chamadas, self.vistos = [], {}
+        vez = threading.Lock()              # a página que lê duas coisas juntas tem uma ligação para cada uma na nuvem, e aqui as duas dividem a mesma
 
         def chamar(op, argumentos, leitura_s=None):
             self.chamadas.append((op, argumentos))
             if op == "acesso.mudar_usuario":
                 return {"mudou": True}      # bloquear ou trocar a senha de verdade poria para fora a próxima pessoa do percurso
-            return compras_banco.executar(con, op, argumentos)
+            with vez:
+                return compras_banco.executar(con, op, argumentos)
 
         def invocar(funcao, evento, **k):
             self.chamadas.append((funcao, evento))

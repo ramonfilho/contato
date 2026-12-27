@@ -70,3 +70,20 @@ def test_a_chave_repetida_no_arquivo_vale_uma_vez_e_nao_volta_no_dia_seguinte(ba
     assert envio.enviar(pedir, memoria, repetidos, espera=sem_espera)["novos"] == 2
     assert envio.enviar(pedir, memoria, repetidos, espera=sem_espera)["novos"] == 0
     assert float(banco.execute("SELECT preco FROM preco_de_compra_concluida WHERE id = 1").fetchone()["preco"]) == 100.0
+
+
+def test_a_contagem_que_nao_chegou_ao_fim_e_refeita_mesmo_sem_preco_novo(banco, memoria):  # noqa: F811
+    contagens = []
+
+    def pedir(op, argumentos):
+        if op == "base_de_precos.gravar":
+            return no_banco(banco)[0](op, argumentos)
+        contagens.append(op)
+        if len(contagens) == 1:
+            raise KeyboardInterrupt       # o programa caiu no meio da contagem, com todos os lotes já na memória
+    dez = [preco(n, 100.0 + n) for n in range(1, 11)]
+    with pytest.raises(KeyboardInterrupt):
+        envio.enviar(pedir, memoria, dez, espera=sem_espera)
+    assert envio.enviar(pedir, memoria, dez, espera=sem_espera)["novos"] == 0 and len(contagens) == 2
+    # contada até o fim, ela não se repete enquanto não chega preço novo
+    assert envio.enviar(pedir, memoria, dez, espera=sem_espera)["novos"] == 0 and len(contagens) == 2

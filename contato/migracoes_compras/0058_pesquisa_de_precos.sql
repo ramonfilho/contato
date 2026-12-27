@@ -46,6 +46,7 @@ CREATE TABLE precos_achados_do_item (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   processo_id INTEGER NOT NULL REFERENCES processo (id) ON DELETE CASCADE,
   item_id INTEGER NOT NULL REFERENCES item_do_pedido (id) ON DELETE CASCADE,
+  item_como_estava TEXT NOT NULL,   -- o resumo do texto, da unidade e da quantidade do item no dia da pesquisa: se ele muda, só a pesquisa dele é refeita
   precos JSONB NOT NULL CHECK (jsonb_typeof(precos) = 'array'),   -- cada preço com fonte, data, órgão, empresa, se vale e por quê, como estava no dia da pesquisa
   conferido BOOLEAN NOT NULL DEFAULT false,          -- o modelo pequeno disse, de cada preço, se é o mesmo item
   sem_comparacao TEXT CHECK (length(sem_comparacao) BETWEEN 1 AND 600),   -- o serviço feito para um contrato só não tem preço comparável, e aqui está por quê
@@ -102,6 +103,6 @@ CREATE POLICY anexa_so_no_processo_que_ve ON anexo_da_cotacao FOR INSERT TO comp
 
 GRANT SELECT ON orgao_do_preco, empresa_do_preco, preco_de_compra_concluida, palavra_dos_precos TO compras_acesso;
 GRANT SELECT ON precos_achados_do_item, acao_na_pesquisa_de_precos, anexo_da_cotacao TO compras_acesso;
-GRANT INSERT (processo_id, item_id, precos, conferido, sem_comparacao, pesquisados_em, usuario_id) ON precos_achados_do_item TO compras_acesso;
+GRANT INSERT (processo_id, item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em, usuario_id) ON precos_achados_do_item TO compras_acesso;
 GRANT INSERT (processo_id, item_id, acao, preco_id, texto, empresa, valor, dia, usuario_id, feita_em) ON acao_na_pesquisa_de_precos TO compras_acesso;
 GRANT INSERT (acao_id, processo_id, nome, tipo, arquivo) ON anexo_da_cotacao TO compras_acesso;

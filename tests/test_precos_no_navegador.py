@@ -12,6 +12,7 @@ import datetime as dt
 import io
 import os
 import re
+import time
 import zipfile
 
 import pytest
@@ -79,6 +80,22 @@ def _aberto(item) -> bool:
     return item.evaluate("d => d.open")
 
 
+def _abre(p, nome):
+    """Abre o item como a pessoa, e espera os preços dele, que só chegam no clique."""
+    item = _dentro(p, nome)
+    if not _aberto(item):
+        item.locator("summary").first.click()
+    item.locator(".parte-do-item").first.wait_for()
+    return item
+
+
+def _a_vista(p, item) -> bool:
+    """A linha do item não ficou atrás da faixa fixa do alto."""
+    p.pg.wait_for_timeout(300)       # a página ainda desliza até o item
+    return item.evaluate("""d => { const fita = document.querySelector('.fita'), presa = fita && getComputedStyle(fita).position === 'sticky' ? fita.getBoundingClientRect().bottom : 0;
+        const linha = d.querySelector('summary').getBoundingClientRect(); return linha.top >= presa - 1 && linha.top < innerHeight; }""")
+
+
 def _total(p) -> str:
     return re.search(r"R\$ [\d.]+,\d\d", p.pg.locator(".valor-da-compra").inner_text())[0]
 
@@ -106,11 +123,10 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     assert pg.locator("details.item-preco:visible").count() == faltam < 17
     pg.locator("[data-so-atencao]").click()
     assert pg.locator("details.item-preco:visible").count() == 17
-    # 2. cada um dos 16 itens abre no lugar, com os preços e o motivo dos que não valem
+    # 2. cada um dos 16 itens abre no lugar, com os preços e o motivo dos que não valem. Os preços de cada um só chegam no clique
+    assert pg.locator(".dentro-do-item[data-dentro]").count() == 16 and pg.locator(".tabela-dos-precos").count() <= 2
     for nome, _, _ in ITENS:
-        item = _dentro(dela, nome)
-        if not _aberto(item):
-            item.locator("summary").first.click()
+        item = _abre(dela, nome)
         assert _aberto(item) and item.locator(".tabela-dos-precos tbody tr").first.is_visible(), nome
         assert re.search(r"\d{2}/\d{2}/\d{4}", item.locator(".tabela-dos-precos tbody tr").first.inner_text()), nome
     dela.confere("todos os itens abertos")
@@ -123,24 +139,33 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     bola.get_by_role("button", name="Tirar", exact=True).click()
     pg.wait_for_url(re.compile("feito=tirou"))
     bola = _dentro(dela, ITENS[0][0])
-    assert _aberto(bola) and bola.locator("summary").first.is_visible()
+    assert _aberto(bola) and _a_vista(dela, bola)
     if not bola.get_by_text("O produto é de outro tamanho.").is_visible():
         bola.locator(".mais-precos > summary", has_text="fora da conta").click()
     bola.locator("tr", has_text="O produto é de outro tamanho.").get_by_role("button", name="Pôr na conta").click()
     pg.wait_for_url(re.compile("feito=pos"))
     assert _total(dela) == antes
     # 3. a justificativa já escrita resolve os que têm um ou dois preços
-    while (sobra := pg.locator("details.item-preco[data-atencao]", has=pg.locator("button", has_text="Usar esta justificativa"))).count():      # pelo texto, porque no item fechado o botão não está visível
-        if not _aberto(sobra.first):
-            sobra.first.locator("summary").first.click()
+    while (sobra := pg.locator("details.item-preco[data-atencao]", has_text="Falta justificar")).count():
         numero = sobra.first.get_attribute("id")
-        sobra.first.get_by_role("button", name="Usar esta justificativa").click()
+        _abre(dela, sobra.first.locator("span.nome").inner_text()).get_by_role("button", name="Usar esta justificativa").click()
         pg.wait_for_url(re.compile(f"feito=justificou#{numero}"))
-        pg.locator(f"#{numero}", has_text="Com justificativa").wait_for()
+        feito = pg.locator(f"#{numero}", has_text="Com justificativa")
+        feito.wait_for()
+        assert _a_vista(dela, feito)
+    # gravar a mudança só acende com o texto mudado, e apaga quando ele volta a ser o que está gravado
+    grava, campo = feito.get_by_role("button", name="Gravar a mudança"), feito.locator("textarea[name=texto]")
+    gravado = campo.input_value()
+    assert grava.is_disabled() and grava.get_attribute("title") == "Mude o texto para gravar."
+    campo.fill(gravado + " Confirmado por telefone.")
+    assert grava.is_enabled()
+    campo.fill(gravado)
+    assert grava.is_disabled()
     # 4. o item sem preço: copiar o pedido, anotar a empresa consultada e a resposta dela
-    sem = _dentro(dela, SEM_PRECO)
-    if not _aberto(sem):
-        sem.locator("summary").first.click()
+    sem = _abre(dela, SEM_PRECO)
+    # o que chegou no clique funciona como o resto da página: a escolha do arquivo avisa do tipo errado
+    sem.locator("form[enctype] input[type=file]").set_input_files({"name": "proposta.docx", "mimeType": "application/octet-stream", "buffer": b"PK"})
+    sem.locator("[data-nome]", has_text="Escolha um PDF ou uma foto em PNG ou JPG.").wait_for()
     sem.get_by_role("button", name="Copiar o pedido").click()
     sem.get_by_text("Pedido copiado.").wait_for()
     sem.get_by_text("Anotar outra empresa que recebeu o pedido").click()
@@ -154,7 +179,14 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     sem.get_by_text("Não respondeu").wait_for()
     sem.get_by_role("link", name="Anotar a resposta").click()
     forma = sem.locator("form[enctype]")
-    assert forma.locator("input[name=empresa]").input_value() == "Esportes Contagem Ltda"
+    # quem respondeu vem escolhido na lista, e o nome só se escreve quando é outra empresa
+    quem, outra = forma.locator("select[name=da_lista]"), forma.locator("input[name=empresa]")
+    assert quem.input_value() == "Esportes Contagem Ltda" and not outra.is_visible()
+    quem.select_option(label="Outra empresa")
+    assert outra.is_visible() and outra.evaluate("c => c.required")
+    dela.confere("outra empresa respondeu")
+    quem.select_option(label="Esportes Contagem Ltda")
+    assert not outra.is_visible() and not outra.evaluate("c => c.required")
     # 5. o arquivo: sem ele não envia, a escolha abre, o nome aparece, dá para tirar
     forma.locator("input[name=valor]").fill("1.250,00")
     forma.locator("input[name=dia]").press_sequentially(HOJE.strftime("%d%m%Y"))
@@ -169,9 +201,23 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     forma.locator("[data-nome]", has_text="Nenhum arquivo escolhido.").wait_for()
     forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
     dela.confere("resposta preenchida")
+    # a recusa e a queda não tiram o arquivo nem o que a pessoa escreveu, e o envio repetido não entra duas vezes
+    dia, certo_, aqui = forma.locator("input[name=dia]"), HOJE.strftime("%d/%m/%Y"), pg.url
+    dia.fill((HOJE + dt.timedelta(days=40)).strftime("%d/%m/%Y"))
+    forma.get_by_role("button", name="Anotar a resposta").click()
+    forma.get_by_text("que não pode ser depois de hoje").wait_for()
+    dela.confere("resposta recusada")
+    assert pg.url == aqui and forma.locator("input[type=file]").evaluate("c => c.files.length") == 1 and "proposta.pdf" in forma.locator("[data-nome]").inner_text()
+    assert forma.locator("input[name=valor]").input_value() == "1.250,00"
+    dia.fill(certo_)
+    site.perde = 1
     forma.get_by_role("button", name="Anotar a resposta").click()
     pg.wait_for_url(re.compile("feito=cotou"))
     sem = _dentro(dela, SEM_PRECO)
+    assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
+    avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
+    assert avisados and len(set(avisados)) <= 2      # o motor do Chrome não escreve a queda
+    defeitos[:] = [d for d in defeitos if d not in avisados]
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
     assert baixa.body() == PROPOSTA
@@ -229,14 +275,13 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
         rota.fulfill(status=503, body="") if len(quedas) < 3 else rota.continue_()
     pg.route(re.compile(r"/precos\?.*prepara=1"), cai)
     pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
-    pg.get_by_text("A pesquisa está demorando mais do que o comum. A página abre sozinha quando ela terminar.").wait_for()
-    assert not re.search("de novo|outra vez|novamente", pg.locator("main").inner_text())
-    pg.locator("details.item-preco").first.wait_for(timeout=20_000)                  # ninguém clicou em nada
+    pg.get_by_text("A pesquisa está demorando mais do que o comum. Os preços aparecem na lista sozinhos.").wait_for()
+    assert not re.search("de novo|outra vez|novamente", pg.locator("main").inner_text()) and pg.locator("details.item-preco[data-procurando]").count() == 2
+    pg.locator("[data-prepara]:not(:has([data-procurando]))").wait_for(timeout=20_000)                  # ninguém clicou em nada
     assert len(quedas) == 3 and pg.locator("details.item-preco").count() == 2
     defeitos[:] = [d for d in defeitos if "status of 503" not in d]                   # as duas quedas são deste teste
     bola, servico = _dentro(dela, "Bola de futsal oficial"), _dentro(dela, "Manutenção dos elevadores")
-    if not _aberto(bola):
-        bola.locator("summary").first.click()
+    _abre(dela, "Bola de futsal oficial")
     bola.locator(".mais-precos > summary", has_text="de fora da conta").click()
     bola.get_by_text("É outro item: bola com guizo, para cegos.").first.wait_for()
     assert _aberto(servico) and "Este serviço é feito para um contrato só" in servico.inner_text() and servico.locator("textarea.texto-do-pedido").is_visible()
@@ -266,3 +311,99 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
     if fotos := os.environ.get("CONTATO_FOTOS_DOS_PRECOS"):
         pg.screenshot(path=f"{fotos}/servico_{largura}.png", full_page=True)
+
+
+RITMO_S = 1.0       # quanto o modelo falso demora em cada item. São 4 de cada vez, e os 50 chegam em uns 13 segundos
+
+
+def _modelo_que_demora(monkeypatch) -> None:
+    def do_item(pedido, chave, chamada=None):
+        time.sleep(RITMO_S)
+        return {"so_deste_contrato": False, "depende_de": "", "nomes": [], "custo_usd": 0.0}
+    monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
+        "respostas": [{"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""} for c in compras], "custo_usd": 0.0})
+
+
+def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa_do_lugar(navegador, site, monkeypatch):  # noqa: F811
+    """A página trocava de endereço sozinha quando os preços ficavam prontos. Agora ela fica: a pessoa abre um item, escreve a justificativa, e os outros preços entram em volta."""
+    _modelo_que_demora(monkeypatch)
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    itens = [{"tipo": None, "codigo": None, "quantidade": str(ITENS[n % 16][1]), "texto": f"{ITENS[n % 16][0]} {n + 1}", "unidade": "unidade"} for n in range(50)]
+    compra, defeitos, trocas = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], [], []
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg, procurando = dela.pg, dela.pg.locator("details.item-preco[data-procurando]")
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    pg.on("framenavigated", lambda f: trocas.append(f.url))
+    # a lista inteira na hora, com o nome e a quantidade de cada item, e nenhum aberto
+    assert pg.locator("details.item-preco").count() == 50 and pg.locator("details.item-preco[open]").count() == 0 and procurando.count() >= 46
+    assert pg.get_by_role("button", name="Enviar ao setor de compras").is_disabled() and "procurando os preços" in pg.locator(".valor-da-compra").inner_text()
+    dela.confere("50 itens, com os preços chegando")
+    # ela abre a trave antes do preço, e o que há dentro chega sem outro clique
+    trave = _dentro(dela, "Trave de futsal com rede 15")
+    trave.locator("summary").first.click()
+    campo = trave.locator("textarea[name=texto]")
+    campo.wait_for()
+    campo.fill("")
+    escrito, onde, prontos = "", [], []
+    while (faltam := procurando.count()) and len(onde) < 200:
+        campo.press_sequentially(letra := "Só duas empresas vendem. "[len(escrito) % 25])
+        escrito += letra
+        ja, texto = pg.evaluate("() => [document.querySelectorAll('.item-preco:not([data-procurando])').length, document.querySelector('[data-muda=conta]')?.textContent || '']")
+        if texto:
+            prontos.append(ja)
+            assert f"{ja} de 50 itens" in texto, (ja, texto)       # a contagem e a lista andam juntas
+        onde.append(round(campo.bounding_box()["y"]))
+        pg.wait_for_timeout(120)
+    assert prontos == sorted(prontos) and len(set(prontos)) >= 3 and faltam == 0, prontos
+    pg.get_by_text("Só o que pede atenção").first.wait_for()
+    onde.append(round(campo.bounding_box()["y"]))
+    assert not trocas and len(set(onde)) == 1 and campo.input_value() == escrito and campo.evaluate("c => c === document.activeElement") and _aberto(trave), (trocas, set(onde))
+    assert re.fullmatch(r"R\$ [\d.]+,\d\d", _total(dela)) and "procurando" not in pg.locator("#conteudo").inner_text().lower()
+    dela.confere("50 itens, com os preços prontos")
+    # o que ela escreveu grava, e a página volta no mesmo item
+    trave.get_by_role("button", name="Usar esta justificativa").click()
+    pg.get_by_text("Justificativa gravada.").first.wait_for()
+    assert _aberto(trave) and escrito.strip() in trave.locator("textarea[name=texto]").input_value() and _a_vista(dela, trave) and procurando.count() == 0
+    assert defeitos == [], "\n".join(defeitos)
+
+
+# de cada quadro, depois de pintado: o que está debaixo do mouse, a altura dele na janela, se o item aberto ficou vazio e onde começa a frase da contagem
+CADA_QUADRO = """([x, y]) => { window.vistos = []; const canal = new MessageChannel(); canal.port1.onmessage = () => {
+  const e = document.elementFromPoint(x, y), dele = e && e.closest('.item-preco, button'), aberto = document.querySelector('.item-preco[open] .dentro-do-item'), conta = document.querySelector('[data-muda=conta]');
+  vistos.push([dele && (dele.id || dele.textContent.trim()), dele && dele.getBoundingClientRect().top, !!aberto && !aberto.textContent.trim(), conta && conta.getBoundingClientRect().left]);
+  requestAnimationFrame(() => canal.port2.postMessage(0)); }; canal.port2.postMessage(0); }"""
+
+
+@pytest.mark.parametrize("onde", ["outro item", "o botão de enviar"])
+def test_nada_se_mexe_debaixo_do_mouse_quando_o_preco_chega(navegador, site, monkeypatch, onde):  # noqa: F811
+    """Ela abre um item antes do preço dele e leva o mouse para outro lugar. O que há dentro do item chega, com mais de duas janelas de altura, e o que está debaixo do mouse não sai de lá."""
+    _modelo_que_demora(monkeypatch)
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    itens = [{"tipo": None, "codigo": None, "quantidade": "4", "texto": f"Trave de futsal com rede {n}", "unidade": "unidade"} for n in range(21, 33)]
+    compra, defeitos = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], []
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg = dela.pg
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    primeiro, alvo = _dentro(dela, "Trave de futsal com rede 21"), pg.get_by_role("button", name="Enviar ao setor de compras") if onde != "outro item" else _dentro(dela, "Trave de futsal com rede 23").locator("summary")
+    primeiro.locator("summary").first.click()
+    primeiro.get_by_text("aparecem aqui quando ficarem prontos").wait_for()
+    alvo.scroll_into_view_if_needed()
+    pg.wait_for_timeout(400)                                            # a página acaba de entrar
+    caixa = alvo.bounding_box()
+    ponto = [caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2]
+    pg.mouse.move(*ponto)
+    pg.evaluate(CADA_QUADRO, ponto)
+    primeiro.locator("textarea[name=texto]").wait_for(state="attached")
+    pg.locator("details.item-preco[data-procurando]").first.wait_for(state="detached")
+    pg.wait_for_timeout(400)
+    vistos = pg.evaluate("() => vistos")
+    alturas, frase = [v[1] for v in vistos], {round(v[3]) for v in vistos if v[3] is not None}
+    assert len({v[0] for v in vistos}) == 1 and vistos[0][0] and max(alturas) - min(alturas) <= 1, ({v[0] for v in vistos}, min(alturas), max(alturas))
+    assert primeiro.evaluate("e => e.offsetHeight") > 1600 and not any(v[2] for v in vistos)       # cresceu, e em nenhum quadro ficou vazio
+    assert len(frase) == 1, frase                                                                  # a contagem anda, e a frase dela não anda para o lado
+    assert defeitos == [], "\n".join(defeitos)

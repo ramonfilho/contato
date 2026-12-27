@@ -17,6 +17,7 @@ from typing import Any
 
 from contato.busca_de_precos import REGRA_DO_DESCARTE
 from contato.fornecedores_na_tela import _cnpj
+from contato.pesquisa_de_precos import chave_da_empresa
 
 MINIMO = 3
 METODO = ("O valor de cada item é a mediana dos preços que valem, que é o preço do meio quando eles ficam em ordem. Não entraram na conta os preços de outro item e de outra unidade, e os que a "
@@ -47,8 +48,8 @@ def _origem(p: dict) -> str:
 
 def _escolha(item: dict, empresa: dict) -> str:
     """Por que esta empresa foi consultada (art. 3º, VIII)."""
-    vendeu = {re.sub(r"\W+", " ", e["empresa"].lower()).strip() for e in item["quem_vendeu"] if e["empresa"]} | {e["cnpj"] for e in item["quem_vendeu"] if e["cnpj"]}
-    ja = empresa.get("cnpj") in vendeu or re.sub(r"\W+", " ", empresa["empresa"].lower()).strip() in vendeu
+    vendeu = {chave_da_empresa(e["empresa"]) for e in item["quem_vendeu"] if e["empresa"]} | {e["cnpj"] for e in item["quem_vendeu"] if e["cnpj"]}
+    ja = empresa.get("cnpj") in vendeu or chave_da_empresa(empresa["empresa"]) in vendeu
     return "Já vendeu o mesmo produto a um órgão público" if ja else "Escolhida por quem fez a pesquisa"
 
 
@@ -90,7 +91,9 @@ def documento(compra: dict, pesquisa: dict, quem: str, prefeitura: str) -> dict[
 
 
 def _escrito(v: Celula) -> str:
-    """O valor como a pessoa lê: dinheiro em reais, data no formato brasileiro e quantidade com vírgula."""
+    """O valor como a pessoa lê: dinheiro em reais, data no formato brasileiro e quantidade com vírgula. O que não existe fica em branco, e nunca como a palavra None."""
+    if v is None:
+        return ""
     if isinstance(v, Decimal):
         return "R$ " + f"{v:,.{2 if v == round(v, 2) else 4}f}".translate(str.maketrans(",.", ".,"))
     if isinstance(v, dt.date):
@@ -115,13 +118,13 @@ def em_html(doc: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # A planilha. Cada quadro é uma aba. O número entra como número, para a pessoa poder somar.
 
-_ESTILOS = ('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="170" formatCode="&quot;R$&quot;\\ #,##0.00##"/><numFmt numFmtId="171" formatCode="dd/mm/yyyy"/></numFmts>'
+_ESTILOS = ('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="170" formatCode="&quot;R$&quot;\\ #,##0.00"/><numFmt numFmtId="171" formatCode="dd/mm/yyyy"/><numFmt numFmtId="172" formatCode="&quot;R$&quot;\\ #,##0.0000"/></numFmts>'
             '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
             '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B3B66"/></patternFill></fill></fills>'
-            '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="6">'
+            '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="7">'
             + "".join(f'<xf numFmtId="{fmt}" fontId="{fonte}" fillId="{fundo}" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
-                      for fmt, fonte, fundo in ((0, 0, 0), (0, 1, 2), (170, 0, 0), (4, 0, 0), (171, 0, 0), (0, 2, 0))) + "</cellXfs></styleSheet>")
-_NORMAL, _CABECA, _REAIS, _QUANTIDADE, _DATA, _TITULO = range(6)
+                      for fmt, fonte, fundo in ((0, 0, 0), (0, 1, 2), (170, 0, 0), (4, 0, 0), (171, 0, 0), (0, 2, 0), (172, 0, 0))) + "</cellXfs></styleSheet>")
+_NORMAL, _CABECA, _REAIS, _QUANTIDADE, _DATA, _TITULO, _REAIS_COM_QUATRO_CASAS = range(7)
 _XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 _LARGURAS = {"Item": 7, "Nome": 34, "Descrição": 46, "Produto como foi vendido": 46, "Compra de origem": 46, "Empresa": 34, "Motivo": 46, "Justificativa": 90, "CNPJ": 20, "Por que foi escolhida": 40,
              "Preços que valem, em ordem": 60, "Fonte": 28}
@@ -129,11 +132,12 @@ _LARGURAS = {"Item": 7, "Nome": 34, "Descrição": 46, "Produto como foi vendido
 
 def _celula(lugar: str, v: Celula, estilo: int | None = None) -> str:
     if isinstance(v, (Decimal, float, int)):
-        s = estilo if estilo is not None else _REAIS if isinstance(v, Decimal) else _QUANTIDADE if isinstance(v, float) and v != int(v) else _NORMAL
+        reais = _REAIS if isinstance(v, Decimal) and v == round(v, 2) else _REAIS_COM_QUATRO_CASAS      # o preço de menos de um real aparece inteiro, como entrou na conta
+        s = estilo if estilo is not None else reais if isinstance(v, Decimal) else _QUANTIDADE if isinstance(v, float) and v != int(v) else _NORMAL
         return f'<c r="{lugar}" s="{s}"><v>{int(v) if isinstance(v, float) and v == int(v) else v}</v></c>'
     if isinstance(v, dt.date):
         return f'<c r="{lugar}" s="{_DATA}"><v>{(v - dt.date(1899, 12, 30)).days}</v></c>'
-    texto = escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", str(v))[:32_000], quote=False)
+    texto = escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", "" if v is None else str(v))[:32_000], quote=False)
     return f'<c r="{lugar}" s="{estilo or _NORMAL}" t="inlineStr"><is><t xml:space="preserve">{texto}</t></is></c>'
 
 
