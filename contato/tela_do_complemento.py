@@ -38,9 +38,10 @@ def _nome_da_parte(nome: str, um: dict | None) -> str:
     return f"<legend>{_e(nome)}{'' if not um or um.get('confirmado') else SUGERIDA}</legend>"
 
 
-def _opcao(nome: str, valor: str, rotulo: str, marcada: bool, n: int) -> str:
+def _opcao(nome: str, valor: str, rotulo: str, marcada: bool, n: int, codigo: str = "") -> str:
+    em_baixo = f'<span class="codigo">{_e(codigo)}</span>' if codigo else ""
     return (f'<div class="br-radio"><input id="{nome}-{n}" name="{nome}" type="radio" value="{_e(valor)}"{" checked" if marcada else ""}>'
-            f'<label for="{nome}-{n}">{_e(rotulo)}</label></div>')
+            f'<label for="{nome}-{n}">{_e(rotulo)}{em_baixo}</label></div>')
 
 
 def _escolha(nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str) -> str:
@@ -51,7 +52,7 @@ def _escolha(nome: str, rotulo: str, opcoes: list[tuple[str, str]], atual: str) 
 def bloco_do_motivo(c: dict) -> str:
     """O que o documento de formalização da demanda pede além do pedido: o motivo, a data, a prioridade e a ligação com outro pedido."""
     m = c["pedido"]["motivo"] or {"motivo": "", "data": "", "prioridade": PRIORIDADES[1], "vinculo": "", "origem": ""}
-    outros = [("", "Não depende de outro pedido"), *((o["referencia"], f'{o["referencia"]}: {o["itens"]}') for o in c.get("outros_pedidos", []))]
+    outros = [("", "Não depende"), *((o["referencia"], f'{o["referencia"]}: {o["itens"]}') for o in c.get("outros_pedidos", []))]
     return (f'<fieldset data-assunto="motivo"><legend>Por que e para quando</legend>{_de_onde(m)}<div class="br-textarea"><label for="motivo">Por que a secretaria precisa desta compra</label>'
             f'<textarea id="motivo" name="motivo" rows="4" maxlength="1000" required>{_e(m["motivo"])}</textarea></div><div class="br-input"><label for="data">Dia em que a contratação precisa estar pronta</label>'
             f'<input id="data" name="data" type="date" value="{_e(m["data"])}" required></div>{_escolha("prioridade", "Prioridade", [(p, p.capitalize()) for p in PRIORIDADES], m["prioridade"])}'
@@ -72,8 +73,8 @@ def bloco_do_plano(c: dict) -> str:
 def bloco_da_dotacao(c: dict) -> str:
     atual = c["pedido"]["dotacao"] or {"codigo": "", "origem": ""}
     linhas = ([atual] if atual.get("codigo") else []) + c["opcoes"].get("dotacao", [])
-    dita = lambda d: ". ".join(p for p in (d["codigo"], d.get("nome_da_acao"), d.get("natureza")) if p)
-    opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), n == 0 and bool(atual.get("codigo")), n) for n, d in enumerate(linhas))
+    dita = lambda d: ". ".join(p[:1].upper() + p[1:] for p in (d.get("nome_da_acao"), d.get("natureza")) if p) or "Dotação"
+    opcoes = "".join(_opcao("dotacao", d["codigo"], dita(d), n == 0 and bool(atual.get("codigo")), n, d["codigo"]) for n, d in enumerate(linhas))
     return (f'<fieldset data-assunto="dotacao">{_nome_da_parte("Dotação orçamentária", c["pedido"]["dotacao"])}{_de_onde(atual)}<p class="ajuda">A CCOAF confirma depois se há dinheiro.</p>{opcoes}'
             f'{_opcao("dotacao", "outra", "Outra dotação", not linhas and not atual.get("registro_de_precos"), 8)}{_campo("dotacao_outra", "Código da outra dotação", "", " maxlength=80")}'
             f'{_opcao("dotacao", "registro", "É registro de preços, e a dotação fica para cada contrato", bool(atual.get("registro_de_precos")), 9)}</fieldset>')
@@ -99,7 +100,7 @@ def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
              if opcoes else "")
     intervalos = "".join(f'<option value="{v}"{" selected" if str(e.get("cada_dias") or "30") == v else ""}>{_e(r)}</option>' for v, r in INTERVALOS)
     return (f'<fieldset data-assunto="entrega"><legend>{nomes[0]}</legend>{_de_onde(e)}<div class="br-textarea"><label for="endereco">{nomes[1]}</label>'
-            f'<textarea id="endereco" name="endereco" rows="2" maxlength="300" required>{_e(e["endereco"])}</textarea></div>{lista}{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
+            f'<textarea id="endereco" name="endereco" rows="3" maxlength="300" required>{_e(e["endereco"])}</textarea></div>{lista}{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
             f'<div class="br-select-nativo"><label for="cada_dias">Se for mais de uma, de quanto em quanto tempo</label><select id="cada_dias" name="cada_dias">{intervalos}</select></div>'
             f'{_campo("prazo_dias", nomes[3], e["prazo_dias"], " inputmode=numeric size=4 required")}'
             f'<div class="br-checkbox"><input id="prazo_uteis" name="prazo_uteis" type="checkbox" value="1"{" checked" if e.get("prazo_uteis") else ""}>'
