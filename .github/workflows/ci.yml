@@ -157,7 +157,7 @@ jobs:
     needs: escolhe
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20  # o pedaço bom leva de 3 a 5
     strategy:
       fail-fast: false
       matrix:
@@ -188,7 +188,7 @@ jobs:
           cache-dependency-path: requirements.txt
       - run: pip install -r requirements.txt
       - run: pip install -e . playwright==1.62.0
-      - run: python -m playwright install --with-deps ${{ matrix.motor }}
+      - run: bash scripts/instala_navegador.sh ${{ matrix.motor }}
       # o test_pacote_de_interface vai sozinho primeiro porque cria no Postgres o papel que os outros usam. O grep
       # reprova o teste pulado por navegador que não abriu, que de outro jeito ficaria verde
       - name: testes de navegador

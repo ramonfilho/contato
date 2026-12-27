@@ -1,4 +1,9 @@
 """A escolha dos testes de navegador do rascunho e a divisão da bateria inteira (scripts/testes_de_navegador.py)."""
+import os
+import subprocess
+
+import pytest
+
 from scripts import testes_de_navegador as nav
 
 
@@ -22,3 +27,21 @@ def test_os_arquivos_citados_existem():
         assert set(testes) <= set(nav.todos())
     nome, caso = nav.FIXO.split("::")
     assert "def " + caso.split("[")[0] + "(" in (nav.RAIZ / nome).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("paradas, saida, chamadas", [(0, 0, 2), (1, 0, 3), (3, 1, 3)])
+def test_a_instalacao_do_navegador_que_para_e_tentada_de_novo(tmp_path, paradas, saida, chamadas):
+    """O timeout de mentira responde 124, o de quem foi cortado, nas primeiras chamadas. Nada é instalado aqui."""
+    conta = tmp_path / "conta"
+    for nome, corpo in {"sudo": 'exec "$@"', "dpkg": "exit 0",
+                        "timeout": f'echo x >> "{conta}"; [ "$(wc -l < "{conta}")" -gt {paradas} ] || exit 124'}.items():
+        (tmp_path / nome).write_text(f"#!/bin/bash\n{corpo}\n", encoding="utf-8")
+        (tmp_path / nome).chmod(0o755)
+    r = subprocess.run(["bash", str(nav.RAIZ / "scripts/instala_navegador.sh"), "webkit"], capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert r.returncode == saida and len(conta.read_text().split()) == chamadas, r.stdout + r.stderr
+
+
+def test_todo_fluxo_instala_o_navegador_pelo_programa_com_limite():
+    for fluxo in (nav.RAIZ / ".github/workflows").glob("*.yml"):
+        assert "playwright install" not in fluxo.read_text(encoding="utf-8"), fluxo.name
