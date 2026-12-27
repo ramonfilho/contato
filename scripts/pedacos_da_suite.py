@@ -12,9 +12,15 @@ import sys
 
 PEDACOS = 4
 # segundos de cada arquivo demorado no GitHub (o trabalho final escreve a lista de novo a cada rodada). Os outros contam por teste
-SEGUNDOS = {"tests/test_campos_limpos.py": 115, "tests/test_ligacao_do_plano.py": 110}
-POR_TESTE = 0.3
-EM_SERIE = 160   # os testes em série levam perto de 40 segundos no pedaço 1, com os 4 trabalhadores parados
+SEGUNDOS = {f"tests/test_{a}.py": s for a, s in {
+    "compras_para_escolher": 191, "campos_limpos": 115, "ligacao_do_plano": 110, "bancada_da_busca": 102,
+    "documentos_diarios_na_nuvem": 97, "login_por_secretaria": 95, "normas_por_artigo": 59, "dado_de_teste": 51,
+    "python_da_nuvem": 44, "pacote_de_interface": 39, "pesquisa_de_precos": 39, "partes_no_banco": 37, "modelo": 34,
+    "receita_spark": 30, "leitura_da_ligacao": 30, "migracoes": 28, "carga_mapa": 26, "recusas_no_banco": 26,
+    "processo_da_compra": 25, "busca_no_texto_dos_documentos": 25, "conexao_da_funcao": 24,
+    "exigencias_das_decisoes": 22, "busca_e_custo_do_piloto": 21, "situacao_mesma_resposta": 20}.items()}
+POR_TESTE = 0.1
+EM_SERIE = 100   # os testes em série param os 4 trabalhadores do pedaço 1 por uns 25 segundos
 rodou = collections.Counter()   # segundos por arquivo, no processo que comanda os trabalhadores
 conta = {"todos": 0, "rodados": 0}
 
