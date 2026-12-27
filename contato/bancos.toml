@@ -903,10 +903,10 @@ tabelas_conferidas = ["compras-piloto.compra_publicada_do_processo", "compras-pi
 [[tabela]]
 banco = "compras-piloto"
 nome = "documento_do_processo"
-para_que = "Cada versão dos documentos que o sistema escreve para uma compra: estudo técnico, termo de referência, requisição, edital e minuta do contrato."
+para_que = "Cada versão dos documentos que o sistema escreve para uma compra: estudo técnico, termo de referência, requisição, edital e minuta do contrato. As colunas vez_de e vez_ate (migração 0059) dizem que rodada do redator escreve agora e até quando, para duas não escreverem o mesmo documento."
 grava = ["sisc"]
 le = ["sisc"]
-codigo = ["contato/documentos_do_processo.py", "contato/compra_em_andamento.py"]
+codigo = ["contato/documentos_do_processo.py", "contato/compra_em_andamento.py", "contato/lambdas/redator.py"]
 por_que_nova = "documento_da_compra e texto_do_documento_da_compra guardam arquivo já publicado no Portal, com a chave da compra publicada. O documento que está sendo escrito é do processo, tem versão e hora de começo e de fim, e ainda não foi publicado."
 tabelas_conferidas = ["compras-piloto.documento_da_compra", "compras-piloto.texto_do_documento_da_compra", "compras-piloto.modelo_de_documento"]
 
@@ -962,6 +962,16 @@ tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.item_do_
 
 [[tabela]]
 banco = "compras-piloto"
+nome = "ficha_da_compra"
+para_que = "O prazo, o recebimento, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa de uma compra, com a origem de cada um. Os quatro documentos leem dela."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/ficha_guardada.py", "contato/documentos_do_processo.py"]
+por_que_nova = "campo_da_compra guarda três campos curtos que a pessoa digita por etapa. A ficha é decidida pelo redator, traz a origem de cada dado e precisa do que mudou, para dizer qual documento ficou diferente."
+tabelas_conferidas = ["compras-piloto.campo_da_compra", "compras-piloto.parte_do_documento", "compras-piloto.processo"]
+
+[[tabela]]
+banco = "compras-piloto"
 nome = "campo_da_compra"
 para_que = "O responsável e o prazo de cada etapa e o número do processo no SEI, que a pessoa preenche na página da compra."
 grava = ["sisc"]
@@ -981,6 +991,76 @@ por_que_nova = "A tabela usuario guarda um perfil só por pessoa. A mesma pessoa
 tabelas_conferidas = ["compras-piloto.usuario", "compras-piloto.secretaria"]
 
 # ---- crm, o banco do CRM (outro repositório, copiado à mão) ----
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "orgao_do_preco"
+para_que = "Os órgãos públicos que compraram o que está na base de preços, uma vez cada um."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/precos_no_banco.py"]
+por_que_nova = "O nome do órgão se repetiria em milhões de preços, e a base ficaria perto de um terço maior."
+tabelas_conferidas = ["compras-piloto.compra_publicada_do_orgao", "contato-venda.contrato_do_tribunal_de_contas_de_minas"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "empresa_do_preco"
+para_que = "As empresas que venderam o que está na base de preços, só com CNPJ, para a pessoa saber a quem pedir preço."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/precos_no_banco.py"]
+por_que_nova = "O nome da empresa se repetiria em milhões de preços."
+tabelas_conferidas = ["compras-piloto.contrato_do_cliente"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "preco_de_compra_concluida"
+para_que = "O preço de uma unidade de cada item que um órgão público já contratou, com a data, o órgão, a empresa e a compra. É de onde a pesquisa de preços tira os preços."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/precos_no_banco.py"]
+por_que_nova = "Nenhuma tabela guarda preço por item: as outras param no valor do contrato ou da compra."
+tabelas_conferidas = ["contato-venda.publicacao", "contato-venda.contrato_do_tribunal_de_contas_de_minas", "compras-piloto.contrato_do_cliente"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "palavra_dos_precos"
+para_que = "Em quantas descrições da base de preços cada palavra aparece, para a palavra rara pesar mais na busca."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/precos_no_banco.py"]
+por_que_nova = "A contagem que existe é das palavras dos documentos das compras, e o peso muda com a base."
+tabelas_conferidas = ["compras-piloto.palavra_dos_documentos"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "precos_achados_do_item"
+para_que = "Os preços que o sistema achou para cada item de um pedido, como estavam no dia da pesquisa, com o que vale e o motivo do que não vale."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/pesquisa_de_precos.py"]
+por_que_nova = "O decreto 826/2023 pede a série de preços guardada, e a base muda a cada carga."
+tabelas_conferidas = ["compras-piloto.item_do_pedido"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "acao_na_pesquisa_de_precos"
+para_que = "O que a pessoa fez na pesquisa de preços: tirou ou pôs um preço, justificou, anotou o preço de uma empresa."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/pesquisa_de_precos.py"]
+por_que_nova = "O andamento da compra guarda quem enviou e aprovou, e não o que mudou em cada item."
+tabelas_conferidas = ["compras-piloto.andamento_da_compra", "compras-piloto.movimento_do_processo"]
+
+[[tabela]]
+banco = "compras-piloto"
+nome = "anexo_da_cotacao"
+para_que = "O arquivo que a empresa mandou com o preço, ligado à anotação do preço."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/pesquisa_de_precos.py"]
+por_que_nova = "Os documentos guardados são os das compras publicadas, e não o que a pessoa anexa."
+tabelas_conferidas = ["compras-piloto.documento_da_compra", "compras-piloto.parte_do_documento"]
 
 [[tabela]]
 banco = "crm"

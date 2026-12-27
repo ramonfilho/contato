@@ -221,6 +221,7 @@ from contato import (
     compras_contratos,
     complemento_do_pedido,
     compra_em_andamento,
+    pesquisa_de_precos,
     compras_para_escolher,
     documentos_do_processo,
     conferencia_da_copia,
@@ -254,7 +255,7 @@ from contato.lambdas import EventoInvalido, falha, instancia_do_ambiente, ok, op
 from contato.porta_do_cpf import para_o_log, resposta_sem_cpf
 
 INSTANCIA = "compras"
-OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gasto_hoje",
+OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gravar", "chamadas_de_ia.gravar_varias", "chamadas_de_ia.gasto_hoje",
              "chamadas_de_ia.ler", "chamadas_de_ia.relatorio", "cotacao_dolar.ler", "cotacao_dolar.gravar", "acesso.entrar", "acesso.cascata", "acesso.processos", "acesso.usuarios", "acesso.criar_usuario", "acesso.mudar_usuario", "acesso.nomear_aprovador", "busca.buscar", "normas.gravar", "normas.buscar", "normas.estado", "normas.releitura", "prova.versoes_das_normas", "decisoes.gravar", "decisoes.buscar", "decisoes.estado", "decisoes.chaves", "exigencias.contar", "exigencias.textos", "modelo_de_documento.contar",
              "contratos_do_cliente.gravar", "contratos_do_cliente.marcar_copia", "contratos_do_cliente.contar", "contratos_do_cliente.por_secretaria", "compras_do_orgao.por_secretaria", "copia.conferir", "compras_do_cliente.gravar", "plano_anual.gravar", "plano_anual.conferidos",
              "secretaria_do_plano.gravar", "documentos_da_compra.pendentes",
@@ -269,13 +270,16 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "processo.assinar", "processo.ligar_compra", "processo.ler", "processo.listar", "pedido.abrir", "pedido.encaixar", "prova.processo", "partes_do_documento_da_compra.gravar", "partes_do_documento_da_compra.refazer",
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
+OPERACOES += ("base_de_precos.gravar", "base_de_precos.contar_palavras")  # a base da pesquisa de preços (contato/precos_no_banco.py)
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("acesso.identificar_usuario", "complemento.ler", "complemento.o_modelo_disse", "complemento.confirmar", "complemento.preparar", "complemento.medidas")   # a entrega, os tamanhos, o plano e a dotação do pedido
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
-              "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+              "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "precos.a_preparar", "precos.candidatos", "precos.guardar", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
+OPERACOES += ("documento.ler_ficha", "documento.guardar_ficha")   # a ficha da compra, que os quatro documentos leem (migração 0059)
+OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -785,14 +789,22 @@ CAMPOS_DE_COMPRAS_PARA_ESCOLHER = {   # operação: (campos obrigatórios, campo
 CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A regra de cada uma está em compra_em_andamento.py e em documentos_do_processo.py
     "compra.listar": ({"usuario_id"}, {"pagina"}), "compra.ler": ({"usuario_id", "processo_id"}, set()),
     "compra.andar": ({"usuario_id", "processo_id", "etapa", "acao", "por"}, {"motivo"}), "compra.anotar": ({"usuario_id", "processo_id", "etapa", "campos"}, set()),
-    "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
+    "documento.comecar": ({"usuario_id", "processo_id", "tipo"}, {"de_novo", "sobre"}), "documento.retomar": ({"usuario_id", "processo_id", "tipo"}, set()),
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
-    "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias"}),
+    "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias", "vez"}),
+    "documento.pegar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"segundos"}), "documento.soltar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"so_se_acabou"}),   # migração 0059
+    "documento.ler_ficha": ({"usuario_id", "processo_id"}, set()), "documento.guardar_ficha": ({"usuario_id", "documento_id", "ficha"}, {"vez"}),
+    "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "complemento.ler": ({"usuario_id", "processo_id"}, set()), "complemento.o_modelo_disse": ({"usuario_id", "processo_id", "respostas"}, set()),
     "complemento.confirmar": ({"usuario_id", "processo_id", "motivo", "entrega", "variacoes", "plano", "dotacao"}, {"precos"}), "complemento.medidas": ({"usuario_id", "processo_id"}, set()), "complemento.preparar": ({"limite"}, set()),
-    "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
-    "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
+    "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem", "sobre"}, set()),
+    "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta
+    "precos.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"preco_id", "texto", "empresa", "valor", "dia", "anexo"}),
+    "precos.anexo": ({"usuario_id", "processo_id", "acao_id"}, set()),
+    "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
+    "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
+    "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
 }
 
 
@@ -807,9 +819,13 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         if campo in resto:
             resto[campo] = _inteiro(resto, campo, 0)
     modulo = {"compra": compra_em_andamento, "complemento": complemento_do_pedido}.get(op.partition(".")[0], documentos_do_processo)
+    for campo in ("ordem", "sobre", "depois_de", "pagina", "item_id", "acao_id"):
+        if campo in resto:
+            resto[campo] = _inteiro(resto, campo, 0)
+    modulo = compra_em_andamento if op.startswith("compra.") else pesquisa_de_precos if op.startswith("precos.") else documentos_do_processo
     try:
         return getattr(modulo, op.partition(".")[2])(con, *numeros, **resto)
-    except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido) as erro:
+    except (compra_em_andamento.CompraInvalida, processo_da_compra.ProcessoInvalido, pesquisa_de_precos.PesquisaInvalida) as erro:
         return {"recusado": str(erro)}
 
 
@@ -965,6 +981,10 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return prova_ler(con, argumentos)
     if op == "chamadas_de_ia.gravar":
         return chamadas_de_ia.gravar(con, argumentos)
+    if op == "chamadas_de_ia.gravar_varias":
+        if set(argumentos) != {"linhas"}:
+            raise EventoInvalido("chamadas_de_ia.gravar_varias recebe so o campo linhas")
+        return chamadas_de_ia.gravar_varias(con, argumentos["linhas"])
     if op == "chamadas_de_ia.gasto_hoje":
         _sem_argumentos(op, argumentos)
         return chamadas_de_ia.gasto_hoje(con)
@@ -975,8 +995,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
     if op == "chamadas_de_ia.relatorio":
         if not set(argumentos) <= {"desde", "ate", "passo", "tipo", "modelo"}:
             raise EventoInvalido("chamadas_de_ia.relatorio recebe so desde, ate, passo, tipo e modelo, todos opcionais")
-        return chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"),
-                                        argumentos.get("tipo"), argumentos.get("modelo"))
+        return {**chamadas_de_ia.relatorio(con, argumentos.get("desde"), argumentos.get("ate"), argumentos.get("passo"), argumentos.get("tipo"), argumentos.get("modelo")),
+                "cotacoes": cotacao_dolar.ler_gravadas(con)}       # na mesma ida, para a tela não esperar outra
     if op == "cotacao_dolar.ler":
         _sem_argumentos(op, argumentos)
         return cotacao_dolar.ler_gravadas(con)
@@ -1202,6 +1222,14 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return base_de_leitura_buscar(con, argumentos)
     if op in CAMPOS_DA_COMPRA:
         return compra_executar(con, op, argumentos)
+    if op == "base_de_precos.gravar":      # a carga dos preços públicos, mandada do Mac em lotes comprimidos (contato/precos_no_banco.py)
+        from contato import precos_no_banco
+        if set(argumentos) != {"pacote"} or not isinstance(argumentos["pacote"], str):
+            raise EventoInvalido("base_de_precos.gravar recebe so o pacote")
+        return precos_no_banco.gravar(con, argumentos["pacote"])
+    if op == "base_de_precos.contar_palavras":
+        from contato import precos_no_banco
+        return precos_no_banco.contar_palavras(con)
     if op.startswith("compras_para_escolher."):
         return compras_para_escolher_executar(con, op, argumentos)
     if op.startswith("respostas_guardadas."):

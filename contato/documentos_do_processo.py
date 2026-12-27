@@ -8,23 +8,28 @@ ela mande escrever aquela parte de novo. A versão que deixou de ser a última m
 Saída: o documento com as partes de agora. Em `ler`, `depois_de` devolve só as que mudaram, para a página perguntar a cada 2 segundos sem trazer o texto inteiro.
 
 NÃO EXISTE FILA. A tela grava o documento e chama o redator na hora, sem esperar. Se nenhuma parte é gravada por PARADO_DEPOIS_DE_S segundos, `retomar` diz à tela para chamar
-de novo, e quem escreve pula o que já está pronto. A escrita continua com a página fechada.
+de novo, e quem escreve pula o que já está pronto. Cada chamada seguida que não deixa nenhuma parte pronta dobra a espera, até ESPERA_MAXIMA_S. A escrita continua com a página fechada.
 
 O CONTRATO DO REDATOR, na ordem (operações da função do banco, em nome de quem mandou escrever):
   documento.partes        {usuario_id, documento_id, redator, partes: [{ordem, chave, titulo}]}      a lista das partes, para a tela já mostrar todas na espera
   documento.gravar_parte  {usuario_id, documento_id, ordem, estado, texto, quadros, avisos, exigencias}  estado: escrevendo, conferindo, corrigindo ou pronta
   documento.terminar      {usuario_id, documento_id}                                                   quando todas estão prontas
-A resposta com parar=true quer dizer que ninguém espera mais por esta versão.
-As tabelas são da migração 0057, com a mesma regra de acesso por linha do processo.
+  documento.pegar_a_vez   {usuario_id, documento_id, quem, segundos}   antes de tudo, e de novo a cada 25 segundos: só uma rodada escreve o documento por vez (migração 0059)
+  documento.soltar_a_vez  {usuario_id, documento_id, quem, so_se_acabou}   no fim. Com parte por escrever, so_se_acabou=true não solta e devolve quais faltam
+  documento.ler_ficha     {usuario_id, processo_id}   a ficha da compra e o que já mudou nela (contato/ficha_guardada.py). Vazia antes do estudo técnico
+  documento.guardar_ficha {usuario_id, documento_id, ficha, vez}   assim que ela é decidida. Volta a ficha que vale, com o que a pessoa já tinha corrigido
+A resposta com parar=true quer dizer que ninguém espera mais por esta versão, ou que outra rodada escreve agora.
+A ficha é da compra, e não do documento. Quando a pessoa corrige uma frase que diz um dado dela, a ficha muda na mesma gravação, e `corrigir_parte` diz o que mudou.
+As tabelas são da migração 0057, e a ficha é da 0059, com a mesma regra de acesso por linha do processo.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from contato import acesso_do_piloto, compra_em_andamento, db, etapas_da_compra
+from contato import acesso_do_piloto, compra_em_andamento, db, etapas_da_compra, ficha_guardada
 from contato.compra_em_andamento import CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE
 
@@ -33,7 +38,9 @@ MAXIMO_DE_PARTES = 200
 TAMANHO_DO_TEXTO = 60_000
 TAMANHO_DOS_ANEXOS = 200_000            # quadros, avisos e exigências de uma parte, em letras de JSON
 PARADO_DEPOIS_DE_S = 120
+ESPERA_MAXIMA_S = 960                   # menor que os 20 minutos do alarme (carga_mapa/terraform/compras_redator.tf): a falha que se repete manda um e-mail só
 SEGUNDO_CLIQUE_S = 10
+NOME_DO_DOCUMENTO = {"estudo_tecnico": "estudo técnico", "termo_de_referencia": "termo de referência", "requisicao": "documento da requisição", "edital": "edital", "minuta_do_contrato": "contrato"}
 COLUNAS_DA_PARTE = "id, ordem, chave, titulo, estado, texto, quadros, avisos, exigencias, por, usuario_id, gravada_em"
 # a parte de agora é a linha mais nova de cada ordem
 PARTES_DE_AGORA = f"SELECT DISTINCT ON (ordem) {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s ORDER BY ordem, id DESC"
@@ -52,7 +59,7 @@ def _texto(nome: str, valor: Any, maximo: int) -> str:
 
 
 def _ultima_versao(a: db.Conexao, processo_id: int, tipo: str) -> dict[str, Any] | None:
-    linha = a.execute("SELECT id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em FROM documento_do_processo WHERE processo_id = %s AND tipo = %s "
+    linha = a.execute("SELECT id, tipo, versao, redator, usuario_id, comecou_em, terminou_em, chamado_em, voltas_sem_parte FROM documento_do_processo WHERE processo_id = %s AND tipo = %s "
                       "ORDER BY versao DESC LIMIT 1", (processo_id, tipo)).fetchone()
     return dict(linha) if linha else None
 
@@ -61,9 +68,14 @@ def _segundos(de: str, ate: str | None = None) -> int:
     return max(0, int((datetime.fromisoformat(ate or db.agora_iso()) - datetime.fromisoformat(de)).total_seconds()))
 
 
-def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de_novo: bool = False) -> dict[str, Any]:
+def _espera(voltas: int) -> int:
+    """Quantos segundos sem sinal até chamar de novo: 2, 4, 8 e daí em diante 16 minutos."""
+    return min(PARADO_DEPOIS_DE_S * 2 ** min(voltas, 10), ESPERA_MAXIMA_S)
+
+
+def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict[str, Any]:
     """Abre o documento para o redator escrever. O segundo clique, ou o de quem chega com ele já escrito, volta com o mesmo documento e chamar=False. `de_novo` abre a versão
-    seguinte, e a de antes continua guardada."""
+    seguinte, e a de antes continua guardada. `sobre` é a linha mais nova que a pessoa tinha na tela: se alguém corrigiu depois dela, nada começa, e volta mudou=True."""
     _tipo(tipo)
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
@@ -75,6 +87,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
         # quem descarta no meio da escrita abre outra versão. O segundo clique dessa mesma ordem encontra a versão que acabou de nascer
         if antes is not None and (not de_novo or (antes["estado"] == "escrevendo" and _segundos(antes["comecou_em"]) < SEGUNDO_CLIQUE_S)):
             return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False}
+        if antes is not None and sobre is not None and a.execute("SELECT 1 FROM parte_do_documento WHERE documento_id = %s AND id > %s AND por = 'pessoa' LIMIT 1", (antes["id"], sobre)).fetchone():
+            return {"documento_id": antes["id"], "tipo": tipo, "versao": antes["versao"], "chamar": False, "mudou": True}
         if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
             raise CompraInvalida("este documento nao pode ser escrito agora por este usuario")
         agora, versao = db.agora_iso(), (antes["versao"] if antes else 0) + 1
@@ -84,7 +98,8 @@ def comecar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, de
 
 
 def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) -> dict[str, Any]:
-    """Diz à tela para chamar o redator outra vez quando a escrita parou. Só um pedido em cada PARADO_DEPOIS_DE_S recebe chamar=True, por mais páginas que perguntem."""
+    """Diz à tela para chamar o redator outra vez quando a escrita parou. Só um pedido em cada espera recebe chamar=True, por mais páginas que perguntem,
+    e com ele vai quantas chamadas seguidas já não deram nenhuma parte pronta."""
     _tipo(tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         documento = _ultima_versao(a, processo_id, tipo)
@@ -93,16 +108,22 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
         partes = a.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()
         escrevendo = documento["terminou_em"] is None or any(p["estado"] != "pronta" for p in partes)
         sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in partes)])
-        if not escrevendo or _segundos(sinal) < PARADO_DEPOIS_DE_S:
+        if not escrevendo or _segundos(sinal) < _espera(documento["voltas_sem_parte"]):
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
-        a.execute("UPDATE documento_do_processo SET chamado_em = %s WHERE id = %s", (db.agora_iso(), documento["id"]))
-    return {"documento_id": documento["id"], "tipo": tipo, "chamar": True}
+        a.execute("UPDATE documento_do_processo SET chamado_em = %s, voltas_sem_parte = voltas_sem_parte + 1 WHERE id = %s", (db.agora_iso(), documento["id"]))
+    return {"documento_id": documento["id"], "tipo": tipo, "chamar": True, "voltas": documento["voltas_sem_parte"] + 1}
 
 
-def _para_o_redator(a: db.Conexao, documento_id: int) -> dict[str, Any]:
-    """O documento em que o redator grava, e se ele ainda é a última versão."""
-    linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
-                      "AND n.versao > d.versao) AS e_a_ultima FROM documento_do_processo d WHERE id = %s", (documento_id,)).fetchone()
+def parados(con: db.Conexao) -> list[dict[str, Any]]:
+    """Todo documento por acabar que ninguém está escrevendo, com quem o pediu: o redator continua todos quando a chave nova entra (contato/lambdas/redator.py, redator.continuar)."""
+    with db.escrever(con):
+        return [dict(l) for l in con.execute("SELECT * FROM documentos_parados(%s) ORDER BY documento_id", (db.agora_iso(),)).fetchall()]
+
+
+def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> dict[str, Any]:
+    """O documento em que o redator grava, e se ele ainda é a última versão. `trancar` segura a linha até o fim da transação."""
+    linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, vez_de, vez_ate, voltas_sem_parte, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
+                      "AND n.versao > d.versao) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
     if linha is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     return dict(linha)
@@ -129,6 +150,36 @@ def partes(con: db.Conexao, usuario_id: int, documento_id: int, *, redator: str,
             [{"ordem": p["ordem"], "chave": p["chave"], "estado": "fila"} for p in partes]}
 
 
+def pegar_a_vez(con: db.Conexao, usuario_id: int, documento_id: int, *, quem: str, segundos: int = 90) -> dict[str, Any]:
+    """Só uma rodada do redator escreve o documento por vez. Quem já tem a vez a renova, e a vez vencida é de quem pedir. Renovar é também o sinal de vida: enquanto a
+    rodada está viva, `retomar` não manda a tela chamar outra."""
+    quem = _texto("quem", quem, 120)
+    if not isinstance(segundos, int) or isinstance(segundos, bool) or not 1 <= segundos <= 300:
+        raise CompraInvalida("segundos tem de ser um inteiro de 1 a 300")
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        documento = _para_o_redator(a, documento_id, trancar=True)
+        if not documento["e_a_ultima"]:
+            return {"minha": False, "ate": None, "parar": True}
+        agora = datetime.fromisoformat(db.agora_iso())
+        if documento["vez_de"] not in (None, quem) and datetime.fromisoformat(documento["vez_ate"]) > agora:
+            return {"minha": False, "ate": documento["vez_ate"], "parar": False}
+        ate = (agora + timedelta(seconds=segundos)).isoformat()
+        a.execute("UPDATE documento_do_processo SET vez_de = %s, vez_ate = %s, chamado_em = %s WHERE id = %s", (quem, ate, agora.isoformat(), documento_id))
+    return {"minha": True, "ate": ate, "parar": False}
+
+
+def soltar_a_vez(con: db.Conexao, usuario_id: int, documento_id: int, *, quem: str, so_se_acabou: bool = False) -> dict[str, Any]:
+    """Devolve a vez. Com `so_se_acabou` e parte por escrever, a vez fica, e volta quais faltam: é a parte que a pessoa mandou escrever de novo no meio da rodada."""
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        documento = _para_o_redator(a, documento_id, trancar=True)
+        faltam = [p["ordem"] for p in a.execute(PARTES_DE_AGORA, (documento_id,)).fetchall() if p["estado"] != "pronta"]
+        minha = documento["vez_de"] == quem
+        solta = minha and not (so_se_acabou and faltam and documento["e_a_ultima"])
+        if solta:
+            a.execute("UPDATE documento_do_processo SET vez_de = NULL, vez_ate = NULL WHERE id = %s", (documento_id,))
+    return {"soltou": solta, "faltam": faltam}
+
+
 def _anexos(nome: str, valor: Any, campos: set[str]) -> list[dict[str, Any]]:
     if not isinstance(valor, list) or not all(isinstance(x, dict) and set(x) == campos for x in valor) or len(str(valor)) > TAMANHO_DOS_ANEXOS:
         raise CompraInvalida(f"{nome} tem de ser uma lista de {sorted(campos)}")
@@ -143,8 +194,10 @@ def _quadros(valor: Any) -> list[dict[str, Any]]:
 
 
 def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: int, estado: str, texto: str | None = None, quadros: Any = None, avisos: Any = None,
-                 exigencias: Any = None) -> dict[str, Any]:
-    """O que o redator grava de uma parte. Campo que ele não manda continua como estava. A parte que a pessoa corrigiu não é trocada."""
+                 exigencias: Any = None, vez: str | None = None) -> dict[str, Any]:
+    """O que o redator grava de uma parte. Campo que ele não manda continua como estava. A parte que a pessoa corrigiu não é trocada. Com `vez`, só grava quem tem a vez, e
+    essa rodada pode completar a parte pronta que o sistema escreveu (o relatório das exigências sai no fim), menos no documento já enviado ou aprovado. A parte que voltou
+    para a espera só recomeça por "escrevendo"."""
     if estado not in ESTADOS[1:]:
         raise CompraInvalida(f"o estado que o redator grava e um destes: {ESTADOS[1:]}")
     if texto is not None and (not isinstance(texto, str) or len(texto) > TAMANHO_DO_TEXTO):
@@ -159,13 +212,21 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
         atual = a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s AND ordem = %s ORDER BY id DESC LIMIT 1", (documento_id, ordem)).fetchone()
         if atual is None:
             raise CompraInvalida("a parte nao esta na lista deste documento")
-        if atual["por"] == "pessoa" or atual["estado"] == "pronta":
+        if vez is not None and documento["vez_de"] != vez:
+            return {"gravada": False, "parar": True}
+        if atual["por"] == "pessoa" or (atual["estado"] == "pronta" and vez is None) or (vez is not None and atual["estado"] == "fila" and estado != "escrevendo"):
+            return {"gravada": False, "parar": False}
+        # no documento enviado ou aprovado só entra a parte que alguém mandou escrever de novo, e essa não está pronta. Quem aprova não importa aqui, só a etapa em que a compra está
+        if atual["estado"] == "pronta" and etapas_da_compra.estado_do_documento(compra_em_andamento.ler_para_gravar(
+                a, documento["processo_id"], {"aberta_pelo_central": False, "aprovadores": {}}), documento["tipo"]) in ("enviado", "aprovado"):
             return {"gravada": False, "parar": False}
         if estado == "pronta" and not (texto or atual["texto"] or "").strip() and not (quadros or atual["quadros"]):
             raise CompraInvalida("a parte pronta precisa do texto ou de um quadro")
         _inserir(a, documento["processo_id"], documento_id, usuario_id, "sistema", {
             **atual, "estado": estado, "texto": atual["texto"] if texto is None else texto.strip(), "quadros": atual["quadros"] if quadros is None else quadros,
             "avisos": atual["avisos"] if avisos is None else avisos, "exigencias": atual["exigencias"] if exigencias is None else exigencias})
+        if estado == "pronta" and documento["voltas_sem_parte"]:
+            a.execute("UPDATE documento_do_processo SET voltas_sem_parte = 0 WHERE id = %s", (documento_id,))
     return {"gravada": True, "parar": False}
 
 
@@ -204,9 +265,17 @@ def _a_parte(a: db.Conexao, usuario: acesso_do_piloto.Usuario, processo_id: int,
     atual = documento and a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s AND ordem = %s ORDER BY id DESC LIMIT 1", (documento["id"], ordem)).fetchone()
     if not atual:
         raise CompraInvalida("a parte nao esta neste documento")
-    if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+    if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo, atual["chave"]):
         raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
     return documento, dict(atual)
+
+
+def _mudou(a: db.Conexao, documento_id: int, atual: dict[str, Any], sobre: int) -> bool:
+    """A parte de agora não é a que a pessoa tinha na tela. O relatório das exigências troca a linha sem trocar o texto, e isso não conta."""
+    if atual["id"] == sobre:
+        return False
+    vista = a.execute("SELECT texto, quadros FROM parte_do_documento WHERE id = %s AND documento_id = %s AND ordem = %s", (sobre, documento_id, atual["ordem"])).fetchone()
+    return vista is None or (vista["texto"], vista["quadros"]) != (atual["texto"], atual["quadros"])
 
 
 def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, texto: str, sobre: int) -> dict[str, Any]:
@@ -217,21 +286,63 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
         documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if (atual["texto"] or "") == texto:                 # o segundo clique, ou quem abriu a caixa e não mudou nada
             return {"gravada": True, "id": atual["id"]}
-        if atual["id"] != sobre or atual["estado"] != "pronta":
+        if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre):
             return {"gravada": False, "id": atual["id"], "texto": atual["texto"] or "", "escrevendo": atual["estado"] != "pronta"}
         novo = _inserir(a, processo_id, documento["id"], usuario_id, "pessoa", {**atual, "texto": texto})
-    return {"gravada": True, "id": novo}
+        guardada, mudancas = _ficha(a, processo_id)
+        ficha, mudou = ficha_guardada.correcao(guardada, atual, texto, NOME_DO_DOCUMENTO[tipo], ficha_guardada.velhos(mudancas, guardada)) if guardada else ({}, [])
+        if mudou:
+            _inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou)
+    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou}
 
 
-def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int) -> dict[str, Any]:
-    """Põe a parte de volta na espera, para o redator escrever só ela. O texto de antes continua guardado e continua na tela até o novo chegar."""
+def _ficha(a: db.Conexao, processo_id: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """(a ficha de agora, tudo o que já mudou nela, do mais antigo para o mais novo). Vazia quando nenhum documento a decidiu ainda."""
+    ultima = a.execute("SELECT ficha FROM ficha_da_compra WHERE processo_id = %s ORDER BY id DESC LIMIT 1", (processo_id,)).fetchone()
+    linhas = a.execute("SELECT f.mudou, f.por, f.usuario_id, f.gravada_em, d.tipo FROM ficha_da_compra f JOIN documento_do_processo d ON d.id = f.documento_id "
+                       "WHERE f.processo_id = %s AND f.mudou <> '[]' ORDER BY f.id", (processo_id,)).fetchall() if ultima else []
+    return (dict(ultima["ficha"]) if ultima else {}), [{**m, "por": l["por"], "usuario_id": l["usuario_id"], "quando": l["gravada_em"], "onde": l["tipo"]} for l in linhas for m in l["mudou"]]
+
+
+def _inserir_ficha(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, por: str, ficha: dict[str, Any], mudou: list[dict[str, str]]) -> None:
+    a.execute("INSERT INTO ficha_da_compra (processo_id, documento_id, ficha, mudou, por, usuario_id, gravada_em) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+              (processo_id, documento_id, Jsonb(ficha), Jsonb(mudou), por, usuario_id, db.agora_iso()))
+
+
+def ler_ficha(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+    """Para quem escreve: a ficha de agora e o que já mudou nela."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        ficha, mudancas = _ficha(v, processo_id)
+    return {"ficha": ficha, "mudancas": [{k: m[k] for k in ("chave", "nome", "antes", "agora")} for m in mudancas]}
+
+
+def guardar_ficha(con: db.Conexao, usuario_id: int, documento_id: int, *, ficha: Any, vez: str | None = None) -> dict[str, Any]:
+    """O que o redator decidiu, ou o que o pedido e os preços mudaram. A correção da pessoa continua valendo por cima da decisão nova. Volta a ficha que vale."""
+    if not isinstance(ficha, dict) or not isinstance(ficha.get("regras"), dict) or not isinstance(ficha.get("decide"), dict):
+        raise CompraInvalida("a ficha traz as regras e o que o estudo decidiu")
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        documento = _para_o_redator(a, documento_id)
+        if not documento["e_a_ultima"] or (vez is not None and documento["vez_de"] != vez):
+            return {"gravada": False, "parar": True}
+        antiga, _ = _ficha(a, documento["processo_id"])
+        nova = ficha_guardada.com_as_correcoes(ficha, antiga)
+        if nova != antiga:
+            _inserir_ficha(a, documento["processo_id"], documento_id, usuario_id, "sistema", nova, ficha_guardada.comparar(antiga, nova) if antiga else [])
+    return {"gravada": True, "parar": False, "ficha": nova}
+
+
+def escrever_parte_de_novo(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, sobre: int) -> dict[str, Any]:
+    """Põe a parte de volta na espera, para o redator escrever só ela. O texto de antes continua guardado e continua na tela até o novo chegar. `sobre` é a linha que a pessoa
+    tinha na tela: se outra pessoa corrigiu a parte depois, nada muda, e volta mudou=True."""
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
         if atual["estado"] != "pronta":
             return {"documento_id": documento["id"], "tipo": tipo, "chamar": False}
+        if _mudou(a, documento["id"], atual, sobre):
+            return {"documento_id": documento["id"], "tipo": tipo, "chamar": False, "mudou": True}
         _inserir(a, processo_id, documento["id"], usuario_id, "sistema", {**atual, "estado": "fila", "avisos": []})
-        a.execute("UPDATE documento_do_processo SET chamado_em = %s WHERE id = %s", (db.agora_iso(), documento["id"]))
+        a.execute("UPDATE documento_do_processo SET chamado_em = %s, voltas_sem_parte = 0 WHERE id = %s", (db.agora_iso(), documento["id"]))
     return {"documento_id": documento["id"], "tipo": tipo, "chamar": True}
 
 
@@ -246,11 +357,18 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         return {"compra": compra, "documento": None, "partes": []}
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
-    pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([p["usuario_id"] for p in lidas],)).fetchall()}
+        ficha, mudancas = _ficha(v, processo_id)
+    pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([x["usuario_id"] for x in [*lidas, *mudancas]],)).fetchall()}
+    # o que este documento ainda diz do jeito antigo, com quem mudou e onde. O aprovado não muda sozinho: a página mostra
+    diferente = []
+    for d in ficha_guardada.diferencas([p for p in lidas if p["estado"] == "pronta"], ficha, mudancas):
+        m = next(m for m in reversed(mudancas) if m["chave"] == d["chave"])
+        diferente.append({**d, "quem": pessoas.get(m["usuario_id"], "") if m["por"] == "pessoa" else "", "quando": m["quando"], "onde": m["onde"]})
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
     # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
     escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
-                                            "parado": documento["estado"] == "escrevendo" and _segundos(sinal) >= PARADO_DEPOIS_DE_S},
+                                            "parado": documento["estado"] == "escrevendo" and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
+                                            "diferente": diferente},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}

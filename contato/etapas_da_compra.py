@@ -26,6 +26,12 @@ DOCUMENTOS: dict[str, tuple[str, ...]] = {"estudo-tecnico": ("estudo_tecnico",),
                                           "edital": ("edital", "minuta_do_contrato")}
 ETAPA_DO_DOCUMENTO = {tipo: etapa for etapa, tipos in DOCUMENTOS.items() for tipo in tipos}
 # (nome, com o artigo, como se fala dele num botão)
+# Os dados da ficha da compra, com o nome que a pessoa lê (contato/ficha_guardada.py). "medida" é a de qualquer requisito, que tem o nome que o estudo deu a ele
+NOMES_DOS_DADOS = {"prazo": "Prazo da entrega", "local": "Local da entrega", "provisorio": "Quem faz o recebimento provisório", "definitivo": "Recebimento definitivo", "troca": "Prazo da troca do item recusado",
+         "pagamento": "Prazo do pagamento", "vigencia": "Vigência do contrato", "reajuste": "Índice do reajuste", "garantia": "Garantia do produto", "amostra": "Amostra", "horario": "Horário da entrega",
+         "participacao": "Participação de microempresa", "multa_atraso": "Multa por atraso", "multa_fora_da_especificacao": "Multa por entregar fora da especificação",
+         "multa_outra_obrigacao": "Multa por descumprir outra obrigação", "multa_extincao": "Multa na extinção do contrato", "dotacao": "Dotação orçamentária", "plano": "Linha do plano anual"}
+MEDIDA, NOME_DA_MEDIDA = "medida", "Medida do que é pedido"
 NOMES_DOS_DOCUMENTOS = {
     "pedido": ("Documento do pedido", "o documento do pedido"), "estudo_tecnico": ("Estudo técnico", "o estudo técnico"),
     "termo_de_referencia": ("Termo de referência", "o termo de referência"), "requisicao": ("Requisição", "a requisição"),
@@ -151,8 +157,19 @@ def quem_escreve(tipo: str) -> str:
     return COMPRAS if ETAPA_DO_DOCUMENTO[tipo] == "edital" else SECRETARIA
 
 
-def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str) -> bool:
-    """Escrever e corrigir só enquanto a etapa é a do documento, ele não foi enviado e a parte é de quem pede."""
+CAPA_DO_EDITAL = "capa"                  # os números do edital, do processo e do pregão só saem depois do parecer, e a capa espera por eles
+
+
+def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str, chave: str | None = None) -> bool:
+    """Escrever e corrigir só enquanto a etapa é a do documento, ele não foi enviado e a parte é de quem pede. A capa do edital se completa também durante as aprovações."""
     situacao = situar(compra)
+    if tipo == "edital" and chave == CAPA_DO_EDITAL and situacao["etapa"] == "aprovacoes":
+        return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
             and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def pode_mexer_nos_precos(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Tirar, pôr, justificar e anotar preço só antes de enviar, ou depois de devolvida. O preço enviado ou fechado não muda, nem por um envio direto."""
+    situacao = situar(compra)
+    return situacao["etapa"] == "pesquisa-de-precos" and situacao["momento"] in ("conferir", "corrigir") and e_a_vez_de(quem, compra, situacao)

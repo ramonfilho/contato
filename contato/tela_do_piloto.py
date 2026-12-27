@@ -87,6 +87,7 @@ def __getattr__(nome: str) -> Any:
 VARIAVEL_SEGREDO = "CONTATO_TELA_SEGREDO"
 VARIAVEL_BASE = "CONTATO_TELA_BASE"
 VARIAVEL_FUNCAO = "CONTATO_TELA_FUNCAO_BANCO"
+VARIAVEL_DO_CREDITO = "CONTATO_TELA_PARAMETRO_DO_CREDITO"      # o nome do parâmetro da chave que o redator usa: o crédito fica ao lado dele (contato/gasto_da_chave.py)
 VARIAVEL_REPASSE = "CONTATO_TELA_REPASSE"
 CABECALHO_DO_REPASSE = "x-repasse-bring"
 BASE_PADRAO = "/prefeituras/compras"
@@ -242,8 +243,8 @@ class Fonte:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
 
-    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False) -> dict:
-        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo})
+    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict:
+        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo, **({} if sobre is None else {"sobre": sobre})})
 
     def retomar_documento(self, usuario_id: int, compra_id: int, tipo: str) -> dict:
         return self._chamar("documento.retomar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
@@ -251,8 +252,8 @@ class Fonte:
     def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
         return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
 
-    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int) -> dict:
-        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem})
+    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, sobre: int) -> dict:
+        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "sobre": sobre})
 
     def encaixar(self, textos: list[str]) -> list[dict]:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
@@ -591,16 +592,40 @@ def linhas_do_custo(relatorio: dict, cotacoes: dict[str, dict]) -> tuple[list[di
     return linhas, total, por_tipo
 
 
+def custo_por_dia(relatorio: dict, cotacoes: dict[str, dict]) -> list[dict]:
+    """O gasto de cada dia, do mais novo para o mais antigo: {"dia", "usd", "brl", "tipos": {tipo: dólares}}."""
+    dias: dict[str, dict] = {}
+    for l in relatorio["por_linha_dia"]:
+        d, usd = dias.setdefault(l["dia"], {"dia": l["dia"], "usd": Decimal(0), "tipos": {}}), Decimal(str(l["custo_usd"]))
+        d["usd"] += usd
+        d["tipos"][l["tipo"]] = d["tipos"].get(l["tipo"], Decimal(0)) + usd
+    return [{**d, "brl": d["usd"] * cotacoes[d["dia"]]["venda"]} for d in sorted(dias.values(), key=lambda d: d["dia"], reverse=True)]
+
+
+def credito_da_chave() -> dict[str, Any] | None:
+    """Quanto já foi gasto do crédito da conta da IA e quanto sobra, pela mesma soma que manda os e-mails (contato/gasto_da_chave.py). None quando a nuvem não respondeu ou
+    a página roda fora dela, e aí a tela diz que não conseguiu ler."""
+    parametro = os.environ.get(VARIAVEL_DO_CREDITO, "")
+    if not parametro:
+        return None
+    from contato import gasto_da_chave  # só aqui: o resto da tela não paga a importação
+    try:
+        return gasto_da_chave.situacao(nuvem.LeituraLeve, parametro, datetime.now(FUSO_DO_BRASIL))
+    except Exception as erro:  # noqa: BLE001 - a página do custo abre mesmo sem o crédito
+        print(json.dumps({"credito_sem_leitura": type(erro).__name__}), file=sys.stderr, flush=True)
+        return None
+
+
 def cotacoes_do_relatorio(fonte: Fonte, relatorio: dict, buscar: Any = None, hoje: date | None = None) -> dict[str, dict]:
-    """A PTAX de cada dia com chamada no relatório. Busca no Banco Central só o dia que ainda não está gravado, e grava o que achou."""
+    """A PTAX de cada dia com chamada no relatório. Busca no Banco Central, num pedido só, os dias que ainda não estão gravados, e grava o que achou."""
     from contato import cotacao_dolar
 
     dias = [l["dia"] for l in relatorio["por_linha_dia"]]
     if not dias:
         return {}
-    gravadas = fonte.cotacoes_gravadas()
+    gravadas = relatorio["cotacoes"] if "cotacoes" in relatorio else fonte.cotacoes_gravadas()
     cotacoes, novas = cotacao_dolar.cotacoes_dos_dias(dias, gravadas, hoje or datetime.now(FUSO_DO_BRASIL).date(),
-                                                      buscar or cotacao_dolar.buscar_ptax)
+                                                      buscar or cotacao_dolar.buscar_periodo)
     try:
         fonte.gravar_cotacoes(novas)
     except FonteIndisponivel:
@@ -751,8 +776,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         if not (central and cascata["usuario"].get("ve_custo") is True) or len(partes) > 2 or (len(partes) == 2 and partes[1] != "exportar"):
             return nao_achou()  # quem não tem a permissão ve_custo (só a Bring Data) recebe o mesmo 404 de página que não existe
         p = parametros_do_custo(consulta)
-        relatorio = fonte.custo({"desde": p["de"], "ate": p["ate"], "passo": p["passo"], "tipo": p["tipo"], "modelo": p["modelo"]})
-        cotacoes = cotacoes_do_relatorio(fonte, relatorio, buscar_cotacao)
+        with ThreadPoolExecutor(1) as ao_lado:       # o crédito vem da métrica da conta, enquanto o banco soma
+            credito = ao_lado.submit(credito_da_chave) if len(partes) == 1 else None
+            relatorio = fonte.custo({"desde": p["de"], "ate": p["ate"], "passo": p["passo"], "tipo": p["tipo"], "modelo": p["modelo"]})
+            cotacoes = cotacoes_do_relatorio(fonte, relatorio, buscar_cotacao)
         linhas, total, por_tipo = linhas_do_custo(relatorio, cotacoes)
         if len(partes) == 2:
             return _resposta(200, exportar_custo(linhas, total), extra={"content-type": "text/csv; charset=utf-8",
@@ -763,7 +790,8 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         filtrado = any(p[k] for k in ("de", "ate", "passo", "tipo", "modelo"))
         return _resposta(200, visual.pagina_custo_ia(
             base=base, cascata=cascata, p=p, opcoes=relatorio["opcoes"], linhas=linhas, pagina_itens=linhas[inicio:inicio + exemplo.POR_PAGINA],
-            total=total, por_tipo=por_tipo, cotacoes=cotacoes, sem_registro=not linhas and not filtrado))
+            total=total, por_tipo=por_tipo, cotacoes=cotacoes, sem_registro=not linhas and not filtrado,
+            por_dia=custo_por_dia(relatorio, cotacoes), credito=credito.result()))
     if partes[0] != "plano-anual" or "plano-anual" not in visual.SISTEMAS_NA_NAVEGACAO or not any(s["slug"] == "plano-anual" for s in cascata["sistemas"]):
         return nao_achou("O endereço não leva a nenhum sistema.")
     try:
@@ -1364,6 +1392,27 @@ def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
 
 
 def handler(evento: object, contexto: object = None) -> dict:
+    """O pedido e, no fim dele, o custo do que ele perguntou ao modelo, numa ida só ao banco e sem esperar a gravação."""
+    try:
+        return _atender(evento)
+    finally:
+        rodada, funcao = sys.modules.get("carga_mapa.rodada"), os.environ.get(VARIAVEL_FUNCAO, "")       # sem o módulo na memória, nada foi perguntado
+        if rodada is not None and funcao:
+            rodada.gravar_chamadas(lambda chamadas: nuvem.disparar(funcao, chamadas), *de_quem_e_o_custo(evento))
+
+
+PASSO_DO_CUSTO = {"/pedido": "novo_pedido", "/precos": "pesquisa_de_precos"}       # a pergunta que nasce em outra página é da escolha das compras parecidas
+
+
+def de_quem_e_o_custo(evento: object) -> tuple[str, str | None]:
+    """(a parte do sistema que perguntou, a compra), pelo endereço da página. É o que a tela Custo de IA mostra em Passo e em Documento."""
+    dado = evento if isinstance(evento, dict) else {}
+    compra = re.search(r"(?:^|&)processo=(\d{1,12})(?:&|$)", str(dado.get("rawQueryString") or ""))
+    rota = str(dado.get("rawPath") or "").removeprefix(os.environ.get(VARIAVEL_BASE, BASE_PADRAO)).rstrip("/")
+    return PASSO_DO_CUSTO.get(rota, "compras_parecidas"), f"Compra {compra[1]}" if compra else None
+
+
+def _atender(evento: object) -> dict:
     if toque.e_toque(evento, TOQUE):  # nada de cookie, de repasse, de banco ou de gravação. O que segura (contato/copias_do_sentido.py) também apronta a cópia
         return toque.segurar(evento, _aprontar_a_copia) if "segura_ms" in evento else {"toque": "ok"}
     op = operacao_direta(evento)

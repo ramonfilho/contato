@@ -1,10 +1,12 @@
 """A compra em andamento e os documentos escritos por partes (migração 0057), pela função do banco, com o usuário restrito, como na nuvem."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 
 from contato import acesso_do_piloto as acesso
-from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra, pesquisa_de_precos, redator_de_exemplo
+from contato import compra_em_andamento, db, documentos_do_processo, etapas_da_compra
 from contato.lambdas import compras_banco, compras_migracao
 from tests.test_compras_piloto import _ao_app, _url_do_app, piloto  # noqa: F401
 from tests.test_pedido_pelo_catalogo import semear_catalogo
@@ -26,7 +28,6 @@ def certo(op, **campos):
 @pytest.fixture
 def banco(piloto, monkeypatch):  # noqa: F811
     dono, papel = piloto
-    monkeypatch.setattr(pesquisa_de_precos, "resumo", redator_de_exemplo.precos_de_exemplo)      # sem preço, a compra não passa desta etapa
     assert compras_migracao.handler({"op": "migrar"})["ok"] is True
     con = db.conectar("compras", dono, pasta_migracoes=compras_banco.PASTA)
     for email, nome, papel_, secretaria in (("central@x.example", "Carla Central", "central", None), ("saude@x.example", "Sara Saúde", "secretaria", "saude"),
@@ -48,6 +49,13 @@ def abrir(usuario, secretaria="saude"):
         {"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
     assert r["aberto"] is True, r
     return r["id"]
+
+
+def com_precos(usuario, compra):
+    """A pesquisa de preços só segue com o preço de cada item (contato/pesquisa_de_precos.py), e aqui três empresas respondem."""
+    for item in certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"]:
+        for empresa, valor in (("Empresa A", "100"), ("Empresa B", "110"), ("Empresa C", "120")):
+            certo("precos.anotar", usuario_id=usuario, processo_id=compra, item_id=item["item_id"], acao="cotou", empresa=empresa, valor=valor, dia=db.agora_iso()[:10])
 
 
 def escolher(usuario, compra):
@@ -82,6 +90,8 @@ def ate(usuario_da_secretaria, central, compra, parada):
             return
         for tipo in tipos:
             escrever(usuario_da_secretaria, compra, tipo)
+        if etapa == "pesquisa-de-precos":
+            com_precos(usuario_da_secretaria, compra)
         assert andar(usuario_da_secretaria, compra, etapa, "enviou", "secretaria")["feito"] is True
         assert andar(central, compra, etapa, "aprovou", "compras")["feito"] is True
     assert ponto(central, compra)["momento"] == "orcamento"
@@ -230,7 +240,13 @@ def test_a_escrita_aparece_por_partes_e_a_correcao_da_pessoa_fica(quem):
     assert (parte["texto"], parte["por"], parte["quem"], parte["quadros"][0]["linhas"], parte["avisos"]) == (
         "Primeira, corrigida.", "pessoa", "Sara Saúde", [["Cadeira"]], [{"trecho": "prazo", "porque": "a lei pede"}])
     # escrever de novo só aquela parte: o documento volta a escrever, e a versão continua a mesma
-    assert certo("documento.escrever_parte_de_novo", **corrige)["chamar"] is True
+    # a página velha de outra pessoa ainda mostra o texto de antes da correção: nada é escrito de novo, e a correção fica
+    velha = certo("documento.escrever_parte_de_novo", **{**corrige, "usuario_id": quem["saude"]}, sobre=sobre)
+    assert (velha["chamar"], velha["mudou"]) == (False, True)
+    assert certo("documento.comecar", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico", de_novo=True, sobre=sobre)["mudou"] is True
+    agora = certo("documento.ler", usuario_id=quem["saude"], processo_id=compra, tipo="estudo_tecnico")
+    assert agora["partes"][0]["texto"] == "Primeira, corrigida." and agora["documento"]["versao"] == 1
+    assert certo("documento.escrever_parte_de_novo", **corrige, sobre=agora["partes"][0]["id"])["chamar"] is True
     assert "recusado" not in andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria") and ponto(quem["saude"], compra)["momento"] == "escrevendo"
     assert certo("documento.gravar_parte", **numero, ordem=1, estado="pronta", texto="Do redator, de novo.")["gravada"] is True
     assert ponto(quem["saude"], compra)["momento"] == "conferir"
@@ -337,6 +353,7 @@ def test_quem_foi_nomeado_aprova_e_o_setor_de_compras_so_aprova_quando_nao_ha_ni
     andar(quem["saude"], compra, "estudo-tecnico", "enviou", "secretaria")
     assert andar(ana, compra, "estudo-tecnico", "aprovou", "aprovador")["feito"] is True and ponto(ana, compra)["etapa"] == "pesquisa-de-precos"
     # os preços e o termo continuam com o setor de compras, porque ela só foi nomeada para o estudo
+    com_precos(quem["saude"], compra)
     andar(quem["saude"], compra, "pesquisa-de-precos", "enviou", "secretaria")
     assert andar(quem["central"], compra, "pesquisa-de-precos", "aprovou", "compras")["feito"] is True
     escrever(quem["saude"], compra, "termo_de_referencia")
@@ -414,3 +431,26 @@ def test_o_setor_de_compras_so_escolhe_o_modelo_do_que_ele_mesmo_escreve(quem):
     sua = abrir(quem["central"])
     escolher(quem["central"], sua)
     assert "recusado" not in certo("compras_para_escolher.escolher", usuario_id=quem["central"], processo_id=sua, tipo="termo_de_referencia", origem="sem_modelo", mostradas=[], texto_buscado="cadeira")
+
+
+def test_a_falha_que_se_repete_espera_cada_vez_mais_e_a_parte_pronta_zera_a_conta(quem, banco):
+    compra = abrir(quem["saude"])
+    escolher(quem["saude"], compra)
+    pedido = {"usuario_id": quem["saude"], "processo_id": compra, "tipo": "estudo_tecnico"}
+    dele = {"usuario_id": quem["saude"], "documento_id": certo("documento.comecar", **pedido)["documento_id"]}
+    certo("documento.partes", **dele, redator="O redator", partes=[{"ordem": 1, "chave": "a", "titulo": "A"}, {"ordem": 2, "chave": "b", "titulo": "B"}])
+
+    def ha(segundos):              # o último sinal de vida foi há tantos segundos
+        hora = (datetime.fromisoformat(db.agora_iso()) - timedelta(seconds=segundos)).isoformat()
+        banco.execute("UPDATE documento_do_processo SET chamado_em = %s", (hora,))
+        banco.execute("UPDATE parte_do_documento SET gravada_em = %s", (hora,))
+        lido = certo("documento.ler", **pedido)["documento"]
+        r = certo("documento.retomar", **pedido)
+        assert lido["parado"] is r["chamar"]
+        return r.get("voltas") if r["chamar"] else None
+    for volta, espera in enumerate((120, 240, 480, 960, 960, 960), start=1):
+        assert (ha(espera - 10), ha(espera + 10)) == (None, volta)
+    certo("documento.gravar_parte", **dele, ordem=1, estado="escrevendo")
+    assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 6          # começar uma parte não é avanço
+    certo("documento.gravar_parte", **dele, ordem=1, estado="pronta", texto="Pronta.")
+    assert certo("documento.ler", **pedido)["documento"]["voltas_sem_parte"] == 0 and ha(130) == 1

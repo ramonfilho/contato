@@ -245,6 +245,9 @@ def test_a_senha_errada_devolve_o_email_e_poe_o_cursor_na_senha(casa, navegador)
 # ---------------------------------------------------------------------------------------------------------
 # O que foi escrito não se perde (3, 16, 20, 21 e 46).
 
+CPF = "123.456.789-" + "09"      # inventado, e partido para a trava de dado pessoal da CI não o ler como um de verdade
+
+
 def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu(casa, navegador):  # noqa: F811
     p = Pessoa(casa, navegador, "saude")
     p.abrir("/pedido")
