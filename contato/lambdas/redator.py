@@ -371,7 +371,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
-            escritor = EscritorDaChavePaga(cliente, registro, resta, documento["falhas_que_restam"])
+            escritor = EscritorDaChavePaga(cliente, registro, resta, documento.get("falhas_que_restam", 6))
             if tipo in edital.NOMES:
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
                                                  outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)

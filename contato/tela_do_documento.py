@@ -219,13 +219,13 @@ def _o_que_o_sistema_trocou(documento: dict, base: str, cascata: dict, compra: d
     """Uma faixa por clique, ou por correção que mudou um quadro, com o clique que desfaz. O que foi dito do termo aprovado aparece aqui também, porque ele seguraria este documento."""
     faixas = []
     for t in documento.get("trocou") or []:
-        do_termo = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="termo_de_referencia", de=de) if t["no_termo"] else ""
+        do_termo = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="termo_de_referencia", de=de) if t.get("no_termo") else ""
         rotulo = ' aria-label="Desfazer, no termo de referência"' if do_termo else ""
         ditos = [f'<b>{_e(d["nome"])}</b>: ' + " ".join([*([f'“{_e(d["antes"])}” virou “{_e(d["agora"])}” {_lista(d["partes"])}.' if d["antes"] else f'“{_e(d["agora"])}” entrou {_lista(d["partes"])}.'] if d["partes"] else []),
                                                        *([f'{_e(t["quem"])} disse que está certo assim {_lista(d["certas"], do_termo)}{" do termo de referência" if do_termo else ""}.'] if d["certas"] else [])]) for d in t["dados"]]
         desfaz = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="desfazer", tipo=tipo, troca=t["troca"])}'
                   f'<button class="br-button secondary small" type="submit"{rotulo}>Desfazer</button></form>')
-        faixas.append(tc.recado("info", f'{"O termo de referência aprovado fica como está" if t["no_termo"] else "O dado foi trocado neste documento" if any(d["partes"] for d in t["dados"]) else "Nada mudou neste documento"}, {tc.quando(t["quando"])}.', "<br>".join(ditos), desfaz))
+        faixas.append(tc.recado("info", f'{"O termo de referência aprovado fica como está" if t.get("no_termo") else "O dado foi trocado neste documento" if any(d["partes"] for d in t["dados"]) else "Nada mudou neste documento"}, {tc.quando(t["quando"])}.', "<br>".join(ditos), desfaz))
     return "".join(faixas)
 
 
@@ -235,7 +235,7 @@ def _o_termo_precisa_voltar(documento: dict, base: str, cascata: dict, compra: d
     if not diz or etapas.situar(compra)["etapa"] not in ("requisicao", "edital"):
         return ""
     linhas = [f'<b>{_e(d["nome"])}</b>: o termo diz “{_e(d["aqui"])}”, e agora vale “{_e(d["agora"])}”, {"mudado por " + _e(d["quem"]) if d["quem"] else "que mudou"} n{_e(etapas.NOMES_DOS_DOCUMENTOS[d["onde"]][1])}, {tc.quando(d["quando"])}.'
-              + "".join(f'<p class="trecho">{_a_frase(x, "Parte " + str(x["ordem"]))}</p>' if x["antes"] or x["depois"] else "" for x in d["frases"]) for d in diz]
+              + "".join(f'<p class="trecho">{_a_frase(x, "Parte " + str(x["ordem"]))}</p>' if x["antes"] or x["depois"] else "" for x in d.get("frases") or []) for d in diz]
     if etapas.quem_devolve_o_termo(cascata["usuario"], compra):
         linhas.append("O Anexo I do edital é o termo aprovado, e ele não muda sozinho. Devolvido, o termo chega à secretaria com estas frases, e ela escolhe as que mudam. "
                       "Se o termo está certo, o edital segue com ele como está.")
@@ -304,7 +304,7 @@ def _andamento(documento: dict, partes: list[dict[str, Any]], base: str, cascata
     descartar = (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="de_novo", tipo=tipo, sobre=max([p["id"] for p in partes], default=0))}<button class="br-button secondary small" type="submit" '
                  'data-ui-pergunta="Descartar e escrever de novo?" data-texto="O sistema começa este documento do zero. O texto de agora fica guardado." data-sim="Escrever de novo">Descartar e escrever de novo</button></form>'
                  if pode and documento["terminou_em"] is None else "")
-    com, sem = (" hidden", "") if documento["falhas_que_restam"] else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
+    com, sem = (" hidden", "") if documento.get("falhas_que_restam", 1) else ("", " hidden")          # o teto do dia (documentos_do_processo.TETO_DE_FALHAS)
     return (f'<section class="escrevendo-agora" data-escrita="{pergunta}" data-segundos="{documento["segundos"]}" data-ultima="{max([p["id"] for p in partes], default=0)}" aria-label="A escrita do documento">'
             f'<div class="linha"><p role="status"><strong data-sem-teto{sem}>O sistema está escrevendo.</strong><strong data-teto{com}>A escrita continua amanhã.</strong> <span data-conta>{f"{prontas} de {todas} partes prontas." if todas else "Separando as partes."}</span></p>'
             f'<span class="relogio" data-relogio>{documento["segundos"] // 60}:{documento["segundos"] % 60:02d}</span>{descartar}</div>'
@@ -367,7 +367,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
             if documento["estado"] == "escrevendo":
                 alto = _andamento(documento, partes, base, cascata, compra, tipo, de, pode)
             else:
-                desfaz = {**documento, "trocou": [t for t in documento.get("trocou") or [] if (contexto["pode"] if not t["no_termo"] else etapas.quem_devolve_o_termo(cascata["usuario"], compra))]}
+                desfaz = {**documento, "trocou": [t for t in documento.get("trocou") or [] if (contexto["pode"] if not t.get("no_termo") else etapas.quem_devolve_o_termo(cascata["usuario"], compra))]}
                 do_dado = (_o_termo_precisa_voltar(documento, base, cascata, compra, tipo, de) + _o_que_o_sistema_trocou(desfaz, base, cascata, compra, tipo, de)
                            + (_as_frases_a_trocar(documento, contexto) if contexto["pode"] else _o_que_ficou_diferente(documento, estado)))
                 alto = _aviso_do_documento(compra, tipo, documento, estado, contexto["pode"]) + (f'<div id="o-dado-mudou">{do_dado}</div>' if do_dado else "")
@@ -402,7 +402,7 @@ def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: s
             chamar_o_redator(fonte, usuario_id, compra["processo"]["id"], r)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": True, "pode": False}
     dados = {"terminou": documento is None or documento["estado"] == "pronto", "segundos": documento["segundos"] if documento else 0, "prontas": documento["prontas"] if documento else 0,
-             "todas": documento["partes"] if documento else 0, "demora": bool(documento and documento["voltas_sem_parte"]), "teto": bool(documento and not documento["falhas_que_restam"]), "ultima": max([p["id"] for p in lido["partes"]], default=0),
+             "todas": documento["partes"] if documento else 0, "demora": bool(documento and documento["voltas_sem_parte"]), "teto": bool(documento and not documento.get("falhas_que_restam", 1)), "ultima": max([p["id"] for p in lido["partes"]], default=0),
              "partes": [{"ordem": p["ordem"], "html": _parte(p, contexto)} for p in lido["partes"]]}
     return tela._resposta(200, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
 

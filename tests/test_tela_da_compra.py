@@ -132,7 +132,7 @@ def test_a_pergunta_da_pagina_traz_so_o_que_mudou_e_chama_de_novo_a_escrita_que_
     onde = f"processo={compra}&tipo=estudo_tecnico"
     assert "O sistema está escrevendo." in site.pagina("saude", "/documento", onde)
     pergunta = lambda depois_de=0: json.loads(site.abre("saude", "/documento", f"{onde}&pedaco=1&depois_de={depois_de}")["body"])  # noqa: E731
-    assert pergunta() | {"segundos": 0} == {"terminou": False, "segundos": 0, "prontas": 0, "todas": 0, "ultima": 0, "partes": [], "demora": False}
+    assert pergunta() | {"segundos": 0} == {"terminou": False, "segundos": 0, "prontas": 0, "todas": 0, "ultima": 0, "partes": [], "demora": False, "teto": False}
     assert re.search(r"<p[^>]*data-demora hidden>", site.pagina("saude", "/documento", onde))
     monkeypatch.setattr(documentos_do_processo, "PARADO_DEPOIS_DE_S", 0)
     pergunta()
