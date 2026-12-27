@@ -240,6 +240,7 @@ from contato import (
     pagamentos_do_municipio,
     partes_no_banco,
     recusas_no_banco,
+    dados_do_teste,
     registro_de_acesso,
     respostas_guardadas,
     processo_da_compra,
@@ -276,6 +277,7 @@ OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova c
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
+OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
@@ -812,6 +814,27 @@ def compra_executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         return {"recusado": str(erro)}
 
 
+# operação: (campos obrigatórios, campos opcionais). As três primeiras são de quem é da Bring, e as duas últimas, da rotina diária (contato/lambdas/confere_agendados.py)
+CAMPOS_DO_TESTE = {"teste.estado": ({"usuario_id"}, set()), "teste.marcar": ({"usuario_id"}, {"terminou_em", "contratou_em"}), "teste.apagar": ({"usuario_id", "palavra"}, set()),
+                   "teste.do_dia": (set(), set()), "teste.avisado": ({"prefeitura_id"}, set())}
+
+
+def teste_executar(con: db.Conexao, op: str, argumentos: dict) -> dict:
+    """A saída das contas do teste. O que a regra recusa volta como {"recusado": a frase}, para a tela dizer à pessoa."""
+    obrigatorios, opcionais = CAMPOS_DO_TESTE[op]
+    if not obrigatorios <= set(argumentos) <= obrigatorios | opcionais:
+        raise EventoInvalido(f"{op} recebe {sorted(obrigatorios | opcionais)}")
+    if op == "teste.do_dia":
+        return {"sairam_do_registro": registro_de_acesso.limpar(con), "avisar": dados_do_teste.a_avisar(con)}
+    if op == "teste.avisado":
+        return dados_do_teste.avisado(con, _inteiro(argumentos, "prefeitura_id", 1))
+    resto = {k: _dia(argumentos, k) if k.endswith("_em") else v for k, v in argumentos.items() if k != "usuario_id"}
+    try:
+        return getattr(dados_do_teste, op.partition(".")[2])(con, _inteiro(argumentos, "usuario_id", 1), **resto)
+    except dados_do_teste.SaidaRecusada as erro:
+        return {"recusado": str(erro)}
+
+
 def registro_de_acesso_ler(con: db.Conexao, argumentos: dict) -> dict:
     """As linhas do registro que quem administra os acessos pode ver. Quem não administra recebe leu=False, e a tela responde como página que não existe."""
     filtros = {"pessoa", "o_que", "de", "ate", "compra", "pagina", "tudo"}
@@ -1065,6 +1088,8 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return registro_de_acesso.gravar(con, argumentos)
         except registro_de_acesso.RegistroInvalido as erro:
             raise EventoInvalido(str(erro)) from None
+    if op.startswith("teste."):
+        return teste_executar(con, op, argumentos)
     if op == "acesso.apagar_conta":
         if set(argumentos) != {"usuario_id", "alvo_id"}:
             raise EventoInvalido("acesso.apagar_conta recebe so usuario_id e alvo_id")

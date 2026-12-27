@@ -286,6 +286,9 @@ class Fonte:
     def apagar_conta(self, usuario_id: int, alvo_id: int) -> dict:
         return self._chamar("acesso.apagar_conta", {"usuario_id": usuario_id, "alvo_id": alvo_id})
 
+    def teste(self, usuario_id: int, o_que: str, dados: dict | None = None) -> dict:
+        return self._chamar(f"teste.{o_que}", {"usuario_id": usuario_id, **(dados or {})})
+
     def registro_de_acesso(self, usuario_id: int, filtros: dict) -> dict:
         return self._chamar("registro_de_acesso.ler", {"usuario_id": usuario_id, **{k: v for k, v in filtros.items() if v not in (None, "")}})
 
@@ -1064,7 +1067,7 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 # rota: (o módulo, o tamanho máximo do envio)
 PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
-                     "/acessos": ("tela_dos_acessos", 4_096)}
+                     "/acessos": ("tela_dos_acessos", 4_096), "/dados-do-teste": ("tela_dos_dados_do_teste", 4_096)}
 
 
 TAMANHO_DO_MAIOR_ENVIO = max(TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS, *(tamanho for _, tamanho in PAGINAS_DA_COMPRA.values()))

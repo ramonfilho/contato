@@ -92,3 +92,15 @@ def a_avisar(con: db.Conexao) -> list[dict[str, Any]]:
 def avisado(con: db.Conexao, prefeitura_id: int) -> dict[str, bool]:
     """O e-mail saiu: o aviso não se repete, a não ser que o fim do teste mude."""
     return {"marcou": con.execute("UPDATE fim_do_teste SET avisado_em = now() WHERE prefeitura_id = %s AND avisado_em IS NULL", (prefeitura_id,)).rowcount == 1}
+
+
+def aviso(e: dict[str, Any]) -> tuple[str, str]:
+    """O e-mail dos sete dias: quando sai, o que sai, o que fica e o que fazer. `e` é uma linha de a_avisar."""
+    br = lambda d: dt.date.fromisoformat(d).strftime("%d/%m/%Y")  # noqa: E731
+    contas = "\n".join(f"- {c['nome']}, {c['secretaria']}" for c in e["contas"]) or "- nenhuma conta"
+    return (f"Teste acabou: contas podem sair em {br(e['sai_em'])}",
+            f"O teste com {e['prefeitura']} acabou em {br(e['terminou_em'])}, e não há contrato gravado.\n\n"
+            f"A partir de {br(e['sai_em'])} estas contas podem sair do sistema, e no lugar de cada nome ficam o cargo e a secretaria:\n{contas}\n\n"
+            f"Também saem {e['nomes_digitados']} nomes digitados nas compras. As compras e os documentos ficam, sem nome.\n\n"
+            "Nada sai sozinho. Para tirar, entre no sistema, abra Dados do teste e escreva APAGAR.\n"
+            "Se a prefeitura assinou o contrato, grave o dia dele na mesma página, e nada sai.\n")

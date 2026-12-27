@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from carga_mapa import rodada
-from contato import agendados, db, nuvem
+from contato import agendados, dados_do_teste, db, nuvem
 from contato.agendados import Relogio, Rodada
 from contato.guarda import sem_senha
 from contato.lambdas import EventoInvalido, ok
@@ -34,6 +34,7 @@ from contato.nova_tentativa import registro_na_captacao
 
 VARIAVEL_DO_TOPICO = "CONTATO_TOPICO_DO_ALERTA"
 INSTANCIA = "compras"
+VARIAVEL_DO_PILOTO = "CONTATO_FUNCAO_DO_BANCO_DO_PILOTO"      # a função do banco do sistema de compras. Sem ela a parte do dia não roda
 LEITURA = "consulta.ler"
 TABELA = "historico_de_execucao_dos_programas_com_custo_e_erro"
 ULTIMAS = 400                 # rodadas lidas de cada programa: cabem nas 500 linhas da consulta.ler
@@ -176,6 +177,22 @@ def _agora(evento: object) -> tuple[dt.datetime, bool]:
     return hora, True
 
 
+def do_dia_do_piloto(funcao: str, publicar: Callable[[str, str], Any], invocar: Callable[..., Any] | None = None) -> dict:
+    """O que o sistema de compras precisa uma vez por dia: tirar do registro de acesso o que passou de 6 meses e avisar, sete dias antes, que as contas de um teste sem
+    contrato podem sair. Nada sai aqui: só na página Dados do teste, com a confirmação. O e-mail vai antes da anotação, e assim a falha no meio repete o aviso no
+    dia seguinte em vez de o perder. O erro sobe, e o alarme desta função avisa."""
+    def pedir(op: str, **argumentos: Any) -> Any:
+        r = (invocar or nuvem.invocar)(funcao, {"op": op, **argumentos})
+        if not isinstance(r, dict) or r.get("ok") is not True:
+            raise RuntimeError(f"{op} falhou: {sem_senha(str(r.get('erro') if isinstance(r, dict) else r))[:200]}")
+        return r["resultado"]
+    dia = pedir("teste.do_dia")
+    for e in dia["avisar"]:
+        publicar(*dados_do_teste.aviso(e))
+        pedir("teste.avisado", prefeitura_id=e["prefeitura_id"])
+    return {"sairam_do_registro": dia["sairam_do_registro"], "avisos_do_teste": len(dia["avisar"])}
+
+
 def handler(evento: object = None, contexto: object = None) -> dict:
     os.environ.setdefault("CONTATO_INSTANCIA", INSTANCIA)
     agora, prova = _agora(evento)
@@ -188,8 +205,12 @@ def handler(evento: object = None, contexto: object = None) -> dict:
     if mensagem:
         # O erro daqui sobe, e o alarme desta função avisa.
         _cliente("sns", tentativas=1).publish(TopicArn=os.environ[VARIAVEL_DO_TOPICO], Subject=mensagem[0], Message=mensagem[1])
+    piloto = None
+    if os.environ.get(VARIAVEL_DO_PILOTO) and not prova:
+        piloto = do_dia_do_piloto(os.environ[VARIAVEL_DO_PILOTO], lambda assunto, corpo: _cliente("sns", tentativas=1).publish(
+            TopicArn=os.environ[VARIAVEL_DO_TOPICO], Subject=assunto, Message=corpo))
     situacoes = {a["nome"]: v.situacao for a, v in vereditos} | {a["nome"]: "sem_conferir" for a in sem_conferir}
-    resultado = {"agora": agora.isoformat(timespec="seconds"), "programas": len(situacoes), "email": mensagem[0] if mensagem else None,
+    resultado = {"agora": agora.isoformat(timespec="seconds"), "programas": len(situacoes), "email": mensagem[0] if mensagem else None, **({"piloto": piloto} if piloto else {}),
                  "situacoes": situacoes}
     print(json.dumps({"confere_agendados": resultado}, ensure_ascii=False), flush=True)
     return ok("conferir", {**resultado, "corpo": mensagem[1] if mensagem else None})

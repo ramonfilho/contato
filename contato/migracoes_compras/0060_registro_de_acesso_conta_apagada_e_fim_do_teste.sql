@@ -185,9 +185,12 @@ CREATE TABLE fim_do_teste (
 );
 
 -- O campo da compra que leva nome de pessoa, pelo nome do campo. O campo novo com estas palavras (gestor, fiscal) já entra.
+-- O cargo e a secretaria que ficaram no lugar de uma conta apagada não são nome de ninguém, nem o nome de uma secretaria.
 CREATE VIEW nome_digitado_na_compra AS
   SELECT c.id, c.valor, s.prefeitura_id FROM campo_da_compra c JOIN processo p ON p.id = c.processo_id JOIN secretaria s ON s.id = p.secretaria_id
-  WHERE c.campo ~ '(responsavel|gestor|fiscal|servidor|agente|pregoeiro|autoridade|nome)' AND c.valor IS NOT NULL;
+  WHERE c.campo ~ '(responsavel|gestor|fiscal|servidor|agente|pregoeiro|autoridade|nome)' AND c.valor IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM usuario u WHERE u.apagada_em IS NOT NULL AND u.nome = c.valor)
+    AND NOT EXISTS (SELECT 1 FROM secretaria x WHERE lower(x.nome) = lower(btrim(c.valor)));
 
 -- Saem as contas da prefeitura, menos a da Bring, e o nome de pessoa digitado numa compra (responsável, gestor, fiscal), que pode nem ter conta. As compras e os
 -- documentos ficam, sem nome. A própria função confere o contrato, a confirmação e o prazo: nenhum defeito de tela tira dado de quem contratou, ou antes da hora.
