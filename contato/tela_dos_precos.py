@@ -659,7 +659,12 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     # a página abre na hora com o que já está pronto, e o resto chega nela. Com procura=1, que é o fim da espera e o caminho de quem está sem JavaScript, o banco pesquisa o que falta e nada mais se espera
     inteira, abre, so_atencao = para_o_processo or entrada.get("procura") == "1", inteiro(entrada.get("item")), entrada.get("atencao") == "1"
     pesquisa = fonte.precos(usuario_id, numero, so_item=None if para_o_processo else abre or 0, procura=inteira) if comecou else None
-    procura = por_chegar(s, pesquisa, fonte.confere_os_precos()) if pesquisa and not inteira else frozenset()
+    for _ in range(10):      # a planilha e a folha que vão para o processo precisam da lista inteira
+        if not (para_o_processo and pesquisa and any(i["falta"] == "sem_pesquisa" for i in pesquisa["itens"])):
+            break
+        pesquisa = fonte.precos(usuario_id, numero, so_item=None)
+    # com procura=1 o banco pesquisa o que cabe em 2 segundos, e o resto segue chegando na página
+    procura = por_chegar(s, pesquisa, fonte.confere_os_precos() and not inteira) if pesquisa and not para_o_processo else frozenset()
     if metodo == "GET" and pesquisa and consulta.get("chegaram") == "1":
         pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, procura=procura)
         return tela._em_json(200, chegada(pg, pesquisa, consulta.get("esperam", ""), so_atencao))

@@ -187,6 +187,7 @@
         return r.json();
       }).then(function (d) {
         prontos += d.prontos;
+        if (d.esperando && !d.prontos) { setTimeout(pede, 2000); return; }      // outra página está conferindo estes itens: esta espera, e o modelo não é pago de novo
         paradas = d.prontos ? 0 : paradas + 1;
         if (!d.faltam || paradas > 1) { fim(!d.faltam); return; }
         diz(prontos);
@@ -272,7 +273,7 @@
     }).then(function (d) {
       if (!d || vez !== pedida) return;
       var usa = semSairDoLugar(function () { d.itens.forEach(poeOPreco); Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); }); });
-      if (d.faltam) proxima = setTimeout(trazOsPrecos, 2000);
+      if (d.faltam) proxima = setTimeout(function () { trazOsPrecos(fim); }, fim ? 0 : 2000);
       else if (d.abre && !usa && !$('.item-preco[open]')) document.getElementById('item-' + d.abre).open = true;      // quem só esperou vê a página como ela abre pronta, no primeiro item que falta resolver
     }).catch(function () {
       if (vez !== pedida) return;
@@ -282,7 +283,7 @@
   }
   function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
   if (procura) {
-    proxima = setTimeout(trazOsPrecos, 2000);
+    proxima = setTimeout(function () { trazOsPrecos(); }, 2000);
     preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
       if (!tudo) {
         var aqui = new URL(location.href);

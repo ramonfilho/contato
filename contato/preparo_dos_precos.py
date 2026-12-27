@@ -12,6 +12,7 @@ Como se prova: tests/test_preparo_dos_precos.py, com o banco de teste e o modelo
 """
 from __future__ import annotations
 
+import secrets
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -37,24 +38,33 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
     comeco = time.monotonic()
     quem = {"usuario_id": usuario_id, "processo_id": processo_id}
-    itens = (chamar_o_banco("precos.a_preparar", dict(quem)) or {}).get("itens", [])
+    vez = secrets.token_hex(8)      # o nome desta chamada: a pergunta que outra página está fazendo agora não se paga de novo
+    lista = chamar_o_banco("precos.a_preparar", {**quem, "quem": vez}) or {}
+    itens, esperando = lista.get("itens", []), lista.get("esperando", 0)
 
     def um(item: dict[str, Any]) -> tuple[bool, float]:
         if time.monotonic() - comeco > prazo_s:
             return False, 0.0
         gasto, do_item = 0.0, {**quem, "item_id": item["item_id"]}
         try:
-            tipo = juiz_dos_precos.do_item(item, chave, chamada)
-            gasto += tipo["custo_usd"]
+            tipo = item.get("tipo")
+            if not tipo:
+                tipo = juiz_dos_precos.do_item(item, chave, chamada)
+                gasto += tipo.pop("custo_usd")
             if tipo["so_deste_contrato"]:
                 feito = chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
                 return bool(feito.get("guardou")), gasto
-            compras = chamar_o_banco("precos.candidatos", {**do_item, "nomes": tipo["nomes"]})["candidatos"]
+            compras = chamar_o_banco("precos.candidatos", {**do_item, "tipo": tipo})["candidatos"]
             notas = {c["id"]: c["nota"] for c in compras}
 
             def guardar(conferidas: dict[str, Any], final: bool) -> dict[str, Any]:
-                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, "conferencia": [{**r, "nota": notas[r["id"]]} for r in conferidas["respostas"]]})
-            primeira = juiz_dos_precos.conferir(item, compras, chave, chamada)
+                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final,
+                                                         "conferencia": [{**r, "nota": notas[r["id"]], "chave": chaves[r["id"]][final and r["id"] in pensadas]} for r in conferidas["respostas"]]})
+            chaves, pensadas = {c["id"]: c["chaves"] for c in compras}, set()
+            ditas = {c["id"]: {"id": c["id"], **c["dito"]} for c in compras if c["dito"]}
+            primeira = juiz_dos_precos.conferir(item, [c for c in compras if c["id"] not in ditas], chave, chamada)
+            ditas |= {r["id"]: r for r in primeira["respostas"]}
+            primeira["respostas"] = [ditas[c["id"]] for c in compras]
             gasto += primeira["custo_usd"]
         except ErroDoJuiz:
             return False, gasto
@@ -64,12 +74,20 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         sobra = LIMITE_S - (time.monotonic() - comeco)
         if sobra < PENSAR_PRECISA_DE_S:
             return False, gasto
-        segunda = juiz_dos_precos.pensar_de_novo(item, compras, primeira, chave, chamada, tempo=sobra - 1)
+        ja = {c["id"]: {"id": c["id"], **c["pensado"]} for c in compras if c["pensado"] and ditas[c["id"]]["veredito"] == juiz_dos_precos.OUTRO}
+        segunda = juiz_dos_precos.pensar_de_novo(item, [c for c in compras if c["id"] not in ja], primeira, chave, chamada, tempo=sobra - 1)
         gasto += segunda["custo_usd"] - primeira["custo_usd"]
+        pensadas |= {r["id"] for r in primeira["respostas"] if r["veredito"] == juiz_dos_precos.OUTRO}
+        segunda["respostas"] = [ja.get(r["id"], r) for r in segunda["respostas"]]
+        if segunda.get("falhou"):      # sem a resposta inteira, o item volta na chamada seguinte: o que faltou não vira recusa
+            return False, gasto
         return bool(guardar(segunda, final=True).get("guardou")), gasto
     if not itens:
-        return {"prontos": 0, "faltam": 0, "custo_usd": 0.0}
-    with ThreadPoolExecutor(ITENS_DE_UMA_VEZ) as grupo:
-        feitos = list(grupo.map(um, itens))
+        return {"prontos": 0, "faltam": esperando, **({"esperando": esperando} if esperando else {}), "custo_usd": 0.0}
+    try:
+        with ThreadPoolExecutor(ITENS_DE_UMA_VEZ) as grupo:
+            feitos = list(grupo.map(um, itens))
+    finally:
+        chamar_o_banco("precos.soltar", {"quem": vez, "chaves": sorted({i["vez"] for i in itens})})
     prontos = sum(ok for ok, _ in feitos)
-    return {"prontos": prontos, "faltam": len(itens) - prontos, "custo_usd": sum(c for _, c in feitos)}
+    return {"prontos": prontos, "faltam": len(itens) - prontos + esperando, **({"esperando": esperando} if esperando else {}), "custo_usd": sum(c for _, c in feitos)}

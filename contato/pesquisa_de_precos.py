@@ -17,14 +17,16 @@ import datetime as dt
 import hashlib
 import json
 import re
+import time
 import unicodedata
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra
+from contato import acesso_do_piloto, busca_de_precos, db, etapas_da_compra, juiz_dos_precos, respostas_guardadas
 from contato.cpf_no_texto import sem_cpf
+from contato.mesmas_palavras import chave_da_resposta
 
 VALE_A_COTACAO = 180        # dias: o preço pedido à empresa vale por seis meses (decreto 826/2023, art. 5º, IV)
 ANEXO_MAXIMO = 4_000_000    # bytes
@@ -32,6 +34,8 @@ TIPOS_DO_ANEXO = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd
 # o que a página manda a pessoa fazer. Não entra na justificativa nem no motivo de um preço, porque os dois vão para o processo
 PECA_AS_EMPRESAS = "Peça o preço a pelo menos três empresas."
 PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo."
+PROCURA_POR_VEZ_S = 2.0      # a página abre em até 3 segundos: depois disto nenhum item novo começa, e ela pede o resto em seguida
+VEZ_S = 35                  # segundos: a função da tela para em 30, e depois disso a pergunta que ela deixou no meio pode ser feita por outra
 CONFERENCIA_MAXIMA = 100    # preços por item: a busca manda 60
 TRIBUNAL, PORTAL = "Tribunal de Contas de Minas", "Portal Nacional"        # a fonte de cada preço achado, como a tela e a tabela a escrevem
 # e como a justificativa a escreve, por inteiro, porque ela vai para o processo
@@ -86,8 +90,11 @@ def _com_nomes(v: db.Conexao, achados: Sequence[dict]) -> list[dict[str, Any]]:
 
 
 def pesquisar(a: db.Conexao, usuario_id: int, processo_id: int, itens: Sequence[dict], hoje: dt.date) -> int:
-    """Procura e guarda o preço dos itens dados. Devolve quantos itens foram pesquisados."""
-    for i in itens:
+    """Procura e guarda o preço dos itens dados, até PROCURA_POR_VEZ_S. O que sobra fica para a chamada seguinte. Devolve quantos itens foram pesquisados."""
+    comeco = time.monotonic()
+    for feitos, i in enumerate(itens):
+        if feitos and time.monotonic() - comeco >= PROCURA_POR_VEZ_S:
+            return feitos
         achados = busca_de_precos.achar(a, _texto(i), i["unidade"] or "unidade", hoje, float(i["quantidade"]))
         a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, pesquisados_em, usuario_id) VALUES (%s, %s, %s, %s, %s, %s)",
                   (processo_id, i["id"], _como_esta(i), json.dumps(_com_nomes(a, achados), ensure_ascii=False), db.agora_iso(), usuario_id))
@@ -113,8 +120,9 @@ def _texto(item: dict) -> str:
     return " ".join(t for t in (item["texto"], item["descricao"]) if t)
 
 
-def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
-    """Os itens que ainda não passaram pela conferência do modelo, ou None quando a compra não existe ou é de outra secretaria. A compra que já passou da etapa não tem nenhum."""
+def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int, quem: str | None = None) -> dict[str, Any] | None:
+    """Os itens que ainda não passaram pela conferência do modelo, ou None quando a compra não existe ou é de outra secretaria. A compra que já passou da etapa não tem nenhum.
+    Com `quem`, só vêm os que esta chamada pode perguntar ao modelo, e `esperando` diz quantos outra chamada está conferindo agora."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         itens = _itens(v, processo_id)
         if not itens:
@@ -126,7 +134,19 @@ def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, 
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             novos = novos if pergunta(a) else []
-    return {"itens": [{"item_id": i["id"], "como_estava": _como_esta(i), "texto": _texto(i), "unidade": i["unidade"] or "unidade", "quantidade": float(i["quantidade"])} for i in novos]}
+    itens = [{"item_id": i["id"], "como_estava": _como_esta(i), "texto": _texto(i), "unidade": i["unidade"] or "unidade", "quantidade": float(i["quantidade"])} for i in novos]
+    for i in itens:
+        i["chave"] = juiz_dos_precos.chave_do_item(i)
+        i["vez"] = chave_da_resposta("a vez da pergunta", i["chave"])
+    if quem:
+        minhas = respostas_guardadas.pegar_a_vez(con, sorted({i["vez"] for i in itens}), quem, VEZ_S)
+        ja = respostas_guardadas.as_que_ha(con, [i["chave"] for i in itens])
+        return {"itens": [{**i, "tipo": ja.get(i["chave"])} for i in itens if i["vez"] in minhas], "esperando": sum(i["vez"] not in minhas for i in itens)}
+    return {"itens": itens}
+
+
+def soltar(con: db.Conexao, quem: str, chaves: Any) -> dict[str, int]:
+    return {"soltas": respostas_guardadas.soltar_a_vez(con, quem, chaves)}
 
 
 def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
@@ -136,13 +156,28 @@ def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
     return item
 
 
-def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = ()) -> dict[str, Any]:
-    """As compras que o modelo vai conferir para um item, sem o preço delas."""
+def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, nomes: Any = (), tipo: dict | None = None) -> dict[str, Any]:
+    """As compras que o modelo vai conferir para um item, sem o preço delas. `tipo` é a resposta de juiz_dos_precos.do_item: vale a primeira já dada para este item, e os nomes saem dela.
+    `dito` e `pensado` são as respostas que o modelo já deu sobre cada compra, e ele não é perguntado de novo."""
+    if tipo is not None:
+        with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+            chave = juiz_dos_precos.chave_do_item(_para_o_juiz(_o_item(v, processo_id, item_id)))
+        nomes = respostas_guardadas.primeiras(con, {chave: tipo})[chave]["nomes"]
     if not isinstance(nomes, (list, tuple)) or len(nomes) > 3 or not all(isinstance(n, str) and len(n) <= 80 for n in nomes):
         raise PesquisaInvalida("A procura aceita até 3 outros nomes, de até 80 letras.")
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        achados = busca_de_precos.para_conferir(a, _texto(_o_item(a, processo_id, item_id)), _hoje(), nomes)
-    return {"candidatos": [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]}
+        item = _o_item(a, processo_id, item_id)
+        achados = busca_de_precos.para_conferir(a, _texto(item), _hoje(), nomes)
+    lista = [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]
+    para_o_juiz = _para_o_juiz(item)
+    for c in lista:
+        c["chaves"] = [juiz_dos_precos.chave_da_compra(para_o_juiz, c), juiz_dos_precos.chave_da_compra(para_o_juiz, c, pensando=True)]
+    ja = respostas_guardadas.as_que_ha(con, [k for c in lista for k in c["chaves"]])
+    return {"candidatos": [{**c, "dito": ja.get(c["chaves"][0]), "pensado": ja.get(c["chaves"][1])} for c in lista]}
+
+
+def _para_o_juiz(item: dict) -> dict[str, Any]:
+    return {"texto": _texto(item), "unidade": item["unidade"] or "unidade", "quantidade": float(item["quantidade"])}
 
 
 def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None) -> dict[str, Any]:
@@ -151,6 +186,9 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
     `final` falso é a primeira vez: com menos de três preços, e alguma compra recusada, o item fica guardado e continua na lista do preparo, que tenta de novo. `pronto` diz se ele saiu dela."""
     if not isinstance(conferencia, (list, tuple)) or len(conferencia) > CONFERENCIA_MAXIMA:
         raise PesquisaInvalida("A conferência não chegou inteira.")
+    # vale a primeira resposta que o modelo deu sobre cada compra, e o preço sai dela: a mesma compra, com a mesma base, dá sempre o mesmo valor
+    valendo = respostas_guardadas.primeiras(con, {c["chave"]: {k: sem_cpf(c[k]) if k == "porque" else c[k] for k in ("veredito", "cabem", "porque")} for c in conferencia if c.get("chave")})
+    conferencia = [{**{k: v for k, v in c.items() if k != "chave"}, **valendo.get(c.get("chave"), {})} for c in conferencia]
     pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         item = _o_item(a, processo_id, item_id)
