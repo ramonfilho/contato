@@ -32,6 +32,7 @@ NOMES_DOS_DOCUMENTOS = {
     "edital": ("Edital", "o edital"), "minuta_do_contrato": ("Minuta do contrato", "a minuta do contrato")}
 O_QUE_SE_ESCREVE = {"estudo-tecnico": "o estudo técnico", "termo-de-referencia": "o termo de referência", "requisicao": "a requisição", "edital": "o edital e a minuta"}
 SECRETARIA, COMPRAS = "secretaria", "compras"
+APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo técnico ou o termo de referência de uma secretaria (acesso_do_piloto.nomear_aprovador)
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("Orçamento", "do orçamento"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
 
@@ -47,9 +48,14 @@ def _da_volta_de_agora(compra: dict[str, Any], etapa: str) -> list[dict[str, Any
     return [a for a in compra["andamentos"] if a["etapa"] == etapa and a["depois_do_movimento"] == compra["ultimo_movimento"]]
 
 
+def quem_aprova(compra: dict[str, Any], etapa: str) -> list[dict[str, Any]]:
+    """[{id, nome}] de quem foi nomeado para aprovar o documento da etapa. Vazio: quem aprova é o setor de compras."""
+    return compra.get("aprovadores", {}).get(DOCUMENTOS.get(etapa, ("",))[0], [])
+
+
 def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | None:
     """O último envio, aprovação ou devolução da etapa nesta volta. O sim do orçamento, do jurídico ou da autoridade não conta aqui, e a devolução deles conta."""
-    return next((a for a in reversed(_da_volta_de_agora(compra, etapa)) if a["por"] in (SECRETARIA, COMPRAS) or a["acao"] == "devolveu"), None)
+    return next((a for a in reversed(_da_volta_de_agora(compra, etapa)) if a["por"] in (SECRETARIA, COMPRAS, APROVADOR) or a["acao"] == "devolveu"), None)
 
 
 def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
@@ -101,7 +107,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == "requisicao" and ultimo and ultimo["acao"] == "aprovou":
         return ponto("orcamento", COMPRAS, "Falta registrar se há dinheiro para a compra.", "Registrar o sim do orçamento")
     if ultimo and ultimo["acao"] == "enviou":
-        return ponto("aprovar", COMPRAS, f"Falta conferir {oque} e aprovar.", "Conferir e aprovar")
+        return ponto("aprovar", APROVADOR if quem_aprova(compra, etapa) else COMPRAS, f"Falta conferir {oque} e aprovar.", "Conferir e aprovar")
     estados = [(compra["documentos"].get(tipo) or {"estado": "nao"})["estado"] for tipo in DOCUMENTOS[etapa]]
     if "escrevendo" in estados:
         return ponto("escrevendo", dono, f"O sistema está escrevendo {oque}.", "Ver a escrita")
@@ -114,24 +120,39 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {'mandar para as aprovações' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
 
 
-def faz_a_parte_de(papel: str, compra: dict[str, Any]) -> tuple[str, ...]:
-    """De quem é a parte que este perfil faz nesta compra. O setor de compras faz também a da secretaria na compra que ele mesmo abriu em nome dela: ninguém
+def faz_a_parte_de(quem: dict[str, Any], compra: dict[str, Any]) -> tuple[str, ...]:
+    """De quem é a parte que esta pessoa ({id, papel}) faz nesta compra. O aprovador nomeado faz a dele, seja de que perfil for. O setor de compras faz também a da secretaria na compra que ele mesmo abriu em nome dela: ninguém
     da secretaria entrou no sistema para continuar, e sem isso a compra pararia no Modelo (confirmado em 27/12/2026)."""
-    if papel != "central":
-        return (SECRETARIA,)
-    return (COMPRAS, SECRETARIA) if compra["processo"]["aberta_pelo_central"] else (COMPRAS,)
+    do_perfil = (SECRETARIA,) if quem["papel"] != "central" else (COMPRAS, SECRETARIA) if compra["processo"]["aberta_pelo_central"] else (COMPRAS,)
+    nomeado = any(a["id"] == quem["id"] for a in quem_aprova(compra, etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)))
+    return (*do_perfil, APROVADOR) if nomeado else do_perfil
 
 
-def e_a_vez_de(papel: str, compra: dict[str, Any], situacao: dict[str, Any]) -> bool:
-    return situacao["vez"] in faz_a_parte_de(papel, compra)
+def e_a_vez_de(quem: dict[str, Any], compra: dict[str, Any], situacao: dict[str, Any]) -> bool:
+    return situacao["vez"] in faz_a_parte_de(quem, compra)
+
+
+def pode_escolher_o_modelo(quem: dict[str, Any], compra: dict[str, Any], tipo: str) -> bool:
+    """A primeira escolha é de quem faz a parte da secretaria. O modelo de um documento muda até o texto dele ser enviado. Depois, o do estudo aprovado fica como está."""
+    etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+    if etapa == "modelo":
+        return SECRETARIA in faz_a_parte_de(quem, compra)
+    adiante = ORDEM[etapa] < ORDEM[ETAPA_DO_DOCUMENTO[tipo]] and quem_escreve(tipo) in faz_a_parte_de(quem, compra)
+    return adiante or pode_mexer_no_texto(quem, compra, tipo)
+
+
+def o_estudo_ja_saiu_da_mao(compra: dict[str, Any]) -> bool:
+    """O estudo técnico foi enviado ou aprovado. Daqui em diante a escolha de outro modelo vale só para o documento da vez, e não para a compra inteira."""
+    s = situar(compra)
+    return s["numero"] > ORDEM["estudo-tecnico"] + 1 or (s["etapa"] == "estudo-tecnico" and s["momento"] == "aprovar")
 
 
 def quem_escreve(tipo: str) -> str:
     return COMPRAS if ETAPA_DO_DOCUMENTO[tipo] == "edital" else SECRETARIA
 
 
-def pode_mexer_no_texto(papel: str, compra: dict[str, Any], tipo: str) -> bool:
+def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str) -> bool:
     """Escrever e corrigir só enquanto a etapa é a do documento, ele não foi enviado e a parte é de quem pede."""
     situacao = situar(compra)
     return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
-            and quem_escreve(tipo) in faz_a_parte_de(papel, compra))
+            and quem_escreve(tipo) in faz_a_parte_de(quem, compra))

@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
 import hmac
 import json
 import os
@@ -77,7 +78,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from contato import formas_do_documento, nuvem
+from contato import etapas_da_compra, formas_do_documento, nuvem
 from contato import tela_visual as visual
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
@@ -322,6 +323,8 @@ class _Pagina:
         self.falta_na_escolhida = p["estado"]["motivo"] == "falta_o_documento"
         # a escolha que já valia só para este documento continua valendo só para ele quando o servidor a troca
         self.so_o_documento = self.falta_na_escolhida or (p["estado"]["escolha"] or {}).get("vale_para") == "documento"
+        self.ler_compra: Callable[[], dict[str, Any]] = dict      # a compra inteira, para a página mostrar as 9 etapas (contato/tela_da_compra.py)
+        self.de = "compra"
         self.nomes: Callable[[], dict[str, Any] | None] = lambda: None      # os nomes da coisa que já chegaram, sem esperar pelos que faltam
 
     def custo_dos_nomes(self) -> dict[str, float]:
@@ -403,7 +406,7 @@ class _Pagina:
         """O que se soube depois dos cartões, logo abaixo deles, no lugar de uma frase só (tela.js): ainda conferindo as outras, achou outra que tem, ou nenhuma tem. O
         data-seleciona diz que a pessoa não tem escolha que valha, e que a página pode selecionar uma quando a conferência acabar."""
         frases = " ".join(f'data-{qual}="{_e(frase.format(self.documento, n="{n}"))}"' for qual, frase in ACHOU.items())
-        return (f'<div data-sinal{" data-seleciona" if self.a_marca_e_a_sugerida else ""} data-sem-escolha="{_e(SEM_ESCOLHA)}" {frases}><div class="pilha" role="status">{self._lugar_da_frase()}'
+        return (f'<div data-sinal{" data-seleciona" if self.a_marca_e_a_sugerida else ""} {frases}><div class="pilha" role="status">{self._lugar_da_frase()}'
                 f'<p class="ajuda" data-quando="conferindo" hidden>{_e(CONFERINDO.format(self.documento))}</p>'
                 f'<p class="ajuda" data-quando="conferindo-mais" hidden>{_e(CONFERINDO_MAIS)}</p>'
                 '<p class="ajuda" data-quando="achou" data-quantas hidden></p>'
@@ -433,7 +436,7 @@ class _Pagina:
                 f'<button class="br-button secondary" type="submit">{_e(botao)}</button></form>')
 
     def seguir_sem_modelo(self, so_o_documento: bool) -> str:
-        """O formulário escondido do botão Seguir sem modelo que aparece com a frase de que nenhuma serve. Quando a busca de fora era só para este documento, ele também é."""
+        """O formulário escondido do botão Escrever sem modelo que aparece com a frase de que nenhuma serve. Quando a busca de fora era só para este documento, ele também é."""
         return (f'<form id="fora-sem-modelo" method="post" action="{_e(self.base)}{ROTA}" hidden>'
                 f'{self.escondidos("sem_modelo", texto=self.texto, **({"so_o_documento": "1"} if so_o_documento else {}))}</form>')
 
@@ -469,7 +472,7 @@ class _Pagina:
 
     def corpo_da_lista(self, lista: dict[str, Any], tem_de_fora: bool) -> str:
         """A frase escondida diz a que pedido a lista responde. O tela.js a mostra quando uma busca nova não volta e esta lista continua na tela."""
-        antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(self._limpo(sem_cpf(self.texto))))}</p>' if lista["compras"] else ""
+        antiga = f'<p class="lista-antiga" role="status" hidden>{_e(LISTA_ANTIGA.format(self._limpo(sem_cpf(_a_vista(self.texto)))))}</p>' if lista["compras"] else ""
         ditas = _ja_ditas(lista)
         compras = [{**c, "relacao": ditas.get(c["chave_compra"])} for c in lista["compras"]]
         return antiga + self._avisos_e_cartoes({**lista, "compras": compras}, tem_de_fora) + self.pergunta_das_relacoes(lista, ditas)
@@ -503,7 +506,10 @@ class _Pagina:
 
     def escolha_feita(self, tem_de_fora: bool) -> str:
         estado = self.p["estado"]
-        trocar = f'<div class="acoes"><a class="br-button secondary" href="{_e(self.base + self.endereco(trocar="1"))}">Trocar</a></div>'
+        # o modelo de um documento já enviado ou aprovado não muda, e o botão fica apagado
+        pode = etapas_da_compra.pode_escolher_o_modelo(self.cascata["usuario"], self.ler_compra(), self.tipo)
+        trocar = (f'<div class="acoes"><a class="br-button secondary" href="{_e(self.base + self.endereco(trocar="1"))}">Trocar</a></div>' if pode else
+                  '<div class="acoes"><button class="br-button secondary" type="button" disabled>Trocar</button></div>')
         if estado["situacao"] == "sem_modelo":
             return _aviso("Este processo segue sem compra de modelo.") + trocar
         e = estado["escolha"]
@@ -523,17 +529,19 @@ class _Pagina:
         procurar = (f'<form class="procurar" method="post" action="{_e(self.base)}{ROTA}" aria-label="Mudar o pedido">'
                     + self.escondidos("buscar").replace(f'<input type="hidden" name="forma" value="{_e(self.forma)}">', "")
                     + f'<div class="br-input"><label for="cp-texto">O que você quer comprar</label><textarea id="cp-texto" name="texto" rows="2" '
-                      f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(self.texto)}</textarea></div>{forma}'
+                      f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(_a_vista(self.texto))}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
-               '<button class="br-button secondary" type="submit">Seguir sem modelo</button></form>') if com_sem_modelo else ""
-        return visual.pagina_com_casca(
+               '<button class="br-button secondary" type="submit">Escrever sem modelo</button></form>') if com_sem_modelo else ""
+        from contato import tela_da_compra
+        compra = self.ler_compra()
+        return tela_da_compra.moldura(
             "Compras parecidas",
             f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
-            f'<div class="acoes rodape-da-escolha">{sem}<a class="br-button" href="{_e(self.base)}/processos" data-ui-voltar>Voltar para os processos</a></div>',
-            base=self.base, cascata=self.cascata, ativo="processos",
-            migalhas=[(self.cascata["prefeitura"]["nome"], f"{self.base}/"), ("Processos de compra", f"{self.base}/processos"), ("Compras parecidas", None)])
+            # depois das compras que já existem, e sempre à vista: a barra fica no pé da janela enquanto a lista rola
+            f'<div class="acoes rodape-da-escolha">{COMO_SEM_MODELO if com_sem_modelo else ""}{sem}{tela_da_compra.botao_de_voltar(self.base, compra, self.de)}</div>',
+            base=self.base, cascata=self.cascata, compra=compra, aqui="modelo")
 
 
 CARREGANDO = (f'<div id="carregando" class="carregando" hidden><p class="espera" role="status">{icone("search")}<span></span></p>'
@@ -543,7 +551,7 @@ MOLDE_DA_ESPERA = f'<template id="molde-compras-parecidas"><div class="titulo-pa
 LISTA_ANTIGA = "As compras abaixo respondem ao pedido “{}”."
 # no alto da lista, quando o documento já tem escolha
 ESCOLHA_ATUAL = "A sua escolha atual é {}. Ela continua valendo até você trocar."
-SEM_MODELO_ATUAL = "A sua escolha atual é seguir sem modelo. Ela continua valendo até você trocar."
+SEM_MODELO_ATUAL = "A sua escolha atual é escrever sem modelo. Ela continua valendo até você trocar."
 # o que se soube do documento das compras de fora, logo abaixo dos cartões, com o documento da vez no lugar das chaves. Quando outra compra o tem, a frase diz se ela é da
 # mesma coisa ou só parecida, e quantas são. A "outra" é para quando uma parecida à vista já tem, ou quando o portal não deixou abrir alguma das que estão à vista: aí não se
 # diz que nenhuma tem
@@ -558,10 +566,12 @@ ACHOU = {"igual": "Nenhuma destas compras tem {} que sirva de modelo. Achamos ou
 MOSTRAR = "Pôr na lista"
 # o fim da procura, quando nenhuma de fora serve (Ramon, 26/12/2026): se uma de Contagem tem o documento e serve, a frase aponta para ela. O botão fica junto da frase, porque o do
 # rodapé está longe, e a página da escolha feita não tem um
-NADA_SERVE_NENHUMA = "Não achamos uma compra que sirva de modelo para este pedido. Você pode seguir sem modelo."
-SO_CONTAGEM_SERVE = "Nenhuma compra de outro órgão serve de modelo para este pedido. Você pode usar uma de Contagem, abaixo, ou seguir sem modelo."
+NADA_SERVE_NENHUMA = "Não achamos uma compra que sirva de modelo para este pedido. Você pode escrever sem modelo."
+SO_CONTAGEM_SERVE = "Nenhuma compra de outro órgão serve de modelo para este pedido. Você pode usar uma de Contagem, abaixo, ou escrever sem modelo."
 NADA_SERVE = "".join(f'<p class="ajuda nada-serve" data-quando="{quando}" hidden>{_e(frase)}</p>' for quando, frase in (("nada", NADA_SERVE_NENHUMA), ("so-contagem", SO_CONTAGEM_SERVE)))
-SEGUIR_SEM_MODELO = '<button class="br-button secondary small mostrar" type="submit" form="fora-sem-modelo" data-quando="nada so-contagem" hidden>Seguir sem modelo</button>'
+COMO_SEM_MODELO = '<p>Nenhuma serve? O sistema também escreve só com o seu pedido e as exigências da lei.</p>'
+# sem nenhuma parecida, escrever sem modelo é a única opção, e o compra.css põe este botão em destaque (Ramon, 27/12/2026)
+SEGUIR_SEM_MODELO = '<button class="br-button secondary small mostrar" type="submit" form="fora-sem-modelo" data-quando="nada so-contagem" hidden>Escrever sem modelo</button>'
 # o botão de continuar das compras de fora, com e sem compra selecionada, e o que o navegador diz a quem o aperta sem escolher
 CONTINUAR_COM_ESTA = "Continuar com esta"      # em cada cartão, ao lado de Abrir esta compra: quem já sabe qual quer não precisa abrir (26/12/2026)
 CONTINUAR, ESCOLHA_UMA, SEM_ESCOLHA = "Continuar com a selecionada", "Escolha uma compra", "Escolha uma compra para continuar."
@@ -592,6 +602,11 @@ def _nomes_do_campo(campo: str) -> dict[str, Any] | None:
     nomes, _, comum = campo.partition("||")
     limpos = [corta_sem_cpf(n.strip(), juiz.TAMANHO_DO_NOME) for n in nomes.split("|") if n.strip()][:juiz.QUANTOS_NOMES]
     return {"nomes": limpos, "comum": corta_sem_cpf(comum.strip(), juiz.TAMANHO_DO_NOME) or None} if limpos else None
+
+
+def _a_vista(texto: str) -> str:
+    """O pedido de vários itens, como a pessoa o lê: separado por vírgula. A busca e a pergunta ao modelo continuam com o texto que compras_para_escolher monta, e por isso a lista não muda."""
+    return re.sub(r"\s*;\s*", ", ", texto)
 
 
 def _objeto(c: dict[str, Any]) -> str:
@@ -695,7 +710,7 @@ def _cartoes(lista: dict[str, Any], tipo: str, grupo: str, marcada: str | None) 
         relacao = f' data-relacao="{_e(c["relacao"])}"' if c.get("relacao") else ""
         relacao += " data-com-documento" if tipo in (c["documentos"] or {}) else ""      # a de Contagem que pode servir de modelo, se nenhuma de fora servir
         saida += (
-            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
+            f'<li class="compra"{relacao}{" hidden" if n > len(lista["compras"]) else ""}><input type="radio" data-falta="{_e(SEM_ESCOLHA)}" id="{id_}" name="escolha" value="{_e(c["chave_compra"])}"'
             f'{" checked" if c["chave_compra"] == marcada else ""} required>'
             f'<label for="{id_}"><strong>{_e(_objeto(c))}</strong>{f"<span>{_e(de_quem)}</span>" if de_quem else ""}'
             f'<span>{_e(numero)} · {_e(_forma(c))} · {_e(_valor(c))}</span>{publicacoes}</label>{_etiquetas(c, tipo)}'
@@ -824,13 +839,18 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         nomes = tela.adiantar_os_nomes(_para_fora(texto, texto)) if funcao_de_fora else None
     pg = _Pagina(base, segredo, usuario_id, ler_cascata(), p, texto, forma)
     pg.nomes = nomes or pg.nomes
+    pg.ler_compra = functools.lru_cache(maxsize=1)(lambda: fonte.compra(usuario_id, pg.processo))
+    from contato.tela_da_compra import VOLTAS
+    pg.de = entrada.get("de", "") if entrada.get("de") in VOLTAS and entrada.get("de") != "modelo" else "compra"
+    ja_passou = f"/compra?processo={pg.processo}&feito=andou"      # a compra já passou do ponto em que o modelo mudava
+    feita = f"/compra?processo={pg.processo}&feito=modelo"      # quem escolhe volta para a compra, que diz o próximo passo (Decisão 291)
     if no_clique:
         return _pagina_do_clique(tela, pg, fonte, adiantada, bool(funcao_de_fora), inicio)
 
     if acao == "sem_modelo":
-        fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
+        gravada = fonte.gravar_escolha(usuario_id, pg.processo, {"tipo": pg.tipo, "origem": "sem_modelo", "mostradas": [], "texto_buscado": pg.texto,
                                                       "so_o_documento": pg.so_o_documento or campos.get("so_o_documento") == "1"})
-        return tela._redireciona(base, pg.endereco())
+        return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
     if acao == "escolher":
         lista = abrir_selo(segredo, campos.get("lista", ""))
         if lista is None or (lista.get("u"), lista.get("p"), lista.get("t")) != (usuario_id, pg.processo, pg.tipo):
@@ -841,16 +861,16 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 chaves, sozinha = [c[0] for c in lista["c"]], campos.get("sozinha")
                 nao_mexeu = compra[0] in (lista.get("m"), sozinha) and not campos.get("seguir_com") and campos.get("clicou") != "1"
                 if p["estado"]["situacao"] != "perguntar" and nao_mexeu:
-                    return tela._redireciona(base, pg.endereco())      # vale a escolha gravada, também na página velha
+                    return tela._redireciona(base, feita)      # vale a escolha gravada, também na página velha
                 # a sugerida de fora é a que a página selecionou depois de conferir os documentos, e pode não haver nenhuma
                 sugerida = lista["s"] if lista["o"] != "outro_orgao" else sozinha if sozinha in chaves else None
                 vistas = [k for k in re.findall(r"\S+", campos.get("vistas", "")) if k in chaves][:QUANTAS] or chaves[:lista.get("n")]
                 mostradas = list(dict.fromkeys([*vistas, *([sugerida] if sugerida else []), compra[0]]))
-                fonte.gravar_escolha(usuario_id, pg.processo, {
+                gravada = fonte.gravar_escolha(usuario_id, pg.processo, {
                     "tipo": pg.tipo, "origem": lista["o"], "chave_compra": compra[0], "linhas": compra[1], "mostradas": mostradas,
                     "sugerida": sugerida, "texto_buscado": lista["x"], "so_o_documento": lista["d"] or pg.so_o_documento,
                     **({"objeto": compra[2], "orgao": compra[3]} if lista["o"] == "outro_orgao" else {})})
-                return tela._redireciona(base, pg.endereco())
+                return tela._redireciona(base, feita if "recusado" not in gravada else ja_passou)
             erro, pg.texto = "Escolha uma das compras da lista.", lista["x"]
     if acao == "de_fora" and funcao_de_fora:
         motivo = "falta_o_documento" if campos.get("motivo") == "falta_o_documento" else "sem_parecida"
