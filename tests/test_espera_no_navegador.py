@@ -178,6 +178,55 @@ def test_sem_resposta_nenhuma_a_lista_antiga_diz_a_que_pedido_responde(pagina, p
     assert not pagina.pg.locator(".lista-antiga").is_visible() and pagina.cartoes >= 1
 
 
+def _recado(pagina):
+    """A frase no alto da lista sobre a busca que não respondeu em 20 segundos."""
+    return pagina.pg.eval_on_selector_all("#lista .recado-da-busca", "l => l.map(e => e.textContent).join(' ')")
+
+
+@pytest.mark.parametrize("caso", ["a pessoa espera", "a pessoa já marcou uma", "não responde mais"])
+def test_sem_resposta_em_20_segundos_o_botao_acende_e_o_sistema_segue_procurando_sozinho(pagina, processo, caso):  # noqa: F811
+    """27/12/2026: o Procurar de novo ficava apagado depois da busca que não voltou, e a pessoa só saía dali mudando o texto."""
+    pagina.abrir(processo)
+    playwright.expect(pagina.pg.locator("#lista input:checked")).to_have_count(1)
+    pagina.regra = lambda campos: "segura"
+    pagina.procurar("reforma de praça")
+    pagina.passar(19)
+    assert pagina.pg.locator("form.procurar button").is_disabled() and _recado(pagina) == ""
+    antes = len(pagina.buscas)
+    pagina.passar(2)
+    botao = pagina.pg.locator("form.procurar button")
+    assert botao.is_enabled() and not pagina.esperando and len(pagina.buscas) == antes + 1 and _recado(pagina) == parecidas.CONTINUA_PROCURANDO
+    if caso == "não responde mais":
+        pagina.passar(21)
+        assert _recado(pagina) == parecidas.PAROU_DE_PROCURAR and botao.is_enabled() and not pagina.esperando
+        return
+    if caso == "a pessoa já marcou uma":
+        pagina.pg.locator("#lista li.compra label").nth(1).click()
+    pagina.entregar(pagina.presas[-1])
+    if caso == "a pessoa espera":
+        playwright.expect(pagina.pg.locator(".lista-antiga")).to_have_text("As compras abaixo respondem ao pedido “reforma de praça”.")
+        playwright.expect(pagina.pg.locator(".ui-aviso")).to_contain_text(parecidas.CHEGOU_DEPOIS)
+        assert _recado(pagina) == "" and pagina.cartoes >= 1 and botao.is_disabled()
+        return
+    ver = pagina.pg.get_by_role("button", name=parecidas.VER_AS_QUE_CHEGARAM)      # a lista em que ela está mexendo não some, e o botão traz a nova
+    playwright.expect(ver).to_be_visible()
+    assert _recado(pagina) == parecidas.CHEGOU_DEPOIS + parecidas.VER_AS_QUE_CHEGARAM
+    assert pagina.pg.locator("#lista input:checked").count() == 1 and pagina.pg.locator(".lista-antiga").inner_text().endswith("“aquisição de café”.")
+    ver.click()
+    playwright.expect(pagina.pg.locator(".lista-antiga")).to_have_text("As compras abaixo respondem ao pedido “reforma de praça”.")
+    assert _recado(pagina) == ""
+
+
+def test_a_primeira_lista_que_nao_veio_em_20_segundos_entra_sozinha_quando_a_busca_responde(pagina, processo):  # noqa: F811
+    pagina.regra = lambda campos: "segura"
+    pagina.abrir(processo)
+    pagina.passar(21)
+    assert not pagina.esperando and pagina.pg.get_by_role("button", name="Procurar compras parecidas").is_enabled() and _recado(pagina) == parecidas.CONTINUA_PROCURANDO
+    pagina.entregar(pagina.presas[-1])
+    playwright.expect(pagina.pg.locator("#lista li.compra")).to_have_count(3)
+    assert _recado(pagina) == ""
+
+
 def test_a_busca_nova_encerra_a_anterior(pagina, processo, compras):  # noqa: F811
     pagina.regra = lambda campos: "segura" if "texto" in campos and "praça" not in campos["texto"] else "responde"
     pagina.abrir(processo)

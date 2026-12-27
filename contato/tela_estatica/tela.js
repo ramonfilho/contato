@@ -762,8 +762,11 @@
   // 20 s se a completa não vier. O pedido que cai é refeito a cada 2 s, e a cada meio segundo depois dos 17 s, até os 20 s. `pronto` recebe a
   // página que voltou, e `nada` roda quando nenhuma voltou. A busca nova encerra a anterior, para a resposta velha não entrar por cima. A busca que
   // começou no clique e não acabou conta o tempo desde o clique (data-ja-esperou).
+  // Sem resposta nenhuma aos 20 s, a página volta para a pessoa, com o botão aceso, e o sistema segue procurando sozinho por mais 20 s, sem cobrir a tela (`calada`). A lista que
+  // chega depois entra sozinha. Se a pessoa já marcou uma compra ou abriu uma para ler, a lista dela fica, e um botão traz a nova.
   var encerrarBusca = null;
-  function pedirBusca(form, marca, pronto, nada) {
+  function pedirBusca(form, marca, pronto, nada, calada) {
+    var pedido = function () { return new URLSearchParams(new FormData(form)).toString(); }, este = pedido();
     var ja = Number(form.getAttribute('data-ja-esperou')) || 0;
     var inicio = Date.now() - ja * 1000, controle = new AbortController(), guardada = null, acabou = false;
     form.removeAttribute('data-ja-esperou');
@@ -775,11 +778,44 @@
       controle.abort();
       encerrarBusca = null;
     }
+    function dizer(qual) {      // o recado no alto da lista. As frases vêm da página
+      var lista = $('#lista'), recado = $('.recado-da-busca', lista) || lista.insertBefore(document.createElement('p'), lista.firstChild);
+      recado.className = 'recado-da-busca';
+      recado.setAttribute('role', 'status');
+      recado.textContent = espera.getAttribute(qual);
+      return recado;
+    }
     function mostrar(pagina) {
       encerrar();
+      if (calada) {
+        depoisDoClique(function () {
+          if (encerrarBusca) return;      // a pessoa já mandou procurar outra vez
+          if (!pagina || pedido() !== este) { dizer('data-parou'); return; }
+          if (!$('#lista input[name="escolha"]:checked, #lista details[open]')) {
+            pronto(pagina);
+            UI.aviso(espera.getAttribute('data-chegou'));
+            ligarDeFora($('#de-fora'), pedirRelacoes);
+            return;
+          }
+          semEmpurrar($('.recado-da-busca', $('#lista')), function () {
+            var ver = document.createElement('button');
+            ver.type = 'button';
+            ver.className = 'br-button secondary small';
+            ver.textContent = espera.getAttribute('data-ver');
+            ver.addEventListener('click', function () {
+              pronto(pagina);
+              ligarDeFora($('#de-fora'), pedirRelacoes);
+            });
+            dizer('data-chegou').appendChild(ver);
+          });
+        });
+        return;
+      }
       if (pagina) pronto(pagina); else if (nada) nada();
       esperando(false);
-      if (pagina) ligarDeFora($('#de-fora'), pedirRelacoes);
+      if (pagina) { ligarDeFora($('#de-fora'), pedirRelacoes); return; }
+      pedirBusca(form, marca, pronto, null, true);
+      dizer('data-continua');
     }
     function pedir(soPalavras) {
       if (acabou) return;
@@ -798,7 +834,7 @@
     }
     var segundo = setTimeout(function () { pedir(true); }, 12000 - ja * 1000), corte = setTimeout(function () { mostrar(guardada); }, 20000 - ja * 1000);
     encerrarBusca = encerrar;
-    esperando(true, ja);
+    if (!calada) esperando(true, ja);
     pedir(false);
   }
   // O aviso de que a selecionada não tem o documento só vale enquanto ela é a marcada.
