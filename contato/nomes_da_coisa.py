@@ -6,7 +6,7 @@ O que consome: o texto do pedido, os nomes que o modelo já diz para a busca em 
 resposta_guardada_do_modelo), o objeto das compras e o texto dos documentos delas. Quem usa: contato/base_de_leitura.py (candidatas_de_contagem). Como se prova:
 tests/test_nomes_da_coisa.py.
 
-Medida de 27/12/2026, com o rótulo do Sonnet e só com as que a relação do modelo deixa: 51 das 63 mostradas servem em 40 textos, e 57 de 66 em 46 textos que não entraram no ajuste.
+Medida de 27/12/2026, pelo código da página e com o rótulo do Sonnet: 53 das 63 compras mostradas servem em 40 textos, e 51 de 63 em outros 46.
 """
 from __future__ import annotations
 
