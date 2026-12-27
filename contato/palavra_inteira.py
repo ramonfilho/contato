@@ -22,7 +22,7 @@ Linha = TypeVar("Linha")
 _COM_ACENTO, _SEM_ACENTO = "áàâãäéèêëíìîïóòôõöúùûüçñ", "aaaaaeeeeiiiiooooouuuucn"
 _TIRA_O_ACENTO = str.maketrans(_COM_ACENTO, _SEM_ACENTO)
 _PALAVRA = re.compile(rf"[a-z0-9{_COM_ACENTO}]+")
-PEQUENAS = frozenset("a o as os um uma uns umas de do da dos das em no na nos nas e ou com sem para pra por pelo pela pelos pelas ao aos".split())
+PEQUENAS = frozenset(["a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "e", "ou", "com", "sem", "para", "pra", "por", "pelo", "pela", "pelos", "pelas", "ao", "aos"])
 _PLURAL_EM_AES = {"pães": "pão", "cães": "cão", "capitães": "capitão", "alemães": "alemão", "escrivães": "escrivão", "tabeliães": "tabelião", "guardiães": "guardião"}
 _PLURAL_EM_AES |= {k.translate(_TIRA_O_ACENTO): v.translate(_TIRA_O_ACENTO) for k, v in _PLURAL_EM_AES.items()}
 # o fim do plural e o do singular. A ordem importa: vale o primeiro que servir

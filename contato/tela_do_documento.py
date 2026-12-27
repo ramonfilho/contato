@@ -30,7 +30,8 @@ VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto. A requisição entra aqui quando o pacote dela chegar
 MONTADOS_POR_REGRA: dict[str, str] = {}
-SEM_REDATOR = "O programa que escreve os documentos ainda não foi ligado neste sistema."
+# enquanto a escrita não está ligada, a página não mostra botão apagado: ela diz o que já dá para fazer
+SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo. Na página da compra você já pode preencher o responsável e o prazo de cada etapa."
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 PARTES = {"fila": ("mudo", "clock", "Na espera"), "escrevendo": ("info", "refresh", "Escrevendo"), "conferindo": ("aviso", "search", "Conferindo"),
           "corrigindo": ("aviso", "refresh", "Corrigindo")}
@@ -153,10 +154,10 @@ def _aviso_do_documento(compra: dict, tipo: str, documento: dict, estado: str, p
     onde = f'A compra está na etapa {situacao["numero"]} de 9: {situacao["nome"]}.'
     if estado == "aprovado":
         if etapa == "edital":
-            return tc.recado("success", "As aprovações foram dadas.", "O edital está pronto para publicar.")
+            return tc.recado("success", "O parecer e a autorização já saíram.", "O edital está pronto para publicar.")
         return tc.recado("success", f'Aprovado por {tc.quem_fez(compra, ultima["usuario_id"])}, {tc.quando(ultima["feito_em"])}.' if ultima else "Aprovado.", _e(onde))
     if estado == "enviado":
-        destino = "Está nas aprovações" if etapa == "edital" else f"Enviado para {tc.nome_da_vez(compra, situacao)}"
+        destino = "Está no parecer e na autorização" if etapa == "edital" else f"Enviado para {tc.nome_da_vez(compra, situacao)}"
         return tc.recado("info", f'{destino}, {tc.quando(ultima["feito_em"])}, por {tc.quem_fez(compra, ultima["usuario_id"], ultima["por"] == etapas.SECRETARIA)}.' if ultima else f"{destino}.",
                          "O texto não muda enquanto a resposta não chega.")
     if estado == "devolvido":
@@ -176,21 +177,21 @@ def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvend
     if minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and ((s["momento"] == "aprovar" and s["etapa"] == etapa) or da_aprovacao == etapa):
         por = s["vez"] if s["momento"] == "aprovar" else s["momento"]
         sim = "Aprovar" if por in (etapas.COMPRAS, etapas.APROVADOR) else f"Registrar: {tc.AS_APROVACOES[por][2].lower()}"
-        titulo = "Leu tudo? Aprove ou devolva com o motivo." if por in (etapas.COMPRAS, etapas.APROVADOR) else f"Falta registrar a aprovação {etapas.QUEM_APROVA[por][1]}."
+        titulo = "Leu tudo? Aprove ou devolva com o motivo." if por in (etapas.COMPRAS, etapas.APROVADOR) else etapas.O_QUE_FALTA_DE_FORA[por][0]
         pega = lambda na_barra: tc.botoes_de_responder(base, cascata, compra, rota=tc.DOCUMENTO, de=de, por=por, sim=sim, abre_devolver=abre, na_barra=na_barra, tipo=tipo)  # noqa: E731
         devolver = tc.formulario_de_devolver(base, cascata, compra, rota=tc.DOCUMENTO, de=de, por=por, aberto=devolvendo,
                                              para_quem="à secretaria" if por in (etapas.COMPRAS, etapas.APROVADOR, "orcamento") else "para corrigir o edital", tipo=tipo)
         return titulo, f'<div class="acoes-linha">{pega(False)}</div>{devolver}', pega(True)
     if minha and s["etapa"] == etapa and s["momento"] in ("conferir", "corrigir"):
         do_edital, faltas, nomeados = etapa == "edital", _faltas(compra, etapa), etapas.quem_aprova(compra, etapa)
-        dito = "Mandar para as aprovações" if do_edital else "Enviar para aprovação" if nomeados else "Enviar ao setor de compras"
+        dito = "Mandar para o parecer" if do_edital else "Enviar para aprovação" if nomeados else "Enviar ao setor de compras"
         quem_responde = f' Quem aprova é {tc.nome_da_vez(compra, {**s, "vez": etapas.APROVADOR})}.' if nomeados else ""
         preso = do_edital and faltas > 0
         envio = lambda classe: (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.quem_escreve(tipo), etapa=etapa, tipo=tipo)}'  # noqa: E731
                                 f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
         texto = ("O edital vai para publicação, e por isso ele só segue com todos os dados preenchidos." if preso
                  else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
-        return "Pronto? Mande para as aprovações." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
+        return "Pronto? Mande para o parecer." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
     return "", "", ""
 
 
@@ -221,11 +222,15 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
+        if not ligado:
+            pedido = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="pedido", de=tipo)
+            return (f'<section class="proximo"><div><h2>O que você pode fazer agora</h2><p>{SEM_REDATOR.format(oque=oque)}</p></div>'
+                    f'<a class="br-button primary" href="{pedido}">Conferir o pedido</a></section><div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
         m = compra["modelo"]
         segue = "o pedido e as exigências da lei, porque esta compra segue sem modelo" if m and m["origem"] == "sem_modelo" else "o pedido e a compra escolhida como modelo"
-        return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.'
-                f'{"" if ligado else " " + SEM_REDATOR}</p></div><form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="escrever", tipo=tipo)}'
-                f'<button class="br-button primary" type="submit"{"" if ligado else " disabled"}>Escrever {oque}</button></form></section>'
+        return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.</p></div>'
+                f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="escrever", tipo=tipo)}'
+                f'<button class="br-button primary" type="submit">Escrever {oque}</button></form></section>'
                 f'<div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
     espera = (f'Ele começa depois {DEPOIS_DE[etapa]}.' if etapas.ORDEM[s["etapa"]] < etapas.ORDEM[etapa]
               else f'Quem manda escrever é {"o setor de compras" if etapas.quem_escreve(tipo) == etapas.COMPRAS else "a secretaria"}.')

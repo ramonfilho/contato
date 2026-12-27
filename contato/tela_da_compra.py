@@ -2,7 +2,7 @@
 
 Entrada: a compra como compra_em_andamento.ler a devolve, a pessoa que está na tela e a página de onde ela veio.
 Processamento: contato/etapas_da_compra.py diz em que ponto a compra está e de quem é a vez, e daqui sai uma página só: as 9 etapas, o próximo passo, os documentos, o
-histórico e o que foi pedido. O setor de compras aprova ou devolve por ela, e registra as aprovações do orçamento, do jurídico e da autoridade.
+histórico e o que foi pedido. O setor de compras aprova ou devolve por ela, e registra a resposta do orçamento, do jurídico e da autoridade.
 Saída: o HTML. As peças que as outras páginas da compra também usam (a faixa das etapas, a moldura, o caminho de volta, o formulário de devolver) moram aqui.
 
 De onde a pessoa veio (`de`): o endereço de cada página da compra diz a página de antes, e o botão Voltar leva a ela. Sem `de`, volta para a compra.
@@ -32,7 +32,7 @@ AS_APROVACOES = {
     "autoridade": ("Autoridade", "Autoriza abrir a disputa entre as empresas.", "Autorizada")}
 # a página de onde a pessoa veio: (como se fala no botão Voltar, o endereço)
 VOLTAS = {"compras": ("Voltar para Compras", LISTA), "compra": ("Voltar para a compra", COMPRA), "modelo": ("Voltar para o modelo", MODELO), "precos": ("Voltar para os preços", PRECOS),
-          "aprovacoes": ("Voltar para as aprovações", COMPRA),
+          "aprovacoes": ("Voltar para o parecer e a autorização", COMPRA),
           **{tipo: (f"Voltar para {nome}", DOCUMENTO) for tipo, (_, nome) in etapas.NOMES_DOS_DOCUMENTOS.items()}}
 
 
@@ -197,7 +197,7 @@ def acontecimentos(compra: dict) -> list[dict[str, str]]:
         if a["por"] in AS_APROVACOES:
             oque = f'{AS_APROVACOES[a["por"]][0]}: {"devolveu" if a["acao"] == "devolveu" else AS_APROVACOES[a["por"]][2].lower()}'
         else:
-            destino = "para as aprovações" if a["etapa"] == "edital" else "para aprovação" if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") else "ao setor de compras"
+            destino = "para o parecer" if a["etapa"] == "edital" else "para aprovação" if a["etapa"] in ("estudo-tecnico", "termo-de-referencia") else "ao setor de compras"
             oque = {"enviou": f"Enviou {nome} {destino}", "aprovou": f"Aprovou {nome}", "devolveu": f"Devolveu {nome}"}[a["acao"]]
         saida.append({"em": a["feito_em"], "oque": oque, "quem": quem_fez(compra, a["usuario_id"], a["por"] == etapas.SECRETARIA), "motivo": a["motivo"] or ""})
     rotulos = {"responsavel": "Responsável", "prazo": "Prazo", "processo_no_sei": "Número do processo no SEI"}
@@ -277,7 +277,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
     etapa, momento, numero = s["etapa"], s["momento"], compra["processo"]["id"]
     setor = nome_da_vez(compra, s)
     if etapa == "pronto":
-        return _caixa("O edital está pronto para publicar.", "As aprovações foram dadas. O setor de compras baixa os arquivos e os põe na plataforma da disputa e no SEI.",
+        return _caixa("O edital está pronto para publicar.", "O parecer e a autorização já saíram. O setor de compras baixa os arquivos e os põe na plataforma da disputa e no SEI.",
                       botao("Abrir o edital", pagina_do_documento(base, compra, "edital", "compra"), True))
     if not minha:
         frases = {"escolher": "Ela está escolhendo a compra que serve de modelo.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',
@@ -315,7 +315,7 @@ def _responder(base: str, cascata: dict, compra: dict, s: dict, devolvendo: bool
             linhas += f'<li class="{"agora" if qual == momento else ""}"><div><strong>{nome}</strong><p>{texto}</p></div>{feito}</li>'
         nome, _, sim = AS_APROVACOES[momento]
         volta = "à secretaria" if momento == "orcamento" else "para corrigir o edital"
-        return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">Falta registrar a aprovação {etapas.QUEM_APROVA[momento][1]}</h2>'
+        return (f'<section class="aprovar" id="responder" aria-labelledby="h-resp"><h2 id="h-resp">{etapas.O_QUE_FALTA_DE_FORA[momento][0].rstrip(".")}</h2>'
                 f'<p>O setor de compras registra as três aqui. Os documentos estão na lista desta página, e o botão Voltar de cada um traz para cá.</p><ul class="as-aprovacoes">{linhas}</ul><div class="acoes-linha">'
                 + botoes_de_responder(base, cascata, compra, rota=COMPRA, de="", por=momento, sim=f"Registrar: {sim.lower()}", abre_devolver=abre_devolver)
                 + "</div>" + formulario_de_devolver(base, cascata, compra, rota=COMPRA, de="", por=momento, aberto=devolvendo, para_quem=volta) + "</section>")

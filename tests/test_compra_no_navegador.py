@@ -290,25 +290,25 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
         _abre_da_lista(quem).clica(nome, vai="/documento")
         quem.confere(nome).clica("Aprovar", dentro="#fim")
         quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    central.espera("Falta registrar a aprovação do orçamento").confere("orcamento").clica("Registrar: há dinheiro")
+    central.espera("Falta a aprovação do orçamento").confere("orcamento").clica("Registrar: há dinheiro")
     central.espera("O próximo passo é o edital e a minuta.")
 
     # o edital com a minuta: o dado que falta segura o envio
     _escreve(central, "Escrever o edital e a minuta")
-    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para as aprovações").is_disabled()
+    assert central.pg.locator("#fim").get_by_role("button", name="Mandar para o parecer").is_disabled()
     _corrige(central, 2, "A sessão pública será em 20/01/2027, pela plataforma da prefeitura.")
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
     central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
-    central.confere("minuta").clica("Mandar para as aprovações", dentro="#fim")
-    central.espera("Falta registrar a aprovação do jurídico").confere("juridico")
+    central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
+    central.espera("Falta o parecer do jurídico").confere("juridico")
 
-    # das aprovações a pessoa abre cada documento, e o Voltar traz de volta para elas
+    # do parecer e autorização a pessoa abre cada documento, e o Voltar traz de volta para elas
     for n in range(central.pg.locator(".documentos-da-compra a").count()):
         central.pg.locator(".documentos-da-compra a").nth(n).click()
         central.pg.wait_for_url(re.compile("/documento|/precos"))
-        central.confere(f"documento {n} pelas aprovações").volta_para("Voltar para as aprovações", r"/compra\?processo=\d+").espera("Falta registrar a aprovação do jurídico")
+        central.confere(f"documento {n} pelas aprovações").volta_para("Voltar para o parecer e a autorização", r"/compra\?processo=\d+").espera("Falta o parecer do jurídico")
     central.clica("Registrar: parecer favorável")
-    central.espera("Falta registrar a aprovação da autoridade").confere("autoridade").clica("Registrar: autorizada")
+    central.espera("Falta a autorização da autoridade").confere("autoridade").clica("Registrar: autorizada")
     central.espera("O edital está pronto para publicar.").confere("pronto")
     _abre_da_lista(dela).espera("O edital está pronto para publicar.").confere("pronto para a secretaria")
     # o aviso de cada documento segue a etapa da compra: ninguém lê "falta enviar" num documento que já passou
