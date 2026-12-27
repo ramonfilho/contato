@@ -201,7 +201,12 @@ class Prova:
                     pg.evaluate(MARCA, tela["onde"])
                 suja = not rotulo.startswith(("input", "textarea", "select", "label"))      # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo
                 try:
-                    achados.append(self.clica(pg, n, rotulo))
+                    achado = self.clica(pg, n, rotulo)
+                    if achado.startswith("não responde"):      # só entra na lista o que falha de novo, com a tela recém-aberta
+                        pg, suja = self.abre(tela), True
+                        pg.evaluate(MARCA, tela["onde"])
+                        achado = self.clica(pg, n, rotulo)
+                    achados.append(achado)
                 except Exception as erro:  # noqa: BLE001 - o que quebrou vira linha da lista, e a prova segue
                     achados.append(f"o clique quebrou em {rotulo}: {str(erro).splitlines()[0][:160]}")
                     suja = True
