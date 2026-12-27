@@ -580,3 +580,18 @@ def test_a_pagina_que_volta_com_erro_mantem_o_item_que_so_o_modelo_achou(fonte):
     enviar = lambda aplicada: tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "mais", "linhas": "1", "t_1": "papel", "n_1": "2", "i_1": "material:1003", "a_1": aplicada}, sessao=saude)["body"]  # noqa: E731
     assert '<option value="material:1003" selected>' in enviar("papel")
     assert '<option value="material:1003"' not in enviar("lápis")      # o texto mudou, e o item era do texto velho
+
+
+def test_a_palavra_inteira_vem_antes_da_que_so_tem_a_mesma_raiz():
+    """Caso do Ramon, 27/12/2026: "poste" trazia posto de serviço, e "bota" trazia bote, porque a raiz do Postgres junta as duas."""
+    from contato import encaixe_no_catalogo as encaixe
+    linha = lambda *nomes: [{"descricao": n} for n in nomes]  # noqa: E731
+    pares = [("poste", "POSTO DE SERVICO (VEICULO)", "POSTE CONCRETO"), ("bota", "BOTE INFLÁVEL", "BOTAS DE SEGURANÇA"), ("carta", "CARTÃO", "CARTA NÁUTICA"),
+             ("cabo", "CABELO SINTÉTICO", "CABO ELÉTRICO"), ("pena", "CÓDIGO PENAL", "PENA CANETA")]
+    for digitado, engana, certa in pares:
+        lidas = []
+        achadas = encaixe._so_a_palavra_inteira(digitado, linha(engana), lambda quantas: lidas.append(quantas) or linha(engana, certa))
+        assert [l["descricao"] for l in achadas] == [certa] and lidas == [encaixe.LINHAS_ATE_A_PALAVRA_INTEIRA]
+    # quando todas já têm a palavra inteira, a busca não lê de novo, e quando nenhuma tem, a lista fica como veio
+    assert encaixe._so_a_palavra_inteira("poste", linha("POSTES DE MADEIRA"), lambda quantas: 1 / 0) == linha("POSTES DE MADEIRA")
+    assert encaixe._so_a_palavra_inteira("pintar", linha("PINTURA PREDIAL"), lambda quantas: linha("PINTURA PREDIAL")) == linha("PINTURA PREDIAL")

@@ -30,14 +30,16 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from typing import Any
 
-from contato import catalogo_federal, db
+from contato import catalogo_federal, db, palavra_inteira
 
 LIMITE_DE_PALAVRAS = 8
 ALTERNATIVAS = 4
 VARIACOES_COM_CONFIANCA_ALTA = 2
 LINHAS_POR_BUSCA = 20
+LINHAS_ATE_A_PALAVRA_INTEIRA = 300      # a raiz do Postgres junta poste, posto e posta: a busca lê mais linhas antes de desistir da palavra inteira
 LINHAS_POR_NOME = 3
 PESO_PRINCIPAL = 3.0
 PESO_PALAVRA = 1.0
@@ -245,6 +247,18 @@ def _por_codigo(con: db.Conexao, texto: str, codigo: str) -> dict[str, Any]:
             "palavras": [codigo]}
 
 
+def _so_a_palavra_inteira(escrita: str, linhas: list[dict], ler_mais: Callable[[int], list[dict]]) -> list[dict]:
+    """Os itens que têm a palavra inteira, com plural e acento contando como a mesma. A regra é a da busca do alto da página (contato/palavra_inteira.py).
+    O caso é do Ramon, em 27/12/2026: "poste" trazia posto de serviço, e "bota" trazia bote. Quando nenhum item tem a palavra inteira, a lista fica como veio."""
+    def tem(linha: dict) -> bool:
+        return any(palavra_inteira.mesma(escrita, p) for p in palavra_inteira.palavras(linha["descricao"]))
+
+    if all(map(tem, linhas)):
+        return linhas
+    inteiras = [l for l in ler_mais(LINHAS_ATE_A_PALAVRA_INTEIRA) if tem(l)]
+    return palavra_inteira.em_ordem(escrita, inteiras, lambda l: l["descricao"])[:LINHAS_POR_BUSCA] or linhas
+
+
 def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     """O item do catálogo em que o texto livre se encaixa, com as alternativas. Veja a descrição do módulo."""
     if texto.strip().isdigit() and int(texto.strip()) < 2**31:
@@ -272,7 +286,9 @@ def _em_ordem(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str]]
             break
     else:
         return [], False, ditas
-    outras = _outras_palavras(linhas, _como_escrita(texto, termos[indice][0]))
+    escrita = _como_escrita(texto, termos[indice][0])
+    linhas = _so_a_palavra_inteira(escrita, linhas, lambda quantas: _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo, por_busca=quantas))
+    outras = _outras_palavras(linhas, escrita)
     linhas = _na_ordem(linhas, outras)
     faltam = [termos[i][1] for i in fortes if (linhas[0]["cobertas"] >> i) % 2 == 0]
     confianca_alta = not faltam and linhas[0]["no_comeco"]
