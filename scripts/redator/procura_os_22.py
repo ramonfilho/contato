@@ -41,7 +41,7 @@ def main() -> None:
             quantos, custo = quantos + 1, custo + float(e.get("custo") or 0)
             tempos.append(int(e.get("segundos") or 0))
             avisos += sum(len(x["avisos"]) for x in partes)
-            for v in redator_vicios.ler(partes, tipo=tipo, natureza=redator.natureza(compra), ficha=e.get("ficha") or {}, compra=compra, outro=estudo):
+            for v in redator_vicios.ler(partes, tipo=tipo, natureza=redator.natureza(compra), ficha=e.get("ficha") or {}, compra=compra, outro=estudo or []):
                 achados[f"{v.numero:02d} {v.nome}"].setdefault(doc, v.trecho[:110])
             if m := re.search(r"\[FALTA:[^\]]*\]", texto):
                 achados["A campo em aberto"][doc] = m.group(0)[:110]
