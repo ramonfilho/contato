@@ -101,13 +101,14 @@ resource "aws_lambda_function" "compras_redator" {
   depends_on = [aws_cloudwatch_log_group.compras_redator, aws_iam_role_policy.compras_redator]
 }
 
-# A rodada que morreu é repetida pela própria nuvem até 2 vezes, e continua da parte em que parou.
+# A nuvem não repete a rodada que morreu (tests/test_registro_de_rodada.py). Quem continua é a página do documento: ela pergunta ao banco, vê que a escrita parou e chama o redator
+# de novo, da parte em que ele parou (contato/tela_do_documento.py, _pedaco).
 # Vagas: cada documento sendo escrito ocupa uma das 1.000 execuções ao mesmo tempo que a conta permite (lida em 27/12/2026, e o maior uso em 14 dias foi de 296).
 # Quem falta primeiro é a conexão do banco: o usuário das funções tem 10, e por isso cada documento grava uma parte de cada vez (contato/lambdas/redator.py, Banco).
 resource "aws_lambda_function_event_invoke_config" "compras_redator" {
   function_name                = aws_lambda_function.compras_redator.function_name
   maximum_event_age_in_seconds = 3600
-  maximum_retry_attempts       = 2
+  maximum_retry_attempts       = 0
 }
 
 resource "aws_iam_role_policy" "compras_tela_chama_o_redator" {
