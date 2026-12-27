@@ -87,9 +87,12 @@ class Pagina:
         self.pg.goto(f"{RAIZ}{BASE}/compras-parecidas?processo={processo}&tipo={TR}{mais}")
 
     def passar(self, segundos):
-        """Adianta o relógio de meio em meio segundo, com uma folga de verdade para as respostas chegarem."""
-        for _ in range(int(segundos * 2)):
-            self.pg.clock.run_for(500)
+        """Adianta o relógio da página de meio em meio segundo, com uma folga de verdade para as respostas chegarem. Esse relógio também anda sozinho, e o tempo que a máquina gasta aqui conta
+        dentro dos segundos pedidos. Antes ele se somava por cima, e na máquina lenta do GitHub 5,5 segundos viravam mais de 7 (27/12/2026)."""
+        agora = "Date.now()"
+        fim = self.pg.evaluate(agora) + segundos * 1000
+        while (falta := fim - self.pg.evaluate(agora)) > 0:
+            self.pg.clock.run_for(max(1, int(min(500, falta))))
             self.pg.evaluate("() => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); })")
 
     def procurar(self, texto):
