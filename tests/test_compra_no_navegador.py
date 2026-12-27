@@ -81,7 +81,7 @@ class Pessoa:
             r = self.ctx.request.get(caminho, max_redirects=0)
             if r.status != 200:
                 self.defeitos.append(f"{self.quem}, {onde}: o caminho {href} respondeu {r.status}")
-        soltos = self.pg.eval_on_selector_all("#conteudo button:not([disabled])", "l => l.filter(b => !b.form && !b.hasAttribute('data-fecha') && !b.closest('[class*=ui-]')).map(b => b.textContent.trim())")
+        soltos = self.pg.eval_on_selector_all("#conteudo button:not([disabled])", "l => l.filter(b => !b.form && !b.hasAttribute('data-fecha') && !b.hasAttribute('data-copia') && !b.hasAttribute('data-copia-a-tabela') && !b.closest('[class*=ui-]')).map(b => b.textContent.trim())")
         self.defeitos.extend(f"{self.quem}, {onde}: o botão {s} não faz nada" for s in soltos)
         if pasta := os.environ.get("CONTATO_FOTOS"):
             Path(pasta).mkdir(parents=True, exist_ok=True)

@@ -144,9 +144,9 @@
 .item-preco>summary:hover,.item-preco[open]>summary{background:var(--bring-bg)}.item-preco>summary:focus-visible{outline:3px solid #C2850C;outline-offset:-3px}
 .item-preco .seta{position:absolute;left:14px;top:50%;width:20px;height:20px;margin-top:-10px;color:var(--bring-primary);transition:transform .16s}.item-preco[open]>summary .seta{transform:rotate(180deg)}
 .item-preco .nome{font-weight:600;overflow-wrap:anywhere}.item-preco .celula.num{text-align:right;font-variant-numeric:tabular-nums}.item-preco .forte{font-weight:700}
-.dentro-do-item{display:grid;gap:18px;padding:6px 20px 22px 44px;background:var(--bring-bg)}.dentro-do-item p{margin:0}.dentro-do-item h3{margin:0;font-size:17px}
+.dentro-do-item,.parte-do-item,.pedir-dentro{grid-template-columns:minmax(0,1fr)}.dentro-do-item{display:grid;gap:18px;padding:6px 20px 22px 44px;background:var(--bring-bg)}.dentro-do-item p{margin:0}.dentro-do-item h3{margin:0;font-size:17px}
 .parte-do-item{display:grid;gap:12px;padding:16px 18px;border:1px solid var(--bring-soft);border-radius:12px;background:#fff}
-.tabela-dos-precos table{table-layout:fixed;min-width:900px;font-size:1rem}.tabela-dos-precos :is(th,td){vertical-align:top;padding:11px 10px;overflow-wrap:anywhere;white-space:normal}
+.tabela-dos-precos table{table-layout:fixed;width:100%;font-size:1rem}.tabela-dos-precos :is(th,td){vertical-align:top;padding:11px 10px;overflow-wrap:anywhere;white-space:normal}
 .tabela-dos-precos th:first-child{width:29%}.tabela-dos-precos th:nth-child(3){width:106px}.tabela-dos-precos th:nth-child(4){width:128px}.tabela-dos-precos th:nth-child(5){width:148px}.tabela-dos-precos th:nth-child(7){width:166px}
 .tabela-dos-precos td>span:not(.etiqueta-doc){display:block;margin-top:3px;color:#3D4C59}.tabela-dos-precos .origem strong{display:block;font-weight:600}.tabela-dos-precos .num{text-align:right}
 .tabela-dos-precos .etiqueta-doc+span{margin-top:6px}.tabela-dos-precos tr.fora strong{font-weight:400}
@@ -163,7 +163,7 @@
 .campo-do-arquivo [data-nome]{overflow-wrap:anywhere}.campo-do-arquivo.com-arquivo [data-nome]{font-weight:600}.campo-do-arquivo.com-erro [data-nome]{color:#8E1600;font-weight:600}
 .tabela-dos-precos .origem a{display:inline-flex;gap:6px;align-items:center;margin-top:4px}.tabela-dos-precos .origem a svg{width:18px;height:18px}
 .campos-em-linha{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) auto;gap:14px;align-items:end}.campos-em-linha>.br-button{margin-bottom:2px}
-@media(max-width:1000px){.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1000px){.tabela-dos-precos table{min-width:860px}.campos-em-linha{grid-template-columns:minmax(0,1fr)}}
 .justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px}.justificativa{white-space:pre-line}
 .usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C2850C;border-radius:12px;background:#FFF8E1}.usar-todas p{margin:0;flex:1 1 340px}
 .tirar>summary{list-style:none}.tirar>summary::-webkit-details-marker{display:none}.tirar form{display:grid;gap:8px;margin-top:10px}.tirar[open]>summary{display:none}
