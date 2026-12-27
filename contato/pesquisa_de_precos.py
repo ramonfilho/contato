@@ -17,4 +17,4 @@ def resumo(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
 
 
 def o_que_impede(v: db.Conexao, processo_id: int, acao: str) -> str | None:
-    return None
+    return "a pesquisa de preços ainda não trouxe os preços desta compra" if resumo(v, processo_id) is None else None
