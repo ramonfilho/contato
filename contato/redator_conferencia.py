@@ -7,9 +7,9 @@ O que acontece:
 1- mascarar() tira do texto antigo os números, datas, valores, contratos, contatos, endereços e assinaturas ANTES de o modelo ler. O que ele não vê
    ele não copia. Só ficam as citações de lei.
 2- problemas() confere o texto escrito: todo número precisa estar nos fatos, no texto fixo de Contagem ou na lei, e nenhum nome próprio, endereço
-   ou secretaria da compra antiga pode aparecer. O número escrito por extenso com unidade ("dez dias") conta como número.
+   ou secretaria da compra antiga pode aparecer. O número escrito por extenso com unidade ("dez dias") conta como número, e o campo a preencher tem de dizer o que falta.
 3- limpar() é a última barreira: o que sobrou depois das reescritas vira [FALTA: ...] na marra, e o documento nunca sai com o vazamento.
-4- exigencias_no_texto() procura cada exigência na seção que responde por ela, pelas palavras que ela obriga a dizer, e devolve o lugar.
+4- por_parte() diz o que cada parte tem de responder pela lei. Quem confere se ela respondeu é a leitura (contato/redator_leitura.py), e não a palavra.
 Quem usa: contato/redator.py. Como se prova: tests/test_redator_conferencia.py.
 """
 from __future__ import annotations
@@ -67,6 +67,9 @@ _FORMA = (
     (re.compile(r"(?i)compra (?:antiga|parecida|anterior que serviu)|documento (?:antigo|que serviu)|texto (?:antigo|de refer[eê]ncia fornecido)|"
                 r"modelo de linguagem|intelig[eê]ncia artificial escreveu|conforme (?:a ficha|os fatos)|na ficha\b"), "o texto fala do jeito como foi escrito"),
 )
+
+_SEM_NOME = re.compile(r"(?i)\[FALTA:\s*(?:(?:o|a|os|as|um|uma)\s+)?(?:texto|n[uú]mero|data|hora|hor[aá]rio|valor|nome|e-?mail|telefone|matr[ií]cula|cargo|cpf|prazo|percentual|dados?|quantidade|"
+                       r"informa[cç](?:[aã]o|[oõ]es)|n[º°.]|\.{2,})(?:\s+(?:cert[oa]|corret[oa]))?\s*[.\]]")
 
 
 def simples(texto: str) -> str:
@@ -204,6 +207,8 @@ def problemas(texto: str, fatos: Fatos, antigo: Antigo | None = None) -> list[Pr
     for padrao, porque in _FORMA:
         for m in padrao.finditer(corpo):
             achar("forma", m.group(0), porque)
+    for m in _SEM_NOME.finditer(texto):
+        achar("campo", m.group(0), "campo que não diz o que falta")
     for m in _CONTATO.finditer(corpo):
         if not fatos.tem(m.group(0)):
             achar("contato", m.group(0), "contato, CPF ou CNPJ que não está no pedido")
@@ -248,34 +253,49 @@ def problemas(texto: str, fatos: Fatos, antigo: Antigo | None = None) -> list[Pr
     return achados
 
 
-_O_QUE_FALTA = {"numero": "o número certo desta compra", "nome": "o nome certo", "lugar": "o endereço certo", "contato": "o contato certo",
-                "norma": "a norma técnica do produto, conferida"}
+_O_QUE_FALTA = {"nome": "o nome", "lugar": "o endereço", "contato": "o contato", "norma": "a norma", "campo": "o dado"}
+
+
+def _campo(texto: str, inicio: int, fim: int, tipo: str) -> str:
+    """O campo que entra no lugar do que saiu, com o nome tirado das palavras em volta: [FALTA: quantos dias úteis em "substituir o item recusado em até"]."""
+    antes = re.sub(r"\s+", " ", FALTA.sub(" ", re.split(r"[.;:\n\]]\s", texto[:inicio])[-1])).strip(" ([,-\"")
+    antes = " ".join(antes.replace("[", "").replace('"', "").split()[-7:])
+    if tipo == "numero":
+        unidade = re.match(r"\s*(?:\([^)]{2,40}\)\s*)?(" + _UNIDADES + r")(\s+(?:úteis|corridos))?(?!\w)", texto[fim:], re.I)
+        depois = "o percentual" if unidade and unidade.group(1) in ("%", "por cento") else f"quantos {unidade.group(1)}{unidade.group(2) or ''}" if unidade else "o número"
+        if unidade and re.match(r"(?i)(?:horas?|unidades?|pe[cç]as?|caixas?|pessoas?|semanas?|vagas|visitas|vezes|parcelas|fam)", unidade.group(1)):
+            depois = depois.replace("quantos", "quantas")
+    else:
+        depois = _O_QUE_FALTA.get(tipo, "o dado")
+    return f'[FALTA: {depois} em "{antes}"]' if antes else f"[FALTA: {depois} que falta nesta linha]"
 
 
 def limpar(texto: str, fatos: Fatos, antigo: Antigo | None = None) -> tuple[str, list[Problema]]:
-    """Tira na marra o que sobrou depois das reescritas, e devolve o que foi trocado. Depois daqui problemas() não acha mais nada."""
+    """Tira na marra o que sobrou depois das correções, e devolve o que foi trocado. O campo que entra diz o que falta. Depois daqui problemas() não acha mais nada."""
     trocados: list[Problema] = []
     for _ in range(6):
         achados = problemas(texto, fatos, antigo)
         if not achados:
             break
         for p in achados:
-            padrao = r"\s+".join(re.escape(x) for x in p.trecho.split())
+            padrao = re.compile(r"\s+".join(re.escape(x) for x in p.trecho.split()))
             if p.tipo == "forma":
-                novo = re.sub(r"\*\*|```", "", texto) if p.trecho in ("**", "```") else re.sub(padrao, "", texto)
-            elif p.tipo == "numero" and re.match(r"[\d.,]+", p.trecho):
-                numero = re.match(r"[\d.,]*\d(?:\s*/\s*\d+)*", p.trecho).group(0)  # type: ignore[union-attr]
-                novo = re.sub(r"(?<![\w.,/\[])" + re.escape(numero) + r"(?![\w/])(?:\s*\([a-zà-ÿ ]{2,40}\))?", f"[FALTA: {_O_QUE_FALTA['numero']}]", texto)
+                novo = re.sub(r"\*\*|```", "", texto) if p.trecho in ("**", "```") else padrao.sub("", texto)
             else:
-                novo = re.sub(padrao, f"[FALTA: {_O_QUE_FALTA.get(p.tipo, 'o dado certo')}]", texto)
-                if novo == texto:   # o trecho veio da forma simples (sem acento): procura palavra por palavra, sem ligar para o acento
-                    alvo = p.trecho.split()
-                    novo = re.sub(r"\s+".join(r"\w*" if len(x) < 2 else "".join(f"[{c}{c.upper()}àáâãéêíóôõúüçÀÁÂÃÉÊÍÓÔÕÚÜÇ]" for c in x) for x in alvo),
-                                  f"[FALTA: {_O_QUE_FALTA.get(p.tipo, 'o dado certo')}]", texto)
+                if p.tipo == "numero" and re.match(r"[\d.,]+", p.trecho):
+                    numero = re.match(r"[\d.,]*\d(?:\s*/\s*\d+)*", p.trecho).group(0)  # type: ignore[union-attr]
+                    padrao = re.compile(r"(?<![\w.,/\[])" + re.escape(numero) + r"(?![\w/])(?:\s*\([a-zà-ÿ ]{2,40}\))?")
+                elif not padrao.search(texto):   # o trecho veio da forma simples (sem acento): procura palavra por palavra, sem ligar para o acento
+                    padrao = re.compile(r"\s+".join(r"\w*" if len(x) < 2 else "".join(f"[{re.escape(c)}{re.escape(c.upper())}àáâãéêíóôõúüçÀÁÂÃÉÊÍÓÔÕÚÜÇ]" for c in x) for x in p.trecho.split()))
+                novo = texto
+                for m in reversed(list(padrao.finditer(texto))):
+                    if p.tipo != "campo" and any(f.start() <= m.start() < f.end() for f in FALTA.finditer(novo)):
+                        continue
+                    novo = novo[:m.start()] + _campo(novo, m.start(), m.end(), p.tipo) + ("" if p.trecho.endswith("]") or p.tipo != "campo" else " ") + novo[m.end():]
             if novo != texto:
                 texto = novo
                 trocados.append(p)
-    return re.sub(r"(?:\[FALTA: o número certo desta compra\][\s,.]*){2,}", "[FALTA: o número certo desta compra] ", texto), trocados
+    return texto, trocados
 
 
 # --- as exigências da lei ---------------------------------------------------------------------------------------------------------------------------
@@ -334,18 +354,6 @@ def vale_para(exigencia: Mapping[str, Any], *, natureza: str) -> bool:
     return False
 
 
-def _onde(partes: Sequence[Mapping[str, Any]], secoes: Iterable[str], palavras: str) -> dict[str, Any] | None:
-    for chave in secoes:
-        for parte in partes:
-            if parte["chave"] != chave:
-                continue
-            for n, paragrafo in enumerate((p for p in re.split(r"\n\s*\n", parte.get("texto") or "") if p.strip()), start=1):
-                sem_lei = simples(_tapar(paragrafo, _LEI, _ARTIGO))
-                if re.search(palavras, sem_lei) and len(sem_lei.split()) >= 12:
-                    return {"ordem": parte["ordem"], "titulo": parte["titulo"], "paragrafo": n, "trecho": re.sub(r"\s+", " ", paragrafo).strip()[:160]}
-    return None
-
-
 _COMUNS = frozenset("contratacao contrato licitacao documento quando quanto exigencia estabelece justifica apresenta prefeitura administracao empresa servico servicos".split())
 
 
@@ -370,43 +378,54 @@ def fonte_da_lei(e: Mapping[str, Any]) -> str:
     return f"{e.get('tribunal') or 'Tribunal de Contas'}, {e['dispositivo']}"
 
 
-def exigencias_no_texto(partes: Sequence[Mapping[str, Any]], lista: Sequence[Mapping[str, Any]], *, natureza: str,
-                        fatos: Sequence[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(cumpridas, faltando). Cada cumprida traz a parte, o parágrafo e o trecho. Cada faltando traz as seções que respondem por ela. As dos tribunais
-    que o programa não acha ficam fora das duas listas: o relatório nunca diz que aplicou o que não achou."""
-    cumpridas: list[dict[str, Any]] = []
-    faltando: list[dict[str, Any]] = []
-    inteiras: list[Mapping[str, Any]] = []
+def _de_justificar(chave: str) -> bool:
+    return "art-10-" in chave
+
+
+CONCRETA = ("A justificativa desta parte explica o motivo concreto deste caso: não só cita ou repete a norma, não usa conceito vago (interesse público, eficiência, qualidade) sem dizer "
+            "o que ele quer dizer aqui, e não serviria para qualquer outra compra.")
+
+
+def por_parte(partes: Sequence[Mapping[str, Any]], todas: Sequence[Mapping[str, Any]], lista: Sequence[Mapping[str, Any]], *, natureza: str) -> list[dict[str, Any]]:
+    """O que cada uma das `partes` tem de responder, para a leitura conferir: {"id", "ordem", "texto", "opcional", "itens": [{"id", "texto", "fonte"}]}. A lei e o decreto
+    que pedem a mesma coisa viram uma pergunta só. `todas` são as partes do documento inteiro, que dizem qual seção responde quando a primeira não existe. A dos tribunais
+    entra como opcional, só na parte que tem as palavras dela: a leitura confirma ou ela fica fora do relatório."""
+    existem, desta = {p["chave"]: p["ordem"] for p in reversed(todas)}, {p["ordem"]: p for p in partes}
+    grupos: dict[str, dict[str, Any]] = {}
+
+    def juntar(chave: str, ordem: int, texto: str, e: Mapping[str, Any], opcional: bool = False) -> None:
+        g = grupos.setdefault(chave, {"id": chave, "ordem": ordem, "texto": texto, "opcional": opcional, "itens": []})
+        g["texto"] = max(g["texto"], texto, key=len)
+        g["itens"].append({"id": e["chave"], "texto": e["exigencia"], "fonte": fonte_da_lei(e)})
     for e in lista:
         if not vale_para(e, natureza=natureza):
             continue
-        item = {"id": e["chave"], "texto": e["exigencia"], "fonte": fonte_da_lei(e)}
         if e["norma"] not in ("lei", "decreto"):
             onde = _pelas_palavras(partes, e["exigencia"])
             if onde:
-                cumpridas.append({**item, "onde": onde})
+                juntar(e["chave"], onde["ordem"], e["exigencia"], e, True)
+        elif _de_justificar(e["chave"]):
+            for ordem, p in desta.items():
+                if p["chave"] in _JUSTIFICATIVAS:
+                    juntar(f"concreta-{ordem}", ordem, CONCRETA, e)
+        elif not any(re.search(x, e["chave"]) for x in _INTEIRAS):
+            regra = next(((n, secoes) for n, (padrao, secoes, _) in enumerate(_REGRAS) if re.search(padrao, e["chave"])), None)
+            ordem = next((existem[s] for s in regra[1] if s in existem), None) if regra else None
+            if ordem in desta:
+                juntar(f"regra-{regra[0]}-{ordem}", ordem, e["exigencia"], e)  # type: ignore[index,arg-type]
+    return list(grupos.values())
+
+
+def do_documento_inteiro(partes: Sequence[Mapping[str, Any]], lista: Sequence[Mapping[str, Any]], cumpridas: Iterable[str], *, natureza: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(cumpridas, faltando) das que o programa sabe responder sozinho: a que manda justificar o elemento ausente vale quando nenhum falta, e a que ficou sem parte que
+    responda por ela falta. `cumpridas` são as que a leitura confirmou."""
+    feitas, boas, faltando = set(cumpridas), [], []
+    for e in lista:
+        if e["norma"] not in ("lei", "decreto") or e["chave"] in feitas or not vale_para(e, natureza=natureza):
             continue
-        if any(re.search(p, e["chave"]) for p in _INTEIRAS):
-            inteiras.append(e)
-            continue
-        regra = next(((secoes, palavras) for padrao, secoes, palavras in _REGRAS if re.search(padrao, e["chave"])), None)
-        onde = _onde(partes, *regra) if regra else None
-        if onde:
-            cumpridas.append({**item, "onde": onde})
-        else:
-            faltando.append({**item, "secoes": list(regra[0]) if regra else []})
-    marcas = [simples(f) for f in fatos if len(f) > 3]
-    for e in inteiras:
         item = {"id": e["chave"], "texto": e["exigencia"], "fonte": fonte_da_lei(e)}
-        if "art-10-" in e["chave"]:   # a justificativa fala do caso: cada seção de justificativa diz um fato desta compra
-            soltas = [p for p in partes if p["chave"] in _JUSTIFICATIVAS and not any(m in simples(p.get("texto") or "") for m in marcas)]
-            alvo = soltas[0] if soltas else next((p for p in partes if p["chave"] in _JUSTIFICATIVAS), None)
-        else:                           # o elemento que falta: vale quando nenhuma outra exigência ficou sem lugar
-            soltas = [p for p in partes if p["chave"] in {s for f in faltando for s in f["secoes"]}]
-            alvo = next((p for p in partes if p["chave"] in ("viabilidade", "objeto")), None)
-        if soltas or alvo is None:
-            faltando.append({**item, "secoes": [p["chave"] for p in soltas] or []})
-        else:
-            cumpridas.append({**item, "onde": {"ordem": alvo["ordem"], "titulo": alvo["titulo"], "paragrafo": 1,
-                                               "trecho": re.sub(r"\s+", " ", (alvo.get("texto") or "")).strip()[:160]}})
-    return cumpridas, faltando
+        (boas if any(re.search(x, e["chave"]) for x in _INTEIRAS) and not _de_justificar(e["chave"]) else faltando).append(item)
+    if faltando:                # o elemento que falta também derruba a que manda ter todos
+        return [], faltando + boas
+    alvo = next((p for p in partes if p["chave"] in ("viabilidade", "objeto")), None)
+    return [{**b, "onde": {"ordem": alvo["ordem"], "titulo": alvo["titulo"], "paragrafo": 1}} for b in boas] if alvo else [], []

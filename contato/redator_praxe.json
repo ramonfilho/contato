@@ -1,0 +1,106 @@
+{
+ "de": "termos de referência das compras de Contagem no Portal Nacional",
+ "termos": 542,
+ "praxe": {
+  "material": {
+   "correcao": {
+    "o_que": "prazo para a contratada corrigir o serviço recusado",
+    "valor": "5 dias úteis",
+    "compras": 120,
+    "de": 157
+   },
+   "definitivo": {
+    "o_que": "prazo do recebimento definitivo",
+    "valor": "10 dias úteis",
+    "compras": 25,
+    "de": 53
+   },
+   "garantia": {
+    "o_que": "garantia mínima do produto",
+    "valor": "12 meses",
+    "compras": 23,
+    "de": 70
+   },
+   "horario": {
+    "o_que": "horário da entrega",
+    "valor": "das 8 às 16 horas",
+    "compras": 100,
+    "de": 143
+   },
+   "pagamento": {
+    "o_que": "prazo de pagamento",
+    "valor": "30 dias corridos",
+    "compras": 151,
+    "de": 228
+   },
+   "reajuste": {
+    "o_que": "índice do reajuste, depois de um ano",
+    "valor": "IPCA",
+    "compras": 162,
+    "de": 162
+   },
+   "troca": {
+    "o_que": "prazo para a contratada trocar o item recusado ou com defeito",
+    "valor": "5 dias úteis",
+    "compras": 129,
+    "de": 221
+   },
+   "vigencia": {
+    "o_que": "vigência do contrato",
+    "valor": "12 meses",
+    "compras": 111,
+    "de": 196
+   }
+  },
+  "servico": {
+   "correcao": {
+    "o_que": "prazo para a contratada corrigir o serviço recusado",
+    "valor": "5 dias úteis",
+    "compras": 40,
+    "de": 80
+   },
+   "definitivo": {
+    "o_que": "prazo do recebimento definitivo",
+    "valor": "5 dias úteis",
+    "compras": 10,
+    "de": 37
+   },
+   "garantia": {
+    "o_que": "garantia mínima do produto",
+    "valor": "90 dias",
+    "compras": 24,
+    "de": 55
+   },
+   "horario": {
+    "o_que": "horário da entrega",
+    "valor": "das 8 às 16 horas",
+    "compras": 36,
+    "de": 67
+   },
+   "pagamento": {
+    "o_que": "prazo de pagamento",
+    "valor": "30 dias corridos",
+    "compras": 84,
+    "de": 174
+   },
+   "reajuste": {
+    "o_que": "índice do reajuste, depois de um ano",
+    "valor": "IPCA",
+    "compras": 118,
+    "de": 122
+   },
+   "troca": {
+    "o_que": "prazo para a contratada trocar o item recusado ou com defeito",
+    "valor": "5 dias úteis",
+    "compras": 40,
+    "de": 128
+   },
+   "vigencia": {
+    "o_que": "vigência do contrato",
+    "valor": "12 meses",
+    "compras": 108,
+    "de": 151
+   }
+  }
+ }
+}
