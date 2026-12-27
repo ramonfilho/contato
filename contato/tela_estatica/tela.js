@@ -216,6 +216,16 @@
   }
   todos('.campo-select select[data-em-lista]').forEach(emLista);
 
+  // O cursor entra no primeiro campo em branco antes de a página acabar de carregar. O pacote só o põe no instante seguinte (ligaPrimeiroCampo, no interface.js), e num computador
+  // ocupado quem já estava escrevendo perdia a primeira letra: ficava "entral@" no lugar de "central@", e a entrada era recusada (27/12/2026).
+  document.addEventListener('ui:pronto', function () {
+    var forma = $('form[data-ui-primeiro-campo]'), agora = document.activeElement;
+    if (!forma || (agora && agora !== document.body) || location.hash || $('[data-ui-erro]', forma) || !window.matchMedia('(pointer: fine)').matches) return;
+    var campo = todos('input:not([type=hidden]),select,textarea', forma).map(function (c) { return c.uiEscolha ? c.uiEscolha.input : c; })
+      .filter(function (c) { return !c.disabled && !c.readOnly && !c.value && c.getClientRects().length; })[0];
+    if (campo) campo.focus();
+  });
+
   // O nome comprido que não cabe no campo de uma linha, como o de uma secretaria no celular, aparece inteiro embaixo dele. Quem ouve a tela já ouve o campo.
   // O lugar do maior nome da lista já fica guardado: se a página crescesse na saída do campo, o botão de baixo fugiria do mouse no meio do clique (27/12/2026).
   document.addEventListener('ui:pronto', function () {

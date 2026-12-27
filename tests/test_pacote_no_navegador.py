@@ -429,6 +429,17 @@ def test_sem_internet_a_faixa_diz_e_o_envio_sai_sozinho_quando_ela_volta(pessoa,
     assert casa.quantos("POST", "/usuarios") == 1
 
 
+def test_o_cursor_ja_esta_no_primeiro_campo_quando_a_pagina_acaba_de_carregar(casa, navegador):  # noqa: F811
+    """27/12/2026: o cursor chegava um instante depois, e num computador ocupado a primeira letra do e-mail se perdia ("entral@"), e a entrada era recusada."""
+    p = Pessoa(casa, navegador)
+    p.ctx.add_init_script("addEventListener('load', () => { window.noFim = document.activeElement.id || document.activeElement.tagName; })")
+    p.abrir("/pedido")
+    assert p.pg.evaluate("window.noFim") == "pd-secretaria-campo"
+    p.ctx.clear_cookies()
+    p.abrir("/entrar")
+    assert p.pg.evaluate("window.noFim") == "email"
+
+
 def test_da_entrada_ao_pedido_aberto_so_com_o_teclado(casa, navegador, con):  # noqa: F811
     p = Pessoa(casa, navegador, entra=False)
     p.abrir("/entrar")
