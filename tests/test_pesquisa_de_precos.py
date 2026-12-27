@@ -9,7 +9,7 @@ import pytest
 from contato import busca_de_precos as busca
 from contato import precos_no_banco
 from contato.precos_do_tribunal import Preco
-from tests.test_compra_em_andamento import banco, certo, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import andar, ate, banco, certo, piloto, quem  # noqa: F401
 
 HOJE = dt.date.today()
 
@@ -19,8 +19,10 @@ def preco(n, valor, dias=30, descricao="CADEIRA DE RODAS DOBRAVEL EM ACO", unida
                  f"contrato {n}/2026", descricao, unidade, 10.0, valor)
 
 
-def abrir(usuario):
-    r = certo("pedido.abrir", usuario_id=usuario, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
+def abrir(quem):
+    """Uma compra da secretaria já na etapa dos preços, que é a única em que eles mudam."""
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
+    ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
     return r["id"]
 
 
@@ -38,7 +40,7 @@ def test_a_mesma_carga_duas_vezes_nao_repete(banco):  # noqa: F811
 
 def test_o_sistema_acha_os_precos_sozinho_e_da_o_preco_do_meio(banco, quem):  # noqa: F811
     carregar(banco, preco(1, 500.0), preco(2, 600.0), preco(3, 700.0), preco(4, 5000.0), preco(5, 90.0, descricao="ALMOFADA PARA CADEIRA DE RODAS"), preco(6, 610.0, unidade="CAIXA"))
-    compra = abrir(quem["saude"])
+    compra = abrir(quem)
     r = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)
     item = r["itens"][0]
     motivos = {p["id"]: p["motivo"] for p in item["precos"] if not p["usa"]}
@@ -51,7 +53,7 @@ def test_o_sistema_acha_os_precos_sozinho_e_da_o_preco_do_meio(banco, quem):  # 
 
 def test_sem_tres_do_ultimo_ano_entra_a_antiga_corrigida_com_a_conta(banco, quem):  # noqa: F811
     carregar(banco, preco(1, 500.0), preco(2, 100.0, dias=800), preco(3, 520.0, dias=800), preco(4, 480.0, dias=900))
-    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=abrir(quem["saude"]))["itens"][0]
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=abrir(quem))["itens"][0]
     antiga = next(p for p in item["precos"] if p["id"] == 3)
     assert antiga["antigo"] and antiga["usa"] and antiga["vale"] == round(520.0 * antiga["conta"]["indice_ate"] / antiga["conta"]["indice_de"], 2) > 520
     assert item["falta"] is None and "corrigido pelo IPCA" in item["justificativa_do_sistema"]
@@ -59,7 +61,7 @@ def test_sem_tres_do_ultimo_ano_entra_a_antiga_corrigida_com_a_conta(banco, quem
 
 def test_sem_preco_segura_o_envio_ate_a_cotacao_ou_a_justificativa(banco, quem):  # noqa: F811
     carregar(banco, preco(1, 500.0, cnpj="11222333000181"))
-    usuario, compra = quem["saude"], abrir(quem["saude"])
+    usuario, compra = quem["saude"], abrir(quem)
     item = certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"][0]
     assert item["falta"] == "justificativa" and item["quem_vendeu"][0]["cnpj"] == "11222333000181"
     from contato import acesso_do_piloto, pesquisa_de_precos
@@ -81,7 +83,7 @@ def test_sem_preco_segura_o_envio_ate_a_cotacao_ou_a_justificativa(banco, quem):
 
 def test_tirar_um_preco_pede_o_motivo_e_refaz_a_conta(banco, quem):  # noqa: F811
     carregar(banco, preco(1, 500.0), preco(2, 600.0), preco(3, 700.0), preco(4, 800.0))
-    compra = abrir(quem["saude"])
+    compra = abrir(quem)
     item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
     base = dict(usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], preco_id=4)
     assert "por que" in certo("precos.anotar", **base, acao="tirou")["recusado"]
@@ -93,3 +95,30 @@ def test_tirar_um_preco_pede_o_motivo_e_refaz_a_conta(banco, quem):  # noqa: F81
 @pytest.mark.parametrize("escrita,nome", [("UND", "unidade"), ("PÇ", "unidade"), ("SERVIÇO", "unidade"), ("Kg", "quilo"), ("M²", "metro quadrado"), ("PARCELA", "parcela"), ("", None)])
 def test_a_unidade_escrita_de_varios_jeitos(escrita, nome):
     assert busca.unidade(escrita) == nome
+
+
+def test_preco_enviado_ou_fechado_nao_muda_nem_por_envio_direto(banco, quem):  # noqa: F811
+    carregar(banco, preco(1, 500.0), preco(2, 600.0), preco(3, 700.0), preco(4, 800.0))
+    compra, etapa = abrir(quem), "pesquisa-de-precos"
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
+    base = dict(processo_id=compra, item_id=item["item_id"], preco_id=4)
+    assert "não mudam agora" in certo("precos.anotar", usuario_id=quem["central"], **base, acao="tirou", texto="x")["recusado"]      # a vez é da secretaria
+    assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True
+    for usuario in (quem["saude"], quem["central"]):
+        assert "não mudam agora" in certo("precos.anotar", usuario_id=usuario, **base, acao="tirou", texto="Outro produto.")["recusado"]
+    assert andar(quem["central"], compra, etapa, "devolveu", "compras", motivo="Tire o mais caro.")["feito"] is True
+    assert float(certo("precos.anotar", usuario_id=quem["saude"], **base, acao="tirou", texto="Outro produto.")["total"]) == 1200.0
+    assert andar(quem["saude"], compra, etapa, "enviou", "secretaria")["feito"] is True and andar(quem["central"], compra, etapa, "aprovou", "compras")["feito"] is True
+    assert "não mudam agora" in certo("precos.anotar", usuario_id=quem["saude"], **base, acao="pos")["recusado"]
+    assert float(certo("compra.ler", usuario_id=quem["saude"], processo_id=compra)["precos"]["total"]) == 1200.0
+    # a compra que passou desta etapa sem pesquisa continua sem ela: abrir a página não muda o valor de compra fechada
+    banco.execute("DELETE FROM precos_achados_do_item")
+    assert certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]["falta"] == "sem_pesquisa"
+    assert banco.execute("SELECT count(*) AS n FROM precos_achados_do_item").fetchone()["n"] == 0
+
+
+def test_antes_da_etapa_dos_precos_ninguem_anota(banco, quem):  # noqa: F811
+    carregar(banco, preco(1, 500.0))
+    compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "1", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
+    item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
+    assert item["valem"] == 1 and "não mudam agora" in certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="justificou", texto="x")["recusado"]
