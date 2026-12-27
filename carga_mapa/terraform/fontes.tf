@@ -159,6 +159,12 @@ resource "aws_iam_role_policy" "fontes_tarefa" {
         Effect   = "Allow"
         Action   = "events:PutEvents"
         Resource = aws_cloudwatch_event_bus.captacao.arn
+      },
+      {
+        # A chegada diária dos preços das compras concluídas (contato/jobs/chegada_dos_precos.py), só pela função do banco do sistema de compras.
+        Effect   = "Allow"
+        Action   = "lambda:InvokeFunction"
+        Resource = "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_banco}"
       }
     ]
   })
@@ -184,7 +190,7 @@ resource "aws_ecs_task_definition" "fontes" {
     image     = var.imagem_fontes_uri
     essential = true
     # Toda execução passa o comando dela (os fluxos e o run-task à mão). Sem comando, a tarefa só mostra a ajuda.
-    command   = ["python", "-m", "carga_mapa.fontes", "--help"]
+    command = ["python", "-m", "carga_mapa.fontes", "--help"]
     environment = [
       { name = "CONTATO_INSTANCIA", value = "venda" },
       # A URL do Parameter Store é a do usuário restrito, que não cria tabela: o job abre sem bootstrap e sem migração.
@@ -310,6 +316,8 @@ locals {
       teto_tse      = "${var.teto_tse_horas}h"
       hora_fechadas = var.hora_fontes_fechadas_utc
       teto_fechadas = "${var.teto_fontes_fechadas_horas}h"
+      # A chegada diária dos preços das compras concluídas (contato/jobs/chegada_dos_precos.py) roda no mesmo contêiner, depois da carga.
+      funcao_dos_precos = local.nome_compras_banco
     })
   }
 }
