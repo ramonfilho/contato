@@ -19,7 +19,7 @@ import difflib
 import re
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
@@ -29,20 +29,36 @@ from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
 from contato.redator_trechos import raizes
 
 REQUISITO = "requisito:"          # a medida de um requisito tem o nome que o estudo deu a ela
-_TEMPO = re.compile(r"(?<![àa]s )(?<!\d)(\d{1,3})\s*(?:\([^)]{2,60}\)\s*)?(dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)\b", re.IGNORECASE)
+_TEMPO = re.compile(r"(?<![àa]s )(?<![\d:h])(\d{1,3})\s*(?:\([^)]{2,60}\)\s*)?(dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)\b", re.IGNORECASE)
 _POR_CENTO = re.compile(r"(\d{1,3}(?:,\d+)?)\s*(?:\([^)]{2,60}\)\s*)?(%)")
 _HORARIO = re.compile(r"\b(das \d{1,2}(?::\d{2}|h\d{0,2})?\s*(?:horas?)?\s*[àa]s \d{1,2}(?::\d{2}|h\d{0,2})?(?:\s*horas?)?)()(?!\w)", re.IGNORECASE)
 _INDICE = re.compile(r"\b(IPCA(?:-E)?|INPC|IGP-?M|INCC(?:-DI)?|SINAPI|ICTI|IST)()\b")
 # De que assunto é o prazo: a palavra mais perto, antes dele. Depois vêm os assuntos que não são da ficha, e que também tomam para si o prazo que está perto deles.
 _DO_TEMPO = {"definitivo": r"definitiv\w+", "provisorio": r"provisori\w+", "troca": r"\b(?:substitu\w+|tro(?:ca|que)\w*|repos\w+|refa[cz]\w*|refeit\w+|recusad\w+|rejeitad\w+|correcao do servico)",
              "pagamento": r"\bpag(?:a|o|ar|amentos?|ara|as|os)\b", "vigencia": r"\bvigencia|\bvigora\w*", "garantia": r"\bgarantia", "amostra": r"\bamostras?\b",
-             "prazo": r"\b(?:entreg\w+|forneciment\w+|execuc\w+|executad\w+|prestad\w+|inicio)\b",
-             "outro": r"\b(?:defesa|recurs\w+|impugna\w+|esclareciment\w+|propost\w+|comunic\w+|avis[ao]\w*|atras\w+|liquidac\w+|reajust\w+|repactua\w+|extinc\w+|extint\w+|rescis\w+|validade|fabrica\w+|assinar|"
+             "prazo": r"\b(?:entreg\w+|fornec(?:er|id[oa]s?|imentos?)\b|execuc\w+|executad\w+|prestad\w+|inicio)\b",
+             "outro": r"\b(?:multas?|atas?|relatori\w+|antecedencia|cronograma|garantia contratual|defesa|recurs\w+|impugna\w+|esclareciment\w+|propost\w+|comunic\w+|avis[ao]\w*|atras\w+|liquidac\w+|reajust\w+|repactua\w+|extinc\w+|extint\w+|rescis\w+|validade|fabrica\w+|assinar|"
                       r"convoca\w+|habilita\w+|publica\w+|certid\w+|sanc\w+|imped\w+|suspen\w+|mora|design\w+|pesquisa|prorroga\w+|contratual|estoque|consumo|respond\w+|resposta)\b"}
 _DA_MULTA = {"multa_atraso": r"\batras\w+|\bmora\b|\bpor dia\b", "multa_fora_da_especificacao": r"\bespecifica\w+|\bdefeit\w+|\bdesacordo", "multa_outra_obrigacao": r"\boutras? obriga\w+|\bdemais obriga\w+|\bobriga\w+",
              "multa_extincao": r"\bextin\w+|\brescis\w+|\binexecucao total", "outro": r"\bcota\w*|\bacrescim\w+|\bsupress\w+|\bdesconto\w*|\bempate\b|\btolerancia\b"}
 _DO_HORARIO = {"horario": r"."}
 _DO_INDICE = {"reajuste": r"\breajust\w+", "outro": r"\batras\w+|\bcorrig\w+|\bcorrecao"}
+_FIM_DE_FRASE = re.compile(r"(?<=[.;])\s+(?=[A-ZÀ-Ý0-9\[])|\s*\n\s*")
+_ABREVIADO = re.compile(r"(?:^|\W)(?:arts?|incs?|al|par|cf|fls?|pp?|p[aá]g|n[ºo°]?|av|dra?|sra?|obs|ref|proc)\.$", re.IGNORECASE)
+# o número de um artigo ou de uma lei nunca é prazo, e "a cada 30 dias" diz de quanto em quanto tempo
+_REFERENCIA = re.compile(r"(?:\b(?:arts?|artigos?|incs?|incisos?|paragrafos?|leis?|decretos?|portarias?|sumulas?)\b|§)[\s.ºo°]*$")
+_REPETE_ANTES, _REPETE_DEPOIS = re.compile(r"\b(?:a cada|de \d+ em|cada|intervalos? de)\s*$"), re.compile(r"\A\s*(?:por|ao|a cada|cada)\s+(?:dia|semana|mes|ano)\b")
+# A certeza de que o valor é deste dado: a frase entra nele como quem diz um prazo ("em até", "no prazo de"), só fala deste assunto e não traz nada da lista de baixo.
+_ENTRA = {"curto": re.compile(r"(?:\bprazos?\b[^.;:]{0,70}\b(?:de|ate|em|e|sao|sera|maximo)|\bem|\bate|\bdentro de|\bem no maximo)[\s,:]*$"),
+          "longo": re.compile(r"(?:\b(?:de|por|ate|minim[oa]|e|sera)|\bprazo|\bvigencia|\bgarantia)[\s,:]*$")}
+_DESDE = re.compile(r"\b(?:contad[oa]s?|a contar|a partir|apos|depois|antes|condicionad[oa]s?|mediante)\b(?:(?!\bpara\b)[^,.;:])*")
+_JA_DISSE = re.compile(r"\b(?:sera|serao|sai|saem|ocorre|ocorrera|ocorrerao|(?:deve|devem|devera|deverao) (?:ser|ocorrer)|(?:e|sao) (?:de|feit\w+|efetuad\w+|pag\w+|entreg\w+))\b[^;:]{0,45}$")
+_DE_OUTRA_COISA = re.compile(r"\b(?:lei|leis|decretos?|arts?|artigos?|portarias?|norma|resoluc\w+|apresent\w+|document\w+|extraordinari\w+|urgen\w+|emergen\w+|consert\w+|repar\w+|manuten\w+|period\w+|"
+                             r"visitas?|vistorias?|trein\w+|chamad\w+|atend\w+|suporte|assistencia|corretiv\w+|preventiv\w+|clinic\w+|pacientes?|tratamento|guarda|inici\w+|instala\w+|cada|demais|"
+                             r"minuta|cronograma|etapas?|fases?|parcelas?|parcial|experiencia|consecutiv\w+|superior\w*|inferior\w*|mais de|alem d\w+|exceto|salvo|podendo|podera\w*|"
+                             r"correc\w+|corrig\w+|envi\w+|confirma\w+|listage\w+|listas?|prospect\w+|catalog\w+|laudos?|comprovant\w+|certificad\w+|notas? fisca\w+|faturas?|projetos?|relacao)\b")
+_DA_ENTREGA = re.compile(r"\b(?:entreg\w+|receb\w+|descarreg\w+|almoxarifado)")
+_OUTRO_LOCAL = re.compile(r"\b(?:amostras?|visitas?|vistorias?|sess\w+|protocol\w+|credencia\w+|retirada|impugna\w+|recurs\w+|sede da (?:contratada|empresa))\b")
 # "depois do recebimento definitivo" diz a partir de quando se conta, e não de que assunto é o prazo
 _MARCO = re.compile(r"\b(?:apos|depois|a partir|contad[oa]s?(?: a partir)?|antes)\s+(?:d[aeo]s?\s+|[ao]s?\s+)?(?:\w+\s+){0,3}?(?:definitiv\w+|provisori\w+|entreg\w+|pagamento|vigencia|execucao|fornecimento|amostra|recusa\w*)")
 _CONTA_DE = re.compile(r"\A(\s*,?\s*(?:contad[oa]s?\s+(?:a\s+partir\s+)?|a\s+partir\s+|ap[oó]s\s+|depois\s+))((?:d[aeo]s?|[ao]s?)\s+[^.;,\[]{3,90})", re.IGNORECASE)
@@ -69,8 +85,21 @@ def _chao(texto: str) -> str:
     return "".join(unicodedata.normalize("NFKD", c)[:1].lower()[:1] or c for c in texto)
 
 
+def _frases(texto: str) -> Iterator[tuple[int, str]]:
+    """(onde a frase começa, a frase). O ponto de "art. 137" e de "inc. II" não acaba a frase."""
+    inicio = 0
+    for m in _FIM_DE_FRASE.finditer(texto or ""):
+        if "\n" not in m.group(0) and _ABREVIADO.search(texto[:m.start()][-8:]):
+            continue
+        if texto[inicio:m.start()].strip():
+            yield inicio, texto[inicio:m.start()]
+        inicio = m.end()
+    if (texto or "")[inicio:].strip():
+        yield inicio, texto[inicio:]
+
+
 def frases(texto: str) -> list[str]:
-    return [f for f in re.split(r"(?<=[.;])\s+(?=[A-ZÀ-Ý0-9\[])|\n+", texto or "") if f.strip()]
+    return [f for _, f in _frases(texto)]
 
 
 def _norma(numero: str, unidade: str) -> tuple[str, str]:
@@ -101,6 +130,8 @@ def ditos(frase: str, titulo: str = "") -> list[Dito]:
     saem, chao = [], _chao(frase)
     for padrao, de in ((_TEMPO, _DO_TEMPO), (_POR_CENTO, _DA_MULTA), (_INDICE, _DO_INDICE), (_HORARIO, _DO_HORARIO)):
         for m in padrao.finditer(frase):
+            if padrao is _TEMPO and (_REFERENCIA.search(chao[:m.start()]) or _REPETE_ANTES.search(chao[:m.start()]) or _REPETE_DEPOIS.search(chao[m.end():])):
+                continue
             saem.append(Dito(_donos(chao, titulo, m.start(), m.end(), de), _norma(m.group(1), m.group(2)) if m.group(2) else (m.group(1).upper(), ""), m.group(0), m.start(), m.end()))
     return saem
 
@@ -350,33 +381,113 @@ def velhos(mudancas: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any]) -> d
     return saem
 
 
-def _velhos_no_texto(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]]) -> Iterator[tuple[int, str, str, Dito, str]]:
-    """(a posição da parte, a frase, a chave, o valor velho, o valor de agora) de cada valor que o texto ainda diz do jeito antigo."""
-    agora = valores(ficha)
-    tem = {k: [n for v in vs for n in _normas(v)] for k, vs in velhos(mudancas, ficha).items() if not k.startswith(REQUISITO)}
+@dataclass(frozen=True)
+class Lugar:
+    """Um lugar do documento que ainda diz o valor antigo: de que dado, o que está escrito e o que entra. `certo` diz se a frase fala desse dado com certeza."""
+    chave: str
+    frase: str
+    inicio: int
+    fim: int
+    novo: str
+    certo: bool
+    quadro: tuple[int, int, int] | None = None          # o quadro, a linha e a coluna, quando o lugar é uma célula
+
+
+def _entre_aspas(texto: str, onde: int) -> bool:
+    """O que está entre aspas é de outro texto (a lei, um decreto, uma norma), e não é o documento falando."""
+    antes, depois = texto[:onde], texto[onde:]
+    if any(antes.rfind(abre) > antes.rfind(fecha) and fecha in depois for abre, fecha in ("“”", "«»", "‘’")):
+        return True
+    linha = antes[antes.rfind("\n") + 1:]
+    return linha.count('"') % 2 == 1 and '"' in depois.partition("\n")[0]
+
+
+def _so_deste(chao: str, titulo: str, d: Dito, k: str, de: Mapping[str, str], outros: Sequence[Dito]) -> bool:
+    """O pedaço da frase em volta do valor fala do dado `k` e de mais nenhum assunto. `outros` são os valores da frase: cada um fica com o pedaço dele."""
+    limpo = _DESDE.sub(lambda m: " " * len(m.group(0)), chao)
+    antes = re.split(r"[.;]\s", limpo[max([0, *(o.fim for o in outros if o.fim <= d.inicio)]):d.inicio])[-1]
+    depois = re.split(r"[.;]|,?\se\s" if len(outros) > 1 else r"[.;]", limpo[d.fim:min([len(limpo), *(o.inicio for o in outros if o.inicio >= d.fim)])], maxsplit=1)[0]
+    colado = False
+    if k in ("vigencia", "garantia") and (perto := re.search(r"(?:\w+\s+){0,5}$", antes)) and re.search(de[k], perto.group(0)):
+        antes, colado = antes[perto.start():], True      # "impressoras com garantia mínima de": o nome do dado está colado no valor
+    if colado or _JA_DISSE.search(antes):                # "o pagamento será efetuado em até": o que vem depois da vírgula já não muda o assunto
+        depois = depois.partition(",")[0]
+    if _DE_OUTRA_COISA.search(antes) or _DE_OUTRA_COISA.search(depois):
+        return False
+    assuntos = {c for c, padrao in de.items() if re.search(padrao, antes) or re.search(padrao, depois)}
+    longo = k in ("vigencia", "garantia")                # "garantia de 12 meses" diz quanto dura, e "prestar a garantia no prazo de 10 dias" diz até quando
+    if de is _DO_TEMPO and antes.strip() and (not _ENTRA["longo" if longo else "curto"].search(antes) or longo and re.search(r"\bno prazo\b", antes)):
+        return False
+    return (assuntos or {c for c, padrao in de.items() if c != "outro" and re.search(padrao, _chao(titulo))}) == {k}
+
+
+def _lugares(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], so: str | None = None, celula: bool = False) -> list[Lugar]:
+    """Cada lugar do texto que ainda diz um valor antigo, na ordem em que aparece. `so` é o único dado que interessa. O título de uma célula é o começo da linha do quadro."""
+    agora, antigos, saem = valores(ficha), {k: vs for k, vs in velhos(mudancas, ficha).items() if so in (None, k)}, []
+    for m in FALTA.finditer(texto):                          # o que faltava e já foi informado
+        if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(m.group(0)))), None)) and agora.get(k) and so in (None, k):
+            saem.append(Lugar(k, m.group(0), m.start(), m.end(), agora[k], True))
+    if _marcas(texto).isdisjoint(_marcas(" ".join(v for vs in antigos.values() for v in vs))):
+        return saem
+    tem = {k: [n for v in vs for n in _normas(v)] for k, vs in antigos.items() if not k.startswith(REQUISITO)}
     novas = {k: _normas(agora[k]) for k in tem}
-    for i, p in enumerate(partes):
-        for f in frases(p.get("texto") or ""):
-            for d in ditos(f, str(p.get("titulo") or "")):
-                k = _dono(d, {c: [*tem[c], *novas[c]] for c in tem})
-                if k and not any(_igual(d.norma, n) for n in novas[k]) and (certo := next((x.bruto for x in ditos(agora[k])), None)):
-                    yield i, f, k, d, certo
+    for onde, f in _frases(texto):
+        chao, na_frase = _chao(f), ditos(f, titulo)
 
-
-def _requisitos_velhos(texto: str, ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], assunto: str = "") -> Iterator[tuple[str, str, str]]:
-    """(a frase, a frase com a medida de agora, a chave do requisito) de cada frase que ainda traz a medida antiga. `assunto` é o nome da linha, quando o texto é a célula de um quadro."""
-    agora = valores(ficha)
-    for k, vs in velhos(mudancas, ficha).items():
-        if k.startswith(REQUISITO):
-            for v in vs:
+        def achou(k: str, inicio: int, fim: int, novo: str, certo: bool, f: str = f, onde: int = onde) -> None:
+            saem.append(Lugar(k, f, onde + inicio, onde + fim, novo, certo and not _entre_aspas(texto, onde + inicio)))
+        for d in na_frase:
+            k = _dono(d, {c: [*tem[c], *novas[c]] for c in tem})
+            if k and not any(_igual(d.norma, n) for n in novas[k]) and (novo := next((x.bruto for x in ditos(agora[k])), None)):
+                de = next(x for x in (_DO_TEMPO, _DA_MULTA, _DO_INDICE, _DO_HORARIO) if k in x)
+                aviso = d.chaves[0] == k and any(m.start() <= onde + d.inicio < m.end() for m in FALTA.finditer(texto))          # o aviso do que falta é do sistema, e diz o valor a escrever
+                achou(k, d.inicio, d.fim, novo, aviso or (bool(_DA_ENTREGA.search(f"{_chao(titulo)} {chao}")) if k == "horario" else _so_deste(chao, titulo, d, k, de, na_frase)))
+        juntas = raizes(f"{titulo if celula else ''} {f}")
+        for k in (k for k in antigos if k.startswith(REQUISITO) and not juntas.isdisjoint(raizes(nome(k)))):
+            for v in antigos[k]:
                 de, para = _numeros(v), _numeros(agora[k])
-                trocas = [(a, b) for a, b in zip(de, para) if a != b] if len(de) == len(para) else []
-                for f in frases(texto):
-                    if raizes(f"{assunto} {f}") & raizes(nome(k)) and any(a in _numeros(f) for a, _ in trocas):
-                        nova = f
-                        for a, b in trocas:
-                            nova = re.sub(r"(?<![\d.,])" + re.escape(a[0]) + r"(?=\s*(?:\([^)]*\)\s*)?" + re.escape(a[1]) + ")", b[0], nova, flags=re.IGNORECASE)
-                        yield f, nova, k
+                trocas = {(a[0], simples(a[1])): b[0] for a, b in zip(de, para) if a != b} if len(de) == len(para) else {}
+                for m in _COM_UNIDADE.finditer(f):
+                    if novo := trocas.get((m.group(1), simples(m.group(2)))):
+                        achou(k, m.start(1), m.end(1), novo, raizes(nome(k)) <= juntas)
+        for k in ("provisorio", "definitivo"):
+            if k in antigos and re.search(_DO_TEMPO[k], chao) and (m := _QUEM.search(f)) and simples(_quem(f)) not in simples(agora[k]) \
+                    and any(simples(_quem("pelo " + v.split(", ")[-1])) == simples(_quem(f)) for v in antigos[k]):
+                achou(k, m.start(), m.end(), _por_quem(agora[k].split(", ")[-1]), not all(re.search(_DO_TEMPO[x], chao) for x in ("provisorio", "definitivo")))
+    chao = _chao(texto)
+    for k in ("local", "dotacao", "plano"):
+        for v in antigos.get(k, ()):
+            for m in re.finditer(r"\s+".join(re.escape(x) for x in _chao(v).split()), chao) if len(v) >= 8 else ():          # valor curto demais é palavra comum
+                f = next(f for i, f in _frases(texto) if i + len(f) > m.start())
+                outro = k == "local" and _OUTRO_LOCAL.search(_chao(f"{titulo if celula else ''} {f}"))
+                saem.append(Lugar(k, f, m.start(), m.end(), agora[k], not outro and not _entre_aspas(texto, m.start())))
+    livres, fim = [], 0
+    for l in sorted(saem, key=lambda l: (l.inicio, not l.certo)):          # o mesmo número pode ser o prazo e a medida do requisito: sai uma vez só
+        if l.inicio >= fim:
+            livres.append(l)
+            fim = l.fim
+    return livres
+
+
+def _da_parte(p: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], so: str | None = None) -> list[Lugar]:
+    """Os lugares do texto e dos quadros de uma parte."""
+    no_texto = _lugares(p.get("texto") or "", str(p.get("titulo") or ""), ficha, mudancas, so)
+    return no_texto + [replace(l, quadro=(i, j, c)) for i, j, c, assunto, texto in _celulas(p) for l in _lugares(texto, assunto, ficha, mudancas, so, celula=True)]
+
+
+def _com(p: Mapping[str, Any], lugares: Sequence[Lugar]) -> dict[str, Any]:
+    """A parte com o valor de agora em cada um destes lugares. A parte de antes não muda."""
+    nova = {**p, "texto": p.get("texto") or ""}
+    for l in sorted(lugares, key=lambda l: l.inicio, reverse=True):
+        if l.quadro is None:
+            nova["texto"] = nova["texto"][:l.inicio] + l.novo + nova["texto"][l.fim:]
+            continue
+        if nova["quadros"] is p["quadros"]:
+            nova["quadros"] = copy.deepcopy(list(p["quadros"]))
+        i, j, c = l.quadro
+        linha = nova["quadros"][i]["linhas"][j]
+        linha[c] = linha[c][:l.inicio] + l.novo + linha[c][l.fim:]
+    return nova
 
 
 def _numeros(texto: str) -> list[tuple[str, str]]:
@@ -403,95 +514,67 @@ def _por_quem(quem: str) -> str:
     return f"{'por' if p[:1] in (['um'], ['uma']) else 'pela' if p and (p[0].startswith(('comiss', 'equipe')) or p[0].endswith('a')) else 'pelo'} {quem}"
 
 
-def _de_agora(texto: str, titulo: str, ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], so: str | None = None) -> str:
-    """Um texto com o valor de agora no lugar do antigo. `so` é o único dado que pode mudar."""
-    agora, antigos = valores(ficha), velhos(mudancas, ficha)
-    for campo in dict.fromkeys(FALTA.findall(texto)):         # o que faltava e já foi informado
-        if (k := next((k for k, padrao in _DO_CAMPO.items() if re.search(padrao, simples(campo))), None)) and agora.get(k) and so in (None, k):
-            texto = texto.replace(campo, agora[k])
-    if _marcas(texto).isdisjoint(_marcas(" ".join(v for vs in antigos.values() for v in vs))):
-        return texto
-    for f, nova, _ in list(_requisitos_velhos(texto, ficha, mudancas, titulo)):
-        texto = texto.replace(f, nova)
-    for _, f, _, d, certo in list(_velhos_no_texto([{"titulo": titulo, "texto": texto}], ficha, mudancas)):
-        texto = texto.replace(f[:d.fim], f[:d.inicio] + certo, 1) if f[:d.fim] in texto else texto
-    for k in ("local", "dotacao", "plano"):
-        for v in antigos.get(k, ()):
-            if len(v) >= 8:                                    # valor curto demais é palavra comum
-                for m in reversed(list(re.finditer(r"\s+".join(re.escape(x) for x in _chao(v).split()), _chao(texto)))):
-                    texto = texto[:m.start()] + agora[k] + texto[m.end():]
-    for k in ("provisorio", "definitivo"):
-        for f in frases(texto) if k in antigos else ():
-            if (m := _QUEM.search(f)) and re.search(_DO_TEMPO[k], _chao(f)) and any(simples(_quem("pelo " + v.split(", ")[-1])) == simples(_quem(f)) for v in antigos[k]) and simples(_quem(f)) not in simples(agora[k]):
-                texto = texto.replace(f, f[:m.start()] + _por_quem(agora[k].split(", ")[-1]) + f[m.end():], 1)
-    return texto
-
-
-def _parte_de_agora(p: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], so: str | None = None) -> dict[str, Any]:
-    """A parte com o valor de agora no texto e nos quadros dela."""
-    nova = {**p, "texto": _de_agora(p.get("texto") or "", str(p.get("titulo") or ""), ficha, mudancas, so)}
-    for i, j, c, assunto, texto in _celulas(p):
-        if (novo := _de_agora(texto, assunto, ficha, mudancas, so)) != texto:
-            if nova["quadros"] is p["quadros"]:
-                nova["quadros"] = copy.deepcopy(list(p["quadros"]))
-            nova["quadros"][i]["linhas"][j][c] = novo
-    return nova
-
-
 def levar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """As partes de um documento já escrito com o valor de agora no lugar do antigo, para quem escreve o documento seguinte. O documento guardado não muda."""
-    return [_parte_de_agora(p, ficha, mudancas) if ficha and mudancas else dict(p) for p in partes]
+    return [_com(p, [l for l in _da_parte(p, ficha, mudancas) if l.certo]) if ficha and mudancas else dict(p) for p in partes]
 
 
 def trocar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(as partes com o que acabou de mudar, o que foi trocado: [{chave, nome, antes, agora, partes}], com o número de cada parte). Só o valor de antes desta mudança sai: a troca que a
+    """(as partes com o que acabou de mudar, o que foi trocado: [{chave, nome, antes, agora, partes}]), com o número de cada parte. Duas coisas não mudam sozinhas: a parte que uma pessoa
+    escreveu e a frase que pode ser de outro assunto. As duas saem em `diferencas` e em `duvidas`, e a pessoa troca com um clique. Só o valor de antes desta mudança sai: a troca que a
     pessoa desfez continua desfeita quando ela corrige outro dado."""
     saem, feitas = [dict(p) for p in partes], []
     for m in mudou:
         if m["chave"] not in valores(ficha):
             continue
-        novas = [_parte_de_agora(p, ficha, [m], m["chave"]) for p in saem]
-        if onde := [n["ordem"] for v, n in zip(saem, novas) if ((v.get("texto") or ""), v.get("quadros")) != (n["texto"], n.get("quadros"))]:
+        novas = [_com(p, [l for l in _da_parte(p, ficha, [m], m["chave"]) if l.certo]) for p in saem]
+        if onde := [n["ordem"] for v, n in zip(saem, novas) if ((v.get("texto") or ""), v.get("quadros")) != (n.get("texto") or "", n.get("quadros"))]:
             feitas.append({**{k: m[k] for k in ("chave", "nome", "antes", "agora")}, "partes": onde})
             saem = novas
     return saem, feitas
 
 
+def trocar_aqui(p: Mapping[str, Any], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], chave: str, certo: bool) -> dict[str, Any]:
+    """O clique da pessoa: a parte com o valor de agora deste dado nos lugares que a página mostrou, os certos ou os de dúvida."""
+    return _com(p, [l for l in _da_parte(p, ficha, mudancas, chave) if l.certo == certo])
+
+
+def _apontar(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], certo: bool) -> dict[str, dict[str, Any]]:
+    """{chave: {chave, nome, aqui, agora, partes, trechos}}. `trechos` traz o texto de cada lugar que a pessoa pode trocar com um clique, com o número da parte."""
+    agora, saem = valores(ficha), {}
+    for p in partes:
+        for l in _da_parte(p, ficha, mudancas):
+            if l.certo == certo and not (FALTA.fullmatch(l.frase) and l.fim - l.inicio == len(l.frase)):          # o campo por preencher já aparece como o que falta
+                inteiro = (p.get("texto") or "") if l.quadro is None else p["quadros"][l.quadro[0]]["linhas"][l.quadro[1]][l.quadro[2]]
+                d = saem.setdefault(l.chave, {"chave": l.chave, "nome": nome(l.chave), "aqui": inteiro[l.inicio:l.fim], "agora": agora[l.chave], "partes": [], "trechos": []})
+                if p.get("ordem") not in d["partes"]:
+                    d["partes"].append(p.get("ordem"))
+                d["trechos"].append({"parte": p.get("ordem"), "frase": " ".join(l.frase.split())[:400]})
+    return saem
+
+
 def diferencas(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """O que este documento ainda diz do jeito antigo: [{chave, nome, aqui, agora, partes}], uma vez por dado, com o número de cada parte."""
+    """O que este documento ainda diz do jeito antigo, com certeza: [{chave, nome, aqui, agora, partes, trechos}], uma vez por dado, com o número de cada parte."""
     if not ficha or not mudancas:
         return []
-    agora, saem = valores(ficha), {}
-    eram = velhos(mudancas, ficha)
-
-    # a célula de um quadro conta como um pedaço de texto, com o começo da linha no lugar do título
-    marcas = _marcas(" ".join(v for vs in eram.values() for v in vs))
-    partes = [*partes, *({"ordem": p.get("ordem"), "titulo": assunto, "texto": texto, "celula": True} for p in partes for *_, assunto, texto in _celulas(p) if not marcas.isdisjoint(_marcas(texto)))]
+    agora, eram, saem = valores(ficha), velhos(mudancas, ficha), _apontar(partes, ficha, mudancas, True)
 
     def por(k: str, aqui: str, p: Mapping[str, Any]) -> None:
-        d = saem.setdefault(k, {"chave": k, "nome": nome(k), "aqui": aqui, "agora": agora[k], "partes": []})
+        d = saem.setdefault(k, {"chave": k, "nome": nome(k), "aqui": aqui, "agora": agora[k], "partes": [], "trechos": []})
         if p.get("ordem") not in d["partes"]:
             d["partes"].append(p.get("ordem"))
-    for i, _, k, d, _ in _velhos_no_texto(partes, ficha, mudancas):
-        por(k, d.bruto, partes[i])
     for p in partes:
         texto = p.get("texto") or ""
-        for f, _, k in _requisitos_velhos(texto, ficha, mudancas, str(p.get("titulo") or "") if p.get("celula") else ""):
-            por(k, eram[k][-1], p)
-        if p.get("celula"):
-            continue
         if "amostra" in eram and (pede := _pede_amostra(texto)) is not None and pede != (agora["amostra"] == "exigida"):
             por("amostra", "exigida" if pede else "não é exigida", p)
         if "participacao" in eram and (q := ficha_do_termo.participacao(leitura_do_termo.paragrafos([p]))) and (dito := valores({"regras": {"participacao": {"valor": q[0], "parte": str(q[1])}}})["participacao"]) != agora["participacao"]:
             por("participacao", dito, p)
-        for k in ("provisorio", "definitivo"):
-            for f in frases(texto) if k in eram else ():
-                if re.search(_DO_TEMPO[k], _chao(f)) and _quem(f) and any(simples(_quem("pelo " + v.split(", ")[-1])) == simples(_quem(f)) for v in eram[k]) and simples(_quem(f)) not in simples(agora[k]):
-                    por(k, _quem(f), p)
-        for k in ("local", "dotacao", "plano"):
-            if k in eram and (v := next((v for v in eram[k] if simples(v) in simples(texto)), None)) and simples(agora[k]) not in simples(texto):
-                por(k, v, p)
     return list(saem.values())
+
+
+def duvidas(partes: Sequence[Mapping[str, Any]], ficha: Mapping[str, Any] | None, mudancas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """O valor antigo que aparece entre aspas ou perto de outro assunto, no mesmo formato. Pode estar certo como está: a página mostra a frase, e nada para por causa dele."""
+    return list(_apontar(partes, ficha, mudancas, False).values()) if ficha and mudancas else []
 
 
 def na_compra(compra: Mapping[str, Any], ficha: Mapping[str, Any] | None) -> dict[str, Any]:

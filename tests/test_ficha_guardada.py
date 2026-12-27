@@ -72,7 +72,8 @@ def test_quem_escreve_depois_recebe_o_valor_de_agora_e_o_documento_pronto_diz_o_
     mudancas = fg.comparar(FICHA, nova)
     aprovado = [{"ordem": 4, "chave": "execucao", "titulo": "EXECUÇÃO", "texto": "A entrega ocorre em até 30 dias corridos. O pagamento sai em até 30 dias corridos, contados da nota."}]
     assert fg.levar(aprovado, nova, mudancas)[0]["texto"] == "A entrega ocorre em até 30 dias corridos. O pagamento sai em até 20 dias corridos, contados da nota."
-    assert fg.diferencas(aprovado, nova, mudancas) == [{"chave": "pagamento", "nome": "Prazo do pagamento", "aqui": "30 dias corridos", "agora": "20 dias corridos", "partes": [4]}]
+    assert fg.diferencas(aprovado, nova, mudancas) == [{"chave": "pagamento", "nome": "Prazo do pagamento", "aqui": "30 dias corridos", "agora": "20 dias corridos", "partes": [4],
+                                                               "trechos": [{"parte": 4, "frase": "O pagamento sai em até 30 dias corridos, contados da nota."}]}]
     assert fg.diferencas(fg.levar(aprovado, nova, mudancas), nova, mudancas) == [] and "30 dias corridos, contados da nota" in aprovado[0]["texto"]
 
 
