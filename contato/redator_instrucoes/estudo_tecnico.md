@@ -15,7 +15,7 @@ Compare de três a quatro alternativas reais (inclusive não contratar, comprar,
 ## solucao
 A solução inteira, do recebimento ao descarte: instalação, treinamento, manutenção, assistência técnica e reposição, no que couber.
 ## quantidades
-A memória de cálculo pelos fatos: de onde sai cada quantidade e como ela se liga ao uso. Quando o pedido não diz como a quantidade foi calculada, abra um campo só para a base do cálculo. A tabela dos itens entra sozinha depois do seu texto.
+A memória de cálculo pelos fatos: de onde sai cada quantidade e como ela se liga ao uso. Quando o pedido não diz como a quantidade foi calculada, diga a conta que a sustenta (os fatores que se multiplicam) e abra um campo só, para a base do cálculo, sem afirmar que ela foi feita. Diga que documentos dão suporte à conta e entram no processo, e como a quantidade considera as contratações ligadas a esta, para não comprar duas vezes. A tabela dos itens entra sozinha depois do seu texto.
 ## valor_estimado
 A conta preliminar com os preços dos fatos. Sem preço nos fatos, diga que o valor sai da pesquisa de preços do art. 23 da Lei 14.133/2021 e abra um campo para o valor.
 ## orcamento
@@ -30,6 +30,8 @@ Diga a linha do plano de contratações anual que está nos fatos. Sem ela, diga
 Os resultados esperados em economia e em melhor uso de pessoal, material e dinheiro, ligados a esta compra e possíveis de verificar.
 ## providencias
 O que a prefeitura faz antes de assinar: designar gestor e fiscal, capacitar quem fiscaliza, preparar o local, ajustar estoque ou sistema.
+## mapa_de_riscos
+Só uma tabela, com o título Mapa de riscos e as colunas Risco | Causa | Efeito | Chance | Impacto | Medida | Quem responde. De quatro a seis riscos próprios deste objeto, do planejamento à execução, escritos como possibilidade. Chance é baixa, média ou alta. Impacto é baixo, médio ou alto. Quem responde é contratante ou contratada. Cada célula tem até 15 palavras.
 ## impactos_ambientais
 Os impactos possíveis deste objeto e a medida para cada um: embalagem, consumo, resíduo, descarte e logística reversa, no que couber.
 ## viabilidade
