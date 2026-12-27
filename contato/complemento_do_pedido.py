@@ -16,6 +16,7 @@ import re
 from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 from contato import acesso_do_piloto, db, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
@@ -23,6 +24,7 @@ from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
 QUANTAS_OPCOES = 3
+QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
 DE_MATERIAL = ("30", "32", "52")        # os elementos da natureza da despesa que compram coisa: consumo, distribuição gratuita e equipamento. Os outros pagam serviço ou obra
@@ -283,9 +285,13 @@ def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[
 
 
 def compras_que_citam(con: db.Conexao) -> list[dict[str, Any]]:
-    return [dict(l) for l in con.execute(
+    """As compras antigas que dizem a linha do plano, para o modelo ver como a prefeitura escolheu antes: as que a leitura dos documentos achou e as 31 conferidas em 27/12/2026."""
+    lidas = [dict(l) for l in con.execute(
         "SELECT DISTINCT c.objeto, COALESCE(p.classe_nome, p.descricao) AS classe FROM referencia_ao_plano_na_compra r JOIN compra_publicada_do_orgao c ON c.chave_origem = r.chave_compra "
         "JOIN item_do_plano_anual p ON p.id_pca = r.id_pca AND p.numero_item = ANY(r.itens) WHERE r.vigente").fetchall()]
+    conferidas = [{"objeto": x["objeto"], "classe": x["classe"]} for x in json.loads(QUE_CITAM_O_PLANO.read_text(encoding="utf-8"))["compras"]]
+    ditas = {(" ".join((l["objeto"] or "").split())[:300], l["classe"]) for l in lidas}
+    return lidas + [x for x in conferidas if (x["objeto"], x["classe"]) not in ditas]
 
 
 def _o_pedido(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:

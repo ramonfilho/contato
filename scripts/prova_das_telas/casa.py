@@ -22,6 +22,7 @@ from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests import migracoes_reservadas
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -108,6 +109,7 @@ def _semear(con: db.Conexao) -> dict[str, int]:
 
 class Casa:
     def __init__(self) -> None:
+        migracoes_reservadas.completar_nos_testes()      # o ramo que espera o número de outro ramo também sobe a casa, como nos testes
         self.servidor = os.environ["CONTATO_TESTE_BANCO_URL"]
         self.banco = f"prova_das_telas_{os.getpid()}"
         self.vez, self.gravou, self.pedidos = threading.RLock(), False, []

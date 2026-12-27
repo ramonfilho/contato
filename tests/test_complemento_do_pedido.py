@@ -155,3 +155,10 @@ def test_a_dotacao_de_material_nao_vem_na_frente_do_servico():
     antigas = c.com_peso("café", [_antiga(dotacoes=passado_das_compras.dotacoes("Dotação " + do_material) * 3), _antiga(dotacoes=passado_das_compras.dotacoes("Dotação " + do_servico))], date(2026, 12, 27))
     naturezas = [[d["codigo"][-6:] for d in c.sugerir_dotacao("café", antigas, [], 3, tipo)[0]] for tipo in ("material", "servico")]
     assert naturezas == [["339030", "339039"], ["339039", "339030"]]
+
+
+def test_o_modelo_ve_como_a_prefeitura_escolheu_a_linha_antes():
+    """A medida de 27/12/2026 foi feita com estas compras de exemplo. Sem elas no pacote, o sistema acertaria menos do que o medido."""
+    import json
+    compras = json.loads(c.QUE_CITAM_O_PLANO.read_text(encoding="utf-8"))["compras"]
+    assert len({x["compra"] for x in compras}) == 31 and all(x["objeto"] and x["classe"] for x in compras)
