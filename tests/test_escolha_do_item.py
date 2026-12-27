@@ -46,7 +46,7 @@ def test_quem_pensa_demais_ou_falha_da_lugar_aos_que_responderam_sem_pensar_no_p
     comeco = time.perf_counter()
     saida = escolher(Modelo(direto=direto, pensando=pensando, demora=demora), prazo_s=0.3)
     assert (codigos(saida)[0], saida["por"]) == (primeiro, por) and time.perf_counter() - comeco < 0.6
-    assert saida["a_vista"][0]["codigo"] == primeiro and len(saida["a_vista"]) > 1      # o pensamento cortado é dúvida, mesmo quando os outros concordam
+    assert saida["a_vista"] == []      # o pensamento cortado não é dúvida para a pessoa resolver: o Mac pensa no texto até o fim
 
 
 def test_quando_os_nomes_e_a_conta_dizem_o_mesmo_item_ele_ganha_do_modelo_barato():
@@ -90,12 +90,26 @@ def test_a_escolha_mais_cara_possivel_custa_menos_de_um_centavo():
 def test_as_tres_a_vista_mudam_a_compra_e_tres_tamanhos_do_mesmo_nao_aparecem():
     itens = [{"tipo": "material", "codigo": n, "descricao": d} for n, d in enumerate([
         "POSTE, MATERIAL: CONCRETO, ALTURA: 9 M", "POSTE, MATERIAL: CONCRETO, ALTURA: 11 M", "POSTE, MATERIAL: AÇO, ALTURA: 9 M", "POSTE, MATERIAL: AÇO, ALTURA: 7 M", "POSTE, MATERIAL: MADEIRA"])]
-    assert [i["codigo"] for i in escolha.diferentes(itens)] == [0, 2, 4] and escolha.diferentes(itens[:2]) == []
+    assert [i["codigo"] for i in escolha.diferentes(itens, "poste de 9 metros")] == [0, 2, 4] and escolha.diferentes(itens[:2]) == []
+    assert escolha.diferentes(itens, "poste de concreto de 9 metros") == []      # o pedido já diz qual
 
 
-def test_na_duvida_o_mais_provavel_vem_primeiro_entre_os_que_ficam_a_vista():
-    saida = escolher(Modelo(direto="33", pensando="22, 11"))
-    assert [i["codigo"] for i in saida["a_vista"]] == [22, 33, 55] and saida["itens"][0]["codigo"] == 22
+@pytest.mark.parametrize("um,outro,tipos,sao_diferentes", [
+    ("LEGUME EM CONSERVA, TIPO: AZEITONA VERDE", "LEGUME EM CONSERVA, TIPO: AZEITONA PRETA", "mm", True),
+    ("MARRETA, MATERIAL: AÇO FORJADO E TEMPERADO", "MARRETA, MATERIAL: AÇO FORJADO SAE 1045", "mm", False),
+    ("LUMINÁRIA, TIPO: PÚBLICA", "LUMINÁRIA ILUMINAÇÃO PÚBLICA, LÂMPADA: LED", "mm", False),
+    ("LICENCIAMENTO DE DIREITOS PERMANENTES DE USO PARA SERVIDOR", "LICENCIAMENTO DE DIREITOS PERMANENTES DE USO PARA ESTAÇÃO", "ss", False),
+    ("INSTALACAO / MANUTENCAO - CERCA / ALAMBRADO", "OBRAS CIVIS PUBLICAS ( CONSTRUCAO )", "ss", True),
+    ("PELICULA FILTRO SOLAR", "INSTALACAO DE PELICULA FILTRO SOLAR", "ms", True)])
+def test_so_e_opcao_o_que_muda_o_que_chega_na_prefeitura(um, outro, tipos, sao_diferentes):
+    itens = [{"tipo": {"m": "material", "s": "servico"}[t], "codigo": n, "descricao": d} for n, (t, d) in enumerate(zip(tipos, (um, outro), strict=True))]
+    assert escolha.diferentes(itens, "um pedido qualquer") == (itens if sao_diferentes else [])
+
+
+def test_na_duvida_so_ficam_a_vista_as_coisas_diferentes_que_o_modelo_separou():
+    saida = escolher(Modelo(direto="33", pensando="22, 33, 11"))
+    assert [i["codigo"] for i in saida["a_vista"]] == [22, 33] and saida["itens"][0]["codigo"] == 22      # 11 é a mesma fita com outra largura, e 55 veio só da busca
+    assert not escolher(Modelo(direto="33", pensando="22, 11"))["a_vista"]
 
 
 def _no_mac(primeira, segunda, terceira=""):
@@ -110,6 +124,29 @@ def test_sem_prazo_duas_leituras_iguais_nao_tem_duvida_e_a_segunda_le_os_itens_d
     assert (codigos(saida)[:3], saida["a_vista"], saida["duvida"]) == ([22, 55, 11], [], False)
     assert [(c.get("output_config") or {}).get("effort") for c in corpos] == [None, "low", "medium"] and {c["max_tokens"] for c in corpos[1:]} == {escolha.MAX_TOKENS_SEM_PRAZO}
     assert "55." not in corpos[1]["messages"][0]["content"] and "55." in corpos[2]["messages"][0]["content"]
+
+
+def test_sem_prazo_vale_a_segunda_leitura_quando_ela_escolhe_o_item_que_so_ela_leu():
+    """A terceira lê a mesma lista da primeira. Ela votava sempre contra o item que só os nomes trouxeram, como o livro de ponto e a consultoria contábil dos 100 pedidos."""
+    corpos, perguntar = _no_mac("33", "55", "33")
+    saida = escolha.pensar_ate_o_fim("durex", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, perguntar)
+    assert (codigos(saida)[:2], saida["duvida"], len(corpos)) == ([55, 33], True, 3) and [i["codigo"] for i in saida["a_vista"]] == [55, 33]
+
+
+def test_sem_prazo_as_leituras_que_discordam_so_no_tamanho_nao_perguntam_nada():
+    saida = escolha.pensar_ate_o_fim("durex", lambda nomes: ITENS, _no_mac("11", "22", "22")[1])
+    assert (codigos(saida)[:2], saida["duvida"], saida["a_vista"]) == ([22, 11], True, [])
+
+
+def test_a_conferencia_de_comprador_nasce_desligada_e_ligada_poe_na_frente_a_primeira_que_serve():
+    def pensar(conferida, **mais):
+        corpos, perguntar = _no_mac("22, 11", "22, 55", conferida)
+        return corpos, codigos(escolha.pensar_ate_o_fim("durex 111.444.777" + "-35", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, perguntar, **mais))
+    corpos, desligada = pensar("22: ajuste\n55: sim")
+    assert desligada[0] == 22 and len(corpos) == 3
+    corpos, ligada = pensar("22: fixa a largura / ajuste\n55: nada, sim / sim\n11: nada / sim", conferir=True)
+    assert ligada[:3] == [55, 22, 11] and corpos[-1]["model"] == escolha.MODELO_QUE_CONFERE != escolha.MODELO_QUE_ESCOLHE and "444.777" not in str(corpos[-1])
+    assert pensar("22: fixa a largura, sim / ajuste\n55: é outra coisa / não", conferir=True)[1] == desligada      # nenhuma serve sem mexer: fica a ordem de quem escolheu
 
 
 def test_sem_prazo_as_leituras_que_discordam_mostram_as_tres_e_a_terceira_desempata():

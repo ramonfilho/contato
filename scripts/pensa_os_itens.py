@@ -61,7 +61,8 @@ def prontos(saida: Path) -> dict[str, dict[str, Any]]:
     return {chave: l for l in linhas for chave in l if chave != "ms" and chave != "duvida"}
 
 
-def pensar(textos: dict[str, str], banco: str, saida: Path, ate: float, ao_mesmo_tempo: int = AO_MESMO_TEMPO, perguntar: Any = None, claude: str = "claude") -> dict[str, int]:
+def pensar(textos: dict[str, str], banco: str, saida: Path, ate: float, ao_mesmo_tempo: int = AO_MESMO_TEMPO, perguntar: Any = None, claude: str = "claude",
+           conferir: bool = False) -> dict[str, int]:
     local, trava, feitos = threading.local(), threading.Lock(), prontos(saida)
     falta, conta = [(c, t) for c, t in textos.items() if c not in feitos], {"pensados": 0, "sem item": 0, "sem resposta": 0}
     pergunta = perguntar or (lambda corpo: juiz_da_base_de_leitura._texto_da_resposta(roda.perguntar_ao_claude(claude, corpo, ate)["corpo"]))
@@ -74,7 +75,7 @@ def pensar(textos: dict[str, str], banco: str, saida: Path, ate: float, ao_mesmo
         _, texto = par
         inicio = time.perf_counter()
         try:
-            escolha = escolha_do_item.pensar_ate_o_fim(texto, lambda nomes: compras_por_item.finalistas(local.con, texto, nomes), pergunta)
+            escolha = escolha_do_item.pensar_ate_o_fim(texto, lambda nomes: compras_por_item.finalistas(local.con, texto, nomes), pergunta, conferir)
         except (roda.SemTempo, roda.SemResposta, juiz_da_base_de_leitura.ErroDoJuiz):      # volta para a fila na próxima rodada
             conta["sem resposta"] += 1
             return
@@ -104,6 +105,7 @@ def main() -> int:
     a.add_argument("--saida", type=Path)
     a.add_argument("--minutos", type=float, default=9)
     a.add_argument("--ao-mesmo-tempo", type=int, default=AO_MESMO_TEMPO)
+    a.add_argument("--conferir", action="store_true", help="liga a conferência de comprador, que espera o Ramon dizer o que conta como certo")
     a.add_argument("--sorteio", type=int, default=0, help="só tantos textos, sorteados sempre do mesmo jeito")
     o = a.parse_args()
     if o.passo in ("textos", "pendentes"):
@@ -119,7 +121,7 @@ def main() -> int:
     textos = um_de_cada(o.arquivo.read_text(encoding="utf-8").splitlines())
     if o.sorteio:
         textos = dict(random.Random(27122026).sample(sorted(textos.items()), min(o.sorteio, len(textos))))
-    print(pensar(textos, o.banco, o.saida, time.time() + 60 * o.minutos, o.ao_mesmo_tempo, claude=o.claude or "claude"))
+    print(pensar(textos, o.banco, o.saida, time.time() + 60 * o.minutos, o.ao_mesmo_tempo, claude=o.claude or "claude", conferir=o.conferir))
     ms = sorted(l["ms"] for c, l in prontos(o.saida).items() if c in textos)
     if ms:
         print(f"{len(ms)} de {len(textos)} prontos, {sum(prontos(o.saida)[c]['duvida'] for c in textos if c in prontos(o.saida))} com dúvida, "
