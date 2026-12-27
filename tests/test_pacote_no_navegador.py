@@ -487,7 +487,7 @@ def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navega
             assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota
 
 
-@pytest.mark.parametrize("largura", [390, 1280])
+@pytest.mark.parametrize("largura", [390, 1280, 1440, 1920])      # de 1440 em diante, o nome alargava a coluna da tabela, e o botão fugia também para o lado
 def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(casa, navegador, largura):  # noqa: F811
     """27/12/2026: a saída do campo punha o nome inteiro da secretaria embaixo dele, o botão descia 25 pontos no meio do clique, e no motor do Safari o clique em Salvar o que aprova não chegava."""
     p = Pessoa(casa, navegador, viewport={"width": largura, "height": 900}, reduced_motion="reduce")
