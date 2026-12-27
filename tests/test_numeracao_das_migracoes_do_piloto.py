@@ -10,8 +10,8 @@ from tests import migracoes_reservadas
 
 def test_a_sequencia_vai_de_1_a_59_sem_salto_nem_repeticao():
     numeros = [int(arquivo.name[:4]) for arquivo in compras_banco.PASTA.glob("*.sql")] + migracoes_reservadas.faltam()  # a reservada entra com a PR dela
-    assert sorted(numeros) == list(range(1, 59))
-    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 59))
+    assert sorted(numeros) == list(range(1, 60))
+    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 60))
 
 
 def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():
