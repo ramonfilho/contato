@@ -133,7 +133,8 @@ jobs:
   as-duas-versoes:
     name: pytest (Python 3.11, cobertura mínima 60%)
     needs: test
-    if: always()
+    # não é always(): na rodada cancelada ele ficava esperando máquina e segurava a rodada do commit novo, do mesmo ramo
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: a suíte passou no Python 3.11 e no 3.13
