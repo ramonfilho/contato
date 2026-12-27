@@ -21,7 +21,7 @@ TROCADA = "A sua senha foi trocada. Se ela estava aberta em outro computador, l�
 FALTA_A_ATUAL = "Digite a sua senha atual."
 ATUAL_ERRADA = "A senha atual não confere. A sua senha continua a mesma."
 IGUAL_A_ATUAL = "A senha nova é igual à atual. Escolha outra."
-MUITOS_ERROS = "A senha atual foi digitada errada cinco vezes. Espere 15 minutos para tentar de novo. A sua senha continua a mesma."
+MUITOS_ERROS = "A senha atual foi digitada errada cinco vezes, e a troca só volta a funcionar daqui a 15 minutos. A sua senha continua a mesma."
 
 
 def pagina(*, base: str, cascata: dict[str, Any], erro: str = "", campo_errado: str = "", trocada: bool = False) -> str:

@@ -206,7 +206,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .resultados{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:12px}
 .resultado{background:#fff;border:1px solid var(--bring-soft);border-radius:14px;padding:14px 18px;display:grid;gap:6px;justify-items:start}
 .resultado .titulo,.item .titulo{font-weight:600}
-.muda-usuario[open]{min-width:min(280px,70vw)}.muda-usuario form{display:grid;gap:10px;margin:12px 0 0;justify-items:start}.muda-usuario .acoes{display:flex;flex-wrap:wrap;gap:8px}.muda-usuario .br-input{margin:0;width:100%}
+.muda-usuario[open]{min-width:min(320px,70vw)}.muda-usuario form{display:grid;gap:10px;margin:12px 0 0;justify-items:start}.muda-usuario .acoes{display:flex;flex-wrap:wrap;gap:8px}.muda-usuario .br-input{margin:0;width:100%}
 .escolha-do-tipo{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0 24px}.escolha-do-tipo .campo-select{min-width:min(320px,100%);margin:0}
 .resultado p{color:var(--bring-muted);font-size:.875rem}
 
@@ -372,6 +372,8 @@ td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-esco
 .filtros .tabela-plano td>.ui-escolha{margin-top:0}
 form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr))}
 .muda-usuario>summary{white-space:nowrap}
+/* com um Mudar aberto a lista cresce em vez de rolar por dentro: o botão Trocar a senha ficava escondido no fim dela */
+.tabela-plano .responsive:has(.muda-usuario[open]){max-height:none}
 .sub+section>.h-mini{margin-top:20px}
 /* o nome de uma secretaria tem até 85 letras: no cadastro ela ocupa a linha inteira, e no celular o nome que não cabe sai embaixo do campo */
 .filtros>.br-input:has(#u-secretaria){grid-column:1/-1}

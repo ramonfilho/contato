@@ -70,7 +70,7 @@ def test_a_senha_atual_errada_nao_troca_nada_e_na_quinta_a_conta_espera(equipe):
         r = _minha(equipe, "comum", atual="nao-e-esta-senha")
         assert r["statusCode"] == 400 and "A senha atual não confere." in r["body"] and "nao-e-esta-senha" not in r["body"] and NOVA not in r["body"], n
     r = _minha(equipe, "comum")
-    assert r["statusCode"] == 429 and "Espere 15 minutos" in r["body"] and _entra(equipe, "comum", CHAVE) is False
+    assert r["statusCode"] == 429 and "daqui a 15 minutos" in r["body"] and _entra(equipe, "comum", CHAVE) is False
     detalhes = [l["detalhe"] for l in equipe.execute("SELECT detalhe FROM registro_de_acesso WHERE pagina = 'minha-senha' ORDER BY id").fetchall()]
     assert detalhes == ["senha-atual-errada"] * 5 + ["senha-errada-cinco-vezes"]
     # passada a espera, a senha de sempre continua valendo para trocar
