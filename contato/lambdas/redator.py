@@ -35,7 +35,7 @@ import httpx2
 from carga_mapa import rodada
 from contato import chamadas_de_ia, db, edital, gasto_da_chave, modelo, nuvem, redator
 from contato import registro as registro_runs
-from contato.porta_do_cpf import para_o_log
+from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
 FUNCAO_DE_FORA, LIGADO = "CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA", "CONTATO_REDATOR_LIGADO"
@@ -138,6 +138,7 @@ class EscritorDaChavePaga:
             raise SemTempo(f"restam {int(sobra)} segundos")
         # o limite só é conferido quando chega um pedaço, e o silêncio pode vir logo antes dele: os dois juntos ainda deixam o tempo de fechar
         limite, comecou, inicio = min(TEMPO_DA_CHAMADA_S, sobra - SILENCIO_S - PARA_FECHAR_S), time.monotonic(), db.agora_iso()
+        sistema, entrada = texto_sem_cpf(sistema), texto_sem_cpf(entrada)          # o que vem do banco já chega limpo. Aqui a regra vale para tudo o que sai para o modelo
         fluxo, (nome, esforco) = None, redator.modelo_da(tarefa)
         pensa = {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
         try:

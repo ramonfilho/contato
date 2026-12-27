@@ -19,3 +19,4 @@
   das Dores, na sexta antes da Sexta-feira da Paixão (19/03/2027), que faltava, e a Quinta-feira Santa. Saiu o dia 08/12, revogado em 2018. O decreto de 2027 ainda não foi publicado: até lá, a
   emenda de feriado e o Dia do Servidor não contam para a data da disputa e contam para o limite da impugnação, e nenhum prazo fica curto.
 - `tests/test_percurso_dos_quatro_documentos.py` leva uma compra só do pedido aos quatro documentos, pelas páginas, com a função morrendo no meio, o crédito acabando e dois cliques juntos.
+- Nenhuma chamada do redator leva CPF ao modelo: a regra de `contato/porta_do_cpf.py` passa em todo texto que sai da função (`EscritorDaChavePaga`).

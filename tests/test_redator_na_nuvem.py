@@ -251,10 +251,11 @@ def test_a_tela_custo_de_ia_mostra_o_custo_de_cada_documento(caso, banco, quem):
     assert "1 falhou." in corpo and "com custo zero" not in corpo
 
 
-def test_a_vez_de_quem_morreu_vence_e_a_de_quem_esta_vivo_nao(caso):
+def test_a_vez_de_quem_morreu_vence_e_a_de_quem_esta_vivo_nao(caso, banco):  # noqa: F811
     dele = {k: caso.evento[k] for k in ("usuario_id", "documento_id")}
-    assert certo("documento.pegar_a_vez", **dele, quem="morta", segundos=1)["minha"] is True
-    assert certo("documento.pegar_a_vez", **dele, quem="outra", segundos=1)["minha"] is False
+    assert certo("documento.pegar_a_vez", **dele, quem="morta", segundos=60)["minha"] is True
+    assert certo("documento.pegar_a_vez", **dele, quem="outra", segundos=60)["minha"] is False
+    banco.execute("UPDATE documento_do_processo SET vez_ate = '2026-01-01T00:00:00-03:00'")          # os 60 segundos passaram sem ninguém renovar
     assert caso.rodar()["situacao"] == "pronto"
     assert compras_banco.handler({"op": "documento.gravar_parte", **dele, "ordem": 1, "estado": "escrevendo", "vez": "morta"})["resultado"] == {"gravada": False, "parar": True}
 
