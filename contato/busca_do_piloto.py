@@ -327,8 +327,8 @@ def _escolhidas(con: db.Conexao, termo: str, em_andamento: list[dict], consultas
         valem = [l for l in linhas if como_digitado.search(_dobrar(l["texto"] or ""))]
     saida: dict[str, dict[str, int]] = {tipo: {} for tipo in ("andamento", *consultas)}
     com_quantas = list(zip(valem, palavra_inteira.quantas_inteiras(procuradas, (l["texto"] for l in valem))))
-    if any(n == len(procuradas) for _, n in com_quantas):       # a compra em andamento abre a página, e por isso só entra com todas as palavras quando alguma linha tem todas
-        com_quantas = [(l, n) for l, n in com_quantas if l["tipo"] != "andamento" or n == len(procuradas)]
+    if nos_documentos or any(n == len(procuradas) for _, n in com_quantas):      # com uma linha ou um documento que tem todas as palavras, a que só tem parte sai, seja qual for o tipo
+        com_quantas = [(l, n) for l, n in com_quantas if n == len(procuradas)]
     for l, n in com_quantas:
         saida[l["tipo"]][l["chave"]] = 2 if not n else 0 if como_digitado.search(_dobrar(l["texto"])) else 1
     return saida

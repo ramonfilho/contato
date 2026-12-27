@@ -80,6 +80,7 @@ from typing import Any
 
 from contato import etapas_da_compra, formas_do_documento, nuvem
 from contato import tela_visual as visual
+from contato.base_de_leitura import PARTE, SENTIDO
 from contato.tela_visual import _e, icone
 from contato.cpf_no_texto import sem_cpf
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, ponta_do_corte, texto_sem_cpf
@@ -125,9 +126,10 @@ NOME_DA_FORMA = {"leilao_eletronico": "Leilão eletrônico", "dialogo_competitiv
 # ---------- a lista das 3 ----------
 
 def as_tres(candidatas: list[dict[str, Any]], escolha: str | None) -> list[dict[str, Any]]:
-    """A escolhida pelo modelo primeiro. As que completam são as primeiras da busca, e entre elas as da mesma secretaria vão na frente."""
+    """A escolhida pelo modelo primeiro. As que completam são as primeiras da busca, e entre elas as da mesma secretaria vão na frente. A que não tem a palavra do pedido, ou só
+    tem parte, não completa (27/12/2026): a lista fica com menos de 3, e as de outros órgãos vêm depois."""
     primeira = [c for c in candidatas if escolha is not None and c["chave_compra"] == escolha]
-    outras = [c for c in candidatas if c not in primeira][:QUANTAS - len(primeira)]
+    outras = [c for c in candidatas if c not in primeira and c.get("bate_por") not in (PARTE, SENTIDO)][:QUANTAS - len(primeira)]
     return primeira + sorted(outras, key=lambda c: not c["mesma_secretaria"])
 
 
@@ -190,7 +192,10 @@ def listar(chamar_banco: Callable[..., dict], usuario_id: int, *, tipo: str, obj
     # o cartão pode ser o de outra publicação da mesma compra, a que tem o documento da vez
     do_cartao = {chave: c["chave_compra"] for c in candidatas for chave in c["linhas_da_mesma_compra"]}
     escolha, parecida = (do_cartao.get(decisao.get(campo)) for campo in ("escolha", "parecida"))
-    return {"compras": as_tres(candidatas, escolha or parecida), "sugerida": escolha, "modelo_disse": disse,
+    if parecida and next(c for c in candidatas if c["chave_compra"] == parecida).get("bate_por") == SENTIDO:
+        parecida, disse = None, "nenhuma"         # sem a palavra do pedido, a compra só aparece quando é a mesma coisa
+    tres = as_tres(candidatas, escolha or parecida)
+    return {"compras": tres, "sugerida": escolha, "modelo_disse": disse if tres else "nenhuma",
             "medida": {"candidatas": len(candidatas), **({"resposta_guardada": True} if decisao is not None and decisao is guardada else {}), **({"votos": decisao["votos"]} if "votos" in decisao else {}),
                        "ms_do_vetor": medida.get("ms_do_vetor", ms(inicio, t_vetor)), "ms_do_preparo": ms(inicio, t_preparo),
                        "ms_do_banco": ms(t_vetor, t_banco), "ms_dos_cartoes": ms(t_banco, t_cartoes), "ms_do_modelo": ms(t_banco, fim),

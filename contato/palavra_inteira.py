@@ -132,12 +132,21 @@ def parecida(digitada: str, outra: str) -> bool:
     return b.startswith(a) or any(_letras_trocadas(x, y, teto) <= teto for x in singulares(a) for y in singulares(b))
 
 
-def _as_parecidas(digitada: str, vocabulario: Iterable[str]) -> dict[str, int]:
-    """As palavras a uma ou duas letras da digitada. A que só começa com ela vale quando nenhuma está tão perto: "post" é "poste", e não "postais"."""
-    todas = [v for v in vocabulario if parecida(digitada, v)]
+def _as_parecidas(digitada: str, textos: list[list[str]]) -> dict[str, int]:
+    """As palavras a uma ou duas letras da digitada. A que só começa com ela vale quando nenhuma está tão perto: "post" é "poste", e não "postais". Entre as que estão perto vale a que
+    mais linhas têm, no singular ou no plural: "post" é "poste", que está em 13 compras de Contagem, e não "posto", que está em 6."""
+    linhas_com: dict[str, set[int]] = {}
+    for i, t in enumerate(textos):
+        for v in t:
+            if parecida(digitada, v):
+                linhas_com.setdefault(v, set()).add(i)
     a = sem_acento(digitada)
-    perto = [v for v in todas if any(_letras_trocadas(a, y, 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1) <= (2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1) for y in singulares(sem_acento(v)))]
-    return dict.fromkeys(perto or todas, 1)
+    teto = 2 if len(a) >= DUAS_LETRAS_A_PARTIR_DE else 1
+    perto = [v for v in linhas_com if any(_letras_trocadas(a, y, teto) <= teto for y in singulares(sem_acento(v)))]
+    if not perto:
+        return dict.fromkeys(linhas_com, 1)
+    familias = [[v for v in perto if mesma(um, v)] for um in perto]
+    return dict.fromkeys(min(familias, key=lambda f: (-len(set().union(*(linhas_com[v] for v in f))), min(f))), 1)
 
 
 def _juntas(digitadas: list[str], do_texto: list[str]) -> bool:
@@ -181,10 +190,11 @@ def quantas_inteiras(digitadas: list[str], textos: Iterable[str | None]) -> list
 
 
 def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], str | None] = str, *, achadas: Iterable[str] = (),
-             fica: Callable[[Linha], Any] | None = None) -> list[Linha]:
+             fica: Callable[[Linha], Any] | None = None, so_com_a_metade: bool = False) -> list[Linha]:
     """As linhas na ordem da regra, e sem as que não valem. Entre duas que empatam, vale a ordem em que vieram.
     `texto` diz onde procurar em cada linha. `achadas` são as palavras digitadas que outro lugar da mesma página já tem inteiras, e que por isso não aceitam parecida.
-    `fica` diz que a linha não sai mesmo sem palavra nenhuma, e vai para o fim: é para a que veio pelo sentido, e não pelas letras."""
+    `fica` diz que a linha não sai mesmo sem palavra nenhuma, e vai para o fim: é para a que veio pelo sentido, e não pelas letras.
+    `so_com_a_metade` tira a linha com menos de PARTE_QUE_BASTA do peso mesmo quando nenhuma chega lá: em "câmera de segurança", a que só diz segurança pública."""
     todas = list(linhas)
     procuradas = que_contam(digitado)
     if not procuradas:
@@ -193,14 +203,14 @@ def em_ordem(digitado: str, linhas: Iterable[Linha], texto: Callable[[Linha], st
     vocabulario = {p for t in textos for p in t}
     em_outro_lugar = {p for a in achadas for p in procuradas if mesma(p, a)}
     # para cada palavra digitada, as do texto que valem, e quanto: 2 a mesma, 1 a de outro acento. A parecida só entra quando nem as linhas nem o outro lugar têm a inteira
-    valem = [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, vocabulario)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, vocabulario))]
+    valem = [inteiras or ({} if p in em_outro_lugar else _as_parecidas(p, textos)) for p, inteiras in zip(procuradas, _as_mesmas(procuradas, vocabulario))]
     tem = _o_que_tem(textos, valem)
     quantas = [sum(1 for t in tem if t[i]) for i in range(len(procuradas))]
     pesos = [math.log(1 + (len(todas) + 1) / q) * (PESO_DA_PRIMEIRA if i == 0 else 1) if q else 0.0 for i, q in enumerate(quantas)]
     # a palavra que nenhuma linha tem pesa como a mais rara: sem isso, a linha só com a palavra comum pareceria resposta inteira
     total = sum(p or max([*pesos, 1.0]) for p in pesos)
     notas = [sum(p for p, m in zip(pesos, t) if m) for t in tem]
-    corte = total * PARTE_QUE_BASTA if any(n >= total * PARTE_QUE_BASTA for n in notas) else 0.0
+    corte = total * PARTE_QUE_BASTA if so_com_a_metade or any(n >= total * PARTE_QUE_BASTA for n in notas) else 0.0
     escolhidas: list[tuple[tuple[bool, bool, float, int, int], Linha]] = []
     for i, (linha, t, nota) in enumerate(zip(todas, tem, notas)):
         if nota > 0 and nota >= corte:
