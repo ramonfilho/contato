@@ -30,8 +30,9 @@ def resposta(pedido):
     """O que o modelo de mentira devolve: as decisões, o veredito de cada frase (e de cada exigência da lei) ou o texto das partes pedidas."""
     if pedido.startswith("Antes de escrever"):
         return DECISOES
-    if pedido.startswith("AS FRASES"):
-        return "\n".join([f"{n}. D" for n in re.findall(r"(?m)^(\d+)\. ", pedido)] + [f"E{n} sim 1" for n in re.findall(r"(?m)^E(\d+)", pedido)])
+    if pedido.startswith("AS FRASES") or "\nAS EXIGÊNCIAS" in pedido:
+        frases = re.findall(r"(?m)^(\d+)\. ", pedido)
+        return "\n".join([f"{n}. D" for n in frases] + [f"E{n} sim {frases[0]}" for n in re.findall(r"(?m)^E(\d+)", pedido) if frases])
     return "\n".join(PARTE.format(n) for n in re.findall(r"PARTE (\d+): ", pedido))
 
 
