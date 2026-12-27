@@ -175,11 +175,11 @@ def test_quatro_cliques_em_abrir_pedido_gravam_um_pedido_e_o_aviso_diz_o_numero_
     p.pg.wait_for_url("**/compra?processo=*")
     gravado = con.execute("SELECT id, referencia FROM processo").fetchall()
     assert len(gravado) == 1 and casa.quantos("POST", "/pedido", acao="abrir") == 1
-    expect(p.pg.locator(".ui-aviso")).to_contain_text("Pedido aberto.")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(f"Pedido {gravado[0]['referencia']} aberto.")
     assert p.pg.locator("#responder a").get_attribute("href") == f"{B}/compras-parecidas?processo={gravado[0]['id']}&de=compra" and "feito=" not in p.pg.url
     casa.demora = 0
     p.pg.reload()
-    expect(p.pg.locator("h1")).to_have_text("Processos de compra")
+    expect(p.pg.locator("h1")).to_contain_text("BOLA FUTSAL")
     assert p.pg.locator(".ui-aviso").count() == 0
     p.abrir("/pedido")
     assert p.pg.input_value("#t_1") == "" and p.erros == []                                      # o rascunho do pedido aberto não volta
@@ -284,7 +284,7 @@ def test_o_pedido_reenviado_depois_da_queda_nao_grava_dois(casa, navegador, con)
     expect(p.pg.locator("#i_1-campo")).to_be_visible()
     assert (p.pg.input_value("#t_1"), p.pg.input_value("#n_1")) == ("bola futsal", "7")
     p.pg.click("button[value=abrir]")
-    expect(p.pg.locator(".ui-aviso")).to_contain_text("aberto. Ver as compras parecidas")
+    expect(p.pg.locator(".ui-aviso")).to_contain_text(re.compile(r"^Pedido PED-2026-\w+ aberto\."))
     numeros = {c["pagina"] for m, r, c in casa.pedidos if c.get("acao") == "abrir"}
     assert len(con.execute("SELECT 1 FROM processo").fetchall()) == 1 and len(numeros) == 1
 

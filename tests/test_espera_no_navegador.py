@@ -536,7 +536,7 @@ def _gravada(pagina):
 
 
 CONFERINDO, CONFERINDO_MAIS = (f.format("termo de referência") for f in (parecidas.CONFERINDO, parecidas.CONFERINDO_MAIS))
-NADA_SERVE, SO_CONTAGEM = (f"{frase} Escrever sem modelo" for frase in (parecidas.NADA_SERVE_NENHUMA, parecidas.SO_CONTAGEM_SERVE))      # a frase e o botão dela
+NADA_SERVE, SO_CONTAGEM = parecidas.NADA_SERVE_NENHUMA, parecidas.SO_CONTAGEM_SERVE      # o botão Escrever sem modelo está na barra do pé da janela
 ACHOU = {qual: frase.format("termo de referência", n=2) + " Pôr na lista" for qual, frase in parecidas.ACHOU.items()}
 LONGO = "Contratação de empresa especializada para o fornecimento parcelado de gêneros alimentícios, com entrega ponto a ponto nas unidades da rede municipal de ensino, conforme o termo de referência e os anexos dele"
 
@@ -718,6 +718,12 @@ def test_quem_ja_escolheu_uma_de_fora_nao_ve_a_pagina_selecionar_outra(de_fora, 
     assert _botao(de_fora) == ("Continuar com a selecionada" if na_lista else "Escolha uma compra")
 
 
+def _sem_modelo(pagina):
+    """Os botões Escrever sem modelo que a pessoa vê: onde cada um está e se está em destaque."""
+    return pagina.pg.evaluate("""() => [...document.querySelectorAll('button')].filter(b => b.innerText.trim() === 'Escrever sem modelo' && b.checkVisibility({ visibilityProperty: true }))
+        .map(b => [b.closest('.rodape-da-escolha') ? 'rodape-da-escolha' : 'junto da frase', getComputedStyle(b).color === 'rgb(255, 255, 255)'])""")
+
+
 def _quem(pagina):
     return pagina.con.execute("SELECT id FROM usuario WHERE email = 'saude@teste.invalid'").fetchone()["id"]
 
@@ -812,7 +818,7 @@ def test_o_mouse_parado_num_cartao_clica_nele_depois_que_a_resposta_chega(de_for
     antes = _lugares(de_fora)
     for n, chave in enumerate((A, B, C)):
         rotulo = de_fora.pg.locator("#de-fora li.compra:visible label").nth(n)
-        rotulo.scroll_into_view_if_needed()
+        rotulo.evaluate("e => e.scrollIntoView({ block: 'center' })")                            # a barra do pé da janela não fica por cima dele
         caixa = rotulo.bounding_box()
         x, y = caixa["x"] + 40, caixa["y"] + caixa["height"] / 2
         de_fora.pg.mouse.move(x, y)
@@ -1137,6 +1143,21 @@ def test_a_frase_de_que_nada_serve_olha_tambem_as_de_contagem(pagina, processo, 
         _soltar(pagina, 1)
         assert _caixas(pagina) == antes
     assert _sinal(pagina) == frase
-    pagina.pg.click("#de-fora button:text-is('Escrever sem modelo'):visible")
+    assert _sem_modelo(pagina) == [["rodape-da-escolha", frase == NADA_SERVE]]
+    pagina.pg.click("button:text-is('Escrever sem modelo'):visible")
     pagina.pg.wait_for_selector("text=vai para")
+    assert con.execute("SELECT origem FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["origem"] == "sem_modelo"
+
+
+def test_na_pagina_da_escolha_feita_que_nao_tem_a_barra_o_escrever_sem_modelo_fica_junto_da_frase(com_escolha, usuarios, compras, processo, con):  # noqa: F811
+    com_escolha.site.ligar_a_busca_de_fora()
+    com_escolha.site.resposta = {"ok": True, "resultado": {"situacao": "nenhuma", "compras": []}}
+    # a obra não tem termo de referência, e a página oferece procurar em outros órgãos
+    escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=compras["obra"], sugerida=None, mostradas=[compras["obra"]], texto_buscado="café")
+    com_escolha.abrir(processo)
+    com_escolha.pg.click("#de-fora button[type=submit]")
+    playwright.expect(com_escolha.pg.get_by_text(parecidas.NADA_SERVE_NENHUMA)).to_be_visible()
+    assert _sem_modelo(com_escolha) == [["junto da frase", True]]
+    com_escolha.pg.click("button:text-is('Escrever sem modelo'):visible")
+    com_escolha.pg.wait_for_selector("text=vai para")
     assert con.execute("SELECT origem FROM escolha_da_compra_parecida ORDER BY id DESC LIMIT 1").fetchone()["origem"] == "sem_modelo"
