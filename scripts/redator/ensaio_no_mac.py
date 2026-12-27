@@ -35,8 +35,8 @@ def custo_na_chave(chamadas: list[dict]) -> float:
         grupos[c["modelo"], c["sistema"]].append(c)
     for (qual, _), delas in grupos.items():
         entrou = [sum(v for k, v in c["uso"].items() if k != "saida") for c in delas]
-        comum = max(max(c["uso"]["cache_lidos"] for c in delas), min(entrou) - 400)
-        le = [any(o["ate"] <= c["de"] for o in delas) for c in delas]
+        comum = max(c["uso"]["cache_lidos"] for c in delas) or min([n for n in entrou if n] or [400]) - 400
+        le = [any(o is not c and o["ate"] <= c["de"] for o in delas) for c in delas]
         for c, todos, leu in zip(delas, entrou, le):
             guarda = any(le) and not leu
             uso = modelo.Uso(entrada=todos if not any(le) else max(0, todos - comum), saida=c["uso"]["saida"], cache_lidos=comum if leu else 0,
@@ -71,6 +71,11 @@ def redacao(pasta: Path, pedido: dict, tipo: str, escritor: PelaAssinatura, ate:
                 chamadas.append({"tarefa": tarefa, "modelo": (escritor.trocado or redator.modelo_da(tarefa))[0], "sistema": hash(sistema), "segundos": r.segundos, "de": de, "ate": time.monotonic() - comeco,
                                  "uso": {c: getattr(r.uso, c) for c in ("entrada", "saida", "cache_lidos", "cache_escritos_5m", "cache_escritos_1h")}})
             return r
+
+        def aquecer(self, sistema: str, *, tarefa: str) -> None:       # na chave paga é um pedido sem resposta (max_tokens 0), que só grava o sistema no cache
+            agora = time.monotonic() - comeco
+            chamadas.append({"tarefa": "aquece", "modelo": redator.modelo_da(tarefa)[0], "sistema": hash(sistema), "segundos": 0.0, "de": agora, "ate": agora,
+                             "uso": dict.fromkeys(("entrada", "saida", "cache_lidos", "cache_escritos_5m", "cache_escritos_1h"), 0)})
     r = redator.Redacao(tipo, compra, Anotado(), gravar, antigo=(pasta / antigo).read_text(encoding="utf-8") if antigo else "", estudo=estudo, ficha=do_estudo.get("ficha") or {}, antigos=outros, ao_mesmo_tempo=juntas,
                         resta=lambda: ate - time.monotonic())
     return r, estado, chamadas

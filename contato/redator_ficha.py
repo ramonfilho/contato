@@ -121,9 +121,11 @@ def em_linhas(ficha: Mapping[str, Any]) -> list[str]:
                 if a.get("exige") else "Amostra: não é exigida.")
     for r in d.get("requisitos") or []:
         saem.append(f"Requisito: {r['exigencia']}. Medida: {r['medida']}. Como se confere: {r['confere'] or 'na entrega'}. (origem: {r['origem'] or 'usual'})")
-    for chave, nome in (("comum", "Bem ou serviço comum"), ("mercado", "Mercado"), ("divisao", "Divisão"), ("julgamento", "Julgamento")):
+    for chave, nome in (("objeto", "Objeto"), ("solucao", "Solução escolhida"), ("comum", "Bem ou serviço comum"), ("mercado", "Mercado"), ("divisao", "Divisão"), ("julgamento", "Julgamento")):
         if d.get(chave):
             saem.append(f"{nome}: {d[chave]}")
+    if d.get("alternativas"):
+        saem.append("Alternativas estudadas: " + " ".join(str(x).rstrip(".") + "." for x in d["alternativas"]))
     for campo in ficha.get("em_aberto") or []:
         saem.append(f"Em aberto no estudo, e ninguém informou ainda: {campo}. Não escreva que esse dado consta do estudo nem que está demonstrado.")
     return saem

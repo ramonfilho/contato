@@ -25,6 +25,7 @@ def main() -> None:
     a.add_argument("pasta", type=Path)
     a.add_argument("nova")
     a.add_argument("--docs", required=True)
+    a.add_argument("--antes", default=".", help="a pasta da versão que serve de comparação")
     o = a.parse_args()
     escritor = PelaAssinatura(time.monotonic() + 105, o.pasta / "respostas", trocado=(redator.MODELO, "medium"))
     pedidos = {p["id"]: p for p in json.loads((o.pasta / "pedidos.json").read_text(encoding="utf-8"))}
@@ -32,7 +33,7 @@ def main() -> None:
 
     def um(tarefa: tuple[str, list[int]]) -> None:
         doc, ordens = tarefa
-        antes, nova = (json.loads((o.pasta / x / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"] for x in (".", o.nova))
+        antes, nova = (json.loads((o.pasta / x / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"] for x in (o.antes, o.nova))
 
         def corpo(p: dict) -> str:
             return p["texto"] + "".join("\n" + q["titulo"] + "\n" + "\n".join(" | ".join(l) for l in [q["cabeca"], *q["linhas"]]) for q in p["quadros"])
@@ -45,7 +46,7 @@ def main() -> None:
             placar["empate" if voto == "empate" else "antes" if (voto == "X") == bool(n % 2) else "nova"].append(f"{doc[:4]} {antes[str(n)]['chave']}: {m.group(3)[:160]}")
     tarefas = []
     for doc in o.docs.split(","):
-        partes = json.loads((o.pasta / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"]
+        partes = json.loads((o.pasta / o.antes / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"]
         nova = json.loads((o.pasta / o.nova / "estado" / f"{doc}.json").read_text(encoding="utf-8"))["partes"]
         ordens = sorted(int(n) for n, p in partes.items() if p["chave"] not in redator.ASSINATURAS and p["texto"] != nova[n]["texto"])
         tarefas += [(doc, ordens[i:i + 6]) for i in range(0, len(ordens), 6)]

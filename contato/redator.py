@@ -255,9 +255,8 @@ def _sistema(tipo: str, fatos: Sequence[str], partes: Sequence[Parte], da_ficha:
                         "FATOS DESTA COMPRA\n" + "\n".join(f"- {f}" for f in fatos), "FICHA DA COMPRA\n" + "\n".join(f"- {f}" for f in da_ficha)])
 
 
-def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], decisoes: Mapping[str, Any], lista: Sequence[Mapping[str, Any]], juntos: Sequence[str] = ()) -> str:
-    linhas = [*juntos, "DECISÕES DESTA COMPRA (valem em todas as partes)", json.dumps(dict(decisoes), ensure_ascii=False), "",
-              "Escreva só as partes abaixo, na ordem. Comece cada uma pela linha === PARTE <número> === e não escreva nada antes da primeira."]
+def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], lista: Sequence[Mapping[str, Any]], juntos: Sequence[str] = ()) -> str:
+    linhas = [*juntos, "Escreva só as partes abaixo, na ordem. Comece cada uma pela linha === PARTE <número> === e não escreva nada antes da primeira."]
     for p in bloco:
         linhas += ["", f"PARTE {p.ordem}: {p.titulo}", orientacoes(tipo).get(p.chave, "Escreva o que esta parte pede pelo título, para este objeto.")]
         pede = [f"- {e['exigencia']} ({conferencia.fonte_da_lei(e)})" for e in lista
@@ -583,7 +582,7 @@ class Redacao:
         tarefa, juntos = "redacao_escreve_leve" if leve else "redacao_escreve", self._trechos(bloco, leve)
         faltam = list(bloco)
         for _ in range(3):
-            lidas = separar(self.perguntar(_pedido_do_bloco(self.tipo, faltam, self.decisoes, self.lista, juntos), tarefa), faltam)
+            lidas = separar(self.perguntar(_pedido_do_bloco(self.tipo, faltam, self.lista, juntos), tarefa), faltam)
             for p in faltam:
                 if lidas.get(p.ordem):
                     p.texto, p.quadros = montar(p, ficha_da_compra.arrumar(lidas[p.ordem]))
@@ -619,6 +618,10 @@ class Redacao:
         if any(p.chave not in ASSINATURAS for p in faltam):
             self._decidir()
         do_modelo = [p for p in faltam if not self._pelo_programa(p)]
+        # o sistema é o mesmo em todas as partes e sai junto em todas: gravado antes no cache do modelo, cada chamada só o lê, por um vigésimo do preço
+        if do_modelo and (aquecer := getattr(self.escritor, "aquecer", None)):
+            for tarefa in {modelo_da(t): t for t in ("redacao_escreve_leve", "redacao_escreve")}.values():
+                aquecer(self.sistema, tarefa=tarefa)
         self._todos([lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo])])
         cumpridas, sem_lugar = self.conferir_a_lei()
         fim = next((p for p in self.partes if p.chave in ("viabilidade", "objeto") and p.estado == "pronta"), None)
