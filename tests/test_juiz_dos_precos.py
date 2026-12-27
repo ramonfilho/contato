@@ -1,0 +1,87 @@
+"""A conferência dos preços pelo modelo pequeno (contato/juiz_dos_precos.py), sem rede: a chamada é sempre um falso."""
+from __future__ import annotations
+
+import pytest
+
+from contato import juiz_da_base_de_leitura as juiz
+from contato import juiz_dos_precos as precos
+
+CAIXA = {"texto": "PAPEL A4 75 G CAIXA COM 5 000 FOLHAS", "unidade": "CAIXA", "quantidade": 250}
+
+
+def falso(*respostas):
+    """Uma chamada falsa que devolve as respostas na ordem, repete a última e guarda o que foi pedido."""
+    pedidos, fila = [], list(respostas)
+
+    def chamada(_chave, corpo):
+        pedidos.append(corpo)
+        texto = fila.pop(0) if len(fila) > 1 else fila[0]
+        if isinstance(texto, Exception):
+            raise texto
+        return {"stop_reason": "end_turn", "content": [{"type": "text", "text": texto}], "usage": {"input_tokens": 1000, "output_tokens": 100}}
+    return chamada, pedidos
+
+
+def compra(n, descricao, unidade="UNIDADE"):
+    return {"id": n, "unidade": unidade, "descricao": descricao}
+
+
+def do_item(tipo, depende="nada", nomes="papel a4"):
+    return f"UMA UNIDADE É: uma caixa\nO TAMANHO DEPENDE DE: {depende}\nTIPO: {tipo}\nNOMES: {nomes}"
+
+
+def test_a_conta_da_outra_unidade_e_do_programa_e_os_tamanhos_precisam_estar_escritos():
+    compras = [compra(1, "PAPEL A4 PACOTE COM 500 FOLHAS", "PC"), compra(2, "PAPEL A4 CAIXA COM 5.000 FOLHAS"), compra(3, "PAPEL A4", "RESMA"), compra(4, "PAPEL A3"), compra(5, "PAPEL A4")]
+    resposta = ("1: OUTRA UNIDADE item 5.000 folhas, compra 500 folhas\n2: MESMO\n3: OUTRA UNIDADE item 5000 folhas, compra 400 folhas\n4: OUTRO tamanho A3, o item é A4")
+    um, dois, tres, quatro, cinco = precos.ler_resposta(resposta, CAIXA, compras)
+    assert (um["veredito"], um["cabem"]) == ("outra_unidade", 0.1) and um["porque"] == "uma unidade do item tem 5.000 folhas, e uma da compra tem 500 folhas"
+    assert (dois["veredito"], dois["cabem"]) == ("mesmo", None)
+    # 400 não está escrito em lugar nenhum: a conversão não vale, e o preço não entra
+    assert tres["veredito"] == "outro" and "não diz quanto vem" in tres["porque"]
+    assert (quatro["veredito"], quatro["porque"]) == ("outro", "tamanho A3, o item é A4")
+    # a compra que o modelo pulou não entra por descuido
+    assert cinco["veredito"] == "outro"
+
+
+@pytest.mark.parametrize(("dito", "item", "da_compra", "cabem"), [
+    ("item 1 mês, compra 12 meses", {"texto": "locação de impressora", "unidade": "mês", "quantidade": 12}, compra(1, "LOCACAO DE IMPRESSORA PELO ANO"), 12.0),
+    ("item 1 folha, compra 500 folhas", {"texto": "papel A4", "unidade": "folha", "quantidade": 10}, compra(1, "PAPEL A4 RESMA 500 FOLHAS"), 500.0),
+    ("item 1 quilo, compra 0,5 quilo", {"texto": "café em pó", "unidade": "kg", "quantidade": 10}, compra(1, "CAFE PACOTE DE 0,5 KG"), 0.5),
+])
+def test_a_conversao_de_medida_conhecida(dito, item, da_compra, cabem):
+    (r,) = precos.ler_resposta(f"1: OUTRA UNIDADE {dito}", item, [da_compra])
+    assert (r["veredito"], r["cabem"]) == ("outra_unidade", cabem)
+
+
+def test_o_modelo_nao_ve_o_preco_de_nenhuma_compra():
+    chamada, pedidos = falso("1: MESMO")
+    precos.conferir(CAIXA, [{**compra(1, "PAPEL A4"), "preco": 199.77, "vale": 199.77}], "chave", chamada)
+    assert "199" not in str(pedidos) and pedidos[0]["thinking"] == {"type": "disabled"}
+
+
+def test_as_compras_vao_em_blocos_e_cada_resposta_fica_na_compra_certa():
+    chamada, pedidos = falso("\n".join(f"{k}: {'MESMO' if k == 3 else 'OUTRO outra medida'}" for k in range(1, 21)))
+    r = precos.conferir(CAIXA, [compra(n, "PAPEL A4") for n in range(100, 145)], "chave", chamada)
+    assert len(pedidos) == 3 and [x["id"] for x in r["respostas"]] == list(range(100, 145))
+    assert [x["id"] for x in r["respostas"] if x["veredito"] == "mesmo"] == [102, 122, 142]
+    assert 0 < r["custo_usd"] < 0.01
+
+
+def test_o_bloco_que_falha_e_pedido_de_novo_e_a_segunda_falha_para_tudo():
+    chamada, pedidos = falso(juiz.ErroDoJuiz("HTTP 529"), "1: MESMO")
+    assert precos.conferir(CAIXA, [compra(1, "PAPEL A4")], "chave", chamada)["respostas"][0]["veredito"] == "mesmo" and len(pedidos) == 2
+    with pytest.raises(juiz.ErroDoJuiz):
+        precos.conferir(CAIXA, [compra(1, "PAPEL A4")], "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0])
+
+
+def test_o_servico_de_um_contrato_so_sai_pela_maioria_de_tres():
+    so = do_item("só deste contrato", "número de candidatos e de cargos", "concurso público")
+    r = precos.do_item({"texto": "realização de concurso público", "unidade": "serviço", "quantidade": 1}, "chave", falso(so, do_item("comum"), so)[0])
+    assert r["so_deste_contrato"] is True and r["depende_de"] == "número de candidatos e de cargos"
+    r = precos.do_item(CAIXA, "chave", falso(so, do_item("comum", nomes="papel a4, papel sulfite a4"), do_item("comum"))[0])
+    assert r["so_deste_contrato"] is False and r["nomes"][0] == "papel a4" and "papel sulfite a4" in r["nomes"]
+
+
+def test_com_uma_resposta_so_de_tres_o_tipo_do_item_nao_e_decidido():
+    with pytest.raises(juiz.ErroDoJuiz):
+        precos.do_item(CAIXA, "chave", falso(juiz.ErroDoJuiz("x"), do_item("comum"), juiz.ErroDoJuiz("x"))[0])

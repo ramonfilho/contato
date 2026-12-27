@@ -122,3 +122,28 @@ def test_antes_da_etapa_dos_precos_ninguem_anota(banco, quem):  # noqa: F811
     compra = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "1", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
     item = certo("precos.ler", usuario_id=quem["saude"], processo_id=compra)["itens"][0]
     assert item["valem"] == 1 and "não mudam agora" in certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="justificou", texto="x")["recusado"]
+
+
+def test_a_procura_le_os_meses_mais_novos_e_so_volta_quando_nao_bastam(banco, monkeypatch):  # noqa: F811
+    carregar(banco, *(preco(n, 100.0 + n, dias=20) for n in range(1, 6)), *(preco(n, 100.0 + n, dias=300) for n in range(6, 11)))
+    um_ano = HOJE - dt.timedelta(days=365)
+    monkeypatch.setattr(busca, "POR_PROCURA", 5)
+    assert {l["id"] for l in busca._procura(banco, ["cadeir", "rod"], um_ano, HOJE)} == {1, 2, 3, 4, 5}
+    monkeypatch.setattr(busca, "POR_PROCURA", 8)
+    assert len(busca._procura(banco, ["cadeir", "rod"], um_ano, HOJE)) == 8
+    janelas = busca._janelas(um_ano, HOJE)
+    assert janelas[0][1] == HOJE.year * 12 + HOJE.month and janelas[-1][0] == um_ano.year * 12 + um_ano.month
+    assert all(a[0] == b[1] + 1 for a, b in zip(janelas, janelas[1:], strict=False))
+
+
+def test_o_indice_da_base_e_o_que_a_procura_usa(banco):  # noqa: F811
+    """A procura só é rápida quando a conta dela é igual à do índice da migração 0058. Uma letra diferente e o banco lê a tabela inteira."""
+    banco.execute("SET enable_seqscan = off")
+    plano = str(banco.execute(f"EXPLAIN SELECT id FROM {busca.TABELA} WHERE ({busca.INDICE}) @@ \'\'\'cadeir\'\'\'::tsquery".replace("\\'", "'")).fetchall())
+    banco.execute("RESET enable_seqscan")
+    assert "idx_preco_pelas_palavras" in plano
+
+
+def test_o_numero_do_lote_nao_vira_o_nome_do_produto_e_a_palavra_colada_se_separa(banco):  # noqa: F811
+    assert busca.palavras(banco, "2 1 CONDICIONADOR DE AR 12000 BTUS")[0][0] == "condicion"
+    assert "10" in [p for p, _ in busca.palavras(banco, "CAIXA ORGANIZADORA DE10 LITROS")]
