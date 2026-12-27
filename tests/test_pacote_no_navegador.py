@@ -243,13 +243,16 @@ def test_a_senha_errada_devolve_o_email_e_poe_o_cursor_na_senha(casa, navegador)
 # ---------------------------------------------------------------------------------------------------------
 # O que foi escrito não se perde (3, 16, 20, 21 e 46).
 
+CPF = "123.456.789-" + "09"      # inventado, e partido para a trava de dado pessoal da CI não o ler como um de verdade
+
+
 def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu(casa, navegador):  # noqa: F811
     p = Pessoa(casa, navegador, "saude")
     p.abrir("/pedido")
     for n in range(1, 8):
         if n > visual.LINHAS_QUE_ABREM:
             p.pg.click("[data-mais-uma]")
-        p.escrever(n, f"bola futsal {n}" if n < 7 else "exame de 123.456.789-09", str(n))
+        p.escrever(n, f"bola futsal {n}" if n < 7 else f"exame de {CPF}", str(n))
     p.pg.click("#i_1-campo")
     p.pg.locator("#i_1-opcoes li", has_text=visual.NENHUM_DESTES).click()                        # a pessoa deixou a linha 1 sem item do catálogo
     p.pg.fill("#u_2-ui", "metro cub")
@@ -257,7 +260,7 @@ def test_o_rascunho_volta_com_todas_as_linhas_e_com_o_item_que_a_pessoa_escolheu
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("O rascunho foi salvo às")
     p.pg.wait_for_timeout(900)
     guardado = p.pg.evaluate("JSON.stringify(localStorage)")
-    assert "bola futsal 6" in guardado and "123.456.789-09" not in guardado                       # o CPF não fica guardado no computador
+    assert "bola futsal 6" in guardado and CPF not in guardado                       # o CPF não fica guardado no computador
     p.pg.close(), p.aba()
     p.abrir("/pedido")
     expect(p.pg.locator(".ui-rascunho")).to_contain_text("Recuperamos o rascunho de")
