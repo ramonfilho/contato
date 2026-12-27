@@ -22,6 +22,7 @@ def test_nada_da_compra_ancora_ficou_no_texto_padrao(nome):
     assert not re.search(r"\b\d{3}\.\d{3}\.\d{3}-\d\d\b|R\$ ?\d", texto), "CPF ou valor de uma compra"
     assert not re.search(r"(?i)matr[ií]cula\s*(?:n?[º°o.:]*\s*)\d", texto), "matrícula de uma pessoa"
     assert not re.search(r"(?<![\d.])\d{1,3}/2026\b", texto), "número de processo de 2026"
+    assert not re.search(r"(?i)\b(?:grijalva|karina|b[aá]rbara|fabiana|eust[aá]quio|leonan|matheus|mariana|andressa)\b", texto), "nome de quem assinou a compra âncora"
     assert not re.search(r"(?i)\b(?:no|do|ao) (?:neste|deste)", texto)
 
 

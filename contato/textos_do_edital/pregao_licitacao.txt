@@ -143,6 +143,7 @@ a|resultante de previsão no edital ou no aviso de contratação direta de cláu
 1?rp|No registro de preços, a dotação orçamentária é indicada antes de cada contratação.
 2|O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}.
 2|O detalhamento dos valores pode ser verificado conforme tabela constante no termo de Referência
+1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento.
 
 == apresentacao_da_proposta | Apresentação da proposta e dos documentos de habilitação
 1|Os licitantes encaminharão, exclusivamente por meio do sistema eletrônico, proposta com a descrição do objeto ofertado e o preço, até a data e o horário estabelecidos para abertura da sessão pública, quando, então, encerrar-se-á automaticamente a etapa de envio dessa documentação.
@@ -407,6 +408,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 >|pagamento
 1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência, Anexo I deste Edital.
 1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento.
+1?!tr_recebimento|O recebimento provisório e o recebimento definitivo do objeto seguem os prazos e os métodos do art. 24 do Decreto Municipal nº 847/2023.
 
 == execucao | Fornecimento ou execução, local, prazo e garantia do objeto
 >|execucao
@@ -436,7 +438,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 3?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato.
 3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo.
 3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total.
-3|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
+3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
 2|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo máximo de 3 (três) anos, nos casos dos subitens {item:pre18_1_2} a {item:pre18_1_7} deste edital, quando não se justificar a imposição de penalidade mais grave;
 2|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo mínimo de 3 (três) anos e máximo de 6 (seis) anos, nos casos dos subitens {item:pre18_1_8} a {item:pre18_1_12}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
 2|Na aplicação das sanções serão considerados:
@@ -524,7 +526,39 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 
 == garantia_de_execucao | Garantia da contratação
 >|garantia
-1?!tem.garantia|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
+1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.
+1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
+
+== garantia_modalidades | Modalidades e regras da garantia | garantia_exigida
+1|Em caso de opção pelo seguro-garantia, a parte adjudicatária deverá apresentá-la, no máximo, até a data de assinatura do contrato.
+2|A apólice de seguro-garantia permanecerá em vigor mesmo que o Contratado não pague o prêmio nas datas convencionadas.
+2|Caso o adjudicatário não apresente a apólice de seguro de garantia antes da assinatura do contrato, ocorrerá a preclusão do direito de escolha dessa modalidade de garantia.
+2|A apólice de seguro-garantia deverá acompanhar as modificações referentes à vigência do contrato principal mediante a emissão do respectivo endosso pela seguradora.
+2|Será permitida a substituição da apólice de seguro-garantia na data de renovação ou de aniversário, desde que mantidas as condições e coberturas da apólice vigente e nenhum período fique descoberto, ressalvados os períodos de suspensão contratual.
+2|Caso o adjudicatário não opte pelo seguro-garantia ou não apresente a apólice de seguro de garantia antes da assinatura do contrato, deverá apresentar, no prazo máximo de 10 (dez) dias úteis, prorrogáveis por igual período, a critério do Contratante, contado da assinatura do contrato, comprovante de prestação de garantia nas modalidades de caução em dinheiro ou títulos da dívida pública, fiança bancária ou títulos de capitalização.
+1|Caso seja a garantia em dinheiro a modalidade de garantia escolhida pelo Contratado, deverá ser efetuada em favor do Contratante, em conta específica na Caixa Econômica Federal, com correção monetária.
+1|Caso a opção seja por utilizar títulos da dívida pública, estes devem ter sido emitidos sob a forma escritural, mediante registro em sistema centralizado de liquidação e de custódia autorizado pelo Banco Central do Brasil, e avaliados pelos seus valores econômicos, conforme definido pelo Ministério competente.
+1|No caso de garantia na modalidade de fiança bancária, deverá ser emitida por banco ou instituição financeira devidamente autorizada a operar no País pelo Banco Central do Brasil, e deverá constar expressa renúncia do fiador aos benefícios do artigo 827 do Código Civil.
+1|Na hipótese de opção pelo título de capitalização, a garantia deverá ser custeada por pagamento único, com resgate pelo valor total, sob a modalidade de instrumento de garantia, emitido por sociedades de capitalização regulamente constituídas e autorizadas pelo Governo Federal.
+2|O título de capitalização deverá ser apresentado ao Contratante juntamente com as condições gerais e o número do processo administrativo sob o qual o plano de capitalização foi aprovado pela Susep (art. 8º, III, da Circular SUSEP nº 656, de 11 de março de 2022).
+1|A garantia assegurará, qualquer que seja a modalidade escolhida, sob pena de não aceitação, o pagamento de:
+2|prejuízos advindos do não cumprimento do objeto do contrato e do não adimplemento das demais obrigações nele previstas;
+2|multas moratórias e punitivas aplicadas pela Administração à contratada; e
+2|obrigações trabalhistas e previdenciárias de qualquer natureza e para com o FGTS, não adimplidas pelo Contratado.
+1|Em caso de seguro-garantia, a apólice deverá ter cobertura para pagamento direto ao empregado após decisão definitiva em processo administrativo que apure montante líquido e certo a ele devido em razão de inadimplência do Contratado, independentemente de trânsito em julgado de decisão judicial.
+1|No caso de alteração do valor do contrato, ou prorrogação de sua vigência, a garantia deverá ser ajustada ou renovada, no prazo máximo de 10 (dez) dias úteis, prorrogáveis por igual período, contado da data de assinatura do termo aditivo ou da emissão do apostilamento, seguindo os mesmos parâmetros utilizados quando da contratação.
+1|Na hipótese de suspensão do contrato por ordem ou inadimplemento da Administração, o Contratado ficará desobrigado de renovar a garantia ou de endossar a apólice de seguro até a ordem de reinício da execução ou o adimplemento pela Administração.
+1|Se o valor da garantia for utilizado total ou parcialmente em pagamento de qualquer obrigação, o Contratado obriga-se a fazer a respectiva reposição no prazo máximo de 10 (dez) dias úteis, prorrogáveis por igual período, a critério do Contratante, contados da data em que for notificada.
+1|O Contratante executará a garantia na forma prevista na legislação que rege a matéria.
+2|O emitente da garantia ofertada pelo Contratado deverá ser notificado pelo Contratante quanto ao início de processo administrativo para apuração de descumprimento de cláusulas contratuais.
+2|Caso se trate da modalidade seguro-garantia, ocorrido o sinistro durante a vigência da apólice, sua caracterização e comunicação poderão ocorrer fora desta vigência, não caracterizando fato que justifique a negativa do sinistro, desde que respeitados os prazos prescricionais aplicados ao contrato de seguro, nos termos do art. 20 da Circular Susep n° 662, de 11 de abril de 2022.
+1|Extinguir-se-á a garantia com a restituição da carta fiança, autorização para a liberação de importâncias depositadas em dinheiro a título de garantia ou anuência ao resgate do título de capitalização, acompanhada de declaração do Contratante, mediante termo circunstanciado, de que o Contratado cumpriu todas as cláusulas do contrato.
+2|A extinção da garantia na modalidade seguro-garantia observará a regulamentação da Susep.
+2|A Administração deverá apurar se há alguma pendência contratual antes do término da vigência da apólice.
+1|A garantia somente será liberada ou restituída após a fiel execução do contrato ou após a sua extinção por culpa exclusiva da Administração e, quando em dinheiro, será atualizada monetariamente.
+1|O Contratado autoriza o Contratante a reter, a qualquer tempo, a garantia, na forma prevista no Termo de Referência.
+1|O garantidor não é parte para figurar em processo administrativo instaurado pelo Contratante com o objetivo de apurar prejuízos e/ou aplicar sanções à contratada.
+1|A garantia de execução é independente de eventual garantia do produto ou serviço prevista no Termo de Referência.
 
 == gestao_e_fiscalizacao | Gestão e fiscalização
 >|gestao

@@ -38,9 +38,17 @@ DO_PROGRAMA = {
     "lei-14133-2021-art-92-xiv-contrato": [{"re": r"multa.{0,200}%", "em": ["sancoes"], "se": ""}],
     "lei-14133-2021-art-140-par3-contrato": [{"re": r"recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)|definitivamente", "em": [], "se": ""}],
     "lei-14133-2021-art-162-caput-contrato": [{"re": r"(?:multa (?:de mora|morat)|atraso).{0,200}%|%.{0,200}atraso", "em": ["sancoes"], "se": ""}],
+    "lei-14133-2021-art-156-par3-contrato": [{"re": r"multa.{0,200}%", "em": ["sancoes"], "se": ""}],
     "decreto-1998-2026-art-7-par1-contrato": [{"re": r"multa.{0,200}%", "em": ["sancoes"], "se": ""}],
     "decreto-1998-2026-art-7-par1-edital": [{"re": r"multa.{0,200}%", "em": ["sancoes"], "se": ""}],
 }
+
+
+def gravar(tabela: dict) -> None:
+    for chave, palavras in DO_PROGRAMA.items():
+        entrada = tabela.setdefault(chave, {"palavras": []})
+        entrada["palavras"] = [q for q in entrada["palavras"] if "re" not in q and q not in palavras] + palavras
+    confere.LIGACOES.write_text(json.dumps(dict(sorted(tabela.items())), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
 def main() -> None:
@@ -60,7 +68,7 @@ def main() -> None:
     abertas = [e for k, e in todas.items() if not (grupo in tabela.get(k, {}).get("fora", {}) or any("re" in q or simples(q["t"]) in simples(t) for q in tabela.get(k, {}).get("palavras", []) for t in linhas))]
     print(a.familia, "exigências", len(todas), "por ligar", len(abertas))
     if not abertas:
-        return
+        return gravar(tabela)
     pedido = "TEXTO PADRÃO\n" + "\n".join(f"{n}: {t}" for n, t in enumerate(linhas, 1)) + "\n\nEXIGÊNCIAS\n" + "\n".join(
         f"E{n}: {e['exigencia']}" + (f" (só quando: {e['condicao']})" if e.get("condicao") else "") for n, e in enumerate(abertas, 1))
     r = PelaAssinatura(time.monotonic() + a.segundos, a.guardar, trocado=(modelo.OPUS, "low")).escrever(SISTEMA, pedido, tarefa="liga")
@@ -80,10 +88,7 @@ def main() -> None:
             conta["ligada"] += 1
         else:
             conta["não estava no parágrafo"] += 1
-    for chave, palavras in DO_PROGRAMA.items():
-        entrada = tabela.setdefault(chave, {"palavras": []})
-        entrada["palavras"] = [q for q in entrada["palavras"] if "re" not in q and q not in palavras] + palavras
-    confere.LIGACOES.write_text(json.dumps(dict(sorted(tabela.items())), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    gravar(tabela)
     print({k: v if isinstance(v, int) else len(v) for k, v in conta.items()}, "segundos", r.segundos, "uso", vars(r.uso) if hasattr(r.uso, "__dict__") else r.uso)
     if a.mostrar:
         print("\n".join(conta["falta"]))

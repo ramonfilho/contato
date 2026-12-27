@@ -101,5 +101,4 @@
 
 == ata_condicoes_gerais | Ata: condições gerais
 1|As condições gerais de execução do objeto, tais como os prazos para entrega e recebimento, as obrigações da Administração e do fornecedor registrado, penalidades e demais condições do ajuste, encontram-se definidos no Termo de Referência, ANEXO AO EDITAL.
-1|No caso de adjudicação por preço global de grupo de itens, só será admitida a contratação de parte de itens do grupo se houver prévia pesquisa de mercado e demonstração de sua vantagem para o órgão ou a entidade. Para firmeza e validade do pactuado, a presente Ata foi lavrada em 2 (DUAS) vias de igual teor, que, depois de lida e achada em ordem, vai assinada pelas partes e encaminhada cópia aos demais órgãos participantes (se houver). Contagem, XX de XXXXXXXX de 2026.
-.|GRIJALVA DE CARVALHO LAGE DUARTE JUNIOR Empresa Detentora do Registro de Preços XXXXXXXXXXXX XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX Testemunhas Nome: RG: CPF: Nome: RG: CPF:
+1|No caso de adjudicação por preço global de grupo de itens, só será admitida a contratação de parte de itens do grupo se houver prévia pesquisa de mercado e demonstração de sua vantagem para o órgão ou a entidade.

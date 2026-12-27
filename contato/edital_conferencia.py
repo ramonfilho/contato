@@ -74,11 +74,12 @@ def conferir_a_lei(tipo: str, familia: str, partes: Sequence[Any], fatos: Mappin
 
 
 class Origem:
-    """Tudo o que os dois textos podem dizer além do texto padrão: o termo aprovado e a compra. O texto da compra antiga não é fonte de nada."""
+    """Tudo o que os dois textos podem dizer: o termo aprovado, a compra e o texto padrão da secretaria. O texto da compra antiga não é fonte de nada."""
 
-    def __init__(self, termo: Sequence[Mapping[str, Any]], compra: Mapping[str, Any], antigo: str, ano: int = 2026):
+    def __init__(self, termo: Sequence[Mapping[str, Any]], compra: Mapping[str, Any], antigo: str, familia: str, ano: int = 2026):
         do_termo = [t for p in termo for t in (p.get("titulo") or "", *_paragrafos(p))]
-        self.fatos = conferencia.Fatos([*do_termo, json.dumps(compra, ensure_ascii=False, default=str)], ano)
+        do_padrao = [x.texto for s in texto_do_edital.familia(familia) for x in s.linhas]
+        self.fatos = conferencia.Fatos([*do_termo, *do_padrao, json.dumps(compra, ensure_ascii=False, default=str)], ano)
         self.antigo = conferencia.Antigo(antigo)
 
     def problemas(self, texto: str) -> list[conferencia.Problema]:

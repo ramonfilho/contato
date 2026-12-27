@@ -39,7 +39,7 @@ def comparar(publicado: list[str], partes: list) -> dict:
     iguais, parecidos, faltam = [], [], []
     for p in publicado:
         k = _chave(p)
-        if len(k) < 12:
+        if len(k) < 12 or re.search(r"(?i)verificacao/[0-9A-F]{4}-", p):
             continue
         if k in exatos or f" {k} " in tudo:
             iguais.append(p)
@@ -62,7 +62,8 @@ def comparar(publicado: list[str], partes: list) -> dict:
 
 
 def numeros(t: str) -> set[str]:
-    return set(re.findall(r"\d[\d.,/]*\d|\d", re.sub(r"\([^)]*\)", " ", LETRA.sub("", MARCA.sub("", t, count=1)))))
+    t = re.sub(r"(?i)\b(?:sub)?ite(?:m|ns)\s+[\d., e]+|assinado por .*?[0-9A-F]{4}(?:-[0-9A-F]{4}){3}|para verificar a validade .*?[0-9A-F]{4}(?:-[0-9A-F]{4}){3}|\([^)]*\)", " ", LETRA.sub("", MARCA.sub("", t, count=1)))
+    return {re.sub(r"^0+(?=\d)", "", n).replace(".", "") for n in re.findall(r"\d[\d.,/]*\d|\d", t)}
 
 
 class Anotado:

@@ -482,11 +482,13 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|O valor do contrato é fixo e irreajustável no prazo de um ano contado da data do orçamento. Após o período mencionado poderá ser reajustado pelo índice IPCA.
 1|Da subcontratação
 >|garantia
-1?!tem.garantia|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
+1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.
+1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
 
 == garantia_de_execucao | Garantia da contratação
 >|garantia
-1?!tem.garantia|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
+1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.
+1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021.
 
 == gestao_e_fiscalizacao | Gestão e fiscalização
 1|O contrato deverá ser executado fielmente pelas partes, de acordo com as cláusulas avençadas e as normas da Lei nº 14.133/2021, e cada parte responderá pelas consequências de sua inexecução total ou parcial.

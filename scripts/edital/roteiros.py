@@ -31,7 +31,7 @@ MULTAS = [">|multas", "3?!tem.multas|Multa moratória de 1% (um por cento) por d
           "3?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato.",
           "3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo.",
           "3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total.",
-          "3|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente."]
+          "3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente."]
 REAJUSTE = ["2|Dentro do prazo de vigência do contrato e mediante solicitação do contratado, os preços poderão ser reajustados depois de um ano, contado da data-base do orçamento estimado, "
             "que é {data_base}, pelo Índice Nacional de Preços ao Consumidor Amplo (IPCA), conforme o Decreto Municipal nº 299/2006, com a redação do Decreto Municipal nº 1.936/2020.",
             "2|O índice poderá ser modificado, na renovação do contrato, por outro mais vantajoso para a Administração Pública do Município, em obediência ao princípio da supremacia do interesse público, "
@@ -39,12 +39,12 @@ REAJUSTE = ["2|Dentro do prazo de vigência do contrato e mediante solicitação
             "2?dedicacao|Nos custos de mão de obra com dedicação exclusiva não se aplica o reajuste por índice: os preços serão repactuados, com demonstração analítica da variação dos custos, depois de um ano "
             "contado da data do acordo, da convenção ou do dissídio coletivo a que a proposta estiver vinculada, nos termos do art. 135 da Lei nº 14.133/2021, e o pedido será respondido em até 30 (trinta) dias."]
 SUBCONTRATACAO = [">|subcontratacao", "2?!tem.subcontratacao|Não será admitida a subcontratação do objeto."]
-GARANTIA = [">|garantia", "1?!tem.garantia|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021."]
+GARANTIA = [">|garantia", "1?!tem.garantia+garantia_exigida|Será exigida a garantia da contratação de que tratam os arts. 96 e seguintes da Lei nº 14.133/2021, no percentual e nas condições do Termo de Referência.", "1?!tem.garantia+!garantia_exigida|Não será exigida garantia da contratação, nos termos dos arts. 96 e seguintes da Lei nº 14.133/2021."]
 GESTAO = [">|gestao", "1?!tem.gestao|A gestão e a fiscalização do contrato seguem o Decreto Municipal nº 847/2023 e o Termo de Referência, Anexo I deste Edital."]
 
 LICITACAO = {
     "fonte": "Texto padrão do edital de pregão da Secretaria de Licitação e Contratos.\nÂncora: pregão eletrônico 028/2026, publicado em 21/12/2026. As seções do registro de preços são do pregão 018/2026, de 16/12/2026.",
-    "docs": {"A": (PREFEITURA + "000215/2026", 1, 1), "R": (PREFEITURA + "000208/2026", 1, 1)},
+    "docs": {"A": (PREFEITURA + "000215/2026", 1, 1), "R": (PREFEITURA + "000208/2026", 1, 1), "G": (PREFEITURA + "000081/2026", 1, 1)},
     "secoes": [("A", 20, 23, "disposicoes_preliminares", "Disposições preliminares", ""), ("A", 24, 30, "objeto", "Objeto", ""), ("A", 31, 49, "conducao_do_certame", "Condução do certame", ""),
                ("A", 50, 62, "impugnacao_e_esclarecimentos", "Esclarecimentos e impugnação ao edital", ""), ("A", 63, 94, "condicoes_de_participacao", "Condições de participação", ""),
                ("A", 95, 101, "credenciamento_na_plataforma", "Credenciamento na plataforma Licitar Digital", ""), ("R", 96, 139, "registro_de_precos", "Registro de preços", "rp"),
@@ -54,7 +54,7 @@ LICITACAO = {
                ("A", 342, 344, "adjudicacao_e_homologacao", "Adjudicação e homologação", ""), ("A", 345, 380, "responsabilidade_das_partes", "Responsabilidade das partes", ""),
                ("A", 380, 405, "medicao_e_pagamento", "Recebimento e pagamento", ""), ("A", 405, 446, "execucao", "Fornecimento ou execução, local, prazo e garantia do objeto", ""),
                ("A", 447, 535, "sancoes", "Sanções administrativas", ""), ("R", 595, 596, "ata_de_registro_de_precos", "Ata de registro de preços", "rp"), ("A", 536, 565, "termo_de_contrato", "Termo de contrato ou instrumento equivalente", ""),
-               ("A", 565, 570, "garantia_de_execucao", "Garantia da contratação", ""), ("A", 570, 605, "gestao_e_fiscalizacao", "Gestão e fiscalização", ""), ("A", 606, 639, "disposicoes_gerais", "Disposições gerais", "")],
+               ("A", 565, 566, "garantia_de_execucao", "Garantia da contratação", ""), ("G", 573, 602, "garantia_modalidades", "Modalidades e regras da garantia", "garantia_exigida"), ("A", 570, 605, "gestao_e_fiscalizacao", "Gestão e fiscalização", ""), ("A", 606, 639, "disposicoes_gerais", "Disposições gerais", "")],
     "trocas": {("A", 21): PREGOEIRO, ("A", 24): "1|O objeto da presente licitação é a escolha da proposta mais vantajosa para {objeto}, conforme as condições, as quantidades e as exigências estabelecidas neste Edital e em seus anexos.",
                ("A", 25): None, ("A", 26): DIVISAO, ("A", 27): CRITERIO, ("A", 29): ESPECIFICACOES, ("A", 45): RESPONSAVEIS, ("A", 46): None, ("A", 48): PRECOS, ("A", 64): ">|participacao", ("A", 67): None,
                ("A", 79): CONSORCIO, ("A", 102): "1|As despesas decorrentes da contratação correrão à conta das dotações do orçamento do Município de Contagem, conforme a Lei Orçamentária Anual.",
@@ -161,7 +161,10 @@ OBRAS["acrescimos"] = {"documentos_de_habilitacao_e_seu_julgamento": [ESTRANGEIR
                                               "1|É vedada a contratação de mais de uma empresa para a execução do mesmo serviço na mesma localidade, no âmbito do mesmo órgão ou entidade (art. 16, inciso XIV, do Decreto Municipal nº 846/2023).",
                                               "1|O licitante mais bem classificado será convocado para assinar a ata de registro de preços no prazo de 5 (cinco) dias úteis, prorrogável uma vez, por igual período, quando a justificativa for aceita (art. 20 do Decreto Municipal nº 846/2023)."],
                        "subcontratacao_do_contrato": ["1|É vedada a subcontratação de pessoa física ou jurídica que mantenha vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que atue na licitação, na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021)."]}
-LICITACAO["acrescimos"] = {"habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "registro_de_precos": DO_REGISTRO}
+RECEBIMENTO = "1?!tr_recebimento|O recebimento provisório e o recebimento definitivo do objeto seguem os prazos e os métodos do art. 24 do Decreto Municipal nº 847/2023."
+MINUTA["acrescimos"] = {"medicao_e_pagamento": [RECEBIMENTO]}
+LICITACAO["acrescimos"] = {"recursos_orcamentarios": ["1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento."],
+                           "medicao_e_pagamento": [RECEBIMENTO], "habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "registro_de_precos": DO_REGISTRO}
 SAUDE["acrescimos"] = {"habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "ata_de_registro_de_precos": [*DO_REGISTRO, *DO_REGISTRO_NA_SAUDE], "abertura_da_sessao_e_lances": [INTERVALO]}
 LICITACAO["consertos"] = [(r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
                           (r"Constituição Federal de 1998", "Constituição Federal de 1988"), (r"devassálo", "devassá-lo")]
@@ -177,4 +180,5 @@ ATA = {
                ("A", 9): "1|A listagem do cadastro de reserva referente ao presente registro de preços consta como anexo desta ata.", ("A", 10): None,
                ("A", 11): "1|O órgão gerenciador é a {quem_licita}, e o órgão participante é a {secretaria}."},
 }
+ATA["consertos"] = [(r"\s*Para firmeza e validade do pactuado.*", ""), (r"^GRIJALVA .*", "")]
 FAMILIAS = {"ata_pregao": ATA, "pregao_licitacao": LICITACAO, "pregao_saude": SAUDE, "concorrencia_obras": OBRAS, "minuta_pregao": MINUTA}

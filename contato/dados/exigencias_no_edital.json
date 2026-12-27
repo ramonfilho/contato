@@ -122,6 +122,24 @@
    {
     "t": "Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida",
     "se": "!tem.multas"
+   },
+   {
+    "re": "multa.{0,200}%",
+    "em": [
+     "sancoes"
+    ],
+    "se": ""
+   }
+  ]
+ },
+ "decreto-1998-2026-art-7-par1-edital": {
+  "palavras": [
+   {
+    "re": "multa.{0,200}%",
+    "em": [
+     "sancoes"
+    ],
+    "se": ""
    }
   ]
  },
@@ -825,6 +843,11 @@
    {
     "t": "O recebimento, a liquidação e o pagamento seguem as condições",
     "se": "!tem.pagamento"
+   },
+   {
+    "re": "recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)|definitivamente",
+    "em": [],
+    "se": ""
    }
   ]
  },
@@ -897,6 +920,13 @@
    {
     "t": "As multas podem ser somadas até o limite de 30% (trinta por cento)",
     "se": ""
+   },
+   {
+    "re": "multa.{0,200}%",
+    "em": [
+     "sancoes"
+    ],
+    "se": ""
    }
   ]
  },
@@ -913,6 +943,13 @@
    {
     "t": "Multa moratória de 1% (um por cento) por dia de atraso injustificado",
     "se": "!tem.multas"
+   },
+   {
+    "re": "(?:multa (?:de mora|morat)|atraso).{0,200}%|%.{0,200}atraso",
+    "em": [
+     "sancoes"
+    ],
+    "se": ""
    }
   ]
  },
@@ -937,16 +974,16 @@
     "se": ""
    },
    {
+    "t": "assinar o contrato, conforme ANEXO IV, integrante deste Edital",
+    "se": ""
+   },
+   {
     "t": "Anexo V: minuta do contrato",
     "se": "!obra"
    },
    {
     "t": "Anexo IV: minuta do contrato",
     "se": "obra"
-   },
-   {
-    "t": "assinar o contrato, conforme ANEXO IV, integrante deste Edital",
-    "se": ""
    }
   ]
  },
@@ -1035,6 +1072,13 @@
    {
     "t": "o objeto do contrato será recebido pela SEMOBS, nos termos do art. 140",
     "se": ""
+   },
+   {
+    "re": "entreg|execu|seccao|secao",
+    "em": [
+     "execucao"
+    ],
+    "se": "!obra"
    }
   ]
  },
@@ -1051,6 +1095,13 @@
    {
     "t": "O Secretário Municipal de Obras irá designar através de ato, o gestor e o fiscal",
     "se": ""
+   },
+   {
+    "re": "fiscal|gestor|gestao",
+    "em": [
+     "gestao_e_fiscalizacao"
+    ],
+    "se": "!obra"
    }
   ]
  },
@@ -1111,6 +1162,13 @@
    {
     "t": "As medições serão pagas em prazo não superior a 30 (trinta) dias",
     "se": ""
+   },
+   {
+    "re": "pagamento",
+    "em": [
+     "medicao_e_pagamento"
+    ],
+    "se": ""
    }
   ]
  },
@@ -1157,6 +1215,11 @@
    },
    {
     "t": "após o decurso do prazo de 12 (doze) meses contados da data-base do orçamento",
+    "se": ""
+   },
+   {
+    "re": "reajust.{0,400}data-base|data-base.{0,400}(?:reajust|ipca)",
+    "em": [],
     "se": ""
    }
   ]
@@ -1982,6 +2045,13 @@
    {
     "t": "O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência",
     "se": "!tem.pagamento"
+   },
+   {
+    "re": "liquidacao|pagamento.{0,200}dias|dias.{0,200}pagamento",
+    "em": [
+     "medicao_e_pagamento"
+    ],
+    "se": ""
    }
   ]
  },
@@ -1990,6 +2060,14 @@
    {
     "t": "O prazo, o local e as condições de entrega ou de execução",
     "se": "!tem.execucao"
+   },
+   {
+    "re": "prazo|entreg",
+    "em": [
+     "execucao",
+     "medicao_e_pagamento"
+    ],
+    "se": ""
    }
   ]
  },
@@ -2036,6 +2114,13 @@
    {
     "t": "Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado",
     "se": "!tem.multas"
+   },
+   {
+    "re": "multa.{0,200}%",
+    "em": [
+     "sancoes"
+    ],
+    "se": ""
    }
   ]
  },
