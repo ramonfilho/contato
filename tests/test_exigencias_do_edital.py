@@ -95,3 +95,9 @@ def test_a_lista_vem_junto_da_frase_que_a_abre():
     lido = leitura_do_termo.pelo_programa(termo, {"titulo": "Compra"})
     assert [t for _, t in leitura_do_termo.linhas_do_bloco(lido, "garantia", 1)][1:] == ["Seguro-garantia;", "Caução em dinheiro; ou", "Fiança bancária."]
     assert lido.fatos["garantia_exigida"]
+
+
+def test_o_titulo_do_assunto_nao_se_repete_e_o_ponto_nao_dobra():
+    termo = [{"chave": "subcontratacao", "titulo": "Subcontratação", "quadros": [], "texto": "Subcontratação\n\nNão será admitida a subcontratação, nem por meio de prepostos.;"}]
+    lido = leitura_do_termo.pelo_programa(termo, {"titulo": "Compra"})
+    assert leitura_do_termo.linhas_do_bloco(lido, "subcontratacao", 2) == [("2", "Não será admitida a subcontratação, nem por meio de prepostos.")]

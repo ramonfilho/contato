@@ -247,6 +247,9 @@ def linhas_do_bloco(l: Leitura, bloco: str, base: int) -> list[tuple[str, str]]:
     for p in ps:
         t = re.sub(r"(?i)\bnest[ea] (termo de refer[eê]ncia|termo|instrumento)\b", "no Termo de Referência", p.texto)
         t = re.sub(r"(?i)\bdest[ea] (termo de refer[eê]ncia|termo|instrumento)\b", "do Termo de Referência", t)
+        t = re.sub(r"\.\s*;", ";", t)
+        if p is ps[0] and len(ps) > 1 and re.sub(r"^(?:d[aeo]s?) ", "", simples(t)).strip(" .:") in (bloco.replace("_", " "), "garantia da contratacao", "sancoes administrativas"):
+            continue                                          # o título do assunto já é o da seção onde o bloco entra
         if p.com_numero or any(x.com_numero for x in ps):
             t = _REF.sub(r"\1 do Termo de Referência", t)
         if p.nivel == 9:
