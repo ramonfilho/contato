@@ -22,7 +22,7 @@ TROCAS: tuple[tuple[re.Pattern[str], str], ...] = tuple((re.compile(p, re.IGNORE
     (rf"\bconforme a ficha\b{_FICHA_DE_VERDADE}{_DELA}", "conforme este documento"),
     (rf"\bficha{_DELA}(?=\s+(?:n[aã]o\s+)?{_ACAO}\b)", "FICHA"),
     (rf"\bna ficha\b{_FICHA_DE_VERDADE}{_DELA}", "neste documento"), (rf"\bpela ficha\b{_FICHA_DE_VERDADE}{_DELA}", "por este documento"),
-    (rf"\bda ficha\b{_FICHA_DE_VERDADE}{_DELA}", "deste documento"), (rf"\b[àa] ficha\s+(?:da|desta|dessa)\s+(?:compra|contrata[cç][aã]o)\b", "este documento"),
+    (rf"\bda ficha\b{_FICHA_DE_VERDADE}{_DELA}", "deste documento"), (r"\b[àa] ficha\s+(?:da|desta|dessa)\s+(?:compra|contrata[cç][aã]o)\b", "este documento"),
     (rf"\ba {_COMPRA}\b", "a contratação semelhante consultada"), (rf"\bda {_COMPRA}\b", "da contratação semelhante consultada"), (rf"\b{_COMPRA}\b", "contratação semelhante"),
     (r"\bdocumento (?:antigo|que serviu)(?: de (?:modelo|refer[eê]ncia))?\b", "documento de contratação semelhante"),
     (r"\btexto (?:antigo|de refer[eê]ncia fornecido)\b", "documento de contratação semelhante"),

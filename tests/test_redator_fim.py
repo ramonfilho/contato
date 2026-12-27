@@ -41,7 +41,7 @@ def _redacao(partes, respostas=(), trocas=None, alertas=(), resta=1e9, **mais):
         return {f.n: trocas[f.texto] for f in numeradas if f.n in motivos and f.texto in (trocas or {})}
     r = SimpleNamespace(tipo="estudo_tecnico", natureza="material", ficha={"regras": {"prazo": {"texto": "Prazo da entrega: 15 dias.", "origem": "pedido"}}, "decide": {"alertas": list(alertas)}}, compra={}, estudo=None,
                         partes=partes, alertas=list(alertas), posicoes={}, linhas=["Prazo: 15 dias. Valor de R$ 100,00."], fatos=conferencia.Fatos(["Prazo: 15 dias. Valor de R$ 100,00."], 2026), so_dela=None,
-                        resta=lambda: resta, perguntar=perguntar, _corrigir=corrigir, gravar=lambda p, e: r.gravadas.append(p.ordem), pedidos=[], gravadas=[], motivos={}, ja_corrigiu=False, **mais)
+                        resta=lambda: resta, perguntar=perguntar, _corrigir=corrigir, gravar=lambda p, e: r.gravadas.append(p.ordem), pedidos=[], gravadas=[], motivos={}, ja_corrigiu=False, cortes=[], **mais)
     return r
 
 
@@ -92,6 +92,15 @@ def test_o_conserto_que_traz_dado_novo_nao_entra_e_a_pessoa_ve_o_problema():
     assert ruim in partes[0].texto and any(a["porque"] == "Confira: o prazo não tem medida." and a["trecho"] == ruim for a in partes[0].avisos)
 
 
+def test_a_afirmacao_sem_fonte_sai_registrada_e_na_duvida_fica():
+    solta, presa = "Há poucos fornecedores capazes de atender.", "Existem diversas marcas no mercado, com muitos fabricantes."
+    partes = [_parte(1, "mercado", "MERCADO", f"O valor é de R$ 100,00. {solta}\n\n{presa} Por isso, a disputa é por item.")]
+    r = _redacao(partes)
+    resumo = redator_fim.conferir(r, redator.ServicoForaDoAr)
+    assert solta not in partes[0].texto and presa in partes[0].texto and [c.frase for c in r.cortes] == [solta] and resumo["tiradas_sem_fonte"] == 1
+    assert {a["trecho"] for a in partes[0].avisos} == {solta, presa}
+
+
 def test_a_frase_pronta_entra_direto_e_o_recado_vai_para_a_correcao():
     assert redator_fim.pronta("A contratada descarrega o produto sem custo à parte.", "Também será preciso pessoal.")
     assert not redator_fim.pronta("Retirar as frases 63 a 67, que tratam do atestado.", "A contratada apresenta atestado.")
@@ -108,4 +117,4 @@ def test_sem_modelo_ou_sem_tempo_o_documento_sai_conferido_pelo_programa(respost
     partes = [_parte(1, "mercado", "MERCADO", "Há poucos fornecedores capazes. O valor é de R$ 100,00.")]
     resumo = redator_fim.conferir(_redacao(partes, respostas=respostas, resta=resta), redator.ServicoForaDoAr)
     assert resumo["leitura_final"]["rodou"] is False and resumo["leitura_final"]["porque"]
-    assert [v["numero"] for v in resumo["vicios"]] == [22] and partes[0].avisos[0]["porque"].startswith("Confira: afirma sobre o mercado")
+    assert resumo["vicios"] == [] and resumo["tiradas_sem_fonte"] == 1 and partes[0].avisos[0]["trecho"] == "Há poucos fornecedores capazes."

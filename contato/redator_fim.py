@@ -3,7 +3,8 @@
 Entrada: a Redacao de contato/redator.py, com as partes prontas, a ficha e o pedido. Processamento:
 1. contato/redator_vicios.py procura os 22 problemas repetidos, e o conserto que é troca de palavra sai na hora, sem modelo (trocar);
 2. uma leitura inteira, com o olhar da procuradoria e da empresa que disputa, recebe o que já foi aceito na compra e devolve no máximo cinco problemas (TAREFA);
-3. as frases dos dois vão juntas numa correção só, com o certo ao lado, e só as partes que mudaram são lidas de novo, uma vez;
+3. as frases dos dois vão juntas numa correção só, com o certo ao lado, e só as partes que mudaram são lidas de novo, uma vez. A afirmação sobre o mercado, a necessidade ou o passado que
+   continuou sem fonte sai do texto (tirar_sem_fonte);
 4. o que sobrou vira aviso na parte, um por problema, e cada alerta da ficha sai com o destino dele (dos_alertas).
 Saída: o que entra no resumo da redação (vicios, leitura_final e alertas). Se o modelo cai ou falta tempo, o documento sai com a parte do programa feita, e o resumo diz que a leitura não rodou.
 Como se prova: tests/test_redator_fim.py. A medida nos 24 documentos está em docs/mudancas/redator-conferencia-2026-12-27.md."""
@@ -14,7 +15,15 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from contato import redator_conferencia, redator_fala, redator_leitura, redator_posicoes, redator_trechos, redator_vicios
+from contato import (
+    redator_conferencia,
+    redator_corte,
+    redator_fala,
+    redator_leitura,
+    redator_posicoes,
+    redator_trechos,
+    redator_vicios,
+)
 from contato.redator_conferencia import FALTA, simples
 
 TAREFA = "redacao_le_o_fim"
@@ -177,6 +186,30 @@ def _consertar(r: Any, partes: Sequence[Any], achados: Sequence[redator_vicios.V
     return {por_n[n].ordem for n in trocas}
 
 
+def tirar_sem_fonte(r: Any, partes: Sequence[Any], achados: Sequence[redator_vicios.Vicio]) -> int:
+    """A afirmação que depois da correção continua sem dizer de onde veio sai, e fica registrada inteira. Ela só fica, com aviso, quando é a única do parágrafo, quando responde à lei ou quando a
+    frase seguinte depende dela."""
+    numeradas = redator_leitura.frases(partes)
+    sem_fonte = {simples(v.trecho) for v in achados if v.numero == 22}
+    responde = {f.texto for _, f in getattr(r, "respostas_da_lei", {}).values()}
+    vizinhas: dict[tuple[int, int], int] = {}
+    for f in numeradas:
+        vizinhas[f.ordem, f.paragrafo] = vizinhas.get((f.ordem, f.paragrafo), 0) + 1
+    por_ordem, saem = {p.ordem: p for p in partes}, {}
+    for f, depois in zip(numeradas, [*numeradas[1:], None], strict=True):
+        if f.fixa or not f.paragrafo or simples(f.texto) not in sem_fonte or f.texto in responde or vizinhas[f.ordem, f.paragrafo] < 2:
+            continue
+        junto = depois is not None and (depois.ordem, depois.paragrafo) == (f.ordem, f.paragrafo)
+        if junto and redator_corte.depende(depois.texto):
+            continue
+        saem[f.n], vizinhas[f.ordem, f.paragrafo] = "", vizinhas[f.ordem, f.paragrafo] - 1
+        c = redator_corte.Corte(por_ordem[f.ordem].titulo, f.texto, "", "afirma sobre o mercado, a necessidade ou o passado e não diz de onde")
+        r.cortes.append(c)
+        por_ordem[f.ordem].avisos.append({"trecho": c.frase, "porque": f"O sistema tirou esta frase, porque ela {c.porque}."})
+    redator_leitura.trocar(partes, saem, numeradas)
+    return len(saem)
+
+
 def avisar(partes: Sequence[Any], sobrou: Sequence[redator_vicios.Vicio]) -> None:
     """O que o programa não consertou, um aviso por problema, na primeira parte em que ele aparece."""
     por_titulo = {p.titulo: p for p in reversed(partes)}
@@ -218,6 +251,7 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
             final["segunda"] = [{"trecho": f.texto, "problema": p, "certo": c} for f, p, c in lidos]
     except fora_do_ar as erro:          # o documento já está escrito: ele sai com a conferência do programa, e o resumo diz que a leitura não rodou
         final.update(rodou=False, porque=str(erro))
+    tiradas = tirar_sem_fonte(r, partes, _vicios(r, partes))
     depois, por_ordem = _vicios(r, partes), {p.ordem: p for p in partes}
     avisar(partes, depois)
     for f, problema, _ in lidos:
@@ -226,5 +260,5 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
     alertas = dos_alertas(r.alertas, partes)
     for p in partes:
         r.gravar(p, p.exigencias)
-    return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas,
+    return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas, "tiradas_sem_fonte": tiradas,
             "leitura_final": {**final, "segundos": round(time.monotonic() - comeco, 1)}, "alertas": alertas}
