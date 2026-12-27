@@ -13,7 +13,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts/prova_das_telas/__main__.py")
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
-NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3}
+NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, **{f"na_etapa_{n}": n + 2 for n in range(2, 10)}}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
@@ -40,6 +40,11 @@ def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, qua
     assert len(escolhidas) == (quantas or len(todas)) and escolhidas[0]["nome"] == primeira
 
 
+def test_a_pagina_da_compra_esta_na_lista_em_cada_etapa_e_nos_dois_perfis():
+    das_etapas = {(t["perfil"], t["endereco"]) for t in prova.escolhidas(prova.telas(NUMEROS), "página da compra", "")}
+    assert das_etapas == {(perfil, f"/compra?processo={n + 2}") for n in range(2, 10) for perfil in ("central", "saude")}
+
+
 def test_nome_que_nao_existe_para_com_a_lista_dos_que_existem():
     with pytest.raises(SystemExit, match="não há tela com o nome pagina inventada. As que há: entrar, "):
         prova.escolhidas(prova.telas(NUMEROS), None, "[telas: página inventada]")
@@ -63,7 +68,7 @@ def pagina():
             navegador = getattr(p, __import__("os").environ.get("CONTATO_TESTE_NAVEGADOR", "chromium")).launch()
         except playwright.Error as erro:
             pytest.skip(f"sem o navegador do Playwright: {str(erro)[:80]}")
-        yield navegador.new_page(viewport={"width": 390, "height": 600})
+        yield navegador.new_context(viewport={"width": 390, "height": 600}).new_page()
 
 
 CERTA = """<style>button, input {font: inherit}</style><main style="font:16px sans-serif"><h1>Compras</h1><p>Um texto que cabe na tela.</p><button onclick="this.textContent = 'Aberto'">Abrir</button><p><a href="#fim">Ir ao fim</a></p>
@@ -99,8 +104,34 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
     ('<p style="width:700px">Largo demais</p>', "a página rola de lado: "),
     ('<button style="width:40px;overflow:hidden;white-space:nowrap">Um texto comprido</button>', 'texto cortado de lado: button "Um texto comprido"'),
     ('<p style="font-size:11px">Miúdo</p>', 'letra de 11px: p "Miúdo"'),
+    ('<button hidden style="display:inline-flex">Procurar de novo</button>', 'devia estar escondido: button "Procurar de novo"'),
     ('<div style="position:relative;height:30px"><span>Um</span><span style="position:absolute;left:0">Por cima</span></div>', 'um por cima do outro: span "Um" e span "Por cima"'),
 ])
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
     pagina.set_content(CERTA.replace("<h1>", estrago + "<h1>"))
     assert any(a.startswith(comeco) for a in pagina.evaluate(prova.OLHA, "main"))
+
+
+# a entrada de página do sistema (tela.css): o miolo aparece aos poucos. A página comprida é a que saía vazia na foto do motor do Safari
+ENTRADA = "<style>main{animation:pagina .35s cubic-bezier(.2,.7,.2,1) both}@keyframes pagina{from{opacity:0;transform:translateY(8px)}}</style>"
+COMPRIDA = CERTA.replace('<p id="fim">', "<p>Papel sulfite A4</p>" * 120 + '<p id="fim">')
+
+
+def _foto(pagina, tmp_path, html):
+    pagina.set_content(html)
+    return prova.Prova(None, None, "chromium", 390, tmp_path).fotografa(pagina, "main", tmp_path / "foto.png")
+
+
+def test_a_foto_espera_a_pagina_acabar_de_entrar_e_tem_todos_os_textos(pagina, tmp_path):
+    assert _foto(pagina, tmp_path, ENTRADA + COMPRIDA) == [] and (tmp_path / "foto.png").stat().st_size > 5000
+    assert pagina.evaluate("() => document.getAnimations().every(a => a.playState === 'finished')")
+
+
+@pytest.mark.parametrize("estrago, quantos, primeiro", [
+    ("<style>main{opacity:0}</style>", 127, 'h1 "Compras"'),                                                                       # o miolo inteiro que nunca aparece
+    ("<style>main{animation:nunca 1s step-start infinite}@keyframes nunca{0%,100%{opacity:0}}</style>", 127, 'h1 "Compras"'),      # o que fica preso no começo da entrada
+    ("<style>#fim{color:#fff}</style>", 1, 'p "Fim"'),                                                                              # um texto só, da cor do fundo
+])
+def test_o_texto_que_existe_e_nao_aparece_na_foto_entra_na_lista(pagina, tmp_path, estrago, quantos, primeiro):
+    achados = _foto(pagina, tmp_path, estrago + COMPRIDA)
+    assert len(achados) == 1 and re.fullmatch(rf"a foto não mostra {quantos} de 127 textos da página, a começar por: {re.escape(primeiro)}", achados[0]), achados

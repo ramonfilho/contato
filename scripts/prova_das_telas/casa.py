@@ -16,11 +16,12 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, pesquisa_de_precos, redator_de_exemplo
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests import test_compra_em_andamento as andamento
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -34,6 +35,22 @@ OBJETOS = ("Aquisição de papel sulfite A4 para as unidades da Secretaria Munic
 FORA = [{"chave": f"{18715409000150 + n:014d}-1-{n + 1:06d}/2026", "objeto": f"Aquisição de papel sulfite A4 para {c}, compra {n + 1}", "orgao": f"Prefeitura de {c}", "municipio": c, "uf": "MG",
          "forma": "pregao_eletronico", "relacao": "igual" if n % 2 == 0 else "parecida", "tem_o_documento": None, "escolhida_pelo_juiz": n == 0}
         for n, c in enumerate(("Betim", "Juiz de Fora", "Uberaba", "Divinópolis", "Ipatinga", "Ibirité"))]
+
+
+# até onde anda cada compra da página da compra. A primeira etapa, o pedido, já nasce feita, e quem a mostra é a página do documento do pedido
+PARADAS = {"na_etapa_2": None, "na_etapa_3": "estudo-tecnico", "na_etapa_4": "pesquisa-de-precos", "na_etapa_5": "termo-de-referencia", "na_etapa_6": "requisicao", "na_etapa_7": "edital",
+           "na_etapa_8": "aprovacoes", "na_etapa_9": "fim"}
+
+
+def _nas_etapas(fonte, da_saude: int, central: int) -> dict[str, int]:
+    """Uma compra parada em cada etapa, levada até ali pelas mesmas chamadas da tela (tests/test_compra_em_andamento.py)."""
+    andamento.certo = lambda op, **argumentos: fonte._chamar(op, argumentos)
+    numeros = {}
+    for chave, parada in PARADAS.items():
+        numeros[chave] = andamento.abrir(da_saude)
+        if parada:
+            andamento.ate(da_saude, central, numeros[chave], parada)
+    return numeros
 
 
 def _conferidas(pedido: dict) -> dict:
@@ -76,7 +93,8 @@ def _semear(con: db.Conexao) -> dict[str, int]:
         achado = fonte.encaixar([texto])[0]
         item = achado["item"] or achado["alternativas"][0]
         numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
-    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+    da_saude = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
+    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": da_saude, **_nas_etapas(fonte, da_saude, central)}
 
 
 class Casa:
@@ -87,6 +105,7 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
+        pesquisa_de_precos.resumo = redator_de_exemplo.precos_de_exemplo      # sem preço, a compra não passa da etapa dos preços
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
         self.numeros = _semear(molde)

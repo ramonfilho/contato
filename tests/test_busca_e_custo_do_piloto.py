@@ -166,7 +166,7 @@ def test_curinga_e_texto_curto_nao_viram_busca_ampla(con):
     central = _id(con, "central@teste.invalid")
     assert [g["total"] for g in busca_do_piloto.buscar(con, central, "%%")["grupos"]] == [0, 0, 0, 0]
     assert [g["total"] for g in busca_do_piloto.buscar(con, central, "__")["grupos"]] == [0, 0, 0, 0]
-    for ruim in ("", " ", "a", "x" * 81, None, 7):
+    for ruim in ("", " ", "a", "x" * 501, None, 7):
         with pytest.raises(busca_do_piloto.TermoInvalido):
             busca_do_piloto.buscar(con, central, ruim)
     assert [g["total"] for g in busca_do_piloto.buscar(con, central, "'; DROP TABLE usuario; --")["grupos"]] == [0, 0, 0, 0]

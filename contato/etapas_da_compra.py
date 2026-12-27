@@ -13,7 +13,7 @@ from typing import Any
 
 ETAPAS: tuple[tuple[str, str], ...] = (
     ("pedido", "Pedido"), ("modelo", "Modelo"), ("estudo-tecnico", "Estudo técnico"), ("pesquisa-de-precos", "Preços"),
-    ("termo-de-referencia", "Termo de referência"), ("requisicao", "Requisição"), ("edital", "Edital e minuta"), ("aprovacoes", "Aprovações"),
+    ("termo-de-referencia", "Termo de referência"), ("requisicao", "Requisição"), ("edital", "Edital e minuta"), ("aprovacoes", "Parecer e autorização"),
     ("pronto", "Pronto para publicar"))
 NOMES = dict(ETAPAS)
 ORDEM = {slug: n for n, (slug, _) in enumerate(ETAPAS)}
@@ -35,6 +35,8 @@ SECRETARIA, COMPRAS = "secretaria", "compras"
 APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo técnico ou o termo de referência de uma secretaria (acesso_do_piloto.nomear_aprovador)
 DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
 QUEM_APROVA = {"orcamento": ("Orçamento", "do orçamento"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
+O_QUE_FALTA_DE_FORA = {"orcamento": ("Falta a aprovação do orçamento.", "Registrar a resposta do orçamento"),
+                       "juridico": ("Falta o parecer do jurídico.", "Registrar o parecer"), "autoridade": ("Falta a autorização da autoridade.", "Registrar a autorização")}
 
 
 def etapa_na_tela(do_banco: str, tem_modelo: bool) -> str:
@@ -63,7 +65,7 @@ def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
     documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if ORDEM[atual] > ORDEM[etapa]:
-        # o edital está escrito e enviado, e só vira aprovado com as aprovações do fim
+        # o edital está escrito e enviado, e só vira aprovado com o parecer e a autorização do fim
         return "aprovado" if etapa != "edital" or atual == "pronto" else "enviado"
     if documento is None or ORDEM[atual] < ORDEM[etapa]:
         return "nao" if documento is None else "pronto"
@@ -76,7 +78,7 @@ def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
 
 
 def devolvida_das_aprovacoes(compra: dict[str, Any]) -> dict[str, Any] | None:
-    """O movimento que trouxe a compra das aprovações de volta para o edital, quando é o último dela."""
+    """O movimento que trouxe a compra do parecer e da autorização de volta para o edital, quando é o último dela."""
     ultimo = compra["movimentos"][-1] if compra["movimentos"] else None
     return ultimo if ultimo and ultimo["tipo"] == "devolucao" and ultimo["para_etapa"] == "edital" else None
 
@@ -95,7 +97,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if etapa == "aprovacoes":
         dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
         falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
-        return ponto(falta, COMPRAS, f"Falta a aprovação {QUEM_APROVA[falta][1]}.", "Registrar as aprovações")
+        return ponto(falta, COMPRAS, *O_QUE_FALTA_DE_FORA[falta])
     ultimo = _ultima_resposta(compra, etapa)
     if etapa == "pesquisa-de-precos":
         if ultimo and ultimo["acao"] == "enviou":
@@ -117,7 +119,7 @@ def situar(compra: dict[str, Any]) -> dict[str, Any]:
     if voltou:
         return ponto("corrigir", dono, f"{oque[0].upper()}{oque[1:]} {'voltaram' if etapa == 'edital' else 'voltou'} para corrigir.", "Corrigir e enviar", voltou["motivo"])
     escrito = "estão escritos" if etapa == "edital" else "está escrita" if etapa == "requisicao" else "está escrito"
-    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {'mandar para as aprovações' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
+    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {'mandar para o parecer' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
 
 
 def faz_a_parte_de(quem: dict[str, Any], compra: dict[str, Any]) -> tuple[str, ...]:

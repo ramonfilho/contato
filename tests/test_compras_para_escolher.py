@@ -921,7 +921,7 @@ def test_a_pagina_sem_busca_pede_os_nomes_antes_do_clique(compras, com_os_nomes,
     escolher.escolher(con, usuarios["saude"], processo, tipo=TR, origem="contagem", chave_compra=compras["obra"], mostradas=[compras["obra"]], texto_buscado="café 529.982." + "247-25")
     feita = site.so_abrir(f"processo={processo}&tipo={TR}")["body"]
     assert 'data-de-fora="clique"' in feita and 'name="nomes" value=""' in feita and site.perguntas == []
-    com_banco, site.fonte = site.fonte, tela.Fonte(lambda *a, **k: pytest.fail("os nomes não passam pelo banco"))
+    com_banco, site.fonte = site.fonte, tela.Fonte(lambda op, *a, **k: {"respostas": {}} if op == "respostas_guardadas.ler" else pytest.fail(f"os nomes só leem o que está guardado, e não {op}"), disparar=lambda *a: None)
     r = tratar(site.fonte, "/compras-parecidas", "POST", {**_escondidos(feita, "de_fora"), "acao": "nomes"}, site.sessao)
     assert json.loads(r["body"]) == {"nomes": "café em pó|café torrado||gêneros alimentícios"} and not any("529" in p for p in site.perguntas)
     curto = tratar(site.fonte, "/compras-parecidas", "POST", {**_escondidos(feita, "de_fora"), "acao": "nomes", "texto": "x"}, site.sessao)
