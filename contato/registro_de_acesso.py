@@ -26,7 +26,7 @@ ENTRADA, SAIDA, OUTRA = "entrada", "saida", "outra"
 # o nome de cada página no registro, e como ele aparece para quem lê. A página nova que não está aqui entra com o próprio endereço, que é nome do sistema
 PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido",
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
-           "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", ENTRADA: "Entrada", SAIDA: "Botão Sair",
+           "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", ENTRADA: "Entrada", SAIDA: "Botão Sair",
            OUTRA: "Endereço que não existe"}
 ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/entrar": ENTRADA, "/sair": SAIDA}
 # o que pode vir do pedido como detalhe: o documento e a etapa da compra, sempre com o nome fixo do sistema

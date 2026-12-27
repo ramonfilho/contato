@@ -27,9 +27,9 @@ def test_o_aviso_abre_sem_login_e_diz_com_quem_falar():
     assert len(_texto(r["body"]).split()) < 290      # curto: cabe em dois minutos de leitura
 
 
-def test_a_entrada_o_esqueci_a_senha_e_o_rodape_levam_ao_aviso():
+def test_a_entrada_e_o_rodape_levam_ao_aviso():
     casca = visual.pagina_com_casca("Teste", "<h1>Teste</h1>", base=BASE, cascata=CASCATA)
-    for corpo in (_abre("/entrar")["body"], _abre("/esqueci-a-senha")["body"], casca):
+    for corpo in (_abre("/entrar")["body"], casca):
         assert corpo.count(f'href="{BASE}/privacidade"') == 1
     assert casca.index("rodape-da-tela") < casca.index("</main>")
 

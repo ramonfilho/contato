@@ -26,6 +26,8 @@ As operações (as peças seguintes do piloto entram por OPERACOES e por executa
 6.1- os usuários (contato/acesso_do_piloto.py). acesso.usuarios lista, acesso.criar_usuario cria e, desde 26/12/2026 (migração 0054), acesso.mudar_usuario recebe
    usuario_id, alvo_id e uma mudança só: cria_acessos (o poder de criar os acessos da secretaria, que só o central dá e tira), bloqueado ou senha. Quem tem o poder só
    alcança usuário comum da própria secretaria, e fora disso a resposta é {"mudou": false, "motivo": "negado"}.
+   A senha de outra pessoa do setor de compras o central também troca. acesso.trocar_a_propria_senha (27/12/2026) recebe usuario_id, atual e nova, de qualquer perfil, e
+   volta sessoes_valem_desde ou o motivo: atual_errada, bloqueada, invalido ou negado.
 7- contratos_do_cliente.gravar: {"contratos": [...], "ligacoes": [...]}, o que a cópia noturna leu da captação
    (contato/compras_contratos.py, passo 8). Quem chama é a função carga-mapa-compras-copia, que fica fora da rede privada
    e é a única que alcança a captação. Grava só o que mudou, numa transação só, sem apagar nada, e devolve as contagens.
@@ -277,6 +279,7 @@ OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova c
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
+OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
@@ -1109,6 +1112,19 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
         try:
             acesso_do_piloto.mudar_usuario(con, argumentos["usuario_id"], argumentos["alvo_id"], **{mudancas[k]: v for k, v in argumentos.items() if k in mudancas})
             return {"mudou": True}
+        except acesso_do_piloto.AcessoNegado:
+            return {"mudou": False, "motivo": "negado"}
+        except acesso_do_piloto.CadastroInvalido as erro:
+            return {"mudou": False, "motivo": "invalido", "texto": str(erro)}
+    if op == "acesso.trocar_a_propria_senha":
+        if set(argumentos) != {"usuario_id", "atual", "nova"}:
+            raise EventoInvalido("acesso.trocar_a_propria_senha recebe so usuario_id, atual e nova")
+        try:
+            return {"mudou": True, "sessoes_valem_desde": acesso_do_piloto.trocar_a_propria_senha(con, argumentos["usuario_id"], atual=argumentos["atual"], nova=argumentos["nova"])}
+        except acesso_do_piloto.ContaBloqueada:
+            return {"mudou": False, "motivo": "bloqueada"}
+        except acesso_do_piloto.SenhaAtualErrada:
+            return {"mudou": False, "motivo": "atual_errada"}
         except acesso_do_piloto.AcessoNegado:
             return {"mudou": False, "motivo": "negado"}
         except acesso_do_piloto.CadastroInvalido as erro:

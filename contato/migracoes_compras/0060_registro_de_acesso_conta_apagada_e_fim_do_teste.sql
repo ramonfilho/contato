@@ -50,7 +50,14 @@ REVOKE EXECUTE ON FUNCTION limpar_registro_de_acesso() FROM PUBLIC;
 
 -- 2. A CONTA APAGADA. A linha fica, porque o histórico das compras aponta para ela, e tudo o que diz quem é a pessoa sai.
 ALTER TABLE usuario ADD COLUMN apagada_em TEXT;
-GRANT SELECT (apagada_em) ON usuario TO compras_acesso;
+GRANT SELECT (apagada_em, ve_custo) ON usuario TO compras_acesso;
+
+-- A senha de outra pessoa do setor de compras (27/12/2026). A regra da migração 0054 só deixa mudar usuário de secretaria, e quem esquecia a senha do perfil "Central de
+-- compras" ficava sem saída. A própria conta fica de fora, porque a pessoa troca a dela dizendo a atual, e a da Bring também, porque quem a tomasse veria o custo de IA.
+CREATE POLICY o_central_troca_a_senha_de_outro_central ON usuario FOR UPDATE TO compras_acesso
+  USING (prefeitura_id = compras_variavel('app.prefeitura_id')::integer AND compras_variavel('app.papel') = 'central' AND papel = 'central' AND NOT ve_custo
+         AND apagada_em IS NULL AND id <> compras_variavel('app.usuario_id')::integer)
+  WITH CHECK (prefeitura_id = compras_variavel('app.prefeitura_id')::integer AND papel = 'central' AND NOT ve_custo AND id <> compras_variavel('app.usuario_id')::integer);
 
 -- O nome como expressão de busca: em qualquer caixa, com ou sem acento, e com qualquer espaço entre as palavras. O nome de uma palavra só volta vazio, porque
 -- procurar por ele estragaria outras palavras dos documentos.

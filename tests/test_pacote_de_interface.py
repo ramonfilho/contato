@@ -38,8 +38,8 @@ def da_sessao(cookie):
 def test_toda_pagina_leva_o_pacote_antes_do_tela_js_e_sem_defer(fonte):
     """Sem defer, a página só aparece com o pacote ligado, e nenhum clique passa antes dele."""
     _, sessao = entrar(fonte, "central@teste.invalid", CHAVE)
-    for rota in ("/entrar", "/esqueci-a-senha", "/", "/pedido", "/processos", "/usuarios", "/custo-ia", "/fornecedores", "/busca", "/nao-existe"):
-        cabeca = abrir(fonte, rota, "" if rota in ("/entrar", "/esqueci-a-senha") else sessao)["body"].split("</head>")[0]
+    for rota in ("/entrar", "/minha-senha", "/", "/pedido", "/processos", "/usuarios", "/custo-ia", "/fornecedores", "/busca", "/nao-existe"):
+        cabeca = abrir(fonte, rota, "" if rota == "/entrar" else sessao)["body"].split("</head>")[0]
         scripts = re.findall(r'<script src="[^"]*/static/([a-z.-]+)\?v=[0-9a-f]{8}"([^>]*)>', cabeca)
         assert [s[0] for s in scripts] == ["interface-ajustes.js", "interface.js", "tela.js"], rota
         assert [("defer" in s[1], "async" in s[1]) for s in scripts] == [(False, False), (False, False), (True, False)], rota

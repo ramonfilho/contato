@@ -94,9 +94,9 @@ def test_o_usuario_comum_da_secretaria_nao_ve_nem_muda_ninguem(con):
     assert _cria(con, "comum") == {"criado": False, "motivo": "negado"} and _muda(con, "comum", "colega", **TROCA) == NEGADO
 
 
-def test_o_central_cuida_dos_usuarios_de_secretaria_e_nao_de_outro_central(con):
+def test_o_central_cuida_dos_usuarios_de_secretaria_e_de_outro_central_so_troca_a_senha(con):
     assert _muda(con, "central", "ana", bloqueado=True) == {"mudou": True} and _entra(con, "ana")["motivo"] == "acesso_bloqueado"
-    assert _muda(con, "central", "outro.central", bloqueado=True) == NEGADO and _muda(con, "central", "outro.central", **TROCA) == NEGADO
+    assert _muda(con, "central", "outro.central", bloqueado=True) == NEGADO and _muda(con, "central", "outro.central", **TROCA) == {"mudou": True}
     assert _cria(con, "central", papel="central", secretaria="", cria_acessos=True)["motivo"] == "invalido"
 
 

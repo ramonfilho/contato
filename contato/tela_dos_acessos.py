@@ -18,6 +18,7 @@ _e = visual._e
 MUDOU_NA_CONTA = {"criado": "Criou a conta de {}", "senha": "Trocou a senha de {}", "bloquear": "Bloqueou o acesso de {}", "desbloquear": "Desbloqueou o acesso de {}",
                   "dar": "Deixou {} criar acessos", "tirar": "Tirou de {} o poder de criar acessos", "aprova": "Mudou o que {} aprova", "apagar": "Apagou a conta de {}"}
 PORQUES = {"senha-ou-email-errado": "senha ou e-mail errado", "senha-errada-cinco-vezes": "bloqueio de 15 minutos depois de cinco senhas erradas",
+           "senha-atual-errada": "errou a senha atual", "senha-fora-da-regra": "a senha nova não servia",
            "acesso-bloqueado": "o acesso está bloqueado", "acesso-fechado": "o acesso foi bloqueado ou a senha foi trocada"}
 
 
@@ -27,6 +28,8 @@ def frase(linha: dict[str, Any], nomes: dict[int, str]) -> str:
     na_conta = re.fullmatch(r"([a-z]+)-(\d+)", detalhe)
     if linha["pagina"] == "usuarios" and na_conta and na_conta[1] in MUDOU_NA_CONTA:
         return MUDOU_NA_CONTA[na_conta[1]].format(nomes.get(int(na_conta[2]), "uma conta que não existe mais"))
+    if linha["pagina"] == "minha-senha" and linha["o_que"] == "mudou":
+        return "Trocou a própria senha"
     if linha["o_que"] in ("entrou", "saiu", "nao-entrou"):
         return o_que + (f": {PORQUES[detalhe]}" if detalhe in PORQUES else "")
     dela = registro.DETALHES.get(detalhe) or PORQUES.get(detalhe, "")
