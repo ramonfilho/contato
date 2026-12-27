@@ -65,6 +65,14 @@
     if (liga) endereco.searchParams.set('atencao', '1'); else endereco.searchParams.delete('atencao');
     history.replaceState(history.state, '', endereco);
   });
+  // o envio de dentro de um item leva o filtro junto, e a lista volta como estava
+  document.addEventListener('submit', function (e) {
+    var filtra = $('[data-so-atencao][aria-pressed=true]');
+    if (!filtra || !e.target.closest('.lista-precos') || e.target.elements.atencao) return;
+    var campo = document.createElement('input');
+    campo.type = 'hidden'; campo.name = 'atencao'; campo.value = '1';
+    e.target.appendChild(campo);
+  }, true);
   var procura = $('[data-procura-os-precos]');
   if (procura) {
     var pede = procura.getAttribute('data-procura-os-precos'), outraVez = $('.br-button', procura);

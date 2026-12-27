@@ -214,6 +214,10 @@ class Fonte:
         """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py). O item que ninguém pesquisou é pesquisado nesta chamada."""
         return self._chamar("precos.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
 
+    def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
+        return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, **mais})
+
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})

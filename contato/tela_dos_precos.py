@@ -9,17 +9,43 @@ A pesquisa que ainda não foi feita demora mais do que uma página comum. Por is
 """
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
+from datetime import date
 from typing import Any
+from urllib.parse import urlencode
 
 from contato import etapas_da_compra as etapas
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
+from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
 from contato.tela_visual import _e, icone
 
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
 PROCURANDO = "Estamos procurando os preços desta compra."
 SEM_RESPOSTA = "Os preços não chegaram. Abra a página de novo para procurar outra vez."
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
+
+
+@dataclass(frozen=True)
+class Pagina:
+    """O que toda peça de dentro do item usa. `pode` diz se a pessoa muda os preços agora, `escrito` é o que ela mandou e o servidor recusou."""
+    base: str
+    cascata: dict
+    compra: dict
+    de: str
+    pode: bool
+    escrito: dict[str, str]
+
+
+def inteiro(texto: str | None) -> int | None:
+    return int(texto) if texto and texto.isascii() and texto.isdecimal() and len(texto) < 16 else None
+
+
+def pode_mexer(papel: str, compra: dict) -> bool:
+    """Os preços mudam enquanto a pesquisa está com quem a faz, antes de enviar ou depois de devolvida."""
+    s = etapas.situar(compra)
+    return s["etapa"] == "pesquisa-de-precos" and s["momento"] in ("conferir", "corrigir") and etapas.e_a_vez_de(papel, compra, s)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -72,17 +98,116 @@ def filtro(base: str, compra: dict, de: str, itens: list[dict], so_atencao: bool
             f'<span data-ligado>Mostrar todos os itens</span><span data-desligado>Só o que pede atenção ({n})</span></a>')
 
 
-def lista(base: str, cascata: dict, compra: dict, pesquisa: dict, de: str, *, abre: int | None, so_atencao: bool) -> str:
+def lista(pg: Pagina, pesquisa: dict, *, abre: int | None, so_atencao: bool) -> str:
     itens = pesquisa["itens"]
     primeiro = abre if abre is not None else next((i["item_id"] for i in itens if i["falta"]), None)
-    linhas = "".join(linha_do_item(i, dentro_do_item(i), i["item_id"] == primeiro) for i in itens)
+    linhas = "".join(linha_do_item(i, dentro_do_item(pg, i), i["item_id"] == primeiro) for i in itens)
     cabeca = "".join(f"<span>{t}</span>" for t in ("Item", "Quantidade", "Preços que valem", "Preço de cada um", "Total", "Situação"))
-    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2>{filtro(base, compra, de, itens, so_atencao)}</div>'
+    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2>{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}</div>'
             f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
 
 
-def dentro_do_item(item: dict) -> str:
-    return f'<p class="descricao">{_e(item["descricao"] or item["texto"])}</p>'
+# ---------------------------------------------------------------------------------------------------------
+# Dentro do item: os preços achados.
+
+def dia_br(iso: str) -> str:
+    return visual.data_br(date.fromisoformat(iso[:10]))
+
+
+def formulario(pg: Pagina, item: dict, acao: str, dentro: str, classe: str = "", extra: str = "", **campos: Any) -> str:
+    """Um envio que muda este item. Ele volta para o mesmo item, e leva a página de onde a pessoa veio."""
+    return (f'<form method="post" action="{_e(pg.base)}{tc.PRECOS}"{classe and f" class={classe}"}{extra}>'
+            f'{tc.escondidos(pg.cascata, pg.compra, pg.de, acao=acao, item=item["item_id"], **campos)}{dentro}</form>')
+
+
+def _origem(p: dict) -> str:
+    """De que compra veio o preço: o produto como foi vendido, quem comprou, o número da compra e a quantidade."""
+    onde = ", ".join(x for x in (p.get("cidade"), p.get("uf")) if x)
+    linhas = [f'{p.get("orgao") or "Órgão sem nome na base"}{f" ({onde})" if onde else ""}', p.get("compra") or ""]
+    if p.get("quantidade"):
+        linhas.append(f'Comprou {tc.quantidade_falada(p["quantidade"])} {p.get("unidade") or ""}'.strip())
+    return f'<strong>{_e(p["descricao"])}</strong>' + "".join(f"<span>{_e(x)}</span>" for x in linhas if x)
+
+
+def _na_conta(p: dict) -> str:
+    """Vale ou não vale, e por quê."""
+    if p["usa"]:
+        return tc.etiqueta("ok", "check", "Vale") + (f'<span>{_e(p["motivo"])}</span>' if p["motivo"] else "")
+    return tc.etiqueta("mudo", "x", "Não vale") + f'<span>{_e(p["motivo"] or "Este preço ficou de fora da conta.")}</span>'
+
+
+def _valor(p: dict) -> str:
+    conta = p.get("conta")
+    corrigido = (f'<span>Corrigido pelo IPCA para {dinheiro(p["vale"])}, de {_e(mes_br(conta["de"]))} a {_e(mes_br(conta["ate"]))}</span>' if conta and p.get("vale") else "")
+    return f'<strong>{dinheiro(p["preco"])}</strong>{corrigido}'
+
+
+def mes_br(mes: Any) -> str:
+    """O mês do índice, que a base guarda como 2025-07, escrito como 07/2025."""
+    m = re.match(r"(\d{4})-?(\d{2})", str(mes))
+    return f"{m[2]}/{m[1]}" if m else str(mes)
+
+
+def _acao_do_preco(pg: Pagina, item: dict, p: dict) -> str:
+    if not p["usa"]:
+        return formulario(pg, item, "pos", '<button class="br-button secondary small" type="submit">Pôr na conta</button>', preco_id=p["id"])
+    campo = f'motivo-{item["item_id"]}-{p["id"]}'
+    return ('<details class="tirar"><summary class="br-button secondary small">Tirar da conta</summary>' + formulario(
+        pg, item, "tirou", f'<div class="br-input"><label for="{campo}">Por que este preço sai?</label><input id="{campo}" name="texto" type="text" maxlength="2000" required '
+        'data-falta="Escreva por que este preço sai da conta."></div><button class="br-button primary small" type="submit">Tirar</button>', preco_id=p["id"]) + "</details>")
+
+
+def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> str:
+    linhas = "".join(
+        f'<tr{"" if p["usa"] else " class=fora"}><td class="origem">{_origem(p)}</td><td>{_e(p.get("empresa") or "Sem o nome na base")}<span>{_e(cnpj_escrito(p.get("cnpj") or ""))}</span></td>'
+        f'<td>{dia_br(p["dia"])}</td><td>{_e(p["fonte"])}</td><td class="num">{_valor(p)}</td><td>{_na_conta(p)}</td>{f"<td>{_acao_do_preco(pg, item, p)}</td>" if pg.pode else ""}</tr>'
+        for p in precos)
+    colunas = "".join(f'<th scope="col"{" class=num" if c == "Preço" else ""}>{c}</th>' for c in ("Compra de origem", "Empresa que vendeu", "Data", "Fonte", "Preço", "Na conta", *(["Mudar"] if pg.pode else [])))
+    return (f'<div class="br-table tabela-dos-precos"><div class="responsive" tabindex="0" role="region" aria-label="{_e(nome)}: {_e(item["texto"])}"><table><thead><tr>{colunas}</tr></thead>'
+            f"<tbody>{linhas}</tbody></table></div></div>")
+
+
+def precos_achados(pg: Pagina, item: dict) -> str:
+    novos = sorted(item["precos"], key=lambda p: p["dia"], reverse=True)
+    dentro, fora = [p for p in novos if p["usa"]], [p for p in novos if not p["usa"]]
+    if not novos:
+        return "<p>Nenhuma compra pública parecida apareceu na base. Peça o preço às empresas.</p>"
+    saida = f'<h3>{quantos(len(dentro), "preço achado que vale", "preços achados que valem")}</h3>'
+    saida += tabela_dos_precos(pg, item, dentro, "Preços que valem") if dentro else ""
+    if fora:
+        saida += (f'<details class="mais-precos"{"" if dentro else " open"}><summary>{quantos(len(fora), "preço ficou", "preços ficaram")} de fora da conta. Veja o motivo de cada um.</summary>'
+                  f'{tabela_dos_precos(pg, item, fora, "Preços de fora da conta")}</details>')
+    return saida
+
+
+def dentro_do_item(pg: Pagina, item: dict) -> str:
+    descricao = f'<p class="descricao">{_e(item["descricao"])}</p>' if item["descricao"] and item["descricao"] != item["texto"] else ""
+    return f'{descricao}<section class="parte-do-item">{precos_achados(pg, item)}</section>'
+
+
+# ---------------------------------------------------------------------------------------------------------
+# O que a pessoa faz num item.
+
+FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta."}
+
+
+def anotar(fonte: Any, usuario_id: int, compra: dict, papel: str, campos: dict[str, str]) -> str:
+    """Grava o que a pessoa fez num item. Devolve a frase do erro, ou nada quando gravou. Fora da vez dela, nada muda: o preço que o setor de compras confere não pode mexer."""
+    if not pode_mexer(papel, compra):
+        return NAO_E_A_VEZ
+    acao, item = campos["acao"], inteiro(campos.get("item"))
+    if item is None:
+        return "O pedido veio incompleto, e nada foi gravado."
+    mais: dict[str, Any] = {}
+    if acao in ("tirou", "pos"):
+        mais["preco_id"] = inteiro(campos.get("preco_id", "").removeprefix("-"))
+        if mais["preco_id"] is None:
+            return "O pedido veio incompleto, e nada foi gravado."
+        mais["preco_id"] *= -1 if campos["preco_id"].startswith("-") else 1       # o preço do Portal Nacional tem número negativo
+    if acao == "tirou":
+        mais["texto"] = campos.get("texto", "")
+    r = fonte.anotar_preco(usuario_id, compra["processo"]["id"], item, acao, **mais)
+    return r.get("recusado", "")
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -132,13 +257,13 @@ def procurando(base: str, compra: dict, de: str) -> str:
 
 
 def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de: str, devolvendo: bool = False, abre: int | None = None, so_atencao: bool = False,
-           aviso: str = "", erro: str = "") -> str:
+           aviso: str = "", erro: str = "", escrito: dict[str, str] | None = None) -> str:
     s, papel = etapas.situar(compra), cascata["usuario"]["papel"]
     da_vez = s["etapa"] == "pesquisa-de-precos"
     minha, passou = da_vez and etapas.e_a_vez_de(papel, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
     estado = tc.etiqueta("ok", "check", "Fechada") if passou else tc.etiqueta("info", "clock", "Aberta") if da_vez else tc.etiqueta_do_estado("nao")
     if pesquisa:
-        meio = lista(base, cascata, compra, pesquisa, de, abre=abre, so_atencao=so_atencao)
+        meio = lista(Pagina(base, cascata, compra, de, pode_mexer(papel, compra), escrito or {}), pesquisa, abre=abre, so_atencao=so_atencao)
     else:
         meio = procurando(base, compra, de) if da_vez or passou else ""
     corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Pesquisa de preços</h1>{estado}</div>'
@@ -153,17 +278,23 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     de = de if de in tc.VOLTAS and de != "precos" else "compra"
     if numero is None:
         return tc.nao_achou(tela, base, cascata)
-    erro = ""
-    if metodo == "POST":
+    erro, compra = "", None
+    if metodo == "POST" and campos.get("acao") in FEITOS:
+        compra = fonte.compra(usuario_id, numero)
+        if compra is None:
+            return tc.nao_achou(tela, base, cascata)
+        if not (erro := anotar(fonte, usuario_id, compra, cascata["usuario"]["papel"], campos)):
+            volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **({"atencao": 1} if campos.get("atencao") == "1" else {})}
+            return tela._redireciona(base, f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#item-{campos.get('item')}")
+    elif metodo == "POST":
         feito, erro = tc.responder(tela, fonte, usuario_id, numero, campos)
         if not erro:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
-    compra = fonte.compra(usuario_id, numero)
+    compra = compra or fonte.compra(usuario_id, numero)
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
     comecou = etapas.ORDEM[etapas.situar(compra)["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
     pesquisa = fonte.precos(usuario_id, numero) if comecou and (compra["precos"] or erro or consulta.get("procura") == "1") else None
-    item = entrada.get("item", "")
     return tela._resposta(400 if erro else 200, pagina(
         base=base, cascata=cascata, compra=compra, pesquisa=pesquisa, de=de, devolvendo=consulta.get("devolver") == "1" or bool(erro and campos.get("acao") == "devolveu"),
-        abre=int(item) if item.isdecimal() and len(item) < 10 else None, so_atencao=consulta.get("atencao") == "1", erro=erro))
+        abre=inteiro(entrada.get("item")), so_atencao=entrada.get("atencao") == "1", aviso=FEITOS.get(consulta.get("feito", ""), ""), erro=erro, escrito=campos if erro else None))

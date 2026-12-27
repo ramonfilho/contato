@@ -97,3 +97,42 @@ def test_a_pagina_e_so_de_quem_ve_a_compra_e_a_etapa_que_nao_comecou_nao_pesquis
     nova = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])["id"]
     assert "ainda não começou" in texto(Pessoa(quem["saude"]).abre(nova))
     assert banco.execute("SELECT count(*) AS n FROM precos_achados_do_item WHERE processo_id = %s", (nova,)).fetchone()["n"] == 0
+
+
+def aviso_e_volta(r: dict) -> str:
+    assert r["statusCode"] in (302, 303), texto(r["body"])[:600]
+    return r["headers"].get("location") or r["headers"]["Location"]
+
+
+def test_o_item_mostra_de_que_compra_veio_cada_preco_e_por_que_o_resto_nao_vale(compra, dela, quem, banco):  # noqa: F811
+    carregar(banco, preco(5, 5000.0), preco(6, 610.0, unidade="CAIXA"))
+    r = certo("pedido.abrir", usuario_id=dela.id, secretaria="saude", itens=[{"tipo": None, "codigo": None, "quantidade": "2", "texto": "cadeira de rodas", "unidade": "unidade"}])
+    ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
+    cadeira = item(dela.abre(r["id"]), "cadeira de rodas")
+    dito = texto(cadeira)
+    assert "4 preços achados que valem" in dito and "PREFEITURA DE BETIM 1 (Betim, MG)" in dito and "contrato 1/2026" in dito and "Comprou 10 UNIDADE" in dito
+    assert "EMPRESA 1" in dito and "00.000.000/0000-01" in dito and "Tribunal de Contas de Minas" in dito and re.search(r"\d{2}/\d{2}/\d{4}", dito)
+    assert "2 preços ficaram de fora da conta" in dito and "maior que o dobro" in dito and "unidade é outra" in dito
+
+
+def test_tirar_pede_o_motivo_refaz_a_conta_e_por_de_volta_desfaz(compra, dela):
+    muleta = item(dela.abre(compra), "muleta axilar")
+    numero = re.search(r'id="item-(\d+)"', muleta)[1]
+    qual = re.search(r'name="preco_id" value="(\d+)"', muleta)[1]
+    sem = dela.manda(compra, acao="tirou", item=numero, preco_id=qual, texto="")
+    assert sem["statusCode"] == 400 and "Escreva por que esse preço saiu." in texto(sem["body"])
+    volta = aviso_e_volta(dela.manda(compra, acao="tirou", item=numero, preco_id=qual, texto="O produto é outro.", de="compras"))
+    assert volta.endswith(f"/precos?processo={compra}&de=compras&item={numero}&feito=tirou#item-{numero}")
+    pagina = dela.abre(compra, item=numero, feito="tirou", de="compras")
+    muleta = item(pagina, "muleta axilar")
+    assert "Preço tirado da conta." in texto(pagina) and " open>" in muleta.split("<summary>")[0] and "O produto é outro." in texto(muleta) and 'data-rotulo="Preços que valem">1<' in muleta
+    aviso_e_volta(dela.manda(compra, acao="pos", item=numero, preco_id=qual))
+    assert 'data-rotulo="Preços que valem">2<' in item(dela.abre(compra), "muleta axilar")
+
+
+def test_o_preco_que_foi_ao_setor_de_compras_nao_muda_por_envio_direto(compra, dela, central):
+    muleta = item(dela.abre(compra), "muleta axilar")
+    numero, qual = re.search(r'id="item-(\d+)"', muleta)[1], re.search(r'name="preco_id" value="(\d+)"', muleta)[1]
+    fora = central.manda(compra, acao="tirou", item=numero, preco_id=qual, texto="Não quero este.")
+    assert fora["statusCode"] == 400 and "não está com você agora" in texto(fora["body"]) and 'name="preco_id"' not in fora["body"]
+    assert 'data-rotulo="Preços que valem">2<' in item(dela.abre(compra), "muleta axilar")
