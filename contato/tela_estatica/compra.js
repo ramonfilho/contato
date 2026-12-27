@@ -22,6 +22,24 @@
       var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;
       if (outro) { var antes = campo.value; campo.value = outro.textContent; outro.textContent = antes; campo.focus(); }      // troca os dois, e o de antes continua à mão
     });
+    // as perguntas que mexem no preço chegam depois, no fim da página, e esperam o mouse sair do que fica abaixo delas
+    if (completar.hasAttribute('data-medidas')) {
+      var vezes = 0, fim = $('[data-estado]', completar), acoes = $('.acoes', completar), rato = -1;
+      document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.clientY : -1; }, { passive: true });
+      var entra = function (html) {
+        if (acoes.matches(':hover') || rato >= fim.getBoundingClientRect().top || acoes.contains(document.activeElement)) { setTimeout(function () { entra(html); }, 300); return; }
+        fim.insertAdjacentHTML('beforebegin', html);
+      };
+      var procura = function () {
+        var pede = new URLSearchParams(); pede.set('acao', 'medidas');
+        ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
+        fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin' }).then(function (r) {
+          if (r.status === 202 && ++vezes < 30) { setTimeout(procura, 3000); }
+          return r.status === 200 ? r.text() : '';
+        }).then(function (html) { if (html) { entra(html); } }).catch(function () {});
+      };
+      setTimeout(procura, 1000);
+    }
     if (completar.hasAttribute('data-perguntar')) {
       var mexeu = {}, estado = $('[data-estado]', completar);
       // quem está escrevendo quando a resposta chega não perde o que escreveu

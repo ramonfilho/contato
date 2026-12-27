@@ -141,7 +141,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             "SELECT DISTINCT ON (etapa, campo) etapa, campo, valor, usuario_id, gravado_em FROM campo_da_compra WHERE processo_id = %s ORDER BY etapa, campo, id DESC",
             (processo_id,)).fetchall()]
         compra["precos"] = pesquisa_de_precos.resumo(v, processo_id)
-        compra["pedido"] = complemento_do_pedido.do_banco(v, processo_id, compra["itens"])
+        compra["pedido"], compra["objeto"] = complemento_do_pedido.do_banco(v, processo_id, compra["itens"]), complemento_do_pedido.objeto_do_banco(v, processo_id)
     pessoas = _quem_abriu(con, {processo_id: compra})
     campos: dict[str, dict[str, str]] = {}
     for l in compra["campos_gravados"]:

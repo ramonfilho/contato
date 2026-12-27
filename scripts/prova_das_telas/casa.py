@@ -17,12 +17,12 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 from contato import acesso_do_piloto as acesso
-from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras
+from contato import chamadas_de_ia, complemento_do_pedido, db, fornecedores_na_tela, nuvem, orcamento_da_prefeitura, passado_das_compras
 from contato import tela_compras_parecidas as parecidas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
-from tests import migracoes_reservadas
+from tests import medidas_de_mentira, migracoes_reservadas
 from tests.test_compras_para_escolher import _compra
 from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
 
@@ -106,11 +106,16 @@ def _semear(con: db.Conexao) -> dict[str, int]:
     itens = {"uniforme": {"tipo": "material", "codigo": 901, "quantidade": "40", "texto": "camiseta de malha para uniforme", "unidade": "unidade"},
              "servico": {"tipo": "servico", "codigo": 902, "quantidade": "12", "texto": "manutenção de ar condicionado", "unidade": "mês"}}
     da_saude = {nome: fonte.abrir_pedido(central, "saude", [item], f"prova-{nome}")["id"] for nome, item in itens.items()}
+    quem = con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]
+    for nome, pesquisa in (("servico", medidas_de_mentira.PESQUISA), ("uniforme", medidas_de_mentira.SIMPLES)):      # o serviço mostra as três perguntas do preço, e a compra simples nenhuma
+        con.execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', %s, true, false, %s, %s)",
+                    (da_saude[nome], json.dumps(pesquisa), pesquisa["origem"], quem, db.agora_iso()))
     return {**da_saude, "processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
 
 
 class Casa:
     def __init__(self) -> None:
+        complemento_do_pedido._medidas = lambda: medidas_de_mentira
         migracoes_reservadas.completar_nos_testes()      # o ramo que espera o número de outro ramo também sobe a casa, como nos testes
         self.servidor = os.environ["CONTATO_TESTE_BANCO_URL"]
         self.banco = f"prova_das_telas_{os.getpid()}"

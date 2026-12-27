@@ -232,6 +232,9 @@ class Fonte:
     def o_modelo_disse(self, usuario_id: int, compra_id: int, respostas: dict[str, str]) -> dict:
         return self._chamar("complemento.o_modelo_disse", {"usuario_id": usuario_id, "processo_id": compra_id, "respostas": respostas})
 
+    def medidas_do_preco(self, usuario_id: int, compra_id: int) -> dict:
+        return self._chamar("complemento.medidas", {"usuario_id": usuario_id, "processo_id": compra_id})
+
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 
