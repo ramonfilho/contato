@@ -371,8 +371,7 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 /* as listas: os filtros em cima, as etiquetas do que está ligado, a tabela do pacote e o pé com as páginas */
 .filtros.da-lista{margin-bottom:12px}.filtros.da-lista .acoes{grid-column:auto}.filtros.da-lista .campo-texto{min-width:0}
 .pe-da-lista{margin-top:12px}.pe-da-lista .rodape-tabela{margin:0}
-@media(max-width:640px){.filtros.da-lista{grid-template-columns:repeat(2,minmax(0,1fr));padding:14px;gap:10px 12px}.filtros.da-lista>:is(.campo-texto,.acoes){grid-column:1/-1}}
-@media(max-width:360px){.filtros.da-lista{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.filtros.da-lista{grid-template-columns:minmax(0,1fr);padding:14px;gap:10px}.filtros.da-lista>*{grid-column:1/-1}}
 /* no motor do Safari, a opção mais comprida que o campo contava na largura da página. A folga de 5 de cada lado é do contorno de quem usa o teclado */
 .filtros.da-lista>*{min-width:0}.filtros.da-lista .campo-select{overflow-x:clip;padding-inline:5px;margin-inline:-5px}.filtros.da-lista select{max-width:100%;text-overflow:ellipsis}
 .filtros.da-lista .campo-select:has(#f-secretaria){grid-column:span 2}
@@ -389,3 +388,7 @@ select.ui-fora{font-size:0!important}
   .ui-blocos tbody td{padding:2px 0;border:0}.ui-blocos tbody td:last-child{grid-column:1/-1}
   .ui-blocos tbody td[data-rotulo]::before{content:attr(data-rotulo) ": ";font-weight:600;color:var(--ui-texto-fraco)}
 }
+/* a tabela larga rola dentro da moldura dela, e a seta da ordem não estica a página */
+.ui-rola{position:relative}.ui-ordena .ui-icone{overflow:hidden}
+/* no celular, a barra de baixo das compras parecidas tem três linhas e cobria os cartões: ali ela fica no fim da página */
+@media(max-width:640px){.da-compra .acoes.rodape-da-escolha{position:static;box-shadow:none;border-radius:14px}}
