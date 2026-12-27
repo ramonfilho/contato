@@ -171,7 +171,7 @@ def _abre_a_compra(p, central, site):
                          "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
         site.con().commit()
         p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
-        p.espera("completo. Os documentos já saem com estes dados.")
+        p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
         return
     p.clica("Confirmar e seguir")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
