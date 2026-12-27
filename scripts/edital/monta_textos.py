@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import re
+from pathlib import Path
 
 import psycopg
 
@@ -111,11 +112,41 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
     return secoes
 
 
+_REGRA = re.compile(r"\b(?:arts?\. ?\d[^;.]*?(?:Lei nº [\d./]+|Lei Complementar nº [\d./]+|Decreto Municipal nº [\d./]+|decreto)|Decreto Municipal nº [\d./]+|Lei nº [\d./]+)")
+
+
+def frases_do_sistema() -> list[tuple[str, str, str, list[str]]]:
+    """(texto padrão, seção, frase, artigos que ela cita) de cada frase que não é da prefeitura: as que a lei pede, e as que só entram quando o termo não diz."""
+    sai = []
+    for nome, r in roteiros.FAMILIAS.items():
+        for chave, linhas in r.get("acrescimos", {}).items():
+            dono: list[str] = []
+            for bruta in linhas:
+                x = te.ler_linha(bruta)
+                cita = [m.group(0) for m in _REGRA.finditer(x.texto)]
+                dono = cita if x.texto.endswith(":") else dono if x.nivel != "1" else []
+                sai.append((nome, chave, x.texto, cita or dono))
+        for troca in r["trocas"].values():
+            for bruta in [troca] if isinstance(troca, str) else troca or []:
+                x = te.ler_linha(bruta)
+                if "!tem." in x.cond or "!tr_" in x.cond:
+                    sai.append((nome, "quando o termo não diz", x.texto, [m.group(0) for m in _REGRA.finditer(x.texto)]))
+    return sai
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--banco", required=True)
     p.add_argument("--so")
+    p.add_argument("--frases", type=Path, help="grava a lista das frases que o sistema acrescentou, cada uma com o artigo, e não mexe nos textos")
     a = p.parse_args()
+    if a.frases:
+        vistas: dict[str, tuple[set[str], str, list[str]]] = {}
+        for nome, secao, frase, artigos in frases_do_sistema():
+            vistas.setdefault(frase, (set(), secao, artigos))[0].add(nome)
+        a.frases.write_text("\n".join(f"{n}. [{', '.join(sorted(nomes))}, {secao}] {frase}\n   Regra: {'; '.join(artigos) or 'manda ler o termo de referência, e não cria regra'}" for n, (frase, (nomes, secao, artigos)) in enumerate(vistas.items(), 1)) + "\n", encoding="utf-8")
+        print(len(vistas), "frases")
+        return
     with psycopg.connect(a.banco, options="-c default_transaction_read_only=on") as con:
         for nome, r in roteiros.FAMILIAS.items():
             if a.so and a.so not in nome:

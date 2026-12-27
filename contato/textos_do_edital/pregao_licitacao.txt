@@ -138,12 +138,12 @@ a|resultante de previsão no edital ou no aviso de contratação direta de cláu
 1|Os preços decorrentes da presente contratação poderão ser reajustados, mediante solicitação da contratada, após o interregno mínimo de 1 (um) ano contado da data-base do orçamento estimado, que é {data_base}, mediante aplicação do Índice Nacional de Preços ao Consumidor Amplo — IPCA, conforme previsto no Decreto Municipal nº 1.936/2020 e no art. 92, § 3º, da Lei Federal nº 14.133/2021.
 1|O reajuste incidirá exclusivamente sobre as obrigações iniciadas e concluídas após a ocorrência da anualidade. Nos reajustes subsequentes ao primeiro, o interregno mínimo de 1 (um) ano será contado a partir dos efeitos financeiros do último reajuste concedido.
 1|O reajuste, por decorrer de critério previamente estabelecido no Termo de Referência, no edital e no instrumento contratual, será formalizado, em regra, por apostilamento, dispensada a celebração de termo aditivo, nos termos do art. 136 da Lei nº 14.133/2021
-1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (art. 82, inciso I, da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
+1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (arts. 82, inciso I, e 83 da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
 1|A quantidade mínima a ser cotada é a quantidade total de cada item, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
 1|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
-1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação, conforme a minuta da ata.
-1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital.
-1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 16, inciso XII, do Decreto Municipal nº 846/2023).
+1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação (arts. 29 e 30 do Decreto Municipal nº 846/2023).
+1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital (art. 16, inciso XI, do Decreto Municipal nº 846/2023).
+1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 86, §§ 4º e 5º, da Lei nº 14.133/2021 e art. 16, inciso XII, do Decreto Municipal nº 846/2023).
 1?!por_item|No julgamento por grupo de itens, o preço unitário de cada item não poderá passar do preço unitário estimado para ele na capa deste Edital, e este é o critério de aceitabilidade dos preços unitários (art. 82, § 1º, da Lei nº 14.133/2021 e art. 10 do Decreto Municipal nº 846/2023).
 
 == recursos_orcamentarios | Recursos orçamentários e orçamento estimado
@@ -152,7 +152,7 @@ a|resultante de previsão no edital ou no aviso de contratação direta de cláu
 1?rp|No registro de preços, a dotação orçamentária é indicada antes de cada contratação.
 2|O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}.
 2|O detalhamento dos valores pode ser verificado conforme tabela constante no termo de Referência
-1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento.
+1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento (arts. 105 e 136, inciso IV, da Lei nº 14.133/2021).
 
 == apresentacao_da_proposta | Apresentação da proposta e dos documentos de habilitação
 1|Os licitantes encaminharão, exclusivamente por meio do sistema eletrônico, proposta com a descrição do objeto ofertado e o preço, até a data e o horário estabelecidos para abertura da sessão pública, quando, então, encerrar-se-á automaticamente a etapa de envio dessa documentação.
@@ -419,8 +419,9 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 == medicao_e_pagamento | Recebimento e pagamento
 >|pagamento
 1?!tem.pagamento|O recebimento, a liquidação e o pagamento seguem as condições do Termo de Referência, Anexo I deste Edital.
-1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento.
-1?!tr_recebimento|O recebimento provisório e o recebimento definitivo do objeto seguem os prazos e os métodos do art. 24 do Decreto Municipal nº 847/2023.
+1?!tr_atraso|No atraso de pagamento imputável exclusivamente à Administração, o valor devido será corrigido pelo IPCA entre a data final do prazo e a data do pagamento (art. 92, inciso V, da Lei nº 14.133/2021).
+1?!tr_recebimento|O objeto será recebido provisoriamente pelo fiscal do contrato, de forma sumária, no ato da entrega ou no fim da execução, para a verificação posterior da conformidade com o Termo de Referência e com a proposta (art. 140 da Lei nº 14.133/2021 e art. 24 do Decreto Municipal nº 847/2023).
+1?!tr_recebimento|O recebimento definitivo será feito pelo gestor do contrato, em até 10 (dez) dias úteis do recebimento provisório, depois de verificadas a qualidade, a quantidade e a conformidade do objeto, por termo detalhado (art. 140, § 3º, da Lei nº 14.133/2021).
 1?remuneracao_variavel|A remuneração varia com o desempenho do contratado, conforme as metas, os padrões de qualidade, os critérios de sustentabilidade e os prazos definidos no Termo de Referência (art. 144 da Lei nº 14.133/2021).
 1?pagamento_antecipado|Haverá pagamento antecipado, nas condições e com as garantias do Termo de Referência, onde ele está justificado (art. 145, § 1º, da Lei nº 14.133/2021).
 
@@ -447,10 +448,10 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 2|Advertência pela falta do subitem {item:pre18_1_1} deste edital, quando não se justificar a imposição de penalidade mais grave;
 2|Multa:
 >|multas
-3?!tem.multas|Multa moratória de 1% (um por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) desse valor.
-3?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato.
-3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo.
-3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total.
+3?!tem.multas|Multa moratória de 0,5% (cinco décimos por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) do valor do contrato (art. 8º do Decreto Municipal nº 1.998/2026).
+3?!tem.multas|Multa compensatória de 10% (dez por cento) sobre o valor da parcela inadimplida, na inexecução parcial do contrato (art. 7º do Decreto Municipal nº 1.998/2026).
+3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo (art. 7º do Decreto Municipal nº 1.998/2026).
+3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total (art. 7º do Decreto Municipal nº 1.998/2026).
 3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
 2|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo máximo de 3 (três) anos, nos casos dos subitens {item:pre18_1_2} a {item:pre18_1_7} deste edital, quando não se justificar a imposição de penalidade mais grave;
 2|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo mínimo de 3 (três) anos e máximo de 6 (seis) anos, nos casos dos subitens {item:pre18_1_8} a {item:pre18_1_12}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
@@ -535,7 +536,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 2|O prazo máximo para resposta a pedido de restabelecimento do equilíbrio econômico-financeiro será de até 90 (noventa) dias.
 1|DA SUBCONTRATAÇÃO
 >|subcontratacao
-2?!tem.subcontratacao|Não será admitida a subcontratação do objeto.
+2?!tem.subcontratacao|Não será admitida a subcontratação do objeto (art. 122, § 2º, da Lei nº 14.133/2021).
 2|É vedada a subcontratação de pessoa física ou jurídica que mantenha, ou cujos dirigentes mantenham, vínculo de natureza técnica, comercial, econômica, financeira, trabalhista ou civil com dirigente do órgão contratante ou com agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato, ou que deles seja cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau (art. 122, § 3º, da Lei nº 14.133/2021).
 1?continuado|Por ser o objeto de natureza contínua, o contrato poderá ser prorrogado sucessivamente, respeitada a vigência máxima de 10 (dez) anos, desde que a autoridade competente ateste que as condições e os preços permanecem vantajosos para a Administração (art. 107 da Lei nº 14.133/2021).
 1?matriz|A alocação dos riscos entre o contratante e o contratado é a da matriz de riscos do Termo de Referência, que diz as hipóteses de alteração do contrato para restabelecer o equilíbrio econômico-financeiro, as de extinção e os seguros obrigatórios, e integra o contrato (arts. 22 e 92, inciso IX, da Lei nº 14.133/2021).
