@@ -625,7 +625,7 @@ class Redacao:
             self._tabelas(parte)
             self._avisar_da_praxe(parte)
             self._responder_a_lei(parte)
-            self._estado([parte], "pronta")
+            parte.estado = "pronta"
             self.gravar(parte, parte.exigencias)
             return True
         if parte.chave != "responsavel_pela_elaboracao":
