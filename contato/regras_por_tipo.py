@@ -276,7 +276,9 @@ def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
     tem = set(re.findall(r"[a-z]{4,}", simples(str(p.get("secretaria") or ""))))
     classe = {x[:5] for x in re.findall(r"[a-z]{4,}", simples(str(p.get("classe") or "")))} - {"mater", "equip", "servi", "diver", "outro", "geral", "gerai"}
     total = float((compra.get("precos") or {}).get("total") or 0)
-    serve = p.get("numero") and quer & tem and p.get("ano") == data_do_documento(compra).year and classe & {x[:5] for x in _texto(compra).split()} and total <= float(p.get("valor") or 0)
+    # a classe do bem diz o nome da coisa. A do serviço é larga ("serviços de saúde humana"), e não acha palavra igual no pedido de médicos
+    do_objeto = bool(classe & {x[:5] for x in _texto(compra).split()}) or str(p.get("classe") or "").upper().startswith(("SERVI", "OUTROS SERVI", "OUTROS ESPORTES E SERVI"))
+    serve = p.get("numero") and quer & tem and p.get("ano") == data_do_documento(compra).year and do_objeto and total <= float(p.get("valor") or 0)
     if serve:
         return (f"A linha indicada do plano de contratações anual de {p['ano']} é a {p['numero']}, {str(p['classe']).capitalize()}, da {p['secretaria']}.",
                 {"trecho": f"a {p['numero']}, {str(p['classe']).capitalize()}", "porque": f"Ninguém confirmou esta linha do plano. De onde veio: {p.get('origem') or 'sugestão do sistema'}"})
