@@ -32,7 +32,7 @@ def _duas_senhas(prefixo: str, rotulo: str, erro: str = "") -> str:
     return (f'<div class="br-input"><label for="{prefixo}-senha">{rotulo} (mínimo 10 caracteres)</label>'
             f'<input id="{prefixo}-senha" name="senha" type="password" autocomplete="new-password" minlength="10" data-errado="{SENHA_CURTA}" required></div>'
             f'<div class="br-input"><label for="{prefixo}-senha2">Repita a senha</label>'
-            f'<input id="{prefixo}-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" '
+            f'<input id="{prefixo}-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" data-errado="{SENHA_CURTA}" '
             f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}"{erro} required></div>')
 
 

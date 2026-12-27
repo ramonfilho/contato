@@ -22,7 +22,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, de: str, devolvendo: bool,
     por_item = {i["item_id"]: i for i in (precos or {}).get("itens", [])}
     dinheiro = lambda v: "" if v is None else visual.reais(visual.Decimal(str(v)))  # noqa: E731
     linhas = "".join(
-        f'<tr><td>{_e(i["texto"])}</td><td class="num">{_e(visual.Decimal(str(i["quantidade"])).normalize().__format__("f").replace(".", ","))}</td><td>{_e(i["unidade"] or "")}</td>'
+        f'<tr><td>{_e(i["texto"])}</td><td class="num">{tc.quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td>'
         f'<td class="num">{por_item.get(i["id"], {}).get("precos", 0)}</td><td class="num">{dinheiro(por_item.get(i["id"], {}).get("unitario"))}</td><td class="num">{dinheiro(por_item.get(i["id"], {}).get("total"))}</td></tr>'
         for i in compra["itens"])
     if passou:

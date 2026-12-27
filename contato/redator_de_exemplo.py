@@ -42,7 +42,7 @@ def escrever(evento: dict[str, Any], chamar: Callable[..., Any], pausa_s: float 
     if lista.get("parar") or "recusado" in lista:
         return "parou" if lista.get("parar") else "recusado"
     itens = chamar("compra.ler", {"usuario_id": de_quem, "processo_id": evento["processo_id"]})["itens"]
-    quadro = [{"titulo": "Itens da compra", "cabeca": ["Item", "Quantidade", "Unidade"], "linhas": [[i["texto"], str(i["quantidade"]).replace(".000", ""), i["unidade"] or ""] for i in itens]}]
+    quadro = [{"titulo": "Itens da compra", "cabeca": ["Item", "Quantidade", "Unidade"], "linhas": [[i["texto"], f"{float(i['quantidade']):g}", i["unidade"] or ""] for i in itens]}]
     for p in lista["partes"]:
         if p["estado"] == "pronta":
             continue

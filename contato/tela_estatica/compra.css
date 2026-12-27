@@ -63,7 +63,7 @@
 .devolver[hidden],.corrigir[hidden],.campos-da-etapa[hidden]{display:none}
 .da-compra .br-textarea textarea{width:100%;min-height:84px;padding:12px 14px;border-radius:8px;border:1px solid #888;font:inherit;font-size:15px;line-height:1.6;resize:vertical;background:#fff;color:inherit}
 .da-compra .br-textarea label{display:block;font-weight:600;font-size:14.5px;margin-bottom:6px}
-.as-aprovacoes,.documentos-da-compra,.relatorio,.historico,.lista-etapas{list-style:none;margin:0;padding:0}
+.as-aprovacoes,.documentos-da-compra,.relatorio,.historico-da-compra,.lista-etapas{list-style:none;margin:0;padding:0}
 .as-aprovacoes li,.documentos-da-compra li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;padding:12px 0;border-top:1px solid var(--bring-soft);align-items:center}
 .documentos-da-compra li:first-child{border-top:0;padding-top:0}
 .as-aprovacoes p,.documentos-da-compra p{font-size:14.5px;color:var(--bring-muted);margin:2px 0 0}
@@ -74,20 +74,20 @@
 .da-compra .bloco h2{font-size:18px;margin:0 0 12px}
 .da-compra .area-tabela{margin:0}
 .modelo-da-compra{padding:0 18px 16px;margin:0;overflow-wrap:anywhere}
-.historico li{display:grid;gap:2px;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px}
-.historico li:first-child{border-top:0;padding-top:0}
-.historico time,.historico .quem{font-size:14px;color:var(--bring-muted)}
-.historico .motivo{background:var(--bring-bg);border-radius:8px;padding:8px 10px;font-size:14.5px;margin-top:4px;overflow-wrap:anywhere}
+.historico-da-compra li{display:grid;gap:2px;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px}
+.historico-da-compra li:first-child{border-top:0;padding-top:0}
+.historico-da-compra time,.historico-da-compra .quem{font-size:14px;color:var(--bring-muted)}
+.historico-da-compra .motivo{background:var(--bring-bg);border-radius:8px;padding:8px 10px;font-size:14.5px;margin-top:4px;overflow-wrap:anywhere}
 .da-compra details>summary{cursor:pointer;font-weight:600;padding:6px 0}
 
 /* as etapas com o responsável e o prazo */
-.lista-etapas li{display:grid;grid-template-columns:34px minmax(130px,.9fr) minmax(0,1.6fr) minmax(130px,.8fr) minmax(130px,1fr) minmax(120px,.7fr) 108px;gap:4px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
+.lista-etapas li{display:grid;grid-template-columns:34px minmax(110px,.9fr) minmax(0,1.6fr) minmax(96px,.8fr) minmax(110px,1fr) 104px 138px;gap:4px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px;scroll-margin-top:140px}
 .lista-etapas li:first-child{border-top:0}
 .lista-etapas small{display:block;color:var(--bring-muted);font-size:14px;line-height:1.2}
 .lista-etapas em{color:var(--bring-muted);font-style:normal}
 .lista-etapas .depois .sit{color:var(--bring-muted)}
 .lista-etapas .passou{color:#8A1500;font-weight:600}
-.lista-etapas .dono:has(small:only-child) small{visibility:hidden}
+.lista-etapas .muda{text-align:right}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
 #sei .campos-da-etapa{margin-top:12px}
 
@@ -126,7 +126,8 @@
 .indice svg{width:18px;height:18px}.indice .pronta svg{color:var(--ok)}
 .barra-da-leitura{position:sticky;bottom:0;z-index:13;display:flex;gap:8px 20px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#fff;border:1px solid var(--bring-soft);border-radius:14px 14px 0 0;box-shadow:0 -10px 24px -18px rgba(6,16,28,.55);padding:10px 18px;margin-top:14px}
 .barra-da-leitura .qual{display:inline-flex;gap:10px;align-items:center}
-.barra-da-leitura.no-fim{position:static;visibility:hidden;height:0;padding:0;margin:0;border:0;overflow:hidden}
+/* some sem devolver o lugar: se a altura da página mudasse aqui, o fim do documento sairia da tela, a barra voltaria, e as duas ficariam piscando */
+.barra-da-leitura.no-fim{visibility:hidden}
 .fim-do-documento{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:20px 22px;margin:16px 0;display:grid;gap:12px;scroll-margin-top:140px}
 .fim-do-documento h2,.fim-do-documento p{margin:0}.fim-do-documento h2{font-size:19px}
 .valor-da-compra{font-size:18px}

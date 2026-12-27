@@ -123,7 +123,7 @@ def voltar(base: str, compra: dict, de: str) -> tuple[str, str]:
 
 def botao_de_voltar(base: str, compra: dict, de: str) -> str:
     texto, destino = voltar(base, compra, de)
-    return f'<a class="br-button" href="{destino}" data-volta>{icone("back")}<span>{_e(texto)}</span></a>'
+    return f'<a class="br-button" href="{destino}" data-de-volta>{icone("back")}<span>{_e(texto)}</span></a>'
 
 
 def nome_do_setor(compra: dict, vez: str | None) -> str:
@@ -147,7 +147,7 @@ def faixa_das_etapas(compra: dict, papel: str, base: str, aqui: str) -> str:
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, papel, s)
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
-            f'<div class="fita"><a class="nome" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(compra["processo"]["titulo"])}</a>'
+            f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(compra["processo"]["titulo"])}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}</span></div>')
 
 
@@ -326,6 +326,8 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
     """As 9 etapas, com a situação de cada uma, com quem está, o responsável e o prazo. A pessoa preenche os dois aqui mesmo."""
     numero, linhas, hoje = compra["processo"]["id"], "", agora().date().isoformat()
     por_etapa = {a["etapa"]: a for a in compra["andamentos"] if a["acao"] in ("aprovou", "enviou")}
+    # na etapa que já acabou, o campo que ninguém preencheu some
+    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"  # noqa: E731
     nomes = sorted({p["nome"] for p in compra["pessoas"].values()} | {cascata["usuario"]["nome"]})
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["etapa"] == "pronto", n == s["numero"] and s["etapa"] != "pronto"
@@ -353,8 +355,8 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
                       f'{visual._campo_data(f"prazo-{slug}", "prazo", "Prazo", prazo)}<div class="acoes-linha"><button class="br-button primary small" type="submit">Salvar</button>'
                       f'<button class="br-button secondary small" type="button" data-fecha="campos-{slug}">Cancelar</button></div></form>') if not feita else ""
         linhas += (f'<li id="etapa-{slug}" class="{"feita" if feita else "agora" if da_vez else "depois"}"><i>{icone("check") if feita else n}</i><strong>{_e(nome)}</strong><span class="sit">{_e(situacao)}</span>'
-                   f'<span class="dono"><small>Com quem</small>{"" if feita else _e(dono)}</span><span class="resp"><small>Responsável</small>{_e(campos.get("responsavel", "")) or "<em>Sem nome</em>"}</span>'
-                   f'<span class="prazo{" passou" if atrasado else ""}"><small>Prazo</small>{_e(dito) or "<em>Sem prazo</em>"}</span><span class="muda">{muda}</span>{formulario}</li>')
+                   f'<span class="dono">{"" if feita else "<small>Com quem</small>" + _e(dono)}</span><span class="resp">{dito_ou("Responsável", campos.get("responsavel", ""), "Sem nome", feita)}</span>'
+                   f'<span class="prazo{" passou" if atrasado else ""}">{dito_ou("Prazo", dito, "Sem prazo", feita)}</span><span class="muda">{muda}</span>{formulario}</li>')
     opcoes = "".join(f'<option value="{_e(x)}"></option>' for x in nomes)
     lista = f'<datalist id="nomes-da-compra">{opcoes}</datalist>'
     return f'<section class="bloco" aria-labelledby="h-etapas"><h2 id="h-etapas">Etapas, responsável e prazo</h2><ol class="lista-etapas">{linhas}</ol>{lista}</section>'
@@ -386,7 +388,8 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
                 detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} por vocês.'
         linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
-            precos, aberta = compra["precos"], s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
+            aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
+            precos = compra["precos"] if aberta else None
             fechada = s["numero"] > etapas.ORDEM["pesquisa-de-precos"] + 1
             valor = f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui."
             linhas += linha("Pesquisa de preços", etiqueta("ok", "check", "Fechada") if fechada else etiqueta("info", "clock", "Aberta") if aberta else etiqueta_do_estado("nao"), valor,
@@ -405,14 +408,20 @@ def _sei(base: str, cascata: dict, compra: dict, abre: bool) -> str:
             f'prefeitura. Aqui os documentos são preparados.</p>{dito}{formulario}</section>')
 
 
-def _o_que_foi_pedido(base: str, compra: dict) -> str:
-    precos = {i["item_id"]: i for i in (compra["precos"] or {}).get("itens", [])}
+def quantidade_falada(valor: Any) -> str:
+    """1.000 e 3,5, como se escreve aqui."""
+    inteiro, _, resto = f"{visual.Decimal(str(valor)).normalize():f}".partition(".")
+    return visual.numero_br(int(inteiro)) + (f",{resto}" if resto else "")
+
+
+def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
+    # o valor só aparece quando a compra chega na pesquisa de preços
+    precos = {i["item_id"]: i for i in (compra["precos"] or {}).get("itens", [])} if s["numero"] > etapas.ORDEM["pesquisa-de-precos"] else {}
     linhas = ""
     for i in compra["itens"]:
-        quantidade = f'{visual.Decimal(str(i["quantidade"])).normalize():f}'.replace(".", ",")
         catalogo = f'{"Material" if i["tipo"] == "material" else "Serviço"} {i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"
         total = precos.get(i["id"], {}).get("total")
-        linhas += (f'<tr><td>{_e(i["texto"])}</td><td class="num">{quantidade}</td><td>{_e(i["unidade"] or "")}</td><td>{_e(catalogo)}</td>'
+        linhas += (f'<tr><td>{_e(i["texto"])}</td><td class="num">{quantidade_falada(i["quantidade"])}</td><td>{_e(i["unidade"] or "")}</td><td>{_e(catalogo)}</td>'
                    + (f'<td class="num">{visual.reais(visual.Decimal(str(total))) if total is not None else ""}</td>' if precos else "") + "</tr>")
     m = compra["modelo"]
     modelo = ('Ainda não foi escolhido.' if m is None else "Nenhum. O sistema escreve só com o pedido e a lei." if m["origem"] == "sem_modelo" else f'{m["objeto"]}, {m["orgao"]}.')
@@ -428,8 +437,8 @@ def _historico(compra: dict) -> str:
     def linha(h: dict[str, str]) -> str:
         return (f'<li><time>{quando(h["em"])}</time><span>{_e(h["oque"])}</span>' + _se(_e(h["quem"]), '<span class="quem">', "</span>")
                 + _se(_e(h.get("motivo", "")), '<span class="motivo">', "</span>") + "</li>")
-    resto = f'<details><summary>Ver o histórico inteiro ({len(todos)})</summary><ol class="historico">{"".join(map(linha, todos[cabem:]))}</ol></details>' if len(todos) > cabem else ""
-    return f'<section class="bloco" aria-labelledby="h-hist"><h2 id="h-hist">Histórico</h2><ol class="historico">{"".join(map(linha, todos[:cabem]))}</ol>{resto}</section>'
+    resto = f'<details><summary>Ver o histórico inteiro ({len(todos)})</summary><ol class="historico-da-compra">{"".join(map(linha, todos[cabem:]))}</ol></details>' if len(todos) > cabem else ""
+    return f'<section class="bloco" aria-labelledby="h-hist"><h2 id="h-hist">Histórico</h2><ol class="historico-da-compra">{"".join(map(linha, todos[:cabem]))}</ol>{resto}</section>'
 
 
 def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], aviso: str = "", erro: str = "") -> str:
@@ -442,7 +451,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
-             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra)}</div>'
+             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
     return moldura(p["titulo"], corpo + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
 

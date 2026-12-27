@@ -38,7 +38,7 @@
 
   // O pacote de interface (interface.js) cuida do que toda tela tem: a espera do botão, o clique repetido, a frase embaixo do campo errado e os avisos. Sem ele, estas chamadas não fazem nada.
   var nada = function () {};
-  var UI = window.UI || { prende: nada, solta: nada, aviso: nada, tiraErro: nada };
+  var UI = window.UI || { prende: nada, solta: nada, aviso: nada, erroNo: nada, tiraErro: nada };
 
   // A regra de cada campo com data-erro (a frase da recusa): o e-mail (data-email, a regra do servidor), a senha repetida (data-igual-a), a secretaria do perfil Secretaria
   // (data-exigida-por) e o dia (data-dia). O e-mail que já está na lista de usuários da página também para (data-email-repetido). Aqui a frase só entra na validade do campo, a cada
@@ -48,12 +48,13 @@
     return !!d && d.getDate() === Number(p[1]) && d.getMonth() === p[2] - 1;
   }
   todos('form').forEach(function (form) {
-    var campos = todos('[data-erro]', form);
+    var campos = todos('[data-erro], [minlength]', form);
     if (!campos.length) return;
     var erro = function (c) {
       var valor = limpo(c.value), certo = true;
       if (c.hasAttribute('data-exigida-por')) certo = valor !== '' || c.getAttribute('data-exigida-por').split(' ').indexOf(form.elements.papel.value) < 0;
       else if (!c.value) return '';
+      if (c.minLength > 0 && c.value.length < c.minLength) return c.getAttribute('data-errado');      // a senha que o navegador preencheu sozinho também conta
       if (c.hasAttribute('data-igual-a')) certo = c.value === form.elements[c.getAttribute('data-igual-a')].value;
       if (c.hasAttribute('data-dia')) certo = diaQueExiste(valor);
       if (c.hasAttribute('data-email')) {
@@ -72,6 +73,11 @@
       conferir();
     }, true);
     conferir();
+  });
+  // quem sai da senha pelo Tab passa pelo botão Mostrar, e a frase do erro sai quando a pessoa deixa o botão
+  document.addEventListener('focusout', function (e) {
+    var senha = e.target.uiDaSenha;
+    if (senha && e.relatedTarget !== senha && senha.value && !senha.validity.valid) UI.erroNo(senha, senha.validationMessage);
   });
   // as barras do dia entram sozinhas, e quem as escreve não fica com duas
   todos('input[data-dia]').forEach(function (c) { c.addEventListener('input', function (e) {
@@ -444,6 +450,7 @@
       if (linha) cobrar(linha);
       if (linha !== linhas[0]) cobrar(linhas[0]);
     }); });
+    abrir.addEventListener('click', function () { linhas.forEach(cobrar); }, true);      // o valor que entrou sem aviso, como o que o navegador preenche sozinho
     pedido.addEventListener('submit', function (e) {
       linhas.filter(porProcurar).forEach(procurarOutro);
       if (!fila.length && !correndo && !voltando) return;
@@ -454,6 +461,11 @@
       UI.prende(abrir, pedido.getAttribute('data-no-botao'));
     });
   }
+
+  // Quem sai do sistema não deixa rascunho neste computador, nem o que foi escrito no último instante.
+  todos('form[data-ui-sair]').forEach(function (f) { f.addEventListener('submit', function () {
+    todos('form[data-ui-rascunho]').forEach(function (r) { if (r.uiApagaRascunho) r.uiApagaRascunho(); });
+  }); });
 
   // a lista abre na hora em que a pessoa escolhe o tipo. No voltar do navegador, a escolha volta a ser a da lista que está na tela
   todos('select[data-abre-ao-escolher]').forEach(function (s) {
