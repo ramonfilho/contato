@@ -4,8 +4,10 @@ Entrada: linhas de registro de mentira, um relógio parado e a tela com uma resp
 O que acontece: cada teste confere quando o e-mail sai, o que ele diz e o que a tela escreve.
 Saída: o aviso que se repete, que cala a primeira lentidão, que leva o texto da busca ao registro ou que derruba o toque das cópias reprova."""
 import re
+import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -90,7 +92,7 @@ def test_so_conta_o_pedido_em_que_a_pessoa_espera(rota, acao, segundos, anota, c
 @pytest.mark.parametrize("cai", [False, True])
 def test_a_tela_anota_a_pagina_lenta_sem_o_texto_da_pessoa(cai, monkeypatch, capsys):
     comeco = [100.0]                                  # a primeira leitura do relógio é a da chegada do pedido
-    monkeypatch.setattr(tela.time, "monotonic", lambda: comeco.pop() if comeco else 106.83)
+    monkeypatch.setattr(tela, "time", SimpleNamespace(monotonic=lambda: comeco.pop() if comeco else 106.83, time=time.time))      # só o relógio da tela
     monkeypatch.setenv(tela.VARIAVEL_SEGREDO, "s" * 32)
     monkeypatch.setenv(tela.VARIAVEL_FUNCAO, "banco")
     monkeypatch.setattr(tela, "repasse_confere", lambda *a: True)
