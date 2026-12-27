@@ -30,7 +30,8 @@ VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
 # {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
 # ordem de gravações do redator, e volta com o documento pronto
 MONTADOS_POR_REGRA: dict[str, str] = {"requisicao": "contato.requisicao_da_compra"}
-SEM_REDATOR = "O programa que escreve os documentos ainda não foi ligado neste sistema."
+# enquanto a escrita não está ligada, a página não mostra botão apagado: ela diz o que já dá para fazer
+SEM_REDATOR = "O sistema ainda não escreve {oque}. Enquanto isso, confira o pedido e a compra escolhida como modelo. Na página da compra você já pode preencher o responsável e o prazo de cada etapa."
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 PARTES = {"fila": ("mudo", "clock", "Na espera"), "escrevendo": ("info", "refresh", "Escrevendo"), "conferindo": ("aviso", "search", "Conferindo"),
           "corrigindo": ("aviso", "refresh", "Corrigindo")}
@@ -154,7 +155,7 @@ def _aviso_do_documento(contexto_base: str, compra: dict, tipo: str, documento: 
     onde = f'A compra está na etapa {situacao["numero"]} de 9: {situacao["nome"]}.'
     if estado == "aprovado":
         if etapa == "edital":
-            return tc.recado("success", "As três liberações saíram.", "O edital está pronto para publicar." if situacao["momento"] == "pronto" else "Faltam só os números, no Pronto para publicar.",
+            return tc.recado("success", "O parecer e a autorização já saíram.", "O edital está pronto para publicar." if situacao["momento"] == "pronto" else "Faltam só os números, no Pronto para publicar.",
                              "" if situacao["momento"] == "pronto" else tc.botao("Preencher os números", tc.endereco(contexto_base, tc.PUBLICAR, compra["processo"]["id"], de=tipo)))
         return tc.recado("success", f'Aprovado por {tc.quem_fez(compra, ultima["usuario_id"])}, {tc.quando(ultima["feito_em"])}.' if ultima else "Aprovado.", _e(onde))
     if estado == "enviado":
@@ -236,11 +237,15 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
     if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
+        if not ligado:
+            pedido = tc.endereco(base, tc.DOCUMENTO, compra["processo"]["id"], tipo="pedido", de=tipo)
+            return (f'<section class="proximo"><div><h2>O que você pode fazer agora</h2><p>{SEM_REDATOR.format(oque=oque)}</p></div>'
+                    f'<a class="br-button primary" href="{pedido}">Conferir o pedido</a></section><div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
         m = compra["modelo"]
         segue = "o pedido e as exigências da lei, porque esta compra segue sem modelo" if m and m["origem"] == "sem_modelo" else "o pedido e a compra escolhida como modelo"
-        return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.'
-                f'{"" if ligado else " " + SEM_REDATOR}</p></div><form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="escrever", tipo=tipo)}'
-                f'<button class="br-button primary" type="submit"{"" if ligado else " disabled"}>Escrever {oque}</button></form></section>'
+        return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.</p></div>'
+                f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="escrever", tipo=tipo)}'
+                f'<button class="br-button primary" type="submit">Escrever {oque}</button></form></section>'
                 f'<div class="acoes">{tc.botao_de_voltar(base, compra, de)}</div>')
     espera = (f'Ele começa depois {DEPOIS_DE[etapa]}.' if etapas.ORDEM[s["etapa"]] < etapas.ORDEM[etapa]
               else f'Quem manda escrever é {"o setor de compras" if etapas.quem_escreve(tipo) == etapas.COMPRAS else "a secretaria"}.')

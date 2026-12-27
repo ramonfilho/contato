@@ -307,7 +307,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
     etapa, momento, numero = s["etapa"], s["momento"], compra["processo"]["id"]
     setor = nome_da_vez(compra, s)
     if momento == "pronto":
-        return _caixa("O edital está pronto para publicar.", "As três liberações saíram e os números estão no edital. O setor de compras o põe na plataforma da disputa e no SEI.",
+        return _caixa("O edital está pronto para publicar.", "O parecer e a autorização já saíram, e os números estão no edital. O setor de compras o põe na plataforma da disputa e no SEI.",
                       botao("Abrir o Pronto para publicar", endereco(base, PUBLICAR, numero, de="compra"), True))
     if not minha:
         frases = {"escolher": "Ela está escolhendo a compra que serve de modelo.", "escrever": f'O próximo passo dela é mandar escrever {etapas.O_QUE_SE_ESCREVE.get(etapa, "")}.',

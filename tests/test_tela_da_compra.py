@@ -64,7 +64,7 @@ def test_o_responsavel_o_prazo_e_o_sei_entram_pela_pagina(site, quem):  # noqa: 
     assert ruim["statusCode"] == 400 and "Escreva o dia, o mês e o ano" in html.unescape(ruim["body"]) and "2026-02-31" not in ruim["body"]
 
 
-def test_sem_redator_ligado_o_botao_fica_apagado_e_diz_por_que(site, quem, monkeypatch):  # noqa: F811
+def test_sem_redator_ligado_a_pagina_diz_o_que_ja_da_para_fazer(site, quem, monkeypatch):  # noqa: F811
     monkeypatch.delenv(doc.VARIAVEL_DO_REDATOR, raising=False)
     monkeypatch.delenv(doc.VARIAVEL_DO_EXEMPLO, raising=False)
     compra = abrir(quem["saude"])
@@ -72,7 +72,8 @@ def test_sem_redator_ligado_o_botao_fica_apagado_e_diz_por_que(site, quem, monke
     onde = f"processo={compra}&tipo=estudo_tecnico"
     pagina = site.pagina("saude", "/documento", onde)
     assert pagina.count("data-de-volta") == 1 and "Voltar para a compra" in pagina      # a página que ainda não tem texto também tem a volta
-    assert doc.SEM_REDATOR in pagina and re.search(r'type="submit" disabled>Escrever o estudo técnico</button>', pagina)
+    assert doc.SEM_REDATOR.format(oque="o estudo técnico") in pagina and "Escrever o estudo técnico</button>" not in pagina, "enquanto a escrita não está ligada, não há botão apagado"
+    assert f'href="{BASE}/documento?processo={compra}&tipo=pedido&de=estudo_tecnico">Conferir o pedido</a>' in pagina
     r = site.abre("saude", "/documento", campos={"processo": str(compra), "tipo": "estudo_tecnico", "acao": "escrever"})
     assert r["statusCode"] == 400 and "Escrevendo" not in r["body"]
     # na nuvem, o texto de exemplo não vale nem com a variável ligada

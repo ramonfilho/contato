@@ -67,7 +67,7 @@ def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
     documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
     atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
     if ORDEM[atual] > ORDEM[etapa]:
-        # o edital está escrito e enviado, e só vira aprovado com as aprovações do fim
+        # o edital está escrito e enviado, e só vira aprovado com o parecer e a autorização do fim
         return "aprovado" if etapa != "edital" or atual == "pronto" else "enviado"
     if documento is None or ORDEM[atual] < ORDEM[etapa]:
         return "nao" if documento is None else "pronto"
@@ -80,7 +80,7 @@ def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
 
 
 def devolvida_das_aprovacoes(compra: dict[str, Any]) -> dict[str, Any] | None:
-    """O movimento que trouxe a compra das aprovações de volta para o edital, quando é o último dela."""
+    """O movimento que trouxe a compra do parecer e da autorização de volta para o edital, quando é o último dela."""
     ultimo = compra["movimentos"][-1] if compra["movimentos"] else None
     return ultimo if ultimo and ultimo["tipo"] == "devolucao" and ultimo["para_etapa"] == "edital" else None
 
