@@ -1,0 +1,169 @@
+"""As 9 etapas de uma compra, e em que ponto ela está: a etapa, com quem está a vez e o que falta (27/12/2026).
+
+Para que serve: a página da compra, a lista das compras e a página de cada documento dizem a mesma coisa, porque as três perguntam aqui. A operação que envia,
+aprova e devolve (contato/compra_em_andamento.py) confere por aqui se a vez é de quem apertou o botão.
+Entrada: a compra como compra_em_andamento.ler a devolve (o processo, o modelo escolhido, o estado de cada documento, os andamentos e os preços).
+Processamento: a etapa sai do último movimento do processo. Dentro dela, o último andamento e o estado dos documentos dizem o momento.
+Saída: `situar` devolve {etapa, numero, momento, vez, falta, botao, motivo}, e `situacoes` devolve a linha de cada uma das 9 etapas.
+Este arquivo não abre banco nem monta tela, para os dois lados poderem usá-lo.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+ETAPAS: tuple[tuple[str, str], ...] = (
+    ("pedido", "Pedido"), ("modelo", "Modelo"), ("estudo-tecnico", "Estudo técnico"), ("pesquisa-de-precos", "Preços"),
+    ("termo-de-referencia", "Termo de referência"), ("requisicao", "Requisição"), ("edital", "Edital e minuta"), ("aprovacoes", "Aprovações"),
+    ("pronto", "Pronto para publicar"))
+NOMES = dict(ETAPAS)
+ORDEM = {slug: n for n, (slug, _) in enumerate(ETAPAS)}
+# a etapa do banco (etapa_do_processo, migração 0014) que não tem o mesmo nome na tela. O pedido já nasce feito, e por isso "pedido" sem modelo está no Modelo
+DO_BANCO = {"conferencia": "termo-de-referencia", "publicacao-e-disputa": "pronto", "vencedor": "pronto", "contrato": "pronto"}
+PARA_O_BANCO = {"pronto": "publicacao-e-disputa"}
+PROXIMA = {"estudo-tecnico": "pesquisa-de-precos", "pesquisa-de-precos": "termo-de-referencia", "termo-de-referencia": "requisicao", "requisicao": "edital",
+           "edital": "aprovacoes", "aprovacoes": "pronto"}
+DOCUMENTOS: dict[str, tuple[str, ...]] = {"estudo-tecnico": ("estudo_tecnico",), "termo-de-referencia": ("termo_de_referencia",), "requisicao": ("requisicao",),
+                                          "edital": ("edital", "minuta_do_contrato")}
+ETAPA_DO_DOCUMENTO = {tipo: etapa for etapa, tipos in DOCUMENTOS.items() for tipo in tipos}
+# (nome, com o artigo, como se fala dele num botão)
+NOMES_DOS_DOCUMENTOS = {
+    "pedido": ("Documento do pedido", "o documento do pedido"), "estudo_tecnico": ("Estudo técnico", "o estudo técnico"),
+    "termo_de_referencia": ("Termo de referência", "o termo de referência"), "requisicao": ("Requisição", "a requisição"),
+    "edital": ("Edital", "o edital"), "minuta_do_contrato": ("Minuta do contrato", "a minuta do contrato")}
+O_QUE_SE_ESCREVE = {"estudo-tecnico": "o estudo técnico", "termo-de-referencia": "o termo de referência", "requisicao": "a requisição", "edital": "o edital e a minuta"}
+SECRETARIA, COMPRAS = "secretaria", "compras"
+APROVADOR = "aprovador"          # o servidor nomeado para aprovar o estudo técnico ou o termo de referência de uma secretaria (acesso_do_piloto.nomear_aprovador)
+DAS_APROVACOES = ("juridico", "autoridade")          # as duas de depois do edital, na ordem. A do orçamento vem antes, no fim da requisição (Decisão 278)
+QUEM_APROVA = {"orcamento": ("Orçamento", "do orçamento"), "juridico": ("Jurídico", "do jurídico"), "autoridade": ("Autoridade", "da autoridade")}
+
+
+def etapa_na_tela(do_banco: str, tem_modelo: bool) -> str:
+    if do_banco == "pedido":
+        return "estudo-tecnico" if tem_modelo else "modelo"
+    return DO_BANCO.get(do_banco, do_banco)
+
+
+def _da_volta_de_agora(compra: dict[str, Any], etapa: str) -> list[dict[str, Any]]:
+    """Os andamentos da etapa desde a última vez que a compra chegou nela. A resposta de antes de ela voltar não conta mais."""
+    return [a for a in compra["andamentos"] if a["etapa"] == etapa and a["depois_do_movimento"] == compra["ultimo_movimento"]]
+
+
+def quem_aprova(compra: dict[str, Any], etapa: str) -> list[dict[str, Any]]:
+    """[{id, nome}] de quem foi nomeado para aprovar o documento da etapa. Vazio: quem aprova é o setor de compras."""
+    return compra.get("aprovadores", {}).get(DOCUMENTOS.get(etapa, ("",))[0], [])
+
+
+def _ultima_resposta(compra: dict[str, Any], etapa: str) -> dict[str, Any] | None:
+    """O último envio, aprovação ou devolução da etapa nesta volta. O sim do orçamento, do jurídico ou da autoridade não conta aqui, e a devolução deles conta."""
+    return next((a for a in reversed(_da_volta_de_agora(compra, etapa)) if a["por"] in (SECRETARIA, COMPRAS, APROVADOR) or a["acao"] == "devolveu"), None)
+
+
+def estado_do_documento(compra: dict[str, Any], tipo: str) -> str:
+    """nao, escrevendo, pronto, enviado, devolvido ou aprovado. É o que a etiqueta do documento diz em toda tela."""
+    documento, etapa = compra["documentos"].get(tipo), ETAPA_DO_DOCUMENTO[tipo]
+    atual = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+    if ORDEM[atual] > ORDEM[etapa]:
+        # o edital está escrito e enviado, e só vira aprovado com as aprovações do fim
+        return "aprovado" if etapa != "edital" or atual == "pronto" else "enviado"
+    if documento is None or ORDEM[atual] < ORDEM[etapa]:
+        return "nao" if documento is None else "pronto"
+    if documento["estado"] == "escrevendo":
+        return "escrevendo"
+    ultimo = _ultima_resposta(compra, etapa)
+    if ultimo is not None:
+        return {"enviou": "enviado", "aprovou": "aprovado", "devolveu": "devolvido"}[ultimo["acao"]]
+    return "devolvido" if devolvida_das_aprovacoes(compra) else "pronto"
+
+
+def devolvida_das_aprovacoes(compra: dict[str, Any]) -> dict[str, Any] | None:
+    """O movimento que trouxe a compra das aprovações de volta para o edital, quando é o último dela."""
+    ultimo = compra["movimentos"][-1] if compra["movimentos"] else None
+    return ultimo if ultimo and ultimo["tipo"] == "devolucao" and ultimo["para_etapa"] == "edital" else None
+
+
+def situar(compra: dict[str, Any]) -> dict[str, Any]:
+    """Em que ponto a compra está. `vez` é secretaria ou compras, e `momento` diz o que se faz agora."""
+    etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+
+    def ponto(momento: str, vez: str | None, falta: str, botao: str, motivo: str | None = None) -> dict[str, Any]:
+        return {"etapa": etapa, "numero": ORDEM[etapa] + 1, "nome": NOMES[etapa], "momento": momento, "vez": vez, "falta": falta, "botao": botao, "motivo": motivo}
+
+    if etapa == "modelo":
+        return ponto("escolher", SECRETARIA, "Falta escolher a compra que serve de modelo.", "Escolher o modelo")
+    if etapa == "pronto":
+        return ponto("pronto", COMPRAS, "O edital está pronto para publicar.", "Ver os documentos")
+    if etapa == "aprovacoes":
+        dadas = {a["por"] for a in _da_volta_de_agora(compra, etapa) if a["acao"] == "aprovou"}
+        falta = next((q for q in DAS_APROVACOES if q not in dadas), DAS_APROVACOES[-1])
+        return ponto(falta, COMPRAS, f"Falta a aprovação {QUEM_APROVA[falta][1]}.", "Registrar as aprovações")
+    ultimo = _ultima_resposta(compra, etapa)
+    if etapa == "pesquisa-de-precos":
+        if ultimo and ultimo["acao"] == "enviou":
+            return ponto("aprovar", COMPRAS, "Falta conferir os preços e fechar o valor da compra.", "Conferir e fechar o valor")
+        if ultimo and ultimo["acao"] == "devolveu":
+            return ponto("corrigir", SECRETARIA, "A pesquisa de preços voltou para corrigir.", "Corrigir os preços", ultimo["motivo"])
+        return ponto("conferir", SECRETARIA, "Falta conferir os preços e enviar.", "Conferir os preços")
+    oque, dono = O_QUE_SE_ESCREVE[etapa], COMPRAS if etapa == "edital" else SECRETARIA
+    if etapa == "requisicao" and ultimo and ultimo["acao"] == "aprovou":
+        return ponto("orcamento", COMPRAS, "Falta registrar se há dinheiro para a compra.", "Registrar o sim do orçamento")
+    if ultimo and ultimo["acao"] == "enviou":
+        return ponto("aprovar", APROVADOR if quem_aprova(compra, etapa) else COMPRAS, f"Falta conferir {oque} e aprovar.", "Conferir e aprovar")
+    estados = [(compra["documentos"].get(tipo) or {"estado": "nao"})["estado"] for tipo in DOCUMENTOS[etapa]]
+    if "escrevendo" in estados:
+        return ponto("escrevendo", dono, f"O sistema está escrevendo {oque}.", "Ver a escrita")
+    if "nao" in estados:
+        return ponto("escrever", dono, f"Falta escrever {oque}.", f"Escrever {oque}")
+    voltou = ultimo if ultimo and ultimo["acao"] == "devolveu" else devolvida_das_aprovacoes(compra) if etapa == "edital" else None
+    if voltou:
+        return ponto("corrigir", dono, f"{oque[0].upper()}{oque[1:]} {'voltaram' if etapa == 'edital' else 'voltou'} para corrigir.", "Corrigir e enviar", voltou["motivo"])
+    escrito = "estão escritos" if etapa == "edital" else "está escrita" if etapa == "requisicao" else "está escrito"
+    return ponto("conferir", dono, f"{oque[0].upper()}{oque[1:]} {escrito}. Falta conferir e {'mandar para as aprovações' if etapa == 'edital' else 'enviar'}.", "Conferir e enviar")
+
+
+def faz_a_parte_de(quem: dict[str, Any], compra: dict[str, Any]) -> tuple[str, ...]:
+    """De quem é a parte que esta pessoa ({id, papel}) faz nesta compra. O aprovador nomeado faz a dele, seja de que perfil for. O setor de compras faz também a da secretaria na compra que ele mesmo abriu em nome dela: ninguém
+    da secretaria entrou no sistema para continuar, e sem isso a compra pararia no Modelo (confirmado em 27/12/2026)."""
+    do_perfil = (SECRETARIA,) if quem["papel"] != "central" else (COMPRAS, SECRETARIA) if compra["processo"]["aberta_pelo_central"] else (COMPRAS,)
+    nomeado = any(a["id"] == quem["id"] for a in quem_aprova(compra, etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)))
+    return (*do_perfil, APROVADOR) if nomeado else do_perfil
+
+
+def e_a_vez_de(quem: dict[str, Any], compra: dict[str, Any], situacao: dict[str, Any]) -> bool:
+    return situacao["vez"] in faz_a_parte_de(quem, compra)
+
+
+def pode_escolher_o_modelo(quem: dict[str, Any], compra: dict[str, Any], tipo: str) -> bool:
+    """A primeira escolha é de quem faz a parte da secretaria. O modelo de um documento muda até o texto dele ser enviado. Depois, o do estudo aprovado fica como está."""
+    etapa = etapa_na_tela(compra["processo"]["etapa"], compra["modelo"] is not None)
+    if etapa == "modelo":
+        return SECRETARIA in faz_a_parte_de(quem, compra)
+    adiante = ORDEM[etapa] < ORDEM[ETAPA_DO_DOCUMENTO[tipo]] and quem_escreve(tipo) in faz_a_parte_de(quem, compra)
+    return adiante or pode_mexer_no_texto(quem, compra, tipo)
+
+
+def o_estudo_ja_saiu_da_mao(compra: dict[str, Any]) -> bool:
+    """O estudo técnico foi enviado ou aprovado. Daqui em diante a escolha de outro modelo vale só para o documento da vez, e não para a compra inteira."""
+    s = situar(compra)
+    return s["numero"] > ORDEM["estudo-tecnico"] + 1 or (s["etapa"] == "estudo-tecnico" and s["momento"] == "aprovar")
+
+
+def quem_escreve(tipo: str) -> str:
+    return COMPRAS if ETAPA_DO_DOCUMENTO[tipo] == "edital" else SECRETARIA
+
+
+CAPA_DO_EDITAL = "capa"                  # os números do edital, do processo e do pregão só saem depois do parecer, e a capa espera por eles
+
+
+def pode_mexer_no_texto(quem: dict[str, Any], compra: dict[str, Any], tipo: str, chave: str | None = None) -> bool:
+    """Escrever e corrigir só enquanto a etapa é a do documento, ele não foi enviado e a parte é de quem pede. A capa do edital se completa também durante as aprovações."""
+    situacao = situar(compra)
+    if tipo == "edital" and chave == CAPA_DO_EDITAL and situacao["etapa"] == "aprovacoes":
+        return quem_escreve(tipo) in faz_a_parte_de(quem, compra)
+    return (situacao["etapa"] == ETAPA_DO_DOCUMENTO[tipo] and situacao["momento"] in ("escrever", "escrevendo", "conferir", "corrigir")
+            and quem_escreve(tipo) in faz_a_parte_de(quem, compra))
+
+
+def pode_mexer_nos_precos(quem: dict[str, Any], compra: dict[str, Any]) -> bool:
+    """Tirar, pôr, justificar e anotar preço só antes de enviar, ou depois de devolvida. O preço enviado ou fechado não muda, nem por um envio direto."""
+    situacao = situar(compra)
+    return situacao["etapa"] == "pesquisa-de-precos" and situacao["momento"] in ("conferir", "corrigir") and e_a_vez_de(quem, compra, situacao)
