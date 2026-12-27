@@ -499,3 +499,27 @@ def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):
         pessoa.pg.wait_for_timeout(100)
         assert pessoa.pg.evaluate(LARGO) == [], rota
         assert pessoa.pg.evaluate("parseFloat(getComputedStyle(document.querySelector('main p')).fontSize)") >= 28, rota      # a letra segue o tamanho escolhido no navegador
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_os_comportamentos_valem_na_pagina_da_compra(casa, navegador, largura):  # noqa: F811
+    """O botão que responde na hora, o envio único, o aviso do que foi gravado, a queda que devolve o texto e a volta para a lista, na página que é a casa da compra."""
+    p = Pessoa(casa, navegador, viewport={"width": largura, "height": 800})
+    pg, dono = p.pg, casa.fonte.entrar("central@teste.invalid", CHAVE)["usuario"]["id"]
+    compra = casa.fonte.abrir_pedido(dono, "educacao", [{"tipo": "material", "codigo": 1, "quantidade": "2", "texto": "bola", "unidade": "unidade"}], "pacote")["id"]
+    p.abrir("/compras")
+    pg.locator(f"a[href*='processo={compra}']").first.click()
+    pg.wait_for_url("**/compra?*")
+    casa.demora = 0.8
+    pg.fill("#c-sei", "2026.0001")
+    p.anota("#campos-sei button")
+    p.clicar("#campos-sei button", 5)
+    expect(pg.locator(".ui-aviso")).to_contain_text("Gravado")
+    casa.demora = 0.0
+    escrito, desligado, cor, roda, _ = p.anotado()
+    assert desligado == "true" and roda and cor == CINZA, (escrito, desligado, cor, roda)
+    assert casa.quantos("POST", "/compra", processo_no_sei="2026.0001") == 1
+    assert pg.evaluate("UI.conferir()") == [] and pg.evaluate(LARGO) == []
+    pg.locator("a[data-ui-voltar]", has_text="Compras").first.click()
+    pg.wait_for_url("**/compras*")
+    assert p.erros == []
