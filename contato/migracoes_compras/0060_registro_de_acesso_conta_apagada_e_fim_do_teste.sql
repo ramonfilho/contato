@@ -77,9 +77,25 @@ BEGIN
 END
 $c$;
 
--- Troca cada padrão pelo texto dado em toda coluna de texto e de JSON da compra e das tabelas que apontam para ela, achadas pelo catálogo do banco, só nas compras
--- daquela prefeitura. Devolve quantas linhas mudaram em cada coluna.
-CREATE FUNCTION tirar_dos_textos(prefeitura INTEGER, padroes TEXT[], no_lugar TEXT) RETURNS JSONB
+-- Toda coluna de texto e de JSON da compra e das tabelas que apontam para ela, achadas pelo catálogo do banco. `liga` é a coluna com o número da compra.
+CREATE FUNCTION colunas_com_texto_da_compra() RETURNS TABLE (tabela REGCLASS, coluna NAME, no_json BOOLEAN, liga NAME)
+  LANGUAGE sql STABLE SET search_path FROM CURRENT AS $c$
+  SELECT a.attrelid::regclass, a.attname, a.atttypid = 'jsonb'::regtype, l.liga
+  FROM (SELECT 'processo'::regclass::oid AS conrelid, 'id'::name AS liga
+        UNION SELECT f.conrelid, k.attname FROM pg_constraint f JOIN pg_attribute k ON k.attrelid = f.conrelid AND k.attnum = f.conkey[1]
+              WHERE f.contype = 'f' AND f.confrelid = 'processo'::regclass) l
+  JOIN pg_attribute a ON a.attrelid = l.conrelid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+                     AND a.atttypid IN ('text'::regtype, 'jsonb'::regtype) ORDER BY 1, a.attnum
+$c$;
+
+-- O começo de uma palavra. No JSON a quebra de linha vem escrita como barra e letra, e ela não faz parte da palavra seguinte.
+CREATE FUNCTION comeco_da_palavra(no_json BOOLEAN) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $c$
+  SELECT CASE WHEN no_json THEN '(?:(?<![A-Za-z0-9À-ÖØ-öø-ÿ])|(?<=\\[nrtbf]))' ELSE '(?<![A-Za-z0-9À-ÖØ-öø-ÿ])' END
+$c$;
+
+-- Troca cada padrão pelo texto dado em todas essas colunas, só nas compras daquela prefeitura. Devolve quantas linhas mudaram em cada coluna. Com `exato`, a letra
+-- maiúscula conta: "Rosa" sai, e o papel rosa fica.
+CREATE FUNCTION tirar_dos_textos(prefeitura INTEGER, padroes TEXT[], no_lugar TEXT, exato BOOLEAN DEFAULT FALSE) RETURNS JSONB
   LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $c$
 DECLARE
   c RECORD;
@@ -90,17 +106,8 @@ DECLARE
   n INTEGER;
   mudados JSONB := '{}'::jsonb;
 BEGIN
-  FOR c IN SELECT a.attrelid::regclass AS tabela, a.attname AS coluna, a.atttypid = 'jsonb'::regtype AS no_json, l.liga
-           FROM (SELECT 'processo'::regclass::oid AS conrelid, 'id'::name AS liga
-                 UNION SELECT f.conrelid, k.attname FROM pg_constraint f JOIN pg_attribute k ON k.attrelid = f.conrelid AND k.attnum = f.conkey[1]
-                       WHERE f.contype = 'f' AND f.confrelid = 'processo'::regclass) l
-           JOIN pg_attribute a ON a.attrelid = l.conrelid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
-                              AND a.atttypid IN ('text'::regtype, 'jsonb'::regtype) ORDER BY 1, a.attnum LOOP
-    -- no JSON a quebra de linha vem escrita como barra e letra, e ela não faz parte da palavra seguinte
-    inicio := '(?<![A-Za-z0-9À-ÖØ-öø-ÿ])';
-    IF c.no_json THEN
-      inicio := '(?:' || inicio || '|(?<=\\[nrtbf]))';
-    END IF;
+  FOR c IN SELECT * FROM colunas_com_texto_da_compra() LOOP
+    inicio := CASE WHEN exato THEN '(?c)' ELSE '' END || comeco_da_palavra(c.no_json);
     FOREACH padrao IN ARRAY padroes LOOP
       CONTINUE WHEN padrao IS NULL OR padrao = '';
       FOREACH por IN ARRAY ARRAY[no_lugar, '[nome retirado]'] LOOP      -- o segundo só quando o primeiro não cabe no tamanho da coluna
@@ -130,7 +137,7 @@ BEGIN
   RETURN mudados;
 END
 $c$;
-REVOKE EXECUTE ON FUNCTION tirar_dos_textos(INTEGER, TEXT[], TEXT) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION tirar_dos_textos(INTEGER, TEXT[], TEXT, BOOLEAN) FROM PUBLIC;
 
 -- No lugar do nome ficam o cargo e a secretaria. O e-mail fica livre para outra conta. A coluna que não está na lista das que ficam é esvaziada pelo próprio catálogo
 -- do banco, e por isso cargo, matrícula e portaria, que chegam em outra migração, já nascem cobertos. O nome, o e-mail e a matrícula saem também dos textos das compras.
@@ -199,15 +206,46 @@ CREATE VIEW nome_digitado_na_compra AS
     AND NOT EXISTS (SELECT 1 FROM usuario u WHERE u.apagada_em IS NOT NULL AND u.nome = c.valor)
     AND NOT EXISTS (SELECT 1 FROM secretaria x WHERE lower(x.nome) = lower(btrim(c.valor)));
 
+-- O nome como ele foi escrito, com a primeira letra maiúscula e todo em maiúsculas. Serve para o nome que alguém precisa conferir.
+CREATE FUNCTION padrao_a_conferir(nome TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $c$
+  SELECT string_agg(DISTINCT regexp_replace(v, '([^[:alnum:][:space:]])', '\\\1', 'g'), '|') FROM unnest(ARRAY[btrim(nome), initcap(btrim(nome)), upper(btrim(nome))]) v
+$c$;
+
+-- Os nomes que a saída não tira sozinha dos textos, com cada trecho em que aparecem: o de uma palavra só (Rosa também é cor) e o igual ao da conta da Bring, que fica.
+-- Quem confirma a saída vê a lista e desmarca o que não é nome de pessoa. O campo que é só o nome não entra, porque ele sai de qualquer jeito.
+CREATE FUNCTION nomes_a_conferir(prefeitura INTEGER) RETURNS TABLE (nome TEXT, compra INTEGER, trecho TEXT)
+  LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path FROM CURRENT AS $c$
+DECLARE
+  x RECORD;
+  c RECORD;
+BEGIN
+  FOR x IN SELECT DISTINCT btrim(d.quem) AS quem
+           FROM (SELECT u.nome AS quem FROM usuario u WHERE u.prefeitura_id = prefeitura AND NOT u.ve_custo AND u.apagada_em IS NULL
+                 UNION SELECT v.valor FROM nome_digitado_na_compra v WHERE v.prefeitura_id = prefeitura) d
+           WHERE length(btrim(d.quem)) > 1 AND btrim(d.quem) <> '[nome retirado]'
+             AND (padrao_do_nome(d.quem) IS NULL OR EXISTS (SELECT 1 FROM usuario f WHERE f.ve_custo AND f.apagada_em IS NULL AND lower(btrim(f.nome)) = lower(btrim(d.quem)))) ORDER BY 1 LOOP
+    FOR c IN SELECT * FROM colunas_com_texto_da_compra() LOOP
+      RETURN QUERY EXECUTE format('SELECT $1, p.id::integer, btrim(regexp_replace(m[1], ''\s+|\\[nrt]|["{}\[\]]+'', '' '', ''g'')) FROM %s t JOIN processo p ON p.id = t.%I '
+                                  'JOIN secretaria s ON s.id = p.secretaria_id CROSS JOIN LATERAL regexp_matches(t.%I::text, $2, ''g'') m '
+                                  'WHERE s.prefeitura_id = $3 AND btrim(t.%I::text) <> $1', c.tabela, c.liga, c.coluna, c.coluna)
+        USING x.quem, '(?c)(.{0,50}' || comeco_da_palavra(c.no_json) || '(?:' || padrao_a_conferir(x.quem) || ')(?![A-Za-z0-9À-ÖØ-öø-ÿ]).{0,50})', prefeitura;
+    END LOOP;
+  END LOOP;
+END
+$c$;
+REVOKE EXECUTE ON FUNCTION nomes_a_conferir(INTEGER) FROM PUBLIC;
+
 -- Saem as contas da prefeitura, menos a da Bring, e o nome de pessoa digitado numa compra (responsável, gestor, fiscal), que pode nem ter conta. As compras e os
 -- documentos ficam, sem nome. A própria função confere o contrato, a confirmação e o prazo: nenhum defeito de tela tira dado de quem contratou, ou antes da hora.
-CREATE FUNCTION apagar_dados_do_teste(prefeitura INTEGER, agora TEXT) RETURNS JSONB
+-- `conferidos` são os nomes da lista acima que a pessoa deixou marcados. O nome que não está na lista é ignorado.
+CREATE FUNCTION apagar_dados_do_teste(prefeitura INTEGER, agora TEXT, conferidos TEXT[] DEFAULT '{}') RETURNS JSONB
   LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $c$
 DECLARE
   f fim_do_teste;
   x RECORD;
   contas INTEGER := 0;
   nomes INTEGER;
+  tirados INTEGER := 0;
   saiu JSONB;
 BEGIN
   SELECT * INTO f FROM fim_do_teste WHERE prefeitura_id = prefeitura FOR UPDATE;
@@ -215,6 +253,11 @@ BEGIN
      OR (now() AT TIME ZONE 'America/Sao_Paulo')::date < f.terminou_em + 30 THEN
     RAISE EXCEPTION 'os dados do teste nao podem sair: falta o fim do teste, a confirmacao ou o prazo, ou ha contrato assinado, ou eles ja sairam';
   END IF;
+  -- antes das contas, porque depois delas ninguém sabe mais quais eram os nomes
+  FOR x IN SELECT DISTINCT n.nome FROM nomes_a_conferir(prefeitura) n WHERE n.nome = ANY (conferidos) LOOP
+    PERFORM tirar_dos_textos(prefeitura, ARRAY[padrao_a_conferir(x.nome)], '[nome retirado]', TRUE);
+    tirados := tirados + 1;
+  END LOOP;
   FOR x IN SELECT id FROM usuario WHERE prefeitura_id = prefeitura AND NOT ve_custo AND apagada_em IS NULL ORDER BY id LOOP
     PERFORM apagar_conta(x.id, agora);
     contas := contas + 1;
@@ -224,9 +267,9 @@ BEGIN
   END LOOP;
   SELECT count(*) INTO nomes FROM nome_digitado_na_compra WHERE prefeitura_id = prefeitura;
   UPDATE campo_da_compra c SET valor = '[nome retirado]' FROM nome_digitado_na_compra v WHERE v.id = c.id AND v.prefeitura_id = prefeitura;
-  saiu := jsonb_build_object('contas', contas, 'nomes_digitados', nomes);
+  saiu := jsonb_build_object('contas', contas, 'nomes_digitados', nomes, 'nomes_conferidos', tirados);
   UPDATE fim_do_teste SET apagado_em = now(), apagou = saiu WHERE prefeitura_id = prefeitura;
   RETURN saiu;
 END
 $c$;
-REVOKE EXECUTE ON FUNCTION apagar_dados_do_teste(INTEGER, TEXT) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION apagar_dados_do_teste(INTEGER, TEXT, TEXT[]) FROM PUBLIC;

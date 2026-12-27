@@ -1083,7 +1083,7 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 # rota: (o módulo, o tamanho máximo do envio)
 PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
-                     "/acessos": ("tela_dos_acessos", 4_096), "/dados-do-teste": ("tela_dos_dados_do_teste", 4_096), "/minha-senha": ("tela_da_minha_senha", 4_096)}
+                     "/acessos": ("tela_dos_acessos", 4_096), "/dados-do-teste": ("tela_dos_dados_do_teste", 65_536), "/minha-senha": ("tela_da_minha_senha", 4_096)}
 
 
 TAMANHO_DO_MAIOR_ENVIO = max(TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS, *(tamanho for _, tamanho in PAGINAS_DA_COMPRA.values()))

@@ -12,6 +12,9 @@ from contato import acesso_do_piloto, db
 
 DIAS_ATE_SAIR, DIAS_DE_AVISO = 30, 7
 PALAVRA = "APAGAR"
+TRECHOS_POR_NOME = 20
+
+
 class SaidaRecusada(ValueError):
     """O que foi pedido não pode ser feito agora. A frase diz por quê, e a tela mostra."""
 
@@ -41,8 +44,20 @@ def _estado(con: db.Conexao, prefeitura_id: int) -> dict[str, Any]:
 
 
 def estado(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
-    """Em que pé está a saída, e o que sairia hoje."""
-    return _estado(con, _quem_e_da_bring(con, usuario_id).prefeitura_id)
+    """Em que pé está a saída, e o que sairia hoje. No dia em que as contas já podem sair vêm também os nomes que alguém precisa conferir antes (a_conferir)."""
+    e = _estado(con, _quem_e_da_bring(con, usuario_id).prefeitura_id)
+    return {**e, "a_conferir": a_conferir(con, usuario_id) if e["ja_pode"] and not e["contratou_em"] and not e["apagado_em"] else []}
+
+
+def a_conferir(con: db.Conexao, usuario_id: int) -> list[dict[str, Any]]:
+    """Os nomes que a saída não tira sozinha dos textos, porque têm uma palavra só ou são iguais ao da conta que fica, cada um com os trechos em que aparece."""
+    nomes: dict[str, dict[str, Any]] = {}
+    for l in con.execute("SELECT nome, compra, trecho FROM nomes_a_conferir(%s)", (_quem_e_da_bring(con, usuario_id).prefeitura_id,)).fetchall():
+        nome = nomes.setdefault(l["nome"], {"nome": l["nome"], "trechos": [], "quantos": 0})
+        nome["quantos"] += 1
+        if len(nome["trechos"]) < TRECHOS_POR_NOME:
+            nome["trechos"].append({"compra": l["compra"], "trecho": l["trecho"]})
+    return list(nomes.values())
 
 
 def marcar(con: db.Conexao, usuario_id: int, *, terminou_em: dt.date | None = None, contratou_em: dt.date | None = None) -> dict[str, Any]:
@@ -64,8 +79,9 @@ def marcar(con: db.Conexao, usuario_id: int, *, terminou_em: dt.date | None = No
     return _estado(con, prefeitura)
 
 
-def apagar(con: db.Conexao, usuario_id: int, *, palavra: str) -> dict[str, Any]:
-    """Tira as contas e os nomes do teste, com a palavra digitada e do trigésimo dia em diante. A confirmação e a saída são uma gravação só: se a saída falha, nada fica pela metade."""
+def apagar(con: db.Conexao, usuario_id: int, *, palavra: str, vistos: list[str] | None = None, tirar: list[str] | None = None) -> dict[str, Any]:
+    """Tira as contas e os nomes do teste, com a palavra digitada e do trigésimo dia em diante. A confirmação e a saída são uma gravação só: se a saída falha, nada fica pela metade.
+    `vistos` são os nomes que a pessoa conferiu na página, e `tirar`, os que ela deixou marcados. Sem ver todos, nada sai."""
     quem = _quem_e_da_bring(con, usuario_id)
     antes = _estado(con, quem.prefeitura_id)
     if palavra != PALAVRA:
@@ -76,9 +92,11 @@ def apagar(con: db.Conexao, usuario_id: int, *, palavra: str) -> dict[str, Any]:
         raise SaidaRecusada("as contas e os nomes do teste já saíram")
     if not antes["ja_pode"]:
         raise SaidaRecusada("ainda não chegou o dia em que as contas podem sair")
+    if {n["nome"] for n in a_conferir(con, usuario_id)} - set(vistos or []):
+        raise SaidaRecusada("falta conferir os nomes da lista desta página")
     with db.escrever(con):
         con.execute("UPDATE fim_do_teste SET confirmado_por = %s, confirmado_em = now() WHERE prefeitura_id = %s", (quem.id, quem.prefeitura_id))
-        con.execute("SELECT apagar_dados_do_teste(%s, %s)", (quem.prefeitura_id, db.agora_iso()))
+        con.execute("SELECT apagar_dados_do_teste(%s, %s, %s)", (quem.prefeitura_id, db.agora_iso(), [n for n in tirar or [] if n in (vistos or [])]))
     return _estado(con, quem.prefeitura_id)
 
 
