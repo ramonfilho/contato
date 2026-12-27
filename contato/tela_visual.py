@@ -617,7 +617,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
         exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/{CUSTO_IA}/exportar{_e(consulta_custo(p))}" '
                     f'data-ui-baixa data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas.">{icone("download")}Exportar para planilha</a>')
     if credito is None:
-        do_credito = '<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande">Sem leitura agora</p><p class="ajuda">Abra a página de novo em um minuto.</p></div>'
+        do_credito = '<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande">Sem leitura agora</p><p class="ajuda">O gasto de cada dia continua na tabela abaixo.</p></div>'
     else:
         do_credito = (f'<div class="resumo"><p class="rotulo">Sobra do crédito</p><p class="grande valor">{dolares(max(0.0, credito["falta_usd"]))}</p>'
                       f'<p class="ajuda">Gastos {dolares(credito["gasto_usd"])} de {dolares(credito["credito_usd"])}, com a leitura dos contratos do mercado, que usa a mesma chave.</p></div>')
@@ -653,7 +653,7 @@ def _gasto_por_dia(dias: list[dict]) -> str:
 
 
 PASSO_ROTULO = {"compras_parecidas": "Compras parecidas", "compras_de_outros_orgaos": "Compras parecidas de outros órgãos", "novo_pedido": "Novo pedido",
-                "pesquisa_de_precos": "Pesquisa de preços", "leitura_da_noite": "Leitura das 00:30", "conferencia_da_chave": "Conferência da chave"}
+                "pesquisa_de_precos": "Pesquisa de preços", "preparo_do_pedido": "Preparo do pedido", "leitura_da_noite": "Leitura das 00:30", "conferencia_da_chave": "Conferência da chave"}
 TIPO_ROTULO = {"leitura": "Leitura", "redacao": "Redação", "conferencia": "Conferência"}
 
 

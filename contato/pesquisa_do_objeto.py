@@ -1,34 +1,39 @@
 """A pesquisa do objeto, antes de escrever: o que os outros órgãos pedem quando compram a mesma coisa.
 
 Para que serve: o sistema saber o que aquele objeto exige e que medidas formam o preço dele, mesmo quando Contagem nunca comprou.
-Entrada: a compra, os termos de referência de Contagem que já estão lidos e os que o portal nacional tem do mesmo objeto (`do_portal`).
+Entrada: a compra e o que o sistema já tem guardado do mesmo objeto (contato/valores_do_objeto.py). O portal nacional não entra no caminho da página.
 O que acontece:
-1- o programa procura no portal pelas palavras do item, da mais longa combinação para a mais curta, e abre o termo de até LIMITE órgãos diferentes, um pedido por vez;
-2- de cada termo saem as normas técnicas e os documentos que ele pede, e conta quem pede é o órgão, e não o documento. O que só um órgão pede não entra;
-3- a norma da lei e da agência só entra pela tabela conferida em fonte oficial (contato/objeto_regulado.py). Daqui saem só as normas técnicas (ABNT, ISO, NR);
-4- uma chamada ao modelo pequeno diz que medidas formam o preço e o que cada termo escreveu sobre elas (contato/medidas_do_preco.py).
-Saída: um JSON só, que se guarda com o pedido e que o redator lê em compra["objeto"]. Ele começa quando o pedido abre, e a página só lê.
+1- `pesquisar` começa quando o pedido abre. Uma chamada ao modelo pequeno diz que medidas formam o preço, enquanto o programa junta as linhas do índice do dia, do banco de preços e dos termos
+   de Contagem. A segunda chamada diz o valor que mais órgãos usam (contato/medidas_do_preco.py);
+2- quando uma pergunta fica sem sugestão, `completar` abre no portal o termo de até LIMITE compras do mesmo objeto, um órgão de cada, com pausa e fora da tela, e guarda o que tirou em
+   "guardadas". A próxima compra do mesmo objeto lê dali (`do_mesmo_objeto`) e não volta ao portal;
+3- dos termos saem as normas técnicas e os documentos que eles pedem, e conta quem pede é o órgão, e não o documento. O que só um órgão pede não entra;
+4- a norma da lei e da agência só entra pela tabela conferida em fonte oficial (contato/objeto_regulado.py). Daqui saem só as normas técnicas (ABNT, ISO, NR).
+Saída: um JSON só, que se guarda com o pedido e que o redator lê em compra["objeto"]. A página só lê.
 Quem usa: a função da nuvem que prepara o pedido, contato/redator.py e scripts/redator/mede_objeto.py.
 """
 from __future__ import annotations
 
-import json
 import re
 import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-from contato import busca_fora_de_contagem as fora
 from contato import medidas_do_preco, objeto_regulado, regras_por_tipo
 from contato import redator_trechos as trechos
+from contato import valores_do_objeto as valores
 from contato.redator_conferencia import simples
 
-LIMITE = 5                    # órgãos de fora
+LIMITE = 5                    # termos que se abrem no portal, um por órgão
+PAUSA_S = 3                   # entre dois pedidos ao portal
+LETRAS_GUARDADAS = 6_000      # de cada termo lido, só as linhas com medida
 MINIMO = 2                    # órgãos que pedem a mesma coisa
 PARECIDO = 0.6                # quanto das palavras do item o objeto da compra de fora precisa ter
-_GERAIS = frozenset("servico servicos aquisicao compra fornecimento contratacao empresa especializada para com por dos das uma sem nas nos aos pelo pela municipal municipais unidade unidades tipo material".split())
+MESMO = 0.5                   # quanto das palavras dos dois itens é igual, para uma compra usar o que a outra leu no portal
+_GERAIS = frozenset(["servico", "servicos", "aquisicao", "compra", "fornecimento", "contratacao", "empresa", "especializada", "para", "com", "por", "dos", "das", "uma", "sem", "nas", "nos", "aos", "pelo", "pela", "municipal", "municipais", "unidade", "unidades", "tipo", "material"])
 _TECNICA = re.compile(r"\b(?:abnt )?(nbr(?: (?:iso|iec|nm))*|iso(?:/iec)?|iec|nr)[ -]*(?:n[o.]* ?)?(\d{1,6}(?:[.-]\d{1,3})?)(?::(\d{4}))?")
 _DOCUMENTOS = {"certificado do Inmetro": r"inmetro", "laudo de ensaio de laboratório": r"laudos? (?:tecnicos? )?(?:de|do|emitid\w+ por) (?:ensaio|laborator|analise)", "ficha com dados de segurança (FDS)": r"\bfispq\b|\bfds\b|ficha (?:de informac\w+|com dados) de seguranca",
                "ficha técnica do fabricante": r"ficha tecnica", "licença ambiental": r"licenca (?:ambiental|de operacao)", "treinamento de quem vai usar": r"treinamento", "assistência técnica": r"assistencia tecnica"}
@@ -40,6 +45,7 @@ class Termo:
     texto: str
     contagem: bool = False
     endereco: str = ""
+    pede: tuple[tuple[str, str], ...] = ()       # o que uma leitura guardada já disse que ele pede
 
 
 def palavras(compra: Mapping[str, Any]) -> list[str]:
@@ -48,16 +54,21 @@ def palavras(compra: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(p for p in ditas if p not in _GERAIS))[:5]
 
 
+def _raizes(texto: str) -> set[str]:
+    """As raízes das palavras, com o plural e o singular iguais."""
+    return trechos.raizes(re.sub(r"s\b", "", simples(texto)))
+
+
 def _semelhanca(raizes: set[str], objeto: str) -> float:
-    return len(raizes.intersection(trechos.raizes(objeto))) / max(1, len(raizes))
+    return len(raizes.intersection(_raizes(objeto))) / max(1, len(raizes))
 
 
 def do_banco(con: Any, compra: Mapping[str, Any], limite: int = 4) -> list[Termo]:
     """Os termos de Contagem do mesmo objeto, que já estão lidos no banco das compras."""
-    raizes = trechos.raizes(" ".join(palavras(compra)[:3]))
+    raizes = _raizes(" ".join(palavras(compra)[:3]))
     todas = con.execute("SELECT chave_origem, orgao, objeto, publicada_em FROM compra_publicada_do_orgao WHERE origem = 'contagem' AND objeto IS NOT NULL").fetchall()
     if not any(_semelhanca(raizes, c[2]) >= PARECIDO for c in todas):       # o objeto de Contagem costuma dizer o grupo, e não o item
-        raizes = trechos.raizes(" ".join([p for p in re.findall(r"[a-z]{4,}", simples(str(compra.get("titulo") or ""))) if p not in _GERAIS][:2]))
+        raizes = _raizes(" ".join([p for p in re.findall(r"[a-z]{4,}", simples(str(compra.get("titulo") or ""))) if p not in _GERAIS][:2]))
     boas = sorted((c for c in todas if _semelhanca(raizes, c[2]) >= PARECIDO), key=lambda c: str(c[3]), reverse=True)[:limite * 3]
     saem: list[Termo] = []
     for chave, orgao, _objeto, _quando in boas:
@@ -67,58 +78,133 @@ def do_banco(con: Any, compra: Mapping[str, Any], limite: int = 4) -> list[Termo
     return saem
 
 
-def do_portal(compra: Mapping[str, Any], *, baixar: Callable[[str], bytes], texto: Callable[[str, str], str | None], relogio: Callable[[], float] = time.monotonic, ate: float = 60, limite: int = LIMITE,
-              dormir: Callable[[float], None] = time.sleep) -> list[Termo]:
-    """Os termos do mesmo objeto no portal nacional, um por órgão. `baixar` abre a busca, e `texto(chave, objeto)` traz o termo da compra (contato/entrega_do_edital_de_fora.py)."""
-    inicio, ditas = relogio(), palavras(compra)
-    achadas: dict[str, dict[str, Any]] = {}
-    for quantas in dict.fromkeys((min(3, len(ditas)), min(2, len(ditas)), 1)):
-        raizes = trechos.raizes(" ".join(ditas[:max(2, quantas)]))
-        for item in json.loads(baixar(fora.url_da_busca(ditas[:quantas], {}, 1))).get("items") or []:
-            c = fora.compra_do_item(item)
-            if c and not c["cancelada"] and simples(str(c["municipio"])) != "contagem" and _semelhanca(raizes, c["objeto"]) >= PARECIDO:
-                velha = achadas.get(c["cnpj_orgao"])
-                if not velha or str(c["publicada_em"]) > str(velha["publicada_em"]):
-                    achadas[c["cnpj_orgao"]] = c
-        dormir(3)
-        if len(achadas) >= limite:
-            break
-    raizes, saem = trechos.raizes(" ".join(ditas)), []
-    for c in sorted(achadas.values(), key=lambda c: (-round(_semelhanca(raizes, c["objeto"]), 1), len(c["objeto"])))[:limite * 2]:
-        if len(saem) == limite or relogio() - inicio > ate:
-            break
-        if t := texto(c["chave_origem"], c["objeto"]):
-            saem.append(Termo(f"{c['orgao']} ({c['uf']})", t, endereco=c["link_do_portal"]))
-    return saem
+def textos_da_busca(compra: Mapping[str, Any]) -> list[str]:
+    """Com que palavras se procura o mesmo objeto: o texto de cada um dos três primeiros itens."""
+    return list(dict.fromkeys(" ".join(str(i["texto"]).split())[:160] for i in compra["itens"][:3]))
+
+
+def pede(t: Termo) -> set[tuple[str, str]]:
+    """As normas técnicas e os documentos que um termo pede."""
+    s = simples(t.texto)
+    tecnicas = {("norma técnica", f"{m.group(1).upper()} {m.group(2)}") for m in _TECNICA.finditer(s)}
+    return tecnicas.union(t.pede, (("documento", nome) for nome, padrao in _DOCUMENTOS.items() if re.search(padrao, s)))
 
 
 def que_se_repetem(termos: Sequence[Termo], minimo: int = MINIMO) -> list[dict[str, Any]]:
     """As normas técnicas e os documentos que pelo menos `minimo` órgãos pedem."""
     quem: dict[tuple[str, str], set[str]] = defaultdict(set)
     for t in termos:
-        s = simples(t.texto)
-        for m in _TECNICA.finditer(s):
-            quem["norma técnica", f"{m.group(1).upper()} {m.group(2)}"].add(t.orgao)
-        for nome, padrao in _DOCUMENTOS.items():
-            if re.search(padrao, s):
-                quem["documento", nome].add(t.orgao)
+        for x in pede(t):
+            quem[x].add(t.orgao)
     return [{"tipo": tipo, "o_que": o_que, "orgaos": len(o), "de": len({t.orgao for t in termos})} for (tipo, o_que), o in sorted(quem.items(), key=lambda x: (-len(x[1]), x[0])) if len(o) >= minimo]
 
 
-def pesquisar(compra: Mapping[str, Any], *, de_contagem: Sequence[Termo], de_fora: Callable[[], Sequence[Termo]], perguntar: Callable[[str, str], str]) -> dict[str, Any]:
-    """A pesquisa inteira. O portal ou o modelo fora do ar deixam a parte deles vazia, e o pedido segue."""
-    termos, faltou = list(de_contagem), []
-    try:
-        termos += de_fora()
-    except Exception as erro:                    # noqa: BLE001  a pesquisa ajuda o pedido, e não o segura
-        faltou.append(f"o portal nacional não respondeu ({type(erro).__name__})")
-    try:
-        lida = medidas_do_preco.ler(perguntar(*medidas_do_preco.chamada(compra, termos)), termos, compra)
-    except Exception as erro:                    # noqa: BLE001
-        lida, faltou = {"simples": False, "medidas": []}, [*faltou, f"o modelo não respondeu ({type(erro).__name__})"]
-    n = len({t.orgao for t in termos})
-    return {"versao": 1, "origem": f"termos de referência de {n} {'órgão' if n == 1 else 'órgãos'} que compraram o mesmo objeto" if n else "nenhuma compra parecida foi achada", "faltou": faltou,
-            "termos": [{"orgao": t.orgao, "endereco": t.endereco, "contagem": t.contagem} for t in termos], "repetidos": que_se_repetem(termos), **lida}
+def _sugerir(lida: Mapping[str, Any], compra: Mapping[str, Any], achadas: Sequence[valores.Linha], perguntar: Callable[[str, str], str]) -> dict[str, Any]:
+    """As medidas que ainda não têm sugestão nem resposta, com o valor que mais órgãos usam."""
+    objeto = trechos.raizes(" ".join(palavras(compra)))
+    faltam = [(m, valores.da_medida(m, [x for x in achadas if x.contagem or not m.get("so_dela")], objeto)) for m in lida["medidas"] if not (m["sugestao"] or m["resposta"])]
+    faltam = [(m, dela) for m, dela in faltam if dela]
+    if not faltam or lida.get("simples"):
+        return dict(lida)
+    ditos = medidas_do_preco.com_valores(perguntar(*medidas_do_preco.chamada_dos_valores(compra, faltam)), faltam)
+    return {**lida, "medidas": [{**m, **ditos.get(m["chave"], {})} for m in lida["medidas"]]}
+
+
+def pesquisar(compra: Mapping[str, Any], *, de_contagem: Sequence[Termo], do_que_temos: Callable[[Sequence[str]], Sequence[valores.Linha]], perguntar: Callable[[str, str], str],
+              guardadas: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """A pesquisa que a página espera: duas chamadas curtas ao modelo e nenhum pedido ao portal. A fonte ou o modelo fora do ar deixam a parte deles vazia, e o pedido segue."""
+    termos, faltou = [*de_contagem, *_como_termos(guardadas)], []
+
+    def do_guardado(textos: Sequence[str]) -> list[valores.Linha]:
+        try:
+            return list(do_que_temos(textos)) if textos else []
+        except Exception as erro:                # noqa: BLE001  a pesquisa ajuda o pedido, e não o segura
+            faltou.append(f"o que já está guardado não respondeu ({type(erro).__name__})")
+            return []
+    lida: dict[str, Any] = {"simples": False, "medidas": []}
+    achadas: list[valores.Linha] = []
+    with ThreadPoolExecutor(1) as fila:
+        primeiras = fila.submit(do_guardado, textos_da_busca(compra))
+        try:
+            lida = medidas_do_preco.ler(perguntar(*medidas_do_preco.chamada(compra)), compra)
+            achadas = [*primeiras.result(), *do_guardado([] if lida["simples"] else [m["procura"] for m in lida["medidas"] if not m["so_dela"]]), *valores.dos_termos(termos)]
+            lida = _sugerir(lida, compra, achadas, perguntar)
+        except Exception as erro:                # noqa: BLE001
+            faltou.append(f"o modelo não respondeu ({type(erro).__name__})")
+    n = len({x.orgao for x in achadas})
+    return {"versao": 2, "origem": f"o que {n} {'órgão escreveu' if n == 1 else 'órgãos escreveram'} em compras parecidas" if n else "nenhuma compra parecida foi achada", "faltou": faltou,
+            "termos": [{"orgao": t.orgao, "endereco": t.endereco, "contagem": t.contagem} for t in termos], "repetidos": que_se_repetem(termos), "guardadas": [dict(g) for g in guardadas], **lida}
+
+
+def falta_sugestao(pesquisa: Mapping[str, Any]) -> bool:
+    """Se vale abrir o portal: há pergunta sem sugestão, que outro órgão pode responder, e este objeto ainda não foi lido lá."""
+    return not pesquisa.get("simples") and not pesquisa.get("guardadas") and any(m["peso"] >= medidas_do_preco.MEXE and not (m["sugestao"] or m["resposta"] or m.get("so_dela")) for m in pesquisa.get("medidas") or [])
+
+
+def a_abrir(compra: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], limite: int = LIMITE) -> list[dict[str, Any]]:
+    """As compras do índice do dia que são do mesmo objeto, uma por órgão. A de objeto mais curto vem antes, porque compra só aquilo."""
+    raizes = _raizes(" ".join(palavras(compra)[:3]))
+    saem: dict[Any, dict[str, Any]] = {}
+    boas = [c for c in compras if c.get("chave") and simples(str(c.get("municipio") or "")) != "contagem" and _semelhanca(raizes, c["objeto"]) >= PARECIDO]
+    for c in sorted(boas, key=lambda c: (-round(_semelhanca(raizes, c["objeto"]), 1), len(c["objeto"]))):
+        saem.setdefault(c.get("orgao"), dict(c))
+    return list(saem.values())[:limite]
+
+
+def completar(pesquisa: Mapping[str, Any], compra: Mapping[str, Any], *, compras: Sequence[Mapping[str, Any]], texto: Callable[[str, str], str | None], perguntar: Callable[[str, str], str],
+              do_que_temos: Callable[[Sequence[str]], Sequence[valores.Linha]] = lambda _: [], dormir: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """Fora da tela: abre o termo de até LIMITE compras do mesmo objeto, uma vez, e completa as perguntas sem sugestão. `texto(chave, objeto)` traz o termo ou None, e levanta erro quando
+    o portal recusa: aí a leitura para, sem insistir."""
+    if not falta_sugestao(pesquisa):
+        return dict(pesquisa)
+    guardadas: list[dict[str, Any]] = []
+    for n, c in enumerate(a_abrir(compra, compras)):
+        if n:
+            dormir(PAUSA_S)
+        try:
+            inteiro = texto(c["chave"], c["objeto"])
+        except Exception:                        # noqa: BLE001  o portal recusou
+            break
+        if inteiro:
+            guardadas.append({"orgao": f"{c['orgao']} ({c['uf']})", "endereco": endereco(c["chave"]), "texto": medidas_do_preco.com_medida(inteiro, trechos.raizes(" ".join(palavras(compra))), LETRAS_GUARDADAS),
+                              "pede": sorted(list(x) for x in pede(Termo("", inteiro)))})
+    if not guardadas:
+        return dict(pesquisa)
+    termos = _como_termos(guardadas)
+    faltam = [m["procura"] for m in pesquisa["medidas"] if not (m["sugestao"] or m.get("so_dela"))]
+    nova = _sugerir(pesquisa, compra, [*valores.dos_termos(termos), *do_que_temos([*textos_da_busca(compra), *faltam])], perguntar)
+    return {**nova, "guardadas": guardadas, "repetidos": que_se_repetem(termos) or list(pesquisa.get("repetidos") or []),
+            "termos": [*(pesquisa.get("termos") or []), *({"orgao": t.orgao, "endereco": t.endereco, "contagem": False} for t in termos)]}
+
+
+def _como_termos(guardadas: Sequence[Mapping[str, Any]]) -> list[Termo]:
+    return [Termo(g["orgao"], g["texto"], endereco=g["endereco"], pede=tuple((a, b) for a, b in g["pede"])) for g in guardadas]
+
+
+def endereco(chave: str) -> str:
+    """A página da compra no portal nacional, a partir da chave CNPJ-1-SEQUENCIAL/ANO."""
+    m = re.fullmatch(r"(\d{14})-1-(\d+)/(\d{4})", chave)
+    return f"https://pncp.gov.br/app/editais/{m[1]}/{m[3]}/{int(m[2])}" if m else ""
+
+
+def do_mesmo_objeto(compra: Mapping[str, Any], outras: Sequence[tuple[Mapping[str, Any], Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    """O que uma compra anterior do mesmo objeto já tirou do portal. `outras` são os pares (compra, pesquisa), da mais nova para a mais velha."""
+    minhas = _raizes(" ".join(palavras(compra)[:3]))
+    for outra, pesquisa in outras:
+        dela = _raizes(" ".join(palavras(outra)[:3]))
+        if pesquisa.get("guardadas") and minhas and dela and len(minhas.intersection(dela)) / max(len(minhas), len(dela)) >= MESMO:
+            return [dict(g) for g in pesquisa["guardadas"]]
+    return []
+
+
+def juntar(nova: Mapping[str, Any], no_banco: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A pesquisa que volta depois não apaga o que a pessoa já respondeu, nem troca a sugestão que ela já leu."""
+    ditas = {m["chave"]: m for m in (no_banco or {}).get("medidas") or []}
+
+    def dela(m: Mapping[str, Any]) -> dict[str, Any]:
+        velha = ditas.get(m["chave"])
+        return {**m, "resposta": velha["resposta"], **({k: velha[k] for k in ("sugestao", "origem")} if velha["sugestao"] else {})} if velha else dict(m)
+    return {**nova, "medidas": [dela(m) for m in nova["medidas"]]}
 
 
 def linhas(pesquisa: Mapping[str, Any] | None) -> list[str]:

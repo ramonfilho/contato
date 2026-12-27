@@ -28,7 +28,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from contato import acesso_do_piloto, anexo_do_termo, compra_em_andamento, db, etapas_da_compra, ficha_guardada, troca_do_dado
+from contato import acesso_do_piloto, anexo_do_termo, compra_em_andamento, db, etapas_da_compra, ficha_guardada, pesquisa_de_precos, troca_do_dado, valor_preliminar
 from contato.compra_em_andamento import CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
 from contato.troca_do_dado import COLUNAS_DA_PARTE, PARTES_DE_AGORA
@@ -201,7 +201,8 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
     if texto is not None and (not isinstance(texto, str) or len(texto) > TAMANHO_DO_TEXTO):
         raise CompraInvalida(f"o texto da parte vai ate {TAMANHO_DO_TEXTO} caracteres")
     quadros = None if quadros is None else _quadros(quadros)
-    avisos = None if avisos is None else _anexos("avisos", avisos, {"trecho", "porque"})
+    if avisos is not None:          # do_sistema: a origem de um valor ou o que o sistema corrigiu, que ninguém precisa ler
+        _anexos("avisos", [{k: v for k, v in a.items() if k != "do_sistema"} if isinstance(a, dict) else a for a in avisos] if isinstance(avisos, list) else avisos, {"trecho", "porque"})
     exigencias = None if exigencias is None else _anexos("exigencias", exigencias, {"id", "texto", "fonte"})
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         documento = _para_o_redator(a, documento_id)
@@ -239,7 +240,27 @@ def terminar(con: db.Conexao, usuario_id: int, documento_id: int) -> dict[str, A
             raise CompraInvalida(f"ainda ha parte sem terminar: {faltam[:10]}")
         if documento["terminou_em"] is None:
             a.execute("UPDATE documento_do_processo SET terminou_em = %s WHERE id = %s", (db.agora_iso(), documento_id))
+    if documento["tipo"] == "estudo_tecnico":
+        valor_no_estudo(con, usuario_id, documento["processo_id"])         # o preço que chegou enquanto o resto se escrevia
     return {"terminou": True, "parar": False}
+
+
+def valor_no_estudo(con: db.Conexao, usuario_id: int, processo_id: int) -> bool:
+    """O preço que chega depois troca a parte do valor no estudo, e só ela. O estudo enviado ou aprovado e a parte que a pessoa corrigiu ficam como estão. Diz se trocou."""
+    compra, valor = compra_em_andamento.ler(con, usuario_id, processo_id), pesquisa_de_precos.preliminar(con, usuario_id, processo_id)
+    if not compra or not valor or not (estudo := compra["documentos"].get("estudo_tecnico")):
+        return False
+    junta = {**compra["processo"], **compra, "preliminar": valor}
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        atual = next((dict(p) for p in a.execute(PARTES_DE_AGORA, (estudo["id"],)).fetchall() if p["chave"] == "valor_estimado"), None)
+        novo = {"texto": valor_preliminar.texto(junta), "quadros": [valor_preliminar.quadro(junta)]}
+        if atual is None or atual["estado"] != "pronta" or atual["por"] == "pessoa" or (atual["texto"], atual["quadros"]) == (novo["texto"], novo["quadros"]):
+            return False
+        if etapas_da_compra.estado_do_documento(compra_em_andamento.ler_para_gravar(a, processo_id, {"aberta_pelo_central": False, "aprovadores": {}}), "estudo_tecnico") in ("enviado", "aprovado"):
+            return False
+        avisos = [x if x["porque"].startswith("Ninguém confirmou") else {**x, "do_sistema": True} for x in valor_preliminar.origem(junta)]
+        troca_do_dado.inserir_parte(a, processo_id, estudo["id"], usuario_id, "sistema", {**atual, **novo, "avisos": avisos})
+    return True
 
 
 def _para_a_pessoa(con: db.Conexao, usuario_id: int, processo_id: int, tipo: str) -> tuple[acesso_do_piloto.Usuario, dict[str, Any]]:

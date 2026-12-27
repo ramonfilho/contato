@@ -8,21 +8,26 @@ Saída: a compra na etapa 9, e a lista dos defeitos, que tem de ser vazia. CONTA
 Sem o Playwright ou sem o navegador instalado (é o caso da CI), o arquivo é pulado."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
+from decimal import Decimal
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import db
+from contato import db, pesquisa_de_precos
+from contato import tela_visual as visual
 from contato.lambdas import compras_banco
+from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
 playwright = pytest.importorskip("playwright.sync_api")
+RESUMO = pesquisa_de_precos.resumo      # o de verdade: o site de teste põe um preço de exemplo no lugar dele, e aqui a página mostra o que o banco calculou
 
 # o que passa da janela, ou não cabe na própria caixa. A tabela e o quadro podem rolar dentro deles, e quem rola não conta
 CORTES = """() => {
@@ -85,7 +90,7 @@ class Pessoa:
             r = self.ctx.request.get(caminho, max_redirects=0)
             if r.status != 200:
                 self.defeitos.append(f"{self.quem}, {onde}: o caminho {href} respondeu {r.status}")
-        soltos = self.pg.eval_on_selector_all("#conteudo button:not([disabled])", "l => l.filter(b => !b.form && !b.hasAttribute('data-fecha') && !b.closest('[class*=ui-]')).map(b => b.textContent.trim())")
+        soltos = self.pg.eval_on_selector_all("#conteudo button:not([disabled])", "l => l.filter(b => !b.form && !b.hasAttribute('data-fecha') && !b.hasAttribute('data-copia') && !b.hasAttribute('data-copia-a-tabela') && !b.closest('[class*=ui-]')).map(b => b.textContent.trim())")
         self.defeitos.extend(f"{self.quem}, {onde}: o botão {s} não faz nada" for s in soltos)
         if pasta := os.environ.get("CONTATO_FOTOS"):
             Path(pasta).mkdir(parents=True, exist_ok=True)
@@ -116,6 +121,7 @@ def site(novo_banco_url, monkeypatch):
     cadastrar(con)
     con.close()
     s = Site(url, monkeypatch)
+    monkeypatch.setattr(pesquisa_de_precos, "resumo", RESUMO)
     yield s
     s.fecha()
 
@@ -140,7 +146,7 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
-def _abre_a_compra(p, central):
+def _abre_a_compra(p, central, site):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
@@ -153,6 +159,21 @@ def _abre_a_compra(p, central):
     for n in (1, 2):
         p.pg.locator(f"[name=i_{n}]").first.wait_for(state="attached")
     p.clica("Abrir pedido")
+    p.pg.wait_for_url(re.compile(r"/completar\?processo="))
+    p.confere("complete o pedido")
+    if not p.pg.input_value("#endereco"):
+        p.pg.fill("#endereco", "Rua Dois, 225, Centro")
+    if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
+        p.pg.get_by_label("É registro de preços", exact=False).check()
+    if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
+        quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
+        site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
+                         "true, false, %s, %s)", (parse_qs(urlsplit(p.pg.url).query)["processo"][0], json.dumps(medidas_de_mentira.SIMPLES), quem, db.agora_iso()))
+        site.con().commit()
+        p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+        p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
+        return
+    p.clica("Confirmar e seguir")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
 
@@ -180,7 +201,6 @@ def _segue_sem_modelo(p):
 
 
 def _escolhe_a_parecida(p):
-    p.clica("Escolher o modelo", vai="/compras-parecidas")
     p.pg.locator(".compras-parecidas .compra").first.wait_for()
     p.confere("compras parecidas").clica("Continuar com esta", vai=r"/compra\?processo=")
     p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
@@ -224,6 +244,18 @@ def _abre_da_lista(p):
     return p.confere("compra")
 
 
+def _tres_empresas_respondem(p):
+    """A página dos preços ainda não traz a pesquisa nem o lugar da resposta das empresas, e o envio sem preço é recusado. Aqui a pesquisa e três respostas para cada item entram
+    pelas operações do banco que a página vai chamar (contato/pesquisa_de_precos.py). Devolve o valor da compra que o banco calculou."""
+    quem = p.site.con().execute("SELECT id FROM usuario WHERE email = %s", (f"{p.quem}@teste.invalid",)).fetchone()["id"]
+    dela = {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])}
+    for item in p.site.chamar("precos.ler", dela)["itens"]:
+        for empresa, valor in (("Empresa A", "10"), ("Empresa B", "11"), ("Empresa C", "12")):
+            r = p.site.chamar("precos.anotar", {**dela, "item_id": item["item_id"], "acao": "cotou", "empresa": empresa, "valor": valor, "dia": db.agora_iso()[:10]})
+            assert "recusado" not in r, r
+    return visual.reais(Decimal(r["total"]))
+
+
 @pytest.mark.parametrize("largura", [1280, 1800])
 @pytest.mark.parametrize("quem_abre", ["saude", "central"])
 def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
@@ -233,7 +265,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # na compra que a secretaria abre, quem aprova o estudo e o termo é uma pessoa nomeada na tela Usuários. Na outra, ninguém foi nomeado, e aprova o setor de compras
     aprova = _cadastra_quem_aprova(navegador, site, central, largura, defeitos) if quem_abre == "saude" else central
     central.pg.goto(site.raiz + "/compras")
-    _abre_a_compra(dela, quem_abre == "central")
+    _abre_a_compra(dela, quem_abre == "central", site)
     (_segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
     # o responsável e o prazo, e o número do SEI
@@ -275,10 +307,11 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     aprova.espera("Falta conferir os preços e enviar.")
 
     # os preços
-    _abre_da_lista(dela).clica("Conferir os preços", vai="/precos")
+    valor = _tres_empresas_respondem(_abre_da_lista(dela))
+    dela.clica("Conferir os preços", vai="/precos").espera(valor)
     dela.confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos")
+    _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos").espera(valor)
     central.confere("precos para fechar").clica("Fechar o valor")
     central.pg.wait_for_url(re.compile(r"/compra\?processo="))
 

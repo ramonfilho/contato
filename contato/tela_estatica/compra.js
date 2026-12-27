@@ -5,6 +5,68 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
+  // ---- complete o pedido: a soma dos tamanhos ao vivo, e a linha do plano e a dotação que o modelo escolhe sem travar a página
+  var completar = $('form[data-completar]');
+  if (completar) {
+    var valor = function (t) { return parseFloat(String(t).replace(/\./g, '').replace(',', '.')) || 0; };
+    var somar = function () {
+      todos('[data-total]', completar).forEach(function (f) {
+        var soma = todos('[data-parte]', f).reduce(function (s, i) { return s + valor(i.value); }, 0), total = valor(f.getAttribute('data-total'));
+        $('[data-soma]', f).textContent = soma === total ? 'O total fecha com o pedido: ' + f.getAttribute('data-total') + '.'
+          : soma === 0 ? 'Sem quantidades, o item segue sem divisão.' : 'A soma deu ' + String(soma).replace('.', ',') + ', e o pedido é de ' + f.getAttribute('data-total') + '.';
+      });
+    };
+    completar.addEventListener('input', somar); somar();
+    todos('[data-enderecos]', completar).forEach(function (b) { b.hidden = false; });      // sem JavaScript os botões não fazem nada, e ficam escondidos
+    completar.addEventListener('click', function (e) {
+      var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;
+      if (outro) { var antes = campo.value; campo.value = outro.textContent; outro.textContent = antes; campo.focus(); }      // troca os dois, e o de antes continua à mão
+    });
+    // as perguntas que mexem no preço chegam depois, no fim da página, e esperam o mouse sair do que fica abaixo delas
+    if (completar.hasAttribute('data-medidas')) {
+      var vezes = 0, fim = $('[data-estado]', completar), acoes = $('.acoes', completar), rato = -1;
+      document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.clientY : -1; }, { passive: true });
+      var entra = function (html) {
+        if (acoes.matches(':hover') || rato >= fim.getBoundingClientRect().top || acoes.contains(document.activeElement)) { setTimeout(function () { entra(html); }, 300); return; }
+        fim.insertAdjacentHTML('beforebegin', html);
+      };
+      var procura = function () {
+        var pede = new URLSearchParams(); pede.set('acao', 'medidas');
+        ['token', 'processo'].forEach(function (n) { pede.set(n, completar.elements[n].value); });
+        fetch(completar.action, { method: 'POST', body: pede, credentials: 'same-origin' }).then(function (r) {
+          if (r.status === 202 && ++vezes < 30) { setTimeout(procura, 3000); }
+          return r.status === 200 ? r.text() : '';
+        }).then(function (html) { if (html) { entra(html); } }).catch(function () {});
+      };
+      setTimeout(procura, 1000);
+    }
+    if (completar.hasAttribute('data-perguntar')) {
+      var mexeu = {}, estado = $('[data-estado]', completar);
+      // quem está escrevendo quando a resposta chega não perde o que escreveu
+      ['input', 'change'].forEach(function (quando) {
+        completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
+      });
+      estado.textContent = 'O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.';
+      // quem confirma antes da resposta espera por ela no mesmo clique, e a compra segue com a linha conferida
+      var lendo = true, apertou = null, segue = function () { lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
+      completar.addEventListener('submit', function (e) {
+        if (!lendo) { return; }
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!apertou) { apertou = e.submitter || $('[type="submit"]', completar); estado.textContent = 'Terminando de conferir o plano anual. A página segue sozinha.'; }
+      }, true);
+      var envio = new URLSearchParams(); envio.set('acao', 'modelo');
+      ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
+      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+        var caixa = document.createElement('div'); caixa.innerHTML = html;
+        todos('[data-assunto]', caixa).forEach(function (novo) {
+          var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
+          if (velho) { if (!mexeu[nome]) { velho.replaceWith(novo); } }
+        });
+        estado.textContent = html ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : '';
+      }).catch(function () { estado.textContent = ''; }).then(segue);
+    }
+  }
+
   // ---- abrir e fechar no lugar: corrigir uma parte, devolver com o motivo, preencher o responsável e o prazo
   function mostra(id, abre) {
     var forma = document.getElementById(id), parte = forma && forma.closest('.parte');
@@ -52,6 +114,161 @@
   var barra = $('[data-barra]'), fim = $('#fim');
   if (barra && fim && 'IntersectionObserver' in window) {
     new IntersectionObserver(function (vistos) { barra.classList.toggle('no-fim', vistos[0].isIntersecting); }, { rootMargin: '0px 0px -40px 0px' }).observe(fim);
+  }
+
+  // ---- a pesquisa de preços: o filtro no lugar, e a primeira busca, que é pedida com a página já na tela
+  document.addEventListener('click', function (e) {
+    var botao = e.target.closest('[data-so-atencao]');
+    if (!botao || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    var liga = botao.getAttribute('aria-pressed') !== 'true', endereco = new URL(location.href);
+    document.getElementById(botao.getAttribute('data-so-atencao')).classList.toggle('so-atencao', liga);
+    botao.setAttribute('aria-pressed', String(liga));
+    if (liga) endereco.searchParams.set('atencao', '1'); else endereco.searchParams.delete('atencao');
+    history.replaceState(history.state, '', endereco);
+  });
+  // a tabela do processo vai com as linhas e as colunas: a cópia é da parte da página, e o editor do processo cola uma tabela
+  document.addEventListener('click', function (e) {
+    var botao = e.target.closest('[data-copia-a-tabela]');
+    if (!botao) return;
+    var faixa = document.createRange(), escolhido = getSelection(), diz = botao.parentNode.querySelector('[role=status]');
+    faixa.selectNodeContents(document.getElementById(botao.getAttribute('data-copia-a-tabela')));
+    escolhido.removeAllRanges();
+    escolhido.addRange(faixa);
+    var foi = document.execCommand('copy');
+    if (foi) escolhido.removeAllRanges();
+    diz.textContent = foi ? botao.getAttribute('data-copiado') : 'A tabela está selecionada. Aperte Command e C, ou Ctrl e C.';
+  });
+  // o último dia para a empresa responder muda também dentro do texto do pedido
+  function acertaOPrazo(campo) {
+    var texto = document.getElementById(campo.getAttribute('data-prazo-do-pedido')), velho = campo.getAttribute('data-no-texto');
+    if (!/^\d{2}\/\d{2}\/\d{4}$/.test(campo.value) || campo.value === velho || texto.value.indexOf(velho) < 0) return;
+    texto.value = texto.value.replace(velho, campo.value);
+    campo.setAttribute('data-no-texto', campo.value);
+  }
+  ['input', 'change', 'focusout'].forEach(function (quando) {
+    document.addEventListener(quando, function (e) { if (e.target.matches && e.target.matches('[data-prazo-do-pedido]')) acertaOPrazo(e.target); });
+  });
+  // os preços de dentro do item chegam quando a pessoa aperta a linha dele, com o mouse, o dedo ou o teclado
+  function chegaODentro(item) {
+    var lugar = item && $('[data-dentro]', item);
+    if (!lugar) return;
+    var url = lugar.getAttribute('data-dentro');
+    lugar.removeAttribute('data-dentro');
+    window.UI.carrega(lugar, url);
+  }
+  document.addEventListener('pointerdown', function (e) { chegaODentro(e.target.closest('.item-preco')); });
+  document.addEventListener('toggle', function (e) { if (e.target.open) chegaODentro(e.target.closest('.item-preco')); }, true);
+  // quem respondeu se escolhe na lista das empresas consultadas, e o nome só se escreve quando é outra
+  function quemRespondeu(lista) {
+    var caixa = $('[data-so-outra]', lista.form), nome = $('input', caixa);
+    caixa.hidden = lista.value !== '-';
+    nome.required = !caixa.hidden;
+  }
+  document.addEventListener('change', function (e) { if (e.target.matches('[data-quem-respondeu]')) quemRespondeu(e.target); });
+  // o botão de gravar a mudança só acende quando o texto não é mais o que está gravado
+  function acendeSeMudou(forma) {
+    var campo = $('textarea', forma), botao = $('button[type=submit]', forma), igual = campo.value.trim() === campo.defaultValue.trim();
+    botao.disabled = igual;
+    if (igual) botao.title = forma.getAttribute('data-so-se-mudar'); else botao.removeAttribute('title');
+  }
+  document.addEventListener('input', function (e) { var forma = e.target.closest('[data-so-se-mudar]'); if (forma) acendeSeMudou(forma); });
+  window.addEventListener('pageshow', function () { todos('[data-so-se-mudar]').forEach(acendeSeMudou); });
+  // copiar um texto da página, e levar a empresa consultada ao lugar de anotar a resposta
+  document.addEventListener('click', function (e) {
+    var copia = e.target.closest('[data-copia]'), responde = e.target.closest('[data-responde]');
+    if (copia) {
+      var texto = document.getElementById(copia.getAttribute('data-copia')), diz = copia.parentNode.querySelector('[role=status]');
+      todos('[data-prazo-do-pedido="' + texto.id + '"]').forEach(acertaOPrazo);
+      texto.focus({ preventScroll: true });
+      texto.select();
+      if (!document.execCommand('copy') && navigator.clipboard) navigator.clipboard.writeText(texto.value);
+      copia.focus({ preventScroll: true });
+      diz.textContent = copia.getAttribute('data-copiado');
+      setTimeout(function () { diz.textContent = ''; }, 6000);
+    } else if (responde && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      var forma = document.getElementById(responde.getAttribute('data-onde')).nextElementSibling;
+      e.preventDefault();
+      forma.elements.da_lista.value = responde.getAttribute('data-responde');
+      quemRespondeu(forma.elements.da_lista);
+      forma.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      forma.elements.valor.focus({ preventScroll: true });
+    }
+  });
+  // o arquivo da proposta: o nome aparece, dá para tirar, e o que não serve nem sai da página
+  function tamanho(arquivo) {      // para cima, na primeira casa: o arquivo que passa do limite nunca aparece com o tamanho do limite
+    return arquivo.size < 1e6 ? Math.max(1, Math.round(arquivo.size / 1000)) + ' KB' : (Math.ceil(arquivo.size / 1e5) / 10).toFixed(1).replace('.', ',') + ' MB';
+  }
+  function escolheu(caixa, frase) {
+    var campo = $('input[type=file]', caixa), arquivo = campo.files[0], nome = $('[data-nome]', caixa), tira = $('[data-tira-arquivo]', caixa);
+    if (arquivo && !frase) {
+      if (arquivo.size > Number(caixa.getAttribute('data-limite'))) frase = caixa.getAttribute('data-grande').replace('{tamanho}', tamanho(arquivo));
+      else if (!/\.(pdf|png|jpe?g)$/i.test(arquivo.name)) frase = caixa.getAttribute('data-outro-tipo');
+      if (frase) { campo.value = ''; arquivo = null; }
+    }
+    if (!caixa.vazio) caixa.vazio = nome.textContent;
+    nome.textContent = arquivo ? arquivo.name + ' (' + tamanho(arquivo) + ')' : frase || caixa.vazio;
+    caixa.classList.toggle('com-arquivo', !!arquivo);
+    caixa.classList.toggle('com-erro', !!frase);
+    tira.hidden = !arquivo;
+  }
+  function ligaArquivo(caixa) {
+    var campo = $('input[type=file]', caixa);
+    caixa.vazio = $('[data-nome]', caixa).textContent;
+    campo.addEventListener('change', function () { escolheu(caixa); });
+    $('[data-tira-arquivo]', caixa).addEventListener('click', function () {
+      campo.value = '';
+      escolheu(caixa);
+      campo.focus();
+    });
+    if (campo.files.length) escolheu(caixa);
+  }
+  function ligaODentro(lugar) {
+    todos('[data-arquivo]', lugar).forEach(ligaArquivo);
+    todos('[data-so-se-mudar]', lugar).forEach(acendeSeMudou);
+  }
+  ligaODentro(document);
+  document.addEventListener('ui:chegou', function (e) { ligaODentro(e.target); });
+  // o envio de dentro de um item leva o filtro junto, e a lista volta como estava
+  document.addEventListener('submit', function (e) {
+    var filtra = $('[data-so-atencao][aria-pressed=true]');
+    if (!filtra || !e.target.closest('.lista-precos') || e.target.elements.atencao) return;
+    var campo = document.createElement('input');
+    campo.type = 'hidden'; campo.name = 'atencao'; campo.value = '1';
+    e.target.appendChild(campo);
+  }, true);
+  // os preços: cada chamada confere os itens que cabem em 20 segundos, e a seguinte continua de onde ela parou. A chamada que cai é feita de novo, e quem espera não faz nada.
+  function preparaOsPrecos(url, diz, fim) {
+    var prontos = 0, paradas = 0, quedas = 0;
+    (function pede() {
+      fetch(url, { credentials: 'same-origin', keepalive: true }).then(function (r) {
+        if (!r.ok || r.redirected) throw new Error('sem resposta');
+        return r.json();
+      }).then(function (d) {
+        prontos += d.prontos;
+        paradas = d.prontos ? 0 : paradas + 1;
+        if (!d.faltam || paradas > 1) { fim(!d.faltam); return; }
+        diz(prontos);
+        setTimeout(pede, paradas ? 1000 : 0);      // o modelo fora do ar: mais uma chamada, e a página abre com a pesquisa do próprio banco
+      }).catch(function () {
+        quedas += 1;
+        if (quedas > 2) { fim(false); return; }
+        diz(0);
+        setTimeout(pede, 3000);
+      });
+    })();
+  }
+  var procura = $('[data-procura-os-precos]'), adianta = $('[data-adianta-os-precos]');
+  if (procura) {
+    var frase = $('[data-frase]', procura);
+    preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) {
+      frase.textContent = prontos ? frase.getAttribute('data-andou').replace('{n}', prontos) : frase.getAttribute('data-demora');
+    }, function () { location.replace(procura.getAttribute('data-procura-os-precos') + location.hash); });
+  } else if (adianta) {
+    // a compra aberta já deixa os preços prontos, sem espera nem aviso. Depois de prontos, esta aba não pergunta de novo
+    var endereco = adianta.getAttribute('data-adianta-os-precos'), jaFoi = false;
+    try { jaFoi = sessionStorage.getItem(endereco) === 'prontos'; } catch (e) { jaFoi = false; }
+    if (!jaFoi) preparaOsPrecos(endereco, function () {}, function (tudo) { try { if (tudo) sessionStorage.setItem(endereco, 'prontos'); } catch (e) { return; } });
   }
 
   // ---- a escrita: o relógio anda sozinho, e a página pergunta o que mudou de 2 em 2 segundos

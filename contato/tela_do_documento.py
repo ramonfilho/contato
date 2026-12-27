@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+from decimal import Decimal
 from typing import Any
 
 from contato import etapas_da_compra as etapas
@@ -62,6 +63,19 @@ def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[s
         except nuvem.NuvemErro as erro:
             print(para_o_log(f"[tela-do-piloto] redator, tentativa {tentativa}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
     return None
+
+
+def preparar_o_pedido(usuario_id: int, compra_id: int) -> None:
+    """O pedido abriu: a função do redator começa a pesquisa do objeto e os preços, e a tela não espera (contato/preparo_do_pedido.py). O que não sair aqui o estudo técnico faz."""
+    evento = {"op": "redator.preparar", "usuario_id": usuario_id, "processo_id": compra_id}
+    if exemplo_ligado():
+        from contato import redator_de_exemplo
+        redator_de_exemplo.preparar_sem_esperar(evento)
+    elif funcao := os.environ.get(VARIAVEL_DO_REDATOR):
+        try:
+            nuvem.disparar(funcao, evento)
+        except nuvem.NuvemErro as erro:
+            print(para_o_log(f"[tela-do-piloto] preparo do pedido: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -124,15 +138,19 @@ def _indice(partes: list[dict[str, Any]]) -> str:
 
 def _relatorio(partes: list[dict[str, Any]]) -> str:
     """O que o sistema corrigiu sozinho e as exigências que ele aplicou. Os dois ficam fechados: ninguém é obrigado a ler."""
-    avisos = [(p["ordem"], a) for p in partes for a in p["avisos"]]
+    todos = [(p["ordem"], a) for p in partes for a in p["avisos"]]
+    da_pessoa, avisos = [x for x in todos if not x[1].get("do_sistema")], [x for x in todos if x[1].get("do_sistema")]
     vistas: dict[str, dict[str, Any]] = {}
     for p in partes:
         for x in p["exigencias"]:
             vistas.setdefault(x["id"], {**x, "partes": []})["partes"].append(p["ordem"])
     saida = ""
+    if da_pessoa:
+        linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in da_pessoa)
+        saida += f'<details class="bloco" open><summary>Confira antes de enviar ({len(da_pessoa)})</summary><ul class="relatorio">{linhas}</ul></details>'
     if avisos:
         linhas = "".join(f'<li><strong>Parte {n}.</strong> {_e(a["trecho"])}<p>{_e(a["porque"])}</p></li>' for n, a in avisos)
-        saida += f'<details class="bloco"><summary>O que o sistema corrigiu sozinho ({len(avisos)})</summary><ul class="relatorio">{linhas}</ul></details>'
+        saida += f'<details class="bloco"><summary>De onde veio cada valor e o que o sistema corrigiu ({len(avisos)})</summary><ul class="relatorio">{linhas}</ul></details>'
     if vistas:
         linhas = "".join(f'<li>{_e(x["texto"])}<p>{_e(x["fonte"])}. Está na parte {_e(", ".join(map(str, sorted(set(x["partes"])))))}.</p></li>' for x in vistas.values())
         saida += f'<details class="bloco"><summary>Exigências aplicadas ({len(vistas)})</summary><ul class="relatorio">{linhas}</ul></details>'
@@ -291,15 +309,29 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
 
 
 def _do_pedido(compra: dict) -> list[dict[str, Any]]:
-    """O documento do pedido sai do que já está gravado. Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto."""
+    """O documento de formalização da demanda, o primeiro papel do processo (Decisão 252). Traz o que pede o artigo 7 do Decreto Municipal 1.316/2024, e sai do que já está gravado.
+    Ninguém escreve nem envia: ele fica pronto quando o pedido é aberto, e o que falta confirmar aparece marcado."""
+    from contato import complemento_do_pedido as cp
+    pedido = {**cp.no_formato([], []), **(compra.get("pedido") or {})}
+    motivo, linha = pedido["motivo"], pedido["linha_do_plano"] or {}
+    falta = "" if motivo and motivo["confirmado"] else f" [FALTA: {cp.CONFIRMAR['motivo']}]"
+    valor = (f"O plano anual de {linha['ano']} prevê {visual.reais(Decimal(str(linha['valor'])))} para a linha {linha['numero']}, em que esta compra está. O valor da compra sai da pesquisa de preços."
+             if linha.get("valor") else "O valor da compra sai da pesquisa de preços.")
+    resto = [t["texto"] for t in cp.para_o_documento({**pedido, "motivo": None})]
     p, m = compra["processo"], compra["modelo"]
     linhas = [[i["texto"], tc.quantidade_falada(i["quantidade"]), i["unidade"] or "", f'{i["codigo"]}: {i["descricao"]}' if i["codigo"] else "Sem item no Catálogo Federal"]
               for i in compra["itens"]]
     modelo = "O modelo ainda não foi escolhido." if m is None else "A compra segue sem modelo." if m["origem"] == "sem_modelo" else f'{m["objeto"]}\n{m["orgao"]}'
     comum = {"estado": "pronta", "avisos": [], "exigencias": [], "por": "sistema", "quem": "", "gravada_em": p["criado_em"], "id": 0}
-    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": f'{p["secretaria"]}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
-            {**comum, "ordem": 2, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
-            {**comum, "ordem": 3, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
+    return [{**comum, "ordem": 1, "titulo": "Quem pede", "texto": "Documento de formalização da demanda, com o que pede o artigo 7 do Decreto Municipal 1.316/2024.\n\n"
+             f'{p["secretaria"]}\n\nResponsável: {cp.texto_da_pessoa(compra["pessoas"].get(str(p["aberto_por"])))}\n\nPedido {p["referencia"]}, aberto {tc.quando(p["criado_em"])} por {tc.quem_fez(compra, p["aberto_por"], True)}.', "quadros": []},
+            {**comum, "ordem": 2, "titulo": "Por que a secretaria precisa", "texto": (motivo["motivo"] if motivo else "") + falta, "quadros": []},
+            {**comum, "ordem": 3, "titulo": "O que foi pedido", "texto": "", "quadros": [{"titulo": "Itens do pedido", "cabeca": ["Item", "Quantidade", "Unidade", "Catálogo Federal"], "linhas": linhas}]},
+            {**comum, "ordem": 4, "titulo": "Quanto deve custar", "texto": valor, "quadros": []},
+            {**comum, "ordem": 5, "titulo": "Até quando e com que prioridade", "texto": cp.prazo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
+            {**comum, "ordem": 6, "titulo": "Ligação com outro pedido", "texto": cp.vinculo_do_motivo(motivo) + falta if motivo else falta.strip(), "quadros": []},
+            {**comum, "ordem": 7, "titulo": "Entrega, plano anual e dotação", "texto": "\n\n".join(resto) or "[FALTA: completar o pedido]", "quadros": []},
+            {**comum, "ordem": 8, "titulo": "Modelo dos documentos", "texto": modelo, "quadros": []}]
 
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:

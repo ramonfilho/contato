@@ -249,7 +249,7 @@ def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]
     quem = _quem_cuida(usuario_por_id(con, quem_id))
     with visao_do_usuario(con, quem_id) as v:
         return [dict(l) for l in v.execute(
-            "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria, u.cria_acessos, u.acesso_bloqueado_em AS bloqueado_em, "
+            "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria, u.cria_acessos, u.acesso_bloqueado_em AS bloqueado_em, u.cargo, u.matricula, u.portaria, "
             "u.papel = 'secretaria' AND (%s OR NOT u.cria_acessos) AS muda, "
             "ARRAY(SELECT a.tipo FROM aprovador_do_documento a WHERE a.usuario_id = u.id AND a.retirado_em IS NULL ORDER BY a.tipo) AS aprova, "
             "(SELECT x.nome FROM aprovador_do_documento a JOIN secretaria x ON x.id = a.secretaria_id WHERE a.usuario_id = u.id AND a.retirado_em IS NULL LIMIT 1) AS aprova_em "
@@ -311,6 +311,23 @@ def nomear_aprovador(con: db.Conexao, quem_id: int, alvo_id: int, *, tipos: list
         for tipo in dict.fromkeys(tipos):
             a.execute("INSERT INTO aprovador_do_documento (usuario_id, secretaria_id, tipo, nomeado_por, nomeado_em) VALUES (%s, %s, %s, %s, %s) "
                       "ON CONFLICT (secretaria_id, tipo, usuario_id) WHERE retirado_em IS NULL DO NOTHING", (alvo.id, linha["id"], tipo, quem.id, agora))
+
+
+def identificar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cargo: str, matricula: str, portaria: str = "") -> None:
+    """Grava o cargo, a matrícula e a portaria de nomeação, que saem com o nome da pessoa nos documentos da compra (mudança 0062). Vazio apaga. Vale o mesmo alcance de nomear_aprovador: o central,
+    qualquer pessoa, e quem tem o poder na secretaria, só a gente dela."""
+    quem = _quem_cuida(usuario_por_id(con, quem_id))
+    limpos = {}
+    for nome, valor, maximo in (("cargo", cargo, 120), ("matrícula", matricula, 30), ("portaria", portaria, 120)):
+        limpos[nome] = " ".join(valor.split()) if isinstance(valor, str) else ""
+        if not isinstance(valor, str) or len(limpos[nome]) > maximo:
+            raise CadastroInvalido(f"{'o' if nome == 'cargo' else 'a'} {nome} pode ter até {maximo} letras e números")
+    alvo = usuario_por_id(con, alvo_id) if isinstance(alvo_id, int) and not isinstance(alvo_id, bool) else None
+    if alvo is None or alvo.prefeitura_id != quem.prefeitura_id or (quem.papel != "central" and alvo.secretaria_id != quem.secretaria_id):
+        raise AcessoNegado("usuario fora do alcance de quem pede")
+    with acao_do_usuario(con, quem_id) as a:
+        if a.execute("SELECT compras_identifica_usuario(%s, %s, %s, %s) AS id", (alvo.id, *(limpos[c] or None for c in ("cargo", "matrícula", "portaria")))).fetchone()["id"] is None:
+            raise AcessoNegado("usuario fora do alcance de quem pede")
 
 
 def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: bool | None = None, bloqueado: bool | None = None,

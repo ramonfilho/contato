@@ -50,7 +50,7 @@ class ModeloDeMentira:
 
             def do_POST(self):
                 corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-5", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
+                assert (corpo["model"], (corpo.get("thinking") or {}).get("type")) in (("claude-opus-5-5", "adaptive"), ("claude-haiku-5-5", None)) and corpo["stream"] is True and corpo["inference_geo"] == "us" and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
                 pedido = corpo["messages"][0]["content"]
                 with dono.trava:
                     dono.pedidos.append(pedido)
@@ -123,6 +123,10 @@ class CopiasDaFuncaoDoBanco:
                 self.livres.append(copia)
 
 
+def sem_o_modelo_dos_precos(chave, corpo):
+    raise ConnectionError("o modelo dos precos nao atende neste teste")
+
+
 class Relogio:
     """Os 15 minutos da função em 3 segundos: a espera e o tempo que resta andam 300 vezes mais depressa."""
     VEZES = 300
@@ -147,7 +151,7 @@ class Caso:
 
     def rodar(self, resta=lambda: 900.0, evento=None, dormir=None):
         return na_nuvem.escrever(evento or self.evento, banco=na_nuvem.Banco("banco", invocar=self.invocar), cliente=self.mentira.cliente, resta=resta,
-                                 chamar_a_seguinte=self.seguintes.append, dormir=dormir or self.pausas.append)
+                                 chamar_a_seguinte=self.seguintes.append, dormir=dormir or self.pausas.append, chamada=sem_o_modelo_dos_precos)
 
     def prontas(self):
         return {p["ordem"]: p["id"] for p in certo("documento.ler", **self.compra)["partes"] if p["estado"] == "pronta"}
