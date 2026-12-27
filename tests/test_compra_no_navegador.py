@@ -11,18 +11,21 @@ from __future__ import annotations
 import os
 import re
 import time
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
-from contato import db
+from contato import db, pesquisa_de_precos
+from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
 playwright = pytest.importorskip("playwright.sync_api")
+RESUMO = pesquisa_de_precos.resumo      # o de verdade: o site de teste põe um preço de exemplo no lugar dele, e aqui a página mostra o que o banco calculou
 
 # o que passa da janela, ou não cabe na própria caixa. A tabela e o quadro podem rolar dentro deles, e quem rola não conta
 CORTES = """() => {
@@ -116,6 +119,7 @@ def site(novo_banco_url, monkeypatch):
     cadastrar(con)
     con.close()
     s = Site(url, monkeypatch)
+    monkeypatch.setattr(pesquisa_de_precos, "resumo", RESUMO)
     yield s
     s.fecha()
 
@@ -224,6 +228,18 @@ def _abre_da_lista(p):
     return p.confere("compra")
 
 
+def _tres_empresas_respondem(p):
+    """A página dos preços ainda não traz a pesquisa nem o lugar da resposta das empresas, e o envio sem preço é recusado. Aqui a pesquisa e três respostas para cada item entram
+    pelas operações do banco que a página vai chamar (contato/pesquisa_de_precos.py). Devolve o valor da compra que o banco calculou."""
+    quem = p.site.con().execute("SELECT id FROM usuario WHERE email = %s", (f"{p.quem}@teste.invalid",)).fetchone()["id"]
+    dela = {"usuario_id": quem, "processo_id": int(re.search(r"processo=(\d+)", p.pg.url)[1])}
+    for item in p.site.chamar("precos.ler", dela)["itens"]:
+        for empresa, valor in (("Empresa A", "10"), ("Empresa B", "11"), ("Empresa C", "12")):
+            r = p.site.chamar("precos.anotar", {**dela, "item_id": item["item_id"], "acao": "cotou", "empresa": empresa, "valor": valor, "dia": db.agora_iso()[:10]})
+            assert "recusado" not in r, r
+    return visual.reais(Decimal(r["total"]))
+
+
 @pytest.mark.parametrize("largura", [1280, 1800])
 @pytest.mark.parametrize("quem_abre", ["saude", "central"])
 def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
@@ -275,10 +291,11 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     aprova.espera("Falta conferir os preços e enviar.")
 
     # os preços
-    _abre_da_lista(dela).clica("Conferir os preços", vai="/precos")
+    valor = _tres_empresas_respondem(_abre_da_lista(dela))
+    dela.clica("Conferir os preços", vai="/precos").espera(valor)
     dela.confere("precos").clica("Enviar ao setor de compras")
     dela.pg.wait_for_url(re.compile(r"/compra\?processo="))
-    _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos")
+    _abre_da_lista(central).clica("Conferir e fechar o valor", vai="/precos").espera(valor)
     central.confere("precos para fechar").clica("Fechar o valor")
     central.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
