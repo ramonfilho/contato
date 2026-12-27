@@ -10,6 +10,20 @@
   "unidade": "dolares por milhao de tokens",
   "multiplicador_lote": 0.5,
   "modelos": {
+    "claude-sonnet-5-6": {
+      "faixas": [
+        {
+          "ate_tokens_prompt": null,
+          "entrada": 2.0,
+          "cache_escrita_5m": 2.5,
+          "cache_escrita_1h": 4.0,
+          "cache_leitura": 0.1,
+          "saida": 10.0,
+          "lote_entrada": 1.0,
+          "lote_saida": 5.0
+        }
+      ]
+    },
     "claude-sonnet-5-5": {
       "faixas": [
         {

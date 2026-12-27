@@ -4,7 +4,8 @@ Para que serve: a busca de contato/encaixe_no_catalogo.py compara palavra com pa
 Ela acertou 73 de 120 pedidos reais de prefeitura, e a régua do Ramon é "9 de 10 certo e 10 de 10 entre as opções" (21/12/2026).
 Entrada: o texto que a pessoa escreveu numa linha do pedido.
 Processamento:
-1- O modelo barato diz com que nomes o Catálogo chama aquilo, com a lista das famílias maiores do Catálogo na frente (familias_do_catalogo.txt).
+1- Dois modelos dizem ao mesmo tempo com que nomes o Catálogo chama aquilo: o barato, com a lista das famílias maiores do Catálogo na frente (familias_do_catalogo.txt), e o médio, sem lista,
+   que conhece as marcas, os remédios pelo nome da caixa e os nomes técnicos. Em 80 pedidos reais de prefeituras (27/12/2026), o item certo passou de 64 para 70 em cada 76 com o segundo.
 2- O banco procura cada nome junto com o resto do pedido e devolve até uns 70 itens (encaixe_no_catalogo.para_o_modelo).
 3- O modelo põe em ordem os 10 que melhor atendem o pedido, em três respostas ao mesmo tempo. O escolhido é o que duas delas põem em primeiro.
 Saída: os itens na ordem do modelo. A tela junta com os que ela já mostrava (contato/tela_do_piloto.py).
@@ -13,6 +14,7 @@ Tempo: a sugestão da busca aparece na hora em que a pessoa sai do campo. A do m
 Custo: dois textos fixos, guardados no cache do modelo (mínimo de 512 pedaços de palavra no Haiku 5.5), e o pedido depois deles. O CPF nunca vai na pergunta."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections import Counter
@@ -25,13 +27,15 @@ from contato import juiz_da_base_de_leitura as juiz
 from contato.porta_do_cpf import texto_sem_cpf
 
 MODELO = juiz.MODELO
+MODELO_DOS_NOMES = "claude-sonnet-5-6"      # uma pergunta curta por item, sem a lista das famílias: US$ 0,002
 FAMILIAS = Path(__file__).resolve().parent / "familias_do_catalogo.txt"
 PRAZO_S = 6.0                 # a pessoa não espera: depois disso a resposta não muda mais a linha
 MAXIMO_DE_NOMES = 8
-VEZES_DOS_NOMES = 2           # duas respostas ao mesmo tempo, porque uma às vezes esquece o nome que o Catálogo usa
+ESPERA_DO_MEDIO_S = 1.5       # o médio que passa disso fica de fora, e os nomes do barato seguem sozinhos: a pessoa não espera por ele
 VOTOS = 3                     # nos 120 pedidos, um voto acerta de 94 a 98 pelo código exato, e a maioria de três acerta 100, com 0,1 s a mais
 ESCOLHIDOS = 10
 MAX_TOKENS_DOS_NOMES = 120
+MAX_TOKENS_DO_MEDIO = 300       # ele pensa pouco antes de responder, e o que ele pensa conta aqui
 MAX_TOKENS_DA_ESCOLHA = 400
 TAMANHO_DO_ITEM = 420
 
@@ -70,6 +74,11 @@ projetor multimídia
 equipamento projeção
 data show"""
 
+NOMES_PELO_MEDIO = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Os nomes dele são técnicos e genéricos, no singular, com a coisa em primeiro lugar e sem marca.
+Se o pedido cita uma marca, um modelo ou o nome da caixa de um remédio, diga o que aquilo é: o princípio ativo, a peça, o produto.
+Se o fornecedor faz, troca, conserta, aluga, examina, ensina, apresenta ou licencia alguma coisa, é serviço: comece o nome pela palavra "serviço", e depois a ação.
+Escreva 5 nomes diferentes, um por linha, do mais provável para o menos provável, cada um com até 4 palavras, e nada mais. Pense em como a indústria, a norma técnica, o comércio e um almoxarifado antigo chamariam a mesma coisa, e inclua a família mais larga em que ela caberia."""
+
 SISTEMA_DA_ESCOLHA = f"""Você escolhe o item do Catálogo Federal, a lista oficial de materiais e serviços do governo, que atende o pedido de compra de um servidor de prefeitura. Você recebe o pedido, do jeito que a pessoa escreveu, e uma lista numerada de itens, separados por família, com a classe de cada família.
 
 Responda em duas linhas, e em nada mais:
@@ -78,7 +87,7 @@ Itens: os números dos {ESCOLHIDOS} itens que melhor atendem o pedido, do melhor
 O primeiro número é o item que vai para a compra, e os outros são as opções que a pessoa vê se quiser trocar. Se a lista tem menos de {ESCOLHIDOS} itens, responda todos.
 
 Como escolher, nesta ordem:
-1. O item é a mesma coisa que o pedido pede: o próprio produto, e não uma peça, um acessório, um insumo ou a embalagem dele. Quem pede um serviço recebe um item de serviço, e quem pede um material recebe um material. Hora, diária ou quilômetro de máquina ou de veículo é locação.
+1. O item é a mesma coisa que o pedido pede: o próprio produto, e não uma peça, um acessório, um insumo ou a embalagem dele. Quem pede um serviço recebe um item de serviço, e quem pede um material recebe um material. É serviço a troca, o conserto, o aluguel, o exame, a apresentação, o curso, a obra e a camada aplicada, a refeição pronta entregue (marmita, lanche) e a licença ou assinatura de programa de computador. Hora, diária ou quilômetro de máquina ou de veículo é locação. Programa por assinatura, por prazo ou de plataforma na internet é software como serviço (SaaS), licença sem prazo é licenciamento de direitos permanentes, e o material chamado SOFTWARE só serve quando a lista não tem nenhum dos dois.
 2. O que a pessoa escreveu manda. Compare uma por uma a medida, a capacidade, a dose, a concentração, a tensão, o material, a cor, o tipo, o uso e a forma. Fica na frente o item que bate com mais coisas escritas no pedido. A mesma medida em outra unidade é igual: 50 cm são 500 mm, 1 litro são 1.000 ml, 1 g são 1.000 mg.
 3. Item com uma medida, dose ou capacidade diferente da pedida fica atrás do item da mesma coisa que não diz a medida.
 4. Característica que o item traz e o pedido não escreveu só pesa contra ele quando muda o produto ou o uso, como o modelo feito para um ambiente especial, para uso veterinário ou para outro público. Entre dois itens iguais no resto, prefira o mais simples e o mais comum numa prefeitura. O tipo que quase todo mundo compra é o que a pessoa quer quando não diz o tipo.
@@ -101,8 +110,28 @@ def corpo_dos_nomes(texto: str) -> dict[str, Any]:
     return _corpo(ANTES_DAS_FAMILIAS + FAMILIAS.read_text(encoding="utf-8") + DEPOIS_DAS_FAMILIAS, f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
 
 
-def corpo_da_escolha(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
-    return _corpo(SISTEMA_DA_ESCOLHA, f"Pedido: {_do_pedido(texto)}\n\nItens:\n{lista(itens)[0]}", MAX_TOKENS_DA_ESCOLHA)
+def corpo_dos_nomes_pelo_medio(texto: str) -> dict[str, Any]:
+    corpo = _corpo(NOMES_PELO_MEDIO, f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DO_MEDIO)
+    del corpo["thinking"]      # este modelo não aceita o pensamento desligado, e o esforço baixo é o jeito de ele quase não pensar
+    return {**corpo, "model": MODELO_DOS_NOMES, "output_config": {"effort": "low"}}
+
+
+def e_servico(resposta_do_medio: str) -> bool:
+    """O modelo médio começa o primeiro nome por "serviço" quando o pedido é para alguém fazer, e não para entregar."""
+    ditos = nomes(resposta_do_medio)
+    return bool(ditos) and ditos[0].lower().startswith("serviç")
+
+
+def corpo_da_escolha(texto: str, itens: list[dict[str, Any]], servico: bool = False) -> dict[str, Any]:
+    dica = "\nO pedido é de um serviço: o primeiro número é de um item da família [serviço], mesmo que o nome dele seja largo." if servico else ""
+    return _corpo(SISTEMA_DA_ESCOLHA, f"Pedido: {_do_pedido(texto)}{dica}\n\nItens:\n{lista(itens)[0]}", MAX_TOKENS_DA_ESCOLHA)
+
+
+def _custo(modelo: str, uso: dict[str, Any]) -> float:
+    """O gasto de uma resposta, em dólar, pela tabela conferida (contato/precos_modelo.json). O que veio do cache custa menos."""
+    preco = json.loads(Path(juiz.PRECOS).read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
+    return sum((uso.get(campo) or 0) * preco[nome] for campo, nome in (("input_tokens", "entrada"), ("cache_creation_input_tokens", "cache_escrita_5m"),
+                                                                       ("cache_read_input_tokens", "cache_leitura"), ("output_tokens", "saida"))) / 1e6
 
 
 def _do_pedido(texto: str) -> str:
@@ -161,7 +190,7 @@ def pela_maioria(votos: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
 
 
 def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
-             prazo_s: float = PRAZO_S) -> dict[str, Any]:
+             prazo_s: float = PRAZO_S, espera_do_medio_s: float = ESPERA_DO_MEDIO_S) -> dict[str, Any]:
     """{"itens": os escolhidos em ordem, "nomes": os que o modelo disse, "custo": em dólar}. buscar(nomes) devolve os candidatos do banco."""
     chamada = chamada or juiz.chamar
     ate = time.perf_counter() + prazo_s
@@ -173,7 +202,7 @@ def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], ch
             raise EscolhaIndisponivel("o prazo acabou")
         try:
             dado = chamada(chave, corpo, tempo=falta)
-            return juiz._texto_da_resposta(dado), juiz.custo_em_dolar(dado.get("usage") or {})
+            return juiz._texto_da_resposta(dado), _custo(corpo["model"], dado.get("usage") or {})
         except juiz.ErroDoJuiz as erro:
             raise EscolhaIndisponivel(str(erro)) from None
 
@@ -190,15 +219,22 @@ def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], ch
         except EscolhaIndisponivel:
             return "", 0.0
 
-    corpo = corpo_dos_nomes(texto)
-    with ThreadPoolExecutor(VEZES_DOS_NOMES) as fila:
-        respostas = list(fila.map(lambda _: dizer_os_nomes(corpo), range(VEZES_DOS_NOMES)))
+    comeco = time.perf_counter()
+    fila = ThreadPoolExecutor(2)
+    medio, barato = fila.submit(dizer_os_nomes, corpo_dos_nomes_pelo_medio(texto)), fila.submit(dizer_os_nomes, corpo_dos_nomes(texto))
+    fila.shutdown(wait=False)
+    do_barato = barato.result()
+    try:
+        do_medio = medio.result(timeout=max(0.0, espera_do_medio_s - (time.perf_counter() - comeco)))
+    except TimeoutError:
+        do_medio = ("", 0.0)
+    respostas = [do_medio, do_barato]
     custo = sum(gasto for _, gasto in respostas)
     ditos = nomes("\n".join(resposta for resposta, _ in respostas))      # sem nome nenhum, a busca pelo texto do pedido ainda dá o que escolher
     itens = buscar(ditos)
     if not itens:
         raise EscolhaIndisponivel("nenhum item para escolher")
-    corpo = corpo_da_escolha(texto, itens)
+    corpo = corpo_da_escolha(texto, itens, e_servico(do_medio[0]) and any(i["tipo"] == "servico" for i in itens))
     with ThreadPoolExecutor(VOTOS) as fila:
         votos = list(fila.map(lambda _: votar(corpo, itens), range(VOTOS)))
     escolhidos = pela_maioria([v for v, _ in votos])
