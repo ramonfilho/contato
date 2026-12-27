@@ -528,7 +528,7 @@ class _Pagina:
                       f'maxlength="{TAMANHO_DO_TEXTO}" required>{_e(self.texto)}</textarea></div>{forma}'
                       '<button class="br-button secondary" type="submit">Procurar de novo</button></form>')
         sem = (f'<form method="post" action="{_e(self.base)}{ROTA}">{self.escondidos("sem_modelo", texto=self.texto)}'
-               '<button class="br-button secondary" type="submit">Escrever sem modelo</button></form>') if com_sem_modelo else ""
+               '<button class="br-button secondary" type="submit">Seguir sem modelo</button></form>') if com_sem_modelo else ""
         from contato import tela_da_compra
         compra = self.ler_compra()
         return tela_da_compra.moldura(

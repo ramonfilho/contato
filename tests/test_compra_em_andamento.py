@@ -278,7 +278,7 @@ def test_a_lista_diz_de_quem_e_a_vez(quem):
     assert minhas(quem["saude"]) == {da_saude: True}
     assert minhas(quem["obras"]) == {das_obras: True}
     assert minhas(quem["central"]) == {da_saude: False, das_obras: True}        # a que ele abriu em nome da secretaria também é dele
-    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {"compras": None, "pagina": 1, "total": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0}}
+    assert certo("compra.listar", usuario_id=quem["central"], pagina=9) | {"compras": None} == {"compras": None, "pagina": 1, "por": 20, "total": 2, "quantas": {"minhas": 1, "outras": 1, "prontas": 0}}
     escolher(quem["saude"], da_saude)
     escrever(quem["saude"], da_saude, "estudo_tecnico")
     andar(quem["saude"], da_saude, "estudo-tecnico", "enviou", "secretaria")

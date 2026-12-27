@@ -105,7 +105,7 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, An
     todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
     paginas = max(1, -(-len(todas) // POR_PAGINA))
     pagina = min(max(1, pagina), paginas)
-    return {"compras": todas[(pagina - 1) * POR_PAGINA:pagina * POR_PAGINA], "pagina": pagina, "total": len(todas),
+    return {"compras": todas[(pagina - 1) * POR_PAGINA:pagina * POR_PAGINA], "pagina": pagina, "por": POR_PAGINA, "total": len(todas),
             "quantas": {g: sum(c["grupo"] == g for c in todas) for g in ("minhas", "outras", "prontas")}}
 
 

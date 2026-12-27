@@ -15,8 +15,8 @@
 .etapas i,.lista-etapas i{position:relative;z-index:1;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:600;border:2px solid #9AA9B5;background:#fff;color:var(--bring-muted)}
 .etapas i svg,.lista-etapas i svg{width:18px;height:18px}
 .etapas li+li::before{content:"";position:absolute;top:16px;height:2px;left:calc(-50% + 18px);right:calc(50% + 18px);background:#C4D0D9}
-.etapas li.feita::before,.etapas li.agora::before{background:var(--bring-ok)}
-.feita>i,.feita>a>i,.feita>span>i{background:var(--bring-ok);border-color:var(--bring-ok);color:#fff}
+.etapas li.feita::before,.etapas li.agora::before{background:var(--ok)}
+.feita>i,.feita>a>i,.feita>span>i{background:var(--ok);border-color:var(--ok);color:#fff}
 .agora>i,.agora>a>i,.agora>span>i{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff;box-shadow:0 0 0 4px var(--bring-soft)}
 .etapas .agora{font-weight:700}
 .etapas .depois{color:var(--bring-muted)}
@@ -45,7 +45,7 @@
 .linha-compra .br-button{height:auto;min-height:38px;padding:7px 14px;line-height:1.25;text-align:center}
 .mini-etapas{display:inline-flex;gap:3px}
 .mini-etapas i{width:17px;height:7px;border-radius:4px;background:#D3DDE4}
-.mini-etapas i.feita{background:var(--bring-ok)}.mini-etapas i.agora{background:var(--bring-primary)}
+.mini-etapas i.feita{background:var(--ok)}.mini-etapas i.agora{background:var(--bring-primary)}
 
 /* a página da compra */
 .cabeca-compra{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:4px}
@@ -123,7 +123,7 @@
 .indice ol{list-style:none;margin:0;padding:0}
 .indice a{display:grid;grid-template-columns:20px 1fr;gap:8px;padding:6px 8px;border-radius:8px;font-size:14px;line-height:1.35;color:inherit;text-decoration:none}
 .indice a:hover{background:var(--bring-bg)}
-.indice svg{width:18px;height:18px}.indice .pronta svg{color:var(--bring-ok)}
+.indice svg{width:18px;height:18px}.indice .pronta svg{color:var(--ok)}
 .barra-da-leitura{position:sticky;bottom:0;z-index:13;display:flex;gap:8px 20px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#fff;border:1px solid var(--bring-soft);border-radius:14px 14px 0 0;box-shadow:0 -10px 24px -18px rgba(6,16,28,.55);padding:10px 18px;margin-top:14px}
 .barra-da-leitura .qual{display:inline-flex;gap:10px;align-items:center}
 .barra-da-leitura.no-fim{position:static;visibility:hidden;height:0;padding:0;margin:0;border:0;overflow:hidden}
