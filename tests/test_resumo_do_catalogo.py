@@ -83,10 +83,10 @@ def test_sem_o_resumo_a_busca_responde_igual_pelo_catalogo_inteiro(con, falta):
     assert com[0]["item"]["codigo"] == 1001 and com[1]["confianca"] == "alta"          # a melhor linha vem primeiro, com qualquer plano da consulta
 
 
-def test_entre_o_codigo_novo_e_as_migracoes_o_pedido_abre_como_antes(novo_banco_url, tmp_path):
-    """O banco na versão 47, com o código deste pacote: acha o item, abre o pedido e recusa o código repetido com o texto de antes."""
+def test_entre_o_codigo_novo_e_a_migracao_o_item_aparece_e_o_pedido_diz_que_o_sistema_esta_sendo_atualizado(novo_banco_url, tmp_path):
+    """O banco sem a migração 0056, com o código que grava a unidade: acha o item, e o pedido não grava pela metade nem perde a unidade sem dizer."""
     for arquivo in compras_banco.PASTA.glob("*.sql"):
-        if int(arquivo.name[:4]) <= 47:
+        if int(arquivo.name[:4]) < 56:
             shutil.copy(arquivo, tmp_path / arquivo.name)
     conexao = db.conectar("compras", novo_banco_url(), pasta_migracoes=tmp_path)
     acesso.semear_cadastro(conexao, acesso.carregar_cadastro())
@@ -95,9 +95,10 @@ def test_entre_o_codigo_novo_e_as_migracoes_o_pedido_abre_como_antes(novo_banco_
     quem = acesso.autenticar(conexao, "saude@teste.invalid", CHAVES["saude"]).id
     executar = lambda op, **a: compras_banco.executar(conexao, op, a)  # noqa: E731
     assert executar("pedido.encaixar", textos=["caneta azul"])["encaixes"][0]["item"]["codigo"] == 1003
-    item = {"tipo": "material", "codigo": 1003, "quantidade": 1, "texto": "caneta"}
-    assert executar("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[item], pagina="a1")["aberto"] is True
-    assert "duas vezes" in executar("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[item, item], pagina="a1")["texto"]
+    item = {"tipo": "material", "codigo": 1003, "quantidade": 1, "texto": "caneta", "unidade": "caixa"}
+    r = executar("pedido.abrir", usuario_id=quem, secretaria="saude", itens=[item], pagina="a1")
+    assert r["aberto"] is False and "sendo atualizado, e nada foi gravado" in r["texto"]
+    assert conexao.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0 and not conexao.in_transaction
     conexao.close()
 
 

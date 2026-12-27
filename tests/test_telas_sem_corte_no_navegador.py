@@ -3,7 +3,7 @@
 Entrada: as telas do piloto sobre o banco de teste, com os textos mais compridos que o ar tem (o item do catálogo federal chega a 1.048 letras, e uma
 palavra dele a 57), nos dois perfis, e o Chromium do Playwright. Nada sai para a rede: cada pedido é respondido aqui, pela própria tela.
 O que acontece: cada tela abre em quatro larguras, e a medida procura tabela que rola para o lado, tabela que some e peça que sai da página.
-Saída: a lista do que está cortado, que tem de ser vazia. O pedido também é conferido campo a campo, com 1 e com 5 linhas.
+Saída: a lista do que está cortado, que tem de ser vazia. O pedido também é conferido campo a campo, em seis larguras, com a letra de cada peça e com as listas abertas.
 Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pulado."""
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ CORTES = """() => {
   document.querySelectorAll('table').forEach(e => { if (e.closest('details:not([open])') || visivel(e)) return;
     const cartoes = e.closest('.br-table').nextElementSibling;
     if (!(cartoes && cartoes.matches('.cartoes-celular') && visivel(cartoes))) achados.push('tabela some: ' + e.closest('.responsive').getAttribute('aria-label')); });
-  document.querySelectorAll('form .responsive, .topo .nome').forEach(e => { if (visivel(e) && (e.scrollHeight > e.clientHeight + 1 || e.getBoundingClientRect().top + scrollY < 0))
+  document.querySelectorAll('form .responsive, .topo .nome').forEach(e => { if (visivel(e) && ((e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== 'visible') || e.getBoundingClientRect().top + scrollY < 0))
     achados.push('corta embaixo: ' + nome(e)); });
   if (document.documentElement.scrollWidth > innerWidth + 1) achados.push('a página rola para o lado: ' + document.documentElement.scrollWidth);
   document.querySelectorAll('main *').forEach(e => { if (e.closest('.sr-only, svg, .responsive') || !visivel(e)) return;
@@ -107,34 +107,70 @@ def largura(request):
     return LARGURAS[request.param]
 
 
-@pytest.mark.parametrize("linhas", [1, 5])
-@pytest.mark.parametrize("texto", ["bola futsal", "filtro desidratador"])
+LARGURAS_DO_PEDIDO = {**LARGURAS, "1280": (1280, 800), "1440": (1440, 900)}
+# Na tabela do pedido e nas listas que abrem: a letra menor que a do resto da página, e o texto que não cabe no lugar dele
+LETRAS_E_CAMPOS = """() => {
+  const achados = [], regua = document.createElement('canvas').getContext('2d');
+  const nome = e => e.tagName.toLowerCase() + '#' + e.id + ' ' + (e.value || e.textContent).slice(0, 40);
+  document.querySelectorAll('form[data-pedido] :is(.tabela-plano *, .lista-que-abre, .lista-que-abre *)').forEach(e => {
+    const c = e.getBoundingClientRect(), campo = e.matches('input, select, textarea, button');
+    const cabeca = e.closest('thead');      // na janela estreita ela só existe para quem ouve a tela
+    if (!c.width || !c.height || e.closest('.sr-only, svg') || (cabeca && getComputedStyle(cabeca).position === 'absolute') || !(campo || [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))) return;
+    const letra = getComputedStyle(e);
+    if (parseFloat(letra.fontSize) < 16) achados.push('letra de ' + letra.fontSize + ': ' + nome(e));
+    if (c.left < 0 || c.right > innerWidth + 1) achados.push('sai da janela: ' + nome(e));
+    if (e.scrollWidth > e.clientWidth + 1 && !e.matches('summary, option, label')) achados.push('corta de lado: ' + nome(e));
+    if (e.matches('textarea, button') && e.scrollHeight > e.clientHeight + 1) achados.push('corta embaixo: ' + nome(e));
+    if (e.matches('select')) { regua.font = letra.font; const sobra = e.clientWidth - parseFloat(letra.paddingLeft) - parseFloat(letra.paddingRight);
+      [...e.options].forEach(o => { if (regua.measureText(o.text).width > sobra) achados.push('a unidade não cabe: ' + o.text); }); }
+  });
+  return achados;
+}"""
+
+
+@pytest.mark.parametrize("largura", list(LARGURAS_DO_PEDIDO))
 @pytest.mark.parametrize("perfil", ["central", "saude"])
-def test_no_pedido_o_item_do_catalogo_e_a_troca_aparecem_inteiros(navegador, con, perfil, largura, texto, linhas):  # noqa: F811
-    t = Telas(navegador, con, perfil, largura)
+def test_no_pedido_a_letra_tem_16_pontos_e_nada_corta_nem_na_lista_que_abre(navegador, con, perfil, largura):  # noqa: F811
+    """Ramon, 26/12/2026: "A fonte da coluna item do catálogo federal, especialmente do dropdown em si, [...] estão pequenas demais"."""
+    t = Telas(navegador, con, perfil, LARGURAS_DO_PEDIDO[largura])
     t.abrir("/pedido")
-    assert t.cortes() == []
+    conferir = lambda: t.cortes() + t.pg.evaluate(LETRAS_E_CAMPOS)  # noqa: E731
+    assert conferir() == []
     if perfil == "central":
-        t.pg.select_option("#pd-secretaria", "saude")
-    for n in range(1, linhas + 1):
+        t.pg.click("#pd-secretaria-campo")
+        assert t.pg.locator("#pd-secretaria-opcoes li:visible").count() == 31 and conferir() == []
+        t.pg.keyboard.type("previdência")                                                # o nome mais comprido do cadastro
+        t.pg.keyboard.press("Enter")
+        assert [c for c in conferir() if t.pg.viewport_size["width"] >= 1280 or "#pd-secretaria-campo" not in c] == []      # na janela estreita as 83 letras dele rolam no campo
+        t.pg.locator("#pd-secretaria-campo").fill("saúde")
+    pedido = {1: ("bola futsal", CURTA), 2: ("filtro desidratador", LONGA), 3: ("cadeira giratória com braço e regulagem de altura para o atendimento", None), 4: ("9" * 40, None), 5: ("bola", CURTA)}
+    for n, (texto, _) in pedido.items():
         t.pg.fill(f"#t_{n}", texto)
-        t.pg.fill(f"#n_{n}", "16")
-    playwright.expect(t.pg.get_by_text("Escreva o que você precisa e a quantidade.")).to_be_visible()
-    for n in range(1, linhas + 1):      # o item aparece na linha sem clique
-        playwright.expect(t.pg.locator(f"select#i_{n}")).to_be_visible()
-    assert t.cortes() == []
-    for n in range(1, linhas + 1):
-        item, troca = t.pg.locator(f"#i_{n}"), t.pg.locator(f"#b_{n}")
-        inteiro = " ".join(item.locator("option:checked").inner_text().split())
-        assert item.bounding_box()["width"] >= 200 and troca.bounding_box()["width"] >= 120
-        embaixo = t.pg.locator(f"[data-item-de='i_{n}']")
-        if texto == "bola futsal":
-            assert not embaixo.is_visible() and len(inteiro) * 9 < item.bounding_box()["width"]      # cabe na lista fechada
-        else:      # a lista fechada mostra só o começo: o texto inteiro fica embaixo dela
-            assert LONGA[-57:] in inteiro and " ".join(embaixo.inner_text().split()) == inteiro
-    if texto == "bola futsal":      # trocar na lista troca o texto de baixo
-        t.pg.select_option("#i_1", "material:2")
-        assert LONGA[-57:] in t.pg.locator("[data-item-de='i_1']").inner_text() and t.cortes() == []
+        t.pg.fill(f"#n_{n}", "1.000.000")
+        t.pg.select_option(f"#u_{n}", "metro quadrado")
+    for n, (_, item) in pedido.items():      # o item aparece na linha sem clique, inteiro, ou o aviso de que o catálogo não o tem
+        if item:
+            playwright.expect(t.pg.locator(f"#i_{n}-campo")).to_be_visible()
+            assert " ".join(item.split()[-3:]) in " ".join(t.pg.locator(f"#i_{n}-campo").inner_text().split())
+        else:
+            playwright.expect(t.pg.locator(f"tr[data-linha='{n}'] [data-item] p").first).to_have_text(visual.NAO_ACHAMOS)
+    assert conferir() == []
+    for n in (1, 5):
+        t.pg.click(f"#i_{n}-campo")
+        lista = t.pg.locator(f"#i_{n}-opcoes")
+        playwright.expect(lista).to_be_visible()
+        assert LONGA[-57:] in lista.inner_text() and conferir() == [] and lista.bounding_box()["width"] >= min(320, t.pg.viewport_size["width"] - 120)
+        assert t.pg.viewport_size["height"] + 1 >= lista.bounding_box()["y"] + lista.bounding_box()["height"] and lista.bounding_box()["y"] >= 64      # inteira na janela, abaixo do alto
+        t.pg.keyboard.press("Escape")
+    t.pg.click("tr[data-linha='2'] summary")
+    t.pg.fill("#p_2", "bola")
+    t.pg.press("#p_2", "Enter")
+    playwright.expect(t.pg.locator("tr[data-linha='2'] [data-trocou]")).to_be_visible()
+    t.pg.click("tr[data-linha='3'] summary")
+    t.pg.fill("#p_3", "z" * 60)
+    t.pg.press("#p_3", "Enter")
+    playwright.expect(t.pg.locator("tr[data-linha='3'] [data-recado]")).to_contain_text("Não achamos")
+    assert t.cortes() == [] and [c for c in t.pg.evaluate(LETRAS_E_CAMPOS) if "#p_3" not in c] == []
 
 
 def test_as_outras_telas_do_ar_nao_escondem_nada(navegador, con, largura, monkeypatch):  # noqa: F811
