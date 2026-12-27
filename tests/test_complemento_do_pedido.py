@@ -1,13 +1,15 @@
 """O complemento do pedido: a entrega, os tamanhos, a linha do plano e a dotação (contato/complemento_do_pedido.py e contato/passado_das_compras.py). Sem banco: as regras puras."""
 from __future__ import annotations
 
+import inspect
+import re
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from contato import complemento_do_pedido as c
-from contato import orcamento_da_prefeitura, passado_das_compras, tela_do_complemento
+from contato import orcamento_da_prefeitura, passado_das_compras, tamanhos_de_compras, tela_do_complemento
 
 TEXTO = ("12.1 O prazo de entrega será de até 10 (dez) dias úteis. As entregas serão mensais. Os produtos deverão ser entregues na Diretoria de Logística, localizada na Rua Dois, "
          "nº 225, Bairro Jardim Riacho das Pedras, Contagem/MG, CEP: 32250-010. O produto recusado será trocado no local de entrega em até 5 dias úteis, na Rua Outra, 10. "
@@ -40,9 +42,39 @@ def test_a_divisao_por_tamanho_fecha_com_a_quantidade(quantidade):
     assert sum(int(p["quantidade"]) for p in c.sugerir_variacao(item)[0]["partes"]) == quantidade
 
 
-@pytest.mark.parametrize("texto", ["luva tamanho M", "papel sulfite A4", "bota nº 42"])
+def _item(texto, quantidade=40, **mais):
+    return {"texto": texto, "descricao": None, "tipo": "material", "quantidade": Decimal(quantidade), **mais}
+
+
+@pytest.mark.parametrize("texto", ["luva tamanho M", "papel sulfite A4", "bota nº 42", "caneta esferográfica azul", "papel de parede com acabamento bem liso e textura uniforme"])
 def test_o_item_que_nao_varia_nao_e_dividido(texto):
-    assert c.sugerir_variacao({"texto": texto, "descricao": None, "tipo": "material", "quantidade": Decimal(10)}) is None
+    assert c.sugerir_variacao(_item(texto, 10)) is None
+
+
+def test_a_cor_do_uniforme_nao_esconde_o_tamanho():
+    assert c.sugerir_variacao(_item("camiseta malha branca"))[0]["nome"] == "tamanho"
+
+
+@pytest.mark.parametrize(("texto", "origem"), [("camiseta de malha", r"média de \d+ compras públicas de camisa e camiseta, de \d+ órgãos, entre 20\d\d e 20\d\d"),
+                                               ("galocha", "contratos 3/2026, 36/2026 e 191/2026 da Prefeitura de Contagem"), ("caneta esferográfica", "Prefeitura de Contagem")])
+def test_a_divisao_diz_de_que_compras_saiu(texto, origem):
+    assert re.search(origem, c.sugerir_variacao(_item(texto))[2])
+
+
+@pytest.mark.parametrize("texto", ["camiseta de uniforme escolar", "capa de chuva"])
+def test_sem_compra_que_sirva_de_base_o_campo_vem_em_branco(texto):
+    valor, _, origem = c.sugerir_variacao(_item(texto))
+    assert valor["partes"] == [] and "Escreva pela lista de quem vai usar" in origem
+    gravada = {"assunto": "variacao", "item_id": 1, "valor": valor, "origem": origem, "confirmado": False, "usuario_id": 1, "gravado_em": "2026-12-27"}
+    pedido = c.no_formato([gravada], [_item(texto, id=1)])
+    assert c.para_o_documento({**dict.fromkeys(("entrega", "linha_do_plano", "dotacao")), **pedido})[0]["texto"].endswith("[FALTA: confirmar os tamanhos]")
+
+
+def test_toda_divisao_do_arquivo_tem_as_compras_de_onde_saiu():
+    """A divisão de 15, 35, 35 e 15 foi inventada. Nenhuma volta sem a conta das compras reais, e nenhuma mora no código."""
+    for chave, um in tamanhos_de_compras.medidos().items():
+        assert um["contratos"] and um["pecas"] == sum(um["partes"].values()) or um["compras"] >= 10 and len(um["exemplos"]) == 3, chave
+    assert "partes = {" not in inspect.getsource(tamanhos_de_compras) + inspect.getsource(c)
 
 
 def test_a_soma_errada_e_recusada_com_os_dois_numeros():

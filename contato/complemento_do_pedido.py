@@ -1,7 +1,7 @@
 """O que completa o pedido para os documentos saírem prontos: a entrega, os tamanhos, a linha do plano anual e a dotação (27/12/2026).
 
 Entrada: o pedido já aberto (a secretaria e os itens), as compras antigas de Contagem (passado_da_compra), o plano anual de contratações e a lei do orçamento.
-Processamento: cada assunto já nasce com a melhor sugestão e com a frase que diz de onde ela saiu. A entrega e a dotação saem das compras antigas da mesma secretaria, e pesa
+Processamento: cada assunto já nasce com a melhor sugestão e com a frase que diz de onde ela saiu. Os tamanhos saem de compras reais (contato/tamanhos_de_compras.py). A entrega e a dotação saem das compras antigas da mesma secretaria, e pesa
 mais a que compra coisa parecida e a mais nova. A linha do plano sai primeiro da classe do item no Catálogo Federal, e depois o modelo lê o plano inteiro e a corrige, porque
 em 6 de 15 compras medidas a linha era de outra secretaria. O modelo também escolhe entre as dotações. Ele responde só com número de linha e código que estão na lista.
 Saída: uma linha por assunto em complemento_do_pedido (migração 0065), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
@@ -18,7 +18,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from contato import acesso_do_piloto, db, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano
+from contato import acesso_do_piloto, db, orcamento_da_prefeitura, plano_pdf, secretaria_do_plano, tamanhos_de_compras
 from contato.passado_das_compras import chave_da_via, mapa_dos_acentos
 from contato.processo_da_compra import FORA_DO_ALCANCE, ProcessoInvalido
 
@@ -26,13 +26,6 @@ QUANTAS_OPCOES = 3
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
 NOMES_DA_VARIACAO = ("tamanho", "cor", "modelo")
-_LETRAS, _PES = {"P": 15, "M": 35, "G": 35, "GG": 15}, {"36": 5, "37": 8, "38": 12, "39": 15, "40": 18, "41": 17, "42": 13, "43": 8, "44": 4}
-# o item que costuma variar: (o que varia, o nome no texto, a divisão que a tela traz para a pessoa acertar)
-VARIAM = (("tamanho", re.compile(r"\b(camis|calca|colete|jaqueta|uniforme|blusa|bermuda|jaleco|agasalho|moletom|macaca|avental|vestuario|farda|capa de chuva|fralda|maio|meiao|short)"), _LETRAS),
-          ("tamanho", re.compile(r"\b(bota|botina|sapato|tenis|calcado|sandalia|chinelo|coturno)"), _PES),
-          ("tamanho", re.compile(r"\bluva"), {"P": 25, "M": 50, "G": 25}),
-          ("cor", re.compile(r"\b(caneta|pincel atomico|marcador|tinta para|toner|cartucho)"), {"Preta": 50, "Azul": 40, "Vermelha": 10}))
-JA_DIZ_O_TAMANHO = re.compile(r"\btam(anho)?\.?\s*:?\s*(pp|p|m|g|gg|xg|unico|\d{2})\b|\bn(umero|º|o)?\.?\s*(3\d|4\d)\b|\bcor\s+\w+|\b(preta|azul|branca|vermelha)\b")
 SEM_PESO = frozenset("para com dos das uma por que sem sob aos nas nos registro precos futura eventual contratacao empresa especializada aquisicao fornecimento prestacao servicos "
                      "servico atender necessidades secretaria municipal contagem municipio prefeitura demanda conforme".split())
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
@@ -119,7 +112,7 @@ def sugerir_entrega(antigas: list[dict[str, Any]], todas: list[dict[str, Any]]) 
     return valor, ditos[1:], origem
 
 
-def dividir(quantidade: Decimal, partes: dict[str, int]) -> list[dict[str, str]]:
+def dividir(quantidade: Decimal, partes: dict[str, float]) -> list[dict[str, str]]:
     """A quantidade dividida pela proporção, em números inteiros que somam a quantidade."""
     total, inteiro = sum(partes.values()), int(quantidade)
     contas = {n: inteiro * p / total for n, p in partes.items()}
@@ -130,15 +123,11 @@ def dividir(quantidade: Decimal, partes: dict[str, int]) -> list[dict[str, str]]
 
 
 def sugerir_variacao(item: dict[str, Any]) -> tuple[dict[str, Any], list[Any], str] | None:
-    """O item que costuma ter tamanho ou cor, com a quantidade de cada um. O que já diz o tamanho no texto não é dividido."""
-    texto = mapa_dos_acentos(f"{item['texto']} {item['descricao'] or ''}").lower()
-    if item["tipo"] == "servico" or item["quantidade"] != int(item["quantidade"]) or item["quantidade"] < 2 or JA_DIZ_O_TAMANHO.search(mapa_dos_acentos(item["texto"]).lower()):
+    """O item que costuma ter tamanho ou cor, dividido como nas compras públicas de verdade. Sem compra que sirva de base, vem em branco para a pessoa preencher."""
+    if item["tipo"] == "servico" or item["quantidade"] != int(item["quantidade"]) or item["quantidade"] < 2:
         return None
-    for nome, jeito, partes in VARIAM:
-        if jeito.search(texto):
-            return ({"nome": nome, "partes": dividir(item["quantidade"], partes)}, [],
-                    f"Este tipo de item costuma ter {nome}. As compras antigas não dizem quantos de cada, e esta divisão é só um começo. Acerte pela lista de quem vai usar.")
-    return None
+    achado = tamanhos_de_compras.sugerir(f"{item['texto']} {item['descricao'] or ''}")
+    return achado and ({"nome": achado[0], "partes": dividir(item["quantidade"], achado[1]) if achado[1] else []}, [], achado[2])
 
 
 def _nome_igual(texto: str | None) -> str:
@@ -445,7 +434,7 @@ def _numero_br(texto: Any) -> str:
     return str(texto).replace(".", ",")
 
 
-def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None) -> str:
+def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] | None = None, confirmado: bool = True) -> str:
     """A frase pronta para o documento."""
     if assunto == "entrega":
         partes = f"em {valor['partes']} partes, uma a cada {valor['cada_dias']} dias, e cada parte chega" if valor["partes"] > 1 else "de uma vez só, e chega"
@@ -453,7 +442,8 @@ def texto_do_assunto(assunto: str, valor: dict[str, Any], item: dict[str, Any] |
         return f"A entrega será neste endereço: {valor['endereco'] or '[FALTA: o endereço da entrega]'}, {partes} em até {dias} depois da ordem de fornecimento."
     if assunto == "variacao":
         partes = [f"{_numero_br(x['quantidade'])} de {valor['nome']} {x['nome']}" for x in valor["partes"]]
-        return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else ""
+        return f"{(item or {}).get('texto', 'O item')}: {', '.join(partes[:-1])}{' e ' if len(partes) > 1 else ''}{partes[-1]}." if partes else (
+            "" if confirmado else f"{(item or {}).get('texto', 'O item')}: a quantidade por {valor['nome']} ainda não foi escrita.")
     if assunto == "plano":
         return FORA_DO_PLANO if valor.get("fora_do_plano") else (f"A compra está na linha {valor['numero']} do plano anual de contratações de {valor['ano']}, "
                                                                  f"{(valor['classe'] or '').capitalize()}, da {valor['secretaria'] or 'prefeitura'}.")
@@ -467,7 +457,7 @@ def no_formato(gravadas: list[dict[str, Any]], itens: list[dict[str, Any]]) -> d
     por_id = {i["id"]: i for i in itens}
     saida: dict[str, Any] = {"entrega": None, "variacoes": [], "linha_do_plano": None, "dotacao": None}
     for g in gravadas:
-        um = {**g["valor"], "texto": texto_do_assunto(g["assunto"], g["valor"], por_id.get(g["item_id"])), "origem": g["origem"], "confirmado": g["confirmado"], "por": g["usuario_id"],
+        um = {**g["valor"], "texto": texto_do_assunto(g["assunto"], g["valor"], por_id.get(g["item_id"]), g["confirmado"]), "origem": g["origem"], "confirmado": g["confirmado"], "por": g["usuario_id"],
               "em": g["gravado_em"]}
         if g["assunto"] == "variacao":
             saida["variacoes"].append({"item_id": g["item_id"], **um})
