@@ -616,7 +616,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     comecou = etapas.ORDEM[etapas.situar(compra)["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
     if metodo == "GET" and (dentro := inteiro(consulta.get("dentro"))):
-        achado = next((i for i in (fonte.precos(usuario_id, numero, so_item=dentro) or {}).get("itens", []) if i["item_id"] == dentro), None) if comecou else None
+        achado = fonte.precos_do_item(usuario_id, numero, dentro) if comecou else None
         pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, dentro)
         return tela._resposta(200, dentro_do_item(pg, achado)) if achado else tc.nao_achou(tela, base, cascata)
     para_o_processo = metodo == "GET" and "1" in (consulta.get("planilha"), consulta.get("tabela"))

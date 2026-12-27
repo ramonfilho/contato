@@ -654,13 +654,18 @@ def test_usar_todas_as_justificativas_e_uma_chamada_so_ao_banco(banco, quem, del
     assert banco.execute("SELECT count(*) AS n FROM acao_na_pesquisa_de_precos").fetchone()["n"] == 3
 
 
-def test_a_pagina_traz_so_um_item_por_dentro_e_os_outros_no_clique(compra, dela, quem):  # noqa: F811
+def test_a_pagina_traz_so_um_item_por_dentro_e_os_outros_no_clique(compra, dela, quem, banco):  # noqa: F811
     pagina = dela.abre(compra, clica=False)
     abertos = re.findall(r'<details class="item-preco" id="item-(\d+)"[^>]* open>', pagina)
     enderecos = [html.unescape(e) for e in re.findall(r'data-dentro="([^"]+)"', pagina)]
     assert abertos == [numero_do_item(pagina, "muleta axilar")] and len(enderecos) == 2 and pagina.count("Preços que valem: ") == 1      # a muleta é o primeiro que falta resolver
     pedaco = dela.dentro(enderecos[0])
     assert "4 preços que valem" in texto(pedaco) and "Tirar da conta" in pedaco and "Texto do pedido" in pedaco
+    # o pedaço é o mesmo item da leitura inteira, e o que mudou de texto depois da abertura é pesquisado no clique
+    inteiro = next(i for i in certo("consultadas.pesquisa", usuario_id=quem["saude"], processo_id=compra)["itens"] if i["texto"] == "cadeira de rodas")
+    assert certo("consultadas.um_item", usuario_id=quem["saude"], processo_id=compra, item_id=inteiro["item_id"]) == inteiro
+    banco.execute("UPDATE item_do_pedido SET texto = 'cadeira de rodas dobravel' WHERE id = %s", (inteiro["item_id"],))
+    assert "4 preços que valem" in texto(dela.dentro(enderecos[0]))
     # o formulário que chegou no clique leva a sessão, a compra e o preço, e grava como os outros
     forma = next(f for f in re.findall(r"<form.*?</form>", pedaco, re.DOTALL) if 'value="tirou"' in f)
     campos = {k: html.unescape(v) for k, v in re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', forma)}

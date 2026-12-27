@@ -37,6 +37,19 @@ def _do_item(linhas: Sequence[dict], cotacoes: Sequence[dict]) -> list[dict[str,
     return list(vivas.values()) + [{"id": None, "empresa": c["empresa"], "cnpj": None, "pedido_em": None, "respondeu_em": c["dia"]} for k, c in respostas.items() if k not in ja]
 
 
+def um_item(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int) -> dict[str, Any] | None:
+    """O item que a pessoa acabou de abrir, com as listas de dentro dele, sem ler os preços dos outros. O item que mudou e ainda não foi pesquisado passa pela leitura inteira, que pesquisa."""
+    with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
+        itens = [i for i in pesquisa_de_precos._itens(v, processo_id) if i["id"] == item_id]
+        if not itens:
+            return None
+        item = pesquisa_de_precos._montar(v, processo_id, itens)[0]
+        linhas = [dict(l) for l in v.execute("SELECT id, acao, empresa, cnpj, dia, consulta_id FROM consulta_a_empresa WHERE processo_id = %s AND item_id = %s ORDER BY id", (processo_id, item_id)).fetchall()]
+    if item["falta"] == "sem_pesquisa":
+        return next(i for i in pesquisa(con, usuario_id, processo_id, item_id)["itens"] if i["item_id"] == item_id)
+    return {**item, "consultadas": _do_item(linhas, item["cotacoes"])}
+
+
 def pesquisa(con: db.Conexao, usuario_id: int, processo_id: int, so_item: int | None = None) -> dict[str, Any] | None:
     """A pesquisa de preços como pesquisa_de_precos.ler devolve, com `consultadas` em cada item: [{id, empresa, cnpj, pedido_em, respondeu_em}].
     Com `so_item`, só esse item vem com as listas de dentro dele, e com 0 é o primeiro que falta resolver. Os outros vêm só com o que a lista da página mostra, porque

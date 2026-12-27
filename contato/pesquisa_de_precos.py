@@ -231,7 +231,7 @@ def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[s
     """`mais` é a ação que ainda não foi gravada, para saber o valor que ela deixa."""
     achados = {(l["item_id"], l["item_como_estava"]): dict(l) for l in v.execute(
         "SELECT DISTINCT ON (item_id, item_como_estava) item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE processo_id = %s "
-        "ORDER BY item_id, item_como_estava, id DESC", (processo_id,)).fetchall()}
+        "AND item_id = ANY(%s) ORDER BY item_id, item_como_estava, id DESC", (processo_id, [i["id"] for i in itens])).fetchall()}
     acoes: dict[int, list[dict]] = {}
     for l in v.execute("SELECT a.*, (SELECT x.nome FROM anexo_da_cotacao x WHERE x.acao_id = a.id) AS anexo FROM acao_na_pesquisa_de_precos a "
                        "WHERE a.processo_id = %s ORDER BY a.id", (processo_id,)).fetchall():

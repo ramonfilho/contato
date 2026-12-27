@@ -226,6 +226,10 @@ class Fonte:
         Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
         return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})})
 
+    def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
+        """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
+        return self._chamar("consultadas.um_item", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id})
+
     def precos_a_preparar(self, usuario_id: int, compra_id: int) -> int:
         """Quantos itens da compra a conferência dos preços ainda não viu. Sem a chave do modelo no ambiente ela não existe, e a página pesquisa sozinha."""
         if not _parametro_do_juiz():
