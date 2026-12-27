@@ -14,12 +14,14 @@ O CONTRATO DO REDATOR, na ordem (operações da função do banco, em nome de qu
   documento.partes        {usuario_id, documento_id, redator, partes: [{ordem, chave, titulo}]}      a lista das partes, para a tela já mostrar todas na espera
   documento.gravar_parte  {usuario_id, documento_id, ordem, estado, texto, quadros, avisos, exigencias}  estado: escrevendo, conferindo, corrigindo ou pronta
   documento.terminar      {usuario_id, documento_id}                                                   quando todas estão prontas
-A resposta com parar=true quer dizer que ninguém espera mais por esta versão.
+  documento.pegar_a_vez   {usuario_id, documento_id, quem, segundos}   antes de tudo, e de novo a cada 25 segundos: só uma rodada escreve o documento por vez (migração 0059)
+  documento.soltar_a_vez  {usuario_id, documento_id, quem, so_se_acabou}   no fim. Com parte por escrever, so_se_acabou=true não solta e devolve quais faltam
+A resposta com parar=true quer dizer que ninguém espera mais por esta versão, ou que outra rodada escreve agora.
 As tabelas são da migração 0057, com a mesma regra de acesso por linha do processo.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -97,10 +99,10 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
     return {"documento_id": documento["id"], "tipo": tipo, "chamar": True}
 
 
-def _para_o_redator(a: db.Conexao, documento_id: int) -> dict[str, Any]:
-    """O documento em que o redator grava, e se ele ainda é a última versão."""
-    linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
-                      "AND n.versao > d.versao) AS e_a_ultima FROM documento_do_processo d WHERE id = %s", (documento_id,)).fetchone()
+def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> dict[str, Any]:
+    """O documento em que o redator grava, e se ele ainda é a última versão. `trancar` segura a linha até o fim da transação."""
+    linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, vez_de, vez_ate, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "
+                      "AND n.versao > d.versao) AS e_a_ultima FROM documento_do_processo d WHERE id = %s" + (" FOR UPDATE OF d" if trancar else ""), (documento_id,)).fetchone()
     if linha is None:
         raise CompraInvalida(FORA_DO_ALCANCE)
     return dict(linha)
@@ -127,6 +129,36 @@ def partes(con: db.Conexao, usuario_id: int, documento_id: int, *, redator: str,
             [{"ordem": p["ordem"], "chave": p["chave"], "estado": "fila"} for p in partes]}
 
 
+def pegar_a_vez(con: db.Conexao, usuario_id: int, documento_id: int, *, quem: str, segundos: int = 90) -> dict[str, Any]:
+    """Só uma rodada do redator escreve o documento por vez. Quem já tem a vez a renova, e a vez vencida é de quem pedir. Renovar é também o sinal de vida: enquanto a
+    rodada está viva, `retomar` não manda a tela chamar outra."""
+    quem = _texto("quem", quem, 120)
+    if not isinstance(segundos, int) or isinstance(segundos, bool) or not 1 <= segundos <= 300:
+        raise CompraInvalida("segundos tem de ser um inteiro de 1 a 300")
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        documento = _para_o_redator(a, documento_id, trancar=True)
+        if not documento["e_a_ultima"]:
+            return {"minha": False, "ate": None, "parar": True}
+        agora = datetime.fromisoformat(db.agora_iso())
+        if documento["vez_de"] not in (None, quem) and datetime.fromisoformat(documento["vez_ate"]) > agora:
+            return {"minha": False, "ate": documento["vez_ate"], "parar": False}
+        ate = (agora + timedelta(seconds=segundos)).isoformat()
+        a.execute("UPDATE documento_do_processo SET vez_de = %s, vez_ate = %s, chamado_em = %s WHERE id = %s", (quem, ate, agora.isoformat(), documento_id))
+    return {"minha": True, "ate": ate, "parar": False}
+
+
+def soltar_a_vez(con: db.Conexao, usuario_id: int, documento_id: int, *, quem: str, so_se_acabou: bool = False) -> dict[str, Any]:
+    """Devolve a vez. Com `so_se_acabou` e parte por escrever, a vez fica, e volta quais faltam: é a parte que a pessoa mandou escrever de novo no meio da rodada."""
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        documento = _para_o_redator(a, documento_id, trancar=True)
+        faltam = [p["ordem"] for p in a.execute(PARTES_DE_AGORA, (documento_id,)).fetchall() if p["estado"] != "pronta"]
+        minha = documento["vez_de"] == quem
+        solta = minha and not (so_se_acabou and faltam and documento["e_a_ultima"])
+        if solta:
+            a.execute("UPDATE documento_do_processo SET vez_de = NULL, vez_ate = NULL WHERE id = %s", (documento_id,))
+    return {"soltou": solta, "faltam": faltam}
+
+
 def _anexos(nome: str, valor: Any, campos: set[str]) -> list[dict[str, Any]]:
     if not isinstance(valor, list) or not all(isinstance(x, dict) and set(x) == campos for x in valor) or len(str(valor)) > TAMANHO_DOS_ANEXOS:
         raise CompraInvalida(f"{nome} tem de ser uma lista de {sorted(campos)}")
@@ -141,8 +173,9 @@ def _quadros(valor: Any) -> list[dict[str, Any]]:
 
 
 def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: int, estado: str, texto: str | None = None, quadros: Any = None, avisos: Any = None,
-                 exigencias: Any = None) -> dict[str, Any]:
-    """O que o redator grava de uma parte. Campo que ele não manda continua como estava. A parte que a pessoa corrigiu não é trocada."""
+                 exigencias: Any = None, vez: str | None = None) -> dict[str, Any]:
+    """O que o redator grava de uma parte. Campo que ele não manda continua como estava. A parte que a pessoa corrigiu não é trocada. Com `vez`, só grava quem tem a vez, e
+    essa rodada pode completar a parte pronta que o sistema escreveu (o relatório das exigências sai no fim). A parte que voltou para a espera só recomeça por "escrevendo"."""
     if estado not in ESTADOS[1:]:
         raise CompraInvalida(f"o estado que o redator grava e um destes: {ESTADOS[1:]}")
     if texto is not None and (not isinstance(texto, str) or len(texto) > TAMANHO_DO_TEXTO):
@@ -157,7 +190,9 @@ def gravar_parte(con: db.Conexao, usuario_id: int, documento_id: int, *, ordem: 
         atual = a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s AND ordem = %s ORDER BY id DESC LIMIT 1", (documento_id, ordem)).fetchone()
         if atual is None:
             raise CompraInvalida("a parte nao esta na lista deste documento")
-        if atual["por"] == "pessoa" or atual["estado"] == "pronta":
+        if vez is not None and documento["vez_de"] != vez:
+            return {"gravada": False, "parar": True}
+        if atual["por"] == "pessoa" or (atual["estado"] == "pronta" and vez is None) or (vez is not None and atual["estado"] == "fila" and estado != "escrevendo"):
             return {"gravada": False, "parar": False}
         if estado == "pronta" and not (texto or atual["texto"] or "").strip() and not (quadros or atual["quadros"]):
             raise CompraInvalida("a parte pronta precisa do texto ou de um quadro")
