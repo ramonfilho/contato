@@ -526,7 +526,7 @@ def test_clicar_num_campo_nao_mostra_aviso_nenhum_e_o_exportar_mostra_o_dele(nav
     for rota in ("/entrar", "/usuarios", "/pedido", "/processos", "/custo-ia"):
         t.cookie = "" if rota == "/entrar" else cookie
         t.abrir(rota)
-        for campo in t.pg.locator("form input:visible, form select:visible, form textarea:visible").all():
+        for campo in t.pg.locator("form input:visible, form select:not(.ui-fora):visible, form textarea:visible").all():
             campo.click()
             if campo.get_attribute("aria-expanded") == "true":      # a lista que abriu passa por cima do campo seguinte
                 t.pg.keyboard.press("Escape")
@@ -597,12 +597,12 @@ def test_a_quantidade_vazia_no_meio_de_50_linhas_para_na_linha_dela_e_o_clique_s
     for ruim in ("dez", "0", "0,0", "-3"):
         falta.fill(ruim)
         t.pg.click(abrir)
-        assert falta.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_A_QUANTIDADE, True], ruim
+        assert falta.evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_A_QUANTIDADE.format(n=25), True], ruim
     t.pg.fill("#t_50", "")
     falta.fill("1,5")
     assert falta.evaluate("c => c.validity.valid")
     t.pg.click(abrir)
-    assert t.pg.locator("#t_50").evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_O_TEXTO, True] and _gravados(con) == []
+    assert t.pg.locator("#t_50").evaluate("c => [c.validationMessage, c === document.activeElement]") == [visual.FALTA_O_TEXTO.format(n=50), True] and _gravados(con) == []
     t.pg.fill("#n_50", "")
     t.pg.click(abrir)
     playwright.expect(t.pg.locator("text=vai para")).to_be_visible()

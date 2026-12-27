@@ -5,6 +5,19 @@ Processamento: monta HTML com as classes do pacote @govbr-ds/core 3.7.0 (botão,
 trilha) e as folhas `tema-bring.css` (só variáveis) e `tela.css` (leiaute e movimento). Nenhum estilo na linha e nenhum script
 na linha, porque a política de conteúdo só aceita arquivos do próprio site (`/static/`).
 Saída: texto HTML. Tudo o que vem de fora passa por `_e`.
+
+COMO UMA TELA NOVA USA O PACOTE DE INTERFACE (interface.js e interface.css, em tela_estatica):
+Montada com `pagina_com_casca`, ela já nasce com: botão cinza que não aceita o segundo clique, desenho cinza na troca de página, frase embaixo do campo obrigatório vazio, Mostrar na
+senha, escolha por digitação na lista de 12 opções ou mais, aviso de internet caída, aviso do fim da sessão, teclado e letra mínima de 14. O resto se pede assim:
+- Gravou: redirecione para `?novo=<id>` e ponha na página `aviso_certo("Pedido 42 aberto.", link_em_html, "novo")`. Ele some sozinho, não volta ao recarregar e apaga o rascunho.
+- O servidor recusou um campo: `data-ui-erro="frase"` nesse campo e `faixa_de_erro(frase, no_campo=True)` no alto. Recusa que não é de um campo: `faixa_de_erro(frase)`.
+- Botão que chama código da própria página (fetch): `UI.espera(botao, promessa)` no tela.js, ou `UI.prende(botao, "Procurando")` e depois `UI.solta(botao)`.
+- Formulário: `data-ui-primeiro-campo` põe o cursor, `data-ui-rascunho="nome"` guarda o que foi escrito, e `data-ui-protege` pergunta antes de sair (um dos dois, nunca os dois).
+- Envio que não pode gravar duas vezes: `data-ui-numero="campo"`. O número vai nesse campo, repete no reenvio, e quem grava responde ao repetido com o mesmo acerto.
+- Dia: `_campo_data(id, nome, rotulo, iso)` na tela e `tela_do_piloto._data` na rota. Regra própria de um campo: `data-erro="frase"`, com a regra no tela.js.
+- Voltar para a lista na mesma página e altura: `data-ui-voltar` no link. A trilha já faz isso. Baixar arquivo: `data-ui-baixa`, com a frase da chegada em `data-aviso`.
+- Ação sem volta: `data-ui-pergunta="Excluir?"`, `data-texto` e `data-sim` no botão. Lista que tem código próprio: `data-ui-nativo` no select.
+Páginas numeradas, filtro, ordem e lista vazia vêm no pacote B.
 """
 from __future__ import annotations
 
