@@ -102,12 +102,14 @@ class Prova:
         """Uma aba limpa da pessoa deste perfil, que já entrou no sistema. No motor do Safari ela é nova, e a do clique anterior se fecha. No do Chrome, abrir aba na máquina do GitHub
         demora mais do que o clique, e a mesma aba serve depois de esvaziada."""
         if self.pg and self.motor == "chromium" and self.de_quem == perfil:
-            try:
-                self.pg.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
-                self.pg.goto("about:blank")
-                return self.pg
-            except Exception:  # noqa: BLE001 - a página trocou no meio, e a aba nova resolve
-                pass
+            for _ in range(6):
+                try:
+                    self.pg.wait_for_timeout(120)       # a troca de página que o clique anterior começou acaba antes
+                    self.pg.wait_for_load_state()
+                    self.pg.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
+                    return self.pg
+                except Exception:  # noqa: BLE001 - a página trocou no meio
+                    self.pg.wait_for_timeout(200)
         if self.pg:
             self.pg.close()
         self.de_quem = perfil
