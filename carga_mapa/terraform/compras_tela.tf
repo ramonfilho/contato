@@ -72,6 +72,23 @@ data "aws_iam_policy_document" "compras_tela" {
     actions   = ["ssm:GetParameter"]
     resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${var.leitura_do_modelo_parametro_da_chave}"]
   }
+  # O código de quem esqueceu a senha (contato/envio_de_email.py, Decisão 325 de 27/12/2026): a tela manda e-mail só com este remetente. O remetente, os registros do domínio
+  # e a mesma permissão no teto dos serviços nascem do comando do administrador (scripts/aws/liga_o_email_da_senha.py), que roda antes da publicação.
+  statement {
+    sid       = "MandaOCodigoDaSenhaEsquecida"
+    actions   = ["ses:SendEmail"]
+    resources = ["arn:aws:ses:${var.regiao}:${local.conta}:identity/${local.dominio_do_remetente}"]
+    condition {
+      test     = "StringEquals"
+      variable = "ses:FromAddress"
+      values   = [local.remetente_da_tela]
+    }
+  }
+}
+
+locals {
+  dominio_do_remetente = "acesso.bring-data.com" # o mesmo de scripts/aws/liga_o_email_da_senha.py e do teto dos serviços
+  remetente_da_tela    = "sistema@${local.dominio_do_remetente}"
 }
 
 resource "aws_iam_role" "compras_tela" {
@@ -114,6 +131,8 @@ resource "aws_lambda_function" "compras_tela" {
       CONTATO_TELA_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
       # o nome do parâmetro da chave do juiz, nunca o valor (contato/juiz_da_base_de_leitura.py, VARIAVEL_DO_PARAMETRO)
       CONTATO_TELA_PARAMETRO_DO_JUIZ = var.leitura_do_modelo_parametro_da_chave
+      # quem manda o código da senha esquecida (contato/envio_de_email.py). Sem ele a tela não manda nada e diz a quem pedir ajuda
+      CONTATO_TELA_REMETENTE = local.remetente_da_tela
     }
   }
 

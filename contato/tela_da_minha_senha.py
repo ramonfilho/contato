@@ -1,7 +1,7 @@
 """A página Minha senha (/minha-senha, 27/12/2026).
 
-Para que serve: toda pessoa, de qualquer perfil, troca a própria senha dizendo a atual. Quem esqueceu a senha não passa por aqui: pede a troca a quem cuida dos acessos, na
-tela Usuários (contato/usuarios_na_tela.py).
+Para que serve: toda pessoa, de qualquer perfil, troca a própria senha dizendo a atual. Quem esqueceu a senha não passa por aqui: recebe um código no
+e-mail e cria a senha nova em /esqueci-a-senha (contato/tela_da_senha_esquecida.py).
 O que consome: acesso.trocar_a_propria_senha da função do banco (contato/acesso_do_piloto.py), que confere a senha atual e conta o erro como erro de entrada.
 Quem usa: a rota /minha-senha de contato/tela_do_piloto.py, pelo menu de toda página. Como se prova: tests/test_troca_da_senha.py.
 

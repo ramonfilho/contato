@@ -20,10 +20,11 @@ from contato import db
 VALE_MINUTOS = 15
 ERROS_POR_CODIGO = 5
 SEGUNDOS_ENTRE_PEDIDOS = 60        # o clique repetido não manda outro e-mail, e o código que já saiu continua valendo
-# (minutos, quantos pedidos cabem neles). A prefeitura inteira sai para a internet pelo mesmo endereço, e por isso o limite dele é folgado.
+# (minutos, quantos pedidos cabem neles). A prefeitura inteira sai para a internet pelo mesmo endereço, com 120 pessoas no primeiro dia do teste (04/01/2027). O limite do endereço
+# deixa as 120 pedirem três vezes na mesma hora, e cada uma chegar ao limite dela no mesmo dia. Ele só segura programa que pede sem parar.
 # Cada código aceita 5 erros, então 10 pedidos por dia dão no máximo 50 palpites em 1 milhão contra a mesma pessoa.
 LIMITE_DA_PESSOA = ((15, 3), (24 * 60, 10))
-LIMITE_DO_ENDERECO = ((60, 60), (24 * 60, 200))
+LIMITE_DO_ENDERECO = ((60, 400), (24 * 60, 1200))
 PODE_TROCAR = "apagada_em IS NULL AND acesso_bloqueado_em IS NULL"
 
 
@@ -52,8 +53,11 @@ def pedir(con: db.Conexao, *, email: str, endereco: str | None, assinatura: str,
     pessoa, lugar = _resumo("pessoa", chave), _resumo("endereco", endereco) if endereco else None
     with db.escrever(con):
         con.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 68))", (pessoa,))        # dois pedidos juntos da mesma pessoa entram um depois do outro
-        dela = con.execute(f"SELECT u.id, u.nome, u.email, p.nome AS prefeitura FROM usuario u JOIN prefeitura p ON p.id = u.prefeitura_id WHERE u.email = %s AND {PODE_TROCAR}",
-                           (chave,)).fetchone()
+        dela = con.execute(f"SELECT id, nome, email, prefeitura_id FROM usuario WHERE email = %s AND {PODE_TROCAR}", (chave,)).fetchone()
+        # O usuário do ar só enxerga a prefeitura que a transação diz. Sem isto ninguém receberia o código. As mesmas duas perguntas saem para quem não tem cadastro.
+        onde = dela["prefeitura_id"] if dela else 0
+        con.execute("SELECT set_config('app.prefeitura_id', %s, true)", (str(onde),))
+        prefeitura = con.execute("SELECT nome FROM prefeitura WHERE id = %s", (onde,)).fetchone()
         conta = {"conta": dela["id"]} if dela else {}
         ultimo = con.execute("SELECT 1 FROM codigo_da_senha WHERE pessoa = %s AND saiu AND usado_em IS NULL AND erros < %s AND pedido_em > %s",
                              (pessoa, ERROS_POR_CODIGO, agora - dt.timedelta(seconds=SEGUNDOS_ENTRE_PEDIDOS))).fetchone()
@@ -62,7 +66,7 @@ def pedir(con: db.Conexao, *, email: str, endereco: str | None, assinatura: str,
             return {"resultado": "ja_saiu" if ultimo else "muitos", **conta}
         con.execute("INSERT INTO codigo_da_senha (pessoa, endereco, usuario_id, assinatura, pedido_em, vence_em) VALUES (%s, %s, %s, %s, %s, %s)",
                     (pessoa, lugar, dela["id"] if dela else None, assinatura, agora, agora + dt.timedelta(minutes=VALE_MINUTOS)))
-    return {"resultado": "mandar", "para": {k: dela[k] for k in ("nome", "email", "prefeitura")} if dela else None, **conta}
+    return {"resultado": "mandar", "para": {"nome": dela["nome"], "email": dela["email"], "prefeitura": prefeitura["nome"] if prefeitura else "prefeitura"} if dela else None, **conta}
 
 
 def nao_saiu(con: db.Conexao, *, email: str, assinatura: str) -> dict[str, bool]:

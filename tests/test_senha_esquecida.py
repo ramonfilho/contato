@@ -1,19 +1,35 @@
 """Quem esqueceu a senha troca a própria senha (27/12/2026): o código no e-mail, a troca, os limites e a resposta igual para quem não tem cadastro. O envio é de mentira."""
 import re
+import secrets
 
 import pytest
+from psycopg.conninfo import make_conninfo
 
 from contato import acesso_do_piloto as acesso
-from contato import envio_de_email, senha_esquecida
+from contato import db, envio_de_email, senha_esquecida
 from contato import tela_da_senha_esquecida as paginas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
-from contato.lambdas import compras_banco
+from contato.lambdas import compras_banco, compras_migracao
 from tests.test_registro_de_acesso import CHAVE, _id, _pede, con  # noqa: F401 - a mesma prefeitura de teste
-from tests.test_troca_da_senha import NOVA, OUTRA_NOVA, _entra, equipe  # noqa: F401
+from tests.test_troca_da_senha import NOVA, OUTRA_NOVA, _entra  # noqa: F401
+from tests.test_troca_da_senha import equipe as do_dono  # noqa: F401
 
 PEDIR, TROCAR = paginas.ROTA, paginas.ROTA_DO_CODIGO
 ENDERECO = "200.1.2.3"
+
+
+@pytest.fixture
+def equipe(do_dono, banco_url):  # noqa: F811
+    """A mesma prefeitura, numa conexão aberta com o usuário do ar (compras_app), que não é dono de nada. Tudo o que se grava e se lê aqui passa pelas permissões da nuvem."""
+    papel = f"teste_compras_app_{secrets.token_hex(4)}"
+    compras_migracao.conceder(do_dono, "senha-de-teste", papel)
+    con = db.abrir(make_conninfo(banco_url, user=papel, password="senha-de-teste"))
+    assert tuple(con.execute("SELECT current_user AS u, session_user AS s").fetchone()) == (papel, papel)
+    yield con
+    con.close()
+    do_dono.execute(f'DROP OWNED BY "{papel}"')
+    do_dono.execute(f'DROP ROLE "{papel}"')
 
 
 @pytest.fixture
@@ -130,7 +146,7 @@ def test_a_tela_responde_igual_para_quem_nao_tem_cadastro(equipe, caixa):
     _passam(equipe, 16)
     caixa.fora = True
     fora = iguais(lambda nome: _pedido(equipe, nome))
-    assert paginas.EMAIL_NAO_SAIU in fora["body"] and paginas.QUEM_AJUDA in fora["body"]
+    assert paginas.EMAIL_NAO_SAIU in fora["body"] and paginas.QUEM_AJUDA in fora["body"] and "de novo" not in fora["body"]
     caixa.fora = False
     assert iguais(lambda nome: _pedido(equipe, nome))["statusCode"] == 200 and len(caixa) == 8          # o que não saiu não faz esperar
 
@@ -145,10 +161,10 @@ def test_quem_errou_uma_vez_acerta_na_segunda_e_o_erro_na_senha_nao_gasta_o_codi
 
 
 def test_mil_tentativas_nao_entram_e_nao_enchem_a_caixa_da_pessoa(equipe, caixa):
-    for n in range(500):
+    for n in range(900):
         _pedido(equipe, "comum" if n % 2 else f"inventado{n}")
         _troca(equipe, "comum", _errado(_codigo(caixa, 0)))
-    assert len([c for c in caixa if c[0] == "comum@teste.invalid"]) <= 3 and len(caixa) <= 60 and _entra(equipe, "comum", CHAVE)
+    assert len([c for c in caixa if c[0] == "comum@teste.invalid"]) <= 3 and len(caixa) <= 400 and _entra(equipe, "comum", CHAVE)
     assert _pedido(equipe, "central")["statusCode"] == 429 and _pedido(equipe, "central", "200.9.9.9")["statusCode"] == 200      # o endereço espera, e o de outra rede não
     assert _entra(equipe, "comum", CHAVE)                                    # errar o código não bloqueia a entrada
 
@@ -173,3 +189,54 @@ def test_sem_remetente_a_tela_diz_a_quem_pedir_e_o_erro_do_servico_nao_leva_o_em
     monkeypatch.delenv(envio_de_email.VARIAVEL_DO_REMETENTE)
     assert paginas.EMAIL_NAO_SAIU in _pedido(equipe, "central")["body"]
     assert f'href="/prefeituras/compras{PEDIR}"' in _pede(equipe, "/entrar")["body"] and _pede(equipe, TROCAR)["statusCode"] == 200
+
+
+def test_as_120_pessoas_da_prefeitura_pedem_na_mesma_hora_pelo_mesmo_endereco(equipe, do_dono, caixa):  # noqa: F811
+    """O primeiro dia do teste: a prefeitura inteira sai para a internet por um endereço só. Cada pessoa pede até três vezes na mesma hora, e ninguém espera por causa dos outros."""
+    do_dono.execute("INSERT INTO usuario (email, nome, papel, prefeitura_id, secretaria_id, senha_hash) SELECT 'pessoa' || n || '@teste.invalid', 'Pessoa ' || n, u.papel, u.prefeitura_id, "
+                    "u.secretaria_id, u.senha_hash FROM usuario u, generate_series(1, 120) n WHERE u.email = 'comum@teste.invalid'")
+    do_dono.commit()
+    for vez in range(3):
+        assert {_pedido(equipe, f"pessoa{n}")["statusCode"] for n in range(1, 121)} == {200}
+        assert len({para for para, _a, _t in caixa}) == 120 and len(caixa) == 120 * (vez + 1)
+        _passam(equipe, 2)
+    assert _troca(equipe, "pessoa120", _codigo(caixa))["statusCode"] == 303 and _entra(equipe, "pessoa120", NOVA)
+    dia = dict(senha_esquecida.LIMITE_DO_ENDERECO)[24 * 60]
+    assert dia >= 120 * dict(senha_esquecida.LIMITE_DA_PESSOA)[24 * 60]      # no dia, cada uma chega ao limite dela antes do limite do endereço
+    assert dict(senha_esquecida.LIMITE_DA_PESSOA) == {15: 3, 24 * 60: 10}
+
+
+def test_da_primeira_a_oitava_senha_errada_a_entrada_responde_igual_para_quem_nao_tem_cadastro(equipe, caixa):
+    def tenta(nome, senha="errada-teste-999"):
+        r = _pede(equipe, "/entrar", metodo="POST", campos={"email": f"{nome}@teste.invalid", "senha": senha})
+        return r["statusCode"], r["body"].replace(f"{nome}@", "alguem@"), r.get("cookies"), r["headers"]
+    for vez in range(8):
+        assert tenta("comum") == tenta("ninguem"), vez + 1
+    certa = tenta("comum", CHAVE)
+    assert certa == tenta("ninguem", CHAVE) and certa[0] == 401 and tela.NAO_ENTROU in certa[1] and "mesmo para a senha certa" in certa[1]
+    assert equipe.execute("SELECT detalhe FROM registro_de_acesso WHERE usuario_id = %s ORDER BY id DESC LIMIT 1", (_id(equipe, "comum"),)).fetchone()["detalhe"] == "senha-errada-cinco-vezes"
+    _pedido(equipe, "comum")       # quem se trancou do lado de fora cria a senha nova e entra na hora, sem esperar os 15 minutos
+    assert _troca(equipe, "comum", _codigo(caixa))["statusCode"] == 303 and _entra(equipe, "comum", NOVA)
+
+
+def test_a_conta_bloqueada_e_o_email_sem_cadastro_fazem_a_mesma_conta_da_senha(equipe, monkeypatch):
+    """O tempo da resposta é o da conta da senha. Se um dos três a pulasse, a resposta mais rápida contaria quem tem cadastro."""
+    feitas = []
+    de_verdade = acesso.senha_confere
+    monkeypatch.setattr(acesso, "senha_confere", lambda texto, guardada: feitas.append(guardada) or de_verdade(texto, guardada))
+    for _ in range(7):
+        assert not _entra(equipe, "comum", "errada-teste-999") and not _entra(equipe, "ninguem", "errada-teste-999")
+    assert len(feitas) == 14
+
+
+def test_nenhuma_frase_deste_caminho_manda_tentar_de_novo():
+    frases = [v for m in (paginas, tela) for n, v in vars(m).items() if n.isupper() and isinstance(v, str)] + [paginas.pagina_do_pedido("/b"), paginas.pagina_do_codigo("/b", pediu=True)]
+    assert not [f for f in frases if re.search(r"tent(e|ar) (de novo|novamente|outra vez)|tente ", f, re.I)]
+
+
+def test_a_rotina_do_dia_apaga_os_pedidos_velhos_com_o_usuario_do_ar(equipe, caixa):
+    _pedido(equipe, "comum")
+    _passam(equipe, 24 * 60 + 1)
+    _pedido(equipe, "central")
+    compras_banco.executar(equipe, "teste.do_dia", {})
+    assert equipe.execute("SELECT count(*) AS n FROM codigo_da_senha").fetchone()["n"] == 1

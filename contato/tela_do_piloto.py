@@ -692,6 +692,8 @@ class _Plano:
         return exemplo.itens_de_exemplo(secretarias)
 
 
+# A mesma frase e o mesmo código para a senha errada, a conta que espera os 15 minutos e o e-mail sem cadastro: a resposta não conta quem tem cadastro (27/12/2026).
+NAO_ENTROU = "E-mail ou senha incorretos. Depois de cinco senhas erradas seguidas, a entrada fica fechada por 15 minutos, mesmo para a senha certa."
 ACESSO_BLOQUEADO = "O seu acesso está bloqueado. Fale com quem cuida dos acessos da sua secretaria."
 
 
@@ -767,8 +769,8 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
             volta = _pagina_de_volta(campos.get("volta", ""), base)
             abre = max(agora or time.time(), retorno.get("sessoes_valem_desde", 0))
             return _redireciona(base, volta.removeprefix(base) or "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
-        codigo, aviso, porque = {"bloqueada": (429, "Acesso bloqueado por 15 minutos.", "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
-            retorno.get("motivo"), (401, "E-mail ou senha incorretos.", "senha-ou-email-errado"))
+        codigo, aviso, porque = {"bloqueada": (401, NAO_ENTROU, "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
+            retorno.get("motivo"), (401, NAO_ENTROU, "senha-ou-email-errado"))
         return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base))),
                 "registro": {"detalhe": porque, "conta": retorno.get("conta")}}
     if rota == "/renovar" and metodo == "POST":
