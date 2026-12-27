@@ -56,7 +56,7 @@
     var p = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(texto), d = p && new Date(p[3], p[2] - 1, p[1]);
     return !!d && d.getDate() === Number(p[1]) && d.getMonth() === p[2] - 1;
   }
-  todos('form').forEach(function (form) {
+  function ligaAsRegras(form) {
     var campos = todos('[data-erro], [minlength]', form);
     if (!campos.length) return;
     var erro = function (c) {
@@ -82,18 +82,22 @@
       conferir();
     }, true);
     conferir();
-  });
+  }
+  todos('form').forEach(ligaAsRegras);
   // quem sai da senha pelo Tab passa pelo botão Mostrar, e a frase do erro sai quando a pessoa deixa o botão
   document.addEventListener('focusout', function (e) {
     var senha = e.target.uiDaSenha;
     if (senha && e.relatedTarget !== senha) depoisDoClique(function () { if (senha.value && !senha.validity.valid) UI.erroNo(senha, senha.validationMessage); });
   });
   // as barras do dia entram sozinhas, e quem as escreve não fica com duas
-  todos('input[data-dia]').forEach(function (c) { c.addEventListener('input', function (e) {
+  function ligaODia(c) { c.addEventListener('input', function (e) {
     if ((e.inputType || '').indexOf('delete') === 0) return;
     c.value = c.value.replace(/\/{2,}/g, '/');
     if (/^(\d{2}|\d{1,2}\/\d{2})$/.test(c.value)) c.value += '/';
-  }, true); });
+  }, true); }
+  todos('input[data-dia]').forEach(ligaODia);
+  // o pedaço da página que chega depois, como os preços de dentro de um item, ganha as mesmas regras
+  document.addEventListener('ui:chegou', function (e) { todos('form', e.target).forEach(ligaAsRegras); todos('input[data-dia]', e.target).forEach(ligaODia); });
 
   // A lista que abre, no lugar de <select data-em-lista>: o item do catálogo, que não cabe numa linha, e a secretaria, que a pessoa acha digitando (data-digita, a frase do campo
   // vazio). O <select> continua no formulário, escondido, e é o valor dele que vai no envio. Sem este arquivo, é ele que aparece.

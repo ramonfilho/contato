@@ -164,7 +164,7 @@ def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, t
         falha = {}
         return dado
     except ErroDoModelo as erro:
-        falha["erro"] = str(erro)[:300]
+        falha["erro"] = para_o_log(erro)[:300]
         raise
     finally:
         uso = dado.get("usage") or {}

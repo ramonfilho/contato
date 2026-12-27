@@ -28,8 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import entre_documentos, medidas_do_preco
-from contato import (exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
+from contato import (entre_documentos, exigencias_da_compra, medidas_do_preco, modelo, modelo_de_documento, objeto_regulado, perguntas_da_compra, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
                      sobra_de_outra_compra, valor_preliminar)
 from contato import redator_conferencia as conferencia
 from contato import redator_corte as corte
@@ -41,7 +40,7 @@ from contato.redator_conferencia import FALTA
 
 MODELO = modelo.OPUS                  # a escolha gravada no registro (entrada 1103)
 ESFORCO = "medium"
-DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": (modelo.HAIKU, "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low")}      # as outras tarefas usam MODELO e ESFORCO
+DAS_TAREFAS: dict[str, tuple[str, str]] = {"redacao_pesquisa": ("claude-sonnet-5-6", "low"), "redacao_escreve_leve": (MODELO, "low"), "redacao_le": (modelo.HAIKU, "low"), "redacao_corrige": (MODELO, "low"), "redacao_completa": (MODELO, "low"), redator_fim.TAREFA: (modelo.HAIKU, "low")}      # as outras tarefas usam MODELO e ESFORCO
 INSTRUCOES = Path(__file__).with_name("redator_instrucoes")
 NOMES = {"estudo_tecnico": ("estudo técnico preliminar", "Redator do estudo técnico", "estudo_tecnico_preliminar"),
          "termo_de_referencia": ("termo de referência", "Redator do termo de referência", "termo_de_referencia")}
@@ -79,6 +78,10 @@ _SERVICO = re.compile(r"\b(servicos?|manutencao|locacao|prestacao|consultoria|tr
 
 class Parar(Exception):
     """O documento foi trocado por uma versão nova, ou a pessoa não pode mais escrever nele: o redator sai sem gravar mais nada."""
+
+
+class SemTempo(Exception):
+    """A função está acabando: o que falta fica para a etapa seguinte."""
 
 
 class ServicoForaDoAr(Exception):
@@ -252,7 +255,8 @@ def fatos_da_compra(compra: Mapping[str, Any], estudo: str | None = None) -> lis
                         ("entregas", "Entregas"), ("gestor", "Gestor do contrato"), ("fiscal", "Fiscal do contrato")):
         if entrega.get(campo):
             linhas.append(f"{nome}: {str(entrega[campo]).rstrip('.')}.")
-    linhas += [f"Divisão das quantidades: {str(v).rstrip('.')}." for v in pedido["variacoes"]] + valor_preliminar.contas(compra)
+    linhas += [f"Divisão das quantidades: {str(v).rstrip('.')}." for v in pedido["variacoes"]] + perguntas_da_compra.contas(compra, valor_preliminar.contas(compra))
+    linhas += [f"{m['nome'][:1].upper() + m['nome'][1:]}, dito pela secretaria: {m['vale'].rstrip('.')}." for m in medidas_do_preco.valendo(compra.get("objeto")) if m["chave"] not in perguntas_da_compra.FORA_DO_QUADRO]
     # o plano e a dotação que ninguém confirmou não são fato: o programa os escreve como indicados, na parte deles, e o modelo só os recebe na obra, em que é ele quem escreve
     qual = natureza(compra)
     for frase, aviso in (regras_por_tipo.plano(compra), regras_por_tipo.dotacao(compra, qual)):
@@ -359,10 +363,13 @@ class Redacao:
     resta: Callable[[], float] = lambda: 1e9       # segundos até a função acabar
     dormir: Callable[[float], None] = time.sleep
     anotar: Callable[[str, Resposta | None, str | None], None] = lambda tarefa, resposta, erro: None
+    valor_que_chega: Callable[[], Mapping[str, Any] | None] | None = None      # espera os preços que ainda se conferem ao lado, e devolve compra["preliminar"]
+    tem_outra_etapa: bool = False       # sem tempo para a leitura do fim, a etapa seguinte a faz
     chamadas: int = 0
     quedas: int = 0
 
     def __post_init__(self) -> None:
+        self.compra = perguntas_da_compra.na_compra(self.compra)
         self.partes = planejar(self.tipo, self.compra)
         self.natureza = natureza(self.compra)
         self.linhas, self.praxe = fatos_da_compra(self.compra, self.estudo), praxe_de_contagem(self.natureza)
@@ -645,11 +652,10 @@ class Redacao:
 
     def _pelo_programa(self, parte: Parte) -> bool:
         """As assinaturas e as partes que são só regra (regras_por_tipo) não precisam do modelo. Quem elabora é a pessoa da conta. Quem aprova põe o nome quando assina."""
-        if self.tipo == "estudo_tecnico" and parte.chave == "valor_estimado":
-            parte.texto, parte.quadros = valor_preliminar.texto(self.compra), [q for q in [valor_preliminar.quadro(self.compra)] if q]
+        if self.tipo == "estudo_tecnico" and parte.chave == "valor_estimado" and (conta := valor_preliminar.texto(self.compra)):
+            parte.texto, parte.quadros, parte.avisos = conta, [q for q in [valor_preliminar.quadro(self.compra)] if q], valor_preliminar.origem(self.compra)
             self._responder_a_lei(parte)
-            parte.estado = "pronta"
-            self.gravar(parte, parte.exigencias)
+            self._estado([parte], "pronta")
             return True
         if parte.chave not in ASSINATURAS:
             pronta = regras_por_tipo.parte_pronta(self.tipo, parte.chave, self.compra, self.natureza, self.ficha) if self.ficha else None
@@ -747,10 +753,17 @@ class Redacao:
                 return self._acabar(bloco)
         raise ServicoForaDoAr(f"o modelo devolveu sem as partes {[p.ordem for p in faltam]}")
 
+    def _o_valor(self, parte: Parte) -> None:
+        """Os preços ainda se conferem ao lado: o resto do estudo se escreve, e esta parte sai quando eles chegam. O que não vier a tempo sai sem preço, e o banco troca a parte quando ele chegar."""
+        self._estado([parte], "escrevendo")
+        self.compra = {**self.compra, "preliminar": self.valor_que_chega() if self.valor_que_chega else None}
+        if not self._pelo_programa(parte):
+            self._bloco([parte])
+
     def _todos(self, tarefas: Sequence[Callable[[], None]]) -> None:
         """Corre as tarefas ao mesmo tempo. A falha de uma não para as outras, e a primeira falha sobe no fim. Parar sobe na hora."""
         erro: BaseException | None = None
-        with ThreadPoolExecutor(max_workers=self.ao_mesmo_tempo) as quadra:
+        with ThreadPoolExecutor(max_workers=self.ao_mesmo_tempo + bool(self.valor_que_chega)) as quadra:
             pendentes: set[Future] = {quadra.submit(t) for t in tarefas}
             while pendentes:
                 feitas, pendentes = wait(pendentes, return_when=FIRST_COMPLETED)
@@ -773,15 +786,16 @@ class Redacao:
         faltam = [p for p in self.partes if p.estado != "pronta"]
         if any(p.chave not in ASSINATURAS for p in faltam):
             self._decidir()
-        do_modelo = [p for p in faltam if not self._pelo_programa(p)]
+        espera = [p for p in faltam if p.chave == "valor_estimado" and self.valor_que_chega]
+        do_modelo = [p for p in faltam if p not in espera and not self._pelo_programa(p)]
         # o sistema é o mesmo em todas as partes e sai junto em todas: gravado antes no cache do modelo, cada chamada só o lê, por um vigésimo do preço
         if do_modelo and (aquecer := getattr(self.escritor, "aquecer", None)):
             for tarefa in {modelo_da(t): t for t in ("redacao_escreve_leve", "redacao_escreve")}.values():
                 aquecer(self.sistema, tarefa=tarefa)
-        self._todos([lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo])])
+        self._todos([*(lambda p=p: self._o_valor(p) for p in espera), *(lambda b=b: self._bloco(b) for b in em_blocos(do_modelo, LEVES[self.tipo]))])
         self.ja_corrigiu = True
         self._um_aviso_por_valor()
-        do_fim = redator_fim.conferir(self, ServicoForaDoAr) if do_modelo and self.ficha else {}
+        do_fim = redator_fim.conferir(self, ServicoForaDoAr, SemTempo) if self.ficha else {}       # também na etapa que só achou partes prontas
         redator_fim.sem_campo(self)
         segura = redator_fim.entre_os_documentos(self)
         de_dentro = redator_fim.so_o_que_e_da_pessoa(self)

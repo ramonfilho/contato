@@ -13,7 +13,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts/prova_das_telas/__main__.py")
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
-NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3}
+NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "uniforme": 4, "servico": 5, "nos_precos": 6}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
@@ -31,7 +31,7 @@ def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
 
 @pytest.mark.parametrize("mensagem, quantas, primeira", [
     ("Conserta a busca [telas]", None, "entrar"),
-    ("[telas: usuarios]", 3, "usuários"),
+    ("[telas: usuarios]", 4, "usuários"),
     ("Troca o botão\n\n[telas: Novo Pedido com, BUSCA vazia]", 3, "novo pedido com itens"),
 ])
 def test_a_mensagem_do_commit_escolhe_as_telas_pelo_comeco_do_nome(mensagem, quantas, primeira):
