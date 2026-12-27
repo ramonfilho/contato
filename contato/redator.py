@@ -74,7 +74,8 @@ class Parte:
     ordem: int
     chave: str
     titulo: str
-    frases: list[str] = field(default_factory=list)
+    frases: list[str] = field(default_factory=list)      # copiadas pelo programa, palavra por palavra
+    bases: list[str] = field(default_factory=list)       # com lacuna que só o caso preenche: o modelo adapta
     texto: str = ""
     quadros: list[dict[str, Any]] = field(default_factory=list)
     avisos: list[dict[str, str]] = field(default_factory=list)
@@ -101,6 +102,9 @@ def exigencias(tipo: str) -> tuple[dict[str, Any], ...]:
 def orientacoes(tipo: str) -> dict[str, str]:
     partes = re.split(r"(?m)^## (\w+)\n", (INSTRUCOES / f"{tipo}.md").read_text(encoding="utf-8"))
     return {partes[i]: partes[i + 1].strip() for i in range(1, len(partes) - 1, 2)}
+
+
+_LACUNA = re.compile(r"\[FALTA: (?:texto|numero|data|hora|valor|nome|email|telefone|matricula|cpf|prazo|percentual)\]")
 
 
 def natureza(compra: Mapping[str, Any]) -> str:
@@ -143,7 +147,9 @@ def planejar(tipo: str, compra: Mapping[str, Any]) -> list[Parte]:
         if chave not in tem and not (chave == "garantia_do_objeto" and forma != "material"):
             antes = next((i for i, (c, _, _) in enumerate(secoes) if c in ("impactos_ambientais", "gestao_e_fiscalizacao")), len(secoes))
             secoes.insert(antes, (chave, "MAPA DE RISCOS" if chave == "mapa_de_riscos" else "GARANTIA E ASSISTÊNCIA TÉCNICA", []))
-    return [Parte(n, c, re.sub(r"^\d+[.)]?\s*", "", t), f) for n, (c, t, f) in enumerate(secoes, start=1)]
+    # a frase com lacuna sem nome ("texto", "numero", "data") não se copia: ela vira base para o modelo escrever com os fatos
+    return [Parte(n, c, re.sub(r"^\d+[.)]?\s*", "", t), [x for x in f if not _LACUNA.search(x)], [_LACUNA.sub("(...)", x) for x in f if _LACUNA.search(x)])
+            for n, (c, t, f) in enumerate(secoes, start=1)]
 
 
 def em_blocos(partes: Sequence[Parte]) -> list[list[Parte]]:
@@ -234,6 +240,9 @@ def _pedido_do_bloco(tipo: str, bloco: Sequence[Parte], decisoes: Mapping[str, A
                 if any(re.search(padrao, e["chave"]) and p.chave == secoes[0] for padrao, secoes, _ in conferencia._REGRAS)]
         if pede:
             linhas += ["A lei pede que esta parte diga, em parágrafo de pelo menos 15 palavras:", *pede]
+        if p.bases:
+            linhas += ["Frases que a prefeitura costuma usar aqui. Aproveite a que servir, completando (...) só com os fatos. A que não servir fica de fora:",
+                       *(f"- {f}" for f in p.bases)]
         if p.frases:
             linhas += ["Frases fixas da prefeitura. O sistema copia cada uma por inteiro. No lugar em que ela entra, escreva só a marca dela, sozinha na linha, e use todas uma vez:",
                        *(f"{{{{F{n}}}}} = {f}" for n, f in enumerate(p.frases, start=1))]
