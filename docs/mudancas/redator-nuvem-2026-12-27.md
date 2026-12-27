@@ -20,3 +20,5 @@
   emenda de feriado e o Dia do Servidor não contam para a data da disputa e contam para o limite da impugnação, e nenhum prazo fica curto.
 - `tests/test_percurso_dos_quatro_documentos.py` leva uma compra só do pedido aos quatro documentos, pelas páginas, com a função morrendo no meio, o crédito acabando e dois cliques juntos.
 - Nenhuma chamada do redator leva CPF ao modelo: a regra de `contato/porta_do_cpf.py` passa em todo texto que sai da função (`EscritorDaChavePaga`).
+
+A ficha da compra (o prazo, quem recebe, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa, com a origem de cada um) fica guardada na tabela `ficha_da_compra`, na migração 0059. O estudo decide, e os outros três documentos leem dela. A pessoa corrige um dado num documento e os próximos já saem certos. O aprovado não muda, e a página dele mostra o que ficou diferente (`contato/ficha_guardada.py`).

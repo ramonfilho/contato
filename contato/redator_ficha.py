@@ -49,6 +49,7 @@ Os requisitos, de 6 a 14, são o que a empresa precisa saber para cotar e o fisc
 Fora dos requisitos, não escreva número que não esteja nos fatos nem afirme nada sobre a secretaria que os fatos não digam."""
 DE_NOVO = "\n\nVocê já respondeu isto uma vez, e estes números não estão nos fatos, na compra anterior nem no que Contagem mais usa: {}. Responda de novo o JSON inteiro, com a prova no lugar de cada um."
 PEDIDO_DELA, DO_ESTUDO = "pedido da secretaria", "exigência proposta neste estudo, medida pela prova"
+CORRIGIDO = "corrigido por uma pessoa"          # o começo da origem do dado que alguém trocou num documento (contato/ficha_guardada.py)
 _VARIOS = re.compile(r"\b(?:unidades|escolas|residencias?|casas?|domicilios?|postos|bairros|creches|pracas)\b")
 
 
@@ -142,8 +143,8 @@ def origens(ficha: Mapping[str, Any], compra: Mapping[str, Any], no_quadro: bool
     """(o valor, o que ele é, de onde veio) de tudo o que está pronto no texto e a secretaria não informou. `no_quadro`: o quadro dos requisitos já diz a origem de cada um."""
     d = ficha.get("decide") or {}
     g = {"exigencia": "garantia", **d["garantia"]} if d.get("garantia") else {}
-    return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor")),
-            *((r["medida"], r["exigencia"], r["origem"]) for r in [*([] if no_quadro else d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO))]
+    return [*((v, n, o) for n, v, o in do_pedido(compra)["sugeridos"]), *((r["valor"], r["o_que"], r["origem"]) for r in ficha["regras"].values() if r.get("valor") and not r["origem"].startswith(CORRIGIDO)),
+            *((r["medida"], r["exigencia"], r["origem"]) for r in [*([] if no_quadro else d.get("requisitos") or []), *([g] if g else [])] if r["origem"] not in (PEDIDO_DELA, DO_ESTUDO) and not r["origem"].startswith(CORRIGIDO))]
 
 
 def _sabidos(texto: str) -> set[str]:

@@ -24,10 +24,9 @@ from typing import Any
 from contato import ficha_do_termo, leitura_do_termo, regras_do_edital
 from contato.etapas_da_compra import NOMES_DOS_DADOS as NOMES
 from contato.redator_conferencia import _COM_UNIDADE, FALTA, simples
-from contato.redator_ficha import PEDIDO_DELA, PRAZOS
+from contato.redator_ficha import CORRIGIDO, PEDIDO_DELA, PRAZOS
 from contato.redator_trechos import raizes
 
-CORRIGIDO = "corrigido por uma pessoa"
 REQUISITO = "requisito:"          # a medida de um requisito tem o nome que o estudo deu a ela
 _TEMPO = re.compile(r"(?<![àa]s )(\d{1,3})\s*(?:\([^)]{2,60}\)\s*)?(dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?)\b", re.IGNORECASE)
 _POR_CENTO = re.compile(r"(\d{1,3}(?:,\d+)?)\s*(?:\([^)]{2,60}\)\s*)?(%)")
@@ -130,7 +129,7 @@ def valores(ficha: Mapping[str, Any]) -> dict[str, str]:
             continue
         if k == "provisorio":
             saem[k] = _quem(t) or t
-        elif k == "prazo" and not r.get("valor"):
+        elif k == "prazo":
             saem[k] = re.sub(r"^Prazo d[ao] \w+:\s*", "", t).rstrip(".")
         elif k in ("local", "dotacao", "plano"):
             saem[k] = t.partition(": ")[2].rstrip(".")
@@ -278,7 +277,7 @@ def correcao(ficha: Mapping[str, Any], parte: Mapping[str, Any], depois: str, on
         if marco[1] and (m := _CONTA_DE.match(resto)) and simples(marco[1]) != simples(m.group(2)):
             resto = f"{',' if marco[0].startswith(',') else ''} {marco[0].lstrip(', ')} {marco[1]}" + resto[m.end():]
         texto = texto[:atual.inicio] + d.bruto + resto
-        principal = chave.startswith("multa_") and next(iter(ditos(texto)), None)          # o valor da multa é o primeiro percentual dela, e o teto vem depois
+        principal = chave.startswith("multa_") and next((x for x in ditos(texto) if x.norma[1] == "%"), None)          # o valor da multa é o primeiro percentual dela, e o teto vem depois
         _por(nova, chave, texto, principal.bruto if principal else d.bruto, origem)
         irma = {"vigencia": "prazo", "prazo": "vigencia"}.get(chave)          # no serviço, o prazo da execução é a própria vigência
         if irma and velho and "durante a vigência" in (regras.get("prazo") or {}).get("texto", "") and irma in regras:
@@ -301,7 +300,7 @@ def correcao(ficha: Mapping[str, Any], parte: Mapping[str, Any], depois: str, on
                 break
         if not FALTA.search(velha):
             _medida(nova, velha, f, origem, usados)
-    for f in novas:             # frase que a pessoa escreveu inteira: só vale quando diz o assunto com todas as letras
+    for f in [*novas, *(f for velha, f in pares if not ditos(velha, titulo))]:             # frase que a pessoa escreveu inteira: só vale quando diz o assunto com todas as letras
         s = simples(f)
         for d in ditos(f, titulo):
             chave = next(iter(d.chaves), None)
