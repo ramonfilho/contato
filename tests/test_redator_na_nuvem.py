@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import anthropic
 import pytest
@@ -38,6 +39,7 @@ def resposta(pedido):
 
 class ModeloDeMentira:
     def __init__(self):
+        self.chave, self.sem_credito = CHAVE, set()             # as chaves de contas sem crédito
         self.pedidos, self.falhas, self.sempre, self.trava = [], {}, lambda: None, threading.Lock()      # falhas: o número da chamada e o que dá errado nela
         dono = self
 
@@ -52,6 +54,12 @@ class ModeloDeMentira:
                 with dono.trava:
                     dono.pedidos.append(pedido)
                     falha = dono.falhas.get(len(dono.pedidos)) or dono.sempre()
+                if (self.headers["x-api-key"] or self.headers["authorization"] or "").removeprefix("Bearer ") in dono.sem_credito:
+                    self.send_response(400)
+                    self.send_header("content-type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}')
+                    return
                 numero = falha in ("529", "429", "401")
                 self.send_response(int(falha) if numero else 200)
                 self.send_header("content-type", "application/json" if numero else "text/event-stream")
@@ -88,7 +96,7 @@ class ModeloDeMentira:
         return sum(p.startswith("Antes de escrever") for p in self.pedidos)
 
     def cliente(self):
-        return anthropic.Anthropic(api_key=CHAVE, base_url=f"http://127.0.0.1:{self.servidor.server_port}", max_retries=0, timeout=anthropic.Timeout(1.0, connect=1.0))
+        return anthropic.Anthropic(api_key=self.chave, base_url=f"http://127.0.0.1:{self.servidor.server_port}", max_retries=0, timeout=anthropic.Timeout(1.0, connect=1.0))
 
 
 class CopiasDaFuncaoDoBanco:
@@ -253,13 +261,44 @@ def test_a_vez_de_quem_morreu_vence_e_a_de_quem_esta_vivo_nao(caso):
 
 def test_a_chave_recusada_para_sem_repetir_e_sem_mostrar_a_chave(caso, capsys):
     caso.mentira.sempre = lambda: "401"
-    with pytest.raises(na_nuvem.DocumentoParou, match="401") as erro:
-        caso.rodar()
-    assert len(caso.mentira.pedidos) == 1 and not caso.seguintes and CHAVE not in str(erro.value) + "".join(capsys.readouterr())
+    assert caso.rodar() == {"situacao": "sem_credito", "motivo": "a chave foi recusada"}
+    assert len(caso.mentira.pedidos) == 1 and not caso.seguintes and CHAVE not in "".join(capsys.readouterr())
     assert certo("documento.pegar_a_vez", usuario_id=caso.evento["usuario_id"], documento_id=caso.evento["documento_id"], quem="outra")["minha"] is True       # a vez foi solta
 
 
+def test_o_credito_acaba_no_meio_e_o_documento_continua_da_parte_em_que_parou_com_a_chave_nova(caso):
+    mentira, normal = caso.mentira, caso.mentira.sempre
+
+    def acaba_depois_da_primeira_parte():                # duas partes já foram escritas e lidas, e as outras ainda não
+        if sum(p.startswith("AS FRASES") for p in mentira.pedidos) > 2:
+            mentira.sem_credito.add(CHAVE)
+        return normal()
+    mentira.sempre = acaba_depois_da_primeira_parte
+    assert caso.rodar() == {"situacao": "sem_credito", "motivo": "o crédito acabou"}
+    antes = caso.prontas()
+    assert antes and not caso.seguintes and certo("documento.ler", **caso.compra)["documento"]["estado"] == "escrevendo"
+    assert caso.rodar()["situacao"] == "sem_credito" and caso.prontas() == antes            # a página chamou de novo, e nada se perdeu nem foi gravado
+    parados = certo("documento.parados")
+    assert [d["documento_id"] for d in parados] == [caso.evento["documento_id"]] and set(parados[0]) == {"usuario_id", "processo_id", "documento_id", "tipo"}
+    mentira.chave = "a-chave-da-outra-conta"
+    assert caso.rodar(evento={"op": "redator.escrever", **parados[0]})["situacao"] == "pronto"
+    assert antes.items() <= caso.prontas().items() and certo("documento.parados") == []
+
+
+def test_a_chave_nova_que_entra_no_meio_da_rodada_vale_na_hora(caso):
+    caso.mentira.sem_credito.add(CHAVE)
+    abrir, vezes = caso.mentira.cliente, []
+
+    def cliente():
+        vezes.append(1)
+        caso.mentira.chave = "a-chave-da-outra-conta" if len(vezes) > 1 else CHAVE          # o comando da troca rodou depois que a rodada abriu
+        return abrir()
+    caso.mentira.cliente = cliente
+    assert caso.rodar()["situacao"] == "pronto" and len(vezes) == 2
+
+
 def test_nasce_desligada_com_alarme_e_sem_a_chave(monkeypatch):
+    monkeypatch.setenv(na_nuvem.FUNCAO_BANCO, "banco")
     monkeypatch.delenv(na_nuvem.LIGADO, raising=False)
     assert na_nuvem.handler({"op": "redator.escrever"})["situacao"] == "desligado"
     tf = (Path(__file__).parent.parent / "carga_mapa" / "terraform" / "compras_redator.tf").read_text(encoding="utf-8")
@@ -286,10 +325,11 @@ def test_a_funcao_inteira_como_a_nuvem_chama_e_a_etapa_seguinte_sai_por_ela_mesm
             return self.segundos * 1000
     monkeypatch.setattr(nuvem, "_invocar_leve", aws)
     monkeypatch.setattr(nuvem, "ler_parametro", lambda nome, decifrar=False: CHAVE if (nome, decifrar) == ("/o/nome/dela", True) else None)
+    monkeypatch.setattr(nuvem, "cliente", lambda servico: SimpleNamespace(get_parameter=lambda Name, WithDecryption: {"Parameter": {"Value": CHAVE, "Version": 4}}))
     monkeypatch.setattr(modelo, "URL_API", f"http://127.0.0.1:{caso.mentira.servidor.server_port}")
     for nome, valor in {na_nuvem.LIGADO: "1", na_nuvem.FUNCAO_BANCO: "a-do-banco", na_nuvem.PARAMETRO_DA_CHAVE: "/o/nome/dela", "AWS_LAMBDA_FUNCTION_NAME": "a-propria-funcao"}.items():
         monkeypatch.setenv(nome, valor)
-    assert na_nuvem.handler({"op": "redator.pronto"}, Contexto(900))["situacao"] == "pronto"
+    assert na_nuvem.handler({"op": "redator.pronto"}, Contexto(900)) == {"ok": True, "op": "redator.pronto", "versao_da_chave": 4, "situacao": "pronto"}
     assert na_nuvem.handler(caso.evento, Contexto(100)) == {"ok": True, "op": "redator.escrever", "situacao": "continua", "etapa": 2}
     assert pedidas == [("Event", {**caso.evento, "etapa": 2})] and not caso.mentira.pedidos
     assert na_nuvem.handler(pedidas[0][1], Contexto(900))["situacao"] == "pronto"

@@ -178,7 +178,8 @@ def _agora(evento: object) -> tuple[dt.datetime, bool]:
 
 def _conferir_o_gasto() -> dict:
     """O crédito da chave da Anthropic (contato/gasto_da_chave.py). O erro sobe, e o alarme desta função avisa."""
-    r = gasto_da_chave.conferir(_cliente, os.environ[VARIAVEL_DO_TOPICO], os.environ[gasto_da_chave.VARIAVEL_DO_PARAMETRO], dt.datetime.now(db.FUSO))
+    r = gasto_da_chave.conferir(_cliente, os.environ[VARIAVEL_DO_TOPICO], os.environ[gasto_da_chave.VARIAVEL_DO_PARAMETRO],
+                                os.environ[gasto_da_chave.VARIAVEL_DO_GRUPO], dt.datetime.now(db.FUSO))
     print(json.dumps({"gasto_da_chave": r}), flush=True)
     return r
 

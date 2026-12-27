@@ -11,6 +11,8 @@ locals {
   nome_compras_redator = "${var.prefixo}-compras-redator"
   arn_compras_redator  = "arn:aws:lambda:${var.regiao}:${local.conta}:function:${local.nome_compras_redator}"
   chave_do_redator     = coalesce(var.redator_parametro_da_chave, var.leitura_do_modelo_parametro_da_chave)
+  # a chave e, ao lado, a configuração do crédito, sem segredo, que o comando da troca escreve (contato/gasto_da_chave.py)
+  chave_e_credito = [for fim in ["", "_credito"] : "arn:aws:ssm:${var.regiao}:${local.conta}:parameter${local.chave_do_redator}${fim}"]
 }
 
 variable "redator_ligado" {
@@ -43,7 +45,7 @@ data "aws_iam_policy_document" "compras_redator" {
   statement {
     sid       = "LeAChaveDoModelo"
     actions   = ["ssm:GetParameter"]
-    resources = ["arn:aws:ssm:${var.regiao}:${local.conta}:parameter${local.chave_do_redator}"]
+    resources = local.chave_e_credito
   }
   # No fim de cada documento a função soma o gasto da chave e avisa quando o crédito está acabando (contato/gasto_da_chave.py). A leitura de métrica não aceita
   # recurso mais estreito que "*".
@@ -94,6 +96,7 @@ resource "aws_lambda_function" "compras_redator" {
       CONTATO_REDATOR_FUNCAO_EDITAL_DE_FORA = local.nome_compras_edital_de_fora
       CONTATO_REDATOR_PARAMETRO_DA_CHAVE    = local.chave_do_redator # o nome, nunca o valor
       CONTATO_TOPICO_DO_ALERTA              = aws_sns_topic.alerta.arn
+      CONTATO_GRUPO_DOS_AVISOS              = aws_cloudwatch_log_group.compras_redator.name # o nome de cada aviso já mandado
       CONTATO_REDATOR_LIGADO                = var.redator_ligado ? "1" : "0"
     }
   }

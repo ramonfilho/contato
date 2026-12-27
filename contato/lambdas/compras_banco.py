@@ -276,7 +276,7 @@ PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
 OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "documento.comecar", "documento.retomar", "documento.partes", "documento.gravar_parte",
               "documento.terminar", "documento.ler", "documento.corrigir_parte", "precos.ler", "precos.anotar", "precos.anexo", "documento.escrever_parte_de_novo")   # a página da compra (migração 0057)
-OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez")   # um redator por documento de cada vez (migração 0059)
+OPERACOES += ("documento.pegar_a_vez", "documento.soltar_a_vez", "documento.parados")   # um redator por documento de cada vez (migração 0059), e os que ficaram sem ninguém escrevendo
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
 TAMANHO_MAXIMO_DA_PROVA = 200
@@ -790,7 +790,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "documento.partes": ({"usuario_id", "documento_id", "redator", "partes"}, set()),
     "documento.gravar_parte": ({"usuario_id", "documento_id", "ordem", "estado"}, {"texto", "quadros", "avisos", "exigencias", "vez"}),
     "documento.pegar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"segundos"}), "documento.soltar_a_vez": ({"usuario_id", "documento_id", "quem"}, {"so_se_acabou"}),   # migração 0059
-    "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
+    "documento.parados": (set(), set()), "documento.terminar": ({"usuario_id", "documento_id"}, set()), "documento.ler": ({"usuario_id", "processo_id", "tipo"}, {"depois_de"}),
     "documento.corrigir_parte": ({"usuario_id", "processo_id", "tipo", "ordem", "texto", "sobre"}, set()),
     "documento.escrever_parte_de_novo": ({"usuario_id", "processo_id", "tipo", "ordem"}, set()),
     "precos.ler": ({"usuario_id", "processo_id"}, set()),   # a pesquisa de preços (contato/pesquisa_de_precos.py): ler pesquisa sozinho o item que falta

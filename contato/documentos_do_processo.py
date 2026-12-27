@@ -101,6 +101,12 @@ def retomar(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str) ->
     return {"documento_id": documento["id"], "tipo": tipo, "chamar": True}
 
 
+def parados(con: db.Conexao) -> list[dict[str, Any]]:
+    """Todo documento por acabar que ninguém está escrevendo, com quem o pediu: o redator continua todos quando a chave nova entra (contato/lambdas/redator.py, redator.continuar)."""
+    with db.escrever(con):
+        return [dict(l) for l in con.execute("SELECT * FROM documentos_parados(%s) ORDER BY documento_id", (db.agora_iso(),)).fetchall()]
+
+
 def _para_o_redator(a: db.Conexao, documento_id: int, trancar: bool = False) -> dict[str, Any]:
     """O documento em que o redator grava, e se ele ainda é a última versão. `trancar` segura a linha até o fim da transação."""
     linha = a.execute("SELECT id, processo_id, tipo, versao, terminou_em, vez_de, vez_ate, NOT EXISTS (SELECT 1 FROM documento_do_processo n WHERE n.processo_id = d.processo_id AND n.tipo = d.tipo "

@@ -219,13 +219,13 @@ def soma(resultado: Mapping, *campos: str) -> int:
     return sum(int(resultado.get(campo) or 0) for campo in campos)
 
 
-ESPACO_DO_GASTO, GASTO, AVISO, CHAVE_DO_GASTO = "carga-mapa", "GastoNaChaveUSD", "AvisoDoGastoNaChaveUSD", "anthropic"
+ESPACO_DO_GASTO, GASTO, CHAVE_DO_GASTO = "carga-mapa", "GastoNaChaveUSD", "anthropic"
 
 
-def anotar_gasto_da_chave(usd: float, quem: str, metrica: str = GASTO) -> None:
-    """Uma linha no registro da função a cada chamada paga na chave da Anthropic, que a própria AWS transforma em métrica (Embedded Metric Format). Quem soma e avisa é
-    contato/gasto_da_chave.py. Fora da nuvem não escreve nada. Está aqui porque este arquivo entra em todos os pacotes e na imagem dos leitores."""
+def anotar_gasto_da_chave(usd: float, quem: str) -> None:
+    """O ponto único por onde passa toda chamada paga na chave da Anthropic (tests/test_toda_chamada_paga_e_anotada.py): uma linha no registro da função, que a própria AWS
+    transforma em métrica (Embedded Metric Format). Quem soma e avisa é contato/gasto_da_chave.py. Fora da nuvem não escreve nada. Está aqui porque este arquivo entra em todos os pacotes e na imagem dos leitores."""
     if usd > 0 and os.environ.get("AWS_EXECUTION_ENV"):
         print(json.dumps({"_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{"Namespace": ESPACO_DO_GASTO, "Dimensions": [["chave"]],
-                                                                                                "Metrics": [{"Name": metrica, "Unit": "None"}]}]},
-                          "chave": CHAVE_DO_GASTO, metrica: usd, "quem": quem}), flush=True)
+                                                                                                "Metrics": [{"Name": GASTO, "Unit": "None"}]}]},
+                          "chave": CHAVE_DO_GASTO, GASTO: usd, "quem": quem}), flush=True)

@@ -51,6 +51,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from carga_mapa import rodada
 from contato import decisoes_tribunais as dtr
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
@@ -171,7 +172,15 @@ def chama(chave: str, corpo: Mapping, abre: Callable = urllib.request.urlopen, t
         raise ErroDoModelo(f"Anthropic: {type(erro).__name__}") from None
     if not isinstance(dado, dict):
         raise ErroDoModelo("Anthropic: a resposta não é um objeto JSON")
+    rodada.anotar_gasto_da_chave(custo_em_dolar(dado, corpo["model"])[2], "classificação das decisões")
     return dado
+
+
+def custo_em_dolar(dado: Mapping, modelo: str) -> tuple[int, int, float]:
+    """Tokens de entrada, tokens de saída e o custo de uma resposta."""
+    uso = dado.get("usage") or {}
+    partes = [int(uso.get(c) or 0) for c in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
+    return sum(partes[:3]), partes[3], sum(n * preco for n, preco in zip(partes, PRECOS[modelo], strict=True)) / 1e6
 
 
 def le_resposta(dado: Mapping, modelo: str) -> Resposta:
@@ -183,10 +192,7 @@ def le_resposta(dado: Mapping, modelo: str) -> Resposta:
         raise ErroDoModelo("a resposta do modelo não é JSON") from None
     if not (isinstance(r, dict) and all(isinstance(r.get(c), str) for c in ("grupo", "causa_id", "trecho"))):
         raise ErroDoModelo("a resposta do modelo não tem grupo, causa_id e trecho")
-    uso = dado.get("usage") or {}
-    partes = [int(uso.get(c) or 0) for c in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")]
-    custo = sum(n * preco for n, preco in zip(partes, PRECOS[modelo], strict=True)) / 1e6
-    return Resposta(r["grupo"], r["causa_id"], r["trecho"], sum(partes[:3]), partes[3], custo)
+    return Resposta(r["grupo"], r["causa_id"], r["trecho"], *custo_em_dolar(dado, modelo))
 
 
 def classifica_texto(chave: str, texto: str, modelo: str, abre: Callable = urllib.request.urlopen, dorme: Callable = time.sleep) -> Resposta:

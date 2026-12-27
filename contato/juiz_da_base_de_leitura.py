@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import ssl
 import time
@@ -256,6 +257,7 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
             dito = (json.loads(erro.read()) or {}).get("error") or {}
         except Exception:  # noqa: BLE001 - o corpo do erro pode não ser JSON
             dito = {}
+        _a_chave_nao_paga(erro.code, dito)
         raise ErroDoJuiz(para_o_log(f"HTTP {erro.code} {dito.get('type', '')}: {dito.get('message', '')}")[:300].replace(chave, "[oculto]")) from None
     except Exception as erro:  # noqa: BLE001 - rede, tempo esgotado ou resposta que não é JSON
         raise ErroDoJuiz(f"{type(erro).__name__}"[:300]) from None
@@ -264,6 +266,19 @@ def chamar(chave: str, pedido: dict[str, Any], abre: Callable = _abrir, tempo: f
     from carga_mapa import rodada  # só aqui: a partida da tela não paga a importação
     rodada.anotar_gasto_da_chave(custo_em_dolar(dado.get("usage") or {}), "escolha das compras")
     return dado
+
+
+def _a_chave_nao_paga(status: int, dito: dict[str, Any]) -> None:
+    """Sem crédito, ou com a chave recusada: a próxima pergunta relê o cofre, porque a chave nova pode já estar lá, e o redator manda o e-mail (contato/gasto_da_chave.py)."""
+    from contato import gasto_da_chave, nuvem
+    motivo, redator = gasto_da_chave.motivo_da_chave(status, dito), os.environ.get("CONTATO_TELA_FUNCAO_REDATOR", "")
+    if motivo:
+        _lida_em.update(dict.fromkeys(_lida_em, float("-inf")))
+    if motivo and redator:
+        try:
+            nuvem.disparar(redator, {"op": "redator.sem_credito", "motivo": motivo})
+        except nuvem.NuvemErro:       # o redator percebe sozinho no próximo documento
+            pass
 
 
 def chave_do_parametro(nome: str, ler: Callable[..., str] | None = None, vale_por_s: float = VALE_POR_S) -> str:

@@ -6,6 +6,10 @@
 - Só uma rodada escreve cada documento por vez (migração 0059, `documento.pegar_a_vez` e `documento.soltar_a_vez`). Quem grava sem o campo `vez` continua como antes.
 - Cada documento grava uma parte de cada vez, porque o banco aceita 10 conexões ao todo e as telas usam as mesmas.
 - A tela Custo de IA mostra uma linha por documento, com o nome certo e o custo da chamada que caiu no meio.
-- Aviso de crédito (`contato/gasto_da_chave.py`): cada chamada paga na chave da Anthropic deixa o custo numa métrica. Com US$ 150 somados desde 27/12/2026, ou desde a
-  troca da chave, sai o e-mail com quanto falta dos US$ 198,10, e de novo a cada US$ 10.
-- Trocar a chave é só gravar o valor novo no cofre: a cópia da função que já estava de pé relê a chave em até 10 minutos.
+- Aviso de crédito (`contato/gasto_da_chave.py`): um e-mail com US$ 100 gastos, um com US$ 150 e um quando sobram US$ 40, cada um com quanto foi gasto e quanto sobra. A soma começa
+  do que está no parâmetro da chave mais `_credito` (`ja_gasto_usd`), para contar o gasto antes da publicação e os testes fora da nuvem.
+- Toda chamada paga passa por `rodada.anotar_gasto_da_chave`. A classificação das decisões não passava, e `tests/test_toda_chamada_paga_e_anotada.py` reprova a chamada nova que não passar.
+- Sem crédito, ou com a chave recusada, a função relê o cofre, manda o e-mail na hora e guarda o documento onde ele parou. `redator.continuar` chama de novo todo documento parado
+  (`documento.parados`, migração 0059), e o comando da troca, no Mac do Ramon, é quem pede.
+- `redator.pronto` diz a versão da chave que a função lê. Com `chamar`, faz uma chamada mínima em cada modelo do redator.
+- A nuvem não repete a rodada que morreu. A página do documento vê que a escrita parou e chama o redator de novo.

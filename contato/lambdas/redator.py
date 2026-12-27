@@ -1,6 +1,8 @@
 """A função só do redator (decisão "onde a escrita roda", 27/12/2026): recebe o pedido da página da compra, escreve e grava cada parte assim que ela fica pronta.
 
-Entrada: {"op": "redator.escrever", usuario_id, processo_id, documento_id, tipo}, da tela, sem esperar a resposta (contrato C7). {"op": "redator.pronto"} só confere o banco e a chave.
+Entrada: {"op": "redator.escrever", usuario_id, processo_id, documento_id, tipo}, da tela, sem esperar a resposta (contrato C7). {"op": "redator.pronto"} confere o banco e diz a
+versão da chave que esta função lê, e com "chamar": true faz uma chamada mínima em cada modelo. {"op": "redator.continuar"} chama de novo todo documento parado, e é o comando da troca da
+chave que pede. {"op": "redator.sem_credito", motivo} manda o e-mail do crédito acabado, quando quem percebeu foi a tela.
 O que acontece:
 1- pega a vez de escrever o documento (documentos_do_processo.pegar_a_vez). Outra rodada viva com a vez, e esta sai sem gastar nada. A rodada que morreu perde a vez em 90 segundos;
 2- lê a compra, as partes já prontas e a compra que serve de modelo, e chama contato/redator.py, que escreve só o que falta;
@@ -9,8 +11,10 @@ O que acontece:
 4- o serviço do modelo caiu: a chamada espera e tenta de novo sozinha (2 a 30 segundos, redator.Redacao.perguntar). O tempo acabou com ele ainda caído: a rodada chama a
    etapa seguinte, que continua da parte em que parou, e termina com erro, para o aviso sair;
 5- o documento não coube nos 15 minutos com o serviço no ar: a rodada chama a etapa seguinte e termina sem erro. São no máximo ETAPAS, e não existe fila de pedidos;
-6- no fim, a parte que a pessoa mandou escrever de novo no meio da rodada é escrita antes de a vez ser solta.
-Saída: {"ok": true, "situacao": pronto, continua, outra_rodada_escreve, ninguem_espera ou desligado}. Quem chama não lê: a tela lê o banco.
+6- no fim, a parte que a pessoa mandou escrever de novo no meio da rodada é escrita antes de a vez ser solta;
+7- a conta da chave ficou sem crédito: a chamada relê o cofre e segue com a chave nova, se ela já estiver lá. Se não estiver, o e-mail sai na hora e a rodada acaba. As partes prontas
+   ficam no banco, e o documento continua da parte em que parou quando a chave nova entrar.
+Saída: {"ok": true, "situacao": pronto, continua, outra_rodada_escreve, ninguem_espera, sem_credito ou desligado}. Quem chama não lê: a tela lê o banco.
 Quem usa: a página do documento. Como se prova: tests/test_redator_na_nuvem.py, com um modelo de mentira que falha, demora e corta no meio.
 A chave do modelo vem de um parâmetro cifrado do cofre, cujo nome está no ambiente. Ela não entra em log, em erro nem em resposta.
 """
@@ -50,6 +54,10 @@ TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao
 
 class SemTempo(Exception):
     """O tempo da função acaba antes do documento: a etapa seguinte continua."""
+
+
+class SemChave(Exception):
+    """A chave não paga mais nada: a conta ficou sem crédito, ou a chave foi recusada. Só outra chave resolve, e o documento espera por ela."""
 
 
 class DocumentoParou(RuntimeError):
@@ -106,11 +114,24 @@ class _Registro(chamadas_de_ia.RegistroDoPilotoPelaLambda):
 class EscritorDaChavePaga:
     """Uma chamada ao modelo, recebida em pedaços, com o texto que se repete guardado pelo serviço por 5 minutos. O que passa sozinho vira ServicoForaDoAr."""
 
-    def __init__(self, cliente: anthropic.Anthropic, registro: _Registro, resta: Callable[[], float]):
-        self.cliente, self.registro, self.resta = cliente, registro, resta
+    def __init__(self, abrir: Callable[[], anthropic.Anthropic], registro: _Registro, resta: Callable[[], float]):
+        self.abrir, self.cliente, self.registro, self.resta, self.trava = abrir, abrir(), registro, resta, threading.Lock()
         self.caido = ""              # o que a última resposta do serviço disse, quando foi falha. A chamada que dá certo apaga
 
     def escrever(self, sistema: str, entrada: str, *, tarefa: str) -> redator.Resposta:
+        while True:
+            cliente = self.cliente
+            try:
+                return self._uma_chamada(cliente, sistema, entrada, tarefa)
+            except SemChave:
+                with self.trava:                     # as partes escritas ao mesmo tempo caem juntas, e só a primeira relê o cofre
+                    if self.cliente is cliente:
+                        nova = self.abrir()
+                        if nova.api_key == cliente.api_key:
+                            raise
+                        self.cliente = nova
+
+    def _uma_chamada(self, cliente: anthropic.Anthropic, sistema: str, entrada: str, tarefa: str) -> redator.Resposta:
         sobra = self.resta()
         if sobra < MINIMO_PARA_CHAMAR_S:
             raise SemTempo(f"restam {int(sobra)} segundos")
@@ -119,7 +140,7 @@ class EscritorDaChavePaga:
         fluxo, (nome, esforco) = None, redator.modelo_da(tarefa)
         pensa = {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
         try:
-            with self.cliente.messages.stream(
+            with cliente.messages.stream(
                     model=nome, max_tokens=MAXIMO_DE_SAIDA, output_config={"effort": esforco}, **pensa,
                     system=[{"type": "text", "text": sistema, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": entrada}]) as fluxo:
                 for _ in fluxo:
@@ -132,7 +153,10 @@ class EscritorDaChavePaga:
             traduzido = _traduzir(erro)
             if isinstance(traduzido, redator.ServicoForaDoAr):
                 self.caido = str(traduzido)
-            self._registrar(tarefa, inicio, _uso_ate_aqui(fluxo), f"{type(erro).__name__}: {traduzido}")
+            if isinstance(traduzido, SemChave):
+                anotar(sem_chave=str(traduzido), tarefa=tarefa, documento=self.registro.documento)       # a chamada recusada não custou nada
+            else:
+                self._registrar(tarefa, inicio, _uso_ate_aqui(fluxo), f"{type(erro).__name__}: {traduzido}")
             raise traduzido from None                # sem a cadeia: o erro da biblioteca carrega o pedido inteiro
         self.caido, uso = "", modelo.uso_da_resposta(mensagem.usage)
         texto = "".join(b.text for b in mensagem.content if b.type == "text")
@@ -164,6 +188,8 @@ def _uso_ate_aqui(fluxo: Any) -> modelo.Uso:
 def _traduzir(erro: Exception) -> Exception:
     if isinstance(erro, (redator.ServicoForaDoAr, SemTempo)):
         return erro
+    if isinstance(erro, anthropic.APIStatusError) and (motivo := gasto_da_chave.motivo_da_chave(erro.status_code, erro.body)):
+        return SemChave(motivo)
     if isinstance(erro, (anthropic.APIConnectionError, httpx2.HTTPError)):
         return redator.ServicoForaDoAr("sem conexão com o serviço do modelo, ou resposta cortada")
     if isinstance(erro, anthropic.APIStatusError):
@@ -281,7 +307,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             nome = redator.NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
-            escritor = EscritorDaChavePaga(cliente(), registro, resta)
+            escritor = EscritorDaChavePaga(cliente, registro, resta)
             redacao = redator.Redacao(tipo, lido["compra"], escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo,
                                       ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir)
             if not lido["partes"]:
@@ -293,6 +319,8 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
         raise DocumentoParou("a escrita nao fechou")
     except redator.Parar:
         return {"situacao": "ninguem_espera"}
+    except SemChave as motivo:
+        return {"situacao": "sem_credito", "motivo": str(motivo)}
     except (SemTempo, redator.ServicoForaDoAr) as motivo:
         # quem percebe primeiro que o tempo acabou é a chamada nova, e não a que falhou: o que diz se o serviço está caído é a última resposta dele
         caido = (escritor.caido if escritor else "") or (str(motivo) if isinstance(motivo, redator.ServicoForaDoAr) else "")
@@ -312,30 +340,60 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                 pass
 
 
-def _cliente() -> anthropic.Anthropic:
+def _cliente(chave: str | None = None) -> anthropic.Anthropic:
     """O endereço é fixo, para a chave só viajar para o oficial. Quem tenta de novo é o redator, que conta a queda e sabe quanto tempo resta."""
-    return anthropic.Anthropic(api_key=nuvem.ler_parametro(os.environ[PARAMETRO_DA_CHAVE], decifrar=True), base_url=modelo.URL_API, max_retries=0,
+    return anthropic.Anthropic(api_key=chave or nuvem.ler_parametro(os.environ[PARAMETRO_DA_CHAVE], decifrar=True), base_url=modelo.URL_API, max_retries=0,
                                timeout=anthropic.Timeout(SILENCIO_S, connect=10.0))
+
+
+def _pronto(banco: Banco, chamar: bool) -> dict[str, Any]:
+    """A versão da chave que esta função lê do cofre. Com `chamar`, uma chamada mínima em cada modelo do redator: é a prova de que a chave nova vale daqui de dentro."""
+    lida = nuvem.cliente("ssm").get_parameter(Name=os.environ[PARAMETRO_DA_CHAVE], WithDecryption=True)["Parameter"]
+    ligado, r = os.environ.get(LIGADO) == "1", {"versao_da_chave": lida["Version"]}
+    if ligado:
+        banco.op("ping")
+    if ligado and chamar:
+        for nome in dict.fromkeys((redator.MODELO, *(redator.modelo_da(t)[0] for t in TIPOS))):
+            try:
+                uso = _cliente(lida["Value"]).messages.create(model=nome, max_tokens=16, messages=[{"role": "user", "content": "Responda: ok"}]).usage
+            except anthropic.APIError as erro:
+                return {**r, "situacao": "recusada", "motivo": gasto_da_chave.motivo_da_chave(getattr(erro, "status_code", None), erro.body) or f"{nome}: {type(erro).__name__}"}
+            rodada.anotar_gasto_da_chave(modelo.custo_usd(nome, modelo.uso_da_resposta(uso)), "conferência da chave")
+    return {**r, "situacao": "pronto" if ligado else "desligado"}
+
+
+def _aviso(qual: Callable[..., Any], *mais: Any) -> Any:
+    return qual(lambda servico, tentativas=1: nuvem.cliente(servico), os.environ[TOPICO_DO_ALERTA], os.environ[PARAMETRO_DA_CHAVE], os.environ[gasto_da_chave.VARIAVEL_DO_GRUPO],
+                datetime.now(timezone.utc), *mais)
 
 
 def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
     op = evento.get("op") if isinstance(evento, dict) else None
-    if op not in ("redator.escrever", "redator.pronto"):
-        return {"ok": False, "op": op, "erro": "EventoInvalido: a operacao e redator.escrever ou redator.pronto"}
-    if os.environ.get(LIGADO) != "1":
-        return {"ok": True, "op": op, "situacao": "desligado"}
+    if op not in ("redator.escrever", "redator.pronto", "redator.continuar", "redator.sem_credito"):
+        return {"ok": False, "op": op, "erro": "EventoInvalido: a operacao e redator.escrever, redator.pronto, redator.continuar ou redator.sem_credito"}
     banco = Banco(os.environ[FUNCAO_BANCO])
     if op == "redator.pronto":
-        banco.op("ping")
-        _cliente()
-        return {"ok": True, "op": op, "situacao": "pronto"}
+        return {"ok": True, "op": op, **_pronto(banco, evento.get("chamar") is True)}
+    if os.environ.get(LIGADO) != "1":
+        return {"ok": True, "op": op, "situacao": "desligado"}
+    if op == "redator.continuar":
+        parados = banco.op("documento.parados")
+        for d in parados:
+            nuvem.disparar(os.environ["AWS_LAMBDA_FUNCTION_NAME"], {"op": "redator.escrever", **d})
+        return {"ok": True, "op": op, "situacao": "continua", "documentos": len(parados)}
+    if op == "redator.sem_credito":
+        return {"ok": True, "op": op, "situacao": "sem_credito", "avisou": _aviso(gasto_da_chave.avisar_sem_credito, str(evento.get("motivo") or "a chave foi recusada")[:80])}
     try:
-        return {"ok": True, "op": op, **_rodada(evento, contexto, banco)}
+        r = _rodada(evento, contexto, banco)
+        if r["situacao"] == "sem_credito":
+            r["avisou"] = _aviso(gasto_da_chave.avisar_sem_credito, r["motivo"])
+        return {"ok": True, "op": op, **r}
     finally:
         if os.environ.get(TOPICO_DO_ALERTA):
             try:
-                anotar(gasto_da_chave=gasto_da_chave.conferir(lambda servico, tentativas=1: nuvem.cliente(servico), os.environ[TOPICO_DO_ALERTA], os.environ[PARAMETRO_DA_CHAVE],
-                                                              datetime.now(timezone.utc)))
+                anotar(gasto_da_chave=_aviso(gasto_da_chave.conferir))
+            except gasto_da_chave.AvisoNaoSaiu:
+                raise
             except Exception as erro:               # a conferência de todo dia soma de novo, e o documento já está no banco
                 anotar(gasto_sem_conferir=type(erro).__name__)
 
