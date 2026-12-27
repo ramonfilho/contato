@@ -376,5 +376,6 @@ a.titulo:has(.duas-linhas){display:flex;gap:6px;align-items:flex-start}
 /* a busca do alto: as compras parecidas de Contagem e as de outros órgãos, cada uma no seu lugar */
 .parecidas-da-busca{margin:0 0 24px}
 .parecidas-da-busca h3{margin:0 0 8px;font-size:1rem}
+.parecidas-da-busca [hidden]{display:none}
 /* o nome inteiro nunca alarga a coluna em que o campo está: na tabela de usuários, ela crescia na saída do campo e o botão fugia para o lado (27/12/2026) */
 .nome-inteiro{width:0;min-width:100%}

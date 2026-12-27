@@ -51,6 +51,7 @@ OLHA = r"""(raiz) => {
     if (/hidden|auto|scroll|clip/.test(c.overflowX + c.overflowY)) { const s = p.getBoundingClientRect(); q.left = Math.max(q.left, s.left); q.right = Math.min(q.right, s.right); q.top = Math.max(q.top, s.top); q.bottom = Math.min(q.bottom, s.bottom); } } return q; };
   if (document.documentElement.scrollWidth > w) ruim.push('a página rola de lado: ' + document.documentElement.scrollWidth + ' de ' + w);
   const els = [...document.querySelectorAll(raiz)].flatMap(r => [...r.querySelectorAll('*')]).filter(visto);
+  els.filter(e => e.hidden).forEach(e => ruim.push('devia estar escondido: ' + nome(e)));      // a classe do botão passa por cima do hidden
   els.forEach(e => { const r = corta(e, e.getBoundingClientRect()), c = getComputedStyle(e);
     if ((r.right > w + 1 || r.left < -1) && r.right - r.left > 2 && !e.closest('.lateral')) ruim.push('sai da janela: ' + nome(e));
     if (e.matches('button, .br-button, .br-tag, label, h1, h2, th, summary') && /hidden|clip/.test(c.overflowX) && e.scrollWidth > e.clientWidth + 1) ruim.push('texto cortado de lado: ' + nome(e));
