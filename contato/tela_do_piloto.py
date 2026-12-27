@@ -60,6 +60,7 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -103,7 +104,8 @@ INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
 # o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
 CAMPOS_COM_LINHAS = frozenset({"texto_da_parte"})
-TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
+TEXTOS_POR_CONSULTA = 5                  # pedido.encaixar aceita até 10. Cinco por vez, em chamadas ao mesmo tempo, porque em fila vinte linhas compridas passavam de 4 s (27/12/2026)
+CONSULTAS_AO_MESMO_TEMPO = 4
 PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 CABECALHOS = {
     "content-type": "text/html; charset=utf-8",
@@ -347,9 +349,12 @@ def fonte_direta(con: Any) -> Fonte:
 
     from contato.acesso_do_piloto import AcessoNegado
 
+    uma_por_vez = threading.Lock()      # no ar cada chamada tem a conexão dela. Aqui a conexão é uma só, e duas operações juntas misturariam as transações
+
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:
-            return compras_banco.executar(con, op, argumentos)
+            with uma_por_vez:
+                return compras_banco.executar(con, op, argumentos)
         except AcessoNegado as erro:
             raise (SemAcesso if FORA_DO_CADASTRO in str(erro) else FonteIndisponivel)(str(erro)) from None
     return Fonte(chamar, disparar=lambda op, argumentos: chamar(op, argumentos) and None)
@@ -985,12 +990,14 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
 
 def _procurar(fonte: Fonte, textos: list[str]) -> dict[str, dict]:
     """{texto: o encaixe dele no catálogo}, sem repetir texto."""
-    achados: dict[str, dict] = {}
     unicos = list(dict.fromkeys(textos))
-    for i in range(0, len(unicos), TEXTOS_POR_CONSULTA):
-        parte = unicos[i:i + TEXTOS_POR_CONSULTA]
-        achados.update(zip(parte, fonte.encaixar(parte), strict=True))
-    return achados
+    partes = [unicos[i:i + TEXTOS_POR_CONSULTA] for i in range(0, len(unicos), TEXTOS_POR_CONSULTA)]
+    if len(partes) < 2:
+        voltas = [fonte.encaixar(parte) for parte in partes]
+    else:
+        with ThreadPoolExecutor(CONSULTAS_AO_MESMO_TEMPO) as fila:      # a primeira que falha sobe, como quando iam em fila
+            voltas = list(fila.map(fonte.encaixar, partes))
+    return {t: e for parte, volta in zip(partes, voltas, strict=True) for t, e in zip(parte, volta, strict=True)}
 
 
 TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ramon, 27/12/2026, às 18:00: "Sim, três opções"). O valor "nao" desliga sem publicar de novo

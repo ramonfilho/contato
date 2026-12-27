@@ -590,3 +590,28 @@ def test_a_palavra_inteira_vem_antes_da_que_so_tem_a_mesma_raiz():
     # quando todas já têm a palavra inteira, a busca não lê de novo, e quando nenhuma tem, a lista fica como veio
     assert encaixe._so_a_palavra_inteira("poste", linha("POSTES DE MADEIRA"), lambda quantas: 1 / 0) == linha("POSTES DE MADEIRA")
     assert encaixe._so_a_palavra_inteira("pintar", linha("PINTURA PREDIAL"), lambda quantas: linha("PINTURA PREDIAL")) == linha("PINTURA PREDIAL")
+
+
+def test_vinte_linhas_vao_ao_banco_em_chamadas_ao_mesmo_tempo_e_cada_uma_volta_na_sua_linha():
+    import threading
+    import time
+
+    from contato import tela_do_piloto as tela
+
+    class Banco:
+        agora = maximo = 0
+        trava = threading.Lock()
+
+        def encaixar(self, textos):
+            with self.trava:
+                Banco.agora += 1
+                Banco.maximo = max(Banco.maximo, Banco.agora)
+            time.sleep(0.05)
+            with self.trava:
+                Banco.agora -= 1
+            return [{"item": None, "alternativas": [], "texto": t} for t in textos]
+
+    textos = [f"item numero {n}" for n in range(20)]
+    achados = tela._procurar(Banco(), [*textos, textos[0]])
+    assert list(achados) == textos and all(e["texto"] == t for t, e in achados.items())
+    assert Banco.maximo == tela.CONSULTAS_AO_MESMO_TEMPO and tela.TEXTOS_POR_CONSULTA <= 10
