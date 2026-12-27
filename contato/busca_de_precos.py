@@ -43,6 +43,7 @@ POR_PROCURA = 250
 MESES_DE_UMA_VEZ = 3       # a procura lê os 3 meses mais novos, e só quando não bastam lê os 9 de antes, e depois os 27
 CONFERE_NOVOS, CONFERE_ANTIGOS = 40, 20   # quantos preços do último ano, e quantos de antes, vão ao modelo pequeno
 NOTA_PARA_CONFERIR = 0.3
+TIRA_AS_RARAS = 4          # quantas procuras um item sem nenhum achado faz, cada uma sem a palavra mais rara da anterior
 PESO_DO_OUTRO_NOME = 0.6   # quanto vale a semelhança com um outro nome do item, perto da semelhança com o texto dele
 LONGE = 30                 # da 31ª palavra em diante a descrição fala do detalhe, e não do produto
 NOME_NO_LUGAR = (1, 0.9, 0.75)   # a nota quando o nome do produto é a primeira palavra da descrição, a segunda ou vem depois
@@ -291,11 +292,28 @@ def _de_antes(hoje: dt.date) -> dt.date:
     return hoje - dt.timedelta(days=365 * (1 + ANOS_ANTIGOS))
 
 
+def _sem_a_mais_rara(pesos: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
+    """As palavras do item sem a mais rara delas, fora a primeira, que é o nome do produto."""
+    rara = max(range(1, len(pesos)), key=lambda k: pesos[k][1])
+    return [p for k, p in enumerate(pesos) if k != rara]
+
+
 def para_conferir(con: Any, texto: str, hoje: dt.date, nomes: Sequence[str] = ()) -> list[dict]:
     """Os preços que o modelo pequeno vai conferir, do mais parecido ao menos: os do último ano e, depois, os antigos. A unidade não separa ninguém aqui, porque quem converte
-    é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura."""
-    um_ano, pesos = hoje - dt.timedelta(days=365), palavras(con, texto)
-    saida = []
+    é a conferência. `nomes` são outros nomes da mesma coisa, e cada um faz a sua procura.
+    A palavra que nenhuma compra tem junto do nome ("kit vegano"), ou que veio com erro de digitação, zerava a procura. Sem nenhum achado, a mais rara sai e a procura recomeça."""
+    pesos = palavras(con, texto)
+    for _ in range(TIRA_AS_RARAS):
+        saida = _parecidos(con, texto, pesos, hoje, nomes)
+        if saida or len(pesos) < 3:
+            break
+        pesos = _sem_a_mais_rara(pesos)
+    return saida
+
+
+def _parecidos(con: Any, texto: str, pesos: Sequence[tuple[str, float]], hoje: dt.date, nomes: Sequence[str]) -> list[dict]:
+    um_ano = hoje - dt.timedelta(days=365)
+    saida: list[dict] = []
     for de, ate, quantos in ((um_ano, hoje, CONFERE_NOVOS), (_de_antes(hoje), um_ano, CONFERE_ANTIGOS)):
         achados = candidatos(con, pesos, de, ate, texto)
         for nome in nomes:

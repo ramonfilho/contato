@@ -145,6 +145,13 @@ def test_a_procura_le_os_meses_mais_novos_e_so_volta_quando_nao_bastam(banco, mo
     assert all(a[0] == b[1] + 1 for a, b in zip(janelas, janelas[1:], strict=False))
 
 
+def test_a_palavra_que_nenhuma_compra_tem_nao_zera_a_procura(banco):  # noqa: F811
+    """"Kit vegano" e a palavra com erro de digitação voltavam com zero compras, porque a palavra mais rara era a última a sair. O nome do produto nunca sai."""
+    carregar(banco, *(preco(n, 100.0 + n, dias=20) for n in range(1, 4)))
+    assert {l["id"] for l in busca.para_conferir(banco, "cadeira obesso de rodas", HOJE)} == {1, 2, 3}
+    assert busca.para_conferir(banco, "geladeira obesso de rodas", HOJE) == []
+
+
 def test_o_indice_da_base_e_o_que_a_procura_usa(banco):  # noqa: F811
     """A procura só é rápida quando a conta dela é igual à do índice da migração 0058. Uma letra diferente e o banco lê a tabela inteira."""
     banco.execute("SET enable_seqscan = off")
