@@ -113,6 +113,7 @@ def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, An
         situacao = etapas_da_compra.situar(c)
         grupo = "prontas" if situacao["etapa"] == "pronto" else "minhas" if etapas_da_compra.e_a_vez_de(_quem(usuario), c, situacao) else "outras"
         todas.append({**{k: c["processo"][k] for k in ("id", "referencia", "titulo", "criado_em", "secretaria", "secretaria_slug")}, "situacao": situacao, "desde": _mudou_em(c),
+                      "aprovadores": [a["nome"] for a in etapas_da_compra.quem_aprova(c, situacao["etapa"])] if situacao["vez"] == etapas_da_compra.APROVADOR else [],
                       "grupo": grupo})
     todas.sort(key=lambda c: c["desde"], reverse=True)
     todas.sort(key=lambda c: ("minhas", "outras", "prontas").index(c["grupo"]))
