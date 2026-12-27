@@ -8,10 +8,10 @@ from contato.lambdas import compras_banco
 from tests import migracoes_reservadas
 
 
-def test_a_sequencia_vai_de_1_a_60_sem_salto_nem_repeticao():
+def test_a_sequencia_vai_de_1_a_68_sem_salto_nem_repeticao():
     numeros = [int(arquivo.name[:4]) for arquivo in compras_banco.PASTA.glob("*.sql")] + migracoes_reservadas.faltam()  # a reservada entra com a PR dela
-    assert sorted(numeros) == list(range(1, 61))
-    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 61))
+    assert sorted(numeros) == list(range(1, 69))
+    assert [n for n, _nome, _arquivo in db.listar_migracoes(compras_banco.PASTA)] == list(range(1, 69))
 
 
 def test_a_0031_e_a_do_modelo_e_a_0032_e_a_dos_usuarios():

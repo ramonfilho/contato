@@ -76,7 +76,7 @@ def atender(tela: Any, evento: dict, metodo: str, rota: str, fonte: Any, segredo
     if metodo != "POST" or not tela._envio_do_proprio_site(evento):
         return tela._resposta(403, visual.pagina_de_erro("Envio recusado", "Use o formulário desta página.", base))
     campos = tela._formulario(evento)
-    email = campos.get("email", "").strip().lower()
+    email = campos.get("email", "").lower()
     assina = lambda codigo: tela._assinar(segredo, f"codigo-da-senha|{email}|{codigo}")  # noqa: E731
     return (_pedir if rota == ROTA else _trocar)(tela, fonte, base, email, campos, assina, endereco)
 
