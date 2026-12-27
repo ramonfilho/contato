@@ -22,6 +22,15 @@ PORQUES = {"senha-ou-email-errado": "senha ou e-mail errado", "senha-errada-cinc
            "acesso-bloqueado": "o acesso está bloqueado", "acesso-fechado": "o acesso foi bloqueado ou a senha foi trocada"}
 
 
+def _da_acao(pagina: str, detalhe: str) -> str:
+    """O que a pessoa fez numa página da compra, com o documento de que se trata, ou vazio quando o detalhe não diz."""
+    for acao, nome in registro.ACOES.get(pagina, {}).items():
+        sobre = registro.DETALHES.get(detalhe.removeprefix(acao + "-"), "") if detalhe.startswith(acao + "-") else ""
+        if detalhe == acao or sobre:
+            return nome + (f" ({sobre})" if sobre else "")
+    return ""
+
+
 def frase(linha: dict[str, Any], nomes: dict[int, str]) -> str:
     """O que a pessoa fez, numa frase que se lê sozinha."""
     o_que, detalhe = registro.O_QUE.get(linha["o_que"], linha["o_que"]), linha["detalhe"] or ""
@@ -32,8 +41,11 @@ def frase(linha: dict[str, Any], nomes: dict[int, str]) -> str:
         return "Trocou a própria senha"
     if linha["o_que"] in ("entrou", "saiu", "nao-entrou"):
         return o_que + (f": {PORQUES[detalhe]}" if detalhe in PORQUES else "")
-    dela = registro.DETALHES.get(detalhe) or PORQUES.get(detalhe, "")
-    return f'{o_que}: {registro.PAGINAS.get(linha["pagina"], linha["pagina"].replace("-", " "))}' + (f" ({dela})" if dela else "")
+    if linha["o_que"] == "mudou" and (feito := _da_acao(linha["pagina"], detalhe)):
+        return feito
+    dela = registro.DETALHES.get(detalhe) or registro.DE_FORA_DO_SETOR.get(detalhe) or PORQUES.get(detalhe, "")
+    return f'{o_que}: {registro.PAGINAS.get(linha["pagina"], linha["pagina"].replace("-", " "))}' + (f" ({dela})" if dela else "") + (
+        ", porque a compra já tinha andado" if linha["o_que"] == "recusado" and linha.get("resposta") == 303 else "")
 
 
 def _quem(linha: dict[str, Any]) -> str:

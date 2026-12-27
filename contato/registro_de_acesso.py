@@ -30,7 +30,17 @@ PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "docume
            OUTRA: "Endereço que não existe"}
 ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/entrar": ENTRADA, "/sair": SAIDA}
 # o que pode vir do pedido como detalhe: o documento e a etapa da compra, sempre com o nome fixo do sistema
-DETALHES = {**{e: n for e, n in etapas_da_compra.NOMES.items()}, **{d.replace("_", "-"): n for d, n in etapas_da_compra.NOMES_DOS_DOCUMENTOS.items()}}
+DETALHES = {**{e.replace("_", "-"): n for e, n in etapas_da_compra.NOMES.items()},
+            **{d.replace("_", "-"): n[0] for d, n in etapas_da_compra.NOMES_DOS_DOCUMENTOS.items()},
+            "pedido": etapas_da_compra.NOMES["pedido"]}
+# quem respondeu fora do setor de compras, na etapa das aprovações
+DE_FORA_DO_SETOR = {"orcamento": "resposta do Orçamento", "juridico": "parecer do Jurídico", "autoridade": "autorização da autoridade"}
+# o que a pessoa fez nas páginas da compra, pelo nome fixo do botão. O que não está aqui aparece só como mudança da página
+ACOES = {"compra": {"anotar": "Anotou o responsável, o prazo ou o número do SEI"}, "precos": {"anotar": "Anotou na pesquisa de preços"},
+         "documento": {"escrever": "Mandou escrever o documento", "de-novo": "Mandou escrever o documento de novo", "corrigir": "Corrigiu uma parte do documento",
+                       "parte-de-novo": "Mandou escrever de novo uma parte do documento"},
+         "compras-parecidas": {"escolher": "Escolheu a compra que serve de modelo", "sem-modelo": "Escolheu escrever sem modelo"}}
+NADA_GRAVADO = re.compile(r"[?&]feito=andou(&|#|$)")      # a página da compra volta assim quando outra pessoa já tinha feito a compra andar
 CABECALHO_DO_VISITANTE = "x-visitante-bring"      # quem põe é o site, com o endereço que a rede dele viu. O que vem de fora com este nome, o site apaga
 NOME_FIXO = re.compile(r"[a-z][a-z0-9-]{0,59}\Z")
 DETALHE = re.compile(r"[a-z0-9][a-z0-9-]{0,59}\Z")
@@ -70,8 +80,20 @@ def _o_que(metodo: str, rota: str, resposta: Mapping[str, Any], acao: str) -> st
     if "attachment" in str(resposta.get("headers", {}).get("content-disposition", "")):
         return "baixou"
     if metodo == "POST" and codigo == 303:
+        if NADA_GRAVADO.search(str(resposta.get("headers", {}).get("location", ""))):
+            return "recusado"
         return acao if acao in PASSOS_DA_COMPRA else "mudou"
     return "abriu"
+
+
+def _detalhe(pagina: str, metodo: str, codigo: int, campos: Mapping[str, str], do_endereco: str | None) -> str | None:
+    """O documento ou a etapa, e na frente o que a pessoa fez com ele, tudo em nome fixo. A resposta de fora do setor de compras vale mais que a etapa em que ela chega."""
+    if metodo != "POST" or codigo != 303:
+        return do_endereco
+    if campos.get("acao") in PASSOS_DA_COMPRA:
+        return campos.get("por") if campos.get("por") in DE_FORA_DO_SETOR else do_endereco
+    acao = campos.get("acao", "").replace("_", "-")
+    return "-".join(x for x in (acao, do_endereco) if x) if acao in ACOES.get(pagina, {}) else do_endereco
 
 
 def do_pedido(*, metodo: str, rota: str, consulta: Mapping[str, str], campos: Mapping[str, str], resposta: Mapping[str, Any], dito: Mapping[str, Any] | None,
@@ -91,7 +113,7 @@ def do_pedido(*, metodo: str, rota: str, consulta: Mapping[str, str], campos: Ma
     destino = re.search(r"[?&]processo=([0-9]{1,9})", str(cabecalhos.get("location", "")))      # a compra que acabou de nascer só aparece no caminho da volta
     linha = {"pedido": str(uuid.uuid4()), "quando": round(quando, 3), "o_que": dito.get("o_que") or _o_que(metodo, rota, resposta, campos.get("acao", "")),
              "pagina": nome, "resposta": codigo, "usuario_id": usuario_id, "endereco": endereco_valido(endereco),
-             "detalhe": dito.get("detalhe") or next((d for d in do_endereco if d in DETALHES), None),
+             "detalhe": dito.get("detalhe") or _detalhe(nome, metodo, codigo, campos, next((d for d in do_endereco if d in DETALHES), None)),
              "processo_id": _numero_da_compra(campos.get("processo"), consulta.get("processo"), destino.group(1) if destino else None)}
     if tentou_entrar and usuario_id is None:
         linha["email"] = campos.get("email", "")[:200]      # só para a função do banco achar de que conta é a tentativa. Ela não guarda

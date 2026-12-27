@@ -140,6 +140,11 @@ def com_quem(compra: dict, quem: dict, situacao: dict) -> str:
     return "Está com você" if etapas.e_a_vez_de(quem, compra, situacao) else f"Está com {nome_da_vez(compra, situacao)}"
 
 
+def nome_curto(titulo: str, cabem: int = 58) -> str:
+    """O nome da compra na faixa que acompanha a página, até a última palavra que cabe. O inteiro está na página da compra e na dica do link."""
+    return titulo if len(titulo) <= cabem else titulo[:cabem].rsplit(" ", 1)[0].rstrip(",.") + "…"
+
+
 def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
     """As 9 etapas no alto de toda página da compra, com a frase de quem está com a vez. A etapa que já passou, e a de agora, abrem a página delas."""
     s = etapas.situar(compra)
@@ -151,7 +156,7 @@ def faixa_das_etapas(compra: dict, pessoa: dict, base: str, aqui: str) -> str:
         itens.append(f'<li class="{classe}"{atual}>' + (f'<a href="{pagina_da_etapa(base, compra, slug, aqui)}">{dentro}</a>' if n <= s["numero"] else f"<span>{dentro}</span>") + "</li>")
     quem = com_quem(compra, pessoa, s)
     return (f'<nav class="etapas" aria-label="Etapas da compra"><ol>{"".join(itens)}</ol></nav>'
-            f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(compra["processo"]["titulo"])}</a>'
+            f'<div class="fita"><a class="nome" title="{_e(compra["processo"]["titulo"])}" href="{endereco(base, COMPRA, compra["processo"]["id"])}">{_e(nome_curto(compra["processo"]["titulo"]))}</a>'
             f'<span class="em-que"><b>Etapa {s["numero"]} de 9:</b> {_e(s["nome"])}</span><span class="com-quem">{_e(f"{quem}. " if quem else "")}{_e(s["falta"])}</span></div>')
 
 
@@ -282,7 +287,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
         abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and ver[0] in compra["documentos"] else ""
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
     if momento == "escolher":
-        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode seguir sem modelo.",
+        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode escrever sem modelo.",
                       f'<a class="br-button primary" href="{endereco(base, MODELO, numero, de="compra")}" data-parecidas>Escolher o modelo</a>')
     if etapa == "pesquisa-de-precos":
         return _caixa("O próximo passo é a pesquisa de preços." if momento != "corrigir" else "A pesquisa de preços voltou para corrigir.",
@@ -391,7 +396,7 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             detalhe = (f'{ditos[estado]} por {quem_fez(compra, resposta["usuario_id"], resposta["por"] == etapas.SECRETARIA)}, {quando(resposta["feito_em"])}.' if estado in ditos and resposta
                        else f'Escrito {quando(d["terminou_em"])}.')
             if d["corrigidas"]:
-                detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} por vocês.'
+                detalhe += f' {d["corrigidas"]} {"parte corrigida" if d["corrigidas"] == 1 else "partes corrigidas"} à mão.'
         linhas += linha(etapas.NOMES_DOS_DOCUMENTOS[tipo][0], etiqueta_do_estado(estado), detalhe, pagina_do_documento(base, compra, tipo, de) if d else None)
         if tipo == "estudo_tecnico":            # na ordem das etapas
             aberta = s["numero"] >= etapas.ORDEM["pesquisa-de-precos"] + 1
@@ -453,7 +458,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     responde = minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] in ("aprovar", *AS_APROVACOES)
     agora_ = _responder(base, cascata, compra, s, consulta.get("devolver") == "1") if responde else _proximo_passo(base, cascata, compra, s, minha)
     preenchendo = consulta.get("preencher", "")
-    corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
+    corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
@@ -467,7 +472,7 @@ def MOLDE_DO_MODELO() -> str:
     return MOLDE_DA_ESPERA
 
 
-AVISOS = {"aberta": "Pedido aberto.", "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
+AVISOS = {"aberta": "Pedido {} aberto.", "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
 
 

@@ -54,7 +54,7 @@ def _caixas_de_quem_aprova(prefixo: str, marcadas: list[str]) -> str:
 
 def _o_que_aprova(u: dict) -> str:
     nomes = [nome for _, tipo, nome in APROVA if tipo in (u.get("aprova") or [])]
-    return " e ".join(nomes) + (f', da {u["aprova_em"]}' if nomes and u["papel"] == "central" else "")
+    return (" e ".join([nomes[0], *(n.lower() for n in nomes[1:])]) if nomes else "") + (f', da {u["aprova_em"]}' if nomes and u["papel"] == "central" else "")
 
 
 def _mudar(u: dict, base: str, token: str, central: bool, secretarias: list, eu: int) -> str:
@@ -128,12 +128,13 @@ def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = N
             f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}"{no_campo("email")} required></div>'
             f'{onde}{duas_senhas("u", "Senha inicial", no_campo("senha2"))}{aprova}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
     linhas = "".join(
-        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIS[COM_O_PODER] if u.get("cria_acessos") else PERFIS.get(u["papel"], u["papel"]))}</td>'
-        f'<td>{_e(u["secretaria"] or "Todas")}</td><td>{_e(_o_que_aprova(u))}</td><td>{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'
+        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIS[COM_O_PODER] if u.get("cria_acessos") else PERFIS.get(u["papel"], u["papel"]))}'
+        + (f'<p class="ajuda">Aprova: {_e(_o_que_aprova(u))}</p>' if u.get("aprova") else "") + "</td>"
+        f'<td>{_e(u["secretaria"] or "Todas")}</td><td>{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'
         f'<td>{_mudar(u, base, token, central, cascata["secretarias"], cascata["usuario"].get("id") or 0)}</td></tr>' for u in usuarios)
     tabela = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Usuários cadastrados">'
               '<table><caption>Usuários cadastrados</caption><thead><tr><th scope="col">Nome</th><th scope="col">E-mail</th>'
-              '<th scope="col">Perfil</th><th scope="col">Secretaria</th><th scope="col">Aprova</th><th scope="col">Acesso</th><th scope="col">Mudar</th></tr></thead>'
+              '<th scope="col">Perfil</th><th scope="col">Secretaria</th><th scope="col">Acesso</th><th scope="col">Mudar</th></tr></thead>'
               f'<tbody>{linhas}</tbody></table></div></div>')
     quem = cascata["prefeitura"]["nome"] if central else dela
     corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n'

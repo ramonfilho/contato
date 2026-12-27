@@ -17,6 +17,12 @@ from tests.test_processo_da_compra import AGORA, gravar_compra
 SENHA = "senha-de-teste-123"
 SISTEMA = "edital-com-ia"
 
+@pytest.fixture(autouse=True)
+def sem_a_trava_das_etapas(monkeypatch):
+    """Aqui se testa o movimento em si. Que ele só vale depois do edital pronto está em tests/test_compra_em_andamento.py."""
+    from contato import processo_da_compra as p
+    monkeypatch.setattr(p, "PRIMEIRA_ETAPA_FORA_DA_PAGINA", "pedido")
+
 
 def chamar(op, **campos):
     return compras_banco.handler({"op": op, **campos})

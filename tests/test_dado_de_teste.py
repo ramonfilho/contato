@@ -20,6 +20,12 @@ SISTEMA = "edital-com-ia"
 TABELAS = ("usuario", "processo", "movimento_do_processo", "compra_publicada_do_processo", "item_do_pedido",
            "compra_publicada_do_orgao", "leitura_de_documentos_da_compra", "documento_da_compra")
 
+@pytest.fixture(autouse=True)
+def sem_a_trava_das_etapas(monkeypatch):
+    """Aqui se testa o movimento em si. Que ele só vale depois do edital pronto está em tests/test_compra_em_andamento.py."""
+    from contato import processo_da_compra as p
+    monkeypatch.setattr(p, "PRIMEIRA_ETAPA_FORA_DA_PAGINA", "pedido")
+
 
 def chamar(op, **campos):
     return compras_banco.handler({"op": op, **campos})
