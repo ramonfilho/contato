@@ -1,0 +1,155 @@
+"""A escolha do item do Catálogo Federal pelo modelo, no Novo pedido (item 2.1, 27/12/2026).
+
+Para que serve: a busca de contato/encaixe_no_catalogo.py compara palavra com palavra, e a pessoa escreve "durex" onde o Catálogo escreve FITA ADESIVA.
+Ela acertou 73 de 120 pedidos reais de prefeitura, e a régua do Ramon é "9 de 10 certo e 10 de 10 entre as opções" (21/12/2026).
+Entrada: o texto que a pessoa escreveu numa linha do pedido.
+Processamento:
+1- O modelo barato diz com que nomes o Catálogo chama aquilo, com a lista das famílias maiores do Catálogo na frente (familias_do_catalogo.txt).
+2- O banco procura cada nome junto com o resto do pedido e devolve até uns 70 itens (encaixe_no_catalogo.para_o_modelo).
+3- O modelo põe em ordem os 10 que melhor atendem o pedido. O primeiro é o escolhido.
+Saída: os itens na ordem do modelo. A tela junta com os que ela já mostrava (contato/tela_do_piloto.py).
+Falha: qualquer erro ou demora vira EscolhaIndisponivel, e a linha fica com a sugestão que já estava, sem aviso nenhum.
+Tempo: a sugestão da busca aparece na hora em que a pessoa sai do campo. A do modelo chega depois, em até PRAZO_S, enquanto ela escreve a linha seguinte.
+Custo: dois textos fixos, guardados no cache do modelo (mínimo de 512 pedaços de palavra no Haiku 5.5), e o pedido depois deles. O CPF nunca vai na pergunta."""
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from contato import juiz_da_base_de_leitura as juiz
+from contato.porta_do_cpf import texto_sem_cpf
+
+MODELO = juiz.MODELO
+FAMILIAS = Path(__file__).resolve().parent / "familias_do_catalogo.txt"
+PRAZO_S = 6.0                 # a pessoa não espera: depois disso a resposta não muda mais a linha
+MAXIMO_DE_NOMES = 5
+ESCOLHIDOS = 10
+MAX_TOKENS_DOS_NOMES = 120
+MAX_TOKENS_DA_ESCOLHA = 400
+TAMANHO_DO_ITEM = 420
+
+SISTEMA_DOS_NOMES = """Você traduz o pedido de compra de um servidor de prefeitura para os nomes do Catálogo Federal, a lista oficial de materiais e serviços do governo. Uma busca por palavras vai procurar cada nome que você escrever, e a primeira palavra do nome é a que ela exige.
+
+Responda só com os nomes, um por linha, do mais provável para o menos provável, de 2 a 5 linhas, sem número, sem explicação e sem repetir o pedido.
+
+Como o Catálogo dá nome às coisas:
+- O nome é técnico e genérico, no singular, com a coisa em primeiro lugar e sem marca. Band-aid é curativo, durex é fita adesiva, cotonete é haste flexível, geladeira é refrigerador, datashow é projetor multimídia, chapinha é prancha alisadora.
+- Remédio é o princípio ativo, e não o nome da caixa: Tylenol é paracetamol. O sal entra no fim.
+- Alimento fresco é o grupo: banana é fruta, alface é verdura in natura, cenoura é legume in natura, acém é carne bovina in natura, muçarela é queijo.
+- Sigla vai por extenso. Quando a coisa tem dois nomes técnicos comuns, escreva um em cada linha, com primeiras palavras diferentes.
+- Serviço começa por "serviço", e depois vem a ação que o Catálogo usa: serviço manutenção de ar condicionado, serviço locação de veículos, serviço confecção de faixas. No Catálogo os serviços são largos: quem pede hora, diária ou quilômetro de uma máquina ou de um veículo está pedindo locação de máquinas ou locação de veículos, e não o nome da máquina.
+- Peça de veículo ou de equipamento é o nome da peça. A marca e o modelo do veículo ficam fora.
+- Se o nome certo estiver na lista abaixo, copie da lista.
+- Não escreva medida, cor nem quantidade: a busca já usa as do pedido.
+
+As famílias do Catálogo com mais itens:
+"""
+
+SISTEMA_DA_ESCOLHA = f"""Você escolhe o item do Catálogo Federal, a lista oficial de materiais e serviços do governo, que atende o pedido de compra de um servidor de prefeitura. Você recebe o pedido, do jeito que a pessoa escreveu, e uma lista numerada de itens, separados por família, com a classe de cada família.
+
+Responda em duas linhas, e em nada mais:
+Análise: em até 40 palavras, a coisa que o pedido quer, as características escritas nele, e em que os dois ou três itens mais próximos diferem.
+Itens: os números dos {ESCOLHIDOS} itens que melhor atendem o pedido, do melhor para o pior, separados por vírgula.
+O primeiro número é o item que vai para a compra, e os outros são as opções que a pessoa vê se quiser trocar. Se a lista tem menos de {ESCOLHIDOS} itens, responda todos.
+
+Como escolher, nesta ordem:
+1. O item é a mesma coisa que o pedido pede: o próprio produto, e não uma peça, um acessório, um insumo ou a embalagem dele. Quem pede um serviço recebe um item de serviço, e quem pede um material recebe um material. Hora, diária ou quilômetro de máquina ou de veículo é locação.
+2. O que a pessoa escreveu manda. Compare uma por uma a medida, a capacidade, a dose, a concentração, a tensão, o material, a cor, o tipo e a forma. Fica na frente o item que bate com mais coisas escritas no pedido. A mesma medida em outra unidade é igual: 50 cm são 500 mm, 1 litro são 1.000 ml, 1 g são 1.000 mg.
+3. Item com uma medida, dose ou capacidade diferente da pedida fica atrás do item da mesma coisa que não diz a medida.
+4. Característica que o item traz e o pedido não escreveu só pesa contra ele quando muda o produto ou o uso, como o modelo feito para um ambiente especial, para uso veterinário ou para outro público. Entre dois itens iguais no resto, prefira o mais simples e o mais comum numa prefeitura.
+5. Quando o pedido é genérico, prefira o item genérico da coisa.
+6. Use a classe da família para não trocar de produto por causa de uma palavra igual: folha de papel não é folha de porta, e cabo de vassoura não é cabo elétrico.
+7. Nas outras opções, ponha primeiro as que também servem para o pedido, com a medida certa, e depois as variações mais próximas. Quando você tiver dúvida entre duas famílias, ponha pelo menos dois itens de cada uma."""
+
+
+class EscolhaIndisponivel(RuntimeError):
+    """O modelo não respondeu a tempo ou respondeu fora da forma. A linha fica com a sugestão que já estava."""
+
+
+def _corpo(sistema: str, pergunta: str, max_tokens: int) -> dict[str, Any]:
+    return {"model": MODELO, "max_tokens": max_tokens, "thinking": {"type": "disabled"},
+            "system": [{"type": "text", "text": sistema, "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": pergunta}]}
+
+
+def corpo_dos_nomes(texto: str) -> dict[str, Any]:
+    return _corpo(SISTEMA_DOS_NOMES + FAMILIAS.read_text(encoding="utf-8"), f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
+
+
+def corpo_da_escolha(texto: str, itens: list[dict[str, Any]]) -> dict[str, Any]:
+    return _corpo(SISTEMA_DA_ESCOLHA, f"Pedido: {_do_pedido(texto)}\n\nItens:\n{lista(itens)[0]}", MAX_TOKENS_DA_ESCOLHA)
+
+
+def _do_pedido(texto: str) -> str:
+    return " ".join(texto_sem_cpf(texto).split())
+
+
+def _familia(item: dict[str, Any]) -> tuple[str, str]:
+    """(o nome da família, o resto da descrição). No material o nome vem antes da primeira vírgula, e o serviço não tem características."""
+    descricao = " ".join(item["descricao"].split())
+    if item["tipo"] == "servico":
+        return "serviço", descricao
+    nome, _, resto = descricao.partition(",")
+    return nome.strip(), resto.strip()
+
+
+def lista(itens: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """(o texto da lista, os itens na ordem dos números). Os da mesma família ficam juntos, e o nome dela aparece uma vez só."""
+    familias: dict[tuple[str, str], list[tuple[dict[str, Any], str]]] = {}
+    for item in itens:
+        nome, resto = _familia(item)
+        familias.setdefault((nome, item.get("classe") or ""), []).append((item, resto))
+    linhas, ordem = [], []
+    for (nome, classe), de_la in familias.items():
+        linhas.append(f"[{nome}{f', classe {classe.lower()}' if classe else ''}]")
+        for item, resto in de_la:
+            ordem.append(item)
+            linhas.append(f"{len(ordem)}. {resto[:TAMANHO_DO_ITEM] or 'sem outra característica'}")
+    return "\n".join(linhas), ordem
+
+
+def nomes(resposta: str) -> list[str]:
+    """Os nomes que o modelo escreveu, um por linha, sem marcador nem repetição."""
+    limpos = [re.sub(r"^[\s\-*•\d.)]+", "", linha).strip(" .;:\"'") for linha in resposta.splitlines()]
+    return list(dict.fromkeys(n[:80] for n in limpos if len(n) >= 3))[:MAXIMO_DE_NOMES]
+
+
+def na_ordem(resposta: str, itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Os itens dos números que o modelo respondeu, na ordem dele. Número fora da lista não conta."""
+    _, ordem = lista(itens)
+    _, achou, numerados = resposta.rpartition("Itens:")      # a linha da análise também tem números
+    numeros = [int(n) for n in re.findall(r"\d+", numerados if achou else "")]
+    return [ordem[n - 1] for n in dict.fromkeys(numeros) if 1 <= n <= len(ordem)][:ESCOLHIDOS]
+
+
+def escolher(texto: str, buscar: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
+             prazo_s: float = PRAZO_S) -> dict[str, Any]:
+    """{"itens": os escolhidos em ordem, "nomes": os que o modelo disse, "custo": em dólar}. buscar(nomes) devolve os candidatos do banco."""
+    chamada = chamada or juiz.chamar
+    ate = time.perf_counter() + prazo_s
+    custo = 0.0
+
+    def perguntar(corpo: dict[str, Any]) -> str:
+        nonlocal custo
+        falta = ate - time.perf_counter()
+        if falta <= 0:
+            raise EscolhaIndisponivel("o prazo acabou")
+        try:
+            dado = chamada(chave, corpo, tempo=falta)
+            resposta = juiz._texto_da_resposta(dado)
+        except juiz.ErroDoJuiz as erro:
+            raise EscolhaIndisponivel(str(erro)) from None
+        custo += juiz.custo_em_dolar(dado.get("usage") or {})
+        return resposta
+
+    ditos = nomes(perguntar(corpo_dos_nomes(texto)))
+    itens = buscar(ditos)
+    if not itens:
+        raise EscolhaIndisponivel("nenhum item para escolher")
+    escolhidos = na_ordem(perguntar(corpo_da_escolha(texto, itens)), itens)
+    if not escolhidos:
+        raise EscolhaIndisponivel("o modelo não escolheu item nenhum")
+    return {"itens": escolhidos, "nomes": ditos, "custo": custo}

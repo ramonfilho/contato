@@ -107,7 +107,8 @@ def tem_o_resumo(con: db.Conexao) -> bool:
             and con.execute("SELECT EXISTS (SELECT 1 FROM item_ativo_do_catalogo) AS tem").fetchone()["tem"])
 
 
-def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool, resumo: bool = True) -> list[dict]:
+def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, float]], principal: int, servico: bool, resumo: bool = True,
+            por_nome: int | None = None, por_busca: int | None = None) -> list[dict]:
     """Os itens ativos que têm alguma das raízes do filtro, com os pontos do encaixe, até LINHAS_POR_NOME por nome e LINHAS_POR_BUSCA no total.
 
     termos: (palavra, raiz, peso) de cada palavra do texto, e principal é a posição da palavra principal nessa lista. O começo do nome
@@ -146,21 +147,21 @@ def _buscar(con: db.Conexao, filtro: list[str], termos: list[tuple[str, str, flo
             SELECT *, row_number() OVER (PARTITION BY nome ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo) AS no_mesmo_nome
             FROM pontuados
         ), escolhidos AS (
-            SELECT * FROM por_nome WHERE no_mesmo_nome <= {LINHAS_POR_NOME}
-            ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo LIMIT {LINHAS_POR_BUSCA}
+            SELECT * FROM por_nome WHERE no_mesmo_nome <= {por_nome or LINHAS_POR_NOME}
+            ORDER BY pontos DESC, nome_coberto DESC, tamanho, tipo, codigo LIMIT {por_busca or LINHAS_POR_BUSCA}
         )
-        SELECT e.tipo, e.codigo, i.descricao, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
+        SELECT e.tipo, e.codigo, i.descricao, i.classe_nome AS classe, e.nome, e.pontos, e.cobertas, e.no_comeco, e.nome_coberto, e.tamanho
         FROM escolhidos e JOIN item_do_catalogo_federal i USING (tipo, codigo)
         ORDER BY e.pontos DESC, e.nome_coberto DESC, e.tamanho, e.tipo, e.codigo"""
     sobra = max(0, len(palavra) + 2 - len(raiz))
-    parametros = {f"r{i}": f"'{r}'" for i, (_, r, _) in enumerate(termos)} | {
+    parametros = {f"r{i}": r if r.startswith("(") else f"'{r}'" for i, (_, r, _) in enumerate(termos)} | {
         "palavra": palavra, "raiz": raiz, "prefixo": raiz + "%",
         # No serviço, a cabeça é o começo da descrição, o começo de cada parte depois de " - " e, só na primeira parte, a palavra depois de
         # uma barra: "DESINSETIZACAO / DESRATIZACAO / DEDETIZACAO" lista o mesmo serviço, e "MANUTENCAO GERADOR - VAPOR / GASOLINA" não é
         # um serviço de gasolina.
         "no_servico": f"(^([^-]*/ *)?|- *)(servicos? (de )?|prestacao de servicos? (de )?)?({palavra}|{raiz}[a-z]{{0,{sobra}}})\\M",
         "filtro": " | ".join(f"'{r}'" for r in filtro)}
-    return [{"tipo": l["tipo"], "codigo": l["codigo"], "descricao": l["descricao"], "nome": l["nome"], "pontos": float(l["pontos"]),
+    return [{"tipo": l["tipo"], "codigo": l["codigo"], "descricao": l["descricao"], "nome": l["nome"], "classe": l["classe"], "pontos": float(l["pontos"]),
              "cobertas": int(l["cobertas"]), "no_comeco": bool(l["no_comeco"]), "nome_coberto": float(l["nome_coberto"]),
              "tamanho": int(l["tamanho"])}
             for l in con.execute(sql, parametros).fetchall()]
@@ -248,10 +249,19 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     """O item do catálogo em que o texto livre se encaixa, com as alternativas. Veja a descrição do módulo."""
     if texto.strip().isdigit() and int(texto.strip()) < 2**31:
         return _por_codigo(con, texto, texto.strip())
+    ordem, confianca_alta, palavras = _em_ordem(con, texto)
+    if not ordem:
+        return {"texto": texto, "item": None, "alternativas": [], "palavras": palavras}
+    return {"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
+            "palavras": palavras, "confianca": "alta" if confianca_alta else "baixa"}
+
+
+def _em_ordem(con: db.Conexao, texto: str) -> tuple[list[dict], bool, list[str]]:
+    """(os itens que a busca achou, do melhor para o pior, se a confiança é alta, as palavras do texto)."""
     palavras, servico = _palavras_com_peso(texto)
-    vazio = {"texto": texto, "item": None, "alternativas": [], "palavras": [p for p, _ in palavras]}
+    ditas = [p for p, _ in palavras]
     if not palavras:
-        return vazio
+        return [], False, ditas
     termos = [(p, raiz, peso) for (p, peso), raiz in zip(palavras, _raizes(con, [p for p, _ in palavras])) if raiz]
     fortes = [i for i, (_, _, peso) in enumerate(termos) if peso == PESO_PALAVRA]
     resumo = tem_o_resumo(con)
@@ -261,7 +271,7 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
         if linhas:
             break
     else:
-        return vazio
+        return [], False, ditas
     outras = _outras_palavras(linhas, _como_escrita(texto, termos[indice][0]))
     linhas = _na_ordem(linhas, outras)
     faltam = [termos[i][1] for i in fortes if (linhas[0]["cobertas"] >> i) % 2 == 0]
@@ -269,10 +279,87 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
     if faltam:
         vistas = {(l["tipo"], l["codigo"]) for l in linhas}
         linhas += [l for l in _buscar(con, faltam, pesados, indice, servico, resumo) if (l["tipo"], l["codigo"]) not in vistas]
-    ordem = _na_ordem(linhas, outras)
-    return {"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
-            "palavras": vazio["palavras"], "confianca": "alta" if confianca_alta else "baixa"}
+    return _na_ordem(linhas, outras), confianca_alta, ditas
 
 
 def _enxuto(item: dict) -> dict:
     return {"tipo": item["tipo"], "codigo": item["codigo"], "descricao": item["descricao"]}
+
+
+# ------------------------------------------------------------------------------------------------- os candidatos que o modelo lê
+# A busca acima compara palavra com palavra e parte da primeira palavra forte do pedido. O modelo (contato/escolha_do_item.py) diz com que nomes o
+# Catálogo chama a coisa, e a busca abaixo procura cada nome junto com o resto do pedido: o nome acha a família, e as medidas, as cores e as outras
+# palavras do pedido escolhem que variações dela o modelo lê (27/12/2026: em 3 dos 10 pedidos perdidos no ensaio de 22/12 a família certa estava entre
+# os 50 itens, e a medida ou a cor pedida tinha ficado de fora).
+NOMES_POR_PEDIDO = 5
+VARIACOES_POR_NOME = 8
+LINHAS_POR_NOME_DO_MODELO = 24
+CANDIDATOS_DO_MODELO = 100
+PALAVRAS_COM_O_MODELO = 14
+PESO_DO_NOME_DITO = 1.5
+_PNEU = re.compile(r"(\d{2,3})/(\d{2,3})\s*(?:aro|r|x|-)?\s*(\d{2})(?!\d)")
+_NUMERO_ESCRITO = re.compile(r"(?<![\d.,/])(\d+(?:[.,/]\d+)*)\s*([a-z]{1,3}\b)?")
+_EM_MILESIMOS = {"cm": 10, "l": 1000, "lt": 1000, "kg": 1000}      # o Catálogo escreve em mm, ml e g boa parte do que o pedido traz em cm, l e kg
+
+
+def _medidas(texto: str) -> list[tuple[str, str]]:
+    """Cada número do pedido com a pergunta que o acha no Catálogo, que escreve a mesma medida de vários jeitos: 90/90X18 para 90/90 R18, 4,7 para 4.7,
+    1.000 para 1000, 100G colado e 500 MM para 50 cm. O Postgres guarda "4,7" em dois pedaços e "90/90x18" num só."""
+    escrito = unicodedata.normalize("NFC", texto).lower().translate(ACENTOS)
+    achadas: dict[str, list[str]] = {}
+    for a, b, aro in _PNEU.findall(escrito):
+        achadas[f"{a}/{b}-{aro}"] = [f"'{a}/{b}x{aro}'", f"'{a}/{b}r{aro}'", f"'{a}/{b}-{aro}'", f"('{a}/{b}' & ('{aro}' | 'r{aro}' | 'x{aro}'))"]
+    for numero, unidade in _NUMERO_ESCRITO.findall(re.sub(r"(?<=\d)x(?=\d)", " x ", escrito)):
+        ponto = numero.replace(",", ".")
+        formas = [f"'{ponto}'"]
+        if "," in numero or ("." in numero and not re.fullmatch(r"\d{1,3}(\.\d{3})+", numero)):
+            formas.append("(" + " & ".join(f"'{p}'" for p in re.split(r"[.,/]", numero)) + ")")
+        elif numero.isdigit():
+            formas += [f"'x{numero}'", f"'r{numero}'"] + ([f"'{int(numero):,}'".replace(",", ".")] if int(numero) >= 1000 else [])
+            if unidade in _EM_MILESIMOS and int(numero) < 10000:
+                mil = int(numero) * _EM_MILESIMOS[unidade]
+                formas += [f"'{mil}'"] + ([f"'{mil:,}'".replace(",", ".")] if mil >= 1000 else [])
+        elif re.fullmatch(r"\d{1,3}(\.\d{3})+", numero):
+            formas.append(f"'{numero.replace('.', '')}'")
+        achadas.setdefault(numero, formas + ([f"'{ponto}{unidade}'"] if unidade else []))
+    return [(numero, "(" + " | ".join(dict.fromkeys(formas)) + ")") for numero, formas in achadas.items()]
+
+
+def _do_nome(con: db.Conexao, nome: str, texto: str, resumo: bool) -> list[dict]:
+    """Os itens das famílias que têm a palavra principal do nome que o modelo disse, com as variações na ordem do que o pedido traz."""
+    do_nome, servico = _palavras_com_peso(nome)
+    do_pedido = [p for p, _ in _palavras_com_peso(texto)[0] if not p[0].isdigit() and p not in {x for x, _ in do_nome}]
+    palavras = [p for p, _ in do_nome if not p[0].isdigit()]
+    raizes = _raizes(con, palavras + do_pedido)
+    termos: list[tuple[str, str, float]] = []
+    for i, (palavra, raiz) in enumerate(zip(palavras + do_pedido, raizes)):
+        if raiz and raiz not in {r for _, r, _ in termos}:
+            termos.append((palavra, raiz, PESO_DO_NOME_DITO if i < len(palavras) else PESO_PALAVRA if len(palavra) > 2 else PESO_FRACO))
+    fortes = [i for i, (palavra, _, peso) in enumerate(termos) if peso == PESO_DO_NOME_DITO and len(palavra) > 2]
+    medidas = [(numero, pergunta, PESO_PALAVRA) for numero, pergunta in _medidas(f"{nome} {texto}")]
+    termos = (termos[:PALAVRAS_COM_O_MODELO - min(len(medidas), 6)] + medidas)[:PALAVRAS_COM_O_MODELO]
+    for indice in (i for i in fortes if i < len(termos)):
+        pesados = [(p, r, PESO_PRINCIPAL if i == indice else peso) for i, (p, r, peso) in enumerate(termos)]
+        linhas = _buscar(con, [termos[indice][1]], pesados, indice, servico, resumo, VARIACOES_POR_NOME, LINHAS_POR_NOME_DO_MODELO)
+        if linhas:
+            return linhas
+    return []
+
+
+def para_o_modelo(con: db.Conexao, texto: str, nomes: list[str]) -> list[dict[str, Any]]:
+    """Os itens que o modelo lê para escolher: os que a tela já mostra e, um de cada vez, os da busca pelo texto do pedido e os de cada nome que ele
+    disse, uma vez com o resto do pedido, que acha a variação pela medida, e outra sozinho, que acha a família quando as palavras do pedido atrapalham."""
+    primeiro = encaixar(con, texto)
+    resumo = tem_o_resumo(con)
+    ditos = nomes[:NOMES_POR_PEDIDO]
+    filas = [_em_ordem(con, texto)[0], *(_do_nome(con, nome, texto, resumo) for nome in ditos), _do_nome(con, texto, texto, resumo),
+             *(_do_nome(con, nome, nome, resumo) for nome in ditos)]
+    saida: dict[tuple[str, int], dict] = {}
+    for posicao in range(max((len(f) for f in filas), default=0)):
+        for fila in filas:
+            if posicao < len(fila) and len(saida) < CANDIDATOS_DO_MODELO:
+                saida.setdefault((fila[posicao]["tipo"], fila[posicao]["codigo"]), fila[posicao])
+    faltam = [(i["tipo"], i["codigo"]) for i in ([primeiro["item"]] if primeiro["item"] else []) + primeiro["alternativas"] if (i["tipo"], i["codigo"]) not in saida]
+    linhas = con.execute("SELECT tipo, codigo, descricao, classe_nome AS classe FROM item_do_catalogo_federal WHERE (tipo, codigo) IN "
+                         "(SELECT * FROM unnest(%s::text[], %s::int[]))", ([t for t, _ in faltam], [c for _, c in faltam])).fetchall() if faltam else []
+    return [{**_enxuto(l), "classe": l["classe"] or ""} for l in [*saida.values(), *linhas]]
