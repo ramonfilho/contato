@@ -26,6 +26,15 @@ DECISOES = json.dumps({"objeto": "cadeira de rodas", "solucao": "comprar", "divi
 PARTE = "=== PARTE {} ===\nA secretaria precisa da cadeira de rodas para atender quem depende dela no dia a dia, e o texto desta parte explica o caso."
 
 
+def resposta(pedido):
+    """O que o modelo de mentira devolve: as decisões, o veredito de cada frase (e de cada exigência da lei) ou o texto das partes pedidas."""
+    if pedido.startswith("Antes de escrever"):
+        return DECISOES
+    if pedido.startswith("AS FRASES"):
+        return "\n".join([f"{n}. D" for n in re.findall(r"(?m)^(\d+)\. ", pedido)] + [f"E{n} sim 1" for n in re.findall(r"(?m)^E(\d+)", pedido)])
+    return "\n".join(PARTE.format(n) for n in re.findall(r"PARTE (\d+): ", pedido))
+
+
 class ModeloDeMentira:
     def __init__(self):
         self.pedidos, self.falhas, self.sempre, self.trava = [], {}, lambda: None, threading.Lock()      # falhas: o número da chamada e o que dá errado nela
@@ -37,7 +46,7 @@ class ModeloDeMentira:
 
             def do_POST(self):
                 corpo = json.loads(self.rfile.read(int(self.headers["content-length"])))
-                assert corpo["model"] == "claude-opus-5-5" and corpo["stream"] is True and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
+                assert (corpo["model"], "thinking" in corpo) in (("claude-opus-5-5", True), ("claude-haiku-5-5", False)) and corpo["stream"] is True and corpo["system"][0]["cache_control"] == {"type": "ephemeral"}
                 pedido = corpo["messages"][0]["content"]
                 with dono.trava:
                     dono.pedidos.append(pedido)
@@ -59,7 +68,7 @@ class ModeloDeMentira:
                 if falha == "demora":
                     time.sleep(1.5)
                     return
-                texto = DECISOES if pedido.startswith("Antes de escrever") else "\n".join(PARTE.format(n) for n in re.findall(r"PARTE (\d+): ", pedido))
+                texto = resposta(pedido)
                 manda("content_block_start", index=0, content_block={"type": "text", "text": ""})
                 manda("content_block_delta", index=0, delta={"type": "text_delta", "text": texto[: len(texto) // 2]})
                 if falha == "corta":
@@ -205,7 +214,8 @@ def _juntos(*tarefas):
 
 def test_dois_servidores_e_dois_pedidos_iguais_dao_um_documento_so(caso):
     assert "pronto" in [s["situacao"] for s in _juntos(caso.rodar, caso.rodar)]
-    assert caso.mentira.decisoes() == 1 and len(set(caso.mentira.pedidos)) == len(caso.mentira.pedidos)          # a segunda rodada não pagou nada, e nada foi pago duas vezes
+    escritas = [p for p in caso.mentira.pedidos if p.startswith("DECISÕES")]
+    assert caso.mentira.decisoes() == 1 and len(set(escritas)) == len(escritas)          # a segunda rodada não pagou nada, e nenhuma parte foi escrita duas vezes
     lido = certo("documento.ler", **caso.compra)
     assert [p["ordem"] for p in lido["partes"]] == list(range(1, len(lido["partes"]) + 1)) and all(p["estado"] == "pronta" for p in lido["partes"])
     assert len(caso.copias.todas) <= 5                                    # as duas rodadas, com a renovação da vez de cada uma: metade das 10 conexões fica para as telas
@@ -223,12 +233,12 @@ def test_a_tela_custo_de_ia_mostra_o_custo_de_cada_documento(caso, banco, quem):
     banco.execute("UPDATE usuario SET ve_custo = TRUE WHERE email = 'central@x.example'")
     fonte = tela.fonte_direta(banco)
     corpo = tela.tratar(_pedido("/custo-ia", _sessao(fonte, "central@x.example", SENHA)), fonte, SEGREDO, BASE)["body"]
-    gasto = {l["documento"]: l for l in banco.execute("SELECT documento, SUM(custo_usd) AS usd, COUNT(*) AS n, COUNT(*) FILTER (WHERE estado = 'falhou' AND custo_usd > 0) AS caidas "
-                                                      "FROM chamada_de_ia GROUP BY documento").fetchall()}
-    assert set(gasto) == {f"Estudo técnico preliminar da compra {n}, versão 1" for n in (caso.evento["processo_id"], outra)} and sum(g["caidas"] for g in gasto.values()) == 1
+    gasto = {(l["documento"], l["tipo"], l["modelo"]): l for l in banco.execute("SELECT documento, tipo, modelo, SUM(custo_usd) AS usd, COUNT(*) AS n, COUNT(*) FILTER (WHERE estado = 'falhou' AND custo_usd > 0) AS caidas "
+                                                      "FROM chamada_de_ia GROUP BY documento, tipo, modelo").fetchall()}
+    assert {nome for nome, _, _ in gasto} == {f"Estudo técnico preliminar da compra {n}, versão 1" for n in (caso.evento["processo_id"], outra)} and sum(g["caidas"] for g in gasto.values()) == 1
     linhas = [[re.sub(r"<[^>]+>|\xa0", " ", c).strip() for c in re.findall(r"<td.*?</td>", l)] for l in re.findall(r"<tr><td.*?</tr>|<tr data.*?</tr>", corpo)]
-    for nome, g in gasto.items():
-        assert ["Estudo técnico", nome, "Redação", "claude-opus-5-5", str(g["n"]), f"US$ {float(g['usd']):.4f}".replace(".", ",")] in [l[:6] for l in linhas]
+    for (nome, tipo, qual), g in gasto.items():
+        assert ["Estudo técnico", nome, {"redacao": "Redação", "conferencia": "Conferência"}[tipo], qual, str(g["n"]), f"US$ {float(g['usd']):.4f}".replace(".", ",")] in [l[:6] for l in linhas]
     assert "1 falhou." in corpo and "com custo zero" not in corpo
 
 

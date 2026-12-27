@@ -45,7 +45,7 @@ MAXIMO_DE_SAIDA = 64_000
 ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
 TENTATIVAS_DO_BANCO = 6
-TIPOS = {t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_corrige")}
+TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia"}
 
 
 class SemTempo(Exception):
@@ -116,10 +116,11 @@ class EscritorDaChavePaga:
             raise SemTempo(f"restam {int(sobra)} segundos")
         # o limite só é conferido quando chega um pedaço, e o silêncio pode vir logo antes dele: os dois juntos ainda deixam o tempo de fechar
         limite, comecou, inicio = min(TEMPO_DA_CHAMADA_S, sobra - SILENCIO_S - PARA_FECHAR_S), time.monotonic(), db.agora_iso()
-        fluxo = None
+        fluxo, (nome, esforco) = None, redator.modelo_da(tarefa)
+        pensa = {"thinking": {"type": "adaptive"}} if nome == redator.MODELO else {}         # quem só lê fica com o padrão do modelo dele
         try:
             with self.cliente.messages.stream(
-                    model=redator.MODELO, max_tokens=MAXIMO_DE_SAIDA, thinking={"type": "adaptive"}, output_config={"effort": redator.ESFORCO},
+                    model=nome, max_tokens=MAXIMO_DE_SAIDA, output_config={"effort": esforco}, **pensa,
                     system=[{"type": "text", "text": sistema, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": entrada}]) as fluxo:
                 for _ in fluxo:
                     if time.monotonic() - comecou > limite:
@@ -142,7 +143,8 @@ class EscritorDaChavePaga:
         return redator.Resposta(texto, uso, time.monotonic() - comecou)
 
     def _registrar(self, tarefa: str, inicio: str, uso: modelo.Uso, erro: str | None) -> None:
-        campos = {"tarefa": tarefa, "modelo": redator.MODELO, "uso": modelo.tokens(uso), "custo": modelo.custo_usd(redator.MODELO, uso), "lote": False, "itens": 0 if erro else 1,
+        nome = redator.modelo_da(tarefa)[0]
+        campos = {"tarefa": tarefa, "modelo": nome, "uso": modelo.tokens(uso), "custo": modelo.custo_usd(nome, uso), "lote": False, "itens": 0 if erro else 1,
                   "inicio": inicio, "novo_run_id": registro_runs.novo_run_id(), **({"estado": "falhou", "erro": erro[:300]} if erro else {})}
         rodada.anotar_gasto_da_chave(campos["custo"], "redator")
         try:
