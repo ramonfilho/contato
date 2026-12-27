@@ -224,7 +224,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             '<div class="corpo">\n'
             f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
             f'<ul>{itens}</ul>\n</nav>\n<div class="veu" hidden></div>\n'
-            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{com_rotulos(corpo)}\n</main>\n</div>\n'
+            f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{com_rotulos(corpo)}\n<footer class="rodape-da-tela"><a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a></footer>\n</main>\n</div>\n'
             '</body>\n</html>\n')
 
 
@@ -246,7 +246,7 @@ def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volt
             '<div class="br-input"><label for="senha">Senha</label>'
             '<input id="senha" name="senha" type="password" autocomplete="current-password" required></div>\n'
             '<button class="br-button primary block" type="submit">Entrar</button>\n</form>\n'
-            f'<a class="esqueci" href="{_e(base)}/esqueci-a-senha">Esqueci a senha</a>\n</main>\n</body>\n</html>\n')
+            f'<a class="esqueci" href="{_e(base)}/esqueci-a-senha">Esqueci a senha</a>\n<a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a>\n</main>\n</body>\n</html>\n')
 
 
 def pagina_esqueci(base: str) -> str:
@@ -256,7 +256,7 @@ def pagina_esqueci(base: str) -> str:
             f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
             '<h1>Esqueci a senha</h1>\n<p>A senha é trocada pela equipe da Bring Data que acompanha o piloto. '
             'Peça a troca a quem cadastrou o seu acesso.</p>\n'
-            f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n</main>\n</body>\n</html>\n')
+            f'<a class="br-button secondary block" href="{_e(base)}/entrar">Voltar para entrar</a>\n<a class="ligacao-da-privacidade" href="{_e(base)}/privacidade">Aviso de privacidade</a>\n</main>\n</body>\n</html>\n')
 
 
 ABRINDO = "Estamos abrindo esta página."

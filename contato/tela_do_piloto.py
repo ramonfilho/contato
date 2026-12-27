@@ -703,6 +703,9 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
                 "registro": {"detalhe": porque}}
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
+    if rota == "/privacidade" and metodo == "GET":       # abre sem login: quem vai entrar precisa poder ler antes
+        from contato import tela_da_privacidade  # só aqui: o resto da tela não paga a importação
+        return _resposta(200, tela_da_privacidade.pagina(base), extra={"cache-control": "public, max-age=300"})
     if rota == "/esqueci-a-senha" and metodo == "GET":
         return _resposta(200, visual.pagina_esqueci(base))
     if rota == "/sair":

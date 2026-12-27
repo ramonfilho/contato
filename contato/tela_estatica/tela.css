@@ -363,3 +363,11 @@ td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-esco
 /* o texto só para quem ouve e o botão Mostrar, que são postos por cima, rolam junto com a tabela larga em vez de esticar a página */
 .br-table .responsive{position:relative}
 .resumo{min-width:0}.resumo .grande{overflow-wrap:anywhere}
+
+/* O aviso de privacidade (contato/tela_da_privacidade.py) e a ligação para ele, na entrada e no pé de toda página */
+.cartao-entrada.privacidade{width:min(680px,100%);gap:8px}
+.cartao-entrada.privacidade h2{font-size:1.125rem;line-height:1.35;margin:16px 0 0}
+.cartao-entrada.privacidade p{margin:0;line-height:1.55;overflow-wrap:anywhere}
+.cartao-entrada.privacidade .br-button{margin-top:16px}
+.cartao-entrada .ligacao-da-privacidade{text-align:center;font-size:.875rem}
+.rodape-da-tela{margin-top:48px;padding-top:16px;border-top:1px solid #d5dae3;font-size:.875rem}

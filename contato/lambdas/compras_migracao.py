@@ -49,9 +49,9 @@ PAPEL_DE_LEITURA = acesso_do_piloto.PAPEL_DE_LEITURA  # compras_acesso, criado p
 # mais gente: com 2 processadores, a busca para de render perto de 7 ao mesmo tempo. Quem passa do teto espera (contato/conexao_da_funcao.py).
 TETO_DE_CONEXOES = 10
 # As funções do dono que o usuário restrito pode rodar. Ele não tem permissão de apagar em tabela nenhuma, e cada função confere sozinha o que pode sair:
-# a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e os dados de um teste que acabou sem contrato.
+# a 0037 e a 0047 só o que traz o marcador de teste, a 0060 o registro com mais de 6 meses, uma conta por vez e as contas e os nomes de um teste que acabou sem contrato.
 FUNCOES_DO_DONO = ("apagar_dado_de_teste()", "apagar_decisao_de_teste()", "limpar_registro_de_acesso()", "apagar_conta(INTEGER, TEXT)",
-                   "o_que_sai_do_teste(INTEGER)", "apagar_dados_do_teste(INTEGER, TEXT)")
+                   "apagar_dados_do_teste(INTEGER, TEXT)")
 
 
 def _url_do_dono(instancia: str) -> str:
