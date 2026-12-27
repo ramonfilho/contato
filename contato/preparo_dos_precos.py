@@ -47,13 +47,13 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
             tipo = juiz_dos_precos.do_item(item, chave, chamada)
             gasto += tipo["custo_usd"]
             if tipo["so_deste_contrato"]:
-                feito = chamar_o_banco("precos.guardar", {**do_item, "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
+                feito = chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
                 return bool(feito.get("guardou")), gasto
             compras = chamar_o_banco("precos.candidatos", {**do_item, "nomes": tipo["nomes"]})["candidatos"]
             notas = {c["id"]: c["nota"] for c in compras}
 
             def guardar(conferidas: dict[str, Any], final: bool) -> dict[str, Any]:
-                return chamar_o_banco("precos.guardar", {**do_item, "final": final, "conferencia": [{**r, "nota": notas[r["id"]]} for r in conferidas["respostas"]]})
+                return chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "final": final, "conferencia": [{**r, "nota": notas[r["id"]]} for r in conferidas["respostas"]]})
             primeira = juiz_dos_precos.conferir(item, compras, chave, chamada)
             gasto += primeira["custo_usd"]
         except ErroDoJuiz:

@@ -218,12 +218,12 @@ def _sem_repetir(linhas: Sequence[dict]) -> list[dict]:
     return saida
 
 
-def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date) -> str:
+def _motivo(l: dict, quer: str | None, corte: float, um_ano: dt.date, ha_tres_novos: bool) -> str:
     if quer and unidade(l["unidade"]) not in (quer, None):
         return f"A unidade é outra: {(l['unidade'] or '').lower()}, e o pedido é por {quer}."
     if l["nota"] < corte:
         return "Há outros preços de um produto mais parecido com o pedido."
-    if l["dia"] <= um_ano:
+    if l["dia"] <= um_ano and ha_tres_novos:
         return "A compra tem mais de um ano, e já há três preços do último ano."
     return "Já há preços bastantes do mesmo produto."
 
@@ -281,10 +281,10 @@ def escolher(linhas: Sequence[dict], hoje: dt.date, quer: str | None, quantidade
     ordem = _sem_repetir(sorted(linhas, key=lambda l: (-round(l["nota"], 2), -l["dia"].toordinal())))
     mesma = [l for l in ordem if unidade(l["unidade"]) in (quer, None)] if quer else ordem
     saida, corte = _que_servem(mesma, hoje, um_ano) if mesma else ([], SEMELHANCA_MINIMA)
-    dentro = {l["id"] for l in saida}
+    dentro, ha_tres_novos = {l["id"] for l in saida}, sum(l["usa"] and not l["antigo"] for l in saida) >= MINIMO      # é o que a frase do motivo diz
     fora = [l for l in ordem if l["id"] not in dentro and l["texto_igual"] >= SEMELHANCA_MINIMA]
     for l in fora[:MOSTRA_FORA]:
-        saida.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": _motivo(l, quer, corte, um_ano)})
+        saida.append({**l, "antigo": l["dia"] <= um_ano, "conta": None, "vale": None, "usa": False, "motivo": _motivo(l, quer, corte, um_ano, ha_tres_novos)})
     return saida
 
 
@@ -351,8 +351,8 @@ def escolher_conferidos(linhas: Sequence[dict], hoje: dt.date, quantidade: float
     if antigos and sum(l["usa"] for l in valem) < MINIMO:
         valem = [*novos, *antigos]
         _descartar(valem)
-    dentro = {l["id"] for l in valem}
-    sobram = [{**l, "usa": False, "motivo": "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] else "Já há preços bastantes do mesmo produto."}
+    dentro, ha_tres_novos = {l["id"] for l in valem}, sum(l["usa"] and not l["antigo"] for l in valem) >= MINIMO      # é o que a frase do motivo diz
+    sobram = [{**l, "usa": False, "motivo": "A compra tem mais de um ano, e já há três preços do último ano." if l["antigo"] and ha_tres_novos else "Já há preços bastantes do mesmo produto."}
               for l in mesmas if l["id"] not in dentro]
     return [*valem, *sobram, *sorted(fora, key=lambda l: -l["nota"])[:MOSTRA_OUTROS]]
 

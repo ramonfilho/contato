@@ -111,7 +111,7 @@ def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, 
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             novos = novos if pergunta(a) else []
-    return {"itens": [{"item_id": i["id"], "texto": _texto(i), "unidade": i["unidade"] or "unidade", "quantidade": float(i["quantidade"])} for i in novos]}
+    return {"itens": [{"item_id": i["id"], "como_estava": _como_esta(i), "texto": _texto(i), "unidade": i["unidade"] or "unidade", "quantidade": float(i["quantidade"])} for i in novos]}
 
 
 def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
@@ -130,7 +130,7 @@ def candidatos(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: i
     return {"candidatos": [{"id": l["id"], "nota": round(l["nota"], 3), "unidade": l["unidade"], "descricao": l["descricao"]} for l in achados]}
 
 
-def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True) -> dict[str, Any]:
+def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, conferencia: Any = (), sem_comparacao: str | None = None, final: bool = True, como_estava: str | None = None) -> dict[str, Any]:
     """Grava a pesquisa de um item já conferida. `conferencia` é uma lista de {id, nota, veredito, cabem, porque}, e `sem_comparacao` é por que o serviço feito para um contrato só não
     tem preço comparável. A compra que passou da etapa enquanto o modelo respondia não muda: guardou volta falso.
     `final` falso é a primeira vez: com menos de três preços, e alguma compra recusada, o item fica guardado e continua na lista do preparo, que tenta de novo. `pronto` diz se ele saiu dela."""
@@ -139,7 +139,8 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
     pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         item = _o_item(a, processo_id, item_id)
-        if not pergunta(a):
+        # o item que mudou enquanto o modelo respondia não recebe a resposta do texto antigo: ele continua na lista do preparo
+        if not pergunta(a) or como_estava not in (None, _como_esta(item)):
             return {"guardou": False}
         achados: list[dict] = []
         if not sem_comparacao:
@@ -223,8 +224,8 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         itens = _itens(v, processo_id)
         if not itens:
             return None
-        prontos = {l["item_id"] for l in v.execute("SELECT DISTINCT item_id FROM precos_achados_do_item WHERE processo_id = %s", (processo_id,)).fetchall()}
-    if novos := [i for i in itens if i["id"] not in prontos]:
+        prontos = {(l["item_id"], l["item_como_estava"]) for l in v.execute("SELECT DISTINCT item_id, item_como_estava FROM precos_achados_do_item WHERE processo_id = %s", (processo_id,)).fetchall()}
+    if novos := [i for i in itens if (i["id"], _como_esta(i)) not in prontos]:
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             if pergunta(a):
