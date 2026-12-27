@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from contato import db
+from contato import db, regras_do_edital, tela_da_compra
 from contato.lambdas import compras_banco
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
@@ -142,17 +142,17 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
-def _abre_a_compra(p, central):
+def _abre_a_compra(p, central, servico=False):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
         p.pg.select_option("select[name=secretaria]", "saude") if p.pg.locator("select[name=secretaria]").is_visible() else _escolhe_a_secretaria(p)
-    p.pg.fill("#t_1", "papel sulfite a4 branco")
-    p.pg.fill("#n_1", "1.000")
-    p.pg.fill("#t_2", "papel toalha")
-    p.pg.fill("#n_2", "40")
-    p.pg.press("#n_2", "Tab")
-    for n in (1, 2):
+    itens = (("limpeza predial", "12"),) if servico else (("papel sulfite a4 branco", "1.000"), ("papel toalha", "40"))
+    for n, (texto, quantidade) in enumerate(itens, 1):
+        p.pg.fill(f"#t_{n}", texto)
+        p.pg.fill(f"#n_{n}", quantidade)
+    p.pg.press(f"#n_{len(itens)}", "Tab")
+    for n in range(1, len(itens) + 1):
         p.pg.locator(f"[name=i_{n}]").first.wait_for(state="attached")
     p.clica("Abrir pedido")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
@@ -163,6 +163,14 @@ def _escolhe_a_secretaria(p):
     campo = p.pg.get_by_role("combobox").first
     campo.fill("Saúde")
     p.pg.get_by_role("option", name=re.compile("Saúde")).first.click()
+
+
+def _o_servico_segue_sem_modelo(p):
+    """Nenhuma compra de Contagem no banco de teste serve de modelo para a limpeza predial, e a página diz isso e deixa seguir."""
+    p.clica("Escolher o modelo", vai="/compras-parecidas")
+    p.pg.get_by_role("button", name="Escrever sem modelo").first.wait_for()
+    p.confere("modelo do serviço").clica("Escrever sem modelo", vai=r"/compra\?processo=")
+    p.espera("O próximo passo é o estudo técnico.").confere("modelo escolhido")
 
 
 def _segue_sem_modelo(p):
@@ -226,17 +234,18 @@ def _abre_da_lista(p):
     return p.confere("compra")
 
 
-@pytest.mark.parametrize("largura", [390, 1280, 1800])
-@pytest.mark.parametrize("quem_abre", ["saude", "central"])
-def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, largura):  # noqa: F811
+@pytest.mark.parametrize("quem_abre, servico, largura", [
+    ("saude", False, 390), ("saude", False, 1280), ("saude", False, 1800), ("central", False, 390), ("central", False, 1280), ("central", False, 1800),
+    ("saude", True, 1800), ("central", True, 1280)], ids=lambda v: {False: "material", True: "servico"}.get(v, str(v)) if isinstance(v, bool) else str(v))
+def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, servico, largura):  # noqa: F811
     defeitos: list[str] = []
     central = Pessoa(navegador, site, "central", largura, defeitos)
     dela = Pessoa(navegador, site, "saude", largura, defeitos) if quem_abre == "saude" else central
     # na compra que a secretaria abre, quem aprova o estudo e o termo é uma pessoa nomeada na tela Usuários. Na outra, ninguém foi nomeado, e aprova o setor de compras
     aprova = _cadastra_quem_aprova(navegador, site, central, largura, defeitos) if quem_abre == "saude" else central
     central.pg.goto(site.raiz + "/compras")
-    _abre_a_compra(dela, quem_abre == "central")
-    (_segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
+    _abre_a_compra(dela, quem_abre == "central", servico)
+    (_o_servico_segue_sem_modelo if servico else _segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
     # o responsável e o prazo, e o número do SEI
     dela.pg.click("#etapa-estudo-tecnico [data-abre]")
@@ -333,6 +342,8 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
 
     # só agora os números são obrigatórios, e a data da disputa já vem contada
     central.espera("Faltam só os números.").confere("numeros")
+    # o prazo é o do art. 18 do Decreto Municipal 973/2023, e o do serviço é maior que o do material
+    assert central.pg.input_value("[name=dia_da_disputa]") == f'{regras_do_edital.calendario(tela_da_compra.agora().date(), "servico" if servico else "material").disputa:%d/%m/%Y}'
     assert central.pg.locator("#numeros button[type=submit]").is_disabled()
     for campo, valor in (("numero_do_edital", "15/2027"), ("numero_do_processo", "201/2027"), ("numero_do_pregao", "9/2027"), ("processo_no_sei", "26.0.000001234-5"), ("pregoeiro", "Pregoeira de Teste")):
         central.pg.fill(f"#p-{campo}", valor)
