@@ -49,6 +49,7 @@ TELAS = {"/": "Início", "/entrar": "Entrada", "/processos": "Processos de compr
          "/privacidade": "Aviso de privacidade", "/plano-anual": "Plano anual", "/custo-ia": "Custo de IA",
          "/compras": "Compras", "/compra": "Página da compra", "/documento": "Documento da compra", "/precos": "Pesquisa de preços",
          "/completar": "Complete o pedido", "/liberacoes": "Liberações", "/publicar": "Pronto para publicar"}
+TELAS |= {"/esqueci-a-senha": "Esqueci a senha", "/esqueci-a-senha/codigo": "Crie a senha nova"}      # contato/tela_da_senha_esquecida.py
 # o assunto do SNS só aceita letra sem acento
 ASSUNTO_LENTO, ASSUNTO_CHEIO = "Sistema de compras de Contagem lento agora", "Sistema de compras de Contagem perto do limite de uso"
 BRASILIA = timezone(timedelta(hours=-3))

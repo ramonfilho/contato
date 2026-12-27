@@ -4,6 +4,6 @@
 - **Quem tem cadastro não aparece.** O pedido do código e a entrada respondem igual para o e-mail com e sem cadastro. A senha errada, a conta que espera os 15 minutos e o e-mail sem cadastro leem a mesma frase.
 - **Limites.** Por pessoa, 3 pedidos em 15 minutos e 10 por dia. Por endereço de internet, 400 por hora e 1.200 por dia, porque a prefeitura sai inteira por um endereço só. O teste faz 360 pedidos de 120 pessoas na mesma hora.
 - **Defeito achado com o usuário do ar.** O pedido lia o nome da prefeitura numa tabela que o usuário `compras_app` só enxerga quando a transação diz qual é. Ninguém com cadastro receberia o código. Os testes deste pacote agora abrem o banco com esse usuário.
-- **Antes de publicar.** O Ramon roda `python3 scripts/aws/liga_o_email_da_senha.py --aplicar` (infra/github/README.md, última seção). Sem o comando a publicação para com acesso negado.
+- **Antes de entrar na linha principal.** Entrar já publica, então o Ramon roda antes `python3 scripts/aws/liga_o_email_da_senha.py --aplicar` (infra/github/README.md, última seção). O comando roda de qualquer pasta. Sem ele a publicação para com acesso negado.
 - **Banco.** Migração 0068, tabela `codigo_da_senha`. As linhas saem depois de um dia, pela rotina do dia.
 - **Desfazer.** `--volta` no mesmo comando tira a permissão, os registros e o remetente. O desfazer da tabela está no começo da 0068.

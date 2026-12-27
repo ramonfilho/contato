@@ -6,7 +6,7 @@ import pytest
 from psycopg.conninfo import make_conninfo
 
 from contato import acesso_do_piloto as acesso
-from contato import db, envio_de_email, senha_esquecida
+from contato import aviso_de_lentidao, db, envio_de_email, senha_esquecida
 from contato import tela_da_senha_esquecida as paginas
 from contato import tela_do_piloto as tela
 from contato import tela_visual as visual
@@ -240,3 +240,8 @@ def test_a_rotina_do_dia_apaga_os_pedidos_velhos_com_o_usuario_do_ar(equipe, cai
     _pedido(equipe, "central")
     compras_banco.executar(equipe, "teste.do_dia", {})
     assert equipe.execute("SELECT count(*) AS n FROM codigo_da_senha").fetchone()["n"] == 1
+
+
+def test_as_duas_paginas_tem_no_aviso_de_lentidao_o_nome_que_a_pessoa_le():
+    for rota, html in ((PEDIR, paginas.pagina_do_pedido("/b")), (TROCAR, paginas.pagina_do_codigo("/b", pediu=True))):
+        assert f"<h1>{aviso_de_lentidao.TELAS[rota]}</h1>" in html
