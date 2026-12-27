@@ -487,6 +487,54 @@ def test_o_nome_inteiro_da_secretaria_se_le_no_cadastro_e_no_pedido(casa, navega
             assert p.pg.locator(campo).evaluate("c => c.scrollWidth <= c.clientWidth + 1"), rota
 
 
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_sair_do_campo_da_secretaria_nao_move_o_botao_e_o_primeiro_clique_chega(casa, navegador, largura):  # noqa: F811
+    """27/12/2026: a saída do campo punha o nome inteiro da secretaria embaixo dele, o botão descia 25 pontos no meio do clique, e no motor do Safari o clique em Salvar o que aprova não chegava."""
+    p = Pessoa(casa, navegador, viewport={"width": largura, "height": 900}, reduced_motion="reduce")
+    p.abrir("/usuarios")
+    p.pg.locator("details.muda-usuario:visible summary").first.click()
+    painel = p.pg.locator("details.muda-usuario[open]:visible form[aria-label$='aprova']").first
+    campo, botao = painel.locator("[role=combobox]"), painel.get_by_role("button", name="Salvar o que aprova")
+    botao.evaluate("b => b.scrollIntoView({ block: 'center' })")
+    campo.focus()
+
+    def meio():      # apertado, o botão encolhe um pouco em volta do mesmo ponto
+        c = botao.bounding_box()
+        return round(c["x"] + c["width"] / 2), round(c["y"] + c["height"] / 2)
+    antes = meio()
+    p.pg.keyboard.type("previdencia")
+    p.pg.mouse.move(*antes)
+    p.pg.evaluate("document.addEventListener('click', e => sessionStorage.setItem('clicou', e.target.closest('button') ? 'no botão' : 'fora'), true)")
+    p.pg.mouse.down()
+    p.pg.wait_for_timeout(120)
+    assert meio() == antes and len(campo.input_value()) == 85                                     # a única que serve já ficou escolhida
+    p.pg.mouse.up()
+    p.pg.wait_for_function("sessionStorage.getItem('clicou') === 'no botão'")
+
+
+@pytest.mark.parametrize("largura", [390, 1280])
+def test_mudar_o_texto_e_clicar_em_abrir_pedido_nao_move_o_botao(casa, navegador, largura):  # noqa: F811
+    """O recado de conferir os itens fica em cima do botão, e saía da página no meio do clique de quem mudava um texto e ia direto a Abrir pedido."""
+    p = Pessoa(casa, navegador, "saude", viewport={"width": largura, "height": 900}, reduced_motion="reduce")
+    p.abrir("/pedido")
+    p.escrever(1, "bola futsal")
+    expect(p.pg.locator("#i_1-campo")).to_be_visible()
+    p.pg.evaluate("document.querySelector('[data-estado]').textContent = document.querySelector('form[data-confira]').getAttribute('data-confira')")
+    p.pg.locator("#t_1").focus()
+    p.pg.keyboard.press("End"), p.pg.keyboard.type(" 2")
+    botao = p.pg.locator("button[value=abrir]")
+    botao.evaluate("b => b.scrollIntoView({ block: 'center' })")
+    antes = botao.bounding_box()
+    p.pg.mouse.move(antes["x"] + antes["width"] / 2, antes["y"] + antes["height"] / 2)
+    p.pg.evaluate("document.addEventListener('click', e => { window.__clicou = e.target.closest('button') ? 'no botão' : 'fora'; }, true)")
+    p.pg.mouse.down()
+    p.pg.wait_for_timeout(120)
+    agora = botao.bounding_box()
+    assert abs(agora["y"] + agora["height"] / 2 - antes["y"] - antes["height"] / 2) <= 1
+    p.pg.mouse.up()
+    p.pg.wait_for_function("window.__clicou === 'no botão'")
+
+
 def test_nada_foge_do_padrao_nem_corta_com_a_letra_a_200_por_cento(pessoa):
     """O conferidor do pacote (botão sem nome, campo sem nome à vista, letra pequena), e a janela pela metade, que é o que o zoom de 200% faz."""
     for rota in ("/", "/pedido", "/processos", "/usuarios", "/fornecedores", "/busca?q=papel"):
