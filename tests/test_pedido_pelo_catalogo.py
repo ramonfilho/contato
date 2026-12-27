@@ -291,7 +291,8 @@ def test_a_quantidade_que_falta_diz_qual_e_a_linha(fonte, con):
 def test_todo_campo_de_numero_das_telas_le_o_ponto_do_milhar(monkeypatch):
     """Decisão 236. São três campos: a quantidade do pedido e os dois valores do filtro do plano anual, e os três passam por _valor."""
     fontes = "".join((tela.PASTA_ESTATICA.parent / nome).read_text(encoding="utf-8") for nome in ("tela_visual.py", "tela_compras_parecidas.py", "fornecedores_na_tela.py"))
-    assert re.findall(r'<input\b[^>]*?name="([^"]+)"[^>]*?inputmode="(?:decimal|numeric)"', fontes) == ["n_{n}", "vmin", "vmax"]
+    # {nome} é o dia de _campo_data, que quem lê é tela_do_piloto._data
+    assert re.findall(r'<input\b[^>]*?name="([^"]+)"[^>]*?inputmode="(?:decimal|numeric)"', fontes) == ["n_{n}", "{nome}", "vmin", "vmax"]
     vistos = {}
     monkeypatch.setattr(tela.exemplo, "filtrar", lambda itens, **filtros: vistos.update(filtros) or [])
     monkeypatch.setattr(tela.exemplo, "ordenar", lambda itens, *a, **k: itens, raising=False)

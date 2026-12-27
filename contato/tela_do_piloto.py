@@ -21,7 +21,10 @@ Rotas, a partir do caminho base (padrão /prefeituras/compras):
   GET  /plano-anual/exportar  a tabela filtrada em planilha (CSV)
   GET  /busca?q=          a busca geral (plano anual, compras, contratos e documentos), só no que o usuário pode ver (busca.buscar da função do banco), com ?tipo e ?pagina
   GET  /pedido            o pedido em texto livre: a secretaria escreve o que precisa e a quantidade, o sistema encaixa cada linha no item do catálogo e mostra (POST com acao=linha), e ela abre (POST, 303 para /processos?aberto=1)
-  GET  /processos         os processos que o usuário vê, com a secretaria de cada um. Toda compra começa em /pedido, onde a pessoa diz também a unidade de cada item
+  GET  /compras           as compras que o usuário vê, com a etapa e de quem é a vez. É também a página inicial (/) e o endereço antigo (/processos). Toda compra começa em /pedido
+  GET  /compra?processo=<n>  a página da compra: as 9 etapas, o próximo passo, os documentos, o histórico e os itens (contato/tela_da_compra.py). POST envia, aprova, devolve e anota
+  GET  /documento?processo=<n>&tipo=<t>  um documento por partes (contato/tela_do_documento.py). POST manda escrever, corrige, envia, aprova e devolve
+  GET  /precos?processo=<n>  a pesquisa de preços da compra (contato/tela_dos_precos.py)
   GET  /compras-parecidas?processo=<n>  as 3 compras parecidas de Contagem para escolher o modelo do documento, ou a escolha já feita (com &lista=1, que o tela.js põe no
                               clique, a página já vem com a lista. POST procura de novo, procura em outros órgãos, escolhe ou segue sem modelo)
   GET  /fornecedores      as empresas que já venderam para a prefeitura, com os contratos de cada uma, com ?q, ordem, pagina (fornecedores.listar da função do banco)
@@ -112,7 +115,7 @@ CABECALHOS = {
 PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 ESTATICOS = {"govbr.css": "text/css; charset=utf-8", "tema-bring.css": "text/css; charset=utf-8", "tela.css": "text/css; charset=utf-8",
              "interface.css": "text/css; charset=utf-8", "interface.js": "text/javascript; charset=utf-8", "interface-ajustes.js": "text/javascript; charset=utf-8",
-             "tela.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
+             "tela.js": "text/javascript; charset=utf-8", "compra.css": "text/css; charset=utf-8", "compra.js": "text/javascript; charset=utf-8", "sora-400-latin.woff2": "font/woff2", "sora-400-latin-ext.woff2": "font/woff2",
              "logo-branca-bring.svg": "image/svg+xml", "logo-azul-escura-bring.svg": "image/svg+xml"}
 CASCATA_SEGUNDOS = 60  # quanto a cascata de um usuário fica em memória (a lista de secretarias não muda no meio de uma visita)
 FUSO_DO_BRASIL = timezone(timedelta(hours=-3))
@@ -193,9 +196,35 @@ class Fonte:
         """Uma mudança num usuário: o poder de criar acessos, o bloqueio ou a senha. O banco decide se quem pede alcança o alvo."""
         return self._chamar("acesso.mudar_usuario", {"usuario_id": usuario_id, "alvo_id": alvo_id, **mudanca})
 
-    def lista_de_processos(self, usuario_id: int) -> list[dict]:
-        """Os processos que o usuário vê (a regra de acesso do banco separa a secretaria do setor central)."""
-        return self._chamar("processo.listar", {"usuario_id": usuario_id})["processos"]
+    def compras(self, usuario_id: int, pagina: int = 1) -> dict:
+        """As compras que o usuário vê, com o ponto de cada uma (contato/compra_em_andamento.py). A regra de acesso do banco separa a secretaria do setor central."""
+        return self._chamar("compra.listar", {"usuario_id": usuario_id, "pagina": pagina})
+
+    def compra(self, usuario_id: int, compra_id: int) -> dict | None:
+        return self._chamar("compra.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def andar(self, usuario_id: int, compra_id: int, etapa: str, acao: str, por: str, motivo: str | None = None) -> dict:
+        """Envia, aprova ou devolve. Volta feito, ou recusado com a frase da regra."""
+        return self._chamar("compra.andar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "acao": acao, "por": por, **({"motivo": motivo} if motivo else {})})
+
+    def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
+        return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
+
+    def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
+        """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
+        return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
+
+    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False) -> dict:
+        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo})
+
+    def retomar_documento(self, usuario_id: int, compra_id: int, tipo: str) -> dict:
+        return self._chamar("documento.retomar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
+
+    def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
+        return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
+
+    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int) -> dict:
+        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem})
 
     def encaixar(self, textos: list[str]) -> list[dict]:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""
@@ -641,8 +670,10 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         return _redireciona(base, "/entrar", [_cookie("", base, 0)])
     if rota == "/pedido" and metodo in ("GET", "POST"):
         return _pedido(evento, fonte, usuario_id, sessao, base, metodo, segredo)
-    if rota == "/processos" and metodo == "GET":
-        return _processos(evento, fonte, usuario_id, sessao, base, segredo)
+    if rota in ("/", "/compras", "/processos") and metodo == "GET":      # /processos é o endereço de antes de 27/12/2026, e quem o guardou chega na mesma lista
+        return _compras(evento, fonte, usuario_id, sessao, base, segredo)
+    if rota in PAGINAS_DA_COMPRA and metodo in ("GET", "POST"):
+        return _da_compra(rota, evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota == "/compras-parecidas" and metodo in ("GET", "POST"):
         return _compras_parecidas(evento, fonte, usuario_id, sessao, base, metodo, segredo)
     if rota == "/usuarios" and metodo in ("GET", "POST"):
@@ -662,8 +693,6 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
     def nao_achou(texto: str = "O endereço não leva a nenhuma página.") -> dict:
         return _resposta(404, visual.pagina_de_erro("Página não encontrada", texto, base, cascata))
 
-    if rota == "/":
-        return _resposta(200, visual.pagina_inicial(cascata, base, fonte.lista_de_processos(usuario_id)))
     if rota == "/busca":
         from contato import busca_na_tela  # só aqui: o resto da tela não paga a importação
         p = busca_na_tela.parametros(consulta)
@@ -912,7 +941,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
                       "unidade": l["unidade"] or None})
     retorno = fonte.abrir_pedido(usuario_id, secretaria, itens, campos.get("pagina", "")[:64])
     if retorno.get("aberto") is True:
-        return _redireciona(base, f"/processos?aberto={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}")
+        return _redireciona(base, f"/compra?processo={_inteiro(str(retorno.get('id') or ''), 0, 0, 10 ** 9)}&feito=aberta")
     return pagina(400, "Não foi possível abrir o pedido: " + str(retorno.get("texto") or "confira os campos") + ".")
 
 
@@ -950,13 +979,29 @@ def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:
     return opcoes, [f"{o['tipo']}:{o['codigo']}" for o in opcoes]
 
 
-def _processos(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, segredo: str) -> dict:
-    """A tela de processos de compra: a lista do que o usuário enxerga. Quem vê o quê é o banco (regra de acesso por linha). Toda compra começa em Novo pedido (Decisão 259)."""
+def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, segredo: str) -> dict:
+    """A página inicial: as compras que a pessoa vê, com as que esperam por ela na frente. Toda compra começa no botão Nova compra (Decisões 259 e 291)."""
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
-    from contato.tela_compras_parecidas import MOLDE_DA_ESPERA  # o que entra no lugar da tabela assim que a pessoa clica em Compras parecidas
-    return _resposta(200, visual.pagina_processos(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao), processos=fonte.lista_de_processos(usuario_id),
-                                                  aberto=_inteiro(_consulta(evento).get("aberto", ""), 0, 0, 10 ** 9), molde=MOLDE_DA_ESPERA))
+    from contato import tela_da_compra  # só aqui: o resto da tela não paga a importação
+    return _resposta(200, tela_da_compra.pagina_das_compras(base=base, cascata=_cascata(fonte, usuario_id, segredo, sessao),
+                                                            lista=fonte.compras(usuario_id, _inteiro(_consulta(evento).get("pagina", ""), 1))))
+
+
+# rota: (o módulo, o tamanho máximo do envio)
+PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
+
+
+def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
+    """As páginas de uma compra: a dela, a de cada documento e a dos preços. Todas atendem com a mesma assinatura."""
+    if usuario_id is None:
+        return _para_entrar(evento, base, sessao)
+    modulo, tamanho = PAGINAS_DA_COMPRA[rota]
+    pagina = importlib.import_module(f"contato.{modulo}")
+    campos = _formulario(evento, tamanho) if metodo == "POST" else {}
+    if metodo == "POST" and not _token_confere(campos, segredo, sessao):
+        return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+    return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
 
 
 def _cabecalho(evento: dict, nome: str) -> str:
@@ -1212,7 +1257,7 @@ def _com_juiz(resposta: dict, argumentos: dict, funcao: str, banco: Callable[[st
     return segunda
 
 
-VOLTA_DO_ENVIO = {"/pedido": "/processos", "/entrar": "/entrar", "/sair": "/entrar"}    # os outros envios voltam para a própria página
+VOLTA_DO_ENVIO = {"/pedido": "/compras", "/entrar": "/entrar", "/sair": "/entrar"}    # os outros envios voltam para a própria página
 
 
 def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
@@ -1227,9 +1272,9 @@ def _para_onde_volta(evento: dict, base: str) -> tuple[str, str | None, bool]:
         consulta = "&".join(campo for campo in consulta.split("&") if campo != "lista=1")
         return f"{base}{rota}{'?' + consulta if consulta else ''}", None, False
     destino = VOLTA_DO_ENVIO.get(rota, rota)
-    if rota == "/compras-parecidas":
-        campos = _formulario(evento)
-        guardados = {k: campos[k] for k in ("processo", "tipo", "forma") if re.fullmatch(r"[a-z0-9_]{1,40}", campos.get(k, ""))}
+    if rota == "/compras-parecidas" or rota in PAGINAS_DA_COMPRA:
+        campos = _formulario(evento, PAGINAS_DA_COMPRA.get(rota, ("", TAMANHO_MAXIMO_DO_CORPO))[1])
+        guardados = {k: campos[k] for k in ("processo", "tipo", "forma", "de") if re.fullmatch(r"[a-z0-9_]{1,40}", campos.get(k, ""))}
         destino += "?" + urlencode(guardados) if guardados else ""
     return base + destino, f"{base}/no-ar" if destino == "/entrar" else None, rota not in ("/entrar", "/sair")
 

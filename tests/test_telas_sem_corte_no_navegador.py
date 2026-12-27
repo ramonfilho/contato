@@ -122,8 +122,9 @@ LETRAS_E_CAMPOS = """() => {
     if (c.left < 0 || c.right > innerWidth + 1) achados.push('sai da janela: ' + nome(e));
     if (e.scrollWidth > e.clientWidth + 1 && !e.matches('summary, option, label')) achados.push('corta de lado: ' + nome(e));
     if (e.matches('textarea, button') && e.scrollHeight > e.clientHeight + 1) achados.push('corta embaixo: ' + nome(e));
-    if (e.matches('select')) { regua.font = letra.font; const sobra = e.clientWidth - parseFloat(letra.paddingLeft) - parseFloat(letra.paddingRight);
-      [...e.options].forEach(o => { if (regua.measureText(o.text).width > sobra) achados.push('a unidade não cabe: ' + o.text); }); }
+    const lista = e.uiSelect || (e.matches('select:not(.ui-fora)') ? e : null);      // a unidade se escolhe escrevendo, num campo do pacote de interface
+    if (lista) { regua.font = letra.font; const sobra = e.clientWidth - parseFloat(letra.paddingLeft) - parseFloat(letra.paddingRight);
+      [...lista.options].forEach(o => { if (regua.measureText(o.text).width > sobra) achados.push('a unidade não cabe: ' + o.text); }); }
   });
   return achados;
 }"""
