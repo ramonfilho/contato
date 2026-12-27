@@ -33,7 +33,7 @@ def test_os_arquivos_citados_existem():
 def test_a_instalacao_do_navegador_que_para_e_tentada_de_novo(tmp_path, paradas, saida, chamadas):
     """O timeout de mentira responde 124, o de quem foi cortado, nas primeiras chamadas. Nada é instalado aqui."""
     conta = tmp_path / "conta"
-    for nome, corpo in {"sudo": 'exec "$@"', "dpkg": "exit 0",
+    for nome, corpo in {"sudo": 'exec "$@"', "dpkg": "exit 0", "sed": "exit 1",
                         "timeout": f'echo x >> "{conta}"; [ "$(wc -l < "{conta}")" -gt {paradas} ] || exit 124'}.items():
         (tmp_path / nome).write_text(f"#!/bin/bash\n{corpo}\n", encoding="utf-8")
         (tmp_path / nome).chmod(0o755)
