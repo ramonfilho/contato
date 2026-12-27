@@ -269,7 +269,7 @@ def _mudou(a: db.Conexao, documento_id: int, atual: dict[str, Any], sobre: int) 
 
 def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, texto: str, sobre: int) -> dict[str, Any]:
     """A correção da pessoa. `sobre` é a linha que ela tinha na tela: se outra pessoa gravou no meio, nada é trocado, e volta o texto de agora para ela juntar os dois. O dado que ela
-    corrigiu muda sozinho no resto do documento, e `trocou` diz se mudou (contato/troca_do_dado.py)."""
+    corrigiu muda sozinho só nos quadros, e `trocou` diz se a página tem o que mostrar: um quadro trocado ou uma frase para escolher (contato/troca_do_dado.py)."""
     texto = _texto("texto", texto, TAMANHO_DO_TEXTO)
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -284,27 +284,38 @@ def corrigir_parte(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: 
         trocas = troca_do_dado.no_que_vai_junto(a, {"id": usuario.id, "papel": usuario.papel}, compra, tipo, ficha, mudou) if mudou else []
         if mudou:
             troca_do_dado.inserir_ficha(a, processo_id, documento["id"], usuario_id, "pessoa", ficha, mudou, trocas)
-    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": any(t["documento_id"] == documento["id"] for t in trocas)}
+    return {"gravada": True, "id": novo, "mudou_na_ficha": mudou, "trocou": bool(mudou)}
 
 
-def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, ordem: int, chave: str, sobre: int, duvida: bool = False) -> dict[str, Any]:
-    """Um clique e a parte passa a dizer o valor de agora deste dado. `sobre` é a linha que a pessoa tinha na tela: se a parte mudou depois, nada é trocado."""
+def trocar_dado(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, visto: str, escolhidas: list[int]) -> dict[str, Any]:
+    """Um clique resolve o aviso: as frases escolhidas passam a dizer o valor de agora, e as outras ficam como certas, com quem clicou. Sem nenhuma escolhida, é o "Está certo assim".
+    `visto` é a marca do que estava na tela: se uma frase ou o dado mudou depois, nada é trocado. O segundo clique da mesma pessoa vale como o primeiro."""
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
+    if not isinstance(escolhidas, list) or not all(isinstance(n, int) and not isinstance(n, bool) for n in escolhidas):
+        raise CompraInvalida("as escolhidas sao os numeros das frases da tela")
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        _, documento, atual = _a_parte(a, usuario, processo_id, tipo, ordem, cadastro)
-        if atual["estado"] != "pronta" or _mudou(a, documento["id"], atual, sobre):
-            return {"trocada": False}
-        return {"trocada": troca_do_dado.no_clique(a, processo_id, documento["id"], usuario_id, atual, chave, duvida) is not None}
+        compra, quem = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro), {"id": usuario.id, "papel": usuario.papel}
+        tipos = troca_do_dado.juntos(quem, compra, tipo)
+        if tipo not in tipos:
+            raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
+        (ficha, mudancas), linhas = troca_do_dado.ler_ficha(a, processo_id), troca_do_dado.cliques(a, processo_id)
+        itens = troca_do_dado.para_escolher(a, compra, tipos, ficha, mudancas, linhas)
+        if not itens or troca_do_dado.visto(itens) != visto:
+            return {"feito": any(t.get("visto") == visto for l in linhas if l["usuario_id"] == usuario_id and not l["desfeito"] for t in l["trocas"])}
+        troca_do_dado.no_clique(a, processo_id, usuario_id, ficha, itens, set(escolhidas))
+    return {"feito": True}
 
 
 def desfazer_troca(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, troca: int) -> dict[str, Any]:
-    """Um clique e as partes que o sistema trocou neste documento voltam ao texto de antes. A que a pessoa corrigiu continua com o que ela escreveu."""
+    """Um clique e as partes daquela troca voltam ao texto de antes, com o aviso. A que a pessoa corrigiu depois continua com o que ela escreveu."""
     usuario, cadastro = _para_a_pessoa(con, usuario_id, processo_id, tipo)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         compra = compra_em_andamento.ler_para_gravar(a, processo_id, cadastro)
-        if not compra["documentos"].get(tipo) or not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+        tipos = troca_do_dado.juntos({"id": usuario.id, "papel": usuario.papel}, compra, tipo)
+        if tipo not in tipos:
             raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
-        return {"voltaram": troca_do_dado.desfazer(a, processo_id, compra["documentos"][tipo]["id"], usuario_id, troca)}
+        voltaram = troca_do_dado.desfazer(a, processo_id, [compra["documentos"][t]["id"] for t in tipos], usuario_id, troca)
+    return {"desfez": voltaram is not None, "voltaram": voltaram or []}
 
 
 def devolver_o_termo(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
@@ -376,7 +387,10 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         lidas = [dict(p) for p in v.execute(PARTES_DE_AGORA, (documento["id"],)).fetchall()]
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
-        trocou = troca_do_dado.feitas(v, compra, tipo, lidas) if ficha else []
+        linhas = troca_do_dado.cliques(v, processo_id) if ficha else []
+        trocou = troca_do_dado.feitas(compra, tipo, lidas, linhas)
+        quem_le = acesso_do_piloto.usuario_por_id(con, usuario_id)
+        itens = troca_do_dado.para_escolher(v, compra, troca_do_dado.juntos({"id": quem_le.id, "papel": quem_le.papel}, compra, tipo), ficha, mudancas, linhas) if quem_le and documento["estado"] == "pronto" else []
         no_termo = troca_do_dado.o_termo_diz_outra_coisa(v, compra, ficha, mudancas) if tipo != troca_do_dado.TERMO else []
     pessoas = {l["id"]: l["nome"] for l in con.execute("SELECT id, nome FROM usuario WHERE id = ANY(%s)", ([x["usuario_id"] for x in [*lidas, *mudancas, *trocou]],)).fetchall()}
 
@@ -388,13 +402,15 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int, *, tipo: str, depois
         return saem
     # o que este documento ainda diz do jeito antigo. O aprovado não muda sozinho: a página mostra. O Anexo I do edital é o termo aprovado, e aparece pelo termo
     prontas = [p for p in lidas if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
-    diferente, duvida = com_quem(ficha_guardada.diferencas(prontas, ficha, mudancas)), com_quem(ficha_guardada.duvidas(prontas, ficha, mudancas))
+    diferente = com_quem(ficha_guardada.diferencas(prontas, ficha, mudancas, troca_do_dado.certas(linhas, documento["id"])))
+    a_trocar = {"visto": troca_do_dado.visto(itens), "frases": [{**{k: v for k, v in x.items() if k not in ("frase", "lugar", "documento_id")}, "n": n, "muda": x["lugar"] is not None}
+                                                                for n, x in enumerate(com_quem(itens))]} if itens else None
     sinal = max([documento["chamado_em"], *(p["gravada_em"] for p in lidas)])
     # o relógio de uma parte escrita de novo começa no clique, e não na primeira escrita do documento
     escrevendo_de_novo = documento["estado"] == "escrevendo" and documento["terminou_em"] is not None
     segundos = _segundos(documento["chamado_em"]) if escrevendo_de_novo else _segundos(documento["comecou_em"], documento["terminou_em"])
     return {"compra": compra, "documento": {**documento, "segundos": segundos,
                                             "parado": documento["estado"] == "escrevendo" and _segundos(sinal) >= _espera(documento["voltas_sem_parte"]),
-                                            "diferente": diferente, "duvida": duvida, "o_termo_diz": com_quem(no_termo),
-                                            "trocou": [{k: t[k] for k in ("troca", "quando", "dados")} for t in trocou]},
+                                            "diferente": diferente, "a_trocar": a_trocar, "o_termo_diz": com_quem(no_termo),
+                                            "trocou": [{**{k: t[k] for k in ("troca", "quando", "dados")}, "quem": pessoas.get(t["usuario_id"], "")} for t in trocou]},
             "partes": [{**{k: v for k, v in p.items() if k != "usuario_id"}, "quem": pessoas.get(p["usuario_id"], "")} for p in lidas if p["id"] > depois_de]}

@@ -1,12 +1,12 @@
-"""O dado que a pessoa corrige numa parte muda sozinho no resto do documento, e o termo aprovado só muda quando volta (27/12/2026).
+"""O dado que a pessoa corrige numa parte: os quadros acompanham sozinhos, o texto só muda com o clique dela, e o termo aprovado só muda quando volta (27/12/2026).
 
 Para que serve: ninguém procura o mesmo prazo em cinco partes. A página diz em uma linha o que foi trocado e onde, com um clique para desfazer.
 Entrada: a ficha da compra com o que acabou de mudar (contato/ficha_guardada.py) e as partes gravadas dos documentos.
 O que acontece:
-1- a correção de uma parte leva o valor novo às outras partes do documento que ainda não foi enviado. O edital e a minuta vão no mesmo envio, e por isso mudam juntos. A parte que uma
-   pessoa escreveu e a frase que pode ser de outro assunto não mudam sozinhas: a página mostra o lugar, e um clique troca (`no_clique`);
-2- cada parte trocada é uma linha nova em parte_do_documento, e a coluna `trocas` da ficha guarda a linha de antes e a de depois. Desfazer põe a de antes de volta, e só na parte que
-   ninguém mexeu depois;
+1- a correção de uma parte leva o valor novo aos campos dos quadros do documento que ainda não foi enviado. O edital e a minuta vão no mesmo envio, e por isso mudam juntos. O texto não
+   muda sozinho: a página mostra cada frase, a pessoa escolhe e um clique troca (`no_clique`). O que ela não escolheu, ou disse que está certo assim, fica gravado com o nome dela;
+2- cada parte trocada é uma linha nova em parte_do_documento, e a coluna `trocas` da ficha guarda a linha de antes e a de depois, e as frases que ficaram (`certas`). Desfazer põe a parte
+   de antes de volta, só onde ninguém mexeu depois, e o aviso volta junto;
 3- o Anexo I do edital é o termo aprovado, letra por letra. Ninguém corrige o anexo. Quando um dado muda depois da aprovação, `o_termo_diz_outra_coisa` diz qual, e o edital não segue
    assim. Quem está com a vez devolve o termo com um clique (contato/documentos_do_processo.py), e ele volta à secretaria já com o valor novo no lugar;
 4- o termo aprovado de novo vai para o Anexo I na mesma gravação, e a compra volta para o edital quando a requisição não fala do que mudou.
@@ -15,7 +15,9 @@ Como se prova: tests/test_troca_do_dado.py e tests/test_percurso_dos_quatro_docu
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import hashlib
+import json
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -64,50 +66,91 @@ def no_documento(a: db.Conexao, processo_id: int, documento_id: int, usuario_id:
     return [{**t, "documento_id": documento_id, "partes": [linhas[o] for o in t["partes"] if o in linhas]} for t in feitas]
 
 
+def juntos(quem: Mapping[str, Any], compra: Mapping[str, Any], tipo: str) -> list[str]:
+    """O documento da página e o que segue no mesmo envio (o edital e a minuta), se a pessoa pode mudar o texto deles agora."""
+    todos = etapas_da_compra.DOCUMENTOS[etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo]]
+    return [t for t in sorted(todos, key=lambda t: t != tipo) if compra["documentos"].get(t) and etapas_da_compra.pode_mexer_no_texto(quem, compra, t)]
+
+
 def no_que_vai_junto(a: db.Conexao, quem: Mapping[str, Any], compra: Mapping[str, Any], tipo: str, ficha: Mapping[str, Any], mudou: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """A troca no documento corrigido e no que segue no mesmo envio (o edital e a minuta). O documento já enviado não muda."""
-    juntos = [compra["documentos"][t]["id"] for t in etapas_da_compra.DOCUMENTOS[etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo]]
-              if compra["documentos"].get(t) and etapas_da_compra.pode_mexer_no_texto(quem, compra, t)]
-    return [t for d in juntos for t in no_documento(a, compra["processo"]["id"], d, quem["id"], ficha, mudou)]
+    """A troca nos quadros do documento corrigido e do que vai no mesmo envio. O documento já enviado não muda."""
+    return [t for d in juntos(quem, compra, tipo) for t in no_documento(a, compra["processo"]["id"], compra["documentos"][d]["id"], quem["id"], ficha, mudou)]
 
 
-def no_clique(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, atual: Mapping[str, Any], chave: str, duvida: bool) -> int | None:
-    """A pessoa mandou trocar o dado numa parte que o sistema não troca sozinho: a que alguém escreveu à mão, ou a frase que pode ser de outro assunto. Volta a linha nova da parte, e o
-    Desfazer vale para ela também. None quando não há mais o que trocar ali."""
-    ficha, mudancas = ler_ficha(a, processo_id)
-    if not ficha or not (dela := [m for m in mudancas if m["chave"] == chave]):
-        return None
-    nova = ficha_guardada.trocar_aqui(atual, ficha, mudancas, chave, not duvida)
-    if (atual["texto"] or "", atual["quadros"]) == (nova["texto"], nova["quadros"]):
-        return None
-    para = inserir_parte(a, processo_id, documento_id, usuario_id, atual["por"], nova)
-    feita = {"chave": chave, "nome": ficha_guardada.nome(chave), "antes": dela[-1]["antes"], "agora": ficha_guardada.valores(ficha)[chave]}
-    inserir_ficha(a, processo_id, documento_id, usuario_id, "pessoa", ficha, [], [{**feita, "documento_id": documento_id, "partes": [{"ordem": atual["ordem"], "de": atual["id"], "para": para}]}])
-    return para
+def cliques(v: db.Conexao, processo_id: int) -> list[dict[str, Any]]:
+    """Cada troca, cada "está certo assim" e cada desfazer da compra, do mais antigo para o mais novo. O que foi desfeito sai com desfeito=True."""
+    linhas = [dict(l) for l in v.execute("SELECT id, trocas, usuario_id, gravada_em FROM ficha_da_compra WHERE processo_id = %s AND trocas <> '[]' ORDER BY id", (processo_id,)).fetchall()]
+    fora = {t["desfez"] for l in linhas for t in l["trocas"] if "desfez" in t}
+    return [{**l, "desfeito": l["id"] in fora} for l in linhas]
 
 
-def feitas(v: db.Conexao, compra: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """O que o sistema trocou neste documento desde o último envio dele, e que continua no texto: [{troca, quando, usuario_id, dados: [{chave, nome, antes, agora, partes}]}]."""
+def certas(linhas: Sequence[Mapping[str, Any]], documento_id: int) -> set[tuple[str, int, str]]:
+    """As frases deste documento que alguém já disse que estão certas assim."""
+    return {(t["chave"], x["ordem"], x["frase"]) for l in linhas if not l["desfeito"] for t in l["trocas"] if t.get("documento_id") == documento_id for x in t.get("certas", ())}
+
+
+def para_escolher(v: db.Conexao, compra: Mapping[str, Any], tipos: Sequence[str], ficha: Mapping[str, Any], mudancas: Sequence[Mapping[str, Any]], linhas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """As frases que a página mostra, na ordem dela: ficha_guardada.a_trocar, com o documento de cada uma."""
+    saem = []
+    for tipo in tipos if ficha and mudancas else ():
+        d = compra["documentos"][tipo]["id"]
+        prontas = [p for p in partes_de_agora(v, d) if p["estado"] == "pronta" and not anexo_do_termo.e_do_anexo(p["chave"])]
+        saem += [{**x, "tipo": tipo, "documento_id": d} for x in ficha_guardada.a_trocar(prontas, ficha, mudancas, certas(linhas, d))]
+    return saem
+
+
+def visto(itens: Sequence[Mapping[str, Any]]) -> str:
+    """A marca do que estava na tela. Se alguém mudou uma destas frases ou o dado depois, a marca é outra, e o clique não troca nada."""
+    return hashlib.sha256(json.dumps([[x[k] for k in ("documento_id", "ordem", "chave", "novo", "lugar", "frase")] for x in itens], ensure_ascii=False).encode()).hexdigest()[:32]
+
+
+def no_clique(a: db.Conexao, processo_id: int, usuario_id: int, ficha: Mapping[str, Any], itens: Sequence[Mapping[str, Any]], escolhidas: Collection[int]) -> None:
+    """As frases escolhidas passam a dizer o valor de agora, e as outras ficam gravadas como certas, com quem clicou. Sem nenhuma escolhida, a pessoa disse que está certo assim."""
+    marca, saem = visto(itens), {}
+    for d in dict.fromkeys(x["documento_id"] for x in itens):
+        for p in partes_de_agora(a, d):
+            dela = [(n, x) for n, x in enumerate(itens) if x["documento_id"] == d and x["ordem"] == p["ordem"]]
+            troca = [x for n, x in dela if n in escolhidas and x["lugar"]]
+            nova = ficha_guardada.nos_lugares(p, troca)
+            para = inserir_parte(a, processo_id, d, usuario_id, p["por"], nova) if troca else None
+            chaves = {x["chave"] for _, x in dela}
+            ficam = [x for x in ficha_guardada.a_trocar([nova], ficha, [{"chave": x["chave"], "antes": x["valor"], "agora": x["agora"]} for _, x in dela]) if x["chave"] in chaves] if troca else [x for _, x in dela]
+            for k in chaves:
+                x = next(x for _, x in dela if x["chave"] == k)
+                t = saem.setdefault((d, k), {"chave": k, "nome": x["nome"], "antes": x["valor"], "agora": x["agora"], "documento_id": d, "visto": marca, "partes": [], "certas": []})
+                if any(y["chave"] == k for y in troca):
+                    t["partes"].append({"ordem": p["ordem"], "de": p["id"], "para": para})
+                t["certas"] += [{"ordem": p["ordem"], "frase": y["frase"]} for y in ficam if y["chave"] == k and (y["lugar"] or not escolhidas)]
+    inserir_ficha(a, processo_id, itens[0]["documento_id"], usuario_id, "pessoa", ficha, [], list(saem.values()))
+
+
+def feitas(compra: Mapping[str, Any], tipo: str, partes: Sequence[Mapping[str, Any]], linhas: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """O que mudou neste documento desde o último envio dele e continua valendo: [{troca, quando, usuario_id, dados: [{chave, nome, antes, agora, partes, certas}]}], com o número das partes."""
     documento, atuais = compra["documentos"][tipo], {p["id"] for p in partes}
     envio = max((x["feito_em"] for x in compra["andamentos"] if x["etapa"] == etapas_da_compra.ETAPA_DO_DOCUMENTO[tipo] and x["acao"] == "enviou"), default="")
     saem = []
-    for l in v.execute("SELECT id, trocas, usuario_id, gravada_em FROM ficha_da_compra WHERE processo_id = %s AND trocas <> '[]' AND gravada_em >= %s ORDER BY id", (compra["processo"]["id"], envio)).fetchall():
-        dados = [{**{k: t[k] for k in ("chave", "nome", "antes", "agora")}, "partes": ns} for t in l["trocas"]
-                 if t["documento_id"] == documento["id"] and (ns := [x["ordem"] for x in t["partes"] if x["para"] in atuais])]
+    for l in linhas:
+        dados = [{**{k: t[k] for k in ("chave", "nome", "antes", "agora")}, "partes": ns, "certas": cs} for t in l["trocas"] if not l["desfeito"] and l["gravada_em"] >= envio and t.get("documento_id") == documento["id"]
+                 and any([ns := [x["ordem"] for x in t["partes"] if x["para"] in atuais], cs := sorted({x["ordem"] for x in t.get("certas", ())})])]
         if dados:
             saem.append(dict(troca=l["id"], quando=l["gravada_em"], usuario_id=l["usuario_id"], dados=dados))          # sem aspas: o teste do leitor lê o nome entre aspas como a pasta de dados
     return saem
 
 
-def desfazer(a: db.Conexao, processo_id: int, documento_id: int, usuario_id: int, troca: int) -> list[int]:
-    """Põe de volta o texto de antes em cada parte daquela troca. A parte que alguém mudou depois fica como está. Volta o número das que voltaram."""
-    linha = a.execute("SELECT trocas FROM ficha_da_compra WHERE id = %s AND processo_id = %s", (troca, processo_id)).fetchone()
-    atuais, voltaram = {p["id"] for p in partes_de_agora(a, documento_id)}, []
-    for x in {x["ordem"]: x for t in (linha["trocas"] if linha else []) if t["documento_id"] == documento_id for x in t["partes"]}.values():
-        antes = x["para"] in atuais and a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE id = %s AND documento_id = %s", (x["de"], documento_id)).fetchone()
-        if antes:
-            inserir_parte(a, processo_id, documento_id, usuario_id, antes["por"], dict(antes))
-            voltaram.append(x["ordem"])
+def desfazer(a: db.Conexao, processo_id: int, documentos: Collection[int], usuario_id: int, troca: int) -> list[int] | None:
+    """O texto de antes volta em cada parte daquela troca, e o aviso volta junto. A parte que alguém mudou depois fica como está. Volta o número das que voltaram, e None quando já foi desfeita."""
+    linha = next((l for l in cliques(a, processo_id) if l["id"] == troca and not l["desfeito"]), None)
+    dela, voltaram = [t for t in (linha or {"trocas": []})["trocas"] if t.get("documento_id") in documentos], []
+    for d in {t["documento_id"] for t in dela}:
+        atuais = {p["id"] for p in partes_de_agora(a, d)}
+        for x in {x["ordem"]: x for t in dela if t["documento_id"] == d for x in t["partes"]}.values():
+            antes = x["para"] in atuais and a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE id = %s AND documento_id = %s", (x["de"], d)).fetchone()
+            if antes:
+                inserir_parte(a, processo_id, d, usuario_id, antes["por"], dict(antes))
+                voltaram.append(x["ordem"])
+    if not voltaram and not any(t.get("certas") for t in dela):
+        return None
+    inserir_ficha(a, processo_id, dela[0]["documento_id"], usuario_id, "pessoa", ler_ficha(a, processo_id)[0], [], [{"desfez": troca}])
     return voltaram
 
 
@@ -124,7 +167,7 @@ def o_termo_diz_outra_coisa(v: db.Conexao, compra: Mapping[str, Any], ficha: Map
     termo, depois = compra["documentos"].get(TERMO), mudou_depois_da_aprovacao(compra, mudancas)
     if not termo or not depois or etapas_da_compra.estado_do_documento(compra, TERMO) != "aprovado":
         return []
-    return ficha_guardada.diferencas(partes_de_agora(v, termo["id"]), ficha, depois)
+    return ficha_guardada.diferencas(partes_de_agora(v, termo["id"]), ficha, depois, certas(cliques(v, compra["processo"]["id"]), termo["id"]))
 
 
 def motivo_de_devolver(diferente: Sequence[Mapping[str, Any]]) -> str:
@@ -166,6 +209,6 @@ def o_termo_foi_aprovado(a: db.Conexao, usuario_id: int, compra: Mapping[str, An
     if trocas:
         inserir_ficha(a, processo_id, compra["documentos"]["edital"]["id"], usuario_id, "sistema", ficha, [], trocas)
     requisicao = compra["documentos"].get("requisicao")
-    if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas):
+    if volta["de_etapa"] != "edital" or not requisicao or ficha_guardada.diferencas(partes_de_agora(a, requisicao["id"]), ficha, mudancas, certas(cliques(a, processo_id), requisicao["id"])):
         return None
     return "edital"
