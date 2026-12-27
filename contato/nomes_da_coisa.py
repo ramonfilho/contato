@@ -81,7 +81,9 @@ def no_titulo(objeto: str, nomes: list[str], textos: dict[str, str], no_catalogo
 def nos_itens(con: db.Conexao, nomes: Iterable[str], chaves: Iterable[str]) -> dict[str, str]:
     """{chave da compra: o começo do item} das que têm um dos nomes como item de um documento."""
     chaves, achadas, lidos = list(chaves), {}, {}
-    for contam in dict.fromkeys(tuple(palavras_do_nome(n)) for n in nomes):
+    inteiros = [tuple(palavras_do_nome(n)) for n in nomes]
+    # também o começo do nome comprido: para "cloreto de sódio solução", o item diz "CLORETO DE SÓDIO 0,9% FRASCO 500 ML"
+    for contam in dict.fromkeys([*inteiros, *(c[:PALAVRAS_DA_PARTE] for c in inteiros)]):
         formas = [palavra_inteira.formas_escritas(p) for p in contam]
         if not formas:
             continue
