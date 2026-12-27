@@ -104,3 +104,19 @@ def test_o_botao_que_nao_faz_nada_e_o_que_esta_tapado_entram_na_lista(pagina, es
 def test_o_que_corta_sai_da_janela_ou_fica_por_cima_entra_na_lista(pagina, estrago, comeco):
     pagina.set_content(CERTA.replace("<h1>", estrago + "<h1>"))
     assert any(a.startswith(comeco) for a in pagina.evaluate(prova.OLHA, "main"))
+
+
+FORMULARIO = """<main style="font:16px sans-serif"><form action="/x"><p id="diz"></p><label>Número <input name="numero"></label><button>Registrar</button></form></main>
+<script>document.querySelector('form').addEventListener('change', () => { %s });</script>"""
+
+
+@pytest.mark.parametrize("na_saida_do_campo, onde_se_perde", [
+    ("", ()),
+    ("document.querySelector('#diz').innerHTML = 'Confira o número.<br><br><br>'", ("webkit", "chromium")),       # o botão foge do mouse
+    ("document.querySelector('button').textContent = 'Registrar'", ("webkit",)),                                 # o Safari perde o clique quando o texto apertado é trocado
+])
+def test_o_clique_que_se_perde_depois_de_escrever_entra_na_lista(pagina, na_saida_do_campo, onde_se_perde):
+    pagina.set_content(FORMULARIO % na_saida_do_campo)
+    motor = pagina.context.browser.browser_type.name
+    achados = prova.Prova(None, None, motor, 390, Path(".")).escreve_e_clica(pagina, "main")
+    assert achados == (['o primeiro clique depois de escrever se perde: button "Registrar"'] if motor in onde_se_perde else [])

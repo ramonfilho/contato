@@ -1,4 +1,4 @@
-"""A requisição montada por regra, as três liberações que vêm de fora e o Pronto para publicar (migração 0064), pela função do banco, com o usuário restrito, como na nuvem."""
+"""A requisição montada por regra, as três liberações que vêm de fora e o Pronto para publicar (migração 0063), pela função do banco, com o usuário restrito, como na nuvem."""
 from __future__ import annotations
 
 import base64

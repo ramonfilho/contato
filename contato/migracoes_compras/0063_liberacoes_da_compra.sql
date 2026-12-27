@@ -1,6 +1,6 @@
--- Migração 0064 do banco do piloto de compras (27/12/2026): as três liberações que vêm de fora da compra, com o dia, o número, o que foi respondido e o arquivo, e
+-- Migração 0063 do banco do piloto de compras (27/12/2026): as três liberações que vêm de fora da compra, com o dia, o número, o que foi respondido e o arquivo, e
 -- os números que só são obrigatórios no fim.
--- NÚMERO: da 0058 à 0063 são de outros pacotes do mesmo lote. Esta só sobe com elas ou depois delas.
+-- NÚMERO: da 0058 à 0062 são de outros pacotes do mesmo lote. Esta só sobe com elas ou depois delas.
 -- Para que serve: a CCOAF diz se há dinheiro, o jurídico dá o parecer e a autoridade autoriza. No teste quem registra é o setor de compras, em nome de cada um.
 -- Quem grava e lê: contato/compra_em_andamento.py e contato/liberacoes_da_compra.py, sempre em nome de um usuário (contato/acesso_do_piloto.py).
 

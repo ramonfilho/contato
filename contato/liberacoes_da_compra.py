@@ -4,7 +4,7 @@ Para que serve: os documentos já foram aprovados, cada um na sua etapa, e a com
 registra as três, em nome de cada um, com o dia e o número do papel que chegou.
 Entrada: de quem é a resposta, o que ela diz, o dia, o número, o texto e o arquivo. Processamento: `conferir` recusa o que falta e lê o tipo do arquivo pelos primeiros bytes, e não
 pelo nome. Saída: os campos que compra_em_andamento.andar grava junto com o andamento, na mesma transação, e o arquivo de volta para quem vê a compra (`arquivo`).
-As colunas e a tabela são da migração 0064.
+As colunas e a tabela são da migração 0063.
 """
 from __future__ import annotations
 

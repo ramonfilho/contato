@@ -41,7 +41,7 @@ MUDOU = """n => { const e = document.querySelector(`[data-prova='${n}']`), campo
 # onde a pessoa clicaria: o meio da primeira linha do elemento, porque o link que quebra em duas linhas tem um vazio no meio da caixa
 PONTO = """n => { const e = document.querySelector(`[data-prova='${n}']`), r = e.getClientRects()[0], x = r.left + Math.min(r.width / 2, 300), y = r.top + r.height / 2, t = document.elementFromPoint(x, y);
   const dele = t && (e === t || e.contains(t) || (t.closest('label') && t.closest('label').control === e));
-  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead') ? 'alto' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
+  return [x, y, dele ? '' : !t ? 'fora da janela' : t.closest('.ui-avisos') ? 'aviso' : t.closest('.topo, thead, .fita') ? 'alto' : t.closest('.barra-da-leitura') ? 'pé' : t.tagName + '.' + t.className, document.activeElement === e]; }"""
 # o que sai da janela, o que fica cortado, a letra pequena e um texto por cima do outro. Só conta o que se vê
 OLHA = r"""(raiz) => {
   const w = document.documentElement.clientWidth, ruim = [], nome = e => e.tagName.toLowerCase() + ' "' + (e.innerText || e.value || '').replace(/\s+/g, ' ').trim().slice(0, 60) + '"';
@@ -58,11 +58,19 @@ OLHA = r"""(raiz) => {
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });
-  const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
+  const porCima = '.topo, thead, .fita, .barra-da-leitura, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
     return [e, corta(e, e.matches('input, select, textarea') ? e.getBoundingClientRect() : a.getBoundingClientRect())]; });
   caixas.forEach(([a, r], i) => caixas.slice(i + 1).forEach(([b, s]) => { if (a.contains(b) || b.contains(a)) return;
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));
   return [...new Set(ruim)]; }"""
+# os formulários com campo de escrever, com os escondidos abertos. O clique é contado e para aqui, sem enviar nada
+FORMAS = r"""(raiz) => { window.__cliques = 0;
+  window.addEventListener('click', e => { if (e.target.closest('button')) { window.__cliques++; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  const formas = [...document.querySelectorAll(raiz)].flatMap(r => [...r.querySelectorAll('form')]);
+  formas.forEach(f => { for (let p = f; p; p = p.parentElement) { p.removeAttribute('hidden'); if (p.tagName === 'DETAILS') p.open = true; } });
+  return formas.map((f, n) => { f.setAttribute('data-prova-forma', n); const b = [...f.elements].find(e => e.type === 'submit' && e.checkVisibility()); if (b) b.setAttribute('data-prova-botao', n);
+    return [n, b ? b.innerText.trim().slice(0, 50) : '']; }).filter(x => x[1]); }"""
+CAMPOS_DE_ESCREVER = "input:is(:not([type]), [type=text], [type=search], [type=email], [type=tel]):visible, textarea:visible"
 # cada clique acontece numa aba nova: nada do clique anterior sobra nela, nem rascunho nem troca de página pela metade
 LIMPA = "try { if (!sessionStorage.getItem('prova')) { localStorage.clear(); sessionStorage.setItem('prova', '1'); } } catch (e) { /* o navegador não guarda nada */ }"
 
@@ -183,6 +191,8 @@ class Prova:
             x, y, coberto, ja = pg.evaluate(PONTO, n)
             if coberto == "alto":                       # debaixo da barra do alto, que fica parada: a pessoa rola um pouco para cima
                 pg.evaluate("window.scrollBy({ top: -200, behavior: 'instant' })")
+            elif coberto == "pé":                       # e para baixo, quando é a barra que acompanha a leitura
+                pg.evaluate("window.scrollBy({ top: 200, behavior: 'instant' })")
             elif not coberto.startswith("HTML"):        # no começo de cada página o navegador mostra a passagem de uma para a outra, e nada recebe clique
                 break
             pg.wait_for_timeout(250)
@@ -207,6 +217,30 @@ class Prova:
                 return ""
         return f"não responde: {rotulo}"
 
+    def escreve_e_clica(self, pg, raiz: str) -> list[str]:
+        """O primeiro clique depois de escrever tem de chegar ao botão. Ele se perde quando a saída do campo muda o botão de lugar, e no motor do Safari também quando ela troca o que está
+        dentro dele (27/12/2026)."""
+        perdidos = []
+        for n, rotulo in pg.evaluate(FORMAS, raiz):
+            campos, botao = pg.locator(f"[data-prova-forma='{n}']").locator(CAMPOS_DE_ESCREVER), pg.locator(f"[data-prova-botao='{n}']")
+            escritos = 0
+            for i in range(campos.count()):
+                try:
+                    campos.nth(i).fill("12/12/2027" if campos.nth(i).get_attribute("data-dia", timeout=1500) is not None else "texto 12", timeout=1500)
+                    escritos += 1
+                except Exception:  # noqa: BLE001 - o campo só de ler, e o que a página tirou enquanto se escrevia noutro
+                    continue
+            if not escritos or not botao.count() or not botao.is_enabled():
+                continue
+            botao.evaluate("e => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+            pg.wait_for_timeout(80)
+            caixa, antes = botao.bounding_box(), pg.evaluate("window.__cliques")
+            pg.mouse.click(caixa["x"] + caixa["width"] / 2, caixa["y"] + caixa["height"] / 2)
+            self.cliques += 1
+            if pg.evaluate("window.__cliques") == antes:
+                perdidos.append(f'o primeiro clique depois de escrever se perde: button "{rotulo}"')
+        return perdidos
+
     def prova(self, tela: dict) -> None:
         achados = []
         try:
@@ -214,6 +248,7 @@ class Prova:
             achados += pg.evaluate(OLHA, tela["onde"])
             nome = re.sub(r"[^a-z0-9]+", "-", sem_acento(tela["nome"])).strip("-")
             pg.screenshot(path=self.saida / f"{self.motor}_{self.largura}_{nome}.png", full_page=True)
+            achados += self.escreve_e_clica(self.abre(tela), tela["onde"])
             suja = True                                 # a foto inteira mexe na janela, e o primeiro clique parte da tela aberta de novo
             for n, rotulo, desligado in pg.evaluate(MARCA, tela["onde"]):
                 if desligado:                           # o botão desligado diz isso na própria aparência
