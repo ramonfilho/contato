@@ -479,6 +479,11 @@ def _resposta(codigo: int, corpo: str, cookies: list[str] | None = None, extra: 
     return r
 
 
+def _em_json(codigo: int, dados: dict) -> dict:
+    """A resposta que o programa da página lê. No envio sem trocar de página, `aviso` é a frase do que faltou, e `ir`, o endereço que a página abre depois de gravar."""
+    return _resposta(codigo, json.dumps(dados, ensure_ascii=False), extra={"content-type": "application/json; charset=utf-8"})
+
+
 def _redireciona(base: str, destino: str, cookies: list[str] | None = None) -> dict:
     return _resposta(303, "", cookies, {"location": f"{base}{destino}"})
 
@@ -887,9 +892,11 @@ def _renovar(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
     return _resposta(200, json.dumps({"segundos": VALIDADE_SEGUNDOS}), [_cookie(nova, base, VALIDADE_SEGUNDOS)], json_)
 
 
+SEM_CONFIRMACAO = "O formulário veio sem a confirmação da sua sessão, e nada foi gravado."
+
+
 def _envio_recusado(base: str, cascata: dict | None) -> dict:
-    return _resposta(403, visual.pagina_de_erro("Envio recusado", "O formulário veio sem a confirmação da sua sessão, e nada foi gravado.",
-                                                base, cascata))
+    return _resposta(403, visual.pagina_de_erro("Envio recusado", SEM_CONFIRMACAO, base, cascata))
 
 
 def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -1087,19 +1094,23 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
                                                             lista=fonte.compras(usuario_id, _inteiro(_consulta(evento).get("pagina", ""), 1))))
 
 
+SEM_SAIR = "sem_sair"        # o campo que diz à página que o envio veio do programa dela, que não troca de página (data-ui-envia)
 # rota: (o módulo, o tamanho máximo do envio)
 PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
 
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
     """As páginas de uma compra: a dela, a de cada documento e a dos preços. Todas atendem com a mesma assinatura."""
+    sem_sair = metodo == "POST" and _cabecalho(evento, "x-requested-with") == "interface"
     if usuario_id is None:
-        return _para_entrar(evento, base, sessao)
+        return _em_json(401, {}) if sem_sair else _para_entrar(evento, base, sessao)
     modulo, tamanho = PAGINAS_DA_COMPRA[rota]
     pagina = importlib.import_module(f"contato.{modulo}")
     campos = _formulario(evento, tamanho) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
-        return _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+        return _em_json(403, {"aviso": SEM_CONFIRMACAO}) if sem_sair else _envio_recusado(base, _cascata(fonte, usuario_id, segredo, sessao))
+    if sem_sair:
+        campos[SEM_SAIR] = "1"
     return pagina.atender(sys.modules[__name__], metodo, _consulta(evento), campos, fonte, usuario_id, lambda: _cascata(fonte, usuario_id, segredo, sessao), segredo, base)
 
 

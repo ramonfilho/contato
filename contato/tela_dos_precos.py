@@ -14,7 +14,6 @@ A pesquisa que ainda não foi feita demora mais do que uma página comum. Por is
 from __future__ import annotations
 
 import base64
-import json
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -392,14 +391,15 @@ def quem_respondeu(pg: Pagina, item: dict, escrito: dict[str, str]) -> str:
 
 
 def resposta(pg: Pagina, item: dict) -> str:
-    """O lugar de anotar o preço que a empresa mandou. A resposta entra na mesma tabela dos preços achados."""
+    """O lugar de anotar o preço que a empresa mandou. A resposta entra na mesma tabela dos preços achados.
+    O envio sai sem trocar de página (data-ui-envia): recusado, ou com o sistema fora do ar, o arquivo continua escolhido e o que a pessoa escreveu continua no lugar."""
     n, escrito = item["item_id"], pg.do_item(item, "cotou")
     campos = (quem_respondeu(pg, item, escrito)
               + _campo(f"valor-{n}", "valor", "Preço de uma unidade, em reais", escrito.get("valor", ""), "Escreva o preço de uma unidade.", ' maxlength="20" inputmode="decimal" placeholder="0,00"')
               + _campo_do_dia(f"dia-{n}", "Data da proposta", escrito.get("dia", ""), "Escreva a data da proposta."))
     return (f'<h4 id="resposta-{n}">Anotar a resposta de uma empresa</h4>' + formulario(
         pg, item, "cotou", f'{campos}{_campo_do_arquivo(f"arquivo-{n}")}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha",
-        extra=' enctype="multipart/form-data"'))
+        extra=' enctype="multipart/form-data" data-ui-envia'))
 
 
 def pedir(pg: Pagina, item: dict) -> str:
@@ -602,13 +602,16 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not (erro := anotar(tela, fonte, usuario_id, compra, cascata["usuario"], campos)):
             volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **({"atencao": 1} if campos.get("atencao") == "1" else {})}
             onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
-            return tela._redireciona(base, f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}")
+            destino = f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}"
+            return tela._em_json(200, {"ir": base + destino}) if campos.get(tela.SEM_SAIR) else tela._redireciona(base, destino)
+        if campos.get(tela.SEM_SAIR):
+            return tela._em_json(400, {"aviso": erro})
     elif metodo == "POST":
         feito, erro = tc.responder(tela, fonte, usuario_id, numero, campos)
         if not erro:
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
     if metodo == "GET" and consulta.get("prepara") == "1":
-        return tela._resposta(200, json.dumps(fonte.preparar_precos(usuario_id, numero)), extra={"content-type": "application/json; charset=utf-8"})
+        return tela._em_json(200, fonte.preparar_precos(usuario_id, numero))
     if metodo == "GET" and (qual := inteiro(consulta.get("anexo"))):
         return baixar_a_proposta(tela, fonte.anexo_da_cotacao(usuario_id, numero, qual)) or tc.nao_achou(tela, base, cascata)
     compra = compra or fonte.compra(usuario_id, numero)

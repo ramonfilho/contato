@@ -310,7 +310,7 @@ def _anexo(anexo: Any) -> tuple[str, str, bytes] | None:
     try:
         nome, dados = str(anexo["nome"]).strip()[-160:], base64.b64decode(anexo["base64"], validate=True)
     except (KeyError, TypeError, ValueError) as erro:
-        raise PesquisaInvalida("O arquivo não chegou inteiro. Anexe de novo.") from erro
+        raise PesquisaInvalida("O arquivo não chegou inteiro, e nada foi gravado. Aperte Anotar a resposta de novo.") from erro
     tipo = next((t for comeco, t in TIPOS_DO_ANEXO.items() if dados.startswith(comeco)), None)
     if not nome or tipo is None:
         raise PesquisaInvalida("O anexo precisa ser um PDF ou uma foto em PNG ou JPG.")
@@ -342,6 +342,15 @@ def justificar_todas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict
     return {"feitas": len(prontas)}
 
 
+def _ja_anotada(a: db.Conexao, processo_id: int, item_id: int, empresa: str, valor: Decimal, dia: dt.date, arquivo: tuple[str, str, bytes]) -> bool:
+    """A mesma resposta, com o mesmo arquivo, já está neste item e ninguém a desfez."""
+    return a.execute(
+        "SELECT 1 FROM acao_na_pesquisa_de_precos c JOIN anexo_da_cotacao x ON x.acao_id = c.id WHERE c.processo_id = %s AND c.item_id = %s AND c.acao = 'cotou' AND c.empresa = %s "
+        "AND c.valor = round(%s, 4) AND c.dia = %s AND x.nome = %s AND sha256(x.arquivo) = %s AND NOT EXISTS (SELECT 1 FROM acao_na_pesquisa_de_precos d "
+        "WHERE d.processo_id = c.processo_id AND d.acao = 'desfez_a_cotacao' AND d.preco_id = c.id)",
+        (processo_id, item_id, empresa, valor, dia, arquivo[0], hashlib.sha256(arquivo[2]).digest())).fetchone() is not None
+
+
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, acao: str, preco_id: int | None = None, texto: str | None = None, empresa: str | None = None,
            valor: Any = None, dia: str | None = None, anexo: Any = None, devolve: bool = True) -> dict[str, Any]:
     """Grava o que a pessoa fez num item e devolve a pesquisa inteira de novo, com a conta refeita. A tela abre a página em seguida e lê tudo de novo: com `devolve` falso volta só que gravou."""
@@ -369,12 +378,14 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
         if acao == "pos":      # guarda o valor do dia em que o preço voltou: o IPCA de um mês publicado depois não mexe nele
             posto = {"acao": "pos", "preco_id": preco_id, "texto": None, "valor": None, "feita_em": db.agora_iso()}
             valor = next((p["vale"] for p in _montar(a, processo_id, [_o_item(a, processo_id, item_id)], posto)[0]["precos"] if p["id"] == preco_id), None)
-        acao_id = a.execute(
-            "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, preco_id, texto, empresa, valor, dia, usuario_id, feita_em) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (processo_id, item_id, acao, preco_id if acao in ("tirou", "pos", "desfez_a_cotacao") else None, texto, empresa, valor, quando, usuario_id, db.agora_iso())).fetchone()["id"]
-        if arquivo:
-            a.execute("INSERT INTO anexo_da_cotacao (acao_id, processo_id, nome, tipo, arquivo) VALUES (%s, %s, %s, %s, %s)", (acao_id, processo_id, *arquivo))
+        # a resposta que se perdeu no caminho faz a página mandar o mesmo envio de novo: ele já está gravado, e não entra duas vezes
+        if not (arquivo and _ja_anotada(a, processo_id, item_id, empresa, valor, quando, arquivo)):
+            acao_id = a.execute(
+                "INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, preco_id, texto, empresa, valor, dia, usuario_id, feita_em) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (processo_id, item_id, acao, preco_id if acao in ("tirou", "pos", "desfez_a_cotacao") else None, texto, empresa, valor, quando, usuario_id, db.agora_iso())).fetchone()["id"]
+            if arquivo:
+                a.execute("INSERT INTO anexo_da_cotacao (acao_id, processo_id, nome, tipo, arquivo) VALUES (%s, %s, %s, %s, %s)", (acao_id, processo_id, *arquivo))
     return (ler(con, usuario_id, processo_id) or {}) if devolve else {"feito": True}
 
 

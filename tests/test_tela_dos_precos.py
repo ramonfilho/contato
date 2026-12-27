@@ -66,14 +66,15 @@ class Pessoa:
         return self.pede("POST", "/precos", urlencode({"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", **campos}))
 
 
-    def responde(self, compra: int, arquivo: tuple[str, bytes] | None = ("proposta.pdf", b"%PDF-1.4 proposta"), **campos: object) -> dict:
-        """A resposta da empresa, com o arquivo, como o navegador manda: multipart, que a AWS entrega em base64."""
+    def responde(self, compra: int, arquivo: tuple[str, bytes] | None = ("proposta.pdf", b"%PDF-1.4 proposta"), sem_sair: bool = False, **campos: object) -> dict:
+        """A resposta da empresa, com o arquivo, como o navegador manda: multipart, que a AWS entrega em base64. Com `sem_sair`, como a página manda, sem trocar de página."""
         limite, todos = "----Teste123", {"token": tela.token_do_formulario(SEGREDO, self.sessao), "processo": compra, "de": "compra", "acao": "cotou", **campos}
         corpo = b"".join(f'--{limite}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in todos.items())
         nome, dados = arquivo or ("", b"")
         corpo += f'--{limite}\r\nContent-Disposition: form-data; name="arquivo"; filename="{nome}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + dados + f"\r\n--{limite}--\r\n".encode()
         return tela.tratar({"rawPath": BASE + "/precos", "rawQueryString": "", "cookies": [f"{tela.COOKIE}={self.sessao}"], "body": base64.b64encode(corpo).decode(), "isBase64Encoded": True,
-                            "headers": {"content-type": f"multipart/form-data; boundary={limite}"}, "requestContext": {"http": {"method": "POST"}}}, self.fonte, SEGREDO, BASE)
+                            "headers": {"content-type": f"multipart/form-data; boundary={limite}", **({"x-requested-with": "interface"} if sem_sair else {})},
+                            "requestContext": {"http": {"method": "POST"}}}, self.fonte, SEGREDO, BASE)
 
 
 def texto(pagina: str) -> str:
@@ -452,6 +453,35 @@ def test_o_pedido_ja_vem_com_o_prazo_e_a_pessoa_troca_o_dia_em_um_campo(compra, 
 
 def test_os_cinco_dias_uteis_pulam_o_fim_de_semana_e_o_feriado_nacional():
     assert tela_dos_precos.dia_util_depois(dt.date(2026, 12, 27), 5) == dt.date(2027, 1, 4) and tela_dos_precos.dia_util_depois(dt.date(2027, 1, 4), 5) == dt.date(2027, 1, 11)
+
+
+def test_a_resposta_sai_sem_trocar_de_pagina_e_o_envio_repetido_entra_uma_vez_so(compra, dela):
+    """Trocar de página esvazia o campo do arquivo, e a pessoa escolhia de novo a proposta que já tinha escolhido, a cada recusa e a cada queda."""
+    andador = item(dela.abre(compra), "andador articulado")
+    numero = re.search(r'id="item-(\d+)"', andador)[1]
+    [forma] = [f for f in re.findall(r"<form[^>]*>", andador) if "multipart/form-data" in f]
+    assert "data-ui-envia" in forma
+    certa = {"item": numero, "empresa": "Ortopedia Um", "valor": "190,00", "dia": dt.date.today().strftime("%d/%m/%Y")}
+
+    def manda(**muda):
+        r = dela.responde(compra, sem_sair=True, **{**certa, **muda})
+        assert r["headers"]["content-type"].startswith("application/json")
+        return r["statusCode"], json.loads(r["body"])
+    assert manda(valor="zero") == (400, {"aviso": "Escreva o preço de uma unidade, como 1.234,56. Nada foi gravado ainda."})
+    assert manda(token="outra") == (403, {"aviso": "O formulário veio sem a confirmação da sua sessão, e nada foi gravado."})
+    codigo, dito = manda()
+    assert codigo == 200 and dito["ir"].startswith(f"{BASE}/precos?") and "feito=cotou" in dito["ir"] and dito["ir"].endswith(f"#item-{numero}")
+    assert manda() == (200, dito)
+    assert item(dela.abre(compra), "andador articulado").count('value="desfez_a_cotacao"') == 1
+    assert manda(valor="191,00")[0] == 200 and item(dela.abre(compra), "andador articulado").count('value="desfez_a_cotacao"') == 2      # outro preço é outra resposta
+    sessao, dela.sessao = dela.sessao, "vencida"
+    assert manda() == (401, {})
+    dela.sessao = sessao
+
+
+def test_o_arquivo_que_chega_quebrado_manda_apertar_de_novo_e_nao_escolher_de_novo():
+    with pytest.raises(pesquisa_de_precos.PesquisaInvalida, match="não chegou inteiro, e nada foi gravado. Aperte Anotar a resposta de novo."):
+        pesquisa_de_precos._anexo({"nome": "proposta.pdf", "base64": "JVBERi0*"})
 
 
 def test_o_arquivo_e_obrigatorio_e_a_tela_diz_o_artigo_do_decreto(compra, dela):

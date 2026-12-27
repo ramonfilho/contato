@@ -203,3 +203,5 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .o-que-fazer{display:flex;gap:.6rem;align-items:flex-start;font-weight:600;max-width:80ch}.o-que-fazer .ic{flex:none;margin-top:.15rem;color:#8A5B00}
 .quem-respondeu{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}.quem-respondeu [hidden]{display:none}.dentro-do-item[aria-busy]{min-height:120px;align-content:start}
 .campo-do-arquivo [hidden]{display:none}
+/* a faixa e o andamento do envio, que entram no formulário da resposta, tomam a linha inteira */
+.campos-em-linha>:is([data-ui-do-envio],.ui-andamento){grid-column:1/-1}

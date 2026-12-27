@@ -200,9 +200,23 @@ def test_os_16_itens_do_material_esportivo_do_preco_achado_ao_valor_fechado(nave
     forma.locator("[data-nome]", has_text="Nenhum arquivo escolhido.").wait_for()
     forma.locator("input[type=file]").set_input_files({"name": "proposta.pdf", "mimeType": "application/pdf", "buffer": PROPOSTA})
     dela.confere("resposta preenchida")
+    # a recusa e a queda não tiram o arquivo nem o que a pessoa escreveu, e o envio repetido não entra duas vezes
+    dia, certo_, aqui = forma.locator("input[name=dia]"), HOJE.strftime("%d/%m/%Y"), pg.url
+    dia.fill((HOJE + dt.timedelta(days=40)).strftime("%d/%m/%Y"))
+    forma.get_by_role("button", name="Anotar a resposta").click()
+    forma.get_by_text("que não pode ser depois de hoje").wait_for()
+    dela.confere("resposta recusada")
+    assert pg.url == aqui and forma.locator("input[type=file]").evaluate("c => c.files.length") == 1 and "proposta.pdf" in forma.locator("[data-nome]").inner_text()
+    assert forma.locator("input[name=valor]").input_value() == "1.250,00"
+    dia.fill(certo_)
+    site.perde = 1
     forma.get_by_role("button", name="Anotar a resposta").click()
     pg.wait_for_url(re.compile("feito=cotou"))
     sem = _dentro(dela, SEM_PRECO)
+    assert site.perdidos == [200] and sem.locator("[value=desfez_a_cotacao]").count() == 1
+    avisados = [d for d in defeitos if "Failed to load resource" in d]      # o navegador escreve no console a recusa e a queda, que este teste provocou
+    assert len(avisados) == 2
+    defeitos[:] = [d for d in defeitos if d not in avisados]
     assert "R$ 1.250,00" in sem.inner_text() and "Respondeu" in sem.inner_text()
     baixa = dela.ctx.request.get(sem.get_by_role("link", name="proposta.pdf").evaluate("a => a.href"))
     assert baixa.body() == PROPOSTA

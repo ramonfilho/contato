@@ -36,6 +36,8 @@ class Site:
         self.fonte.tres_compras = self._parecidas
         dono = self
 
+        self.perde, self.perdidos = 0, []      # quantas respostas de envio se perdem daqui para a frente, e o que elas diziam
+
         class Atende(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
@@ -53,6 +55,11 @@ class Site:
                     r = {"statusCode": 503, "headers": {"content-type": "text/plain"}, "body": str(erro)}
                 if r["statusCode"] >= 400:
                     dono.recusados.append((metodo, self.path, r["statusCode"], self.headers.get("referer", ""), self.headers.get("sec-fetch-dest", ""), self.headers.get("accept", "")[:30]))
+                if metodo == "POST" and dono.perde:      # o envio foi atendido, e a resposta se perdeu no caminho
+                    dono.perde -= 1
+                    dono.perdidos.append(r["statusCode"])
+                    self.close_connection = True
+                    return
                 dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
                 self.send_response(r["statusCode"])
                 for nome, valor in r["headers"].items():
