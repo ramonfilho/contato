@@ -748,7 +748,8 @@ pergunta = sys.stdin.read()
 assert pergunta.startswith("Pedido: ") and not any("Pedido: " in x for x in a), "o pedido apareceu na linha de comando"
 pedido, _, resto = pergunta.removeprefix("Pedido: ").partition("\\n\\nCandidatas:\\n")
 candidatas = [linha.split(". ", 1) for linha in resto.splitlines() if ". " in linha]
-comum = lambda t: len({{p for p in t.lower().split() if len(p) > 3}} & set(pedido.lower().split()) - {{"para"}})
+sem = lambda x: set(__import__("unicodedata").normalize("NFKD", x).encode("ascii", "ignore").decode().lower().split())
+comum = lambda t: len({{p for p in sem(t).intersection(sem(pedido)) if len(p) > 3}} - {{"para"}})
 numero, objeto = max(candidatas, key=lambda c: comum(c[1]))
 resultado = "igual" if comum(objeto) >= 2 else "diferente"
 open(os.path.join({pasta!r}, uuid.uuid4().hex), "w").close()
@@ -781,7 +782,7 @@ def _com_vetores(tarefa):
 
 def test_a_versao_responde_pela_mesma_porta_da_pagina_e_a_resposta_do_modelo_e_guardada(tarefa, tmp_path):
     pronta, eventos = _com_vetores(tarefa)
-    assert eventos["1"]["evento"] == {"op": "vetores", "tipo": "query", "textos": ["Comprar café torrado para a copa"]}
+    assert eventos["1"]["evento"] == {"op": "vetores", "tipo": "query", "textos": ["comprar café torrado para a copa"]}
     r = {linha["n"]: linha for linha in versoes.rodar(RAIZ, {**pronta, "modo": "acerto"}, 2)}
     cafe, show = f"{MUNICIPIO}-1-000001/2026", f"{MUNICIPIO}-1-000004/2026"
     assert (r["1"]["cartoes"][0], r["1"]["selecionada"], r["1"]["disse"]) == ([cafe], [cafe], "escolheu") and len(r["1"]["cartoes"]) == 3

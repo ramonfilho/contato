@@ -90,15 +90,56 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 .filtros .acoes{display:flex;flex-wrap:wrap;gap:8px;grid-column:span 2}
 /* o pedido é um formulário com tabela: ela, a explicação e os botões ocupam a linha inteira, e os campos cabem na coluna */
 .filtros>.explica,.filtros .br-table,.filtros .br-table~.acoes{grid-column:1/-1;min-width:0}
-.filtros:has(.br-table) .campo-select{grid-column:span 2;min-width:0}
-.filtros .br-table table{table-layout:fixed}.filtros .br-table th{white-space:normal}.filtros .br-table td{overflow-wrap:anywhere;vertical-align:top}
-.filtros .br-table th:nth-child(2){width:120px}.filtros .br-table th:first-child:nth-last-child(4),.filtros .br-table th:nth-child(4){width:22%}
-.filtros .br-table input,.filtros .br-table select{width:100%;min-width:0}.filtros .br-table .responsive{max-height:none}
+.filtros:has(.br-table) .campo-select{grid-column:1/-1;max-width:880px;min-width:0}
 .br-input select{display:block;width:100%;height:40px;margin-top:4px;padding:0 12px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink);font:inherit;font-size:16px}
 .br-input select:disabled{background:var(--bring-bg);color:var(--bring-ink);opacity:1;cursor:not-allowed}
 .br-input .ajuda{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--bring-muted);margin-top:4px}
 .br-input input{transition:box-shadow .2s,border-color .2s}
 .br-input label{font-weight:600;font-size:14px}
+
+/* ---------- A lista que abre (tela.js), no lugar do <select> cujo texto não cabe ou em que a pessoa digita ---------- */
+:root{--abre:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%23144269' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E")}
+select[hidden]{display:none!important}.lista-que-abre{position:relative;font-size:16px}
+.lista-que-abre>:is(button,input){display:block;width:100%;min-height:40px;margin:0;padding:7px 40px 7px 12px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff var(--abre) no-repeat right 10px center;color:var(--bring-ink);font:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer}
+/* o pacote do governo troca o fundo do campo quando o mouse passa, e a seta sumiria */
+.lista-que-abre>:is(button,input){background-image:var(--abre)!important}
+/* o campo que o navegador mostra ao recusar o envio para embaixo da barra do alto, com o nome dele à vista, e na tabela também embaixo da linha dos títulos */
+.lista-que-abre>input{scroll-margin:104px 0 12px}.filtros .tabela-plano :is(input,textarea,select,button,summary){scroll-margin:152px 0 12px}
+.br-input .lista-que-abre{margin-top:4px}.lista-que-abre>input{cursor:text;text-overflow:ellipsis}
+.lista-que-abre>ul{position:absolute;z-index:5;top:calc(100% + 4px);left:0;width:100%;max-height:min(60vh,520px);overflow-y:auto;margin:0;padding:6px;list-style:none;background:#fff;border:1px solid var(--bring-primary);border-radius:10px;box-shadow:0 18px 40px -16px rgba(6,16,28,.5);scroll-margin:76px 0 12px}
+.lista-que-abre>ul[hidden],.lista-que-abre li[hidden]{display:none}
+.lista-que-abre li{padding:10px 12px;border-radius:6px;overflow-wrap:anywhere;cursor:pointer}
+.lista-que-abre li.ativa{background:var(--bring-soft)}.lista-que-abre li[aria-selected=true]{font-weight:600}
+.lista-que-abre .ajuda{margin:4px 0 0;font-size:16px;color:var(--bring-ink)}.lista-que-abre .ajuda:empty{display:none}
+
+/* ---------- Novo pedido: a tabela em que a pessoa escreve, com a letra do tamanho do resto da página ---------- */
+.area-tabela>.filtros:has(.br-table){border:0;border-radius:0;padding:0;margin:0}
+.filtros .tabela-plano table{table-layout:fixed;font-size:16px}
+/* a lista que abre passa por cima das linhas de baixo e para fora da tabela. A linha com movimento prenderia a lista dentro dela */
+.filtros .tabela-plano .responsive{max-height:none;overflow:visible}.filtros .tabela-plano tbody tr{animation:none}.filtros .tabela-plano tbody tr:hover{background:none}
+.filtros .tabela-plano th{white-space:normal;top:64px;padding:12px 10px}.filtros .tabela-plano td{vertical-align:top;padding:12px 10px;overflow-wrap:anywhere}
+.filtros .tabela-plano th:first-child{width:25%;border-radius:9px 0 0 0}.filtros .tabela-plano th:nth-child(2){width:136px}.filtros .tabela-plano th:nth-child(3){width:198px}
+.filtros .tabela-plano th:nth-child(4){border-radius:0 9px 0 0}
+.filtros .tabela-plano :is(input,textarea,td>select){display:block;width:100%;min-width:0;min-height:40px;margin:0;padding:7px 10px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink);font:inherit;resize:none;overflow:hidden}
+.filtros .tabela-plano td>select{appearance:none;padding-right:34px;background:#fff var(--abre) no-repeat right 8px center;text-overflow:ellipsis}
+.filtros .tabela-plano ::placeholder{color:var(--bring-muted);opacity:1}
+.filtros .tabela-plano td>*+*{margin-top:8px}.filtros .tabela-plano td>.lista-que-abre{margin-top:0}.filtros .tabela-plano td p{margin-bottom:0}
+.filtros .tabela-plano .lista-que-abre>ul{left:auto;right:0;width:min(720px,calc(100vw - 96px))}
+.outro-item summary{width:max-content;max-width:100%;color:var(--bring-primary);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.outro-item>div{display:grid;gap:8px;margin-top:8px;padding:12px;background:var(--bring-bg);border-radius:10px}.outro-item p:empty{display:none}
+.campo-e-botao{display:flex;gap:8px;align-items:center}.filtros .tabela-plano .campo-e-botao input{flex:1 1 0}
+.trocou{display:flex;gap:6px;align-items:flex-start;color:#0E5A17;font-weight:600}.trocou .ic{margin-top:4px}.trocou[hidden],.filtros .tabela-plano [data-segue-com-o-texto][hidden]{display:none}
+[data-tem-cpf]{font-weight:600}
+.mais-linhas{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.mais-linhas [hidden]{display:none}.mais-linhas span{color:var(--bring-muted)}
+/* na janela estreita, cada linha vira um bloco, e o item, que é o texto comprido, ocupa a largura inteira. Abaixo de 640 pontos valem as regras de toda tabela no celular */
+@media(max-width:1180px){
+  .filtros .tabela-plano thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .filtros .tabela-plano :is(table,tbody){display:block}
+  .filtros .tabela-plano tr[data-linha]{display:grid;grid-template-columns:1fr 136px 198px;padding:4px 0;border-top:1px solid var(--bring-soft)}
+  .filtros .tabela-plano td{display:block;min-width:0;border:0;padding:8px 10px}.filtros .tabela-plano td[data-item]{grid-column:1/-1}.filtros .tabela-plano td[data-item]:empty{display:none}
+  .filtros .tabela-plano td[data-th]::before{content:attr(data-th);display:block;margin-bottom:4px;font-size:16px;font-weight:600;color:var(--bring-muted)}
+}
+@media(max-width:640px){.filtros .tabela-plano tr[data-linha]{grid-template-columns:1fr}.campo-e-botao{flex-wrap:wrap}.filtros .tabela-plano .campo-e-botao input{flex:1 1 100%}}
 
 /* ---------- Tabela ---------- */
 .area-tabela{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:16px 16px 12px;position:relative}
@@ -139,6 +180,8 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 .vazio .br-button{margin-top:6px}
 .br-message.danger{display:flex;gap:12px;align-items:flex-start;background:#FDEDEA;color:#6B0E00;border-left:6px solid var(--err);border-radius:10px;padding:14px 16px;margin-bottom:12px}
 .br-message.danger .icon{color:var(--err)}.br-message .content{flex:1;display:grid}
+.br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#FFF5C2;color:#2B2300;border-left:6px solid var(--warn);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{width:auto}.br-message[hidden]{display:none}
 .br-message .message-title{font-weight:600}
 .esqueleto{display:none}
 .area-tabela[aria-busy=true] .conteudo-tabela{display:none}
@@ -159,7 +202,6 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 .br-card.sistema p{color:var(--bring-muted);margin-top:6px}
 .br-card.sistema .ir{display:inline-flex;align-items:center;gap:4px;color:var(--bring-primary);font-weight:600}
 .h-mini{font-size:16px;margin-bottom:8px}
-.lista-simples{margin:0;padding-left:20px;display:grid;gap:4px}
 .blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:16px}
 .bloco{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:20px}
 .bloco.largo{grid-column:1/-1}
@@ -173,6 +215,8 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 .resultados{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:12px}
 .resultado{background:#fff;border:1px solid var(--bring-soft);border-radius:14px;padding:14px 18px;display:grid;gap:6px;justify-items:start}
 .resultado .titulo,.item .titulo{font-weight:600}
+.muda-usuario[open]{min-width:min(280px,70vw)}.muda-usuario form{display:grid;gap:10px;margin:12px 0 0;justify-items:start}.muda-usuario .acoes{display:flex;flex-wrap:wrap;gap:8px}.muda-usuario .br-input{margin:0;width:100%}
+.escolha-do-tipo{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0 24px}.escolha-do-tipo .campo-select{min-width:min(320px,100%);margin:0}
 .resultado p{color:var(--bring-muted);font-size:14px}
 
 /* ---------- Entrada ---------- */
@@ -248,7 +292,9 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 /* depois que os cartões entram, o lugar guardado fica na mesma célula, embaixo deles, e segura a altura */
 section.de-fora:has(>.lugar-dos-cartoes){display:grid}section.de-fora>*{grid-area:1/1;min-width:0}section.de-fora>.lugar-dos-cartoes{visibility:hidden;pointer-events:none}section.de-fora .vazia{animation:none}
 @media(prefers-reduced-motion:no-preference){.vazia{animation:brilho 1.4s linear infinite}}
-:is(.compra,.vazia)>:is(.documentos,details,.abrir){grid-column:2;min-width:0}:is(.compra,.vazia,.bloco) .documentos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+/* Continuar com esta fica ao lado de Abrir esta compra. Com a compra aberta, ele vai para o fim dela */
+:is(.compra,.vazia)>:is(.documentos,.do-cartao){grid-column:2;min-width:0}.do-cartao{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}.do-cartao>*{margin:0}.do-cartao>details[open]{flex:1 0 100%;min-width:0}
+:is(.compra,.vazia,.bloco) .documentos{display:flex;flex-wrap:wrap;gap:6px;margin:0}
 .br-tag.sit[hidden],.compra[hidden]{display:none}
 /* a etiqueta comprida quebra em duas linhas no celular, em vez de passar da borda do cartão */
 .documentos .br-tag.sit{white-space:normal;max-width:100%;min-width:0;margin:0;border-radius:14px}.documentos .br-tag.sit svg{flex:none}

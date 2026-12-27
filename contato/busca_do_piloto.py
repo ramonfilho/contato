@@ -28,8 +28,10 @@ Processamento, em três passos:
    contrato guarda os campos sem acento e as palavras deles (CAMPOS), e a busca só compara. Dos documentos, quem tem as palavras sai do índice, e a nota
    que os põe em ordem lê só o pedaço da lista de palavras onde estão as digitadas (palavras_do_documento_por_balde), em vez de abrir a lista inteira de
    cada um. O texto só é aberto nos que vão para a tela, uma vez cada.
-Saída: {"termo", "grupos": [{"tipo", "rotulo", "total", "itens": [...]}]}, com até `LIMITE_POR_GRUPO` itens em cada grupo e o
-total real de cada um. Quando o texto tem cara de número ("42/2026", "042"), a compra ou o contrato com aquele número exato, com ou
+7- (26/12/2026) Sem `tipo`, cada grupo traz a primeira página dele. Com `tipo`, só esse grupo traz itens, os da `pagina` pedida, e os outros três trazem só o total,
+   para a tela mostrar quantos há de cada um. A ordem de cada grupo não tem empate, e por isso nenhum item aparece em duas páginas nem some entre elas.
+Saída: {"termo", "tipo", "pagina", "por_pagina", "grupos": [{"tipo", "rotulo", "total", "itens": [...]}]}, com até `LIMITE_POR_GRUPO` itens por página e o
+total real de cada grupo. Quando o texto tem cara de número ("42/2026", "042"), a compra ou o contrato com aquele número exato, com ou
 sem zeros à esquerda, vem no topo, e os que só contêm o texto num pedaço da chave ou do processo vêm depois, como "parcial", com o
 campo em que casaram. Cada item traz `acerto` ("exato", "forma" ou "aproximado"). Nada aqui chama modelo de IA, e nada conhece a
 cidade: o órgão é dado das tabelas.
@@ -48,7 +50,8 @@ from contato.cpf_no_texto import NOME_LIMPO, cpf_mal_lido_com_bolinhas, nome_sem
 from contato.numeros_em_duvida import com_trecho
 from contato.porta_do_cpf import ponta_do_corte
 
-LIMITE_POR_GRUPO = 25
+LIMITE_POR_GRUPO = 10           # quantos itens tem uma página
+PAGINA_MAXIMA = 100_000
 TAMANHO_MINIMO = 2
 TAMANHO_MAXIMO = 80
 NUMERO_E_ANO = "numero_da_compra || '/' || ano_da_compra::text"
@@ -222,7 +225,7 @@ def _documentos(con: db.Conexao, parametros: dict[str, Any], visivel_compra: str
         "LEFT JOIN exatos e ON e.chave_compra = a.chave_compra AND e.sequencial_documento = a.sequencial_documento "
         "LEFT JOIN formas f ON f.chave_compra = a.chave_compra AND f.sequencial_documento = a.sequencial_documento "
         f"WHERE c.origem = 'contagem'{visivel_compra} "
-        "ORDER BY nivel, peso DESC, c.publicada_em DESC NULLS LAST, a.chave_compra, a.sequencial_documento LIMIT %(limite)s",
+        "ORDER BY nivel, peso DESC, c.publicada_em DESC NULLS LAST, a.chave_compra, a.sequencial_documento LIMIT %(limite)s OFFSET %(depois)s",
         {**parametros, "baldes": pedidas["baldes"], "palavras": pedidas["palavras"]}).fetchall()]
 
 
@@ -332,9 +335,15 @@ def _nivel(exato: str, forma: str, erro: str, outros: str = "FALSE") -> str:
 
 
 def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_POR_GRUPO,
-           visao: Callable = acesso_do_piloto.visao_do_usuario) -> dict:
-    """`visao` só muda na prova desfeita (contato/isolamento_pelo_plano.py), que busca dentro da transação dela."""
+           visao: Callable = acesso_do_piloto.visao_do_usuario, tipo: str | None = None, pagina: int = 1) -> dict:
+    """`visao` só muda na prova desfeita (contato/isolamento_pelo_plano.py), que busca dentro da transação dela. A página que passa do fim vira a última."""
     termo = limpar(texto)
+    if tipo is not None and tipo not in ROTULOS:
+        raise TermoInvalido(f"tipo tem de ser um de {list(ROTULOS)}")
+    if isinstance(pagina, bool) or not isinstance(pagina, int) or not 1 <= pagina <= PAGINA_MAXIMA or (tipo is None and pagina != 1):
+        raise TermoInvalido("pagina tem de ser um inteiro a partir de 1, e so vale com o tipo")
+    # do tipo que não vai para a tela basta uma linha, que traz o total dele
+    corte = lambda qual: {"limite": limite if tipo in (None, qual) else 1, "depois": (pagina - 1) * limite if tipo == qual else 0}  # noqa: E731
     central, secretarias = _secretarias_visiveis(con, usuario_id, visao)
     por_id = {s["id"]: s for s in secretarias}
     ids = sorted(por_id)
@@ -351,7 +360,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
     numero = _numero_buscado(termo)
     parametros: dict[str, Any] = {"numerico": numero is not None, "num": numero[0] if numero else None, "ano": numero[1] if numero else None,
                                   "rx_chave": (f"-0*{numero[0]}/" + (str(numero[1]) if numero[1] else "[0-9]{4}") + "$") if numero else None,
-                                  "p": padrao, "ids": ids, "limite": limite, "do_nome": _ids_pelo_nome(termo, secretarias),
+                                  "p": padrao, "ids": ids, "do_nome": _ids_pelo_nome(termo, secretarias),
                                   "chao": chao, "q": consultas["exato"], "erro": com_erro,
                                   "unidades": _nomes_da_secretaria(unidades, secretarias), "nomes": _nomes_da_secretaria(nomes, secretarias),
                                   "compras_parecidas": _objetos_parecidos(con, "chave_origem", COMPRA, chao) if com_erro else [],
@@ -367,7 +376,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
         f"SELECT i.id_pca, i.numero_item, i.descricao, i.valor_total, i.data_desejada, s.secretaria_id, s.nome_lido, {_nivel(exato, forma, erro, outros)} AS nivel "
         "FROM item_do_plano_anual i LEFT JOIN secretaria_do_item_do_plano s ON s.id_pca = i.id_pca AND s.numero_item = i.numero_item "
         f"WHERE i.retirado_em IS NULL{visivel} OFFSET 0) i WHERE nivel IS NOT NULL "
-        "ORDER BY nivel, valor_total DESC NULLS LAST, id_pca, numero_item LIMIT %(limite)s", parametros).fetchall()]
+        "ORDER BY nivel, valor_total DESC NULLS LAST, id_pca, numero_item LIMIT %(limite)s OFFSET %(depois)s", {**parametros, **corte("plano")}).fetchall()]
 
     # --- compras publicadas
     livres = [("c", COMPRA, "objeto"), ("c", COMPRA, "unidade")]
@@ -387,7 +396,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
         f"SELECT {numero_exato} AS numero_exato, {campo} AS campo, c.chave_origem, c.objeto, c.numero_da_compra, c.ano_da_compra, c.processo, c.unidade, c.modalidade_nome, "
         f"c.valor_estimado, c.valor_final, c.situacao, c.publicada_em, c.link_do_portal, {_nivel(exato, forma, erro, f'{numero_da_compra} OR {processo} OR {chave}')} AS nivel "
         f"FROM compra_publicada_do_orgao c WHERE c.origem = 'contagem'{visivel_compra} OFFSET 0) c WHERE nivel IS NOT NULL "
-        "ORDER BY numero_exato DESC, nivel, publicada_em DESC NULLS LAST, chave_origem LIMIT %(limite)s", parametros).fetchall()]
+        "ORDER BY numero_exato DESC, nivel, publicada_em DESC NULLS LAST, chave_origem LIMIT %(limite)s OFFSET %(depois)s", {**parametros, **corte("compra")}).fetchall()]
 
     # --- contratos (os da visão contrato_do_cliente_sem_duplicado)
     parametros["d"] = f"%{digitos}%"
@@ -407,20 +416,21 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
         "WHERE c.contrato_fonte = k.fonte AND c.contrato_chave = k.chave_origem AND c.link IS NOT NULL) AS links FROM ("
         "SELECT *, count(*) OVER () AS total FROM ("
         f"SELECT {numero_exato} AS numero_exato, CASE WHEN {chave} THEN 'chave do contrato' WHEN {cnpj} THEN 'CNPJ do fornecedor' END AS campo, "
-        "k.fonte, k.chave_origem, k.objeto, k.valor, k.fornecedor, k.fornecedor_cnpj, k.secretaria, k.assinada_em, k.vigencia_fim, k.situacao, "
+        "k.fonte, k.chave_origem, k.objeto, k.valor, k.fornecedor, k.fornecedor_cnpj, k.secretaria, k.assinada_em, "
+        "COALESCE(k.fim_da_vigencia_corrigido, k.vigencia_fim) AS vigencia_fim, k.situacao, k.cancelada, k.rescindido, k.rescindido_em, k.aditivos, "
         f"{_nivel(exato, forma, erro, f'{chave} OR {cnpj}')} AS nivel "
         f"FROM contrato_do_cliente k WHERE k.absorvido_por_fonte IS NULL{visivel} OFFSET 0) k WHERE nivel IS NOT NULL "
-        "ORDER BY numero_exato DESC, nivel, assinada_em DESC NULLS LAST, fonte, chave_origem LIMIT %(limite)s) k "
-        "ORDER BY numero_exato DESC, nivel, assinada_em DESC NULLS LAST, fonte, chave_origem", parametros).fetchall()]
+        "ORDER BY numero_exato DESC, nivel, assinada_em DESC NULLS LAST, fonte, chave_origem LIMIT %(limite)s OFFSET %(depois)s) k "
+        "ORDER BY numero_exato DESC, nivel, assinada_em DESC NULLS LAST, fonte, chave_origem", {**parametros, **corte("contrato")}).fetchall()]
 
     # --- documentos das compras (o texto que o leitor guardou), com a permissão da compra
     documentos: list[dict] = []
     trechos: dict[tuple[str, int], dict] = {}
     if consultas["exato"] is not None:
-        parametros.update({"exato": consultas["exato"], "aproximado": consultas["aproximado"]})
+        parametros.update({"exato": consultas["exato"], "aproximado": consultas["aproximado"], **corte("documento")})
         with _so_pelos_indices(con):
             documentos = _documentos(con, parametros, visivel_compra)
-            trechos = _trechos(con, documentos, [_padrao_do_trecho(con, tokens, vizinhas, d["nivel"]) for d in documentos])
+            trechos = {} if tipo not in (None, "documento") else _trechos(con, documentos, [_padrao_do_trecho(con, tokens, vizinhas, d["nivel"]) for d in documentos])
 
     itens_plano = [{"tipo": "plano", "titulo": cpf_mal_lido_com_bolinhas(l["descricao"] or "(sem descrição)"), "secretaria": _nome_do_plano(l, por_id),
                     "valor": l["valor_total"], "numero": f"{l['id_pca']}, item {l['numero_item']}", "data": l["data_desejada"],
@@ -435,7 +445,7 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                        "secretaria": _nome_no_cadastro(l["secretaria"], secretarias),
                        "valor": l["valor"], "numero": l["chave_origem"], "fornecedor": nome_sem_cpf(l["fornecedor"]),
                        "fornecedor_cnpj": l["fornecedor_cnpj"], "situacao": l["situacao"], "data": l["assinada_em"],
-                       "vigencia_fim": l["vigencia_fim"], "acerto": _acerto(l, numero), "campo": _campo(l, numero),
+                       "vigencia_fim": l["vigencia_fim"], **{c: l[c] for c in ("cancelada", "rescindido", "rescindido_em", "aditivos")}, "acerto": _acerto(l, numero), "campo": _campo(l, numero),
                        "link": _primeiro_link(l["links"])} for l in contratos]
     itens_documento = [{"tipo": "documento", "titulo": _titulo_do_documento(l["titulo"]) or l["tipo_nome"] or "(documento sem nome)",
                         "tipo_do_documento": l["tipo_nome"], "compra": sem_cpf(l["objeto"]) or "(sem objeto)",
@@ -448,9 +458,16 @@ def buscar(con: db.Conexao, usuario_id: int, texto: Any, limite: int = LIMITE_PO
                         "numeros_em_duvida_fora_do_trecho":
                             trechos.get((l["chave_compra"], int(l["sequencial_documento"])), {}).get("numeros_em_duvida_fora_do_trecho"),
                         "acerto": ACERTOS[l["nivel"]], "link": _so_http(l["link_do_portal"])} for l in documentos]
-    return {"termo": termo, "central": central,
-            "grupos": [_grupo("plano", plano, itens_plano), _grupo("compra", compras, itens_compra),
-                       _grupo("contrato", contratos, itens_contrato), _grupo("documento", documentos, itens_documento)]}
+    grupos = [_grupo("plano", plano, itens_plano), _grupo("compra", compras, itens_compra),
+              _grupo("contrato", contratos, itens_contrato), _grupo("documento", documentos, itens_documento)]
+    if tipo is not None:
+        do_tipo = next(g for g in grupos if g["tipo"] == tipo)
+        if pagina > 1 and not do_tipo["itens"]:      # passou do fim: a primeira página diz quantas há
+            total = next(g["total"] for g in buscar(con, usuario_id, texto, limite, visao, tipo)["grupos"] if g["tipo"] == tipo)
+            return buscar(con, usuario_id, texto, limite, visao, tipo, max(1, -(-total // limite)))
+        for g in grupos:
+            g["itens"] = g["itens"] if g is do_tipo else []
+    return {"termo": termo, "central": central, "tipo": tipo, "pagina": pagina, "por_pagina": limite, "grupos": grupos}
 
 
 def _titulo_do_documento(titulo: str | None) -> str | None:

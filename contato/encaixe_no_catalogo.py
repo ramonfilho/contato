@@ -12,7 +12,10 @@ Processamento:
    item, 1,5 quando o nome do item começa por ela (o item GASOLINA vence o LAMPIÃO A GASOLINA) e 2 para serviço quando o texto diz que é
    serviço. O desempate é a parte do nome do item que as palavras cobrem (o CLIPE PAPEL vence o CLIPE BATERIA) e, depois, a
    descrição mais curta. Quando a principal não acha nada, a palavra seguinte assume.
-3- Quando o primeiro item não cobre todas as palavras, a confiança é baixa, e uma segunda busca traz os itens que têm as palavras que
+3- O Catálogo tem palavras que só o acento separa: a MACA do hospital, a MAÇA da ginástica e a MAÇÃ. Entre elas vale a que a pessoa escreveu, e
+   as outras perdem os pontos de começo do nome (27/12/2026: "maçã" era encaixada na MAÇA de PVC). O nome sem acento nenhum ("CAMINHAO") é
+   a mesma palavra escrita sem ele.
+4- Quando o primeiro item não cobre todas as palavras, a confiança é baixa, e uma segunda busca traz os itens que têm as palavras que
    faltaram, para as alternativas mostrarem coisas de tipos diferentes.
 Saída: o item encaixado (código, tipo, descrição), até quatro alternativas e as palavras usadas. Com confiança alta, as alternativas são
 duas variações do mesmo item (outra cor, outro tamanho) e dois itens de nome diferente. Com confiança baixa, são quatro itens de nomes
@@ -26,6 +29,7 @@ encaixe nele com o catálogo inteiro e regrava o recorte que tests/test_encaixe_
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 from contato import catalogo_federal, db
@@ -64,7 +68,7 @@ _NOME = ("CASE WHEN tipo = 'material' THEN coalesce(pdm_nome, split_part(descric
 def _palavras_com_peso(texto: str) -> tuple[list[tuple[str, float]], bool]:
     """As palavras do texto que dizem o item, cada uma com o peso (1 a palavra, 0,5 o número e a palavra curta), e o sinal de serviço."""
     pecas: list[str] = []
-    for palavra in _PALAVRA.findall(texto.lower().translate(ACENTOS)):
+    for palavra in _PALAVRA.findall(unicodedata.normalize("NFC", texto).lower().translate(ACENTOS)):
         casou = _NUMERO_E_UNIDADE.fullmatch(palavra)
         pecas.extend(casou.groups() if casou else [palavra])
     escolhidas: list[tuple[str, float]] = []
@@ -179,6 +183,44 @@ def _achados_no_catalogo_inteiro(termos: list[tuple[str, str, float]], palavra: 
         )"""
 
 
+def _como_escrita(texto: str, palavra: str) -> str:
+    """A palavra do jeito que a pessoa a escreveu, com o acento dela. `palavra` vem sem acento."""
+    escrito = unicodedata.normalize("NFC", texto).lower()
+    achou = re.search(rf"\b{palavra}\b", escrito.translate(ACENTOS))
+    return escrito[achou.start():achou.end()] if achou else palavra
+
+
+def _muda_o_acento(uma: str, outra: str) -> bool:
+    """O acento muda em alguma das letras que as duas têm em comum desde o começo: maçã e maca, mas não peça e peças."""
+    for a, b in zip(uma, outra):
+        if a.translate(ACENTOS) != b.translate(ACENTOS):
+            return False
+        if a != b:
+            return True
+    return False
+
+
+def _comeco_do_nome(linha: dict) -> str | None:
+    """A primeira palavra do nome do material, com o acento do Catálogo, quando ela é a palavra principal do pedido."""
+    return linha["nome"].lower().strip('" ').split(" ")[0] if linha["tipo"] == "material" and linha["no_comeco"] else None
+
+
+def _outras_palavras(linhas: list[dict], escrita: str) -> set[str]:
+    """Os começos de nome que são outra palavra, separada da digitada só pelo acento. Sem duas palavras acentuadas de jeitos diferentes, ou sem a digitada entre elas, nenhuma é."""
+    comecos = {c for c in map(_comeco_do_nome, linhas) if c}
+    com_acento = [c for c in comecos if c != c.translate(ACENTOS)]
+    outras = {c for c in comecos if _muda_o_acento(escrita, c)}
+    return outras if outras != comecos and any(_muda_o_acento(a, b) for a in com_acento for b in com_acento) else set()
+
+
+def _na_ordem(linhas: list[dict], outras: set[str]) -> list[dict]:
+    """As linhas na ordem dos pontos, sem os de começo do nome nas que começam por outra palavra."""
+    for l in linhas:
+        if _comeco_do_nome(l) in outras:
+            l["no_comeco"], l["pontos"] = False, l["pontos"] - PESO_NO_COMECO_DO_NOME
+    return sorted(linhas, key=lambda l: (-l["pontos"], -l["nome_coberto"], l["tamanho"], l["tipo"], l["codigo"]))
+
+
 def _alternativas(ordem: list[dict], confianca_alta: bool) -> list[dict]:
     """Até ALTERNATIVAS itens depois do primeiro: com confiança alta, duas variações do mesmo nome e depois nomes diferentes. Com
     confiança baixa, nomes diferentes primeiro. Quando faltam nomes diferentes, completa com as variações."""
@@ -220,12 +262,14 @@ def encaixar(con: db.Conexao, texto: str) -> dict[str, Any]:
             break
     else:
         return vazio
+    outras = _outras_palavras(linhas, _como_escrita(texto, termos[indice][0]))
+    linhas = _na_ordem(linhas, outras)
     faltam = [termos[i][1] for i in fortes if (linhas[0]["cobertas"] >> i) % 2 == 0]
     confianca_alta = not faltam and linhas[0]["no_comeco"]
     if faltam:
         vistas = {(l["tipo"], l["codigo"]) for l in linhas}
         linhas += [l for l in _buscar(con, faltam, pesados, indice, servico, resumo) if (l["tipo"], l["codigo"]) not in vistas]
-    ordem = sorted(linhas, key=lambda l: (-l["pontos"], -l["nome_coberto"], l["tamanho"], l["tipo"], l["codigo"]))
+    ordem = _na_ordem(linhas, outras)
     return {"texto": texto, "item": _enxuto(ordem[0]), "alternativas": [_enxuto(l) for l in _alternativas(ordem, confianca_alta)],
             "palavras": vazio["palavras"], "confianca": "alta" if confianca_alta else "baixa"}
 

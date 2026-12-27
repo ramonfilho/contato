@@ -29,6 +29,7 @@ import hmac
 import json
 import re
 import secrets
+import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,7 +49,7 @@ PADRAO_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,59}$")
 PADRAO_EMAIL = re.compile(r"^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
 # As variáveis da transação que a regra de acesso por linha lê. Quem as escreve é dizer_ao_banco_quem_e, e mais ninguém.
-VARIAVEIS = ("app.prefeitura_id", "app.papel", "app.secretaria_id", "app.usuario_id")
+VARIAVEIS = ("app.prefeitura_id", "app.papel", "app.secretaria_id", "app.usuario_id", "app.cria_acessos")
 
 # A etapa do processo é a do último movimento dele, e processo sem movimento está na primeira (migração 0014).
 ETAPA_INICIAL = "pedido"
@@ -70,6 +71,10 @@ class ContaBloqueada(AcessoNegado):
     """Cinco erros de senha seguidos: a conta espera MINUTOS_DE_BLOQUEIO minutos."""
 
 
+class AcessoFechado(AcessoNegado):
+    """A senha está certa, e alguém bloqueou este acesso (migração 0054). Quem erra a senha não fica sabendo."""
+
+
 class CadastroInvalido(ValueError):
     """Dado de cadastro fora da regra (slug, e-mail, papel, senha curta, secretaria de outra prefeitura)."""
 
@@ -83,11 +88,12 @@ class Usuario:
     prefeitura_id: int
     secretaria_id: int | None
     ve_custo: bool = False
+    cria_acessos: bool = False
 
     def como_dict(self) -> dict[str, Any]:
         return {"id": self.id, "email": self.email, "nome": self.nome, "papel": self.papel,
                 "prefeitura_id": self.prefeitura_id, "secretaria_id": self.secretaria_id,
-                "ve_custo": self.ve_custo}
+                "ve_custo": self.ve_custo, "cria_acessos": self.cria_acessos}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -211,11 +217,15 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
             if linha_s is None:
                 raise CadastroInvalido(f"secretaria {secretaria!r} fora do cadastro desta prefeitura")
             secretaria_id = linha_s["id"]
+        # a senha nova fecha as sessões abertas, e quem muda de secretaria ou de perfil perde o poder de criar acessos. Antes da migração 0054 as duas colunas não existem
+        tem_as_colunas = con.execute("SELECT to_jsonb(u) ? 'cria_acessos' AS tem FROM (SELECT (jsonb_populate_record(NULL::usuario, '{}')).*) u").fetchone()["tem"]
+        do_poder = (f", sessoes_valem_desde = {int(time.time())}, cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id"
+                    if tem_as_colunas else "")
         return con.execute(
             "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id, ve_custo) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (email) DO UPDATE SET nome = EXCLUDED.nome, "
             "senha_hash = EXCLUDED.senha_hash, papel = EXCLUDED.papel, secretaria_id = EXCLUDED.secretaria_id, "
-            "prefeitura_id = EXCLUDED.prefeitura_id, ve_custo = EXCLUDED.ve_custo, erros_seguidos = 0, bloqueado_ate = NULL RETURNING id",
+            f"prefeitura_id = EXCLUDED.prefeitura_id, ve_custo = EXCLUDED.ve_custo, erros_seguidos = 0, bloqueado_ate = NULL{do_poder} RETURNING id",
             (linha_p["id"], email, _nome("nome", nome), senha_guardada, papel, secretaria_id, ve_custo)).fetchone()["id"]
 
 
@@ -223,33 +233,39 @@ class EmailJaCadastrado(CadastroInvalido):
     """O e-mail já tem usuário. Quem cadastra pela tela não sobrescreve ninguém: o cadastro por script (criar_usuario) é que troca."""
 
 
-def _central_de_verdade(quem: Usuario | None) -> Usuario:
-    """Só o usuário central cadastra e lista usuário. Usuário que não existe ou é de secretaria leva AcessoNegado."""
+def _quem_cuida(quem: Usuario | None) -> Usuario:
+    """Cuida dos usuários o central e, dentro de uma secretaria, só quem tem o poder de criar acessos (migração 0054). O resto leva AcessoNegado."""
     if quem is None:
         raise AcessoNegado("usuario fora do cadastro")
-    if quem.papel != "central":
-        raise AcessoNegado("so o usuario central cuida dos usuarios")
+    if quem.papel != "central" and not quem.cria_acessos:
+        raise AcessoNegado("so o usuario central, ou quem ele autorizou na secretaria, cuida dos usuarios")
     return quem
 
 
 def usuarios_da_prefeitura(con: db.Conexao, quem_id: int) -> list[dict[str, Any]]:
-    """Os usuários da prefeitura de quem pede (nome, e-mail, perfil e secretaria, nunca a senha), em ordem de nome. Só o central
-    pode pedir: o usuário de secretaria leva AcessoNegado, e o Postgres também não devolveria linha a ele (migração 0032)."""
-    _central_de_verdade(usuario_por_id(con, quem_id))
+    """Os usuários de quem cuida deles (nome, e-mail, perfil, secretaria, se cria acessos e se está bloqueado, nunca a senha), em ordem de nome: os da prefeitura
+    para o central e os da própria secretaria para quem tem o poder. `muda` diz se quem pede pode mudar aquele usuário. O usuário comum leva AcessoNegado, e o
+    Postgres também não devolveria linha a ele."""
+    quem = _quem_cuida(usuario_por_id(con, quem_id))
     with visao_do_usuario(con, quem_id) as v:
         return [dict(l) for l in v.execute(
-            "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria "
-            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id").fetchall()]
+            "SELECT u.id, u.nome, u.email, u.papel, s.slug AS secretaria_slug, s.nome AS secretaria, u.cria_acessos, u.acesso_bloqueado_em AS bloqueado_em, "
+            "u.papel = 'secretaria' AND (%s OR NOT u.cria_acessos) AS muda "
+            "FROM usuario u LEFT JOIN secretaria s ON s.id = u.secretaria_id ORDER BY lower(u.nome), u.id", (quem.papel == "central",)).fetchall()]
 
 
 def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, papel: str, senha_clara: str,
-                      secretaria: str | None = None) -> int:
-    """O central cria um usuário na própria prefeitura. Diferente de criar_usuario (do dono, upsert), isto só insere: e-mail que
-    já existe levanta EmailJaCadastrado e nada é trocado. A gravação roda no papel compras_acesso, e por isso o Postgres confere de
-    novo que quem grava é central e que a linha é da prefeitura dele (migração 0032). A secretaria é achada entre as que o central
-    enxerga, e o usuário nasce sem a permissão de ver o custo de IA."""
-    quem = _central_de_verdade(usuario_por_id(con, quem_id))
+                      secretaria: str | None = None, cria_acessos: bool = False) -> int:
+    """Quem cuida dos usuários cria um. Diferente de criar_usuario (do dono, upsert), isto só insere: e-mail que
+    já existe levanta EmailJaCadastrado e nada é trocado. O central cria qualquer um na própria prefeitura, e só ele cria já com o poder de criar acessos. Quem tem esse
+    poder cria só usuário comum, e só na própria secretaria: qualquer outro pedido dele leva AcessoNegado. A gravação roda no papel compras_acesso, e por isso o Postgres
+    confere tudo de novo (migração 0054). O usuário nasce sem a permissão de ver o custo de IA."""
+    quem = _quem_cuida(usuario_por_id(con, quem_id))
+    if quem.papel != "central" and (papel != "secretaria" or cria_acessos is not False):
+        raise AcessoNegado("quem cria os acessos da secretaria cria so usuario comum dela")
     email = _validar_o_basico_do_usuario(email, papel, secretaria)
+    if cria_acessos is not False and (cria_acessos is not True or papel != "secretaria"):
+        raise CadastroInvalido("so usuario de secretaria recebe o poder de criar acessos")
     nome = _nome("nome", nome)
     senha_guardada = hash_da_senha(senha_clara)
     try:
@@ -257,15 +273,46 @@ def cadastrar_usuario(con: db.Conexao, quem_id: int, *, email: str, nome: str, p
             secretaria_id = None
             if secretaria is not None:
                 linha = a.execute("SELECT id FROM secretaria WHERE slug = %s", (secretaria,)).fetchone()
+                if quem.papel != "central" and (linha is None or linha["id"] != quem.secretaria_id):
+                    raise AcessoNegado("quem cria os acessos da secretaria cria so na dela")
                 if linha is None:
                     raise CadastroInvalido(f"secretaria {secretaria!r} fora do cadastro desta prefeitura")
                 secretaria_id = linha["id"]
             return a.execute(
-                "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-                (quem.prefeitura_id, email, nome, senha_guardada, papel, secretaria_id)).fetchone()["id"]
+                "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id, cria_acessos) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                (quem.prefeitura_id, email, nome, senha_guardada, papel, secretaria_id, cria_acessos)).fetchone()["id"]
     except psycopg.errors.UniqueViolation:
         raise EmailJaCadastrado("ja existe usuario com este e-mail") from None
+
+
+def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: bool | None = None, bloqueado: bool | None = None,
+                  senha_clara: str | None = None) -> None:
+    """Uma mudança por vez num usuário que já existe: dar ou tirar o poder de criar acessos, bloquear ou desbloquear, ou trocar a senha.
+    O poder só o central dá e tira. O bloqueio e a senha são do central, para qualquer usuário de secretaria, e de quem tem o poder, só para o usuário comum da própria
+    secretaria. Usuário central, usuário de outra secretaria e outro que tem o poder ficam fora do alcance dele, e a resposta é a mesma de usuário que não existe.
+    O bloqueio vale na hora: usuario_por_id deixa de achar quem está bloqueado. A troca da senha derruba as sessões abertas antes dela."""
+    quem = _quem_cuida(usuario_por_id(con, quem_id))
+    if sum(x is not None for x in (cria_acessos, bloqueado, senha_clara)) != 1:
+        raise CadastroInvalido("uma mudanca por vez: o poder de criar acessos, o bloqueio ou a senha")
+    if cria_acessos is not None and quem.papel != "central":
+        raise AcessoNegado("so o usuario central da e tira o poder de criar acessos")
+    if any(x is not None and not isinstance(x, bool) for x in (cria_acessos, bloqueado)):
+        raise CadastroInvalido("a mudanca tem de ser verdadeiro ou falso")
+    if isinstance(alvo_id, bool) or not isinstance(alvo_id, int):
+        raise CadastroInvalido("o usuario que muda tem de vir pelo numero")
+    if senha_clara is not None:
+        campos: dict[str, Any] = {"senha_hash": hash_da_senha(senha_clara), "erros_seguidos": 0, "bloqueado_ate": None, "sessoes_valem_desde": int(time.time())}
+    elif bloqueado is not None:
+        campos = {"acesso_bloqueado_em": db.agora_iso() if bloqueado else None, **({"sessoes_valem_desde": int(time.time())} if bloqueado else {})}
+    else:
+        campos = {"cria_acessos": cria_acessos}
+    alcance = "TRUE" if quem.papel == "central" else "secretaria_id = %(dela)s AND NOT cria_acessos AND id <> %(quem)s"
+    with acao_do_usuario(con, quem_id) as a:
+        mudou = a.execute(f"UPDATE usuario SET {', '.join(f'{c} = %({c})s' for c in campos)} WHERE id = %(alvo)s AND papel = 'secretaria' AND {alcance} RETURNING id",
+                          {**campos, "alvo": alvo_id, "dela": quem.secretaria_id, "quem": quem.id}).fetchone()
+        if mudou is None:
+            raise AcessoNegado("usuario fora do alcance de quem pede")
 
 
 def semear_usuarios(con: db.Conexao, usuarios: list[Mapping[str, Any]], prefeitura: str) -> int:
@@ -286,12 +333,19 @@ def _agora() -> dt.datetime:
 def _usuario(linha: Mapping[str, Any]) -> Usuario:
     return Usuario(id=linha["id"], email=linha["email"], nome=linha["nome"], papel=linha["papel"],
                    prefeitura_id=linha["prefeitura_id"], secretaria_id=linha["secretaria_id"],
-                   ve_custo=bool(linha["ve_custo"]))
+                   ve_custo=bool(linha["ve_custo"]), cria_acessos=bool(linha["cria_acessos"]))
+
+
+# As três colunas da migração 0054, lidas pela linha inteira. Entre a troca do código e a migração, na publicação, elas ainda não existem, e o sistema segue como antes.
+CRIA_ACESSOS = "COALESCE((to_jsonb(usuario) ->> 'cria_acessos')::boolean, FALSE) AS cria_acessos"
+BLOQUEADO_EM = "to_jsonb(usuario) ->> 'acesso_bloqueado_em'"
+SESSOES_DESDE = "COALESCE((to_jsonb(usuario) ->> 'sessoes_valem_desde')::bigint, 0) AS desde"
 
 
 def usuario_por_id(con: db.Conexao, usuario_id: int) -> Usuario | None:
-    linha = con.execute(
-        "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo FROM usuario WHERE id = %s", (usuario_id,)).fetchone()
+    """O usuário que pode usar o sistema agora. Quem está bloqueado conta como quem não existe, e por isso nenhuma operação responde a ele."""
+    linha = con.execute(f"SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, {CRIA_ACESSOS} FROM usuario "
+                        f"WHERE id = %s AND {BLOQUEADO_EM} IS NULL", (usuario_id,)).fetchone()
     return None if linha is None else _usuario(linha)
 
 
@@ -305,7 +359,7 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
     texto = senha_digitada if isinstance(senha_digitada, str) else ""
     with db.escrever(con):
         linha = con.execute(
-            "SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, senha_hash, erros_seguidos, bloqueado_ate "
+            f"SELECT id, email, nome, papel, prefeitura_id, secretaria_id, ve_custo, {CRIA_ACESSOS}, senha_hash, erros_seguidos, bloqueado_ate, {BLOQUEADO_EM} AS acesso_bloqueado_em "
             "FROM usuario WHERE email = %s FOR UPDATE", (chave,)).fetchone()
         if linha is None:
             senha_confere(texto, _HASH_FALSO)
@@ -313,6 +367,8 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
         if linha["bloqueado_ate"] is not None and dt.datetime.fromisoformat(linha["bloqueado_ate"]) > agora:
             raise ContaBloqueada("conta bloqueada por erros seguidos de senha")
         if senha_confere(texto, linha["senha_hash"]):
+            if linha["acesso_bloqueado_em"] is not None:
+                raise AcessoFechado("acesso bloqueado por quem cuida dos usuarios")
             con.execute("UPDATE usuario SET erros_seguidos = 0, bloqueado_ate = NULL WHERE id = %s", (linha["id"],))
             return _usuario(linha)
         erros = linha["erros_seguidos"] + 1
@@ -330,7 +386,7 @@ def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datet
 def dizer_ao_banco_quem_e(con: db.Conexao, usuario: Usuario) -> None:
     """Troca para o papel compras_acesso e escreve as variáveis que a regra de acesso lê, só até o fim da transação aberta."""
     con.execute("SET LOCAL ROLE compras_acesso")
-    valores = (usuario.prefeitura_id, usuario.papel, usuario.secretaria_id, usuario.id)
+    valores = (usuario.prefeitura_id, usuario.papel, usuario.secretaria_id, usuario.id, "sim" if usuario.cria_acessos else None)
     for nome, valor in zip(VARIAVEIS, valores, strict=True):
         con.execute("SELECT set_config(%s, %s, true)", (nome, "" if valor is None else str(valor)))
 
@@ -385,7 +441,8 @@ def cascata(con: db.Conexao, usuario_id: int) -> dict[str, Any]:
             "FROM sistema s ORDER BY s.ordem").fetchall()]
         secretarias = [dict(l) for l in v.execute(
             "SELECT slug, nome, administracao FROM secretaria ORDER BY nome").fetchall()]
-    return {"usuario": {"nome": quem.nome, "papel": quem.papel, "ve_custo": quem.ve_custo}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
+    sessoes = con.execute(f"SELECT {SESSOES_DESDE} FROM usuario WHERE id = %s", (usuario_id,)).fetchone()["desde"]
+    return {"usuario": {"nome": quem.nome, "papel": quem.papel, "ve_custo": quem.ve_custo, "cria_acessos": quem.cria_acessos, "sessoes_valem_desde": sessoes}, "prefeitura": dict(prefeitura), "setor": dict(setor), "sistemas": sistemas, "secretarias": secretarias}
 
 
 def processos(con: db.Conexao, usuario_id: int, sistema_slug: str) -> dict[str, Any] | None:

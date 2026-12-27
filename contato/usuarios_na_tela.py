@@ -1,0 +1,95 @@
+"""A página de usuários (26/12/2026; antes ela morava em contato/tela_visual.py).
+
+Para que serve: o setor central cria os acessos e diz quem, em cada secretaria, também pode criar. Quem recebeu esse poder cuida dos usuários comuns da secretaria dele.
+O que consome: acesso.usuarios, acesso.criar_usuario e acesso.mudar_usuario da função do banco (contato/acesso_do_piloto.py), que decidem quem pode o quê.
+Quem usa: a rota /usuarios de contato/tela_do_piloto.py. Como se prova: tests/test_quem_cria_acessos.py e tests/test_usuarios_do_piloto.py.
+
+A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). Esconder o botão não protege nada: a recusa é do banco.
+"""
+from __future__ import annotations
+
+from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, icone,
+                                 numero_br, pagina_com_casca)
+
+COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
+PERFIS = {"central": "Central de compras", "secretaria": "Secretaria", COM_O_PODER: "Secretaria, e cria os acessos dela"}
+MUDANCAS = {"dar": {"cria_acessos": True}, "tirar": {"cria_acessos": False}, "bloquear": {"bloqueado": True}, "desbloquear": {"bloqueado": False}, "senha": {}}
+FEITO = {"criado": "Usuário cadastrado. Ele já pode entrar com a senha inicial que você digitou.",
+         "dar": "Pronto. Esta pessoa já pode criar os acessos da secretaria dela.", "tirar": "Pronto. Esta pessoa não cria mais acessos.",
+         "bloquear": "Acesso bloqueado. Esta pessoa não entra mais no sistema até alguém desbloquear.", "desbloquear": "Acesso desbloqueado. Esta pessoa já pode entrar.",
+         "senha": "Senha trocada. A senha antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
+NADA_MUDOU = "Nada foi mudado. Escolha o que você quer mudar no usuário."
+FORA_DO_ALCANCE = "Você não pode mudar este usuário. Nada foi mudado."
+
+
+def _dia(texto: str) -> str:
+    return f"{texto[8:10]}/{texto[5:7]}/{texto[:4]}"
+
+
+def _duas_senhas(prefixo: str, rotulo: str) -> str:
+    return (f'<div class="br-input"><label for="{prefixo}-senha">{rotulo} (mínimo 10 caracteres)</label>'
+            f'<input id="{prefixo}-senha" name="senha" type="password" autocomplete="new-password" minlength="10" required></div>'
+            f'<div class="br-input"><label for="{prefixo}-senha2">Repita a senha</label>'
+            f'<input id="{prefixo}-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" '
+            f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}" required></div>')
+
+
+def _mudar(u: dict, base: str, token: str, central: bool) -> str:
+    """O que quem abriu a página pode mudar neste usuário. Vazio quando não pode nada."""
+    if not u.get("muda"):
+        return ""
+    escondidos = f'<input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="acao" value="mudar"><input type="hidden" name="alvo" value="{int(u["id"])}">'
+    botoes = [("desbloquear", "Desbloquear") if u.get("bloqueado_em") else ("bloquear", "Bloquear o acesso")]
+    if central:
+        botoes.insert(0, ("tirar", "Tirar o poder de criar acessos") if u.get("cria_acessos") else ("dar", "Deixar criar os acessos da secretaria"))
+    return (f'<details class="muda-usuario"><summary>Mudar<span class="sr-only"> {_e(u["nome"])}</span></summary>'
+            f'<form method="post" action="{_e(base)}/{USUARIOS}">{escondidos}<div class="acoes">'
+            + "".join(f'<button class="br-button secondary small" type="submit" name="muda" value="{valor}">{texto}</button>' for valor, texto in botoes)
+            + f'</div></form><form method="post" action="{_e(base)}/{USUARIOS}" autocomplete="off" aria-label="Trocar a senha de {_e(u["nome"])}">{escondidos}'
+              f'<input type="hidden" name="muda" value="senha">{_duas_senhas("m" + str(int(u["id"])), "Nova senha")}'
+              '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></details>')
+
+
+def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", feito: str = "", token: str = "") -> str:
+    """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista."""
+    v, central = valores or {}, cascata["usuario"]["papel"] == "central"
+    dela = cascata["secretarias"][0]["nome"] if cascata["secretarias"] else ""
+    aviso = ""
+    if erro:
+        aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
+                 f'<span class="message-title">{_e(erro)}</span></div></div>')
+    elif feito in FEITO:
+        aviso = (f'<div class="br-message success" role="status"><div class="icon">{icone("check")}</div><div class="content">'
+                 f'<span class="message-title">{_e(FEITO[feito])}</span></div></div>')
+    if central:
+        onde = (_campo_select("u-papel", "papel", "Perfil", list(PERFIS.items()), v.get("papel", "secretaria"))
+                + _campo_select("u-secretaria", "secretaria", "Secretaria (só para os perfis de secretaria)", [("", "Escolha a secretaria")]
+                                + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], v.get("secretaria", ""),
+                                atributos=f' data-exigida-por="secretaria {COM_O_PODER}" data-erro="{_e(FALTA_A_SECRETARIA)}"'))
+        explica = ("O usuário de secretaria vê só a secretaria dele, e o de perfil Central de compras vê todas. Quem tem o perfil Secretaria, e cria os acessos dela, "
+                   "cadastra, bloqueia e troca a senha dos usuários comuns da própria secretaria. Só a Central de compras dá e tira esse perfil.")
+    else:
+        onde = (f'<div class="br-input"><label for="u-secretaria">Secretaria</label><input id="u-secretaria" type="text" value="{_e(dela)}" disabled>'
+                f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p></div>')
+        explica = "Você cadastra, bloqueia e troca a senha dos usuários comuns da sua secretaria."
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off">'
+            f'<input type="hidden" name="token" value="{_e(token)}">'
+            f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
+            f'value="{_e(v.get("nome", ""))}" required></div>'
+            f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
+            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}" required></div>'
+            f'{onde}{_duas_senhas("u", "Senha inicial")}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
+    linhas = "".join(
+        f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIS[COM_O_PODER] if u.get("cria_acessos") else PERFIS.get(u["papel"], u["papel"]))}</td>'
+        f'<td>{_e(u["secretaria"] or "Todas")}</td><td>{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'
+        f'<td>{_mudar(u, base, token, central)}</td></tr>' for u in usuarios)
+    tabela = ('<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Usuários cadastrados">'
+              '<table><caption>Usuários cadastrados</caption><thead><tr><th scope="col">Nome</th><th scope="col">E-mail</th>'
+              '<th scope="col">Perfil</th><th scope="col">Secretaria</th><th scope="col">Acesso</th><th scope="col">Mudar</th></tr></thead>'
+              f'<tbody>{linhas}</tbody></table></div></div>')
+    quem = cascata["prefeitura"]["nome"] if central else dela
+    corpo = (f'<div class="titulo-pagina"><h1>Usuários</h1></div>\n<p class="sub">Quem entra neste sistema pela {_e(quem)}. {_e(explica)}</p>\n'
+             f'{aviso}\n<section aria-labelledby="h-novo"><h2 id="h-novo" class="h-mini">Novo usuário</h2>{form}</section>\n'
+             f'<section class="area-tabela" aria-labelledby="h-lista"><div class="barra-tabela"><h2 id="h-lista">Cadastrados ({numero_br(len(usuarios))})</h2></div>{tabela}</section>')
+    return pagina_com_casca("Usuários", corpo, base=base, cascata=cascata, ativo=USUARIOS,
+                            migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Usuários", None)])
