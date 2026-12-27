@@ -116,3 +116,12 @@ def avisar_sem_credito(cliente: Callable[..., Any], topico: str, parametro: str,
     return _uma_vez(cliente, topico, grupo, f"aviso/sem-credito-v{versao}-{hora:%Y-%m-%d}", "A conta da IA parou de pagar: rode o comando da troca", (
         f"Em {hora:%d/%m/%Y, às %H:%M}, a Anthropic recusou uma chamada do sistema de compras porque {motivo}.\n"
         f"Nada do que já estava escrito se perdeu. Os documentos em andamento esperam a chave nova.\n\n{COMO_TROCAR}"))
+
+
+def avisar_documento_parado(cliente: Callable[..., Any], topico: str, parametro: str, grupo: str, agora: dt.datetime, documento_id: int, processo_id: int, voltas: int) -> bool:
+    """A escrita de um documento falhou várias vezes seguidas: um e-mail por documento e por dia. O alarme da função diz que houve erro, e este diz em qual documento e quantas vezes."""
+    hora = agora.astimezone(FUSO)
+    return _uma_vez(cliente, topico, grupo, f"aviso/documento-parado-{documento_id}-{hora:%Y-%m-%d}", f"A escrita do documento {documento_id} parou {voltas} vezes seguidas", (
+        f"Em {hora:%d/%m/%Y, às %H:%M}, o documento {documento_id} da compra {processo_id} chegou a {voltas} chamadas seguidas sem nenhuma parte nova.\n"
+        "As partes prontas estão guardadas. A página chama de novo sozinha, com espera de até 16 minutos, e quem usa não precisa fazer nada.\n"
+        "O motivo está no registro da função do redator, na última linha de erro deste documento."))

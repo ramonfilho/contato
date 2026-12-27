@@ -225,8 +225,8 @@ class Fonte:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""
         return self._chamar("documento.ler", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "depois_de": depois_de})
 
-    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False) -> dict:
-        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo})
+    def comecar_documento(self, usuario_id: int, compra_id: int, tipo: str, de_novo: bool = False, sobre: int | None = None) -> dict:
+        return self._chamar("documento.comecar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "de_novo": de_novo, **({} if sobre is None else {"sobre": sobre})})
 
     def retomar_documento(self, usuario_id: int, compra_id: int, tipo: str) -> dict:
         return self._chamar("documento.retomar", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo})
@@ -234,8 +234,8 @@ class Fonte:
     def corrigir_parte(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, texto: str, sobre: int) -> dict:
         return self._chamar("documento.corrigir_parte", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "texto": texto, "sobre": sobre})
 
-    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int) -> dict:
-        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem})
+    def parte_de_novo(self, usuario_id: int, compra_id: int, tipo: str, ordem: int, sobre: int) -> dict:
+        return self._chamar("documento.escrever_parte_de_novo", {"usuario_id": usuario_id, "processo_id": compra_id, "tipo": tipo, "ordem": ordem, "sobre": sobre})
 
     def encaixar(self, textos: list[str]) -> list[dict]:
         """O item do catálogo federal em que cada texto livre se encaixa (pedido.encaixar), com as alternativas. Item vazio: nada encaixou."""

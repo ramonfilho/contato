@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import anthropic
 import pytest
 
-from contato import config, db, modelo, nuvem
+from contato import config, db, etapas_da_compra, modelo, nuvem
 from contato.conexao_da_funcao import ConexaoDaFuncao
 from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
@@ -205,7 +205,7 @@ def test_fora_do_ar_por_uns_minutos_volta_na_mesma_rodada_sem_aviso_nenhum(caso)
 def test_o_documento_que_nao_cabe_no_tempo_segue_em_outra_etapa_sem_erro(caso):
     assert caso.rodar(resta=lambda: 900.0 if len(caso.mentira.pedidos) < 4 else 50.0) == {"situacao": "continua", "etapa": 2}
     assert caso.rodar(evento=caso.seguintes[0]) == {"situacao": "pronto", "etapa": 2}
-    certo("documento.escrever_parte_de_novo", **caso.compra, ordem=1)
+    certo("documento.escrever_parte_de_novo", **caso.compra, ordem=1, sobre=caso.prontas()[1])
     with pytest.raises(na_nuvem.DocumentoParou, match="nao coube"):
         caso.rodar(resta=lambda: 50.0, evento={**caso.evento, "etapa": na_nuvem.ETAPAS})
 
@@ -408,3 +408,54 @@ def test_a_conferencia_da_chave_pede_o_mesmo_pais_e_grava_os_dez_por_cento(caso,
     assert {(k["model"], k["inference_geo"]) for k in pedidos} == {("claude-opus-5-5", "us"), ("claude-haiku-5-5", "us")}
     gravado = {l["modelo"]: float(l["custo_usd"]) for l in banco.execute("SELECT modelo, custo_usd FROM chamada_de_ia WHERE tarefa = 'conferencia_da_chave'").fetchall()}
     assert gravado == {nome: pytest.approx(modelo.custo_usd(nome, modelo.Uso(entrada=90_000, saida=1000)) * 1.1) for nome in ("claude-opus-5-5", "claude-haiku-5-5")}
+
+
+def test_o_documento_enviado_ou_aprovado_nao_recebe_mais_nada_da_rodada(caso, quem):  # noqa: F811
+    caso.rodar()
+    dele, etapa = {k: caso.evento[k] for k in ("usuario_id", "documento_id")}, etapas_da_compra.ETAPA_DO_DOCUMENTO["estudo_tecnico"]
+    relatorio, compra = {"ordem": 1, "estado": "pronta", "vez": "viva", "exigencias": [{"id": "x", "texto": "t", "fonte": "f"}]}, caso.evento["processo_id"]
+    certo("documento.pegar_a_vez", **dele, quem="viva", segundos=60)
+    assert certo("documento.gravar_parte", **dele, **relatorio) == {"gravada": True, "parar": False}
+    for pessoa, acao, por in ((quem["saude"], "enviou", "secretaria"), (quem["central"], "aprovou", "compras")):
+        assert "recusado" not in certo("compra.andar", usuario_id=pessoa, processo_id=compra, etapa=etapa, acao=acao, por=por)
+        antes = certo("documento.ler", **caso.compra)["partes"]
+        for estado in ("escrevendo", "pronta"):
+            assert certo("documento.gravar_parte", **dele, **{**relatorio, "estado": estado, "texto": "Atrasado."}) == {"gravada": False, "parar": False}
+        assert certo("documento.ler", **caso.compra)["partes"] == antes
+    certo("documento.soltar_a_vez", **dele, quem="viva")
+    feitas = len(caso.mentira.pedidos)                 # o pedido atrasado, com o documento já aprovado, termina sem erro e sem trocar o texto
+    caso.rodar()
+    assert certo("documento.ler", **caso.compra)["partes"] == antes and not [p for p in caso.mentira.pedidos[feitas:] if p.startswith(("Antes de escrever", "DECISÕES"))]
+
+
+def test_a_recusa_do_banco_para_a_rodada_na_primeira(caso, monkeypatch):
+    certo_do_banco, recusadas = caso.invocar, []
+
+    def recusa(funcao, pedido):
+        if pedido["op"] == "documento.gravar_parte" and pedido["ordem"] == 2 and pedido["estado"] == "pronta":
+            recusadas.append(pedido)
+            return {"ok": True, "resultado": {"recusado": "a parte pronta precisa do texto ou de um quadro"}}
+        return certo_do_banco(funcao, pedido)
+    monkeypatch.setattr(caso, "invocar", recusa)
+    with pytest.raises(na_nuvem.DocumentoParou, match="o banco recusou: a parte pronta precisa"):
+        caso.rodar()
+    assert len(recusadas) == 1 and caso.mentira.decisoes() == 1 and caso.seguintes == []
+
+
+def test_na_terceira_chamada_sem_parte_nova_sai_um_aviso_so(monkeypatch):
+    enviados, marcas = [], set()
+
+    def marca(logGroupName, logStreamName):
+        if logStreamName in marcas:
+            raise RuntimeError("ResourceAlreadyExistsException")
+        marcas.add(logStreamName)
+    aws = {"logs": SimpleNamespace(create_log_stream=marca), "sns": SimpleNamespace(publish=lambda **k: enviados.append(k))}
+    monkeypatch.setattr(nuvem, "cliente", lambda servico: aws[servico])
+    monkeypatch.setattr(na_nuvem, "_rodada", lambda *_: {"situacao": "pronto"})
+    monkeypatch.setattr(na_nuvem.gasto_da_chave, "conferir", lambda *_: None)
+    for nome, valor in {na_nuvem.LIGADO: "1", na_nuvem.FUNCAO_BANCO: "b", na_nuvem.PARAMETRO_DA_CHAVE: "/p", na_nuvem.TOPICO_DO_ALERTA: "t", na_nuvem.gasto_da_chave.VARIAVEL_DO_GRUPO: "g"}.items():
+        monkeypatch.setenv(nome, valor)
+    for voltas in (None, 1, 2, 3, 4, 5):
+        evento = {"op": "redator.escrever", "usuario_id": 1, "processo_id": 7, "documento_id": 9, "tipo": "estudo_tecnico", **({"voltas": voltas} if voltas else {})}
+        assert na_nuvem.handler(evento)["situacao"] == "pronto" and len(enviados) == (1 if (voltas or 0) >= 3 else 0)
+    assert enviados[0]["Subject"].isascii() and len(enviados[0]["Subject"]) < 100 and "documento 9 da compra 7" in enviados[0]["Message"]

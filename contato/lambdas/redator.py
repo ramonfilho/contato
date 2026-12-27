@@ -13,7 +13,9 @@ O que acontece:
 5- o documento não coube nos 15 minutos com o serviço no ar: a rodada chama a etapa seguinte e termina sem erro. São no máximo ETAPAS, e não existe fila de pedidos;
 6- no fim, a parte que a pessoa mandou escrever de novo no meio da rodada é escrita antes de a vez ser solta;
 7- a conta da chave ficou sem crédito: a chamada relê o cofre e segue com a chave nova, se ela já estiver lá. Se não estiver, o e-mail sai na hora e a rodada acaba. As partes prontas
-   ficam no banco, e o documento continua da parte em que parou quando a chave nova entrar.
+   ficam no banco, e o documento continua da parte em que parou quando a chave nova entrar;
+8- a mesma falha se repete: a página espera cada vez mais para chamar de novo (documentos_do_processo.retomar), e na terceira chamada sem nenhuma parte nova sai um e-mail para a
+   equipe, um por documento e por dia. A página nunca pede nada à pessoa.
 Saída: {"ok": true, "situacao": pronto, continua, outra_rodada_escreve, ninguem_espera, sem_credito ou desligado}. Quem chama não lê: a tela lê o banco.
 Quem usa: a página do documento. Como se prova: tests/test_redator_na_nuvem.py, com um modelo de mentira que falha, demora e corta no meio.
 A chave do modelo vem de um parâmetro cifrado do cofre, cujo nome está no ambiente. Ela não entra em log, em erro nem em resposta.
@@ -48,6 +50,7 @@ MAXIMO_DE_SAIDA = 64_000
 PAIS_DO_MODELO, AUMENTO_DO_PAIS = "us", 1.1        # o texto da compra é processado só nos Estados Unidos, e a Anthropic cobra 10% a mais por isso
 ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
+VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e nenhuma parte ficou pronta: uns 15 minutos
 VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
@@ -85,7 +88,8 @@ class Banco:
         """Para a renovação da vez, que não pode esperar as gravações."""
         return Banco(self.funcao, invocar=self.invocar, dormir=self.dormir)
 
-    def op(self, op: str, **campos: Any) -> Any:
+    def op(self, op: str, *, aceita_recusa: bool = False, **campos: Any) -> Any:
+        """A regra que recusa ({"recusado": a frase}) dá a mesma resposta na vez seguinte: a rodada para na primeira, em vez de pagar o mesmo texto outra vez."""
         motivo, espera = "", 1.0
         for vez in range(TENTATIVAS_DO_BANCO):
             if vez:
@@ -101,6 +105,8 @@ class Banco:
                 r = dados.get("resultado")
                 if isinstance(r, dict) and r.get("parar") is True:
                     raise redator.Parar(op)
+                if isinstance(r, dict) and r.get("recusado") and not aceita_recusa:
+                    raise DocumentoParou(f"{op}: o banco recusou: {para_o_log(r['recusado'])[:200]}")
                 return r
             motivo = str(dados.get("erro") if isinstance(dados, dict) else dados)
             if motivo.startswith(("EventoInvalido", "PedidoInvalido", "AcessoNegado", "EntradaInvalida")):
@@ -228,7 +234,7 @@ class Vez:
                 self.minha = True
                 threading.Thread(target=self._renovar, daemon=True).start()
                 return True
-            if r.get("recusado") or (ate is not None and r["ate"] != ate):       # quem tem a vez renovou: está vivo
+            if ate is not None and r["ate"] != ate:       # quem tem a vez renovou: está vivo
                 return False
             ate = r["ate"]
             self.banco.dormir(ESPIA_A_CADA_S)
@@ -252,7 +258,7 @@ class Vez:
 
 def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
     """O documento da compra que a pessoa escolheu como modelo. Sem ele, ou com a leitura fora do ar, o redator escreve sem modelo (Decisão 246)."""
-    m = banco.op("compras_para_escolher.modelo", tipo=tipo, **quem) or {}
+    m = banco.op("compras_para_escolher.modelo", aceita_recusa=True, tipo=tipo, **quem) or {}
     if m.get("situacao") != "escolhida":
         return ""
     if m.get("partes"):
@@ -327,7 +333,8 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             if not lido["partes"]:
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})
-            if not banco.op("documento.terminar", **dele).get("recusado") and vez.soltar(so_se_acabou=True):
+            # aqui a recusa é esperada: alguém mandou escrever uma parte de novo no meio da rodada, e a passada seguinte escreve só ela
+            if not banco.op("documento.terminar", aceita_recusa=True, **dele).get("recusado") and vez.soltar(so_se_acabou=True):
                 anotar(documento_id=documento_id, pronto=True, etapa=etapa, chamadas=resumo["chamadas"], quedas=resumo["quedas"], restavam=int(resta()))
                 return {"situacao": "pronto", "etapa": etapa}
         raise DocumentoParou("a escrita nao fechou")
@@ -399,6 +406,11 @@ def handler(evento: Any, contexto: Any = None) -> dict[str, Any]:
         return {"ok": True, "op": op, "situacao": "continua", "documentos": len(parados)}
     if op == "redator.sem_credito":
         return {"ok": True, "op": op, "situacao": "sem_credito", "avisou": _aviso(gasto_da_chave.avisar_sem_credito, str(evento.get("motivo") or "a chave foi recusada")[:80])}
+    if isinstance(voltas := evento.get("voltas"), int) and voltas >= VOLTAS_ATE_O_AVISO:
+        try:
+            _aviso(gasto_da_chave.avisar_documento_parado, evento.get("documento_id"), evento.get("processo_id"), voltas)
+        except Exception as erro:                   # o aviso que não saiu não segura a escrita, e o texto dele fica no registro
+            anotar(aviso_do_documento_parado=type(erro).__name__)
     try:
         r = _rodada(evento, contexto, banco)
         if r["situacao"] == "sem_credito":

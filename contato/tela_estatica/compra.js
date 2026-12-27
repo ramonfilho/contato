@@ -72,7 +72,7 @@
   var painel = $('[data-escrita]');
   if (!painel) return;
   var segundos = Number(painel.getAttribute('data-segundos')) || 0, desde = Date.now() - segundos * 1000, ultima = Number(painel.getAttribute('data-ultima')) || 0;
-  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), falhas = 0;
+  var relogio = $('[data-relogio]', painel), conta = $('[data-conta]', painel), progresso = $('progress', painel), demora = $('[data-demora]', painel), falhas = 0;
   function anda() {
     var s = Math.max(0, Math.floor((Date.now() - desde) / 1000));
     relogio.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -97,6 +97,7 @@
       desde = Date.now() - d.segundos * 1000;       // o relógio é o do servidor
       ultima = Math.max(ultima, d.ultima);
       conta.textContent = d.todas ? d.prontas + ' de ' + d.todas + ' partes prontas.' : 'Separando as partes.';
+      if (demora) demora.hidden = !d.demora;
       progresso.max = Math.max(1, d.todas);
       progresso.value = d.prontas;
       // a lista das partes acabou de chegar, ou a escrita terminou: a página abre de novo, inteira, com os botões da hora
