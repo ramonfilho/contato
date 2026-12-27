@@ -146,7 +146,7 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     saude = sessao_de(fonte, "saude")
     form = tratar(fonte, "/pedido", sessao=saude)
     assert form["statusCode"] == 200 and 'name="t_1"' in form["body"] and f'name="token" value="{tok(saude)}"' in form["body"]
-    assert 'href="/prefeituras/compras/pedido"' in form["body"]
+    assert '<a href="/prefeituras/compras/compras" aria-current="page">' in form["body"]      # a compra nova começa em Compras (Decisão 291)
     passo2 = encaixa(fonte, saude, LINHAS)
     assert passo2["statusCode"] == 200
     for trecho in ("Material 1001 - PAPEL SULFITE A4 BRANCO 75 G", "Material 1002 - PAPEL TOALHA INTERFOLHA", "preciso de papel sulfite a4 branco",
@@ -155,7 +155,7 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     assert "Trocar por outro item" not in passo2["body"]                              # a coluna saiu (26/12/2026)
     assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0   # ver o encaixe não abre nada
     r = abre(fonte, saude, LINHAS, escolhas={1: "material:1001", 2: "material:1002"})
-    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/processos?aberto=1"
+    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/compra?processo=1&feito=aberta"
     proc = con.execute("SELECT p.id, p.referencia, p.titulo, s.slug AS secretaria, si.slug AS sistema FROM processo p "
                        "JOIN secretaria s ON s.id = p.secretaria_id JOIN sistema si ON si.id = p.sistema_id").fetchone()
     assert (proc["secretaria"], proc["sistema"]) == ("saude", "edital-com-ia") and proc["referencia"].startswith("PED-")

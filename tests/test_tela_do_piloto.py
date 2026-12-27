@@ -88,7 +88,7 @@ def test_login_certo_abre_sessao_so_https_e_mostra_a_cascata(fonte):
     pagina = tratar(fonte, "/", sessao=sessao)
     assert pagina["statusCode"] == 200 and pagina["headers"]["cache-control"] == "no-store"
     corpo = pagina["body"]
-    assert "Prefeitura de Contagem" in corpo and "Setor de compras" in corpo and "Saude de teste" in corpo
+    assert "Prefeitura de Contagem" in corpo and "Compras e licitações" in corpo and "Saude de teste" in corpo
     assert "Plano anual" in corpo  # só o sistema pronto entra no menu e na cascata
     for nome in ("Edital com IA", "Gestão de contratos", "Pesquisa de preços", "Em breve"):
         assert nome not in corpo

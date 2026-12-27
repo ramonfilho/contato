@@ -84,8 +84,8 @@ def _quem_abriu(con: db.Conexao, compras: dict[int, dict[str, Any]]) -> dict[int
 
 def _mudou_em(compra: dict[str, Any]) -> str:
     """A hora do último acontecimento, para a lista dizer desde quando a compra está com quem está."""
-    return max(compra["processo"]["criado_em"], *(m["feito_em"] for m in compra["movimentos"]), *(a["feito_em"] for a in compra["andamentos"]),
-               *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else []))
+    return max([compra["processo"]["criado_em"], *(m["feito_em"] for m in compra["movimentos"]), *(a["feito_em"] for a in compra["andamentos"]),
+                *(d["terminou_em"] or d["comecou_em"] for d in compra["documentos"].values()), *([compra["modelo"]["escolhida_em"]] if compra["modelo"] else [])])
 
 
 def listar(con: db.Conexao, usuario_id: int, *, pagina: int = 1) -> dict[str, Any]:

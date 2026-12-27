@@ -293,9 +293,9 @@ def test_login_e_pagina_inicial_chamam_o_banco_uma_vez_so(con):
     r, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
     assert r["statusCode"] == 303 and contador.chamadas == ["acesso.entrar"]
     inicio = tratar(guardada, "/", sessao=sessao)
-    assert inicio["statusCode"] == 200 and contador.chamadas == ["acesso.entrar", "processo.listar"]  # a cascata veio junto do login, e só a lista de processos vai ao banco
+    assert inicio["statusCode"] == 200 and contador.chamadas == ["acesso.entrar", "compra.listar"]  # a cascata veio junto do login, e só a lista de processos vai ao banco
     tratar(guardada, "/", sessao=sessao)
-    assert contador.chamadas == ["acesso.entrar", "processo.listar", "processo.listar"]  # a lista de processos nunca fica guardada: um processo novo aparece na hora
+    assert contador.chamadas == ["acesso.entrar", "compra.listar", "compra.listar"]  # a lista de processos nunca fica guardada: um processo novo aparece na hora
     sem_guarda = tratar(tela.fonte_direta(con), "/", sessao=sessao)
     assert inicio["body"] == sem_guarda["body"]  # a mesma página, byte a byte, do caminho antigo
 
@@ -307,11 +307,11 @@ def test_a_cascata_vale_ate_o_prazo_e_depois_o_banco_e_chamado_de_novo(con):
     tratar(guardada, "/", sessao=sessao)
     agora(59)
     tratar(guardada, "/", sessao=sessao)
-    assert contador.chamadas == ["acesso.entrar", "processo.listar", "processo.listar"]
+    assert contador.chamadas == ["acesso.entrar", "compra.listar", "compra.listar"]
     agora(2)
     tratar(guardada, "/", sessao=sessao)
     tratar(guardada, "/", sessao=sessao)
-    assert contador.chamadas == ["acesso.entrar", "processo.listar", "processo.listar", "acesso.cascata", "processo.listar", "processo.listar"]  # uma busca da cascata, e a seguinte já vem da memória
+    assert contador.chamadas == ["acesso.entrar", "compra.listar", "compra.listar", "acesso.cascata", "compra.listar", "compra.listar"]  # uma busca da cascata, e a seguinte já vem da memória
 
 
 def test_cada_usuario_tem_a_sua_cascata_guardada(con):
@@ -321,7 +321,7 @@ def test_cada_usuario_tem_a_sua_cascata_guardada(con):
     _, saude = entrar(guardada, "saude@teste.invalid", CHAVE_SAUDE)
     assert "Saude de teste" not in tratar(guardada, "/", sessao=central)["body"]
     corpo = tratar(guardada, "/", sessao=saude)["body"]
-    assert "Saude de teste" in corpo and contador.chamadas == ["acesso.entrar", "acesso.entrar", "processo.listar", "processo.listar"]
+    assert "Saude de teste" in corpo and contador.chamadas == ["acesso.entrar", "acesso.entrar", "compra.listar", "compra.listar"]
 
 
 def test_sair_e_esquecer_descartam_a_cascata_guardada(con):
@@ -330,10 +330,10 @@ def test_sair_e_esquecer_descartam_a_cascata_guardada(con):
     _, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
     tratar(guardada, "/sair", "POST", {"token": tela.token_do_formulario(SEGREDO, sessao)}, sessao=sessao)
     tratar(guardada, "/", sessao=sessao)  # a sessão ainda é válida (o cookie é só assinatura), e a cascata sai do banco de novo
-    assert contador.chamadas == ["acesso.entrar", "acesso.cascata", "processo.listar"]
+    assert contador.chamadas == ["acesso.entrar", "acesso.cascata", "compra.listar"]
     guardada.esquecer_cascata()
     tratar(guardada, "/", sessao=sessao)
-    assert contador.chamadas[-2:] == ["acesso.cascata", "processo.listar"] and len(contador.chamadas) == 5
+    assert contador.chamadas[-2:] == ["acesso.cascata", "compra.listar"] and len(contador.chamadas) == 5
 
 
 def test_a_pagina_nao_muda_quando_quem_chama_altera_a_copia(con):
@@ -364,7 +364,7 @@ def test_banco_antigo_que_recusa_com_cascata_leva_o_pedido_sem_ela(con):
     assert r["statusCode"] == 303
     assert chamadas == [("acesso.entrar", ["chave", "com_cascata", "email"]), ("acesso.entrar", ["chave", "email"])]
     assert tratar(guardada, "/", sessao=sessao)["statusCode"] == 200
-    assert [c[0] for c in chamadas[-2:]] == ["acesso.cascata", "processo.listar"]
+    assert [c[0] for c in chamadas[-2:]] == ["acesso.cascata", "compra.listar"]
 
 
 def test_outro_erro_do_banco_no_login_nao_e_engolido(con):
@@ -452,7 +452,7 @@ def test_a_pagina_de_processos_busca_so_a_lista_e_a_cascata_guardada_basta(con):
     guardada = tela.Fonte(contador, 60)
     _, sessao = entrar(guardada, "central@teste.invalid", CHAVE_CENTRAL)
     assert tratar(guardada, "/processos", sessao=sessao)["statusCode"] == 200
-    assert contador.chamadas == ["acesso.entrar", "processo.listar"]
+    assert contador.chamadas == ["acesso.entrar", "compra.listar"]
 
 
 def test_criar_usuario_descarta_a_cascata_guardada_de_quem_criou(con):

@@ -280,7 +280,7 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 /* o texto comprido de um cartão de fora para em duas linhas no celular e em uma no computador, para o cartão nunca passar da altura do lugar que a espera guardou para ele */
 .de-fora :is(.compra,.vazia) label span{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .vazia{background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%;border-color:transparent}.vazia>*,.lugar-dos-cartoes>div>:not(ol){visibility:hidden}
-[data-texto]::before{content:attr(data-texto)}
+[data-texto]:not([data-ui-pergunta])::before{content:attr(data-texto)}
 /* a busca que sai sozinha: o lugar já aparece no primeiro desenho da página, antes de o tela.js rodar, e o que está abaixo nasce onde vai ficar. Se em 8 segundos ele não rodou,
    o botão aparece, e faz a busca sem ele */
 @media(scripting:enabled){form.de-fora[data-de-fora="ja"]:not([aria-busy])>.lugar-dos-cartoes{display:block}form.de-fora[data-de-fora="ja"]:not([aria-busy])>button{display:block;animation:sem-o-tela-js 8s step-end}}
