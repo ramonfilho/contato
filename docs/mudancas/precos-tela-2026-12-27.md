@@ -1,0 +1,10 @@
+## Sem tag, 27/12/2026 (branch precos-tela-2026-12-27)
+
+- A página da pesquisa de preços do sistema de compras (`contato/tela_dos_precos.py`, em `/precos`): cada item abre no lugar, com o preço, o total, quantos preços
+  valem, de que compra veio cada um e o motivo dos que não valem. O filtro deixa só o que pede atenção.
+- O item com menos de três preços traz a justificativa escrita, o texto do pedido pronto para as empresas, quem já vendeu, quem foi consultado e o lugar de anotar a
+  resposta com o arquivo da proposta. Enviar ao setor de compras só acende quando cada item tem três preços ou a justificativa.
+- A tabela `consulta_a_empresa` guarda a empresa que recebeu o pedido e o dia (`contato/empresas_consultadas.py`), porque o decreto 826/2023 pede no processo a relação de
+  quem não respondeu. A migração está como 0059 neste ramo e vira a 0061 na junção, porque a numeração não aceita salto.
+- A pesquisa sai em planilha e em tabela para colar no processo (`contato/tabela_dos_precos.py`), com os oito conteúdos do art. 3º do decreto.
+- O roteador da tela lê envio com arquivo de até 4 MB, só em `/precos`.
