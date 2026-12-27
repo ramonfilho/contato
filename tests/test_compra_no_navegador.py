@@ -213,6 +213,12 @@ def _corrige(p, ordem, texto):
     p.pg.locator(f"#parte-{ordem}", has_text=texto[:30]).wait_for()
 
 
+def _escrita_pronta(p):
+    """A escrita acabou e a página já abriu de novo. O "Escrito em" das outras partes está na tela desde antes, e o clique dado no instante da recarga se perdia (motor do Safari, no GitHub)."""
+    p.pg.wait_for_function("() => document.readyState === 'complete' && !document.querySelector('[data-escrita]')", timeout=30_000)
+    p.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
+
+
 def _envia(p):
     p.clica(p.pg.locator("#fim form button.primary").first.inner_text().strip(), dentro="#fim")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
@@ -251,8 +257,9 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     # o estudo técnico: escreve, corrige, escreve uma parte de novo, envia, volta com o motivo e é aprovado
     _escreve(dela, "Escrever o estudo técnico")
     _corrige(dela, 4, "A despesa corre por conta da dotação 10.302.0001.")
-    dela.pg.click("#parte-2 .ferramentas button")
-    dela.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
+    with dela.pg.expect_navigation():
+        dela.pg.click("#parte-2 .ferramentas button")
+    _escrita_pronta(dela)
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
     _envia(dela)
@@ -299,7 +306,7 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     assert central.pg.locator("#fim").get_by_role("button", name="Mandar para o parecer").is_disabled()
     _corrige(central, 2, "A sessão pública será em 20/01/2027, pela plataforma da prefeitura.")
     central.clica("Minuta do contrato", dentro=".abas-do-edital", vai="tipo=minuta_do_contrato")
-    central.pg.locator("text=/Escrito em/").first.wait_for(timeout=30_000)
+    _escrita_pronta(central)
     central.confere("minuta").clica("Mandar para o parecer", dentro="#fim")
     central.espera("Falta o parecer do jurídico").confere("juridico")
 
