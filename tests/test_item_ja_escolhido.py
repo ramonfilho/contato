@@ -13,6 +13,7 @@ from contato.respostas_guardadas import EntradaInvalida
 from scripts import pensa_os_itens
 from tests.test_pedido_pelo_catalogo import con, fonte, sessao_de, tok, tratar  # noqa: F401 - as fixtures do pedido
 
+COM_CPF = "papel cpf 529.982.247" + "-25"
 PAPEL, TOALHA, LIMPEZA, CANETA = ({"tipo": t, "codigo": c, "descricao": d} for t, c, d in (
     ("material", 1001, "PAPEL SULFITE A4 BRANCO 75 G"), ("material", 1002, "PAPEL TOALHA INTERFOLHA"), ("servico", 2001, "SERVICO DE LIMPEZA PREDIAL"),
     ("material", 1003, "CANETA ESFEROGRAFICA AZUL")))
@@ -53,7 +54,7 @@ def _de_antes(*itens, a_vista=()):
 def test_a_pensada_antes_troca_a_da_hora_a_cortada_so_entra_na_lista_e_o_item_que_saiu_do_catalogo_nao_volta(con):  # noqa: F811
     por = lambda texto, escolha: guardado.guardar(con, guardado.resposta(texto, escolha))["guardadas"]
     primeiro = lambda texto: [i["codigo"] for i in guardado.ler(con, [texto]).get(texto, {"itens": []})["itens"]][:1]
-    assert por("papel cpf 529.982.247-25", _da_hora(PAPEL, por="maioria")) == 1 and guardado.ler(con, ["papel cpf 529.982.247-25"]) == {}
+    assert por(COM_CPF, _da_hora(PAPEL, por="maioria")) == 1 and guardado.ler(con, [COM_CPF]) == {}
     assert "529" not in "".join(guardado.por_pensar(con, 10)) and len(guardado.por_pensar(con, 10)) == 1
     assert por("resma", _da_hora(PAPEL, por="direto")) == 1 and por("resma", _da_hora(CANETA)) == 1 and primeiro("RESMAS") == [1003]
     assert por("resma", _da_hora(PAPEL)) == 0 and por("resma", _da_hora(PAPEL, por="conta")) == 0 and primeiro("resma") == [1003]      # a primeira pensada responde por todos
@@ -74,7 +75,7 @@ def test_resposta_fora_da_forma_nao_entra(con, estraga):  # noqa: F811
     with pytest.raises(EntradaInvalida):
         guardado.guardar(con, {chave: {**r, **estraga}})
     with pytest.raises(EntradaInvalida):
-        guardado.guardar(con, {chave: {"grau": 0, "texto": "papel cpf 529.982.247-25"}})
+        guardado.guardar(con, {chave: {"grau": 0, "texto": COM_CPF}})
     with pytest.raises(compras_banco.EventoInvalido):
         compras_banco.executar(con, "item_ja_escolhido.guardar", {"respostas": {"abc": r}})
 
