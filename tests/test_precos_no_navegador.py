@@ -12,6 +12,7 @@ import datetime as dt
 import io
 import os
 import re
+import time
 import zipfile
 
 import pytest
@@ -274,9 +275,9 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
         rota.fulfill(status=503, body="") if len(quedas) < 3 else rota.continue_()
     pg.route(re.compile(r"/precos\?.*prepara=1"), cai)
     pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
-    pg.get_by_text("A pesquisa está demorando mais do que o comum. A página abre sozinha quando ela terminar.").wait_for()
-    assert not re.search("de novo|outra vez|novamente", pg.locator("main").inner_text())
-    pg.locator("details.item-preco").first.wait_for(timeout=20_000)                  # ninguém clicou em nada
+    pg.get_by_text("A pesquisa está demorando mais do que o comum. Os preços aparecem na lista sozinhos.").wait_for()
+    assert not re.search("de novo|outra vez|novamente", pg.locator("main").inner_text()) and pg.locator("details.item-preco[data-procurando]").count() == 2
+    pg.locator("[data-prepara]:not(:has([data-procurando]))").wait_for(timeout=20_000)                  # ninguém clicou em nada
     assert len(quedas) == 3 and pg.locator("details.item-preco").count() == 2
     defeitos[:] = [d for d in defeitos if "status of 503" not in d]                   # as duas quedas são deste teste
     bola, servico = _dentro(dela, "Bola de futsal oficial"), _dentro(dela, "Manutenção dos elevadores")
@@ -310,3 +311,57 @@ def test_a_espera_anda_sozinha_e_o_servico_de_um_contrato_so_vai_as_empresas(nav
     assert not defeitos, "\n".join(dict.fromkeys(defeitos))
     if fotos := os.environ.get("CONTATO_FOTOS_DOS_PRECOS"):
         pg.screenshot(path=f"{fotos}/servico_{largura}.png", full_page=True)
+
+
+RITMO_S = 1.0       # quanto o modelo falso demora em cada item. São 4 de cada vez, e os 50 chegam em uns 13 segundos
+
+
+def test_com_50_itens_a_lista_abre_na_hora_e_cada_preco_entra_sem_tirar_a_pessoa_do_lugar(navegador, site, monkeypatch):  # noqa: F811
+    """A página trocava de endereço sozinha quando os preços ficavam prontos. Agora ela fica: a pessoa abre um item, escreve a justificativa, e os outros preços entram em volta."""
+    def do_item(pedido, chave, chamada=None):
+        time.sleep(RITMO_S)
+        return {"so_deste_contrato": False, "depende_de": "", "nomes": [], "custo_usd": 0.0}
+    monkeypatch.setenv(juiz_da_base_de_leitura.VARIAVEL_DO_PARAMETRO, "/teste/chave")
+    monkeypatch.setattr(juiz_da_base_de_leitura, "chave_do_parametro", lambda nome: "chave-falsa")
+    monkeypatch.setattr(juiz_dos_precos, "do_item", do_item)
+    monkeypatch.setattr(juiz_dos_precos, "conferir", lambda pedido, compras, chave, chamada=None: {
+        "respostas": [{"id": c["id"], "veredito": "mesmo", "cabem": None, "porque": ""} for c in compras], "custo_usd": 0.0})
+    quem = {n: site.chamar("acesso.entrar", {"email": f"{n}@teste.invalid", "chave": CHAVE})["usuario"]["id"] for n in ("saude", "central")}
+    itens = [{"tipo": None, "codigo": None, "quantidade": str(ITENS[n % 16][1]), "texto": f"{ITENS[n % 16][0]} {n + 1}", "unidade": "unidade"} for n in range(50)]
+    compra, defeitos, trocas = site.chamar("pedido.abrir", {"usuario_id": quem["saude"], "secretaria": "saude", "itens": itens})["id"], [], []
+    caminho.ate(quem["saude"], quem["central"], compra, "pesquisa-de-precos")
+    dela = Pessoa(navegador, site, "saude", 1280, defeitos)
+    pg, procurando = dela.pg, dela.pg.locator("details.item-preco[data-procurando]")
+    pg.goto(f"{site.raiz}/precos?processo={compra}&de=compras")
+    pg.on("framenavigated", lambda f: trocas.append(f.url))
+    # a lista inteira na hora, com o nome e a quantidade de cada item, e nenhum aberto
+    assert pg.locator("details.item-preco").count() == 50 and pg.locator("details.item-preco[open]").count() == 0 and procurando.count() >= 46
+    assert pg.get_by_role("button", name="Enviar ao setor de compras").is_disabled() and "procurando os preços" in pg.locator(".valor-da-compra").inner_text()
+    dela.confere("50 itens, com os preços chegando")
+    # ela abre a trave antes do preço, e o que há dentro chega sem outro clique
+    trave = _dentro(dela, "Trave de futsal com rede 15")
+    trave.locator("summary").first.click()
+    campo = trave.locator("textarea[name=texto]")
+    campo.wait_for()
+    campo.fill("")
+    escrito, onde, prontos = "", [], []
+    while (faltam := procurando.count()) and len(onde) < 200:
+        campo.press_sequentially(letra := "Só duas empresas vendem. "[len(escrito) % 25])
+        escrito += letra
+        ja, texto = pg.evaluate("() => [document.querySelectorAll('.item-preco:not([data-procurando])').length, document.querySelector('[data-muda=conta]')?.textContent || '']")
+        if texto:
+            prontos.append(ja)
+            assert f"{ja} de 50 itens" in texto, (ja, texto)       # a contagem e a lista andam juntas
+        onde.append(round(campo.bounding_box()["y"]))
+        pg.wait_for_timeout(120)
+    assert prontos == sorted(prontos) and len(set(prontos)) >= 3 and faltam == 0, prontos
+    pg.get_by_text("Só o que pede atenção").first.wait_for()
+    onde.append(round(campo.bounding_box()["y"]))
+    assert not trocas and len(set(onde)) == 1 and campo.input_value() == escrito and campo.evaluate("c => c === document.activeElement") and _aberto(trave), (trocas, set(onde))
+    assert re.fullmatch(r"R\$ [\d.]+,\d\d", _total(dela)) and "procurando" not in pg.locator("#conteudo").inner_text().lower()
+    dela.confere("50 itens, com os preços prontos")
+    # o que ela escreveu grava, e a página volta no mesmo item
+    trave.get_by_role("button", name="Usar esta justificativa").click()
+    pg.get_by_text("Justificativa gravada.").first.wait_for()
+    assert _aberto(trave) and escrito.strip() in trave.locator("textarea[name=texto]").input_value() and _a_vista(dela, trave) and procurando.count() == 0
+    assert defeitos == [], "\n".join(defeitos)

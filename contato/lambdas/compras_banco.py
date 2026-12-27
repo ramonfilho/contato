@@ -800,7 +800,7 @@ CAMPOS_DA_COMPRA = {   # operação: (campos obrigatórios, campos opcionais). A
     "precos.a_preparar": ({"usuario_id", "processo_id"}, set()),   # as três do preparo (contato/preparo_dos_precos.py): o que falta conferir, as compras achadas e o resultado
     "precos.candidatos": ({"usuario_id", "processo_id", "item_id"}, {"nomes"}),
     "precos.guardar": ({"usuario_id", "processo_id", "item_id"}, {"conferencia", "sem_comparacao", "final", "como_estava"}),
-    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
+    "consultadas.pesquisa": ({"usuario_id", "processo_id"}, {"so_item", "procura"}),   # o precos.ler com as empresas consultadas em cada item (contato/empresas_consultadas.py)
     "consultadas.um_item": ({"usuario_id", "processo_id", "item_id"}, set()),   # o item que a pessoa abriu, sem ler os preços dos outros
     "consultadas.anotar": ({"usuario_id", "processo_id", "item_id", "acao"}, {"empresa", "cnpj", "dia", "consulta_id"}),
 }

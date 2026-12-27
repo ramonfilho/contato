@@ -221,20 +221,18 @@ class Fonte:
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
-    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None) -> dict | None:
-        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada.
-        Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})})
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None, procura: bool = True) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada, e com
+        `procura` falso ele volta como está, sem esperar. Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if procura else {"procura": False}), **({} if so_item is None else {"so_item": so_item})})
 
     def precos_do_item(self, usuario_id: int, compra_id: int, item_id: int) -> dict | None:
         """O item que a pessoa abriu, com os preços, as respostas e as empresas consultadas."""
         return self._chamar("consultadas.um_item", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id})
 
-    def precos_a_preparar(self, usuario_id: int, compra_id: int) -> int:
-        """Quantos itens da compra a conferência dos preços ainda não viu. Sem a chave do modelo no ambiente ela não existe, e a página pesquisa sozinha."""
-        if not _parametro_do_juiz():
-            return 0
-        return len((self._chamar("precos.a_preparar", {"usuario_id": usuario_id, "processo_id": compra_id}) or {}).get("itens", []))
+    def confere_os_precos(self) -> bool:
+        """Se há um modelo para conferir os preços achados. Sem a chave dele no ambiente, a página fica com a pesquisa que o banco faz sozinho."""
+        return bool(_parametro_do_juiz())
 
     def preparar_precos(self, usuario_id: int, compra_id: int) -> dict:
         """Confere os itens que faltam (contato/preparo_dos_precos.py). Volta {prontos, faltam}. O modelo fora do ar não segura a página: ela abre com a pesquisa que o banco faz sozinho."""

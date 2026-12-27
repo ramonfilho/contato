@@ -167,13 +167,16 @@
   }
   ligaODentro(document);
   document.addEventListener('ui:chegou', function (e) { ligaODentro(e.target); });
-  // o envio de dentro de um item leva o filtro junto, e a lista volta como estava
-  document.addEventListener('submit', function (e) {
-    var filtra = $('[data-so-atencao][aria-pressed=true]');
-    if (!filtra || !e.target.closest('.lista-precos') || e.target.elements.atencao) return;
+  // o envio de dentro de um item leva o filtro junto, e a lista volta como estava. A espera que já acabou também vai, e a página não procura tudo de novo
+  function leva(forma, nome) {
+    if (forma.elements[nome]) return;
     var campo = document.createElement('input');
-    campo.type = 'hidden'; campo.name = 'atencao'; campo.value = '1';
-    e.target.appendChild(campo);
+    campo.type = 'hidden'; campo.name = nome; campo.value = '1';
+    forma.appendChild(campo);
+  }
+  document.addEventListener('submit', function (e) {
+    if ($('[data-so-atencao][aria-pressed=true]') && e.target.closest('.lista-precos')) leva(e.target, 'atencao');
+    if ($('#lista-dos-precos') && /[?&]procura=1/.test(location.search)) leva(e.target, 'procura');
   }, true);
   // os preços: cada chamada confere os itens que cabem em 20 segundos, e a seguinte continua de onde ela parou. A chamada que cai é feita de novo, e quem espera não faz nada.
   function preparaOsPrecos(url, diz, fim) {
@@ -196,12 +199,71 @@
       });
     })();
   }
-  var procura = $('[data-procura-os-precos]'), adianta = $('[data-adianta-os-precos]');
+  // a lista abre inteira na hora, e a linha de cada item recebe o preço dele quando fica pronto. A página não abre de novo: quem já está num item, ou escrevendo, continua onde estava
+  var procura = $('[data-prepara]'), adianta = $('[data-adianta-os-precos]'), pedida = 0, proxima = 0, partes = {};
+  function chegou(lugar) { lugar.dispatchEvent(new CustomEvent('ui:chegou', { bubbles: true })); }
+  function poeOPreco(html) {
+    var molde = document.createElement('template');
+    molde.innerHTML = html;
+    var novo = molde.content.firstElementChild, item = document.getElementById(novo.id), celulas = todos('.celula', item);
+    if (!item.hasAttribute('data-procurando')) return;
+    todos('.celula', novo).forEach(function (celula, i) { celulas[i].innerHTML = celula.innerHTML; });      // a linha é a mesma: o foco e o clique que já começou nela continuam valendo
+    item.lastElementChild.replaceWith(novo.lastElementChild);
+    item.removeAttribute('data-procurando');
+    item.toggleAttribute('data-atencao', novo.hasAttribute('data-atencao'));
+    chegou(item.lastElementChild);
+    if (item.open) chegaODentro(item);
+  }
+  function trocaAParte(nome, html) {
+    var parte = $('[data-muda="' + nome + '"]'), foco = document.activeElement;
+    if (!parte || partes[nome] === html) return;
+    partes[nome] = html;
+    var dizia = parte.contains(foco) && foco.textContent.trim();
+    parte.innerHTML = html;
+    chegou(parte);
+    var volta = dizia && todos('a, button', parte).filter(function (b) { return b.textContent.trim() === dizia; })[0];
+    if (volta) volta.focus({ preventScroll: true });
+  }
+  // o que a pessoa está usando fica na mesma altura da janela quando algo cresce acima dele: o campo em que ela está, o item debaixo do mouse ou o primeiro que aparece
+  function semSairDoLugar(muda) {
+    function aparece(e) { var c = e.getBoundingClientRect(); return c.bottom > 0 && c.top < innerHeight; }
+    var foco = document.activeElement, guia = foco && foco.closest('.item-preco, #fim') && aparece(foco) ? foco : $('.item-preco:hover');
+    if (!guia && scrollY > 0) guia = todos('.item-preco').filter(aparece)[0];
+    var antes = guia && guia.getBoundingClientRect().top;
+    muda();
+    if (guia && guia.isConnected) scrollBy(0, guia.getBoundingClientRect().top - antes);
+    return !!guia;
+  }
+  function trazOsPrecos(fim) {
+    var esperam = todos('.item-preco[data-procurando]').map(function (i) { return i.id.slice(5); }).join('-'), vez = ++pedida;
+    var url = procura.getAttribute('data-chegaram') + '&esperam=' + esperam + (fim ? '&procura=1' : ''), conta = $('[data-muda=conta]');
+    clearTimeout(proxima);
+    fetch(url, { credentials: 'same-origin' }).then(function (r) {
+      if (r.redirected && conta) { window.UI.carrega(conta, url); return null; }      // a sessão venceu: o aviso é o de toda página
+      if (!r.ok) throw new Error('resposta ' + r.status);
+      return r.json();
+    }).then(function (d) {
+      if (!d || vez !== pedida) return;
+      var usa = semSairDoLugar(function () { d.itens.forEach(poeOPreco); Object.keys(d.partes).forEach(function (nome) { trocaAParte(nome, d.partes[nome]); }); });
+      if (d.faltam) proxima = setTimeout(trazOsPrecos, 2000);
+      else if (d.abre && !usa && !$('.item-preco[open]')) document.getElementById('item-' + d.abre).open = true;      // quem só esperou vê a página como ela abre pronta, no primeiro item que falta resolver
+    }).catch(function () {
+      if (vez !== pedida) return;
+      if (fim) demora();
+      proxima = setTimeout(function () { trazOsPrecos(fim); }, 3000);
+    });
+  }
+  function demora() { var conta = $('[data-muda=conta]'); if (conta) conta.textContent = conta.getAttribute('data-demora'); }
   if (procura) {
-    var frase = $('[data-frase]', procura);
-    preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) {
-      frase.textContent = prontos ? frase.getAttribute('data-andou').replace('{n}', prontos) : frase.getAttribute('data-demora');
-    }, function () { location.replace(procura.getAttribute('data-procura-os-precos') + location.hash); });
+    proxima = setTimeout(trazOsPrecos, 2000);
+    preparaOsPrecos(procura.getAttribute('data-prepara'), function (prontos) { if (prontos) trazOsPrecos(); else demora(); }, function (tudo) {
+      if (!tudo) {
+        var aqui = new URL(location.href);
+        aqui.searchParams.set('procura', '1');
+        history.replaceState(history.state, '', aqui);
+      }
+      trazOsPrecos(true);
+    });
   } else if (adianta) {
     // a compra aberta já deixa os preços prontos, sem espera nem aviso. Depois de prontos, esta aba não pergunta de novo
     var endereco = adianta.getAttribute('data-adianta-os-precos'), jaFoi = false;

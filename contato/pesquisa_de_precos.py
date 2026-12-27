@@ -100,8 +100,7 @@ def _ainda_pesquisa(con: db.Conexao, usuario_id: int, processo_id: int) -> Any:
     cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
 
     def pergunta(a: db.Conexao) -> bool:
-        ponto = etapas_da_compra.situar(_andamento().ler_para_gravar(a, processo_id, cadastro))
-        return etapas_da_compra.ORDEM[ponto["etapa"]] <= etapas_da_compra.ORDEM["pesquisa-de-precos"] and ponto["momento"] != "aprovar"
+        return etapas_da_compra.ainda_procura_precos(etapas_da_compra.situar(_andamento().ler_para_gravar(a, processo_id, cadastro)))
     return pergunta
 
 
@@ -158,6 +157,9 @@ def guardar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int,
         # o item que mudou enquanto o modelo respondia não recebe a resposta do texto antigo: ele continua na lista do preparo
         if not pergunta(a) or como_estava not in (None, _como_esta(item)):
             return {"guardou": False}
+        # duas chamadas do preparo podem andar juntas. Vale a primeira que terminou: o preço que a pessoa já está vendo não muda sozinho
+        if a.execute("SELECT 1 FROM precos_achados_do_item WHERE item_id = %s AND item_como_estava = %s AND conferido", (item_id, _como_esta(item))).fetchone():
+            return {"guardou": True, "valem": None, "pronto": True}
         achados: list[dict] = []
         if not sem_comparacao:
             linhas = busca_de_precos.pelos_numeros(a, [int(c["id"]) for c in conferencia])
@@ -265,14 +267,15 @@ def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[s
     return [_do_item(i, achados.get((i["id"], _como_esta(i))), [*acoes.get(i["id"], ()), *([mais] if mais else [])], hoje) for i in itens]
 
 
-def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
-    """A pesquisa inteira para a tela, ou None quando a compra não existe ou é de outra secretaria. O item sem pesquisa é pesquisado aqui mesmo."""
+def ler(con: db.Conexao, usuario_id: int, processo_id: int, procura: bool = True) -> dict[str, Any] | None:
+    """A pesquisa inteira para a tela, ou None quando a compra não existe ou é de outra secretaria. O item sem pesquisa é pesquisado aqui mesmo.
+    Com `procura` falso nada é pesquisado nem gravado, e o item sem pesquisa vem com falta "sem_pesquisa": é a leitura de quem acompanha os preços chegando."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         itens = _itens(v, processo_id)
         if not itens:
             return None
         prontos = {(l["item_id"], l["item_como_estava"]) for l in v.execute("SELECT DISTINCT item_id, item_como_estava FROM precos_achados_do_item WHERE processo_id = %s", (processo_id,)).fetchall()}
-    if novos := [i for i in itens if (i["id"], _como_esta(i)) not in prontos]:
+    if procura and (novos := [i for i in itens if (i["id"], _como_esta(i)) not in prontos]):
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             if pergunta(a):

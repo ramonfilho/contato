@@ -107,12 +107,32 @@ def central(quem):  # noqa: F811
     return Pessoa(quem["central"])
 
 
-def test_a_primeira_abertura_mostra_a_moldura_e_pede_a_pesquisa_em_seguida(compra, dela):
-    r = dela.pede("GET", f"/precos?processo={compra}&de=compras")
-    assert "Estamos procurando os preços desta compra. São 3 itens." in texto(r["body"]) and "procura=1" in r["body"] and 'class="item-preco"' not in r["body"]
-    dela.abre(compra)
+def esperando(pagina: str) -> list[str]:
+    """Os itens que a página ainda mostra com a etiqueta Procurando."""
+    return re.findall(r'id="item-(\d+)" data-procurando', pagina)
+
+
+def chega(dela, compra: int, itens: list[str], **mais: object) -> dict:
+    """O que o compra.js pede de 2 em 2 segundos, com a página aberta."""
+    r = dela.pede("GET", "/precos?" + urlencode({"processo": compra, "chegaram": 1, "esperam": "-".join(itens), **mais}))
+    assert r["statusCode"] == 200, r["body"][:300]
+    return json.loads(r["body"])
+
+
+def test_a_primeira_abertura_mostra_a_lista_inteira_e_os_precos_chegam_nela(compra, dela, banco):  # noqa: F811
+    r = dela.pede("GET", f"/precos?processo={compra}&de=compras")["body"]
+    itens = esperando(r)
+    assert len(itens) == 3 and r.count(">Procurando</span>") == 3 and "Estamos procurando os preços desta compra." in texto(r) and "Valor da compra: procurando os preços" in texto(r)
+    assert re.search(r'<button[^>]*type="submit" disabled title="Estamos procurando[^>]*>Enviar ao setor de compras', r) and '" open>' not in r and "<noscript>" in r
+    # quem acompanha não pesquisa nem grava nada
+    assert chega(dela, compra, itens) == {"itens": [], "partes": {"conta": "Procurando os preços."}, "faltam": 3}
+    assert banco.execute("SELECT count(*) AS n FROM precos_achados_do_item").fetchone()["n"] == 0
+    # o fim da espera: o banco pesquisa o que falta, e a página recebe só o que ainda esperava, com o aviso, os botões da lista, o total e o envio
+    fim = chega(dela, compra, itens[1:], procura=1)
+    assert len(fim["itens"]) == 2 and fim["faltam"] == 0 and fim["abre"] == int(itens[1]) and set(fim["partes"]) == {"alto", "barra", "fim"} and "Faltam resolver 2 itens para enviar." in texto(fim["partes"]["alto"])
+    assert "Só o que pede atenção (2)" in fim["partes"]["barra"] and "R$ 2.060,00" in texto(fim["partes"]["fim"]) and "Falta resolver:" in fim["partes"]["fim"]
     depois = dela.pede("GET", f"/precos?processo={compra}&de=compras")["body"]
-    assert "data-procura-os-precos" not in depois and depois.count('class="item-preco"') == 3
+    assert "data-prepara" not in depois and not esperando(depois) and depois.count('class="item-preco"') == 3
 
 
 def test_a_lista_mostra_o_preco_o_total_quantos_valem_e_o_que_falta(compra, dela):
@@ -378,15 +398,40 @@ def test_a_compra_recem_aberta_manda_preparar_os_precos_e_a_pagina_deles_ja_abre
     assert r["statusCode"] == 200 and json.loads(r["body"]) == {"prontos": 3, "faltam": 0} and len(modelo) == 3
     ate(quem["saude"], quem["central"], com_servico, "pesquisa-de-precos")
     pagina = dela.pede("GET", f"/precos?processo={com_servico}&de=compra")["body"]
-    assert "data-procura-os-precos" not in pagina and pagina.count('class="item-preco"') == 3 and len(modelo) == 3          # nada é conferido duas vezes
+    assert "data-prepara" not in pagina and pagina.count('class="item-preco"') == 3 and len(modelo) == 3          # nada é conferido duas vezes
 
 
-def test_a_abertura_espera_so_enquanto_falta_conferir_e_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
-    dela.abre(compra)                                                              # alguém já pesquisou sem a conferência
+def test_cada_preco_aparece_quando_o_modelo_confere_e_quem_ja_mexe_num_item_continua_vendo_os_prontos(compra, dela, modelo, monkeypatch):
+    dela.abre(compra)                                                              # alguém já pesquisou sem a conferência, e esse preço ainda pode mudar
+    itens = esperando(dela.pede("GET", f"/precos?processo={compra}&de=compra")["body"])
+    assert len(itens) == 3
+    do_item = juiz_dos_precos.do_item
+
+    def cai_na_muleta(pedido, *resto, **mais):
+        if "muleta" in pedido["texto"]:
+            raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
+        return do_item(pedido, *resto, **mais)
+    monkeypatch.setattr(juiz_dos_precos, "do_item", cai_na_muleta)
+    assert json.loads(dela.pede("GET", f"/precos?processo={compra}&prepara=1")["body"]) == {"prontos": 2, "faltam": 1}
+    d = chega(dela, compra, itens)
+    assert len(d["itens"]) == 2 and d["faltam"] == 1 and d["partes"] == {"conta": "Procurando os preços. 2 de 3 itens já estão prontos."}
+    assert chega(dela, compra, itens[1:2])["itens"] == [] and chega(dela, compra, [])["itens"] == []       # o que a página já tem não vai de novo, e o que não ficou pronto não vai
+    # quem grava alguma coisa num item pronto volta para a mesma lista, e só o que falta continua chegando
+    volta = dela.pede("GET", f"/precos?processo={compra}&feito=justificou&item={itens[2]}")["body"]
+    assert esperando(volta) == itens[1:2] and re.search(rf'id="item-{itens[2]}" data-atencao open', volta) and "Justificativa gravada." in volta
+
+
+def test_o_modelo_fora_do_ar_nao_prende_ninguem(compra, dela, modelo, monkeypatch):
+    dela.abre(compra)
     espera = dela.pede("GET", f"/precos?processo={compra}&de=compra")["body"]
-    assert "data-procura-os-precos" in espera and re.search(r'data-prepara="[^"]*prepara=1"', espera) and "<noscript>" in espera
-    for depois_de in ("feito=tirou&item=1", "atencao=1", "tabela=1", "procura=1"):       # quem volta de um envio ou de um filtro nunca espera de novo
-        assert "data-procura-os-precos" not in dela.pede("GET", f"/precos?processo={compra}&{depois_de}")["body"], depois_de
+    assert re.search(r'data-prepara="[^"]*prepara=1"', espera) and re.search(r'data-chegaram="[^"]*chegaram=1"', espera)
+    n = esperando(espera)[2]
+    for pronta in ("procura=1", "tabela=1", f"procura=1&feito=justificou&item={n}"):       # a espera que acabou sem o modelo não recomeça
+        assert "data-prepara" not in dela.pede("GET", f"/precos?processo={compra}&{pronta}")["body"], pronta
+    assert chega(dela, compra, esperando(espera), procura=1)["faltam"] == 0
+    # quem grava alguma coisa depois dela leva isso junto, e volta para os mesmos preços
+    r = dela.manda(compra, acao="justificou", item=n, texto="Só há um fabricante no estado.", procura="1")
+    assert "procura=1" in r["headers"]["location"]
 
     def caiu(*_a, **_k):
         raise juiz_da_base_de_leitura.ErroDoJuiz("fora do ar")
@@ -616,7 +661,7 @@ def test_as_datas_da_tabela_e_da_planilha_saem_no_dia_certo_e_no_formato_daqui(c
 
 def test_enquanto_procura_a_pagina_nao_diz_que_todos_os_itens_tem_preco(compra, dela):
     r = texto(dela.pede("GET", f"/precos?processo={compra}")["body"])
-    assert "Estamos procurando os preços desta compra. A página abre sozinha" in r and "Todos os itens têm preço" not in r
+    assert "Estamos procurando os preços desta compra. Eles aparecem na lista sozinhos." in r and "Todos os itens têm preço" not in r
 
 
 def test_a_mesma_empresa_que_responde_tres_vezes_conta_uma_vez_com_a_ultima_resposta(compra, dela):
@@ -770,25 +815,32 @@ def test_o_arquivo_baixado_guarda_o_acento_do_nome(compra, dela):
 
 ESPERA = """
 const fs = require('fs'), vm = require('vm'), respostas = JSON.parse(process.argv[2]), nada = () => {};
-let chamadas = 0, abriu = 0, esperou = 0;
-const frase = { getAttribute: () => '{n}' }, procura = { getAttribute: (a) => a, querySelector: () => frase };
+let chamadas = 0, fins = 0, esperou = 0, marcou = 0, caiNoFim = Number(process.argv[3]);
+const procura = { getAttribute: (a) => a }, conta = { getAttribute: () => 'demora' };
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
-  document: { querySelector: (s) => s === '[data-procura-os-precos]' ? procura : null, querySelectorAll: () => [], getElementById: () => null, addEventListener: nada },
-  window: { addEventListener: nada }, location: { hash: '', replace: () => { abriu += 1; } },
-  setTimeout: (faz, ms) => { esperou += ms || 0; setImmediate(faz); },
-  fetch: () => { const r = respostas[chamadas]; chamadas += 1; return Promise.resolve({ ok: r !== 'cai', redirected: false, json: () => Promise.resolve(r) }); },
+  document: { querySelector: (s) => s === '[data-prepara]' ? procura : s === '[data-muda=conta]' ? conta : null, querySelectorAll: () => [], getElementById: () => null, addEventListener: nada, activeElement: null },
+  window: { addEventListener: nada }, location: { search: '', href: 'https://exemplo.invalid/precos?processo=1' }, URL, history: { state: null, replaceState: (_e, _t, u) => { marcou += u.searchParams.get('procura') === '1'; } },
+  scrollY: 0, innerHeight: 800, scrollBy: nada, clearTimeout: nada,
+  setTimeout: (faz, ms) => { if (ms === 2000) return; esperou += ms || 0; setImmediate(faz); },      // a de 2 segundos só pergunta o que já chegou, e aqui não conta
+  fetch: (url) => {
+    let r = { itens: [], partes: {}, faltam: 1 };
+    if (url === 'data-prepara') { r = respostas[chamadas]; chamadas += 1; }
+    else if (url.includes('procura=1')) { fins += 1; r = caiNoFim-- > 0 ? 'cai' : { itens: [], partes: {}, faltam: 0 }; }
+    return Promise.resolve({ ok: r !== 'cai', redirected: false, json: () => Promise.resolve(r) });
+  },
 });
-setTimeout(() => console.log(JSON.stringify([chamadas, abriu, esperou])), 150);
+setTimeout(() => console.log(JSON.stringify([chamadas, fins, esperou, marcou])), 150);
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="sem o node para rodar o compra.js")
-@pytest.mark.parametrize(("respostas", "certo_"), [
-    (["cai", "cai", {"prontos": 2, "faltam": 0}], [3, 1, 6000]),                          # duas quedas, e a terceira chamada sai sozinha
-    (["cai", "cai", "cai"], [3, 1, 6000]),                                                 # na terceira queda a página abre com a pesquisa do próprio banco
-    ([{"prontos": 1, "faltam": 1}, {"prontos": 1, "faltam": 0}], [2, 1, 0]),                # enquanto anda, uma chamada atrás da outra
-    ([{"prontos": 0, "faltam": 2}, {"prontos": 0, "faltam": 2}], [2, 1, 1000]),             # o modelo fora do ar: a espera antiga, de 3 segundos, passava do limite de uma consulta
+@pytest.mark.parametrize(("respostas", "cai_no_fim", "certo_"), [
+    (["cai", "cai", {"prontos": 2, "faltam": 0}], 0, [3, 1, 6000, 0]),                      # duas quedas, e a terceira chamada sai sozinha
+    (["cai", "cai", "cai"], 0, [3, 1, 6000, 1]),                                             # na terceira queda entra a pesquisa do próprio banco, e o endereço guarda que a espera acabou
+    ([{"prontos": 1, "faltam": 1}, {"prontos": 1, "faltam": 0}], 0, [2, 1, 0, 0]),            # enquanto anda, uma chamada atrás da outra
+    ([{"prontos": 0, "faltam": 2}, {"prontos": 0, "faltam": 2}], 0, [2, 1, 1000, 1]),         # o modelo fora do ar: a espera antiga, de 3 segundos, passava do limite de uma consulta
+    ([{"prontos": 3, "faltam": 0}], 2, [1, 3, 6000, 0]),                                     # a última leitura que cai é feita de novo, até os preços entrarem
 ])
-def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_abre_a_pagina(respostas, certo_):
-    r = subprocess.run(["node", "-e", ESPERA, str(RAIZ / "contato/tela_estatica/compra.js"), json.dumps(respostas)], capture_output=True, text=True, timeout=20, check=False)
+def test_a_espera_dos_precos_chama_de_novo_sozinha_e_sempre_termina(respostas, cai_no_fim, certo_):
+    r = subprocess.run(["node", "-e", ESPERA, str(RAIZ / "contato/tela_estatica/compra.js"), json.dumps(respostas), str(cai_no_fim)], capture_output=True, text=True, timeout=20, check=False)
     assert r.stdout and json.loads(r.stdout) == certo_, r.stderr[-600:]
