@@ -415,9 +415,11 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     """O pedido em texto livre, numa tabela só. O tela.js consulta cada linha sozinha quando a pessoa sai do campo, e o item aparece na linha dela. Para trocar, a pessoa escolhe outro
     na lista ou procura outro nome, e o texto do pedido não muda. Sem JavaScript, os botões Encontrar no catálogo, Procurar e Mais uma linha enviam a página."""
     central = cascata["usuario"]["papel"] == "central"
-    aviso = faixa_de_erro(erro) if erro else (f'<div class="br-message info" role="status"><div class="icon">{icone("info")}</div><div class="content">'
+    # data-ui-erro na faixa: o formulário voltou do servidor sem ser gravado, e o rascunho não passa por cima do item que ele acabou de achar
+    aviso = faixa_de_erro(erro) if erro else (f'<div class="br-message info" role="status" data-ui-erro><div class="icon">{icone("info")}</div><div class="content">'
                                               f'<span class="message-title">{_e(aviso)}</span></div></div>' if aviso else "")
-    cpf = (f'<div class="br-message warning" role="alert" data-aviso-do-cpf{"" if any(tem_cpf(l["texto"]) for l in linhas) else " hidden"}><div class="icon">{icone("alert")}</div>'
+    # role="status", e não "alert": o pacote de interface lê o alerta como recusa do servidor, e o rascunho voltaria pela metade
+    cpf = (f'<div class="br-message warning" role="status" data-aviso-do-cpf{"" if any(tem_cpf(l["texto"]) for l in linhas) else " hidden"}><div class="icon">{icone("alert")}</div>'
            f'<div class="content"><span class="message-title">{_e(PEDIDO_COM_CPF[0])}</span><span>{_e(PEDIDO_COM_CPF[1])}</span></div></div>')
     por_n = {l["n"]: l for l in linhas}
     quantas = max(LINHAS_QUE_ABREM, valores.get("linhas", 0), *por_n)
