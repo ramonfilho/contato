@@ -22,8 +22,9 @@ on:
         description: "Nomes das telas, separados por vírgula. Vazio roda todas"
         default: ""
 
+# o pedido novo do mesmo ramo toma o lugar do anterior. O commit sem [telas] tem um grupo só dele, senão ele cortaria a prova que está rodando
 concurrency:
-  group: telas-${{ github.ref }}
+  group: telas-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[telas')) && 'prova' || github.run_id }}
   cancel-in-progress: true
 
 permissions:
