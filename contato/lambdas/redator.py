@@ -53,6 +53,7 @@ ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
 VOLTAS_ATE_O_AVISO = 3          # a página já chamou três vezes seguidas e nenhuma parte ficou pronta: uns 15 minutos
 VAZIAS_SEGUIDAS = 3             # a mesma pergunta, quando o modelo termina sem dizer nada
+ETAPAS_VAZIAS = 2               # seguidas, no mesmo documento. A terceira não é chamada: a pergunta que volta vazia custa no máximo 6 chamadas, e não 18
 NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
 TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_escreve_leve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia", "edital_le": "conferencia"}
@@ -276,10 +277,17 @@ def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
         return ""
 
 
+def _dia(documento: Mapping[str, Any]) -> date:
+    """O dia em que o documento começou, no horário do Brasil. A parte escrita dias depois segue a mesma data das outras."""
+    return date.fromisoformat(documento["comecou_em"][:10])
+
+
 def _regras_de_hoje(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
-    """As linhas da ficha que saem do pedido, do que Contagem mais usa e, depois da pesquisa de preços, a cota de microempresa pelo valor de cada item."""
+    """As linhas da ficha que saem do pedido, do que Contagem mais usa e, depois da pesquisa de preços, a cota de microempresa pelo valor de cada item.
+    O limite da cota muda em 01/01/2027, e quem manda é o dia em que começou o documento mais novo: a virada do ano não muda o que já está escrito."""
     natureza = edital.natureza(compra)
-    cota = ficha_guardada.da_participacao(edital.itens_com_valor(compra), natureza, regras_do_edital.calendario(date.today(), natureza).publicacao)
+    dia = max(_dia(d) for t, d in compra["documentos"].items() if t in redator.NOMES)
+    cota = ficha_guardada.da_participacao(edital.itens_com_valor(compra), natureza, regras_do_edital.calendario(dia, natureza).publicacao)
     return {**redator.regras_da_compra(compra), **({"participacao": cota} if cota else {})}
 
 
@@ -293,15 +301,15 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
     dele = {"usuario_id": numeros["usuario_id"], "documento_id": documento_id}
     vez, escritor = Vez(banco.outra_entrada(), numeros["usuario_id"], documento_id), None
 
-    def seguinte(motivo: str) -> bool:
-        if etapa >= ETAPAS:
+    def seguinte(motivo: str, vazias: int) -> bool:
+        if etapa >= ETAPAS or vazias >= ETAPAS_VAZIAS:
             return False
         try:
             vez.soltar()
         except DocumentoParou:              # o banco não respondeu: a vez vence sozinha em 90 segundos, e a etapa seguinte espera por ela
             anotar(vez_sem_soltar=documento_id)
             vez.minha = False
-        chamar_a_seguinte({**evento, "etapa": etapa + 1})
+        chamar_a_seguinte({**{k: v for k, v in evento.items() if k != "vazias"}, "etapa": etapa + 1, **({"vazias": vazias} if vazias else {})})
         anotar(documento_id=documento_id, etapa=etapa, continua_porque=motivo)
         return True
 
@@ -340,7 +348,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             escritor = EscritorDaChavePaga(cliente, registro, resta)
             if tipo in edital.NOMES:
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=gravadas("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
-                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, resta=resta, dormir=dormir)
+                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, mudancas=mudancas, hoje=_dia(documento), resta=resta, dormir=dormir)
             else:
                 estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico") if p.get("texto")) if tipo == "termo_de_referencia" else ""
                 de_hoje = _regras_de_hoje(do_pedido)
@@ -354,7 +362,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
                     compra = ficha_guardada.na_compra(do_pedido, ficha)
                 redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
                                           guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
-                                          ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir)
+                                          ano=_dia(documento).year, resta=resta, dormir=dormir)
             if not lido["partes"]:
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})
@@ -370,7 +378,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
     except (SemTempo, RespostaVazia, redator.ServicoForaDoAr) as motivo:
         # quem percebe primeiro que o tempo acabou é a chamada nova, e não a que falhou: o que diz se o serviço está caído é a última resposta dele
         caido = (escritor.caido if escritor else "") or ("" if isinstance(motivo, SemTempo) else str(motivo))
-        continua = seguinte(caido or str(motivo))
+        continua = seguinte(caido or str(motivo), int(evento.get("vazias") or 0) + 1 if isinstance(motivo, RespostaVazia) else 0)
         if caido:
             raise DocumentoParou(f"o serviço do modelo ficou fora do ar na etapa {etapa} do documento {documento_id} ({caido})"
                                  + (", e a etapa seguinte ja foi chamada" if continua else "")) from None

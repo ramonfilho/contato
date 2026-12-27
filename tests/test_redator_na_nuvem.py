@@ -395,8 +395,25 @@ def test_tres_vazias_seguidas_passam_para_a_etapa_seguinte_e_nunca_valem_como_co
     assert [e["etapa"] for e in caso.seguintes] == [2] and max(vistas.count(p) for p in vistas) == 3
     if qual == "conferir":                 # o texto do modelo que ninguém conferiu não aparece como pronto. As partes que o programa monta não passam pela conferência
         assert not [p for p in certo("documento.ler", **caso.compra)["partes"] if p["estado"] == "pronta" and "A secretaria precisa" in (p["texto"] or "")]
+    with pytest.raises(na_nuvem.DocumentoParou, match="3 respostas vazias"):          # a segunda etapa vazia em seguida é a última: a mesma pergunta custa 6 chamadas, e não 18
+        caso.rodar(evento=caso.seguintes[0])
+    assert [e["etapa"] for e in caso.seguintes] == [2] and max(vistas.count(p) for p in vistas) == 6
     monkeypatch.setitem(globals(), "resposta", certa)
     assert caso.rodar(evento=caso.seguintes[0])["situacao"] == "pronto"
+
+
+def test_a_virada_do_ano_nao_muda_a_cota_do_que_ja_esta_escrito(monkeypatch):
+    """O limite da cota de microempresa muda em 01/01/2027. Manda o dia em que começou o documento mais novo, no horário do Brasil, e não o relógio da nuvem."""
+    monkeypatch.setattr(na_nuvem.edital, "natureza", lambda compra: na_nuvem.regras_do_edital.BENS)
+    monkeypatch.setattr(na_nuvem.edital, "itens_com_valor", lambda compra: [{"numero": "1", "quantidade": 10, "total": 100_000.0}])
+    monkeypatch.setattr(na_nuvem.redator, "regras_da_compra", lambda compra: {})
+
+    def cota(**comecos):
+        return na_nuvem._regras_de_hoje({"documentos": {tipo: {"comecou_em": f"{dia}T22:30:00-03:00"} for tipo, dia in comecos.items()}})["participacao"]["valor"]
+    assert cota(estudo_tecnico="2026-12-29") == cota(estudo_tecnico="2026-12-30") == "cota"                    # às 22:30 do dia 30 a nuvem já está no dia 31, e o edital sairia em 2027
+    assert cota(estudo_tecnico="2026-12-31") == cota(estudo_tecnico="2027-01-04") == "exclusivo"
+    assert cota(estudo_tecnico="2026-12-29", termo_de_referencia="2027-01-04") == "exclusivo"                  # o termo novo segue a data dele, e o estudo reaberto depois não volta a regra
+    assert cota(estudo_tecnico="2026-12-29", edital="2027-01-04") == "cota"                                    # o edital confere o limite por conta própria
 
 
 def test_a_conferencia_da_chave_pede_o_mesmo_pais_e_grava_os_dez_por_cento(caso, banco, monkeypatch):  # noqa: F811
