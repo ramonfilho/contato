@@ -136,3 +136,29 @@ def test_o_preco_que_foi_ao_setor_de_compras_nao_muda_por_envio_direto(compra, d
     fora = central.manda(compra, acao="tirou", item=numero, preco_id=qual, texto="Não quero este.")
     assert fora["statusCode"] == 400 and "não está com você agora" in texto(fora["body"]) and 'name="preco_id"' not in fora["body"]
     assert 'data-rotulo="Preços que valem">2<' in item(dela.abre(compra), "muleta axilar")
+
+
+def test_a_justificativa_ja_vem_escrita_e_resolve_o_item_com_menos_de_tres_precos(compra, dela, central):
+    pagina = dela.abre(compra)
+    muleta, andador = item(pagina, "muleta axilar"), item(pagina, "andador articulado")
+    numero = re.search(r'id="item-(\d+)"', muleta)[1]
+    escrita = html.unescape(re.search(r"<textarea[^>]*>([^<]+)</textarea>", muleta)[1])
+    assert "achou só 2 preços" in escrita and "decreto 826/2023" in escrita and "Usar esta justificativa" in texto(muleta)
+    assert "<textarea" not in andador and "Usar as" not in texto(pagina)          # sem preço nenhum, justificar não resolve. Com uma só, não há botão para todas
+    assert "Escreva a justificativa." in texto(dela.manda(compra, acao="justificou", item=numero, texto="  ")["body"])
+    aviso_e_volta(dela.manda(compra, acao="justificou", item=numero, texto=escrita))
+    pagina = dela.abre(compra)
+    assert "Com justificativa" in texto(item(pagina, "muleta axilar")) and "Falta resolver 1 item para enviar." in texto(pagina) and "Gravar a mudança" in texto(item(pagina, "muleta axilar"))
+    do_central = item(central.abre(compra), "muleta axilar")
+    assert "achou só 2 preços" in texto(do_central) and "<textarea" not in do_central       # o setor de compras lê, e não muda
+
+
+def test_um_botao_usa_todas_as_justificativas_que_ja_estao_escritas(compra, dela, quem, banco):  # noqa: F811
+    carregar(banco, *(preco(n, v, descricao="BENGALA DE ALUMINIO REGULAVEL") for n, v in ((21, 30.0), (22, 34.0))))
+    r = certo("pedido.abrir", usuario_id=quem["saude"], secretaria="saude", itens=[
+        {"tipo": None, "codigo": None, "quantidade": "5", "texto": t, "unidade": "unidade"} for t in ("muleta axilar", "bengala de alumínio")])["id"]
+    ate(quem["saude"], quem["central"], r, "pesquisa-de-precos")
+    assert "Usar as 2 justificativas" in texto(dela.abre(r))
+    assert aviso_e_volta(dela.manda(r, acao="justificou_todas")).endswith("&feito=justificou_todas#h-precos")
+    pagina = dela.abre(r, feito="justificou_todas")
+    assert "Todos os itens têm preço." in texto(pagina) and "Usar as" not in texto(pagina) and not re.search(r"<button[^>]*disabled[^>]*>Enviar ao setor de compras", pagina)

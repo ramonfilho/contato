@@ -103,7 +103,7 @@ def lista(pg: Pagina, pesquisa: dict, *, abre: int | None, so_atencao: bool) -> 
     primeiro = abre if abre is not None else next((i["item_id"] for i in itens if i["falta"]), None)
     linhas = "".join(linha_do_item(i, dentro_do_item(pg, i), i["item_id"] == primeiro) for i in itens)
     cabeca = "".join(f"<span>{t}</span>" for t in ("Item", "Quantidade", "Preços que valem", "Preço de cada um", "Total", "Situação"))
-    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2>{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}</div>'
+    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2>{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}</div>{usar_todas(pg, itens)}'
             f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
 
 
@@ -180,22 +180,59 @@ def precos_achados(pg: Pagina, item: dict) -> str:
     return saida
 
 
+def justificativa(pg: Pagina, item: dict) -> str:
+    """O item com um ou dois preços segue com a justificativa (decreto 826/2023, art. 6º, § 6º). Ela já vem escrita, e a pessoa usa como está ou muda. Sem preço nenhum, justificar não resolve."""
+    escrita = item["justificativa"] or item["justificativa_do_sistema"]
+    if not item["valem"] or (item["valem"] >= MINIMO and not escrita):
+        return ""
+    if not pg.pode or item["valem"] >= MINIMO:
+        return f'<section class="parte-do-item"><h3>Justificativa</h3><p class="justificativa">{_e(escrita or "A secretaria ainda não justificou este item.")}</p></section>'
+    if pg.escrito.get("acao") == "justificou" and pg.escrito.get("item") == str(item["item_id"]):
+        escrita = pg.escrito.get("texto", "")
+    campo = f'justificativa-{item["item_id"]}'
+    explica = "Esta justificativa já está gravada. Você pode mudar o texto." if item["justificativa"] else "O texto já vem pronto. Use como está ou mude o que quiser."
+    return ('<section class="parte-do-item"><h3>Justificativa de menos de três preços</h3>' + formulario(
+        pg, item, "justificou", f'<div class="br-textarea"><label for="{campo}">{explica}</label><textarea id="{campo}" name="texto" rows="4" maxlength="2000" required '
+        f'data-falta="Escreva a justificativa.">{_e(escrita)}</textarea></div><div class="acoes-linha"><button class="br-button {"secondary" if item["justificativa"] else "primary"}" type="submit">'
+        f'{"Gravar a mudança" if item["justificativa"] else "Usar esta justificativa"}</button></div>', classe="justificar") + "</section>")
+
+
+def prontas(itens: list[dict]) -> list[dict]:
+    """Os itens que só esperam a justificativa, com o texto do sistema já escrito."""
+    return [i for i in itens if i["falta"] == "justificativa" and i["justificativa_do_sistema"]]
+
+
+def usar_todas(pg: Pagina, itens: list[dict]) -> str:
+    """Um botão só para as justificativas que já estão escritas. Com uma, o botão de dentro do item basta."""
+    n = len(prontas(itens))
+    if not pg.pode or n < 2:
+        return ""
+    return (f'<form class="usar-todas" method="post" action="{_e(pg.base)}{tc.PRECOS}">{tc.escondidos(pg.cascata, pg.compra, pg.de, acao="justificou_todas")}'
+            f'<p>{n} itens têm menos de três preços e já estão com a justificativa escrita. Você pode ler cada uma dentro do item.</p>'
+            f'<button class="br-button primary" type="submit">Usar as {n} justificativas</button></form>')
+
+
 def dentro_do_item(pg: Pagina, item: dict) -> str:
     descricao = f'<p class="descricao">{_e(item["descricao"])}</p>' if item["descricao"] and item["descricao"] != item["texto"] else ""
-    return f'{descricao}<section class="parte-do-item">{precos_achados(pg, item)}</section>'
+    return f'{descricao}<section class="parte-do-item">{precos_achados(pg, item)}</section>{justificativa(pg, item)}'
 
 
 # ---------------------------------------------------------------------------------------------------------
 # O que a pessoa faz num item.
 
-FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta."}
+FEITOS = {"tirou": "Preço tirado da conta.", "pos": "Preço de volta na conta.", "justificou": "Justificativa gravada.", "justificou_todas": "Justificativas gravadas."}
 
 
 def anotar(fonte: Any, usuario_id: int, compra: dict, papel: str, campos: dict[str, str]) -> str:
     """Grava o que a pessoa fez num item. Devolve a frase do erro, ou nada quando gravou. Fora da vez dela, nada muda: o preço que o setor de compras confere não pode mexer."""
     if not pode_mexer(papel, compra):
         return NAO_E_A_VEZ
-    acao, item = campos["acao"], inteiro(campos.get("item"))
+    acao, item, numero = campos["acao"], inteiro(campos.get("item")), compra["processo"]["id"]
+    if acao == "justificou_todas":
+        for i in prontas((fonte.precos(usuario_id, numero) or {}).get("itens", [])):
+            if recusado := fonte.anotar_preco(usuario_id, numero, i["item_id"], "justificou", texto=i["justificativa_do_sistema"]).get("recusado"):
+                return recusado
+        return ""
     if item is None:
         return "O pedido veio incompleto, e nada foi gravado."
     mais: dict[str, Any] = {}
@@ -204,9 +241,11 @@ def anotar(fonte: Any, usuario_id: int, compra: dict, papel: str, campos: dict[s
         if mais["preco_id"] is None:
             return "O pedido veio incompleto, e nada foi gravado."
         mais["preco_id"] *= -1 if campos["preco_id"].startswith("-") else 1       # o preço do Portal Nacional tem número negativo
-    if acao == "tirou":
+    if acao in ("tirou", "justificou"):
         mais["texto"] = campos.get("texto", "")
-    r = fonte.anotar_preco(usuario_id, compra["processo"]["id"], item, acao, **mais)
+        if acao == "justificou" and not mais["texto"]:
+            return "Escreva a justificativa. Nada foi gravado ainda."
+    r = fonte.anotar_preco(usuario_id, numero, item, acao, **mais)
     return r.get("recusado", "")
 
 
@@ -285,7 +324,8 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             return tc.nao_achou(tela, base, cascata)
         if not (erro := anotar(fonte, usuario_id, compra, cascata["usuario"]["papel"], campos)):
             volta = {"processo": numero, "de": de, "item": inteiro(campos.get("item")), "feito": campos["acao"], **({"atencao": 1} if campos.get("atencao") == "1" else {})}
-            return tela._redireciona(base, f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#item-{campos.get('item')}")
+            onde = f'item-{volta["item"]}' if volta["item"] else "h-precos"
+            return tela._redireciona(base, f"{tc.PRECOS}?{urlencode({k: v for k, v in volta.items() if v})}#{onde}")
     elif metodo == "POST":
         feito, erro = tc.responder(tela, fonte, usuario_id, numero, campos)
         if not erro:

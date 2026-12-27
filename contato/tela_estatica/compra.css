@@ -151,6 +151,8 @@
 .tabela-dos-precos td>span:not(.etiqueta-doc){display:block;margin-top:3px;color:#3D4C59}.tabela-dos-precos .origem strong{display:block;font-weight:600}.tabela-dos-precos .num{text-align:right}
 .tabela-dos-precos .etiqueta-doc+span{margin-top:6px}.tabela-dos-precos tr.fora strong{font-weight:400}
 .mais-precos>summary{cursor:pointer;font-weight:600;color:var(--bring-primary);padding:6px 0}.mais-precos[open]>summary{margin-bottom:8px}
+.justificar{display:grid;gap:12px}.justificar textarea{width:100%;min-height:104px}.justificativa{white-space:pre-line}
+.usar-todas{display:flex;gap:12px 20px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:14px 18px;margin:0 0 12px;border:1px solid #C2850C;border-radius:12px;background:#FFF8E1}.usar-todas p{margin:0;flex:1 1 340px}
 .tirar>summary{list-style:none}.tirar>summary::-webkit-details-marker{display:none}.tirar form{display:grid;gap:8px;margin-top:10px}.tirar[open]>summary{display:none}
 .lista-precos.so-atencao .item-preco:not([data-atencao]){display:none}
 [data-so-atencao][aria-pressed=true] [data-desligado],[data-so-atencao][aria-pressed=false] [data-ligado]{display:none}
