@@ -414,17 +414,24 @@ class Redacao:
         lidas = leitura.ler_correcao(self.perguntar(leitura.entrada_da_correcao(partes, numeradas, motivos), "redacao_corrige", self.sistema_da_correcao), motivos)
         return {n: nova for n, nova in lidas.items() if nova is not None}
 
-    def _completar(self, partes: Sequence[Parte], numeradas: Sequence[leitura.Frase], faltam: Mapping[str, str], grupos: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    def _completar(self, partes: Sequence[Parte], numeradas: Sequence[leitura.Frase], faltam: Mapping[str, str], grupos: Mapping[str, Mapping[str, Any]],
+                   so_julga: bool = False) -> list[str]:
         """Um parágrafo novo para cada exigência que a parte não respondeu, no lugar que combina. O que já estava escrito fica."""
         ordem = list(faltam)
-        linhas = ["A leitura achou exigência da lei sem resposta. Escreva um parágrafo novo para cada uma, com o conteúdo desta contratação, sem repetir a regra nem o que a parte já diz.",
-                  "Responda uma linha por exigência: E e o número, uma barra, o número da frase depois da qual o parágrafo entra, outra barra e o parágrafo numa linha só."]
+        linhas = ["Um conferente disse que as exigências da lei abaixo ficaram sem resposta. Ele erra para mais, e você julga primeiro. O campo [FALTA: ...] conta como dito.",
+                  "Quando a parte já responde, escreva só o número da frase que responde, nesta forma: E1 | ok | 12",
+                  "Quando não responde, escreva um parágrafo novo, com o conteúdo desta contratação, sem repetir a regra nem o que a parte já diz, e sem afirmar o que ninguém informou.",
+                  "Responda uma linha por exigência. A do parágrafo novo tem esta forma, com o número da frase depois da qual o parágrafo entra e o parágrafo numa linha só: E1 | 12 | o parágrafo"]
         for p in partes:
             if any(grupos[g]["ordem"] == p.ordem for g in ordem):
                 linhas += ["", f"PARTE {p.ordem}: {p.titulo}", *(f"{f.n}. {f.texto}" for f in numeradas if f.ordem == p.ordem and f.paragrafo)]
         linhas += ["", *(f"E{n} (parte {grupos[g]['ordem']}): {grupos[g]['texto']} O que falta: {faltam[g]}" for n, g in enumerate(ordem, start=1))]
         novos, por_ordem, por_numero = [], {p.ordem: p for p in partes}, {f.n: f for f in numeradas}
-        achados = [(int(m.group(1)), int(m.group(2)), m.group(3).strip()) for m in re.finditer(r"(?m)^\s*E(\d+)\s*\|[^\d|\n]*(\d+)[^|\n]*\|\s*(\S.*)$", self.perguntar("\n".join(linhas), "redacao_completa"))]
+        resposta = self.perguntar("\n".join(linhas), "redacao_completa")
+        for m in re.finditer(r"(?mi)^\s*E(\d+)\s*[|/]\s*ok\s*[|/]\D*(\d+)", resposta):
+            if 1 <= int(m.group(1)) <= len(ordem) and int(m.group(2)) in por_numero:
+                self.respostas_da_lei[ordem[int(m.group(1)) - 1]] = (dict(grupos[ordem[int(m.group(1)) - 1]]), por_numero[int(m.group(2))])
+        achados = [] if so_julga else [(int(m.group(1)), int(m.group(2)), m.group(3).strip()) for m in re.finditer(r"(?m)^\s*E(\d+)\s*[|/][^\d|/\n]*(\d+)[^|/\n]*[|/]\s*(\S.*)$", resposta)]
         for n, depois, paragrafo in sorted(achados, key=lambda a: a[1], reverse=True):       # de baixo para cima, para as posições não mudarem
             if not 1 <= n <= len(ordem):
                 continue
@@ -459,9 +466,14 @@ class Redacao:
                 por_ordem[f.ordem].avisos.append({"trecho": f.texto[:300], "porque": "O sistema reescreveu: " + (
                     f"ninguém informou {afirma[f.n]}." if f.n in afirma else "tinha número, nome ou norma que não está no pedido.")})
             leitura.trocar(partes, trocas, numeradas)
-            if not pendentes or vez == REESCRITAS - 1:
+            if not pendentes:
                 break
-            novos = self._completar(partes, leitura.frases(partes), {g: lida.faltam.get(g, "a resposta") for g in pendentes}, grupos)
+            # na última volta o parágrafo já foi escrito: o modelo maior só diz se a parte responde
+            ultima = vez == REESCRITAS - 1
+            novos = self._completar(partes, leitura.frases(partes), {g: lida.faltam.get(g, "a resposta") for g in pendentes}, grupos, so_julga=ultima)
+            pendentes = {g: x for g, x in pendentes.items() if g not in self.respostas_da_lei}
+            if not novos:
+                break
         for g, x in pendentes.items():
             self.sem_resposta[g] = (x, lida.faltam.get(g, "a leitura não achou a resposta"))
         for p in partes:

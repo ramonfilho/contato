@@ -114,11 +114,11 @@ G: conhecimento geral sobre o tipo de objeto ou de mercado, que vale em qualquer
 A pergunta que separa G e D de S: um servidor que conhece a secretaria poderia responder "aqui não é assim" ou "isso não aconteceu"? Se poderia, e nenhuma fonte diz, é S. Vale para o que a unidade tem ou não tem, para como o serviço é feito hoje, para queixa, falta, atraso, aumento, consulta, visita, levantamento ou medição que o texto dá como feito.
 Se só um pedaço da frase é S, a frase inteira é S. Dizer que existe a necessidade, que o pedido foi feito e para que ele serve não é S quando está nas fontes.
 
-Na linha do S, escreva depois do código, separado por barra, o que a frase afirma sem fonte, em até 15 palavras.
+Na linha do S, escreva depois do código, separado por barra vertical (|), o que a frase afirma sem fonte, em até 15 palavras.
 """
 _CODIGO_C = "C: a frase diz um fato permanente da secretaria que está no TEXTO DA COMPRA ESCOLHIDA (o que a unidade é e o que ela faz). Situação daquela época (estoque, vencimento, contrato, quantidade, problema daquele ano) não vale.\n"
 FORMA = """
-Responda só com uma linha por frase: o número, o código e, quando for S, a barra e o que ela afirma sem fonte. Forma:
+Responda só com uma linha por frase: o número, o código e, quando for S, a barra vertical e o que ela afirma sem fonte. Forma:
 <número> F<fonte>
 <número> G
 <número> S | <o que a frase afirma sem fonte>"""
@@ -130,13 +130,13 @@ Quando o motivo é outro (número, nome, norma, campo sem nome), a frase está s
 
 Para corrigir, mude só o pedaço errado e copie o resto igual, palavra por palavra, com a mesma ligação com a frase de antes. O pedaço sem fonte sai, vira hipótese ("teria de", "não garantiria") ou conhecimento geral. O número de fora sai, vira o da praxe ou é dito sem número. Não ponha fato novo. Só use um campo [FALTA: o que falta] para o dado que só a prefeitura sabe e sem o qual a frase não fica de pé.
 Se a frase inteira é a invenção, responda "sai".
-Responda só com uma linha por frase: o número, uma barra e "ok", "sai" ou a frase corrigida."""
+Responda só com uma linha por frase, nesta forma: 12 | ok, 12 | sai ou 12 | a frase corrigida."""
 DA_LEI = """Você confere um documento de contratação do Município de Contagem antes de a pessoa assinar. Sua tarefa é dizer se cada exigência da lei foi respondida pela parte que responde por ela.
 
 Responde quem diz, com conteúdo desta contratação, tudo o que a exigência pede. A resposta pode estar em mais de uma frase, numa tabela ou no texto fixo da prefeitura (as frases com asterisco).
 Não responde quem só repete a exigência ou a lei, quem promete dizer depois, quem fala de um modo que serviria para qualquer compra, nem quem deixa de fora um pedaço do que ela pede.
 O dado que só a prefeitura tem, com um campo [FALTA: ...] no lugar, conta como dito. O que a exigência só pede "quando for o caso" não conta contra o documento, se o caso não aparece.
-Escreva "E1 sim" e o número da frase principal que responde, ou "E1 não", uma barra e o que falta dizer, em até 25 palavras. Responda só com uma linha por exigência, nesta forma:
+Escreva "E1 sim" e o número da frase principal que responde, ou "E1 não", uma barra vertical e o que falta dizer, em até 25 palavras. Responda só com uma linha por exigência, nesta forma:
 E1 sim 12
 E2 não | falta comparar o custo das alternativas"""
 
