@@ -1,6 +1,8 @@
 """A conta do decreto 826/2023 no caminho que a conferência do modelo usa, a leitura do Tribunal e quem lê os preços: cada teste cai se a regra dele sair do lugar."""
 from __future__ import annotations
 
+import pytest
+
 import datetime as dt
 
 from contato import acesso_do_piloto, busca_de_precos as busca, pesquisa_de_precos, preparo_dos_precos, precos_do_tribunal
@@ -156,3 +158,18 @@ def test_a_justificativa_nao_chama_de_compra_publica_a_resposta_da_empresa(banco
     r = certo("precos.anotar", usuario_id=quem["saude"], processo_id=compra, item_id=item["item_id"], acao="cotou", empresa="Casa do Hospital", valor="900.00", dia=HOJE.isoformat())["itens"][0]
     assert "não achou preço do mesmo produto" in r["justificativa_do_sistema"] and "1 empresa respondeu ao pedido de preço da prefeitura." in r["justificativa_do_sistema"]
     assert "achou só 1 preço do mesmo produto na mesma unidade. O valor" in pesquisa_de_precos._explica(1, 0) and "achou só 1 preço" in pesquisa_de_precos._explica(2, 0, 1)
+
+
+@pytest.fixture(autouse=True)
+def _a_resposta_curta_do_teste(monkeypatch):
+    """Os testes escrevem a resposta do modelo no jeito curto ("1: 18.000 BTUs = OUTRO"), e aqui ela vira as quatro partes que o juiz lê."""
+    import re
+
+    from contato import juiz_dos_precos as juiz_real
+    ler = juiz_real.ler_resposta
+
+    def linha(m):
+        dito, tipo = m[2], m[3]
+        contraria = (dito if dito != "nada" else "outra coisa") if tipo == "OUTRO" else "nada"
+        return f"{m[1]}: CONTRARIA {contraria} | FALTA nada | A MAIS nada | UNIDADE {dito if tipo == 'OUTRA UNIDADE' else 'igual'}"
+    monkeypatch.setattr(juiz_real, "ler_resposta", lambda r, i, c: ler(re.sub(r"(?m)^(\d+): (.*) = (MESMO|OUTRA UNIDADE|OUTRO)$", linha, r), i, c))

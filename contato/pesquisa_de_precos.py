@@ -29,6 +29,7 @@ TIPOS_DO_ANEXO = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd
 # o que a página manda a pessoa fazer. Não entra na justificativa nem no motivo de um preço, porque os dois vão para o processo
 PECA_AS_EMPRESAS = "Peça o preço a pelo menos três empresas."
 PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo."
+RESERVA_S = 35              # quanto um item fica reservado para a chamada que o prepara. Ela acaba em até 30 s
 CONFERENCIA_MAXIMA = 100    # preços por item: a busca manda 60
 FORA_DA_HORA = "Os preços desta compra não mudam agora: ou a etapa dos preços ainda não chegou, ou a pesquisa já foi enviada ou fechada, ou a vez é de outro setor."
 
@@ -99,6 +100,21 @@ def _texto(item: dict) -> str:
     return " ".join(t for t in (item["texto"], item["descricao"]) if t)
 
 
+def _reservar(a: db.Conexao, usuario_id: int, processo_id: int, item: dict, segundos: float) -> None:
+    a.execute("INSERT INTO precos_achados_do_item (processo_id, item_id, item_como_estava, precos, preparando_ate, pesquisados_em, usuario_id) VALUES (%s, %s, %s, '[]', now() + make_interval(secs => %s), %s, %s)",
+              (processo_id, item["id"], _como_esta(item), segundos, db.agora_iso(), usuario_id))
+
+
+def soltar(con: db.Conexao, usuario_id: int, processo_id: int, *, itens: Any) -> dict[str, Any]:
+    """Os itens que esta chamada reservou e não terminou voltam para a lista do preparo na hora, sem esperar a reserva vencer."""
+    numeros = {int(i) for i in itens} if isinstance(itens, (list, tuple)) else set()
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        meus = [i for i in _itens(a, processo_id) if i["id"] in numeros]
+        for i in meus:
+            _reservar(a, usuario_id, processo_id, i, 0)
+    return {"soltou": len(meus)}
+
+
 def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | None:
     """Os itens que ainda não passaram pela conferência do modelo, ou None quando a compra não existe ou é de outra secretaria. A compra que já passou da etapa não tem nenhum."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
@@ -107,12 +123,21 @@ def a_preparar(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, 
             return None
         prontos = {(l["item_id"], l["item_como_estava"]) for l in v.execute("SELECT DISTINCT item_id, item_como_estava FROM precos_achados_do_item WHERE processo_id = %s AND conferido",
                                                                            (processo_id,)).fetchall()}
-    novos = [i for i in itens if (i["id"], _como_esta(i)) not in prontos]
+    novos, em_preparo = [i for i in itens if (i["id"], _como_esta(i)) not in prontos], 0
     if novos:
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
             novos = novos if pergunta(a) else []
-    return {"itens": [{"item_id": i["id"], "como_estava": _como_esta(i), "texto": _texto(i), "unidade": i["unidade"] or "unidade", "quantidade": float(i["quantidade"])} for i in novos]}
+            if novos:       # uma chamada por vez reserva: a segunda espera aqui, e já vê a reserva da primeira
+                a.execute("SELECT pg_advisory_xact_lock(hashtext('preparo dos precos'), %s)", (processo_id,))
+                de_outro = {(l["item_id"], l["item_como_estava"]) for l in a.execute(
+                    "SELECT item_id, item_como_estava FROM (SELECT DISTINCT ON (item_id, item_como_estava) item_id, item_como_estava, preparando_ate FROM precos_achados_do_item "
+                    "WHERE processo_id = %s AND preparando_ate IS NOT NULL ORDER BY item_id, item_como_estava, id DESC) x WHERE preparando_ate > now()", (processo_id,)).fetchall()}
+                todos, novos = len(novos), [i for i in novos if (i["id"], _como_esta(i)) not in de_outro]
+                em_preparo = todos - len(novos)
+                for i in novos:
+                    _reservar(a, usuario_id, processo_id, i, RESERVA_S)
+    return {"itens": [{"item_id": i["id"], "como_estava": _como_esta(i), "texto": _texto(i), "unidade": i["unidade"] or "unidade", "quantidade": float(i["quantidade"])} for i in novos], "em_preparo": em_preparo}
 
 
 def _o_item(a: db.Conexao, processo_id: int, item_id: int) -> dict[str, Any]:
@@ -167,7 +192,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     """O item como a tela mostra: o que o sistema achou, com o que a pessoa mudou por cima, e a conta do valor."""
     precos = {p["id"]: {**p, "mexido": False} for p in (achado or {}).get("precos", [])}
     cotacoes: dict[int, dict] = {}
-    justificativa = ""
+    justificativa, escolhida, nao_diz = "", None, next((p["o_pedido_nao_diz"] for p in precos.values() if p.get("o_pedido_nao_diz")), None)
     for x in acoes:
         if x["acao"] in ("tirou", "pos") and x["preco_id"] in precos:
             p = precos[x["preco_id"]]
@@ -175,6 +200,9 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             if p["usa"] and p["vale"] is None:      # o antigo que a pessoa põe entra corrigido, como manda o art. 5º, § 3º
                 conta = busca_de_precos.correcao(dt.date.fromisoformat(p["dia"]), dt.date.fromisoformat(x["feita_em"][:10])) if p["antigo"] else None
                 p.update(conta=conta, vale=float(x["valor"]) if x["valor"] else busca_de_precos.da_moeda(p["preco"] * (conta["vezes"] if conta else 1)))
+        elif x["acao"] == "escolheu" and any(p.get("faixa") == x["texto"] for p in precos.values()):
+            escolhida = x["texto"]
+            precos = {p["id"]: {**p, "mexido": False} for p in busca_de_precos.da_faixa(list(precos.values()), escolhida)}
         elif x["acao"] == "justificou":
             justificativa = x["texto"] or ""
         elif x["acao"] == "cotou":
@@ -183,21 +211,45 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
                                  "motivo": "A resposta tem mais de seis meses, que é o prazo do art. 5º, IV, do decreto 826/2023." if velha else "", "anexo": x["anexo"], "fonte": "Resposta da empresa"}
         elif x["acao"] == "desfez_a_cotacao":
             cotacoes.pop(x["preco_id"], None)
+    falta_escolher = bool(nao_diz) and not escolhida
+    if falta_escolher:      # sem a escolha, nenhum preço público dá o valor: ele sairia com cara de certo
+        precos = {k: {**p, "usa": False, "motivo": p["motivo"] or "Escolha antes o que o pedido não diz."} for k, p in precos.items()}
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     centro = busca_de_precos.meio(valem)
     unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
     antigos = sum(1 for p in precos.values() if p["usa"] and p["antigo"])
     falta = ("sem_preco" if unitario is None else "justificativa" if len(valem) < busca_de_precos.MINIMO and not justificativa.strip() else None) if achado else "sem_pesquisa"
+    falta = "escolha" if falta_escolher and unitario is None else falta
+    incerto = None if falta_escolher else _incerto(list(precos.values()))
     # quem já vendeu, para a pessoa saber a quem pedir: uma vez cada empresa, a mais recente primeiro
     vendeu = {p["cnpj"]: {"empresa": p["empresa"], "cnpj": p["cnpj"], "cidade": p["cidade"], "dia": p["dia"], "preco": p["preco"]}
               for p in sorted(precos.values(), key=lambda p: p["dia"]) if p.get("cnpj")}
     sem_comparacao, poucos = (achado or {}).get("sem_comparacao"), len(valem) < busca_de_precos.MINIMO
-    o_que_fazer = PECA_DE_NOVO if poucos and any(not c["usa"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or (poucos and sem_comparacao)) else ""
+    o_que_fazer = PECA_DE_NOVO if poucos and any(not c["usa"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and falta != "escolha" and (not valem or incerto or (poucos and sem_comparacao)) else ""
     return {"item_id": item["id"], "texto": item["texto"], "descricao": item["descricao"], "quantidade": item["quantidade"], "unidade": item["unidade"] or "unidade",
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
-            "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer,
+            "conferido": bool((achado or {}).get("conferido")), "sem_comparacao": sem_comparacao, "o_que_fazer": o_que_fazer, "incerto": incerto,
+            "escolha": {"frase": f"O pedido não diz {nao_diz}.", "faixas": _faixas(list(precos.values())), "escolhida": escolhida} if nao_diz else None,
             "justificativa_do_sistema": _sem_comparar(sem_comparacao, bool(valem)) if sem_comparacao else _explica(len(valem), antigos, sum(1 for c in cotacoes.values() if c["usa"])), "quem_vendeu": list(vendeu.values())[::-1][:8], "pesquisado_em": (achado or {}).get("pesquisados_em")}
+
+
+def _faixas(precos: Sequence[dict]) -> list[dict[str, Any]]:
+    """As faixas que a pessoa escolhe com um clique, da mais barata à mais cara, com o menor, o maior e o preço do meio de cada uma."""
+    nomes = dict.fromkeys(p["faixa"] for p in precos if p.get("faixa") and p["vale"] is not None)
+    lidas = [(n, sorted(p["vale"] for p in busca_de_precos.da_faixa(precos, n) if p["usa"])) for n in nomes]
+    return sorted(({"nome": n, "quantos": len(v), "menor": v[0], "maior": v[-1], "meio": busca_de_precos.meio(v)} for n, v in lidas if v), key=lambda f: f["meio"])
+
+
+def _incerto(precos: Sequence[dict]) -> dict[str, Any] | None:
+    """Por que o valor é incerto, com o menor e o maior preço achado, ou None. A compra que não diz a medida que o pedido pede pode ser de uma coisa menor."""
+    usados = [p for p in precos if p["usa"]]
+    if largo := busca_de_precos.espalhou(precos):
+        return {**largo, "frase": f"O valor é incerto: os preços deste item vão de {busca_de_precos.reais(largo['menor'])} a {busca_de_precos.reais(largo['maior'])}."}
+    if usados and all(p.get("falta") for p in usados):
+        menor, maior = min(p["vale"] for p in usados), max(p["vale"] for p in usados)
+        return {"menor": menor, "maior": maior, "frase": f"O valor é incerto: nenhuma compra achada confirma uma medida do pedido ({usados[0]['falta']}). Os preços vão de {busca_de_precos.reais(menor)} a {busca_de_precos.reais(maior)}."}
+    return None
 
 
 def _sem_comparar(motivo: str, empresa_respondeu: bool) -> str:
@@ -222,7 +274,7 @@ def _explica(valem: int, antigos: int, respostas: int = 0) -> str:
 def _montar(v: db.Conexao, processo_id: int, itens: Sequence[dict], mais: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """`mais` é a ação que ainda não foi gravada, para saber o valor que ela deixa."""
     achados = {(l["item_id"], l["item_como_estava"]): dict(l) for l in v.execute(
-        "SELECT DISTINCT ON (item_id, item_como_estava) item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE processo_id = %s "
+        "SELECT DISTINCT ON (item_id, item_como_estava) item_id, item_como_estava, precos, conferido, sem_comparacao, pesquisados_em FROM precos_achados_do_item WHERE processo_id = %s AND preparando_ate IS NULL "
         "ORDER BY item_id, item_como_estava, id DESC", (processo_id,)).fetchall()}
     acoes: dict[int, list[dict]] = {}
     for l in v.execute("SELECT a.*, (SELECT x.nome FROM anexo_da_cotacao x WHERE x.acao_id = a.id) AS anexo FROM acao_na_pesquisa_de_precos a "
@@ -240,7 +292,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
         itens = _itens(v, processo_id)
         if not itens:
             return None
-        prontos = {(l["item_id"], l["item_como_estava"]) for l in v.execute("SELECT DISTINCT item_id, item_como_estava FROM precos_achados_do_item WHERE processo_id = %s", (processo_id,)).fetchall()}
+        prontos = {(l["item_id"], l["item_como_estava"]) for l in v.execute("SELECT DISTINCT item_id, item_como_estava FROM precos_achados_do_item WHERE processo_id = %s AND preparando_ate IS NULL", (processo_id,)).fetchall()}
     if novos := [i for i in itens if (i["id"], _como_esta(i)) not in prontos]:
         pergunta = _ainda_pesquisa(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
@@ -269,6 +321,8 @@ def o_que_impede(v: db.Conexao, processo_id: int, acao: str) -> str | None:
     faltam = [i for i in lista if i["falta"]]
     if not faltam:
         return None
+    if escolher := [i for i in faltam if i["falta"] == "escolha"]:
+        return f"Falta uma escolha na pesquisa de preços: {escolher[0]['texto'][:60]}. {escolher[0]['escolha']['frase']}"
     nomes = ", ".join(i["texto"][:60] for i in faltam[:3]) + (f" e mais {len(faltam) - 3}" if len(faltam) > 3 else "")
     return f"{'Falta 1 item' if len(faltam) == 1 else f'Faltam {len(faltam)} itens'} na pesquisa de preços: {nomes}. Anote o preço de uma empresa ou escreva a justificativa."
 
@@ -291,9 +345,11 @@ def _anexo(anexo: Any) -> tuple[str, str, bytes] | None:
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, acao: str, preco_id: int | None = None, texto: str | None = None, empresa: str | None = None,
            valor: Any = None, dia: str | None = None, anexo: Any = None) -> dict[str, Any]:
     """Grava o que a pessoa fez num item e devolve a pesquisa inteira de novo, com a conta refeita."""
-    if acao not in ("tirou", "pos", "justificou", "cotou", "desfez_a_cotacao"):
+    if acao not in ("tirou", "pos", "justificou", "cotou", "desfez_a_cotacao", "escolheu"):
         raise PesquisaInvalida("Ação que a pesquisa de preços não conhece.")
     texto = sem_cpf((texto or "").strip())[:2000] or None
+    if acao == "escolheu" and not texto:
+        raise PesquisaInvalida("Escolha uma das faixas de preço.")
     if acao == "tirou" and not texto:
         raise PesquisaInvalida("Escreva por que esse preço saiu.")
     arquivo = _anexo(anexo) if acao == "cotou" else None

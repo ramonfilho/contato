@@ -117,13 +117,16 @@ def do_item(item: Mapping[str, Any], chave: str, chamada: Callable[[str, dict], 
         except juiz.ErroDoJuiz:
             return None
     with ThreadPoolExecutor(VOTOS_DO_ITEM) as grupo:
-        votos = [v for v in grupo.map(uma, range(VOTOS_DO_ITEM)) if v and _campo(v[0], "TIPO")]
+        lidos = [v for v in grupo.map(uma, range(VOTOS_DO_ITEM)) if v]
+    votos = [v for v in lidos if _campo(v[0], "TIPO")]
+    if not votos and len(lidos) * 2 > VOTOS_DO_ITEM:        # o texto é só "ITEM", ou outra palavra que não diz o que se compra: o modelo responde pedindo a descrição
+        return {"so_deste_contrato": False, "vago": True, "depende_de": "", "nomes": [], "custo_usd": sum(c for _, c in lidos)}
     if len(votos) * 2 <= VOTOS_DO_ITEM:
         raise juiz.ErroDoJuiz("o modelo nao disse que tipo de item e")
     so = [v for v, _ in votos if _campo(v, "TIPO").lower().startswith(("só", "so "))]
     nomes = Counter(n.strip(" .").lower() for v, _ in votos for n in _campo(v, "NOMES").split(",") if 2 < len(n.strip()) <= 80)
     motivo = next((m for m in (_campo(v, "O TAMANHO DEPENDE DE") for v in so) if m and not m.lower().startswith("nada")), "")
-    return {"so_deste_contrato": len(so) * 2 > len(votos) and float(item["quantidade"] or 1) < busca.MIL, "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)], "custo_usd": sum(c for _, c in votos)}
+    return {"vago": False, "so_deste_contrato": len(so) * 2 > len(votos) and float(item["quantidade"] or 1) < busca.MIL, "depende_de": motivo, "nomes": [n for n, _ in nomes.most_common(3)], "custo_usd": sum(c for _, c in votos)}
 
 
 def _valor(numero: str) -> float:

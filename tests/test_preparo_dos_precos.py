@@ -137,3 +137,18 @@ def test_o_item_que_muda_e_o_unico_refeito(banco, quem, compra):  # noqa: F811
     banco.execute("UPDATE item_do_pedido SET quantidade = quantidade + 1 WHERE id = %s", (item["item_id"],))
     banco.commit()
     assert [i["item_id"] for i in certo("precos.a_preparar", usuario_id=quem["saude"], processo_id=compra)["itens"]] == [item["item_id"]]
+
+
+@pytest.fixture(autouse=True)
+def _a_resposta_curta_do_teste(monkeypatch):
+    """Os testes escrevem a resposta do modelo no jeito curto ("1: 18.000 BTUs = OUTRO"), e aqui ela vira as quatro partes que o juiz lê."""
+    import re
+
+    from contato import juiz_dos_precos as juiz_real
+    ler = juiz_real.ler_resposta
+
+    def linha(m):
+        dito, tipo = m[2], m[3]
+        contraria = (dito if dito != "nada" else "outra coisa") if tipo == "OUTRO" else "nada"
+        return f"{m[1]}: CONTRARIA {contraria} | FALTA nada | A MAIS nada | UNIDADE {dito if tipo == 'OUTRA UNIDADE' else 'igual'}"
+    monkeypatch.setattr(juiz_real, "ler_resposta", lambda r, i, c: ler(re.sub(r"(?m)^(\d+): (.*) = (MESMO|OUTRA UNIDADE|OUTRO)$", linha, r), i, c))

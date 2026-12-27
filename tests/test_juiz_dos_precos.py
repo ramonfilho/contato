@@ -113,3 +113,18 @@ def test_a_segunda_vez_pensa_so_sobre_o_que_foi_recusado_e_nao_tira_o_que_foi_ac
     assert len(pedidos) == 1 and pedidos[0]["thinking"] == {"type": "adaptive"} and pedidos[0]["output_config"] == {"effort": "low"} and "PAPEL 1" not in pedidos[0]["messages"][0]["content"]
     # o modelo caiu na segunda vez: fica a primeira
     assert precos.pensar_de_novo(CAIXA, compras, primeira, "chave", falso(juiz.ErroDoJuiz("HTTP 529"))[0]) == primeira
+
+
+@pytest.fixture(autouse=True)
+def _a_resposta_curta_do_teste(monkeypatch):
+    """Os testes escrevem a resposta do modelo no jeito curto ("1: 18.000 BTUs = OUTRO"), e aqui ela vira as quatro partes que o juiz lê."""
+    import re
+
+    from contato import juiz_dos_precos as juiz_real
+    ler = juiz_real.ler_resposta
+
+    def linha(m):
+        dito, tipo = m[2], m[3]
+        contraria = (dito if dito != "nada" else "outra coisa") if tipo == "OUTRO" else "nada"
+        return f"{m[1]}: CONTRARIA {contraria} | FALTA nada | A MAIS nada | UNIDADE {dito if tipo == 'OUTRA UNIDADE' else 'igual'}"
+    monkeypatch.setattr(juiz_real, "ler_resposta", lambda r, i, c: ler(re.sub(r"(?m)^(\d+): (.*) = (MESMO|OUTRA UNIDADE|OUTRO)$", linha, r), i, c))

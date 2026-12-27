@@ -28,6 +28,9 @@ TIPOS_PRECISAM_DE_S = 6.0   # a pergunta dos tipos é curta, e a função da tel
 PENSAR_PRECISA_DE_S = 12.0  # com menos do que isso, a segunda vez fica para a chamada seguinte
 
 
+NAO_DIZ_O_QUE_E = "O texto do item não diz qual é o produto ou o serviço. Com a descrição escrita no pedido, a pesquisa é refeita sozinha."
+
+
 def frase_sem_comparacao(depende_de: str) -> str:
     """Por que o serviço feito para um contrato só não tem preço comparável. A frase vai para o processo, e por isso só diz o motivo: o que a pessoa faz agora é `o_que_fazer`, da página."""
     depende = depende_de.strip(" .").rstrip(",")
@@ -39,7 +42,8 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
     comeco = time.monotonic()
     quem = {"usuario_id": usuario_id, "processo_id": processo_id}
-    itens = (chamar_o_banco("precos.a_preparar", dict(quem)) or {}).get("itens", [])
+    achados = chamar_o_banco("precos.a_preparar", dict(quem)) or {}
+    itens = achados.get("itens", [])
 
     def um(item: dict[str, Any]) -> tuple[bool, float]:
         if time.monotonic() - comeco > prazo_s:
@@ -48,6 +52,8 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         try:
             tipo = juiz_dos_precos.do_item(item, chave, chamada)
             gasto += tipo["custo_usd"]
+            if tipo["vago"]:
+                return bool(chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "sem_comparacao": NAO_DIZ_O_QUE_E}).get("guardou")), gasto
             if tipo["so_deste_contrato"]:
                 feito = chamar_o_banco("precos.guardar", {**do_item, "como_estava": item["como_estava"], "sem_comparacao": frase_sem_comparacao(tipo["depende_de"])})
                 return bool(feito.get("guardou")), gasto
@@ -82,9 +88,12 @@ def preparar(chamar_o_banco: Callable[[str, dict[str, Any]], Any], usuario_id: i
         if feito.get("espalhados"):
             gasto += separar_em_tipos(segunda, feito["espalhados"])
         return bool(feito.get("guardou")), gasto
+    de_outra = int(achados.get("em_preparo", 0))        # outra pessoa abriu a mesma compra, e a chamada dela já está conferindo estes
     if not itens:
-        return {"prontos": 0, "faltam": 0, "custo_usd": 0.0}
+        return {"prontos": 0, "faltam": de_outra, "custo_usd": 0.0}
     with ThreadPoolExecutor(ITENS_DE_UMA_VEZ) as grupo:
         feitos = list(grupo.map(um, itens))
     prontos = sum(ok for ok, _ in feitos)
-    return {"prontos": prontos, "faltam": len(itens) - prontos, "custo_usd": sum(c for _, c in feitos)}
+    if sobraram := [i["item_id"] for i, (ok, _) in zip(itens, feitos, strict=True) if not ok]:
+        chamar_o_banco("precos.soltar", {**quem, "itens": sobraram})
+    return {"prontos": prontos, "faltam": len(itens) - prontos + de_outra, "custo_usd": sum(c for _, c in feitos)}

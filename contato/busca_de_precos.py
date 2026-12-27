@@ -266,7 +266,7 @@ def _que_servem(mesma: Sequence[dict], hoje: dt.date, um_ano: dt.date) -> tuple[
     return saida, corte
 
 
-def _reais(valor: float) -> str:
+def reais(valor: float) -> str:
     return "R$ " + f"{valor:,.{2 if valor >= 1 else 4}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
@@ -281,9 +281,9 @@ def _descartar(precos: Sequence[dict]) -> None:
         return
     for l in precos:
         if l["vale"] > media + desvio + folga:
-            l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço excessivamente elevado: passa de {_reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
+            l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço excessivamente elevado: passa de {reais(media + desvio)}, que é a média dos preços achados mais o desvio padrão."
         elif l["vale"] < media - desvio - folga:
-            l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço inexequível: fica abaixo de {_reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
+            l["usa"], l["extremo"], l["motivo"] = False, True, f"Preço inexequível: fica abaixo de {reais(media - desvio)}, que é a média dos preços achados menos o desvio padrão."
 
 
 def escolher(linhas: Sequence[dict], hoje: dt.date, quer: str | None, quantidade: float | None = None) -> list[dict]:
