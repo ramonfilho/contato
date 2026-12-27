@@ -9,6 +9,7 @@ A pesquisa que ainda não foi feita demora mais do que uma página comum. Por is
 """
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -16,6 +17,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from contato import etapas_da_compra as etapas
+from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
@@ -110,7 +112,7 @@ def lista(pg: Pagina, pesquisa: dict, *, abre: int | None, so_atencao: bool) -> 
     primeiro = abre if abre is not None else next((i["item_id"] for i in itens if i["falta"]), None)
     linhas = "".join(linha_do_item(i, dentro_do_item(pg, i), i["item_id"] == primeiro) for i in itens)
     cabeca = "".join(f"<span>{t}</span>" for t in ("Item", "Quantidade", "Preços que valem", "Preço de cada um", "Total", "Situação"))
-    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2>{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}</div>{usar_todas(pg, itens)}'
+    return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2><div class="acoes-linha">{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}<a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, pg.compra["processo"]["id"], de=pg.de, tabela=1)}">Tabela para o processo</a></div></div>{usar_todas(pg, itens)}'
             f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
 
 
@@ -237,13 +239,17 @@ def dia_util_depois(hoje: date, dias: int) -> date:
     return hoje
 
 
+def nome_da_prefeitura(cascata: dict) -> str:
+    nome = cascata["prefeitura"]["nome"]
+    return nome if nome.lower().startswith("prefeitura") else f"Prefeitura de {nome}"
+
+
 def texto_do_pedido(pg: Pagina, item: dict) -> str:
     """O pedido pronto para mandar, com o que o decreto 826/2023 exige na resposta (art. 5º, § 2º, II) e o que a empresa precisa saber para dar o preço (art. 4º)."""
-    nome, secretaria = pg.cascata["prefeitura"]["nome"], pg.compra["processo"]["secretaria"]
-    prefeitura = nome if nome.lower().startswith("prefeitura") else f"Prefeitura de {nome}"
+    prefeitura, secretaria = nome_da_prefeitura(pg.cascata), pg.compra["processo"]["secretaria"]
     descricao = f'Descrição: {item["descricao"]}\n' if item["descricao"] and item["descricao"] != item["texto"] else ""
     return (f'Assunto: Pedido de preço de {item["texto"]}\n\nPrezados,\n\nA {prefeitura}, pela {secretaria}, está pesquisando preços para uma compra e pede a sua proposta para este item.\n\n'
-            f'Item: {item["texto"]}\n{descricao}Quantidade: {quantidade(item)}\nLocal de entrega: {nome.removeprefix("Prefeitura de ")}, Minas Gerais\n\nEscreva na proposta:\n'
+            f'Item: {item["texto"]}\n{descricao}Quantidade: {quantidade(item)}\nLocal de entrega: {prefeitura.removeprefix("Prefeitura de ")}, Minas Gerais\n\nEscreva na proposta:\n'
             "1. A descrição do produto, o preço de uma unidade e o preço total, com o frete e os impostos.\n2. O prazo de entrega, a garantia e a forma de pagamento.\n"
             "3. O CNPJ ou o CPF, o endereço, o e-mail e o telefone.\n4. A data da proposta.\n5. O nome completo e o cargo de quem assina.\n\n"
             f"Mande a proposta em PDF, em resposta a esta mensagem, até {visual.data_br(dia_util_depois(tc.agora().date(), PRAZO_DA_RESPOSTA))}.\n\n"
@@ -470,6 +476,35 @@ def pagina(*, base: str, cascata: dict, compra: dict, pesquisa: dict | None, de:
     return tc.moldura("Pesquisa de preços", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
 
 
+# ---------------------------------------------------------------------------------------------------------
+# A tabela para o processo, em planilha e em texto para colar.
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def quem_pesquisou(cascata: dict, compra: dict) -> str:
+    """Quem enviou a pesquisa por último. Enquanto ninguém enviou, é quem está com ela aberta."""
+    enviou = [a for a in compra["andamentos"] if a["etapa"] == "pesquisa-de-precos" and a["acao"] == "enviou"]
+    return (tc.quem_fez(compra, enviou[-1]["usuario_id"], True) if enviou else "") or cascata["usuario"]["nome"]
+
+
+def tabela_do_processo(cascata: dict, compra: dict, pesquisa: dict) -> dict:
+    return tabela_dos_precos_do_processo.documento(compra, pesquisa, quem_pesquisou(cascata, compra), nome_da_prefeitura(cascata))
+
+
+def pagina_da_tabela(*, base: str, cascata: dict, compra: dict, pesquisa: dict, de: str) -> str:
+    """O documento da pesquisa, pronto para copiar. O botão Voltar leva aos preços, e eles continuam sabendo de onde a pessoa veio."""
+    numero = compra["processo"]["id"]
+    botoes = ('<button class="br-button primary" type="button" data-copia-a-tabela="tabela-do-processo" data-copiado="Tabela copiada. Cole no processo.">Copiar a tabela</button>'
+              f'<a class="br-button secondary" href="{tc.endereco(base, tc.PRECOS, numero, planilha=1)}" data-ui-baixa data-aviso="Planilha baixada.">{icone("download")}<span>Baixar a planilha</span></a>'
+              f'<a class="br-button" href="{tc.endereco(base, tc.PRECOS, numero, de=de)}" data-de-volta>{icone("back")}<span>Voltar para os preços</span></a><span class="copiou" role="status"></span>')
+    corpo = (f'<div class="cabeca-compra"><h1>Tabela para o processo</h1></div><p class="sub">{_e(compra["processo"]["referencia"])}</p>'
+             + (tc.recado("warning", f'{quantos(pesquisa["faltam"], "item ainda não está resolvido", "itens ainda não estão resolvidos")}.', "A tabela mostra o que há até agora.") if pesquisa["faltam"] else "")
+             + f'<div class="acoes-linha acoes-da-tabela">{botoes}</div><section class="tabela-do-processo" id="tabela-do-processo" tabindex="0" aria-label="Pesquisa de preços para o processo">'
+             f'{tabela_dos_precos_do_processo.em_html(tabela_do_processo(cascata, compra, pesquisa))}</section>')
+    return tc.moldura("Tabela para o processo", corpo, base=base, cascata=cascata, compra=compra, aqui="precos")
+
+
 def para_baixar(tela: Any, nome: str, tipo: str, em_base64: str) -> dict:
     """Um arquivo como resposta. O nome vai duas vezes no cabeçalho, porque só a segunda forma aceita acento."""
     simples = re.sub(r'[^A-Za-z0-9._ -]', "_", nome)
@@ -507,6 +542,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     comecou = etapas.ORDEM[etapas.situar(compra)["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
     pesquisa = fonte.precos(usuario_id, numero) if comecou and (compra["precos"] or erro or consulta.get("procura") == "1") else None
+    if metodo == "GET" and pesquisa and consulta.get("planilha") == "1":
+        planilha = tabela_dos_precos_do_processo.em_planilha(tabela_do_processo(cascata, compra, pesquisa))
+        return para_baixar(tela, f'Pesquisa de preços {compra["processo"]["referencia"]}.xlsx'.replace("/", "-"), XLSX, base64.b64encode(planilha).decode("ascii"))
+    if metodo == "GET" and pesquisa and consulta.get("tabela") == "1":
+        return tela._resposta(200, pagina_da_tabela(base=base, cascata=cascata, compra=compra, pesquisa=pesquisa, de=de))
     return tela._resposta(400 if erro else 200, pagina(
         base=base, cascata=cascata, compra=compra, pesquisa=pesquisa, de=de, devolvendo=consulta.get("devolver") == "1" or bool(erro and campos.get("acao") == "devolveu"),
         abre=inteiro(entrada.get("item")), so_atencao=entrada.get("atencao") == "1", aviso=FEITOS.get(consulta.get("feito", ""), ""), erro=erro, escrito=campos if erro else None,

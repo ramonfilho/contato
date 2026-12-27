@@ -65,6 +65,18 @@
     if (liga) endereco.searchParams.set('atencao', '1'); else endereco.searchParams.delete('atencao');
     history.replaceState(history.state, '', endereco);
   });
+  // a tabela do processo vai com as linhas e as colunas: a cópia é da parte da página, e o editor do processo cola uma tabela
+  document.addEventListener('click', function (e) {
+    var botao = e.target.closest('[data-copia-a-tabela]');
+    if (!botao) return;
+    var faixa = document.createRange(), escolhido = getSelection(), diz = botao.parentNode.querySelector('[role=status]');
+    faixa.selectNodeContents(document.getElementById(botao.getAttribute('data-copia-a-tabela')));
+    escolhido.removeAllRanges();
+    escolhido.addRange(faixa);
+    var foi = document.execCommand('copy');
+    if (foi) escolhido.removeAllRanges();
+    diz.textContent = foi ? botao.getAttribute('data-copiado') : 'A tabela está selecionada. Aperte Command e C, ou Ctrl e C.';
+  });
   // copiar um texto da página, e levar a empresa consultada ao lugar de anotar a resposta
   document.addEventListener('click', function (e) {
     var copia = e.target.closest('[data-copia]'), responde = e.target.closest('[data-responde]');

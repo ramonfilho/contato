@@ -155,6 +155,10 @@
 .texto-do-pedido{width:100%;line-height:1.5}.copiou{color:#14521B;font-weight:600}
 .tabela-das-empresas table{font-size:1rem;min-width:620px}.tabela-das-empresas :is(th,td){vertical-align:middle;padding:9px 12px;white-space:normal}.tabela-das-empresas .num{text-align:right}
 .tabela-das-empresas td>span:not(.etiqueta-doc){display:block;margin-top:2px;color:#3D4C59}
+.acoes-da-tabela{margin:0 0 14px}.tabela-do-processo{padding:22px 26px;border:1px solid var(--bring-soft);border-radius:12px;background:#fff;line-height:1.5}
+.tabela-do-processo h2{margin:0 0 10px;font-size:21px}.tabela-do-processo h3{margin:22px 0 8px;font-size:17px}.tabela-do-processo p{margin:0 0 8px}.tabela-do-processo .rola{overflow-x:auto}
+.tabela-do-processo table{border-collapse:collapse;width:100%;font-size:14px}.tabela-do-processo :is(th,td){padding:6px 8px;border:1px solid #9AA9B5;text-align:left;vertical-align:top}
+.tabela-do-processo th{background:#E8EDF1}.tabela-do-processo .num{text-align:right;white-space:nowrap}
 .campo-do-arquivo{grid-column:1/-1;display:grid;gap:6px}.campo-do-arquivo .rotulo{font-weight:600}.campo-do-arquivo input:focus-visible+.acoes-linha label{outline:3px solid #C2850C;outline-offset:2px}
 .campo-do-arquivo [data-nome]{overflow-wrap:anywhere}.campo-do-arquivo.com-arquivo [data-nome]{font-weight:600}.campo-do-arquivo.com-erro [data-nome]{color:#8E1600;font-weight:600}
 .tabela-dos-precos .origem a{display:inline-flex;gap:6px;align-items:center;margin-top:4px}.tabela-dos-precos .origem a svg{width:18px;height:18px}

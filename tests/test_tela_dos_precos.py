@@ -4,12 +4,16 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import html
+import io
 import json
 import re
+import zipfile
 from urllib.parse import urlencode, urlsplit
+from xml.etree import ElementTree
 
 import pytest
 
+from contato import tabela_dos_precos
 from contato import tela_do_piloto as tela
 from tests.test_compra_em_andamento import ate, banco, certo, piloto, quem  # noqa: F401
 from tests.test_pesquisa_de_precos import carregar, preco
@@ -271,3 +275,34 @@ def test_voltar_leva_a_pagina_de_onde_a_pessoa_veio_tambem_depois_de_gravar(comp
     pagina = dela.pede("GET", volta.removeprefix(BASE).split("#")[0])["body"]
     botao = re.search(r'<a class="br-button" href="([^"]*)" data-de-volta>.*?<span>([^<]*)</span>', pagina)
     assert botao[1].startswith(BASE + rota) and botao[2].startswith(frase)
+
+
+def test_a_tabela_do_processo_traz_os_oito_conteudos_do_decreto_na_tela_e_na_planilha(compra, dela):
+    hoje = dt.date.today()
+    dito = hoje.strftime("%d/%m/%Y")
+    muleta = item(dela.abre(compra, de="compras"), "muleta axilar")
+    numero = re.search(r'id="item-(\d+)"', muleta)[1]
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00000000000011", dia=dito))
+    aviso_e_volta(dela.responde(compra, item=numero, empresa="Ortopedia Betim", valor="95,00", dia=dito))
+    pagina = dela.abre(compra, tabela=1, de="compras")
+    quadro = texto(re.search(r'<section class="tabela-do-processo".*?</section>', pagina, re.DOTALL)[0])
+    for titulo in ("1. Objeto e valor estimado", "2. Quem fez a pesquisa", "3. Fontes consultadas", "4. Preços coletados", "5. Como o valor foi calculado", "6. Justificativas", "7. Memória de cálculo", "8. Empresas consultadas"):
+        assert titulo in quadro
+    assert "Sara Saúde" in quadro and "a mediana dos preços que valem" in quadro and "R$ 80,00, R$ 90,00, R$ 95,00" in quadro and "Não respondeu" in quadro and "Já vendeu o mesmo produto" in quadro
+    assert "arquivo proposta.pdf" in quadro and "1 item ainda não está resolvido." in texto(pagina) and not re.search(r"[;\u2014]|\bmarca\b", quadro)
+    assert re.search(r'<a class="br-button" href="[^"]*/precos\?processo=\d+&amp;de=compras"[^>]*data-de-volta', pagina)          # volta aos preços, que ainda sabem voltar para Compras
+    r = dela.pede("GET", f"/precos?processo={compra}&planilha=1&procura=1")
+    assert r["statusCode"] == 200 and r["headers"]["content-type"].endswith("spreadsheetml.sheet") and ".xlsx" in r["headers"]["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(r["body"]))) as z:
+        assert z.testzip() is None
+        abas = [ElementTree.fromstring(z.read(f"xl/worksheets/sheet{n}.xml")) for n in range(1, 9)]
+        nomes = [s.get("name") for s in ElementTree.fromstring(z.read("xl/workbook.xml")).iter() if s.tag.endswith("}sheet")]
+    assert nomes[0] == "Objeto e valor estimado" and nomes[-1] == "Empresas consultadas"
+    celulas = {c.get("r"): c for c in abas[0].iter() if c.tag.endswith("}c")}
+    da_muleta = next(int(k[1:]) for k, c in celulas.items() if k[0] == "B" and "".join(c.itertext()) == "muleta axilar")
+    assert "".join(celulas[f"H{da_muleta}"].itertext()) == "900.00" and celulas[f"H{da_muleta}"].get("t") is None      # o total entra como número, e a pessoa pode somar
+
+
+def test_a_planilha_tira_o_caractere_que_a_estraga_e_nao_vira_formula():
+    aba = tabela_dos_precos._aba("Título", [], ["Nome"], [["=1+1 <b>&\x0b"]])
+    assert "=1+1 &lt;b&gt;&amp;</t>" in aba and "<f>" not in aba and ElementTree.fromstring(aba.split("\n", 1)[1]) is not None
