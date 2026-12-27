@@ -1,4 +1,4 @@
-"""As mesmas palavras dão a mesma resposta, com qualquer caixa, com espaço a mais e com ou sem acento (26/12/2026).
+"""As mesmas palavras dão a mesma resposta, com qualquer caixa e com espaço a mais, e palavras diferentes nunca viram uma só (26/12/2026).
 
 Para que serve: na tela Compras parecidas, "oxigênio" e "Oxigênio" davam respostas diferentes. Havia duas causas, medidas no ar em 26/12/2026:
 1- O texto. O modelo do sentido separa a caixa e o acento: só a maiúscula do começo já trocava 3 das 20 compras que o modelo que escolhe lê, e "OXIGÊNIO" trocava 13. A
@@ -7,9 +7,11 @@ Para que serve: na tela Compras parecidas, "oxigênio" e "Oxigênio" davam respo
 O que consome: nada. Quem usa: quem manda o pedido ao modelo do sentido (contato/vetor_de_sentido.py) e ao que escolhe (contato/juiz_da_base_de_leitura.py), e quem dá nome à
 resposta guardada (contato/respostas_guardadas.py e contato/entrega_do_edital_de_fora.py). Como se prova: tests/test_mesmas_palavras.py.
 
-A forma única é minúscula, sem acento e com um espaço entre as palavras (mesmas_palavras), e é ela que dá nome à resposta guardada. Aos modelos ela vai com o acento devolvido
-(para_o_modelo), porque sem ele o modelo do sentido entende pior a palavra solta: em 128 palavras que estão no objeto de 1 a 4 compras, uma delas está entre as 3 primeiras em 44
-com o acento devolvido e em 34 sem ele. Em 68 pedidos inteiros do gabarito do repositório tanto faz: a certa está entre as 10 em 64, como no texto como digitado.
+Há um texto só (para_o_modelo): o que os modelos leem é também o que dá nome à resposta guardada. Ele vai em minúscula e com um espaço entre as palavras.
+- A palavra escrita com acento fica como a pessoa a escreveu.
+- A escrita sem acento ganha o que a base mais usa nela, porque sem ele o modelo do sentido entende pior a palavra solta: em 128 palavras que estão no objeto de 1 a 4 compras,
+  uma delas está entre as 3 primeiras em 44 com o acento devolvido e em 34 sem ele.
+- A que, sem acento, já é o nome de outra coisa fica como está (SEM_TROCA). Em 26/12/2026 as macas viravam "maçãs", e a faca, "faça".
 O acento de cada palavra vem de contato/acentos_da_base.json, feito por scripts/acentos_da_base.py com os documentos e os objetos das compras de Contagem.
 """
 from __future__ import annotations
@@ -23,21 +25,30 @@ from pathlib import Path
 from typing import Any
 
 ACENTOS = Path(__file__).resolve().parent / "acentos_da_base.json"
+# As palavras do arquivo que, sem acento, já são o nome de outra coisa: a baia não é a baía, o kit de faco não é "faço", e o forcado de quatro dentes não é "forçado". A forma de
+# verbo não conta ("fabrica", "medico"), porque num pedido ela é sempre o nome sem o acento. O arquivo foi lido inteiro em 27/12/2026, e quem o refaz lê as palavras novas.
+SEM_TROCA = frozenset(("are baia bobo caca copla diva epo faca faco forca forcado forcados forcas franca ira loucas macas manha marco max orca pais panama reles trancado trancados "
+                       "tripes").split())
+# O acento mais comum da base, nestas, é o de um pedaço de palavra cortado no fim da linha ("ção") ou o de outra coisa (a carne chã).
+CERTAS = {"cao": "cão", "cha": "chá", "cos": "cós"}
+LETRAS_COLADAS = {0xFB01: "fi", 0xFB02: "fl"}      # o "fi" e o "fl" que o PDF desenha como uma letra só, no texto copiado dele
 
 
 def mesmas_palavras(texto: str) -> str:
+    """O texto sem acento, em minúscula e com um espaço entre as palavras."""
     sem_acento = "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
     return " ".join(sem_acento.lower().split())
 
 
 @functools.cache
 def _acentos() -> dict[str, str]:
-    return json.loads(ACENTOS.read_text(encoding="utf-8"))
+    return {**{sem: com for sem, com in json.loads(ACENTOS.read_text(encoding="utf-8")).items() if sem not in SEM_TROCA}, **CERTAS}
 
 
 def para_o_modelo(texto: str) -> str:
-    """As mesmas palavras, cada uma com o acento que a base de Contagem mais usa nela. A que a base não conhece vai sem acento."""
-    return re.sub(r"[a-z]{3,}", lambda p: _acentos().get(p[0], p[0]), mesmas_palavras(texto))
+    """O pedido como os modelos o leem. Só a palavra sem acento nenhum pode mudar, e o que não é letra (o ½, o m²) vai como veio."""
+    limpo = " ".join(unicodedata.normalize("NFC", texto.translate(LETRAS_COLADAS)).lower().split())
+    return re.sub(r"[^\W\d_]{3,}", lambda p: _acentos().get(p[0], p[0]), limpo)
 
 
 def chave_da_resposta(*partes: Any) -> str:

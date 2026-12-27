@@ -1,6 +1,7 @@
-"""As mesmas palavras dão a mesma resposta na tela Compras parecidas, com qualquer caixa, com espaço a mais e com ou sem acento (26/12/2026)."""
+"""As mesmas palavras dão a mesma resposta na tela Compras parecidas, com qualquer caixa e com espaço a mais, e palavras diferentes nunca viram uma só (26/12/2026)."""
 import itertools
 import json
+import unicodedata
 
 import pytest
 
@@ -11,9 +12,13 @@ from contato import tela_compras_parecidas as pagina
 from contato import tela_do_piloto as tela
 from contato import vetor_de_sentido as sentido
 from contato.lambdas import compras_banco
-from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras, para_o_modelo
+from contato.mesmas_palavras import ACENTOS, CERTAS, SEM_TROCA, chave_da_resposta, mesmas_palavras, para_o_modelo
 from scripts.acentos_da_base import acentos
 
+# Só o acento separa estas palavras. Até 27/12/2026 "macas hospitalares" ia ao modelo como "maçãs hospitalares", e a faca, como "faça".
+PARES = [("maca", "maçã"), ("macas hospitalares", "maçãs hospitalares"), ("coco", "cocô"), ("pais", "país"), ("forma", "fôrma"), ("faca de cozinha", "faça de cozinha"), ("cara", "cará"),
+         ("chá", "chã"), ("cão", "ção"), ("avó", "avô"), ("caca", "caça"), ("marco", "março"), ("baia", "baía"), ("forcado de aço", "forçado de aço"), ("kit de faco", "kit de faço"),
+         ("cabo trancado", "cabo trançado"), ("secretaria", "secretária"), ("caqui", "cáqui"), ("roca", "roça"), ("manha", "manhã")]
 FORMAS = ["oxigênio medicinal", "Oxigênio medicinal", "OXIGÊNIO MEDICINAL", "oxigenio medicinal", "  Oxigenio   MEDICINAL ", "oxige\u0302nio medicinal"]
 A, B = "18715508000131-1-000137/2025", "18715508000131-1-000044/2026"
 
@@ -31,9 +36,40 @@ def test_toda_forma_vira_uma_so():
     assert {para_o_modelo(f) for f in FORMAS} == {"oxigênio medicinal"} and para_o_modelo("LICITACAO  para AQUISIÇÃO de xyzwt") == "licitação para aquisição de xyzwt"
 
 
+def _jeitos(texto):
+    """O mesmo pedido digitado de outro jeito: a caixa, o espaço a mais e o acento que vem separado da letra."""
+    return [texto, texto.upper(), texto.capitalize(), texto.title(), "  " + texto.replace(" ", "   ") + "\n", unicodedata.normalize("NFD", texto)]
+
+
+@pytest.mark.parametrize("uma, outra", PARES)
+def test_palavras_diferentes_nunca_viram_uma_so(uma, outra):
+    nomes = []
+    for certa in (uma, outra):
+        assert {para_o_modelo(j) for j in _jeitos(certa)} == {certa}                      # escrita certa, ela chega ao modelo como a pessoa a escreveu
+        nomes.append({juiz.chave_da_relacao(j, "Cateter") for j in _jeitos(certa)})
+    assert [len(n) for n in nomes] == [1, 1] and nomes[0] != nomes[1]                     # e a resposta guardada de uma não serve à outra
+
+
+def test_o_pedido_so_ganha_acento_na_palavra_escrita_sem_nenhum():
+    arquivo = json.loads(ACENTOS.read_text(encoding="utf-8"))
+    palavras = {sem: com for sem, com in arquivo.items() if sem.isalpha() and com.isalpha()}
+    assert all(para_o_modelo(com) == com for com in palavras.values())
+    assert all(para_o_modelo(sem) == (sem if sem in SEM_TROCA else CERTAS.get(sem, com)) for sem, com in palavras.items())
+    assert para_o_modelo("coleira para cao, cha mate e calca de cos alto") == "coleira para cão, chá mate e calça de cós alto"
+    assert para_o_modelo("Tubo de 1½ e PAPEL de 75 g/m², nº 2, e milho em CONSERVA") == "tubo de 1½ e papel de 75 g/m², nº 2, e milho em conserva"
+    assert para_o_modelo("\ufb01ta cirúrgica") == "fita cirúrgica"                         # o "fi" que o PDF desenha como uma letra só
+
+
+def test_quem_refaz_o_arquivo_de_acentos_le_as_palavras_novas():
+    """O arquivo foi lido inteiro em 27/12/2026, atrás de palavra que, sem acento, já é o nome de outra coisa (SEM_TROCA). O número muda junto com a leitura das novas."""
+    arquivo = json.loads(ACENTOS.read_text(encoding="utf-8"))
+    assert len(arquivo) == 5147 and SEM_TROCA <= set(arquivo) and set(CERTAS) <= set(arquivo) and SEM_TROCA.isdisjoint(CERTAS)
+
+
 def test_o_acento_que_volta_e_o_mais_comum_da_base():
     textos = ["Oxigênio e oxigênio, OXIGENIO OXIGENIO OXIGENIO"] * 3 + ["secretaria " * 9 + "secretária"] + ["único"] * 4
     assert acentos(textos) == {"oxigenio": "oxigênio"}      # a palavra toda em maiúscula não conta, "secretária" é a menos comum, e "único" apareceu pouco
+    assert acentos(["conservá-lo, informá -los e acompanhá-\nla"] * 9 + ["guaraná"] * 5) == {"guarana": "guaraná"}      # o verbo partido pelo pronome não é a palavra "conserva"
 
 
 def test_os_modelos_recebem_o_mesmo_texto_e_o_objeto_da_compra_vai_como_esta():
@@ -76,7 +112,7 @@ def _banco(con, listas):
         if op == "compras_para_escolher.cartoes":
             return {"candidatas": argumentos["candidatas"]}
         lista = [{"chave_compra": c, "objeto": c, "objeto_para_o_juiz": c, "linhas_da_mesma_compra": [c], "mesma_secretaria": False} for c in listas[0]]
-        chave = chave_da_resposta("escolha", argumentos["pergunta"], mesmas_palavras(argumentos["objeto"]), listas[0])
+        chave = chave_da_resposta("escolha", argumentos["pergunta"], para_o_modelo(argumentos["objeto"]), listas[0])
         return {"candidatas": lista, "chave_da_resposta": chave, "resposta_guardada": respostas_guardadas.ler(con, [chave]).get(chave)}
     return chamar
 
@@ -109,6 +145,7 @@ def test_o_banco_da_a_mesma_chave_as_mesmas_palavras_e_outra_a_outra_pergunta(co
     monkeypatch.setattr(escolher, "_quem_pede", lambda *_: Quem)
     chave = lambda objeto, pergunta="a" * 64: escolher.candidatas(con, 1, tipo="edital", objeto=objeto, com_o_cartao=False, pergunta=pergunta)["chave_da_resposta"]  # noqa: E731
     assert len({chave(f) for f in FORMAS}) == 1 and chave("oxigênio medicinal", "b" * 64) != chave("oxigênio medicinal") != chave("oxigênio")
+    assert chave("macas hospitalares") == chave("MACAS  Hospitalares") != chave("maçãs hospitalares")     # a Saúde e a Educação não recebem a resposta uma da outra
     with pytest.raises(escolher.EntradaInvalida):
         chave("oxigênio", "curta")
     assert "chave_da_resposta" not in escolher.candidatas(con, 1, tipo="edital", objeto="oxigênio", com_o_cartao=False)
@@ -156,3 +193,7 @@ def test_as_compras_de_outros_orgaos_sao_as_mesmas_para_as_mesmas_palavras(monke
     for _ in range(2):
         pede(objeto="papel")
     assert len(buscas) == 7                                                               # a falha não fica guardada
+    situacao[0] = "encontradas"
+    for objeto in ("macas", "MACAS", "maçãs"):
+        pede(objeto=objeto)
+    assert buscas[7:] == ["macas", "maçãs"]                                               # quem pede maçã não recebe a busca de quem pediu maca

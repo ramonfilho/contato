@@ -41,7 +41,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from contato.mesmas_palavras import ACENTOS, chave_da_resposta, mesmas_palavras, para_o_modelo
+from contato.mesmas_palavras import ACENTOS, chave_da_resposta, para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf, para_o_log, texto_sem_cpf
 
 
@@ -402,7 +402,7 @@ RESPOSTAS_DA_RELACAO, TENTATIVAS_DA_RELACAO = 2, 3
 
 def chave_da_relacao(objeto: str, da_compra: str) -> str:
     """O nome da resposta guardada desta relação: as palavras do pedido e o texto da compra que o modelo lê."""
-    return chave_da_resposta("relacao", RESUMO_DA_PERGUNTA, corta_sem_cpf(mesmas_palavras(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO))
+    return chave_da_resposta("relacao", RESUMO_DA_PERGUNTA, corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), corta_sem_cpf(da_compra, LETRAS_DA_COMPRA_NA_RELACAO))
 
 
 def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Callable[[str, dict], dict] | None, ate: float) -> tuple[str | None, float]:
@@ -415,7 +415,7 @@ def _relacao_de_uma(objeto: str, compra: dict[str, Any], chave: str, chamada: Ca
         if PARECIDA in ditas or len(ditas) == RESPOSTAS_DA_RELACAO or time.perf_counter() > ate:
             break
         try:
-            r = julgar(corta_sem_cpf(mesmas_palavras(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
+            r = julgar(corta_sem_cpf(para_o_modelo(objeto), LETRAS_DO_PEDIDO_NA_RELACAO), candidata, chave, chamada, com_parecida=True)
         except ErroDoJuiz:
             continue
         ditas.append(r["veredito"])

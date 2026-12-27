@@ -81,7 +81,7 @@ from pathlib import Path
 from typing import Any
 
 from contato import deposito_de_um_dia, nuvem
-from contato.mesmas_palavras import chave_da_resposta, mesmas_palavras
+from contato.mesmas_palavras import chave_da_resposta, para_o_modelo
 from contato.porta_do_cpf import corta_sem_cpf
 from contato import juiz_da_base_de_leitura as juiz
 from contato import qualidade_do_texto as qualidade
@@ -728,7 +728,7 @@ def sugerir_ou_repetir(evento: dict[str, Any], documento: Any, deposito: Any) ->
     if deposito is not None and isinstance(objeto, str) and evento.get("prova", False) is False:
         try:
             indice = _indice_do_arquivo().pasta if PROCURA_PADRAO is procura_no_arquivo else time.strftime("%Y-%m-%d")
-            nome = chave_da_resposta(_codigo_no_ar(), indice, mesmas_palavras(objeto), documento, evento.get("forma"))
+            nome = chave_da_resposta(_codigo_no_ar(), indice, para_o_modelo(objeto), documento, evento.get("forma"))
         except Exception as erro:  # noqa: BLE001 - sem o índice, a busca de verdade diz o motivo
             print(para_o_log(f"[edital-de-fora] resposta guardada: {type(erro).__name__}"), file=sys.stderr, flush=True)
     guardada = deposito.resposta(nome) if nome else None
