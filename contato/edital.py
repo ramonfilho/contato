@@ -66,8 +66,9 @@ NAO_FAZ = {          # o que este sistema ainda não escreve: a frase que a pess
     "contrato_de_obra": ("O sistema escreveu o edital da concorrência, e ainda não escreve o contrato de obra, que continua no modelo da Secretaria de Obras.", "o contrato da obra")}
 DA_MINUTA = {"dispensa": "o contrato da dispensa", "credenciamento": "o termo do credenciamento", "inexigibilidade": "o contrato da inexigibilidade", "obra": "o contrato da obra", "criterio": "o contrato"}
 FORA_DO_PREGAO = "fora_do_pregao"
-_FORMAS = (("credenciamento", r"\bcredenciar\b|(?:por meio d[eo]|mediante|por|modalidade(?: de)?|procedimento(?: auxiliar)?(?: d[eo])?|edital de|chamamento publico para(?: o)?) credenciamento|"
-                              r"credenciamento de (?:empresas?|pessoas?|prestador\w*|profissionais|clinicas|laboratorios|leiloeir\w+|interessad\w+)"),
+_CREDENCIA = (r"\bcredenciar\b|(?:por meio d[eo]|mediante|por|modalidade(?: de)?|procedimento(?: auxiliar)?(?: d[eo])?|edital de|chamamento publico para(?: o)?) credenciamento|"
+              r"credenciamento de (?:empresas?|pessoas?|prestador\w*|profissionais|clinicas|laboratorios|leiloeir\w+|interessad\w+)")
+_FORMAS = (("credenciamento", _CREDENCIA),
            ("dispensa", r"dispensa (?:de licitacao|eletronica|em razao do valor|por valor)|contratacao direta|aviso de dispensa"), ("inexigibilidade", r"inexigibilidade"))
 _NO_ALTO = (("credenciamento", r"credenciamento n|edital de credenciamento|chamamento publico"), ("dispensa", r"aviso de (?:contratacao direta|dispensa)|dispensa (?:eletronica|de licitacao|n)"),
             ("inexigibilidade", r"inexigibilidade"))
