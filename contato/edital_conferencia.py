@@ -1,8 +1,9 @@
-"""A conferência do edital e da minuta do contrato, toda por programa: a lei, o que veio de outra compra e o que os dois textos dizem de diferente.
+"""A conferência do edital e da minuta do contrato, toda por programa: a lei, a cláusula cortada, o que veio de outra compra e o que os dois textos dizem de diferente.
 
 Entrada: as partes escritas ({ordem, chave, titulo, texto, quadros}). A lei: contato/dados/exigencias_no_edital.json diz, para cada exigência, as palavras do texto padrão que respondem
 por ela. O programa procura essas palavras no texto como ele está agora, e diz o artigo, a parte e o parágrafo. Palavra que a pessoa apagou deixa a exigência sem lugar.
-Saída: as exigências cumpridas e as sem lugar, o que foi tirado, e a lista do que diverge entre o edital e a minuta. Como se prova: tests/test_edital_conferencia.py.
+Saída: as exigências cumpridas e as sem lugar, o que foi tirado, e a lista do que diverge entre o edital e a minuta. Como se prova: tests/test_edital.py
+e tests/test_quebras_do_texto.py.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from contato import exigencias_da_compra, texto_do_edital
+from contato import exigencias_da_compra, quebras_do_texto, texto_do_edital
 from contato import redator_conferencia as conferencia
 from contato.redator_conferencia import simples
 
@@ -71,6 +72,15 @@ def conferir_a_lei(tipo: str, familia: str, partes: Sequence[Any], fatos: Mappin
         else:
             faltam.append({**item, "falta": "nenhum parágrafo responde por ela"})
     return boas, faltam
+
+
+def quebras(partes: Sequence[Any]) -> list[dict[str, Any]]:
+    """A cláusula que começa por vírgula, o número solto, a frase cortada e a numeração que pula, com a parte e o parágrafo. Documento com alguma está reprovado."""
+    sai = []
+    for p in (p if isinstance(p, Mapping) else p.dados() | {"quadros": p.quadros} for p in partes):
+        textos = [t for t in (p.get("texto") or "").split("\n\n") if t.strip()]
+        sai += [{"ordem": p["ordem"], "titulo": p["titulo"], "paragrafo": n, "trecho": textos[n - 1][:300], "porque": porque} for n, porque in quebras_do_texto.achar(textos, com_quadro=bool(p.get("quadros")))]
+    return sai
 
 
 class Origem:

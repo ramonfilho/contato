@@ -142,7 +142,9 @@ def montar(nome: str, fatos: Mapping[str, bool], campos: Mapping[str, str], bloc
         return f"[FALTA: {faltas[m.group(1)]}]"
 
     def item(m: re.Match) -> str:
-        return numeros.get(m.group(1), "correspondente")
+        if m.group(1) not in numeros:
+            raise TextoInvalido(f"{nome}: o item {m.group(1)} é citado num edital que não o tem")
+        return numeros[m.group(1)]
 
     sai = []
     for (s, linhas), daqui in zip(escolhidas, marcas, strict=True):

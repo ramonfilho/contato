@@ -50,7 +50,7 @@ LICITACAO = {
                ("A", 95, 101, "credenciamento_na_plataforma", "Credenciamento na plataforma Licitar Digital", ""), ("R", 96, 139, "registro_de_precos", "Registro de preços", "rp"),
                ("A", 102, 106, "recursos_orcamentarios", "Recursos orçamentários e orçamento estimado", ""), ("A", 107, 155, "apresentacao_da_proposta", "Apresentação da proposta e dos documentos de habilitação", ""),
                ("A", 156, 209, "abertura_da_sessao_e_lances", "Abertura da sessão, classificação das propostas e lances", ""), ("A", 210, 241, "aceitabilidade_da_proposta_vencedora", "Aceitabilidade da proposta vencedora", ""),
-               ("A", 242, 320, "habilitacao", "Habilitação", ""), ("A", 321, 335, "recursos_e_contrarrazoes", "Recursos e contrarrazões", ""), ("A", 336, 341, "reabertura_da_sessao_publica", "Reabertura da sessão pública", ""),
+               ("A", 242, 320, "habilitacao", "Habilitação", ""), ("A", 321, 334, "recursos_e_contrarrazoes", "Recursos e contrarrazões", ""), ("A", 336, 341, "reabertura_da_sessao_publica", "Reabertura da sessão pública", ""),
                ("A", 342, 344, "adjudicacao_e_homologacao", "Adjudicação e homologação", ""), ("A", 345, 380, "responsabilidade_das_partes", "Responsabilidade das partes", ""),
                ("A", 380, 405, "medicao_e_pagamento", "Recebimento e pagamento", ""), ("A", 405, 446, "execucao", "Fornecimento ou execução, local, prazo e garantia do objeto", ""),
                ("A", 447, 535, "sancoes", "Sanções administrativas", ""), ("R", 595, 596, "ata_de_registro_de_precos", "Ata de registro de preços", "rp"), ("A", 536, 565, "termo_de_contrato", "Termo de contrato ou instrumento equivalente", ""),
@@ -166,8 +166,17 @@ MINUTA["acrescimos"] = {"medicao_e_pagamento": [RECEBIMENTO]}
 LICITACAO["acrescimos"] = {"recursos_orcamentarios": ["1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento."],
                            "medicao_e_pagamento": [RECEBIMENTO], "habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "registro_de_precos": DO_REGISTRO}
 SAUDE["acrescimos"] = {"habilitacao": [SEM_INDICES, ESTRANGEIRA, COOPERATIVA], "ata_de_registro_de_precos": [*DO_REGISTRO, *DO_REGISTRO_NA_SAUDE], "abertura_da_sessao_e_lances": [INTERVALO]}
-LICITACAO["consertos"] = [(r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
-                          (r"Constituição Federal de 1998", "Constituição Federal de 1988"), (r"devassálo", "devassá-lo")]
+LICITACAO["antes"] = {"reabertura_da_sessao_publica": ["1|A sessão pública poderá ser reaberta:"]}      # no PDF, esta linha sai acima do título da seção
+LICITACAO["consertos"] = [(r"sem prejuízo são demais sanções", "sem prejuízo das demais sanções"), (r"A contratação será atendida pela seguinte Natureza da Despesa:.*", "A dotação orçamentária é indicada antes de cada contratação."), (r"qual seja, \d\d/\d\d/\d{4}", "que é {data_base}"),
+                          (r"Constituição Federal de 1998", "Constituição Federal de 1988"), (r"devassálo", "devassá-lo"), (r"(?:deste )?Decreto do Decreto Municipal", "Decreto Municipal"),
+                          (r"do disposto no art\. 35 Decreto", "do disposto no art. 35 do Decreto"), (r" do Título 8,", ",")]
+SAUDE["consertos"] = [(r"do disposto no item 1$", "do disposto no item 15.3."), (r"encontram-se no item 1 do termo de referência, anexo a este Edital", "encontram-se no Termo de Referência, Anexo I deste Edital"),
+                      (r"^os documentos comprobatórios da regularidade fiscal, será assegurado", "Havendo restrição nos documentos comprobatórios da regularidade fiscal, será assegurado"), (r"\s+\)", ")")]
+OBRAS["consertos"] = [(r"assumidos\., nos termos do § 3º, art\. 90 da Lei Federal 14\.133/2021$", "assumidos, nos termos do art. 90, § 3º, da Lei Federal nº 14.133/2021."),
+                      (r"^ILC = _Ativo Circulante_ Passivo Circulante$", "ILC = Ativo Circulante / Passivo Circulante."),
+                      (r"^IE = Passivo Circulante \+ Passivo NÃO Circulante Ativo Total Observações:$", "IE = (Passivo Circulante + Passivo Não Circulante) / Ativo Total. Observações:"),
+                      (r"referentes ao subitem 6\.6\.4\.1 e 6\.6\.4\.3 deverão", "referentes ao subitem 6.6.4.1 deverão"), (r"(item [\d.]*\d)\.,", r"\1,"), (r"\(\s+", "("), (r"\s+\)", ")")]
+MINUTA["consertos"] = [(r"DOC\., por extrato", "DOC, por extrato")]
 ATA = {
     "fonte": "Texto padrão da minuta da ata de registro de preços dos pregões de Contagem.\nÂncora: Anexo V do pregão eletrônico 018/2026 da Secretaria de Licitação e Contratos, publicado em 16/12/2026.",
     "docs": {"A": (PREFEITURA + "000208/2026", 1, 7)},
@@ -180,5 +189,5 @@ ATA = {
                ("A", 9): "1|A listagem do cadastro de reserva referente ao presente registro de preços consta como anexo desta ata.", ("A", 10): None,
                ("A", 11): "1|O órgão gerenciador é a {quem_licita}, e o órgão participante é a {secretaria}."},
 }
-ATA["consertos"] = [(r"\s*Para firmeza e validade do pactuado.*", ""), (r"^GRIJALVA .*", "")]
+ATA["consertos"] = [(r"\s*Para firmeza e validade do pactuado.*", ""), (r"^GRIJALVA .*", ""), (r"\s+(?:Dos limites para as adesões|4 Vedação a acréscimo de quantitativos)$", "")]      # os dois são títulos
 FAMILIAS = {"ata_pregao": ATA, "pregao_licitacao": LICITACAO, "pregao_saude": SAUDE, "concorrencia_obras": OBRAS, "minuta_pregao": MINUTA}

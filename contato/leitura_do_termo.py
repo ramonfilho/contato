@@ -3,7 +3,7 @@
 Para que serve: os dois textos saem do mesmo termo, palavra por palavra. Entrada: as partes do termo ({chave, titulo, texto, quadros}) e a compra.
 O que acontece: 1- o termo vira uma lista de parágrafos numerados; 2- o programa acha cada bloco pela seção e pelas palavras, e cada valor por um padrão estrito; 3- só o que o
 programa não achou vai ao modelo, que responde com o número do parágrafo e o trecho literal, e nunca com texto dele. O trecho que não está no parágrafo não vale.
-Saída: Leitura, com os blocos, os valores e os fatos, cada um com o parágrafo de onde saiu. Como se prova: tests/test_leitura_do_termo.py.
+Saída: Leitura, com os blocos, os valores e os fatos, cada um com o parágrafo de onde saiu. Como se prova: tests/test_edital.py.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from contato import quebras_do_texto as quebras
 from contato.redator_conferencia import simples
 
 BLOCOS = {"execucao": "como, onde e em que prazo o objeto é entregue ou executado", "pagamento": "recebimento, medição, liquidação e pagamento",
@@ -61,11 +62,17 @@ class Leitura:
 def paragrafos(partes: Sequence[Mapping[str, Any]]) -> list[Paragrafo]:
     sai: list[Paragrafo] = []
     for p in partes:
+        antes = ""
         for bruto in re.split(r"\n\s*\n|\n(?=\s*[-•]\s)", p.get("texto") or ""):
             t = re.sub(r"\s+", " ", bruto).strip()
             if not t:
                 continue
-            m = _MARCA.match(t)
+            if antes and quebras.continua(antes, t):          # o termo lido de PDF também corta em "da Lei nº" e "14.133, de 2021"
+                antes, sai[-1].texto = antes + " " + t, sai[-1].texto + " " + t
+                continue
+            antes, m = t, _MARCA.match(t)
+            if m and m.group(1) and quebras.marca(t)[0] is None:
+                m = None                                      # "10 (dez) dias" e "14.133/2021" abrem a frase, e não numeram a cláusula
             nivel, numero = 1, False
             if m:
                 nivel, numero = (max(1, m.group(1).count(".")), True) if m.group(1) else (9, False)
@@ -209,8 +216,10 @@ def linhas_do_bloco(l: Leitura, bloco: str, base: int) -> list[tuple[str, str]]:
             t = _REF.sub(r"\1 do Termo de Referência", t)
         if p.nivel == 9:
             sai.append(("a", t))
-        elif _TITULO.match(t) and not t.endswith("."):
+        elif _TITULO.match(t) and not t.endswith(".") and not quebras.corta(t.rstrip(": ")):       # "A contratada se obriga a:" abre a lista, e não é título
             sai.append((".", t.rstrip(":")))
         else:
-            sai.append((str(min(4, base + p.nivel - menor)), t))
+            sai.append((str(min(4, base + p.nivel - menor)), t[:1].upper() + t[1:]))
+    if sai and (m := re.search(r"\s*[;,](?:\s*(?:e|ou),?)?$", sai[-1][1])):       # o último item da lista fecha com ponto, porque o que vem depois dele é outra cláusula
+        sai[-1] = (sai[-1][0], sai[-1][1][:m.start()] + ".")
     return sai

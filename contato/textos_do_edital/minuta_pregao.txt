@@ -126,7 +126,7 @@ a|poderá a Administração optar pela extinção do contrato e, nesse caso, ado
 1|A assinatura deste termo pelo representante oficial da CONTRATADA, pressupõem declarada, de forma inequívoca, a sua concordância, bem como o reconhecimento de validade e aceite do presente documento.
 
 == publicidade | Publicidade
-1|Incumbirá à CONTRATANTE a publicação deste Contrato, e no Portal Nacional de Contratações Públicas (PNCP), na forma prevista no art. 94 da Lei 14.133, de 2021, bem como no Diário Oficial de Contagem - DOC., por extrato, em atenção ao art. 8º, §2º, da Lei n. 12.527, de 2011.
+1|Incumbirá à CONTRATANTE a publicação deste Contrato, e no Portal Nacional de Contratações Públicas (PNCP), na forma prevista no art. 94 da Lei 14.133, de 2021, bem como no Diário Oficial de Contagem - DOC, por extrato, em atenção ao art. 8º, §2º, da Lei n. 12.527, de 2011.
 
 == foro | Foro
 1|Fica eleito o foro da Comarca de Contagem para dirimir as dúvidas oriundas deste Contrato, com expressa renúncia a qualquer outro, por mais privilegiado que seja.

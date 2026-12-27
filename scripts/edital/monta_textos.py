@@ -14,7 +14,7 @@ import psycopg
 
 from contato import texto_do_edital as te
 from scripts.edital import roteiros
-from scripts.edital.paragrafos import LETRA, MARCA, paragrafos
+from scripts.edital.paragrafos import LETRA, MARCA, junta, pedacos
 
 _REF = re.compile(r"(?i)\b(sub)?ite(ns|m)\s+((?:n[º°.]\s*)?[“\"]?\d{1,2}(?:\s*\.\s*\d{1,3})*[”\"]?(?:\s*(?:,|e|a|ou|ao)\s*[“\"]?\d{1,2}(?:\s*\.\s*\d{1,3})+[”\"]?)*)")
 _GLUE = re.compile(r"[;,]\s+(?:e\s+)?(?=[a-l]\.\s+[A-Za-zÀ-ÿ])")
@@ -25,7 +25,7 @@ def do_banco(con: psycopg.Connection, chave: str, sequencial: int, ordem: int) -
                         (chave, sequencial, ordem)).fetchone()
     if linha is None:
         raise SystemExit(f"não achei a parte {chave} {sequencial} {ordem}")
-    return paragrafos(linha[0])
+    return junta(pedacos(linha[0]))              # o pedaço que voltou para o parágrafo de cima fica vazio, e o endereço dos outros não anda
 
 
 def _nivel(p: str) -> tuple[str, str | None, str]:
@@ -45,11 +45,7 @@ def _nivel(p: str) -> tuple[str, str | None, str]:
     return "a", None, resto
 
 
-_CARIMBO = re.compile(r"(?i)assinado (?:digitalmente )?por \d+ pessoas?:.*?(?:informe o c[oó]digo\s+[0-9A-F-]{8,}|$)|para verificar a validade das assinaturas,? acesse\s+\S+(?:\s+e informe o c[oó]digo\s+[0-9A-F-]{8,})?")
-
-
 def _limpo(t: str) -> str:
-    t = _CARIMBO.sub(" ", t)
     t = re.sub(r"\b([Nn])este\s+((?i:termo de refer[eê]ncia))", r"\1o \2", t)
     t = re.sub(r"\b([Dd])este\s+((?i:termo de refer[eê]ncia))", r"\1o \2", t)
     t = re.sub(r"(\w)- (\w)", r"\1\2" if re.search(r"[a-zà-ÿ]- [a-zà-ÿ]", t) else r"\1- \2", t)
@@ -63,7 +59,7 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
                   and docs[doc][i][:25].upper() == docs[doc][i][:25]}
     secoes: list[te.Secao] = []
     for doc, ini, fim, chave, titulo, cond in r["secoes"]:
-        s = te.Secao(chave, titulo, cond, [])
+        s = te.Secao(chave, titulo, cond, [te.ler_linha(x) for x in r.get("antes", {}).get(chave, ())])
         for i in range(ini, fim):
             if (doc, i) in r["trocas"]:
                 novo = r["trocas"][doc, i]
@@ -72,7 +68,7 @@ def familia(con: psycopg.Connection, nome: str, r: dict) -> list[te.Secao]:
                 if numero and s.linhas:
                     antigos.setdefault((doc, numero), s.linhas[-1])
                 continue
-            for pedaco in _GLUE.split(docs[doc][i]) if LETRA.match(docs[doc][i]) else [docs[doc][i]]:
+            for pedaco in _GLUE.split(docs[doc][i]) if LETRA.match(docs[doc][i]) else [docs[doc][i]] if docs[doc][i] else []:
                 nivel, numero, texto = _nivel(pedaco)
                 if nivel == "." and s.linhas and s.linhas[-1].nivel != ">" and not re.search(r"[.;:!?]$", s.linhas[-1].texto):
                     s.linhas[-1].texto = _limpo(s.linhas[-1].texto + " " + texto)

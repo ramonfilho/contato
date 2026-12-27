@@ -17,7 +17,7 @@ from datetime import date
 from typing import Any
 
 from contato import edital_conferencia as confere
-from contato import leitura_do_termo, modelo, redator
+from contato import leitura_do_termo, modelo, quebras_do_texto, redator
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
 from contato.redator_conferencia import FALTA, simples
@@ -63,6 +63,12 @@ def itens_com_valor(compra: Mapping[str, Any]) -> list[dict[str, Any]]:
         sai.append({"numero": str(n), "texto": i.get("texto") or i.get("descricao") or "", "quantidade": i.get("quantidade"), "unidade": i.get("unidade") or "unidade", "codigo": i.get("codigo"),
                     "unitario": p.get("unitario"), "total": p.get("total")})
     return sai
+
+
+def _sem_pedaco(linhas: Sequence[tuple[str, str]], no_lugar: str) -> list[tuple[str, str]]:
+    """As linhas que vieram do termo, com os restos de tabela trocados por uma linha só, que diz onde o quadro está inteiro."""
+    ruins = {n for n, _ in quebras_do_texto.achar([t for _, t in linhas], com_quadro=True)}
+    return [(nivel, no_lugar if n in ruins else t) for n, (nivel, t) in enumerate(linhas, 1) if n not in ruins or n - 1 not in ruins]
 
 
 @dataclass
@@ -134,9 +140,10 @@ class RedacaoDoEdital:
         for b in leitura_do_termo.BLOCOS:
             base = NIVEL_DO_BLOCO[self.tipo].get(b, 2 if self.tipo == EDITAL else 1)
             linhas = leitura_do_termo.linhas_do_bloco(self.leitura, b, base)
+            onde = f"a seção “{titulos.get(b, '')}” do Termo de Referência" + (", Anexo I deste Edital" if self.tipo == EDITAL else "")
             if linhas and self.tipo == EDITAL and b in REMETE_AO_TERMO.get(self.familia, ()):
-                linhas = [(str(base), f"Conforme a seção “{titulos[b]}” do Termo de Referência, Anexo I deste Edital.")]
-            sai[b] = linhas
+                linhas = [(str(base), f"Conforme {onde}.")]
+            sai[b] = _sem_pedaco(linhas, f"Aqui vale o quadro que está n{onde}.")
         if self.tipo == MINUTA and self.familia in COM_MULTA_PROPRIA:        # a minuta repete as multas que o texto padrão da secretaria fixa no edital
             sai["multas"] = [("2", x.texto) for s in te.familia(self.familia) if s.chave == "sancoes" for x in s.linhas if confere.fixa_multa(x.texto)]
         sai["participacao"] = regras.linhas_da_participacao(regras.participacao(self.itens, self.natureza, self.calendario.publicacao), self.calendario.publicacao)
@@ -256,7 +263,7 @@ class RedacaoDoEdital:
             self.gravar(p, p.exigencias)
         divergem = confere.comparar({self.tipo: [p.dados() | {"quadros": p.quadros} for p in self.partes], "outro": list(self.outro)}) if self.outro else []
         campos = [c for p in self.partes for c in FALTA.findall(p.texto + " ".join(str(c) for q in p.quadros for l in q["linhas"] for c in l))]
-        return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": lei, "sem_lugar": sem_lugar, "divergem": divergem,
+        return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": lei, "sem_lugar": sem_lugar, "divergem": divergem, "quebras": confere.quebras(self.partes),
                 "corrigidos": sum(len(p.avisos) for p in self.partes), "faltas": len(campos), "campos": campos, "padrao": self.quanto_e_padrao()}
 
     def quanto_e_padrao(self) -> float:
