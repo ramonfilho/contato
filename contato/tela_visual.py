@@ -315,11 +315,12 @@ COMO_PROCURAR = "Escreva outro nome para procurar na lista oficial do governo. O
 ITEM_TROCADO = "Item trocado. O texto do seu pedido não mudou."
 MESMO_ITEM = "A procura trouxe este mesmo item. Veja os outros na lista."
 TROCA_SEM_ITEM = "Não achamos “{}” na lista oficial do governo. O item de antes continua."
-TROCA_SEM_RESPOSTA = "A troca aparece quando você clicar em Abrir pedido."
+# depois de três tentativas sozinho, o sistema diz ali mesmo o que houve e o que ficou guardado, sem pedir nada à pessoa (27/12/2026)
+TROCA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. A troca segue junto com o pedido, e aparece quando você clicar em Abrir pedido."
 PEDIDO_COM_CPF = ("Este pedido tem um CPF. Tire o número antes de continuar.", "Você pode seguir mesmo assim.")      # Decisão 264
 LINHA_COM_CPF = "Esta linha tem um CPF."
 ESPERA_DA_LINHA = "Procurando o item no catálogo."
-LINHA_SEM_RESPOSTA = "O item desta linha aparece quando você clicar em Abrir pedido."
+LINHA_SEM_RESPOSTA = "O catálogo não respondeu em 3 tentativas. O seu texto está guardado, e o item aparece quando você clicar em Abrir pedido."
 ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda."
 PROCURANDO_O_ITEM = "Procurando o item"      # no botão Abrir pedido, enquanto uma linha espera o item
 CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."

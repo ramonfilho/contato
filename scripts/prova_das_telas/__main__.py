@@ -57,10 +57,14 @@ OLHA = r"""(raiz) => {
     if (e.matches('button, .br-button, .br-tag') && e.scrollHeight > e.clientHeight + 3) ruim.push('texto passa da altura: ' + nome(e)); });
   const folhas = els.filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || e.matches('input, select, textarea'));
   folhas.filter(e => !/^(radio|checkbox)$/.test(e.type)).forEach(e => { if (parseFloat(getComputedStyle(e).fontSize) < 13.99) ruim.push('letra de ' + getComputedStyle(e).fontSize + ': ' + nome(e)); });
+  // a faixa e a barra que ficam presas na janela são medidas no lugar delas na página: o que passa por baixo a pessoa rola, e o clique confere (PONTO)
+  const presas = els.filter(e => getComputedStyle(e).position === 'sticky' && !e.closest('table')).map(e => [e, e.style.cssText]);
+  presas.forEach(([e]) => { e.style.setProperty('position', 'relative', 'important'); e.style.setProperty('inset', 'auto', 'important'); });
   const porCima = '.topo, thead, .ui-avisos, .ui-senha-botao, .ui-escolha-seta', caixas = folhas.filter(e => !e.closest(porCima)).map(e => { const a = document.createRange(); a.selectNodeContents(e);
     return [e, corta(e, e.matches('input, select, textarea') ? e.getBoundingClientRect() : a.getBoundingClientRect())]; });
   caixas.forEach(([a, r], i) => caixas.slice(i + 1).forEach(([b, s]) => { if (a.contains(b) || b.contains(a)) return;
     if (Math.min(r.right, s.right) - Math.max(r.left, s.left) > 3 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 3) ruim.push('um por cima do outro: ' + nome(a) + ' e ' + nome(b)); }));
+  presas.forEach(([e, antes]) => { e.style.cssText = antes; });
   return [...new Set(ruim)]; }"""
 # cada clique acontece numa aba nova: nada do clique anterior sobra nela, nem rascunho nem troca de página pela metade
 LIMPA = "try { if (!sessionStorage.getItem('prova')) { localStorage.clear(); sessionStorage.setItem('prova', '1'); } } catch (e) { /* o navegador não guarda nada */ }"
@@ -215,7 +219,8 @@ class Prova:
                 if suja:
                     pg = self.abre(tela)
                     pg.evaluate(MARCA, tela["onde"])
-                suja = not rotulo.startswith(("input", "textarea", "select", "label"))      # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo
+                # quem só recebe o cursor não muda a tela, e ela não precisa abrir de novo. A busca é exceção: o Esc daqui de baixo apaga o que está escrito nela
+                suja = not rotulo.startswith(("input", "textarea", "select", "label")) or pg.locator(f"[data-prova='{n}'][type=search]").count() > 0
                 try:
                     achado = self.clica(pg, n, rotulo)
                     if achado.startswith("não responde"):      # só entra na lista o que falha de novo, com a tela recém-aberta

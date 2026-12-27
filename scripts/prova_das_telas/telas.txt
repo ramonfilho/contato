@@ -24,8 +24,8 @@ central | compras parecidas | /compras-parecidas?processo={processo} | espera #l
 central | compras parecidas com uma aberta | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .compra summary > pausa 200
 central | compras parecidas de outros órgãos | /compras-parecidas?processo={outro_processo} | espera #lista li.compra > clica #de-fora button[type=submit] > espera #de-fora li.compra > pausa 2500
 central | compras parecidas com o texto mudado | /compras-parecidas?processo={processo} | espera #lista li.compra > escreve form.procurar textarea = papel branco | form.procurar
-central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo
-central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
+central | compra já escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera h1:has-text('Pedido de') > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo
+central | trocar a compra escolhida | /compras-parecidas?processo={processo} | espera #lista li.compra > clica #lista .do-cartao button > espera h1:has-text('Pedido de') > clica .etapas a[href*=compras-parecidas] > espera text=Compra escolhida como modelo > clica text=Trocar > espera #lista li.compra
 central | usuários | /usuarios
 central | usuários com filtro e ordem | /usuarios?usuarios-busca=servidor&usuarios-ordem=0&usuarios-dir=desc&usuarios-pagina=2 | | main section:last-of-type
 central | usuários sem resultado | /usuarios?usuarios-busca=zzzqqq | | main section:last-of-type
@@ -33,7 +33,7 @@ central | usuários com erros | /usuarios | clica form[aria-label='Novo usuário
 central | mudar um usuário | /usuarios | clica details.muda-usuario summary > pausa 100 | details[open]
 saude | usuários de quem cria na secretaria | /usuarios
 central | aviso com o desfazer | /usuarios?feito=bloquear&quem={da_saude} | espera .ui-aviso | .ui-avisos
-central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/processos'] > espera dialog[open] > pausa 700 | dialog[open]
+central | sair sem salvar | /usuarios | escreve #u-nome = Ana > no celular clica .menu-botao > no celular pausa 400 > clica nav.lateral a[href$='/compras'] > espera dialog[open] > pausa 700 | dialog[open]
 central | custo de IA | /custo-ia
 central | custo de IA sem resultado | /custo-ia?de=01/01/2020&ate=02/01/2020
 central | fornecedores | /fornecedores

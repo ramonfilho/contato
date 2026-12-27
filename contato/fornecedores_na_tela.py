@@ -120,9 +120,12 @@ def outros_orgaos(emp: dict, dados: dict) -> str:
     return f'<div class="outros-orgaos"><h3 class="h-mini">Em outros órgãos</h3>{visual.com_rotulos(corpo)}{_guardados(dados["guardados"])}</div>'
 
 
+OUTROS_SEM_RESPOSTA = "O sistema pediu os contratos de outros órgãos mais de uma vez, e eles não chegaram. Os da prefeitura continuam aqui em cima."
+
+
 def _lugar_dos_outros(emp: dict, base: str) -> str:
     alvo = visual._e(f'{base}/{ROTA}?empresa={emp["cnpj"]}')
-    return (f'<div class="outros-orgaos" data-outros="{alvo}"><p class="espera" role="status" hidden>{visual.icone("refresh")}'
+    return (f'<div class="outros-orgaos" data-outros="{alvo}" data-falhou="{visual._e(OUTROS_SEM_RESPOSTA)}"><p class="espera" role="status" hidden>{visual.icone("refresh")}'
             '<span>Buscando os contratos em outros órgãos.</span></p>'
             f'<a class="br-button secondary" href="{alvo}">Ver os contratos em outros órgãos</a></div>')
 
