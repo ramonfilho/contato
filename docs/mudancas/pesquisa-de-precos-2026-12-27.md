@@ -9,3 +9,6 @@
 - A justificativa do serviço feito para um contrato só diz por que não há preço comparável, e nada mais. "Peça o preço a pelo menos três empresas" virou o campo `o_que_fazer` do
   item, que só a página mostra e que nunca entra no processo. O art. 5º, IV, só aparece na justificativa depois que uma empresa respondeu.
 - O item com uma palavra que nenhuma compra tem ("kit vegano", ou um erro de digitação) deixou de voltar sem nenhum achado.
+- A chegada diária dos preços novos (`contato/jobs/chegada_dos_precos.py`) roda às 21:00 no contêiner das fontes fechadas, depois da carga que já existia, e está no Terraform
+  (`carga_mapa/fluxos/carga_tce_mg.yaml.tftpl` e `carga_mapa/terraform/fontes.tf`). Ela lê o pacote do Tribunal que já está no S3 e os três últimos meses do Portal, só quando mudaram, e a
+  falha manda o mesmo e-mail das outras cargas. A rodada que não aconteceu sai na conferência diária dos programas agendados.

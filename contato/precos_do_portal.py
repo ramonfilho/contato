@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from contato.precos_do_tribunal import _CNPJ, Preco, _limpo, _numero
@@ -53,26 +53,39 @@ def _abrir(url: str, so_cabecalho: bool = False):
         raise ArquivoIndisponivel(f"{url.rsplit('/', 1)[-1]}: {erro}") from erro
 
 
-def baixar(pasta: Path, de: str, ate: str, espera: Callable[[float], None] = time.sleep) -> list[str]:
-    """Traz os meses pedidos, um arquivo por vez. O que já está na pasta com o mesmo tamanho da origem não é baixado de novo. Devolve os meses que mudaram."""
+def baixar(pasta: Path, de: str, ate: str, espera: Callable[[float], None] = time.sleep, ja_lidos: Mapping[str, int] | None = None) -> list[str]:
+    """Traz os meses pedidos, um arquivo por vez. O que já está na pasta com o mesmo tamanho da origem não é baixado de novo. Devolve os meses que mudaram.
+    Na nuvem a pasta nasce vazia todo dia, e quem diz o que mudou é `ja_lidos`, o tamanho de cada arquivo que já entrou na base. O mês que o governo ainda não publicou fica para depois."""
     mudaram = []
     for m in meses(de, ate):
+        tamanhos: dict[str, int] = {}
         for tipo in ("compra", "compra_item"):
             nome = f"{tipo}_{m.replace('-', '_')}.csv.zip"
-            url, aqui = f"{REPOSITORIO}/{m[:4]}/{m[5:]}/{nome}", pasta / nome
-            with _abrir(url, so_cabecalho=True) as r:
-                tamanho = int(r.headers.get("Content-Length") or 0)
+            try:
+                with _abrir(_endereco(m, nome), so_cabecalho=True) as r:
+                    tamanhos[nome] = int(r.headers.get("Content-Length") or 0)
+            except ArquivoIndisponivel as erro:
+                if getattr(erro.__cause__, "code", None) != 404:
+                    raise
             espera(PAUSA_S)
+        if len(tamanhos) < 2 or (ja_lidos is not None and all(ja_lidos.get(n) == t for n, t in tamanhos.items())):
+            continue
+        for nome, tamanho in tamanhos.items():
+            aqui = pasta / nome
             if aqui.exists() and aqui.stat().st_size == tamanho:
                 continue
             parte = aqui.with_suffix(".parte")
-            with _abrir(url) as r, parte.open("wb") as f:
+            with _abrir(_endereco(m, nome)) as r, parte.open("wb") as f:
                 while pedaco := r.read(1 << 20):
                     f.write(pedaco)
             parte.replace(aqui)
             mudaram.append(m)
             espera(PAUSA_S)
     return sorted(set(mudaram))
+
+
+def _endereco(mes: str, nome: str) -> str:
+    return f"{REPOSITORIO}/{mes[:4]}/{mes[5:]}/{nome}"
 
 
 def _linhas(arquivo: Path) -> Iterator[dict[str, str]]:
