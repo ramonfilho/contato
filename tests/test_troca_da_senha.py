@@ -210,3 +210,15 @@ def test_a_pagina_que_saiu_da_copia_guardada_pergunta_uma_vez_so_ao_banco(equipe
     _pede_de(equipe, outro, sessao, "/minha-senha")
     _pede_de(equipe, outro, sessao, "/usuarios")
     assert pedidos == ["acesso.cascata", "acesso.sessao", "acesso.usuarios"]
+
+
+def test_a_funcao_do_banco_de_antes_recusa_o_campo_novo_e_a_pagina_abre_assim_mesmo(equipe):
+    """Os 11 segundos da publicação: a tela nova já manda a sessão, e a função de antes não a conhece, nem a operação acesso.sessao."""
+    direta = tela.fonte_direta(equipe)
+
+    def de_antes(op, a, **mais):
+        if "sessao" in a or op == "acesso.sessao":
+            raise tela.FonteIndisponivel(f"{op} recusado: EventoInvalido: {op} recebe so usuario_id")
+        return direta._chamar(op, a, **mais)
+    outro, sessao = tela.Fonte(de_antes, 60, disparar=lambda op, a: None), _envelhece(equipe, "colega.central")
+    assert [_pede_de(equipe, outro, sessao, r)["statusCode"] for r in ("/usuarios", "/minha-senha", "/minha-senha")] == [200, 200, 200]

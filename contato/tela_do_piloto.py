@@ -133,6 +133,7 @@ class SemAcesso(FonteIndisponivel):
     """Quem pede não pode mais usar o sistema: o acesso foi bloqueado, ou a senha foi trocada depois de esta sessão abrir. A tela fecha a sessão e leva à entrada."""
 
 
+FORMATO_RECUSADO = "EventoInvalido"      # a função do banco recusou os campos do pedido antes de rodar
 FORA_DO_CADASTRO = "usuario fora do cadastro"      # o que a função do banco responde por quem não existe ou está bloqueado (acesso_do_piloto.usuario_por_id)
 
 
@@ -162,7 +163,13 @@ class Fonte:
             if op in ("acesso.entrar", "ping"):
                 return self._chamar(op, argumentos, **mais)
             outra._pediu = True
-            return self._chamar(op, {**argumentos, "sessao": {"usuario_id": usuario_id, "aberta_em": aberta_em}}, **mais)
+            try:
+                return self._chamar(op, {**argumentos, "sessao": {"usuario_id": usuario_id, "aberta_em": aberta_em}}, **mais)
+            except Exception as erro:  # noqa: BLE001 - sobe logo abaixo
+                # na publicação a tela troca uns 11 segundos antes da função do banco, e a de antes recusa o campo que não conhece, sem rodar nada
+                if FORMATO_RECUSADO not in f"{type(erro).__name__}: {erro}":
+                    raise
+            return {"vale": None} if op == "acesso.sessao" else self._chamar(op, argumentos, **mais)
         outra._chamar = chamar
         return outra
 
