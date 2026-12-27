@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -107,6 +107,7 @@ class RedacaoDoEdital:
         f["por_lote"] = not f["global"] and "lote" in criterio
         f["por_item"] = not f["global"] and not f["por_lote"]
         f[self.natureza] = True
+        f["multa_propria"] = self.familia in COM_MULTA_PROPRIA
         f["cota"] = any(p.regime == "cota" for p in regras.participacao(self.itens, self.natureza, self.calendario.publicacao))
         return f
 
@@ -156,7 +157,7 @@ class RedacaoDoEdital:
         resumo = [["Secretaria que pede", campos["secretaria"]], ["Critério de julgamento", campos["criterio"][:1].upper() + campos["criterio"][1:]], ["Modo de disputa", "Aberto"],
                   ["Tempo de disputa", "Dez minutos, com prorrogação automática quando houver lance nos últimos dois minutos"], ["Registro de preços", "Sim" if f["rp"] else "Não"],
                   ["Valor estimado", campos["valor_total"] or f"[FALTA: {FALTAS['valor_total']}]"], ["Intervalo mínimo entre os lances", campos["intervalo"] or f"[FALTA: {FALTAS['intervalo']}]"],
-                  ["Plataforma da disputa", f"{familia['plataforma']} ({familia['site']})"], *linhas_do_calendario(c)]
+                  ["Plataforma da disputa", f"{familia['plataforma']} ({familia['site']})"], *regras.linhas_do_calendario(c)]
         ps = regras.participacao(self.itens, self.natureza, c.publicacao)
         diz = {"exclusivo": "Só micro e pequena empresa", "cota": "Ampla, com cota de até 25% para micro e pequena empresa", "ampla": "Ampla", "sem_valor": "Depende do valor estimado"}
         itens = [[i["numero"], i["texto"], f"{redator._quantidade(i['quantidade'])} {i['unidade']}" if i["quantidade"] is not None else "", regras.reais(float(i["unitario"])) if i["unitario"] else "",
@@ -243,7 +244,7 @@ class RedacaoDoEdital:
         self.padrao = {k: [x for x in v[2]] for k, v in prontas.items()}
         for p in faltam:
             p.texto, p.quadros, _ = prontas[p.chave]
-        so_dela = confere.Origem(self.termo, self.compra, self.antigo)
+        so_dela = confere.Origem(self.termo, self.compra, self.antigo, self.familia, self.hoje.year)
         achados = {p.ordem: so_dela.limpar(p, {t for t, padrao in prontas[p.chave][2] if padrao}) for p in faltam}
         lei, sem_lugar = confere.conferir_a_lei(self.tipo, self.familia, self.partes, self._fatos(), self.natureza)
         por: dict[int, list[dict[str, Any]]] = {}
@@ -261,26 +262,3 @@ class RedacaoDoEdital:
         """A parte das letras que veio do texto padrão da prefeitura, sem os campos. O resto veio do termo, dos preços ou de uma regra."""
         linhas = [x for v in self.padrao.values() for x in v]
         return sum(len(t) for t, padrao in linhas if padrao) / max(1, sum(len(t) for t, _ in linhas))
-
-
-def linhas_do_calendario(c: regras.Calendario) -> list[list[str]]:
-    d = regras.por_extenso
-    return [["Divulgação no Portal Nacional de Contratações Públicas", d(c.publicacao) if c.refeito else f"{d(c.publicacao)}, prevista. A data é refeita quando a última autorização sai"],
-            ["Acolhimento das propostas", f"De {d(c.inicio_do_acolhimento)}, às {regras.INICIO_DO_ACOLHIMENTO}, a {d(c.disputa)}, às {regras.FIM_DO_ACOLHIMENTO}"],
-            ["Abertura das propostas e sessão de lances", f"{d(c.disputa)}, às {regras.ABERTURA}"], ["Esclarecimentos e impugnações", f"Até {d(c.limite_da_impugnacao)}"],
-            ["Prazo contado", f"{c.dias_uteis} dias úteis, do primeiro dia útil depois da divulgação (art. 18 do Decreto Municipal nº 973/2023)"]]
-
-
-def refazer_a_data(capa: Mapping[str, Any], liberada_em: date, natureza_da_compra: str) -> dict[str, Any]:
-    """A capa com as datas refeitas no dia em que a última autorização saiu. O resto da capa, inclusive o que a pessoa preencheu, fica como está."""
-    novas = linhas_do_calendario(regras.calendario(liberada_em, natureza_da_compra, refeito=True))
-    nomes, quadros = {l[0]: l for l in novas}, []
-    for q in capa.get("quadros") or []:
-        quadros.append({**q, "linhas": [nomes.get(l[0], l) for l in q["linhas"]]})
-    disputa = regras.calendario(liberada_em, natureza_da_compra).disputa
-    texto = re.sub(r"(torna pública a abertura, no dia )\d\d/\d\d/\d{4}", rf"\g<1>{regras.por_extenso(disputa)}", capa.get("texto") or "")
-    return {**capa, "texto": texto, "quadros": quadros}
-
-
-def trocar_a_data(redacao: RedacaoDoEdital, hoje: date) -> RedacaoDoEdital:
-    return replace(redacao, hoje=hoje)

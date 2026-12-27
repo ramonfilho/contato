@@ -143,6 +143,9 @@ def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]
                "continuado": bool(re.search(r"(?:natureza|servicos?|fornecimento|carater) (?:continu|de forma continua)", tudo)) and not re.search(r"nao (?:e|possui|tem|se trata)[^.]{0,40}continu", tudo),
                "consorcio": not vedado,
                "tr_habilitacao": bool(re.search(r"manter[^.]{0,140}(?:condicoes de )?(?:habilitacao|qualificacao)", tudo)), "tr_reserva": bool(re.search(r"reserva[s]? de cargos", tudo)),
+               "garantia_exigida": bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
+               and not re.search(r"nao (?:sera|havera|ha|se)[^.]{0,30}(?:exig|exigencia)[^.]{0,30}garantia (?:da|de|contratual)|nao havera exigencia (?:da|de) garantia", tudo),
+               "tr_recebimento": bool(re.search(r"recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)", tudo)),
                "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo))}
     return l
 

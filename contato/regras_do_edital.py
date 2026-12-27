@@ -7,6 +7,7 @@ redação do Decreto 1.936/2020 (IPCA). Saída: datas, linhas de texto e tabela 
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -60,10 +61,10 @@ class Calendario:
     refeito: bool = False
 
 
-def calendario(liberada_em: date, natureza: str, *, refeito: bool = False) -> Calendario:
+def calendario(liberada_em: date, natureza: str | None, *, refeito: bool = False, dias: int | None = None) -> Calendario:
     """O edital sai no PNCP no primeiro dia útil depois de `liberada_em`, e a disputa é no dia útil seguinte ao fim do prazo inteiro."""
     publicacao = somar_dias_uteis(liberada_em, 1)
-    dias = PRAZOS[natureza]
+    dias = dias or PRAZOS[natureza]
     disputa = somar_dias_uteis(publicacao, dias + 1)
     return Calendario(publicacao, somar_dias_uteis(publicacao, 1), disputa, somar_dias_uteis(disputa, -3), dias, refeito)
 
@@ -74,6 +75,27 @@ def por_extenso(d: date) -> str:
 
 def reais(v: float) -> str:
     return "R$ " + f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def linhas_do_calendario(c: Calendario) -> list[list[str]]:
+    d = por_extenso
+    return [["Divulgação no Portal Nacional de Contratações Públicas", d(c.publicacao) if c.refeito else f"{d(c.publicacao)}, prevista. A data é refeita quando a última autorização sai"],
+            ["Acolhimento das propostas", f"De {d(c.inicio_do_acolhimento)}, às {INICIO_DO_ACOLHIMENTO}, a {d(c.disputa)}, às {FIM_DO_ACOLHIMENTO}"],
+            ["Abertura das propostas e sessão de lances", f"{d(c.disputa)}, às {ABERTURA}"], ["Esclarecimentos e impugnações", f"Até {d(c.limite_da_impugnacao)}"],
+            ["Prazo contado", f"{c.dias_uteis} dias úteis, do primeiro dia útil depois da divulgação (art. 18 do Decreto Municipal nº 973/2023)"]]
+
+
+def refazer_a_data(capa: Mapping[str, Any], liberada_em: date) -> dict[str, Any] | None:
+    """A capa com as datas contadas do dia em que a última autorização saiu. O prazo em dias úteis é o que a capa já diz, e o que a pessoa preencheu fica. None quando a capa não tem o prazo."""
+    linhas = [linha for q in capa.get("quadros") or [] for linha in q["linhas"]]
+    dias = next((int(m.group(1)) for linha in linhas if linha[0] == "Prazo contado" and (m := re.match(r"(\d+) dias úteis", str(linha[1])))), None)
+    if dias is None:
+        return None
+    c = calendario(liberada_em, None, refeito=True, dias=dias)
+    novas = {linha[0]: linha for linha in linhas_do_calendario(c)}
+    quadros = [{**q, "linhas": [novas.get(linha[0], linha) for linha in q["linhas"]]} for q in capa.get("quadros") or []]
+    texto = re.sub(r"(torna pública a abertura, no dia )\d\d/\d\d/\d{4}", rf"\g<1>{por_extenso(c.disputa)}", capa.get("texto") or "")
+    return {**capa, "texto": texto, "quadros": quadros}
 
 
 _UNIDADES = ["", "um", "dois", "três", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "treze", "quatorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove"]
