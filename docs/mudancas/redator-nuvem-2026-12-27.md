@@ -28,3 +28,5 @@ O dado corrigido numa parte muda sozinho no resto do documento que ainda não fo
 O Anexo I do edital é o termo aprovado, letra por letra, e ninguém o corrige no edital. Quando um dado muda depois da aprovação, a página diz a quem está com a vez o que o termo ainda diz, o edital não segue assim, e um clique devolve o termo, com o motivo pronto e o valor novo no lugar. Aprovado de novo, o termo entra no Anexo I na mesma gravação, e a compra volta direto ao edital quando a requisição não fala do que mudou.
 
 O preço de uma unidade abaixo de um real sai com quatro casas no termo, no edital e na minuta.
+
+O edital e a minuta dizem o prazo que está na ficha do banco quando o termo confirma o mesmo valor: a leitura do termo tomava "das 8 às 16 horas" por prazo da entrega. A medida do requisito que repete um prazo corrigido também muda.
