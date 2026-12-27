@@ -67,7 +67,7 @@ def _no(tipo, sufixo, nome, texto, filhos=(), antigas=()):
 ANTIGA = {"name": "I –", "text": "o texto velho;", "legislationDate": "2021-01-01", "legislationLegalForce": "NotInForce", "temporalCoverage": "2021-01-01/2024-12-31"}
 JSON = {"@id": "https://normas.leg.br/?urn=x", "legislationIdentifier": "urn:lex:br:federal:lei:2021-01-01;77", "abstract": "Trata do teste.",
         "encoding": {"version": "Current", "contentUrl": "https://normas.leg.br/api/binario/abc/texto"},
-        "hasPart": [_no("artigo", "art1", "Art. 1º", None, [_no("caput", "art1_cpt", None, "A regra é pré-qualificada:", [_no("inciso", "art1_cpt_inc1", "I –", "o texto novo;", antigas=[ANTIGA])])])]}
+        "hasPart": [_no("artigo", "art1", "Art. 1º", None, [_no("caput", "art1_cpt", None, 'A regra é <span xlink:href="urn:x">pré-qualificada</span>:', [_no("inciso", "art1_cpt_inc1", "I –", "o texto novo;", antigas=[ANTIGA])])])]}
 PAGINA = "<p>Art. 1º A regra é préqualificada:</p><p>I - o texto novo;</p><p><strike>II - riscado</strike></p><p>Art. 2º Só a página tem este.</p>"
 
 

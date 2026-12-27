@@ -262,7 +262,9 @@ _ANTIGA = "NotInForce"
 
 
 def _limpo(texto: Any) -> str:
-    return so_espacos(html.unescape(re.sub(r"<[^>]+>", " ", str(texto or ""))))
+    # A marca de parágrafo separa palavras. A de link não: "da <span>Constituição Federal</span>." ficaria com um espaço antes do ponto.
+    sem_blocos = re.sub(r"</?(?:lx:)?(?:p|br|div|li)\b[^>]*>", " ", str(texto or ""))
+    return so_espacos(html.unescape(re.sub(r"<[^>]+>", "", sem_blocos)))
 
 
 def lista(valor: Any) -> list:
