@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import exigencias_da_compra, modelo, modelo_de_documento
+from contato import exigencias_da_compra, modelo, modelo_de_documento, regras_por_tipo
 from contato import redator_conferencia as conferencia
 from contato import redator_ficha as ficha_da_compra
 from contato import redator_leitura as leitura
@@ -60,6 +60,8 @@ SIGILO = ("Este estudo não precisa de classificação de sigilo pela Lei 12.527
           "compra, que o art. 54, § 3º, da Lei 14.133/2021 manda divulgar depois da licitação.")
 EQUIPE = ("Este estudo é da equipe de planejamento da contratação, formada por integrantes da área que pede, da área técnica e da área de contratação e designada neste processo, como pedem os arts. 2º, "
           "VII, e 5º do Decreto municipal 832/2023.")
+EQUIPE_A_DESIGNAR = ("Este estudo é da equipe de planejamento da contratação, que reúne integrantes da área que pede, da área técnica e da área de contratação e é designada pela autoridade da secretaria antes "
+                     "da assinatura dele, como pedem os arts. 2º, VII, e 5º do Decreto municipal 832/2023.")
 REESCRITAS = 2
 FRASES_POR_LEITURA = 30               # por chamada da leitura: mais do que isso e ela passa de 20 segundos
 SUGESTAO = " (SUGESTÃO DO SISTEMA)"
@@ -144,7 +146,7 @@ def natureza(compra: Mapping[str, Any]) -> str:
     if _OBRA.search(texto) and not all(str(i.get("tipo") or "").lower().startswith("mat") for i in compra["itens"]):
         return "obra"
     tipos = {str(i.get("tipo") or "").lower()[:3] for i in compra["itens"]}
-    return "servico" if tipos == {"ser"} or ("mat" not in tipos and _SERVICO.search(texto)) else "material"
+    return regras_por_tipo.natureza_certa(compra, "servico" if tipos == {"ser"} or ("mat" not in tipos and _SERVICO.search(texto)) else "material")
 
 
 def _frase(frase: Mapping[str, Any]) -> str:
@@ -175,9 +177,15 @@ def planejar(tipo: str, compra: Mapping[str, Any]) -> list[Parte]:
               and (s["chave"] in pedidas or s["chave"] in ASSINATURAS or s["frases"])]
     tem = {c for c, _, _ in secoes}
     for chave in SEMPRE[tipo]:
-        if chave not in tem and not (chave == "garantia_do_objeto" and forma != "material"):
+        if chave not in tem:
             antes = next((i for i, (c, _, _) in enumerate(secoes) if c in ("impactos_ambientais", "gestao_e_fiscalizacao")), len(secoes))
             secoes.insert(antes, (chave, "MAPA DE RISCOS" if chave == "mapa_de_riscos" else "GARANTIA E ASSISTÊNCIA TÉCNICA", []))
+    if tipo == "termo_de_referencia" and forma != "obra":
+        secoes += [(c, t, []) for c, t in regras_por_tipo.fecho([c for c, _, _ in secoes])]
+        da_ficha = regras_da_compra(compra)
+        secoes = [(c, t, regras_por_tipo.frases(tipo, c, compra, forma, da_ficha, f)) for c, t, f in secoes]
+    elif forma != "obra":
+        secoes = [(c, t, regras_por_tipo.frases(tipo, c, compra, forma, {}, f)) for c, t, f in secoes]
     # a frase com lacuna sem nome ("texto", "numero", "data") não se copia: ela vira base para o modelo escrever com os fatos
     introducao = ("Os riscos abaixo são os que podem comprometer esta contratação, do planejamento à execução do contrato, com a medida que reduz cada um e quem responde por ela, "
                   "como pede o art. 18, X, da Lei 14.133/2021.")
@@ -325,7 +333,7 @@ def montar(parte: Parte, bruto: str) -> tuple[str, list[dict[str, Any]]]:
 def regras_da_compra(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     """As linhas da ficha que o programa preenche sozinho, com a compra de hoje."""
     n = natureza(compra)
-    return ficha_da_compra.regras(compra, n, {a["chave"]: a for a in praxe_de_contagem(n)}, _praxe()["multas"])
+    return regras_por_tipo.regras(ficha_da_compra.regras(compra, n, {a["chave"]: a for a in praxe_de_contagem(n)}, _praxe()["multas"]), compra, n)
 
 
 # --- a escrita ----------------------------------------------------------------------------------------------------------------------------------------
@@ -369,7 +377,8 @@ class Redacao:
     def _usar(self, ficha: dict[str, Any]) -> None:
         """Com a ficha pronta: o que cada chamada recebe, e o que a conferência aceita como sabido."""
         em_aberto = list(dict.fromkeys(m.strip("[]").removeprefix("FALTA:").strip() for m in FALTA.findall(self.estudo or "")))
-        self.ficha = {**ficha, "em_aberto": em_aberto}
+        tipo = regras_por_tipo.tipo_da_compra(self.compra, self.natureza)
+        self.ficha = {**ficha, "em_aberto": em_aberto, **({"decide": regras_por_tipo.acertar_a_garantia(ficha["decide"], tipo)} if ficha.get("decide") else {})}
         self.campos = ficha_da_compra.campos(self.tipo, self.compra, {p.chave for p in self.partes}, self.natureza)
         self.origens = ficha_da_compra.origens(self.ficha, self.compra, no_quadro=self.tipo == "estudo_tecnico")
         self.decisoes = {k: v for k, v in (ficha.get("decide") or {}).items() if k in ("objeto", "solucao", "divisao", "julgamento", "alternativas", "comum", "mercado")}
@@ -522,6 +531,16 @@ class Redacao:
             p.estado = "pronta"
             self.gravar(p, p.exigencias)
 
+    def _responder_a_lei(self, parte: Parte) -> None:
+        """A parte que o programa escreveu responde à lei no parágrafo que fala do que a exigência pede, sem leitura do modelo."""
+        escritas = leitura.frases([parte])
+        for g in conferencia.por_parte([parte.dados()], [p.dados() for p in self.partes], self.lista, natureza=self.natureza):
+            padrao = next((x for r, _, x in conferencia._REGRAS if re.search(r, g["itens"][0]["id"])), None)
+            onde = next((f for f in escritas if padrao and re.search(padrao, conferencia.simples(f.texto))), None)
+            if onde and not g["opcional"]:
+                self.respostas_da_lei[g["id"]] = (g, onde)
+        parte.exigencias = self._exigencias_da(parte)
+
     def _exigencias_da(self, parte: Parte) -> list[dict[str, Any]]:
         """O relatório do pé: as exigências que esta parte responde, com o parágrafo em que está a resposta."""
         return [{"id": i["id"], "texto": i["texto"], "fonte": i["fonte"] + (f" (parágrafo {f.paragrafo})" if f.paragrafo else " (tabela)")}
@@ -597,11 +616,20 @@ class Redacao:
                                      "linhas": [[str(n), _quantidade(i["quantidade"]), _dinheiro(p["unitario"]), _dinheiro(p["total"])] for n, (i, p) in enumerate(zip(itens, precos, strict=True), start=1)]})
 
     def _pelo_programa(self, parte: Parte) -> bool:
-        """As assinaturas não precisam do modelo. Quem elabora é a pessoa da conta. Quem aprova põe o nome quando assina."""
+        """As assinaturas e as partes que são só regra (regras_por_tipo) não precisam do modelo. Quem elabora é a pessoa da conta. Quem aprova põe o nome quando assina."""
         if parte.chave not in ASSINATURAS:
-            return False
+            pronta = regras_por_tipo.parte_pronta(self.tipo, parte.chave, self.compra, self.natureza, self.ficha) if self.ficha else None
+            if pronta is None:
+                return False
+            parte.texto, parte.quadros, parte.avisos, parte.bases = pronta["texto"], pronta["quadros"], pronta["avisos"], []
+            self._tabelas(parte)
+            self._avisar_da_praxe(parte)
+            self._responder_a_lei(parte)
+            self._estado([parte], "pronta")
+            self.gravar(parte, parte.exigencias)
+            return True
         if parte.chave != "responsavel_pela_elaboracao":
-            parte.texto = f"O nome, o cargo e a matrícula de quem assina por {ASSINATURAS[parte.chave].removeprefix('quem ')} entram aqui no dia da assinatura."
+            parte.texto = regras_por_tipo.lugar_de_assinar()
         else:
             r = self.compra.get("responsavel") or {}
             tem = [f"{nome}: {r[c]}" for nome, c in (("Nome", "nome"), ("Cargo", "cargo"), ("Matrícula", "matricula")) if r.get(c)]
@@ -609,8 +637,8 @@ class Redacao:
             quem = [*tem, *([f"Quem elaborou: [FALTA: {', '.join(falta[:-1])}{' e ' if falta[1:] else ''}{falta[-1]} de quem elaborou]"] if falta else [])]
             if self.tipo == "estudo_tecnico":
                 equipe = [f"{e.get('area') or 'Integrante'}: {', '.join(str(e[c]) for c in ('nome', 'cargo', 'matricula') if e.get(c))}" for e in self.compra.get("equipe") or []]
-                quem = [EQUIPE, *quem, *(equipe or ["Integrantes da área técnica e da área de contratação: [FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]"])]
-            parte.texto = "\n\n".join(quem)
+                quem = [EQUIPE if equipe else EQUIPE_A_DESIGNAR, *quem, *(equipe or ["Integrantes da área técnica e da área de contratação: [FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]"])]
+            parte.texto = "\n\n".join([*quem, regras_por_tipo.lugar_de_assinar(" ")] if self.natureza != "obra" else quem).replace("\n\n \n\n", "\n\n")
         self._estado([parte], "pronta")
         return True
 
@@ -663,6 +691,7 @@ class Redacao:
             for p in faltam:
                 if lidas.get(p.ordem):
                     p.texto, p.quadros = montar(p, ficha_da_compra.arrumar(lidas[p.ordem]))
+                    regras_por_tipo.acertar_o_mapa(p.quadros)
                     self._tabelas(p)
             faltam = [p for p in faltam if not p.texto and not p.quadros]
             if not faltam:
