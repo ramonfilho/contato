@@ -26,9 +26,9 @@ ENTRADA, SAIDA, OUTRA = "entrada", "saida", "outra"
 # o nome de cada página no registro, e como ele aparece para quem lê. A página nova que não está aqui entra com o próprio endereço, que é nome do sistema
 PAGINAS = {"compras": "Lista de compras", "compra": "Página da compra", "documento": "Documento da compra", "precos": "Pesquisa de preços", "novo-pedido": "Novo pedido",
            "compras-parecidas": "Compras parecidas", "busca": "Busca", "fornecedores": "Fornecedores", "plano-anual": "Plano anual", "usuarios": "Usuários",
-           "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", ENTRADA: "Entrada", SAIDA: "Botão Sair",
+           "acessos": "Registro de acesso", "dados-do-teste": "Dados do teste", "custo-de-ia": "Custo de IA", "minha-senha": "Minha senha", "privacidade": "Aviso de privacidade", ENTRADA: "Entrada", SAIDA: "Botão Sair",
            OUTRA: "Endereço que não existe"}
-ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/entrar": ENTRADA, "/sair": SAIDA}
+ENDERECOS = {"/": "compras", "/processos": "compras", "/pedido": "novo-pedido", "/custo-ia": "custo-de-ia", "/entrar": ENTRADA, "/esqueci-a-senha": ENTRADA, "/sair": SAIDA}
 # o que pode vir do pedido como detalhe: o documento e a etapa da compra, sempre com o nome fixo do sistema
 DETALHES = {**{e.replace("_", "-"): n for e, n in etapas_da_compra.NOMES.items()},
             **{d.replace("_", "-"): n[0] for d, n in etapas_da_compra.NOMES_DOS_DOCUMENTOS.items()},
@@ -48,7 +48,7 @@ NUMERO_DA_COMPRA = re.compile(r"[1-9][0-9]{0,8}\Z")
 POR_PAGINA = 50
 MAXIMO_DE_LINHAS = 20_000          # o que cabe num arquivo e na resposta de uma função da nuvem
 CAMPOS = {"pedido", "quando", "o_que", "pagina", "resposta"}
-OPCIONAIS = {"usuario_id", "email", "endereco", "processo_id", "detalhe"}
+OPCIONAIS = {"usuario_id", "endereco", "processo_id", "detalhe"}
 
 
 class RegistroInvalido(ValueError):
@@ -99,24 +99,26 @@ def _detalhe(pagina: str, metodo: str, codigo: int, campos: Mapping[str, str], d
 def do_pedido(*, metodo: str, rota: str, consulta: Mapping[str, str], campos: Mapping[str, str], resposta: Mapping[str, Any], dito: Mapping[str, Any] | None,
               usuario_id: int | None, endereco: str, quando: float) -> dict[str, Any] | None:
     """A linha de um pedido, ou None quando ele não entra no registro: o de quem não está dentro do sistema (fora a tentativa de entrar) e o pedaço que a página aberta
-    busca sozinha. `dito` é o que o módulo da página quis dizer melhor (o_que e detalhe)."""
+    busca sozinha. `dito` é o que o módulo da página quis dizer melhor (o_que e detalhe) e, na tentativa de entrar que não deu certo, de que conta ela é (conta).
+    A linha passa pela fila da nuvem, e por isso o e-mail que a pessoa digitou não vai nela."""
     dito, codigo, cabecalhos = dito or {}, resposta["statusCode"], resposta.get("headers", {})
     tentou_entrar = rota == "/entrar" and metodo == "POST"
     if not tentou_entrar and (usuario_id is None or rota == "/entrar"):
         return None
     if codigo < 400 and not dito and ("1" in (consulta.get("pedaco"), campos.get("pedaco")) or str(cabecalhos.get("content-type", "")).startswith("application/json")):
         return None
-    nome = ENDERECOS.get(rota) or rota.strip("/").split("/")[0]
-    if not NOME_FIXO.match(nome) or (codigo == 404 and nome not in PAGINAS):
-        nome = OUTRA                                       # endereço que não existe é texto de quem digitou, e não entra
+    if tentou_entrar and usuario_id is None:
+        usuario_id = dito.get("conta")
+    primeiro = rota.strip("/").split("/")[0]
+    nome = ENDERECOS.get("/" + primeiro, primeiro)
+    if not NOME_FIXO.match(nome) or (nome not in PAGINAS and not 200 <= codigo < 300):
+        nome = OUTRA                                       # endereço que não existe é texto de quem digitou, e só a página que abriu prova que existe
     do_endereco = [str(campos.get(c) or consulta.get(c) or "").replace("_", "-") for c in ("tipo", "etapa")]
     destino = re.search(r"[?&]processo=([0-9]{1,9})", str(cabecalhos.get("location", "")))      # a compra que acabou de nascer só aparece no caminho da volta
     linha = {"pedido": str(uuid.uuid4()), "quando": round(quando, 3), "o_que": dito.get("o_que") or _o_que(metodo, rota, resposta, campos.get("acao", "")),
              "pagina": nome, "resposta": codigo, "usuario_id": usuario_id, "endereco": endereco_valido(endereco),
              "detalhe": dito.get("detalhe") or _detalhe(nome, metodo, codigo, campos, next((d for d in do_endereco if d in DETALHES), None)),
              "processo_id": _numero_da_compra(campos.get("processo"), consulta.get("processo"), destino.group(1) if destino else None)}
-    if tentou_entrar and usuario_id is None:
-        linha["email"] = campos.get("email", "")[:200]      # só para a função do banco achar de que conta é a tentativa. Ela não guarda
     return {k: v for k, v in linha.items() if v is not None}
 
 
@@ -136,8 +138,6 @@ def gravar(con: db.Conexao, linha: Mapping[str, Any]) -> dict[str, bool]:
     conta = None
     if linha.get("usuario_id") is not None:
         conta = con.execute("SELECT id, prefeitura_id, secretaria_id FROM usuario WHERE id = %s", (linha["usuario_id"],)).fetchone()
-    elif linha.get("email"):
-        conta = con.execute("SELECT id, prefeitura_id, secretaria_id FROM usuario WHERE email = %s", (str(linha["email"]).strip().lower(),)).fetchone()
     if conta is None:       # a tentativa com e-mail fora do cadastro é da prefeitura, quando só há uma: quem administra precisa ver que alguém está tentando
         uma = con.execute("SELECT min(id) AS id FROM prefeitura HAVING count(*) = 1").fetchone()
         conta = {"id": linha.get("usuario_id"), "prefeitura_id": uma["id"] if uma else None, "secretaria_id": None}

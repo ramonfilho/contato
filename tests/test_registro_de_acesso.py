@@ -1,6 +1,8 @@
 """O registro de acesso (migração 0060): cada pedido deixa uma linha com nome fixo, sem senha e sem texto digitado, e só quem administra os acessos lê."""
 import datetime as dt
+import inspect
 import json
+import re
 import time
 import uuid
 from urllib.parse import urlencode
@@ -192,3 +194,39 @@ def test_a_pagina_vazia_e_o_filtro_errado_nao_quebram(con):
     r = _pede(con, "/acessos", "central", consulta="o_que=espiou&de=ontem&ate=2026-02-31&pagina=x&pessoa=1%20or%201&compra=%25")
     assert r["statusCode"] == 200 and "Nada encontrado com esses filtros." in r["body"]
     assert _pede(con, "/acessos", "central", "POST", {})["statusCode"] == 404
+
+
+@pytest.mark.parametrize("metodo", ["GET", "POST"])
+def test_o_endereco_inventado_nao_entra_em_nenhuma_resposta(con, metodo):
+    """O envio (405), a página que não existe (404), a sessão fechada (303) e o banco fora (503) gravavam o próprio endereço quando ele tinha jeito de nome de página."""
+    _pede(con, "/mariadasilva", "central", metodo, {} if metodo == "POST" else None)
+    _pede(con, "/mariadasilva/22999", "central", metodo, {} if metodo == "POST" else None)
+    caiu = tela.fonte_direta(con)
+    boa, caiu._chamar = caiu._chamar, lambda op, a, **mais: (_ for _ in ()).throw(tela.FonteIndisponivel("banco fora"))
+    if metodo == "GET":
+        with pytest.raises(tela.FonteIndisponivel):
+            _pede(con, "/mariadasilva", "central", metodo, fonte=caiu)
+    con.execute("UPDATE usuario SET acesso_bloqueado_em = 'x' WHERE id = %s", (_id(con, "central"),))
+    _pede(con, "/mariadasilva", "central", metodo, {} if metodo == "POST" else None)
+    linhas = _linhas(con)
+    assert len(linhas) == (4 if metodo == "GET" else 3) and {l["pagina"] for l in linhas} == {"outra"} and "abriu" not in {l["o_que"] for l in linhas}
+
+
+def test_toda_pagina_do_sistema_tem_nome_no_registro():
+    """Página sem nome aqui viraria "Endereço que não existe" quando falha. A lista das rotas sai do próprio código da tela."""
+    fonte = inspect.getsource(tela._tratar)
+    rotas = {r for r in re.findall(r'"(/[a-z][a-z-]*)"', fonte)} | set(tela.PAGINAS_DA_COMPRA) - {"/no-ar", "/renovar"}
+    sem_nome = {r for r in rotas - {"/no-ar", "/renovar"} if registro.ENDERECOS.get(r, r[1:]) not in registro.PAGINAS}
+    assert len(rotas) > 10 and sem_nome == set()
+
+
+@pytest.mark.parametrize("email, conta", [("comum@teste.invalid", "comum"), (" COMUM@teste.invalid ", "comum"), ("a-minha-senha-no-lugar-errado", None)])
+def test_o_que_foi_digitado_na_entrada_nao_passa_pela_fila_da_nuvem(con, email, conta):
+    """A gravação do registro vai sem espera, e a nuvem guarda o pedido numa fila. Nele vai só o número da conta, que a função do banco achou na própria entrada."""
+    fila, direta = [], tela.fonte_direta(con)
+    r = _pede(con, "/entrar", metodo="POST", campos={"email": email, "senha": "senha-errada-1"}, fonte=tela.Fonte(direta._chamar, disparar=lambda op, a: fila.append(a)))
+    assert r["statusCode"] == 401 and len(fila) == 1 and "email" not in fila[0]
+    assert email.strip().lower() not in json.dumps(fila).lower() and "senha-errada-1" not in json.dumps(fila)
+    assert fila[0].get("usuario_id") == (_id(con, conta) if conta else None)
+    registro.gravar(con, fila[0])
+    assert (_linhas(con)[0]["usuario_id"], _linhas(con)[0]["detalhe"]) == (_id(con, conta) if conta else None, "senha-ou-email-errado")

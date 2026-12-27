@@ -9,7 +9,7 @@ import pytest
 from contato import dados_do_teste, tela_dos_dados_do_teste
 from contato import tela_do_piloto as tela
 from contato.lambdas import compras_banco, confere_agendados
-from tests.test_apagar_conta import NOME, _tudo, compra, pessoa  # noqa: F401 - a compra com o nome da pessoa em todo lugar
+from tests.test_apagar_conta import NOME, _outra_conta, _tudo, compra, pessoa  # noqa: F401 - a compra com o nome da pessoa em todo lugar
 from tests.test_registro_de_acesso import _id, _pede, con  # noqa: F401 - a mesma prefeitura de teste
 
 HOJE = dt.datetime.now(tela.FUSO_DO_BRASIL).date()
@@ -161,3 +161,26 @@ def test_o_nome_de_uma_palavra_so_e_o_igual_ao_da_conta_que_fica_vem_para_confer
     assert texto.endswith("Papel rosa, da cidade de Lima. Assinam [nome retirado] e [nome retirado].\nConfere: [nome retirado].")
     assert bring.execute("SELECT valor FROM campo_da_compra WHERE campo = 'responsavel' AND etapa = 'edital'").fetchone()["valor"] == "[nome retirado]"
     assert bring.execute("SELECT apagou FROM fim_do_teste").fetchone()["apagou"]["nomes_conferidos"] == 2 and _contas_vivas(bring) == 1
+
+
+def test_na_saida_o_nome_de_duas_pessoas_sai_sem_cargo_e_o_mais_comprido_sai_inteiro(bring, pessoa, compra):  # noqa: F811
+    for nome, email in ((NOME, "xara@teste.invalid"), (NOME + " Prado", "prado@teste.invalid")):
+        _outra_conta(bring, nome, email)
+    bring.execute("UPDATE parte_do_documento SET texto = texto || %s", (f" Confere: {NOME} Prado.",))
+    _grava(bring, "terminou", dias=30)
+    _aviso_saiu(bring)
+    assert _grava(bring, "apagar", palavra="APAGAR")["statusCode"] == 303
+    texto = bring.execute("SELECT texto FROM parte_do_documento").fetchone()["texto"].replace("Conceiçãozinho", "")
+    assert NOME not in texto and "Prado" not in texto and "Diretor de compras" not in texto and "Assina:\n[nome retirado]" in texto and "Confere: Professor, Secretaria" in texto
+
+
+def test_o_digitado_igual_ao_da_bring_so_sai_dos_textos_se_foi_marcado(bring, pessoa, compra):  # noqa: F811
+    bring.execute("UPDATE usuario SET nome = 'Marcos Teles Lima' WHERE id = %s", (_id(bring, "central"),))
+    bring.execute("INSERT INTO campo_da_compra (processo_id, etapa, campo, valor, usuario_id, gravado_em) VALUES (%s, 'edital', 'responsavel', 'Marcos Teles', %s, 'x')", (compra, pessoa))
+    bring.execute("UPDATE parte_do_documento SET texto = texto || ' Praça Marcos Teles.'")
+    _grava(bring, "terminou", dias=30)
+    _aviso_saiu(bring)
+    assert 'value="Marcos Teles" checked' in _pede(bring, "/dados-do-teste", "central")["body"]
+    assert _grava(bring, "apagar", palavra="APAGAR", visto_0="Marcos Teles")["statusCode"] == 303
+    assert "Praça Marcos Teles." in bring.execute("SELECT texto FROM parte_do_documento").fetchone()["texto"]
+    assert bring.execute("SELECT valor FROM campo_da_compra WHERE campo = 'responsavel' AND etapa = 'edital'").fetchone()["valor"] == "[nome retirado]"

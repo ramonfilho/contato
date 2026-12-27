@@ -151,6 +151,26 @@ class Fonte:
         self._relogio = relogio
         self._cascatas: dict[int, tuple[float, dict]] = {}
 
+    _pediu = _da_copia = False         # neste pedido: o banco já conferiu a sessão, e o acesso saiu da cópia guardada
+
+    def na_sessao(self, usuario_id: int, aberta_em: int) -> Fonte:
+        """Esta fonte no pedido de quem está dentro do sistema. Cada chamada leva de quem é a sessão e quando ela abriu, e a função do banco recusa na hora a de antes da troca da
+        senha, sem esperar a cópia guardada do acesso vencer. A cópia guardada é a mesma. A entrada não leva a sessão velha que estiver no navegador."""
+        outra = copy.copy(self)
+
+        def chamar(op: str, argumentos: dict, **mais: Any) -> Any:
+            if op in ("acesso.entrar", "ping"):
+                return self._chamar(op, argumentos, **mais)
+            outra._pediu = True
+            return self._chamar(op, {**argumentos, "sessao": {"usuario_id": usuario_id, "aberta_em": aberta_em}}, **mais)
+        outra._chamar = chamar
+        return outra
+
+    def conferir_sessao(self) -> None:
+        """A página que saiu só da cópia guardada, sem pedir nada ao banco, pergunta se a sessão ainda vale."""
+        if self._da_copia and not self._pediu:
+            self._chamar("acesso.sessao", {})
+
     def chamar(self, op: str, argumentos: dict) -> Any:
         """Uma operação da função do banco, para quem escreve um documento pela ordem do contrato (contato/documentos_do_processo.py)."""
         return self._chamar(op, argumentos)
@@ -171,6 +191,7 @@ class Fonte:
     def cascata(self, usuario_id: int) -> dict:
         guardada = self._cascatas.get(usuario_id)
         if guardada is not None and guardada[0] > self._relogio():
+            self._da_copia = True
             return copy.deepcopy(guardada[1])
         dados = self._chamar("acesso.cascata", {"usuario_id": usuario_id})
         if self._guardar:
@@ -659,8 +680,12 @@ def tratar(evento: dict, fonte: Fonte, segredo: str, base: str = BASE_PADRAO, ag
     """Por aqui passa todo pedido, e cada um deixa uma linha no registro de acesso (contato/registro_de_acesso.py), já com a resposta pronta. O módulo da página que quer
     dizer melhor o que houve põe na resposta a chave "registro", com o_que e detalhe em nome fixo, e ela sai daqui antes de a resposta voltar."""
     comecou = time.time() if agora is None else agora
+    sessao = _cookie_do_pedido(evento)
+    quem = usuario_da_sessao(segredo, sessao, agora)
+    dentro = fonte if quem is None else fonte.na_sessao(quem, _abertura_da_sessao(sessao))
     try:
-        resposta = _tratar(evento, fonte, segredo, base, agora, plano, buscar_cotacao)
+        resposta = _tratar(evento, dentro, segredo, base, agora, plano, buscar_cotacao)
+        dentro.conferir_sessao()
     except SemAcesso as erro:
         print(para_o_log(f"[tela-do-piloto] sessao fechada: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
         resposta = {**_redireciona(base, "/entrar", [_cookie("", base, 0)]), "registro": {"o_que": "recusado", "detalhe": "acesso-fechado"}}
@@ -718,11 +743,12 @@ def _tratar(evento: dict, fonte: Fonte, segredo: str, base: str, agora: float | 
         retorno = fonte.entrar(campos.get("email", ""), campos.get("senha", ""))
         if retorno.get("entrou") is True:
             volta = _pagina_de_volta(campos.get("volta", ""), base)
-            return _redireciona(base, volta.removeprefix(base) or "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], agora), base, VALIDADE_SEGUNDOS)])
+            abre = max(agora or time.time(), retorno.get("sessoes_valem_desde", 0))
+            return _redireciona(base, volta.removeprefix(base) or "/", [_cookie(abrir_sessao(segredo, retorno["usuario"]["id"], abre), base, VALIDADE_SEGUNDOS)])
         codigo, aviso, porque = {"bloqueada": (429, "Acesso bloqueado por 15 minutos.", "senha-errada-cinco-vezes"), "acesso_bloqueado": (403, ACESSO_BLOQUEADO, "acesso-bloqueado")}.get(
             retorno.get("motivo"), (401, "E-mail ou senha incorretos.", "senha-ou-email-errado"))
         return {**_resposta(codigo, visual.pagina_de_entrada(base, aviso, campos.get("email", "")[:200], _pagina_de_volta(campos.get("volta", ""), base))),
-                "registro": {"detalhe": porque}}
+                "registro": {"detalhe": porque, "conta": retorno.get("conta")}}
     if rota == "/renovar" and metodo == "POST":
         return _renovar(evento, fonte, usuario_id, sessao, base, segredo, agora)
     if rota == "/privacidade" and metodo == "GET":       # abre sem login: quem vai entrar precisa poder ler antes

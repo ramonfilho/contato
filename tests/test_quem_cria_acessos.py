@@ -59,8 +59,8 @@ def test_quem_tem_o_poder_cria_bloqueia_e_troca_a_senha_do_usuario_comum_da_prop
     assert _cria(con, "ana")["criado"] is True
     novo = _linha(con, "novo")
     assert (novo["papel"], novo["secretaria_id"], novo["cria_acessos"]) == ("secretaria", _linha(con, "ana")["secretaria_id"], False)
-    assert _muda(con, "ana", "novo", bloqueado=True) == {"mudou": True} and _entra(con, "novo") == {"entrou": False, "motivo": "acesso_bloqueado"}
-    assert _entra(con, "novo", "chave-errada-qualquer") == {"entrou": False, "motivo": "recusada"}      # quem não sabe a senha não descobre o bloqueio
+    assert _muda(con, "ana", "novo", bloqueado=True) == {"mudou": True} and _entra(con, "novo")["motivo"] == "acesso_bloqueado"
+    assert _entra(con, "novo", "chave-errada-qualquer")["motivo"] == "recusada"      # quem não sabe a senha não descobre o bloqueio
     assert _muda(con, "ana", "novo", bloqueado=False) == {"mudou": True} and _entra(con, "novo")["entrou"] is True
     assert _muda(con, "ana", "novo", **TROCA) == {"mudou": True}
     assert _entra(con, "novo")["entrou"] is False and _entra(con, "novo", NOVA)["entrou"] is True

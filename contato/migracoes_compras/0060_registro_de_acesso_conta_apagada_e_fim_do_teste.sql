@@ -49,15 +49,18 @@ $c$;
 REVOKE EXECUTE ON FUNCTION limpar_registro_de_acesso() FROM PUBLIC;
 
 -- 2. A CONTA APAGADA. A linha fica, porque o histórico das compras aponta para ela, e tudo o que diz quem é a pessoa sai.
-ALTER TABLE usuario ADD COLUMN apagada_em TEXT;
+-- homonimo_saiu: uma conta com este mesmo nome já foi apagada, e o nome dela ficou nos textos, porque ninguém sabia de qual das duas o texto falava.
+ALTER TABLE usuario ADD COLUMN apagada_em TEXT, ADD COLUMN homonimo_saiu BOOLEAN NOT NULL DEFAULT FALSE;
 GRANT SELECT (apagada_em, ve_custo) ON usuario TO compras_acesso;
 
 -- A senha de outra pessoa do setor de compras (27/12/2026). A regra da migração 0054 só deixa mudar usuário de secretaria, e quem esquecia a senha do perfil "Central de
 -- compras" ficava sem saída. A própria conta fica de fora, porque a pessoa troca a dela dizendo a atual, e a da Bring também, porque quem a tomasse veria o custo de IA.
+-- A linha só entra do jeito que a troca da senha a deixa. Bloquear a pessoa, com a data do bloqueio, com a espera dos erros ou com a hora das sessões no futuro, o banco recusa.
 CREATE POLICY o_central_troca_a_senha_de_outro_central ON usuario FOR UPDATE TO compras_acesso
   USING (prefeitura_id = compras_variavel('app.prefeitura_id')::integer AND compras_variavel('app.papel') = 'central' AND papel = 'central' AND NOT ve_custo
-         AND apagada_em IS NULL AND id <> compras_variavel('app.usuario_id')::integer)
-  WITH CHECK (prefeitura_id = compras_variavel('app.prefeitura_id')::integer AND papel = 'central' AND NOT ve_custo AND id <> compras_variavel('app.usuario_id')::integer);
+         AND apagada_em IS NULL AND acesso_bloqueado_em IS NULL AND id <> compras_variavel('app.usuario_id')::integer)
+  WITH CHECK (prefeitura_id = compras_variavel('app.prefeitura_id')::integer AND papel = 'central' AND NOT ve_custo AND id <> compras_variavel('app.usuario_id')::integer
+              AND acesso_bloqueado_em IS NULL AND NOT cria_acessos AND erros_seguidos = 0 AND bloqueado_ate IS NULL AND sessoes_valem_desde <= extract(epoch FROM now()) + 60);
 
 -- O nome como expressão de busca: em qualquer caixa, com ou sem acento, e com qualquer espaço entre as palavras. O nome de uma palavra só volta vazio, porque
 -- procurar por ele estragaria outras palavras dos documentos.
@@ -91,6 +94,11 @@ $c$;
 -- O começo de uma palavra. No JSON a quebra de linha vem escrita como barra e letra, e ela não faz parte da palavra seguinte.
 CREATE FUNCTION comeco_da_palavra(no_json BOOLEAN) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $c$
   SELECT CASE WHEN no_json THEN '(?:(?<![A-Za-z0-9À-ÖØ-öø-ÿ])|(?<=\\[nrtbf]))' ELSE '(?<![A-Za-z0-9À-ÖØ-öø-ÿ])' END
+$c$;
+
+-- Se o nome, do jeito que ele é procurado nos textos, aparece no outro: os dois são iguais, ou um está inteiro dentro do outro (Maria Silva em Maria Silva Santos).
+CREATE FUNCTION nome_aparece_em(nome TEXT, outro TEXT) RETURNS BOOLEAN LANGUAGE sql IMMUTABLE AS $c$
+  SELECT COALESCE(outro ~* (comeco_da_palavra(FALSE) || '(?:' || padrao_do_nome(nome) || ')(?![A-Za-z0-9À-ÖØ-öø-ÿ])'), FALSE)
 $c$;
 
 -- Troca cada padrão pelo texto dado em todas essas colunas, só nas compras daquela prefeitura. Devolve quantas linhas mudaram em cada coluna. Com `exato`, a letra
@@ -141,8 +149,8 @@ REVOKE EXECUTE ON FUNCTION tirar_dos_textos(INTEGER, TEXT[], TEXT, BOOLEAN) FROM
 
 -- No lugar do nome ficam o cargo e a secretaria. O e-mail fica livre para outra conta. A coluna que não está na lista das que ficam é esvaziada pelo próprio catálogo
 -- do banco, e por isso cargo, matrícula e portaria, que chegam em outra migração, já nascem cobertos. O nome, o e-mail e a matrícula saem também dos textos das compras.
--- O nome igual ao de outra conta viva fica nos textos, porque ninguém sabe de qual das duas o texto fala, e o de uma palavra só também. Nos dois casos a resposta diz
--- "nos_textos": false, e a tela avisa.
+-- O nome que aparece no de outra conta viva da mesma prefeitura fica nos textos, porque ninguém sabe de qual das duas o texto fala, e o de uma palavra só também. Nos dois
+-- casos a resposta diz "nos_textos": false, e a tela avisa. Quando a última conta com aquele nome sai, ele sai dos textos sem cargo no lugar: o texto pode ser da outra pessoa.
 CREATE FUNCTION apagar_conta(conta INTEGER, agora TEXT) RETURNS JSONB
   LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $c$
 DECLARE
@@ -160,13 +168,17 @@ BEGIN
     RETURN jsonb_build_object('apagou', false);
   END IF;
   no_lugar := left(COALESCE(NULLIF(btrim(antes ->> 'cargo'), ''), 'Servidor') || ', ' || COALESCE(antes ->> 'nome_da_secretaria', 'setor de compras'), 120);
-  IF NOT EXISTS (SELECT 1 FROM usuario o WHERE o.id <> conta AND o.apagada_em IS NULL AND lower(btrim(o.nome)) = lower(btrim(antes ->> 'nome'))) THEN
+  UPDATE usuario o SET homonimo_saiu = o.homonimo_saiu OR nome_aparece_em(o.nome, antes ->> 'nome')
+    WHERE o.id <> conta AND o.prefeitura_id = (antes ->> 'prefeitura_id')::integer AND o.apagada_em IS NULL AND nome_aparece_em(antes ->> 'nome', o.nome);
+  IF NOT FOUND THEN
     do_nome := padrao_do_nome(antes ->> 'nome');
   END IF;
   IF btrim(COALESCE(antes ->> 'matricula', '')) <> '' THEN      -- só o número escrito depois da palavra matrícula: sozinho ele pode ser o código de um item
     da_matricula := '(?<=matr[ií]cula[^[:alnum:]]{0,12}(n[^0-9]{0,4})?)' || regexp_replace(btrim(antes ->> 'matricula'), '([^[:alnum:]])', '\\\1', 'g');
   END IF;
-  mudados := tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[regexp_replace(antes ->> 'email', '([^[:alnum:]])', '\\\1', 'g'), do_nome], no_lugar)
+  mudados := tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[regexp_replace(antes ->> 'email', '([^[:alnum:]])', '\\\1', 'g'),
+                                                                                CASE WHEN NOT (antes ->> 'homonimo_saiu')::boolean THEN do_nome END], no_lugar)
+             || tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[CASE WHEN (antes ->> 'homonimo_saiu')::boolean THEN do_nome END], '[nome retirado]')
              || tirar_dos_textos((antes ->> 'prefeitura_id')::integer, ARRAY[da_matricula], '[retirada]');
 
   FOR c IN SELECT a.attname AS coluna, a.attnotnull AS obrigatoria FROM pg_attribute a
@@ -224,7 +236,8 @@ BEGIN
            FROM (SELECT u.nome AS quem FROM usuario u WHERE u.prefeitura_id = prefeitura AND NOT u.ve_custo AND u.apagada_em IS NULL
                  UNION SELECT v.valor FROM nome_digitado_na_compra v WHERE v.prefeitura_id = prefeitura) d
            WHERE length(btrim(d.quem)) > 1 AND btrim(d.quem) <> '[nome retirado]'
-             AND (padrao_do_nome(d.quem) IS NULL OR EXISTS (SELECT 1 FROM usuario f WHERE f.ve_custo AND f.apagada_em IS NULL AND lower(btrim(f.nome)) = lower(btrim(d.quem)))) ORDER BY 1 LOOP
+             AND (padrao_do_nome(d.quem) IS NULL OR EXISTS (SELECT 1 FROM usuario f WHERE f.prefeitura_id = prefeitura AND f.ve_custo AND f.apagada_em IS NULL AND nome_aparece_em(d.quem, f.nome)))
+           ORDER BY 1 LOOP
     FOR c IN SELECT * FROM colunas_com_texto_da_compra() LOOP
       RETURN QUERY EXECUTE format('SELECT $1, p.id::integer, btrim(regexp_replace(m[1], ''\s+|\\[nrt]|["{}\[\]]+'', '' '', ''g'')) FROM %s t JOIN processo p ON p.id = t.%I '
                                   'JOIN secretaria s ON s.id = p.secretaria_id CROSS JOIN LATERAL regexp_matches(t.%I::text, $2, ''g'') m '
@@ -261,11 +274,14 @@ BEGIN
     PERFORM tirar_dos_textos(prefeitura, ARRAY[padrao_a_conferir(x.nome)], '[nome retirado]', TRUE);
     tirados := tirados + 1;
   END LOOP;
-  FOR x IN SELECT id FROM usuario WHERE prefeitura_id = prefeitura AND NOT ve_custo AND apagada_em IS NULL ORDER BY id LOOP
+  -- o nome mais comprido sai primeiro, porque o menor pode estar dentro dele
+  FOR x IN SELECT id FROM usuario WHERE prefeitura_id = prefeitura AND NOT ve_custo AND apagada_em IS NULL ORDER BY length(btrim(nome)) DESC, id LOOP
     PERFORM apagar_conta(x.id, agora);
     contas := contas + 1;
   END LOOP;
-  FOR x IN SELECT DISTINCT btrim(v.valor) AS nome FROM nome_digitado_na_compra v WHERE v.prefeitura_id = prefeitura LOOP
+  -- o digitado que é igual ao da conta da Bring só sai dos textos se foi marcado na lista
+  FOR x IN SELECT DISTINCT btrim(v.valor) AS nome, length(btrim(v.valor)) AS tamanho FROM nome_digitado_na_compra v WHERE v.prefeitura_id = prefeitura
+             AND NOT EXISTS (SELECT 1 FROM usuario u WHERE u.prefeitura_id = prefeitura AND u.apagada_em IS NULL AND nome_aparece_em(v.valor, u.nome)) ORDER BY 2 DESC, 1 LOOP
     PERFORM tirar_dos_textos(prefeitura, ARRAY[padrao_do_nome(x.nome)], '[nome retirado]');
   END LOOP;
   SELECT count(*) INTO nomes FROM nome_digitado_na_compra WHERE prefeitura_id = prefeitura;

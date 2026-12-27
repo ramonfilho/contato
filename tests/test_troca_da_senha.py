@@ -1,6 +1,8 @@
 """A troca da senha (27/12/2026): a própria pessoa troca a dela dizendo a atual, quem administra os acessos troca a de quem esqueceu, e a entrada diz a quem pedir."""
 import datetime as dt
+from urllib.parse import urlencode
 
+import psycopg
 import pytest
 
 from contato import acesso_do_piloto as acesso
@@ -146,3 +148,65 @@ def test_a_entrada_diz_a_quem_pedir_quando_a_senha_foi_esquecida(equipe):
     velho = _pede(equipe, "/esqueci-a-senha")
     assert velho["statusCode"] == 303 and velho["headers"]["location"] == f"{BASE}/entrar"
     assert _pede(equipe, "/minha-senha")["statusCode"] == 303      # quem não entrou vai para a entrada
+
+
+@pytest.mark.parametrize("campos", ["acesso_bloqueado_em = 'x'", "bloqueado_ate = '2099-01-01T00:00:00-03:00'", "sessoes_valem_desde = 9999999999", "erros_seguidos = 4", "cria_acessos = TRUE"])
+def test_o_banco_nao_deixa_o_central_bloquear_a_colega_por_nenhuma_coluna(equipe, campos):
+    """A regra existe para a troca da senha, e só aceita a linha do jeito que a troca a deixa."""
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), acesso.acao_do_usuario(equipe, _id(equipe, "central")) as a:
+        a.execute(f"UPDATE usuario SET {campos} WHERE id = %s", (_id(equipe, "colega.central"),))      # noqa: S608 - texto fixo deste teste
+    assert _muda(equipe, "central", "colega.central", senha=NOVA) == {"mudou": True} and _entra(equipe, "colega.central", NOVA)
+
+
+def _conteiner(con):  # noqa: F811
+    """Uma cópia da tela na nuvem, com o acesso guardado por 60 segundos."""
+    return tela.Fonte(tela.fonte_direta(con)._chamar, 60, disparar=lambda op, a: None)
+
+
+def _pede_de(con, fonte, sessao, rota="/", metodo="GET", campos=None):  # noqa: F811
+    corpo = {"body": urlencode({"token": tela.token_do_formulario(SEGREDO, sessao), **campos})} if campos is not None else {}
+    return tela.tratar({"requestContext": {"http": {"method": metodo}}, "rawPath": BASE + rota, "headers": {"sec-fetch-site": "same-origin"}, "cookies": [f"{tela.COOKIE}={sessao}"], **corpo},
+                       fonte, SEGREDO, BASE)
+
+
+@pytest.mark.parametrize("rota", ["/", "/pedido", "/minha-senha", "/usuarios", "/fornecedores", "/busca", "/acessos", "/plano-anual"])
+def test_a_sessao_velha_cai_na_hora_tambem_em_outro_conteiner(equipe, rota):
+    """A cópia guardada do acesso valia 60 segundos, e nesse tempo a sessão de antes da troca seguia lendo e gravando pelos outros contêineres."""
+    velha, outro = _envelhece(equipe, "colega.central"), _conteiner(equipe)
+    antes = _pede_de(equipe, outro, velha, rota)["statusCode"]      # guarda a cópia
+    assert antes in (200, 404) and outro._cascatas
+    assert _da_pessoa(equipe, "central", "colega.central")["statusCode"] == 303
+    r = _pede_de(equipe, outro, velha, rota)
+    assert r["statusCode"] == 303 and "/entrar" in r["headers"]["location"] and "Max-Age=0" in str(r["cookies"])
+
+
+def test_a_sessao_velha_nao_grava_pela_copia_guardada_de_outro_conteiner(equipe):
+    velha, outro = _envelhece(equipe, "central"), _conteiner(equipe)
+    _pede_de(equipe, outro, velha, "/usuarios")
+    assert _minha(equipe, "central")["statusCode"] == 303
+    r = _pede_de(equipe, outro, velha, "/usuarios", "POST", {"acao": "mudar", "muda": "bloquear", "alvo": str(_id(equipe, "comum"))})
+    assert r["statusCode"] == 303 and "/entrar" in r["headers"]["location"] and _entra(equipe, "comum", CHAVE)
+    # e quem entra pelo navegador que tem a sessão velha entra
+    r = tela.tratar({"requestContext": {"http": {"method": "POST"}}, "rawPath": BASE + "/entrar", "headers": {"sec-fetch-site": "same-origin"}, "cookies": [f"{tela.COOKIE}={velha}"],
+                     "body": urlencode({"email": "central@teste.invalid", "senha": NOVA})}, outro, SEGREDO, BASE)
+    assert r["statusCode"] == 303 and "/entrar" not in r["headers"]["location"]
+
+
+def test_a_sessao_do_mesmo_segundo_da_troca_cai_e_a_que_entra_nele_vale(equipe, monkeypatch):
+    agora = int(acesso.time.time()) + 0.2
+    monkeypatch.setattr(acesso.time, "time", lambda: agora)
+    velha = tela.abrir_sessao(SEGREDO, _id(equipe, "colega.central"), agora)
+    assert _muda(equipe, "central", "colega.central", senha=NOVA) == {"mudou": True}
+    assert "/entrar" in _abre(equipe, velha)["headers"]["location"]
+    r = _pede(equipe, "/entrar", metodo="POST", campos={"email": "colega.central@teste.invalid", "senha": NOVA})
+    assert r["statusCode"] == 303 and _abre(equipe, r["cookies"][0].split("=", 1)[1].split(";")[0])["statusCode"] == 200
+
+
+def test_a_pagina_que_saiu_da_copia_guardada_pergunta_uma_vez_so_ao_banco(equipe):
+    pedidos, direta = [], tela.fonte_direta(equipe)
+    outro = tela.Fonte(lambda op, a, **mais: pedidos.append(op) or direta._chamar(op, a, **mais), 60, disparar=lambda op, a: None)
+    sessao = _envelhece(equipe, "colega.central")
+    _pede_de(equipe, outro, sessao, "/minha-senha")
+    _pede_de(equipe, outro, sessao, "/minha-senha")
+    _pede_de(equipe, outro, sessao, "/usuarios")
+    assert pedidos == ["acesso.cascata", "acesso.sessao", "acesso.usuarios"]

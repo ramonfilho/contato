@@ -206,6 +206,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import sys
+import time
 
 import psycopg
 from collections.abc import Callable
@@ -281,6 +282,7 @@ OPERACOES += ("compra.listar", "compra.ler", "compra.andar", "compra.anotar", "d
 OPERACOES += ("acesso.apagar_conta",)   # a conta sai de verdade, e o histórico das compras fica (migração 0060)
 OPERACOES += ("acesso.trocar_a_propria_senha",)   # usuario_id, atual e nova: a pessoa troca a senha dela, e as sessões abertas antes acabam
 OPERACOES += ("teste.estado", "teste.marcar", "teste.apagar", "teste.do_dia", "teste.avisado")   # a saída das contas do teste (contato/dados_do_teste.py)
+OPERACOES += ("acesso.sessao",)      # a sessão ainda vale: a página que saiu da cópia guardada do acesso pergunta antes de responder
 OPERACOES += ("registro_de_acesso.gravar", "registro_de_acesso.ler")   # quem entrou e o que fez (contato/registro_de_acesso.py, migração 0060)
 OPERACOES += ("prova.isolamento_pelo_plano",)   # a prova desfeita do item 0.4 (contato/isolamento_pelo_plano.py)
 TOQUE = {"op": "toque"}
@@ -995,7 +997,11 @@ def rotinas(con: db.Conexao) -> dict:
 
 
 def executar(con: db.Conexao, op: str, argumentos: dict) -> object:
-    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py)."""
+    """A única entrada das operações, na nuvem e na tela. Toda resposta sai pela porta do CPF (contato/porta_do_cpf.py).
+    O pedido de quem está dentro do sistema traz a sessão (de quem é e quando abriu), e nada roda, nem para ler, se ela não vale mais."""
+    if "sessao" in argumentos:
+        argumentos = dict(argumentos)
+        acesso_do_piloto.conferir_sessao(con, argumentos.pop("sessao"))
     return resposta_sem_cpf(_executar(con, op, argumentos), op)
 
 
@@ -1034,6 +1040,9 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             return {"entraram": cotacao_dolar.gravar(con, argumentos["linhas"])}
         except (ValueError, TypeError, KeyError, ArithmeticError) as erro:
             raise EventoInvalido(f"cotacao_dolar.gravar: linha fora do formato ({type(erro).__name__})") from None
+    if op == "acesso.sessao":       # a página que não pediu mais nada ao banco: executar() já conferiu a sessão
+        _sem_argumentos(op, argumentos)
+        return {"vale": True}
     if op == "acesso.entrar":
         if set(argumentos) - {"com_cascata"} != {"email", "chave"} or argumentos.get("com_cascata", False) not in (True, False):
             raise EventoInvalido("acesso.entrar recebe so email e chave, e se quiser com_cascata (verdadeiro ou falso)")
@@ -1042,13 +1051,15 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             retorno = {"entrou": True, "usuario": usuario.como_dict()}
             if argumentos.get("com_cascata") is True:  # a tela pede junto, e a próxima página dela não chama o banco de novo
                 retorno["cascata"] = acesso_do_piloto.cascata(con, usuario.id)
+            if (desde := acesso_do_piloto.sessoes_valem_desde(con, usuario.id)) > time.time():      # a senha mudou neste mesmo segundo, e a sessão nova não pode nascer vencida
+                retorno["sessoes_valem_desde"] = desde
             return retorno
         except acesso_do_piloto.ContaBloqueada:
-            return {"entrou": False, "motivo": "bloqueada"}
+            return {"entrou": False, "motivo": "bloqueada", **acesso_do_piloto.conta_do_email(con, argumentos["email"])}
         except acesso_do_piloto.AcessoFechado:
-            return {"entrou": False, "motivo": "acesso_bloqueado"}
+            return {"entrou": False, "motivo": "acesso_bloqueado", **acesso_do_piloto.conta_do_email(con, argumentos["email"])}
         except acesso_do_piloto.AcessoNegado:
-            return {"entrou": False, "motivo": "recusada"}
+            return {"entrou": False, "motivo": "recusada", **acesso_do_piloto.conta_do_email(con, argumentos["email"])}
     if op == "acesso.cascata":
         if set(argumentos) != {"usuario_id"}:
             raise EventoInvalido("acesso.cascata recebe so usuario_id")

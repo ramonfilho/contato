@@ -77,3 +77,43 @@ def test_o_nome_igual_ao_de_outra_conta_viva_fica_nos_textos_e_a_tela_avisa(con,
     r = _pede(con, "/usuarios", "central", "POST", {"acao": "mudar", "muda": "apagar", "alvo": str(pessoa), "palavra": "APAGAR"})
     assert r["headers"]["location"].endswith("feito=apagou-menos-textos") and NOME in con.execute("SELECT texto FROM parte_do_documento").fetchone()["texto"]
     assert "Procure por ele na Busca" in _pede(con, "/usuarios", "central", consulta="feito=apagou-menos-textos")["body"]
+
+
+def _outra_conta(con, nome, email, secretaria="educacao", prefeitura=None):  # noqa: F811
+    n = acesso.criar_usuario(con, prefeitura=acesso.carregar_cadastro()["prefeitura"]["slug"], email=email, nome=nome, papel="secretaria", senha_clara=CHAVE, secretaria=secretaria)
+    con.execute("UPDATE usuario SET cargo = 'Professor' WHERE id = %s", (n,))
+    if prefeitura:
+        con.execute("UPDATE usuario SET prefeitura_id = %s, secretaria_id = NULL, papel = 'central' WHERE id = %s", (prefeitura, n))
+    return n
+
+
+def _apaga(con, conta):  # noqa: F811
+    return con.execute("SELECT apagar_conta(%s, 'x') AS r", (conta,)).fetchone()["r"]
+
+
+def _texto(con):  # noqa: F811
+    return con.execute("SELECT texto FROM parte_do_documento").fetchone()["texto"].replace("João d'Ávila Conceiçãozinho", "OUTRO")      # é outra palavra, e fica
+
+
+@pytest.mark.parametrize("nome", ["João d'Ávila Conceição", "JOAO  D'AVILA CONCEICAO"])
+def test_o_texto_de_uma_pessoa_nao_vai_para_o_cargo_da_que_tem_o_mesmo_nome(con, pessoa, compra, nome):  # noqa: F811
+    """Com as duas vivas o nome fica, e quando a última sai ele sai sem cargo no lugar: o texto pode ser da que saiu antes."""
+    outra = _outra_conta(con, nome, "outro@teste.invalid")
+    assert _apaga(con, pessoa)["nos_textos"] is False and NOME in _texto(con)
+    assert _apaga(con, outra)["nos_textos"] is True
+    texto = _texto(con)
+    assert NOME not in texto and "[nome retirado]" in texto and "Professor" not in texto and "São OUTRO" in texto
+
+
+def test_o_nome_que_esta_dentro_do_de_outra_pessoa_nao_estraga_o_dela(con, pessoa, compra):  # noqa: F811
+    maior = _outra_conta(con, NOME + " Prado", "prado@teste.invalid")
+    con.execute("UPDATE parte_do_documento SET texto = texto || %s", (f" Confere: {NOME} Prado.",))
+    assert _apaga(con, pessoa)["nos_textos"] is False and f"{NOME} Prado." in _texto(con)
+    # a do nome maior sai com o cargo dela, porque o nome inteiro é só dela
+    assert _apaga(con, maior)["nos_textos"] is True and "Confere: Professor, Secretaria" in _texto(con) and "Prado" not in _texto(con)
+
+
+def test_a_pessoa_de_mesmo_nome_em_outra_prefeitura_nao_segura_o_nome(con, pessoa, compra):  # noqa: F811
+    fora = con.execute("INSERT INTO prefeitura (slug, nome) VALUES ('outra', 'Outra') RETURNING id").fetchone()["id"]
+    _outra_conta(con, NOME, "fora@teste.invalid", prefeitura=fora)
+    assert _apaga(con, pessoa)["nos_textos"] is True and NOME not in _texto(con) and "Diretor de compras, Secretaria" in _texto(con)

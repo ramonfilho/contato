@@ -223,7 +223,7 @@ def criar_usuario(con: db.Conexao, *, prefeitura: str, email: str, nome: str, pa
             secretaria_id = linha_s["id"]
         # a senha nova fecha as sessões abertas, e quem muda de secretaria ou de perfil perde o poder de criar acessos. Antes da migração 0054 as duas colunas não existem
         tem_as_colunas = con.execute("SELECT to_jsonb(u) ? 'cria_acessos' AS tem FROM (SELECT (jsonb_populate_record(NULL::usuario, '{}')).*) u").fetchone()["tem"]
-        do_poder = (f", sessoes_valem_desde = {int(time.time())}, cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id"
+        do_poder = (f", sessoes_valem_desde = {_sessoes_desde_agora()}, cria_acessos = usuario.cria_acessos AND usuario.secretaria_id IS NOT DISTINCT FROM EXCLUDED.secretaria_id"
                     if tem_as_colunas else "")
         return con.execute(
             "INSERT INTO usuario (prefeitura_id, email, nome, senha_hash, papel, secretaria_id, ve_custo) "
@@ -341,9 +341,14 @@ def nomear_aprovador(con: db.Conexao, quem_id: int, alvo_id: int, *, tipos: list
                       "ON CONFLICT (secretaria_id, tipo, usuario_id) WHERE retirado_em IS NULL DO NOTHING", (alvo.id, linha["id"], tipo, quem.id, agora))
 
 
+def _sessoes_desde_agora() -> int:
+    """A hora desde a qual as sessões valem: o segundo seguinte. A sessão guarda a hora em segundos inteiros, e a que abriu no mesmo segundo da troca é de antes dela."""
+    return int(time.time()) + 1
+
+
 def _com_a_senha_nova(senha_clara: str) -> dict[str, Any]:
     """O que muda na linha quando a senha é trocada: a guardada, os erros voltam a zero, e a sessão aberta antes desta hora não vale mais."""
-    return {"senha_hash": hash_da_senha(senha_clara), "erros_seguidos": 0, "bloqueado_ate": None, "sessoes_valem_desde": int(time.time())}
+    return {"senha_hash": hash_da_senha(senha_clara), "erros_seguidos": 0, "bloqueado_ate": None, "sessoes_valem_desde": _sessoes_desde_agora()}
 
 
 def trocar_a_propria_senha(con: db.Conexao, quem_id: int, *, atual: str, nova: str, agora: dt.datetime | None = None) -> int:
@@ -388,7 +393,7 @@ def mudar_usuario(con: db.Conexao, quem_id: int, alvo_id: int, *, cria_acessos: 
     if senha_clara is not None:
         campos: dict[str, Any] = _com_a_senha_nova(senha_clara)
     elif bloqueado is not None:
-        campos = {"acesso_bloqueado_em": db.agora_iso() if bloqueado else None, **({"sessoes_valem_desde": int(time.time())} if bloqueado else {})}
+        campos = {"acesso_bloqueado_em": db.agora_iso() if bloqueado else None, **({"sessoes_valem_desde": _sessoes_desde_agora()} if bloqueado else {})}
     else:
         campos = {"cria_acessos": cria_acessos}
     alcance = "papel = 'secretaria'" + ("" if quem.papel == "central" else " AND secretaria_id = %(dela)s AND NOT cria_acessos AND id <> %(quem)s")
@@ -445,6 +450,26 @@ def _contar_o_erro(con: db.Conexao, linha: Mapping[str, Any], agora: dt.datetime
     erros = linha["erros_seguidos"] + 1
     ate = (agora + dt.timedelta(minutes=MINUTOS_DE_BLOQUEIO)).isoformat(timespec="seconds") if erros >= ERROS_PARA_BLOQUEAR else None
     con.execute("UPDATE usuario SET erros_seguidos = %s, bloqueado_ate = COALESCE(%s, bloqueado_ate) WHERE id = %s", (0 if ate else erros, ate, linha["id"]))
+
+
+def conferir_sessao(con: db.Conexao, sessao: Any) -> None:
+    """A sessão que a tela diz ter ainda vale: a conta existe, o acesso não está bloqueado e ela abriu depois da última troca da senha. Senão a recusa é a de quem está fora do
+    cadastro, e a tela fecha a sessão. A tela guarda o acesso por 60 segundos, e quem sabe na hora é o banco."""
+    quem, aberta = (sessao.get("usuario_id"), sessao.get("aberta_em")) if isinstance(sessao, dict) else (None, None)
+    linha = None if type(quem) is not int or type(aberta) is not int else con.execute(
+        f"SELECT {BLOQUEADO_EM} AS bloqueado, {SESSOES_DESDE} FROM usuario WHERE id = %s", (quem,)).fetchone()
+    if linha is None or linha["bloqueado"] or aberta < linha["desde"]:
+        raise AcessoNegado("usuario fora do cadastro")
+
+
+def sessoes_valem_desde(con: db.Conexao, usuario_id: int) -> int:
+    return con.execute(f"SELECT {SESSOES_DESDE} FROM usuario WHERE id = %s", (usuario_id,)).fetchone()["desde"]
+
+
+def conta_do_email(con: db.Conexao, email: Any) -> dict[str, int]:
+    """De que conta é a tentativa de entrar que não deu certo, só para o registro de acesso. Vazio quando o e-mail está fora do cadastro. A tela não mostra a ninguém."""
+    linha = con.execute("SELECT id FROM usuario WHERE email = %s", (email.strip().lower() if isinstance(email, str) else "",)).fetchone()
+    return {"conta": linha["id"]} if linha else {}
 
 
 def autenticar(con: db.Conexao, email: str, senha_digitada: str, agora: dt.datetime | None = None) -> Usuario:
