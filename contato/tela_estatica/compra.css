@@ -156,7 +156,12 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
 .filtros.completar legend{font-weight:600;padding:0 6px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
-.filtros.completar .br-radio,.filtros.completar .br-checkbox{margin:0;overflow-wrap:anywhere}
+.filtros.completar :is(.br-radio,.br-checkbox){margin:0;display:flex;gap:10px;align-items:flex-start;min-width:0}
+.filtros.completar :is(.br-radio,.br-checkbox) label{flex:1;min-width:0;overflow-wrap:anywhere}
+.filtros.completar :is(.br-radio,.br-checkbox) input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--interactive)}
+.filtros.completar .br-select-nativo label{font-size:14px;font-weight:600}
+.filtros.completar .enderecos:not([hidden]){display:grid;gap:6px;justify-items:start}
+.filtros.completar .enderecos .br-button{height:auto;min-height:36px;padding:6px 14px;text-align:left;white-space:normal;font-size:14.5px;overflow-wrap:anywhere}
 .filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
 .filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
 .filtros.completar td{padding:3px 8px 3px 0}

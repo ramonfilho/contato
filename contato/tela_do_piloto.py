@@ -101,7 +101,7 @@ TAMANHO_DA_LINHA_DO_PEDIDO = 4 * 500 * 6 + 200
 # contato/caracteres_dos_campos.py, e a página usa a mesma, porque a página e o servidor comparam o texto do pedido.
 INVISIVEIS, ESPACOS = expressao(SOMEM), expressao(VIRAM_ESPACO, "+")
 CAMPOS_CRUS = frozenset({"senha", "senha2"})      # a senha é conferida letra por letra: limpar mudaria a senha de quem a criou com esse caractere
-TEMPO_DO_COMPLEMENTO_S = 20.0            # quanto o modelo tem para achar a linha do plano e a dotação. A página já está aberta, e a pessoa não espera por ele
+TEMPO_DO_COMPLEMENTO_S, TOKENS_DO_COMPLEMENTO = 20.0, 1500      # o pensamento conta nos tokens da resposta, que mede de 100 a 900. quanto o modelo tem para achar a linha do plano e a dotação. A página já está aberta, e a pessoa não espera por ele
 # o texto de uma parte de documento tem parágrafos e listas: cada linha dele é limpa como os outros campos, e a quebra de linha fica
 CAMPOS_COM_LINHAS = frozenset({"texto_da_parte"})
 TEXTOS_POR_CONSULTA = 10                 # o que pedido.encaixar aceita por chamada
@@ -1187,25 +1187,38 @@ def julgar_candidatas(objeto: str, candidatas: list[dict]) -> dict:
     return juiz.julgar_por_maioria(objeto, candidatas, juiz.chave_do_parametro(parametro))
 
 
-def perguntar_ao_modelo(perguntas: dict[str, tuple[str, str]], modelo: str) -> dict[str, str]:
-    """{nome: a resposta} de cada pergunta (a instrução e o texto), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com a
-    sugestão que já tinha."""
+def perguntar_ao_modelo(perguntas: dict[str, dict[str, str]]) -> dict[str, str]:
+    """{nome: a resposta} de cada pergunta ({"sistema", "texto", "modelo"}), feitas ao mesmo tempo. Sem a chave, ou com o modelo fora do ar, a que falhou fica de fora, e a tela segue com
+    a sugestão que já tinha. O pensamento fica como o modelo quer, com o esforço médio: o Sonnet 5.6 recusa (400) o pedido que o desliga, e a medida foi feita assim."""
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro:
         return {}
     chave = juiz.chave_do_parametro(parametro)
+    pais = {"inference_geo": juiz.PAIS_DO_MODELO} if hasattr(juiz, "PAIS_DO_MODELO") else {}      # o campo chega com o pacote de segurança
 
-    def uma(pergunta: tuple[str, str]) -> str:
-        pedido = {"model": modelo, "max_tokens": 300, "system": pergunta[0], "thinking": {"type": "disabled"}, "messages": [{"role": "user", "content": pergunta[1]}]}
+    def uma(nome: str, p: dict[str, str]) -> str:
+        pedido = {"model": p["modelo"], "max_tokens": TOKENS_DO_COMPLEMENTO, "system": p["sistema"], "output_config": {"effort": "medium"}, **pais,
+                  "messages": [{"role": "user", "content": p["texto"]}]}
+        inicio = time.monotonic()
         try:
-            return juiz._texto_da_resposta(juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S))
+            dado = juiz.chamar(chave, pedido, tempo=TEMPO_DO_COMPLEMENTO_S)
+            resposta, uso = juiz._texto_da_resposta(dado), dado.get("usage") or {}
         except juiz.ErroDoJuiz as erro:
-            print(f"[tela-do-piloto] complemento sem modelo: {erro}", file=sys.stderr, flush=True)
+            print(para_o_log(f"[tela-do-piloto] complemento sem modelo: {nome}: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
             return ""
+        print(para_o_log(f"[tela-do-piloto] complemento {nome}: {p['modelo']}, {uso.get('input_tokens', 0)} e {uso.get('output_tokens', 0)} tokens, "
+                         f"US$ {custo_da_resposta(p['modelo'], uso):.5f}, {time.monotonic() - inicio:.1f} s"), file=sys.stderr, flush=True)
+        return resposta
     with ThreadPoolExecutor(max_workers=2) as fila:
-        ditas = dict(zip(perguntas, fila.map(uma, perguntas.values()), strict=True))
+        ditas = dict(zip(perguntas, fila.map(uma, perguntas, perguntas.values()), strict=True))
     return {nome: dita for nome, dita in ditas.items() if dita}
+
+
+def custo_da_resposta(modelo: str, uso: dict) -> float:
+    """O custo em dólar de uma resposta, pela tabela contato/precos_modelo.json, na primeira faixa de preço do modelo."""
+    preco = json.loads((Path(__file__).parent / "precos_modelo.json").read_text(encoding="utf-8"))["modelos"][modelo]["faixas"][0]
+    return (uso.get("input_tokens", 0) * preco["entrada"] + uso.get("output_tokens", 0) * preco["saida"]) / 1e6
 
 
 def dizer_as_relacoes(objeto: str, compras: list[dict]) -> dict:

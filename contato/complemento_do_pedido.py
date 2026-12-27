@@ -2,7 +2,7 @@
 
 Entrada: o pedido já aberto (a secretaria e os itens), as compras antigas de Contagem (passado_da_compra), o plano anual de contratações e a lei do orçamento.
 Processamento: cada assunto já nasce com a melhor sugestão e com a frase que diz de onde ela saiu. Os tamanhos saem de compras reais (contato/tamanhos_de_compras.py). A entrega e a dotação saem das compras antigas da mesma secretaria, e pesa
-mais a que compra coisa parecida e a mais nova. A linha do plano sai primeiro da classe do item no Catálogo Federal, e depois o modelo lê o plano inteiro e a corrige, porque
+mais a que compra coisa parecida e a mais nova. A linha do plano sai primeiro da classe do item no Catálogo Federal, e depois o modelo lê os assuntos do plano e a corrige, porque
 em 6 de 15 compras medidas a linha era de outra secretaria. O modelo também escolhe entre as dotações. Ele responde só com número de linha e código que estão na lista.
 Saída: uma linha por assunto em complemento_do_pedido (migração 0064), com o que foi sugerido e o que a pessoa confirmou. compra.ler a devolve em "pedido" (`do_banco`).
 
@@ -27,7 +27,9 @@ QUANTAS_OPCOES = 3
 QUE_CITAM_O_PLANO = Path(__file__).parent / "dados" / "compras_que_citam_o_plano.json"
 CADA_DIAS = {7: 52, 15: 24, 30: 12, 60: 6, 90: 4, 180: 2}      # em um ano, quantas entregas dá cada intervalo
 MAXIMO_DE_PARTES_DA_ENTREGA, MAXIMO_DE_TAMANHOS = 60, 14
+EXEMPLOS_DO_PLANO, LETRAS_DO_EXEMPLO, LETRAS_DO_ASSUNTO, LETRAS_DO_PEDIDO, COMPRAS_DA_DOTACAO = 5, 110, 60, 700, 10      # o que cabe na pergunta do plano para ela custar menos de 1 centavo de dólar
 DE_MATERIAL = ("30", "32", "52")        # os elementos da natureza da despesa que compram coisa: consumo, distribuição gratuita e equipamento. Os outros pagam serviço ou obra
+EXEMPLO_PARECIDO = 0.1                 # abaixo disso a compra antiga só tem palavra solta em comum com o pedido, e o exemplo atrapalha
 NOMES_DA_VARIACAO = ("tamanho", "cor", "modelo")
 SEM_PESO = frozenset(["para", "com", "dos", "das", "uma", "por", "que", "sem", "sob", "aos", "nas", "nos", "registro", "precos", "futura", "eventual", "contratacao", "empresa", "especializada", "aquisicao", "fornecimento", "prestacao", "servicos", "servico", "atender", "necessidades", "secretaria", "municipal", "contagem", "municipio", "prefeitura", "demanda", "conforme"])
 FORA_DO_PLANO = ("Esta compra não está no plano anual de contratações, e por isso precisa antes da aprovação do secretário de Planejamento (Decreto Municipal 1.316/2024, "
@@ -86,7 +88,8 @@ def texto_do_endereco(e: dict[str, Any]) -> str:
     return ", ".join(p for p in (e["via"], e["numero"], f"Bairro {e['bairro']}" if e.get("bairro") else "", f"CEP {cep[:5]}-{cep[5:]}" if len(cep) == 8 else "") if p)
 
 
-def sugerir_entrega(antigas: list[dict[str, Any]], todas: list[dict[str, Any]]) -> tuple[dict[str, Any], list[Any], str]:
+def sugerir_entrega(antigas: list[dict[str, Any]], todas: list[dict[str, Any]], servico: bool = False) -> tuple[dict[str, Any], list[Any], str]:
+    vezes = "etapas" if servico else "entregas"
     ruas: dict[tuple[str, str], dict[str, Any]] = {}
     for a in antigas:
         for lugar, e in enumerate(a["enderecos"]):
@@ -110,7 +113,7 @@ def sugerir_entrega(antigas: list[dict[str, Any]], todas: list[dict[str, Any]]) 
         return valor, [], "Nenhuma compra antiga desta secretaria diz onde entregar. O prazo é o mais comum nas compras de Contagem. Escreva o endereço."
     n = melhores[0]["vezes"]
     origem = (f"O endereço veio de {n} compra{'s' if n > 1 else ''} desta secretaria, e a mais parecida com o pedido é a {_numero(melhores[0]['compra'])}. "
-              + ("O número de entregas também veio delas." if cada else "Elas não dizem quantas entregas foram, e por isso a sugestão é uma só."))
+              + ((f"O número de {vezes} também veio delas.") if cada else f"Elas não dizem quantas {vezes} foram, e por isso a sugestão é uma só."))
     return valor, ditos[1:], origem
 
 
@@ -188,7 +191,7 @@ def sugerir_dotacao(pedido: str, antigas: list[dict[str, Any]], orcamento: list[
     saida = []
     for chave in sorted(notas, key=lambda c: (do_outro(c), -notas[c] * (1 if c in da_lei or not da_lei else 0.5)))[:quantas]:
         d = da_lei.get(chave)
-        saida.append({"codigo": orcamento_da_prefeitura.codigo(d) if d else escrito[chave], "acao": chave[1], "nome_da_acao": d["nome_da_acao"] if d else "",
+        saida.append({"codigo": orcamento_da_prefeitura.codigo(d) if d else escrito[chave], "acao": chave[1], "nome_da_acao": orcamento_da_prefeitura.nome_em_portugues(d["nome_da_acao"]) if d else "",
                       "natureza": orcamento_da_prefeitura.NATUREZAS.get(chave[2], chave[2]), "fonte": d["fonte"] if d else "", "unidade": d["nome_da_unidade"] if d else "",
                       "ano": d["ano"] if d else None, "compra": de_onde.get(chave)})
     return saida, origem_da_dotacao(saida[0]) if saida else ""
@@ -201,37 +204,68 @@ def origem_da_dotacao(d: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # As duas perguntas ao modelo. Ele devolve números que estão na lista, e o resto é descartado.
 
-SISTEMA_DO_PLANO = """Você trabalha no setor de compras da Prefeitura de Contagem. Recebe um pedido de compra e o plano anual de contratações inteiro, em que cada assunto vem seguido dos \
-números das linhas e da secretaria de cada uma. Diga em qual linha do plano o pedido se encaixa.
-Escolha primeiro o assunto que compra a mesma coisa que o pedido, mesmo escrito com outras palavras, pelo que a coisa é e não pelo lugar onde será usada. Dentro do assunto, prefira a \
-linha da secretaria que pede. Se ela não tiver linha daquele assunto, use a de outra secretaria, porque isso acontece com frequência.
+SISTEMA_DO_PLANO = """Você trabalha no setor de compras da Prefeitura de Contagem. Recebe um pedido de compra e os assuntos do plano anual de contratações, numerados. Diga em qual assunto do plano o \
+pedido se encaixa.
+Escolha o assunto que compra a mesma coisa que o pedido, mesmo escrito com outras palavras, pelo que a coisa é e não pelo lugar onde será usada.
+O pedido diz em quais assuntos a secretaria que pede já tem linha. O certo costuma ser um deles, mas muitas compras usam a linha de outra secretaria.
 Quando a prefeitura já pôs num assunto uma compra igual à do pedido, siga o que ela fez, mesmo que outro nome pareça melhor.
-Responda numa linha só, com até 3 números de linhas de assuntos diferentes, do mais provável ao menos provável, assim: LINHAS: 12, 340, 7
-Se nenhum assunto do plano serve, responda: LINHAS: nenhuma"""
-SISTEMA_DA_DOTACAO = """Você trabalha no planejamento da Prefeitura de Contagem. Recebe um pedido de compra, as dotações possíveis da secretaria que pede, numeradas, e compras antigas \
-dela com as dotações que usaram. Diga de quais dotações o dinheiro deve sair.
+Responda só com uma linha, com os números de 3 assuntos diferentes, do mais provável ao menos provável, assim: ASSUNTOS: 12, 140, 7
+Se nenhum assunto do plano serve, responda: ASSUNTOS: nenhum
+
+OS ASSUNTOS DO PLANO
+"""
+SISTEMA_DA_DOTACAO = """Você trabalha no planejamento da Prefeitura de Contagem. Recebe um pedido de compra, as dotações possíveis da secretaria que pede, numeradas, e compras antigas dela com \
+os números das dotações que usaram. Diga de quais dotações o dinheiro deve sair.
 Olhe a ação (para que serve o gasto) e a natureza (material de consumo, equipamento permanente, serviço de empresa, obra). A compra antiga do mesmo assunto é a melhor pista.
-Responda numa linha só, com os números de 3 dotações da lista, da mais provável à menos provável, assim: DOTACOES: 4, 1, 9"""
+Responda só com uma linha, com os números de 3 dotações da lista, da mais provável à menos provável, assim: DOTACOES: 4, 1, 9"""
 
 
-def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], secretaria: str, citadas: list[dict[str, Any]] | None = None) -> str:
-    """`citadas` são as compras antigas que escreveram a linha do plano no edital: {objeto, classe}. As 12 mais parecidas com o pedido entram como exemplo."""
-    por_assunto: dict[str, list[str]] = defaultdict(list)
-    for l in linhas:
-        por_assunto[l["classe"] or ""].append(f"{l['numero']} {l['secretaria'] or 'sem secretaria'}")
-    plano = "\n".join(f"{classe}: {'. '.join(onde)}" for classe, onde in por_assunto.items())
-    assuntos, vale = {_nome_igual(a) for a in por_assunto}, []
-    for igual, k in sorted(((s, k) for k, s in enumerate(semelhancas(texto_do_pedido(itens), [x["objeto"] or "" for x in citadas or []]))), reverse=True):
-        if igual > 0.05 and _nome_igual(citadas[k]["classe"]) in assuntos:
-            vale.append(f"- {' '.join((citadas[k]['objeto'] or '').split())[:200]} => {citadas[k]['classe']}")
-    exemplos = "\n\nCOMO A PREFEITURA JÁ CLASSIFICOU\n" + "\n".join(vale[:12]) if vale else ""
-    return f"O PLANO\n{plano}{exemplos}\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{texto_do_pedido(itens)}"
+def assuntos_do_plano(linhas: list[dict[str, Any]]) -> list[str]:
+    """Os assuntos do plano, um de cada, em ordem alfabética. O número do assunto é o lugar dele aqui, o mesmo na pergunta e na leitura da resposta."""
+    return sorted({l["classe"] for l in linhas if l["classe"]})
 
 
-def pergunta_da_dotacao(pedido: str, opcoes: list[dict[str, Any]], antigas: list[dict[str, Any]], secretaria: str) -> str:
-    lista = "\n".join(f"{n}. {o['codigo']} | ação: {o['nome_da_acao'] or o['acao']} | {o['natureza']}" for n, o in enumerate(opcoes, 1))
-    passado = "\n".join(f"- {(a['objeto'] or '')[:220]} | {', '.join(a['dotacoes'][:4])}" for a in [a for a in antigas if a["dotacoes"]][:8])
-    return f"AS DOTAÇÕES\n{lista}\n\nCOMPRAS ANTIGAS DA SECRETARIA\n{passado or '- nenhuma'}\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{pedido}"
+def pergunta_do_plano(itens: list[dict[str, Any]], linhas: list[dict[str, Any]], secretaria: str, slug: str, citadas: list[dict[str, Any]], tipos: dict[str, str]) -> dict[str, str]:
+    """{"sistema", "texto"}. O sistema traz a instrução e os assuntos do plano do mesmo tipo do pedido, material ou serviço (`tipos`, de tipos_dos_assuntos). O texto traz a secretaria, o
+    pedido, as compras parecidas e os assuntos do outro tipo que elas ou as palavras do pedido apontam.
+    A linha dentro do assunto é regra (`linhas_do_modelo`), e por isso o modelo recebe perto de 100 assuntos em vez das 580 linhas. A pergunta caiu de 4,3 para 0,7 centavo de dólar.
+    `citadas` são as compras antigas que escreveram a linha do plano no edital: {objeto, classe}. As mais parecidas com o pedido entram como exemplo."""
+    assuntos, texto = assuntos_do_plano(linhas), texto_do_pedido(itens)[:LETRAS_DO_PEDIDO]
+    numero, de_nome = {a: n for n, a in enumerate(assuntos, 1)}, {_nome_igual(a): a for a in assuntos}
+    exemplos: list[tuple[str, str]] = []
+    for igual, k in sorted(((s, k) for k, s in enumerate(semelhancas(texto, [x["objeto"] or "" for x in citadas]))), reverse=True):
+        if igual >= EXEMPLO_PARECIDO and len(exemplos) < EXEMPLOS_DO_PLANO and (assunto := de_nome.get(_nome_igual(citadas[k]["classe"]))):
+            exemplos.append((" ".join((citadas[k]["objeto"] or "").split())[:LETRAS_DO_EXEMPLO], assunto))
+    tipo = Counter(i["tipo"] for i in itens).most_common(1)[0][0]
+    curto = lambda a: (re.sub(r"^SERVIÇOS DE ", "", " ".join(a.split())) if tipo == "servico" else " ".join(a.split()))[:LETRAS_DO_ASSUNTO].capitalize()
+    bloco = lambda quais: "\n".join(f"{numero[a]} {curto(a)}" for a in quais)
+    do_tipo = [a for a in assuntos if tipos.get(a, tipo) == tipo]
+    apontados = {a for _, a in exemplos}.union(a for a in assuntos if palavras(a).intersection(palavras(texto)))
+    outros = bloco(a for a in assuntos if a in apontados and a not in do_tipo)
+    dela = sorted({numero[l["classe"]] for l in linhas if l["secretaria_slug"] == slug and l["classe"]})
+    partes = [f"OUTROS ASSUNTOS QUE PODEM SERVIR\n{outros}" if outros else "",
+              "COMO A PREFEITURA JÁ CLASSIFICOU\n" + "\n".join(f"- {objeto} => {numero[assunto]}" for objeto, assunto in exemplos) if exemplos else "",
+              f"O PEDIDO\nSecretaria que pede: {secretaria}. Ela tem linha nos assuntos {', '.join(map(str, dela))}.\n{texto}" if dela else f"O PEDIDO\nSecretaria que pede: {secretaria}\n{texto}"]
+    return {"sistema": SISTEMA_DO_PLANO + bloco(do_tipo), "texto": "\n\n".join(p for p in partes if p)}
+
+
+def _chave_da_dotacao(codigo: str) -> tuple[str, str, str] | None:
+    """O órgão, a ação e a natureza de um código, sem o que muda de um ano para o outro."""
+    p = codigo.split(".")
+    return (p[0][:3], p[4], p[5][:6]) if len(p) >= 6 else None
+
+
+def pergunta_da_dotacao(pedido: str, opcoes: list[dict[str, Any]], antigas: list[dict[str, Any]], secretaria: str) -> dict[str, str]:
+    """A compra antiga diz a dotação pelo número da lista, e não pelo código de 28 algarismos, que custa mais e não diz nada ao modelo."""
+    lista = "\n".join(f"{n}. {o['nome_da_acao'] or 'ação ' + o['acao']} | {o['natureza']}" for n, o in enumerate(opcoes, 1))
+    numero = {_chave_da_dotacao(o["codigo"]): n for n, o in reversed(list(enumerate(opcoes, 1)))}
+    passado = []
+    for a in antigas:
+        usou = list(dict.fromkeys(str(numero[k]) for d in a["dotacoes"] if (k := _chave_da_dotacao(d)) in numero))[:4]
+        if usou and len(passado) < COMPRAS_DA_DOTACAO:
+            passado.append(f"- {' '.join((a['objeto'] or '').split())[:180]} => {', '.join(usou)}")
+    return {"sistema": SISTEMA_DA_DOTACAO, "texto": f"AS DOTAÇÕES\n{lista or 'nenhuma'}\n\nCOMPRAS ANTIGAS DA SECRETARIA E AS DOTAÇÕES QUE USARAM\n{chr(10).join(passado) or 'nenhuma'}"
+                                                   f"\n\nO PEDIDO\nSecretaria que pede: {secretaria}\n{pedido[:LETRAS_DO_PEDIDO]}"}
 
 
 def numeros_da_resposta(resposta: str, marca: str) -> list[int]:
@@ -239,17 +273,15 @@ def numeros_da_resposta(resposta: str, marca: str) -> list[int]:
     return list(dict.fromkeys(int(n) for n in re.findall(r"\d+", achados[-1])))[:QUANTAS_OPCOES] if achados else []
 
 
-def linhas_do_modelo(resposta: str, linhas: list[dict[str, Any]], secretaria: str) -> list[dict[str, Any]] | None:
-    """As linhas que o modelo escolheu, com a da secretaria que pede na frente das outras do mesmo assunto. None quando a resposta não veio no formato."""
-    por_numero = {l["numero"]: l for l in linhas}
-    escolhidas = [por_numero[n] for n in numeros_da_resposta(resposta, "LINHAS") if n in por_numero]
-    if not escolhidas:
-        return [] if re.search(r"LINHAS\s*:\s*nenhuma", resposta or "", re.IGNORECASE) else None
+def linhas_do_modelo(resposta: str, linhas: list[dict[str, Any]], slug: str) -> list[dict[str, Any]] | None:
+    """Uma linha para cada assunto que o modelo escolheu: a da secretaria que pede e, quando ela não tem, a de maior valor. None quando a resposta não veio no formato."""
+    assuntos = assuntos_do_plano(linhas)
     saida = []
-    for l in escolhidas:
-        dela = [x for x in linhas if x["classe"] == l["classe"] and x["secretaria_slug"] == secretaria]
-        saida.append(l if l["secretaria_slug"] == secretaria or not dela else max(dela, key=lambda x: x["valor"] or 0))
-    return list({l["numero"]: l for l in saida}.values())
+    for n in numeros_da_resposta(resposta, "ASSUNTOS"):
+        if 1 <= n <= len(assuntos):
+            do_assunto = [l for l in linhas if l["classe"] == assuntos[n - 1]]
+            saida.append(max([l for l in do_assunto if l["secretaria_slug"] == slug] or do_assunto, key=lambda l: l["valor"] or 0))
+    return saida or ([] if re.search(r"ASSUNTOS\s*:\s*nenhum", resposta or "", re.IGNORECASE) else None)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -266,6 +298,16 @@ def linhas_do_plano(con: db.Conexao, ano: int) -> list[dict[str, Any]]:
         "SELECT p.ano, p.numero_item AS numero, p.classe_codigo, COALESCE(p.classe_nome, p.descricao) AS classe, COALESCE(se.nome, s.nome_lido, p.unidade_requisitante) AS secretaria, "
         "se.slug AS secretaria_slug, p.valor_total AS valor FROM item_do_plano_anual p LEFT JOIN secretaria_do_item_do_plano s USING (id_pca, numero_item) "
         "LEFT JOIN secretaria se ON se.id = s.secretaria_id WHERE p.ano = %s AND p.retirado_em IS NULL ORDER BY p.numero_item", (_do_ano(con, "item_do_plano_anual", ano),)).fetchall()]
+
+
+def tipos_dos_assuntos(con: db.Conexao) -> dict[str, str]:
+    """{assunto do plano: "material" ou "servico"}, pelo nome da classe ou do grupo no Catálogo Federal, que é o do plano. O nome que está nos dois lados fica de fora, e vai nas duas listas."""
+    tipos: dict[str, set[str]] = defaultdict(set)
+    for l in con.execute("SELECT DISTINCT tipo, classe_nome, grupo_nome FROM item_do_catalogo_federal").fetchall():
+        for nome in (l["classe_nome"], l["grupo_nome"]):
+            tipos[_nome_igual(nome)].add(l["tipo"])
+    do_plano = [l["classe"] for l in con.execute("SELECT DISTINCT COALESCE(classe_nome, descricao) AS classe FROM item_do_plano_anual WHERE retirado_em IS NULL").fetchall()]
+    return {a: next(iter(tipos[_nome_igual(a)])) for a in do_plano if a and len(tipos.get(_nome_igual(a), ())) == 1}
 
 
 def compras_antigas(con: db.Conexao, prefeitura: str, secretaria: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -327,7 +369,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """O complemento do pedido. Na primeira vez calcula e grava as sugestões, sem esperar o modelo, e "perguntas" traz o que a tela ainda tem de perguntar a ele."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     ditos, texto = {g["assunto"] for g in p["gravadas"]}, texto_do_pedido(p["itens"])
-    perguntas: dict[str, str] = {}
+    perguntas: dict[str, dict[str, str]] = {}
     if not {"entrega", "plano", "dotacao"} <= ditos or any(not g["pelo_modelo"] and not g["confirmado"] for g in p["gravadas"] if g["assunto"] in ("plano", "dotacao")):
         antigas, todas = compras_antigas(con, p["prefeitura"], p["secretaria"])
         antigas, plano = com_peso(texto, antigas, hoje), linhas_do_plano(con, hoje.year)
@@ -335,10 +377,10 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
         lei = [dict(l) for l in con.execute("SELECT * FROM dotacao_do_orcamento WHERE ano = %s ORDER BY ordem", (ano_da_lei,)).fetchall()
                if orcamento_da_prefeitura.secretaria_da_unidade(l["unidade"]) == p["secretaria"]]
         dotacoes, de_onde = sugerir_dotacao(texto, antigas, lei, 14, tipo_do_pedido(p["itens"]))
-        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], compras_que_citam(con)), "dotacao": pergunta_da_dotacao(texto, dotacoes, antigas, p["nome"])}
+        perguntas = {"plano": pergunta_do_plano(p["itens"], plano, p["nome"], p["secretaria"], compras_que_citam(con), tipos_dos_assuntos(con)), "dotacao": pergunta_da_dotacao(texto, dotacoes, antigas, p["nome"])}
         if not ditos:
             with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-                entrega, outros, de_quem = sugerir_entrega(antigas, todas)
+                entrega, outros, de_quem = sugerir_entrega(antigas, todas, bool(_e_servico(p["itens"])))
                 _gravar(a, usuario_id, processo_id, "entrega", None, {**entrega, **_e_servico(p["itens"])}, outros, de_quem)
                 for i in p["itens"]:
                     if dela := sugerir_variacao(i):
@@ -361,9 +403,9 @@ def o_modelo_disse(con: db.Conexao, usuario_id: int, processo_id: int, *, respos
     if "plano" in abertas and "plano" in respostas:
         linhas = linhas_do_modelo(respostas["plano"], linhas_do_plano(con, hoje.year), p["secretaria"])
         if linhas:
-            novas.append(("plano", _linha(linhas[0]), [_linha(l) for l in linhas[1:]], f"O sistema leu o plano de {linhas[0]['ano']} inteiro, e esta é a linha mais próxima do pedido."))
+            novas.append(("plano", _linha(linhas[0]), [_linha(l) for l in linhas[1:]], f"O sistema comparou o pedido com os assuntos do plano de {linhas[0]['ano']}, e esta é a linha mais próxima."))
         elif linhas == []:
-            novas.append(("plano", {"fora_do_plano": True}, [], "O sistema leu o plano inteiro, e nenhuma linha tem este assunto."))
+            novas.append(("plano", {"fora_do_plano": True}, [], "O sistema comparou o pedido com os assuntos do plano, e nenhum serve."))
     if "dotacao" in abertas and "dotacao" in respostas and (antes := [abertas["dotacao"]["valor"], *abertas["dotacao"]["opcoes"]]):
         ordem = [antes[n - 1] for n in numeros_da_resposta(respostas["dotacao"], "DOTACOES") if 1 <= n <= len(antes)]
         if ordem:

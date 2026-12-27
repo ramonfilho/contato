@@ -11,13 +11,15 @@ from typing import Any
 
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
-from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO, SISTEMA_DA_DOTACAO, SISTEMA_DO_PLANO
+from contato.complemento_do_pedido import MAXIMO_DE_TAMANHOS, NOMES_DA_VARIACAO
 from contato.tela_visual import _e
 
 ROTA = "/completar"
 INTERVALOS = (("7", "toda semana"), ("15", "a cada 15 dias"), ("30", "todo mês"), ("60", "a cada 2 meses"), ("90", "a cada 3 meses"), ("180", "a cada 6 meses"))
 LINHAS_LIVRES = 2                         # linhas vazias depois dos tamanhos sugeridos
-MODELO = "claude-sonnet-5-6"              # em 31 compras que citam a linha do plano, a certa ficou entre as 3 em 27. Com o modelo pequeno, em 24
+# Medido em 27/12/2026. A linha do plano, em 35 compras de 2026: a certa em primeiro em 33 e entre as 3 em 35, por 0,72 centavo de dólar e 2 s, igual à pergunta com o plano inteiro, que custava 4,3. Com o modelo pequeno, em primeiro em 29.
+# A dotação, em 70 compras: em primeiro em 33 e entre as 3 em 43 com o pequeno, por 0,04 centavo. O maior dava 34 e 45, por 0,43, e os dois juntos passavam de 1 centavo por pedido.
+MODELOS = {"plano": "claude-sonnet-5-6", "dotacao": "claude-haiku-5-5"}
 
 
 def _campo(id_: str, rotulo: str, valor: Any, extra: str = "") -> str:
@@ -56,10 +58,11 @@ def bloco_da_dotacao(c: dict) -> str:
 def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
     nomes = (("Onde e quando o serviço será feito", "Endereço do serviço", "Em quantas etapas (1 é de uma vez)", "Prazo para começar cada etapa, em dias") if e.get("servico")
              else ("Entrega", "Endereço da entrega", "Em quantas entregas (1 é de uma vez)", "Prazo de cada entrega, em dias"))
-    lista = "".join(f'<option value="{_e(o)}"></option>' for o in opcoes)
+    lista = ('<div class="enderecos" data-enderecos hidden><p class="ajuda">Outros endereços desta secretaria:</p>' + "".join(f'<button class="br-button" type="button" data-endereco>{_e(o)}</button>' for o in opcoes) + "</div>"
+             if opcoes else "")
     intervalos = "".join(f'<option value="{v}"{" selected" if str(e.get("cada_dias") or "30") == v else ""}>{_e(r)}</option>' for v, r in INTERVALOS)
-    return (f'<fieldset data-assunto="entrega"><legend>{nomes[0]}</legend>{_de_onde(e)}{_campo("endereco", nomes[1], e["endereco"], " list=enderecos maxlength=300 required")}'
-            f'<datalist id="enderecos">{lista}</datalist>{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
+    return (f'<fieldset data-assunto="entrega"><legend>{nomes[0]}</legend>{_de_onde(e)}<div class="br-textarea"><label for="endereco">{nomes[1]}</label>'
+            f'<textarea id="endereco" name="endereco" rows="2" maxlength="300" required>{_e(e["endereco"])}</textarea></div>{lista}{_campo("partes", nomes[2], e["partes"], " inputmode=numeric size=4 required")}'
             f'<div class="br-select-nativo"><label for="cada_dias">Se for mais de uma, de quanto em quanto tempo</label><select id="cada_dias" name="cada_dias">{intervalos}</select></div>'
             f'{_campo("prazo_dias", nomes[3], e["prazo_dias"], " inputmode=numeric size=4 required")}'
             f'<div class="br-checkbox"><input id="prazo_uteis" name="prazo_uteis" type="checkbox" value="1"{" checked" if e.get("prazo_uteis") else ""}>'
@@ -73,7 +76,7 @@ def _bloco_da_variacao(v: dict, item: dict) -> str:
         f'<td><label class="sr-only" for="v{v["item_id"]}q{k}">Quantidade {k + 1}</label><input id="v{v["item_id"]}q{k}" name="v{v["item_id"]}q{k}" type="text" inputmode="decimal" size="8" '
         f'value="{_e(str(p["quantidade"]).replace(".", ","))}" data-parte></td></tr>'
         for k, p in enumerate((v["partes"] + [{"nome": "", "quantidade": ""}] * LINHAS_LIVRES)[:MAXIMO_DE_TAMANHOS]))
-    return (f'<fieldset data-assunto="variacao" data-total="{_e(total)}"><legend>{_e(item["texto"][:80])}: quantos de cada {_e(v["nome"])}</legend>{_de_onde(v)}'
+    return (f'<fieldset data-assunto="variacao" data-total="{_e(total)}"><legend>{_e(item["texto"][:1].upper() + item["texto"][1:80])}: quantos de cada {_e(v["nome"])}</legend>{_de_onde(v)}'
             f'<input type="hidden" name="v{v["item_id"]}" value="{_e(v["nome"])}"><table><thead><tr><th scope="col">{_e(v["nome"].capitalize())}</th><th scope="col">Quantidade</th></tr></thead>'
             f'<tbody>{linhas}</tbody></table><p class="ajuda" role="status" data-soma>O total tem de dar {_e(total)}. Se este item não varia, deixe as quantidades em branco.</p></fieldset>')
 
@@ -127,7 +130,7 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         return tc.nao_achou(tela, base, cascata)
     c, erro = fonte.complemento(usuario_id, numero), ""
     if metodo == "POST" and campos.get("acao") == "modelo":
-        if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: ({"plano": SISTEMA_DO_PLANO, "dotacao": SISTEMA_DA_DOTACAO}[k], t) for k, t in c["perguntas"].items()}, MODELO)):
+        if c["perguntas"] and (respostas := tela.perguntar_ao_modelo({k: {**p, "modelo": MODELOS[k]} for k, p in c["perguntas"].items()})):
             c = fonte.o_modelo_disse(usuario_id, numero, respostas)
         return tela._resposta(200, bloco_do_plano(c) + bloco_da_dotacao(c))
     if metodo == "POST":

@@ -72,6 +72,8 @@ def _do_complemento(con: db.Conexao) -> None:
             for n, (classe, valor) in enumerate((("VESTUÁRIO E UNIFORMES", 120000), ("MANUTENÇÃO DE EQUIPAMENTOS", 240000), ("MATERIAL DE ESCRITÓRIO", 60000), ("GÊNEROS ALIMENTÍCIOS", 40000)), 101):
                 con.execute("INSERT INTO item_do_plano_anual (id_pca, numero_item, cnpj_orgao, ano, unidade_requisitante, descricao, classe_nome, valor_total, lido_em) "
                             "VALUES (%s, %s, %s, %s, 'SECRETARIA MUNICIPAL DE SAÚDE', %s, %s, %s, %s)", (f"plano-{do_ano}", n, ALFA, do_ano, classe, classe, valor, agora))
+                con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
+                            "VALUES (%s, %s, (SELECT id FROM secretaria WHERE slug = 'saude'), 'SECRETARIA MUNICIPAL DE SAÚDE', 'portal', 'portal', %s)", (f"plano-{do_ano}", n, agora))
         for l in con.execute("SELECT chave_origem FROM compra_publicada_do_orgao ORDER BY chave_origem").fetchall():
             con.execute("INSERT INTO passado_da_compra (chave_compra, enderecos, prazo, forma, dotacoes, versao, lida_em) VALUES (%s, %s, %s, %s, %s, %s, %s)", (
                 l["chave_origem"], json.dumps([{"via": "Rua Dois", "numero": "225", "bairro": "Jardim Riacho das Pedras", "cep": "32250010", "vezes": 2}]), json.dumps({"dias": 10, "uteis": True}),
@@ -116,7 +118,9 @@ class Casa:
         os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
         nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
         # o modelo leva um segundo para responder, como na nuvem, e a página não fica parada esperando
-        tela.perguntar_ao_modelo = lambda perguntas, _modelo: time.sleep(1) or {"plano": "LINHAS: 101, 102", "dotacao": "DOTACOES: 1, 2, 3"}
+        # os assuntos do plano inventado, em ordem: 1 alimentos, 2 manutenção, 3 escritório, 4 vestuário
+        tela.perguntar_ao_modelo = lambda perguntas: time.sleep(1) or {
+            "plano": "ASSUNTOS: 2, 4" if "manutenção" in perguntas["plano"]["texto"].lower().split("o pedido")[-1] else "ASSUNTOS: 4, 2", "dotacao": "DOTACOES: 1, 2, 3"}
         tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
         self._administra(f"CREATE DATABASE {self.banco}_molde")
         molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)

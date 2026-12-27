@@ -17,10 +17,15 @@
       });
     };
     completar.addEventListener('input', somar); somar();
+    todos('[data-enderecos]', completar).forEach(function (b) { b.hidden = false; });      // sem JavaScript os botões não fazem nada, e ficam escondidos
+    completar.addEventListener('click', function (e) {
+      var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;
+      if (outro) { var antes = campo.value; campo.value = outro.textContent; outro.textContent = antes; campo.focus(); }      // troca os dois, e o de antes continua à mão
+    });
     if (completar.hasAttribute('data-perguntar')) {
       var mexeu = {}, estado = $('[data-estado]', completar);
       completar.addEventListener('change', function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
-      estado.textContent = 'O sistema está lendo o plano anual inteiro para conferir a linha e a dotação. Você já pode confirmar.';
+      estado.textContent = 'O sistema está comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.';
       // quem confirma antes da resposta espera por ela no mesmo clique, e a compra segue com a linha conferida
       var lendo = true, apertou = null, segue = function () { lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
       completar.addEventListener('submit', function (e) {

@@ -93,10 +93,70 @@ LINHAS = [{"ano": 2026, "numero": n, "classe_codigo": "1", "classe": k, "secreta
           for n, k, s in ((207, "CAFÉ, CHÁ E CHOCOLATE", "educacao"), (208, "CAFÉ, CHÁ E CHOCOLATE", "administracao"), (15, "GRÁFICA", "obras"))]
 
 
-def test_a_linha_do_modelo_passa_para_a_da_secretaria_que_pede():
-    assert [l["numero"] for l in c.linhas_do_modelo("LINHAS: 208, 15, 9999", LINHAS, "educacao")] == [207, 15]
-    assert c.linhas_do_modelo("LINHAS: nenhuma", LINHAS, "educacao") == []
+def test_a_linha_do_assunto_e_a_da_secretaria_que_pede():
+    assert c.assuntos_do_plano(LINHAS) == ["CAFÉ, CHÁ E CHOCOLATE", "GRÁFICA"]
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1, 2, 9999", LINHAS, "educacao")] == [207, 15]
+    assert [l["numero"] for l in c.linhas_do_modelo("ASSUNTOS: 1", LINHAS, "administracao")] == [208]
+    assert c.linhas_do_modelo("ASSUNTOS: nenhum", LINHAS, "educacao") == []
     assert c.linhas_do_modelo("não sei", LINHAS, "educacao") is None
+
+
+def _pedido(texto, tipo):
+    return [{"id": 1, "tipo": tipo, "codigo": 1, "texto": texto, "descricao": None, "quantidade": Decimal(40), "unidade": "unidade"}]
+
+
+def test_a_pergunta_do_plano_leva_so_os_assuntos_do_tipo_do_pedido():
+    linhas = LINHAS + [{**LINHAS[0], "numero": 30, "classe": "SERVIÇOS DE  LAVANDERIA", "secretaria_slug": "saude"}]
+    tipos = {"CAFÉ, CHÁ E CHOCOLATE": "material", "GRÁFICA": "servico", "SERVIÇOS DE  LAVANDERIA": "servico"}
+    material = c.pergunta_do_plano(_pedido("pó de coador", "material"), linhas, "Secretaria Municipal de Educação", "educacao", [], tipos)
+    assert "1 Café, chá e chocolate" in material["sistema"] and "avanderia" not in material["sistema"] + material["texto"]
+    assert "Ela tem linha nos assuntos 1." in material["texto"]
+    servico = c.pergunta_do_plano(_pedido("lavagem de roupa", "servico"), linhas, "Secretaria Municipal de Saúde", "saude", [], tipos)
+    assert "2 Gráfica\n3 Lavanderia" in servico["sistema"] and "Café" not in servico["sistema"]
+
+
+def test_a_compra_antiga_parecida_e_a_palavra_do_pedido_trazem_o_assunto_do_outro_tipo():
+    tipos = {"CAFÉ, CHÁ E CHOCOLATE": "material", "GRÁFICA": "servico"}
+    citadas = [{"objeto": "impressão de cartilhas coloridas", "classe": "GRÁFICA"}, {"objeto": "ração para cavalos", "classe": "CAFÉ, CHÁ E CHOCOLATE"}]
+    texto = c.pergunta_do_plano(_pedido("cartilhas coloridas", "material"), LINHAS, "Obras", "obras", citadas, tipos)["texto"]
+    assert "OUTROS ASSUNTOS QUE PODEM SERVIR\n2 Gráfica" in texto and "- impressão de cartilhas coloridas => 2" in texto
+    assert "ração" not in texto                        # sem nada em comum com o pedido, a compra antiga não vira exemplo
+
+
+def test_a_pergunta_da_dotacao_diz_o_numero_e_nao_o_codigo():
+    opcoes = [{"codigo": "1123.12.361.0004.2062.339030", "acao": "2062", "nome_da_acao": "Merenda", "natureza": "material de consumo"}]
+    antigas = [{"objeto": "café torrado", "dotacoes": ["1123.12.361.0004.2062.33903000.01500000", "1123.12.361.0004.9999.33903000"]}, {"objeto": "obra", "dotacoes": []}]
+    texto = c.pergunta_da_dotacao("café", opcoes, antigas, "Secretaria Municipal de Educação")["texto"]
+    assert "1. Merenda | material de consumo" in texto and "- café torrado => 1\n" in texto and "1123" not in texto and "obra" not in texto
+
+
+def test_a_pergunta_cabe_em_um_centavo_de_dolar():
+    """O plano de 2026 tem 207 assuntos, e o de 2027 tem 222. Com 130 do mesmo tipo e o pedido mais comprido que cabe, a pergunta e a resposta do maior modelo ficam abaixo do limite."""
+    linhas = [{**LINHAS[0], "numero": n, "classe": f"SERVIÇOS DE {'MANUTENÇÃO E REPARO DE EQUIPAMENTOS ' * 3}{n}"} for n in range(130)]
+    citadas = [{"objeto": "manutenção de elevadores " * 20, "classe": linhas[0]["classe"]}] * 30
+    p = c.pergunta_do_plano(_pedido("manutenção de elevadores " * 200, "servico"), linhas, "Secretaria Municipal de Educação", "educacao", citadas, {})
+    letras = len(p["sistema"]) + len(p["texto"])
+    assert letras / 2.9 * 2 / 1e6 + 200 * 10 / 1e6 < 0.01      # 2,9 letras por token, a menor razão medida nas 35 compras, e 200 tokens de resposta
+
+
+def test_o_modelo_recebe_o_que_a_anthropic_aceita(monkeypatch):
+    """O Sonnet 5.6 devolve erro 400 quando o pedido desliga o pensamento, e a página ficaria sem a resposta dele."""
+    from contato import juiz_da_base_de_leitura as juiz
+    from contato import tela_do_piloto as tela
+    pedidos = []
+    monkeypatch.setenv(juiz.VARIAVEL_DO_PARAMETRO, "/x")
+    monkeypatch.setattr(juiz, "chave_do_parametro", lambda _nome: "k")
+    monkeypatch.setattr(juiz, "chamar", lambda _chave, pedido, tempo: pedidos.append(pedido) or {"stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "ASSUNTOS: 1"}],
+                                                                                                "usage": {"input_tokens": 3000, "output_tokens": 100}})
+    perguntas = {k: {"sistema": "s", "texto": "t", "modelo": m} for k, m in tela_do_complemento.MODELOS.items()}
+    assert tela.perguntar_ao_modelo(perguntas) == {"plano": "ASSUNTOS: 1", "dotacao": "ASSUNTOS: 1"}
+    assert {p["model"] for p in pedidos} == set(tela_do_complemento.MODELOS.values())
+    assert all("thinking" not in p and "temperature" not in p and p["max_tokens"] >= 1000 for p in pedidos)
+    assert tela.custo_da_resposta("claude-sonnet-5-6", {"input_tokens": 3000, "output_tokens": 100}) == pytest.approx(0.007)
+
+
+def test_o_nome_da_acao_perde_a_maiuscula_das_palavras_curtas():
+    assert orcamento_da_prefeitura.nome_em_portugues("Manutenção, Ampliação E Fortalecimento Da Rede De Atenção Primária") == "Manutenção, Ampliação e Fortalecimento da Rede de Atenção Primária"
 
 
 def test_a_dotacao_da_compra_antiga_vem_na_frente():

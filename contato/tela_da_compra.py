@@ -488,7 +488,7 @@ def MOLDE_DO_MODELO() -> str:
     return MOLDE_DA_ESPERA
 
 
-AVISOS = {"aberta": "Pedido {} aberto.", "completo": "Pedido {} completo. Os documentos já saem com a entrega, os tamanhos, o plano e a dotação.",
+AVISOS = {"aberta": "Pedido {} aberto.", "completo": "Pedido {} completo. Os documentos já saem com estes dados.",
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
 
