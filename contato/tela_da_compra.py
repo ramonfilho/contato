@@ -21,6 +21,7 @@ from contato.tela_visual import _e, icone
 COLUNA_DO_VALOR = '<th scope="col" class="num">Valor estimado</th>'
 SPAN_DO_TEXTO, LINHA_DE_ACOES = '<span class="message-body"> ', '<div class="acoes-linha">'
 LISTA, COMPRA, DOCUMENTO, PRECOS, MODELO = "/compras", "/compra", "/documento", "/precos", "/compras-parecidas"
+BAIXAR = "/documento/baixar"
 FUSO = timezone(timedelta(hours=-3))
 JA_ANDOU = "Esta compra já tinha andado. A página mostra como ela está agora."
 O_QUE_FOI_FEITO = {"enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido com o motivo."}
@@ -124,6 +125,11 @@ def voltar(base: str, compra: dict, de: str) -> tuple[str, str]:
 def botao_de_voltar(base: str, compra: dict, de: str) -> str:
     texto, destino = voltar(base, compra, de)
     return f'<a class="br-button" href="{destino}" data-de-volta>{icone("back")}<span>{_e(texto)}</span></a>'
+
+
+def botao_de_baixar(base: str, compra: dict, tipo: str, texto: str = "Baixar em PDF", aviso: str = "PDF baixado.", pequeno: bool = False) -> str:
+    return (f'<a class="br-button secondary{" small" if pequeno else ""}" href="{endereco(base, BAIXAR, compra["processo"]["id"], tipo=tipo)}" data-ui-baixa data-aviso="{_e(aviso)}">'
+            f'{icone("download")}<span>{_e(texto)}</span></a>')
 
 
 def nome_da_vez(compra: dict, situacao: dict) -> str:
@@ -337,7 +343,7 @@ def _quadro_das_etapas(base: str, cascata: dict, compra: dict, s: dict, preenche
     numero, linhas, hoje = compra["processo"]["id"], "", agora().date().isoformat()
     por_etapa = {a["etapa"]: a for a in compra["andamentos"] if a["acao"] in ("aprovou", "enviou")}
     # na etapa que já acabou, o campo que ninguém preencheu some
-    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"  # noqa: E731
+    dito_ou = lambda rotulo, valor, vazio, feita: "" if feita and not valor else f"<small>{rotulo}</small>{_e(valor) or f'<em>{vazio}</em>'}"
     nomes = sorted({p["nome"] for p in compra["pessoas"].values()} | {cascata["usuario"]["nome"]})
     for n, (slug, nome) in enumerate(etapas.ETAPAS, 1):
         campos, feita, da_vez = compra["campos"].get(slug, {}), n < s["numero"] or s["etapa"] == "pronto", n == s["numero"] and s["etapa"] != "pronto"
@@ -405,7 +411,8 @@ def _documentos(base: str, compra: dict, s: dict) -> str:
             valor = f'Valor da compra: {visual.reais(visual.Decimal(str(precos["total"])))}.' if precos and precos.get("total") is not None else "O valor da compra sai daqui."
             linhas += linha("Pesquisa de preços", etiqueta("ok", "check", "Fechada") if fechada else etiqueta("info", "clock", "Aberta") if aberta else etiqueta_do_estado("nao"), valor,
                             endereco(base, PRECOS, numero, de=de) if aberta else None)
-    return f'<section class="bloco" aria-labelledby="h-docs"><h2 id="h-docs">Documentos</h2><ul class="documentos-da-compra">{linhas}</ul></section>'
+    from contato import baixar_documentos  # aqui dentro, porque ele abre este arquivo
+    return f'<section class="bloco" aria-labelledby="h-docs"><h2 id="h-docs">Documentos</h2><ul class="documentos-da-compra">{linhas}</ul>{baixar_documentos.bloco_de_baixar(base, compra)}</section>'
 
 
 def _sei(base: str, cascata: dict, compra: dict, abre: bool) -> str:
@@ -468,7 +475,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
 
 
 def MOLDE_DO_MODELO() -> str:
-    from contato.tela_compras_parecidas import MOLDE_DA_ESPERA  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    from contato.tela_compras_parecidas import (
+        MOLDE_DA_ESPERA,  # o que entra na página assim que a pessoa clica em Escolher o modelo
+    )
     return MOLDE_DA_ESPERA
 
 

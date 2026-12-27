@@ -151,3 +151,5 @@ fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padd
 .da-compra .rodape-da-escolha p{margin:0;flex:1 1 320px}
 .da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
 .da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha p{display:none}
+.baixar-todos{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;border-top:1px solid var(--bring-soft);padding-top:14px}
+.baixar-todos p{flex:1 1 260px;margin:0;font-size:14.5px;color:var(--bring-muted)}

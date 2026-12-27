@@ -69,12 +69,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode
 
-from contato import nuvem  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
+from contato import (
+    nuvem,  # chamadas_de_ia e cotacao_dolar entram dentro das funções do custo: arrastam o psycopg, que a partida a frio paga
+    toque,
+)
 from contato import tela_exemplo as exemplo
 from contato import tela_visual as visual
 from contato.caracteres_dos_campos import SOMEM, VIRAM_ESPACO, expressao
-from contato import toque
 from contato.porta_do_cpf import para_o_log
+
 
 def __getattr__(nome: str) -> Any:
     """`tela.chamadas_de_ia` e `tela.cotacao_dolar` continuam existindo para quem os lê (os testes), mas só são importados na primeira
@@ -339,9 +342,8 @@ def _fonte_do_container(funcao: str) -> Fonte:
 
 def fonte_direta(con: Any) -> Fonte:
     """A mesma fonte, chamando a operação no banco de uma conexão aberta (para teste e para o ensaio local)."""
-    from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
-
     from contato.acesso_do_piloto import AcessoNegado
+    from contato.lambdas import compras_banco  # as operações acesso.* moram na função do banco do piloto
 
     def chamar(op: str, argumentos: dict, leitura_s: float | None = None) -> Any:
         try:
@@ -830,7 +832,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     from contato import usuarios_na_tela  # só aqui: o resto da tela não paga a importação
     cascata = _cascata(fonte, usuario_id, segredo, sessao)
     central = cascata["usuario"]["papel"] == "central"
-    nao_ha = lambda: _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))  # noqa: E731
+    nao_ha = lambda: _resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma página.", base, cascata))
     if not central and cascata["usuario"].get("cria_acessos") is not True:
         return nao_ha()
 
@@ -869,7 +871,7 @@ def _usuarios(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | 
     valores = {k: campos.get(k, "")[:200] for k in ("nome", "email", "papel", "secretaria", *(campo for campo, _, _ in usuarios_na_tela.APROVA))}
     if not central:
         valores.update(papel="secretaria", secretaria=cascata["secretarias"][0]["slug"] if cascata["secretarias"] else "")
-    de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)  # noqa: E731
+    de_novo = lambda codigo, texto, campo="": pagina(codigo, valores=valores, erro=texto, campo_errado=campo)
     if not campos.get("senha") or campos.get("senha") != campos.get("senha2"):
         return de_novo(400, visual.SENHAS_DIFERENTES, "senha2")
     if valores["papel"] not in usuarios_na_tela.PERFIS:
@@ -913,7 +915,7 @@ def _pedido(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | No
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + visual.LINHAS_DO_PEDIDO * TAMANHO_DA_LINHA_DO_PEDIDO)
     if not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, cascata)
-    escrito = lambda nome: campos.get(nome, "")[:500]  # noqa: E731
+    escrito = lambda nome: campos.get(nome, "")[:500]
     acao = campos.get("acao")
     if acao == "linha":
         n, texto, busca = campos.get("n", ""), escrito("t"), escrito("b")
@@ -1016,7 +1018,8 @@ def _compras(evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | N
 
 
 # rota: (o módulo, o tamanho máximo do envio)
-PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384)}
+PAGINAS_DA_COMPRA = {"/compra": ("tela_da_compra", 16_384), "/documento": ("tela_do_documento", 400_000), "/precos": ("tela_dos_precos", 16_384),
+                     "/documento/baixar": ("baixar_documentos", 1_024)}
 
 
 def _da_compra(rota: str, evento: dict, fonte: Fonte, usuario_id: int | None, sessao: str | None, base: str, metodo: str, segredo: str) -> dict:
@@ -1061,7 +1064,7 @@ def _compras_parecidas(evento: dict, fonte: Fonte, usuario_id: int | None, sessa
     if usuario_id is None:
         return _para_entrar(evento, base, sessao)
     from contato import tela_compras_parecidas  # só aqui: o resto da tela não paga a importação
-    ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)  # noqa: E731
+    ler_cascata = lambda: _cascata(fonte, usuario_id, segredo, sessao)
     campos = _formulario(evento, TAMANHO_MAXIMO_DO_CORPO + TAMANHO_DA_LISTA_DAS_COMPRAS) if metodo == "POST" else {}
     if metodo == "POST" and not _token_confere(campos, segredo, sessao):
         return _envio_recusado(base, ler_cascata())
@@ -1073,7 +1076,8 @@ TOQUE = {"toque": "compras"}      # o endereço da função põe sempre requestC
 
 def _aprontar_a_copia() -> dict:
     """O que a primeira pessoa pagaria nesta cópia: os módulos que só entram quando a página pede e a chave do modelo que escolhe."""
-    from contato import fornecedores_na_tela, juiz_da_base_de_leitura as juiz, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    from contato import fornecedores_na_tela, tela_compras_parecidas, vetor_de_sentido  # noqa: F401
+    from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     try:
         if parametro:
@@ -1109,7 +1113,7 @@ def vetor_do_pedido(objeto: str, invocar_modelo: Callable[[str, dict], dict] | N
     if relogio() < _sentido_parado_ate:
         return None, {"erro": f"LimiteDoModelo: vetor em pausa depois de um HTTP 429 (mais {round(_sentido_parado_ate - relogio())} s)"}
     inicio = time.perf_counter()
-    levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}  # noqa: E731
+    levou = lambda: {"ms_do_vetor": round((time.perf_counter() - inicio) * 1000, 1)}
     try:
         vetor, gasto = vetor_de_sentido.calcular_um(objeto, invocar_modelo)
         return vetor_de_sentido.para_base64(vetor), {**gasto, **levou()}
@@ -1206,7 +1210,8 @@ def buscar_com_sentido(evento: dict, funcao: str, invocar_banco: Callable[[str, 
     busca pelas palavras (a mesma primeira compra parecida, ou nenhuma), a resposta fica como veio. Quando é outra, a tela chama o banco
     de novo com escolha_do_juiz, e a resposta passa a ser essa. Se o juiz falhar (chave, erro, tempo, recusa), a resposta é a das palavras
     e "juiz" diz o erro. Em "juiz" vão as candidatas, a escolha, a frase do modelo, os tokens, o custo e o tempo."""
-    from contato import juiz_da_base_de_leitura as juiz, vetor_de_sentido  # só aqui: o resto da tela nunca paga a importação
+    from contato import juiz_da_base_de_leitura as juiz  # só aqui: o resto da tela nunca paga a importação
+    from contato import vetor_de_sentido
     inicio = time.perf_counter()
     argumentos = {k: v for k, v in evento.items() if k not in ("op", "juiz")}
     parametro = parametro_do_juiz if parametro_do_juiz is not None else os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
