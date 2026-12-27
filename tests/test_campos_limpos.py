@@ -203,7 +203,8 @@ def test_nenhum_campo_escrito_no_codigo_das_telas_ficou_fora_do_percurso(con, mo
         texto = arquivo.read_text(encoding="utf-8")
         no_codigo |= {re.sub(r"\{n\}$", "n", nome) for nome in re.findall(r'<(?:input|textarea|select|button)\b[^>]*?\bname="([^"]+)"', texto)}
         no_codigo |= set(re.findall(r'_campo_select\("[^"]+", "([^"]+)"', texto))
-    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}"} == set()                # os três são moldes, e os nomes que eles recebem estão no percurso
+    assert no_codigo - achados - {"{nome}", "{k}", "{_e(k)}"} - {"volta"} == set()    # os três são moldes, e os nomes que eles recebem estão no percurso
+    # volta é a página em que a pessoa estava quando a sessão acabou. Ninguém a escreve, e quem a confere é tests/test_pacote_de_interface.py
 
 
 def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
@@ -212,7 +213,9 @@ def test_a_senha_nunca_e_limpa_e_os_outros_campos_sempre(con, monkeypatch):
             sujos = {k: SUJO(x or "x") for k, x in valores.items()}
             lidos = tela._formulario({"body": urlencode(sujos)}, 10**6)
             assert {k for k in lidos if lidos[k] == sujos[k]} == senhas == set(valores).intersection(tela.CAMPOS_CRUS)
-            assert all(lidos[k] == tela.limpo(x or "x") for k, x in valores.items() if k not in senhas)
+            # o texto de uma parte de documento é o único que guarda a quebra de linha, e cada linha dele sai limpa
+            como = lambda k: tela.limpo_com_linhas if k in tela.CAMPOS_COM_LINHAS else tela.limpo  # noqa: E731
+            assert all(lidos[k] == como(k)(x or "x") for k, x in valores.items() if k not in senhas)
     chave = "chave\ufeffde teste\u200b "                                              # quem criou a senha assim entra com ela, e só com ela
     acesso.criar_usuario(con, prefeitura="contagem", email="marca@teste.invalid", nome="M", papel="central", senha_clara=chave)
     v = Visita(con, monkeypatch)
