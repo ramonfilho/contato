@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from contato.medidas_do_preco import avisos, em_aberto, perguntas, responder, resto, valendo  # noqa: F401  as regras da página são as de verdade
+
 
 def _medida(chave: str, pergunta: str, por_que: str, sugestao: str, origem: str, peso: int = 3) -> dict[str, Any]:
-    return {"chave": chave, "item": 1, "pergunta": pergunta, "por_que": por_que, "sugestao": sugestao, "origem": origem, "resposta": "", "peso": peso}
+    return {"chave": chave, "item": 1, "nome": pergunta.rstrip("?"), "fonte": "orgaos" if sugestao else "", "pergunta": pergunta, "por_que": por_que, "sugestao": sugestao, "origem": origem, "resposta": "", "peso": peso}
 
 
 PESQUISA = {"simples": False, "origem": "Quatro termos de referência de outros órgãos.", "medidas": [
@@ -14,12 +16,3 @@ PESQUISA = {"simples": False, "origem": "Quatro termos de referência de outros 
     _medida("i1_pecas", "Quem paga as peças?", "Com a peça dentro do preço, a empresa cobra mais por mês.", "", ""),
     _medida("i1_cor", "Qual é a cor?", "A cor não muda o preço.", "", "", 1)]}
 SIMPLES = {"simples": True, "origem": "O pedido já diz tudo.", "medidas": []}
-
-
-def perguntas(pesquisa: dict[str, Any] | None) -> list[dict[str, Any]]:
-    p = pesquisa or {}
-    return [] if p.get("simples") else [{k: m[k] for k in ("chave", "item", "pergunta", "por_que", "sugestao", "origem", "resposta")} for m in p.get("medidas") or [] if m["peso"] >= 2][:3]
-
-
-def responder(pesquisa: dict[str, Any], respostas: dict[str, str]) -> dict[str, Any]:
-    return {**pesquisa, "medidas": [{**m, "resposta": respostas[m["chave"]]} if m["chave"] in respostas else m for m in pesquisa["medidas"]]}

@@ -28,7 +28,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
-from contato import (exigencias_da_compra, modelo, modelo_de_documento, objeto_regulado, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
+from contato import (exigencias_da_compra, medidas_do_preco, modelo, modelo_de_documento, objeto_regulado, perguntas_da_compra, pesquisa_do_objeto, redator_fim, regras_do_edital, regras_por_tipo,
                      sobra_de_outra_compra, valor_preliminar)
 from contato import redator_conferencia as conferencia
 from contato import redator_corte as corte
@@ -255,7 +255,8 @@ def fatos_da_compra(compra: Mapping[str, Any], estudo: str | None = None) -> lis
                         ("entregas", "Entregas"), ("gestor", "Gestor do contrato"), ("fiscal", "Fiscal do contrato")):
         if entrega.get(campo):
             linhas.append(f"{nome}: {str(entrega[campo]).rstrip('.')}.")
-    linhas += [f"Divisão das quantidades: {str(v).rstrip('.')}." for v in pedido["variacoes"]] + valor_preliminar.contas(compra)
+    linhas += [f"Divisão das quantidades: {str(v).rstrip('.')}." for v in pedido["variacoes"]] + perguntas_da_compra.contas(compra, valor_preliminar.contas(compra))
+    linhas += [f"{m['nome'][:1].upper() + m['nome'][1:]}, dito pela secretaria: {m['vale'].rstrip('.')}." for m in medidas_do_preco.valendo(compra.get("objeto")) if m["chave"] not in perguntas_da_compra.FORA_DO_QUADRO]
     # o plano e a dotação que ninguém confirmou não são fato: o programa os escreve como indicados, na parte deles, e o modelo só os recebe na obra, em que é ele quem escreve
     qual = natureza(compra)
     for frase, aviso in (regras_por_tipo.plano(compra), regras_por_tipo.dotacao(compra, qual)):
@@ -368,6 +369,7 @@ class Redacao:
     quedas: int = 0
 
     def __post_init__(self) -> None:
+        self.compra = perguntas_da_compra.na_compra(self.compra)
         self.partes = planejar(self.tipo, self.compra)
         self.natureza = natureza(self.compra)
         self.linhas, self.praxe = fatos_da_compra(self.compra, self.estudo), praxe_de_contagem(self.natureza)

@@ -81,16 +81,20 @@ def bloco_da_dotacao(c: dict) -> str:
 
 
 def bloco_do_preco(preco: dict) -> str:
-    """De 0 a 3 perguntas sobre a medida que forma o preço, já respondidas com o que é mais comum (Decisão 318). A compra simples não mostra nada."""
-    def uma(q: dict) -> str:
+    """As perguntas que só a secretaria sabe responder, no máximo três, e a lista do que o sistema já preencheu. Tudo vem com a resposta sugerida e de onde ela veio, e o botão da página confirma tudo."""
+    def uma(q: dict, rotulo: str) -> str:
         nome, porque = f'medida_{q["chave"]}', " ".join(p for p in (q["por_que"], f'De onde veio: {q["origem"].rstrip(".")}.' if q["origem"] else "") if p)
-        return (f'<div class="br-input"><label for="{nome}">{_e(q["pergunta"])}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
+        return (f'<div class="br-input"><label for="{nome}">{_e(rotulo)}</label><input id="{nome}" name="{nome}" type="text" maxlength="200" value="{_e(q["resposta"] or q["sugestao"])}" '
                 f'aria-describedby="{nome}-ajuda"><p class="ajuda" id="{nome}-ajuda">{_e(porque)}</p></div>')
-    ditas = [q for q in preco["perguntas"] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])]
-    if not ditas:
-        return ""
-    return ('<fieldset data-assunto="preco"><legend>O que muda o preço</legend><p class="ajuda">Se você não mudar nada, vale o que já está escrito.</p>'
-            f'{"".join(uma(q) for q in ditas)}</fieldset>')
+    tres, resto = ([q for q in preco.get(k) or [] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])] for k in ("perguntas", "resto"))
+    blocos = ""
+    if tres:
+        blocos += ('<fieldset data-assunto="preco"><legend>O que só a secretaria sabe</legend><p class="ajuda">Se a sugestão estiver certa, não mude nada. O que ficar em branco segura o envio do documento.</p>'
+                   f'{"".join(uma(q, q["pergunta"]) for q in tres)}</fieldset>')
+    if resto:
+        blocos += ('<fieldset data-assunto="resto"><legend>O que o sistema já preencheu</legend><p class="ajuda">Confira a lista. O botão Confirmar e seguir aceita todas de uma vez.</p>'
+                   f'{"".join(uma(q, q["nome"][:1].upper() + q["nome"][1:]) for q in resto)}</fieldset>')
+    return blocos
 
 
 def _bloco_da_entrega(e: dict, opcoes: list[str]) -> str:
@@ -157,7 +161,7 @@ def com_o_digitado(c: dict, enviado: dict[str, Any]) -> dict:
     if c["pedido"]["motivo"]:
         c["pedido"]["motivo"].update(enviado["motivo"])
     c["pedido"]["entrega"].update(enviado["entrega"])
-    for q in c["preco"]["perguntas"]:
+    for q in [*c["preco"]["perguntas"], *c["preco"].get("resto", [])]:
         q["resposta"] = enviado.get("precos", {}).get(q["chave"], q["resposta"])
     por_item = {v["item_id"]: v["partes"] for v in enviado["variacoes"]}
     for v in c["pedido"]["variacoes"]:

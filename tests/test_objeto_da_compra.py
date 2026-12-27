@@ -79,7 +79,7 @@ def test_a_sugestao_sai_do_que_ja_esta_guardado_sem_ir_ao_portal():
     q = medidas.perguntas(p)[0]
     assert (q["sugestao"], q["origem"]) == ("30 minutos", "o valor mais comum em 2 de 3 órgãos que compraram o mesmo")       # Betim conta uma vez, e a linha de 50 minutos não diz 30
     assert pediram == [["aula de hidroginástica"], ["sessão hidroginástica"]] and "30 dias" not in perguntar.vistas[1]
-    assert medidas.valendo(p)[0]["vale"] == "30 minutos"
+    assert medidas.valendo(p) == [] and medidas.perguntas(p)[0]["sugestao"] == "30 minutos"          # sem confirmação, a sugestão fica só na página
 
 
 def test_o_programa_confere_cada_linha_que_o_modelo_cita():
@@ -178,7 +178,7 @@ def test_a_conta_das_quantidades_e_o_valor_preliminar():
     c["preliminar"] = {"feita_em": "2026-12-27", "itens": [item], "total": 25200.0}
     assert "2.400 vezes R$ 10,50, igual a R$ 25.200,00" in valor.texto(c)
     assert valor.quadro(c)["linhas"] == [["1", "2.400", "R$ 10,50", "R$ 25.200,00", "5"]]
-    assert valor.TRES_EMPRESAS in valor.texto(compra("ração"))
+    assert valor.texto(compra("ração")) is None          # sem a consulta de preços, a parte espera por ela, como no ramo do valor
 
 
 def test_nao_pergunta_o_numero_que_o_pedido_ja_diz():

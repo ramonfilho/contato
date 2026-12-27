@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import pytest
 
+from contato import complemento_do_pedido as complemento
 from contato import complemento_do_pedido, db, tela_do_complemento
 from contato import tela_do_piloto as tela
 from tests import medidas_de_mentira
@@ -145,7 +146,7 @@ def medidas(monkeypatch):
 def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_mexer(con, fonte, saude, pedido, medidas):  # noqa: F811
     pede = {"token": tok(saude), "processo": pedido, "acao": "medidas"}
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert " data-medidas" in corpo and "O que muda o preço" not in corpo
+    assert " data-medidas" in corpo and "O que só a secretaria sabe" not in corpo
     espera = tratar(fonte, "/completar", "POST", pede, sessao=saude)
     assert (espera["statusCode"], espera["body"]) == (202, "")                                     # a pesquisa do objeto ainda não terminou
     _pesquisou(con, pedido, medidas_de_mentira.PESQUISA)
@@ -153,19 +154,21 @@ def test_as_perguntas_do_preco_chegam_depois_ja_respondidas_e_valem_sem_ninguem_
     assert chegou["statusCode"] == 200 and chegou["body"].count('name="medida_') == 3 and "Qual é a cor?" not in chegou["body"]
     assert 'value="1 visita"' in chegou["body"] and "De onde veio: o valor mais comum em 3 de 4 termos" in chegou["body"]
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert " data-medidas" not in corpo and "O que muda o preço" in corpo                          # quem volta à página já encontra as três
-    enviado = _campos(corpo) | {"medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301"}
+    assert " data-medidas" not in corpo and "O que só a secretaria sabe" in corpo                          # quem volta à página já encontra as três
+    assert "Quem paga as peças" in complemento.o_que_impede(con, int(pedido))                      # a sugestão que ninguém confirmou segura o estudo e o termo
+    enviado = _campos(corpo) | {"medida_i1_visitas_por_mes": "1 visita", "medida_i1_potencia_dos_aparelhos": "9.000 BTU", "medida_i1_pecas": "A empresa", "endereco": "Rua Dois, 225", "dotacao": "outra", "dotacao_outra": "1131.10.301"}
     r = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "confirmar", **enviado}, sessao=saude)
     assert r["statusCode"] == 303, re.findall(r"Nada foi gravado: [^<]*", r["body"])
     quem = con.execute("SELECT id FROM usuario WHERE email LIKE 'saude@%'").fetchone()["id"]
     ditas = {m["chave"]: (m["sugestao"], m["resposta"]) for m in fonte.compra(quem, int(pedido))["objeto"]["medidas"]}
-    assert ditas["i1_visitas_por_mes"] == ("1 visita", "") and ditas["i1_pecas"] == ("", "A empresa")
+    assert ditas["i1_visitas_por_mes"] == ("1 visita", "1 visita") and ditas["i1_pecas"] == ("", "A empresa")
+    assert complemento.o_que_impede(con, int(pedido)) is None
 
 
 def test_a_compra_simples_nao_mostra_pergunta_e_a_pesquisa_que_chega_antes_nao_apaga_as_sugestoes(con, fonte, saude, pedido, medidas):  # noqa: F811
     _pesquisou(con, pedido, medidas_de_mentira.SIMPLES)
     corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
-    assert "O que muda o preço" not in corpo and " data-medidas" not in corpo and 'data-assunto="entrega"' in corpo and "Dotação orçamentária" in corpo
+    assert "O que só a secretaria sabe" not in corpo and " data-medidas" not in corpo and 'data-assunto="entrega"' in corpo and "Dotação orçamentária" in corpo
     chegou = tratar(fonte, "/completar", "POST", {"token": tok(saude), "processo": pedido, "acao": "medidas"}, sessao=saude)
     assert (chegou["statusCode"], chegou["body"]) == (200, "")
 

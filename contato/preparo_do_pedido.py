@@ -62,7 +62,7 @@ def do_objeto(compra: Mapping[str, Any], *, quem: Mapping[str, int], banco: Banc
             raise
     temos = banco("complemento.do_mesmo_objeto", **quem)
     achada = pesquisa.pesquisar(compra, de_contagem=[pesquisa.Termo(t["orgao"], t["texto"], contagem=True) for t in temos["de_contagem"]], do_que_temos=do_que_temos,
-                                perguntar=ouvir, guardadas=temos["guardadas"])
+                                perguntar=ouvir, guardadas=temos["guardadas"], lista=temos.get("lista"))
     if calou and not achada["medidas"] and not achada["simples"]:         # nem a primeira pergunta teve resposta: gravada assim, ela valeria como "nada a perguntar"
         raise SemModelo(type(calou[0]).__name__) from calou[0]
     banco("complemento.guardar_objeto", pesquisa=achada, **quem)

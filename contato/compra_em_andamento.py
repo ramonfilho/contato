@@ -224,6 +224,8 @@ def andar(con: db.Conexao, usuario_id: int, processo_id: int, *, etapa: str, aca
             raise CompraInvalida(f"o edital e a minuta ainda tem {faltam} dado{'s' if faltam > 1 else ''} para preencher")
         if etapa == "edital" and (impede := troca_do_dado.o_que_impede_o_edital(a, compra)):
             raise CompraInvalida(impede)
+        if acao != "devolveu" and etapa in ("estudo-tecnico", "termo-de-referencia") and (impede := complemento_do_pedido.o_que_impede(a, processo_id)):
+            raise CompraInvalida(impede)
         ultima_autorizacao = etapa == "aprovacoes" and acao == "aprovou" and por == etapas_da_compra.DAS_APROVACOES[-1]
         if etapa == "pesquisa-de-precos" and acao != "devolveu" and (impede := pesquisa_de_precos.o_que_impede(a, processo_id, acao)):
             raise CompraInvalida(impede)

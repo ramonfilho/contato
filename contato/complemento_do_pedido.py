@@ -473,7 +473,7 @@ def _medidas() -> Any:
 def perguntas_do_preco(gravadas: list[dict[str, Any]]) -> dict[str, Any]:
     """{"prontas": se a pesquisa do objeto já terminou, "perguntas": de 0 a 3, no formato de medidas_do_preco.perguntas}. A compra simples não tem nenhuma."""
     pesquisa, medidas_do_preco = next((g["valor"] for g in gravadas if g["assunto"] == "objeto"), None), _medidas()
-    return {"prontas": pesquisa is not None or medidas_do_preco is None, "perguntas": medidas_do_preco.perguntas(pesquisa)[:3] if medidas_do_preco and pesquisa else []}
+    return {"prontas": pesquisa is not None or medidas_do_preco is None, **{k: getattr(medidas_do_preco, k)(pesquisa) if medidas_do_preco and pesquisa else [] for k in ("perguntas", "resto")}}
 
 
 def medidas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
@@ -488,27 +488,35 @@ def _da_pesquisa(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     return next((g["valor"] for g in _gravadas(v, processo_id) if g["assunto"] == "objeto"), None)
 
 
+def o_que_impede(v: db.Conexao, processo_id: int) -> str | None:
+    """Por que o estudo ou o termo ainda não segue: a sugestão que ninguém confirmou. A compra sem pesquisa do objeto segue como antes."""
+    pesquisa, medidas_do_preco = _da_pesquisa(v, processo_id), _medidas()
+    faltam = medidas_do_preco.em_aberto(pesquisa) if medidas_do_preco and pesquisa else []
+    return f"falta confirmar na página Complete o pedido: {', '.join(faltam[:4])}{f' e mais {len(faltam) - 4}' if len(faltam) > 4 else ''}" if faltam else None
+
+
 def objeto_do_banco(v: db.Conexao, processo_id: int) -> dict[str, Any] | None:
     """A pesquisa das medidas, com o que a pessoa respondeu. É o que o redator lê em compra["objeto"]. O texto dos termos de fora fica no banco: ele só serve à próxima compra igual."""
     pesquisa = _da_pesquisa(v, processo_id)
-    return None if pesquisa is None else {k: x for k, x in pesquisa.items() if k != "guardadas"}
+    return None if pesquisa is None else {k: x for k, x in pesquisa.items() if k not in ("guardadas", "lista")}
 
 
 def do_mesmo_objeto(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
     """O que o banco já tem do mesmo objeto, para a pesquisa que começa quando o pedido abre: os termos de Contagem, inteiros, e o que uma compra anterior da mesma secretaria já tirou do
     portal ("guardadas" é texto público de outros órgãos)."""
-    from contato import pesquisa_do_objeto
+    from contato import medidas_do_preco, perguntas_da_compra, pesquisa_do_objeto
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         meu = v.execute(f"SELECT p.titulo, {ITENS_DO_PEDIDO} AS itens FROM processo p WHERE p.id = %s", (processo_id,)).fetchone()
         outras = [({"titulo": "", "itens": l["itens"]}, l["valor"]) for l in v.execute(
             f"SELECT c.valor, {ITENS_DO_PEDIDO} AS itens FROM complemento_do_pedido c JOIN processo p ON p.id = c.processo_id WHERE c.assunto = 'objeto' AND p.id <> %s "
-            "AND jsonb_array_length(COALESCE(c.valor -> 'guardadas', '[]')) > 0 ORDER BY c.id DESC LIMIT 300", (processo_id,)).fetchall() if l["itens"]]
+            "AND (jsonb_array_length(COALESCE(c.valor -> 'guardadas', '[]')) > 0 OR c.valor -> 'lista' IS NOT NULL) ORDER BY c.id DESC LIMIT 300", (processo_id,)).fetchall() if l["itens"]]
     if meu is None:
         raise ComplementoInvalido(FORA_DO_ALCANCE)
     if not meu["itens"]:
-        return {"de_contagem": [], "guardadas": []}
+        return {"de_contagem": [], "guardadas": [], "lista": None}
     compra = {"titulo": meu["titulo"], "itens": meu["itens"]}
-    return {"de_contagem": [{"orgao": t.orgao, "texto": t.texto} for t in pesquisa_do_objeto.do_banco(con, compra)], "guardadas": pesquisa_do_objeto.do_mesmo_objeto(compra, outras)}
+    return {"de_contagem": [{"orgao": t.orgao, "texto": t.texto} for t in pesquisa_do_objeto.do_banco(con, compra)], "guardadas": pesquisa_do_objeto.do_mesmo_objeto(compra, outras),
+            "lista": next((p["lista"] for _, p in outras if perguntas_da_compra.reaproveitar(p.get("lista"), compra, medidas_do_preco.VERSAO, date.fromisoformat(db.agora_iso()[:10]))), None)}
 
 
 def descricoes_pagas(con: db.Conexao, *, textos: Any) -> dict[str, Any]:
@@ -658,7 +666,7 @@ def _motivo_conferido(m: dict[str, Any], outros: list[dict[str, Any]], hoje: dat
 
 def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dict[str, Any], entrega: dict[str, Any], variacoes: list[dict[str, Any]], plano: dict[str, Any], dotacao: dict[str, Any],
               precos: dict[str, str] | None = None) -> dict[str, Any]:
-    """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e só a que ela mudou é gravada: sem mudança, vale a sugestão. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
+    """Grava o que a pessoa conferiu, tudo de uma vez. `precos` são as respostas das medidas, pela chave, e o botão confirma todas as que estão na página, como estão escritas. A que ela deixa em branco continua em aberto. O que ela não mudou fica com a origem da sugestão, e o que ela mudou diz que foi ela."""
     p, hoje = _o_pedido(con, usuario_id, processo_id), date.fromisoformat(db.agora_iso()[:10])
     if not ainda_muda(p["etapa"]):
         raise ComplementoInvalido("a compra já está na pesquisa de preços ou depois dela, e estes dados não mudam mais")
@@ -681,9 +689,12 @@ def confirmar(con: db.Conexao, usuario_id: int, processo_id: int, *, motivo: dic
         raise ComplementoInvalido("escreva o código da dotação, ou marque que é registro de preços")
     novos.append(("dotacao", None, {"registro_de_precos": True} if dotacao.get("registro_de_precos") else next((d for d in da_tela if d.get("codigo") == codigo), {"codigo": codigo})))
     if precos and (pesquisa := antes.get(("objeto", None))) and (medidas_do_preco := _medidas()):
-        ditas = {q["chave"]: q["resposta"] or q["sugestao"] for q in medidas_do_preco.perguntas(pesquisa["valor"])}
+        ditas = {q["chave"]: q["resposta"] for q in [*medidas_do_preco.perguntas(pesquisa["valor"]), *medidas_do_preco.resto(pesquisa["valor"])]}
         if mudou := {k: " ".join(str(r).split())[:200] for k, r in precos.items() if k in ditas and " ".join(str(r).split())[:200] != ditas[k]}:
             novos.append(("objeto", None, medidas_do_preco.responder(pesquisa["valor"], mudou)))
+        entregas = re.match(r"\s*(\d{1,2}) entregas", mudou.get("numero_de_entregas", ""))
+        if entregas and int(entregas.group(1)) > 1 and novos[1][2].get("partes") == 1:          # a página pergunta a mesma coisa em dois lugares, e a resposta confirmada enche o outro
+            novos[1][2].update(partes=int(entregas.group(1)), cada_dias=min((7, 15, 30, 60, 90, 180), key=lambda d: abs(d - 365 / int(entregas.group(1)))))
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
         for assunto, item_id, valor in novos:
             velho = antes.get((assunto, item_id))

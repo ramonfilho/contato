@@ -14,6 +14,7 @@ Quem usa: a função da nuvem que prepara o pedido, contato/redator.py e scripts
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 import time
 from collections import defaultdict
@@ -22,7 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-from contato import medidas_do_preco, objeto_regulado, regras_por_tipo
+from contato import medidas_do_preco, objeto_regulado, perguntas_da_compra
 from contato import redator_trechos as trechos
 from contato import valores_do_objeto as valores
 from contato.redator_conferencia import simples
@@ -99,10 +100,19 @@ def que_se_repetem(termos: Sequence[Termo], minimo: int = MINIMO) -> list[dict[s
     return [{"tipo": tipo, "o_que": o_que, "orgaos": len(o), "de": len({t.orgao for t in termos})} for (tipo, o_que), o in sorted(quem.items(), key=lambda x: (-len(x[1]), x[0])) if len(o) >= minimo]
 
 
+def _sem_documento(m: Mapping[str, Any]) -> bool:
+    """A medida que nenhum documento respondeu: está vazia ou só tem a estimativa do sistema. A conta e as entregas são da secretaria."""
+    return not m["resposta"] and (not m["sugestao"] or m.get("fonte") == "estimativa") and m["chave"] not in perguntas_da_compra.FORA_DO_QUADRO
+
+
+def _com_a_lista(pesquisa: Mapping[str, Any], compra: Mapping[str, Any], hoje: dt.date) -> dict[str, Any]:
+    return {**pesquisa, "lista": perguntas_da_compra.para_guardar(pesquisa, compra, medidas_do_preco.VERSAO, hoje)}
+
+
 def _sugerir(lida: Mapping[str, Any], compra: Mapping[str, Any], achadas: Sequence[valores.Linha], perguntar: Callable[[str, str], str]) -> dict[str, Any]:
     """As medidas que ainda não têm sugestão nem resposta, com o valor que mais órgãos usam."""
     objeto = trechos.raizes(" ".join(palavras(compra)))
-    faltam = [(m, valores.da_medida(m, [x for x in achadas if x.contagem or not m.get("so_dela")], objeto)) for m in lida["medidas"] if not (m["sugestao"] or m["resposta"])]
+    faltam = [(m, valores.da_medida(m, [x for x in achadas if x.contagem or not m.get("so_dela")], objeto)) for m in lida["medidas"] if _sem_documento(m)]
     faltam = [(m, dela) for m, dela in faltam if dela]
     if not faltam or lida.get("simples"):
         return dict(lida)
@@ -111,8 +121,8 @@ def _sugerir(lida: Mapping[str, Any], compra: Mapping[str, Any], achadas: Sequen
 
 
 def pesquisar(compra: Mapping[str, Any], *, de_contagem: Sequence[Termo], do_que_temos: Callable[[Sequence[str]], Sequence[valores.Linha]], perguntar: Callable[[str, str], str],
-              guardadas: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
-    """A pesquisa que a página espera: duas chamadas curtas ao modelo e nenhum pedido ao portal. A fonte ou o modelo fora do ar deixam a parte deles vazia, e o pedido segue."""
+              guardadas: Sequence[Mapping[str, Any]] = (), lista: Mapping[str, Any] | None = None, hoje: dt.date | None = None) -> dict[str, Any]:
+    """A pesquisa que a página espera: duas chamadas curtas ao modelo e nenhum pedido ao portal. Com a `lista` de uma compra do mesmo tipo, nenhuma chamada. A fonte ou o modelo fora do ar deixam a parte deles vazia, e o pedido segue."""
     termos, faltou = [*de_contagem, *_como_termos(guardadas)], []
 
     def do_guardado(textos: Sequence[str]) -> list[valores.Linha]:
@@ -123,6 +133,10 @@ def pesquisar(compra: Mapping[str, Any], *, de_contagem: Sequence[Termo], do_que
             return []
     lida: dict[str, Any] = {"simples": False, "medidas": []}
     achadas: list[valores.Linha] = []
+    dia = hoje or dt.date.today()          # noqa: DTZ011
+    if pronta := perguntas_da_compra.reaproveitar(lista, compra, medidas_do_preco.VERSAO, dia):
+        return {"versao": 3, "origem": "a lista de uma compra anterior do mesmo tipo", "faltou": [], "termos": [{"orgao": t.orgao, "endereco": t.endereco, "contagem": t.contagem} for t in termos],
+                "repetidos": que_se_repetem(termos), "guardadas": [dict(g) for g in guardadas], **pronta, "medidas": perguntas_da_compra.preencher(perguntas_da_compra.do_programa(pronta, compra), compra), "lista": dict(lista or {})}
     with ThreadPoolExecutor(1) as fila:
         primeiras = fila.submit(do_guardado, textos_da_busca(compra))
         try:
@@ -132,13 +146,14 @@ def pesquisar(compra: Mapping[str, Any], *, de_contagem: Sequence[Termo], do_que
         except Exception as erro:                # noqa: BLE001
             faltou.append(f"o modelo não respondeu ({type(erro).__name__})")
     n = len({x.orgao for x in achadas})
-    return {"versao": 2, "origem": f"o que {n} {'órgão escreveu' if n == 1 else 'órgãos escreveram'} em compras parecidas" if n else "nenhuma compra parecida foi achada", "faltou": faltou,
-            "termos": [{"orgao": t.orgao, "endereco": t.endereco, "contagem": t.contagem} for t in termos], "repetidos": que_se_repetem(termos), "guardadas": [dict(g) for g in guardadas], **lida}
+    lida = {**lida, "medidas": perguntas_da_compra.preencher(perguntas_da_compra.do_programa(lida, compra), compra)}
+    return _com_a_lista({"versao": 3, "origem": f"o que {n} {'órgão escreveu' if n == 1 else 'órgãos escreveram'} em compras parecidas" if n else "nenhuma compra parecida foi achada", "faltou": faltou,
+            "termos": [{"orgao": t.orgao, "endereco": t.endereco, "contagem": t.contagem} for t in termos], "repetidos": que_se_repetem(termos), "guardadas": [dict(g) for g in guardadas], **lida}, compra, dia)
 
 
 def falta_sugestao(pesquisa: Mapping[str, Any]) -> bool:
     """Se vale abrir o portal: há pergunta sem sugestão, que outro órgão pode responder, e este objeto ainda não foi lido lá."""
-    return not pesquisa.get("simples") and not pesquisa.get("guardadas") and any(m["peso"] >= medidas_do_preco.MEXE and not (m["sugestao"] or m["resposta"] or m.get("so_dela")) for m in pesquisa.get("medidas") or [])
+    return not pesquisa.get("simples") and not pesquisa.get("guardadas") and any(m["peso"] >= medidas_do_preco.MEXE and _sem_documento(m) and not m.get("so_dela") for m in pesquisa.get("medidas") or [])
 
 
 def a_abrir(compra: Mapping[str, Any], compras: Sequence[Mapping[str, Any]], limite: int = LIMITE) -> list[dict[str, Any]]:
@@ -171,9 +186,9 @@ def completar(pesquisa: Mapping[str, Any], compra: Mapping[str, Any], *, compras
     if not guardadas:
         return dict(pesquisa)
     termos = _como_termos(guardadas)
-    faltam = [m["procura"] for m in pesquisa["medidas"] if not (m["sugestao"] or m.get("so_dela"))]
+    faltam = [m["procura"] for m in pesquisa["medidas"] if _sem_documento(m) and not m.get("so_dela")]
     nova = _sugerir(pesquisa, compra, [*valores.dos_termos(termos), *do_que_temos([*textos_da_busca(compra), *faltam])], perguntar)
-    return {**nova, "guardadas": guardadas, "repetidos": que_se_repetem(termos) or list(pesquisa.get("repetidos") or []),
+    return {**_com_a_lista(nova, compra, dt.date.today()), "guardadas": guardadas, "repetidos": que_se_repetem(termos) or list(pesquisa.get("repetidos") or []),
             "termos": [*(pesquisa.get("termos") or []), *({"orgao": t.orgao, "endereco": t.endereco, "contagem": False} for t in termos)]}
 
 
@@ -203,7 +218,7 @@ def juntar(nova: Mapping[str, Any], no_banco: Mapping[str, Any] | None) -> dict[
 
     def dela(m: Mapping[str, Any]) -> dict[str, Any]:
         velha = ditas.get(m["chave"])
-        return {**m, "resposta": velha["resposta"], **({k: velha[k] for k in ("sugestao", "origem")} if velha["sugestao"] else {})} if velha else dict(m)
+        return {**m, "resposta": velha["resposta"], **({k: velha[k] for k in ("sugestao", "origem", "fonte") if k in velha} if velha["sugestao"] and (velha["resposta"] or velha.get("fonte") != "estimativa") else {})} if velha else dict(m)
     return {**nova, "medidas": [dela(m) for m in nova["medidas"]]}
 
 
@@ -216,9 +231,7 @@ def linhas(pesquisa: Mapping[str, Any] | None) -> list[str]:
 def fechar(decide: Mapping[str, Any], compra: Mapping[str, Any]) -> dict[str, Any]:
     """A decisão do modelo com o que a norma pede e com as medidas que formam o preço. É a única linha que o redator chama depois de decidir."""
     d = objeto_regulado.fechar(decide, compra)
-    # a medalha, o segurança e a ambulância da prova de outro município são do tamanho dela. Aqui quem diz quantos é a ficha, pelo tamanho desta prova
-    de_outra_prova = regras_por_tipo.evento(compra)
-    novas = [{"exigencia": m["nome"][:1].upper() + m["nome"][1:], "medida": m["vale"], "confere": "conferência do fiscal na execução", "origem": m["origem"]} for m in medidas_do_preco.valendo(compra.get("objeto") or {}) if m.get("resposta") or not de_outra_prova]
+    novas = [{"exigencia": m["nome"][:1].upper() + m["nome"][1:], "medida": m["vale"], "confere": "conferência do fiscal na execução", "origem": m["origem"]} for m in medidas_do_preco.valendo(compra.get("objeto") or {}) if m["chave"] not in perguntas_da_compra.FORA_DO_QUADRO]
     da_norma = len([x for x in objeto_regulado.exigencias(compra) if x["de"] != "municipio"])
     juntos = [*d["requisitos"][:da_norma], *novas, *d["requisitos"][da_norma:]]
     unicos = {simples(x["exigencia"]): x for x in reversed(juntos)}          # a mesma exigência uma vez só, e vale a primeira, que é a da norma
