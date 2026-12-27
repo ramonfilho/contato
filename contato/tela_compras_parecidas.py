@@ -531,7 +531,7 @@ class _Pagina:
             "Compras parecidas",
             f'<div class="titulo-pagina"><h1>Compras parecidas</h1></div>\n<p class="sub">{_e(proc["referencia"])}: {_e(proc["titulo"])}</p>\n'
             f'<p class="sub">Documento da vez: {_e(self.documento)}</p>\n{_aviso(erro, "", "danger") if erro else ""}\n{procurar}\n{CARREGANDO}\n{self.na_lista(corpo, com_sem_modelo)}\n'
-            f'<div class="acoes rodape-da-escolha">{sem}<a class="br-button" href="{_e(self.base)}/processos">Voltar para os processos</a></div>',
+            f'<div class="acoes rodape-da-escolha">{sem}<a class="br-button" href="{_e(self.base)}/processos" data-ui-voltar>Voltar para os processos</a></div>',
             base=self.base, cascata=self.cascata, ativo="processos",
             migalhas=[(self.cascata["prefeitura"]["nome"], f"{self.base}/"), ("Processos de compra", f"{self.base}/processos"), ("Compras parecidas", None)])
 

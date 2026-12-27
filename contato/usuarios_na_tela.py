@@ -8,16 +8,18 @@ A página só mostra o botão que o banco aceitaria (`muda`, em cada usuário). 
 """
 from __future__ import annotations
 
-from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, icone,
+from contato.tela_visual import (CONFERE_EMAIL, CORRIJA_A_SENHA, EMAIL_REPETIDO, FALTA_A_SECRETARIA, USUARIOS, _campo_select, _e, aviso_certo, faixa_de_erro, icone,
                                  numero_br, pagina_com_casca)
 
 COM_O_PODER = "responsavel"      # no formulário. No banco ele é o papel secretaria com cria_acessos
 PERFIS = {"central": "Central de compras", "secretaria": "Secretaria", COM_O_PODER: "Secretaria, e cria os acessos dela"}
 MUDANCAS = {"dar": {"cria_acessos": True}, "tirar": {"cria_acessos": False}, "bloquear": {"bloqueado": True}, "desbloquear": {"bloqueado": False}, "senha": {}}
-FEITO = {"criado": "Usuário cadastrado. Ele já pode entrar com a senha inicial que você digitou.",
-         "dar": "Pronto. Esta pessoa já pode criar os acessos da secretaria dela.", "tirar": "Pronto. Esta pessoa não cria mais acessos.",
-         "bloquear": "Acesso bloqueado. Esta pessoa não entra mais no sistema até alguém desbloquear.", "desbloquear": "Acesso desbloqueado. Esta pessoa já pode entrar.",
-         "senha": "Senha trocada. A senha antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
+FEITO = {"criado": "{} foi cadastrado e já pode entrar com a senha inicial que você digitou.",
+         "dar": "{} já pode criar os acessos da secretaria.", "tirar": "{} não cria mais acessos.",
+         "bloquear": "O acesso de {} foi bloqueado. Para voltar a entrar, é preciso desbloquear.", "desbloquear": "O acesso de {} foi desbloqueado.",
+         "senha": "A senha de {} foi trocada. A antiga não vale mais, e quem estava com ela aberta vai ter de entrar de novo."}
+DESFAZ = {"dar": "tirar", "tirar": "dar", "bloquear": "desbloquear", "desbloquear": "bloquear"}      # o botão Desfazer do aviso: a mudança contrária
+SENHA_CURTA = "A senha precisa de pelo menos 10 caracteres."
 NADA_MUDOU = "Nada foi mudado. Escolha o que você quer mudar no usuário."
 FORA_DO_ALCANCE = "Você não pode mudar este usuário. Nada foi mudado."
 
@@ -26,12 +28,12 @@ def _dia(texto: str) -> str:
     return f"{texto[8:10]}/{texto[5:7]}/{texto[:4]}"
 
 
-def _duas_senhas(prefixo: str, rotulo: str) -> str:
+def _duas_senhas(prefixo: str, rotulo: str, erro: str = "") -> str:
     return (f'<div class="br-input"><label for="{prefixo}-senha">{rotulo} (mínimo 10 caracteres)</label>'
-            f'<input id="{prefixo}-senha" name="senha" type="password" autocomplete="new-password" minlength="10" required></div>'
+            f'<input id="{prefixo}-senha" name="senha" type="password" autocomplete="new-password" minlength="10" data-errado="{SENHA_CURTA}" required></div>'
             f'<div class="br-input"><label for="{prefixo}-senha2">Repita a senha</label>'
             f'<input id="{prefixo}-senha2" name="senha2" type="password" autocomplete="new-password" minlength="10" '
-            f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}" required></div>')
+            f'data-igual-a="senha" data-erro="{_e(CORRIJA_A_SENHA)}"{erro} required></div>')
 
 
 def _mudar(u: dict, base: str, token: str, central: bool) -> str:
@@ -50,35 +52,41 @@ def _mudar(u: dict, base: str, token: str, central: bool) -> str:
               '<button class="br-button secondary small" type="submit">Trocar a senha</button></form></details>')
 
 
-def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", feito: str = "", token: str = "") -> str:
-    """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista."""
+def _o_que_foi_feito(feito: str, quem: int, usuarios: list, base: str, token: str) -> str:
+    """O aviso da mudança que acabou de ser gravada, com o nome da pessoa e o botão que desfaz. O nome sai da lista que esta pessoa pode ver, e nunca do endereço."""
+    u = next((u for u in usuarios if quem and int(u["id"]) == quem), None)
+    if feito not in FEITO or not u:
+        return ""
+    desfaz = "" if feito not in DESFAZ or not u.get("muda") else (
+        f'<form method="post" action="{_e(base)}/{USUARIOS}"><input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="acao" value="mudar">'
+        f'<input type="hidden" name="alvo" value="{quem}"><button class="ui-botao ui-pequeno" type="submit" name="muda" value="{DESFAZ[feito]}">Desfazer</button></form>')
+    return aviso_certo(FEITO[feito].format(u["nome"]), desfaz, "feito quem")
+
+
+def pagina(*, base: str, cascata: dict, usuarios: list, valores: dict | None = None, erro: str = "", campo_errado: str = "", feito: str = "", quem: int = 0, token: str = "") -> str:
+    """Os usuários e o formulário de cadastro. A senha nunca volta para o formulário nem para a lista. `campo_errado` é o campo que o servidor recusou, e a frase sai embaixo dele."""
     v, central = valores or {}, cascata["usuario"]["papel"] == "central"
     dela = cascata["secretarias"][0]["nome"] if cascata["secretarias"] else ""
-    aviso = ""
-    if erro:
-        aviso = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
-                 f'<span class="message-title">{_e(erro)}</span></div></div>')
-    elif feito in FEITO:
-        aviso = (f'<div class="br-message success" role="status"><div class="icon">{icone("check")}</div><div class="content">'
-                 f'<span class="message-title">{_e(FEITO[feito])}</span></div></div>')
+    aviso = faixa_de_erro(erro, bool(campo_errado)) if erro else _o_que_foi_feito(feito, quem, usuarios, base, token)
+    no_campo = lambda nome: f' data-ui-erro="{_e(erro)}"' if erro and campo_errado == nome else ""  # noqa: E731
     if central:
-        onde = (_campo_select("u-papel", "papel", "Perfil", list(PERFIS.items()), v.get("papel", "secretaria"))
+        onde = (_campo_select("u-papel", "papel", "Perfil", list(PERFIS.items()), v.get("papel", "secretaria"), atributos=no_campo("papel"))
                 + _campo_select("u-secretaria", "secretaria", "Secretaria (só para os perfis de secretaria)", [("", "Escolha a secretaria")]
                                 + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], v.get("secretaria", ""),
-                                atributos=f' data-exigida-por="secretaria {COM_O_PODER}" data-erro="{_e(FALTA_A_SECRETARIA)}"'))
+                                atributos=f' data-exigida-por="secretaria {COM_O_PODER}" data-erro="{_e(FALTA_A_SECRETARIA)}"{no_campo("secretaria")}'))
         explica = ("O usuário de secretaria vê só a secretaria dele, e o de perfil Central de compras vê todas. Quem tem o perfil Secretaria, e cria os acessos dela, "
                    "cadastra, bloqueia e troca a senha dos usuários comuns da própria secretaria. Só a Central de compras dá e tira esse perfil.")
     else:
         onde = (f'<div class="br-input"><label for="u-secretaria">Secretaria</label><input id="u-secretaria" type="text" value="{_e(dela)}" disabled>'
                 f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p></div>')
         explica = "Você cadastra, bloqueia e troca a senha dos usuários comuns da sua secretaria."
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off">'
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/{USUARIOS}" aria-label="Novo usuário" autocomplete="off" data-ui-protege>'
             f'<input type="hidden" name="token" value="{_e(token)}">'
             f'<div class="br-input"><label for="u-nome">Nome</label><input id="u-nome" name="nome" type="text" maxlength="120" '
             f'value="{_e(v.get("nome", ""))}" required></div>'
             f'<div class="br-input"><label for="u-email">E-mail</label><input id="u-email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" '
-            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}" required></div>'
-            f'{onde}{_duas_senhas("u", "Senha inicial")}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
+            f'value="{_e(v.get("email", ""))}" {CONFERE_EMAIL} data-email-repetido="{_e(EMAIL_REPETIDO)}"{no_campo("email")} required></div>'
+            f'{onde}{_duas_senhas("u", "Senha inicial", no_campo("senha2"))}<div class="acoes"><button class="br-button primary" type="submit">Cadastrar usuário</button></div></form>')
     linhas = "".join(
         f'<tr><td>{_e(u["nome"])}</td><td data-email-cadastrado>{_e(u["email"])}</td><td>{_e(PERFIS[COM_O_PODER] if u.get("cria_acessos") else PERFIS.get(u["papel"], u["papel"]))}</td>'
         f'<td>{_e(u["secretaria"] or "Todas")}</td><td>{"Bloqueado em " + _dia(u["bloqueado_em"]) if u.get("bloqueado_em") else "Ativo"}</td>'

@@ -33,6 +33,7 @@ SENHAS_DIFERENTES = "As duas senhas não são iguais. Digite a senha inicial de 
 CORRIJA_A_SENHA = "As duas senhas não são iguais. Confira as duas e corrija a que está errada."          # a da página: os campos continuam preenchidos
 EMAIL_REPETIDO = "Já existe um usuário com este e-mail. Nada foi trocado."
 FALTA_A_SECRETARIA = "Usuário de secretaria precisa de uma secretaria."
+ESCREVA_O_DIA = "Escreva o dia, o mês e o ano, como 31/12/2026."
 AVISO_DO_EMAIL = "Confira o e-mail. Ele precisa do @ e do endereço completo, como nome@contagem.mg.gov.br."
 PASTA_ESTATICA = Path(__file__).parent / "tela_estatica"
 # O Plano anual saiu do menu e da página inicial em 20/12/2026 (Ramon: "o plano anual não foi uma feature que conversamos nem ser
@@ -125,8 +126,22 @@ def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> st
             f'<link rel="preload" href="{estatico(base, "sora-400-latin.woff2")}" as="font" type="font/woff2" crossorigin>\n'
             f'<link rel="stylesheet" href="{estatico(base, "govbr.css")}">\n'
             f'<link rel="stylesheet" href="{estatico(base, "tema-bring.css")}">\n'
-            f'<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n'
+            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n'
+            # o pacote de interface vai sem defer: a página só aparece com ele ligado, e nenhum clique passa antes dele na internet lenta
+            f'<script src="{estatico(base, "interface-ajustes.js")}"></script>\n<script src="{estatico(base, "interface.js")}"></script>\n'
             f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n</head>\n')
+
+
+def aviso_certo(texto: str, acao: str = "", tira: str = "") -> str:
+    """O que acabou de ser gravado, com o caminho até ele. O pacote de interface mostra a frase no canto da tela por 8 segundos, apaga o rascunho do que foi enviado e tira do
+    endereço os nomes de `tira`: recarregar a página não repete o aviso. Sem JavaScript, ele fica no lugar em que está escrito (tela.css). `acao` já vem em HTML."""
+    return f'<div data-ui-aviso="certo" role="status" data-tira="{_e(tira)}"><span>{_e(texto)}</span> {acao}</div>'
+
+
+def faixa_de_erro(texto: str, no_campo: bool = False) -> str:
+    """A faixa vermelha do alto. Com `no_campo`, a mesma frase já sai embaixo do campo errado (data-ui-erro), e a faixa só aparece para quem está sem JavaScript."""
+    return (f'<div class="br-message danger" role="alert"{" data-so-sem-js" if no_campo else ""}><div class="icon">{icone("x")}</div><div class="content">'
+            f'<span class="message-title">{_e(texto)}</span></div></div>')
 
 
 def com_rotulos(corpo: str) -> str:
@@ -172,45 +187,48 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
             ultimo = k == len(migalhas) - 1
             sep = icone("chevron", "ic sep") if k else ""
             partes.append(f'<li>{sep}<span aria-current="page">{_e(rotulo)}</span></li>' if ultimo or not destino
-                          else f'<li>{sep}<a href="{_e(destino)}">{_e(rotulo)}</a></li>')
+                          else f'<li>{sep}<a href="{_e(destino)}" data-ui-voltar>{_e(rotulo)}</a></li>')
         trilha = f'<nav class="trilha" aria-label="Trilha"><ol>{"".join(partes)}</ol></nav>'
     aviso = (f'<div class="faixa-exemplo" role="note">{icone("info")}<span>Dados de exemplo, inventados para mostrar a tela. '
              'Nenhum número aqui é do município.</span></div>' if exemplo else "")
+    # quantos segundos a sessão ainda dura, para o pacote de interface avisar um minuto antes do fim e oferecer mais tempo
+    sessao = f' data-ui-sessao="{int(c["sessao_segundos"])}" data-renova="{_e(base)}/renovar"' if c.get("sessao_segundos") else ""
     return (cabecalho_da_pagina(titulo, base) +
-            '<body class="app">\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
+            f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
             '<span class="sr-only">Menu</span></button>\n'
             f'<a class="logo" href="{_e(base)}/"><img src="{estatico(base, "logo-branca-bring.svg")}" alt="Bring Data" width="79" height="26"></a>\n'
             f'<span class="orgao">{_e(c["prefeitura"]["nome"])}</span>\n'
             f'<form class="busca-geral" role="search" method="get" action="{_e(base)}/busca">'
-            f'<label class="sr-only" for="busca-geral">Buscar em tudo que você pode ver</label>'
-            f'<input id="busca-geral" name="q" type="search" placeholder="Buscar" value="{_e(busca)}" maxlength="80" autocomplete="off">'
+            f'<label for="busca-geral">Buscar<span class="sr-only"> em tudo que você pode ver</span></label>'
+            f'<input id="busca-geral" name="q" type="search" placeholder="Ex.: oxigênio" value="{_e(busca)}" maxlength="80" autocomplete="off">'
             f'<button type="submit" class="br-button circle" aria-label="Buscar">{icone("search")}</button></form>\n'
             f'<div class="usuario"><span class="nome">{_e(u["nome"])}</span><span class="etiqueta-perfil">{_e(etiqueta)}</span>\n'
-            f'<form method="post" action="{_e(base)}/sair"><input type="hidden" name="token" value="{_e(c.get("token", ""))}">'
+            f'<form method="post" action="{_e(base)}/sair" data-ui-sair><input type="hidden" name="token" value="{_e(c.get("token", ""))}">'
             f'<button class="br-button secondary small sair" type="submit">{icone("logout")}'
             '<span>Sair</span></button></form></div>\n</header>\n'
             '<div class="corpo">\n'
             f'<nav class="lateral" id="menu-lateral" aria-label="Sistemas de compras">\n<p class="grupo">{_e(c["setor"]["nome"].replace("Setor de compras", "Compras e licitações"))}</p>\n'
             f'<ul>{itens}</ul>\n</nav>\n<div class="veu" hidden></div>\n'
             f'<main id="conteudo" tabindex="-1">\n{aviso}{trilha}\n{com_rotulos(corpo)}\n</main>\n</div>\n'
-            '<div class="avisos" role="status" aria-live="polite"></div>\n</body>\n</html>\n')
+            '</body>\n</html>\n')
 
 
 # ---------------------------------------------------------------------------------------------------------
 # Páginas sem casca: login e erro.
 
-def pagina_de_entrada(base: str, aviso: str | None = None) -> str:
-    erro = (f'<div class="br-message danger" role="alert"><div class="icon">{icone("x")}</div><div class="content">'
-            f'<span class="message-title">{_e(aviso)}</span></div></div>' if aviso else "")
+def pagina_de_entrada(base: str, aviso: str | None = None, email: str = "", volta: str = "") -> str:
+    """`email` é o que a pessoa escreveu e volta depois da senha errada, e `volta` é a página em que ela estava quando a sessão acabou (já conferida pela rota)."""
+    erro = faixa_de_erro(aviso) if aviso else ""
+    onde = f'<input type="hidden" name="volta" value="{_e(volta)}">' if volta else ""
     return (cabecalho_da_pagina("Entrar", base) +
             '<body class="entrada">\n<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>\n'
             '<main id="conteudo" class="cartao-entrada">\n'
             f'<img class="logo-entrada" src="{estatico(base, "logo-azul-escura-bring.svg")}" alt="Bring Data" width="133" height="44">\n'
-            f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar">\n'
+            f'<h1>Entrar</h1>\n{erro}\n<form method="post" action="{_e(base)}/entrar" data-ui-login data-ui-primeiro-campo>{onde}\n'
             '<div class="br-input"><label for="email">E-mail</label>'
-            '<input id="email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" '
+            f'<input id="email" name="email" type="text" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" value="{_e(email)}" '
             f'{CONFERE_EMAIL} required></div>\n'
             '<div class="br-input"><label for="senha">Senha</label>'
             '<input id="senha" name="senha" type="password" autocomplete="current-password" required></div>\n'
@@ -326,10 +344,12 @@ LINHA_COM_CPF = "Esta linha tem um CPF."
 ESPERA_DA_LINHA = "Procurando o item no catálogo."
 LINHA_SEM_RESPOSTA = "O item desta linha aparece quando você clicar em Abrir pedido."
 ESPERA_DO_PEDIDO = "Estamos terminando de achar os itens. Nada foi gravado ainda."
+PROCURANDO_O_ITEM = "Procurando o item"      # no botão Abrir pedido, enquanto uma linha espera o item
 CONFIRA_O_PEDIDO = "Confira o item que acabou de aparecer e clique em Abrir pedido."
 VARIAS_SECRETARIAS, NENHUMA_SECRETARIA = "Mais de uma secretaria tem esse nome. Escolha uma na lista.", "Nenhuma secretaria tem esse nome."
 FALTA_ESCOLHER_A_SECRETARIA = "Escolha na lista a secretaria que pede."
-FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva nesta linha uma quantidade maior que zero, em números.", "Escreva nesta linha o que você precisa."
+FALTA_A_QUANTIDADE, FALTA_O_TEXTO = "Escreva na linha {n} um número maior que zero.", "Escreva na linha {n} o que você precisa."
+FALTA_TUDO = "Escreva o que você precisa e a quantidade em pelo menos uma linha."
 
 
 def tem_cpf(texto: str) -> bool:
@@ -382,9 +402,8 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
     """O pedido em texto livre, numa tabela só. O tela.js consulta cada linha sozinha quando a pessoa sai do campo, e o item aparece na linha dela. Para trocar, a pessoa escolhe outro
     na lista ou procura outro nome, e o texto do pedido não muda. Sem JavaScript, os botões Encontrar no catálogo, Procurar e Mais uma linha enviam a página."""
     central = cascata["usuario"]["papel"] == "central"
-    classe, papel, ic = ("danger", "alert", "x") if erro else ("info", "status", "info")
-    aviso = (f'<div class="br-message {classe}" role="{papel}"><div class="icon">{icone(ic)}</div><div class="content">'
-             f'<span class="message-title">{_e(erro or aviso)}</span></div></div>' if erro or aviso else "")
+    aviso = faixa_de_erro(erro) if erro else (f'<div class="br-message info" role="status"><div class="icon">{icone("info")}</div><div class="content">'
+                                              f'<span class="message-title">{_e(aviso)}</span></div></div>' if aviso else "")
     cpf = (f'<div class="br-message warning" role="alert" data-aviso-do-cpf{"" if any(tem_cpf(l["texto"]) for l in linhas) else " hidden"}><div class="icon">{icone("alert")}</div>'
            f'<div class="content"><span class="message-title">{_e(PEDIDO_COM_CPF[0])}</span><span>{_e(PEDIDO_COM_CPF[1])}</span></div></div>')
     por_n = {l["n"]: l for l in linhas}
@@ -402,12 +421,13 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                                    + [(s["slug"], s["nome"]) for s in cascata["secretarias"]], valores.get("secretaria", ""),
                                    atributos=f' required data-em-lista data-digita="Digite o nome ou escolha na lista" data-varias="{_e(VARIAS_SECRETARIAS)}" '
                                              f'data-nenhuma="{_e(NENHUMA_SECRETARIA)}" data-falta="{_e(FALTA_ESCOLHER_A_SECRETARIA)}"')
+    # o número da página (pagina) é o do pacote de interface: o mesmo pedido enviado de novo, depois de uma queda, leva o mesmo número, e o banco devolve o processo já gravado
     # sem JavaScript, o Enter aciona o primeiro botão do formulário: ele procura os itens, e nunca abre o pedido
-    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
+    form = (f'<form class="filtros" method="post" action="{_e(base)}/pedido" aria-label="Pedido" autocomplete="off" data-ui-primeiro-campo data-ui-rascunho="pedido" data-ui-numero="pagina" data-pedido="{CONSULTAS_JUNTAS_DO_PEDIDO}" data-teto="{LINHAS_DO_PEDIDO}" '
             f'data-espera="{_e(ESPERA_DA_LINHA)}" data-sem-resposta="{_e(LINHA_SEM_RESPOSTA)}" data-troca-sem-resposta="{_e(TROCA_SEM_RESPOSTA)}" '
-            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}">'
+            f'data-terminando="{_e(ESPERA_DO_PEDIDO)}" data-no-botao="{_e(PROCURANDO_O_ITEM)}" data-confira="{_e(CONFIRA_O_PEDIDO)}" data-trocado="{_e(ITEM_TROCADO)}" data-falta-n="{_e(FALTA_A_QUANTIDADE)}" data-falta-t="{_e(FALTA_O_TEXTO)}" data-falta-tudo="{_e(FALTA_TUDO)}">'
             '<button type="submit" name="acao" value="encaixar" hidden formnovalidate>Encontrar no catálogo</button>'
-            f'<input type="hidden" name="token" value="{_e(token)}"><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"><input type="hidden" name="linhas" value="{quantas}">'
+            f'<input type="hidden" name="token" value="{_e(token)}"><noscript><input type="hidden" name="pagina" value="{secrets.token_hex(8)}"></noscript><input type="hidden" name="linhas" value="{quantas}">'
             f'{secretaria}<p class="explica">{_e(legenda)}</p>'
             '<div class="br-table tabela-plano"><div class="responsive" tabindex="0" role="region" aria-label="Linhas do pedido">'
             f'<table><thead><tr>{cabeca}</tr></thead><tbody>{corpos}{molde}</tbody></table></div></div>'
@@ -422,11 +442,11 @@ def pagina_pedido(*, base: str, cascata: dict, token: str, linhas: list, valores
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Novo pedido", None)])
 
 
-def pagina_processos(*, base: str, cascata: dict, processos: list, aberto: bool = False, molde: str = "") -> str:
-    """Os processos que o usuário vê. `molde` é o <template> da espera, que o tela.js mostra no clique em Compras parecidas (contato/tela_compras_parecidas.py, MOLDE_DA_ESPERA)."""
+def pagina_processos(*, base: str, cascata: dict, processos: list, aberto: int = 0, molde: str = "") -> str:
+    """Os processos que o usuário vê. `aberto` é o que ele acabou de abrir: o aviso diz o número e leva até ele. `molde` é o <template> da espera, que o tela.js mostra no clique em Compras parecidas (contato/tela_compras_parecidas.py, MOLDE_DA_ESPERA)."""
     central = cascata["usuario"]["papel"] == "central"
-    aviso = (f'<div class="br-message success" role="status"><div class="icon">{icone("check")}</div><div class="content">'
-             '<span class="message-title">Processo aberto na etapa do pedido.</span></div></div>' if aberto else "")
+    novo = next((p for p in processos if aberto and int(p["id"]) == aberto), None)
+    aviso = aviso_certo(f'Pedido {novo["referencia"]} aberto.', f'<a href="{_e(base)}/compras-parecidas?processo={aberto}">Ver as compras parecidas</a>', "aberto") if novo else ""
     area = tabela_de_processos(processos, central, base) if processos else estado_vazio(*SEM_PROCESSO)
     corpo = (f'<div class="titulo-pagina"><h1>Processos de compra</h1></div>\n'
              f'<p class="sub">{"Todos os processos da prefeitura." if central else "Os processos da sua secretaria."}</p>\n{aviso}\n'
@@ -448,6 +468,12 @@ def _campo_select(id_: str, nome: str, rotulo: str, opcoes: list[tuple[str, str]
     extra = f'<p class="ajuda">{icone("lock", "ic mini")} Fixo pelo seu acesso.</p>' if travado else ""
     return (f'<div class="br-input campo-select"><label for="{id_}">{_e(rotulo)}</label>'
             f'<select id="{id_}" name="{nome}"{" disabled" if travado else ""}{atributos}>{itens}</select>{extra}</div>')
+
+
+def _campo_data(id_: str, nome: str, rotulo: str, dia: str) -> str:
+    """O dia escrito como se escreve aqui, 31/12/2026. O campo de data do navegador segue a língua do computador, e num em inglês mostrava o mês antes do dia. `dia` vem em ISO."""
+    return (f'<div class="br-input"><label for="{id_}">{_e(rotulo)}</label><input id="{id_}" name="{nome}" type="text" inputmode="numeric" maxlength="10" placeholder="dd/mm/aaaa" '
+            f'value="{_e(data_br(dt_.date.fromisoformat(dia)) if dia else "")}" data-dia data-erro="{_e(ESCREVA_O_DIA)}"></div>')
 
 
 def cartoes_de_resumo(r: dict, central: bool) -> str:
@@ -561,7 +587,7 @@ def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: 
     exportar = ""
     if filtrados and not erro:
         exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/plano-anual/exportar{_e(consulta(p, pagina="", ordem=p.get("ordem", ""), dir=p.get("dir", "")))}"'
-                    f' data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas." download>{icone("download")}Exportar para planilha</a>')
+                    f' data-ui-baixa data-aviso="Planilha gerada com {numero_br(len(filtrados))} linhas.">{icone("download")}Exportar para planilha</a>')
     corpo = ('<div class="titulo-pagina"><h1>Plano anual de contratações</h1>'
              f'<span class="ano-selo">{p["ano"]}</span></div>\n'
              + (cartoes_de_resumo(r, central) if not erro else "") + "\n"
@@ -604,8 +630,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
     def op(valores: list[str], rotulo=lambda v: v) -> list[tuple[str, str]]:
         return [("", "Todos")] + [(v, rotulo(v)) for v in valores]
     filtros = ('<form class="filtros" method="get" action="' + _e(base) + '/custo-ia" aria-label="Filtros">'
-               f'<div class="br-input"><label for="c-de">De</label><input id="c-de" name="de" type="date" value="{_e(p["de"])}"></div>'
-               f'<div class="br-input"><label for="c-ate">Até</label><input id="c-ate" name="ate" type="date" value="{_e(p["ate"])}"></div>'
+               + _campo_data("c-de", "de", "De", p["de"]) + _campo_data("c-ate", "ate", "Até", p["ate"])
                + _campo_select("c-passo", "passo", "Passo", op(opcoes["passos"], rotulo_do_passo), p["passo"])
                + _campo_select("c-tipo", "tipo", "Tipo", op(opcoes["tipos"], rotulo_do_tipo), p["tipo"])
                + _campo_select("c-modelo", "modelo", "Modelo", op(opcoes["modelos"]), p["modelo"])
@@ -631,7 +656,7 @@ def pagina_custo_ia(*, base: str, cascata: dict, p: dict, opcoes: dict, linhas: 
                 f'<td class="num">{dolares(total["usd"], 4)}</td><td class="num">{reais_com_casas(total["brl"], 4)}</td></tr></tfoot></table></div></div>')
         area += paginacao_simples(len(linhas), p["pagina"], p, base, CUSTO_IA)
         exportar = (f'<a class="br-button secondary small exportar" href="{_e(base)}/{CUSTO_IA}/exportar{_e(consulta_custo(p))}" '
-                    f'data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas." download>{icone("download")}Exportar para planilha</a>')
+                    f'data-ui-baixa data-aviso="Planilha gerada com {numero_br(len(linhas))} linhas.">{icone("download")}Exportar para planilha</a>')
     cartoes = (f'<div class="resumo"><p class="rotulo">Total em R$</p><p class="grande valor">{reais_com_casas(total["brl"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Total em US$</p><p class="grande valor">{dolares(total["usd"])}</p></div>'
                f'<div class="resumo"><p class="rotulo">Chamadas</p><p class="grande">{numero_br(total["chamadas"])}</p>'

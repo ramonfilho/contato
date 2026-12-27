@@ -83,6 +83,7 @@ class Telas:
                         self.fonte, SEGREDO, BASE)
         self.cookie = next(c for c in r["cookies"] if c.startswith(tela.COOKIE + "=")).split(";")[0]
         self.pg = navegador.new_context(locale="pt-BR", viewport=dict(zip(("width", "height"), largura)), reduced_motion="reduce").new_page()
+        self.pg.set_default_timeout(10_000)
         self.pg.route("**/*", self._responder)
 
     def _responder(self, rota):
