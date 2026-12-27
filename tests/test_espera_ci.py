@@ -167,3 +167,14 @@ def test_feature_finish_espera_so_a_ci():
     codigo = "\n".join(linha for linha in FINISH.read_text().splitlines() if not linha.lstrip().startswith("#"))
     assert 'scripts/espera_ci.py" "$num" --repo "$REPO_GH" --workflow CI' in codigo
     assert "gh pr checks" not in codigo
+
+
+def test_o_check_do_rascunho_nao_libera_nem_reprova_o_pedido_que_ficou_pronto():
+    """Ao ficar pronto, o commit ainda lista os checks do rascunho. Sem o check exigido, o merge espera. Com ele, o que
+    sobrou do rascunho não conta."""
+    rascunho = [check(espera_ci.DO_RASCUNHO, "CI", "pass"), check("testes de navegador no ${{ matrix.motor }}", "CI", "skipping")]
+    assert espera_ci.classifica(rascunho) == "rodando"
+    assert espera_ci.classifica(rascunho + [check("lint", "CI", "pass")]) == "rodando"
+    pronto = [check(espera_ci.EXIGIDO, "CI", "pass")]
+    assert espera_ci.classifica(rascunho + pronto) == "verde"
+    assert espera_ci.separa(rascunho + pronto, "CI")[0] == pronto
