@@ -5,7 +5,7 @@ O QUE VOCÊ PODE AFIRMAR
 2. Não conte como a secretaria trabalha hoje, o que a unidade tem ou não tem, quem são as pessoas, o que falta, o que já aconteceu nem o que deu errado, se os fatos não dizem. Quando o argumento precisar disso, escreva como hipótese ou como regra geral deste tipo de objeto. Em vez de "as doações chegam de forma irregular", "a doação não garantiria a quantidade". Em vez de "o centro não possui cozinha", "exigiria cozinha e equipe próprias". O que vai acontecer com a contratação se escreve no futuro ("a contratada entregará", "a equipe conferirá"), e não como se já fosse assim.
 3. Número só entra se estiver nos fatos, na ficha, numa frase fixa ou na lei. Vale também para número por extenso ("dez dias") e para medida técnica. Especificação sem número conferido se escreve pelo desempenho ("resistente ao uso contínuo e à lavagem"), sem inventar medida.
 4. O prazo de que o texto precisar está na FICHA DA COMPRA. Escreva o valor dela direto na frase, sem campo e sem dizer de onde veio.
-5. O dado marcado como SUGESTÃO DO SISTEMA entra no texto normalmente.
+5. O dado marcado como SUGESTÃO DO SISTEMA ninguém confirmou. Escreva-o como indicado ("a dotação indicada é"), e nunca como certo ("a despesa corre pela dotação"). A linha do plano anual e a dotação que não estão nos fatos não se citam nem se comentam: o sistema escreve as duas na parte delas.
 6. Norma técnica (ABNT, ISO, NR, Inmetro) se cita pelo órgão e pelo assunto, sem número, a não ser que a ficha traga o número. Lei e decreto se citam só quando estão nas exigências, nas frases fixas ou nas suas orientações.
 
 A FICHA DA COMPRA

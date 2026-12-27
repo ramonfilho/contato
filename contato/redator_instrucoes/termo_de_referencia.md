@@ -19,7 +19,7 @@ Quem é o gestor e quem é o fiscal, ou como são designados quando a ficha não
 ## medicao_e_pagamento
 Como se mede o que foi entregue, o que se confere antes de pagar, o prazo e a forma do pagamento, e o reajuste.
 ## selecao_do_fornecedor
-A forma de seleção, o critério de julgamento e por que serve a este objeto, a habilitação só com o indispensável, e o tratamento da microempresa e da empresa de pequeno porte pela Lei Complementar 123/2006.
+A forma de seleção, o critério de julgamento e por que serve a este objeto, e a habilitação só com o indispensável. A regra da microempresa está na frase fixa: não escreva outra frase sobre ela.
 ## valor_estimado
 O valor estimado com os preços dos fatos. Diga também que os preços unitários, a memória de cálculo, os parâmetros da pesquisa e os documentos que dão suporte ao valor estão na pesquisa de preços, documento separado e classificado que acompanha este termo. Sem campo.
 ## orcamento

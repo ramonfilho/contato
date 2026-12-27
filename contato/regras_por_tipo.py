@@ -35,6 +35,8 @@ _MAO_DE_OBRA = re.compile(r"dedicacao exclusiva|terceirizad|locacao de mao de ob
                           r"recepcionistas?|zelador\w*|copeir\w+|auxiliar(?:es)? de limpeza|limpeza (?:predial|e conservacao)|conservacao e limpeza|brigadistas?)\b")
 _HORA_MARCADA = re.compile(r"\b(?:plantao|plantoes|plantonist\w+|eventos?|corridas?|shows?|arbitragem|transporte escolar|motoristas?)\b")
 _TEMPO = re.compile(r"(\d{1,3})\s*(?:\([^)]{2,40}\)\s*)?(dias? uteis|dias?|horas?|meses|mes|anos?)")
+_DIA = re.compile(r"\b(\d{1,2})o? de (janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro) de (20\d\d)\b|\b(\d{1,2})/(\d{1,2})/(20\d\d)\b")
+_MESES = ("janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
 _CODIGO = re.compile(r"\d[\d.]*\d(?=\D|$)")
 _CONDUTAS = {MATERIAL: "não manter as condições de habilitação", SERVICO: "não manter as condições de habilitação ou subcontratar além do permitido", LOCACAO: "não manter as condições de habilitação ou não fazer a manutenção",
              MAO_DE_OBRA: "atrasar salário ou benefício, manter empregado sem qualificação ou não substituir quem o gestor pedir"}
@@ -73,8 +75,25 @@ def dias(prazo: str) -> int:
     return math.ceil(n * (1.4 if "uteis" in u else 30.4 if u.startswith("mes") else 365 if u.startswith("ano") else 1 / 24 if u.startswith("hora") else 1))
 
 
+def dia_marcado(prazo: str) -> date | None:
+    """O dia do calendário que o prazo diz, quando ele é uma data, e não uma conta de dias."""
+    m = _DIA.search(simples(prazo).replace("º", "o"))
+    try:
+        return None if not m else date(int(m.group(3)), _MESES.index(m.group(2)) + 1, int(m.group(1))) if m.group(2) else date(int(m.group(6)), int(m.group(5)), int(m.group(4)))
+    except ValueError:
+        return None
+
+
+def evento(compra: Mapping[str, Any]) -> bool:
+    """O serviço de um dia só, como uma corrida de rua: um evento, ou a execução com o dia marcado no pedido. Ele não dura 12 meses nem é serviço contínuo."""
+    um = len(compra["itens"]) == 1 and simples(str(compra["itens"][0].get("unidade") or "")) == "evento" and float(compra["itens"][0]["quantidade"]) == 1
+    return um or dia_marcado(str((compra.get("entrega") or {}).get("prazo") or "")) is not None
+
+
 def _execucao(compra: Mapping[str, Any], prazo: str, tipo: str) -> int:
-    """Da ordem até a última entrega, ou até o fim do serviço."""
+    """Da ordem até a última entrega, ou até o fim do serviço. O prazo que é um dia do calendário se conta da data do documento."""
+    if dia := dia_marcado(prazo):
+        return max(1, (dia - data_do_documento(compra)).days)
     e = (compra.get("pedido") or {}).get("entrega") or {}
     espacadas = (int(e.get("partes") or 1) - 1) * int(e.get("cada_dias") or 0)
     return (dias(prazo) or (0 if tipo == MATERIAL else 365)) + espacadas
@@ -128,7 +147,12 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
         saem[chave] = {"texto": texto, "origem": origem, **({"valor": valor, "o_que": o_que or chave} if valor else {}), **({"da_lei": True} if da_lei else {})}
     fontes, bem, hora = _dados()["fontes"], tipo == MATERIAL, tipo == SERVICO and bool(_HORA_MARCADA.search(_texto(compra)))
     prazo = saem["prazo"]["texto"]
-    if not bem and saem["prazo"].get("valor"):          # ninguém informou: um ano de serviço, contado da ordem, e não da assinatura
+    if tipo == SERVICO and evento(compra):
+        dita = str((compra.get("entrega") or {}).get("prazo") or "").rstrip(".")
+        por("prazo", f"Data da execução: {dita}." if dita else "Data da execução: a secretaria ainda não informou. Escreva sem data: no dia que a ordem de serviço marcar.",
+            saem["prazo"]["origem"] if dita else "o pedido, que não diz a data")
+        prazo = saem["prazo"]["texto"]
+    elif not bem and saem["prazo"].get("valor"):          # ninguém informou: um ano de serviço, contado da ordem, e não da assinatura
         por("prazo", "Prazo da execução: 12 meses, contados do dia que a ordem de serviço marcar.", saem["prazo"]["origem"], "12 meses", "prazo da execução")
         prazo = saem["prazo"]["texto"]
     execucao = _execucao(compra, prazo, tipo)
@@ -153,11 +177,11 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
     meses = max(12, math.ceil((execucao + folga) / 30.5))
     por("vigencia", f"Vigência do contrato: {meses} meses, contados da assinatura. Ela cobre a execução inteira e a folga para a ordem, o recebimento e o pagamento da última parcela.",
         "o que Contagem mais usa nos termos de referência" if meses == 12 else "o prazo da execução mais a folga do recebimento e do pagamento", f"{meses} meses", "vigência do contrato")
-    if tipo in (MAO_DE_OBRA, LOCACAO) or (tipo == SERVICO and execucao >= 300):
+    if tipo in (MAO_DE_OBRA, LOCACAO) or (tipo == SERVICO and execucao >= 360 and not evento(compra)):          # o serviço de 10 meses com fim certo não é contínuo
         por("prorrogacao", "O contrato é de serviço contínuo e pode ser prorrogado até o limite de 10 anos, quando a prorrogação for vantajosa e houver orçamento.", "arts. 106 e 107 da Lei 14.133/2021")
     else:
         por("prorrogacao", "O contrato termina com o recebimento e o pagamento do objeto. Ele só é prorrogado quando a execução atrasa sem culpa da contratada.", "arts. 111 e 115, § 5º, da Lei 14.133/2021")
-    por("medicao", "Medição: " + {MATERIAL: "por entrega aceita, pela quantidade de cada item.", SERVICO: f"no fim de cada {_periodo(compra, execucao)}, só pelo que foi executado e atestado.",
+    por("medicao", "Medição: " + {MATERIAL: "por entrega aceita, pela quantidade de cada item.", SERVICO: ("depois da execução" if evento(compra) else f"no fim de cada {_periodo(compra, execucao)}") + ", só pelo que foi executado e atestado.",
                                   MAO_DE_OBRA: "mensal, pelos postos ocupados, com desconto da falta sem substituto.", LOCACAO: "mensal, pelos bens à disposição, com desconto do dia parado."}[tipo], fontes[tipo])
     por("correcao", "Se o Município atrasar o pagamento, o valor é corrigido pelo IPCA, da data em que a contratada cumpriu a obrigação até a do pagamento.", "art. 92, V, da Lei 14.133/2021")
     if tipo == MAO_DE_OBRA:
@@ -175,7 +199,7 @@ def regras(base: Mapping[str, Mapping[str, Any]], compra: Mapping[str, Any], nat
 
 
 def _periodo(compra: Mapping[str, Any], execucao: int) -> str:
-    return "mês" if execucao >= 60 and not int(((compra.get("pedido") or {}).get("entrega") or {}).get("cada_dias") or 0) else "etapa"
+    return "mês" if execucao >= 60 and not evento(compra) and not int(((compra.get("pedido") or {}).get("entrega") or {}).get("cada_dias") or 0) else "etapa"
 
 
 # --- a garantia, que não passa da validade ------------------------------------------------------------------------------------------------------------
@@ -214,12 +238,12 @@ def dotacao(compra: Mapping[str, Any], natureza: str) -> tuple[str, dict[str, st
         return "", None
     elemento, serve = _elemento(codigo) or _elemento(str(d.get("natureza") or "")), {MATERIAL: ("30", "32", "52")}.get(natureza, ("33", "34", "35", "36", "37", "39", "40"))
     acao = f" ({d['nome_da_acao']})" if d.get("nome_da_acao") else ""
-    if d.get("confirmado") or not d:
+    if d.get("confirmado"):
         return f"A despesa corre pela dotação {codigo}{acao}.", None
     if elemento and elemento not in serve:
         return "", None
     return (f"A dotação indicada para a despesa é a {codigo}{acao}. Ela depende da análise da Câmara de Coordenação Orçamentária e Administração Financeira (CCOAF) e da reserva do valor, "
-            "que vêm depois das assinaturas (Decreto Municipal nº 361/2021, art. 2º)."), {"trecho": codigo, "porque": f"Ninguém confirmou esta dotação. De onde veio: {d.get('origem') or 'sugestão do sistema'}"}
+            "que vêm depois das assinaturas (Decreto Municipal nº 361/2021, art. 2º)."), {"trecho": codigo, "porque": f"Ninguém confirmou esta dotação. De onde veio: {d.get('origem') or ('sugestão do sistema' if d else 'o pedido')}"}
 
 
 def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
@@ -229,7 +253,8 @@ def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
         return f"A contratação está na linha {p['numero']} do plano de contratações anual de {p['ano']}, {str(p.get('classe') or '').capitalize()}, da {p.get('secretaria') or 'prefeitura'}.", None
     if not p and compra.get("linha_do_plano"):
         l = compra["linha_do_plano"]
-        return f"A contratação está no plano de contratações anual: {(l if isinstance(l, str) else ', '.join(f'{k} {v}' for k, v in l.items() if v)).rstrip('.')}.", None
+        dita = (l if isinstance(l, str) else ", ".join(f"{k} {v}" for k, v in l.items() if v)).rstrip(".")
+        return f"A linha indicada do plano de contratações anual é esta: {dita}.", {"trecho": dita, "porque": "Ninguém confirmou esta linha do plano. De onde veio: o pedido"}
     quer = {x for x in re.findall(r"[a-z]{4,}", simples(str(compra.get("secretaria_nome") or compra.get("secretaria") or ""))) if x not in ("secretaria", "municipal")}
     tem = set(re.findall(r"[a-z]{4,}", simples(str(p.get("secretaria") or ""))))
     classe = {x[:5] for x in re.findall(r"[a-z]{4,}", simples(str(p.get("classe") or "")))} - {"mater", "equip", "servi", "diver", "outro", "geral", "gerai"}
@@ -238,6 +263,9 @@ def plano(compra: Mapping[str, Any]) -> tuple[str, dict[str, str] | None]:
     if serve:
         return (f"A linha indicada do plano de contratações anual de {p['ano']} é a {p['numero']}, {str(p['classe']).capitalize()}, da {p['secretaria']}.",
                 {"trecho": f"a {p['numero']}, {str(p['classe']).capitalize()}", "porque": f"Ninguém confirmou esta linha do plano. De onde veio: {p.get('origem') or 'sugestão do sistema'}"})
+    ano = data_do_documento(compra).year
+    if p.get("numero") and quer & tem and p.get("ano") != ano:          # só se conhece o plano de outro ano: dizer que a compra não está no deste seria inventar
+        return f"A linha desta contratação no plano de contratações anual de {ano} é a [FALTA: a linha do plano deste ano ou, se a compra não está nele, a aprovação do secretário de Planejamento].", None
     return ("Esta contratação não consta do plano de contratações anual. Ela segue com a justificativa deste estudo, a revisão do plano e a aprovação do Secretário Municipal de Planejamento e Gestão, como pede o "
             "art. 14, parágrafo único, do Decreto Municipal nº 1.316/2024."), {"trecho": "não consta do plano de contratações anual", "porque": "Nenhuma linha do plano desta secretaria serve para o objeto, o ano e o valor da compra. Se houver uma, confirme no pedido."}
 

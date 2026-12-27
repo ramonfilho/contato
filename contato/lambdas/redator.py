@@ -333,7 +333,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             def partes_de(outro: str) -> list[dict[str, Any]]:      # com o valor de agora no lugar do que a pessoa já corrigiu em outro documento
                 return ficha_guardada.levar(gravadas(outro), ficha, mudancas)
             do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
-            compra = ficha_guardada.na_compra(do_pedido, ficha)
+            compra = {**ficha_guardada.na_compra(do_pedido, ficha), **({"equipe_guardada": guardada["equipe"]} if guardada.get("equipe") else {})}
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}

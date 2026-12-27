@@ -24,6 +24,7 @@ As tabelas são da migração 0057, e a ficha é da 0059, com a mesma regra de a
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -32,6 +33,7 @@ from contato.compra_em_andamento import CompraInvalida
 from contato.processo_da_compra import FORA_DO_ALCANCE, _mover_em
 from contato.troca_do_dado import COLUNAS_DA_PARTE, PARTES_DE_AGORA
 
+EQUIPE_ESCRITA = r"Integrantes da área técnica e da área de contratação: [^\[\s]"          # a pessoa já escreveu a equipe no lugar do campo (contato/redator.py, INTEGRANTES)
 ESTADOS = ("fila", "escrevendo", "conferindo", "corrigindo", "pronta")
 MAXIMO_DE_PARTES = 200
 TAMANHO_DO_TEXTO = 60_000
@@ -321,7 +323,13 @@ def ler_ficha(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, A
     """Para quem escreve: a ficha de agora e o que já mudou nela."""
     with acesso_do_piloto.visao_do_usuario(con, usuario_id) as v:
         ficha, mudancas = troca_do_dado.ler_ficha(v, processo_id)
-    return {"ficha": ficha, "mudancas": [{k: m[k] for k in ("chave", "nome", "antes", "agora")} for m in mudancas]}
+        # a equipe de planejamento se escreve uma vez por secretaria: o estudo seguinte já nasce com a do último, sem tabela nova
+        da_secretaria = v.execute(
+            "SELECT p.texto FROM parte_do_documento p JOIN documento_do_processo d ON d.id = p.documento_id JOIN processo o ON o.id = d.processo_id "
+            "WHERE p.chave = 'responsavel_pela_elaboracao' AND d.tipo = 'estudo_tecnico' AND o.id <> %s AND o.secretaria_id = (SELECT secretaria_id FROM processo WHERE id = %s) AND p.texto ~ %s "
+            "ORDER BY p.id DESC LIMIT 1", (processo_id, processo_id, EQUIPE_ESCRITA)).fetchone()
+    equipe = da_secretaria and re.search(EQUIPE_ESCRITA + r"[^\n]*(?:\n(?!\n)[^\n]+)*", da_secretaria["texto"])
+    return {"ficha": ficha, "mudancas": [{k: m[k] for k in ("chave", "nome", "antes", "agora")} for m in mudancas], **({"equipe": equipe.group(0).partition(":")[2].strip()} if equipe else {})}
 
 
 def guardar_ficha(con: db.Conexao, usuario_id: int, documento_id: int, *, ficha: Any, vez: str | None = None) -> dict[str, Any]:

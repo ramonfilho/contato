@@ -62,6 +62,7 @@ EQUIPE = ("Este estudo é da equipe de planejamento da contratação, formada po
           "VII, e 5º do Decreto municipal 832/2023.")
 EQUIPE_A_DESIGNAR = ("Este estudo é da equipe de planejamento da contratação, que reúne integrantes da área que pede, da área técnica e da área de contratação e é designada pela autoridade da secretaria antes "
                      "da assinatura dele, como pedem os arts. 2º, VII, e 5º do Decreto municipal 832/2023.")
+INTEGRANTES = "Integrantes da área técnica e da área de contratação:"
 REESCRITAS = 2
 FRASES_POR_LEITURA = 30               # por chamada da leitura: mais do que isso e ela passa de 20 segundos
 SUGESTAO = " (SUGESTÃO DO SISTEMA)"
@@ -248,10 +249,11 @@ def fatos_da_compra(compra: Mapping[str, Any], estudo: str | None = None) -> lis
         if entrega.get(campo):
             linhas.append(f"{nome}: {str(entrega[campo]).rstrip('.')}.")
     linhas += [f"Divisão das quantidades: {str(v).rstrip('.')}." for v in pedido["variacoes"]]
-    if l := pedido["plano"]:
-        linhas.append(f"Linha do plano de contratações anual{SUGESTAO}: {(l if isinstance(l, str) else ', '.join(f'{k} {v}' for k, v in l.items() if v)).rstrip('.')}.")
-    if pedido["dotacao"]:
-        linhas.append(f"Dotação orçamentária{SUGESTAO}: {str(pedido['dotacao']).rstrip('.')}.")
+    # o plano e a dotação que ninguém confirmou não são fato: o programa os escreve como indicados, na parte deles, e o modelo só os recebe na obra, em que é ele quem escreve
+    qual = natureza(compra)
+    for frase, aviso in (regras_por_tipo.plano(compra), regras_por_tipo.dotacao(compra, qual)):
+        if frase and (aviso is None or qual == "obra") and not FALTA.search(frase):
+            linhas.append(frase.rstrip(".") + (SUGESTAO if aviso else "") + ".")
     r = compra.get("responsavel") or {}
     if r.get("nome"):
         linhas.append(f"Quem elabora: {r['nome']}, {r.get('cargo') or 'cargo a preencher'}, matrícula {r.get('matricula') or 'a preencher'}.")
@@ -636,8 +638,11 @@ class Redacao:
             falta = [n for n, c in (("o nome", "nome"), ("o cargo", "cargo"), ("a matrícula", "matricula")) if not r.get(c)]
             quem = [*tem, *([f"Quem elaborou: [FALTA: {', '.join(falta[:-1])}{' e ' if falta[1:] else ''}{falta[-1]} de quem elaborou]"] if falta else [])]
             if self.tipo == "estudo_tecnico":
+                guardada = str(self.compra.get("equipe_guardada") or "")          # a do último estudo desta secretaria: a pessoa só a escreve uma vez
                 equipe = [f"{e.get('area') or 'Integrante'}: {', '.join(str(e[c]) for c in ('nome', 'cargo', 'matricula') if e.get(c))}" for e in self.compra.get("equipe") or []]
-                quem = [EQUIPE if equipe else EQUIPE_A_DESIGNAR, *quem, *(equipe or ["Integrantes da área técnica e da área de contratação: [FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]"])]
+                quem = [EQUIPE if equipe else EQUIPE_A_DESIGNAR, *quem, *(equipe or [f"{INTEGRANTES} {guardada or '[FALTA: o nome, o cargo e a matrícula dos integrantes da área técnica e da área de contratação]'}"])]
+                if guardada and not equipe:
+                    parte.avisos = [{"trecho": guardada[:300], "porque": "Ninguém confirmou esta equipe. De onde veio: o último estudo técnico desta secretaria"}]
             parte.texto = "\n\n".join([*quem, regras_por_tipo.lugar_de_assinar(" ")] if self.natureza != "obra" else quem).replace("\n\n \n\n", "\n\n")
         self._estado([parte], "pronta")
         return True

@@ -94,3 +94,18 @@ def test_a_ficha_so_se_le_por_quem_ve_a_compra_e_sai_com_o_dado_de_teste(banco, 
     assert certo("documento.ler_ficha", usuario_id=outra, processo_id=compra) == {"ficha": {}, "mudancas": []}
     assert "recusado" in certo("documento.guardar_ficha", usuario_id=outra, documento_id=d["documento_id"], ficha=FICHA)
     assert "recusado" in certo("documento.guardar_ficha", usuario_id=quem["saude"], documento_id=d["documento_id"], ficha={"regras": 1})
+
+
+def test_a_equipe_de_planejamento_se_escreve_uma_vez_por_secretaria(banco, quem):  # noqa: F811
+    def estudo(usuario: int, integrantes: str, secretaria: str = "saude") -> int:
+        compra = abrir(usuario, secretaria)
+        escolher(usuario, compra)
+        d = certo("documento.comecar", usuario_id=usuario, processo_id=compra, tipo="estudo_tecnico")
+        banco.execute("INSERT INTO parte_do_documento (processo_id, documento_id, ordem, chave, titulo, texto, estado, por, usuario_id, gravada_em) VALUES (%s, %s, 90, 'responsavel_pela_elaboracao', 'Quem assina', %s, "
+                      "'pronta', 'pessoa', %s, '2026-12-27T00:00:00Z')", (compra, d["documento_id"], f"Este estudo é da equipe.\n\nIntegrantes da área técnica e da área de contratação: {integrantes}\n\nAssinatura: ____", usuario))
+        return compra
+    primeira = estudo(quem["saude"], "[FALTA: o nome, o cargo e a matrícula]")
+    segunda = estudo(quem["saude"], "Servidora Teste Cinco, enfermeira, matrícula 1\nServidor Teste Seis, agente de contratação, matrícula 2")
+    assert certo("documento.ler_ficha", usuario_id=quem["saude"], processo_id=primeira)["equipe"] == "Servidora Teste Cinco, enfermeira, matrícula 1\nServidor Teste Seis, agente de contratação, matrícula 2"
+    assert "equipe" not in certo("documento.ler_ficha", usuario_id=quem["saude"], processo_id=segunda)          # a própria compra não se copia
+    assert "equipe" not in certo("documento.ler_ficha", usuario_id=quem["obras"], processo_id=estudo(quem["obras"], "[FALTA: o nome]", "obras"))

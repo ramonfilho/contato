@@ -74,3 +74,30 @@ def test_todo_termo_tem_lugar_de_assinar_e_o_mapa_tem_o_dono_certo():
     assert rt.quem_responde("Entregar com embalagem lacrada") == "Contratada"
     assert rt.frase_do_tipo("Serão desclassificadas, de acordo com a Lei Federal n° 14.1333/2021, as propostas", rt.SERVICO).count("14.133/2021") == 1
     assert not re.search("reconhecida", rt.frase_do_tipo("instrumento particular, com firma reconhecida em cartório ou por meio de assinatura digital", rt.SERVICO))
+
+
+def test_a_corrida_dura_um_dia_e_nao_doze_meses():
+    c = compra(rt.SERVICO, titulo="Organização de uma corrida de rua", itens=[{"texto": "organização de corrida de rua", "tipo": "servico", "quantidade": "1", "unidade": "evento"}],
+               entrega={"local": "Avenida João César", "prazo": "30 de agosto de 2027"})
+    r = ficha(c)["regras"]
+    assert r["prazo"]["texto"] == "Data da execução: 30 de agosto de 2027." and not r["prazo"].get("valor")
+    assert "depois da execução" in r["medicao"]["texto"] and "contínuo" not in r["prorrogacao"]["texto"] and r["vigencia"]["valor"] == "12 meses"
+    sem_data = ficha({**c, "entrega": {"local": "Avenida João César"}})["regras"]
+    assert "12 meses" not in sem_data["prazo"]["texto"] and "contínuo" not in sem_data["prorrogacao"]["texto"]
+    assert rt.dia_marcado("30/08/2027") == rt.dia_marcado("no dia 30 de agosto de 2027") and rt.dia_marcado("30 dias corridos") is None and rt.dia_marcado("31 de fevereiro de 2027") is None
+    # dez meses pedidos pela secretaria são serviço com fim certo, e doze que ninguém informou são contínuos
+    assert "contínuo" not in ficha(compra(rt.SERVICO, entrega={"local": "Escolas", "prazo": "10 meses"}))["regras"]["prorrogacao"]["texto"]
+    assert "contínuo" in ficha(compra(rt.SERVICO))["regras"]["prorrogacao"]["texto"]
+
+
+def test_o_que_ninguem_confirmou_nunca_sai_como_certo():
+    c = compra(rt.MATERIAL, dotacao="06.122.0011.2045.3.3.90.30.00, fonte 1500", linha_do_plano="linha 214 do plano de 2027, alimentos para animais")
+    for frase, aviso in (rt.dotacao(c, "material"), rt.plano(c)):
+        assert "indicada" in frase and "corre pela" not in frase and "está no plano" not in frase and aviso["trecho"] in frase and "Ninguém confirmou" in aviso["porque"]
+    fatos = " ".join(redator.fatos_da_compra(c))
+    assert "2045" not in fatos and "214" not in fatos          # o modelo não recebe a sugestão, e não tem o que afirmar
+    certa = {**c, "pedido": {"dotacao": {"codigo": "1211.18.542.0031.1022.33903000", "confirmado": True}}}
+    assert "A despesa corre pela dotação 1211.18.542.0031.1022.33903000." in redator.fatos_da_compra(certa)
+    # o plano de outro ano não prova que a compra está fora do plano deste
+    de_antes = compra(rt.MATERIAL, pedido={"linha_do_plano": {"numero": "10", "ano": 2026, "secretaria": "Secretaria Municipal de Meio Ambiente", "classe": "Ração", "valor": 1000.0}})
+    assert "[FALTA: a linha do plano deste ano" in rt.plano(de_antes)[0] and "não consta" not in rt.plano(de_antes)[0]
