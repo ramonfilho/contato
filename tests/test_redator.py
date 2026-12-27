@@ -48,14 +48,14 @@ def test_a_frase_inventada_sai_e_o_resto_da_parte_fica_igual():
     r, resumo, gravadas = escrever(Falso())
     texto = r.partes[1].texto
     assert INVENTADA not in texto and "A doação não garantiria a quantidade." in texto and texto.startswith("A ração vai alimentar os cães do centro.")
-    assert any("ninguém informou que o centro recebe doações" in a["porque"] for a in r.partes[1].avisos)
+    assert any("ninguém informou que o centro recebe doações" in a["porque"] for a in resumo["feito_pelo_sistema"]) and sum(len(p.avisos) for p in r.partes) <= 2          # a pessoa só lê o que depende dela
     assert all(estado == "pronta" for estado, _ in gravadas.values()) and not resumo["sem_lugar"]
     assert "77" not in r.decisoes["solucao"] and "Entrega parcelada." in r.decisoes["solucao"]
 
 
 def test_o_prazo_da_praxe_entra_com_o_aviso_e_o_do_pedido_nao():
-    r, _, _ = escrever(Falso())
-    todos = [a for p in r.partes for a in p.avisos]
+    _, resumo, _ = escrever(Falso())
+    todos = resumo["feito_pelo_sistema"]
     porques = [a["porque"] for a in todos if a["trecho"] == "5 dias úteis"]
     assert len(porques) == 1 and "Contagem mais usa" in porques[0]          # uma vez só no documento, e não em cada parte
     assert all(a["trecho"] != "15 dias corridos" for a in todos)

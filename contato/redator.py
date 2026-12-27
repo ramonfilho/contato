@@ -484,6 +484,7 @@ class Redacao:
                 linhas += ["", f"PARTE {p.ordem}: {p.titulo}", *(f"{f.n}. {f.texto}" for f in numeradas if f.ordem == p.ordem and f.paragrafo)]
         linhas += ["", *(f"E{n} (parte {grupos[g]['ordem']}): {grupos[g]['texto']} O que falta: {faltam[g]}" for n, g in enumerate(ordem, start=1))]
         novos, por_ordem, por_numero = [], {p.ordem: p for p in partes}, {f.n: f for f in numeradas}
+        respondem: dict[str, str] = {}
         resposta = self.perguntar("\n".join(linhas), "redacao_completa")
         for m in re.finditer(r"(?mi)^\s*E(\d+)\s*[|/]\s*ok\s*[|/]\D*(\d+)", resposta):
             if 1 <= int(m.group(1)) <= len(ordem) and int(m.group(2)) in por_numero:
@@ -497,6 +498,12 @@ class Redacao:
             parte.texto = parte.texto + "\n\n" + paragrafo if fim < 0 else parte.texto[:fim] + "\n\n" + paragrafo + parte.texto[fim:]
             parte.avisos.append({"trecho": paragrafo[:300], "porque": f"O sistema completou o que a lei pede: {grupos[ordem[n - 1]]['itens'][0]['fonte']}."})
             novos.append(conferencia.simples(paragrafo))
+            respondem[ordem[n - 1]] = novos[-1]
+        # o parágrafo foi escrito para a exigência, e é ele que a responde. A conferência do fim lê o documento inteiro, com ele dentro: outra leitura do bloco seria paga duas vezes
+        escritas = leitura.frases(partes) if respondem else []
+        for g, texto in respondem.items():
+            if onde := next((f for f in escritas if f.ordem == grupos[g]["ordem"] and f.paragrafo and texto.startswith(conferencia.simples(f.texto)[:80])), None):
+                self.respostas_da_lei[g] = (dict(grupos[g]), onde)
         return novos
 
     def _acabar(self, partes: list[Parte]) -> None:
@@ -537,7 +544,7 @@ class Redacao:
             ultima = vez == REESCRITAS - 1
             novos = self._completar(partes, leitura.frases(partes), {g: lida.faltam.get(g, "a resposta") for g in pendentes}, grupos, so_julga=ultima)
             pendentes = {g: x for g, x in pendentes.items() if g not in self.respostas_da_lei}
-            if not novos:
+            if not novos or not pendentes:
                 break
         for g, x in pendentes.items():
             self.sem_resposta[g] = (x, lida.faltam.get(g, "a leitura não achou a resposta"))
@@ -777,6 +784,7 @@ class Redacao:
         self.ja_corrigiu = True
         self._um_aviso_por_valor()
         do_fim = redator_fim.conferir(self, ServicoForaDoAr) if do_modelo and self.ficha else {}
+        de_dentro = redator_fim.so_o_que_e_da_pessoa(self)
         cumpridas, sem_lugar = self.conferir_a_lei()
         fim = next((p for p in self.partes if p.chave in ("viabilidade", "objeto") and p.estado == "pronta"), None)
         tem = {i["id"] for p in self.partes for i in p.exigencias}
@@ -787,7 +795,7 @@ class Redacao:
         campos = [c for p in self.partes for c in conferencia.FALTA.findall(p.texto + " ".join(str(c) for q in p.quadros for l in q["linhas"] for c in l))]
         return {"partes": len(self.partes), "escritas": len(faltam), "chamadas": self.chamadas, "quedas": self.quedas, "cumpridas": cumpridas, "sem_lugar": sem_lugar,
                 "corrigidos": sum(len(p.avisos) for p in self.partes), "faltas": len(campos), "campos": campos, "ficha": self.ficha,
-                "cortes": [vars(c) for c in self.cortes], "contradicoes": ficha_da_compra.comparar({p.titulo: p.texto for p in self.partes}, self.ficha) if self.ficha else [], "sem_leitura": self.sem_leitura, **do_fim}
+                "cortes": [vars(c) for c in self.cortes], "contradicoes": ficha_da_compra.comparar({p.titulo: p.texto for p in self.partes}, self.ficha) if self.ficha else [], "sem_leitura": self.sem_leitura, "feito_pelo_sistema": de_dentro, **do_fim}
 
     def conferir_a_lei(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """(cumpridas, sem lugar): o que a leitura confirmou em cada parte, mais as que valem para o documento inteiro."""

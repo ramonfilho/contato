@@ -265,3 +265,23 @@ def conferir(r: Any, fora_do_ar: type[Exception]) -> dict[str, Any]:
             r.gravar(p, p.exigencias)
     return {"vicios": [{"numero": v.numero, "nome": v.nome, "onde": v.parte, "trecho": v.trecho, "porque": v.porque} for v in depois], "vicios_antes": len(antes), "trocadas_de_graca": trocadas, "tiradas_sem_fonte": tiradas,
             "leitura_final": {**final, "segundos": round(time.monotonic() - comeco, 1)}, "alertas": alertas}
+
+
+NO_MAXIMO_POR_DOCUMENTO = 2
+_DA_PESSOA = ("Ninguém confirmou", "Nenhuma dotação", "Nenhuma linha", "O plano de", "Confira:")          # na ordem de quem fica quando passam de dois
+
+
+def so_o_que_e_da_pessoa(r: Any) -> list[dict[str, str]]:
+    """No máximo dois avisos no documento, e só do que depende da pessoa. O que o sistema fez, e de onde veio cada valor, sai das partes e volta numa lista só, que a tela pode mostrar fechada.
+    O critério é do Ramon, de 27/12/2026: "O SERVIDOR N TEM QUE FICAR LENDO NEM ESCOLHENDO NADA."."""
+    prontas = [p for p in r.partes if p.estado == "pronta"]
+    peso = lambda a: next((n for n, x in enumerate(_DA_PESSOA) if a["porque"].startswith(x)), None)          # noqa: E731
+    dela = sorted(((peso(a), p.ordem, n) for p in prontas for n, a in enumerate(p.avisos) if peso(a) is not None))[:NO_MAXIMO_POR_DOCUMENTO]
+    ficam, saem = {(o, n) for _, o, n in dela}, []
+    for p in prontas:
+        fora = [a for n, a in enumerate(p.avisos) if (p.ordem, n) not in ficam]
+        if fora:
+            saem += [{"onde": p.titulo, **a} for a in fora]
+            p.avisos = [a for n, a in enumerate(p.avisos) if (p.ordem, n) in ficam]
+            r.gravar(p, p.exigencias)
+    return saem
