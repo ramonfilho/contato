@@ -315,7 +315,10 @@ div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{di
 
 /* ---------- Troca de página e movimento reduzido ---------- */
 @media(prefers-reduced-motion:no-preference){
+  /* A página velha some por cima da nova, que já atende o clique. O navegador não entrega clique ao que entra na animação, e por isso só a velha entra (html.saindo, no interface-ajustes.js) */
   @view-transition{navigation:auto}
+  :root:not(.saindo){view-transition-name:none}
+  ::view-transition{pointer-events:none}
   main{animation:pagina .35s cubic-bezier(.2,.7,.2,1) both}
   @keyframes pagina{from{opacity:0;transform:translateY(8px)}}
 }
