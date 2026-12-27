@@ -59,6 +59,15 @@ def test_sem_tres_do_ultimo_ano_entra_a_antiga_corrigida_com_a_conta(banco, quem
     assert item["falta"] is None and "corrigido pelo IPCA" in item["justificativa_do_sistema"]
 
 
+def test_a_compra_sem_preco_nenhum_nao_segue_nem_por_envio_direto_nem_com_justificativa(banco, quem):  # noqa: F811
+    usuario, compra = quem["saude"], abrir(quem)
+    assert "ainda não foram pesquisados" in andar(usuario, compra, "pesquisa-de-precos", "enviou", "secretaria")["recusado"]       # ninguém abriu a página dos preços
+    item = certo("precos.ler", usuario_id=usuario, processo_id=compra)["itens"][0]
+    assert item["falta"] == "sem_preco"
+    certo("precos.anotar", usuario_id=usuario, processo_id=compra, item_id=item["item_id"], acao="justificou", texto="Nenhum órgão comprou.")
+    assert "Falta 1 item" in andar(usuario, compra, "pesquisa-de-precos", "enviou", "secretaria")["recusado"]
+
+
 def test_sem_preco_segura_o_envio_ate_a_cotacao_ou_a_justificativa(banco, quem):  # noqa: F811
     carregar(banco, preco(1, 500.0, cnpj="11222333000181"))
     usuario, compra = quem["saude"], abrir(quem)
