@@ -7,8 +7,9 @@ redação do Decreto 1.936/2020 (IPCA). Saída: datas, linhas de texto e tabela 
 """
 from __future__ import annotations
 
+import html
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -173,6 +174,37 @@ def aviso_do_limite(publicacao: date) -> dict[str, str] | None:
     valor, _, saiu = limite_da_micro_empresa(publicacao)
     return None if saiu else {"trecho": f"O limite da compra só para micro e pequena empresa em {publicacao.year} ainda é uma projeção: {reais(valor)}.",
                               "porque": f"O valor oficial sai por ato federal até 31/12/{publicacao.year - 1} (Lei nº 14.133/2021, art. 182). O sistema troca o número quando o ato sair, e a capa precisa ser escrita de novo antes de publicar."}
+
+
+PAGINA_DA_LEI = "https://www2.camara.leg.br/legin/fed/lei/2021/lei-14133-1-abril-2021-791222-normaatualizada-pl.html"
+PAGINA_DO_DECRETO = "https://www.planalto.gov.br/ccivil_03/_ato{de}-{ate}/{ano}/decreto/d{numero}.htm"
+_NOTA_DO_75 = re.compile(r"Art\. 75\..{0,700}?\(Vide Decreto n[º°]\s*([\d.]+), de (\d{1,2})[º°]?/(\d{1,2})/(\d{4})\)")
+_INCISO_I = re.compile(r"(?i)art\.?\s*75,\s*(?:caput\s*,?\s*)?inciso\s+I\b(?!I).{0,120}?R\$\s*([\d.]+,\d\d)")
+
+
+def _limpa(pagina: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(strike|script|style).*?</\1>", " ", pagina))))
+
+
+def busca_o_ato(ano: int, baixar: Callable[[str], str]) -> bool:
+    """Procura, nas páginas oficiais, o decreto que fixa os valores da Lei 14.133 para `ano`, e passa a usar o valor dele. Falha, página fora do ar ou decreto antigo deixam a projeção.
+    `baixar(endereco)` devolve o texto da página. A nota do art. 75 na página da Câmara diz o número do decreto, e o valor sai do texto dele no Planalto."""
+    if ano in DO_ART_75_I:
+        return True
+    try:
+        nota = _NOTA_DO_75.search(_limpa(baixar(PAGINA_DA_LEI)))
+        if not nota or int(nota.group(4)) != ano - 1:
+            return False
+        de = 2023 + 4 * ((ano - 1 - 2023) // 4)
+        valor = _INCISO_I.search(_limpa(baixar(PAGINA_DO_DECRETO.format(de=de, ate=de + 3, ano=ano - 1, numero=nota.group(1).replace(".", "")))))
+    except (OSError, ValueError):
+        return False
+    novo = float(valor.group(1).replace(".", "").replace(",", ".")) if valor else 0.0
+    ultimo = DO_ART_75_I[max(DO_ART_75_I)][0]
+    if not ultimo < novo < ultimo * 1.25:          # fora disso a leitura pegou outro número da tabela
+        return False
+    DO_ART_75_I[ano] = (novo, f"Decreto nº {nota.group(1)}/{nota.group(4)}")
+    return True
 
 
 def valor_do_art_75_i(ano: int) -> tuple[float, str, bool]:

@@ -10,8 +10,8 @@ que não existe. As tabelas são das migrações 0014, 0035, 0044 e 0057, e as o
 """
 from __future__ import annotations
 
-from datetime import date
 from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 from psycopg.types.json import Jsonb

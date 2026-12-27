@@ -55,3 +55,11 @@ def test_a_unidade_vai_para_o_plural(numero, unidade, sai):
 def test_o_objeto_ganha_o_artigo_e_a_tela_avisa_da_projecao():
     assert regras_do_edital.com_artigo("aquisição de ração") == "a aquisição de ração" and regras_do_edital.sem_o_registro("registro de Preços para aquisição de café") == "aquisição de café"
     assert "projeção" in regras_do_edital.aviso_do_limite(date(2027, 1, 5))["trecho"] and regras_do_edital.aviso_do_limite(date(2026, 12, 1)) is None
+
+
+@pytest.mark.parametrize("nota, tabela, sabe", [("30/12/2026", "137.638,20", True), ("29/12/2025", "137.638,20", False), ("30/12/2026", "900,00", False)])
+def test_o_valor_do_ano_vem_do_decreto_assim_que_ele_sai(monkeypatch, nota, tabela, sabe):
+    monkeypatch.setattr(regras_do_edital, "DO_ART_75_I", dict(regras_do_edital.DO_ART_75_I))
+    paginas = {regras_do_edital.PAGINA_DA_LEI: f"<p>Art. 75. É dispensável: I - obras; (Vide Decreto nº 13.900, de {nota})</p>"}
+    assert regras_do_edital.busca_o_ato(2027, lambda e: paginas.get(e, f"<td>art. 75, caput, inciso I</td><td>R$ {tabela} (por extenso)</td>")) is sabe
+    assert (regras_do_edital.valor_do_art_75_i(2027)[1:] == ("Decreto nº 13.900/2026", True)) is sabe
