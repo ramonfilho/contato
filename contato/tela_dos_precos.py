@@ -347,7 +347,7 @@ def _campo_do_arquivo(id_: str) -> str:
     O arquivo é obrigatório porque o decreto 826/2023 pede proposta formal (art. 5º, § 2º, II) e os documentos que dão suporte ao valor (art. 3º, VII)."""
     return (f'<div class="campo-do-arquivo" data-arquivo data-limite="{ARQUIVO_MAXIMO}" data-grande="O arquivo tem {{tamanho}}, e o limite é de {ARQUIVO_MAXIMO // 1_000_000} MB. Escolha um menor." '
             f'data-outro-tipo="Escolha um PDF ou uma foto em PNG ou JPG."><span class="rotulo" id="{id_}-rotulo">Proposta da empresa, em PDF, PNG ou JPG, de até {ARQUIVO_MAXIMO // 1_000_000} MB. '
-            'O decreto 826/2023 pede este arquivo no processo (art. 3º, VII).</span><input class="sr-only" id="{id_}" name="arquivo" type="file" accept="{",".join(TIPOS_DO_ARQUIVO)}" required '
+            f'O decreto 826/2023 pede este arquivo no processo (art. 3º, VII).</span><input class="sr-only" id="{id_}" name="arquivo" type="file" accept="{",".join(TIPOS_DO_ARQUIVO)}" required '
             f'data-falta="Anexe a proposta da empresa." aria-labelledby="{id_}-rotulo"><div class="acoes-linha"><label class="br-button secondary" for="{id_}">Escolher o arquivo</label>'
             '<span data-nome role="status">Nenhum arquivo escolhido.</span><button class="br-button small" type="button" data-tira-arquivo hidden>Tirar o arquivo</button></div></div>')
 

@@ -440,6 +440,16 @@ def test_o_arquivo_e_obrigatorio_e_a_tela_diz_o_artigo_do_decreto(compra, dela):
     assert "I - prazo de resposta conferido ao fornecedor compatível com a complexidade do objeto a ser licitado;" in decreto          # sem número de dias
 
 
+def test_o_botao_de_escolher_o_arquivo_aponta_para_o_campo_do_mesmo_item(compra, dela):
+    """O botão que a pessoa vê é o rótulo do campo. Se o endereço dos dois não for o mesmo, ele não abre nada."""
+    pagina = dela.abre(compra)
+    for nome in ("cadeira de rodas", "muleta axilar", "andador articulado"):
+        pedaco = item(pagina, nome)
+        campo = re.search(r'<input class="sr-only" id="(arquivo-\d+)" name="arquivo" type="file" accept="([^"]+)"', pedaco)
+        assert campo and re.search(rf'<label class="br-button secondary" for="{campo[1]}">Escolher o arquivo</label>', pedaco) and campo[2] == ".pdf,.png,.jpg,.jpeg", nome
+    assert not re.search(r"\{[a-z_]+\}|\{\{", re.sub(r'data-(?:grande|andou)="[^"]*"', "", re.sub(r"(?s)<script.*?</script>|<style.*?</style>", "", pagina)))          # nenhum molde escapa para a página
+
+
 def test_o_maior_arquivo_que_a_tela_aceita_cabe_em_cada_chamada_da_aws(compra, dela, monkeypatch):
     """A AWS recusa envio e resposta de mais de 6 MB (6.291.456 bytes), contados com o arquivo já em base64. São quatro viagens: o envio, a gravação, a leitura e o arquivo baixado."""
     assert tela_dos_precos.ARQUIVO_MAXIMO == tela.ARQUIVO_MAXIMO == pesquisa_de_precos.ANEXO_MAXIMO
