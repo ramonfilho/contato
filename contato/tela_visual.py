@@ -132,17 +132,20 @@ def consulta(parametros: dict, **troca) -> str:
 # ---------------------------------------------------------------------------------------------------------
 # A casca das páginas.
 
-def cabecalho_da_pagina(titulo: str, base: str, corpo_da_pagina: str = "") -> str:
+def cabecalho_da_pagina(titulo: str, base: str, da_compra: bool = False) -> str:
+    """`da_compra` traz a aparência e o comportamento das páginas de uma compra. Quem ainda não entrou no sistema não os carrega."""
+    aparencia = f'<link rel="stylesheet" href="{estatico(base, "compra.css")}">\n' if da_compra else ""
+    script = f'<script src="{estatico(base, "compra.js")}" defer></script>\n' if da_compra else ""
     return ('<!DOCTYPE html>\n<html lang="pt-BR">\n<head>\n<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n<meta name="robots" content="noindex">\n'
             f'<title>{_e(titulo)} | Bring Data</title>\n'
             f'<link rel="preload" href="{estatico(base, "sora-400-latin.woff2")}" as="font" type="font/woff2" crossorigin>\n'
             f'<link rel="stylesheet" href="{estatico(base, "govbr.css")}">\n'
             f'<link rel="stylesheet" href="{estatico(base, "tema-bring.css")}">\n'
-            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n<link rel="stylesheet" href="{estatico(base, "compra.css")}">\n'
+            f'<link rel="stylesheet" href="{estatico(base, "interface.css")}">\n<link rel="stylesheet" href="{estatico(base, "tela.css")}">\n{aparencia}'
             # o pacote de interface vai sem defer: a página só aparece com ele ligado, e nenhum clique passa antes dele na internet lenta
             f'<script src="{estatico(base, "interface-ajustes.js")}"></script>\n<script src="{estatico(base, "interface.js")}"></script>\n'
-            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n<script src="{estatico(base, "compra.js")}" defer></script>\n</head>\n')
+            f'<script src="{estatico(base, "tela.js")}" data-somem="{SOMEM}" data-viram-espaco="{VIRAM_ESPACO}" defer></script>\n{script}</head>\n')
 
 
 def aviso_certo(texto: str, acao: str = "", tira: str = "") -> str:
@@ -205,7 +208,7 @@ def pagina_com_casca(titulo: str, corpo: str, *, base: str, cascata: dict, ativo
              'Nenhum número aqui é do município.</span></div>' if exemplo else "")
     # quantos segundos a sessão ainda dura, para o pacote de interface avisar um minuto antes do fim e oferecer mais tempo
     sessao = f' data-ui-sessao="{int(c["sessao_segundos"])}" data-renova="{_e(base)}/renovar"' if c.get("sessao_segundos") else ""
-    return (cabecalho_da_pagina(titulo, base) +
+    return (cabecalho_da_pagina(titulo, base, da_compra=True) +
             f'<body class="app" data-ui-usuario="{_e(u.get("id"))}" data-entrar="{_e(base)}/entrar"{sessao}>\n<a class="skip" href="#conteudo">Ir para o conteúdo</a>\n'
             '<header class="topo">\n'
             f'<button class="br-button circle menu-botao" type="button" aria-controls="menu-lateral" aria-expanded="false">{icone("menu")}'
@@ -453,7 +456,7 @@ def _cabecalho_da_coluna(rotulo: str, chave: str, p: dict, base: str, classe: st
     aria = (' aria-sort="descending"' if decresc else ' aria-sort="ascending"') if ativa else ""
     seta = f' <span class="seta">{icone("sort", "ic mini")}</span>'
     return (f'<th scope="col" class="{classe}"{aria}><a href="{_e(base)}/plano-anual{_e(consulta(p, ordem=chave, dir=proximo, pagina=""))}"'
-            f' data-carrega>{_e(rotulo)}{seta}</a></th>')
+            f'>{_e(rotulo)}{seta}</a></th>')
 
 
 def tabela(itens_da_pagina: list, p: dict, base: str, central: bool) -> str:
@@ -488,7 +491,7 @@ def paginas_numeradas(total: int, pagina: int, por: int, alvo: Callable[[int], s
     def botao(n: int, nome: str, ic: str, desligado: bool) -> str:
         if desligado:
             return f'<li><button type="button" class="br-button circle desligado" disabled aria-label="{nome}">{icone(ic)}</button></li>'
-        return f'<li><a class="br-button circle" href="{_e(alvo(n))}" aria-label="{nome}" data-carrega>{icone(ic)}</a></li>'
+        return f'<li><a class="br-button circle" href="{_e(alvo(n))}" aria-label="{nome}">{icone(ic)}</a></li>'
     janela = sorted({1, paginas, *range(max(1, pagina - 2), min(paginas, pagina + 2) + 1)})
     numeros, anterior = [], 0
     for n in janela:
@@ -496,7 +499,7 @@ def paginas_numeradas(total: int, pagina: int, por: int, alvo: Callable[[int], s
             numeros.append('<li class="reticencias" aria-hidden="true">…</li>')
         atual = n == pagina
         numeros.append(f'<li><a class="page{" active" if atual else ""}" href="{_e(alvo(n))}" aria-label="Página {n}"'
-                       f'{CORRENTE if atual else ""} data-carrega>{numero_br(n)}</a></li>')
+                       f'{CORRENTE if atual else ""}>{numero_br(n)}</a></li>')
         anterior = n
     return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{numero_br(de)} a {numero_br(ate)} de {numero_br(total)}</p>'
             f'<nav class="br-pagination" aria-label="{_e(rotulo)}"><ul>{botao(pagina - 1, "Página anterior", "back", pagina <= 1)}'
@@ -505,11 +508,6 @@ def paginas_numeradas(total: int, pagina: int, por: int, alvo: Callable[[int], s
 
 def paginacao(total: int, pagina: int, p: dict, base: str) -> str:
     return paginas_numeradas(total, pagina, ex.POR_PAGINA, lambda n: f"{base}/plano-anual{consulta(p, pagina=n if n > 1 else '')}")
-
-
-def esqueleto() -> str:
-    linhas = "".join('<div class="linha-esq"><i class="a"></i><i class="b"></i><i class="c"></i><i class="d"></i></div>' for _ in range(6))
-    return f'<div class="esqueleto" aria-hidden="true">{linhas}</div>'
 
 
 def estado_vazio(titulo: str, texto: str, acao: str = "") -> str:
@@ -552,8 +550,8 @@ def painel(*, base: str, cascata: dict, p: dict, filtrados: list, pagina_itens: 
              f'<span class="ano-selo">{p["ano"]}</span></div>\n'
              + (cartoes_de_resumo(r, central) if not erro else "") + "\n"
              + filtros +
-             f'\n<section class="area-tabela" id="area" aria-labelledby="h-tab" aria-busy="false"><div class="barra-tabela"><h2 id="h-tab">Itens do plano</h2>{exportar}</div>\n'
-             f'{esqueleto()}<div class="conteudo-tabela">{area}</div></section>')
+             f'\n<section class="area-tabela" id="area" aria-labelledby="h-tab"><div class="barra-tabela"><h2 id="h-tab">Itens do plano</h2>{exportar}</div>\n'
+             f'<div class="conteudo-tabela">{area}</div></section>')
     return pagina_com_casca("Plano anual de contratações", corpo, base=base, cascata=cascata, ativo="plano-anual", exemplo=True,
                             migalhas=[(cascata["prefeitura"]["nome"], f"{base}/"), ("Compras e licitações", f"{base}/"), ("Plano anual", None)])
 
@@ -669,9 +667,9 @@ def paginacao_simples(total: int, pagina: int, p: dict, base: str, rota: str) ->
     de, ate = (pagina - 1) * ex.POR_PAGINA + 1, min(total, pagina * ex.POR_PAGINA)
     def alvo(n: int) -> str:
         return f'{_e(base)}/{rota}{_e(consulta_custo(p, pagina=n if n > 1 else ""))}'
-    ant = (f'<li><a class="br-button circle" href="{alvo(pagina - 1)}" aria-label="Página anterior" data-carrega>{icone("back")}</a></li>'
+    ant = (f'<li><a class="br-button circle" href="{alvo(pagina - 1)}" aria-label="Página anterior">{icone("back")}</a></li>'
            if pagina > 1 else f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Página anterior">{icone("back")}</button></li>')
-    prox = (f'<li><a class="br-button circle" href="{alvo(pagina + 1)}" aria-label="Próxima página" data-carrega>{icone("chevron")}</a></li>'
+    prox = (f'<li><a class="br-button circle" href="{alvo(pagina + 1)}" aria-label="Próxima página">{icone("chevron")}</a></li>'
             if pagina < paginas else f'<li><button type="button" class="br-button circle desligado" disabled aria-label="Próxima página">{icone("chevron")}</button></li>')
     return (f'<div class="rodape-tabela"><p class="contagem" aria-live="polite">{numero_br(de)} a {numero_br(ate)} de {numero_br(total)}</p>'
             f'<nav class="br-pagination" aria-label="Paginação"><ul>{ant}<li><span class="page active" aria-current="page">{pagina}</span></li>{prox}</ul></nav></div>')

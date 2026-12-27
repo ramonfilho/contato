@@ -207,6 +207,22 @@
   }
   todos('.campo-select select[data-em-lista]').forEach(emLista);
 
+  // O nome comprido que não cabe no campo de uma linha, como o de uma secretaria no celular, aparece inteiro embaixo dele. Quem ouve a tela já ouve o campo.
+  document.addEventListener('ui:pronto', function () {
+    todos('.br-input :is(.ui-escolha-campo, .lista-que-abre > input), .br-input > input:disabled').forEach(function (campo) {
+      var inteiro = document.createElement('p'), ver = function () {
+        inteiro.textContent = campo.value && campo.scrollWidth > campo.clientWidth + 1 ? campo.value : '';
+      };
+      inteiro.className = 'ajuda nome-inteiro';
+      inteiro.setAttribute('aria-hidden', 'true');
+      (campo.closest('.ui-escolha, .lista-que-abre') || campo).after(inteiro);
+      if (campo.form) campo.form.addEventListener('change', function () { setTimeout(ver, 0); });
+      window.addEventListener('resize', ver);
+      if (document.fonts) document.fonts.ready.then(ver);
+      ver();
+    });
+  });
+
   // Pedido: quem sai do campo do texto dispara a consulta só daquela linha. Saem até `data-pedido` consultas ao mesmo tempo, e a linha lenta não segura a seguinte. A que falha é
   // refeita 2 vezes. Se não volta, o Abrir pedido procura o item no servidor, que o mostra antes de gravar. Abrir pedido com linha sem resposta espera a linha e não envia nada: a
   // pessoa confere o item e clica de novo. A troca do item só acontece quando ela pede, no botão Procurar, no Enter ou na lista, e o texto do pedido não muda.
@@ -889,6 +905,12 @@
     var empresa = lugar.closest('details'), pedido = false;
     empresa.addEventListener('toggle', function () { if (empresa.open && !pedido) { pedido = true; buscarOutros(lugar); } });
   });
+
+  // O envio que caiu fica marcado, e o pacote de interface devolve o que a pessoa escreveu quando ela voltar ao formulário.
+  if ($('[data-volta]')) try {
+    var caido = JSON.parse(sessionStorage.getItem('ui:envio'));
+    if (caido) sessionStorage.setItem('ui:envio', JSON.stringify(Object.assign(caido, { caiu: true })));
+  } catch (erro) { /* o navegador não deixa guardar nada */ }
 
   // O sistema caiu: a página pergunta sozinha e abre o destino quando ele volta. Depois de 1 minuto, a frase diz que está fora do ar.
   todos('[data-volta]').forEach(function (bloco) {

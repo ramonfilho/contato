@@ -7,6 +7,7 @@ Sem o Playwright ou sem o Chromium instalado (é o caso da CI), o arquivo é pul
 from __future__ import annotations
 
 import re
+import sys
 import unicodedata
 from urllib.parse import parse_qs
 
@@ -422,6 +423,7 @@ SEM_TINTA = """(codigos) => {
   return codigos.filter((_, i) => !tinta[i]); }"""
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="a tinta de cada caractere depende das letras do computador, e a lista foi medida no Mac")
 def test_todo_caractere_que_nao_deixa_tinta_na_tela_e_limpo(tela_do_pedido, con):  # noqa: F811
     """O navegador desenha cada caractere que existe, um por um. O que não pinta nenhum ponto tem de sair na limpeza, sem lista escrita à mão."""
     t = tela_do_pedido
@@ -546,6 +548,7 @@ def test_cada_atributo_da_pagina_tem_um_uso_so_no_tela_js():
     procuras = [a for texto in re.findall(r"(?:\$|todos|matches)\('([^']*)'", codigo) for a in re.findall(r"\[(data-[a-z-]+)", texto)]
     assert len(set(procuras)) > 10
     assert {a for a in procuras if procuras.count(a) > 1} == {
+        "data-volta",        # a página que espera o sistema voltar: marca o envio que caiu e pergunta se já pode abrir
         "data-procurar",     # o botão Procurar da linha, no clique e na espera dele
         "data-em-lista",     # a lista que abre, na secretaria e no item da linha, que chega depois
         "data-frases",       # as frases da espera, na busca de outros órgãos e na das compras

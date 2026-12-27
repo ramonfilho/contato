@@ -287,7 +287,7 @@ def _proximo_passo(base: str, cascata: dict, compra: dict, s: dict, minha: bool)
         abre = botao("Ver o documento", pagina_do_documento(base, compra, ver[0], "compra")) if ver and ver[0] in compra["documentos"] else ""
         return _caixa(f"A compra está com {setor}.", frases.get(momento, s["falta"]), abre)
     if momento == "escolher":
-        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode seguir sem modelo.",
+        return _caixa("O próximo passo é escolher o modelo.", "O sistema escreve os documentos seguindo uma compra parecida, com os dados do seu pedido. Você também pode escrever sem modelo.",
                       f'<a class="br-button primary" href="{endereco(base, MODELO, numero, de="compra")}" data-parecidas>Escolher o modelo</a>')
     if etapa == "pesquisa-de-precos":
         return _caixa("O próximo passo é a pesquisa de preços." if momento != "corrigir" else "A pesquisa de preços voltou para corrigir.",
@@ -442,6 +442,20 @@ def _o_que_foi_pedido(base: str, compra: dict, s: dict) -> str:
             f'<p class="modelo-da-compra"><strong>Modelo:</strong> {_e(modelo)}</p></section>')
 
 
+def _o_que_completa(base: str, compra: dict, s: dict) -> str:
+    """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
+    pedido = compra.get("pedido") or {"variacoes": []}
+    uns = [("Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
+           ("Dotação orçamentária", pedido.get("dotacao"))]
+    ditos = [(nome, um) for nome, um in uns if um and um["texto"]]
+    falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
+    linhas = "".join(f'<dt>{nome}{"" if um["confirmado"] else etiqueta("aviso", "clock", "Falta confirmar")}</dt><dd>{_e(um["texto"])}</dd>' for nome, um in ditos)
+    leva = (f'<p><a class="br-button {"primary" if falta else "secondary"}" href="{endereco(base, "/completar", compra["processo"]["id"])}">{"Completar o pedido" if falta else "Mudar estes dados"}</a></p>'
+            if s["numero"] <= etapas.ORDEM["pesquisa-de-precos"] else "")
+    vazio = '<p class="quieto">O sistema sugere a entrega, os tamanhos, a linha do plano e a dotação, e você confirma.</p>' if not ditos else ""
+    return f'<section class="bloco" id="completa" aria-labelledby="h-completa"><h2 id="h-completa">O que completa o pedido</h2>{vazio}<dl class="o-que-completa">{linhas}</dl>{leva}</section>'
+
+
 def _historico(compra: dict) -> str:
     cabem, todos = 8, acontecimentos(compra)
 
@@ -458,11 +472,11 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     responde = minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and s["momento"] in ("aprovar", *AS_APROVACOES)
     agora_ = _responder(base, cascata, compra, s, consulta.get("devolver") == "1") if responde else _proximo_passo(base, cascata, compra, s, minha)
     preenchendo = consulta.get("preencher", "")
-    corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
+    corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
-             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}</div>'
+             f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}{_o_que_completa(base, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
     return moldura(p["titulo"], corpo + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
 
@@ -472,7 +486,8 @@ def MOLDE_DO_MODELO() -> str:
     return MOLDE_DA_ESPERA
 
 
-AVISOS = {"aberta": "Pedido aberto.", "completo": "Pedido completo. Os documentos já saem com a entrega, o plano e a dotação.", "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
+AVISOS = {"aberta": "Pedido {} aberto.", "completo": "Pedido {} completo. Os documentos já saem com a entrega, os tamanhos, o plano e a dotação.",
+          "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
 
 

@@ -73,7 +73,7 @@
 .da-compra .bloco{margin:0;padding:18px 20px}
 .da-compra .bloco h2{font-size:18px;margin:0 0 12px}
 .da-compra .area-tabela{margin:0}
-.modelo-da-compra{padding:0 18px 16px;margin:0;overflow-wrap:anywhere}
+.modelo-da-compra{padding:12px 18px 16px;margin:0;overflow-wrap:anywhere}
 .historico-da-compra li{display:grid;gap:2px;padding:10px 0;border-top:1px solid var(--bring-soft);font-size:15px}
 .historico-da-compra li:first-child{border-top:0;padding-top:0}
 .historico-da-compra time,.historico-da-compra .quem{font-size:14px;color:var(--bring-muted)}
@@ -89,7 +89,7 @@
 .lista-etapas .passou{color:#8A1500;font-weight:600}
 .lista-etapas .muda{text-align:right}
 .lista-etapas .campos-da-etapa{grid-column:2/-1;grid-template-columns:minmax(0,1fr) 190px auto;align-items:end;background:var(--bring-bg);border-radius:12px;padding:14px 16px}
-#sei .campos-da-etapa{margin-top:12px}
+#sei .campos-da-etapa,#sei p+p{margin-top:12px}
 
 /* a página do documento */
 .escrevendo-agora{background:#fff;border:2px solid var(--bring-primary);border-radius:16px;padding:16px 20px;display:grid;gap:10px;margin:14px 0}
@@ -145,3 +145,22 @@
 fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padding:10px 16px 12px;margin:0 0 10px;min-width:0;display:flex;gap:8px 22px;flex-wrap:wrap}
 .o-que-aprova legend{font-weight:600;padding:0 6px}
 .filtros>.o-que-aprova{grid-column:1/-1}
+
+/* escrever sem modelo: vem depois das compras parecidas e fica à vista no pé da janela. Sem nenhuma compra na página, ele é a única opção e ganha o destaque */
+.da-compra .rodape-da-escolha{position:sticky;bottom:0;z-index:13;align-items:center;background:#fff;border:1px solid var(--bring-soft);border-radius:14px 14px 0 0;box-shadow:0 -10px 24px -18px rgba(6,16,28,.55);padding:10px 18px}
+.da-compra .rodape-da-escolha p{margin:0;flex:1 1 320px}
+.da-compra:not(:has(li.compra:not([hidden]))):not(:has(.carregando:not([hidden]))) .rodape-da-escolha form .br-button,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .mostrar[form="fora-sem-modelo"]{background:var(--bring-primary);border-color:var(--bring-primary);color:#fff}
+.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha form,.da-compra:has(.nada-serve[data-quando="nada"]:not([hidden])) .rodape-da-escolha p{display:none}
+/* complete o pedido: um cartão por assunto, com a origem da sugestão embaixo do título */
+.filtros.completar{grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));align-items:start}
+.filtros.completar>fieldset{border:1px solid var(--bring-soft);border-radius:12px;padding:12px 16px 16px;margin:0;min-width:0;display:grid;gap:10px}
+.filtros.completar legend{font-weight:600;padding:0 6px}
+.filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
+.filtros.completar .br-radio,.filtros.completar .br-checkbox{margin:0;overflow-wrap:anywhere}
+.filtros.completar table{width:100%;max-width:420px;border-collapse:collapse;table-layout:fixed}
+.filtros.completar th{text-align:left;font-size:14.5px;padding:4px 8px 4px 0}
+.filtros.completar td{padding:3px 8px 3px 0}
+.filtros.completar :is(td input,select){width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--border-color,#888);border-radius:8px;font:inherit;background:#fff}
+.o-que-completa{margin:0;padding:0 0 4px;overflow-wrap:anywhere}
+.o-que-completa dt{font-weight:600;margin-top:10px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.o-que-completa dd{margin:2px 0 0}

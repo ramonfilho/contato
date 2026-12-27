@@ -379,7 +379,7 @@ def test_a_pagina_mostra_as_3_com_a_do_modelo_selecionada_e_grava_a_escolha(con,
     corpo = r["body"]
     assert r["statusCode"] == 200 and len(_mostradas(corpo)) == 3 and _mostradas(corpo)[0] == compras["cafe"] and _marcada(corpo) == [compras["cafe"]]
     assert "[Portal" not in corpo and "Dispensa" in corpo and "Valor não informado" in corpo and "R$ 1.000,00 (estimado)" in corpo
-    assert "Secretaria não informada no portal" in corpo and "Unidade Única" not in corpo and "Seguir sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
+    assert "Secretaria não informada no portal" in corpo and "Unidade Única" not in corpo and "Escrever sem modelo" in corpo and "Voltar para a lista" in corpo and "COMEÇO termo_de_referencia 1" in corpo
     assert "https://pncp.gov.br/app/editais/x" in corpo and "outros órgãos" not in corpo and "cp-forma" not in corpo
     r = site.enviar(corpo, acao="escolher", escolha=compras["cafe"], seguir_com=_mostradas(corpo)[1])   # o botão da compra aberta ganha da marcada
     assert r["statusCode"] == 303
@@ -387,7 +387,7 @@ def test_a_pagina_mostra_as_3_com_a_do_modelo_selecionada_e_grava_a_escolha(con,
     assert linha["chave_compra"] == _mostradas(corpo)[1] and linha["sugerida"] == compras["cafe"] and linha["mostradas"] == _mostradas(corpo)
     assert linha["vale_para"] == "compra" and linha["origem"] == "contagem" and linha["texto_buscado"] == "aquisição de café"
     depois = site.abrir(f"processo={processo}&tipo={TR}")["body"]
-    assert "Compra escolhida como modelo." in depois and _mostradas(depois) == [] and "Seguir sem modelo" not in depois
+    assert "Compra escolhida como modelo." in depois and _mostradas(depois) == [] and "Escrever sem modelo" not in depois
     assert len(_mostradas(site.abrir(f"processo={processo}&tipo={TR}&trocar=1")["body"])) == 3
 
 
@@ -476,7 +476,7 @@ def test_o_clique_traz_a_pagina_ja_com_a_lista_num_pedido_so(compras, site, proc
     assert json.loads(re.search(r"compras parecidas: (\{.*\})", capsys.readouterr().out)[1])["no_clique"] is True
     sem_o_relogio = lambda corpo: re.sub(r'data-ui-sessao="\d+"', "", corpo)  # noqa: E731 - os segundos que faltam da sessão mudam entre um pedido e outro
     assert sem_o_relogio(r["body"]) == sem_o_relogio(site.abrir(f"processo={processo}&tipo={TR}")["body"])
-    assert "Seguir sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
+    assert "Escrever sem modelo" in r["body"] and site.enviar(r["body"], acao="sem_modelo")["statusCode"] == 303
     escolhida = site.so_abrir(f"processo={processo}&tipo={TR}&lista=1")      # quem já respondeu vê a resposta, sem busca
     assert "segue sem compra de modelo" in escolhida["body"] and _mostradas(escolhida["body"]) == []
 
@@ -505,7 +505,7 @@ def test_no_clique_a_busca_que_falha_ou_demora_nao_segura_a_pagina(con, compras,
         solta.set()
     ja = re.search(r'data-lista data-ja-esperou="([\d.]+)"', r["body"])
     assert r["statusCode"] == 200 and levou < 2 and ja and float(ja[1]) >= (0.3 if como == "demora" else 0) and _mostradas(r["body"]) == []
-    assert "compras parecidas no clique:" in capsys.readouterr().err and "br-message danger" not in r["body"] and "Seguir sem modelo" in r["body"]
+    assert "compras parecidas no clique:" in capsys.readouterr().err and "br-message danger" not in r["body"] and "Escrever sem modelo" in r["body"]
     monkeypatch.setattr(site.fonte, "tres_compras", listar)
     pedaco = site.enviar(r["body"], acao="buscar", qual=-1, pedaco="1")["body"]      # o pedido que o tela.js faz a seguir
     assert "e não só com números" in pedaco if como == "so_numeros" else _marcada(pedaco) == [compras["leite"]]

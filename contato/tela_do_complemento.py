@@ -81,12 +81,12 @@ def visual_numero(quantidade: Any) -> str:
     return (texto.rstrip("0").rstrip(".") if "." in texto else texto).replace(".", ",")
 
 
-def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "") -> str:
+def pagina(*, base: str, cascata: dict, compra: dict, c: dict, erro: str = "", aviso: str = "") -> str:
     itens = {i["id"]: i for i in c["itens"]}
     numero = compra["processo"]["id"]
-    corpo = (f'{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
+    corpo = (f'{visual.aviso_certo(aviso, tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}<div class="cabeca-compra"><h1>Complete o pedido</h1></div>'
              '<p class="sub">O sistema já preencheu tudo com a melhor sugestão. Confira, troque o que estiver errado e confirme.</p>'
-             f'<form class="filtros" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{" data-perguntar" if c["perguntas"] else ""}>'
+             f'<form class="filtros completar" method="post" action="{_e(base)}{ROTA}" autocomplete="off" data-completar{" data-perguntar" if c["perguntas"] else ""}>'
              f'{tc.escondidos(cascata, compra, "")}{_bloco_da_entrega(c["pedido"]["entrega"], c["opcoes"].get("entrega", []))}'
              f'{"".join(_bloco_da_variacao(v, itens[v["item_id"]]) for v in c["pedido"]["variacoes"] if v["item_id"] in itens)}{bloco_do_plano(c)}{bloco_da_dotacao(c)}'
              '<p class="explica" role="status" data-estado></p><div class="acoes"><button class="br-button primary" type="submit" name="acao" value="confirmar">Confirmar e seguir</button>'
@@ -134,4 +134,5 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
         if not retorno.get("recusado"):
             return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito=completo")
         erro, c = "Nada foi gravado: " + retorno["recusado"] + ".", com_o_digitado(c, enviado)
-    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro))
+    aviso = tc.AVISOS["aberta"].format(compra["processo"]["referencia"]) if consulta.get("feito") == "aberta" and not erro else ""
+    return tela._resposta(400 if erro else 200, pagina(base=base, cascata=cascata, compra=compra, c=c, erro=erro, aviso=aviso))

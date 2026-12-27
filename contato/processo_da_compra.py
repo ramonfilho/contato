@@ -40,6 +40,9 @@ COLUNAS_DA_COMPRA = ("chave_origem", "unidade", "ano_da_compra", "numero_da_comp
                      "valor_estimado", "valor_final", "situacao", "cancelada", "publicada_em", "link_do_portal")
 
 
+# até o edital ficar pronto, a compra só anda pela página dela (compra_em_andamento.andar), que confere quem responde por cada etapa. Os movimentos soltos valem daqui em diante
+PRIMEIRA_ETAPA_FORA_DA_PAGINA = "publicacao-e-disputa"
+ANDA_PELA_PAGINA = "ate o edital ficar pronto, a compra so anda pela pagina dela (compra.andar)"
 SISTEMA_DO_PEDIDO = "edital-com-ia"  # o produto de redação e tramitação (passos 2 a 10 do fluxo): o pedido é o primeiro passo dele
 MAXIMO_DE_ITENS_DO_PEDIDO = 50
 QUANTIDADE_MAXIMA = Decimal(10) ** 9
@@ -136,7 +139,17 @@ def abrir(con: db.Conexao, usuario_id: int, *, sistema: str, secretaria: str, re
 
 def _mover(con: db.Conexao, usuario_id: int, processo_id: int, tipo: str, para_etapa: str | None, motivo: str | None) -> dict[str, Any]:
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        _so_depois_do_edital(a, processo_id, para_etapa)
         return _mover_em(a, usuario_id, processo_id, tipo, para_etapa, motivo)
+
+
+def _so_depois_do_edital(a: db.Conexao, processo_id: int, para_etapa: str | None) -> None:
+    """Sem esta trava, quem vê a compra pulava a pesquisa de preços com um avanço, ou desfazia uma aprovação com uma devolução."""
+    passos = {l["slug"]: l["passo"] for l in a.execute("SELECT slug, passo FROM etapa_do_processo").fetchall()}
+    atual = a.execute(f"SELECT e.passo FROM {acesso_do_piloto.TABELAS_DO_PROCESSO} WHERE p.id = %s", (processo_id,)).fetchone()
+    limite = passos[PRIMEIRA_ETAPA_FORA_DA_PAGINA]
+    if atual is not None and (atual["passo"] < limite or passos.get(para_etapa or "", limite) < limite):
+        raise ProcessoInvalido(ANDA_PELA_PAGINA)
 
 
 def avancar(con: db.Conexao, usuario_id: int, processo_id: int, para_etapa: str) -> dict[str, Any]:

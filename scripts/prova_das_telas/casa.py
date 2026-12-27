@@ -1,0 +1,158 @@
+"""O sistema inteiro num endereço deste computador, sobre um banco inventado que nasce e morre com a prova.
+
+Entrada: a URL do Postgres de teste, em CONTATO_TESTE_BANCO_URL. O que acontece: monta um banco com pessoas, catálogo, compras, contratos e pedidos inventados, e atende cada pedido do
+navegador pela própria tela (contato/tela_do_piloto.py). A nuvem não é chamada: a busca em outros órgãos e o modelo respondem o que está em RESPOSTAS_DA_NUVEM.
+Saída: `Casa`, que o __main__.py usa. Todo clique que grava alguma coisa é desfeito antes do clique seguinte, porque o banco volta ao molde."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import psycopg
+
+from contato import acesso_do_piloto as acesso
+from contato import chamadas_de_ia, db, fornecedores_na_tela, nuvem
+from contato import tela_compras_parecidas as parecidas
+from contato import tela_do_piloto as tela
+from contato import tela_visual as visual
+from contato.lambdas import compras_banco
+from tests.test_compras_para_escolher import _compra
+from tests.test_fornecedores_do_piloto import ALFA, SAUDE, _contrato, _de_fora
+
+BASE, SEGREDO, SENHA = tela.BASE_PADRAO, "prova-das-telas-" + "x" * 24, "senha-inventada-da-prova"
+PESSOAS = {"central": ("Marina Duarte de Albuquerque", "central", None), "saude": ("Paulo Neves", "secretaria", "saude"), "educacao": ("Rosa Lima", "secretaria", "educacao")}
+CATALOGO = ("PAPEL A4, MATERIAL: PAPEL SULFITE, GRAMATURA: 75 G/M2, COR: BRANCA", "OXIGÊNIO MEDICINAL, APLICAÇÃO: USO HOSPITALAR, ACONDICIONAMENTO: CILINDRO", "ARROZ, TIPO: 1, CLASSE: LONGO FINO",
+            "CADEIRA GIRATÓRIA, MATERIAL: AÇO, TIPO ENCOSTO: REGULÁVEL, CARACTERÍSTICAS ADICIONAIS: COM BRAÇO, REVESTIMENTO: COURVIN", "CANETA ESFEROGRÁFICA, COR TINTA: AZUL")
+OBJETOS = ("Aquisição de papel sulfite A4 para as unidades da Secretaria Municipal de Saúde", "Registro de preços para futura e eventual aquisição de papel A4 e outros materiais de expediente, conforme "
+           "as especificações do termo de referência e os quantitativos de cada secretaria participante", "Aquisição de oxigênio medicinal em cilindros para a atenção básica", "Contratação de empresa para manutenção "
+           "preventiva e corretiva de cadeiras giratórias", "Aquisição de arroz tipo 1 para a alimentação escolar", "Aquisição de canetas e materiais de escritório")
+FORA = [{"chave": f"{18715409000150 + n:014d}-1-{n + 1:06d}/2026", "objeto": f"Aquisição de papel sulfite A4 para {c}, compra {n + 1}", "orgao": f"Prefeitura de {c}", "municipio": c, "uf": "MG",
+         "forma": "pregao_eletronico", "relacao": "igual" if n % 2 == 0 else "parecida", "tem_o_documento": None, "escolhida_pelo_juiz": n == 0}
+        for n, c in enumerate(("Betim", "Juiz de Fora", "Uberaba", "Divinópolis", "Ipatinga", "Ibirité"))]
+
+
+def _conferidas(pedido: dict) -> dict:
+    tem = {c: True for c in pedido["chaves"]}
+    return {"tem": tem, "falharam": [], "escolha": {"decidida": True, "chave": next(iter(tem), None)}}
+
+
+# o que cada operação da nuvem responde na prova. Tela nova que chama outra operação põe a resposta dela aqui
+RESPOSTAS_DA_NUVEM = {
+    parecidas.OP_DE_FORA: lambda pedido: {"situacao": "encontradas", "compras": FORA[:3], "reserva": FORA[3:]},
+    parecidas.OP_CONFERIDAS: _conferidas,
+    fornecedores_na_tela.OP_DE_FORA: lambda pedido: _de_fora(2),
+}
+
+
+def _invocar(_funcao: str, pedido: dict, **_k):
+    if pedido.get("op") not in RESPOSTAS_DA_NUVEM:
+        raise nuvem.NuvemErro(f"a prova das telas não tem resposta para {pedido.get('op')}")
+    return {"ok": True, "resultado": RESPOSTAS_DA_NUVEM[pedido["op"]](pedido)}
+
+
+def _semear(con: db.Conexao) -> dict[str, int]:
+    """As pessoas e os dados inventados. Devolve os números que o telas.txt usa entre chaves."""
+    acesso.semear_cadastro(con, acesso.carregar_cadastro())
+    for apelido, (nome, papel, secretaria) in PESSOAS.items():
+        acesso.criar_usuario(con, prefeitura="contagem", email=f"{apelido}@prova.invalid", nome=nome, papel=papel, secretaria=secretaria, senha_clara=SENHA, **({"ve_custo": True} if apelido == "central" else {}))
+    con.execute("UPDATE usuario SET cria_acessos = true WHERE email = 'saude@prova.invalid'")
+    for codigo, descricao in enumerate(CATALOGO, 1):
+        con.execute("INSERT INTO item_do_catalogo_federal (tipo, codigo, descricao, grupo_codigo, grupo_nome, situacao, incluido_em) VALUES ('material', %s, %s, 1, 'GRUPO', 'ativo', '2026-12-20')", (codigo, descricao))
+    for n in range(1, 31):
+        _compra(con, n, OBJETOS[n % len(OBJETOS)] + f", item {n}")
+    with db.escrever(con):
+        for n in range(1, 41):
+            _contrato(con, f"CT-{n}", SAUDE, f"{'Associação Comunitária dos Trabalhadores em Materiais Recicláveis do Município ' if n % 7 == 0 else 'Empresa '}{n} Ltda", str(int(ALFA) + n), 1000.0 * n * n, objeto=OBJETOS[n % len(OBJETOS)])
+    for n in range(40):
+        chamadas_de_ia.gravar(con, dict(tarefa="ler_plano", modelo="claude-haiku-5-5", uso={"entrada": 100, "saida": 10, "cache_lidos": 0, "cache_escritos": 0}, custo=0.0125, lote=False, itens=1,
+                                        inicio=db.agora_iso(), passo="ler_plano", documento=f"termo de referência {n}", tipo="leitura"))
+    fonte, central, numeros = tela.fonte_direta(con), con.execute("SELECT id FROM usuario WHERE email = 'central@prova.invalid'").fetchone()["id"], []
+    for n, (texto, secretaria) in enumerate((("papel sulfite a4", "educacao"), ("oxigênio medicinal", "saude"), ("arroz tipo 1", "educacao"), ("cadeira giratória com braço", "saude")) * 3):
+        achado = fonte.encaixar([texto])[0]
+        item = achado["item"] or achado["alternativas"][0]
+        numeros.append(fonte.abrir_pedido(central, secretaria, [{"tipo": item["tipo"], "codigo": item["codigo"], "quantidade": str(n + 2), "texto": texto, "unidade": "unidade"}], f"prova{n}")["id"])
+    return {"processo": numeros[0], "outro_processo": numeros[1], "da_saude": con.execute("SELECT id FROM usuario WHERE email = 'saude@prova.invalid'").fetchone()["id"]}
+
+
+class Casa:
+    def __init__(self) -> None:
+        self.servidor = os.environ["CONTATO_TESTE_BANCO_URL"]
+        self.banco = f"prova_das_telas_{os.getpid()}"
+        self.vez, self.gravou, self.pedidos = threading.RLock(), False, []
+        os.environ[parecidas.VARIAVEL_FUNCAO_DE_FORA] = os.environ[fornecedores_na_tela.VARIAVEL_FUNCAO_DE_FORA] = "inventada"
+        nuvem.invocar, nuvem.disparar = _invocar, lambda *a, **k: None
+        tela.julgar_candidatas = lambda objeto, candidatas: {"escolha": candidatas[0]["chave_compra"], "votos": {}, "custo_usd": 0.0}
+        self._administra(f"CREATE DATABASE {self.banco}_molde")
+        molde = db.conectar("compras", self._url("_molde"), pasta_migracoes=compras_banco.PASTA)
+        self.numeros = _semear(molde)
+        molde.close()
+        self.con = None
+        self.volta_ao_comeco(sempre=True)
+        casa = self
+
+        class Porta(BaseHTTPRequestHandler):
+            def _atende(self) -> None:
+                casa._atende(self)
+            do_GET = do_POST = do_HEAD = _atende
+
+            def log_message(self, *_a) -> None:
+                pass
+        self.porta = ThreadingHTTPServer(("127.0.0.1", 0), Porta)
+        self.porta.daemon_threads = True
+        threading.Thread(target=self.porta.serve_forever, daemon=True).start()
+        self.raiz = f"http://127.0.0.1:{self.porta.server_port}{BASE}"
+
+    def _url(self, fim: str = "") -> str:
+        return re.sub(r"/[^/?]*(\?.*)?$", f"/{self.banco}{fim}", self.servidor)
+
+    def _administra(self, comando: str) -> None:
+        with psycopg.connect(self.servidor, autocommit=True) as con:
+            con.execute(comando)
+
+    def volta_ao_comeco(self, sempre: bool = False) -> None:
+        """O banco volta ao molde, se algum pedido pode ter gravado alguma coisa."""
+        with self.vez:
+            if not (self.gravou or sempre):
+                return
+            if self.con:
+                self.con.close()
+            self._administra(f"DROP DATABASE IF EXISTS {self.banco} WITH (FORCE)")
+            self._administra(f"CREATE DATABASE {self.banco} TEMPLATE {self.banco}_molde")
+            self.con, self.gravou = db.abrir(self._url()), False
+            self.fonte = tela.fonte_direta(self.con)
+
+    def fecha(self) -> None:
+        self.porta.shutdown()
+        self.con.close()
+        for fim in ("", "_molde"):
+            self._administra(f"DROP DATABASE IF EXISTS {self.banco}{fim} WITH (FORCE)")
+
+    def _atende(self, h: BaseHTTPRequestHandler) -> None:
+        partes, corpo = urlsplit(h.path), h.rfile.read(int(h.headers.get("content-length") or 0)).decode()
+        campos = {k: v[0] for k, v in parse_qs(corpo).items()}
+        evento = {"rawPath": partes.path, "rawQueryString": partes.query, "body": corpo, "requestContext": {"http": {"method": h.command}}, "headers": dict(h.headers.items()),
+                  "cookies": [c.strip() for c in (h.headers.get("cookie") or "").split(";") if c.strip()]}
+        with self.vez:
+            self.gravou = self.gravou or (h.command == "POST" and campos.get("acao") != "linha" and not partes.path.endswith(("/entrar", "/renovar")))
+            try:
+                r = tela.tratar(evento, self.fonte, SEGREDO, BASE)
+            except tela.FonteIndisponivel as erro:
+                self.pedidos.append(f"{h.command} {partes.path} ficou sem resposta: {str(erro)[:160]}")
+                r = tela._resposta(503, visual.pagina_que_volta(BASE, *tela._para_onde_volta(evento, BASE)))
+            except Exception as erro:  # noqa: BLE001 - o erro do servidor é um dos defeitos que a prova lista
+                self.pedidos.append(f"{h.command} {partes.path} quebrou no servidor: {type(erro).__name__}: {str(erro)[:160]}")
+                r = {"statusCode": 500, "headers": {"content-type": "text/plain; charset=utf-8"}, "body": json.dumps(str(type(erro)))}
+        dados = base64.b64decode(r["body"]) if r.get("isBase64Encoded") else r["body"].encode()
+        try:
+            h.send_response(r["statusCode"])
+            for k, v in [*r["headers"].items(), *(("set-cookie", c.replace("; Secure", "")) for c in r.get("cookies", [])), ("content-length", str(len(dados)))]:
+                h.send_header(k, v)
+            h.end_headers()
+            h.wfile.write(dados)
+        except (BrokenPipeError, ConnectionResetError):
+            pass

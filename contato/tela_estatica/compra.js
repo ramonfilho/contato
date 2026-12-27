@@ -21,6 +21,13 @@
       var mexeu = {}, estado = $('[data-estado]', completar);
       completar.addEventListener('change', function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
       estado.textContent = 'O sistema está lendo o plano anual inteiro para conferir a linha e a dotação. Você já pode confirmar.';
+      // quem confirma antes da resposta espera por ela no mesmo clique, e a compra segue com a linha conferida
+      var lendo = true, apertou = null, segue = function () { lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
+      completar.addEventListener('submit', function (e) {
+        if (!lendo) { return; }
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (!apertou) { apertou = e.submitter || $('[type="submit"]', completar); estado.textContent = 'Terminando de conferir o plano anual. A página segue sozinha.'; }
+      }, true);
       var envio = new URLSearchParams(); envio.set('acao', 'modelo');
       ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
       fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
@@ -30,7 +37,7 @@
           if (velho) { if (!mexeu[nome]) { velho.replaceWith(novo); } }
         });
         estado.textContent = html ? 'A linha do plano e a dotação foram conferidas.' : '';
-      }).catch(function () { estado.textContent = ''; });
+      }).catch(function () { estado.textContent = ''; }).then(segue);
     }
   }
 
