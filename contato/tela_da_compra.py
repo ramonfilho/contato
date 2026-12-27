@@ -478,7 +478,9 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
              f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
              f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}{_o_que_completa(base, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
-    return moldura(p["titulo"], corpo + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
+    # os preços começam a ser procurados assim que o pedido vira compra: o compra.js manda preparar, e ninguém espera por isso (contato/preparo_dos_precos.py)
+    adianta = f'<span hidden data-adianta-os-precos="{endereco(base, PRECOS, p["id"], prepara=1)}"></span>' if etapas.ORDEM[s["etapa"]] <= etapas.ORDEM["pesquisa-de-precos"] else ""
+    return moldura(p["titulo"], corpo + adianta + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
 
 
 def MOLDE_DO_MODELO() -> str:
@@ -502,6 +504,12 @@ def nao_achou(tela: Any, base: str, cascata: dict) -> dict:
     return tela._resposta(404, visual.pagina_de_erro("Página não encontrada", "O endereço não leva a nenhuma compra que você possa ver.", base, cascata))
 
 
+def a_recusa(frase: str) -> str:
+    """O que segurou o envio, dito inteiro. Umas regras do banco escrevem a frase pronta, com maiúscula e ponto, e outras só o pedaço que vem depois dos dois-pontos."""
+    frase = frase.strip().rstrip(".")
+    return f"Nada foi gravado{'.' if frase[:1].isupper() else ':'} {frase}."
+
+
 def responder(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[str, str]) -> tuple[str, str]:
     """Envia, aprova ou devolve, a partir de qualquer página da compra. Volta (o nome do aviso, a frase do erro)."""
     acao, por, motivo = campos.get("acao", ""), campos.get("por", ""), campos.get("motivo", "")
@@ -511,7 +519,7 @@ def responder(tela: Any, fonte: Any, usuario_id: int, numero: int, campos: dict[
         return "", "Escreva o que precisa mudar. Nada foi devolvido ainda."
     r = fonte.andar(usuario_id, numero, campos["etapa"], acao, por, motivo[:2000] if acao == "devolveu" else None)
     if "recusado" in r:
-        return "", f'Nada foi gravado: {r["recusado"]}.'
+        return "", a_recusa(r["recusado"])
     return ("registrou" if por in AS_APROVACOES and acao == "aprovou" else acao) if r["feito"] else "andou", ""
 
 

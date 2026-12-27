@@ -13,7 +13,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prova_das_telas", RAIZ / "scripts/prova_das_telas/__main__.py")
 prova = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prova)
-NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "uniforme": 4, "servico": 5}
+NUMEROS = {"processo": 1, "outro_processo": 2, "da_saude": 3, "uniforme": 4, "servico": 5, "nos_precos": 6}
 
 
 def test_cada_linha_do_telas_txt_se_le_e_so_usa_passo_que_existe():
