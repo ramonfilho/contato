@@ -13,3 +13,5 @@
   (`documento.parados`, migração 0059), e o comando da troca, no Mac do Ramon, é quem pede.
 - `redator.pronto` diz a versão da chave que a função lê. Com `chamar`, faz uma chamada mínima em cada modelo do redator.
 - A nuvem não repete a rodada que morreu. A página do documento vê que a escrita parou e chama o redator de novo.
+- O edital e a minuta do contrato saem pela mesma função (`edital.RedacaoDoEdital`), a partir do termo de referência que está no banco, com o tempo e o custo de cada chamada gravados.
+- Os números do edital, do processo e do pregão não seguram mais o parecer nem a autorização. Quem os pede é o "Pronto para publicar".

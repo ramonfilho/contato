@@ -1,0 +1,216 @@
+"""O que o edital e a minuta do contrato tiram do termo de referência aprovado: os blocos que são copiados e os valores que são preenchidos.
+
+Para que serve: os dois textos saem do mesmo termo, palavra por palavra. Entrada: as partes do termo ({chave, titulo, texto, quadros}) e a compra.
+O que acontece: 1- o termo vira uma lista de parágrafos numerados; 2- o programa acha cada bloco pela seção e pelas palavras, e cada valor por um padrão estrito; 3- só o que o
+programa não achou vai ao modelo, que responde com o número do parágrafo e o trecho literal, e nunca com texto dele. O trecho que não está no parágrafo não vale.
+Saída: Leitura, com os blocos, os valores e os fatos, cada um com o parágrafo de onde saiu. Como se prova: tests/test_leitura_do_termo.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from contato.redator_conferencia import simples
+
+BLOCOS = {"execucao": "como, onde e em que prazo o objeto é entregue ou executado", "pagamento": "recebimento, medição, liquidação e pagamento",
+          "obrigacoes_do_contratante": "as obrigações do contratante", "obrigacoes_do_contratado": "as obrigações do contratado",
+          "multas": "o percentual e a base de cálculo de cada multa", "qualificacao_tecnica": "os documentos de qualificação técnica pedidos ao licitante, como atestado, registro e licença",
+          "subcontratacao": "se a subcontratação é aceita", "garantia": "a garantia da contratação (arts. 96 a 102 da Lei 14.133), e não a garantia do produto", "gestao": "a gestão e a fiscalização do contrato"}
+DAS_SECOES = {"execucao": ("execucao", "local_e_condicoes_de_entrega", "cronograma", "prazo", "prazos_de_execucao_e_vigencia_do_contrato", "garantia_do_objeto"),
+              "pagamento": ("medicao_e_pagamento", "recebimento"), "obrigacoes_do_contratante": ("obrigacoes_do_contratante",), "obrigacoes_do_contratado": ("obrigacoes_da_contratada",),
+              "qualificacao_tecnica": ("qualificacao_tecnica",), "subcontratacao": ("subcontratacao",), "garantia": ("garantia_da_contratacao",), "gestao": ("gestao_e_fiscalizacao",)}
+VALORES = {"objeto": "o objeto da contratação, como o termo escreve, sem as quantidades", "vigencia": "o prazo de vigência do contrato", "prazo_de_entrega": "o prazo de entrega ou de início da execução",
+           "criterio": "o critério de julgamento"}
+_N = r"(\d{1,3}\s*(?:\([^)]{2,60}\)\s*)?(?:dias?(?:\s+(?:[uú]teis|corridos))?|horas?|meses|m[eê]s|anos?))"
+_VIGENCIA = re.compile(rf"(?i)vig[eê]ncia(?:\s+d[aeo]\s+(?:contrato|contrata[cç][aã]o|presente\s+\w+|instrumento\s+\w+))?[^.;:]{{0,140}}?{_N}")
+_ENTREGA = re.compile(rf"(?i)(?:entreg\w+|fornecimento|in[ií]cio|execu[cç][aã]o|instala[cç][aã]o)[^.;]{{0,220}}?(?:prazo|at[eé]|em)[^.;]{{0,90}}?{_N}")
+_CRITERIO = re.compile(r"(?i)(menor\s+pre[cç]o|maior\s+desconto)[^.;]{0,60}?\b(global|item|itens|lote|lotes|grupo|unit[aá]rio)\b")
+_OBJETO = re.compile(r"(?i)(?:objeto[^.:]{0,90}?(?:é|consiste\s+(?:em|na|no)|a\s+escolha\s+d\w+\s+[^.]{0,40}?para)|tem\s+(?:por|como)\s+objeto|constitui\s+(?:o\s+)?objeto[^.:]{0,60}?)\s*(?:[ao]s?\s+)?(.{12,600}?)(?:\.\s|\.$|;|,\s*conforme|,\s*nos termos|,\s*de acordo com|,\s*nas condi[cç][oõ]es|$)")
+_DOTACAO = re.compile(r"\b\d{1,4}(?:\.\d{1,4}){3,8}(?:[.\s-]+\d{4,10}){0,3}\b")
+_TITULO = re.compile(r"^[^.;:]{3,90}:?$")
+_MARCA = re.compile(r"^\s*(?:(\d{1,2}(?:\.\d{1,3})*)\s*\.?\s+(?=\S)|([a-z])\s*[).]\s+|([IVXL]{1,6})\s*[-–.)]\s+|([-•●▪])\s*)")
+_REF = re.compile(r"(?i)\b((?:sub)?ite(?:m|ns)\s+\d{1,2}(?:\.\d{1,3})*(?:(?:\s*,\s*|\s+e\s+)\d{1,2}(?:\.\d{1,3})+)*)(?!\s*(?:d[aeo]s?|dest[ae]|dess[ae])\s)")
+
+
+@dataclass
+class Paragrafo:
+    n: int
+    chave: str
+    titulo: str
+    nivel: int                # 1 é o mais alto. A alínea é 9
+    texto: str
+    com_numero: bool = False
+
+
+@dataclass
+class Leitura:
+    paragrafos: list[Paragrafo]
+    blocos: dict[str, list[int]] = field(default_factory=dict)
+    valores: dict[str, tuple[str, int]] = field(default_factory=dict)
+    fatos: dict[str, bool] = field(default_factory=dict)
+    quadros: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    pelo_modelo: list[str] = field(default_factory=list)
+
+    def faltam(self) -> list[str]:
+        return [b for b in ("execucao", "pagamento", "obrigacoes_do_contratante", "obrigacoes_do_contratado", "gestao") if not self.blocos.get(b)] + [v for v in VALORES if v not in self.valores]
+
+
+def paragrafos(partes: Sequence[Mapping[str, Any]]) -> list[Paragrafo]:
+    sai: list[Paragrafo] = []
+    for p in partes:
+        for bruto in re.split(r"\n\s*\n|\n(?=\s*[-•]\s)", p.get("texto") or ""):
+            t = re.sub(r"\s+", " ", bruto).strip()
+            if not t:
+                continue
+            m = _MARCA.match(t)
+            nivel, numero = 1, False
+            if m:
+                nivel, numero = (max(1, m.group(1).count(".")), True) if m.group(1) else (9, False)
+                t = t[m.end():].strip() or t
+            sai.append(Paragrafo(len(sai) + 1, p["chave"], p.get("titulo") or "", nivel, t, numero))
+    return sai
+
+
+def _marcados(ps: Sequence[Paragrafo], padrao: str, chaves: Sequence[str] = (), fora: str = "") -> list[int]:
+    return [p.n for p in ps if (not chaves or p.chave in chaves) and re.search(padrao, simples(p.texto)) and not (fora and re.search(fora, simples(p.texto)))]
+
+
+def _obrigacoes(ps: Sequence[Paragrafo]) -> dict[str, list[int]]:
+    """A seção única das obrigações, repartida pelo subtítulo de cada lado."""
+    sai: dict[str, list[int]] = {"obrigacoes_do_contratante": [], "obrigacoes_do_contratado": []}
+    lado = None
+    for p in ps:
+        if p.chave != "obrigacoes":
+            continue
+        t = simples(p.texto)
+        if len(t) < 160 and (m := re.search(r"(obrigacoes|deveres|responsabilidades|cabe|compete|constituem)[^.]{0,60}\b(contratante|municipio|administracao|contratad[ao]|fornecedor|empresa)\b", t)):
+            lado = "obrigacoes_do_contratante" if m.group(2) in ("contratante", "municipio", "administracao") else "obrigacoes_do_contratado"
+            continue
+        if lado:
+            sai[lado].append(p.n)
+    return {k: v for k, v in sai.items() if v}
+
+
+def pelo_programa(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any]) -> Leitura:
+    ps = paragrafos(partes)
+    l = Leitura(ps)
+    for bloco, chaves in DAS_SECOES.items():
+        achados = [p.n for p in ps if p.chave in chaves]
+        if achados:
+            l.blocos[bloco] = achados
+        l.quadros[bloco] = [q for p in partes if p["chave"] in chaves for q in p.get("quadros") or []]
+    for k, v in _obrigacoes(ps).items():
+        l.blocos.setdefault(k, v)
+    if multas := _marcados(ps, r"\bmulta\b.*\d+\s*%|\d+\s*%.*\bmulta\b", fora=r"cumulad|art\. ?125|clausula penal do"):
+        l.blocos["multas"] = multas
+    if "qualificacao_tecnica" not in l.blocos and (q := _marcados(ps, r"atestado|qualificacao tecnica|licenca sanitaria|alvara|autorizacao de funcionamento|registro (?:do produto|na anvisa|no conselho|no crea|no mapa)",
+                                                                  ("selecao_do_fornecedor", "documentos_de_habilitacao", "requisitos"))):
+        l.blocos["qualificacao_tecnica"] = q
+    if "subcontratacao" not in l.blocos and (q := _marcados(ps, r"subcontrat", fora=r"obrigac")):
+        l.blocos["subcontratacao"] = q[:4]
+    if "garantia" not in l.blocos and (q := _marcados(ps, r"garantia (?:da|de|do) (?:contratacao|contrato|execucao)|garantia contratual|arts?\.? 96", fora=r"garantia (?:do produto|dos produtos|do objeto)")):
+        l.blocos["garantia"] = q[:6]
+    tudo = simples(" ".join(p.texto for p in ps))
+    for nome, padrao, grupo in (("vigencia", _VIGENCIA, 1), ("prazo_de_entrega", _ENTREGA, 1)):
+        for p in ps:
+            t = p.texto
+            if nome == "vigencia" and "ata de registro" in simples(t) and "contrato" not in simples(t):
+                continue
+            if nome == "prazo_de_entrega" and p.chave not in DAS_SECOES["execucao"]:
+                continue
+            if m := padrao.search(t):
+                l.valores[nome] = (re.sub(r"\s+", " ", m.group(grupo)).strip(), p.n)
+                break
+    if m := next((m for p in ps if (m := _CRITERIO.search(p.texto))), None):
+        n = next(p.n for p in ps if _CRITERIO.search(p.texto))
+        l.valores["criterio"] = (re.sub(r"\s+", " ", m.group(0)), n)
+    for p in ps:
+        if p.chave == "objeto" and (m := _OBJETO.search(p.texto)):
+            l.valores["objeto"] = (re.sub(r"\s+", " ", m.group(1)).strip(" ."), p.n)
+            break
+    for p in ps:
+        if "dotac" in simples(p.texto) and (m := _DOTACAO.search(p.texto)):
+            l.valores["dotacao"] = (m.group(0), p.n)
+            break
+    inicio = simples(" ".join([str(compra.get("titulo") or ""), *(p.texto for p in ps if p.chave == "objeto"), *(p.titulo for p in ps[:1])]))
+    consorcio = [p for p in ps if "consorcio" in simples(p.texto)]
+    vedado = [p for p in consorcio if re.search(r"vedad|nao (?:sera |se )?(?:admit|permit|aceit)|nao poder", simples(p.texto))]
+    l.fatos = {"rp": bool(re.search(r"registro de precos? para|sistema de registro de precos|ata de registro de precos", inicio)),
+               "dedicacao": bool(re.search(r"(?<!sem )(?<!nao ha )dedicacao exclusiva de mao de obra", tudo)) and not re.search(r"(?:sem|nao (?:ha|havera|exige|envolve|se trata)[^.]{0,40}) dedicacao exclusiva", tudo),
+               "continuado": bool(re.search(r"(?:natureza|servicos?|fornecimento|carater) (?:continu|de forma continua)", tudo)) and not re.search(r"nao (?:e|possui|tem|se trata)[^.]{0,40}continu", tudo),
+               "consorcio": not vedado,
+               "tr_habilitacao": bool(re.search(r"manter[^.]{0,140}(?:condicoes de )?(?:habilitacao|qualificacao)", tudo)), "tr_reserva": bool(re.search(r"reserva[s]? de cargos", tudo)),
+               "garantia_exigida": bool(re.search(r"(?<!nao )(?:sera|e) exigida (?:a )?(?:prestacao de )?garantia|prestara garantia|garantia (?:da contratacao|contratual|de execucao)[^.]{0,120}\d+\s*%", tudo))
+               and not re.search(r"nao (?:sera|havera|ha|se)[^.]{0,30}(?:exig|exigencia)[^.]{0,30}garantia (?:da|de|contratual)|nao havera exigencia (?:da|de) garantia", tudo),
+               "tr_recebimento": bool(re.search(r"recebimento (?:provisorio|definitivo)|recebid[oa]s? (?:provisoria|definitiva)", tudo)),
+               "tr_atraso": bool(re.search(r"atraso[^.]{0,160}(?:atualiza|corrigid|corre[cç]ao)", tudo))}
+    return l
+
+
+INSTRUCOES = """Você lê um termo de referência aprovado do Município de Contagem e aponta onde está cada coisa. Você nunca escreve texto seu.
+O termo vem em parágrafos numerados. Responda só com um JSON:
+{"blocos": {"nome": [[primeiro, ultimo], ...]}, "valores": {"nome": {"p": numero, "trecho": "palavras copiadas do parágrafo"}}}
+Em "blocos", dê os intervalos dos parágrafos que tratam daquele assunto. Em "valores", copie do parágrafo só as palavras do valor, sem mudar nenhuma letra.
+O que o termo não diz fica de fora do JSON."""
+
+
+def pedido(l: Leitura, faltam: Sequence[str]) -> str:
+    nomes = {**{b: BLOCOS[b] for b in faltam if b in BLOCOS}, **{v: VALORES[v] for v in faltam if v in VALORES}}
+    lista = "\n".join(f'- {"bloco" if k in BLOCOS else "valor"} "{k}": {v}' for k, v in nomes.items())
+    return "TERMO\n" + "\n".join(f"{p.n}: [{p.titulo[:40]}] {p.texto[:700]}" for p in l.paragrafos) + "\n\nACHE\n" + lista
+
+
+def completar(l: Leitura, resposta: str, faltam: Sequence[str]) -> Leitura:
+    """Põe na leitura o que o modelo apontou, depois de conferir que o parágrafo existe e que o trecho está nele."""
+    m = re.search(r"\{.*\}", resposta, re.DOTALL)
+    try:
+        lido = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        lido = {}
+    por = {p.n: p for p in l.paragrafos}
+    for nome, intervalos in (lido.get("blocos") or {}).items():
+        if nome in faltam and nome in BLOCOS and isinstance(intervalos, list):
+            ns = sorted({n for i in intervalos if isinstance(i, list) and len(i) == 2 and all(isinstance(x, int) for x in i) for n in range(i[0], i[1] + 1) if n in por})
+            if ns:
+                l.blocos[nome] = ns
+                l.pelo_modelo.append(nome)
+    for nome, v in (lido.get("valores") or {}).items():
+        if nome in faltam and nome in VALORES and isinstance(v, dict) and v.get("p") in por:
+            trecho = re.sub(r"\s+", " ", str(v.get("trecho") or "")).strip(" .")
+            if trecho and simples(trecho) in simples(por[v["p"]].texto):
+                l.valores[nome] = (trecho, v["p"])
+                l.pelo_modelo.append(nome)
+    return l
+
+
+def ler(partes: Sequence[Mapping[str, Any]], compra: Mapping[str, Any], perguntar: Callable[[str, str, str], str] | None) -> Leitura:
+    l = pelo_programa(partes, compra)
+    faltam = l.faltam()
+    if faltam and perguntar and l.paragrafos:
+        completar(l, perguntar(pedido(l, faltam), "edital_le", INSTRUCOES), faltam)
+    return l
+
+
+def linhas_do_bloco(l: Leitura, bloco: str, base: int) -> list[tuple[str, str]]:
+    """O bloco pronto para entrar no edital: o nível mais alto dele vira `base`, e a citação de item do termo diz que é do termo."""
+    ns = set(l.blocos.get(bloco) or [])
+    ps = [p for p in l.paragrafos if p.n in ns]
+    if not ps:
+        return []
+    menor = min((p.nivel for p in ps if p.nivel != 9), default=1)
+    sai = []
+    for p in ps:
+        t = re.sub(r"(?i)\bnest[ea] (termo de refer[eê]ncia|termo|instrumento)\b", "no Termo de Referência", p.texto)
+        t = re.sub(r"(?i)\bdest[ea] (termo de refer[eê]ncia|termo|instrumento)\b", "do Termo de Referência", t)
+        if p.com_numero or any(x.com_numero for x in ps):
+            t = _REF.sub(r"\1 do Termo de Referência", t)
+        if p.nivel == 9:
+            sai.append(("a", t))
+        elif _TITULO.match(t) and not t.endswith("."):
+            sai.append((".", t.rstrip(":")))
+        else:
+            sai.append((str(min(4, base + p.nivel - menor)), t))
+    return sai

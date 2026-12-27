@@ -245,7 +245,7 @@ def _a_parte(a: db.Conexao, usuario: acesso_do_piloto.Usuario, processo_id: int,
     atual = documento and a.execute(f"SELECT {COLUNAS_DA_PARTE} FROM parte_do_documento WHERE documento_id = %s AND ordem = %s ORDER BY id DESC LIMIT 1", (documento["id"], ordem)).fetchone()
     if not atual:
         raise CompraInvalida("a parte nao esta neste documento")
-    if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo):
+    if not etapas_da_compra.pode_mexer_no_texto({"id": usuario.id, "papel": usuario.papel}, compra, tipo, atual["chave"]):
         raise CompraInvalida("este documento nao pode ser corrigido agora por este usuario")
     return documento, dict(atual)
 

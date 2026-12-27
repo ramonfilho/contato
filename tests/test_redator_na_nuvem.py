@@ -19,7 +19,7 @@ from contato.lambdas import compras_banco
 from contato.lambdas import redator as na_nuvem
 from contato import tela_do_piloto as tela
 from tests.test_busca_e_custo_do_piloto import BASE, SEGREDO, _pedido, _sessao
-from tests.test_compra_em_andamento import SENHA, abrir, banco, certo, escolher, piloto, quem  # noqa: F401
+from tests.test_compra_em_andamento import SENHA, abrir, ate, banco, certo, escolher, piloto, quem  # noqa: F401
 
 CHAVE = "chave-de-mentira-que-nao-pode-aparecer"
 DECISOES = json.dumps({"objeto": "cadeira de rodas", "solucao": "comprar", "divisao": "por item", "julgamento": "menor preço", "vigencia": "[FALTA: a vigência]",
@@ -34,7 +34,7 @@ def resposta(pedido):
     if pedido.startswith("AS FRASES") or "\nAS EXIGÊNCIAS" in pedido:
         frases = re.findall(r"(?m)^(\d+)\. ", pedido)
         return "\n".join([f"{n}. D" for n in frases] + [f"E{n} sim {frases[0]}" for n in re.findall(r"(?m)^E(\d+)", pedido) if frases])
-    return "\n".join(PARTE.format(n) for n in re.findall(r"PARTE (\d+): ", pedido))
+    return "\n".join(PARTE.format(n) for n in re.findall(r"PARTE (\d+): ", pedido)) or "{}"
 
 
 class ModeloDeMentira:
@@ -282,7 +282,7 @@ def test_o_credito_acaba_no_meio_e_o_documento_continua_da_parte_em_que_parou_co
     assert [d["documento_id"] for d in parados] == [caso.evento["documento_id"]] and set(parados[0]) == {"usuario_id", "processo_id", "documento_id", "tipo"}
     mentira.chave = "a-chave-da-outra-conta"
     assert caso.rodar(evento={"op": "redator.escrever", **parados[0]})["situacao"] == "pronto"
-    assert antes.items() <= caso.prontas().items() and certo("documento.parados") == []
+    assert {o for o, i in antes.items() if caso.prontas()[o] != i} <= {1} and certo("documento.parados") == []        # só a parte 1 é gravada de novo: ela ganha o pé da lei no fim
 
 
 def test_a_chave_nova_que_entra_no_meio_da_rodada_vale_na_hora(caso):
@@ -334,3 +334,16 @@ def test_a_funcao_inteira_como_a_nuvem_chama_e_a_etapa_seguinte_sai_por_ela_mesm
     assert pedidas == [("Event", {**caso.evento, "etapa": 2})] and not caso.mentira.pedidos
     assert na_nuvem.handler(pedidas[0][1], Contexto(900))["situacao"] == "pronto"
     assert certo("documento.ler", **caso.compra)["documento"]["terminou_em"] and len(pedidas) == 1
+
+
+def test_o_edital_e_a_minuta_saem_pela_mesma_funcao_ao_mesmo_tempo_com_o_custo_gravado(caso, quem):  # noqa: F811
+    secretaria, central = quem["saude"], quem["central"]
+    compra = abrir(secretaria)
+    ate(secretaria, central, compra, "edital")
+    eventos = [{"op": "redator.escrever", "usuario_id": central, "processo_id": compra, "tipo": t,
+                "documento_id": certo("documento.comecar", usuario_id=central, processo_id=compra, tipo=t)["documento_id"]} for t in ("edital", "minuta_do_contrato")]
+    with ThreadPoolExecutor(2) as juntos:
+        assert [r["situacao"] for r in juntos.map(lambda e: caso.rodar(evento=e), eventos)] == ["pronto", "pronto"]
+    for e in eventos:
+        lido = certo("documento.ler", usuario_id=central, processo_id=compra, tipo=e["tipo"])
+        assert lido["documento"]["estado"] == "pronto" and len(lido["partes"]) > 5 and all(p["texto"] or p["quadros"] for p in lido["partes"])

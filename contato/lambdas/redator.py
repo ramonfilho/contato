@@ -33,7 +33,7 @@ import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import chamadas_de_ia, db, gasto_da_chave, modelo, nuvem, redator
+from contato import chamadas_de_ia, db, edital, gasto_da_chave, modelo, nuvem, redator
 from contato import registro as registro_runs
 from contato.porta_do_cpf import para_o_log
 
@@ -48,8 +48,9 @@ MINIMO_PARA_CHAMAR_S = 180      # com menos do que isso, a chamada nova fica par
 MAXIMO_DE_SAIDA = 64_000
 ETAPAS = 6                      # 90 minutos no total
 PASSADAS = 5
+NOMES = {**{tipo: nomes[:2] for tipo, nomes in redator.NOMES.items()}, **edital.NOMES}        # o edital e a minuta são montados por regra, e o modelo só lê o termo (contato/edital.py)
 TENTATIVAS_DO_BANCO = 6
-TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia"}
+TIPOS = {**{t: "redacao" for t in ("redacao_decide", "redacao_escreve", "redacao_corrige", "redacao_completa")}, "redacao_le": "conferencia", "edital_le": "conferencia"}
 
 
 class SemTempo(Exception):
@@ -264,7 +265,7 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
              chamar_a_seguinte: Callable[[dict], Any], dormir: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     numeros = {c: evento.get(c) for c in ("usuario_id", "processo_id", "documento_id")}
     tipo, etapa = evento.get("tipo"), evento.get("etapa", 1)
-    if tipo not in redator.NOMES or not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in [*numeros.values(), etapa]):
+    if tipo not in NOMES or not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in [*numeros.values(), etapa]):
         raise ValueError("EventoInvalido: recebe usuario_id, processo_id, documento_id e tipo")
     documento_id, quem = numeros["documento_id"], {"usuario_id": numeros["usuario_id"], "processo_id": numeros["processo_id"]}
     dele = {"usuario_id": numeros["usuario_id"], "documento_id": documento_id}
@@ -300,18 +301,23 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             documento = lido.get("documento")
             if not documento or documento["id"] != documento_id:
                 raise redator.Parar("o documento nao e mais este")
-            estudo = None
-            if tipo == "termo_de_referencia":
-                partes = (banco.op("documento.ler", tipo="estudo_tecnico", **quem) or {}).get("partes") or []
-                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes if p.get("texto")) or None
-            nome = redator.NOMES[tipo][0]
+
+            def partes_de(outro: str) -> list[dict[str, Any]]:
+                return [p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto")]
+            compra = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
+            nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
             escritor = EscritorDaChavePaga(cliente, registro, resta)
-            redacao = redator.Redacao(tipo, lido["compra"], escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo,
-                                      ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir)
+            if tipo in edital.NOMES:
+                redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=partes_de("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
+                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), resta=resta, dormir=dormir)
+            else:
+                estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico")) if tipo == "termo_de_referencia" else ""
+                redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None,
+                                          ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir)
             if not lido["partes"]:
-                banco.op("documento.partes", redator=redator.NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
+                banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)
             resumo = redacao.escrever({p["ordem"]: p for p in lido["partes"]})
             if not banco.op("documento.terminar", **dele).get("recusado") and vez.soltar(so_se_acabou=True):
                 anotar(documento_id=documento_id, pronto=True, etapa=etapa, chamadas=resumo["chamadas"], quedas=resumo["quedas"], restavam=int(resta()))
