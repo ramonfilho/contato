@@ -372,7 +372,7 @@ form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(2
 .nome-inteiro:empty{display:none!important}
 .duas-linhas{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 a.titulo:has(.duas-linhas){display:flex;gap:6px;align-items:flex-start}
-.so-da-bring small{display:block;font-size:13px;font-weight:400;opacity:.75}
+.so-da-bring small{display:block;font-size:.875rem;font-weight:400;opacity:.75}
 /* a busca do alto: as compras parecidas de Contagem e as de outros órgãos, cada uma no seu lugar */
 .parecidas-da-busca{margin:0 0 24px}
 .parecidas-da-busca h3{margin:0 0 8px;font-size:1rem}

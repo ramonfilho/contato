@@ -1,7 +1,7 @@
 """O nome curto da compra, tirado do que a pessoa escreveu no pedido (27/12/2026).
 
 Para que serve: a compra se chamava "Pedido de 10 x POSTE CONCRETO, NOME: POSTE DE CONCRETO...", que é o texto do catálogo. Agora ela se chama "Postes de concreto".
-O que consome: os itens do pedido e o nome que a pessoa deu na página da compra (campo_da_compra, campo "nome"). Saída: um nome de até CABE letras.
+O que consome: os itens do pedido. Saída: um nome de até CABE letras.
 O nome é calculado na leitura, e por isso a compra antiga também ganha o nome bom, sem mudar nada do que está gravado no pedido.
 Quem usa: contato/processo_da_compra.py e contato/compra_em_andamento.py, de onde ele chega à faixa, à lista Compras, à página da compra, à busca e aos documentos.
 Como se prova: tests/test_nome_da_compra.py.
@@ -84,7 +84,7 @@ def _no_meio(nome: str) -> str:
 
 
 def da_compra(itens: Iterable[dict[str, Any]], dado: str | None = None, gravado: str = "") -> str:
-    """O nome que a pessoa deu. Sem ele, um item dá o nome dele, e vários dão os dois ou três primeiros mais "e outros 5 itens". Sem item, vale o que está gravado."""
+    """Um item dá o nome dele, e vários dão os dois ou três primeiros mais "e outros 5 itens". Sem item, vale o que está gravado."""
     if dado:
         return dado
     todos = list(itens)
@@ -112,14 +112,12 @@ def da_compra(itens: Iterable[dict[str, Any]], dado: str | None = None, gravado:
 
 
 def nas_linhas(v: db.Conexao, processos: Iterable[dict[str, Any]]) -> None:
-    """Troca o titulo de cada processo lido pelo nome curto da compra. Duas leituras no banco, com a mesma permissão de quem leu os processos."""
+    """Troca o titulo de cada processo lido pelo nome curto da compra. Uma leitura no banco, com a mesma permissão de quem leu os processos."""
     por_id = {p["id"]: p for p in processos}
     if not por_id:
         return
     itens: dict[int, list[dict[str, Any]]] = {}
     for l in v.execute("SELECT processo_id, texto, descricao, quantidade, unidade FROM item_do_pedido WHERE processo_id = ANY(%s) ORDER BY id", (list(por_id),)).fetchall():
         itens.setdefault(l["processo_id"], []).append(dict(l))
-    dados = {l["processo_id"]: l["valor"] for l in v.execute(
-        "SELECT DISTINCT ON (processo_id) processo_id, valor FROM campo_da_compra WHERE processo_id = ANY(%s) AND campo = 'nome' ORDER BY processo_id, id DESC", (list(por_id),)).fetchall()}
     for numero, processo in por_id.items():
-        processo["titulo"] = da_compra(itens.get(numero, []), dados.get(numero), processo["titulo"])
+        processo["titulo"] = da_compra(itens.get(numero, []), None, processo["titulo"])
