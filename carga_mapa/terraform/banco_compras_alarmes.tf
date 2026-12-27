@@ -10,7 +10,7 @@
 # | CPU média               | até 4,4%        | 87%, com 2 períodos seguidos acima de 30%    | 30% em 3 de 4 períodos     |
 # | Conexões (máximo)       | até 1           | 10 com recusa em 21/12, e 12 em 23/12        | 9 em 2 de 3 períodos       |
 # | Crédito de CPU (saldo)  | 288, o teto     | 280, depois de encher em 20/12               | abaixo de 200              |
-# | Memória livre (máximo)  | 116 MB          | 75 MB                                        | abaixo de 65 MB, 5 min     |
+# | Memória livre (máximo)  | 116 MB          | 75 MB, e 79 desde 24/12 (5 conexões fixas)   | abaixo de 65 MB, 5 min     |
 # | Crédito de disco        | 99%             | 94%                                          | abaixo de 70%              |
 #
 # Passando a semana inteira por estes limites, a CPU, a memória e o crédito de disco não ligariam nenhuma vez. O crédito ligaria só no nascimento do banco, quando o
@@ -89,11 +89,12 @@ resource "aws_cloudwatch_metric_alarm" "banco_compras_credito_de_cpu_baixo" {
 
 # A memória livre abaixo de 65 MB por um período inteiro de 5 minutos (65 x 1024 x 1024 = 68.157.440 bytes, pelo máximo do período). O menor máximo
 # da semana foi 75 MB, e a semana inteira não liga. Na queda do contato-venda de 12/12/2026, às 14:56, da mesma classe, ele ligaria às 13:57. Com 2
-# períodos seguidos ele não ligaria naquele dia. O limite tem de ser refeito em 26/12/2026, depois de um dia inteiro com as 5 conexões fixas do
-# pacote 404 no ar: cada conexão custou uns 3,4 MB, e com 5 fixas a conta dá alarme à toa.
+# períodos seguidos ele não ligaria naquele dia. O limite foi refeito em 27/12/2026, como ficou combinado, com as 5
+# conexões fixas no ar desde 24/12: em 728 períodos de 5 minutos o menor máximo foi 79 MB (25/12, às 20:55), 1 em cada 100 ficou abaixo de 85, e a metade ficou em
+# 106. Com 160 pessoas ao mesmo tempo, na medida de 27/12, a memória livre não desceu de 85. Os 65 MB continuam sem ligar à toa, e por isso não mudaram.
 resource "aws_cloudwatch_metric_alarm" "banco_compras_memoria_baixa" {
   alarm_name          = "${var.prefixo}-banco-compras-memoria-baixa"
-  alarm_description   = "A memoria livre do banco compras-piloto ficou abaixo de 65 MB por 5 minutos. Na semana de 18 a 24/12/2026 o pior foi 75 MB."
+  alarm_description   = "A memoria livre do banco compras-piloto ficou abaixo de 65 MB por 5 minutos. O pior de 18 a 27/12/2026 foi 75 MB."
   namespace           = "AWS/RDS"
   metric_name         = "FreeableMemory"
   statistic           = "Maximum"
