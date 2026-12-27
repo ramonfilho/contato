@@ -83,7 +83,7 @@ class Caso:
 
     def invocar(self, funcao, pedido):
         with self.trava:                      # na nuvem cada chamada tem o próprio ambiente
-            return json.loads(json.dumps(compras_banco.handler(pedido)))
+            return json.loads(json.dumps(compras_banco.handler(pedido), default=float))   # como a nuvem devolve o número com casas
 
     def rodar(self, resta=lambda: 900.0, evento=None):
         return na_nuvem.escrever(evento or self.evento, banco=na_nuvem.Banco("banco", invocar=self.invocar), cliente=self.mentira.cliente, resta=resta,
