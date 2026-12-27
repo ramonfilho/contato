@@ -54,8 +54,6 @@ class PelaAssinatura:
                 raise Pausa
             inicio = time.monotonic()
             ambiente = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ANTHROPIC_API_KEY"))}
-            if tarefa in redator.SEM_PENSAR:
-                ambiente["MAX_THINKING_TOKENS"] = "0"
             try:
                 r = subprocess.run(["claude", "-p", "--model", qual, "--effort", esforco, "--system-prompt", sistema, "--tools", "", "--setting-sources", "",
                                     "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--output-format", "json"],
