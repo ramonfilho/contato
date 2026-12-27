@@ -146,7 +146,7 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     saude = sessao_de(fonte, "saude")
     form = tratar(fonte, "/pedido", sessao=saude)
     assert form["statusCode"] == 200 and 'name="t_1"' in form["body"] and f'name="token" value="{tok(saude)}"' in form["body"]
-    assert 'href="/prefeituras/compras/pedido"' in form["body"]
+    assert '<a href="/prefeituras/compras/compras" aria-current="page">' in form["body"]      # a compra nova começa em Compras (Decisão 291)
     passo2 = encaixa(fonte, saude, LINHAS)
     assert passo2["statusCode"] == 200
     for trecho in ("Material 1001 - PAPEL SULFITE A4 BRANCO 75 G", "Material 1002 - PAPEL TOALHA INTERFOLHA", "preciso de papel sulfite a4 branco",
@@ -155,7 +155,7 @@ def test_a_secretaria_escreve_em_texto_livre_ve_o_item_encaixado_confirma_e_abre
     assert "Trocar por outro item" not in passo2["body"]                              # a coluna saiu (26/12/2026)
     assert con.execute("SELECT count(*) AS n FROM processo").fetchone()["n"] == 0   # ver o encaixe não abre nada
     r = abre(fonte, saude, LINHAS, escolhas={1: "material:1001", 2: "material:1002"})
-    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/processos?aberto=1"
+    assert r["statusCode"] == 303 and r["headers"]["location"] == BASE + "/compra?processo=1&feito=aberta"
     proc = con.execute("SELECT p.id, p.referencia, p.titulo, s.slug AS secretaria, si.slug AS sistema FROM processo p "
                        "JOIN secretaria s ON s.id = p.secretaria_id JOIN sistema si ON si.id = p.sistema_id").fetchone()
     assert (proc["secretaria"], proc["sistema"]) == ("saude", "edital-com-ia") and proc["referencia"].startswith("PED-")
@@ -291,7 +291,8 @@ def test_a_quantidade_que_falta_diz_qual_e_a_linha(fonte, con):
 def test_todo_campo_de_numero_das_telas_le_o_ponto_do_milhar(monkeypatch):
     """Decisão 236. São três campos: a quantidade do pedido e os dois valores do filtro do plano anual, e os três passam por _valor."""
     fontes = "".join((tela.PASTA_ESTATICA.parent / nome).read_text(encoding="utf-8") for nome in ("tela_visual.py", "tela_compras_parecidas.py", "fornecedores_na_tela.py"))
-    assert re.findall(r'<input\b[^>]*?name="([^"]+)"[^>]*?inputmode="(?:decimal|numeric)"', fontes) == ["n_{n}", "vmin", "vmax"]
+    # {nome} é o dia de _campo_data, que quem lê é tela_do_piloto._data
+    assert re.findall(r'<input\b[^>]*?name="([^"]+)"[^>]*?inputmode="(?:decimal|numeric)"', fontes) == ["n_{n}", "{nome}", "vmin", "vmax"]
     vistos = {}
     monkeypatch.setattr(tela.exemplo, "filtrar", lambda itens, **filtros: vistos.update(filtros) or [])
     monkeypatch.setattr(tela.exemplo, "ordenar", lambda itens, *a, **k: itens, raising=False)

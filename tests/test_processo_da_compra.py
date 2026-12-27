@@ -17,6 +17,12 @@ ETAPAS = ["pedido", "estudo-tecnico", "pesquisa-de-precos", "termo-de-referencia
 AGORA = "2026-12-19T10:00:00-03:00"
 CNPJ_DO_CLIENTE = "18715508000131"  # um órgão que a migração 0011 põe na lista orgao_do_cliente, como incluído
 
+@pytest.fixture(autouse=True)
+def sem_a_trava_das_etapas(monkeypatch):
+    """Aqui se testa o movimento em si. Que ele só vale depois do edital pronto está em tests/test_compra_em_andamento.py."""
+    from contato import processo_da_compra as p
+    monkeypatch.setattr(p, "PRIMEIRA_ETAPA_FORA_DA_PAGINA", "pedido")
+
 
 def gravar_compra(con, chave, objeto="Compra de teste", cnpj=CNPJ_DO_CLIENTE):
     con.execute(

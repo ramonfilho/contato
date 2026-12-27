@@ -177,7 +177,7 @@ def test_a_tela_mostra_a_cada_um_so_o_que_ele_pode_e_fecha_a_sessao_de_quem_perd
     assert _pede(fonte, sessao["ana"], "POST", f"token=errado&acao=mudar&alvo={_id(con, 'comum')}&muda=bloquear")["statusCode"] == 403
     # bloqueado: a sessão aberta fecha no pedido seguinte
     r = _pede(fonte, sessao["central"], "POST", f"token={token('central')}&acao=mudar&alvo={_id(con, 'comum')}&muda=bloquear")
-    assert r["statusCode"] == 303 and r["headers"]["location"].endswith("feito=bloquear")
+    assert r["statusCode"] == 303 and r["headers"]["location"].endswith(f"feito=bloquear&quem={_id(con, 'comum')}")
     r = _pede(fonte, sessao["comum"], rota="/processos")
     assert r["statusCode"] == 303 and r["headers"]["location"] == f"{BASE}/entrar" and "Max-Age=0" in r["cookies"][0]
     # senha trocada: a sessão de antes fecha, e a de depois abre

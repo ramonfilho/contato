@@ -5,7 +5,7 @@ body{margin:0;line-height:1.5}
 img{max-width:100%;height:auto}
 button,input,select,textarea{font-family:inherit}
 h1,h2,h3{font-weight:600;letter-spacing:-.02em;line-height:1.2;margin:0}
-h1{font-size:28px}h2{font-size:20px}
+h1{font-size:1.75rem}h2{font-size:1.25rem}
 p{margin:0}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .skip{position:absolute;left:8px;top:-60px;z-index:100;background:#fff;color:var(--bring-ink);padding:10px 16px;border-radius:8px;transition:top .15s}
@@ -27,25 +27,26 @@ a.br-button{text-decoration:none}
 /* ---------- Casca ---------- */
 .topo{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:16px;height:64px;padding:0 24px;background:var(--bring-ink);color:#fff}
 .topo .logo{display:flex}.topo .logo img{display:block}
-.topo .orgao{font-size:14px;white-space:nowrap}
+.topo .orgao{font-size:.875rem;white-space:nowrap}
 .topo .busca-geral{display:flex;align-items:center;margin-left:auto;background:rgba(255,255,255,.1);border-radius:99px;padding-left:16px;transition:background .2s,box-shadow .2s}
 .topo .busca-geral:focus-within{background:rgba(255,255,255,.2)}
-.busca-geral input{background:none;border:0;color:#fff;font:inherit;font-size:14px;width:200px;padding:8px 0}
+.busca-geral input{background:none;border:0;color:#fff;font:inherit;width:200px;padding:8px 0}
+.busca-geral label{font-size:.875rem;font-weight:600;margin-right:10px}
 .busca-geral input::placeholder{color:rgba(255,255,255,.75)}
 .busca-geral input:focus-visible{outline:none}
 .busca-geral:focus-within{outline:3px solid #fff;outline-offset:2px}
 .busca-geral .br-button{width:36px;height:36px}
-.topo .usuario{display:flex;align-items:center;gap:12px;font-size:14px}
+.topo .usuario{display:flex;align-items:center;gap:12px;font-size:.875rem}
 .topo .usuario form{margin:0}
 .topo .usuario .nome{line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .topo .usuario{min-width:0}.topo .etiqueta-perfil{min-width:0;overflow:hidden;text-overflow:ellipsis}.topo .usuario .nome,.topo .sair,.topo .logo{flex-shrink:0}.topo .usuario .nome{max-width:200px}
-.etiqueta-perfil{background:var(--bring-soft);color:var(--bring-ink);border-radius:99px;padding:2px 12px;font-size:12px;font-weight:600;white-space:nowrap}
+.etiqueta-perfil{background:var(--bring-soft);color:var(--bring-ink);border-radius:99px;padding:2px 12px;font-size:.875rem;font-weight:600;white-space:nowrap}
 .topo .sair{border-color:#fff;background:transparent;color:#fff;height:36px}
 .topo .sair:hover{background:rgba(255,255,255,.14)}
 .menu-botao{display:none}
 .corpo{display:flex;min-height:calc(100vh - 64px)}
 .lateral{flex:none;width:240px;padding:24px 12px;background:#fff;border-right:1px solid var(--bring-soft)}
-.lateral .grupo{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--bring-muted);padding:0 12px 8px;font-weight:600}
+.lateral .grupo{font-size:.875rem;letter-spacing:.08em;text-transform:uppercase;color:var(--bring-muted);padding:0 12px 8px;font-weight:600}
 .lateral ul{list-style:none;margin:0;padding:0;display:grid;gap:2px}
 .lateral a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--bring-ink);text-decoration:none;position:relative;transition:background .2s,transform .2s}
 .lateral a:hover{background:var(--bring-bg);transform:translateX(2px)}
@@ -53,12 +54,12 @@ a.br-button{text-decoration:none}
 .lateral a[aria-current=page]::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--bring-primary)}
 main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none}
 .veu{position:fixed;inset:64px 0 0;background:rgba(6,16,28,.5);z-index:19}
-.trilha{margin-bottom:12px;font-size:14px}
+.trilha{margin-bottom:12px;font-size:.875rem}
 .trilha ol{display:flex;flex-wrap:wrap;align-items:center;gap:4px;list-style:none;margin:0;padding:0}
 .trilha li{display:flex;align-items:center;gap:4px}
 .trilha .sep{width:14px;height:14px;color:var(--bring-muted)}
 .trilha [aria-current]{color:var(--bring-muted)}
-.faixa-exemplo{display:flex;gap:8px;align-items:center;background:#E8F0FD;color:#0B3C8C;border-radius:10px;padding:8px 14px;font-size:14px;margin-bottom:16px}
+.faixa-exemplo{display:flex;gap:8px;align-items:center;background:#E8F0FD;color:#0B3C8C;border-radius:10px;padding:8px 14px;font-size:.875rem;margin-bottom:16px}
 .sub{color:var(--bring-muted);margin-top:4px}
 .titulo-pagina{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
 .ano-selo{background:var(--bring-soft);border-radius:99px;padding:2px 14px;font-weight:600}
@@ -67,16 +68,16 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 .resumos{align-items:start;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:20px}
 .resumo{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:18px 20px;transition:transform .25s,box-shadow .25s}
 .resumo:hover{transform:translateY(-2px);box-shadow:0 10px 30px -14px rgba(6,16,28,.35)}
-.resumo .rotulo{font-size:13px;color:var(--bring-muted);font-weight:600;margin-bottom:6px}
-.resumo .grande{font-size:30px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-.resumo .grande.valor{font-size:24px}
+.resumo .rotulo{font-size:.875rem;color:var(--bring-muted);font-weight:600;margin-bottom:6px}
+.resumo .grande{font-size:1.875rem;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.resumo .grande.valor{font-size:1.5rem}
 .resumo.situacoes ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .resumo.situacoes li{display:flex;justify-content:space-between;align-items:center}
 .resumo .n{font-variant-numeric:tabular-nums;font-weight:600}
 @media(max-width:1100px){.resumo.situacoes{grid-column:span 2}}
 
 /* ---------- Etiqueta de situação (ícone e palavra) ---------- */
-.br-tag.sit{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:2px 10px 2px 8px;font-size:13px;font-weight:600;line-height:1.4;white-space:nowrap}
+.br-tag.sit{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:2px 10px 2px 8px;font-size:.875rem;font-weight:600;line-height:1.4;white-space:nowrap}
 .sit.ok{background:var(--ok);color:#fff}
 .sit.info{background:var(--info);color:#fff}
 .sit.warn{background:var(--warn);color:#2B2300}
@@ -91,15 +92,15 @@ main{flex:1;min-width:0;max-width:1280px;margin:0 auto;padding:24px;outline:none
 /* o pedido é um formulário com tabela: ela, a explicação e os botões ocupam a linha inteira, e os campos cabem na coluna */
 .filtros>.explica,.filtros .br-table,.filtros .br-table~.acoes{grid-column:1/-1;min-width:0}
 .filtros:has(.br-table) .campo-select{grid-column:1/-1;max-width:880px;min-width:0}
-.br-input select{display:block;width:100%;height:40px;margin-top:4px;padding:0 12px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink);font:inherit;font-size:16px}
+.br-input select{display:block;width:100%;height:40px;margin-top:4px;padding:0 12px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink);font:inherit;font-size:1rem}
 .br-input select:disabled{background:var(--bring-bg);color:var(--bring-ink);opacity:1;cursor:not-allowed}
-.br-input .ajuda{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--bring-muted);margin-top:4px}
+.br-input .ajuda{display:flex;align-items:center;gap:4px;font-size:.875rem;color:var(--bring-muted);margin-top:4px}
 .br-input input{transition:box-shadow .2s,border-color .2s}
-.br-input label{font-weight:600;font-size:14px}
+.br-input label{font-weight:600;font-size:.875rem}
 
 /* ---------- A lista que abre (tela.js), no lugar do <select> cujo texto não cabe ou em que a pessoa digita ---------- */
 :root{--abre:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' fill='none' stroke='%23144269' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 8 5 5 5-5'/%3E%3C/svg%3E")}
-select[hidden]{display:none!important}.lista-que-abre{position:relative;font-size:16px}
+select[hidden]{display:none!important}.lista-que-abre{position:relative;font-size:1rem}
 .lista-que-abre>:is(button,input){display:block;width:100%;min-height:40px;margin:0;padding:7px 40px 7px 12px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff var(--abre) no-repeat right 10px center;color:var(--bring-ink);font:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer}
 /* o pacote do governo troca o fundo do campo quando o mouse passa, e a seta sumiria */
 .lista-que-abre>:is(button,input){background-image:var(--abre)!important}
@@ -110,11 +111,11 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .lista-que-abre>ul[hidden],.lista-que-abre li[hidden]{display:none}
 .lista-que-abre li{padding:10px 12px;border-radius:6px;overflow-wrap:anywhere;cursor:pointer}
 .lista-que-abre li.ativa{background:var(--bring-soft)}.lista-que-abre li[aria-selected=true]{font-weight:600}
-.lista-que-abre .ajuda{margin:4px 0 0;font-size:16px;color:var(--bring-ink)}.lista-que-abre .ajuda:empty{display:none}
+.lista-que-abre .ajuda{margin:4px 0 0;font-size:1rem;color:var(--bring-ink)}.lista-que-abre .ajuda:empty{display:none}
 
 /* ---------- Novo pedido: a tabela em que a pessoa escreve, com a letra do tamanho do resto da página ---------- */
 .area-tabela>.filtros:has(.br-table){border:0;border-radius:0;padding:0;margin:0}
-.filtros .tabela-plano table{table-layout:fixed;font-size:16px}
+.filtros .tabela-plano table{table-layout:fixed;font-size:1rem}
 /* a lista que abre passa por cima das linhas de baixo e para fora da tabela. A linha com movimento prenderia a lista dentro dela */
 .filtros .tabela-plano .responsive{max-height:none;overflow:visible}.filtros .tabela-plano tbody tr{animation:none}.filtros .tabela-plano tbody tr:hover{background:none}
 .filtros .tabela-plano th{white-space:normal;top:64px;padding:12px 10px}.filtros .tabela-plano td{vertical-align:top;padding:12px 10px;overflow-wrap:anywhere}
@@ -137,7 +138,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
   .filtros .tabela-plano :is(table,tbody){display:block}
   .filtros .tabela-plano tr[data-linha]{display:grid;grid-template-columns:1fr 136px 198px;padding:4px 0;border-top:1px solid var(--bring-soft)}
   .filtros .tabela-plano td{display:block;min-width:0;border:0;padding:8px 10px}.filtros .tabela-plano td[data-item]{grid-column:1/-1}.filtros .tabela-plano td[data-item]:empty{display:none}
-  .filtros .tabela-plano td[data-th]::before{content:attr(data-th);display:block;margin-bottom:4px;font-size:16px;font-weight:600;color:var(--bring-muted)}
+  .filtros .tabela-plano td[data-th]::before{content:attr(data-th);display:block;margin-bottom:4px;font-size:1rem;font-weight:600;color:var(--bring-muted)}
 }
 @media(max-width:640px){.filtros .tabela-plano tr[data-linha]{grid-template-columns:1fr}.campo-e-botao{flex-wrap:wrap}.filtros .tabela-plano .campo-e-botao input{flex:1 1 100%}}
 
@@ -145,7 +146,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .area-tabela{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:16px 16px 12px;position:relative}
 .barra-tabela{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .tabela-plano .responsive{max-height:70vh;overflow:auto;border-radius:10px;border:1px solid var(--bring-soft)}
-.tabela-plano table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+.tabela-plano table{width:100%;border-collapse:separate;border-spacing:0;font-size:.875rem}
 .tabela-plano caption{position:absolute;width:1px;height:1px;overflow:hidden;opacity:0}
 .tabela-plano th{position:sticky;top:0;z-index:2;background:var(--bring-soft);text-align:left;padding:12px;white-space:nowrap;font-weight:600}
 .tabela-plano th a{color:var(--bring-ink);text-decoration:none;display:inline-flex;align-items:center;gap:4px}
@@ -167,7 +168,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .tabela-plano td a{color:var(--bring-primary)}
 .cartoes-celular{display:none;list-style:none;margin:0;padding:0}
 .rodape-tabela{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
-.contagem{font-size:14px;color:var(--bring-muted)}
+.contagem{font-size:.875rem;color:var(--bring-muted)}
 .br-pagination ul{display:flex;align-items:center;gap:4px;list-style:none;margin:0;padding:0}
 .br-pagination .page{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;border-radius:50%;text-decoration:none;color:var(--bring-ink);transition:background .2s}
 .br-pagination .page:hover{background:var(--bring-soft)}
@@ -183,17 +184,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .br-message.warning{display:flex;gap:12px;align-items:flex-start;background:#FFF5C2;color:#2B2300;border-left:6px solid var(--warn);border-radius:10px;padding:14px 16px;margin-bottom:12px}
 .br-message.warning :is(.icon,.content){margin:0;padding:0;min-width:0}.br-message.warning .icon{width:auto}.br-message[hidden]{display:none}
 .br-message .message-title{font-weight:600}
-.esqueleto{display:none}
-.area-tabela[aria-busy=true] .conteudo-tabela{display:none}
-.area-tabela[aria-busy=true] .esqueleto{display:grid;gap:10px;padding:8px 0}
-.linha-esq{display:grid;grid-template-columns:3fr 1.2fr 1fr 1fr;gap:16px;padding:10px 0}
-.linha-esq i{display:block;height:20px;border-radius:6px;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%;animation:brilho 1.4s linear infinite}
 @keyframes brilho{to{background-position:-300% 0}}
-.avisos{position:fixed;right:20px;bottom:20px;z-index:60;display:grid;gap:8px}
-.aviso{background:var(--bring-ink);color:#fff;padding:12px 18px;border-radius:12px;box-shadow:0 12px 30px -10px rgba(0,0,0,.5);animation:aviso-entra .3s both;display:flex;gap:8px;align-items:center}
-.aviso.saindo{animation:aviso-sai .25s both}
-@keyframes aviso-entra{from{opacity:0;transform:translateY(12px)}}
-@keyframes aviso-sai{to{opacity:0;transform:translateY(12px)}}
 
 /* ---------- Início, detalhe, busca ---------- */
 .grade-sistemas{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:20px 0 28px}
@@ -201,13 +192,13 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .br-card.sistema:hover{transform:translateY(-3px);border-color:var(--bring-primary);box-shadow:0 14px 34px -16px rgba(6,16,28,.4)}
 .br-card.sistema p{color:var(--bring-muted);margin-top:6px}
 .br-card.sistema .ir{display:inline-flex;align-items:center;gap:4px;color:var(--bring-primary);font-weight:600}
-.h-mini{font-size:16px;margin-bottom:8px}
+.h-mini{font-size:1rem;margin-bottom:8px}
 .blocos{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:16px}
 .bloco{background:#fff;border:1px solid var(--bring-soft);border-radius:16px;padding:20px}
 .bloco.largo{grid-column:1/-1}
 .bloco h2{margin-bottom:12px}
 .bloco dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 20px;margin:0}
-.bloco dt{color:var(--bring-muted);font-size:14px}.bloco dd{margin:0}
+.bloco dt{color:var(--bring-muted);font-size:.875rem}.bloco dd{margin:0}
 .bloco .valor{font-weight:600;font-variant-numeric:tabular-nums}
 .historico{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .historico li{display:flex;gap:16px;border-left:3px solid var(--bring-soft);padding-left:14px}
@@ -217,7 +208,7 @@ select[hidden]{display:none!important}.lista-que-abre{position:relative;font-siz
 .resultado .titulo,.item .titulo{font-weight:600}
 .muda-usuario[open]{min-width:min(280px,70vw)}.muda-usuario form{display:grid;gap:10px;margin:12px 0 0;justify-items:start}.muda-usuario .acoes{display:flex;flex-wrap:wrap;gap:8px}.muda-usuario .br-input{margin:0;width:100%}
 .escolha-do-tipo{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0 24px}.escolha-do-tipo .campo-select{min-width:min(320px,100%);margin:0}
-.resultado p{color:var(--bring-muted);font-size:14px}
+.resultado p{color:var(--bring-muted);font-size:.875rem}
 
 /* ---------- Entrada ---------- */
 body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--bring-ink);padding:24px;position:relative;overflow:hidden}
@@ -232,7 +223,7 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 .cartao-entrada form{display:grid;gap:14px}
 .cartao-entrada .br-input input{height:44px}
 .logo-entrada{margin-bottom:4px}
-.esqueci{text-align:center;font-size:14px}
+.esqueci{text-align:center;font-size:.875rem}
 
 /* ---------- Telas médias e celular ---------- */
 @media(max-width:1100px){.busca-geral input{width:110px}}
@@ -247,7 +238,7 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 }
 @media(max-width:640px){
   main{padding:16px}
-  h1{font-size:24px}
+  h1{font-size:1.5rem}
   .tabela-plano:has(+.cartoes-celular){display:none}
   /* sem cartões próprios, cada linha da tabela vira um bloco, com o nome da coluna em cima do valor (data-th, posto por tela_visual.com_rotulos) */
   .tabela-plano .responsive{max-height:none;overflow:visible}
@@ -256,11 +247,11 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
   .tabela-plano tr{padding:8px 0;border-top:1px solid var(--bring-soft)}
   .tabela-plano td,.tabela-plano td.num{padding:6px 12px;border:0;text-align:left;overflow-wrap:anywhere}
   .tabela-plano td:first-child,.tabela-plano tfoot th:first-child{position:static}
-  .tabela-plano td[data-th]::before{content:attr(data-th);display:block;font-size:12px;font-weight:600;color:var(--bring-muted)}
+  .tabela-plano td[data-th]::before{content:attr(data-th);display:block;font-size:.875rem;font-weight:600;color:var(--bring-muted)}
   .filtros .acoes,.filtros:has(.br-table) .campo-select{grid-column:1/-1}
   .cartoes-celular{display:grid;gap:12px}
   .item{display:grid;gap:6px;background:#fff;border:1px solid var(--bring-soft);border-radius:14px;padding:14px;animation:entra .35s both}
-  .item .valor{font-weight:600;font-size:18px}.item .data,.item .sec{color:var(--bring-muted);font-size:14px}
+  .item .valor{font-weight:600;font-size:1.125rem}.item .data,.item .sec{color:var(--bring-muted);font-size:.875rem}
   .filtros .campo-texto{grid-column:auto}
   .resumos{grid-template-columns:1fr}.resumo.situacoes{grid-column:auto}
   .topo .etiqueta-perfil{display:none}
@@ -280,11 +271,11 @@ body.entrada{min-height:100vh;display:grid;place-items:center;background:var(--b
 .compra:has(input:checked){border-color:var(--bring-primary);box-shadow:0 0 0 1px var(--bring-primary)}
 .compra>input,.vazia>input{width:20px;height:20px;margin-top:2px;accent-color:var(--bring-primary)}
 :is(.compra,.vazia) label{display:grid;gap:4px;cursor:pointer}:is(.compra,.vazia) label strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-:is(.compra,.vazia) label span{color:var(--bring-muted);font-size:14px}
+:is(.compra,.vazia) label span{color:var(--bring-muted);font-size:.875rem}
 /* o texto comprido de um cartão de fora para em duas linhas no celular e em uma no computador, para o cartão nunca passar da altura do lugar que a espera guardou para ele */
 .de-fora :is(.compra,.vazia) label span{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .vazia{background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%;border-color:transparent}.vazia>*,.lugar-dos-cartoes>div>:not(ol){visibility:hidden}
-[data-texto]::before{content:attr(data-texto)}
+[data-texto]:not([data-ui-pergunta])::before{content:attr(data-texto)}
 /* a busca que sai sozinha: o lugar já aparece no primeiro desenho da página, antes de o tela.js rodar, e o que está abaixo nasce onde vai ficar. Se em 8 segundos ele não rodou,
    o botão aparece, e faz a busca sem ele */
 @media(scripting:enabled){form.de-fora[data-de-fora="ja"]:not([aria-busy])>.lugar-dos-cartoes{display:block}form.de-fora[data-de-fora="ja"]:not([aria-busy])>button{display:block;animation:sem-o-tela-js 8s step-end}}
@@ -306,8 +297,8 @@ div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{di
 .compra summary{cursor:pointer;color:var(--bring-primary);font-weight:600;width:max-content}
 .compra details[open] .abre,.compra details:not([open]) .fecha{display:none}
 .aberta{display:grid;gap:12px;justify-items:start;padding-top:12px}.aberta dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0}
-.aberta dt{color:var(--bring-muted);font-size:14px}.aberta dd{margin:0}
-.comeco{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;width:100%;margin:0;padding:14px;background:var(--bring-bg);border-radius:10px;font-family:inherit;font-size:14px;line-height:1.5}
+.aberta dt{color:var(--bring-muted);font-size:.875rem}.aberta dd{margin:0}
+.comeco{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;width:100%;margin:0;padding:14px;background:var(--bring-bg);border-radius:10px;font-family:inherit;font-size:.875rem;line-height:1.5}
 .de-fora{margin:16px 0;display:flow-root}.de-fora .espera{display:flex;gap:10px;align-items:center;font-weight:600;min-height:48px;margin:0}.de-fora [hidden]{display:none}
 .carregando{margin:16px 0}.carregando .espera{display:flex;gap:10px;align-items:center;font-weight:600}.carregando[hidden],#lista[hidden]{display:none}
 .lista-antiga{margin:0 0 16px;font-weight:600}.lista-antiga[hidden]{display:none}
@@ -333,4 +324,47 @@ div.pilha{display:grid;margin:0 0 6px}div.pilha>*{margin:0}div.pilha>[hidden]{di
 }
 .volta{display:grid;gap:14px;padding:24px 0}.volta p{margin:0}.volta .espera{display:flex;gap:10px;align-items:center;font-weight:600}
 .barras-da-volta{display:grid;gap:10px}.barras-da-volta i{display:block;height:20px;border-radius:6px;background:linear-gradient(100deg,#E7EEF3 30%,#F6F9FB 50%,#E7EEF3 70%) 0 0/300% 100%}
-@media(prefers-reduced-motion:no-preference){.barras-da-volta i{animation:brilho 1.4s linear infinite}.volta .espera svg{animation:gira 1.6s linear infinite}@keyframes gira{to{transform:rotate(360deg)}}}
+@media(prefers-reduced-motion:no-preference){.barras-da-volta i{animation:brilho 1.4s linear infinite}:is(.espera,.volta .espera) svg{animation:gira 1.6s linear infinite}@keyframes gira{to{transform:rotate(360deg)}}}
+
+/* ---------- O pacote de interface nestas telas (interface.css) ---------- */
+/* a frase que já sai embaixo do campo não se repete no alto, e sem JavaScript o aviso de certo fica no lugar em que está escrito */
+[data-ui-ligado] [data-so-sem-js]{display:none}
+@media(scripting:none){[data-ui-aviso="certo"]{display:block;margin:0 0 16px;padding:14px 16px;border-left:6px solid var(--ui-certo);border-radius:6px;background:var(--ui-certo-fundo)}}
+.espera .ui-conta{color:var(--bring-muted)}
+.br-button:disabled{opacity:1;background:var(--ui-cinza-claro);border-color:var(--ui-linha);color:var(--ui-texto-fraco);cursor:default;transform:none}
+/* a frase do erro e o botão Mostrar da senha dentro dos campos do gov.br, que põem altura e margem próprias */
+.br-input .ui-erro,td .ui-erro{margin:6px 0 0}
+.br-input .ui-senha-botao{height:32px}
+.br-input input[data-ui-senha]{padding-right:104px}
+/* a escolha por digitação com a cara do campo de lista destas telas */
+.ui-escolha-campo{height:40px;padding-left:12px;border:1px solid var(--border-color-alternative,#888);border-radius:8px;background:#fff;color:var(--bring-ink)}
+.br-input .ui-escolha{margin-top:4px}
+tr[data-linha] input[hidden]{display:none}
+.ui-resumo,.ui-faixa{scroll-margin-top:88px}
+.cartao-entrada .br-message{align-items:center}
+/* com a frase do erro embaixo, os campos do cadastro continuam na mesma altura: o nome de cada um ocupa sempre duas linhas */
+form[data-ui-protege].filtros{align-items:start}
+form[data-ui-protege] .br-input label{display:flex;align-items:flex-end;min-height:2.6em;line-height:1.3}
+@media(min-width:641px){form[data-ui-protege]>.acoes{margin-top:calc(2.6em + 4px)}}
+@media(max-width:640px){.busca-geral input::placeholder{color:transparent}}
+.compra>.ui-erro{grid-column:2;margin:0}
+@media(max-width:360px){.br-tag.sit{gap:4px;padding:2px 7px 2px 5px;letter-spacing:-.02em}}
+.ui-escolha-seta{font:inherit}
+td .ui-escolha-campo{padding-left:10px;padding-right:30px !important}td .ui-escolha-seta{width:28px}
+.busca-geral,.busca-geral input{min-width:0}
+.topo>:is(.menu-botao,.logo),.topo .usuario .sair{flex-shrink:0}
+@media(max-width:640px){.topo .usuario{flex-shrink:0}}
+@media(max-width:360px){.busca-geral label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}}
+/* o texto só para quem ouve e o botão Mostrar, que são postos por cima, rolam junto com a tabela larga em vez de esticar a página */
+.br-table .responsive{position:relative}
+.resumo{min-width:0}.resumo .grande{overflow-wrap:anywhere}
+/* no celular, o botão de texto comprido quebra em duas linhas em vez de esticar a página, e o nome de arquivo sem espaço também */
+@media(max-width:640px){main .br-button:not(.circle){max-width:100%;height:auto;min-height:40px;padding-block:6px;white-space:normal}main .br-button.small:not(.circle){min-height:32px;padding-block:3px}}
+.resultados>*,.resultado{min-width:0}.resultado{overflow-wrap:anywhere}
+.filtros .tabela-plano td>.ui-escolha{margin-top:0}
+form[data-ui-protege].filtros{grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr))}
+.muda-usuario>summary{white-space:nowrap}
+.sub+section>.h-mini{margin-top:20px}
+/* o nome de uma secretaria tem até 85 letras: no cadastro ela ocupa a linha inteira, e no celular o nome que não cabe sai embaixo do campo */
+.filtros>.br-input:has(#u-secretaria){grid-column:1/-1}
+.nome-inteiro:empty{display:none!important}
