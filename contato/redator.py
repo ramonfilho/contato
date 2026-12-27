@@ -322,6 +322,12 @@ def montar(parte: Parte, bruto: str) -> tuple[str, list[dict[str, Any]]]:
     return re.sub(r"\n{3,}", "\n\n", texto).strip(), quadros
 
 
+def regras_da_compra(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """As linhas da ficha que o programa preenche sozinho, com a compra de hoje."""
+    n = natureza(compra)
+    return ficha_da_compra.regras(compra, n, {a["chave"]: a for a in praxe_de_contagem(n)}, _praxe()["multas"])
+
+
 # --- a escrita ----------------------------------------------------------------------------------------------------------------------------------------
 
 @dataclass
@@ -334,6 +340,7 @@ class Redacao:
     antigo: str = ""
     estudo: str | None = None
     ficha: dict[str, Any] = field(default_factory=dict)      # a que o estudo montou. O termo recebe a mesma, e nenhum dos dois decide de novo
+    guardar_ficha: Callable[[dict[str, Any]], dict[str, Any]] = lambda ficha: ficha      # leva ao banco a ficha recém-decidida, e devolve a que vale (contato/ficha_guardada.py)
     antigos: Sequence[str] = ()                             # os outros textos da compra parecida, só para a ficha
     de_onde: str = "a compra parecida que serviu de modelo"      # como a origem fala dela. Quem chama põe o número e a secretaria
     ano: int = 2026
@@ -611,7 +618,7 @@ class Redacao:
         """A ficha da compra: o programa preenche o que é regra, e uma chamada decide o objeto e os requisitos técnicos."""
         if self.ficha:
             return
-        regras = ficha_da_compra.regras(self.compra, self.natureza, {a["chave"]: a for a in self.praxe}, _praxe()["multas"])
+        regras = regras_da_compra(self.compra)
         usa = [f"{a['o_que']}: {a['valor']} ({a['compras']} de {a['de']} termos de referência)" for a in self.praxe]
         curtas, velhos = [f for f in self.linhas if not f.startswith(DO_ESTUDO)], [t for t in (self.antigo, *self.antigos) if t]
         assuntos = [trechos.raizes(x) for x in ("especificação técnica característica composição material embalagem tamanho peso capacidade", "validade fabricação garantia prazo mínimo",
@@ -633,7 +640,7 @@ class Redacao:
                 self.anotar("redacao_decide", None, str(erro))
         else:                                # como em _bloco: quem chama passa para a etapa seguinte
             raise ServicoForaDoAr("o modelo não decidiu em três vezes")
-        self._usar({"regras": regras, "decide": decide})
+        self._usar(self.guardar_ficha({"regras": regras, "decide": decide}))
 
     def _trechos(self, bloco: Sequence[Parte], leve: bool) -> list[str]:
         """O que o texto antigo e o estudo dizem sobre as partes do bloco, para quem não os recebe inteiros."""

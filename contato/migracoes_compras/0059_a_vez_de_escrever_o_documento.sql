@@ -20,3 +20,27 @@ LANGUAGE sql SECURITY DEFINER SET search_path FROM CURRENT AS $$
          OR EXISTS (SELECT 1 FROM (SELECT DISTINCT ON (ordem) estado FROM parte_do_documento WHERE documento_id = d.id ORDER BY ordem, id DESC) p WHERE p.estado <> 'pronta'))
   RETURNING d.usuario_id, d.processo_id, d.id, d.tipo
 $$;
+
+-- A ficha da compra (27/12/2026): o prazo, quem recebe, o pagamento, a garantia, a amostra, a multa, as medidas e a cota de microempresa, cada um com a origem dele. O estudo
+-- técnico decide a ficha, e o termo, o edital e a minuta leem dela. Cada mudança é uma linha nova, com a ficha inteira, e vale a mais nova. "mudou" diz o que era e o que ficou, para a
+-- página mostrar o documento já escrito que ficou diferente. documento_id é onde a mudança nasceu: o documento em que o redator decidiu ou em que a pessoa corrigiu.
+CREATE TABLE ficha_da_compra (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  processo_id INTEGER NOT NULL REFERENCES processo (id),
+  documento_id INTEGER NOT NULL,
+  ficha JSONB NOT NULL CHECK (jsonb_typeof(ficha) = 'object' AND length(ficha::text) <= 200000),
+  mudou JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(mudou) = 'array'),            -- [{chave, nome, antes, agora}]
+  por TEXT NOT NULL CHECK (por IN ('sistema', 'pessoa')),
+  usuario_id INTEGER NOT NULL REFERENCES usuario (id),
+  gravada_em TEXT NOT NULL,
+  FOREIGN KEY (processo_id, documento_id) REFERENCES documento_do_processo (processo_id, id) ON DELETE CASCADE
+);
+CREATE INDEX idx_ficha_por_processo ON ficha_da_compra (processo_id, id DESC);
+ALTER TABLE ficha_da_compra ENABLE ROW LEVEL SECURITY;
+CREATE POLICY ve_a_ficha_do_processo_que_ve ON ficha_da_compra FOR SELECT TO compras_acesso
+  USING (EXISTS (SELECT 1 FROM processo WHERE processo.id = ficha_da_compra.processo_id));
+CREATE POLICY grava_a_ficha_so_no_processo_que_ve ON ficha_da_compra FOR INSERT TO compras_acesso
+  WITH CHECK (usuario_id = compras_variavel('app.usuario_id')::integer
+              AND EXISTS (SELECT 1 FROM processo WHERE processo.id = ficha_da_compra.processo_id));
+GRANT SELECT ON ficha_da_compra TO compras_acesso;
+GRANT INSERT (processo_id, documento_id, ficha, mudou, por, usuario_id, gravada_em) ON ficha_da_compra TO compras_acesso;

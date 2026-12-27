@@ -5,7 +5,8 @@ versão da chave que esta função lê, e com "chamar": true faz uma chamada mí
 chave que pede. {"op": "redator.sem_credito", motivo} manda o e-mail do crédito acabado, quando quem percebeu foi a tela.
 O que acontece:
 1- pega a vez de escrever o documento (documentos_do_processo.pegar_a_vez). Outra rodada viva com a vez, e esta sai sem gastar nada. A rodada que morreu perde a vez em 90 segundos;
-2- lê a compra, as partes já prontas e a compra que serve de modelo, e chama contato/redator.py, que escreve só o que falta;
+2- lê a compra, as partes já prontas e a compra que serve de modelo, e chama contato/redator.py, que escreve só o que falta. O estudo decide a ficha da compra e a guarda na
+   hora (contato/ficha_guardada.py), e a etapa seguinte dele, o termo, o edital e a minuta leem a mesma, já com o que a pessoa corrigiu;
 3- cada parte vai ao banco na hora, e cada chamada ao modelo vira uma linha em chamada_de_ia, com o custo, que a tela Custo de IA lê. A que falhou também. As gravações de
    um documento saem uma de cada vez, porque o banco aceita 10 conexões ao todo e as telas usam as mesmas;
 4- o serviço do modelo caiu: a chamada espera e tenta de novo sozinha (2 a 30 segundos, redator.Redacao.perguntar). O tempo acabou com ele ainda caído: a rodada chama a
@@ -28,14 +29,14 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 import anthropic
 import httpx2
 
 from carga_mapa import rodada
-from contato import db, edital, gasto_da_chave, modelo, nuvem, redator
+from contato import db, edital, ficha_guardada, gasto_da_chave, modelo, nuvem, redator, regras_do_edital
 from contato.porta_do_cpf import para_o_log, texto_sem_cpf
 
 FUNCAO_BANCO, PARAMETRO_DA_CHAVE = "CONTATO_REDATOR_FUNCAO_BANCO", "CONTATO_REDATOR_PARAMETRO_DA_CHAVE"
@@ -275,6 +276,13 @@ def _texto_do_modelo(banco: Banco, quem: Mapping[str, Any], tipo: str) -> str:
         return ""
 
 
+def _regras_de_hoje(compra: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """As linhas da ficha que saem do pedido, do que Contagem mais usa e, depois da pesquisa de preços, a cota de microempresa pelo valor de cada item."""
+    natureza = edital.natureza(compra)
+    cota = ficha_guardada.da_participacao(edital.itens_com_valor(compra), natureza, regras_do_edital.calendario(date.today(), natureza).publicacao)
+    return {**redator.regras_da_compra(compra), **({"participacao": cota} if cota else {})}
+
+
 def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], anthropic.Anthropic], resta: Callable[[], float],
              chamar_a_seguinte: Callable[[dict], Any], dormir: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     numeros = {c: evento.get(c) for c in ("usuario_id", "processo_id", "documento_id")}
@@ -316,19 +324,33 @@ def escrever(evento: Mapping[str, Any], *, banco: Banco, cliente: Callable[[], a
             if not documento or documento["id"] != documento_id:
                 raise redator.Parar("o documento nao e mais este")
 
-            def partes_de(outro: str) -> list[dict[str, Any]]:
-                return [p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto")]
-            compra = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
+            guardada = banco.op("documento.ler_ficha", **quem) or {}
+            ficha, mudancas = guardada.get("ficha") or {}, guardada.get("mudancas") or []
+
+            def partes_de(outro: str) -> list[dict[str, Any]]:      # com o valor de agora no lugar do que a pessoa já corrigiu em outro documento
+                return ficha_guardada.levar([p for p in (banco.op("documento.ler", tipo=outro, **quem) or {}).get("partes") or [] if p.get("texto")], ficha, mudancas)
+            do_pedido = {**lido["compra"]["processo"], **lido["compra"]}        # o redator e o edital leem o nome da secretaria no alto da compra, e o banco o entrega dentro do processo
+            compra = ficha_guardada.na_compra(do_pedido, ficha)
             nome = NOMES[tipo][0]
             registro = _Registro(banco, passo=tipo, documento=f"{nome[0].upper()}{nome[1:]} da compra {quem['processo_id']}, versão {documento['versao']}")
             comecadas = {p["ordem"] for p in lido["partes"] if p["estado"] == "pronta"}
             escritor = EscritorDaChavePaga(cliente, registro, resta)
             if tipo in edital.NOMES:
                 redacao = edital.RedacaoDoEdital(tipo, compra, escritor, gravar, termo=partes_de("termo_de_referencia"), antigo=_texto_do_modelo(banco, quem, edital.EDITAL),
-                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), resta=resta, dormir=dormir)
+                                                 outro=partes_de(next(t for t in edital.NOMES if t != tipo)), guardada=ficha, resta=resta, dormir=dormir)
             else:
                 estudo = "\n\n".join(f"{p['titulo']}\n{p['texto']}" for p in partes_de("estudo_tecnico")) if tipo == "termo_de_referencia" else ""
-                redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None,
+                de_hoje = _regras_de_hoje(do_pedido)
+
+                def guardar(nova: dict[str, Any]) -> dict[str, Any]:
+                    return banco.op("documento.guardar_ficha", ficha={"documento_id": documento_id, **nova}, vez=vez.quem, **dele)["ficha"]
+                if tipo == "estudo_tecnico" and ficha.get("documento_id") != documento_id:
+                    ficha = {}               # o estudo escrito outra vez decide de novo, e o banco põe por cima o que a pessoa corrigiu
+                elif ficha and (hoje := ficha_guardada.do_dia(ficha, de_hoje)) != ficha:          # o pedido ou os preços mudaram depois que ela foi guardada
+                    ficha = guardar(hoje)
+                    compra = ficha_guardada.na_compra(do_pedido, ficha)
+                redacao = redator.Redacao(tipo, compra, escritor, gravar, antigo=_texto_do_modelo(banco, quem, tipo), estudo=estudo or None, ficha=ficha,
+                                          guardar_ficha=lambda nova: guardar({**nova, "regras": de_hoje, "do_pedido": ficha_guardada.do_pedido(de_hoje)}),
                                           ano=int(db.agora_iso()[:4]), resta=resta, dormir=dormir)
             if not lido["partes"]:
                 banco.op("documento.partes", redator=NOMES[tipo][1], partes=[{"ordem": p.ordem, "chave": p.chave, "titulo": p.titulo} for p in redacao.partes], **dele)

@@ -17,7 +17,7 @@ from datetime import date
 from typing import Any
 
 from contato import edital_conferencia as confere
-from contato import ficha_do_termo, leitura_do_termo, modelo, quebras_do_texto, redator
+from contato import ficha_guardada, leitura_do_termo, modelo, quebras_do_texto, redator
 from contato import regras_do_edital as regras
 from contato import texto_do_edital as te
 from contato.redator_conferencia import FALTA, simples
@@ -153,6 +153,7 @@ class RedacaoDoEdital:
     termo: Sequence[Mapping[str, Any]] = ()
     antigo: str = ""                                # a compra que serviu de modelo: só diz o índice da obra, e nunca entra no texto
     outro: Sequence[Mapping[str, Any]] = ()         # as partes prontas do outro documento (o edital, para a minuta, e o contrário)
+    guardada: Mapping[str, Any] = field(default_factory=dict)       # a ficha da compra que está no banco (contato/ficha_guardada.py). Ela preenche o que a leitura do termo não achou
     hoje: date = field(default_factory=date.today)
     resta: Callable[[], float] = lambda: 1e9
     dormir: Callable[[float], None] = time.sleep
@@ -164,7 +165,7 @@ class RedacaoDoEdital:
         self.familia = familia_da_compra(self.compra)
         self.natureza = natureza(self.compra)
         self.leitura = leitura_do_termo.pelo_programa(self.termo, self.compra)
-        self.ficha = ficha_do_termo.do_termo(self.leitura, self.compra)
+        self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada)
         self.corrigidos: dict[str, list[dict[str, str]]] = {}
         self.itens = itens_com_valor(self.compra)
         self.calendario = regras.calendario(self.hoje, self.natureza)
@@ -398,7 +399,7 @@ class RedacaoDoEdital:
             for p in faltam:
                 p.estado = "escrevendo"
             leitura_do_termo.completar(self.leitura, self.perguntar(leitura_do_termo.pedido(self.leitura, buracos), "edital_le", leitura_do_termo.INSTRUCOES), buracos)
-            self.ficha = ficha_do_termo.do_termo(self.leitura, self.compra)
+            self.ficha = ficha_guardada.no_edital(self.leitura, self.compra, self.guardada)
         prontas = self.montar()
         self.padrao = {k: [x for x in v[2]] for k, v in prontas.items()}
         for p in faltam:
