@@ -1,0 +1,13 @@
+{"o_que_e": "Os assuntos que já têm o artigo apontado, tirados da pesquisa das normas de 27/12/2026. O assunto que não está aqui é procurado pelas palavras no texto da lei.",
+ "assuntos": [
+  {"assunto": "banheiro químico", "outros_nomes": ["banheiros químicos", "sanitário químico"], "artigos": [{"lei": "lei-10098-2000", "artigo": "6"}]},
+  {"assunto": "lugar para pessoa com deficiência em evento", "outros_nomes": ["acessibilidade em evento"], "artigos": [{"lei": "lei-13146-2015", "artigo": "44"}]},
+  {"assunto": "incêndio e pânico em evento", "outros_nomes": ["evento com público", "segurança contra incêndio"], "artigos": [{"lei": "lei-13425-2017", "artigo": "2"}, {"lei": "lei-13425-2017", "artigo": "3"}, {"lei": "lei-14130-2001", "artigo": "1"}, {"lei": "lei-14130-2001", "artigo": "2"}]},
+  {"assunto": "responsável técnico de engenharia", "outros_nomes": ["anotação de responsabilidade técnica", "art do crea"], "artigos": [{"lei": "lei-6496-1977", "artigo": "1"}, {"lei": "lei-6496-1977", "artigo": "2"}]},
+  {"assunto": "fralda", "outros_nomes": ["fralda descartável", "produto de higiene descartável"], "artigos": [{"lei": "resolucao-anvisa-640-2022", "artigo": "3"}, {"lei": "resolucao-anvisa-640-2022", "artigo": "11"}, {"lei": "resolucao-anvisa-640-2022", "artigo": "29"}, {"lei": "resolucao-anvisa-16-2014", "artigo": "3"}]},
+  {"assunto": "produto que vence", "outros_nomes": ["prazo de validade", "ração", "alimento de animal"], "artigos": [{"lei": "lei-14133-2021", "artigo": "40"}, {"lei": "lei-8078-1990", "artigo": "18"}]},
+  {"assunto": "raticida", "outros_nomes": ["veneno de rato", "controle de roedores"], "artigos": [{"lei": "resolucao-anvisa-682-2022", "artigo": "4"}, {"lei": "resolucao-anvisa-682-2022", "artigo": "41"}, {"lei": "resolucao-anvisa-682-2022", "artigo": "42"}]},
+  {"assunto": "mão de obra exclusiva", "outros_nomes": ["dedicação exclusiva de mão de obra", "terceirização de mão de obra"], "artigos": [{"lei": "lei-14133-2021", "artigo": "50"}, {"lei": "lei-14133-2021", "artigo": "63"}, {"lei": "lei-14133-2021", "artigo": "121"}, {"lei": "lei-14133-2021", "artigo": "135"}]},
+  {"assunto": "insalubridade", "outros_nomes": ["adicional de insalubridade", "limpeza de banheiro de grande circulação"], "artigos": [{"lei": "decreto-lei-5452-1943", "artigo": "192"}, {"lei": "decreto-lei-5452-1943", "artigo": "195"}, {"lei": "sumula-tst-448-2014", "artigo": "448"}]},
+  {"assunto": "equipamento de proteção individual", "outros_nomes": ["epi"], "artigos": [{"lei": "decreto-lei-5452-1943", "artigo": "166"}, {"lei": "norma-regulamentadora-6-1978", "artigo": "6.5.1"}]}
+ ]}
