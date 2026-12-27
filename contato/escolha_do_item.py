@@ -27,6 +27,7 @@ from contato.porta_do_cpf import texto_sem_cpf
 
 MODELO = juiz.MODELO                        # o barato, que diz os nomes
 MODELO_QUE_ESCOLHE = "claude-sonnet-5-6"
+ESFORCOS = ("low", "medium")  # na hora, e na segunda leitura do que é pensado antes
 FAMILIAS = Path(__file__).resolve().parent / "familias_do_catalogo.txt"
 PRAZO_S = 2.8                 # do pedido da tela à resposta. A régua do Ramon é 3 segundos na tela
 FINALISTAS_LIDOS = 12
@@ -34,6 +35,7 @@ MAXIMO_DE_NOMES = 8
 OPCOES = 10
 MAX_TOKENS_DOS_NOMES = 120
 MAX_TOKENS_DIRETO = 60
+MAX_TOKENS_SEM_PRAZO = 1300    # só no que é pensado antes, no Mac. Nos 100 pedidos o pensamento mais longo teve 960
 MAX_TOKENS_PENSANDO = 280      # o que ele pensa conta aqui: o teto segura o tempo e o custo da pergunta mais cara
 LETRAS_POR_PEDACO = 1.6        # nas listas do Catálogo, com maiúscula, número e código, um pedaço de palavra tem 1,7 letra no meio (medido nos 100 pedidos em 27/12/2026)
 LETRAS_DA_PERGUNTA = 4300      # com quem pensa no teto e os nomes fora do cache, a escolha inteira fica abaixo de 1 centavo. Nos 100 pedidos, um só passava disso
@@ -103,17 +105,17 @@ def corpo_dos_nomes(texto: str) -> dict[str, Any]:
     return _corpo(ANTES_DAS_FAMILIAS + FAMILIAS.read_text(encoding="utf-8") + DEPOIS_DAS_FAMILIAS, f"Pedido: {_do_pedido(texto)}", MAX_TOKENS_DOS_NOMES)
 
 
-def corpo_da_escolha(texto: str, itens: list[dict[str, Any]], pensando: bool) -> dict[str, Any]:
+def corpo_da_escolha(texto: str, itens: list[dict[str, Any]], pensando: bool, *, teto: int = MAX_TOKENS_PENSANDO, esforco: str = ESFORCOS[0], quantos: int = FINALISTAS_LIDOS) -> dict[str, Any]:
     pergunta, ate = "", LETRAS_DA_DESCRICAO
     while not pergunta or (len(ESCOLHA) + len(pergunta) > LETRAS_DA_PERGUNTA and ate > 60):      # descrições compridas demais perdem o fim, todas igual
         linhas = [f"{i['codigo']}. {'Serviço' if i['tipo'] == 'servico' else 'Material'}. {i['descricao'][:ate]} {{{i['orgaos']} órgãos"
-                  f"{': ' + i['exemplo'][:LETRAS_DO_EXEMPLO] if i['exemplo'] else ''}}}" for i in itens[:FINALISTAS_LIDOS]]
+                  f"{': ' + i['exemplo'][:LETRAS_DO_EXEMPLO] if i['exemplo'] else ''}}}" for i in itens[:quantos]]
         pergunta, ate = f"Pedido: {_do_pedido(texto)}\n\nFinalistas:\n" + "\n".join(linhas), ate - 10
     if not pensando:
         return _corpo(ESCOLHA, pergunta + DIRETO, MAX_TOKENS_DIRETO)          # o modelo barato, sem pensar
-    corpo = _corpo(ESCOLHA, pergunta, MAX_TOKENS_PENSANDO)
+    corpo = _corpo(ESCOLHA, pergunta, teto)
     del corpo["thinking"]      # o modelo médio não aceita desligar o pensamento
-    return {**corpo, "model": MODELO_QUE_ESCOLHE, "output_config": {"effort": "low"}}
+    return {**corpo, "model": MODELO_QUE_ESCOLHE, "output_config": {"effort": esforco}}
 
 
 def _custo(modelo: str, uso: dict[str, Any]) -> float:
@@ -133,9 +135,9 @@ def nomes(resposta: str) -> list[str]:
     return list(dict.fromkeys(n[:80] for n in limpos if len(n) >= 3))[:MAXIMO_DE_NOMES]
 
 
-def na_ordem(resposta: str, itens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def na_ordem(resposta: str, itens: list[dict[str, Any]], quantos: int = FINALISTAS_LIDOS) -> list[dict[str, Any]]:
     """Os itens dos códigos que o modelo respondeu, na ordem dele. Código que não estava na pergunta não conta."""
-    por_codigo = {str(i["codigo"]): i for i in reversed(itens[:FINALISTAS_LIDOS])}
+    por_codigo = {str(i["codigo"]): i for i in reversed(itens[:quantos])}
     return [por_codigo[c] for c in dict.fromkeys(re.findall(r"\d+", resposta)) if c in por_codigo]
 
 
@@ -152,8 +154,8 @@ def diferentes(itens: list[dict[str, Any]], quantos: int = 3) -> list[dict[str, 
 
 def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], chave: str, chamada: Callable[..., dict] | None = None,
              prazo_s: float = PRAZO_S) -> dict[str, Any]:
-    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, maioria, direto ou conta), "a_vista": até três itens diferentes de verdade quando ninguém mais
-    concorda com o primeiro (quem pensou, o modelo barato, a conta do banco e a conta com os nomes), ou nenhum quando alguém concorda, "custo": em dólar}.
+    """{"itens": em ordem, "por": quem escolheu o primeiro (pensando, maioria, direto ou conta), "a_vista": até três itens diferentes de verdade quando o
+    pensamento foi cortado, ou quando ninguém mais concorda com o primeiro (o modelo barato, a conta do banco e a conta com os nomes), "custo": em dólar}.
     finalistas(nomes) devolve os do banco, em ordem, com os nomes que o modelo barato disse ou sem nenhum."""
     chamada = chamada or juiz.chamar
     ate = time.perf_counter() + prazo_s
@@ -202,6 +204,37 @@ def escolher(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]]
     ordem = dict.fromkeys([primeiro, *((i["tipo"], i["codigo"]) for i in [*pensados[:3], *diretos[:2], *com_nomes[:6], *itens])])
     todos = {(i["tipo"], i["codigo"]): i for i in reversed([*pensados[:3], *diretos[:2], *com_nomes[:6], *itens])}
     escolha = [todos[c] for c in ordem][:OPCOES]
-    em_duvida = [qual(pensados), *sem_pensar].count(primeiro) < 2      # só ele disse isso: falta informação no pedido
+    # o pensamento cortado é dúvida, e quem só ele disse também: falta informação no pedido
+    em_duvida = not pensados or [qual(pensados), *sem_pensar].count(primeiro) < 2
     por = "pensando" if pensados else "maioria" if maioria else "direto" if diretos else "conta"
     return {"itens": escolha, "a_vista": diferentes(escolha) if em_duvida else [], "por": por, "custo": sum(gastos)}
+
+
+def pensar_ate_o_fim(texto: str, finalistas: Callable[[list[str]], list[dict[str, Any]]], perguntar: Callable[[dict[str, Any]], str]) -> dict[str, Any]:
+    """A escolha sem prazo, que fica guardada e serve a todos (scripts/pensa_os_itens.py). {"itens": em ordem, "a_vista": até três quando houve dúvida, "duvida": se as leituras discordaram}.
+    São duas leituras: a da tela, e outra que também lê os itens achados pelos nomes e pensa com mais esforço. Quando elas discordam há dúvida, e uma terceira desempata. Nos 100 pedidos
+    do ajuste, um modelo maior e mais esforço não acertaram mais do que isso no primeiro item, e a discordância é o que melhor diz quando mostrar três opções."""
+    itens = finalistas([])
+    if not itens:
+        raise EscolhaIndisponivel("nenhum item para escolher")
+    ditos = nomes(perguntar(corpo_dos_nomes(texto)))
+    com_nomes = finalistas(ditos) if ditos else []
+
+    def qual(item: dict[str, Any]) -> tuple[str, int]:
+        return item["tipo"], item["codigo"]
+
+    def ler(lista: list[dict[str, Any]], esforco: str) -> list[dict[str, Any]]:
+        return na_ordem(perguntar(corpo_da_escolha(texto, lista, True, teto=MAX_TOKENS_SEM_PRAZO, esforco=esforco, quantos=len(lista))), lista, len(lista))[:3]
+
+    lidos = itens[:FINALISTAS_LIDOS]
+    ja = {qual(i) for i in lidos}
+    leituras = [ler(lidos, ESFORCOS[0]), ler(lidos + [i for i in com_nomes if qual(i) not in ja][:6], ESFORCOS[1])]
+    duvida = not all(leituras) or qual(leituras[0][0]) != qual(leituras[1][0])
+    if duvida:
+        leituras.append(ler(lidos, ESFORCOS[1]))
+    votos = [qual(l[0]) for l in leituras if l]
+    primeiros = sorted(dict.fromkeys(votos), key=lambda v: -votos.count(v)) if votos.count(max(votos, key=votos.count, default=())) > 1 else list(dict.fromkeys(reversed(votos[:2])))
+    todos = [i for l in reversed(leituras[:2]) for i in l] + [i for l in leituras[2:] for i in l] + com_nomes[:6] + itens
+    por_nome = {qual(i): i for i in reversed(todos)}
+    escolha = [por_nome[c] for c in dict.fromkeys([*primeiros, *map(qual, todos)])][:OPCOES]
+    return {"itens": escolha, "a_vista": diferentes(escolha) if duvida else [], "duvida": duvida}

@@ -46,7 +46,7 @@ def test_quem_pensa_demais_ou_falha_da_lugar_aos_que_responderam_sem_pensar_no_p
     comeco = time.perf_counter()
     saida = escolher(Modelo(direto=direto, pensando=pensando, demora=demora), prazo_s=0.3)
     assert (codigos(saida)[0], saida["por"]) == (primeiro, por) and time.perf_counter() - comeco < 0.6
-    assert bool(saida["a_vista"]) == (por == "direto")      # só aparecem três quando ninguém mais concorda com o primeiro
+    assert saida["a_vista"][0]["codigo"] == primeiro and len(saida["a_vista"]) > 1      # o pensamento cortado é dúvida, mesmo quando os outros concordam
 
 
 def test_quando_os_nomes_e_a_conta_dizem_o_mesmo_item_ele_ganha_do_modelo_barato():
@@ -96,3 +96,24 @@ def test_as_tres_a_vista_mudam_a_compra_e_tres_tamanhos_do_mesmo_nao_aparecem():
 def test_na_duvida_o_mais_provavel_vem_primeiro_entre_os_que_ficam_a_vista():
     saida = escolher(Modelo(direto="33", pensando="22, 11"))
     assert [i["codigo"] for i in saida["a_vista"]] == [22, 33, 55] and saida["itens"][0]["codigo"] == 22
+
+
+def _no_mac(primeira, segunda, terceira=""):
+    """Responde às leituras sem prazo na ordem em que elas saem, e guarda as perguntas."""
+    fila, corpos = iter(["fita empacotamento", primeira, segunda, terceira]), []
+    return corpos, lambda corpo: corpos.append(corpo) or next(fila)
+
+
+def test_sem_prazo_duas_leituras_iguais_nao_tem_duvida_e_a_segunda_le_os_itens_dos_nomes():
+    corpos, perguntar = _no_mac("22, 11", "22, 55")
+    saida = escolha.pensar_ate_o_fim("durex", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, perguntar)
+    assert (codigos(saida)[:3], saida["a_vista"], saida["duvida"]) == ([22, 55, 11], [], False)
+    assert [(c.get("output_config") or {}).get("effort") for c in corpos] == [None, "low", "medium"] and {c["max_tokens"] for c in corpos[1:]} == {escolha.MAX_TOKENS_SEM_PRAZO}
+    assert "55." not in corpos[1]["messages"][0]["content"] and "55." in corpos[2]["messages"][0]["content"]
+
+
+def test_sem_prazo_as_leituras_que_discordam_mostram_as_tres_e_a_terceira_desempata():
+    saida = escolha.pensar_ate_o_fim("durex", lambda nomes: [NOVO, *ITENS] if nomes else ITENS, _no_mac("33", "44", "33, 11")[1])
+    assert codigos(saida)[:2] == [33, 44] and saida["duvida"] and [i["codigo"] for i in saida["a_vista"]][:2] == [33, 44]
+    with pytest.raises(escolha.EscolhaIndisponivel):
+        escolha.pensar_ate_o_fim("durex", lambda nomes: [], _no_mac("1", "1")[1])

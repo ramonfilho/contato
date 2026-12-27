@@ -236,6 +236,7 @@ from contato import (
     exigencias_da_compra,
     fila_da_leitura_de_imagem,
     isolamento_pelo_plano,
+    item_ja_escolhido,
     leitura_do_piloto,
     modelo_de_documento,
     normas_por_artigo,
@@ -273,6 +274,7 @@ OPERACOES = ("catalogo", "ping", "prova.gravar", "prova.ler", "chamadas_de_ia.gr
              "partes_do_documento_da_compra.buscar", "base_de_leitura.buscar", "compras_para_escolher.pedido", "compras_para_escolher.preparar", "compras_para_escolher.candidatas", "compras_para_escolher.cartoes", "compras_para_escolher.escolher", "compras_para_escolher.modelo", "compras_para_escolher.mostradas", "vetor_de_sentido.pendentes", "vetor_de_sentido.gravar", "dado_de_teste.apagar", "dado_de_teste.gravar_compra", "compra_de_fora.gravar", "compra_de_fora.semelhanca", "compra_de_fora.guardadas", "rotinas")
 OPERACOES += ("recusas_do_portal.ler", "recusas_do_portal.guardar", "recusas_do_portal.lista")
 OPERACOES += ("fornecedores.listar", "fornecedores.empresa")  # a aba de fornecedores da tela (contato/fornecedores_do_piloto.py), só leitura
+OPERACOES += ("pedido.guardado", "item_ja_escolhido.guardar", "item_ja_escolhido.por_pensar")      # o item que já foi escolhido para o mesmo texto (contato/item_ja_escolhido.py)
 OPERACOES += ("respostas_guardadas.ler", "respostas_guardadas.guardar")   # o que o modelo já respondeu na tela Compras parecidas (contato/respostas_guardadas.py)
 PASTA = db.PASTA_MIGRACOES.parent / "migracoes_compras"
 OPERACOES += ("decisoes_de_teste.ler", "decisoes_de_teste.apagar")   # a prova com gravação (contato/prova_do_par.py), só a chave TESTE-
@@ -1215,7 +1217,24 @@ def _executar(con: db.Conexao, op: str, argumentos: dict) -> object:
             raise EventoInvalido("pedido.encaixar recebe so textos, uma lista de 1 a 10 textos de 1 a 500 caracteres")
         with leitura_do_piloto.transacao_so_leitura(con):      # a página larga a consulta aos 8 s, e o banco não segue nela
             con.execute("SET LOCAL statement_timeout = 7500")
-            return {"encaixes": [encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+            guardados = item_ja_escolhido.ler(con, textos)      # o texto que já tem item escolhido não procura de novo
+            return {"encaixes": [{"texto": t.strip(), "item": g["itens"][0], "alternativas": g["itens"][1:], "palavras": [], "a_vista": g["a_vista"]} if (g := guardados.get(t))
+                                 else encaixe_no_catalogo.encaixar(con, t.strip()) for t in textos]}
+    if op == "pedido.guardado":      # a escolha ao vivo pergunta antes de chamar o modelo
+        if set(argumentos) != {"texto"} or not isinstance(argumentos["texto"], str) or not 1 <= len(argumentos["texto"].strip()) <= 500:
+            raise EventoInvalido("pedido.guardado recebe so texto, de 1 a 500 caracteres")
+        return {"guardado": argumentos["texto"] in item_ja_escolhido.ler(con, [argumentos["texto"]])}
+    if op == "item_ja_escolhido.guardar":
+        if set(argumentos) != {"respostas"}:
+            raise EventoInvalido("item_ja_escolhido.guardar recebe so respostas")
+        try:
+            return item_ja_escolhido.guardar(con, argumentos["respostas"])
+        except respostas_guardadas.EntradaInvalida as erro:
+            raise EventoInvalido(str(erro)) from None
+    if op == "item_ja_escolhido.por_pensar":
+        if set(argumentos) != {"quantos"} or not 1 <= _inteiro(argumentos, "quantos", 1) <= 1000:
+            raise EventoInvalido("item_ja_escolhido.por_pensar recebe so quantos, de 1 a 1000")
+        return {"textos": item_ja_escolhido.por_pensar(con, argumentos["quantos"])}
     if op == "pedido.candidatos":      # o que o modelo lê para escolher o item da linha (contato/escolha_do_item.py)
         texto, nomes = argumentos.get("texto"), argumentos.get("nomes")
         if set(argumentos) != {"texto", "nomes"} or not isinstance(texto, str) or not 1 <= len(texto.strip()) <= 500 or not isinstance(nomes, list) or len(

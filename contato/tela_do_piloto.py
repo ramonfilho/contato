@@ -246,6 +246,18 @@ class Fonte:
         """Os itens do catálogo que o modelo lê para escolher o da linha (pedido.candidatos)."""
         return self._chamar("pedido.candidatos", {"texto": texto, "nomes": nomes})["itens"]
 
+    def item_guardado(self, texto: str) -> bool:
+        """Se o mesmo texto já tem item escolhido (pedido.guardado). A consulta da linha (encaixar) já veio com ele."""
+        return self._chamar("pedido.guardado", {"texto": texto})["guardado"]
+
+    def guardar_item(self, respostas: dict[str, dict]) -> None:
+        """Guarda a escolha para todas as secretarias, sem a página esperar. A falha só custa perguntar de novo."""
+        if self._disparar is not None:
+            try:
+                self._disparar("item_ja_escolhido.guardar", {"respostas": respostas})
+            except (FonteIndisponivel, nuvem.NuvemErro) as erro:
+                print(para_o_log(f"[tela-do-piloto] guardar o item: {para_o_log(erro)[:200]}"), file=sys.stderr, flush=True)
+
     def abrir_pedido(self, usuario_id: int, secretaria: str, itens: list[dict], pagina: str = "") -> dict:
         """Abre o pedido pelo catálogo. Volta aberto=True com o id e a referência, ou aberto=False com o texto da regra que recusou.
         O segundo envio da mesma `pagina` com o mesmo pedido volta com o processo do primeiro."""
@@ -1005,21 +1017,31 @@ TRES_OPCOES_A_VISTA = "PEDIDO_TRES_OPCOES"      # ligadas pela Decisão 319 (Ram
 
 def _escolher_pelo_modelo(fonte: Fonte, texto: str) -> dict | None:
     """A linha com o item que o modelo escolheu selecionado, os outros dele e depois os da busca, sem repetir. None quando falta a chave, o modelo ou o banco:
-    a pessoa segue com a sugestão da busca, que já está na tela."""
-    from contato import escolha_do_item
+    a pessoa segue com a sugestão da busca, que já está na tela. O mesmo texto nunca paga duas vezes: o que já tem item guardado veio com ele na consulta da linha, e aqui também é None."""
+    from contato import escolha_do_item, item_ja_escolhido
     from contato import juiz_da_base_de_leitura as juiz
     parametro = os.environ.get(juiz.VARIAVEL_DO_PARAMETRO, "")
     if not parametro or texto.strip().isdigit():      # só dígitos é o código do item, e a busca já o acha
         return None
+    inicio = time.perf_counter()
     try:
-        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), juiz.chave_do_parametro(parametro))
+        if fonte.item_guardado(texto):
+            print(json.dumps({"evento": "item-escolhido", "por": "guardado", "custo": 0}))
+            return None
+        escolha = escolha_do_item.escolher(texto, lambda nomes: fonte.candidatos(texto, nomes), juiz.chave_do_parametro(parametro),
+                                           prazo_s=escolha_do_item.PRAZO_S - (time.perf_counter() - inicio))
     except (escolha_do_item.EscolhaIndisponivel, juiz.ErroDoJuiz, FonteIndisponivel) as erro:
         print(para_o_log(json.dumps({"evento": "item-sem-modelo", "motivo": type(erro).__name__})))      # nunca o texto do pedido
         return None
     print(json.dumps({"evento": "item-escolhido", "por": escolha["por"], "custo": round(escolha["custo"], 5)}))
+    fonte.guardar_item(item_ja_escolhido.resposta(texto, escolha))
     primeiro = escolha["itens"][0]
     return {"texto": texto, "aplicada": texto, "encaixe": {"opcoes": escolha["itens"], "escolhido": f"{primeiro['tipo']}:{primeiro['codigo']}"},
-            "a_vista": [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha["a_vista"]}
+            "a_vista": _a_vista(escolha)}
+
+
+def _a_vista(escolha: dict) -> list[dict]:
+    return [] if os.environ.get(TRES_OPCOES_A_VISTA) == "nao" else escolha.get("a_vista") or []
 
 
 def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
@@ -1045,7 +1067,7 @@ def _encaixar(fonte: Fonte, linhas: list[dict]) -> None:
                 opcoes, chaves = [o, *opcoes], [chave, *chaves]
         fica = l["aplicada"] in ("", texto) and l["item"] in [*chaves, *([visual.SEM_ITEM] if l["aplicada"] else [])]
         l["encaixe"] = {**achados[texto], "opcoes": opcoes, "escolhido": l["item"] if fica else (chaves[0] if chaves else visual.SEM_ITEM)}
-        l["aplicada"] = texto
+        l["aplicada"], l["a_vista"] = texto, _a_vista(achados[texto])      # as três do texto que já tem item guardado (contato/item_ja_escolhido.py)
 
 
 def _opcoes(encaixe: dict) -> tuple[list[dict], list[str]]:

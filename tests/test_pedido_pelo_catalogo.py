@@ -556,14 +556,14 @@ def _pedir_ao_modelo(fonte, monkeypatch, escolher, chave="parametro", **campos):
     return tratar(fonte, "/pedido", "POST", {"token": tok(saude), "acao": "escolher", "n": "2", "t": "papel", **campos}, sessao=saude)
 
 
-def _da_caneta(texto, buscar, chave):
+def _da_caneta(texto, buscar, chave, prazo_s):
     return {"itens": [i for i in buscar(["caneta"]) if i["codigo"] == 1003]}
 
 
 def test_sem_o_modelo_ou_sem_a_chave_a_resposta_e_vazia_e_a_linha_fica_como_esta(fonte, monkeypatch):
     from contato import escolha_do_item
 
-    def fora_do_ar(*_):
+    def fora_do_ar(*_, **__):
         raise escolha_do_item.EscolhaIndisponivel("o prazo acabou")
     for r in (_pedir_ao_modelo(fonte, monkeypatch, fora_do_ar), _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, chave=""), _pedir_ao_modelo(fonte, monkeypatch, _da_caneta, t="1001")):
         assert (r["statusCode"], r["body"]) == (204, "")
