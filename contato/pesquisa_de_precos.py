@@ -16,7 +16,10 @@ import base64
 import datetime as dt
 import hashlib
 import json
-from collections.abc import Sequence
+import re
+import unicodedata
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -30,6 +33,7 @@ TIPOS_DO_ANEXO = {b"%PDF": "application/pdf", b"\x89PNG": "image/png", b"\xff\xd
 PECA_AS_EMPRESAS = "Peça o preço a pelo menos três empresas."
 PECA_DE_NOVO = "Uma resposta de empresa passou de seis meses e saiu da conta. Peça o preço de novo."
 CONFERENCIA_MAXIMA = 100    # preços por item: a busca manda 60
+MENOR_PRECO, MAIOR_PRECO = Decimal("0.0001"), Decimal(10) ** 10      # o que cabe na coluna do valor, que guarda quatro casas
 FORA_DA_HORA = "Os preços desta compra não mudam agora: ou a etapa dos preços ainda não chegou, ou a pesquisa já foi enviada ou fechada, ou a vez é de outro setor."
 
 
@@ -41,6 +45,15 @@ def _andamento() -> Any:
     """compra_em_andamento já importa este arquivo, então a volta só pode ser na hora do uso."""
     from contato import compra_em_andamento
     return compra_em_andamento
+
+
+_TIPO_DA_SOCIEDADE = re.compile(r"(?: (?:ltda|limitada|me|mei|epp|eireli|slu|s ?a))+$")
+
+
+def chave_da_empresa(nome: str) -> str:
+    """O nome da empresa para comparar com outro: sem acento, sem pontuação, em minúsculas e sem o tipo da sociedade no fim. Papelaria Silva e PAPELARIA SILVA LTDA. - ME são a mesma."""
+    simples = " ".join(re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKD", nome).encode("ascii", "ignore").decode().lower()))
+    return _TIPO_DA_SOCIEDADE.sub("", simples).replace(" e ", " ") or simples
 
 
 def _centavos(valor: float | Decimal) -> Decimal:
@@ -169,10 +182,15 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
             justificativa = x["texto"] or ""
         elif x["acao"] == "cotou":
             velha = (hoje - x["dia"]).days > VALE_A_COTACAO
-            cotacoes[x["id"]] = {"id": x["id"], "empresa": x["empresa"], "preco": float(x["valor"]), "vale": float(x["valor"]), "dia": x["dia"].isoformat(), "usa": not velha,
+            cotacoes[x["id"]] = {"id": x["id"], "empresa": x["empresa"], "preco": float(x["valor"]), "vale": float(x["valor"]), "dia": x["dia"].isoformat(), "usa": not velha, "velha": velha,
                                  "motivo": "A resposta tem mais de seis meses, que é o prazo do art. 5º, IV, do decreto 826/2023." if velha else "", "anexo": x["anexo"], "fonte": "Resposta da empresa"}
         elif x["acao"] == "desfez_a_cotacao":
             cotacoes.pop(x["preco_id"], None)
+    # a empresa que respondeu de novo conta uma vez só, com a proposta mais nova. A outra continua na lista e no processo, com o motivo
+    vigente = {chave_da_empresa(c["empresa"]): c for c in sorted(cotacoes.values(), key=lambda c: (c["dia"], c["id"]))}
+    for c in cotacoes.values():
+        if (nova := vigente[chave_da_empresa(c["empresa"])]) is not c:
+            c.update(usa=False, velha=False, motivo=f"A mesma empresa tem outra resposta, de {dt.date.fromisoformat(nova['dia']):%d/%m/%Y}, e cada empresa conta uma vez.")
     valem = [p["vale"] for p in (*precos.values(), *cotacoes.values()) if p["usa"]]
     centro = busca_de_precos.meio(valem)
     unitario = None if centro is None else Decimal(str(busca_de_precos.da_moeda(centro))) if centro < 1 else _centavos(centro)
@@ -182,7 +200,7 @@ def _do_item(item: dict, achado: dict | None, acoes: Sequence[dict], hoje: dt.da
     vendeu = {p["cnpj"]: {"empresa": p["empresa"], "cnpj": p["cnpj"], "cidade": p["cidade"], "dia": p["dia"], "preco": p["preco"]}
               for p in sorted(precos.values(), key=lambda p: p["dia"]) if p.get("cnpj")}
     sem_comparacao, poucos = (achado or {}).get("sem_comparacao"), len(valem) < busca_de_precos.MINIMO
-    o_que_fazer = PECA_DE_NOVO if poucos and any(not c["usa"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or (poucos and sem_comparacao)) else ""
+    o_que_fazer = PECA_DE_NOVO if poucos and any(c["velha"] for c in cotacoes.values()) else PECA_AS_EMPRESAS if achado and (not valem or (poucos and sem_comparacao)) else ""
     return {"item_id": item["id"], "texto": item["texto"], "descricao": item["descricao"], "quantidade": item["quantidade"], "unidade": item["unidade"] or "unidade",
             "precos": list(precos.values()), "cotacoes": list(cotacoes.values()), "valem": len(valem), "unitario": unitario,
             "total": None if unitario is None else _centavos(unitario * item["quantidade"]), "falta": falta, "justificativa": justificativa,
@@ -278,9 +296,32 @@ def _anexo(anexo: Any) -> tuple[str, str, bytes] | None:
     return nome, tipo, dados
 
 
+@contextmanager
+def na_vez(con: db.Conexao, usuario_id: int, processo_id: int) -> Iterator[db.Conexao]:
+    """A transação que muda a pesquisa. Só abre para quem está com a vez, e confere isso com a trava já segura: o envio que entrou um instante antes já vale."""
+    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
+    if usuario is None:
+        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
+    cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
+    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
+        if not etapas_da_compra.pode_mexer_nos_precos(_andamento()._quem(usuario), _andamento().ler_para_gravar(a, processo_id, cadastro)):
+            raise PesquisaInvalida(FORA_DA_HORA)
+        yield a
+
+
+def justificar_todas(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any]:
+    """Grava de uma vez a justificativa que o sistema já escreveu em cada item com um ou dois preços. O item sem preço nenhum continua esperando a resposta de uma empresa."""
+    with na_vez(con, usuario_id, processo_id) as a:
+        prontas = [i for i in _montar(a, processo_id, _itens(a, processo_id)) if i["falta"] == "justificativa" and i["justificativa_do_sistema"]]
+        for i in prontas:
+            a.execute("INSERT INTO acao_na_pesquisa_de_precos (processo_id, item_id, acao, texto, usuario_id, feita_em) VALUES (%s, %s, 'justificou', %s, %s, %s)",
+                      (processo_id, i["item_id"], i["justificativa_do_sistema"], usuario_id, db.agora_iso()))
+    return {"feitas": len(prontas)}
+
+
 def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, acao: str, preco_id: int | None = None, texto: str | None = None, empresa: str | None = None,
-           valor: Any = None, dia: str | None = None, anexo: Any = None) -> dict[str, Any]:
-    """Grava o que a pessoa fez num item e devolve a pesquisa inteira de novo, com a conta refeita."""
+           valor: Any = None, dia: str | None = None, anexo: Any = None, devolve: bool = True) -> dict[str, Any]:
+    """Grava o que a pessoa fez num item e devolve a pesquisa inteira de novo, com a conta refeita. A tela abre a página em seguida e lê tudo de novo: com `devolve` falso volta só que gravou."""
     if acao not in ("tirou", "pos", "justificou", "cotou", "desfez_a_cotacao"):
         raise PesquisaInvalida("Ação que a pesquisa de preços não conhece.")
     texto = sem_cpf((texto or "").strip())[:2000] or None
@@ -294,16 +335,12 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
             raise PesquisaInvalida("Confira o preço e a data da resposta.") from erro
         if not (empresa or "").strip() or not valor.is_finite() or valor <= 0 or quando > _hoje():
             raise PesquisaInvalida("Diga a empresa, o preço de uma unidade e a data da resposta, que não pode ser depois de hoje.")
+        if valor >= MAIOR_PRECO or not MENOR_PRECO <= valor.quantize(MENOR_PRECO, ROUND_HALF_UP) < MAIOR_PRECO:
+            raise PesquisaInvalida("Confira o preço de uma unidade: ele vai de R$ 0,0001 até menos de R$ 10 bilhões.")
         empresa = sem_cpf(empresa.strip())[:160]
     else:
         empresa = valor = quando = None
-    usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
-    if usuario is None:
-        raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
-    with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        if not etapas_da_compra.pode_mexer_nos_precos(_andamento()._quem(usuario), _andamento().ler_para_gravar(a, processo_id, cadastro)):
-            raise PesquisaInvalida(FORA_DA_HORA)
+    with na_vez(con, usuario_id, processo_id) as a:
         if a.execute("SELECT 1 FROM item_do_pedido WHERE id = %s AND processo_id = %s", (item_id, processo_id)).fetchone() is None:
             raise PesquisaInvalida("Este item não é desta compra.")
         if acao == "pos":      # guarda o valor do dia em que o preço voltou: o IPCA de um mês publicado depois não mexe nele
@@ -315,7 +352,7 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
             (processo_id, item_id, acao, preco_id if acao in ("tirou", "pos", "desfez_a_cotacao") else None, texto, empresa, valor, quando, usuario_id, db.agora_iso())).fetchone()["id"]
         if arquivo:
             a.execute("INSERT INTO anexo_da_cotacao (acao_id, processo_id, nome, tipo, arquivo) VALUES (%s, %s, %s, %s, %s)", (acao_id, processo_id, *arquivo))
-    return ler(con, usuario_id, processo_id) or {}
+    return (ler(con, usuario_id, processo_id) or {}) if devolve else {"feito": True}
 
 
 def anexo(con: db.Conexao, usuario_id: int, processo_id: int, *, acao_id: int) -> dict[str, Any] | None:

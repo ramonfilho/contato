@@ -221,9 +221,10 @@ class Fonte:
     def anotar(self, usuario_id: int, compra_id: int, etapa: str, campos: dict) -> dict:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
-    def precos(self, usuario_id: int, compra_id: int) -> dict | None:
-        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada."""
-        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id})
+    def precos(self, usuario_id: int, compra_id: int, so_item: int | None = None) -> dict | None:
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada.
+        Com `so_item`, só ele vem com os preços dentro, e com 0 é o primeiro que falta resolver."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id, **({} if so_item is None else {"so_item": so_item})})
 
     def precos_a_preparar(self, usuario_id: int, compra_id: int) -> int:
         """Quantos itens da compra a conferência dos preços ainda não viu. Sem a chave do modelo no ambiente ela não existe, e a página pesquisa sozinha."""
@@ -252,7 +253,11 @@ class Fonte:
 
     def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
         """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""
-        return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, **mais})
+        return self._chamar("precos.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, "devolve": False, **mais})
+
+    def justificar_todas(self, usuario_id: int, compra_id: int) -> dict:
+        """Grava as justificativas que o sistema já escreveu, todas numa chamada só: {feitas}."""
+        return self._chamar("precos.justificar_todas", {"usuario_id": usuario_id, "processo_id": compra_id})
 
     def documento(self, usuario_id: int, compra_id: int, tipo: str, depois_de: int = 0) -> dict | None:
         """A compra e o documento por partes (contato/documentos_do_processo.py). Com `depois_de`, só o que mudou."""

@@ -5,6 +5,9 @@ Processamento: a lista mostra o preço de cada item, o total e quantos preços v
 envio que volta para o mesmo item. A regra do que falta e a conta do valor são da pesquisa, e esta página não refaz nenhuma das duas.
 Saída: o HTML. Enviar ao setor de compras, fechar o valor e devolver andam com a compra pelo mesmo caminho dos documentos (tela_da_compra.responder).
 
+Só o item aberto vem com os preços dentro. Os outros trazem o endereço deles, e o compra.js busca quando a pessoa clica: com 50 itens a página inteira chegava a 5,4 MB, e a AWS
+corta em 6 MB. Sem JavaScript, o endereço abre a página com aquele item aberto.
+
 A pesquisa que ainda não foi feita demora mais do que uma página comum. Por isso a abertura mostra a moldura na hora, e o compra.js prepara os preços em seguida
 (contato/preparo_dos_precos.py) e abre a página quando eles estão prontos. Se uma chamada cai, ele chama de novo sozinho, e nada é pedido à pessoa.
 """
@@ -23,6 +26,7 @@ from contato import tabela_dos_precos as tabela_dos_precos_do_processo
 from contato import tela_da_compra as tc
 from contato import tela_visual as visual
 from contato.fornecedores_na_tela import _cnpj as cnpj_escrito
+from contato.pesquisa_de_precos import chave_da_empresa
 from contato.tela_visual import _e, icone
 
 MINIMO = 3          # preços que o decreto 826/2023 pede (art. 6º). Com menos, o item pede a justificativa
@@ -30,6 +34,8 @@ PROCURANDO = "Estamos procurando os preços desta compra."
 DEMORANDO = "A pesquisa está demorando mais do que o comum. A página abre sozinha quando ela terminar."
 ARQUIVO_MAXIMO = 4_000_000      # bytes: o maior arquivo que o banco guarda (pesquisa_de_precos.ANEXO_MAXIMO). Em base64 ele tem 5,3 MB e cabe nos 6 MB de cada chamada da AWS
 TIPOS_DO_ARQUIVO = (".pdf", ".png", ".jpg", ".jpeg")
+ESCREVA_A_EMPRESA = "Escreva o nome da empresa."
+OUTRA = "-"         # na lista de quem respondeu, a escolha de escrever o nome de outra empresa
 NAO_E_A_VEZ = "Esta pesquisa de preços não está com você agora, e nada foi gravado."
 
 
@@ -51,7 +57,7 @@ class Pagina:
 
 
 def inteiro(texto: str | None) -> int | None:
-    return int(texto) if texto and texto.isascii() and texto.isdecimal() and len(texto) < 16 else None
+    return int(texto) if texto and texto.isascii() and texto.isdecimal() and len(texto) < 19 else None
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -98,7 +104,14 @@ def linha_do_item(item: dict, dentro: str, aberto: bool) -> str:
     return (f'<details class="item-preco" id="item-{item["item_id"]}"{" data-atencao" if pede_atencao(item) else ""}{" open" if aberto else ""}>'
             f'<summary>{icone("chevron", "ic seta")}<span class="nome">{_e(item["texto"])}</span>'
             + "".join(f'<span class="celula {classe}" data-rotulo="{rotulo}">{valor}</span>' for classe, rotulo, valor in colunas)
-            + f'</summary><div class="dentro-do-item">{dentro}</div></details>')
+            + f'</summary>{dentro}</details>')
+
+
+def por_abrir(pg: Pagina, item: dict) -> str:
+    """O lugar dos preços do item fechado, com o endereço deles."""
+    numero = pg.compra["processo"]["id"]
+    return (f'<div class="dentro-do-item" data-dentro="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, dentro=item["item_id"])}" data-o-que="Os preços deste item" data-frase="Abrindo os preços deste item.">'
+            f'<noscript><a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, numero, de=pg.de, item=item["item_id"])}#item-{item["item_id"]}">Ver os preços deste item</a></noscript></div>')
 
 
 def filtro(base: str, compra: dict, de: str, itens: list[dict], so_atencao: bool) -> str:
@@ -114,7 +127,7 @@ def filtro(base: str, compra: dict, de: str, itens: list[dict], so_atencao: bool
 def lista(pg: Pagina, pesquisa: dict, *, abre: int | None, so_atencao: bool) -> str:
     itens = pesquisa["itens"]
     primeiro = abre if abre is not None else next((i["item_id"] for i in itens if i["falta"]), None)
-    linhas = "".join(linha_do_item(i, dentro_do_item(pg, i), i["item_id"] == primeiro) for i in itens)
+    linhas = "".join(linha_do_item(i, f'<div class="dentro-do-item">{dentro_do_item(pg, i)}</div>' if "precos" in i else por_abrir(pg, i), i["item_id"] == primeiro) for i in itens)
     cabeca = "".join(f"<span>{t}</span>" for t in ("Item", "Quantidade", "Preços que valem", "Preço de cada um", "Total", "Situação"))
     return (f'<section class="area-tabela" aria-labelledby="h-precos"><div class="barra-tabela"><h2 id="h-precos" tabindex="-1">Itens ({len(itens)})</h2><div class="acoes-linha">{filtro(pg.base, pg.compra, pg.de, itens, so_atencao)}<a class="br-button secondary small" href="{tc.endereco(pg.base, tc.PRECOS, pg.compra["processo"]["id"], de=pg.de, tabela=1)}">Tabela para o processo</a></div></div>{usar_todas(pg, itens)}'
             f'<div class="lista-precos{" so-atencao" if so_atencao else ""}" id="lista-dos-precos"><div class="cabeca-precos" aria-hidden="true">{cabeca}</div>{linhas}</div></section>')
@@ -192,14 +205,16 @@ def tabela_dos_precos(pg: Pagina, item: dict, precos: list[dict], nome: str) -> 
 
 
 def precos_achados(pg: Pagina, item: dict) -> str:
+    # o que fazer é instrução para quem está com a pesquisa. Ela não entra na planilha nem na tabela do processo
+    faca = f'<p class="o-que-fazer">{icone("alert")}<span>{_e(item["o_que_fazer"])}</span></p>' if item["o_que_fazer"] and pg.pode else ""
     novos = sorted([*item["precos"], *item["cotacoes"]], key=lambda p: p["dia"], reverse=True)
     dentro, fora = [p for p in novos if p["usa"]], [p for p in novos if not p["usa"]]
     if item.get("sem_comparacao"):      # o serviço feito para um contrato só: a frase fica no lugar da lista, e abaixo dela só entram as respostas das empresas
-        return (f'<p class="sem-comparacao">{icone("info")}<span>{_e(item["sem_comparacao"])}</span></p>'
+        return (f'<p class="sem-comparacao">{icone("info")}<span>{_e(item["sem_comparacao"])}</span></p>{faca}'
                 + (f'<h3>{quantos(len(novos), "resposta de empresa", "respostas de empresas")}</h3>{tabela_dos_precos(pg, item, novos, "Respostas das empresas")}' if novos else ""))
     if not novos:
-        return "<p>Nenhuma compra pública parecida apareceu na base. Peça o preço às empresas.</p>"
-    saida = f'<h3>{quantos(len(dentro), "preço que vale", "preços que valem")}</h3>'
+        return f"<p>Nenhuma compra pública parecida apareceu na base.</p>{faca}"
+    saida = f'{faca}<h3>{quantos(len(dentro), "preço que vale", "preços que valem")}</h3>'
     saida += tabela_dos_precos(pg, item, dentro, "Preços que valem") if dentro else ""
     if fora:
         saida += (f'<details class="mais-precos"{"" if dentro else " open"}><summary>{quantos(len(fora), "preço ficou", "preços ficaram")} de fora da conta. Veja o motivo de cada um.</summary>'
@@ -214,13 +229,14 @@ def justificativa(pg: Pagina, item: dict) -> str:
         return ""
     if not pg.pode or item["valem"] >= MINIMO:
         return f'<section class="parte-do-item"><h3>Justificativa</h3><p class="justificativa">{_e(escrita or "A secretaria ainda não justificou este item.")}</p></section>'
-    escrita = pg.do_item(item, "justificou").get("texto", escrita)
+    gravada, escrita = escrita, pg.do_item(item, "justificou").get("texto", escrita)
     campo = f'justificativa-{item["item_id"]}'
     explica = "Esta justificativa já está gravada. Você pode mudar o texto." if item["justificativa"] else "O texto já vem pronto. Use como está ou mude o que quiser."
     return ('<section class="parte-do-item"><h3>Justificativa de menos de três preços</h3>' + formulario(
         pg, item, "justificou", f'<div class="br-textarea"><label for="{campo}">{explica}</label><textarea id="{campo}" name="texto" rows="4" maxlength="2000" required '
         f'data-falta="Escreva a justificativa.">{_e(escrita)}</textarea></div><div class="acoes-linha"><button class="br-button {"secondary" if item["justificativa"] else "primary"}" type="submit">'
-        f'{"Gravar a mudança" if item["justificativa"] else "Usar esta justificativa"}</button></div>', classe="justificar") + "</section>")
+        f'{"Gravar a mudança" if item["justificativa"] else "Usar esta justificativa"}</button></div>', classe="justificar",
+        extra=' data-so-se-mudar="Mude o texto para gravar."' if item["justificativa"] and escrita == gravada else "") + "</section>")
 
 
 def prontas(itens: list[dict]) -> list[dict]:
@@ -284,10 +300,10 @@ def quem_ja_vendeu(pg: Pagina, item: dict) -> str:
     """As empresas que já venderam o item a uma prefeitura, para a pessoa saber a quem pedir."""
     if not item["quem_vendeu"]:
         return '<p>Nenhuma empresa que já vendeu este item apareceu na base. Peça o preço a empresas da região.</p>'
-    ja = {re.sub(r"\D", "", e.get("cnpj") or "") or e["empresa"].lower() for e in item["consultadas"]} | {e["empresa"].lower() for e in item["consultadas"]}
+    ja = {e["cnpj"] for e in item["consultadas"] if e["cnpj"]} | {chave_da_empresa(e["empresa"]) for e in item["consultadas"]}
 
     def acao(e: dict) -> str:
-        if (e["cnpj"] or "") in ja or (e["empresa"] or "").lower() in ja:
+        if e["cnpj"] in ja or chave_da_empresa(e["empresa"]) in ja:
             return tc.etiqueta("info", "check", "Consultada")
         return formulario(pg, item, "consultou", '<button class="br-button secondary small" type="submit">Mandei o pedido hoje</button>', empresa=e["empresa"], cnpj=e["cnpj"],
                           dia=visual.data_br(tc.agora().date()))
@@ -339,8 +355,8 @@ def _campo_do_prazo(n: int) -> str:
 
 def outra_empresa(pg: Pagina, item: dict) -> str:
     n, escrito = item["item_id"], pg.do_item(item, "consultou")
-    campos = (_campo(f"consultada-{n}", "empresa", "Empresa", escrito.get("empresa", ""), "Escreva o nome da empresa.", ' maxlength="160"')
-              + _campo(f"cnpj-{n}", "cnpj", "CNPJ, se souber", escrito.get("cnpj", ""), mais=' maxlength="18" inputmode="numeric"')
+    campos = (_campo(f"consultada-{n}", "empresa", "Empresa", escrito.get("empresa", ""), ESCREVA_A_EMPRESA, ' maxlength="160"')
+              + _campo(f"cnpj-{n}", "cnpj", "CNPJ, se souber", escrito.get("cnpj", ""), mais=' maxlength="24" autocapitalize="characters"')
               + _campo_do_dia(f"pedido-em-{n}", "Dia em que o pedido foi mandado", escrito.get("dia", ""), "Escreva o dia do pedido."))
     return (f'<details class="mais-precos"{" open" if escrito else ""}><summary>Anotar outra empresa que recebeu o pedido</summary>'
             + formulario(pg, item, "consultou", f'{campos}<button class="br-button secondary" type="submit">Pôr na lista</button>', classe="campos-em-linha") + "</details>")
@@ -356,17 +372,33 @@ def _campo_do_arquivo(id_: str) -> str:
             '<span data-nome role="status">Nenhum arquivo escolhido.</span><button class="br-button small" type="button" data-tira-arquivo hidden>Tirar o arquivo</button></div></div>')
 
 
+def quem_respondeu(pg: Pagina, item: dict, escrito: dict[str, str]) -> str:
+    """De que empresa é a resposta. Quem recebeu o pedido se escolhe na lista, e assim o nome escrito de outro jeito não deixa a empresa como quem não respondeu. Só outra empresa se escreve."""
+    n, esperam, ja = item["item_id"], [], []
+    for e in item["consultadas"]:
+        (ja if e["respondeu_em"] else esperam).append((e["empresa"], e["empresa"] + (", que já respondeu" if e["respondeu_em"] else "")))
+    conhecidas = [nome for nome, _ in (*esperam, *ja)]
+    veio = escrito.get("empresa", "") or (pg.empresa if pg.abre == n else "")
+    da_lista = escrito.get("da_lista") or (veio if veio in conhecidas else OUTRA if veio else esperam[0][0] if len(esperam) == 1 else "")
+    nomes = dict.fromkeys(e["empresa"] for e in item["quem_vendeu"] if e["empresa"] and e["empresa"] not in conhecidas)
+    sugestoes = f'<datalist id="empresas-{n}">{"".join(f"<option value={chr(34)}{_e(x)}{chr(34)}></option>" for x in nomes)}</datalist>' if nomes else ""
+    lista, some = "", conhecidas and da_lista != OUTRA
+    if conhecidas:
+        lista = visual._campo_select(f"quem-{n}", "da_lista", "Empresa que respondeu", [("", "Escolha a empresa"), *esperam, *ja, (OUTRA, "Outra empresa")], da_lista,
+                                     atributos=' required data-falta="Escolha a empresa que respondeu." data-quem-respondeu')
+    campo = _campo(f"empresa-{n}", "empresa", "Nome da outra empresa" if conhecidas else "Empresa", "" if some else veio, "" if some else ESCREVA_A_EMPRESA,
+                   f' maxlength="160"{f" list=empresas-{n}" if nomes else ""}{" data-falta=" + chr(34) + ESCREVA_A_EMPRESA + chr(34) if some else ""}')
+    return f'<div class="quem-respondeu">{lista}<div data-so-outra{" hidden" if some else ""}>{campo}{sugestoes}</div></div>'
+
+
 def resposta(pg: Pagina, item: dict) -> str:
     """O lugar de anotar o preço que a empresa mandou. A resposta entra na mesma tabela dos preços achados."""
     n, escrito = item["item_id"], pg.do_item(item, "cotou")
-    empresa = escrito.get("empresa", "") or (pg.empresa if pg.abre == n else "")
-    nomes = dict.fromkeys([e["empresa"] for e in item["consultadas"] if not e["respondeu_em"]] + [e["empresa"] for e in item["quem_vendeu"] if e["empresa"]])
-    sugestoes = f'<datalist id="empresas-{n}">{"".join(f"<option value={chr(34)}{_e(x)}{chr(34)}></option>" for x in nomes)}</datalist>' if nomes else ""
-    campos = (_campo(f"empresa-{n}", "empresa", "Empresa", empresa, "Escreva o nome da empresa.", f' maxlength="160"{f" list=empresas-{n}" if nomes else ""}')
+    campos = (quem_respondeu(pg, item, escrito)
               + _campo(f"valor-{n}", "valor", "Preço de uma unidade, em reais", escrito.get("valor", ""), "Escreva o preço de uma unidade.", ' maxlength="20" inputmode="decimal" placeholder="0,00"')
               + _campo_do_dia(f"dia-{n}", "Data da proposta", escrito.get("dia", ""), "Escreva a data da proposta."))
     return (f'<h4 id="resposta-{n}">Anotar a resposta de uma empresa</h4>' + formulario(
-        pg, item, "cotou", f'{campos}{_campo_do_arquivo(f"arquivo-{n}")}{sugestoes}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha",
+        pg, item, "cotou", f'{campos}{_campo_do_arquivo(f"arquivo-{n}")}<button class="br-button primary" type="submit">Anotar a resposta</button>', classe="campos-em-linha",
         extra=' enctype="multipart/form-data"'))
 
 
@@ -402,13 +434,14 @@ def anotar(tela: Any, fonte: Any, usuario_id: int, compra: dict, quem: dict, cam
         return NAO_E_A_VEZ
     acao, item, numero = campos["acao"], inteiro(campos.get("item")), compra["processo"]["id"]
     if acao == "justificou_todas":
-        for i in prontas((fonte.precos(usuario_id, numero) or {}).get("itens", [])):
-            if recusado := fonte.anotar_preco(usuario_id, numero, i["item_id"], "justificou", texto=i["justificativa_do_sistema"]).get("recusado"):
-                return recusado
-        return ""
+        return fonte.justificar_todas(usuario_id, numero).get("recusado", "")
     if item is None:
         return "O pedido veio incompleto, e nada foi gravado."
     mais: dict[str, Any] = {}
+    if acao == "cotou":
+        if not (da_lista := campos.get("da_lista", OUTRA)):
+            return "Escolha a empresa que respondeu. Nada foi gravado ainda."
+        campos = {**campos, "empresa": campos.get("empresa", "") if da_lista == OUTRA else da_lista}
     if acao in ("cotou", "consultou"):
         dia = tela._data(campos.get("dia", ""))
         if dia is None:
@@ -454,7 +487,9 @@ def aviso_do_alto(compra: dict, quem: dict, s: dict, minha: bool, pesquisa: dict
         return tc.recado("danger", "A pesquisa de preços foi devolvida para corrigir.", f'Motivo: {_e(s["motivo"])}')
     if not minha:
         return tc.recado("info", s["falta"], _e(tc.com_quem(compra, quem, s)) + ".")
-    faltam = pesquisa["faltam"] if pesquisa else 0
+    if pesquisa is None:
+        return tc.recado("info", PROCURANDO, "A página abre sozinha quando eles estiverem prontos.")
+    faltam = pesquisa["faltam"]
     if s["momento"] == "aprovar":
         return tc.recado("info", "A secretaria mandou a pesquisa de preços.", "Confira o preço de cada item. Depois feche o valor ou devolva com o motivo.")
     if faltam:
@@ -545,7 +580,7 @@ def pagina_da_tabela(*, base: str, cascata: dict, compra: dict, pesquisa: dict, 
 def para_baixar(tela: Any, nome: str, tipo: str, em_base64: str) -> dict:
     """Um arquivo como resposta. O nome vai duas vezes no cabeçalho, porque só a segunda forma aceita acento."""
     simples = re.sub(r'[^A-Za-z0-9._ -]', "_", nome)
-    r = tela._resposta(200, em_base64, extra={"content-type": tipo, "content-disposition": f"attachment; filename=\"{simples}\"; filename*=UTF-8''{quote(nome)}"})
+    r = tela._resposta(200, em_base64, extra={"content-type": tipo, "content-disposition": f"attachment; filename*=UTF-8''{quote(nome)}; filename=\"{simples}\""})
     return {**r, "isBase64Encoded": True}
 
 
@@ -580,7 +615,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
     if compra is None:
         return tc.nao_achou(tela, base, cascata)
     comecou = etapas.ORDEM[etapas.situar(compra)["etapa"]] >= etapas.ORDEM["pesquisa-de-precos"]
-    pesquisa = fonte.precos(usuario_id, numero) if comecou and not espera_os_precos(metodo, consulta, compra, fonte, usuario_id) else None
+    if metodo == "GET" and (dentro := inteiro(consulta.get("dentro"))):
+        achado = next((i for i in (fonte.precos(usuario_id, numero, so_item=dentro) or {}).get("itens", []) if i["item_id"] == dentro), None) if comecou else None
+        pg = Pagina(base, cascata, compra, de, etapas.pode_mexer_nos_precos(cascata["usuario"], compra), {}, dentro)
+        return tela._resposta(200, dentro_do_item(pg, achado)) if achado else tc.nao_achou(tela, base, cascata)
+    para_o_processo = metodo == "GET" and "1" in (consulta.get("planilha"), consulta.get("tabela"))
+    pesquisa = None
+    if comecou and not espera_os_precos(metodo, consulta, compra, fonte, usuario_id):
+        pesquisa = fonte.precos(usuario_id, numero, so_item=None if para_o_processo else inteiro(entrada.get("item")) or 0)
     if metodo == "GET" and pesquisa and consulta.get("planilha") == "1":
         planilha = tabela_dos_precos_do_processo.em_planilha(tabela_do_processo(cascata, compra, pesquisa))
         return para_baixar(tela, f'Pesquisa de preços {compra["processo"]["referencia"]}.xlsx'.replace("/", "-"), XLSX, base64.b64encode(planilha).decode("ascii"))

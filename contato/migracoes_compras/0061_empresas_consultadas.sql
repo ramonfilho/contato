@@ -11,7 +11,7 @@ CREATE TABLE consulta_a_empresa (
   item_id INTEGER NOT NULL REFERENCES item_do_pedido (id) ON DELETE CASCADE,
   acao TEXT NOT NULL CHECK (acao IN ('consultou', 'desfez')),
   empresa TEXT CHECK (length(btrim(empresa)) BETWEEN 2 AND 160),
-  cnpj TEXT CHECK (cnpj ~ '^[0-9]{14}$'),
+  cnpj TEXT CHECK (cnpj ~ '^[0-9A-Z]{12}[0-9]{2}$'),
   dia DATE,                                          -- o dia em que o pedido de preço foi mandado
   consulta_id INTEGER REFERENCES consulta_a_empresa (id) ON DELETE CASCADE,   -- a anotação desfeita
   usuario_id INTEGER NOT NULL REFERENCES usuario (id),

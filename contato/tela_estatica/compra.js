@@ -101,6 +101,31 @@
   ['input', 'change', 'focusout'].forEach(function (quando) {
     document.addEventListener(quando, function (e) { if (e.target.matches && e.target.matches('[data-prazo-do-pedido]')) acertaOPrazo(e.target); });
   });
+  // os preços de dentro do item chegam quando a pessoa aperta a linha dele, com o mouse, o dedo ou o teclado
+  function chegaODentro(item) {
+    var lugar = item && $('[data-dentro]', item);
+    if (!lugar) return;
+    var url = lugar.getAttribute('data-dentro');
+    lugar.removeAttribute('data-dentro');
+    window.UI.carrega(lugar, url);
+  }
+  document.addEventListener('pointerdown', function (e) { chegaODentro(e.target.closest('.item-preco')); });
+  document.addEventListener('toggle', function (e) { if (e.target.open) chegaODentro(e.target.closest('.item-preco')); }, true);
+  // quem respondeu se escolhe na lista das empresas consultadas, e o nome só se escreve quando é outra
+  function quemRespondeu(lista) {
+    var caixa = $('[data-so-outra]', lista.form), nome = $('input', caixa);
+    caixa.hidden = lista.value !== '-';
+    nome.required = !caixa.hidden;
+  }
+  document.addEventListener('change', function (e) { if (e.target.matches('[data-quem-respondeu]')) quemRespondeu(e.target); });
+  // o botão de gravar a mudança só acende quando o texto não é mais o que está gravado
+  function acendeSeMudou(forma) {
+    var campo = $('textarea', forma), botao = $('button[type=submit]', forma), igual = campo.value.trim() === campo.defaultValue.trim();
+    botao.disabled = igual;
+    if (igual) botao.title = forma.getAttribute('data-so-se-mudar'); else botao.removeAttribute('title');
+  }
+  document.addEventListener('input', function (e) { var forma = e.target.closest('[data-so-se-mudar]'); if (forma) acendeSeMudou(forma); });
+  window.addEventListener('pageshow', function () { todos('[data-so-se-mudar]').forEach(acendeSeMudou); });
   // copiar um texto da página, e levar a empresa consultada ao lugar de anotar a resposta
   document.addEventListener('click', function (e) {
     var copia = e.target.closest('[data-copia]'), responde = e.target.closest('[data-responde]');
@@ -116,7 +141,8 @@
     } else if (responde && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       var forma = document.getElementById(responde.getAttribute('data-onde')).nextElementSibling;
       e.preventDefault();
-      forma.elements.empresa.value = responde.getAttribute('data-responde');
+      forma.elements.da_lista.value = responde.getAttribute('data-responde');
+      quemRespondeu(forma.elements.da_lista);
       forma.scrollIntoView({ block: 'center', behavior: 'smooth' });
       forma.elements.valor.focus({ preventScroll: true });
     }
@@ -138,7 +164,7 @@
     caixa.classList.toggle('com-erro', !!frase);
     tira.hidden = !arquivo;
   }
-  todos('[data-arquivo]').forEach(function (caixa) {
+  function ligaArquivo(caixa) {
     var campo = $('input[type=file]', caixa);
     caixa.vazio = $('[data-nome]', caixa).textContent;
     campo.addEventListener('change', function () { escolheu(caixa); });
@@ -148,7 +174,13 @@
       campo.focus();
     });
     if (campo.files.length) escolheu(caixa);
-  });
+  }
+  function ligaODentro(lugar) {
+    todos('[data-arquivo]', lugar).forEach(ligaArquivo);
+    todos('[data-so-se-mudar]', lugar).forEach(acendeSeMudou);
+  }
+  ligaODentro(document);
+  document.addEventListener('ui:chegou', function (e) { ligaODentro(e.target); });
   // o envio de dentro de um item leva o filtro junto, e a lista volta como estava
   document.addEventListener('submit', function (e) {
     var filtra = $('[data-so-atencao][aria-pressed=true]');
@@ -169,7 +201,7 @@
         paradas = d.prontos ? 0 : paradas + 1;
         if (!d.faltam || paradas > 1) { fim(!d.faltam); return; }
         diz(prontos);
-        setTimeout(pede, paradas ? 3000 : 0);
+        setTimeout(pede, paradas ? 1000 : 0);      // o modelo fora do ar: mais uma chamada, e a página abre com a pesquisa do próprio banco
       }).catch(function () {
         quedas += 1;
         if (quedas > 2) { fim(false); return; }
