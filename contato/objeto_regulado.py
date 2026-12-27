@@ -55,8 +55,16 @@ def exigencias(compra: Mapping[str, Any], hoje: dt.date | None = None) -> list[d
     return [{**{k: x[k] for k in ("de", "exigencia", "medida", "confere")}, "regulador": o["regulador"], **_fonte(x)} for o in do_objeto(compra) for x in o["exige"] if _vale(x, compra, hoje)]
 
 
+def sem_exigencia(compra: Mapping[str, Any]) -> str:
+    """O que dizer do objeto comum, que a tabela conhece e de que nenhuma agência pede registro. Vazio quando algum objeto da compra tem exigência ou quando a tabela não o conhece."""
+    dela = do_objeto(compra)
+    return dela[0]["nenhuma"] if dela and all(o.get("nenhuma") for o in dela) else ""
+
+
 def regras(compra: Mapping[str, Any], hoje: dt.date | None = None) -> dict[str, dict[str, str]]:
     """As linhas da ficha: todas as partes as leem, e a origem fica ao lado."""
+    if nenhuma := sem_exigencia(compra):
+        return {"objeto_1": {"texto": f"{nenhuma}.", "origem": f"tabela dos objetos, revista em {dt.date.fromisoformat(tabela()['conferida_em']).strftime('%d/%m/%Y')}"}}
     return {f"objeto_{n}": {"texto": f"{'Antes de contratar ou de usar, o Município providencia' if x['de'] == 'municipio' else 'Exigência deste objeto'}: {x['exigencia'][:1].lower() + x['exigencia'][1:]}, "
                                      f"{x['medida']} ({x['norma']}).", "origem": f"{x['norma']}, lida em {x['conferida_em']} no endereço {x['endereco']}"}
             for n, x in enumerate(exigencias(compra, hoje), start=1)}
