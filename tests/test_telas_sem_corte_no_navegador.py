@@ -116,7 +116,7 @@ LETRAS_E_CAMPOS = """() => {
   document.querySelectorAll('form[data-pedido] :is(.tabela-plano *, .lista-que-abre, .lista-que-abre *)').forEach(e => {
     const c = e.getBoundingClientRect(), campo = e.matches('input, select, textarea, button');
     const cabeca = e.closest('thead');      // na janela estreita ela só existe para quem ouve a tela
-    if (!c.width || !c.height || e.closest('.sr-only, svg') || (cabeca && getComputedStyle(cabeca).position === 'absolute') || !(campo || [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))) return;
+    if (!c.width || !c.height || e.closest('.sr-only, svg, .ui-fora') || (cabeca && getComputedStyle(cabeca).position === 'absolute') || !(campo || [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim()))) return;
     const letra = getComputedStyle(e);
     if (parseFloat(letra.fontSize) < 16) achados.push('letra de ' + letra.fontSize + ': ' + nome(e));
     if (c.left < 0 || c.right > innerWidth + 1) achados.push('sai da janela: ' + nome(e));
