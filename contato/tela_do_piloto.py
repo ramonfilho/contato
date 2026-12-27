@@ -239,6 +239,10 @@ class Fonte:
     def responder_medidas(self, usuario_id: int, compra_id: int, precos: dict[str, str]) -> dict:
         return self._chamar("complemento.responder_medidas", {"usuario_id": usuario_id, "processo_id": compra_id, "precos": precos})
 
+    def confirmar_linha(self, usuario_id: int, compra_id: int, plano: dict) -> dict:
+        """Só a linha do plano anual, de quem confirmou o resto do pedido antes de ela chegar."""
+        return self._chamar("complemento.confirmar_linha", {"usuario_id": usuario_id, "processo_id": compra_id, "plano": plano})
+
     def confirmar_complemento(self, usuario_id: int, compra_id: int, enviado: dict) -> dict:
         return self._chamar("complemento.confirmar", {"usuario_id": usuario_id, "processo_id": compra_id, **enviado})
 

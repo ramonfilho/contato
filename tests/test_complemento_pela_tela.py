@@ -32,7 +32,15 @@ def saude(fonte):  # noqa: F811
 
 @pytest.fixture
 def pedido(con, fonte, saude):  # noqa: F811
-    """O número do pedido já aberto, com um plano de duas linhas da saúde: a 7 é do grupo do papel no Catálogo Federal, e a 8, de outro assunto."""
+    """O número do pedido já aberto."""
+    semear_plano(con)
+    r = abre(fonte, saude, [("papel sulfite a4", "20")], escolhas={1: "material:1001"})
+    assert r["statusCode"] == 303 and "/completar?processo=" in r["headers"]["location"]
+    return re.search(r"processo=(\d+)", r["headers"]["location"]).group(1)
+
+
+def semear_plano(con) -> None:
+    """Um plano de duas linhas da saúde: a 7 é do grupo do papel no Catálogo Federal, e a 8, de outro assunto."""
     with db.escrever(con):
         con.execute("INSERT INTO plano_anual_de_contratacoes (id_pca, cnpj_orgao, ano, total_de_itens, valor_total, lido_em, conferido_em) VALUES ('p', '18715508000131', %s, 2, 30000, %s, %s)",
                     (HOJE.year, db.agora_iso(), db.agora_iso()))
@@ -41,9 +49,6 @@ def pedido(con, fonte, saude):  # noqa: F811
                         "VALUES ('p', %s, '18715508000131', %s, 'SAÚDE', %s, %s, %s, %s, %s)", (n, HOJE.year, classe, classe, valor, DO_PLANO, db.agora_iso()))
             con.execute("INSERT INTO secretaria_do_item_do_plano (id_pca, numero_item, secretaria_id, nome_lido, origem, como, calculada_em) "
                         "VALUES ('p', %s, (SELECT id FROM secretaria WHERE slug = 'saude'), 'SAÚDE', 'portal', 'portal', %s)", (n, db.agora_iso()))
-    r = abre(fonte, saude, [("papel sulfite a4", "20")], escolhas={1: "material:1001"})
-    assert r["statusCode"] == 303 and "/completar?processo=" in r["headers"]["location"]
-    return re.search(r"processo=(\d+)", r["headers"]["location"]).group(1)
 
 
 def _campos(corpo: str) -> dict[str, str]:
@@ -188,6 +193,37 @@ def test_sem_pergunta_do_preco_quem_confirma_vai_direto_escolher_o_modelo(con, f
     assert "completo. Os documentos já saem com estes dados." in modelo("&feito=completo") and "completo. Os documentos" not in modelo("")
     fonte.gravar_escolha(quem, int(pedido), {"tipo": "estudo_tecnico", "origem": "sem_modelo", "mostradas": [], "texto_buscado": "papel", "so_o_documento": False})
     assert confirma() == f"compra?processo={pedido}&feito=completo"                                 # o modelo já está escolhido, e ele só mudou um dado
+
+
+def test_quem_confirma_antes_da_linha_do_plano_a_encontra_na_pagina_da_compra(con, fonte, saude, pedido, monkeypatch):  # noqa: F811
+    """Ninguém espera pela linha do plano. A pessoa confirma bem no meio da resposta do modelo, e o que ela confirmou não muda. Só a linha entra depois, na página da compra."""
+    pede = {"token": tok(saude), "processo": pedido}
+    envia = lambda **mais: tratar(fonte, "/completar", "POST", pede | mais, sessao=saude)
+    compra = lambda: tratar(fonte, "/compra", consulta=f"processo={pedido}", sessao=saude)["body"]
+    corpo = tratar(fonte, "/completar", consulta=f"processo={pedido}", sessao=saude)["body"]
+    assert 'data-perguntar="plano dotacao motivo"' in corpo and "linha-do-plano" not in compra()
+    dela = _campos(corpo) | {"endereco": "Rua Dois, 225", "dotacao": "registro", "plano_depois": "1", "acao": "confirmar"}
+    le_a_resposta = complemento_do_pedido.linhas_do_modelo
+
+    def no_meio(*a):
+        assert envia(**dela)["headers"]["location"].endswith(f"compras-parecidas?processo={pedido}&feito=guardado")
+        assert " data-linha-da-compra" in compra() and "ainda está comparando" in compra() and envia(acao="linha")["statusCode"] == 202
+        with monkeypatch.context() as passou:
+            passou.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 0)                    # o modelo não respondeu a tempo: a pessoa escolhe ali mesmo
+            assert envia(acao="linha")["statusCode"] == 200 and "Escolha você a linha" in compra() and " data-linha-da-compra" not in compra()
+        return le_a_resposta(*a)
+    monkeypatch.setattr(complemento_do_pedido, "linhas_do_modelo", no_meio)
+    monkeypatch.setattr(tela, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2", "dotacao": "DOTACOES: 1", "motivo": "A secretaria precisa de papel para imprimir receitas."})
+    assert envia(acao="modelo")["statusCode"] == 200
+    chegou = envia(acao="linha")
+    assert chegou["statusCode"] == 200 and 'value="8" checked' in chegou["body"] and "O sistema preencheu a linha do plano." in chegou["body"]
+    assert "O sistema preencheu a linha do plano." in compra() and " data-linha-da-compra" not in compra()
+    assert dela["motivo"] in html.unescape(compra()) and "imprimir receitas" not in compra() and "Falta confirmar</span>" not in compra()
+    assert "Falta só confirmar a linha do plano anual" in tratar(fonte, "/compras-parecidas", consulta=f"processo={pedido}&feito=guardado", sessao=saude)["body"]
+    errada = envia(acao="plano", plano="outra", plano_outra="99")
+    assert errada["statusCode"] == 400 and "não está no plano anual" in errada["body"] and 'value="99"' in errada["body"] and 'value="outra" checked' in errada["body"]
+    assert envia(acao="plano", plano="8")["headers"]["location"].endswith(f"compra?processo={pedido}&feito=plano")
+    assert "linha-do-plano" not in compra() and "A compra está na linha 8 do plano anual" in compra() and envia(acao="linha")["body"] == ""
 
 
 def test_a_espera_pelas_perguntas_acaba_e_as_que_chegam_depois_do_envio_ficam_na_pagina_da_compra(con, fonte, saude, pedido):  # noqa: F811

@@ -50,6 +50,7 @@ def _abre(navegador, largura, c, medidas, modelo="", espera=False):  # noqa: F81
             quer = next(q for q in ("medidas", "modelo", "confirmar") if f"acao={q}" in r.post_data)
             solto["pedidos"].append("cedo demais" if quer == "medidas" and not solto["sim"] else quer)
             if quer == "confirmar":
+                solto["enviado"] = r.post_data
                 return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body="<h1>Seguiu</h1>")
             if quer == "medidas":
                 return rota.fulfill(status=200, content_type="text/html; charset=utf-8", body=medidas) if solto["sim"] else rota.fulfill(status=202, body="")
@@ -136,15 +137,17 @@ def test_a_resposta_do_modelo_nao_tira_o_botao_de_debaixo_do_mouse(navegador, la
     assert onde() == antes and "três compras parecidas" in p.inner_text("[data-assunto=plano]")
 
 
-def test_quem_confirma_segue_em_8_segundos_mesmo_quando_o_modelo_nao_responde(navegador):  # noqa: F811
+@pytest.mark.parametrize("escolheu", [False, True])
+def test_quem_confirma_segue_na_hora_mesmo_quando_o_modelo_nao_responde(navegador, escolheu):  # noqa: F811
+    """A linha que não chegou vai marcada para a página da compra. A que a pessoa escolheu vale, e não espera nada."""
     c = _completo(False, [])
     c["perguntas"] = {"plano": {}}
     p, solto = _abre(navegador, 1280, c, "", espera=True)
+    if escolheu:
+        p.locator("[name=plano][value=fora]").check(force=True)
     p.click("[data-completar] .acoes button")
-    p.wait_for_timeout(1500)
-    assert "confirmar" not in solto["pedidos"] and "A página segue sozinha" in p.inner_text("[data-estado]")
-    p.locator("h1", has_text="Seguiu").wait_for(timeout=9000)
-    assert solto["pedidos"].count("confirmar") == 1
+    p.locator("h1", has_text="Seguiu").wait_for(timeout=3000)
+    assert solto["pedidos"].count("confirmar") == 1 and ("plano_depois=1" in solto["enviado"]) is not escolheu
 
 
 def test_escrever_em_outra_ja_marca_a_opcao_e_os_campos_ficam_da_mesma_altura(navegador):  # noqa: F811

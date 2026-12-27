@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from decimal import Decimal
 from pathlib import Path
@@ -18,11 +19,12 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from contato import db, pesquisa_de_precos
+from contato import complemento_do_pedido, db, pesquisa_de_precos, tela_do_piloto
 from contato import tela_visual as visual
 from contato.lambdas import compras_banco
 from tests import medidas_de_mentira
 from tests.site_da_compra_apoio import CHAVE, Site, cadastrar
+from tests.test_complemento_pela_tela import semear_plano
 from tests.test_espera_no_navegador import navegador  # noqa: F401 - a fixture do navegador
 from tests.test_pedido_pelo_catalogo import semear_catalogo
 
@@ -146,7 +148,7 @@ def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa:
     return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
-def _abre_a_compra(p, central, site):
+def _abre_o_pedido(p, central):
     p.confere("lista vazia").clica("Nova compra")
     p.pg.wait_for_url(re.compile("/pedido"))
     if central:
@@ -165,6 +167,10 @@ def _abre_a_compra(p, central, site):
         p.pg.fill("#endereco", "Rua Dois, 225, Centro")
     if not p.pg.locator("[name=dotacao][value^='1']:checked").count():
         p.pg.get_by_label("É registro de preços", exact=False).check()
+
+
+def _abre_a_compra(p, central, site):
+    _abre_o_pedido(p, central)
     if central:      # a compra simples, sem pergunta do preço: o clique leva direto à escolha do modelo
         quem = site.con().execute("SELECT id FROM usuario ORDER BY id LIMIT 1").fetchone()["id"]
         site.con().execute("INSERT INTO complemento_do_pedido (processo_id, assunto, valor, opcoes, origem, pelo_modelo, confirmado, usuario_id, gravado_em) VALUES (%s, 'objeto', %s, '[]', 'O pedido já diz tudo.', "
@@ -173,9 +179,53 @@ def _abre_a_compra(p, central, site):
         p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
         p.pg.get_by_text("completo. Os documentos já saem com estes dados.").first.wait_for()      # o aviso de certo sai do corpo da página
         return
-    p.clica("Confirmar e seguir")
-    p.pg.wait_for_url(re.compile(r"/compra\?processo="))
+    # a pesquisa do que muda o preço ainda não terminou, e ninguém espera por ela: o clique também leva direto à escolha do modelo
+    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=").volta_para("Voltar para a compra", r"/compra\?processo=")
     p.espera("O próximo passo é escolher o modelo.").confere("compra aberta")
+
+
+@pytest.mark.parametrize("largura", [390, 1280, 1800])
+@pytest.mark.parametrize("responde", [True, False])
+def test_a_linha_do_plano_que_chega_depois_entra_sozinha_na_pagina_da_compra(navegador, site, monkeypatch, responde, largura):  # noqa: F811
+    """Quem confirma segue em menos de 3 segundos com o modelo ainda pensando. Na página da compra a linha entra sozinha, com o aviso, ou a página diz o que falta e deixa escolher ali."""
+    semear_plano(site.con())
+    solta, defeitos = threading.Event(), []
+    monkeypatch.setattr(tela_do_piloto, "perguntar_ao_modelo", lambda perguntas: {"plano": "ASSUNTOS: 2, 1\nSERVEM: 2"} if solta.wait(40) and responde else {})
+    monkeypatch.setattr(complemento_do_pedido, "ESPERA_DO_PLANO", 40 if responde else 5)
+    p = Pessoa(navegador, site, "saude", largura, defeitos)
+    p.pg.goto(site.raiz + "/compras")
+    _abre_o_pedido(p, False)
+    numero, clicou = parse_qs(urlsplit(p.pg.url).query)["processo"][0], time.monotonic()
+    p.clica("Confirmar e seguir", vai=r"/compras-parecidas\?processo=")
+    assert time.monotonic() - clicou < 3
+    p.pg.get_by_text("Falta só confirmar a linha do plano anual").first.wait_for()
+    p.pg.wait_for_load_state("networkidle")                  # a lista de compras termina de chegar. Cortada pelo endereço novo, ela vira erro no Safari
+    p.pg.goto(f"{site.raiz}/compra?processo={numero}")
+    falta, marcada = p.pg.locator("#linha-do-plano"), lambda: p.pg.locator("#linha-do-plano [name=plano]:checked").get_attribute("value")
+    falta.get_by_text("ainda está comparando").wait_for()
+    assert marcada() == "7"
+    p.confere("falta a linha do plano")
+    p.pg.locator("#etapa-estudo-tecnico [data-abre]").hover()                 # quem está com o mouse num botão mais abaixo não perde o lugar
+    onde = lambda: round(p.pg.locator("#etapa-estudo-tecnico").bounding_box()["y"])
+    antes = onde()
+    if responde:
+        solta.set()
+        falta.get_by_text("O sistema preencheu a linha do plano. Confira e confirme.").wait_for()
+        p.pg.get_by_text("O sistema preencheu a linha do plano anual.").first.wait_for()
+        assert marcada() == "8" and onde() == antes
+        p.confere("a linha do plano chegou")
+    else:
+        falta.get_by_text("Escolha você a linha.").wait_for()
+        assert marcada() == "7" and onde() == antes
+        falta.locator("[name=plano_outra]").fill("99")
+        p.clica("Confirmar a linha").espera("esta linha não está no plano anual").confere("a linha errada")
+        falta.locator("[name=plano_outra]").fill("8")
+    p.clica("Confirmar a linha")
+    p.pg.get_by_text("Linha do plano anual confirmada.").first.wait_for()
+    assert not falta.count() and "A compra está na linha 8 do plano anual" in p.pg.inner_text("#completa")
+    solta.set()
+    # a linha errada responde 400, que o navegador anota como erro. No celular, o nome das colunas de "O que foi pedido" fica escondido de propósito
+    assert [d for d in defeitos if "status of 400" not in d and not re.search(r": TH\b|: THEAD\b", d)] == []
 
 
 def _escolhe_a_secretaria(p):

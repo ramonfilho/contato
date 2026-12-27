@@ -455,7 +455,8 @@ def bloco_do_preco(preco: dict) -> str:
     ditas = [q for q in preco["perguntas"] if re.fullmatch(CHAVE_DA_MEDIDA, q["chave"])]
     if not ditas:
         return ""
-    return ('<fieldset data-assunto="preco"><legend>O que muda o preço</legend><p class="ajuda">Se você não mudar nada, vale o que já está escrito.</p>'
+    return ('<fieldset data-assunto="preco"><legend>O que muda o preço</legend><p class="ajuda">Se você não mudar nada, vale o que já está escrito.'
+            f'{"" if all(q["resposta"] or q["sugestao"] for q in ditas) else " O que ficar vazio sai no documento como falta."}</p>'
             f'{"".join(uma(q) for q in ditas)}</fieldset>')
 
 
@@ -469,10 +470,31 @@ def _perguntas_que_chegaram_depois(base: str, cascata: dict, compra: dict) -> st
     return f'<form class="filtros completar" method="post" action="{_e(base)}/completar" autocomplete="off"{"" if preco["perguntas"] else " data-medidas-da-compra"}>{escondidos(cascata, compra, "")}{dentro}</form>'
 
 
+def linha_escolhida(compra: dict) -> str:
+    """A linha do plano já sugerida, as outras que servem e a frase que diz se ela chegou."""
+    from contato.tela_do_complemento import bloco_do_plano
+    falta = compra["plano"]
+    como, frase = (("chegou", "O sistema preencheu a linha do plano. Confira e confirme.") if falta["chegou"]
+                   else ("espera", "O sistema ainda está comparando o pedido com o plano anual. Se achar uma linha melhor, ela entra aqui sozinha. Você já pode escolher.") if falta["esperando"]
+                   else ("falta", "O sistema não conseguiu comparar o pedido com o plano anual. Escolha você a linha."))
+    return (f'<p class="explica" role="status" data-estado="{como}">{frase}</p>'
+            f'{bloco_do_plano({"pedido": {"linha_do_plano": falta["linha"]}, "opcoes": {"plano": falta["opcoes"]}, "enviado": falta.get("enviado")})}')
+
+
+def linha_que_falta(base: str, cascata: dict, compra: dict, s: dict) -> str:
+    """A linha do plano anual de quem confirmou o pedido antes de ela chegar (27/12/2026). Ninguém espera por ela: a pessoa já pode escolher, e a que o sistema acha entra sozinha."""
+    falta = compra.get("plano")
+    if not falta or s["numero"] > etapas.ORDEM["pesquisa-de-precos"]:
+        return ""
+    return (f'<section class="bloco" id="linha-do-plano" aria-labelledby="h-linha"><h2 id="h-linha">Falta confirmar a linha do plano anual</h2><form class="filtros completar" method="post" '
+            f'action="{_e(base)}/completar" autocomplete="off"{" data-linha-da-compra" if falta["esperando"] else ""}>{escondidos(cascata, compra, "")}{linha_escolhida(compra)}'
+            '<div class="acoes"><button class="br-button primary" type="submit" name="acao" value="plano">Confirmar a linha</button></div></form></section>')
+
+
 def _o_que_completa(base: str, cascata: dict, compra: dict, s: dict) -> str:
     """A entrega, os tamanhos, a linha do plano e a dotação, como saem nos documentos, e o caminho para confirmar ou mudar enquanto o termo não foi aprovado."""
     pedido = compra.get("pedido") or {"variacoes": []}
-    uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", pedido.get("linha_do_plano")),
+    uns = [("Motivo e prazo", pedido.get("motivo")), ("Onde e quando" if (pedido.get("entrega") or {}).get("servico") else "Entrega", pedido.get("entrega")), *((f"Quantos de cada {v['nome']}", v) for v in pedido["variacoes"]), ("Plano anual de contratações", None if compra.get("plano") else pedido.get("linha_do_plano")),
            ("Dotação orçamentária", pedido.get("dotacao"))]
     ditos = [(nome, um) for nome, um in uns if um and um["texto"]]
     falta = len(ditos) < 3 or any(not um["confirmado"] for _, um in ditos)
@@ -502,7 +524,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, consulta: dict[str, str], 
     corpo = (f'{visual.aviso_certo(aviso.format(p["referencia"]), tira="feito") if aviso else ""}{visual.faixa_de_erro(erro) if erro else ""}'
              f'<div class="cabeca-compra"><h1>{_e(p["titulo"])}</h1>{etiqueta("ok", "check", "Pronto para publicar") if s["etapa"] == "pronto" else etiqueta("info", "clock", s["nome"])}</div>'
              f'<p class="sub">{_e(p["referencia"])} · {_e(p["secretaria"])} · Aberta {quando(p["criado_em"])} por {_e(quem_fez(compra, p["aberto_por"], True))}</p>'
-             f'{agora_}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
+             f'{agora_}{linha_que_falta(base, cascata, compra, s)}{_quadro_das_etapas(base, cascata, compra, s, preenchendo)}'
              f'<div class="duas"><div class="coluna">{_documentos(base, compra, s)}{_o_que_foi_pedido(base, compra, s)}{_o_que_completa(base, cascata, compra, s)}</div>'
              f'<div class="coluna">{_sei(base, cascata, compra, preenchendo == "sei")}{_historico(compra)}</div></div>')
     return moldura(p["titulo"], corpo + MOLDE_DO_MODELO(), base=base, cascata=cascata, compra=compra, aqui="compra")
@@ -516,6 +538,7 @@ def MOLDE_DO_MODELO() -> str:
 
 
 AVISOS = {"aberta": "Pedido {} aberto.", "precos": "Respostas do pedido {} guardadas. Os documentos já saem com elas.", "completo": "Pedido {} completo. Os documentos já saem com estes dados.",
+          "guardado": "Pedido {} guardado. Falta só confirmar a linha do plano anual, na página da compra.", "plano": "Linha do plano anual confirmada. Os documentos já saem com ela.",
           "modelo": "Modelo escolhido.", "enviou": "Enviado.", "aprovou": "Aprovado.", "devolveu": "Devolvido, com o motivo.", "anotou": "Gravado.",
           "registrou": "Aprovação registrada.", "andou": JA_ANDOU}
 

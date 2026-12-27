@@ -6,12 +6,12 @@
   var todos = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
   // ---- as perguntas que mexem no preço chegam de 12 a 18 segundos depois de o pedido abrir. A página pergunta a cada 3, por até 1 minuto, e depois para. Ninguém espera por elas
-  var procuraMedidas = function (f, chegaram) {
+  var procura = function (f, acao, cada, chegaram) {
     var ate = Date.now() + 60000, daVez = null, vai = function () {
       if (Date.now() >= ate) { return; }
-      var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', 'medidas');
+      var pede = new URLSearchParams(), corta = daVez = new AbortController(); pede.set('acao', acao);
       ['token', 'processo'].forEach(function (n) { pede.set(n, f.elements[n].value); });
-      var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, 3000); } else { chegaram(''); } };
+      var deNovo = function () { if (Date.now() < ate) { setTimeout(vai, cada); } else { chegaram(''); } };
       setTimeout(function () { corta.abort(); }, 10000);
       fetch(f.action, { method: 'POST', body: pede, credentials: 'same-origin', signal: corta.signal }).then(function (r) {
         if (r.status === 202) { deNovo(); return null; }
@@ -20,13 +20,43 @@
     };
     // quem envia ou sai da página encerra a procura. Cortada pela troca de página, ela virava erro no Safari
     var para = function () { ate = 0; if (daVez) { daVez.abort(); } };
-    f.addEventListener('submit', para); window.addEventListener('pagehide', para);
+    document.addEventListener('submit', function (e) { if (!e.defaultPrevented) { para(); } }); window.addEventListener('pagehide', para);
     setTimeout(vai, 1000);
   };
+  // o que chega depois não mexe no que a pessoa está usando: a parte onde está o mouse ou o cursor, ou a primeira à vista, fica no mesmo lugar da janela
+  var rato = null;
+  document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.target : null; }, { passive: true });
+  var parado = function (f, muda) {
+    var parte = function (el) { var p = el && el.closest ? el.closest('[data-assunto],.acoes,section') : null; return p && !p.contains(f) ? p : null; };
+    var vista = function (el) { var r = el && el.getBoundingClientRect(); return r && r.bottom > 0 && r.top < innerHeight; };
+    var usa = [parte(rato), parte(document.activeElement)].concat(todos('[data-assunto],.acoes', f)).filter(vista)[0];
+    if (!usa) { muda(); return; }
+    var nome = usa.getAttribute('data-assunto'), onde = function () { return (nome ? $('[data-assunto="' + nome + '"]', f) : usa).getBoundingClientRect().top; }, antes = onde();
+    var acerta = function () { window.scrollBy({ top: onde() - antes, behavior: 'instant' }); };
+    muda(); acerta(); requestAnimationFrame(acerta);      // o interface.js veste os campos novos logo depois, e eles ainda mudam uns pontos
+  };
+  // quem escreve o número da outra linha, ou o código da outra dotação, já escolheu a opção "outra". Sem isto, o que ela escreveu se perdia calado, e valia a sugestão
+  document.addEventListener('input', function (e) {
+    var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
+    if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', e.target.form).checked = true; }
+  });
+  // a linha do plano de quem confirmou antes de ela chegar entra sozinha na página da compra, já marcada, com o aviso. A escolha que a pessoa já fez ali não muda
+  var daLinha = $('form[data-linha-da-compra]');
+  if (daLinha) {
+    var tocou = false;
+    ['input', 'change'].forEach(function (quando) { daLinha.addEventListener(quando, function () { tocou = true; }); });
+    procura(daLinha, 'linha', 2000, function (html) {
+      var caixa = document.createElement('div'), dita = $('[data-estado]', daLinha); caixa.innerHTML = html;
+      var nova = $('[data-assunto]', caixa), como = $('[data-estado]', caixa);
+      if (tocou || !nova) { dita.textContent = tocou ? 'Confirme a linha que você escolheu.' : 'Escolha você a linha do plano.'; return; }
+      parado(daLinha, function () { $('[data-assunto]', daLinha).replaceWith(nova); dita.replaceWith(como); });
+      if (como.getAttribute('data-estado') === 'chegou' && window.UI) { UI.aviso('O sistema preencheu a linha do plano anual.', { link: ['Conferir', '#linha-do-plano'] }); }
+    });
+  }
   // quem confirmou o pedido antes de elas chegarem encontra as perguntas na página da compra, embaixo do que completa o pedido. A frase troca no mesmo lugar, e a página só muda no clique
   var depois = $('form[data-medidas-da-compra]');
   if (depois) {
-    procuraMedidas(depois, function (html) {
+    procura(depois, 'medidas', 3000, function (html) {
       var frase = $('[data-estado]', depois), abre = document.createElement('button');
       frase.textContent = html ? 'Falta responder o que muda o preço. ' : '';
       if (!html) { return; }
@@ -48,30 +78,14 @@
       });
     };
     completar.addEventListener('input', somar); somar();
-    // quem escreve o número da outra linha, ou o código da outra dotação, já escolheu a opção "outra". Sem isto, o que ela escreveu se perdia calado, e valia a sugestão
-    completar.addEventListener('input', function (e) {
-      var de = /^(plano|dotacao)_outra$/.exec(e.target.name || '');
-      if (de && e.target.value.trim()) { $('input[name="' + de[1] + '"][value="outra"]', completar).checked = true; }
-    });
     todos('[data-enderecos]', completar).forEach(function (b) { b.hidden = false; });      // sem JavaScript os botões não fazem nada, e ficam escondidos
     completar.addEventListener('click', function (e) {
       var outro = e.target.closest('[data-endereco]'), campo = completar.elements.endereco;
       if (outro) { var antes = campo.value; campo.value = outro.textContent; outro.textContent = antes; campo.focus(); }      // troca os dois, e o de antes continua à mão
     });
-    // o que chega depois não mexe no que a pessoa está usando: a parte onde está o mouse ou o cursor, ou a primeira à vista, fica no mesmo lugar da janela
-    var estado = $('[data-estado]', completar), frase = document.createElement('span'), rato = null;
+    var estado = $('[data-estado]', completar), frase = document.createElement('span');
     estado.textContent = ''; estado.appendChild(frase);
     var diz = function (texto) { frase.textContent = texto; };
-    document.addEventListener('pointermove', function (e) { rato = e.pointerType === 'mouse' ? e.target : null; }, { passive: true });
-    var parado = function (muda) {
-      var parte = function (el) { return el && el.closest ? el.closest('[data-completar]>[data-assunto],[data-completar]>.acoes') : null; };
-      var vista = function (el) { var r = el && el.getBoundingClientRect(); return r && r.bottom > 0 && r.top < innerHeight; };
-      var usa = [parte(rato), parte(document.activeElement)].concat(todos('[data-assunto],.acoes', completar)).filter(vista)[0];
-      if (!usa) { muda(); return; }
-      var nome = usa.getAttribute('data-assunto'), onde = function () { return $(nome ? '[data-assunto="' + nome + '"]' : '.acoes', completar).getBoundingClientRect().top; }, antes = onde();
-      var acerta = function () { window.scrollBy({ top: onde() - antes, behavior: 'instant' }); };
-      muda(); acerta(); requestAnimationFrame(acerta);      // o interface.js veste os campos novos logo depois, e eles ainda mudam uns pontos
-    };
     // as perguntas que mexem no preço entram no fim da página só quando esse fim está fora da janela. Com ele à vista, a frase do pé avisa, e a pessoa abre quando quiser
     if (completar.hasAttribute('data-medidas')) {
       var chegou = '', aviso = document.createElement('span');
@@ -86,7 +100,7 @@
         abre.addEventListener('click', function () { entra(); $('[data-assunto="preco"] input', completar).focus(); });
         aviso.textContent = uma ? ' Uma pergunta muda o preço. ' : ' Algumas perguntas mudam o preço. '; aviso.appendChild(abre);
       };
-      procuraMedidas(completar, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
+      procura(completar, 'medidas', 3000, function (html) { chegou = html; cabe(); if (chegou) { avisa(); } });
     }
     if (completar.hasAttribute('data-perguntar')) {
       var mexeu = {};
@@ -95,25 +109,30 @@
         completar.addEventListener(quando, function (e) { var f = e.target.closest('[data-assunto]'); if (f) { mexeu[f.getAttribute('data-assunto')] = 1; } });
       });
       diz('O sistema está escrevendo o motivo e comparando o pedido com o plano anual e com as dotações. Você já pode confirmar.');
-      // quem confirma antes da resposta espera por ela no mesmo clique, por até 8 segundos, e a compra segue com a linha conferida
-      var lendo = true, apertou = null, segue = function () { if (!lendo) { return; } lendo = false; if (apertou) { completar.requestSubmit(apertou); } };
-      completar.addEventListener('submit', function (e) {
-        if (!lendo) { return; }
-        e.preventDefault(); e.stopImmediatePropagation();
-        if (!apertou) { setTimeout(segue, 8000); apertou = e.submitter || $('[type="submit"]', completar); diz('Terminando de conferir o plano anual. A página segue sozinha.'); }
+      // quem confirma antes da resposta segue na hora. A linha do plano, que ainda não chegou, fica sem confirmar, e entra sozinha na página da compra
+      var lendo = /plano/.test(completar.getAttribute('data-perguntar'));
+      completar.addEventListener('submit', function () {
+        var fica = $('[name="plano_depois"]', completar);
+        if (fica) { fica.remove(); }
+        if (lendo && !mexeu.plano) { completar.insertAdjacentHTML('beforeend', '<input type="hidden" name="plano_depois" value="1">'); }
       }, true);
+      // quem sai da página larga a resposta, e o servidor termina e grava a linha do mesmo jeito. O pedido novo tem 0,3 segundo para sair do navegador antes disso
+      var sai = new AbortController(), desde = Date.now(), larga = function () { sai.abort(); };
+      completar.addEventListener('submit', function (e) { if (!e.defaultPrevented) { setTimeout(larga, Math.max(0, desde + 300 - Date.now())); } });
+      window.addEventListener('pagehide', larga);
       var envio = new URLSearchParams(); envio.set('acao', 'modelo');
       ['token', 'processo'].forEach(function (n) { envio.set(n, completar.elements[n].value); });
-      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+      fetch(completar.action, { method: 'POST', body: envio, credentials: 'same-origin', signal: sai.signal })
+        .then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
         var caixa = document.createElement('div'); caixa.innerHTML = html;
-        parado(function () {
+        parado(completar, function () {
           todos('[data-assunto]', caixa).forEach(function (novo) {
             var nome = novo.getAttribute('data-assunto'), velho = $('[data-assunto="' + nome + '"]', completar);
             if (velho && !mexeu[nome]) { velho.replaceWith(novo); }
           });
           diz(html ? 'O motivo, a linha do plano e a dotação estão prontos para você conferir.' : '');
         });
-      }).catch(function () { diz(''); }).then(segue);
+      }).catch(function () { diz(''); }).then(function () { lendo = false; });
     }
   }
 

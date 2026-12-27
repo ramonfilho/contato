@@ -163,6 +163,9 @@ html:has(.rodape-da-escolha,.barra-da-leitura){scroll-padding-bottom:96px}
 .filtros.completar>.explica,.filtros.completar>.acoes{grid-column:1/-1;margin:0}
 /* o lugar da frase do pé fica guardado, e o texto que muda ali não mexe no botão */
 .filtros.completar{overflow-anchor:none}
+/* a linha do plano que falta confirmar: um quadro só, da largura da página */
+.da-compra #linha-do-plano{margin-bottom:16px;scroll-margin-top:140px}
+#linha-do-plano .filtros{border:0;padding:0;margin:0;background:none}#linha-do-plano fieldset{grid-column:1/-1}
 .completar:is([data-perguntar],[data-medidas],[data-medidas-da-compra])>[data-estado]{min-height:3em}
 @media(max-width:760px){.completar:is([data-perguntar],[data-medidas])>[data-estado]{min-height:7.5em}}
 .completar .abre{border:0;background:none;padding:4px 0;font:inherit;color:var(--interactive);text-decoration:underline;cursor:pointer}

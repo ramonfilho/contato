@@ -145,7 +145,7 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             (processo_id,)).fetchall()]
         compra["precos"] = pesquisa_de_precos.resumo(v, processo_id)
         compra["pedido"], compra["objeto"] = complemento_do_pedido.do_banco(v, processo_id, compra["itens"]), complemento_do_pedido.objeto_do_banco(v, processo_id)
-        compra["preco"] = complemento_do_pedido.preco_do_banco(v, processo_id)
+        compra["preco"], compra["plano"] = complemento_do_pedido.preco_do_banco(v, processo_id), complemento_do_pedido.linha_que_falta(v, processo_id)
     pessoas = _quem_abriu(con, {processo_id: compra})
     campos: dict[str, dict[str, str]] = {}
     for l in compra["campos_gravados"]:
