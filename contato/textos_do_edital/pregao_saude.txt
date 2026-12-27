@@ -52,6 +52,7 @@ a|Encaminhar o processo instruído, após encerradas as fases de julgamento e de
 
 == condicoes_de_participacao | Condições de participação
 1|Poderão participar deste Pregão interessados cujo ramo de atividade seja compatível com o objeto desta licitação, e que estejam com o Credenciamento regular no PORTAL DE COMPRAS PÚBLICAS.
+>|participacao
 1|Será concedido tratamento favorecido para as Microempresas e empresas de pequeno porte, para as sociedades cooperativas mencionadas no artigo 34 da Lei nº 11.488/2007, para o microempreendedor individual - MEI, nos limites previstos da Lei Complementar nº 123/2006 e no artigo 4º da Lei nº 14.133/2021.
 1|Não poderão participar desta licitação os interessados:
 2|Proibidos de participar de licitações e celebrar contratos administrativos, na forma da legislação vigente;
@@ -92,6 +93,7 @@ a|Encaminhar o processo instruído, após encerradas as fases de julgamento e de
 == recursos_orcamentarios | Fontes de recurso
 1|A contratação será atendida pela seguinte dotação orçamentária, consignada na Lei Orçamentária Anual vigente: {dotacao}.
 1|O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}.
+1?fala_em_sigilo|O Termo de Referência fala em restringir a pesquisa de preços. Vale esta cláusula: o orçamento estimado é público.
 
 == apresentacao_da_proposta | Apresentação da proposta e dos documentos de habilitação
 1|Encerrada a etapa de lances, o licitante mais bem classificado enviará pelo sistema eletrônico, com chave de acesso e senha, no prazo de 4 (quatro) horas contado da solicitação do Pregoeiro, a proposta ajustada ao último lance e os documentos de habilitação exigidos neste Edital.
@@ -127,7 +129,8 @@ a|Encaminhar o processo instruído, após encerradas as fases de julgamento e de
 1|A Proposta Comercial, ajustada ao preço final, poderá ser apresentada conforme Modelo do Anexo II, ou em modelo próprio, desde que contenha todas as informações ali previstas, com identificação da empresa proponente, número do CNPJ, endereço, números de telefone, e-mail e assinatura do seu representante legal ou procurador, devidamente identificado e qualificado, sem emendas, borrões, rasuras, ressalvas, entrelinhas ou omissões, salvo se, inequivocamente, tais falhas não acarretarem lesões ao direito dos demais licitantes, prejuízo à Administração ou não impedirem a exata compreensão de seu conteúdo.
 1|A proposta de preços ajustada deverá conter, ainda:
 a|Modalidade e número da licitação;
-a|Especificação do objeto licitado, conforme este edital e anexos, sendo obrigatório constar nome do fabricante, marca e modelo do produto ofertado, se houver;
+a?material|Especificação do objeto licitado, conforme este edital e anexos, sendo obrigatório constar nome do fabricante, marca e modelo do produto ofertado, se houver;
+a?!material|Descrição do serviço ofertado, conforme este Edital e seus anexos;
 a|Conter a indicação do banco, número da conta e agência do licitante vencedor, para fins de pagamento.
 a|No caso em que a marca possuir mais de um modelo, o licitante deverá informá-lo.
 a|Valor global do lote, discriminando o valor unitário e total do(s) item(ns) que o compõe, se for o caso;
@@ -159,7 +162,7 @@ a|Documentos complementares, quando for o caso, previstos nos anexos deste Edita
 1|Será adotado para o envio de lances na licitação o modo de disputa aberto, em que os licitantes apresentarão lances públicos e sucessivos, com prorrogações.
 1|A etapa de lances da sessão pública terá duração de dez minutos e, após isso, será prorrogada automaticamente pelo sistema quando houver lance ofertado nos últimos dois minutos do período de duração da sessão pública.
 1|A prorrogação automática da etapa de lances, de que trata o item anterior, será de dois minutos e ocorrerá sucessivamente sempre que houver lances enviados neste período de prorrogação, inclusive no caso de lances intermediários.
-1|Não havendo novos lances na forma estabelecida nos itens anteriores, a sessão pública encerrarse-á automaticamente.
+1|Não havendo novos lances na forma estabelecida nos itens anteriores, a sessão pública encerrar-se-á automaticamente.
 1|Definida a melhor proposta, se a diferença em relação à proposta classificada em segundo lugar for de pelo menos 5% (cinco por cento), o Agente de Contratação ou a Comissão de Contratação, quando o substituir, auxiliado pela Equipe de Apoio, poderá admitir o reinício da disputa aberta, nos termos estabelecidos no edital de licitação, para a definição das demais colocações.
 2|Após o reinício previsto no edital, os licitantes serão convocados para apresentar lances intermediários.
 2|Encerrada a etapa de que trata o subitem deste edital, o sistema ordenará e divulgará os lances conforme critério de menor valor/maior desconto.
@@ -200,7 +203,7 @@ a|Documentos complementares, quando for o caso, previstos nos anexos deste Edita
 1|Será desclassificada a proposta que contiver vício insanável; que não obedecer às especificações técnicas pormenorizadas no edital ou apresentarem desconformidade com exigências do ato convocatório.
 1|Será desclassificada a proposta ou o lance vencedor, que apresentar preço final superior ao preço máximo fixado (Acórdão nº 1455/2018 -TCU - Plenário), ou que apresentar preço manifestamente inexequível.
 2|Considera-se inexequível a proposta que apresente preços simbólicos, irrisórios ou de valor zero, incompatíveis com os preços dos insumos e salários de mercado, acrescidos dos respectivos encargos, ainda que o ato convocatório da licitação não tenha estabelecido limites mínimos, exceto quando se referirem a materiais e instalações de propriedade do próprio licitante, para os quais ele renuncie a parcela ou à totalidade da remuneração.
-3|No caso de obras e serviços de engenharia, serão consideradas inexequíveis as propostas cujos valores forem inferiores a 75% (setenta e cinco por cento) do valor orçado pela Administração.
+3?obra|No caso de obras e serviços de engenharia, serão consideradas inexequíveis as propostas cujos valores forem inferiores a 75% (setenta e cinco por cento) do valor orçado pela Administração.
 3|No caso de bens e serviços em geral, é indício de inexequibilidade das propostas valores inferiores a 50% (cinquenta por cento) do valor orçado pela Administração.
 3|A inexequibilidade, na hipótese de que trata o subitem anterior, só será considerada após diligência do Agente de Contratação ou da Comissão de Contratação, quando o substituir, que comprove:
 a|Que o custo do licitante ultrapassa o valor da proposta; e,
@@ -210,7 +213,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|Na hipótese de necessidade de suspensão da sessão pública para a realização de diligências, com vistas ao saneamento das propostas, a sessão pública somente poderá ser reiniciada mediante aviso prévio no sistema com, no mínimo, vinte e quatro horas de antecedência, e a ocorrência será registrada em ata;
 1|O Pregoeiro poderá convocar o licitante para enviar documento digital complementar, por meio de funcionalidade disponível no sistema, no prazo não inferior a 2 (duas) horas, sob pena de não aceitação da proposta.
 2|O prazo estabelecido poderá ser prorrogado pelo Pregoeiro por solicitação escrita e justificada do licitante, formulada antes de findo o prazo, e formalmente aceita pelo Pregoeiro.
-1|Dentre os documentos passíveis de solicitação pelo Pregoeiro, destacam-se os que contenham as características do material ofertado, tais como marca, modelo, tipo, fabricante e procedência, além de outras informações pertinentes, a exemplo de catálogos, folhetos ou propostas, encaminhados por meio eletrônico, ou, se for o caso, por outro meio e prazo indicados pelo Pregoeiro sem prejuízo do seu ulterior envio pelo sistema eletrônico, sob pena de não aceitação da proposta
+1?material|Dentre os documentos passíveis de solicitação pelo Pregoeiro, destacam-se os que contenham as características do material ofertado, tais como marca, modelo, tipo, fabricante e procedência, além de outras informações pertinentes, a exemplo de catálogos, folhetos ou propostas, encaminhados por meio eletrônico, ou, se for o caso, por outro meio e prazo indicados pelo Pregoeiro sem prejuízo do seu ulterior envio pelo sistema eletrônico, sob pena de não aceitação da proposta
 1?material|A Administração poderá solicitar, motivadamente, carta de solidariedade emitida pelo fabricante, que assegure a execução do contrato, no caso de licitante revendedor ou distribuidor.
 1|Se a proposta ou lance vencedor for desclassificado, o Pregoeiro examinará a proposta ou lance subsequente, e, assim sucessivamente, na ordem de classificação.
 1|Havendo necessidade, o Pregoeiro suspenderá a sessão, informando no “chat” a nova data e horário para a sua continuidade.
@@ -224,7 +227,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|O Pregoeiro poderá, no julgamento das propostas, desconsiderar evidentes falhas formais sanáveis e que não afetem o seu conteúdo.
 1|Deverá ser levado em consideração o valor estimado obtido atraves das médias unitárias e totais apontados no Orçamento Detalhado de quantitativos com valores unitários e totais apresentados na planilha de especificação do objeto;
 1|Encerrada a análise quanto à aceitação da proposta, o Pregoeiro verificará a habilitação do licitante, observado o disposto neste Edital.
-1?amostra|O licitante provisoriamente vencedor apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito, {amostra}, nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise. A reprovação ou a falta da amostra desclassifica a proposta, e o seguinte na ordem de classificação é convocado (arts. 17, § 3º, 41, inciso II, e 42, § 3º, da Lei nº 14.133/2021 e art. 30, § 1º, do Decreto Municipal nº 973/2023).
+1?amostra|O licitante provisoriamente vencedor {tipo_da_prova}, {amostra}, nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise. A reprovação ou a falta da amostra desclassifica a proposta, e o seguinte na ordem de classificação é convocado (arts. 17, § 3º, 41, inciso II, e 42, § 3º, da Lei nº 14.133/2021 e art. 30, § 1º, do Decreto Municipal nº 973/2023).
 1?tem.documentos_da_proposta|Com a proposta, o licitante enviará também o que o Termo de Referência pede:
 >|documentos_da_proposta
 1?planilha|A planilha com os quantitativos e os custos unitários, e com o detalhamento das bonificações e despesas indiretas (BDI) e dos encargos sociais, será enviada pelo sistema com os valores readequados à proposta vencedora (art. 32 do Decreto Municipal nº 973/2023).
@@ -313,7 +316,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|O recurso de que trata o caput deste item será dirigido à autoridade que tiver editado o ato ou proferido a decisão recorrida, que, se não reconsiderar o ato ou a decisão no prazo de 3 (três) dias úteis, encaminhará o recurso com a sua motivação à autoridade superior, a qual deverá proferir sua decisão no prazo máximo de 10 (dez) dias úteis, contado do recebimento dos autos
 1|O Pregoeiro, mantendo sua decisão, fará subir os recursos, devidamente informados ao Secretário Municipal de Saúde para decisão.
 1|Terá efeito suspensivo o recurso contra decisão do Pregoeiro.
-1|Recursos sobre assuntos meramente protelatórios, que não possuam fundamentação legal e que não demonstrarem claramente as intenções do mesmo, ou/e não forem impetrados no momento oportuno, não serão aceitos e serão indeferidos de plano, sem prejuízo são demais sanções.
+1|Recursos sobre assuntos meramente protelatórios, que não possuam fundamentação legal e que não demonstrarem claramente as intenções do mesmo, ou/e não forem impetrados no momento oportuno, não serão aceitos e serão indeferidos de plano, sem prejuízo das demais sanções.
 
 == reabertura_da_sessao_publica | Reabertura da sessão pública
 1|A sessão pública poderá ser reaberta:
@@ -340,6 +343,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|Durante a vigência do contrato ou documento equivalente, é vedado ao contratado contratar cônjuge, companheiro ou parente em linha reta, colateral ou por afinidade, até o terceiro grau, de dirigente do órgão ou entidade contratante ou de agente público que desempenhe função na licitação ou atue na fiscalização ou na gestão do contrato (art. 48, parágrafo único, da Lei nº 14.133/2021).
 
 == medicao_e_pagamento | Pagamento
+>|pagamento
 1|Para fins de liquidação, o setor competente deverá verificar se a nota fiscal ou instrumento de cobrança equivalente apresentado expressa os elementos necessários e essenciais do documento, tais como:
 2|O prazo de validade;
 2|A data da emissão;
@@ -367,8 +371,9 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|Para ciência dos interessados e efeitos legais, a publicação do extrato da ARP no Diário Oficial do Município – DOC, será providenciada e correrá por conta da Secretaria Municipal de Saúde.
 1|A presente Ata de Registro de Preços terá vigência por 12 (doze) meses, contados a partir da publicação de seu extrato no DOC, podendo ser prorrogado por igual período, nos termos do art. 84 da Lei nº 14.133/2021 e do Decreto Municipal nº 846/2023.
 1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (arts. 82, inciso I, e 83 da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
-1|A quantidade mínima a ser cotada é a quantidade total de cada item, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
-1|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1|A quantidade mínima a ser cotada é a quantidade total de cada item e, no item com cota, a de cada linha da tabela da capa, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
+1?!cota|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1?cota|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021), salvo entre a cota principal e a cota reservada, que têm julgamento próprio, no limite que este Edital fixa.
 1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação (arts. 29 e 30 do Decreto Municipal nº 846/2023).
 1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital (art. 16, inciso XI, do Decreto Municipal nº 846/2023).
 1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 86, §§ 4º e 5º, da Lei nº 14.133/2021 e art. 16, inciso XII, do Decreto Municipal nº 846/2023).
@@ -434,8 +439,8 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1?!tem.multas|Multa de 5% (cinco por cento) sobre o valor da parcela que eventualmente for descumprida na hipótese de o infrator entregar o objeto contratual em desacordo com as especificações, condições e qualidade contratadas e/ou com vício, irregularidade ou defeito oculto que o tornem impróprio para o fim a que se destina;
 1?!tem.multas|Multa indenizatória de 10% (dez por cento) sobre o valor total do contrato, quando o infrator der causa à rescisão do contrato;
 1?!tem.multas|Multa indenizatória, a título de perdas e danos, na hipótese de o infrator ensejar a rescisão do contrato e sua conduta implicar em gastos à Administração Pública superiores aos contratados.
-1|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo máximo de 3 (três) anos, nas infrações dos itens {item:infracao_ii} a {item:infracao_vii}, quando não se justificar a imposição de penalidade mais grave;
-1|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo mínimo de 3 (três) anos e máximo de 6 (seis) anos, nas infrações dos itens {item:infracao_viii} a {item:infracao_xii}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
+1|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo de {impedimento}, nas infrações dos itens {item:infracao_ii} a {item:infracao_vii}, quando não se justificar a imposição de penalidade mais grave;
+1|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo de {inidoneidade}, nas infrações dos itens {item:infracao_viii} a {item:infracao_xii}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
 1|Na aplicação das sanções serão considerados:
 1|A natureza e a gravidade da infração cometida;
 1|As peculiaridades do caso concreto;
@@ -513,6 +518,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1?garantia_exigida|O contratado que optar pelo seguro-garantia terá o prazo de 1 (um) mês, contado da data de homologação da licitação e anterior à assinatura do contrato, para apresentar a apólice (art. 96, § 3º, da Lei nº 14.133/2021).
 
 == gestao_e_fiscalizacao | Gestão e fiscalização
+>|gestao
 1|O contrato deverá ser executado fielmente pelas partes, de acordo com as cláusulas avençadas e as normas da Lei nº 14.133/2021, e cada parte responderá pelas consequências de sua inexecução total ou parcial.
 1|Em caso de impedimento, ordem de paralisação ou suspensão do contrato, o cronograma de execução será prorrogado automaticamente pelo tempo correspondente.
 1|As comunicações entre a Contratante e a Contratada devem ser realizadas por escrito sempre que o ato exigir tal formalidade, admitindo-se o uso de mensagem eletrônica para esse fim.
@@ -521,7 +527,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|O fiscal do contrato acompanhará a execução do contrato, para que sejam cumpridas todas as condições estabelecidas no contrato, de modo a assegurar os melhores resultados para a Administração Pública.
 1|O fiscal do contrato anotará no histórico de gerenciamento do contrato todas as ocorrências relacionadas à execução do contrato, com a descrição do que for necessário para a regularização das faltas ou dos defeitos observados.
 1|Identificada qualquer inexatidão ou irregularidade, o fiscal do contrato emitirá notificações para a correção da execução do contrato, determinando prazo para a correção, podendo ser realizado de forma eletrônica.
-1|O fiscal do contrato informará ao gestor do contato, em tempo hábil, a situação que demandar decisão ou adoção de medidas que ultrapassem sua competência, para que adote as medidas necessárias e saneadoras, se for o caso.
+1|O fiscal do contrato informará ao gestor do contrato, em tempo hábil, a situação que demandar decisão ou adoção de medidas que ultrapassem sua competência, para que adote as medidas necessárias e saneadoras, se for o caso.
 1|No caso de ocorrências que possam inviabilizar a execução do contrato nas datas aprazadas, o fiscal do contrato comunicará o fato imediatamente ao gestor do contrato.
 1|Caso ocorra descumprimento das obrigações contratuais, o fiscal do contrato atuará tempestivamente na solução do problema, reportando ao gestor do contrato para que tome as providências cabíveis, quando ultrapassar a sua competência.
 1|O gestor do contrato coordenará a atualização do processo de acompanhamento e fiscalização do contrato contendo todos os registros formais da execução no histórico de gerenciamento do contrato, a exemplo da ordem de serviço, do registro de ocorrências, das alterações e das prorrogações contratuais, providenciando as adequações do contrato para fins de atendimento da finalidade da administração.
@@ -557,7 +563,8 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 .|Anexo III: declaração unificada;
 .|Anexo IV: declaração do porte da empresa;
 .?!rp|Anexo V: minuta do contrato.
-.?rp|Anexo V: minuta do contrato e da ata de registro de preços.
+.?rp+!sem_contrato|Anexo V: minuta do contrato e da ata de registro de preços.
+.?rp+sem_contrato|Anexo V: minuta da ata de registro de preços. A minuta do contrato não se aplica, porque a nota de empenho substitui o contrato (art. 95 da Lei nº 14.133/2021).
 1|Fica eleito o foro da Comarca de Contagem, Estado de Minas Gerais, para dirimir eventuais conflitos de interesses decorrentes desta licitação, valendo esta cláusula como renúncia expressa a qualquer outro foro, por mais privilegiado que seja ou venha a ser.
 1|A licitante/contratada/fornecedor/conveniada fica ciente de que ocorrerá a publicação dos dados pessoais como nome completo e CPF de seu sócio representante nos instrumentos jurídicos celebrados, que serão publicados em portal de transparência com acesso livre, para fins de cumprimento da Lei de Acesso à Informação.
 1|As normas que disciplinam este pregão serão sempre interpretadas em favor da ampliação da disputa entre os licitantes, desde que não comprometam o interesse da Administração, a finalidade e a segurança da contratação.

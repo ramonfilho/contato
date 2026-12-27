@@ -73,8 +73,9 @@ class Anotado:
         self.de, self.chamadas = PelaAssinatura(time.monotonic() + 110, pasta / "respostas"), chamadas
 
     def escrever(self, sistema: str, entrada: str, *, tarefa: str):
+        de = time.monotonic()
         r = self.de.escrever(sistema, entrada, tarefa=tarefa)
-        self.chamadas.append({"modelo": modelo.HAIKU, "sistema": 1, "segundos": r.segundos,
+        self.chamadas.append({"de": de, "ate": time.monotonic(), "modelo": modelo.HAIKU, "sistema": 1, "segundos": r.segundos,
                               "uso": {k: getattr(r.uso, k) for k in ("entrada", "saida", "cache_lidos", "cache_escritos_5m", "cache_escritos_1h")}})
         return r
 
@@ -127,7 +128,7 @@ def main() -> None:
             titulo = c.get("titulo") or COLCHETE.sub("", objeto)
             itens = c.get("itens") or [{"texto": titulo[:200], "quantidade": 1, "unidade": "unidade", "total": c.get("valor") or valor or None}]
             compra = {"titulo": titulo, "secretaria_nome": c["secretaria"], "itens": [{**i, "id": n, "tipo": c.get("tipo")} for n, i in enumerate(itens, 1)],
-                      "precos": {"total": sum(i.get("total") or 0 for i in itens) or None, "itens": [{"item_id": n, "unitario": i.get("unitario"), "total": i.get("total")} for n, i in enumerate(itens, 1)]}}
+                      "precos": {"total": c.get("valor") or sum(i.get("total") or 0 for i in itens) or None, "itens": [{"item_id": n, "unitario": i.get("unitario"), "total": i.get("total")} for n, i in enumerate(itens, 1)]}}
             docs, resumos, chamadas, gasto = rodar(o.pasta, c["id"], compra, partes_do_termo(parte(*c["termo"])), date.fromisoformat(o.hoje), not o.sem_modelo)
             x = comparar(paragrafos(parte(*c["edital"])), docs[edital.EDITAL])
             letras = {k: sum(len(i if isinstance(i, str) else i[0]) for i in v) for k, v in x.items() if k != "sobram"}

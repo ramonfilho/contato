@@ -106,8 +106,8 @@ a|encaminhar o processo instruído, após encerradas as fases de julgamento e de
 a|serão registrados na ata os preços e os quantitativos do adjudicatário, observado o disposto no inciso IV do art. 16 do Decreto Municipal 846/2023;
 a|será incluído na ata, na forma de anexo, o registro dos licitantes ou fornecedores que aceitarem cotar os bens, obras ou serviços com preços iguais aos do adjudicatário na sequência da classificação da licitação e inclusão daqueles que mantiverem sua proposta original; e,
 a|a ordem de classificação dos licitantes ou fornecedores registrados na ata deverá ser respeitada nas contratações.
-3|O registro a que se refere o item II tem por objetivo a formação de cadastro de reserva no caso de impossibilidade de atendimento pelo primeiro colocado da ata.
-3|Se houver mais de um licitante na situação de que trata o item II, serão classificados segundo a ordem da última proposta apresentada durante a fase competitiva.
+3|O registro dos licitantes que aceitarem cotar o preço do primeiro colocado tem por objetivo a formação de cadastro de reserva no caso de impossibilidade de atendimento pelo primeiro colocado da ata.
+3|Se houver mais de um licitante nesse registro, serão classificados segundo a ordem da última proposta apresentada durante a fase competitiva.
 3|A habilitação dos licitantes que comporão o cadastro de reserva somente será efetuada quando houver necessidade de contratação dos licitantes remanescentes.
 3|O preço registrado com indicação dos licitantes e fornecedores será divulgado no PNCP e no Diário Oficial de Contagem - DOC ficará disponibilizado durante a vigência da ata de registro de preços.
 3|Após a homologação as licitantes serão convocadas para a manifestação para compor o cadastro de reserva e deverá se manifestar no prazo de até 24 horas a partir da convocação pelo(a) Pregoeiro(a).
@@ -139,8 +139,9 @@ a|resultante de previsão no edital ou no aviso de contratação direta de cláu
 1|O reajuste incidirá exclusivamente sobre as obrigações iniciadas e concluídas após a ocorrência da anualidade. Nos reajustes subsequentes ao primeiro, o interregno mínimo de 1 (um) ano será contado a partir dos efeitos financeiros do último reajuste concedido.
 1|O reajuste, por decorrer de critério previamente estabelecido no Termo de Referência, no edital e no instrumento contratual, será formalizado, em regra, por apostilamento, dispensada a celebração de termo aditivo, nos termos do art. 136 da Lei nº 14.133/2021
 1|A quantidade máxima de cada item que poderá ser contratada é a da tabela da capa deste Edital e do Termo de Referência, e ela não obriga a Administração a contratar (arts. 82, inciso I, e 83 da Lei nº 14.133/2021 e art. 16, inciso I, do Decreto Municipal nº 846/2023).
-1|A quantidade mínima a ser cotada é a quantidade total de cada item, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
-1|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1|A quantidade mínima a ser cotada é a quantidade total de cada item e, no item com cota, a de cada linha da tabela da capa, e o licitante não poderá oferecer proposta em quantitativo inferior ao máximo previsto neste Edital (art. 82, incisos II e IV, da Lei nº 14.133/2021).
+1?!cota|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021).
+1?cota|Não serão admitidos preços diferentes para o mesmo item em razão do local, da forma de acondicionamento, do tamanho do lote ou de outro motivo (art. 82, inciso III, da Lei nº 14.133/2021), salvo entre a cota principal e a cota reservada, que têm julgamento próprio, no limite que este Edital fixa.
 1|O registro do fornecedor será cancelado quando ele descumprir as condições da ata, não retirar a nota de empenho ou o instrumento equivalente no prazo, sem justificativa aceita, não aceitar reduzir o preço que ficar acima do praticado no mercado ou sofrer sanção que impeça a contratação (arts. 29 e 30 do Decreto Municipal nº 846/2023).
 1|O descumprimento da ata de registro de preços sujeita o fornecedor às sanções da seção {secao:sancoes} deste Edital (art. 16, inciso XI, do Decreto Municipal nº 846/2023).
 1|Para os órgãos e as entidades não participantes que aderirem à ata, as quantidades respeitam os limites da minuta: até cinquenta por cento dos quantitativos de cada item por órgão e, na totalidade, até o dobro do quantitativo de cada item registrado (art. 86, §§ 4º e 5º, da Lei nº 14.133/2021 e art. 16, inciso XII, do Decreto Municipal nº 846/2023).
@@ -151,6 +152,7 @@ a|resultante de previsão no edital ou no aviso de contratação direta de cláu
 1?!rp|A contratação será atendida pela seguinte dotação orçamentária, consignada na Lei Orçamentária Anual vigente: {dotacao}.
 1?rp|No registro de preços, a dotação orçamentária é indicada antes de cada contratação.
 2|O orçamento estimado da presente contratação não será de caráter sigiloso, com valor total de {valor_total}.
+2?fala_em_sigilo|O Termo de Referência fala em restringir a pesquisa de preços. Vale esta cláusula: o orçamento estimado é público.
 2|O detalhamento dos valores pode ser verificado conforme tabela constante no termo de Referência
 1?!rp|A dotação relativa aos exercícios financeiros subsequentes será indicada após a aprovação da Lei Orçamentária respectiva e a liberação dos créditos correspondentes, mediante apostilamento (arts. 105 e 136, inciso IV, da Lei nº 14.133/2021).
 
@@ -189,7 +191,8 @@ a|resultante de previsão no edital ou no aviso de contratação direta de cláu
 2|Deverá conter ainda declaração de que a proposta econômica compreende a integralidade dos custos para atendimento dos direitos trabalhistas assegurados na Constituição Federal, nas leis trabalhistas, nas normas infralegais, nas convenções coletivas de trabalho e nos termos de ajustamento de conduta vigentes na data de entrega das propostas, sob pena de desclassificação em caso de ausência da declaração.
 1|A proposta de preços ajustada deverá conter, ainda:
 a|Modalidade e número da licitação;
-a|Especificação do objeto licitado, conforme este edital e anexos, sendo obrigatório constar nome do fabricante, marca e modelo do produto ofertado, se houver;
+a?material|Especificação do objeto licitado, conforme este edital e anexos, sendo obrigatório constar nome do fabricante, marca e modelo do produto ofertado, se houver;
+a?!material|Descrição do serviço ofertado, conforme este Edital e seus anexos;
 a|Conter a indicação do banco, número da conta e agência do licitante vencedor, para fins de pagamento.
 a|No caso em que a marca possuir mais de um modelo, o licitante deverá informá-lo.
 a|Valor global do lote, discriminando o valor unitário e total do(s) item(ns) que o compõe, se for o caso;
@@ -270,7 +273,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 1|Na hipótese de necessidade de suspensão da sessão pública para a realização de diligências, com vistas ao saneamento das propostas, a sessão pública somente poderá ser reiniciada mediante aviso prévio no sistema com, no mínimo, 24 (vinte e quatro horas) de antecedência, e a ocorrência será registrada em ata;
 1|O Pregoeiro poderá convocar o licitante para enviar documento digital complementar, por meio de funcionalidade disponível no sistema, no prazo de 2(duas) horas, sob pena de não aceitação da proposta.
 2|O prazo estabelecido poderá ser prorrogado pelo Pregoeiro por solicitação escrita e justificada do licitante, formulada antes de findo o prazo, e formalmente aceita pelo Pregoeiro.
-2|Dentre os documentos passíveis de solicitação pelo Pregoeiro, destacam-se os que contenham as características do material ofertado, tais como marca, modelo, tipo, fabricante e procedência, além de outras informações pertinentes, a exemplo de catálogos, folhetos ou propostas, encaminhados por meio eletrônico, ou, se for o caso, por outro meio e prazo indicados pelo Pregoeiro sem prejuízo do seu ulterior envio pelo sistema eletrônico, sob pena de não aceitação da proposta.
+2?material|Dentre os documentos passíveis de solicitação pelo Pregoeiro, destacam-se os que contenham as características do material ofertado, tais como marca, modelo, tipo, fabricante e procedência, além de outras informações pertinentes, a exemplo de catálogos, folhetos ou propostas, encaminhados por meio eletrônico, ou, se for o caso, por outro meio e prazo indicados pelo Pregoeiro sem prejuízo do seu ulterior envio pelo sistema eletrônico, sob pena de não aceitação da proposta.
 1|Se a proposta ou lance vencedor for desclassificado, o Pregoeiro examinará a proposta ou lance subsequente, e, assim sucessivamente, na ordem de classificação.
 1|Havendo necessidade, o Pregoeiro suspenderá a sessão, informando no “chat” a nova data e horário para a sua continuidade.
 1|O Pregoeiro poderá encaminhar, por meio do sistema eletrônico, contraproposta ao licitante que apresentou o lance mais vantajoso, com o fim de negociar a obtenção de melhor preço, vedada a negociação em condições diversas das previstas neste Edital.
@@ -289,7 +292,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 2?cota|Se a mesma empresa vencer a cota reservada e a cota principal, a contratação deverá ocorrer pelo menor preço unitário apresentado, sob pena de desclassificação do licitante no lote em que ofertar o maior preço unitário.
 2?cota|Havendo vencedores distintos para as cotas principal e reservada, o percentual de diferença entre os preços ofertados não poderá ser superior a 10% (dez por cento) em relação ao menor preço, sob pena de desclassificação da proposta de maior valor.
 1|Encerrada a análise quanto à aceitação da proposta, o Pregoeiro verificará a habilitação do licitante, observado o disposto neste Edital.
-1?amostra|O licitante provisoriamente vencedor apresentará a amostra, ou se submeterá ao exame de conformidade ou à prova de conceito, {amostra}, nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise. A reprovação ou a falta da amostra desclassifica a proposta, e o seguinte na ordem de classificação é convocado (arts. 17, § 3º, 41, inciso II, e 42, § 3º, da Lei nº 14.133/2021 e art. 30, § 1º, do Decreto Municipal nº 973/2023).
+1?amostra|O licitante provisoriamente vencedor {tipo_da_prova}, {amostra}, nas condições e pelos critérios objetivos do Termo de Referência, Anexo I deste Edital, que diz quem fará a análise. A reprovação ou a falta da amostra desclassifica a proposta, e o seguinte na ordem de classificação é convocado (arts. 17, § 3º, 41, inciso II, e 42, § 3º, da Lei nº 14.133/2021 e art. 30, § 1º, do Decreto Municipal nº 973/2023).
 1?tem.documentos_da_proposta|Com a proposta, o licitante enviará também o que o Termo de Referência pede:
 >|documentos_da_proposta
 1?planilha|A planilha com os quantitativos e os custos unitários, e com o detalhamento das bonificações e despesas indiretas (BDI) e dos encargos sociais, será enviada pelo sistema com os valores readequados à proposta vencedora (art. 32 do Decreto Municipal nº 973/2023).
@@ -455,8 +458,8 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 3?!tem.multas|Multa compensatória de 20% (vinte por cento) sobre o valor da parcela inadimplida, na inexecução parcial que cause grave dano à Administração, ao funcionamento dos serviços públicos ou ao interesse coletivo (art. 7º do Decreto Municipal nº 1.998/2026).
 3?!tem.multas|Multa compensatória de 30% (trinta por cento) sobre o valor total atualizado do contrato, na inexecução total (art. 7º do Decreto Municipal nº 1.998/2026).
 3?!multa_propria|As multas podem ser somadas até o limite de 30% (trinta por cento) do valor do contrato, e podem ser descontadas dos pagamentos devidos ou cobradas administrativa ou judicialmente.
-2|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo máximo de 3 (três) anos, nos casos dos subitens {item:pre18_1_2} a {item:pre18_1_7} deste edital, quando não se justificar a imposição de penalidade mais grave;
-2|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo mínimo de 3 (três) anos e máximo de 6 (seis) anos, nos casos dos subitens {item:pre18_1_8} a {item:pre18_1_12}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
+2|Impedimento de licitar e contratar no âmbito da Administração Pública direta e indireta do ente federativo que tiver aplicado a sanção, pelo prazo de {impedimento}, nos casos dos subitens {item:pre18_1_2} a {item:pre18_1_7} deste edital, quando não se justificar a imposição de penalidade mais grave;
+2|Declaração de inidoneidade para licitar ou contratar, que impedirá o responsável de licitar ou contratar no âmbito da Administração Pública direta e indireta de todos os entes federativos, pelo prazo de {inidoneidade}, nos casos dos subitens {item:pre18_1_8} a {item:pre18_1_12}, bem como nos demais casos que justifiquem a imposição da penalidade mais grave.
 2|Na aplicação das sanções serão considerados:
 3|A natureza e a gravidade da infração cometida;
 3|As peculiaridades do caso concreto;
@@ -533,7 +536,7 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 2|A Contratada é obrigada a aceitar, nas mesmas condições contratuais, os acréscimos ou supressões que se fizerem necessários, até o limite de 25% (vinte e cinco por cento) do valor inicial atualizado da contratação.
 2|As alterações contratuais deverão ser promovidas mediante celebração de termo aditivo, submetido à prévia aprovação da consultoria jurídica do Contratante, salvo nos casos de justificada necessidade de antecipação de seus efeitos, hipótese em que a formalização do aditivo deverá ocorrer no prazo máximo de 1 (um) mês.
 2|Registros que não caracterizam alterações contratuais podem ser realizados por simples apostila, dispensada a celebração de termo aditivo, na forma do art. 136 da Lei nº 14.133, de 2021.
-2|Com vistas à manutenção do equilíbrio econômico-financeiro da contratação, poderá ser promovida revisão dos preços, desde que eventuais solicitações nesse sentido estejam acompanhadas de comprovação da superveniência de fatos imprevisíveis, ou previsíveis porém de consequências incalculáveis, retardadores ou impeditivos da execução do ajustado, ou, ainda, em caso de força maior, caso fortuito ou fato do príncipe, configurando álea econômica extraordinária e extracontratual, bem como de demonstração analítica de seu impacto nos custos do Contrato, nos termos disposto no Artigo 135 da Lei Federal nº 14.133/2021.
+2|Com vistas à manutenção do equilíbrio econômico-financeiro da contratação, poderá ser promovida revisão dos preços, desde que eventuais solicitações nesse sentido estejam acompanhadas de comprovação da superveniência de fatos imprevisíveis, ou previsíveis porém de consequências incalculáveis, retardadores ou impeditivos da execução do ajustado, ou, ainda, em caso de força maior, caso fortuito ou fato do príncipe, configurando álea econômica extraordinária e extracontratual, bem como de demonstração analítica de seu impacto nos custos do Contrato, nos termos do art. 124, inciso II, alínea d, da Lei Federal nº 14.133/2021.
 2|A Administração Pública poderá realizar diligências para comprovar a variação de custos.
 2|Os efeitos financeiros do equilíbrio econômico-financeiro ficarão restritos exclusivamente aos itens que a motivaram, e apenas em relação à diferença porventura existente.
 2|O prazo máximo para resposta a pedido de restabelecimento do equilíbrio econômico-financeiro será de até 90 (noventa) dias.
@@ -614,7 +617,8 @@ a|Inexistirem custos de oportunidade capazes de justificar o vulto da oferta.
 .|Anexo III: declaração unificada;
 .|Anexo IV: declaração do porte da empresa;
 .?!rp|Anexo V: minuta do contrato.
-.?rp|Anexo V: minuta do contrato e da ata de registro de preços.
+.?rp+!sem_contrato|Anexo V: minuta do contrato e da ata de registro de preços.
+.?rp+sem_contrato|Anexo V: minuta da ata de registro de preços. A minuta do contrato não se aplica, porque a nota de empenho substitui o contrato (art. 95 da Lei nº 14.133/2021).
 1|Fica eleito o foro da Comarca de Contagem, Estado de Minas Gerais, para dirimir eventuais conflitos de interesses decorrentes desta licitação, valendo esta cláusula como renúncia expressa a qualquer outro foro, por mais privilegiado que seja ou venha a ser.
 1|A licitante/contratada/fornecedor/conveniada fica ciente de que ocorrerá a publicação dos dados pessoais como nome completo e CPF de seu sócio representante nos instrumentos jurídicos celebrados, que serão publicados em portal de transparência com acesso livre, para fins de cumprimento da Lei de Acesso à Informação.
 1|As normas que disciplinam este pregão serão sempre interpretadas em favor da ampliação da disputa entre os licitantes, desde que não comprometam o interesse da Administração, a finalidade e a segurança da contratação.

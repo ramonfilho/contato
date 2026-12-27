@@ -83,6 +83,7 @@
 == sancoes | Sanções administrativas
 1|A CONTRATADA ficará sujeita às sanções previstas nos arts. 155 a 163 da Lei Federal nº 14.133/2021, sem prejuízo da responsabilidade civil e penal cabível, caso descumpra quaisquer das obrigações previstas no Termo de Referência, no Edital ou no instrumento contratual.
 1|As infrações, as sanções e o procedimento de apuração são os da seção “Sanções administrativas” do Edital, dos arts. 155 a 163 da Lei nº 14.133/2021 e do Decreto Municipal nº 1.998/2026.
+1|O impedimento de licitar e contratar é pelo prazo de {impedimento}, e a declaração de inidoneidade, pelo prazo de {inidoneidade}.
 1|As multas são as seguintes:
 >|multas
 2?!tem.multas|Multa moratória de 0,5% (cinco décimos por cento) por dia de atraso injustificado, sobre o valor da parcela inadimplida, até o limite de 30% (trinta por cento) do valor do contrato (art. 8º do Decreto Municipal nº 1.998/2026).
