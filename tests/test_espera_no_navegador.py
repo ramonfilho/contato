@@ -967,6 +967,10 @@ def test_a_escolha_no_mesmo_instante_da_selecao_e_da_pessoa(de_fora, largura, qu
     de_fora.pg.set_viewport_size({"width": largura, "height": 900})
     de_fora.outras["conferir"] = lambda campos: "segura"
     de_fora.passar(1.5)
+    for _ in range(60):                                                                          # na máquina lenta do GitHub a pergunta demora a sair da página
+        if de_fora.presas:
+            break
+        de_fora.pg.wait_for_timeout(50)
     assert len(de_fora.presas) == 1
     de_fora.site.documentos = {A: True, B: False, C: False}
     terceira = de_fora.pg.locator("#de-fora li.compra:visible label").nth(2)
