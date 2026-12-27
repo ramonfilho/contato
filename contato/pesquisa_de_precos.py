@@ -136,9 +136,9 @@ def ler(con: db.Conexao, usuario_id: int, processo_id: int) -> dict[str, Any] | 
             return None
         prontos = {l["item_id"] for l in v.execute("SELECT DISTINCT item_id FROM precos_achados_do_item WHERE processo_id = %s", (processo_id,)).fetchall()}
     if novos := [i for i in itens if i["id"] not in prontos]:
-        pelo_central = _andamento()._aberta_pelo_central(con, usuario_id, processo_id)
+        cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
         with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-            ponto = etapas_da_compra.situar(_andamento().ler_para_gravar(a, processo_id, pelo_central))
+            ponto = etapas_da_compra.situar(_andamento().ler_para_gravar(a, processo_id, cadastro))
             # abrir a página de uma compra que já passou desta etapa não muda o valor dela
             if etapas_da_compra.ORDEM[ponto["etapa"]] <= etapas_da_compra.ORDEM["pesquisa-de-precos"] and ponto["momento"] != "aprovar":
                 pesquisar(a, usuario_id, processo_id, novos, _hoje())
@@ -206,9 +206,9 @@ def anotar(con: db.Conexao, usuario_id: int, processo_id: int, *, item_id: int, 
     usuario = acesso_do_piloto.usuario_por_id(con, usuario_id)
     if usuario is None:
         raise acesso_do_piloto.AcessoNegado("usuario fora do cadastro")
-    pelo_central = _andamento()._aberta_pelo_central(con, usuario_id, processo_id)
+    cadastro = _andamento().do_cadastro(con, usuario_id, processo_id)
     with acesso_do_piloto.acao_do_usuario(con, usuario_id) as a:
-        if not etapas_da_compra.pode_mexer_nos_precos(usuario.papel, _andamento().ler_para_gravar(a, processo_id, pelo_central)):
+        if not etapas_da_compra.pode_mexer_nos_precos(_andamento()._quem(usuario), _andamento().ler_para_gravar(a, processo_id, cadastro)):
             raise PesquisaInvalida(FORA_DA_HORA)
         if a.execute("SELECT 1 FROM item_do_pedido WHERE id = %s AND processo_id = %s", (item_id, processo_id)).fetchone() is None:
             raise PesquisaInvalida("Este item não é desta compra.")

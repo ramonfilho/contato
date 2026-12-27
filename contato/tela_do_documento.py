@@ -11,6 +11,7 @@ CONTATO_TELA_REDATOR_DE_EXEMPLO=1 só vale fora da nuvem: põe um texto de exemp
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -26,7 +27,9 @@ from contato.tela_visual import _e, icone
 
 VARIAVEL_DO_REDATOR = "CONTATO_TELA_FUNCAO_REDATOR"
 VARIAVEL_DO_EXEMPLO = "CONTATO_TELA_REDATOR_DE_EXEMPLO"
-TAMANHO_DA_CORRECAO = 60_000 * 6 + 4096          # uma letra com acento ocupa 6 no envio
+# {documento: módulo} do que é montado por regra, sem modelo de linguagem, na mesma hora em que a pessoa aperta o botão: o módulo tem escrever(evento, chamar), com a mesma
+# ordem de gravações do redator, e volta com o documento pronto. A requisição entra aqui quando o pacote dela chegar
+MONTADOS_POR_REGRA: dict[str, str] = {}
 SEM_REDATOR = "O programa que escreve os documentos ainda não foi ligado neste sistema."
 FALTA = re.compile(r"\[FALTA:\s*([^\]]+)\]")
 PARTES = {"fila": ("mudo", "clock", "Na espera"), "escrevendo": ("info", "refresh", "Escrevendo"), "conferindo": ("aviso", "search", "Conferindo"),
@@ -39,13 +42,16 @@ def exemplo_ligado() -> bool:
     return os.environ.get(VARIAVEL_DO_EXEMPLO) == "1" and not os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
 
 
-def redator_ligado() -> bool:
-    return bool(os.environ.get(VARIAVEL_DO_REDATOR)) or exemplo_ligado()
+def redator_ligado(tipo: str = "") -> bool:
+    return tipo in MONTADOS_POR_REGRA or bool(os.environ.get(VARIAVEL_DO_REDATOR)) or exemplo_ligado()
 
 
-def chamar_o_redator(usuario_id: int, compra_id: int, pedido: dict[str, Any]) -> None:
+def chamar_o_redator(fonte: Any, usuario_id: int, compra_id: int, pedido: dict[str, Any]) -> None:
     """Chama e volta. Se a chamada não sai, o documento fica à espera, e a pergunta da página chama de novo."""
     evento = {"op": "redator.escrever", "usuario_id": usuario_id, "processo_id": compra_id, "documento_id": pedido["documento_id"], "tipo": pedido["tipo"]}
+    if pedido["tipo"] in MONTADOS_POR_REGRA:
+        importlib.import_module(MONTADOS_POR_REGRA[pedido["tipo"]]).escrever(evento, fonte.chamar)
+        return
     if exemplo_ligado():
         from contato import redator_de_exemplo
         redator_de_exemplo.escrever_sem_esperar(evento)
@@ -142,7 +148,7 @@ def _faltas(compra: dict, etapa: str) -> int:
 
 def _aviso_do_documento(compra: dict, tipo: str, documento: dict, estado: str, pode: bool) -> str:
     etapa, situacao = etapas.ETAPA_DO_DOCUMENTO[tipo], etapas.situar(compra)
-    respostas = [a for a in compra["andamentos"] if a["etapa"] == etapa and a["por"] in (etapas.SECRETARIA, etapas.COMPRAS)]
+    respostas = [a for a in compra["andamentos"] if a["etapa"] == etapa and a["por"] in (etapas.SECRETARIA, etapas.COMPRAS, etapas.APROVADOR)]
     ultima = respostas[-1] if respostas else None
     onde = f'A compra está na etapa {situacao["numero"]} de 9: {situacao["nome"]}.'
     if estado == "aprovado":
@@ -150,7 +156,7 @@ def _aviso_do_documento(compra: dict, tipo: str, documento: dict, estado: str, p
             return tc.recado("success", "As aprovações foram dadas.", "O edital está pronto para publicar.")
         return tc.recado("success", f'Aprovado por {tc.quem_fez(compra, ultima["usuario_id"])}, {tc.quando(ultima["feito_em"])}.' if ultima else "Aprovado.", _e(onde))
     if estado == "enviado":
-        destino = "Está nas aprovações" if etapa == "edital" else "Enviado ao setor de compras"
+        destino = "Está nas aprovações" if etapa == "edital" else f"Enviado para {tc.nome_da_vez(compra, situacao)}"
         return tc.recado("info", f'{destino}, {tc.quando(ultima["feito_em"])}, por {tc.quem_fez(compra, ultima["usuario_id"], ultima["por"] == etapas.SECRETARIA)}.' if ultima else f"{destino}.",
                          "O texto não muda enquanto a resposta não chega.")
     if estado == "devolvido":
@@ -163,27 +169,28 @@ def _aviso_do_documento(compra: dict, tipo: str, documento: dict, estado: str, p
 
 def _acoes(base: str, cascata: dict, compra: dict, tipo: str, de: str, devolvendo: bool) -> tuple[str, str, str]:
     """(o título do fim do documento, os botões do fim, os mesmos botões na barra). Vazio quando a pessoa não tem o que fazer aqui."""
-    s, papel, etapa = etapas.situar(compra), cascata["usuario"]["papel"], etapas.ETAPA_DO_DOCUMENTO[tipo]
-    minha, numero = etapas.e_a_vez_de(papel, compra, s), compra["processo"]["id"]
+    s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
+    minha, numero = etapas.e_a_vez_de(cascata["usuario"], compra, s), compra["processo"]["id"]
     abre = tc.endereco(base, tc.DOCUMENTO, numero, tipo=tipo, de=de, devolver=1) + "#fim"
     da_aprovacao = {"orcamento": "requisicao", "juridico": "edital", "autoridade": "edital"}.get(s["momento"])
-    if minha and s["vez"] == etapas.COMPRAS and ((s["momento"] == "aprovar" and s["etapa"] == etapa) or da_aprovacao == etapa):
-        por = etapas.COMPRAS if s["momento"] == "aprovar" else s["momento"]
-        sim = "Aprovar" if por == etapas.COMPRAS else f"Registrar: {tc.AS_APROVACOES[por][2].lower()}"
-        titulo = "Leu tudo? Aprove ou devolva com o motivo." if por == etapas.COMPRAS else f"Falta registrar a aprovação {etapas.QUEM_APROVA[por][1]}."
+    if minha and s["vez"] in (etapas.COMPRAS, etapas.APROVADOR) and ((s["momento"] == "aprovar" and s["etapa"] == etapa) or da_aprovacao == etapa):
+        por = s["vez"] if s["momento"] == "aprovar" else s["momento"]
+        sim = "Aprovar" if por in (etapas.COMPRAS, etapas.APROVADOR) else f"Registrar: {tc.AS_APROVACOES[por][2].lower()}"
+        titulo = "Leu tudo? Aprove ou devolva com o motivo." if por in (etapas.COMPRAS, etapas.APROVADOR) else f"Falta registrar a aprovação {etapas.QUEM_APROVA[por][1]}."
         pega = lambda na_barra: tc.botoes_de_responder(base, cascata, compra, rota=tc.DOCUMENTO, de=de, por=por, sim=sim, abre_devolver=abre, na_barra=na_barra, tipo=tipo)  # noqa: E731
         devolver = tc.formulario_de_devolver(base, cascata, compra, rota=tc.DOCUMENTO, de=de, por=por, aberto=devolvendo,
-                                             para_quem="à secretaria" if por in (etapas.COMPRAS, "orcamento") else "para corrigir o edital", tipo=tipo)
+                                             para_quem="à secretaria" if por in (etapas.COMPRAS, etapas.APROVADOR, "orcamento") else "para corrigir o edital", tipo=tipo)
         return titulo, f'<div class="acoes-linha">{pega(False)}</div>{devolver}', pega(True)
     if minha and s["etapa"] == etapa and s["momento"] in ("conferir", "corrigir"):
-        do_edital, faltas = etapa == "edital", _faltas(compra, etapa)
-        dito = "Mandar para as aprovações" if do_edital else "Enviar ao setor de compras"
+        do_edital, faltas, nomeados = etapa == "edital", _faltas(compra, etapa), etapas.quem_aprova(compra, etapa)
+        dito = "Mandar para as aprovações" if do_edital else "Enviar para aprovação" if nomeados else "Enviar ao setor de compras"
+        quem_responde = f' Quem aprova é {tc.nome_da_vez(compra, {**s, "vez": etapas.APROVADOR})}.' if nomeados else ""
         preso = do_edital and faltas > 0
         envio = lambda classe: (f'<form method="post" action="{_e(base)}{tc.DOCUMENTO}">{tc.escondidos(cascata, compra, de, acao="enviou", por=etapas.quem_escreve(tipo), etapa=etapa, tipo=tipo)}'  # noqa: E731
                                 f'<button class="br-button primary{classe}" type="submit"{" disabled" if preso else ""}>{dito}</button></form>')
         texto = ("O edital vai para publicação, e por isso ele só segue com todos os dados preenchidos." if preso
                  else f'{"Falta 1 dado" if faltas == 1 else f"Faltam {faltas} dados"}. Dá para enviar assim, e quem recebe vê o que falta.' if faltas else "Depois de enviar, o texto não muda até a resposta chegar.")
-        return "Pronto? Mande para as aprovações." if do_edital else "Pronto? Envie ao setor de compras.", f'<p>{texto}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
+        return "Pronto? Mande para as aprovações." if do_edital else "Pronto? Envie para aprovação.", f'<p>{texto}{_e(quem_responde)}</p><div class="acoes-linha">{envio("")}</div>', envio(" small")
     return "", "", ""
 
 
@@ -213,7 +220,7 @@ def _sem_documento(base: str, cascata: dict, compra: dict, tipo: str, de: str, l
     """Antes de o documento existir: o botão de escrever para quem é a vez, ou o que falta acontecer antes."""
     s, etapa = etapas.situar(compra), etapas.ETAPA_DO_DOCUMENTO[tipo]
     oque = etapas.O_QUE_SE_ESCREVE[etapa]
-    if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"]["papel"], compra):
+    if s["etapa"] == etapa and etapas.quem_escreve(tipo) in etapas.faz_a_parte_de(cascata["usuario"], compra):
         m = compra["modelo"]
         segue = "o pedido e as exigências da lei, porque esta compra segue sem modelo" if m and m["origem"] == "sem_modelo" else "o pedido e a compra escolhida como modelo"
         return (f'<section class="proximo"><div><h2>O sistema escreve {oque} sozinho.</h2><p>Ele usa {segue}. Você vê cada parte aparecer, e corrige o que quiser.'
@@ -238,8 +245,8 @@ def _do_pedido(compra: dict) -> list[dict[str, Any]]:
 
 def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta: dict[str, str], erro: str = "", digitado: str | None = None) -> str:
     compra, documento, partes = lido["compra"], lido["documento"], lido["partes"]
-    nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado()
-    s, papel = etapas.situar(compra), cascata["usuario"]["papel"]
+    nome, ligado = etapas.NOMES_DOS_DOCUMENTOS[tipo][0], redator_ligado(tipo)
+    s = etapas.situar(compra)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": ligado, "pode": False}
     aviso = visual.aviso_certo(tc.AVISOS_DO_DOCUMENTO[consulta["feito"]], tira="feito") if consulta.get("feito") in tc.AVISOS_DO_DOCUMENTO else ""
     alto, fim, barra, corpo, estado = "", "", "", "", "aprovado"
@@ -253,7 +260,7 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
         if documento is None:
             corpo = _sem_documento(base, cascata, compra, tipo, de, ligado)
         else:
-            pode = etapas.pode_mexer_no_texto(papel, compra, tipo)
+            pode = etapas.pode_mexer_no_texto(cascata["usuario"], compra, tipo)
             contexto["pode"] = pode and documento["estado"] == "pronto"
             if erro and consulta.get("corrigir", "").isdigit():
                 contexto.update(editando=int(consulta["corrigir"]), digitado=digitado, sobre=next((p["id"] for p in partes if str(p["ordem"]) == consulta["corrigir"]), 0))
@@ -287,10 +294,10 @@ def pagina(*, base: str, cascata: dict, lido: dict, tipo: str, de: str, consulta
 def _pedaco(tela: Any, fonte: Any, usuario_id: int, lido: dict, tipo: str, de: str, base: str, cascata: dict) -> dict:
     """O que mudou desde a última pergunta. Se a escrita parou no meio, chama o redator de novo aqui mesmo."""
     documento, compra = lido["documento"], lido["compra"]
-    if documento and documento["parado"] and redator_ligado():
+    if documento and documento["parado"] and redator_ligado(tipo):
         r = fonte.retomar_documento(usuario_id, compra["processo"]["id"], tipo)
         if r.get("chamar"):
-            chamar_o_redator(usuario_id, compra["processo"]["id"], r)
+            chamar_o_redator(fonte, usuario_id, compra["processo"]["id"], r)
     contexto = {"base": base, "cascata": cascata, "compra": compra, "tipo": tipo, "de": de, "ligado": True, "pode": False}
     dados = {"terminou": documento is None or documento["estado"] == "pronto", "segundos": documento["segundos"] if documento else 0, "prontas": documento["prontas"] if documento else 0,
              "todas": documento["partes"] if documento else 0, "ultima": max([p["id"] for p in lido["partes"]], default=0),
@@ -314,14 +321,14 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
             if not erro:
                 return tela._redireciona(base, f"{tc.COMPRA}?processo={numero}&feito={feito}")
             extra = {"devolver": "1"} if acao == "devolveu" else {}
-        elif acao in ("escrever", "de_novo") and tipo in etapas.ETAPA_DO_DOCUMENTO and redator_ligado():
+        elif acao in ("escrever", "de_novo") and tipo in etapas.ETAPA_DO_DOCUMENTO and redator_ligado(tipo):
             # o edital e a minuta nascem juntos, e cada um é escrito por uma chamada
             for t in etapas.DOCUMENTOS[etapas.ETAPA_DO_DOCUMENTO[tipo]] if acao == "escrever" else (tipo,):
                 r = fonte.comecar_documento(usuario_id, numero, t, acao == "de_novo")
                 if "recusado" in r:
                     erro = "Este documento não pode ser escrito agora. A página mostra como a compra está."
                 elif r["chamar"]:
-                    chamar_o_redator(usuario_id, numero, r)
+                    chamar_o_redator(fonte, usuario_id, numero, r)
             if not erro:
                 return tela._redireciona(base, aqui)
         elif acao == "corrigir" and ordem.isdigit():
@@ -331,11 +338,11 @@ def atender(tela: Any, metodo: str, consulta: dict[str, str], campos: dict[str, 
                 return tela._redireciona(base, f"{aqui}&feito=corrigiu#parte-{ordem}")
             erro = (f'Nada foi gravado: {r["recusado"]}.' if "recusado" in r else "Outra pessoa mudou esta parte enquanto você escrevia. O seu texto está na caixa. Confira e salve de novo.")
             print(para_o_log(f"[tela-do-piloto] correcao recusada: {para_o_log(erro)[:160]}"), file=sys.stderr, flush=True)
-        elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado():
+        elif acao == "parte_de_novo" and ordem.isdigit() and redator_ligado(tipo):
             r = fonte.parte_de_novo(usuario_id, numero, tipo, int(ordem))
             if "recusado" not in r:
                 if r["chamar"]:
-                    chamar_o_redator(usuario_id, numero, r)
+                    chamar_o_redator(fonte, usuario_id, numero, r)
                 return tela._redireciona(base, f"{aqui}#parte-{ordem}")
             erro = "Esta parte não pode ser escrita de novo agora. A página mostra como a compra está."
         else:

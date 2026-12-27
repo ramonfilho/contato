@@ -16,9 +16,9 @@ SEM_PRECOS = "A pesquisa de preços ainda não trouxe os preços desta compra."
 
 
 def pagina(*, base: str, cascata: dict, compra: dict, de: str, devolvendo: bool, erro: str = "") -> str:
-    s, papel, numero = etapas.situar(compra), cascata["usuario"]["papel"], compra["processo"]["id"]
+    s, quem, numero = etapas.situar(compra), cascata["usuario"], compra["processo"]["id"]
     precos, da_vez = compra["precos"], s["etapa"] == "pesquisa-de-precos"
-    minha, passou = da_vez and etapas.e_a_vez_de(papel, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
+    minha, passou = da_vez and etapas.e_a_vez_de(quem, compra, s), etapas.ORDEM[s["etapa"]] > etapas.ORDEM["pesquisa-de-precos"]
     por_item = {i["item_id"]: i for i in (precos or {}).get("itens", [])}
     dinheiro = lambda v: "" if v is None else visual.reais(visual.Decimal(str(v)))  # noqa: E731
     linhas = "".join(
@@ -34,7 +34,7 @@ def pagina(*, base: str, cascata: dict, compra: dict, de: str, devolvendo: bool,
     elif s["momento"] == "corrigir":
         alto = tc.recado("danger", "A pesquisa de preços foi devolvida para corrigir.", f'Motivo: {_e(s["motivo"])}')
     else:
-        alto = tc.recado("info", s["falta"], "" if minha else _e(tc.com_quem(compra, papel, s)) + ".")
+        alto = tc.recado("info", s["falta"], "" if minha else _e(tc.com_quem(compra, quem, s)) + ".")
     botoes = devolver = ""
     comum = {"etapa": "pesquisa-de-precos"}
     preso = "" if precos else " disabled"

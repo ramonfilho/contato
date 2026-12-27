@@ -49,7 +49,9 @@ class Pessoa:
         self.pg = self.ctx.new_page()
         self.pg.set_default_timeout(12_000)
         self.pg.on("pageerror", lambda e: defeitos.append(f"{quem}: erro de script: {e}"))
-        self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" else None)
+        # a foto do Playwright põe uma folha de estilo na página, e a política do site a recusa: esse aviso só existe quando há foto
+        da_foto = lambda m: bool(os.environ.get("CONTATO_FOTOS")) and "apply a stylesheet" in m.text  # noqa: E731
+        self.pg.on("console", lambda m: defeitos.append(f"{quem}: console: {m.text[:160]}") if m.type == "error" and not da_foto(m) else None)
         self.pg.goto(site.raiz + "/entrar")
         self.pg.fill("#email", f"{quem}@teste.invalid")
         self.pg.fill("#senha", CHAVE)
@@ -113,6 +115,26 @@ def site(novo_banco_url, monkeypatch):
     s = Site(url, monkeypatch)
     yield s
     s.fecha()
+
+
+def _cadastra_quem_aprova(navegador, site, central, largura, defeitos):  # noqa: F811
+    """Criar o acesso e dizer o que a pessoa aprova são um formulário só."""
+    central.pg.goto(site.raiz + "/usuarios")
+    central.pg.fill("#u-nome", "Ana Lima")
+    central.pg.fill("#u-email", "ana@teste.invalid")
+    if central.pg.locator("select[name=secretaria]").first.is_visible():
+        central.pg.locator("select[name=secretaria]").first.select_option("saude")
+    else:
+        central.pg.get_by_role("combobox").first.fill("Municipal de Saúde")
+        central.pg.get_by_role("option", name=re.compile("Municipal de Saúde")).first.click()
+    central.pg.fill("#u-senha", CHAVE)
+    central.pg.fill("#u-senha2", CHAVE)
+    for caixa in ("#u-aprova_estudo", "#u-aprova_termo"):
+        central.pg.locator(f"label[for={caixa[1:]}]").click()
+    central.confere("usuarios com quem aprova").clica("Cadastrar usuário")
+    central.pg.locator("tr", has_text="ana@teste.invalid").get_by_text("Aprova: Estudo técnico e termo de referência").first.wait_for()
+    central.confere("usuario cadastrado")
+    return Pessoa(navegador, site, "ana", largura, defeitos)
 
 
 def _abre_a_compra(p, central):
@@ -182,7 +204,7 @@ def _corrige(p, ordem, texto):
 
 
 def _envia(p):
-    p.clica("Enviar ao setor de compras")
+    p.clica(p.pg.locator("#fim form button.primary").first.inner_text().strip(), dentro="#fim")
     p.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
 
@@ -199,6 +221,9 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     defeitos: list[str] = []
     central = Pessoa(navegador, site, "central", largura, defeitos)
     dela = Pessoa(navegador, site, "saude", largura, defeitos) if quem_abre == "saude" else central
+    # na compra que a secretaria abre, quem aprova o estudo e o termo é uma pessoa nomeada na tela Usuários. Na outra, ninguém foi nomeado, e aprova o setor de compras
+    aprova = _cadastra_quem_aprova(navegador, site, central, largura, defeitos) if quem_abre == "saude" else central
+    central.pg.goto(site.raiz + "/compras")
     _abre_a_compra(dela, quem_abre == "central")
     (_segue_sem_modelo if quem_abre == "saude" else _escolhe_a_parecida)(dela)
 
@@ -221,22 +246,24 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     if "dotação 10.302.0001" not in dela.pg.inner_text("#parte-4"):
         defeitos.append("escrever a parte 2 de novo apagou a correção da parte 4")
     _envia(dela)
-    dela.espera("A compra está com o setor de compras." if dela is not central else "espera a sua resposta").confere("estudo enviado")
-    _abre_da_lista(central).clica("Ler o estudo técnico", vai="/documento")
-    central.confere("estudo para aprovar").volta_para("Voltar para a compra", r"/compra\?processo=")
-    central.clica("Ler o estudo técnico", vai="/documento")
+    dela.espera("A compra está com Ana Lima." if aprova is not central else "espera a sua resposta").confere("estudo enviado")
+    if aprova is not central:                                            # o setor de compras vê com quem está, e não tem o botão
+        assert _abre_da_lista(central).espera("A compra está com Ana Lima.").pg.locator("#conteudo").get_by_role("button", name="Aprovar").count() == 0
+    _abre_da_lista(aprova).clica("Ler o estudo técnico", vai="/documento")
+    aprova.confere("estudo para aprovar").volta_para("Voltar para a compra", r"/compra\?processo=")
+    aprova.clica("Ler o estudo técnico", vai="/documento")
     for botao in ("Aprovar", "Devolver com o motivo"):                   # no fim do documento e na barra que acompanha a leitura
-        assert central.pg.locator("#fim").get_by_text(botao, exact=True).count() == 1 and central.pg.locator("[data-barra]").get_by_text(botao, exact=True).count() == 1
-    central.clica("Devolver com o motivo", dentro="[data-barra]")
-    central.pg.fill("#motivo", "Falta dizer para quantos meses é a compra.")
-    central.confere("devolvendo").clica("Devolver à secretaria")
-    central.pg.wait_for_url(re.compile(r"/compra\?processo="))
+        assert aprova.pg.locator("#fim").get_by_text(botao, exact=True).count() == 1 and aprova.pg.locator("[data-barra]").get_by_text(botao, exact=True).count() == 1
+    aprova.clica("Devolver com o motivo", dentro="[data-barra]")
+    aprova.pg.fill("#motivo", "Falta dizer para quantos meses é a compra.")
+    aprova.confere("devolvendo").clica("Devolver à secretaria")
+    aprova.pg.wait_for_url(re.compile(r"/compra\?processo="))
     _abre_da_lista(dela).espera("Falta dizer para quantos meses é a compra.").clica("Corrigir e enviar", vai="/documento")
     dela.confere("estudo devolvido")
     _corrige(dela, 1, "A compra atende a 12 meses de uso.")
     _envia(dela)
-    _abre_da_lista(central).clica("Aprovar")
-    central.espera("Falta conferir os preços e enviar.")
+    _abre_da_lista(aprova).clica("Aprovar")
+    aprova.espera("Falta conferir os preços e enviar.")
 
     # os preços
     _abre_da_lista(dela).clica("Conferir os preços", vai="/precos")
@@ -247,13 +274,13 @@ def test_a_compra_inteira_pelos_botoes_da_pagina(navegador, site, quem_abre, lar
     central.pg.wait_for_url(re.compile(r"/compra\?processo="))
 
     # o termo e a requisição, aprovados pela barra e pela página da compra
-    for botao, nome in (("Escrever o termo de referência", "Ler o termo de referência"), ("Escrever a requisição", "Ler a requisição")):
+    for botao, nome, quem in (("Escrever o termo de referência", "Ler o termo de referência", aprova), ("Escrever a requisição", "Ler a requisição", central)):
         _abre_da_lista(dela)
         _escreve(dela, botao)
         _envia(dela)
-        _abre_da_lista(central).clica(nome, vai="/documento")
-        central.confere(nome).clica("Aprovar", dentro="#fim")
-        central.pg.wait_for_url(re.compile(r"/compra\?processo="))
+        _abre_da_lista(quem).clica(nome, vai="/documento")
+        quem.confere(nome).clica("Aprovar", dentro="#fim")
+        quem.pg.wait_for_url(re.compile(r"/compra\?processo="))
     central.espera("Falta registrar a aprovação do orçamento").confere("orcamento").clica("Registrar: há dinheiro")
     central.espera("O próximo passo é o edital e a minuta.")
 

@@ -21,7 +21,7 @@
 .etapas .agora{font-weight:700}
 .etapas .depois{color:var(--bring-muted)}
 .fita{position:sticky;top:var(--alto-fixo);z-index:14;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;padding:9px 18px;margin-bottom:22px;background:var(--bring-soft);border-radius:0 0 16px 16px;font-size:15px;line-height:1.4}
-.fita .nome{font-weight:700;color:var(--bring-ink);max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fita .nome{font-weight:700;color:var(--bring-ink);max-width:36ch;overflow-wrap:anywhere}
 .fita .com-quem{flex:1 1 300px;min-width:0}
 
 /* a etiqueta do estado de um documento */
@@ -137,6 +137,11 @@
 @media(max-width:1180px){.duas{grid-template-columns:minmax(0,1fr)}.folha{grid-template-columns:minmax(0,1fr)}.indice{display:none}
 .lista-etapas li{grid-template-columns:34px minmax(0,1fr) minmax(0,1.4fr) auto}.lista-etapas .dono,.lista-etapas .resp,.lista-etapas .prazo{grid-column:auto}.lista-etapas .dono{grid-column:2}
 .linha-compra{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-@media(max-width:760px){.etapas ol{grid-template-columns:repeat(9,1fr)}.etapas li span{font-size:0;gap:0}.etapas li.agora>a>span{font-size:14px;white-space:nowrap}.fita{position:static}
+@media(max-width:760px){.etapas li>a>span,.etapas li>span>span{display:none}.etapas li>a,.etapas li>span{padding:0}.etapas i{width:26px;height:26px}.etapas li+li::before{top:12px}.fita{position:static}
 .linha-compra,.lista-etapas li,.lista-etapas .campos-da-etapa,.documentos-da-compra li,.as-aprovacoes li{grid-template-columns:minmax(0,1fr)}.lista-etapas .dono,.lista-etapas .campos-da-etapa{grid-column:auto}.folha .texto{padding:4px 16px 12px}}
 @media print{.etapas,.fita,.barra-da-leitura,.indice,.ferramentas,.fim-do-documento{display:none}}
+
+/* o que a pessoa aprova, na tela Usuários */
+fieldset.o-que-aprova{border:1px solid var(--bring-soft);border-radius:12px;padding:10px 16px 12px;margin:0 0 10px;min-width:0;display:flex;gap:8px 22px;flex-wrap:wrap}
+.o-que-aprova legend{font-weight:600;padding:0 6px}
+.filtros>.o-que-aprova{grid-column:1/-1}
