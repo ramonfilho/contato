@@ -65,6 +65,25 @@
     if (liga) endereco.searchParams.set('atencao', '1'); else endereco.searchParams.delete('atencao');
     history.replaceState(history.state, '', endereco);
   });
+  // copiar um texto da página, e levar a empresa consultada ao lugar de anotar a resposta
+  document.addEventListener('click', function (e) {
+    var copia = e.target.closest('[data-copia]'), responde = e.target.closest('[data-responde]');
+    if (copia) {
+      var texto = document.getElementById(copia.getAttribute('data-copia')), diz = copia.parentNode.querySelector('[role=status]');
+      texto.focus({ preventScroll: true });
+      texto.select();
+      if (!document.execCommand('copy') && navigator.clipboard) navigator.clipboard.writeText(texto.value);
+      copia.focus({ preventScroll: true });
+      diz.textContent = copia.getAttribute('data-copiado');
+      setTimeout(function () { diz.textContent = ''; }, 6000);
+    } else if (responde && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      var forma = document.getElementById(responde.getAttribute('data-onde')).nextElementSibling;
+      e.preventDefault();
+      forma.elements.empresa.value = responde.getAttribute('data-responde');
+      forma.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      forma.elements.valor.focus({ preventScroll: true });
+    }
+  });
   // o envio de dentro de um item leva o filtro junto, e a lista volta como estava
   document.addEventListener('submit', function (e) {
     var filtra = $('[data-so-atencao][aria-pressed=true]');

@@ -1,6 +1,7 @@
 """A página da pesquisa de preços (contato/tela_dos_precos.py), pela mesma porta da nuvem e em cima do banco de teste: a pesquisa, a conta e as travas são as de verdade."""
 from __future__ import annotations
 
+import datetime as dt
 import html
 import json
 import re
@@ -110,7 +111,7 @@ def test_o_item_mostra_de_que_compra_veio_cada_preco_e_por_que_o_resto_nao_vale(
     ate(quem["saude"], quem["central"], r["id"], "pesquisa-de-precos")
     cadeira = item(dela.abre(r["id"]), "cadeira de rodas")
     dito = texto(cadeira)
-    assert "4 preços achados que valem" in dito and "PREFEITURA DE BETIM 1 (Betim, MG)" in dito and "contrato 1/2026" in dito and "Comprou 10 UNIDADE" in dito
+    assert "4 preços que valem" in dito and "PREFEITURA DE BETIM 1 (Betim, MG)" in dito and "contrato 1/2026" in dito and "Comprou 10 UNIDADE" in dito
     assert "EMPRESA 1" in dito and "00.000.000/0000-01" in dito and "Tribunal de Contas de Minas" in dito and re.search(r"\d{2}/\d{2}/\d{4}", dito)
     assert "2 preços ficaram de fora da conta" in dito and "maior que o dobro" in dito and "unidade é outra" in dito
 
@@ -144,7 +145,7 @@ def test_a_justificativa_ja_vem_escrita_e_resolve_o_item_com_menos_de_tres_preco
     numero = re.search(r'id="item-(\d+)"', muleta)[1]
     escrita = html.unescape(re.search(r"<textarea[^>]*>([^<]+)</textarea>", muleta)[1])
     assert "achou só 2 preços" in escrita and "decreto 826/2023" in escrita and "Usar esta justificativa" in texto(muleta)
-    assert "<textarea" not in andador and "Usar as" not in texto(pagina)          # sem preço nenhum, justificar não resolve. Com uma só, não há botão para todas
+    assert 'id="justificativa-' not in andador and "Usar as" not in texto(pagina)          # sem preço nenhum, justificar não resolve. Com uma só, não há botão para todas
     assert "Escreva a justificativa." in texto(dela.manda(compra, acao="justificou", item=numero, texto="  ")["body"])
     aviso_e_volta(dela.manda(compra, acao="justificou", item=numero, texto=escrita))
     pagina = dela.abre(compra)
@@ -162,3 +163,39 @@ def test_um_botao_usa_todas_as_justificativas_que_ja_estao_escritas(compra, dela
     assert aviso_e_volta(dela.manda(r, acao="justificou_todas")).endswith("&feito=justificou_todas#h-precos")
     pagina = dela.abre(r, feito="justificou_todas")
     assert "Todos os itens têm preço." in texto(pagina) and "Usar as" not in texto(pagina) and not re.search(r"<button[^>]*disabled[^>]*>Enviar ao setor de compras", pagina)
+
+
+def test_o_pedido_de_preco_vem_pronto_com_quem_ja_vendeu_e_a_resposta_entra_na_conta(compra, dela):
+    muleta = item(dela.abre(compra), "muleta axilar")
+    numero = re.search(r'id="item-(\d+)"', muleta)[1]
+    pedido = html.unescape(re.search(r'<textarea id="pedido-[^>]*>([^<]+)</textarea>', muleta)[1])
+    assert all(t in pedido for t in ("Assunto: Pedido de preço de muleta axilar", "Quantidade: 10 unidade", "Contagem", "CNPJ", "A data da proposta", "Sara Saúde"))
+    assert not re.search(r"[;\u2014]|marca", pedido, re.IGNORECASE) and re.search(r"até \d{2}/\d{2}/\d{4}\.", pedido)
+    assert "Empresas que já venderam este item" in texto(muleta) and "EMPRESA 11" in texto(muleta) and "Nenhuma empresa foi consultada para este item." in texto(muleta)
+    hoje = dt.date.today().strftime("%d/%m/%Y")
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="EMPRESA 11", cnpj="00.000.000/0000-11", dia=hoje))
+    aviso_e_volta(dela.manda(compra, acao="consultou", item=numero, empresa="Ortopedia Betim", dia=hoje))
+    muleta = item(dela.abre(compra), "muleta axilar")
+    assert "Empresas consultadas (2)" in texto(muleta) and texto(muleta).count("Não respondeu") == 2 and "Consultada" in texto(muleta)
+    aviso_e_volta(dela.manda(compra, acao="cotou", item=numero, empresa="Ortopedia Betim", valor="1.095,50", dia=hoje))
+    muleta = item(dela.abre(compra), "muleta axilar")
+    assert texto(muleta).count("Não respondeu") == 1 and f"Respondeu em {hoje}" in texto(muleta) and "R$ 1.095,50" in texto(muleta) and 'data-rotulo="Preços que valem">3<' in muleta
+    assert "Resposta ao pedido de preço da prefeitura" in texto(muleta) and "Resolvido" in texto(muleta)
+    cotacao = re.search(r'value="desfez_a_cotacao".*?name="preco_id" value="(\d+)"', muleta)[1]
+    aviso_e_volta(dela.manda(compra, acao="desfez_a_cotacao", item=numero, preco_id=cotacao))
+    assert texto(item(dela.abre(compra), "muleta axilar")).count("Não respondeu") == 2
+
+
+def test_a_resposta_recusada_volta_com_o_que_foi_escrito(compra, dela, central):
+    andador = item(dela.abre(compra), "andador articulado")
+    numero = re.search(r'id="item-(\d+)"', andador)[1]
+    assert "Peça o preço às empresas" in texto(andador)
+    for campos, frase in (({"valor": "12,50", "dia": "amanhã"}, "Escreva o dia, o mês e o ano"), ({"valor": "doze", "dia": "01/12/2026"}, "Escreva o preço de uma unidade"),
+                          ({"valor": "12,50", "dia": "01/12/2999"}, "não pode ser depois de hoje")):
+        r = dela.manda(compra, acao="cotou", item=numero, empresa="Ortopedia Betim", **campos)
+        voltou = item(r["body"], "andador articulado")
+        assert r["statusCode"] == 400 and frase in texto(r["body"]) and 'value="Ortopedia Betim"' in voltou and " open>" in voltou.split("<summary>")[0]
+    escolhida = item(dela.abre(compra, item=numero, empresa="Casa do Andador"), "andador articulado")
+    assert re.search(rf'id="empresa-{numero}"[^>]*value="Casa do Andador"', escolhida)
+    do_central = item(central.abre(compra), "andador articulado")
+    assert "Empresas consultadas" in texto(do_central) and "<form" not in do_central

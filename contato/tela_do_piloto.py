@@ -211,8 +211,12 @@ class Fonte:
         return self._chamar("compra.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "etapa": etapa, "campos": campos})
 
     def precos(self, usuario_id: int, compra_id: int) -> dict | None:
-        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py). O item que ninguém pesquisou é pesquisado nesta chamada."""
-        return self._chamar("precos.ler", {"usuario_id": usuario_id, "processo_id": compra_id})
+        """A pesquisa de preços da compra, item por item (contato/pesquisa_de_precos.py), com as empresas consultadas. O item que ninguém pesquisou é pesquisado nesta chamada."""
+        return self._chamar("consultadas.pesquisa", {"usuario_id": usuario_id, "processo_id": compra_id})
+
+    def anotar_consulta(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
+        """Anota a empresa que recebeu o pedido de preço, ou desfaz a anotação (contato/empresas_consultadas.py)."""
+        return self._chamar("consultadas.anotar", {"usuario_id": usuario_id, "processo_id": compra_id, "item_id": item_id, "acao": acao, **mais})
 
     def anotar_preco(self, usuario_id: int, compra_id: int, item_id: int, acao: str, **mais: Any) -> dict:
         """Tira ou põe um preço, justifica, anota ou desfaz a resposta de uma empresa. O banco refaz a conta."""

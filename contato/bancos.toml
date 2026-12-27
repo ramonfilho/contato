@@ -1013,6 +1013,16 @@ por_que_nova = "Os documentos guardados são os das compras publicadas, e não o
 tabelas_conferidas = ["compras-piloto.documento_da_compra", "compras-piloto.parte_do_documento"]
 
 [[tabela]]
+banco = "compras-piloto"
+nome = "consulta_a_empresa"
+para_que = "As empresas que receberam o pedido de preço de cada item, com o dia do pedido. O decreto 826/2023 pede a relação das que não responderam."
+grava = ["sisc"]
+le = ["sisc"]
+codigo = ["contato/empresas_consultadas.py"]
+por_que_nova = "A ação na pesquisa de preços guarda a resposta da empresa, com o preço obrigatório, e não o pedido que ficou sem resposta."
+tabelas_conferidas = ["compras-piloto.acao_na_pesquisa_de_precos", "compras-piloto.andamento_da_compra"]
+
+[[tabela]]
 banco = "crm"
 nome = "meta"
 para_que = "Chave e valor do próprio banco."
