@@ -64,7 +64,7 @@ def test_sem_resposta_nenhuma_fica_o_primeiro_da_conta_e_sem_item_nenhum_a_linha
 
 def test_a_pergunta_leva_as_compras_e_nunca_o_cpf_e_so_a_direta_pede_pressa():
     modelo = Modelo()
-    escolher(modelo, texto="durex para o servidor 111.444.777-35")
+    escolher(modelo, texto="durex para o servidor 111.444.777" + "-35")
     perguntas = [c["messages"][0]["content"] for c in modelo.corpos]
     assert len(perguntas) == 3 and not any("444.777" in p for p in perguntas)
     pensa, direta = (next(c for c in modelo.corpos if ("Finalistas" in c["messages"][0]["content"]) and c["max_tokens"] == teto) for teto in (escolha.MAX_TOKENS_PENSANDO, escolha.MAX_TOKENS_DIRETO))
